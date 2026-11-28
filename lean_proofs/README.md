@@ -39,6 +39,18 @@ in `Inhabitedness`:
 - `example_P_has_no_value`: `struct P(f: (P -> Never) -> Never)` has no value,
   through the cycle rule and function arguments, and `exampleModel` shows the
   `Model` hypotheses hold for that environment
+- `WModel` is what the soundness proof uses of a `Model`: worlds whose
+  assumptions were made at a prefix of the current variables, and the data
+  types of a fragment. `WModel.uninhabited_sound` is the general theorem, and
+  every `Model` is a `WModel`
+- `InhabitednessModels` asks which environments have a semantics:
+  `cex_no_model` shows that `enum U: UA` with
+  `enum T: C1[x](t: T, w: x -> Int), C0[x](u: U, v: x)` has no `Model`, so
+  `uninhabited_sound` for a `Model` says nothing there; `goodModel` builds a
+  `WModel` as a least fixed point for every environment whose constructors
+  have no existentials and whose fields have no quantifiers and no data type
+  or type parameter in a function argument; `good_uninhabited_sound` is
+  soundness there with no assumed semantics
 - the "Assumptions" section at the end of the file lists what the proof
   assumes about the rest of Bosatsu. The model is of the search-based
   checker from before johnynek/bosatsu#2520, which could confuse a
