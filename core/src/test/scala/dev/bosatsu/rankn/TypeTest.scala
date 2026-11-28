@@ -2163,6 +2163,22 @@ class TypeTest extends munit.ScalaCheckSuite {
     )
   }
 
+  test("instantiate's renaming while matching keeps right binders off left names") {
+    // The inner `forall q` shadows the outer one, so it is renamed while
+    // matching, to the first free name: `a`. That must not be the left
+    // binder's name, or `(forall a. E[a]) -> Int` would match
+    // `forall a. E[a] -> Int` as in the test above.
+    assertEquals(
+      instantiateParsed(
+        "((forall a. exists z. (a, z)) -> Bosatsu/Predef::Int) -> Bosatsu/Predef::Int",
+        Map.empty,
+        "forall q. (forall q. (exists z. (q, z)) -> Bosatsu/Predef::Int) -> Bosatsu/Predef::Int",
+        Map.empty
+      ),
+      None
+    )
+  }
+
   test("instantiate fails when a solution would leave a nested right binder's scope") {
     // `b` matches the first `forall r`; outside it, `r` is another binder
     assertEquals(

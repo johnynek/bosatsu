@@ -219,11 +219,24 @@ object Type {
       * substituted without renaming its binders, so one of those would
       * capture it.
       */
-    def unshadow[V >: Type.Var.Bound](otherVars: Set[V]): ForAll = {
+    def unshadow[V >: Type.Var.Bound](otherVars: Set[V]): ForAll =
+      unshadowAvoiding(otherVars, Set.empty)
+
+    /** [[unshadow]], where a new name also avoids `alsoAvoid`. Only the
+      * binders in `otherVars` are renamed.
+      */
+    def unshadowAvoiding[V >: Type.Var.Bound](
+        otherVars: Set[V],
+        alsoAvoid: Set[Type.Var.Bound]
+    ): ForAll = {
       val bound = vars.iterator.map(_._1).toSet
       val freeInBody = freeBoundTyVars(in :: Nil).filterNot(bound).toSet
       val (subst, vars1) =
-        Type.unshadowAvoiding(vars, otherVars ++ freeInBody, binderNames(in))
+        Type.unshadowAvoiding(
+          vars,
+          otherVars ++ freeInBody,
+          alsoAvoid ++ binderNames(in)
+        )
       if (subst.isEmpty) this
       else ForAll(vars1, substituteRhoVar(in, subst))
     }
@@ -1268,7 +1281,7 @@ object Type {
     if (
       varsToRename.isEmpty && toVarsToRename.isEmpty &&
       !toBinders.exists(rightCaptures) && !fromBinders.exists(leftCaptures)
-    ) instantiateApart(vars, from, toVars, to, env)
+    ) instantiateApart(vars, from, toVars, to, env, fromFree ++ fromBinders)
     else {
       val taken0 =
         fromFree ++ rightNames ++ vars.keySet ++ fromBinders ++ toBinders
@@ -1294,7 +1307,7 @@ object Type {
         )
       // the fresh names in taken3 are new names of the right side, so no
       // left binder has one
-      val (from1, _) =
+      val (from1, taken4) =
         renameBindersApart(renameVars(from, varRename), taken3, leftCaptures)
 
       // Each renamed name is fresh, so this one map undoes the renaming of
@@ -1308,7 +1321,8 @@ object Type {
       def originalName(b: Var.Bound): Var.Bound = original.getOrElse(b, b)
       def originalType(t: Type): Type = renameVars(t, original)
 
-      instantiateApart(vars1, from1, toVars1, to1, env).map { inst =>
+      // taken4 holds every name either side now uses, so it covers the left's
+      instantiateApart(vars1, from1, toVars1, to1, env, taken4).map { inst =>
         if (original.isEmpty) inst
         else
           Instantiation(
@@ -1431,13 +1445,17 @@ object Type {
     (t1, taken)
   }
 
-  /** [[instantiate]] once no name can be confused with another. */
+  /** [[instantiate]] once no name can be confused with another. `leftNames`
+    * holds every name `from` uses (or more): a right binder renamed while
+    * matching must not take one of them.
+    */
   private def instantiateApart(
       vars: Map[Var.Bound, Kind],
       from: Type,
       toVars: Map[Var.Bound, Kind],
       to: Type,
-      env: Map[Var.Bound, Kind]
+      env: Map[Var.Bound, Kind],
+      leftNames: Set[Var.Bound]
   ): Option[Instantiation] = {
     enum BoundState derives CanEqual {
       case Unknown
@@ -1625,9 +1643,11 @@ object Type {
               }
             case fa: ForAll =>
               // the binders must not shadow a name in scope on the right,
-              // including the right existentials
-              val fa1 = fa.unshadow(
-                state.rightFrees.keySet ++ env.keySet ++ state.toFixed.keySet
+              // including the right existentials; and a new name must not be
+              // one the left side uses, or it would match that by name
+              val fa1 = fa.unshadowAvoiding(
+                state.rightFrees.keySet ++ env.keySet ++ state.toFixed.keySet,
+                leftNames
               )
 
               loop(
