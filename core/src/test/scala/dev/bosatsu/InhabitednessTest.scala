@@ -1103,6 +1103,141 @@ struct MB(g: MA -> Never)
     )
   }
 
+  // Keying the cycle check on the fully applied type overflowed the stack on
+  // these: each unfolding of `Nest[a]` asks for the larger `Nest[(a, a)]`,
+  // so no type is ever met twice.
+  private val nonRegularSource = """
+enum Nest[a]: N(x: Nest[(a, a)])
+enum Nest2[a]: Done(a: a), More(x: Nest2[(a, a)])
+"""
+
+  private val nonRegularEnv: TypeEnv[Kind.Arg] =
+    sourceTypeEnv("#" + nonRegularSource)
+
+  test("check terminates on non-regular data types") {
+    val nestInt = Type.apply1(localType("Nest"), Type.IntType)
+    val nest2Int = Type.apply1(localType("Nest2"), Type.IntType)
+
+    // Nest[Int] has no value, but no finite set of keys shows it, so the
+    // answer is Unknown, which is always safe.
+    assertState(Inhabitedness.check(nestInt, nonRegularEnv), State.Unknown)
+    // Done(1) is a value. Uninhabited here would let TotalityCheck drop
+    // branches that can run.
+    assertState(Inhabitedness.check(nest2Int, nonRegularEnv), State.Inhabited)
+
+    // Done's field is the parameter itself, so these follow the argument.
+    assertState(
+      Inhabitedness.check(
+        Type.apply1(localType("Nest2"), neverType),
+        nonRegularEnv ++ nonTrivialEnv
+      ),
+      State.Unknown
+    )
+    assertState(
+      Inhabitedness.check(
+        quantified(Type.exists(_, _), "a", localType("Nest2")),
+        nonRegularEnv
+      ),
+      State.Inhabited
+    )
+    // forall a. Nest2[a] has no value: at a = Never it would be one of
+    // Nest2[Never].
+    Inhabitedness.check(
+      quantified(Type.forAll(_, _), "a", localType("Nest2")),
+      nonRegularEnv
+    ) match {
+      case Validated.Valid(State.Inhabited) | Validated.Invalid(_) =>
+        fail("forall a. Nest2[a] must not be Inhabited")
+      case Validated.Valid(_) => ()
+    }
+  }
+
+  test("checkMatch terminates on non-regular data types") {
+    val nestInt = Type.apply1(localType("Nest"), Type.IntType)
+    val nest2Int = Type.apply1(localType("Nest2"), Type.IntType)
+
+    def cons(name: String, arg: Pattern[(PackageName, Constructor), Type]) =
+      Pattern.PositionalStruct((localPackage, Constructor(name)), arg :: Nil)
+
+    val wild = Pattern.WildCard
+
+    assertState(
+      Inhabitedness.checkMatch(nestInt, wild, nonRegularEnv),
+      State.Unknown
+    )
+    assertState(
+      Inhabitedness.checkMatch(nestInt, cons("N", wild), nonRegularEnv),
+      State.Unknown
+    )
+    assertState(
+      Inhabitedness.checkMatch(
+        nestInt,
+        cons("N", cons("N", cons("N", wild))),
+        nonRegularEnv
+      ),
+      State.Unknown
+    )
+
+    // Every one of these matches a value, such as More(More(Done(_))).
+    List(
+      wild,
+      cons("Done", wild),
+      cons("More", wild),
+      cons("More", cons("Done", wild)),
+      cons("More", cons("More", cons("Done", wild))),
+      cons("More", cons("More", cons("More", wild)))
+    ).foreach { pat =>
+      assertState(
+        Inhabitedness.checkMatch(nest2Int, pat, nonRegularEnv),
+        State.Inhabited
+      )
+    }
+
+    // a constructor of another type never matches
+    assertState(
+      Inhabitedness.checkMatch(nest2Int, cons("N", wild), nonRegularEnv),
+      State.Uninhabited
+    )
+  }
+
+  test("packages that match on non-regular data types type check") {
+    val pack = s"""
+package Nest
+
+export Nest(), Nest2(), f, g, h
+$nonRegularSource
+def f(_: Nest[Int]) -> Int: 0
+
+def g(n: Nest2[Int]) -> Int:
+  match n:
+    case Done(i): i
+    case More(Done((i, _))): i
+    case More(More(_)): 2
+
+def h(n: Nest[Int]) -> Int:
+  match n:
+    case N(_): 3
+"""
+    Par.withEC {
+      TestUtils.testInferred(pack :: Nil, "Nest", (_, _) => ())
+    }
+
+    // More is not pruned from the missing branches: Nest2[(Int, Int)] has
+    // values.
+    val partial = s"""
+package Nest
+$nonRegularSource
+def g(n: Nest2[Int]) -> Int:
+  match n:
+    case Done(i): i
+"""
+    Par.withEC {
+      TestUtils.evalFail(partial :: Nil) {
+        case PackageError.TotalityCheckError(_, _) => ()
+      }
+    }
+  }
+
   test("a contravariant read of a key outside the component is fine") {
     // SelfWithFn reads Never under a function argument, but Never is solved
     // first, so SelfWithFn's component is still monotone: it is empty.
