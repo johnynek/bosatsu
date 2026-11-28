@@ -1729,6 +1729,57 @@ main = match p:
     )
   }
 
+  test("a solution can't carry a nested forall binder out of its scope") {
+    // f's `b` would match the first `forall r`, then be read as the second
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(k: Box[b] -> Int) -> ((exists q. (b, q)) -> Int):
+  p -> match p:
+    case (y, _): k(Box(y))
+main = match f:
+  case (ff: ((forall r. Box[r]) -> Int) -> (forall r. (exists q. (r, q)) -> Int)): ff
+""")
+
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(k: Box[b] -> Int) -> (b -> Int): y -> k(Box(y))
+main = match f:
+  case (ff: ((forall r. Box[r]) -> Int) -> (forall r. r -> Int)): ff
+""")
+
+    // matching b to the nested `forall r` would leave r unbound in the
+    // solution: the general path checks this instead
+    parseProgram(
+      """#
+def snd_of(p: (List[b], Int)) -> Int:
+  (_, i) = p
+  i
+def go(x: (forall r. List[List[r]], Int)) -> Int: snd_of(x)
+main = go(([], 1))
+""",
+      "Int"
+    )
+  }
+
+  test("an application doesn't match a nested forall of the parameter by name") {
+    // p needs a function that takes a polymorphic value, but g takes the
+    // value at each type, and only gets a String
+    parseProgramIllTyped("""#
+def g(h: forall a. (exists b. (a, b)) -> Int) -> Int: h(("s", 1))
+def f(p: ((forall a. exists b. (a, b)) -> Int) -> Int, _: z) -> Int: p(_ -> 1)
+main = f(g, 1)
+""")
+
+    parseProgram(
+      """#
+def g(_: (forall a. exists b. (a, b)) -> Int) -> Int: 1
+def f(p: ((forall a. exists b. (a, b)) -> Int) -> Int, _: z) -> Int: p(_ -> 1)
+main = f(g, 1)
+""",
+      "Int"
+    )
+  }
+
   test("applyViaInst falls back when existential argument witness remains abstract") {
     parseProgram(
       """#
