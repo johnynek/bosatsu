@@ -4418,7 +4418,6 @@ object Matchless {
         plan,
         bindTargets,
         nextBind,
-        Monad[F].pure(TrueConst),
         ctx
       )
 
@@ -4428,7 +4427,6 @@ object Matchless {
         restPlan: StringSearchPlan,
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        onPureMatch: F[BoolExpr[A]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] = {
       val segmentBindStart =
@@ -4451,16 +4449,13 @@ object Matchless {
           ctx
         )(Monad[F].pure(advance))(
           right =>
-            for {
-              pureCheck <- compilePureStringSearchPlan(
-                right,
-                restPlan,
-                bindTargets,
-                afterSegmentBinds,
-                ctx
-              )
-              successCheck <- onPureMatch
-            } yield {
+            compilePureStringSearchPlan(
+              right,
+              restPlan,
+              bindTargets,
+              afterSegmentBinds,
+              ctx
+            ).map { pureCheck =>
               val matched =
                 matchedStringSearchExpr(
                   state,
@@ -4468,11 +4463,9 @@ object Matchless {
                     (bindAt(bindTargets, nextBind), prefix: Expr[A])
                   }
                 )
-              If(
-                pureCheck,
-                If(successCheck, matched, advance),
-                stopStringSearchExpr(state)
-              )
+              // every later segment starts with a glob, so a remainder the
+              // rest misses has no suffix the rest matches
+              If(pureCheck, matched, stopStringSearchExpr(state))
             }
         )
       } yield {
@@ -4508,7 +4501,6 @@ object Matchless {
         restPlan: StringSearchPlan,
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        onPureMatch: F[BoolExpr[A]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] = {
       val expect =
@@ -4562,16 +4554,13 @@ object Matchless {
 
             ifExactStringParts(right, exactTail, bindTargets, segmentBindStart, ctx)(Monad[F].pure(onCandidateMiss))(
               remainder =>
-                for {
-                  pureCheck <- compilePureStringSearchPlan(
-                    remainder,
-                    restPlan,
-                    bindTargets,
-                    afterSegmentBinds,
-                    ctx
-                  )
-                  successCheck <- onPureMatch
-                } yield {
+                compilePureStringSearchPlan(
+                  remainder,
+                  restPlan,
+                  bindTargets,
+                  afterSegmentBinds,
+                  ctx
+                ).map { pureCheck =>
                   val prefixUpdates =
                     consumedMutOpt.toList.map { consumed =>
                       val prefix = concatString(ctx.from, consumed :: left :: Nil)
@@ -4579,11 +4568,7 @@ object Matchless {
                     }
                   val matched =
                     matchedStringSearchExpr(state, prefixUpdates)
-                  If(
-                    pureCheck,
-                    If(successCheck, matched, onCandidateMiss),
-                    stopStringSearchExpr(state)
-                  )
+                  If(pureCheck, matched, stopStringSearchExpr(state))
                 }
             )
           }
@@ -4612,7 +4597,6 @@ object Matchless {
         restPlan: StringSearchPlan,
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        onPureMatch: F[BoolExpr[A]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] =
       segment.parts.head match {
@@ -4623,7 +4607,6 @@ object Matchless {
             restPlan,
             bindTargets,
             nextBind,
-            onPureMatch,
             ctx
           )
         case StrPart.LitStr(_)   =>
@@ -4633,7 +4616,6 @@ object Matchless {
             restPlan,
             bindTargets,
             nextBind,
-            onPureMatch,
             ctx
           )
       }
@@ -4647,7 +4629,6 @@ object Matchless {
         trailingGlob: Option[StrPart.Glob],
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        onPureMatch: F[BoolExpr[A]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] = {
       val segmentBindStart =
@@ -4670,7 +4651,7 @@ object Matchless {
           ctx
         )(Monad[F].pure(advance))(
           remainder =>
-            onPureMatch.map { successCheck =>
+            Monad[F].pure {
               val matchUpdates =
                 prefixMutOpt.toList.map { prefix =>
                   (bindAt(bindTargets, nextBind), prefix: Expr[A])
@@ -4680,11 +4661,11 @@ object Matchless {
               val matched = matchedStringSearchExpr(state, matchUpdates)
               trailingGlob match {
                 case Some(_) =>
-                  If(successCheck, matched, advance)
+                  matched
                 case None    =>
                   If(
                     CompareLit(remainder, CompareRel.Eq, emptyStringLit),
-                    If(successCheck, matched, advance),
+                    matched,
                     advance
                   )
               }
@@ -4723,7 +4704,6 @@ object Matchless {
         trailingGlob: Option[StrPart.Glob],
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        onPureMatch: F[BoolExpr[A]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] = {
       val expect =
@@ -4777,7 +4757,7 @@ object Matchless {
 
             ifExactStringParts(right, exactTail, bindTargets, segmentBindStart, ctx)(Monad[F].pure(onCandidateMiss))(
               remainder =>
-                onPureMatch.map { successCheck =>
+                Monad[F].pure {
                   val prefixUpdates =
                     consumedMutOpt.toList.map { consumed =>
                       val prefix = concatString(ctx.from, consumed :: left :: Nil)
@@ -4792,11 +4772,11 @@ object Matchless {
 
                   trailingGlob match {
                     case Some(_) =>
-                      If(successCheck, matched, onCandidateMiss)
+                      matched
                     case None    =>
                       If(
                         CompareLit(remainder, CompareRel.Eq, emptyStringLit),
-                        If(successCheck, matched, onCandidateMiss),
+                        matched,
                         onCandidateMiss
                       )
                   }
@@ -4828,7 +4808,6 @@ object Matchless {
         trailingGlob: Option[StrPart.Glob],
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        onPureMatch: F[BoolExpr[A]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] =
       segment.parts.head match {
@@ -4839,7 +4818,6 @@ object Matchless {
             trailingGlob,
             bindTargets,
             nextBind,
-            onPureMatch,
             ctx
           )
         case StrPart.LitStr(_)   =>
@@ -4849,7 +4827,6 @@ object Matchless {
             trailingGlob,
             bindTargets,
             nextBind,
-            onPureMatch,
             ctx
           )
       }
@@ -4859,7 +4836,6 @@ object Matchless {
         plan: StringSearchPlan,
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        onPureMatch: F[BoolExpr[A]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] =
       Defer[F].defer(plan.segments match {
@@ -4870,7 +4846,6 @@ object Matchless {
             plan.trailingGlob,
             bindTargets,
             nextBind,
-            onPureMatch,
             ctx
           )
         case NonEmptyList(segment, next :: tail) =>
@@ -4880,7 +4855,6 @@ object Matchless {
             StringSearchPlan(NonEmptyList(next, tail), plan.trailingGlob),
             bindTargets,
             nextBind,
-            onPureMatch,
             ctx
           )
       })
@@ -4891,6 +4865,7 @@ object Matchless {
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
         capture: Boolean,
+        onMatch: Option[F[BoolExpr[A]]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] = {
       val restBind = if (capture) nextBind + 1 else nextBind
@@ -4901,25 +4876,43 @@ object Matchless {
         currentMut <- ctx.newMut
         prefixMutOpt <- ctx.newMutOpt(capture)
         loopRes <- ctx.newConst
-        check <- matchStringParts(currentMut, rest, bindTargets, restBind, ctx)
+        restCheck <- matchStringParts(
+          currentMut,
+          rest,
+          bindTargets,
+          restBind,
+          ctx,
+          onMatch
+        )
         advance <- advanceCurrentByOneChar(currentMut, prefixMutOpt, ctx)
       } yield {
+        val prefixUpdates =
+          prefixMutOpt.toList.map { prefix =>
+            (bindAt(bindTargets, nextBind), prefix: Expr[A])
+          }
+        // A continuation can read this glob's capture, so set it before
+        // checking the rest; without one, set it only on the match.
+        val (check, hitUpdates) =
+          if (onMatch.isEmpty) (restCheck, prefixUpdates)
+          else
+            (
+              prefixUpdates.foldRight(restCheck) { case ((m, e), c) =>
+                SetMut(m, e) && c
+              },
+              Nil
+            )
         val onEmpty = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
-        val onMatch = {
-          val updates =
-            (runMut, FalseExpr) ::
-              (resMut, TrueExpr) ::
-              prefixMutOpt.toList.map { prefix =>
-                (bindAt(bindTargets, nextBind), prefix: Expr[A])
-              }
-          setAll(updates, UnitExpr)
-        }
+        val onHit =
+          setAll(
+            (runMut, FalseExpr) :: (resMut, TrueExpr) :: hitUpdates,
+            UnitExpr
+          )
 
         val effect =
           If(
             CompareLit(currentMut, CompareRel.Eq, emptyStringLit),
             onEmpty,
-            If(check, onMatch, advance)
+            If(check, onHit, advance)
           )
         val initSets =
           (runMut, TrueExpr) ::
@@ -4945,14 +4938,17 @@ object Matchless {
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
         capture: Boolean,
+        onMatch: Option[F[BoolExpr[A]]],
         ctx: Ctx[F, A]
     ): F[BoolExpr[A]] = {
       if (!capture && (tail2 == (StrPart.WildStr :: Nil))) {
+        // no part here binds, so where `expect` is found can't change
+        // what the continuation sees
         withCheap(
           call2(ctx.from, partitionStringName, arg, Literal(Lit.Str(expect))),
           ctx.newConst
         ) { part =>
-          Monad[F].pure(ctx.optionIsSome(part))
+          onMatch.getOrElse(Monad[F].pure(TrueConst)).map(ctx.optionIsSome(part) && _)
         }
       } else {
       val splitIdx = expect.offsetByCodePoints(0, 1)
@@ -4974,16 +4970,33 @@ object Matchless {
         loopRes <- ctx.newConst
         partTmp <- ctx.newConst
         tupleTmp <- ctx.newConst
-        check <- matchStringParts(
+        restCheck <- matchStringParts(
           ctx.getFromTuple2(tupleTmp, 1),
           tail2,
           bindTargets,
           restBind,
-          ctx
+          ctx,
+          onMatch
         )
       } yield {
         val left = ctx.getFromTuple2(tupleTmp, 0)
         val right = ctx.getFromTuple2(tupleTmp, 1)
+        val prefixUpdates =
+          consumedMutOpt.toList.map { consumed =>
+            val prefix = concatString(ctx.from, consumed :: left :: Nil)
+            (bindAt(bindTargets, nextBind), prefix)
+          }
+        // as in searchStringWithCharRest: a continuation can read this
+        // glob's capture
+        val (check, hitUpdates) =
+          if (onMatch.isEmpty) (restCheck, prefixUpdates)
+          else
+            (
+              prefixUpdates.foldRight(restCheck) { case ((m, e), c) =>
+                SetMut(m, e) && c
+              },
+              Nil
+            )
         val onNoCandidate = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
         val currentAdvance: Expr[A] =
           expectTailExprOpt match {
@@ -5004,16 +5017,11 @@ object Matchless {
               }
           setAll(updates, UnitExpr)
         }
-        val onCandidateHit = {
-          val updates =
-            (runMut, FalseExpr) ::
-              (resMut, TrueExpr) ::
-              consumedMutOpt.toList.map { consumed =>
-                val prefix = concatString(ctx.from, consumed :: left :: Nil)
-                (bindAt(bindTargets, nextBind), prefix)
-              }
-          setAll(updates, UnitExpr)
-        }
+        val onCandidateHit =
+          setAll(
+            (runMut, FalseExpr) :: (resMut, TrueExpr) :: hitUpdates,
+            UnitExpr
+          )
         val onSome = {
           val body = If(check, onCandidateHit, onCandidateMiss)
           Let(Left(tupleTmp), ctx.optionGetSome(partTmp), body)
@@ -5051,22 +5059,32 @@ object Matchless {
       }
     }
 
+    // Whether `arg` matches `parts`. Every search loop here moves on to its
+    // next candidate when the rest of the pattern misses, so with `onMatch`
+    // this is true for the first decomposition, left-biased, whose captures
+    // make `onMatch` true, and those are the captures it leaves set.
+    // `onMatch` runs at the end of the pattern, with every capture set.
     private def matchStringParts[F[_]: Monad: Defer, A](
         arg: CheapExpr[A],
         parts: List[StrPart],
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
-        ctx: Ctx[F, A]
+        ctx: Ctx[F, A],
+        onMatch: Option[F[BoolExpr[A]]]
     ): F[BoolExpr[A]] =
       Defer[F].defer(parts match {
         case Nil =>
-          Monad[F].pure(CompareLit(arg, CompareRel.Eq, emptyStringLit))
+          val atEnd = CompareLit(arg, CompareRel.Eq, emptyStringLit)
+          onMatch match {
+            case None    => Monad[F].pure(atEnd)
+            case Some(k) => k.map(atEnd && _)
+          }
         case StrPart.LitStr(expect) :: tail =>
           withSomeTuple2(
             call2(ctx.from, partitionStringName, arg, Literal(Lit.Str(expect))),
             ctx
           ) { (left, right) =>
-            matchStringParts(right, tail, bindTargets, nextBind, ctx).map {
+            matchStringParts(right, tail, bindTargets, nextBind, ctx, onMatch).map {
               rest =>
                 CompareLit(left, CompareRel.Eq, emptyStringLit) && rest
             }
@@ -5079,12 +5097,12 @@ object Matchless {
               call1(ctx.from, tailOrEmptyStringName, arg),
               ctx.newConst
             ) { rest =>
-              matchStringParts(rest, tail, bindTargets, nextBindIdx, ctx)
+              matchStringParts(rest, tail, bindTargets, nextBindIdx, ctx, onMatch)
             }
           } else {
             withSomeTuple2(call1(ctx.from, unconsStringName, arg), ctx) {
               (head, rest) =>
-                matchStringParts(rest, tail, bindTargets, nextBindIdx, ctx).map {
+                matchStringParts(rest, tail, bindTargets, nextBindIdx, ctx, onMatch).map {
                   next =>
                     if (charPart.capture)
                       SetMut(bindAt(bindTargets, nextBind), head) && next
@@ -5095,9 +5113,13 @@ object Matchless {
         case (glob: StrPart.Glob) :: tail =>
           tail match {
             case Nil =>
-              if (glob.capture)
-                Monad[F].pure(SetMut(bindAt(bindTargets, nextBind), arg))
-              else Monad[F].pure(TrueConst)
+              val bindRest: BoolExpr[A] =
+                if (glob.capture) SetMut(bindAt(bindTargets, nextBind), arg)
+                else TrueConst
+              onMatch match {
+                case None    => Monad[F].pure(bindRest)
+                case Some(k) => k.map(bindRest && _)
+              }
             case (_: StrPart.CharPart) :: _ =>
               searchStringWithCharRest(
                 arg,
@@ -5105,6 +5127,7 @@ object Matchless {
                 bindTargets,
                 nextBind,
                 glob.capture,
+                onMatch,
                 ctx
               )
             case StrPart.LitStr(expect) :: tail2 =>
@@ -5115,6 +5138,7 @@ object Matchless {
                 bindTargets,
                 nextBind,
                 glob.capture,
+                onMatch,
                 ctx
               )
             case (_: StrPart.Glob) :: _ =>
@@ -5132,7 +5156,7 @@ object Matchless {
         bindTargets: IndexedSeq[LocalAnonMut],
         nextBind: Int,
         mustMatch: Boolean,
-        onPureMatch: F[BoolExpr[A]],
+        onMatch: Option[F[BoolExpr[A]]],
         makeAnon: F[Long],
         from: A,
         variantOf: (PackageName, Constructor) => Option[DataRepr]
@@ -5160,21 +5184,19 @@ object Matchless {
         newMut = makeAnon.map(LocalAnonMut(_)),
         newConst = makeAnon.map(LocalAnon(_))
       )
-      buildStringSearchPlan(compactPat) match {
-        case Some(plan) =>
-          compileStringSearchPlan(
-            arg,
-            plan,
-            bindTargets,
-            nextBind,
-            onPureMatch,
-            ctx
-          )
-        case None       =>
-          for {
-            pureCheck <- matchStringParts(arg, compactPat, bindTargets, nextBind, ctx)
-            successCheck <- onPureMatch
-          } yield pureCheck && successCheck
+      onMatch match {
+        case None =>
+          buildStringSearchPlan(compactPat) match {
+            case Some(plan) =>
+              compileStringSearchPlan(arg, plan, bindTargets, nextBind, ctx)
+            case None       =>
+              matchStringParts(arg, compactPat, bindTargets, nextBind, ctx, None)
+          }
+        case Some(_) =>
+          // The search plan stops a segment's search at the first candidate
+          // the rest of the plan matches, which is only right when nothing
+          // reads the captures. matchStringParts backtracks into every glob.
+          matchStringParts(arg, compactPat, bindTargets, nextBind, ctx, onMatch)
       }
     }
   }
@@ -5416,18 +5438,6 @@ object Matchless {
         candidateGuard: CandidateGuard
     ): F[BoolExpr[B]] =
       candidateGuard(binds).map(cond && _)
-
-    def applyOptionalCandidateGuard(
-        cond: BoolExpr[B],
-        binds: List[(Bindable, Expr[B])],
-        candidateGuard: Option[CandidateGuard]
-    ): F[BoolExpr[B]] =
-      candidateGuard match {
-        case Some(guardFn) =>
-          applyCandidateGuard(cond, binds, guardFn)
-        case None          =>
-          Monad[F].pure(cond)
-      }
 
     def applyCandidateGuardToUnionMatch(
         um: UnionMatch,
@@ -6715,7 +6725,6 @@ object Matchless {
         leadMut: LocalAnonMut,
         exactCheck: BoolExpr[B],
         pureCheck: BoolExpr[B],
-        onPureMatch: BoolExpr[B],
         leftAcc: Option[LocalAnonMut]
     ): F[BoolExpr[B]] =
       (
@@ -6727,15 +6736,9 @@ object Matchless {
         val effect =
           If(
             exactCheck,
-            If(
-              pureCheck,
-              If(
-                onPureMatch,
-                matchedExpr(state),
-                continueExpr(state, itemMuts, leadMut, leftAcc)
-              ),
-              stopFailExpr(state)
-            ),
+            // the rest starts with a glob, so if it misses here it misses
+            // at every later position too
+            If(pureCheck, matchedExpr(state), stopFailExpr(state)),
             continueExpr(state, itemMuts, leadMut, leftAcc)
           )
         val searchLoop =
@@ -6762,7 +6765,7 @@ object Matchless {
         leftGlob: Pattern.ListPart.Glob,
         middleItems: NonEmptyList[Pat],
         rightGlob: Pattern.ListPart.Glob,
-        candidateGuard: Option[CandidateGuard]
+        onMatch: Option[CandidateGuard]
     ): F[UnionMatch] = {
       val leftF = prepareLeftGlob(leftGlob)
       (
@@ -6794,22 +6797,21 @@ object Matchless {
                 }
               val allBinds = leftBind.toList ::: binds ::: rightBind
 
-              applyOptionalCandidateGuard(
-                expr,
-                allBinds,
-                candidateGuard
-              ).flatMap {
-                searchCheck =>
+              // the window is checked at each position in turn, so a
+              // continuation that fails moves the window on
+              onMatch
+                .fold(Monad[F].pure(expr))(_(allBinds).map(expr && _))
+                .flatMap { check =>
                   searchFixedListWindow(
                     arg,
                     itemMuts,
                     leadMut,
-                    searchCheck,
+                    check,
                     optAnonLeft.map(_._1)
                   ).map { search =>
                     (letTail, search, allBinds)
                   }
-              }
+                }
             }
           }
       }
@@ -6882,8 +6884,7 @@ object Matchless {
     def compileLeadingListSearchSegment(
         arg: CheapExpr[B],
         segment: ListSearchSegment,
-        restPlan: ListSearchPlan,
-        onPureMatch: List[(Bindable, Expr[B])] => F[BoolExpr[B]]
+        restPlan: ListSearchPlan
     ): F[UnionMatch] = {
       val leftF = prepareLeftGlob(segment.glob)
       (
@@ -6919,18 +6920,15 @@ object Matchless {
                     }
                   val allBinds = leftBind.toList ::: exactBinds ::: restBinds
 
-                  onPureMatch(allBinds).flatMap { successCheck =>
-                    searchFixedListWindowEarlyStop(
-                      arg,
-                      itemMuts,
-                      leadMut,
-                      exactExpr,
-                      restExpr,
-                      successCheck,
-                      optAnonLeft.map(_._1)
-                    ).map { search =>
-                      (letTail, search, allBinds)
-                    }
+                  searchFixedListWindowEarlyStop(
+                    arg,
+                    itemMuts,
+                    leadMut,
+                    exactExpr,
+                    restExpr,
+                    optAnonLeft.map(_._1)
+                  ).map { search =>
+                    (letTail, search, allBinds)
                   }
               }
           }
@@ -6949,36 +6947,9 @@ object Matchless {
           compileLeadingListSearchSegment(
             arg,
             segment,
-            ListSearchPlan(NonEmptyList(next, tail), plan.trailingGlob),
-            _ => Monad[F].pure(TrueConst)
+            ListSearchPlan(NonEmptyList(next, tail), plan.trailingGlob)
           )
       })
-
-    def compileListSearchPlan(
-        arg: CheapExpr[B],
-        plan: ListSearchPlan,
-        candidateGuard: Option[CandidateGuard]
-    ): F[UnionMatch] =
-      candidateGuard match {
-        case None =>
-          compilePureListSearchPlan(arg, plan)
-        case Some(guardFn) =>
-          plan.segments match {
-            case NonEmptyList(segment, tail) =>
-              // The sole caller only reaches compileListSearchPlan after both
-              // exactMiddleItems(right) and exactTrailingItems(right) fail.
-              // That guarantees there is at least one interior glob after the
-              // initial exact run, so a guarded plan here always has at least
-              // two exact segments.
-              val tailNel = NonEmptyList.fromListUnsafe(tail)
-              compileLeadingListSearchSegment(
-                arg,
-                segment,
-                ListSearchPlan(tailNel, plan.trailingGlob),
-                guardFn(_)
-              )
-          }
-      }
 
     case class InlinedStructRoot(fields: Vector[CheapExpr[B]]) {
       def toExpr: Expr[B] =
@@ -7069,7 +7040,9 @@ object Matchless {
       def finish(result: F[UnionMatch]): F[UnionMatch] =
         result.flatMap(applyCandidateGuardToUnionMatch(_, candidateGuard))
 
-      pat match {
+      if (needsBacktracking(pat, candidateGuard.isDefined))
+        backtrackingMatch(arg, pat, rootInlined, candidateGuard, _ => true)
+      else pat match {
         case Pattern.WildCard =>
           // this is a total pattern
           finish(Monad[F].pure(wildMatch))
@@ -7117,15 +7090,13 @@ object Matchless {
                   makeAnon.map(LocalAnonMut(_)).map((b, _))
                 }
                 ms = binds.map(_._2)
-                onPureMatch =
-                  applyOptionalCandidateGuard(TrueConst, binds, candidateGuard)
                 cond <- StringMatcher(
                   arg,
                   pat,
                   ms.toIndexedSeq,
                   0,
                   mustMatch,
-                  onPureMatch,
+                  candidateGuard.map(_(binds)),
                   makeAnon,
                   from,
                   variantOf
@@ -7142,23 +7113,13 @@ object Matchless {
                 ) =>
               exactMiddleItems(right) match {
                 case Some((middleItems, rightGlob)) =>
-                  exactMiddleListSearch(
-                    arg,
-                    glob,
-                    middleItems,
-                    rightGlob,
-                    candidateGuard
-                  )
+                  finish(exactMiddleListSearch(arg, glob, middleItems, rightGlob, None))
                 case None =>
                   exactTrailingItems(right) match {
                     case Some(exactItems) =>
                       finish(exactTrailingListSearch(arg, glob, exactItems))
                     case None             =>
-                      compileListSearchPlan(
-                        arg,
-                        buildListSearchPlan(glob, right),
-                        candidateGuard
-                      )
+                      finish(compilePureListSearchPlan(arg, buildListSearchPlan(glob, right)))
                   }
               }
             case Left(
@@ -7379,6 +7340,335 @@ object Matchless {
               }
             }
             .flatMap(applyCandidateGuardToUnionMatch(_, candidateGuard))
+      }
+    }
+
+    // Whether doesMatch lowers `pat` with backtrackingMatch: a guard on a
+    // pattern with more than one match must be able to reject one and try
+    // the next, and so must the arms of a union in a list search (below).
+    def needsBacktracking(pat: Pat, guarded: Boolean): Boolean =
+      if (guarded) pat.hasChoice
+      else hasUnionInListSearch(pat)
+
+    // A list search with two or more globs tries each position of its items
+    // before the arms of a union in them: `[*pre, (2 | 1), *_]` on [1, 2]
+    // binds pre = []. The window searches above try one arm combination at
+    // all positions before the next, so such a pattern backtracks instead.
+    def hasUnionInListSearch(p: Pat): Boolean =
+      p match {
+        case Pattern.Union(h, t)             => (h :: t).exists(hasUnionInListSearch)
+        case Pattern.Named(_, inner)         => hasUnionInListSearch(inner)
+        case Pattern.Annotation(inner, _)    => hasUnionInListSearch(inner)
+        case Pattern.PositionalStruct(_, ps) => ps.exists(hasUnionInListSearch)
+        case Pattern.ListPat(parts)          =>
+          val items = parts.collect { case Pattern.ListPart.Item(item) => item }
+          val globs = parts.count {
+            case _: Pattern.ListPart.Glob => true
+            case Pattern.ListPart.Item(_) => false
+          }
+          ((globs > 1) && items.exists(_.hasUnion)) ||
+          items.exists(hasUnionInListSearch)
+        case Pattern.WildCard | Pattern.Literal(_) | Pattern.Var(_) |
+            Pattern.StrPat(_) =>
+          false
+      }
+
+    // Match `pat` by backtracking (see doesMatchK): one alternative whose
+    // condition is true for the first match, in Bosatsu's order, that the
+    // guard accepts, with the names `keep` selects in mutable locals set to
+    // that match's values. The guard sees every name.
+    def backtrackingMatch(
+        arg: CheapExpr[B],
+        pat: Pat,
+        rootInlined: Option[InlinedStructRoot],
+        candidateGuard: Option[CandidateGuard],
+        keep: Bindable => Boolean
+    ): F[UnionMatch] =
+      pat.names
+        .filter(keep)
+        .traverse(name => makeAnon.map(id => (name, LocalAnonMut(id))))
+        .flatMap { binderMuts =>
+          val mutByName = binderMuts.toMap
+          doesMatchK(
+            arg,
+            pat,
+            rootInlined,
+            { binds =>
+              // the guard reads only the binds it needs, and only an
+              // accepted match pays for the rest
+              val setBinders =
+                binds.foldRight(TrueConst: BoolExpr[B]) { case ((name, expr), acc) =>
+                  mutByName.get(name) match {
+                    case Some(mut) => SetMut(mut, expr) && acc
+                    case None      => acc
+                  }
+                }
+              candidateGuard match {
+                case Some(guardFn) => guardFn(binds).map(_ && setBinders)
+                case None          => Monad[F].pure(setBinders)
+              }
+            }
+          ).map { cond =>
+            NonEmptyList.one(
+              (
+                binderMuts.map(_._2),
+                cond,
+                binderMuts.map { case (name, mut) => (name, mut: Expr[B]) }
+              )
+            )
+          }
+        }
+
+    // True when some match of `pat` against `arg` makes `onMatch` true for
+    // that match's bindings, trying matches in Bosatsu's order and stopping
+    // at the first that does. A list search tries each split of its leading
+    // glob, shortest first, a string search each decomposition, left-biased,
+    // a union each arm in turn, and a struct varies its last field fastest.
+    // So when `onMatch` checks a guard, a failed guard moves on to the next
+    // match, as in `xs matches [*_, x, *_] if pred(x)`.
+    //
+    // `onMatch` is evaluated once per path through the pattern: once per arm
+    // of each union, and once per field combination of those.
+    def doesMatchK(
+        arg: CheapExpr[B],
+        pat: Pat,
+        rootInlined: Option[InlinedStructRoot],
+        onMatch: List[(Bindable, Expr[B])] => F[BoolExpr[B]]
+    ): F[BoolExpr[B]] = Defer[F].defer {
+      def fieldsK(
+          fields: List[(CheapExpr[B], Pat)],
+          acc: List[(Bindable, Expr[B])]
+      ): F[BoolExpr[B]] =
+        fields match {
+          case Nil              => onMatch(acc)
+          case (fld, p) :: rest =>
+            doesMatchK(fld, p, None, binds => fieldsK(rest, acc ::: binds))
+        }
+
+      def firstOf(conds: NonEmptyList[BoolExpr[B]]): F[BoolExpr[B]] =
+        conds match {
+          case NonEmptyList(one, Nil) => Monad[F].pure(one)
+          case _                      =>
+            val tried =
+              conds.init.foldRight(boolExprToExpr(conds.last)) { (cond, rest) =>
+                If(cond, TrueExpr, rest)
+              }
+            makeAnon.map { tmp =>
+              val res = LocalAnon(tmp)
+              LetBool(Left(res), tried, isTrueExpr(res))
+            }
+        }
+
+      // Try the rest of a list search at each split of its leading glob,
+      // shortest first.
+      def searchEverySplit(
+          glob: Pattern.ListPart.Glob,
+          right: NonEmptyList[Pattern.ListPart[Pat]]
+      ): F[BoolExpr[B]] =
+        (
+          prepareLeftGlob(glob),
+          makeAnon.map(LocalAnonMut(_)),
+          makeAnon.map(LocalAnonMut(_)),
+          makeAnon.map(LocalAnonMut(_)),
+          makeAnon.map(LocalAnon(_))
+        ).tupled.flatMap { case (leftAcc, current, runMut, resMut, loopRes) =>
+          val leftBind =
+            leftAcc.toList.map { case (acc, ln) =>
+              (ln, applyArgs(reverseFn(from), NonEmptyList.one(acc)))
+            }
+          val onHit =
+            setAll((runMut, FalseExpr) :: (resMut, TrueExpr) :: Nil, UnitExpr)
+          val stop = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
+          // move one item from the rest into the glob; `current` is
+          // known to be non-empty
+          val advance =
+            setAll(
+              leftAcc.toList.map { case (acc, _) =>
+                (acc, ListExpr.cons(ListExpr.head(current), acc))
+              } ::: ((current, ListExpr.tail(current)) :: Nil),
+              UnitExpr
+            )
+          val effectF: F[Expr[B]] =
+            right match {
+              case NonEmptyList(Pattern.ListPart.Item(first), restParts) =>
+                // The rest starts with an item, so it only matches a
+                // non-empty list: one check per step covers both the
+                // rest's first item and moving on.
+                doesMatchK(
+                  ListExpr.head(current),
+                  first,
+                  None,
+                  firstBinds =>
+                    doesMatchK(
+                      ListExpr.tail(current),
+                      Pattern.ListPat(restParts),
+                      None,
+                      restBinds => onMatch(leftBind ::: firstBinds ::: restBinds)
+                    )
+                ).map { restCheck =>
+                  If(ListExpr.notNil(current), If(restCheck, onHit, advance), stop)
+                }
+              case _ =>
+                // adjacent globs, which normalization merges
+                // $COVERAGE-OFF$
+                doesMatchK(
+                  current,
+                  Pattern.ListPat(right.toList),
+                  None,
+                  binds => onMatch(leftBind ::: binds)
+                ).map { restCheck =>
+                  If(restCheck, onHit, If(ListExpr.notNil(current), advance, stop))
+                }
+              // $COVERAGE-ON$
+            }
+          effectF.map { effect =>
+            val initSets =
+              (runMut, TrueExpr) ::
+                (resMut, FalseExpr) ::
+                (current, arg) ::
+                leftAcc.toList.map { case (acc, _) => (acc, ListExpr.Nil) }
+            val searchLoop =
+              setAll(initSets, WhileExpr(isTrueExpr(runMut), effect, resMut))
+            LetMutBool(
+              runMut :: resMut :: current :: leftAcc.toList.map(_._1),
+              LetBool(Left(loopRes), searchLoop, isTrueExpr(loopRes))
+            )
+          }
+        }
+
+      pat match {
+        case _ if !pat.hasChoice =>
+          // at most one match, which doesMatch finds
+          doesMatch(arg, pat, false, rootInlined, None).flatMap { alts =>
+            alts
+              .traverse { case (preLets, cond, binds) =>
+                onMatch(binds).map(k => LetMutBool(preLets, cond && k))
+              }
+              .flatMap(firstOf)
+          }
+        case Pattern.Annotation(inner, _) =>
+          doesMatchK(arg, inner, rootInlined, onMatch)
+        case Pattern.Named(name, inner) =>
+          val whole = bindOccurrenceValue(arg, rootInlined)
+          doesMatchK(arg, inner, rootInlined, binds => onMatch((name, whole) :: binds))
+        case Pattern.Union(h, t) =>
+          NonEmptyList(h, t.toList)
+            .traverse(doesMatchK(arg, _, rootInlined, onMatch))
+            .flatMap(firstOf)
+        case Pattern.PositionalStruct(rc, params) =>
+          rc.repr match {
+            case DataRepr.Struct(size) =>
+              fieldsK(
+                params.zipWithIndex.map { case (p, idx) =>
+                  (projectStructOccurrence(arg, idx, size, rootInlined), p)
+                },
+                Nil
+              )
+            case DataRepr.NewType =>
+              fieldsK(
+                params.map(p => (projectStructOccurrence(arg, 0, 1, rootInlined), p)),
+                Nil
+              )
+            case DataRepr.Enum(vidx, size, famArities) =>
+              fieldsK(
+                params.zipWithIndex.map { case (p, idx) =>
+                  (GetEnumElement(arg, vidx, idx, size), p)
+                },
+                Nil
+              ).map(CheckVariant(arg, vidx, size, famArities) && _)
+            case DataRepr.ZeroNat =>
+              onMatch(Nil).map(EqualsNat(arg, DataRepr.ZeroNat) && _)
+            case DataRepr.SuccNat =>
+              params match {
+                case single :: Nil =>
+                  makeAnon.flatMap { nm =>
+                    val prev = LocalAnon(nm)
+                    doesMatchK(prev, single, None, onMatch).map { inner =>
+                      EqualsNat(arg, DataRepr.SuccNat) &&
+                      LetBool(Left(prev), PrevNat(arg), inner)
+                    }
+                  }
+                case other =>
+                  // resolveCons has checked that SuccNat has one param
+                  // $COVERAGE-OFF$
+                  throw new IllegalStateException(
+                    s"expected typechecked Nat to only have one param, found: $other in $pat"
+                  )
+                // $COVERAGE-ON$
+              }
+          }
+        case strPat @ Pattern.StrPat(items) =>
+          strPat.simplify match {
+            case Some(simpler) =>
+              doesMatchK(arg, simpler, rootInlined, onMatch)
+            case None =>
+              val names = items.toList.collect {
+                case Pattern.StrPart.NamedStr(n)  => n
+                case Pattern.StrPart.NamedChar(n) => n
+              }
+              val parts = items.toList.map {
+                case Pattern.StrPart.NamedStr(_)  => StrPart.IndexStr
+                case Pattern.StrPart.NamedChar(_) => StrPart.IndexChar
+                case Pattern.StrPart.WildStr      => StrPart.WildStr
+                case Pattern.StrPart.WildChar     => StrPart.WildChar
+                case Pattern.StrPart.LitStr(s)    => StrPart.LitStr(s)
+              }
+              names
+                .traverse(n => makeAnon.map(id => (n, LocalAnonMut(id))))
+                .flatMap { binds =>
+                  val muts = binds.map(_._2)
+                  StringMatcher(
+                    arg,
+                    parts,
+                    muts.toIndexedSeq,
+                    0,
+                    false,
+                    Some(onMatch(binds)),
+                    makeAnon,
+                    from,
+                    variantOf
+                  ).map(LetMutBool(muts, _))
+                }
+          }
+        case lp @ Pattern.ListPat(_) =>
+          Pattern.ListPat.toPositionalStruct(lp, emptyListCons, nonEmptyListCons) match {
+            case Right(p) =>
+              doesMatchK(arg, p, None, onMatch)
+            case Left((glob, right)) =>
+              def fixed(items: NonEmptyList[Pat]): Boolean =
+                !items.exists(_.hasChoice)
+
+              (exactTrailingItems(right), exactMiddleItems(right)) match {
+                case (Some(items), _) if fixed(items) =>
+                  // `[*init, items...]` with fixed items has one match at most
+                  doesMatch(arg, lp, false, None, None).flatMap { alts =>
+                    alts
+                      .traverse { case (preLets, cond, binds) =>
+                        onMatch(binds).map(k => LetMutBool(preLets, cond && k))
+                      }
+                      .flatMap(firstOf)
+                  }
+                case (_, Some((items, rightGlob))) if fixed(items) =>
+                  // `[*l, items..., *r]`: a window of fixed items has one
+                  // match at each position, and the window search tries
+                  // every position
+                  exactMiddleListSearch(arg, glob, items, rightGlob, Some(onMatch))
+                    .flatMap { alts =>
+                      alts
+                        .traverse { case (preLets, cond, _) =>
+                          Monad[F].pure(LetMutBool(preLets, cond))
+                        }
+                        .flatMap(firstOf)
+                    }
+                case _ =>
+                  searchEverySplit(glob, right)
+              }
+          }
+        case Pattern.WildCard | Pattern.Literal(_) | Pattern.Var(_) =>
+          // these have no choice, the first case covers them
+          // $COVERAGE-OFF$
+          throw new IllegalStateException(s"unexpected choice-free pattern: $pat")
+        // $COVERAGE-ON$
       }
     }
 
@@ -8176,24 +8466,18 @@ object Matchless {
         }
       }
 
+    // True when one of `matches` matches (their conditions hold the inner
+    // guard), with the names it binds stored in `binderMutByName`.
     def scopedGuardUnionMatchToExpr(
         matches: UnionMatch,
-        binderMutByName: Map[Bindable, LocalAnonMut],
-        innerGuardBool: Option[BoolExpr[B]]
+        binderMutByName: Map[Bindable, LocalAnonMut]
     ): Expr[B] = {
       def onSuccess(innerBinds: List[(Bindable, Expr[B])]): Expr[B] = {
         val bindUpdates =
           innerBinds.flatMap { case (name, expr) =>
             binderMutByName.get(name).map(_ -> expr)
           }
-        val successExpr =
-          innerGuardBool match {
-            case Some(guardCond) =>
-              If(guardCond, TrueExpr, FalseExpr)
-            case None            =>
-              TrueExpr
-          }
-        setAll(bindUpdates, successExpr)
+        setAll(bindUpdates, TrueExpr)
       }
 
       def loopMatches(
@@ -8228,8 +8512,12 @@ object Matchless {
           (outerBinds: List[(Bindable, Expr[B])]) => {
             val scopedArg =
               lets(retainReferencedBinds(argExpr, outerBinds), argExpr)
-            val innerGuardBoolF =
-              guardExpr.traverse { innerGuardExpr =>
+            // The inner guard reads the inner names from their mutable
+            // locals, so set them first. Passing it to doesMatch as the
+            // inner pattern's guard lets a failed inner guard move on to
+            // the inner pattern's next match.
+            val innerGuard: Option[CandidateGuard] =
+              guardExpr.map { innerGuardExpr => (innerBinds: List[(Bindable, Expr[B])]) =>
                 guardToBoolExpr(
                   lets(
                     retainReferencedBinds(
@@ -8238,22 +8526,23 @@ object Matchless {
                     ),
                     innerGuardExpr
                   )
-                )
+                ).map { innerGuardBool =>
+                  innerBinds.foldRight(innerGuardBool) { case ((name, expr), acc) =>
+                    binderMutByName.get(name) match {
+                      case Some(mut) => SetMut(mut, expr) && acc
+                      case None      => acc
+                    }
+                  }
+                }
               }
 
-            innerGuardBoolF.flatMap { innerGuardBool =>
-              doesMatch(argMut, pattern, false, None, None).flatMap { innerMatches =>
-                val guardExpr =
-                  setAll(
-                    (argMut, scopedArg) :: Nil,
-                    scopedGuardUnionMatchToExpr(
-                      innerMatches,
-                      binderMutByName,
-                      innerGuardBool
-                    )
-                  )
-                guardToBoolExpr(guardExpr)
-              }
+            doesMatch(argMut, pattern, false, None, innerGuard).flatMap { innerMatches =>
+              val guardExpr =
+                setAll(
+                  (argMut, scopedArg) :: Nil,
+                  scopedGuardUnionMatchToExpr(innerMatches, binderMutByName)
+                )
+              guardToBoolExpr(guardExpr)
             }
           }
 
@@ -8343,13 +8632,25 @@ object Matchless {
 
         val mustMatchPattern = branches.tail.isEmpty && head1.guard.isEmpty
         guardSetupF.flatMap { case (candidateGuard, appendScopedBinds) =>
-          doesMatch(
-            arg,
-            head1.pattern,
-            mustMatchPattern,
-            rootInlined,
-            candidateGuard
-          )
+          val matches =
+            if (needsBacktracking(head1.pattern, candidateGuard.isDefined))
+              // only the names the body reads need to outlive the match
+              backtrackingMatch(
+                arg,
+                head1.pattern,
+                rootInlined,
+                candidateGuard,
+                Expr.referencesBindable(head1.rhs, _)
+              )
+            else
+              doesMatch(
+                arg,
+                head1.pattern,
+                mustMatchPattern,
+                rootInlined,
+                candidateGuard
+              )
+          matches
             .map(appendScopedBinds)
             .flatMap(loop)
         }

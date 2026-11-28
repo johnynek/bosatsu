@@ -2170,6 +2170,38 @@ object TypedExprNormalization {
               None
           }
 
+        // Names that one value can bind to different values in the matches
+        // of `p`, because two arms of a union in it can both match. A failed
+        // guard tries the next arm, so as with a search, a guard that reads
+        // one of these can't be checked against the first match alone.
+        def overlappingUnionBindings(
+            p: Pattern[(PackageName, Constructor), Type]
+        ): Set[Bindable] =
+          p match {
+            case u @ Pattern.Union(_, _) =>
+              val arms = Pattern.flatten(u).toList
+              val overlaps =
+                arms.tails.exists {
+                  case arm :: later =>
+                    later.exists(totalityCheck.intersection(arm, _).nonEmpty)
+                  case Nil => false
+                }
+              if (overlaps) u.names.toSet
+              else arms.iterator.flatMap(overlappingUnionBindings).toSet
+            case Pattern.Named(_, inner)      => overlappingUnionBindings(inner)
+            case Pattern.Annotation(inner, _) => overlappingUnionBindings(inner)
+            case Pattern.PositionalStruct(_, ps) =>
+              ps.iterator.flatMap(overlappingUnionBindings).toSet
+            case Pattern.ListPat(parts) =>
+              parts.iterator.flatMap {
+                case Pattern.ListPart.Item(item) => overlappingUnionBindings(item)
+                case _: Pattern.ListPart.Glob    => Set.empty
+              }.toSet
+            case Pattern.WildCard | Pattern.Literal(_) | Pattern.Var(_) |
+                Pattern.StrPat(_) =>
+              Set.empty
+          }
+
         def rewriteTrailingGuardPair(
             bs: NonEmptyList[Branch[A]]
         ): Option[NonEmptyList[Branch[A]]] =
@@ -2184,10 +2216,15 @@ object TypedExprNormalization {
                 // The rewrite moves e2 under the head pattern's binders, so a
                 // name the head binds must not be free in e2: in
                 // `case y if g: e1; case _: y` the second y is the outer one.
+                // It also checks g against the first match of the head
+                // pattern only, so g must not read a name another match
+                // could bind differently.
                 case Some(g)
-                    if head.pattern.ambiguousBindings
-                      .intersect(g.freeVarsDup.toSet)
-                      .isEmpty && {
+                    if {
+                      val gFree = g.freeVarsDup.toSet
+                      head.pattern.ambiguousBindings.intersect(gFree).isEmpty &&
+                      overlappingUnionBindings(head.pattern).intersect(gFree).isEmpty
+                    } && {
                         val e2Free = e2.freeVarsDup.toSet
                         !head.pattern.names.exists(e2Free)
                       } =>
@@ -3037,6 +3074,20 @@ object TypedExprNormalization {
         }
       }
 
+      // These evaluate a guard on the first match of a branch's pattern
+      // only. When a pattern can match in several ways and the guard reads
+      // its names, a failed guard tries the next match, so leave the
+      // branch to the runtime match.
+      def guardSeesOneMatch(br: Branch[A]): Boolean =
+        br.guard match {
+          case None    => true
+          case Some(g) =>
+            !br.pattern.hasChoice || {
+              val gFree = g.freeVarsDup.toSet
+              !br.pattern.names.exists(gFree)
+            }
+        }
+
       evaluate(m.arg, scope, totalityCheck).flatMap {
         case EvalResult.Cons(p, c, args) =>
           // The Option signals we can't complete
@@ -3216,7 +3267,7 @@ object TypedExprNormalization {
                       chooseBranch(tail)
                     case (Some(pat), br) :: tail =>
                       val bodyExpr = bindConsPattern(pat, br.expr)
-                      if (br.guardBindings.nonEmpty) None
+                      if (br.guardBindings.nonEmpty || !guardSeesOneMatch(br)) None
                       else
                         br.guard match {
                           case None =>
@@ -3321,7 +3372,7 @@ object TypedExprNormalization {
                   case None =>
                     chooseBranch(tail)
                   case Some(body) =>
-                    if (br.guardBindings.nonEmpty) None
+                    if (br.guardBindings.nonEmpty || !guardSeesOneMatch(br)) None
                     else
                       br.guard match {
                         case None =>

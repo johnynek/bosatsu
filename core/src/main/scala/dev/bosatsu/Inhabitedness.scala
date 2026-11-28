@@ -836,12 +836,19 @@ object Inhabitedness {
       }
     }
 
+    // Typed expressions keep aliases as written, and a field type can name
+    // one, so every rule reads a type through this: with its aliases expanded
+    // its head is a defined type, not an alias that a rule would take for a
+    // different type (and call a pattern on it Uninhabited).
+    private def normalized(t: Type): Type =
+      env.expandAliasesDeep(t).normalize
+
     def checkType(
         t: Type,
         varState: Map[Type.Var.Bound, State],
         dataState: DataStates
     ): State = {
-      val norm = t.normalize
+      val norm = normalized(t)
 
       norm match {
         case Type.ForAll(vars, in) =>
@@ -889,8 +896,8 @@ object Inhabitedness {
     }
 
     private def definitelyDisjoint(left: Type, right: Type): Boolean = {
-      val (lroot, _) = Type.unapplyAll(left.normalize)
-      val (rroot, _) = Type.unapplyAll(right.normalize)
+      val (lroot, _) = Type.unapplyAll(normalized(left))
+      val (rroot, _) = Type.unapplyAll(normalized(right))
       (lroot, rroot) match {
         case (ltc @ Type.TyConst(_), rtc @ Type.TyConst(_)) =>
           !ltc.sameAs(rtc)
@@ -899,8 +906,8 @@ object Inhabitedness {
     }
 
     private def definitelySameHead(left: Type, right: Type): Boolean = {
-      val (lroot, _) = Type.unapplyAll(left.normalize)
-      val (rroot, _) = Type.unapplyAll(right.normalize)
+      val (lroot, _) = Type.unapplyAll(normalized(left))
+      val (rroot, _) = Type.unapplyAll(normalized(right))
       (lroot, rroot) match {
         case (ltc @ Type.TyConst(_), rtc @ Type.TyConst(_)) =>
           ltc.sameAs(rtc)
@@ -909,7 +916,7 @@ object Inhabitedness {
     }
 
     private def listElementType(t: Type): Option[Type] = {
-      val (root, args) = Type.unapplyAll(t.normalize)
+      val (root, args) = Type.unapplyAll(normalized(t))
       root match {
         case tc @ Type.TyConst(_)
             if tc.sameAs(Type.ListType) && (args.lengthCompare(1) == 0) =>
@@ -924,7 +931,7 @@ object Inhabitedness {
         varState: Map[Type.Var.Bound, State],
         dataState: DataStates
     ): State = {
-      val scrutineeNorm = scrutinee.normalize
+      val scrutineeNorm = normalized(scrutinee)
 
       scrutineeNorm match {
         case Type.ForAll(vars, in) =>

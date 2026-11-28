@@ -3789,43 +3789,49 @@ object Infer {
               leftKind: Kind,
               sigma: Type
           ): Infer[Map[Type.Var, Type]] =
-            (revArgs, sigma) match {
-              case (Nil, tpe) =>
-                for {
-                  _ <- unifyType(
-                    thisTpe,
-                    tpe,
-                    reg,
-                    sigmaRegion,
-                    Error.Direction.ExpectRight
-                  )
-                } yield Map.empty
-              case ((v0, k) :: vs, Type.TyApply(left, right)) =>
-                for {
-                  rest <- loop(vs, Kind.Cons(k, leftKind), left)
-                } yield rest.updated(v0, right)
-              case (_, t: Type.ForAll) =>
-                // we have to instantiate a rho type
-                instantiate(t)
-                  .flatMap { faRho =>
-                    loop(revArgs, leftKind, faRho)
-                  }
-              case ((v0, k) :: rest, _) =>
-                // (k -> leftKind)(k)
-                for {
-                  left <- newMetaType(Kind.Cons(k, leftKind))
-                  right <- newMetaType(k.kind)
-                  // We need to be able to to widen the sigma into a tyapply
-                  _ <- subsCheck(
-                    sigma,
-                    Type.TyApply(left, right),
-                    reg,
-                    sigmaRegion,
-                    Error.Direction.ExpectRight
-                  )
-                  nextKind = Kind.Cons(k, leftKind)
-                  rest <- loop(rest, nextKind, left)
-                } yield rest.updated(v0, right)
+            // A type alias applied to its arguments (`Box[Int]` with
+            // `type Box[a] = Option[a]`) is read as its expansion: taking
+            // the application apart first would leave the bare alias to
+            // unify with the data type.
+            GetEnv.flatMap { aliasEnv =>
+              (revArgs, aliasEnv.normalizeAliasHead(sigma)) match {
+                case (Nil, tpe) =>
+                  for {
+                    _ <- unifyType(
+                      thisTpe,
+                      tpe,
+                      reg,
+                      sigmaRegion,
+                      Error.Direction.ExpectRight
+                    )
+                  } yield Map.empty
+                case ((v0, k) :: vs, Type.TyApply(left, right)) =>
+                  for {
+                    rest <- loop(vs, Kind.Cons(k, leftKind), left)
+                  } yield rest.updated(v0, right)
+                case (_, t: Type.ForAll) =>
+                  // we have to instantiate a rho type
+                  instantiate(t)
+                    .flatMap { faRho =>
+                      loop(revArgs, leftKind, faRho)
+                    }
+                case ((v0, k) :: rest, _) =>
+                  // (k -> leftKind)(k)
+                  for {
+                    left <- newMetaType(Kind.Cons(k, leftKind))
+                    right <- newMetaType(k.kind)
+                    // We need to be able to to widen the sigma into a tyapply
+                    _ <- subsCheck(
+                      sigma,
+                      Type.TyApply(left, right),
+                      reg,
+                      sigmaRegion,
+                      Error.Direction.ExpectRight
+                    )
+                    nextKind = Kind.Cons(k, leftKind)
+                    rest <- loop(rest, nextKind, left)
+                  } yield rest.updated(v0, right)
+              }
             }
           val revArgs = args.reverse
           // for a covariant type, forall a. t[a] == t[forall a. a], so we push

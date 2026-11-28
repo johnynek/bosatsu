@@ -4989,4 +4989,198 @@ main = match Box(q(0)):
       Tuple(Tuple(VInt(1), Str("s")), VInt(3), VInt(4))
     )
   }
+
+  test("a match on an exported type alias still needs all its branches") {
+    // Inhabitedness saw the alias's TyConst unexpanded and called the
+    // missing None branch uninhabited
+    evalFail(List("""
+package Hunt/Lib
+export MaybeInt
+type MaybeInt = Option[Int]
+""", """
+package Hunt/Use
+from Hunt/Lib import MaybeInt
+
+def f(x: MaybeInt) -> Int:
+  match x:
+    case Some(y): y
+
+main = f(None)
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+  }
+
+  test("a parametric alias in an enum field matches its expansion's constructors") {
+    evalBothPipelines(
+      """
+type Box[a] = Option[a]
+enum E: A(b: Box[Int]), B
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(i)): i
+    case A(None): 0
+    case B: -1
+
+main = (f(A(Some(3))), f(A(None)), f(B))
+""",
+      Tuple(VInt(3), VInt(0), VInt(-1))
+    )
+  }
+
+  test("a failed guard keeps every glob of a string search going") {
+    evalBothPipelines(
+      """
+def b(x: Bool) -> String: "T" if x else "F"
+
+def leading(s: String) -> Bool:
+  s matches "${a}-${_}=${_}" if eq_String(a, "k")
+
+def one_segment(s: String) -> Bool:
+  s matches "${_}-${y}" if eq_String(y, "c")
+
+def one_char(s: String) -> Bool:
+  s matches "${_}$.{c}${_}" if eq_Char(c, .'b')
+
+def left_biased(s: String) -> String:
+  match s:
+    case "${a}-${_}=${z}" if eq_String(z, "2"): a
+    case _: "none"
+
+main = (
+  b(leading("k-v=1")),
+  b(one_segment("a-b-c")),
+  b(one_char("abc")),
+  left_biased("k-v=1-w=2"),
+  b(leading("x-v=1")),
+)
+""",
+      Tuple(Str("T"), Str("T"), Str("T"), Str("k"), Str("F"))
+    )
+  }
+
+  test("a failed guard keeps every glob of a list search going") {
+    evalBothPipelines(
+      """
+def b(x: Bool) -> String: "T" if x else "F"
+
+def after_head(xs: List[Int]) -> Bool:
+  xs matches [_, *_, y, *_] if y.eq_Int(1)
+
+def after_item(xs: List[Int]) -> Bool:
+  xs matches [*_, 5, *_, y, *_] if y.eq_Int(1)
+
+def in_tuple(xs: List[Int]) -> Bool:
+  (0, xs) matches (_, [*_, x, *_]) if x.eq_Int(2)
+
+def in_as(xs: List[Int]) -> Bool:
+  xs matches ([*_, x, *_] as ys) if ys.length_List().eq_Int(x.add(1))
+
+def in_some(xs: List[Int]) -> Bool:
+  Some(xs) matches Some([*_, x, *_]) if x.eq_Int(2)
+
+def inner_matches(p: (Int, List[Int])) -> Int:
+  match p:
+    case (_, xs) if xs matches [*_, x, *_] if x.eq_Int(3): 1
+    case _: 0
+
+main = (
+  b(after_head([2, 3, 1])),
+  b(after_item([5, 3, 1])),
+  b(in_tuple([1, 2, 3])),
+  b(in_as([1, 2, 3])),
+  b(in_some([1, 2, 3])),
+  inner_matches((0, [1, 2, 3])),
+  b(after_item([1, 5, 3])),
+)
+""",
+      Tuple(Str("T"), Str("T"), Str("T"), Str("T"), Str("T"), VInt(1), Str("F"))
+    )
+  }
+
+  test("a list search tries each position before a union's arms") {
+    evalBothPipelines(
+      """
+def before(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*pre, (2 | 1), *_]: pre
+    case _: [99]
+
+def before_named(xs: List[Int]) -> (List[Int], Int):
+  match xs:
+    case [*pre, ((2 as x) | (1 as x)), *_, 3]: (pre, x)
+    case _: ([99], 0)
+
+main = (before([1, 2]), before_named([1, 2, 3]))
+""",
+      Tuple(VList.VNil, Tuple(VList.VNil, VInt(1)))
+    )
+  }
+
+  test("a guard that fails on a union's first arm tries the later arms") {
+    // a union is tried arm by arm, and a failed guard moves on to the next
+    // arm that matches, in every shape of the match around it
+    evalBothPipelines(
+      """
+def wild(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case _: "none"
+
+def middle(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case (None, None): "nn"
+    case _: "none"
+
+def named_fallback(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case q: "nn" if q matches (None, None) else "none"
+
+def total_arm(v: (Int, Int)) -> String:
+  match v:
+    case ((x, _) | (_, x)) if x.eq_Int(2): "U"
+    case _: "none"
+
+def nested(v: ((Option[Int], Option[Int]), Int)) -> String:
+  match v:
+    case (((Some(x), _) | (_, Some(x))), _) if x.eq_Int(2): "U"
+    case _: "none"
+
+v = (Some(1), Some(2))
+
+main = (wild(v), middle(v), named_fallback(v), total_arm((1, 2)), nested((v, 0)), wild((Some(1), None)))
+""",
+      Tuple(Str("U"), Str("U"), Str("U"), Str("U"), Str("U"), Str("none"))
+    )
+  }
+
+  test("evaluating a guarded match on a known value tries every match") {
+    // the scrutinees are literals, so normalization can pick the branch
+    evalBothPipelines(
+      """
+d1 = match "a-b-c":
+  case "${_}-${y}" if y matches "c": 1
+  case "zz": 2
+  case _: 3
+
+d2 = match "ab":
+  case ("${x}b" | "a${x}") if x matches "b": 1
+  case "zz": 2
+  case _: 0
+
+d3 = match ((Some(1), Some(2)), 0):
+  case (((Some(x), _) | (_, Some(x))), _) if x matches 2: 1
+  case _: 0
+
+d4 = match [1, 2, 3]:
+  case [*_, x, *_] if x matches 3: 1
+  case [5]: 2
+  case _: 0
+
+main = (d1, d2, d3, d4)
+""",
+      Tuple(VInt(1), VInt(1), VInt(1), VInt(1))
+    )
+  }
 }
