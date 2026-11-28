@@ -2091,6 +2091,130 @@ class TypeTest extends munit.ScalaCheckSuite {
     assert(inst.toFrees.isEmpty)
   }
 
+  private def instantiateParsed(
+      fromStr: String,
+      toVars: Map[Type.Var.Bound, Kind],
+      toStr: String,
+      env: Map[Type.Var.Bound, Kind]
+  ): Option[Type.Instantiation] = {
+    val (fas, fromIn) = Type.liftUniversals(parse(fromStr))
+    Type.instantiate(fas.toMap, fromIn, toVars, parse(toStr), env)
+  }
+
+  test("instantiate substitutes solved left vars before comparing by name") {
+    // the left `a` is solved to String, so it can't match the right binder `a`
+    assertEquals(
+      instantiateParsed(
+        "forall a. a -> T::Box[exists b. (a, b)]",
+        Map.empty,
+        "forall a. Bosatsu/Predef::String -> T::Box[exists b. (a, b)]",
+        Map.empty
+      ),
+      None
+    )
+    // renaming the right binders gives the same answer
+    assertEquals(
+      instantiateParsed(
+        "forall a. a -> T::Box[exists b. (a, b)]",
+        Map.empty,
+        "forall q. Bosatsu/Predef::String -> T::Box[exists r. (q, r)]",
+        Map.empty
+      ),
+      None
+    )
+    // and the solved var is substituted, so this one matches
+    val inst = instantiateParsed(
+      "forall a. a -> T::Box[exists b. (a, b)]",
+      Map.empty,
+      "Bosatsu/Predef::String -> T::Box[exists b. (Bosatsu/Predef::String, b)]",
+      Map.empty
+    )
+    assertEquals(
+      inst.map(_.subs.iterator.map { case (b, (_, t)) => (b, t) }.toMap),
+      Some(Map(Type.Var.Bound("a") -> parse("Bosatsu/Predef::String")))
+    )
+  }
+
+  test("instantiate lets a nested left forall match a right name") {
+    // instantiating the left `forall a` at the `a` in scope is fine
+    assert(
+      instantiateParsed(
+        "T::Box[forall a. T::Box[exists b. (a, b)]]",
+        Map.empty,
+        "T::Box[T::Box[exists b. (a, b)]]",
+        Map(Type.Var.Bound("a") -> Kind.Type)
+      ).nonEmpty
+    )
+  }
+
+  test("instantiate keeps a right binder from capturing a free name of `to`") {
+    // the left function returns the type it was given, but the right one
+    // has to return a Box for every `a`, not just the outer `a`
+    assertEquals(
+      instantiateParsed(
+        "T::Wrap[forall a. T::Box[exists b. (a, b)] -> T::Box[exists b. (a, b)]]",
+        Map.empty,
+        "T::Wrap[T::Box[exists b. (a, b)] -> (forall a. T::Box[exists b. (a, b)])]",
+        Map.empty
+      ),
+      None
+    )
+  }
+
+  test("instantiate: an inner right forall shadows a right existential") {
+    val x = Type.Var.Bound("x")
+    // Box[forall x. Box[x]] holds a Box of every type, not a Box[String]
+    assertEquals(
+      instantiateParsed(
+        "T::Box[T::Box[Bosatsu/Predef::String]]",
+        Map(x -> Kind.Type),
+        "T::Box[forall x. T::Box[x]]",
+        Map.empty
+      ),
+      None
+    )
+    // without the shadowing forall, x is the existential and solves
+    val inst = instantiateParsed(
+      "T::Box[T::Box[Bosatsu/Predef::String]]",
+      Map(x -> Kind.Type),
+      "T::Box[T::Box[x]]",
+      Map.empty
+    )
+    assertEquals(
+      inst.map(_.toSubs.iterator.map { case (b, (_, t)) => (b, t) }.toMap),
+      Some(Map(x -> parse("Bosatsu/Predef::String")))
+    )
+  }
+
+  test("instantiate keeps a left var and a right existential of the same name apart") {
+    val a = Type.Var.Bound("a")
+    val c = Type.Var.Bound("c")
+    // the right existential `a` is solved to the left `T::Box[a]`, and the
+    // left `c` to the right existential: so c is T::Box[a], with the left `a`
+    val inst = instantiateParsed(
+      "forall a, c. (T::Box[a], c)",
+      Map(a -> Kind.Type),
+      "(a, a)",
+      Map.empty
+    )
+    assertEquals(
+      inst.map(i =>
+        (
+          i.frees.iterator.map { case (b, (_, b1)) => (b, b1) }.toMap,
+          i.subs.iterator.map { case (b, (_, t)) => (b, t) }.toMap,
+          i.toSubs.iterator.map { case (b, (_, t)) => (b, t) }.toMap
+        )
+      ),
+      Some(
+        (
+          Map(a -> a),
+          Map(c -> parse("T::Box[a]")),
+          Map(a -> parse("T::Box[a]"))
+        )
+      )
+    )
+  }
+
   test("ForAll.unshadow is a no-op without collisions") {
     val genForAll =
       Gen.choose(1, 3).flatMap(d => NTypeGen.genForAll(d, Some(NTypeGen.genConst)))

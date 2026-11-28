@@ -1515,9 +1515,9 @@ main: exists b. Tup[b, Arg] = pairWithArg(Arg)
     )
   }
 
-  test("applyViaInst can solve rhs existential args when fully determined") {
-    parseProgram(
-      """#
+  test("an application does not choose an argument's existential") {
+    // x hides the type of its first field, so it might not be Out
+    parseProgramIllTyped("""#
 struct Out
 struct Pair(a, b)
 
@@ -1527,8 +1527,205 @@ def consume[a](p: Pair[Out, a]) -> Out:
 
 x: exists e. Pair[e, Out] = Pair(Out, Out)
 main = consume(x)
+""")
+
+    parseProgramIllTyped("""#
+def use_int(i: Int, _: b) -> Int: i
+x: exists a. a = "s"
+main = use_int(x, 1)
+""")
+
+    // accepting this would give coerce: forall a, b. a -> b
+    parseProgramIllTyped("""#
+def fst2(y: b, _: c) -> b: y
+def coerce_with(g: forall c. (b, c) -> b, v: a) -> b:
+  x: exists z. z = v
+  g(x, 1)
+def coerce(v: a) -> b: coerce_with(fst2, v)
+""")
+  }
+
+  test("an application accepts args whose existentials it leaves hidden") {
+    parseProgram(
+      """#
+def use_int(i: Int, _: b) -> Int: i
+main = use_int(1, 1)
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+def use_int(i: Int, _: b) -> Int: i
+x: exists a. a = "s"
+main = use_int(1, x)
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+struct Out
+struct Pair(a, b)
+
+def consume[a](p: Pair[Out, a]) -> Out:
+  Pair(out, _) = p
+  out
+
+x: exists e. Pair[Out, e] = Pair(Out, Out)
+main = consume(x)
 """,
       "Out"
+    )
+
+    parseProgram(
+      """#
+def fst2(y: b, _: c) -> b: y
+def keep(g: forall c. (b, c) -> b, v: b) -> b:
+  x: exists z. z = v
+  g(v, x)
+main = keep(fst2, 1)
+""",
+      "Int"
+    )
+  }
+
+  test("an application checks the kinds of the type parameters it solves") {
+    // List is covariant, so it can't be the phantom f
+    parseProgramIllTyped("""#
+def ph[f: 👻* -> *](x: f[String]) -> f[Int]: x
+xs = ["s"]
+main = ph(xs)
+""")
+
+    // Con[b] is contravariant, so it can't be the covariant f; accepting this
+    // would give coerce: forall a, b. a -> b
+    parseProgramIllTyped("""#
+struct Con[r, a](f: a -> r)
+def widen[f: +* -> *, b](x: f[b]) -> f[exists z. z]: x
+def coerce(v: a) -> b:
+  c: Con[b, b] = Con(y -> y)
+  Con(g) = widen(c)
+  g(v)
+""")
+
+    parseProgram(
+      """#
+struct Ph[a]
+def ph[f: 👻* -> *](x: f[String]) -> f[Int]: x
+p: Ph[String] = Ph
+main = ph(p)
+""",
+      "Ph[Int]"
+    )
+
+    parseProgram(
+      """#
+def widen[f: +* -> *, b](x: f[b]) -> f[exists z. z]: x
+main = widen(["s"])
+""",
+      "List[exists z. z]"
+    )
+  }
+
+  test("a pattern annotation's binders don't capture the scrutinee's variables") {
+    // the annotation's `a` is its own forall binder, not f's `a` solved
+    // to String
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall a. String -> Box[exists b. (a, b)]):
+    match g("s"):
+      case Box((n, _)): n
+""")
+
+    // accepting this would give coerce: forall c, d. c -> d
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+def coerce(v: c) -> d:
+  match f:
+    case (g: forall a. c -> Box[exists b. (a, b)]):
+      Box((n, _)) = g(v)
+      n
+""")
+
+    // the same with the binders renamed was already rejected
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall q. String -> Box[exists r. (q, r)]):
+    match g("s"):
+      case Box((n, _)): n
+""")
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall a. a -> Box[exists b. (a, b)]):
+    match g(1):
+      case Box((n, _)): n
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall q. q -> Box[exists r. (q, r)]):
+    match g(1):
+      case Box((n, _)): n
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: Int -> Box[exists b. (Int, b)]):
+    match g(1):
+      case Box((n, _)): n
+""",
+      "Int"
+    )
+  }
+
+  test("an inner forall in an annotation shadows its outer existential") {
+    // `forall x. Box[x]` is a Box that has every type, not Box[String]
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+p = Box(Box("s"))
+main = match p:
+  case (Box(Box(n)): exists x. Box[forall x. Box[x]]): n
+""")
+
+    // accepting this would give coerce: forall a, b. a -> b
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def idf(a): a
+def coerce(v: a) -> b:
+  bb = Box(Box(v))
+  Box(inner) = (idf(bb): exists x. Box[forall x. Box[x]])
+  Box(w) = inner
+  w
+""")
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+p = Box(Box("s"))
+main = match p:
+  case (Box(Box(_)): exists x. Box[Box[x]]): 1
+""",
+      "Int"
     )
   }
 

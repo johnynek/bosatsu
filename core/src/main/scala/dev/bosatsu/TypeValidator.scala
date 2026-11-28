@@ -212,9 +212,9 @@ object TypeValidator {
     if (from0.sameAs(to0) || prenex(from0).sameAs(prenex(to0)))
       Right((true, solvedFreeBounds))
     else {
-      // to solve, float only universals: the solve below can choose the left
-      // side's outer existentials, so floating a nested left existential out
-      // would let it choose that witness too
+      // to solve, float only universals: the left side's existentials stay
+      // where they are, and the outer ones may only be unpacked
+      // (see unpacksExistentials)
       val from1 = normalizeType(Type.hoistForAllCovariantDeep(from0, kindOf))
       val to1 = normalizeType(Type.hoistForAllCovariantDeep(to0, kindOf))
       val unresolvedFrom =
@@ -234,7 +234,21 @@ object TypeValidator {
             .map(_ -> Kind.Type)
             .toMap
         val envKinds = freeBoundKinds
-        val (foralls, exists, fromRho) = Type.splitQuantifiers(from1)
+        // rename the outer binders apart from everything else, so the solve
+        // can't mix them up
+        val (foralls, exists, fromRho) = {
+          val (fas, exs, rho) = Type.splitQuantifiers(from1)
+          NonEmptyList.fromList(fas ::: exs) match {
+            case None => (Nil, Nil, rho: Type)
+            case Some(nel) =>
+              val taken: Set[Type.Var.Bound] =
+                envKinds.keySet ++ toVars.keySet ++
+                  Type.freeBoundTyVars(from1 :: to1 :: Nil)
+              val (sub, nel1) = Type.unshadow(nel, taken)
+              val (fas1, exs1) = nel1.toList.splitAt(fas.length)
+              (fas1, exs1, Type.substituteVar(rho, sub))
+          }
+        }
         val scopedFrees =
           Type
             .freeBoundTyVars(fromRho :: Nil)
@@ -279,12 +293,87 @@ object TypeValidator {
                   )
               }.toMap
 
-            val mergedOpt = mergeSolutions(solvedFreeBounds, freshSolutions)
-            Right((mergedOpt.nonEmpty, mergedOpt.getOrElse(solvedFreeBounds)))
+            if (
+              !unpacksExistentials(
+                exists,
+                fromRho,
+                toVars,
+                rigidWitnesses.reverse,
+                inst
+              )
+            )
+              Right((false, solvedFreeBounds))
+            else {
+              val mergedOpt = mergeSolutions(solvedFreeBounds, freshSolutions)
+              Right((mergedOpt.nonEmpty, mergedOpt.getOrElse(solvedFreeBounds)))
+            }
         }
       }
     }
   }
+
+  /** Each outer existential of the type being widened hides a type the value
+    * chose, so a widening may only unpack it: give the hidden type a name.
+    * Inference unpacks an existential scrutinee with a pattern annotation
+    * that names the hidden type with a type variable: one in scope (bound by
+    * a Generic around the match) or a local var of the annotation (one of
+    * `toVars`) that is not solved to a type. So each used existential has to
+    * match a type variable, two existentials can't match the same one, and
+    * nothing else can be solved to a local one. Matching an existential to a
+    * type such as `Int` would choose the hidden type.
+    *
+    * The in-scope variables are not told apart: one bound to name an
+    * unpacked type and one bound for another reason look the same here.
+    */
+  private def unpacksExistentials(
+      exists: List[(Type.Var.Bound, Kind)],
+      fromRho: Type,
+      toVars: Map[Type.Var.Bound, Kind],
+      rigidReverse: Map[Type.Const.Defined, Type.Var.Bound],
+      inst: Type.Instantiation
+  ): Boolean =
+    exists.isEmpty || {
+      val fromRhoFree = Type.freeBoundTyVars(fromRho :: Nil).toSet
+      // the type variable each used existential matched
+      val namesOpt: Option[List[Type.Var.Bound]] =
+        exists.traverseFilter { case (e, _) =>
+          // an existential the type doesn't use hides nothing
+          if (!fromRhoFree(e)) Some(None)
+          else
+            inst.subs.get(e) match {
+              case Some((_, Type.TyVar(v: Type.Var.Bound))) =>
+                Some(Some(v))
+              case Some((_, Type.TyConst(c: Type.Const.Defined))) =>
+                // a type variable in scope, frozen as a rigid witness
+                rigidReverse.get(c).map(Some(_))
+              case Some(_) => None
+              case None    =>
+                inst.frees.get(e) match {
+                  case Some((_, t))
+                      if toVars.contains(t) &&
+                        inst.toFrees.get(t).exists { case (_, t1) =>
+                          t1 === t
+                        } =>
+                    Some(Some(t))
+                  case _ => None
+                }
+            }
+        }
+
+      namesOpt.exists { names =>
+        val existNames = exists.iterator.map(_._1).toSet
+        // a local var naming a hidden type exists only for that: nothing
+        // else, such as a type variable in scope, may be solved to it
+        val localNames = names.iterator.filter(toVars.contains).toSet
+        names.distinct.lengthCompare(names) == 0 &&
+        inst.frees.forall { case (v, (_, t)) =>
+          existNames(v) || !localNames(t)
+        } &&
+        inst.subs.iterator.forall { case (v, (_, t)) =>
+          existNames(v) || !Type.freeBoundTyVars(t :: Nil).exists(localNames)
+        }
+      }
+    }
 
   private def mergeSolutions(
       solved: SolvedFreeBounds,

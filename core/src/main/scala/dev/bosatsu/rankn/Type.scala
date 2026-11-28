@@ -1210,6 +1210,204 @@ object Type {
       to: Type,
       env: Map[Var.Bound, Kind]
   ): Option[Instantiation] = {
+    // The matching below compares names from the two sides: a left name
+    // matches the right name spelled the same, and a right name is looked up
+    // as a right existential, a right binder or an `env` var. So first we
+    // rename wherever a name could mean two things:
+    //   - a left solver var named like a right name (a free var of `to`, a
+    //     right existential or an `env` var),
+    //   - a right existential named like a free var of `from` that is not a
+    //     solver var, or like an `env` var (the existential shadows it),
+    //   - a binder in `to` named like one of those, or like a free var of
+    //     `to`: it would capture them.
+    // After that a right name means one thing everywhere it is in scope, and
+    // a left name shared with the right side is a free var of both or an
+    // `env` var. A right binder may still share a left solver var's name: the
+    // two are looked up in different maps, and a solved left var is
+    // substituted before any comparison by name. A binder nested in `from`
+    // may match a right name spelled the same: that instantiates it, which a
+    // left universal allows, and a left existential is only compared whole.
+    // The result is renamed back to the caller's names.
+    val fromFree = freeBoundTyVars(from :: Nil).toSet
+    val toFree = freeBoundTyVars(to :: Nil).toSet
+    val rightNames = toFree ++ toVars.keySet ++ env.keySet
+    val varsToRename = vars.keysIterator.filter(rightNames).toList
+    val toVarsToRename = toVars.keysIterator.filter { b =>
+      (fromFree(b) && !vars.contains(b)) || env.contains(b)
+    }.toList
+    val toBinders = binderNames(to)
+    // names a binder in `to` can't have (renaming toVars only adds fresh ones)
+    val rightCaptures = (fromFree -- vars.keySet) ++ rightNames
+
+    if (
+      varsToRename.isEmpty && toVarsToRename.isEmpty &&
+      !toBinders.exists(rightCaptures)
+    ) instantiateApart(vars, from, toVars, to, env)
+    else {
+      val taken0 =
+        fromFree ++ rightNames ++ vars.keySet ++ binderNames(from) ++ toBinders
+      val (varRename, taken1) = freshNamesFor(varsToRename, taken0)
+      val (toVarRename, taken2) = freshNamesFor(toVarsToRename, taken1)
+
+      def renameVars(t: Type, ren: Map[Var.Bound, Var.Bound]): Type =
+        if (ren.isEmpty) t
+        else
+          substituteVar(
+            t,
+            ren.iterator.map { case (b, b1) => (b: Type.Var) -> TyVar(b1) }.toMap
+          )
+
+      val vars1 = vars.map { case (b, k) => (varRename.getOrElse(b, b), k) }
+      val toVars1 =
+        toVars.map { case (b, k) => (toVarRename.getOrElse(b, b), k) }
+      val from1 = renameVars(from, varRename)
+      val to1 =
+        renameBindersApart(
+          renameVars(to, toVarRename),
+          taken2,
+          rightCaptures ++ toVars1.keySet
+        )
+
+      // Each renamed name is fresh, so this one map undoes the renaming of
+      // the solver vars and right existentials. A renamed right binder keeps
+      // its new name if it shows up in a solution: its old name means
+      // something else to the caller.
+      val original: Map[Var.Bound, Var.Bound] =
+        varRename.iterator.map(_.swap).toMap ++
+          toVarRename.iterator.map(_.swap)
+
+      def originalName(b: Var.Bound): Var.Bound = original.getOrElse(b, b)
+      def originalType(t: Type): Type = renameVars(t, original)
+
+      instantiateApart(vars1, from1, toVars1, to1, env).map { inst =>
+        if (original.isEmpty) inst
+        else
+          Instantiation(
+            frees = inst.frees.iterator.map { case (b, (k, b1)) =>
+              (originalName(b), (k, originalName(b1)))
+            }.to(SortedMap),
+            subs = inst.subs.iterator.map { case (b, (k, t)) =>
+              (originalName(b), (k, originalType(t)))
+            }.to(SortedMap),
+            toFrees = inst.toFrees.iterator.map { case (b, (k, b1)) =>
+              (originalName(b), (k, originalName(b1)))
+            }.to(SortedMap),
+            toSubs = inst.toSubs.iterator.map { case (b, (k, t)) =>
+              (originalName(b), (k, originalType(t)))
+            }.to(SortedMap)
+          )
+      }
+    }
+  }
+
+  /** Pick a fresh name for each of `names`, not in `taken` and not picked for
+    * an earlier one. Returns the renaming and the names now taken.
+    */
+  private def freshNamesFor(
+      names: List[Var.Bound],
+      taken: Set[Var.Bound]
+  ): (Map[Var.Bound, Var.Bound], Set[Var.Bound]) =
+    names.foldLeft((Map.empty[Var.Bound, Var.Bound], taken)) {
+      case ((ren, taken), b) =>
+        val b1 = allBinders.iterator.filterNot(taken).next()
+        (ren.updated(b, b1), taken + b1)
+    }
+
+  /** The names of the quantifier binders anywhere in `t`. */
+  private def binderNames(t: Type): Set[Var.Bound] = {
+    @annotation.tailrec
+    def loop(ts: List[Type], acc: Set[Var.Bound]): Set[Var.Bound] =
+      ts match {
+        case Nil                       => acc
+        case TyApply(on, arg) :: rest  => loop(on :: arg :: rest, acc)
+        case ForAll(vars, in) :: rest =>
+          loop(in :: rest, acc ++ vars.iterator.map(_._1))
+        case Exists(vars, in) :: rest =>
+          loop(in :: rest, acc ++ vars.iterator.map(_._1))
+        case (_: Leaf) :: rest => loop(rest, acc)
+      }
+    loop(t :: Nil, Set.empty)
+  }
+
+  /** Rename each quantifier binder in `t` named in `mustRename` to a fresh
+    * name, not in `taken0` and not picked for another binder.
+    */
+  private def renameBindersApart(
+      t: Type,
+      taken0: Set[Var.Bound],
+      mustRename: Set[Var.Bound]
+  ): Type = {
+    var taken = taken0
+
+    def bind(
+        vars: NonEmptyList[(Var.Bound, Kind)],
+        ren: Map[Var.Bound, Var.Bound]
+    ): (NonEmptyList[(Var.Bound, Kind)], Map[Var.Bound, Var.Bound]) =
+      if (!vars.exists { case (b, _) => mustRename(b) || ren.contains(b) })
+        (vars, ren)
+      else {
+        var ren1 = ren
+        val vars1 = vars.map { case bk @ (b, k) =>
+          if (mustRename(b)) {
+            val b1 = allBinders.iterator.filterNot(taken).next()
+            taken += b1
+            ren1 = ren1.updated(b, b1)
+            (b1, k)
+          } else {
+            // this binder shadows any outer renaming of its name
+            ren1 = ren1 - b
+            bk
+          }
+        }
+        (vars1, ren1)
+      }
+
+    def leafApply(
+        t: Leaf | TyApply,
+        ren: Map[Var.Bound, Var.Bound]
+    ): Leaf | TyApply =
+      t match {
+        case TyVar(b: Var.Bound) =>
+          ren.get(b) match {
+            case Some(b1) => TyVar(b1)
+            case None     => t
+          }
+        case leaf: Leaf          => leaf
+        case ap @ TyApply(on, arg) =>
+          val on1 = leafApply(on, ren)
+          val arg1 = tpe(arg, ren)
+          if ((on1 eq on) && (arg1 eq arg)) ap else TyApply(on1, arg1)
+      }
+
+    def rho(r: Rho, ren: Map[Var.Bound, Var.Bound]): Rho =
+      r match {
+        case la: (Leaf | TyApply) => leafApply(la, ren)
+        case ex @ Exists(vars, in) =>
+          val (vars1, ren1) = bind(vars, ren)
+          val in1 = leafApply(in, ren1)
+          if ((vars1 eq vars) && (in1 eq in)) ex else Exists(vars1, in1)
+      }
+
+    def tpe(t: Type, ren: Map[Var.Bound, Var.Bound]): Type =
+      t match {
+        case r: Rho => rho(r, ren)
+        case fa @ ForAll(vars, in) =>
+          val (vars1, ren1) = bind(vars, ren)
+          val in1 = rho(in, ren1)
+          if ((vars1 eq vars) && (in1 eq in)) fa else ForAll(vars1, in1)
+      }
+
+    tpe(t, Map.empty)
+  }
+
+  /** [[instantiate]] once no name in `to` can be confused with another. */
+  private def instantiateApart(
+      vars: Map[Var.Bound, Kind],
+      from: Type,
+      toVars: Map[Var.Bound, Kind],
+      to: Type,
+      env: Map[Var.Bound, Kind]
+  ): Option[Instantiation] = {
     enum BoundState derives CanEqual {
       case Unknown
       case Fixed(tpe: Type)
@@ -1296,6 +1494,8 @@ object Type {
       to match {
         case TyVar(toB: Var.Bound)
             if state.getTo(toB).nonEmpty &&
+              // a right forall binder of the same name shadows the existential
+              !state.rightFrees.contains(toB) &&
               // If both sides are solver vars, prefer the left-side branch below.
               // That keeps behavior consistent with existing from-var solving.
               !(from match {
@@ -1386,7 +1586,11 @@ object Type {
                 loop(b, tb, s1)
               }
             case fa: ForAll =>
-              val fa1 = fa.unshadow(state.rightFrees.keySet ++ env.keySet)
+              // the binders must not shadow a name in scope on the right,
+              // including the right existentials
+              val fa1 = fa.unshadow(
+                state.rightFrees.keySet ++ env.keySet ++ state.toFixed.keySet
+              )
 
               loop(
                 from,
@@ -1413,24 +1617,26 @@ object Type {
         case _ =>
           // We can't use sameAt to compare Var.Bound since we know the variances
           // there.
+          // Compare `from` with the left vars solved so far substituted in:
+          // otherwise a solved left var would match a right name that happens
+          // to be spelled the same.
+          val solved: Map[Type.Var, Type] = state.fromFixed.iterator
+            .collect {
+              case (b, (_, BoundState.Fixed(t))) => (b: Type.Var) -> t
+              case (b, (_, BoundState.Free(r)))  => (b: Type.Var) -> TyVar(r)
+            }
+            .toMap
+          val from1 = substituteVar(from, solved)
           // If we only matched via sameAs, unresolved Unknown vars that are free
           // in `from` would be unsound (they later round-trip as quantified frees).
-          if (from.sameAs(to)) {
-            val hasUnknown = exists(state.fromFixed) {
-              case (_, (_, BoundState.Unknown)) => true
-              case _                            => false
+          val hasUnknown = exists(freeBoundTyVars(from1 :: Nil)) { b =>
+            state.getFrom(b) match {
+              case Some((_, BoundState.Unknown)) => true
+              case _                             => false
             }
-
-            if (!hasUnknown) Some(state)
-            else {
-              val free = freeBoundTyVars(from :: Nil).toSet
-              val bad = exists(state.fromFixed) {
-                case (b, (_, BoundState.Unknown)) => free(b)
-                case _                            => false
-              }
-              if (bad) None else Some(state)
-            }
-          } else None
+          }
+          if (!hasUnknown && from1.sameAs(to)) Some(state)
+          else None
       }
       }
 
