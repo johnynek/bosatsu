@@ -895,12 +895,27 @@ object Inhabitedness {
       }
     }
 
+    // Whether `tc` is a type this env defines. A rule may call a pattern
+    // for a different type Uninhabited only then: an alias the env doesn't
+    // hold (so `normalized` couldn't expand it), or a type it doesn't know,
+    // could stand for the pattern's own type.
+    private def isKnownType(tc: Type.TyConst): Boolean =
+      alwaysInhabited(tc.tpe.toDefined) || env.getType(tc).nonEmpty
+
+    // The normalized type `norm` has a type constant this env doesn't
+    // define at its head, so it could be any type.
+    private def hasUnknownHead(norm: Type): Boolean =
+      Type.unapplyAll(norm)._1 match {
+        case tc @ Type.TyConst(_) => !isKnownType(tc)
+        case _                    => false
+      }
+
     private def definitelyDisjoint(left: Type, right: Type): Boolean = {
       val (lroot, _) = Type.unapplyAll(normalized(left))
       val (rroot, _) = Type.unapplyAll(normalized(right))
       (lroot, rroot) match {
         case (ltc @ Type.TyConst(_), rtc @ Type.TyConst(_)) =>
-          !ltc.sameAs(rtc)
+          !ltc.sameAs(rtc) && isKnownType(ltc) && isKnownType(rtc)
         case _ => false
       }
     }
@@ -976,9 +991,11 @@ object Inhabitedness {
               )
             case Pattern.Literal(lit)      =>
               if (scrutineeNorm.sameAs(Type.getTypeOf(lit))) Inhabited
+              else if (hasUnknownHead(scrutineeNorm)) Unknown
               else Uninhabited
             case _: Pattern.StrPat =>
               if (scrutineeNorm.sameAs(Type.StrType)) Inhabited
+              else if (hasUnknownHead(scrutineeNorm)) Unknown
               else Uninhabited
             case lp @ Pattern.ListPat(_) =>
               Pattern.ListPat.toPositionalStruct(lp, EmptyListCons, NonEmptyListCons) match {
@@ -1047,7 +1064,8 @@ object Inhabitedness {
                           varState
                         )
                       }
-                    case _: Type.TyConst =>
+                    case tc @ Type.TyConst(_) if isKnownType(tc) =>
+                      // a known type other than the constructor's
                       Uninhabited
                     case _ =>
                       Unknown

@@ -1276,4 +1276,41 @@ struct MB(g: MA -> Never)
       assertState(Inhabitedness.checkMatch(tpe, pat, nonTrivialEnv), expected)
     }
   }
+
+  test("a pattern on an alias the env can't expand is Unknown, not uninhabited") {
+    // `type A = B` where B is an alias from a package whose aliases this env
+    // lacks: the head left after expanding A could be any type, so a rule
+    // must not call a pattern for another type uninhabited
+    val aliasA = localType("A")
+    val missingB = localType("B")
+    val env =
+      nonTrivialEnv.addTypeAlias(
+        rankn.TypeAlias[Kind.Arg](localPackage, TypeName(Constructor("A")), Nil, missingB)
+      )
+    val somePat =
+      Pattern.PositionalStruct(
+        (PackageName.PredefName, Constructor("Some")),
+        Pattern.WildCard :: Nil
+      )
+    assertState(Inhabitedness.checkMatch(aliasA, somePat, env), State.Unknown)
+    assertState(
+      Inhabitedness.checkMatch(aliasA, Pattern.Literal(Lit.Integer(1L)), env),
+      State.Unknown
+    )
+    assertState(
+      Inhabitedness.checkMatch(aliasA, Pattern.StrPat.fromLitStr("x"), env),
+      State.Unknown
+    )
+    // an alias it can expand still reaches the constructor's type
+    val envAB =
+      env.addTypeAlias(
+        rankn.TypeAlias[Kind.Arg](
+          localPackage,
+          TypeName(Constructor("B")),
+          Nil,
+          Type.apply1(Type.OptionType, Type.IntType)
+        )
+      )
+    assertState(Inhabitedness.checkMatch(aliasA, somePat, envAB), State.Inhabited)
+  }
 }

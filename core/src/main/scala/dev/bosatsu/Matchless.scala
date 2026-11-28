@@ -7343,6 +7343,23 @@ object Matchless {
       }
     }
 
+    // The number of unions in `p`, counting unions inside union arms.
+    def unionCount(p: Pat): Int =
+      p match {
+        case Pattern.Union(h, t)             => 1 + (h :: t).toList.iterator.map(unionCount).sum
+        case Pattern.Named(_, inner)         => unionCount(inner)
+        case Pattern.Annotation(inner, _)    => unionCount(inner)
+        case Pattern.PositionalStruct(_, ps) => ps.iterator.map(unionCount).sum
+        case Pattern.ListPat(parts)          =>
+          parts.iterator.map {
+            case Pattern.ListPart.Item(item) => unionCount(item)
+            case _: Pattern.ListPart.Glob    => 0
+          }.sum
+        case Pattern.WildCard | Pattern.Literal(_) | Pattern.Var(_) |
+            Pattern.StrPat(_) =>
+          0
+      }
+
     // Whether doesMatch lowers `pat` with backtrackingMatch: a guard on a
     // pattern with more than one match must be able to reject one and try
     // the next, and so must the arms of a union in a list search (below).
@@ -9553,14 +9570,24 @@ object Matchless {
         }
       }
 
+      // A guard sees a pattern's matches in backtracking order, where the
+      // arms of an earlier union vary slower than those of a later one. The
+      // matrix compiler splits a nested union only when it specializes that
+      // column, so with two unions it tries their arms in an order its
+      // column choice picks, which later branches can change. With one
+      // union, or no guard, every order finds the same first match.
+      def guardSeesSeveralUnions(branch: MatchBranch): Boolean =
+        branch.guard.nonEmpty && (unionCount(branch.pattern) > 1)
+
       def maybeMatrix(
           arg: CheapExpr[B],
           branches: NonEmptyList[MatchBranch],
           rootInlined: Option[InlinedStructRoot]
       ): F[Expr[B]] =
-        if (branches.exists(_.hasScopedGuard) || shouldPreferOrderedTerminalFallback(
-            branches
-          ))
+        if (
+          branches.exists(b => b.hasScopedGuard || guardSeesSeveralUnions(b)) ||
+          shouldPreferOrderedTerminalFallback(branches)
+        )
           matchExprOrderedCheap(arg, branches, rootInlined)
         else
           matchExprMatrixCheap(arg, branches, rootInlined)

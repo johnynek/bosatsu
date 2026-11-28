@@ -5009,6 +5009,49 @@ main = f(None)
 """)) { case PackageError.TotalityCheckError(_, _) => () }
   }
 
+  test("a match on an alias from a package this one doesn't import needs all its branches") {
+    // the totality check had only the aliases this package imports, so it
+    // couldn't expand B, from Rev/L1, and dropped the missing branch
+    val lib = """
+package Rev/L1
+export B
+type B = Option[Int]
+"""
+    evalFail(List(lib, """
+package Rev/L2
+from Rev/L1 import B
+export A
+exposes Rev/L1
+type A = B
+""", """
+package Rev/Use
+from Rev/L2 import A
+
+def f(x: A) -> Int:
+  match x:
+    case Some(y): y
+
+main = f(None)
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+    evalFail(List(lib, """
+package Rev/M2
+from Rev/L1 import B
+export E()
+exposes Rev/L1
+enum E: A(b: B), C
+""", """
+package Rev/UseM
+from Rev/M2 import E, A, C
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(i)): i
+    case C: 0
+
+main = f(A(None))
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+  }
+
   test("a parametric alias in an enum field matches its expansion's constructors") {
     evalBothPipelines(
       """
@@ -5152,6 +5195,53 @@ v = (Some(1), Some(2))
 main = (wild(v), middle(v), named_fallback(v), total_arm((1, 2)), nested((v, 0)), wild((Some(1), None)))
 """,
       Tuple(Str("U"), Str("U"), Str("U"), Str("U"), Str("U"), Str("none"))
+    )
+  }
+
+  test("a guard over two unions sees their arms in one order whatever branches follow") {
+    // the earlier union's arms vary slowest, so (1, 3) is rejected and y
+    // moves on to 4. The matrix compiler split each union when it chose its
+    // column, so later branches could change which match was tried first.
+    evalBothPipelines(
+      """
+def ok(x: Int, y: Int) -> Bool:
+  match (x, y):
+    case (1, 3): False
+    case _: True
+
+def wild(v: (Option[(Int, Int)], Option[(Int, Int)])) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), Some(((y, _) | (_, y)))) if ok(x, y): (x, y)
+    case _: (0, 0)
+
+def more(v: (Option[(Int, Int)], Option[(Int, Int)])) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), Some(((y, _) | (_, y)))) if ok(x, y): (x, y)
+    case (_, None): (-1, -1)
+    case (_, Some(_)): (-2, -2)
+
+def shallow(v: (Option[(Int, Int)], (Int, Int))) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), ((y, _) | (_, y))) if ok(x, y): (x, y)
+    case _: (0, 0)
+
+def shallow3(v: (Option[(Int, Int)], (Int, Int))) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), ((y, _) | (_, y))) if ok(x, y): (x, y)
+    case (None, _): (-1, -1)
+    case _: (0, 0)
+
+v = (Some((1, 2)), Some((3, 4)))
+w = (Some((1, 2)), (3, 4))
+
+main = (wild(v), more(v), shallow(w), shallow3(w))
+""",
+      Tuple(
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4))
+      )
     )
   }
 
