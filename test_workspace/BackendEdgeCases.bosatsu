@@ -1,0 +1,154 @@
+package BackendEdgeCases
+
+from Bosatsu/Num/Float64 import (
+  acos,
+  asin,
+  ceil,
+  copy_sign,
+  cos,
+  cosh,
+  exp,
+  float64_to_float32_bits,
+  float64_to_String,
+  floor,
+  is_nan,
+  log,
+  log10,
+  pow,
+  sin,
+  sinh,
+  sqrt,
+  tan,
+)
+
+export tests
+
+# Edge cases where a backend once crashed or disagreed with the evaluator.
+# Every assertion must hold on each backend: JVM, JS, Python and C.
+
+# Top-level values named like Python builtins must not shadow the builtins
+# that generated Python calls (int(...) in string_to_Int, float("inf") for
+# an infinity literal).
+def int(s: String) -> String: concat_String([s, "!"])
+def float(s: String) -> String: s
+
+def eqf(a: Float64, b: Float64) -> Bool: eq_Float64(a, b)
+
+def is_neg_zero(x: Float64) -> Bool:
+  if eq_Float64(x, 0.0): eq_Float64(copy_sign(1.0, x), -1.0)
+  else: False
+
+def same_string(a: String, b: String) -> Bool: cmp_String(a, b) matches EQ
+
+def eq_i(a: Int, b: Int) -> Bool: cmp_Int(a, b) matches EQ
+
+# Computed at runtime, so a backend can't fold the operations below.
+two = length_String("ab")
+minus_one = two.sub(3)
+minus_two = two.sub(4)
+
+def pow2(n: Int) -> Int: shift_left_Int(1, n)
+
+# 2^20000 has 6021 decimal digits: more than Python 3.11+ converts by default.
+big = pow2(two.mul(10000))
+
+def roundtrips(x: Int) -> Bool:
+  match string_to_Int(int_to_String(x)):
+    case Some(y): eq_i(x, y)
+    case None: False
+
+def parses_to(s: String, expected: Option[Int]) -> Bool:
+  match (string_to_Int(s), expected):
+    case (Some(a), Some(b)): eq_i(a, b)
+    case (None, None): True
+    case _: False
+
+test_float = TestSuite("Float64 edge cases", [
+  Assertion(eqf(divf(7.0, 2.0), 3.5), "divf is true division"),
+  Assertion(eqf(log(0.0), -∞), "log(0) is -inf"),
+  Assertion(eqf(log(-0.0), -∞), "log(-0) is -inf"),
+  Assertion(is_nan(log(-1.0)), "log of a negative is NaN"),
+  Assertion(eqf(log10(0.0), -∞), "log10(0) is -inf"),
+  Assertion(is_nan(log10(-1.0)), "log10 of a negative is NaN"),
+  Assertion(is_nan(sqrt(-1.0)), "sqrt of a negative is NaN"),
+  Assertion(is_neg_zero(sqrt(-0.0)), "sqrt(-0) is -0"),
+  Assertion(eqf(exp(1000.0), ∞), "exp overflows to inf"),
+  Assertion(eqf(sinh(1000.0), ∞), "sinh overflows to inf"),
+  Assertion(eqf(sinh(-1000.0), -∞), "sinh overflows to -inf"),
+  Assertion(eqf(cosh(-1000.0), ∞), "cosh overflows to inf"),
+  Assertion(is_nan(sin(∞)), "sin(inf) is NaN"),
+  Assertion(is_nan(cos(-∞)), "cos(-inf) is NaN"),
+  Assertion(is_nan(tan(∞)), "tan(inf) is NaN"),
+  Assertion(is_nan(acos(2.0)), "acos outside [-1, 1] is NaN"),
+  Assertion(is_nan(asin(-2.0)), "asin outside [-1, 1] is NaN"),
+  Assertion(eqf(floor(2.5), 2.0), "floor"),
+  Assertion(same_string(float64_to_String(floor(2.5)), float64_to_String(2.0)), "floor returns a Float64"),
+  Assertion(same_string(float64_to_String(ceil(2.5)), float64_to_String(3.0)), "ceil returns a Float64"),
+  Assertion(is_neg_zero(ceil(-0.5)), "ceil(-0.5) is -0"),
+  Assertion(is_neg_zero(floor(-0.0)), "floor(-0) is -0"),
+  Assertion(is_nan(floor(.NaN)), "floor(NaN) is NaN"),
+  Assertion(eqf(ceil(∞), ∞), "ceil(inf) is inf"),
+  Assertion(eqf(floor(-∞), -∞), "floor(-inf) is -inf"),
+  Assertion(eqf(pow(2.0, 10.0), 1024.0), "pow"),
+  Assertion(eqf(pow(0.0, -3.0), ∞), "pow(0, -3) is inf"),
+  Assertion(eqf(pow(-0.0, -1.0), -∞), "pow(-0, -1) is -inf"),
+  Assertion(eqf(pow(-0.0, -2.0), ∞), "pow(-0, -2) is inf"),
+  Assertion(is_nan(pow(-8.0, 0.5)), "pow of a negative to a fraction is NaN"),
+  Assertion(eqf(pow(1e308, 2.0), ∞), "pow overflows to inf"),
+  Assertion(eqf(pow(-1e308, 3.0), -∞), "pow overflows to -inf for an odd power"),
+  Assertion(eqf(pow(-1e308, 2.0), ∞), "pow overflows to inf for an even power"),
+  Assertion(float64_to_float32_bits(1e308) matches 2139095040, "float32 bits of a too-large value is inf"),
+  Assertion(float64_to_float32_bits(-1e308) matches 4286578688, "float32 bits of a too-small value is -inf"),
+  Assertion(float64_to_float32_bits(3.4028235677973366e38) matches 2139095040, "halfway above the largest float32 rounds to inf"),
+  Assertion(float64_to_float32_bits(3.4028235677973362e38) matches 2139095039, "just below halfway rounds to the largest float32"),
+  Assertion(float64_to_float32_bits(∞) matches 2139095040, "float32 bits of inf"),
+])
+
+test_int = TestSuite("Int edge cases", [
+  Assertion(shift_left_Int(5, minus_one) matches 2, "a negative left shift shifts right"),
+  Assertion(shift_right_Int(5, minus_two) matches 20, "a negative right shift shifts left"),
+  Assertion(shift_left_Int(-5, minus_one) matches -3, "a negative left shift of a negative floors"),
+  Assertion(parses_to("²", None), "superscript digits are not digits"),
+  Assertion(parses_to("-", None), "a lone minus is not an Int"),
+  Assertion(parses_to("", None), "empty is not an Int"),
+  Assertion(parses_to("-007", Some(-7)), "leading zeros"),
+  Assertion(parses_to(concat_String(["1", "2"]), Some(12)), "parse at runtime"),
+  Assertion(length_String(int_to_String(big)) matches 6021, "int_to_String of a 6021-digit Int"),
+  Assertion(roundtrips(big), "6021-digit Int round trip"),
+  Assertion(roundtrips(0.sub(big)), "negative 6021-digit Int round trip"),
+  Assertion(roundtrips(big.mul(big).sub(1)), "12041-digit Int round trip"),
+  Assertion(roundtrips(minus_two), "small Int round trip"),
+])
+
+# A list literal is a cons cell per item, nested as deep as the list is
+# long; Python's parser refuses more than about 200 levels.
+three_hundred = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+  20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+  40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+  60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+  80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+  100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
+  120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139,
+  140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159,
+  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179,
+  180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199,
+  200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219,
+  220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239,
+  240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259,
+  260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279,
+  280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299
+]
+
+test_list = TestSuite("Long list literal", [
+  Assertion(three_hundred.foldl_List(0, add) matches 44850, "sum of a 300-item literal"),
+])
+
+test_names = TestSuite("Names", [
+  Assertion(same_string(int("x"), "x!"), "a top-level int"),
+  Assertion(same_string(float("y"), "y"), "a top-level float"),
+  Assertion(parses_to("12", Some(12)), "string_to_Int beside a top-level int"),
+  Assertion(eqf(divf(1.0, 0.0), ∞), "an infinity literal beside a top-level float"),
+])
+
+tests = TestSuite("Backend edge cases", [test_float, test_int, test_list, test_names])
