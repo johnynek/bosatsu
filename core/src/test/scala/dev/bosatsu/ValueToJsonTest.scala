@@ -109,15 +109,18 @@ class ValueToJsonTest extends munit.FunSuite {
 
   // The support check used to loop forever on some of these types, so run
   // it on its own thread: a regression then fails instead of hanging the
-  // suite.
-  private def within[A](limit: FiniteDuration)(body: => A): A = {
-    val result = Promise[A]()
-    val run: Runnable = () => { result.complete(Try(body)); () }
-    val thread = new Thread(run, "json-support")
-    thread.setDaemon(true)
-    thread.start()
-    Await.result(result.future, limit)
-  }
+  // suite. Scala.js has no threads, so there the check runs directly. The
+  // choice is made at compile time: the thread code must not reach the
+  // Scala.js linker.
+  private inline def within[A](limit: FiniteDuration)(inline body: => A): A =
+    inline if (Platform.isJvm) {
+      val result = Promise[A]()
+      val run: Runnable = () => { result.complete(Try(body)); () }
+      val thread = new Thread(run, "json-support")
+      thread.setDaemon(true)
+      thread.start()
+      Await.result(result.future, limit)
+    } else body
 
   private val fnReason = "function types are not serializable to Json"
 
