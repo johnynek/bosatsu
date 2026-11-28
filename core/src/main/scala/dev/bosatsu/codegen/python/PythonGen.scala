@@ -12,6 +12,7 @@ import dev.bosatsu.{
   Matchless,
   Par,
   Parser,
+  PredefImpl,
   PredefName,
   ReservedPackage
 }
@@ -799,6 +800,42 @@ object PythonGen {
         }
       }
 
+      // A Bosatsu shift count may be negative, which shifts the other way,
+      // but Python raises ValueError for a negative count. A literal count
+      // picks the operator here; any other count is tested when the code
+      // runs. op is the shift for a count >= 0 and opposite the other one.
+      private def intShift(
+          op: Code.IntOp,
+          opposite: Code.IntOp
+      ): List[ValueLike] => Env[ValueLike] = { input =>
+        (Env.newAssignableVar, Env.newAssignableVar).mapN { (tmpArg, tmpCount) =>
+          Env.onLast2(input.head, input.tail.head) { (arg, count) =>
+            def shifted(
+                a: Code.Expression,
+                c: Code.Expression
+            ): Code.Expression =
+              Code.Ternary(
+                Code.Op(a, opposite, Code.Const.Zero.evalMinus(c)),
+                c :< Code.Const.Zero,
+                Code.Op(a, op, c)
+              )
+
+            (arg, count) match {
+              case (_, Code.PyInt(n)) =>
+                if (n.signum >= 0) arg.eval(op, count)
+                else arg.eval(opposite, Code.PyInt(n.negate()))
+              case (Code.Ident(_) | Code.PyInt(_), Code.Ident(_)) =>
+                shifted(arg, count)
+              case _ =>
+                // name both so neither is written, or evaluated, twice
+                Code
+                  .block(tmpArg := arg, tmpCount := count)
+                  .withValue(shifted(tmpArg, tmpCount))
+            }
+          }
+        }.flatten
+      }
+
       private def utf8Bytes(expr: Code.Expression): Code.Expression =
         expr.dot(Code.Ident("encode"))(Code.PyString("utf-8"))
 
@@ -1458,25 +1495,11 @@ object PythonGen {
           (PredefName.value("eq_Float64"), (eqFloatFn, 2)),
           (
             PredefName.value("shift_left_Int"),
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(
-                  _.eval(Code.Const.BitwiseShiftLeft, _)
-                )
-              },
-              2
-            )
+            (intShift(Code.Const.BitwiseShiftLeft, Code.Const.BitwiseShiftRight), 2)
           ),
           (
             PredefName.value("shift_right_Int"),
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(
-                  _.eval(Code.Const.BitwiseShiftRight, _)
-                )
-              },
-              2
-            )
+            (intShift(Code.Const.BitwiseShiftRight, Code.Const.BitwiseShiftLeft), 2)
           ),
           (
             PredefName.value("and_Int"),
@@ -1654,27 +1677,45 @@ object PythonGen {
             PredefName.value("string_to_Int"),
             (
               { input =>
-                Env.onLast(input.head) { s =>
-                  // int(s) if (s[0] == '-' and s[1:].isdigit()) or s.isdigit() else None
-                  val isdigit = Code.Ident("isdigit")
-                  val hasLeadingMinus =
-                    (s =!= Code.PyString("")).evalAnd(
-                      (s.get(0) =:= Code.PyString("-")).evalAnd(
-                        Code
-                          .SelectRange(s, Some(Code.Const.One), None)
-                          .dot(isdigit)()
+                Env.onLast(input.head) {
+                  case Code.PyString(str) =>
+                    // a literal is parsed now, by the same rule
+                    PredefImpl.parseDecimalInt(str) match {
+                      case Some(bi) =>
+                        Code.MakeTuple(Code.Const.One :: Code.PyInt(bi) :: Nil)
+                      case None =>
+                        Code.MakeTuple(Code.Const.Zero :: Nil)
+                    }
+                  case s =>
+                    // int(s) if ((s[0] == '-' and s[1:].isdigit()) or s.isdigit()) and max(s) < ':' else None
+                    val isdigit = Code.Ident("isdigit")
+                    val hasLeadingMinus =
+                      (s =!= Code.PyString("")).evalAnd(
+                        (s.get(0) =:= Code.PyString("-")).evalAnd(
+                          Code
+                            .SelectRange(s, Some(Code.Const.One), None)
+                            .dot(isdigit)()
+                        )
                       )
-                    )
-                  val isValid =
-                    Code.Op(hasLeadingMinus, Code.Const.Or, s.dot(isdigit)())
+                    // isdigit alone also accepts the digits of other scripts
+                    // (and int rejects some of them, such as superscript
+                    // two). Every such digit sorts after '9', and ':' is the
+                    // character after '9', so max(s) < ':' leaves only ASCII
+                    // digits. str.isascii would need Python 3.7, and Jython
+                    // runs these tests as Python 2.7. The digit check comes
+                    // first, so max never sees an empty string.
+                    val isValid =
+                      Code
+                        .Op(hasLeadingMinus, Code.Const.Or, s.dot(isdigit)())
+                        .evalAnd(Code.Ident("max")(s) :< Code.PyString(":"))
 
-                  Code.Ternary(
-                    Code.MakeTuple(
-                      Code.Const.One :: Code.Ident("int")(s) :: Nil
-                    ),
-                    isValid,
-                    Code.MakeTuple(Code.Const.Zero :: Nil)
-                  )
+                    Code.Ternary(
+                      Code.MakeTuple(
+                        Code.Const.One :: Code.Ident("int")(s) :: Nil
+                      ),
+                      isValid,
+                      Code.MakeTuple(Code.Const.Zero :: Nil)
+                    )
                 }
               },
               1

@@ -91,6 +91,71 @@ test = TestSuite("three trivial tests", [ Assertion(True, "t0"),
     )
   }
 
+  test("sharing repeated values keeps recursive calls inside their def") {
+    // shareImmutableValues bound the repeated f(0) outside f, where f is not
+    // defined: evaluation failed with a missing local binding
+    evalTest(
+      List("""
+package H3
+
+def f(n: Int) -> Int:
+  recur n:
+    case 2: f(0).add(1)
+    case 1: f(0).add(2)
+    case _: 7
+
+main = f(2).mul(100).add(f(1))
+"""),
+      "H3",
+      VInt(809)
+    )
+
+    // with the same call twice in one branch, and in both recursive branches
+    evalTest(
+      List("""
+package H3b
+
+def f(n: Int) -> Int:
+  recur n:
+    case 2: f(0).add(f(0))
+    case 1: f(0).add(f(0)).add(1)
+    case _: 1
+
+main = f(2).mul(10).add(f(1))
+"""),
+      "H3b",
+      VInt(23)
+    )
+  }
+
+  test("sharing repeated values never runs an untaken branch") {
+    // deep(n) twice in the True branch was bound above the if, so f(False)
+    // ran it. deep is not tail recursive, so running it overflows the stack
+    // at once instead of looping for a long time.
+    evalTest(
+      List("""
+package H6
+
+def deep(n: Int) -> Int:
+  recur n:
+    case _ if cmp_Int(n, 0) matches GT: deep(n.sub(1)).add(1)
+    case _: 0
+
+def f(b: Bool) -> Int:
+  if b: deep(100000000).add(deep(100000000))
+  else: 0
+
+def g(b: Bool) -> Int:
+  if b: deep(3).add(deep(3))
+  else: 1
+
+main = f(False).add(g(True)).add(g(False).mul(10))
+"""),
+      "H6",
+      VInt(16)
+    )
+  }
+
   test("test if/else") {
     evalTest(
       List("""

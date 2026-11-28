@@ -2699,6 +2699,218 @@ def g(x: Int, y: Int, z: Int) -> Int: z * ((y - z) + x)
     }
   }
 
+  // a value used twice by an opaque two-argument function, so RingOpt does
+  // not rewrite the use
+  private val opaqueFn2: TypedExpr[Unit] =
+    varTE("g", Type.Fun(NonEmptyList.of(intTpe, intTpe), intTpe))
+
+  private def useTwice(
+      left: TypedExpr[Unit],
+      right: TypedExpr[Unit]
+  ): TypedExpr[Unit] =
+    TypedExpr.App(opaqueFn2, NonEmptyList.of(left, right), intTpe, ())
+
+  test("normalization does not share a value used by only some branches") {
+    // binding opaque above the match would evaluate it on the last branch,
+    // which never did
+    val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
+    val expr = TypedExpr.Match(
+      varTE("x", intTpe),
+      NonEmptyList.of(
+        branch(Pattern.Literal(Lit.fromInt(0)), useTwice(opaque, int(1))),
+        branch(Pattern.Literal(Lit.fromInt(1)), useTwice(opaque, int(2))),
+        branch(Pattern.WildCard, int(7))
+      ),
+      ()
+    )
+    val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
+    norm match {
+      case TypedExpr.Match(_, branches, _) =>
+        assertEquals(branches.length, 3, norm.reprString)
+        assertEquals(countLet(norm), 0, norm.reprString)
+        assertEquals(countExpr(norm, opaque), 2, norm.reprString)
+      case other =>
+        fail(s"expected the match to stay outermost, got: ${other.reprString}")
+    }
+  }
+
+  test("normalization shares a value inside the one branch that uses it") {
+    val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
+    val expr = TypedExpr.Match(
+      varTE("x", intTpe),
+      NonEmptyList.of(
+        branch(Pattern.Literal(Lit.fromInt(0)), useTwice(opaque, opaque)),
+        branch(Pattern.WildCard, int(7))
+      ),
+      ()
+    )
+    val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
+    norm match {
+      case TypedExpr.Match(_, branches, _) =>
+        branches.head.expr match {
+          case TypedExpr.Let(_, bound, _, RecursionKind.NonRecursive, _) =>
+            assertEquals(bound.void, opaque.void)
+          case other =>
+            fail(s"expected a let in the first branch, got: ${other.reprString}")
+        }
+        assertEquals(countExpr(norm, opaque), 1, norm.reprString)
+      case other =>
+        fail(s"expected the match to stay outermost, got: ${other.reprString}")
+    }
+  }
+
+  test("normalization shares a value inside a lambda body, not above it") {
+    // opaque reads nothing the lambda binds, but the body runs only when the
+    // lambda is called, so binding opaque outside would run it without a call
+    val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
+    val lamExpr = lam("y", intTpe, useTwice(opaque, opaque))
+    val norm = TypedExprNormalization.normalize(lamExpr).getOrElse(lamExpr)
+    norm match {
+      case TypedExpr.AnnotatedLambda(
+            _,
+            TypedExpr.Let(_, bound, _, RecursionKind.NonRecursive, _),
+            _
+          ) =>
+        assertEquals(bound.void, opaque.void)
+        assertEquals(countExpr(norm, opaque), 1, norm.reprString)
+      case other =>
+        fail(s"expected a let inside the lambda, got: ${other.reprString}")
+    }
+  }
+
+  test("normalization shares a value that reads a lambda argument in its body") {
+    val yVar = varTE("y", intTpe)
+    val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), yVar, intTpe)
+    val lamExpr = lam("y", intTpe, useTwice(opaque, opaque))
+    val norm = TypedExprNormalization.normalize(lamExpr).getOrElse(lamExpr)
+    norm match {
+      case TypedExpr.AnnotatedLambda(
+            _,
+            TypedExpr.Let(_, bound, _, RecursionKind.NonRecursive, _),
+            _
+          ) =>
+        assertEquals(bound.void, opaque.void)
+      case other =>
+        fail(s"expected a let inside the lambda, got: ${other.reprString}")
+    }
+  }
+
+  test("normalization shares a value that every branch uses above the match") {
+    // each branch evaluates opaque, so the match always does
+    val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
+    val expr = TypedExpr.Match(
+      varTE("x", intTpe),
+      NonEmptyList.of(
+        branch(Pattern.Literal(Lit.fromInt(0)), useTwice(opaque, int(1))),
+        branch(Pattern.WildCard, useTwice(int(2), opaque))
+      ),
+      ()
+    )
+    val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
+    norm match {
+      case TypedExpr.Let(
+            _,
+            bound,
+            TypedExpr.Match(_, _, _),
+            RecursionKind.NonRecursive,
+            _
+          ) =>
+        assertEquals(bound.void, opaque.void)
+        assertEquals(countExpr(norm, opaque), 1, norm.reprString)
+      case other =>
+        fail(s"expected a let above the match, got: ${other.reprString}")
+    }
+  }
+
+  test("normalization does not share a value a guard alone uses above the match") {
+    // a guard runs only when its pattern matches
+    val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
+    val guard = eqIntExpr(opaque, int(3))
+    val expr = TypedExpr.Match(
+      varTE("x", intTpe),
+      NonEmptyList.of(
+        TypedExpr.Branch(Pattern.Literal(Lit.fromInt(0)), Some(guard), useTwice(opaque, int(1)))(
+          using Region.empty
+        ),
+        branch(Pattern.WildCard, int(7))
+      ),
+      ()
+    )
+    val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
+    norm match {
+      case TypedExpr.Let(_, _, TypedExpr.Match(_, _, _), _, _) =>
+        fail(s"unexpected let above the match: ${norm.reprString}")
+      case _ =>
+        assert(countExpr(norm, opaque) >= 1, norm.reprString)
+    }
+  }
+
+  test("normalization never shares a recursive call outside its definition") {
+    // f(0) appears twice but must not be bound outside f, where f is not
+    // yet defined, nor moved to the start of f, where it would run on
+    // every call
+    checkLast("""
+def f(n: Int) -> Int:
+  recur n:
+    case 2: f(0).add(1)
+    case 1: f(0).add(2)
+    case _: 7
+""") { te =>
+      te match {
+        case TypedExpr.AnnotatedLambda(_, body, _) =>
+          assertEquals(countLet(te), 0, te.reprString)
+          assert(body match { case TypedExpr.Match(_, _, _) => true; case _ => false }, te.reprString)
+        case other =>
+          fail(s"expected f to stay a lambda, got: ${other.reprString}")
+      }
+    }
+
+    // nor when one branch makes the same call twice
+    checkLast("""
+def g(n: Int) -> Int:
+  recur n:
+    case 1: g(0).add(g(0))
+    case _: 0
+""") { te =>
+      assertEquals(countLet(te), 0, te.reprString)
+    }
+  }
+
+  test("normalization does not move work out of an untaken branch") {
+    // count(...) twice in the True branch is shared inside it, so f(False)
+    // never runs the loop
+    checkLast("""
+def count(n: Int, acc: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 0) matches GT: count(n.sub(1), acc.add(1))
+    case _: acc
+def f(b: Bool) -> Int:
+  if b: count(1000000000000, 0).add(count(1000000000000, 0))
+  else: 0
+""") { te =>
+      te match {
+        case TypedExpr.AnnotatedLambda(_, TypedExpr.Match(_, branches, _), _) =>
+          assertEquals(branches.length, 2, te.reprString)
+          val trueBranch = branches.find(_.pattern match {
+            case Pattern.PositionalStruct((_, Identifier.Constructor("True")), _) =>
+              true
+            case _ => false
+          })
+          trueBranch match {
+            case Some(b) =>
+              assert(
+                b.expr match { case TypedExpr.Let(_, _, _, _, _) => true; case _ => false },
+                te.reprString
+              )
+            case None =>
+              fail(s"expected a True branch: ${te.reprString}")
+          }
+        case other =>
+          fail(s"expected f to be a lambda around the match, got: ${other.reprString}")
+      }
+    }
+  }
+
   test(
     "normalization keeps lambda-match shape when branch guards depend on lambda args"
   ) {
