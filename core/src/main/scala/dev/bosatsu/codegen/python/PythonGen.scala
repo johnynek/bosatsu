@@ -1677,45 +1677,60 @@ object PythonGen {
             PredefName.value("string_to_Int"),
             (
               { input =>
-                Env.onLast(input.head) {
-                  case Code.PyString(str) =>
-                    // a literal is parsed now, by the same rule
-                    PredefImpl.parseDecimalInt(str) match {
-                      case Some(bi) =>
-                        Code.MakeTuple(Code.Const.One :: Code.PyInt(bi) :: Nil)
-                      case None =>
-                        Code.MakeTuple(Code.Const.Zero :: Nil)
-                    }
-                  case s =>
-                    // int(s) if ((s[0] == '-' and s[1:].isdigit()) or s.isdigit()) and max(s) < ':' else None
-                    val isdigit = Code.Ident("isdigit")
-                    val hasLeadingMinus =
-                      (s =!= Code.PyString("")).evalAnd(
-                        (s.get(0) =:= Code.PyString("-")).evalAnd(
-                          Code
-                            .SelectRange(s, Some(Code.Const.One), None)
-                            .dot(isdigit)()
+                Env.newAssignableVar.flatMap { tmp =>
+                  Env.onLast(input.head) {
+                    case Code.PyString(str) =>
+                      // a literal is parsed now, by the same rule
+                      PredefImpl.parseDecimalInt(str) match {
+                        case Some(bi) =>
+                          Code.MakeTuple(Code.Const.One :: Code.PyInt(bi) :: Nil)
+                        case None =>
+                          Code.MakeTuple(Code.Const.Zero :: Nil)
+                      }
+                    case s =>
+                      // (1, int(t)) if t is an optional "-" then one or more
+                      // ASCII digits else (0,), where t names s so it is
+                      // evaluated once. isdigit would also accept the digits
+                      // of other scripts (and int rejects some, such as
+                      // superscript two), and str.isascii needs Python 3.7
+                      // where Jython runs these tests as Python 2.7. So this
+                      // uses only str methods: lstrip of the ASCII digits
+                      // leaves "" exactly when every character is one. A
+                      // builtin such as max would be hidden in a package that
+                      // defines a top-level value of the same name, since
+                      // top-level names are written to Python as they are.
+                      val (setup, t) =
+                        s match {
+                          case ident @ Code.Ident(_) => (None, ident)
+                          case _                     => (Some(tmp := s), tmp)
+                        }
+                      val empty = Code.PyString("")
+                      def asciiDigits(x: Code.Expression): Code.Expression =
+                        (x =!= empty).evalAnd(
+                          x.dot(Code.Ident("lstrip"))(
+                            Code.PyString("0123456789")
+                          ) =:= empty
                         )
-                      )
-                    // isdigit alone also accepts the digits of other scripts
-                    // (and int rejects some of them, such as superscript
-                    // two). Every such digit sorts after '9', and ':' is the
-                    // character after '9', so max(s) < ':' leaves only ASCII
-                    // digits. str.isascii would need Python 3.7, and Jython
-                    // runs these tests as Python 2.7. The digit check comes
-                    // first, so max never sees an empty string.
-                    val isValid =
-                      Code
-                        .Op(hasLeadingMinus, Code.Const.Or, s.dot(isdigit)())
-                        .evalAnd(Code.Ident("max")(s) :< Code.PyString(":"))
-
-                    Code.Ternary(
-                      Code.MakeTuple(
-                        Code.Const.One :: Code.Ident("int")(s) :: Nil
-                      ),
-                      isValid,
-                      Code.MakeTuple(Code.Const.Zero :: Nil)
-                    )
+                      val negative =
+                        (Code.SelectRange(t, None, Some(Code.Const.One)) =:=
+                          Code.PyString("-")).evalAnd(
+                          asciiDigits(
+                            Code.SelectRange(t, Some(Code.Const.One), None)
+                          )
+                        )
+                      val result =
+                        Code.Ternary(
+                          Code.MakeTuple(
+                            Code.Const.One :: Code.Ident("int")(t) :: Nil
+                          ),
+                          Code.Op(asciiDigits(t), Code.Const.Or, negative),
+                          Code.MakeTuple(Code.Const.Zero :: Nil)
+                        )
+                      setup match {
+                        case Some(assign) => assign.withValue(result)
+                        case None         => result
+                      }
+                  }
                 }
               },
               1

@@ -2822,27 +2822,185 @@ def g(x: Int, y: Int, z: Int) -> Int: z * ((y - z) + x)
     }
   }
 
-  test("normalization does not share a value a guard alone uses above the match") {
-    // a guard runs only when its pattern matches
+  test("normalization does not count a guard's values as evaluated by every branch") {
+    // opaque is in the first branch's guard and the second branch's body.
+    // When x is 5 neither runs: the guard runs only when its pattern
+    // matches. So opaque must stay below the match.
     val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
     val guard = eqIntExpr(opaque, int(3))
     val expr = TypedExpr.Match(
       varTE("x", intTpe),
       NonEmptyList.of(
-        TypedExpr.Branch(Pattern.Literal(Lit.fromInt(0)), Some(guard), useTwice(opaque, int(1)))(
+        TypedExpr.Branch(Pattern.Literal(Lit.fromInt(0)), Some(guard), int(1))(
           using Region.empty
         ),
-        branch(Pattern.WildCard, int(7))
+        branch(Pattern.Literal(Lit.fromInt(1)), useTwice(opaque, int(2))),
+        branch(Pattern.WildCard, int(3))
       ),
       ()
     )
     val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
     norm match {
-      case TypedExpr.Let(_, _, TypedExpr.Match(_, _, _), _, _) =>
-        fail(s"unexpected let above the match: ${norm.reprString}")
-      case _ =>
-        assert(countExpr(norm, opaque) >= 1, norm.reprString)
+      case TypedExpr.Match(_, _, _) =>
+        assertEquals(countLet(norm), 0, norm.reprString)
+        assertEquals(countExpr(norm, opaque), 2, norm.reprString)
+      case other =>
+        fail(s"expected the match to stay outermost, got: ${other.reprString}")
     }
+  }
+
+  test("normalization counts a guard's values as evaluated by its branch") {
+    // the first branch's body runs only after its guard evaluated opaque,
+    // and the second branch's body evaluates it, so every way through the
+    // match evaluates opaque: when x is 0 the guard runs either way
+    val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
+    val guard = eqIntExpr(opaque, int(3))
+    val expr = TypedExpr.Match(
+      varTE("x", intTpe),
+      NonEmptyList.of(
+        TypedExpr.Branch(Pattern.Literal(Lit.fromInt(0)), Some(guard), int(1))(
+          using Region.empty
+        ),
+        branch(Pattern.WildCard, useTwice(opaque, int(2)))
+      ),
+      ()
+    )
+    val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
+    norm match {
+      case TypedExpr.Let(_, bound, TypedExpr.Match(_, _, _), RecursionKind.NonRecursive, _) =>
+        assertEquals(bound.void, opaque.void)
+        assertEquals(countExpr(norm, opaque), 1, norm.reprString)
+      case other =>
+        fail(s"expected a let above the match, got: ${other.reprString}")
+    }
+  }
+
+  // the number of applications of the function named fn in te, Local or
+  // Global
+  private def appsOf[A](te: TypedExpr[A], fn: String): Int =
+    count(te) {
+      case TypedExpr.App(TypedExpr.Local(Identifier.Name(n), _, _), _, _, _) =>
+        n == fn
+      case TypedExpr.App(TypedExpr.Global(_, Identifier.Name(n), _, _), _, _, _) =>
+        n == fn
+    }
+
+  test("normalization shares a value at the start of a loop body") {
+    // g(n) reads the loop variable, so it cannot leave the loop, but every
+    // branch of the body uses it, so each iteration computes it once
+    checkLast("""
+external def g(x: Int) -> Int
+external def h(a: Int, b: Int) -> Int
+
+def f(n: Int, acc: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 0) matches GT: f(n.sub(1), h(g(n), acc))
+    case _: h(g(n), acc)
+""") { te =>
+      assertEquals(appsOf(te, "g"), 1, te.reprString)
+      val loopBodyLets = count(te) {
+        case TypedExpr.Loop(_, TypedExpr.Let(_, rhs, _, RecursionKind.NonRecursive, _), _) =>
+          appsOf(rhs, "g") == 1
+      }
+      assertEquals(loopBodyLets, 1, te.reprString)
+    }
+  }
+
+  test("normalization shares a value in the body of a recursive let") {
+    // go(a) reads go, which is bound by the recursive let, so only the
+    // let's body can bind it; g(x) reads nothing the let binds and goes to
+    // the start of f
+    checkLast("""
+external def g(x: Int) -> Int
+external def h(a: Int, b: Int) -> Int
+
+def f(x: Int) -> Int:
+  def go(n: Int) -> Int:
+    recur n:
+      case _ if cmp_Int(n, 0) matches GT: go(n.sub(1)).add(1)
+      case _: 0
+  h(go(g(x)), go(g(x)))
+""") { te =>
+      val recLets = count(te) {
+        case TypedExpr.Let(_, _, _, RecursionKind.Recursive, _) => true
+      }
+      assertEquals(recLets, 1, te.reprString)
+      assertEquals(appsOf(te, "g"), 1, te.reprString)
+      // the self-call inside go and the one shared call in the body
+      assertEquals(appsOf(te, "go"), 2, te.reprString)
+    }
+  }
+
+  test("normalization shares a value that reads a let in the let's body") {
+    // k(z) reads z, so it can only be bound after z is
+    checkLast("""
+external def g(x: Int) -> Int
+external def h(a: Int, b: Int) -> Int
+external def k(x: Int) -> Int
+
+def f(x: Int) -> Int:
+  y = g(x)
+  z = h(y, y)
+  h(k(z), k(z))
+""") { te =>
+      assertEquals(appsOf(te, "k"), 1, te.reprString)
+    }
+  }
+
+  test("normalization shares a value inside the guard that uses it") {
+    // g(a) reads the pattern's a, so only the guard can bind it. The
+    // second branch keeps normalization from turning the guard into a
+    // match inside the first branch.
+    checkLast("""
+external def g(x: Int) -> Int
+external def p(a: Int, b: Int) -> Bool
+
+def f(xs: List[Int]) -> Int:
+  match xs:
+    case [a, *_] if p(g(a), g(a)): a
+    case [_, b, *_]: b
+    case _: 0
+""") { te =>
+      assertEquals(appsOf(te, "g"), 1, te.reprString)
+      te match {
+        case TypedExpr.AnnotatedLambda(_, TypedExpr.Match(_, branches, _), _) =>
+          val guardLets = branches.toList.flatMap(_.guardExprIterator.toList).count {
+            case TypedExpr.Let(_, _, _, RecursionKind.NonRecursive, _) => true
+            case _                                                      => false
+          }
+          assertEquals(guardLets, 1, te.reprString)
+        case other =>
+          fail(s"expected a lambda around the match, got: ${other.reprString}")
+      }
+    }
+  }
+
+  test("normalization binds a shared value's shared parts first") {
+    // inner is shared on its own (once outside outer) and inside the
+    // shared outer, so it must be bound before outer and outer's binding
+    // must use it: inner then runs once
+    val fnType = Type.Fun(NonEmptyList.one(intTpe), intTpe)
+    val inner = app(varTE("f", fnType), int(1), intTpe)
+    def check(outer: TypedExpr[Unit]): Unit = {
+      val fn3 = varTE(
+        "g3",
+        Type.Fun(NonEmptyList.of(outer.getType, outer.getType, intTpe), intTpe)
+      )
+      val expr = TypedExpr.App(fn3, NonEmptyList.of(outer, outer, inner), intTpe, ())
+      val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
+      // one let for each, and outer's uses inner's name
+      assertEquals(countLet(norm), 2, norm.reprString)
+      assertEquals(countExpr(norm, inner), 1, norm.reprString)
+    }
+
+    check(app(varTE("m", fnType), inner, intTpe))
+    // packing inner into an existential keeps the Annotation through
+    // normalization, and TypedExpr.size does not count Annotation nodes,
+    // so outer and inner have the same size: the order to bind them must
+    // not depend on it
+    val b = Type.Var.Bound("b")
+    val packed = Type.exists(List((b, Kind.Type)), Type.TyVar(b))
+    check(TypedExpr.Annotation(inner, packed, None))
   }
 
   test("normalization never shares a recursive call outside its definition") {

@@ -124,14 +124,15 @@ object TypedExprNormalization {
   //   Values are bound at the start of a region.
   // - A region binds a value only if it evaluates the value every time it
   //   runs: outside every lambda body in the region, and, inside a match,
-  //   in every branch body. Work in one branch or under a lambda is never
-  //   moved out. It can still be shared inside that branch or lambda body,
-  //   which is a region of its own.
+  //   on the way into every branch (its guard or its body). Work in one
+  //   branch or under a lambda is never moved out. It can still be shared
+  //   inside that branch body, guard or lambda body, which is a region of
+  //   its own.
   // - The value must read nothing bound inside the region (so it is in scope
   //   at the start), and no name of a recursive binding in the binding's own
-  //   definition: a self-call moved to the start of the function could run
-  //   on paths that never made it, or outside the function where the name is
-  //   not yet bound.
+  //   definition. Outside the definition, which is where the top-level region
+  //   puts its lets, the name is not yet bound. Inside it, blocking is only
+  //   conservative: it keeps every self-call where the source wrote it.
   // - Only immutable expression forms (no Let/Loop/Recur/Match) that are not
   //   simple (no lets for literals and locals) are shared.
   private def shareImmutableValues[A](
@@ -258,26 +259,32 @@ object TypedExprNormalization {
             args.foldLeft(BitSet.empty)((acc, arg) => acc | go(arg))
           case Match(arg, branches, _) =>
             val argIds = go(arg)
-            val bodyIds = branches.map { branch =>
+            val takenIds = branches.map { branch =>
               val blockedOuter = blocked ++ branch.pattern.names
               val blockedBody = blocked ++ branch.allBindings
-              // a guard runs only when its pattern matches, so its values
-              // count as uses but are not always evaluated
-              branch.guardNode match {
-                case Some(TypedExpr.BoolGuard(guardExpr)) =>
-                  analyze(guardExpr, blockedOuter, blockedTy, seen): Unit
-                case Some(TypedExpr.MatchGuard(argExpr, _, guardOpt)) =>
-                  analyze(argExpr, blockedOuter, blockedTy, seen): Unit
-                  guardOpt.foreach(
-                    analyze(_, blockedBody, blockedTy, seen)
-                  )
-                case None =>
-                  ()
-              }
-              analyze(branch.expr, blockedBody, blockedTy, seen)
+              // A guard runs whenever its pattern matches, even if a later
+              // branch is taken, so its values are not evaluated every time
+              // the match is. But a body runs only after its guard ran and
+              // passed (for a MatchGuard, the argument and then the inner
+              // guard), so they are evaluated every time this branch is
+              // taken.
+              val guardIds =
+                branch.guardNode match {
+                  case Some(TypedExpr.BoolGuard(guardExpr)) =>
+                    analyze(guardExpr, blockedOuter, blockedTy, seen)
+                  case Some(TypedExpr.MatchGuard(argExpr, _, guardOpt)) =>
+                    val argGuardIds =
+                      analyze(argExpr, blockedOuter, blockedTy, seen)
+                    guardOpt.fold(argGuardIds) { inner =>
+                      argGuardIds | analyze(inner, blockedBody, blockedTy, seen)
+                    }
+                  case None =>
+                    BitSet.empty
+                }
+              guardIds | analyze(branch.expr, blockedBody, blockedTy, seen)
             }
-            // exactly one branch body runs each time the match does
-            argIds | bodyIds.reduceLeft(_ & _)
+            // each time the match runs, exactly one branch is taken
+            argIds | takenIds.reduceLeft(_ & _)
           case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) =>
             BitSet.empty
         }
@@ -395,11 +402,30 @@ object TypedExprNormalization {
       }
     }
 
+    // The number of nodes in a shareable value, counting every node. A
+    // proper part of a value always has fewer, which TypedExpr.size does not
+    // promise: it does not count Annotation, Generic or AnnotatedLambda, so
+    // Annotation(x, t) and x have the same size.
+    def nodeCount(expr: TypedExpr[A]): Int =
+      expr match {
+        case Generic(_, in)              => 1 + nodeCount(in)
+        case Annotation(in, _, _)        => 1 + nodeCount(in)
+        case AnnotatedLambda(_, body, _) => 1 + nodeCount(body)
+        case App(fn, args, _, _)         =>
+          args.foldLeft(1 + nodeCount(fn))((acc, arg) => acc + nodeCount(arg))
+        case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) |
+            Let(_, _, _, _, _) | Loop(_, _, _) | Recur(_, _, _) |
+            Match(_, _, _) =>
+          // shareable values hold no Let, Loop, Recur or Match
+          1
+      }
+
     // Of the values found more than once, keep those still used more than
     // once after sharing the larger ones: a value that appears only inside
     // copies of a larger shared value is evaluated once, by that value's
-    // binding. Returns them smallest first, the order to bind them in, since
-    // a value can contain only smaller ones.
+    // binding. Returns them with fewer nodes first, the order to bind them
+    // in: a value can contain only values with fewer nodes, so each one's
+    // parts are bound, and replaced in it, before it is.
     def settle(
         expr: TypedExpr[A],
         recBlocked: Set[Bindable],
@@ -423,7 +449,7 @@ object TypedExprNormalization {
         if (next.length == cands.length) next else loop(next)
       }
 
-      if (cands.isEmpty) Nil else loop(cands).sortBy(_.rep.size)
+      if (cands.isEmpty) Nil else loop(cands).sortBy(c => nodeCount(c.rep))
     }
 
     lazy val used: scala.collection.mutable.HashSet[Bindable] =
