@@ -1583,6 +1583,14 @@ object TypedExpr {
         * normalized types, and normalizing drops unused binders, so
         * `forall a. Int` is sameAs `Int`, but it is not a Rho: an expression
         * of that type can't be trusted as a Rho.
+        *
+        * A Generic's getType is normalized, so a Generic whose binders its
+        * type does not use already has a Rho type and is trusted. Only a
+        * node that keeps a type it was given, such as a Local or Global of a
+        * binding annotated `forall a. Int`, or an Annotation to that type,
+        * can fail this while sameAs holds, and its coercion then annotates
+        * it, as for any instantiation of a Local. TypedExprNormalization
+        * drops an annotation whose term's type is sameAs its target.
         */
       private[TypedExpr] def sameRho(t: Type, rho: Type.Rho): Boolean =
         t match {
