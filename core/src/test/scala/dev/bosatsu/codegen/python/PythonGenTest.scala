@@ -126,6 +126,18 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("top-level names that are Python keywords or builtins are escaped") {
+    // a top-level `int` would shadow the builtin int(...) that generated
+    // code calls in the same module
+    List("int", "float", "pow", "divmod", "list", "lambda", "nonlocal", "async")
+      .foreach { n =>
+        val escaped = PythonGen.escape(Identifier.Name(n)).name
+        assertNotEquals(escaped, n)
+        assert(PythonName.matcher(escaped).matches(), escaped)
+      }
+    assertEquals(PythonGen.escape(Identifier.Name("integer")).name, "integer")
+  }
+
   test("we can parse an example externals file") {
     val extstr = """
       { IO: { foo: bar.baz, quux: quux.quux_impl }, Bop: { foo: collections.queue } }
