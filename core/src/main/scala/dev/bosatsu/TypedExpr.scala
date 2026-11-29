@@ -1575,9 +1575,20 @@ object TypedExpr {
         // if all branches are Rho this is Rho
         TypedExpr.Match(matchKind, arg, branches, tag)
 
-      // For an expression whose type the caller found sameAs a Type.Rho.
-      // sameAs compares normalized types, so this is trusted, not checked.
+      // For an expression whose type is a Type.Rho, which the caller found
+      // sameAs another (see sameRho). This is trusted, not checked.
       private[TypedExpr] def trustSameAs[A](expr: TypedExpr[A]): Rho[A] = expr
+
+      /** Whether t is a Type.Rho that is sameAs rho. sameAs compares
+        * normalized types, and normalizing drops unused binders, so
+        * `forall a. Int` is sameAs `Int`, but it is not a Rho: an expression
+        * of that type can't be trusted as a Rho.
+        */
+      private[TypedExpr] def sameRho(t: Type, rho: Type.Rho): Boolean =
+        t match {
+          case r: Type.Rho => r.sameAs(rho)
+          case _           => false
+        }
 
       // Throw illegal argument exception if this isn't true,
       // should always be true by construction, but this runtime check is to detect compiler bugs
@@ -1597,9 +1608,10 @@ object TypedExpr {
         TypedExpr.zonkMeta(rho)(fn)
 
       extension [A](rho: Rho[A])
-        /** The type of rho, which is a Type.Rho: each way to make a Rho
-          * above gives it one. getType returns a Type, so this match only
-          * recovers what the constructors established.
+        /** The type of rho, which is a Type.Rho: the constructors above
+          * build nodes of Rho types, and trustSameAs is only used where the
+          * type is a Rho (sameRho). getType returns a Type, so this match
+          * only recovers what they established.
           */
         def getRhoType: Type.Rho =
           rho.getType match {
@@ -3597,8 +3609,8 @@ object TypedExpr {
         new FunctionK[TypedExpr, Rho] { self =>
           def apply[A](expr: TypedExpr[A]): Rho[A] =
             expr match {
-              case _ if expr.getType.sameAs(tpe) =>
-                // trusted: expr's type is sameAs the Rho tpe
+              case _ if Rho.sameRho(expr.getType, tpe) =>
+                // trusted: expr's type is a Rho sameAs tpe
                 Rho.trustSameAs(expr)
               case Annotation(t, _, _)           =>
                 // coerceRho is a widen rewrite to a new target `tpe`.
@@ -4266,8 +4278,8 @@ object TypedExpr {
       tpe: Type.Rho,
       quantifierEvidence: Option[QuantifierEvidence]
   ): Rho[A] =
-    // trusted: te's type is sameAs the Rho tpe
-    if (te.getType.sameAs(tpe)) Rho.trustSameAs(te)
+    // trusted: te's type is a Rho sameAs tpe
+    if (Rho.sameRho(te.getType, tpe)) Rho.trustSameAs(te)
     else Rho.Annotation(te, tpe, quantifierEvidence)
 
   /** TODO this seems pretty expensive to blindly apply: we are deoptimizing the
@@ -4301,8 +4313,8 @@ object TypedExpr {
 
       def apply[A](expr: TypedExpr[A]): Rho[A] =
         expr match {
-          case _ if expr.getType.sameAs(fntpe) =>
-            // trusted: expr's type is sameAs the function type fntpe
+          case _ if Rho.sameRho(expr.getType, fntpe) =>
+            // trusted: expr's type is a Rho sameAs the function type fntpe
             Rho.trustSameAs(expr)
           case Annotation(t, _, _)             =>
             // Same rationale as coerceRho: this pass computes a new target

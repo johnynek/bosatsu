@@ -930,8 +930,18 @@ object Infer {
       *   - skolemize, which puts a type in the form,
       *   - unifyFn, the result of a function type in the form, or
       *   - BoolType, which has no quantifiers and is not an alias.
-      * The form is a property of a type as it is built. A meta in a Rho can be
-      * solved later, and it is solved to a tau, which has no forall.
+      * The form is a property of a type as it is built. A meta in a Rho can
+      * be solved later to a tau, which has no forall but can name an alias
+      * of one: unifying with an invariant type argument can solve a meta to
+      * `Int -> Poly`, for `type Poly = forall a. a -> a`, and then the type
+      * the Rho stands for is not in the form. typeCheckRho still gets a rho
+      * where it needs one: unifyFnRho matches only the syntax of a type, so
+      * for a meta unifyFn gives a fresh meta as the result, never a part of
+      * the meta's solution, and nothing makes a Rho from a zonked type. But
+      * a lambda that has the type can then fail to check against the meta,
+      * when that fresh meta is unified with the alias (see RankNInferTest,
+      * "a meta can be solved to a type that names an alias of a forall
+      * type").
       */
     object WeakPrenex {
       opaque type Rho <: Type.Rho = Type.Rho
@@ -944,22 +954,24 @@ object Infer {
         * so a path from it is a path from fnType. An alias of a function type
         * is read off its expansion, which is in the form too (see Rho). A
         * type that is not a function is unified with a function of fresh
-        * metas, and its result is a meta.
+        * metas, and its result is a meta. resultRegion is where an internal
+        * error reports if the result is a forall, which the form rules out.
         */
       def unifyFn(
           arity: Int,
           fnType: Rho,
           fnRegion: Region,
           evidenceRegion: Region,
-          direction: Error.Direction
+          direction: Error.Direction,
+          resultRegion: Region
       ): Infer[(NonEmptyList[Type], Rho)] =
         unifyFnRho(arity, fnType, fnRegion, evidenceRegion, direction)
           .flatMap { case (args, res) =>
-            // the result is a forall only if fnType is not in the form
             assertRho(
               res,
-              s"expected ${show(fnType)} at $fnRegion to be in weak-prenex form.",
-              evidenceRegion
+              s"expected ${show(fnType)} at $fnRegion to be in weak-prenex " +
+                "form.",
+              resultRegion
             ).map((args, _))
           }
 
@@ -1095,7 +1107,12 @@ object Infer {
                     case Some(movedNel) => moveIntoResult(movedNel, ty1)
                   }
                   (sks2, ms2, ty3) <- loopCo(ty2)
-                } yield Skolemized(sks2, ms ::: ms2, if (ms.isEmpty) Nil else sks2, ty3)
+                } yield Skolemized(
+                  sks2,
+                  ms ::: ms2,
+                  if (ms.isEmpty) Nil else sks2,
+                  ty3
+                )
             }
           } yield res.copy(skols = sks1 ::: res.skols)
         }
@@ -2912,7 +2929,7 @@ object Infer {
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
         tag: A,
-        rho: WeakPrenex.Rho,
+        rho: Type.Rho,
         tpeRegion: Region
     ): Infer[TypedExpr.Rho[A]] =
       checkApplyDom(TypedExpr.Domain.RhoDom)(fn, args, tag, rho)
@@ -3168,7 +3185,6 @@ object Infer {
               case None =>
                 expect.fold(applyRhoExpect(fn, args, tag, Expected.Inf)) {
                   (rho, reg) =>
-                    // this this apply is known to be a rho, this assert will pass
                     checkApplyRho(fn, args, tag, rho, reg)
                 }
             }
@@ -3226,9 +3242,10 @@ object Infer {
                 expTy,
                 rr,
                 region(term),
-                Error.Direction.ExpectLeft
+                Error.Direction.ExpectLeft,
+                region(result)
               )
-              // the length of args and varsT must be the same because of unifyFnRho
+              // the length of args and varsT must be the same because of unifyFn
               zipped = args.zip(varsT)
               // If a lambda parameter is annotated, we treat that annotation as the
               // binder type seen in the body. This prevents the body from relying on a
@@ -3618,8 +3635,9 @@ object Infer {
         case None =>
           pure((None, Nil))
         case Some(Expr.BoolGuard(guardExpr)) =>
-          extendEnvList(outerBindings)(checkRho(guardExpr, WeakPrenex.BoolType))
-            .map(guard => (Some(TypedExpr.BoolGuard(guard)), Nil))
+          extendEnvList(outerBindings)(
+            checkRho(guardExpr, WeakPrenex.BoolType)
+          ).map(guard => (Some(TypedExpr.BoolGuard(guard)), Nil))
         case Some(guard @ Expr.MatchGuard(argExpr, pattern, guardOpt, wholeGuardCheckExpr)) =>
           extendEnvList(outerBindings) {
             inferSigma(argExpr).flatMap { targ =>
@@ -3641,7 +3659,9 @@ object Infer {
                       typedInnerGuard <- extendEnvList(guardBindings)(
                         guardOpt.traverse(checkRho(_, WeakPrenex.BoolType))
                       )
-                      _ <- wholeGuardCheckExpr.traverse(checkRho(_, WeakPrenex.BoolType)).void
+                      _ <- wholeGuardCheckExpr
+                        .traverse(checkRho(_, WeakPrenex.BoolType))
+                        .void
                     } yield {
                       val typedGuard =
                         TypedExpr.MatchGuard(targ, typedPattern, typedInnerGuard)(using

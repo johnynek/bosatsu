@@ -7725,6 +7725,19 @@ def make(y: Int):
     }
   }
 
+  test("coerceRho gives a Rho type to an expression whose type only normalizes to one") {
+    // forall a. Int is sameAs Int, since normalizing drops the unused binder,
+    // but it is not a Type.Rho, so the coerced expression must not keep it
+    val vacuous = Type.ForAll(
+      NonEmptyList.one((Type.Var.Bound("a"), Kind.Type)),
+      Type.IntType
+    )
+    assert(vacuous.sameAs(Type.IntType))
+
+    val coerced = TypedExpr.coerceRho(Type.IntType, _ => None)(varTE("x", vacuous))
+    assertEquals(coerced.getRhoType: Type, Type.IntType)
+  }
+
   test("TestUtils.assertValid enforces annotation evidence targetAtSolve") {
     val qev = TypedExpr.QuantifierEvidence(
       sourceAtSolve = Type.IntType,

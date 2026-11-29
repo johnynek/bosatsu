@@ -4438,6 +4438,34 @@ main = [p]
     )
   }
 
+  test("a meta can be solved to a type that names an alias of a forall type") {
+    // Inv's parameter is invariant, so checking ip against Inv[t] unifies
+    // t with Int -> Poly, a tau whose result is an alias of a forall type.
+    // The rho a second argument is checked against is then that meta, which
+    // is not in weak prenex form once solved (see Infer's WeakPrenex).
+    val prelude = """#
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+def use(i: Inv[t], g: t) -> t:
+  match i:
+    case Inv(_, _): g
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+"""
+    parseProgram(prelude + "main = use(ip, p2)\n", "Int -> Poly")
+
+    // too monomorphic for Int -> Poly, so these are type errors
+    assertTypeErrorsOnly(
+      prelude + "(h: Int -> Int -> Int) = _ -> y -> y\nmain = use(ip, h)\n"
+    )
+    assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
+
+    // This lambda has the type Int -> Poly, but it is checked against the
+    // solved meta, which is not skolemized, so it is rejected. If inference
+    // learns to accept it, this should become a parseProgram.
+    assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y)\n")
+  }
+
   test("ill-typed uses of an alias of a forall type are type errors") {
     assertTypeErrorsOnly(
       """#
