@@ -12,6 +12,7 @@ import dev.bosatsu.{
   Matchless,
   Par,
   Parser,
+  PredefImpl,
   PredefName,
   ReservedPackage
 }
@@ -2027,20 +2028,13 @@ object PythonGen {
               { input =>
                 Env.onLastM(input.head) {
                   case Code.PyString(str) =>
-                    // fold a literal with the same rule the helper applies
-                    val digits =
-                      if (str.startsWith("-")) str.substring(1) else str
-                    val isInt =
-                      digits.nonEmpty && digits.forall(c => c >= '0' && c <= '9')
-                    Env.pure(
-                      if (isInt)
-                        Code.MakeTuple(
-                          Code.Const.One :: Code.PyInt(
-                            new java.math.BigInteger(str)
-                          ) :: Nil
-                        )
-                      else Code.MakeTuple(Code.Const.Zero :: Nil)
-                    )
+                    // a literal is parsed now, by the rule the JVM uses
+                    Env.pure(PredefImpl.parseDecimalInt(str) match {
+                      case Some(bi) =>
+                        Code.MakeTuple(Code.Const.One :: Code.PyInt(bi) :: Nil)
+                      case None =>
+                        Code.MakeTuple(Code.Const.Zero :: Nil)
+                    })
                   case s =>
                     stringToIntHelper.map(_(s))
                 }

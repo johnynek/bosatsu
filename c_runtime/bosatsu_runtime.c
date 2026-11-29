@@ -2765,15 +2765,22 @@ static BValue bsts_integer_shift_twos(BValue l, int64_t shift_amount) {
     }
 }
 
-// Function to shift a BValue left or right
+// Shift l left by r bits, or right by -r bits when r < 0, rounding toward
+// negative infinity. Shifting 0, and every right shift, has a value whatever
+// the count. A left shift of a nonzero value by r needs about r bits, so one
+// too large for memory aborts, as any allocation that fails does.
 BValue bsts_integer_shift_left(BValue l, BValue r) {
-    // Check if r is a small integer
+    if (IS_SMALL(l) && (GET_SMALL_INT(l) == 0)) {
+        return l;
+    }
+
     if (!IS_SMALL(r)) {
-        // r is not a small integer, return NULL
-        // TODO: it could be a small value encoded as a big number
-        // or it could be negative which we could handle, since it may
-        // be just resulting in zero
-        perror("non-small left shift");
+        // a count too large for a small int
+        if (bsts_integer_lt_zero(r)) {
+            // a right shift past every bit of l leaves its sign
+            return bsts_integer_from_int(bsts_integer_lt_zero(l) ? -1 : 0);
+        }
+        fprintf(stderr, "shift_left_Int: shifting a nonzero Int left by a count this large needs more memory than exists\n");
         abort();
     }
 

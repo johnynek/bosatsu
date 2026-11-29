@@ -470,7 +470,7 @@ object Code {
       this match {
         // handle static integer ops, if we get past here
         // we know that at least one side isn't a pure integer op
-        case Op(PyInt(a), io: IntOp, PyInt(b)) =>
+        case Op(PyInt(a), io: IntOp, PyInt(b)) if io.foldable(a, b) =>
           PyInt(io(a, b))
         case Op(i @ PyInt(a), Const.Times, right) =>
           if (a == BigInteger.ZERO) i
@@ -1491,6 +1491,23 @@ object Code {
   }
 
   sealed abstract class IntOp(nm: String) extends Operator(nm) {
+    // Whether apply(a, b) is what Python computes for `a op b` and is small
+    // enough to write as a literal. Python raises ValueError for a negative
+    // shift count (PythonGen never writes one), and a large left shift is
+    // left for Python to compute, or to fail on when it runs out of memory,
+    // instead of failing or writing a huge literal at compile time.
+    def foldable(a: BigInteger, b: BigInteger): Boolean =
+      this match {
+        case Const.BitwiseShiftLeft =>
+          (b.signum >= 0) && ((a.signum == 0) || (b.compareTo(
+            IntOp.MaxFoldedShift
+          ) <= 0))
+        case Const.BitwiseShiftRight =>
+          b.signum >= 0
+        case _ =>
+          true
+      }
+
     def apply(a: BigInteger, b: BigInteger): BigInteger =
       this match {
         case Const.Plus              => a.add(b)
@@ -1504,6 +1521,11 @@ object Code {
         case Const.BitwiseShiftLeft  => PredefImpl.shiftLeft(a, b)
         case Const.BitwiseShiftRight => PredefImpl.shiftRight(a, b)
       }
+  }
+
+  object IntOp {
+    // the largest left shift written as a literal: 1 << 4096 is 1234 digits
+    val MaxFoldedShift: BigInteger = BigInteger.valueOf(4096L)
   }
 
   object Const {
