@@ -96,6 +96,19 @@ object Type {
     /** A monotype: no forall or exists anywhere. Every Leaf is a Tau, and a
       * TyApply is one when its parts are.
       *
+      * This is a property of the syntax, and an alias is a TyConst, so it is
+      * a Leaf: with `type Poly = forall a. a -> a`, both `Poly` and
+      * `Int -> Poly` are taus here, though each stands for a type with a
+      * forall, and an alias can hide an exists the same way. So a type being
+      * a Tau does not mean the type it stands for has no quantifier. That
+      * needs every alias in it expanded (Infer.Env.normalizeAliasesDeep), not
+      * only the one at its head. Unification expands only the alias at the
+      * head of each type it compares, so the type it solves a meta to can
+      * still name such an alias inside it, as `Int -> Poly` (see #2571 and
+      * RankNInferTest, "a meta can be solved to a type that names an alias
+      * of a forall type"). Code that relies on a Tau having no quantifier
+      * must expand its aliases first.
+      *
       * A meta is only ever solved to a Tau. As in Peyton Jones et al.,
       * "Practical type inference for arbitrary-rank types" (section 5.7), that
       * makes what inference finds independent of the order it checks things
@@ -139,6 +152,9 @@ object Type {
         def unapply(t: Tau): TauApplyMatch = new TauApplyMatch(t)
       }
 
+      /** True if no forall or exists is written anywhere in t. Aliases are
+        * not expanded, so an alias of a quantified type passes (see Tau).
+        */
       def isTau(t: Type): Boolean = {
         @annotation.tailrec
         def loop(ts: List[Type]): Boolean =

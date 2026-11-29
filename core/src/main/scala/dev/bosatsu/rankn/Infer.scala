@@ -2075,7 +2075,10 @@ object Infer {
           (t1, t2) match {
             case (Type.TyMeta(m1), Type.TyMeta(m2)) if m1.id == m2.id => unit
             case (meta @ Type.TyMeta(_), Type.Tau(tau))               =>
-              // We can only assign a Tau type into a MetaVar
+              // We can only assign a Tau type into a MetaVar. Only the alias
+              // at the head of each side was expanded above, so tau can still
+              // name an alias of a quantified type inside it (see Type.Tau
+              // and #2571).
               unifyVar(meta, tau, r1, r2, direction)
             case (Type.Tau(tau), meta @ Type.TyMeta(_)) =>
               // We can only assign a Tau type into a MetaVar
