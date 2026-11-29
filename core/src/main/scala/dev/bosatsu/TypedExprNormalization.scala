@@ -9,6 +9,7 @@ import Identifier.{Bindable, Constructor}
 
 import cats.syntax.all._
 import java.math.BigInteger
+import scala.collection.immutable.BitSet
 
 object TypedExprNormalization {
   import TypedExpr._
@@ -114,12 +115,30 @@ object TypedExprNormalization {
         false
     }
 
-  // Share repeated immutable values within a lexical scope by introducing
-  // non-recursive lets. This is conservative:
-  // - only immutable expression forms (no Let/Loop/Recur/Match)
-  // - only non-simple expressions (avoid noise for literals/locals)
-  // - only occurrences whose free term/type vars are available at the hoist point
-  private def shareImmutableValues[A](te: TypedExpr[A]): TypedExpr[A] = {
+  // Share repeated immutable values by binding each one to a non-recursive
+  // let. Binding a value moves its work to the let, so a value is bound only
+  // where it would be evaluated anyway:
+  // - A region is an expression that runs in full whenever it runs at all:
+  //   the whole binding, a lambda body, a match branch body or guard, a loop
+  //   body, the body of a recursive let, or the body after a run of lets.
+  //   Values are bound at the start of a region.
+  // - A region binds a value only if it evaluates the value every time it
+  //   runs: outside every lambda body in the region, and, inside a match,
+  //   on the way into every branch (its guard or its body). Work in one
+  //   branch or under a lambda is never moved out. It can still be shared
+  //   inside that branch body, guard or lambda body, which is a region of
+  //   its own.
+  // - The value must read nothing bound inside the region (so it is in scope
+  //   at the start), and no name of a recursive binding in the binding's own
+  //   definition. Outside the definition, which is where the top-level region
+  //   puts its lets, the name is not yet bound. Inside it, blocking is only
+  //   conservative: it keeps every self-call where the source wrote it.
+  // - Only immutable expression forms (no Let/Loop/Recur/Match) that are not
+  //   simple (no lets for literals and locals) are shared.
+  private def shareImmutableValues[A](
+      te: TypedExpr[A],
+      recName: Option[Bindable]
+  ): TypedExpr[A] = {
     type Key = TypedExpr[Unit]
     type TyBound = Type.Var.Bound
 
@@ -130,7 +149,7 @@ object TypedExprNormalization {
         expr: TypedExpr[A],
         blockedTy: Set[TyBound]
     ): Boolean =
-      expr.freeTyVars.exists {
+      blockedTy.nonEmpty && expr.freeTyVars.exists {
         case b: Type.Var.Bound => blockedTy(b)
         case _                 => false
       }
@@ -162,252 +181,399 @@ object TypedExprNormalization {
     def isShareable(expr: TypedExpr[A]): Boolean =
       isImmutableValueExpr(expr) && !Impl.isSimple(expr, lambdaSimple = false)
 
-    case class Candidate(rep: TypedExpr[A], count: Int)
+    def bindTypes(
+        blockedTy: Set[TyBound],
+        quant: TypedExpr.Quantification
+    ): Set[TyBound] =
+      blockedTy ++ quant.vars.iterator.map(_._1)
 
-    val seen = scala.collection.mutable.LinkedHashMap.empty[Key, Candidate]
-
-    def addCandidate(expr: TypedExpr[A]): Unit = {
-      val key = expr.void
-      seen.get(key) match {
-        case Some(Candidate(rep, cnt)) =>
-          seen.update(key, Candidate(rep, cnt + 1))
-        case None =>
-          seen.update(key, Candidate(expr, 1))
-      }
+    // A value seen in one region. id indexes the BitSets of values a
+    // subexpression always evaluates.
+    final class Candidate(val id: Int, val key: Key, val rep: TypedExpr[A]) {
+      var count: Int = 1
     }
 
-    def collect(
+    // Counts into seen each shareable value in expr outside lambda bodies
+    // that reads nothing in blocked or blockedTy, and returns the ids of the
+    // ones evaluated every time expr is.
+    def analyze(
         expr: TypedExpr[A],
         blocked: Set[Bindable],
         blockedTy: Set[TyBound],
-        inSuspension: Boolean
-    ): Unit = {
-      if (
-        !inSuspension && isShareable(expr) && !readsBlocked(
-          expr,
-          blocked,
-          blockedTy
-        )
+        seen: scala.collection.mutable.LinkedHashMap[Key, Candidate]
+    ): BitSet = {
+      def go(e: TypedExpr[A]): BitSet = analyze(e, blocked, blockedTy, seen)
+
+      val here: BitSet =
+        if (isShareable(expr) && !readsBlocked(expr, blocked, blockedTy)) {
+          val key = expr.void
+          seen.get(key) match {
+            case Some(c) =>
+              c.count += 1
+              BitSet(c.id)
+            case None =>
+              val c = new Candidate(seen.size, key, expr)
+              seen.update(key, c)
+              BitSet(c.id)
+          }
+        } else BitSet.empty
+
+      val inner: BitSet =
+        expr match {
+          case Generic(quant, in) =>
+            analyze(in, blocked, bindTypes(blockedTy, quant), seen)
+          case Annotation(in, _, _) =>
+            go(in)
+          case AnnotatedLambda(_, _, _) =>
+            // the body runs only when the lambda is called
+            BitSet.empty
+          case App(fn, args, _, _) =>
+            args.foldLeft(go(fn))((acc, arg) => acc | go(arg))
+          case Let(arg, rhs, in, RecursionKind.Recursive, _) =>
+            val blocked1 = blocked + arg
+            analyze(rhs, blocked1, blockedTy, seen) |
+              analyze(in, blocked1, blockedTy, seen)
+          case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
+            val (lets, tail) = TypedExpr.flattenLets(let)
+            var blockedIn = blocked
+            var acc = BitSet.empty
+            val it = lets.iterator
+            while (it.hasNext) {
+              val (arg, rhs, _) = it.next()
+              acc = acc | analyze(rhs, blockedIn, blockedTy, seen)
+              blockedIn = blockedIn + arg
+            }
+            acc | analyze(tail, blockedIn, blockedTy, seen)
+          case Loop(args, body, _) =>
+            val inits =
+              args.foldLeft(BitSet.empty) { case (acc, (_, init)) =>
+                acc | go(init)
+              }
+            inits | analyze(
+              body,
+              blocked ++ args.iterator.map(_._1),
+              blockedTy,
+              seen
+            )
+          case Recur(args, _, _) =>
+            args.foldLeft(BitSet.empty)((acc, arg) => acc | go(arg))
+          case Match(arg, branches, _) =>
+            val argIds = go(arg)
+            val takenIds = branches.map { branch =>
+              val blockedOuter = blocked ++ branch.pattern.names
+              val blockedBody = blocked ++ branch.allBindings
+              // A guard runs whenever its pattern matches, even if a later
+              // branch is taken, so its values are not evaluated every time
+              // the match is. But a body runs only after its guard ran and
+              // passed (for a MatchGuard, the argument and then the inner
+              // guard), so they are evaluated every time this branch is
+              // taken.
+              val guardIds =
+                branch.guardNode match {
+                  case Some(TypedExpr.BoolGuard(guardExpr)) =>
+                    analyze(guardExpr, blockedOuter, blockedTy, seen)
+                  case Some(TypedExpr.MatchGuard(argExpr, _, guardOpt)) =>
+                    val argGuardIds =
+                      analyze(argExpr, blockedOuter, blockedTy, seen)
+                    guardOpt.fold(argGuardIds) { inner =>
+                      argGuardIds | analyze(inner, blockedBody, blockedTy, seen)
+                    }
+                  case None =>
+                    BitSet.empty
+                }
+              guardIds | analyze(branch.expr, blockedBody, blockedTy, seen)
+            }
+            // each time the match runs, exactly one branch is taken
+            argIds | takenIds.reduceLeft(_ & _)
+          case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) =>
+            BitSet.empty
+        }
+
+      if (here.isEmpty) inner else inner | here
+    }
+
+    // Rebuilds expr, replacing by onHit each value outside lambda bodies
+    // whose key is in found and that reads nothing in blocked or blockedTy.
+    // Nothing under a replaced value is visited, and the traversal matches
+    // analyze's, so a value is replaced exactly where it was counted.
+    def rewrite[X](
+        expr: TypedExpr[A],
+        blocked: Set[Bindable],
+        blockedTy: Set[TyBound],
+        found: Map[Key, X]
+    )(onHit: (TypedExpr[A], X) => TypedExpr[A]): TypedExpr[A] = {
+      def go(
+          e: TypedExpr[A],
+          blocked: Set[Bindable],
+          blockedTy: Set[TyBound]
+      ): TypedExpr[A] =
+        rewrite(e, blocked, blockedTy, found)(onHit)
+
+      val hit =
+        if (found.isEmpty || !isShareable(expr)) None
+        else
+          found.get(expr.void) match {
+            case some @ Some(_) if !readsBlocked(expr, blocked, blockedTy) =>
+              some
+            case _ => None
+          }
+
+      hit match {
+        case Some(x) =>
+          onHit(expr, x)
+        case None =>
+          expr match {
+            case g @ Generic(q, in) =>
+              val in1 = go(in, blocked, bindTypes(blockedTy, q))
+              if (in1 eq in) g else Generic(q, in1)
+            case ann @ Annotation(in, tpe, qev) =>
+              val in1 = go(in, blocked, blockedTy)
+              if (in1 eq in) ann else Annotation(in1, tpe, qev)
+            case lam @ AnnotatedLambda(_, _, _) =>
+              lam
+            case app0 @ App(fn, args, tpe, tag) =>
+              val fn1 = go(fn, blocked, blockedTy)
+              val args1 =
+                ListUtil.mapConserveNel(args)(go(_, blocked, blockedTy))
+              if ((fn1 eq fn) && (args1 eq args)) app0
+              else App(fn1, args1, tpe, tag)
+            case let0 @ Let(arg, rhs, in, RecursionKind.Recursive, tag) =>
+              val blocked1 = blocked + arg
+              val rhs1 = go(rhs, blocked1, blockedTy)
+              val in1 = go(in, blocked1, blockedTy)
+              if ((rhs1 eq rhs) && (in1 eq in)) let0
+              else Let(arg, rhs1, in1, RecursionKind.Recursive, tag)
+            case let0 @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
+              val (lets, tail) = TypedExpr.flattenLets(let0)
+              var blockedIn = blocked
+              var changed = false
+              val rebuilt = List.newBuilder[(Bindable, TypedExpr[A], A)]
+              val it = lets.iterator
+              while (it.hasNext) {
+                val (arg, rhs, letTag) = it.next()
+                val rhs1 = go(rhs, blockedIn, blockedTy)
+                if (!(rhs1 eq rhs)) changed = true
+                rebuilt += ((arg, rhs1, letTag))
+                blockedIn = blockedIn + arg
+              }
+              val tail1 = go(tail, blockedIn, blockedTy)
+              if (!(tail1 eq tail)) changed = true
+              if (!changed) let0
+              else TypedExpr.letAllNonRecWithTags(rebuilt.result(), tail1)
+            case loop0 @ Loop(args, body, tag) =>
+              val args1 = ListUtil.mapConserveNel(args) { case pair @ (n, init) =>
+                val init1 = go(init, blocked, blockedTy)
+                if (init1 eq init) pair else (n, init1)
+              }
+              val body1 =
+                go(body, blocked ++ args.iterator.map(_._1), blockedTy)
+              if ((args1 eq args) && (body1 eq body)) loop0
+              else Loop(args1, body1, tag)
+            case recur0 @ Recur(args, tpe, tag) =>
+              val args1 =
+                ListUtil.mapConserveNel(args)(go(_, blocked, blockedTy))
+              if (args1 eq args) recur0
+              else Recur(args1, tpe, tag)
+            case m @ Match(arg, branches, tag) =>
+              val arg1 = go(arg, blocked, blockedTy)
+              val branches1 = ListUtil.mapConserveNel(branches) { branch =>
+                val blockedOuter = blocked ++ branch.pattern.names
+                val blockedBody = blocked ++ branch.allBindings
+                val guard1 = branch.mapGuardNodeExprScoped(
+                  go(_, blockedOuter, blockedTy),
+                  go(_, blockedBody, blockedTy)
+                )
+                val expr1 = go(branch.expr, blockedBody, blockedTy)
+                if (guard1.eq(branch.guardNode) && (expr1 eq branch.expr))
+                  branch
+                else
+                  branch.copyNode(
+                    branch.pattern,
+                    guard1,
+                    expr1
+                  )(using branch.patternRegion)
+              }
+              if ((arg1 eq arg) && (branches1 eq branches)) m
+              else Match(m.matchKind, arg1, branches1, tag)
+            case n @ (Local(_, _, _) | Global(_, _, _, _) |
+                Literal(_, _, _)) =>
+              n
+          }
+      }
+    }
+
+    // The number of nodes in a shareable value, counting every node. A
+    // proper part of a value always has fewer, which TypedExpr.size does not
+    // promise: it does not count Annotation, Generic or AnnotatedLambda, so
+    // Annotation(x, t) and x have the same size.
+    def nodeCount(expr: TypedExpr[A]): Int =
+      expr match {
+        case Generic(_, in)              => 1 + nodeCount(in)
+        case Annotation(in, _, _)        => 1 + nodeCount(in)
+        case AnnotatedLambda(_, body, _) => 1 + nodeCount(body)
+        case App(fn, args, _, _)         =>
+          args.foldLeft(1 + nodeCount(fn))((acc, arg) => acc + nodeCount(arg))
+        case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) |
+            Let(_, _, _, _, _) | Loop(_, _, _) | Recur(_, _, _) |
+            Match(_, _, _) =>
+          // shareable values hold no Let, Loop, Recur or Match
+          1
+      }
+
+    // Of the values found more than once, keep those still used more than
+    // once after sharing the larger ones: a value that appears only inside
+    // copies of a larger shared value is evaluated once, by that value's
+    // binding. Returns them with fewer nodes first, the order to bind them
+    // in: a value can contain only values with fewer nodes, so each one's
+    // parts are bound, and replaced in it, before it is.
+    def settle(
+        expr: TypedExpr[A],
+        recBlocked: Set[Bindable],
+        cands: List[Candidate]
+    ): List[Candidate] = {
+      @annotation.tailrec
+      def loop(cands: List[Candidate]): List[Candidate] = {
+        val byKey: Map[Key, Candidate] =
+          cands.iterator.map(c => (c.key, c)).toMap
+        cands.foreach(_.count = 0)
+        def countIn(e: TypedExpr[A], found: Map[Key, Candidate]): Unit =
+          rewrite(e, recBlocked, Set.empty, found) { (n, c) =>
+            c.count += 1
+            n
+          }: Unit
+        countIn(expr, byKey)
+        // the binding evaluates each shared value once; a value never
+        // contains a copy of itself, so its own key can be left out
+        cands.foreach(c => countIn(c.rep, byKey - c.key))
+        val next = cands.filter(_.count > 1)
+        if (next.length == cands.length) next else loop(next)
+      }
+
+      if (cands.isEmpty) Nil else loop(cands).sortBy(c => nodeCount(c.rep))
+    }
+
+    lazy val used: scala.collection.mutable.HashSet[Bindable] =
+      scala.collection.mutable.HashSet.empty[Bindable] ++ TypedExpr.allVarsSet(
+        te :: Nil
       )
-        addCandidate(expr)
+    lazy val names = Identifier.Bindable.syntheticIterator
+
+    def freshName(): Bindable = {
+      var n = names.next()
+      while (used(n)) n = names.next()
+      used.add(n): Unit
+      n
+    }
+
+    // recBlocked holds the recursive names whose definitions contain expr
+    def shareRegion(
+        expr: TypedExpr[A],
+        recBlocked: Set[Bindable]
+    ): TypedExpr[A] = {
+      val seen = scala.collection.mutable.LinkedHashMap.empty[Key, Candidate]
+      val always = analyze(expr, recBlocked, Set.empty, seen)
+      val cands =
+        seen.valuesIterator.filter(c => (c.count > 1) && always(c.id)).toList
+      settle(expr, recBlocked, cands) match {
+        case Nil =>
+          subRegions(expr, recBlocked)
+        case shared =>
+          var found = Map.empty[Key, Bindable]
+          def replace(e: TypedExpr[A]): TypedExpr[A] =
+            rewrite(e, recBlocked, Set.empty, found) { (n, nm) =>
+              Local(nm, n.getType, n.tag)
+            }
+          val bindings = shared.map { c =>
+            val rep1 = subRegions(replace(c.rep), recBlocked)
+            val nm = freshName()
+            found = found.updated(c.key, nm)
+            (nm, rep1)
+          }
+          val body = subRegions(replace(expr), recBlocked)
+          TypedExpr.letAllNonRec(
+            NonEmptyList.fromListUnsafe(bindings),
+            body,
+            expr.tag
+          )
+      }
+    }
+
+    // shares values inside each region nested directly in expr's region
+    def subRegions(
+        expr: TypedExpr[A],
+        recBlocked: Set[Bindable]
+    ): TypedExpr[A] = {
+      def go(e: TypedExpr[A]): TypedExpr[A] = subRegions(e, recBlocked)
+      def region(e: TypedExpr[A]): TypedExpr[A] = shareRegion(e, recBlocked)
 
       expr match {
-        case Generic(quant, in) =>
-          val blockedTy1 = blockedTy ++ quant.vars.iterator.map(_._1)
-          collect(in, blocked, blockedTy1, inSuspension)
-        case Annotation(in, _, _) =>
-          collect(in, blocked, blockedTy, inSuspension)
-        case AnnotatedLambda(args, body, _) =>
-          // Unit -> a lambdas are suspension boundaries: don't hoist work out.
-          val inSuspension1 = inSuspension || isSuspensionLambdaArgs(args)
-          collect(
-            body,
-            blocked ++ args.iterator.map(_._1),
-            blockedTy,
-            inSuspension1
-          )
-        case App(fn, args, _, _) =>
-          collect(fn, blocked, blockedTy, inSuspension)
-          args.iterator.foreach(collect(_, blocked, blockedTy, inSuspension))
-        case Let(arg, expr1, in, RecursionKind.Recursive, _) =>
-          val blockedExpr = blocked + arg
-          collect(expr1, blockedExpr, blockedTy, inSuspension)
-          collect(in, blocked + arg, blockedTy, inSuspension)
-        case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
-          val (lets, tail) = TypedExpr.flattenLets(let)
-          var blockedIn = blocked
+        case g @ Generic(q, in) =>
+          val in1 = go(in)
+          if (in1 eq in) g else Generic(q, in1)
+        case ann @ Annotation(in, tpe, qev) =>
+          val in1 = go(in)
+          if (in1 eq in) ann else Annotation(in1, tpe, qev)
+        case lam @ AnnotatedLambda(args, body, tag) =>
+          val body1 = region(body)
+          if (body1 eq body) lam else AnnotatedLambda(args, body1, tag)
+        case app0 @ App(fn, args, tpe, tag) =>
+          val fn1 = go(fn)
+          val args1 = ListUtil.mapConserveNel(args)(go)
+          if ((fn1 eq fn) && (args1 eq args)) app0
+          else App(fn1, args1, tpe, tag)
+        case let0 @ Let(arg, rhs, in, RecursionKind.Recursive, tag) =>
+          val rhs1 = subRegions(rhs, recBlocked + arg)
+          val in1 = region(in)
+          if ((rhs1 eq rhs) && (in1 eq in)) let0
+          else Let(arg, rhs1, in1, RecursionKind.Recursive, tag)
+        case let0 @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
+          val (lets, tail) = TypedExpr.flattenLets(let0)
+          var changed = false
+          val rebuilt = List.newBuilder[(Bindable, TypedExpr[A], A)]
           val it = lets.iterator
           while (it.hasNext) {
-            val (arg, rhs, _) = it.next()
-            collect(rhs, blockedIn, blockedTy, inSuspension)
-            blockedIn = blockedIn + arg
+            val (arg, rhs, letTag) = it.next()
+            val rhs1 = go(rhs)
+            if (!(rhs1 eq rhs)) changed = true
+            rebuilt += ((arg, rhs1, letTag))
           }
-          collect(tail, blockedIn, blockedTy, inSuspension)
-        case Loop(args, body, _) =>
-          val blockedLoop = blocked ++ args.iterator.map(_._1)
-          args.iterator.foreach { case (_, initExpr) =>
-            collect(initExpr, blockedLoop, blockedTy, inSuspension)
+          val tail1 = region(tail)
+          if (!(tail1 eq tail)) changed = true
+          if (!changed) let0
+          else TypedExpr.letAllNonRecWithTags(rebuilt.result(), tail1)
+        case loop0 @ Loop(args, body, tag) =>
+          val args1 = ListUtil.mapConserveNel(args) { case pair @ (n, init) =>
+            val init1 = go(init)
+            if (init1 eq init) pair else (n, init1)
           }
-          collect(body, blockedLoop, blockedTy, inSuspension)
-        case Recur(args, _, _) =>
-          args.iterator.foreach(collect(_, blocked, blockedTy, inSuspension))
-        case Match(arg, branches, _) =>
-          collect(arg, blocked, blockedTy, inSuspension)
-          branches.iterator.foreach { branch =>
-            val blockedOuter = blocked ++ branch.pattern.names
-            val blockedBody = blocked ++ branch.allBindings
-            branch.guardNode match {
-              case Some(TypedExpr.BoolGuard(guardExpr)) =>
-                collect(guardExpr, blockedOuter, blockedTy, inSuspension)
-              case Some(TypedExpr.MatchGuard(argExpr, _, guardOpt)) =>
-                collect(argExpr, blockedOuter, blockedTy, inSuspension)
-                guardOpt.foreach(
-                  collect(_, blockedBody, blockedTy, inSuspension)
-                )
-              case None =>
-                ()
-            }
-            collect(branch.expr, blockedBody, blockedTy, inSuspension)
+          val body1 = region(body)
+          if ((args1 eq args) && (body1 eq body)) loop0
+          else Loop(args1, body1, tag)
+        case recur0 @ Recur(args, tpe, tag) =>
+          val args1 = ListUtil.mapConserveNel(args)(go)
+          if (args1 eq args) recur0
+          else Recur(args1, tpe, tag)
+        case m @ Match(arg, branches, tag) =>
+          val arg1 = go(arg)
+          val branches1 = ListUtil.mapConserveNel(branches) { branch =>
+            val guard1 = branch.mapGuardNodeExprScoped(region(_), region(_))
+            val expr1 = region(branch.expr)
+            if (guard1.eq(branch.guardNode) && (expr1 eq branch.expr)) branch
+            else
+              branch.copyNode(
+                branch.pattern,
+                guard1,
+                expr1
+              )(using branch.patternRegion)
           }
-        case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) =>
-          ()
+          if ((arg1 eq arg) && (branches1 eq branches)) m
+          else Match(m.matchKind, arg1, branches1, tag)
+        case n @ (Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _)) =>
+          n
       }
     }
 
-    collect(te, Set.empty, Set.empty, inSuspension = false)
-
-    val dupes: List[(Key, TypedExpr[A])] =
-      seen.iterator.collect {
-        case (key, Candidate(rep, cnt)) if cnt > 1 => (key, rep)
-      }.toList
-
-    if (dupes.isEmpty) te
-    else {
-      val used =
-        scala.collection.mutable.HashSet
-          .empty[Bindable] ++ TypedExpr.allVarsSet(
-          te :: Nil
-        )
-      val names = Identifier.Bindable.syntheticIterator
-
-      def freshName(): Bindable = {
-        var n = names.next()
-        while (used(n)) n = names.next()
-        used.add(n): Unit
-        n
-      }
-
-      val bindingsByKey: List[(Key, Bindable, TypedExpr[A])] =
-        dupes.map { case (key, rep) =>
-          (key, freshName(), rep)
-        }
-
-      val replaceMap: Map[Key, Bindable] =
-        bindingsByKey.iterator.map { case (key, nm, _) => (key, nm) }.toMap
-
-      def replace(
-          expr: TypedExpr[A],
-          blocked: Set[Bindable],
-          blockedTy: Set[TyBound],
-          inSuspension: Boolean
-      ): TypedExpr[A] = {
-        val byKey =
-          if (!inSuspension && !readsBlocked(expr, blocked, blockedTy))
-            replaceMap.get(expr.void)
-          else None
-
-        byKey match {
-          case Some(nm) =>
-            Local(nm, expr.getType, expr.tag)
-          case None =>
-            expr match {
-              case g @ Generic(q, in) =>
-                val blockedTy1 = blockedTy ++ q.vars.iterator.map(_._1)
-                val in1 = replace(in, blocked, blockedTy1, inSuspension)
-                if (in1 eq in) g else Generic(q, in1)
-              case ann @ Annotation(in, tpe, qev) =>
-                val in1 = replace(in, blocked, blockedTy, inSuspension)
-                if (in1 eq in) ann else Annotation(in1, tpe, qev)
-              case lam @ AnnotatedLambda(args, body, tag) =>
-                val inSuspension1 = inSuspension || isSuspensionLambdaArgs(args)
-                val body1 =
-                  replace(
-                    body,
-                    blocked ++ args.iterator.map(_._1),
-                    blockedTy,
-                    inSuspension1
-                  )
-                if (body1 eq body) lam
-                else AnnotatedLambda(args, body1, tag)
-              case app0 @ App(fn, args, tpe, tag) =>
-                val fn1 = replace(fn, blocked, blockedTy, inSuspension)
-                val args1 =
-                  ListUtil.mapConserveNel(args)(
-                    replace(_, blocked, blockedTy, inSuspension)
-                  )
-                if ((fn1 eq fn) && (args1 eq args)) app0
-                else App(fn1, args1, tpe, tag)
-              case let0 @ Let(arg, expr1, in, RecursionKind.Recursive, tag) =>
-                val blockedExpr = blocked + arg
-                val expr2 =
-                  replace(expr1, blockedExpr, blockedTy, inSuspension)
-                val in1 = replace(in, blocked + arg, blockedTy, inSuspension)
-                if ((expr2 eq expr1) && (in1 eq in)) let0
-                else Let(arg, expr2, in1, RecursionKind.Recursive, tag)
-              case let0 @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
-                val (lets, tail) = TypedExpr.flattenLets(let0)
-                var blockedIn = blocked
-                var changed = false
-                val rebuilt = List.newBuilder[(Bindable, TypedExpr[A], A)]
-                val it = lets.iterator
-                while (it.hasNext) {
-                  val (arg, rhs, letTag) = it.next()
-                  val rhs1 = replace(rhs, blockedIn, blockedTy, inSuspension)
-                  if (!(rhs1 eq rhs)) changed = true
-                  rebuilt += ((arg, rhs1, letTag))
-                  blockedIn = blockedIn + arg
-                }
-                val tail1 = replace(tail, blockedIn, blockedTy, inSuspension)
-                if (!(tail1 eq tail)) changed = true
-                if (!changed) let0
-                else TypedExpr.letAllNonRecWithTags(rebuilt.result(), tail1)
-              case loop0 @ Loop(args, body, tag) =>
-                val blockedLoop = blocked ++ args.iterator.map(_._1)
-                val args1 = ListUtil.mapConserveNel(args) {
-                  case (n, initExpr) =>
-                    val init1 =
-                      replace(initExpr, blockedLoop, blockedTy, inSuspension)
-                    if (init1 eq initExpr) (n, initExpr)
-                    else (n, init1)
-                }
-                val body1 = replace(body, blockedLoop, blockedTy, inSuspension)
-                if ((args1 eq args) && (body1 eq body)) loop0
-                else Loop(args1, body1, tag)
-              case recur0 @ Recur(args, tpe, tag) =>
-                val args1 =
-                  ListUtil.mapConserveNel(args)(
-                    replace(_, blocked, blockedTy, inSuspension)
-                  )
-                if (args1 eq args) recur0
-                else Recur(args1, tpe, tag)
-              case m @ Match(arg, branches, tag) =>
-                val arg1 = replace(arg, blocked, blockedTy, inSuspension)
-                val branches1 = ListUtil.mapConserveNel(branches) { branch =>
-                  val blockedOuter = blocked ++ branch.pattern.names
-                  val blockedBody = blocked ++ branch.allBindings
-                  val guard1 = branch.mapGuardNodeExprScoped(
-                    replace(_, blockedOuter, blockedTy, inSuspension),
-                    replace(_, blockedBody, blockedTy, inSuspension)
-                  )
-                  val expr1 =
-                    replace(branch.expr, blockedBody, blockedTy, inSuspension)
-                  if (guard1.eq(branch.guardNode) && (expr1 eq branch.expr)) branch
-                  else
-                    branch.copyNode(
-                      branch.pattern,
-                      guard1,
-                      expr1
-                    )(using branch.patternRegion)
-                }
-                if ((arg1 eq arg) && (branches1 eq branches)) m
-                else Match(m.matchKind, arg1, branches1, tag)
-              case n @ (Local(_, _, _) | Global(_, _, _, _) |
-                  Literal(_, _, _)) =>
-                n
-            }
-        }
-      }
-
-      val replaced = replace(te, Set.empty, Set.empty, inSuspension = false)
-      val bindings = bindingsByKey.map { case (_, nm, rep) => (nm, rep) }
-
-      NonEmptyList.fromList(bindings) match {
-        case Some(nel) =>
-          TypedExpr.letAllNonRec(nel, replaced, te.tag)
-        case None =>
-          te
-      }
-    }
+    shareRegion(te, recName.toSet)
   }
 
   /** What a normalization run needs from its type environment, built once
@@ -445,7 +611,7 @@ object TypedExprNormalization {
           val (optName, s0) = nameScope(b, r, scope)
           val normTE0 = normalize1(optName, t, s0).get
           val normTE =
-            unshadowInlineBinders(shareImmutableValues(normTE0), Set.empty)
+            unshadowInlineBinders(shareImmutableValues(normTE0, optName), Set.empty)
           val rec1 =
             if (
               r.isRecursive && (SelfCallKind(b, normTE) == SelfCallKind.NoCall)
@@ -2288,7 +2454,7 @@ object TypedExprNormalization {
   def normalize[A: Eq](te: TypedExpr[A]): Option[TypedExpr[A]] = {
     given NormCtx = NormCtx(TypeEnv.empty)
     val norm0 = normalize1(None, te, emptyScope).get
-    val norm1 = unshadowInlineBinders(shareImmutableValues(norm0), Set.empty)
+    val norm1 = unshadowInlineBinders(shareImmutableValues(norm0, None), Set.empty)
     if ((norm1: TypedExpr[A]) === te) None
     else Some(norm1)
   }

@@ -158,6 +158,21 @@ class JsonTest extends munit.FunSuite {
     }
 
     assertEquals(Json.parserFile.parseAll("\"\\x41\""), Right(JString("A")))
+    // JSON writes a code point above 0xFFFF as a pair of surrogate escapes;
+    // a lone surrogate is not a character
+    assertEquals(
+      Json.parserFile.parseAll("\"\\uD83D\\uDE42\""),
+      Right(JString("\uD83D\uDE42"))
+    )
+    List(
+      "\"\\uD83D\"",
+      "\"\\uDE42\"",
+      "\"\\uDE42\\uD83D\"",
+      "\"\\uD83Dx\"",
+      "\"\\uD83D\\u0041\""
+    ).foreach { document =>
+      assert(Json.parserFile.parseAll(document).isLeft, document)
+    }
     assertEquals(Json.parserFile.parseAll("\"raw\nnewline\""), Right(JString("raw\nnewline")))
     assert(Json.parserFile.parseAll("\"\\/\"").isLeft)
   }

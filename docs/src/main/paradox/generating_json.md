@@ -117,6 +117,7 @@ without rewriting every call site.
 - `Float64` JSON encoding requires finite values; `.NaN`, `∞`, and `-∞` are not valid JSON numbers.
 - If your consumer treats absent and `null` differently, model that intentionally and test it.
 - `json write` requires a serializable value. Function-typed mains are rejected.
+- Non-regular recursive types, which recur at a larger type argument such as `enum Nest[a]: Done(a: a), More(x: Nest[(a, a)])`, are rejected.
 
 ## Full commands used in this workflow example
 
