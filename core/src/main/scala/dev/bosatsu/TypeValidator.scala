@@ -224,6 +224,14 @@ object TypeValidator {
           .filterNot(freeBoundKinds.contains)
       if (unresolvedFrom.nonEmpty) Left(unresolvedFrom)
       else {
+        // the universals of `to` on contravariant paths can be instantiated,
+        // so the solve chooses them too
+        val (to2, freedForalls) =
+          Type.freeContravariantForalls(
+            to1,
+            kindOf,
+            freeBoundKinds.keySet ++ Type.freeBoundTyVars(from1 :: Nil)
+          )
         // Missing bound vars on the right are treated as local existentials to solve.
         // Missing vars on the left are not allowed (see unresolvedFrom above).
         val toVars =
@@ -232,7 +240,7 @@ object TypeValidator {
             .distinct
             .filterNot(freeBoundKinds.contains)
             .map(_ -> Kind.Type)
-            .toMap
+            .toMap ++ freedForalls
         val envKinds = freeBoundKinds
         // rename the outer binders apart from everything else, so the solve
         // can't mix them up
@@ -243,7 +251,7 @@ object TypeValidator {
             case Some(nel) =>
               val taken: Set[Type.Var.Bound] =
                 envKinds.keySet ++ toVars.keySet ++
-                  Type.freeBoundTyVars(from1 :: to1 :: Nil)
+                  Type.freeBoundTyVars(from1 :: to2 :: Nil)
               val (sub, nel1) = Type.unshadow(nel, taken)
               val (fas1, exs1) = nel1.toList.splitAt(fas.length)
               (fas1, exs1, Type.substituteVar(rho, sub))
@@ -269,7 +277,7 @@ object TypeValidator {
             vars = vars,
             from = Type.substituteVar(fromRho, rigidWitnesses.subst),
             toVars = toVars,
-            to = Type.substituteVar(to1, rigidWitnesses.subst),
+            to = Type.substituteVar(to2, rigidWitnesses.subst),
             env = envKinds
           ) match {
           case None =>
@@ -484,8 +492,17 @@ object TypeValidator {
             .distinct
             .flatMap(b => typeParams.get(b).map(b -> _))
             .toMap
+        // the universals of the expected type on contravariant paths can be
+        // instantiated, so the solve chooses them too
+        val (expectedBody1, freedForalls) =
+          Type.freeContravariantForalls(
+            expectedBody,
+            kindOf,
+            taken ++ actualBinders ++ expectedExists.iterator.map(_._1)
+          )
         val vars = actualForalls.toMap
-        val toVars = expectedExists.toMap ++ expectedTypeParams
+        val toVars =
+          expectedExists.toMap ++ expectedTypeParams ++ freedForalls
         val rigidWitnesses =
           rigidInstantiateWitnesses(
             inScopeKinds ++ actualExists ++ typeParams,
@@ -498,7 +515,7 @@ object TypeValidator {
             vars = vars,
             from = Type.substituteVar(actualRho, rigidWitnesses.subst),
             toVars = toVars,
-            to = Type.substituteVar(expectedBody, rigidWitnesses.subst),
+            to = Type.substituteVar(expectedBody1, rigidWitnesses.subst),
             env = inScopeKinds
           ) match {
           case None =>

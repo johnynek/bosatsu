@@ -602,6 +602,58 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(renamed.isValid, renderErrors(renamed))
   }
 
+  private def polyId(r: Type.Var.Bound): Type =
+    Type.forAll(List(r -> Kind.Type), fn(Type.TyVar(r), Type.TyVar(r)))
+
+  test("validateTypes instantiates a forall under a function argument of a pattern annotation") {
+    val a = Type.Var.Bound("a")
+    val r = Type.Var.Bound("r")
+    // forall a. (a -> a) -> Int widens into (forall r. r -> r) -> Int: given
+    // a polymorphic function, it can use it at any a
+    val scrut = Type.forAll(
+      List(a -> Kind.Type),
+      fn(fn(Type.TyVar(a), Type.TyVar(a)), Type.IntType)
+    )
+    val ok = validatePatternAnnotation(scrut, fn(polyId(r), Type.IntType))
+    assert(ok.isValid, renderErrors(ok))
+
+    // (Int -> Int) -> Int too: it uses the polymorphic function at Int
+    val ok2 = validatePatternAnnotation(
+      fn(fn(Type.IntType, Type.IntType), Type.IntType),
+      fn(polyId(r), Type.IntType)
+    )
+    assert(ok2.isValid, renderErrors(ok2))
+
+    // under two function arguments the forall is rigid again: a function
+    // that hands out an Int -> Int is not one that hands out a polymorphic
+    // function
+    val bad = validatePatternAnnotation(
+      fn(fn(fn(Type.IntType, Type.IntType), Type.IntType), Type.IntType),
+      fn(fn(polyId(r), Type.IntType), Type.IntType)
+    )
+    assert(bad.isInvalid, "expected invalid but got valid")
+  }
+
+  test("validateTypes instantiates a forall under a function argument of an arg's parameter") {
+    val b = Type.Var.Bound("b")
+    val r = Type.Var.Bound("r")
+    // `apply_rank2: ((forall r. r -> r) -> Int) -> Int` applied to
+    // `k: (b -> b) -> Int` with b in scope
+    val paramType = fn(polyId(r), Type.IntType)
+    val fnType = fn(paramType, Type.IntType)
+    val argType = fn(fn(Type.TyVar(b), Type.TyVar(b)), Type.IntType)
+    val fnTe = TypedExpr.Local(Identifier.Name("apply_rank2"), fnType, tag)
+    val arg = TypedExpr.Local(Identifier.Name("k"), argType, tag)
+    val te = TypedExpr.Generic(
+      TypedExpr.Quantification.ForAll(NonEmptyList.one((b, Kind.Type))),
+      TypedExpr.App(fnTe, NonEmptyList.one(arg), Type.IntType, tag)
+    )
+    val names: Map[TypedExpr.Name[Unit], Type] =
+      Map(fnTe -> fnType, arg -> argType)
+    val res = TestUtils.validateTypes(te, names, TypeEnv.empty)
+    assert(res.isValid, renderErrors(res))
+  }
+
   test("validateTypes rejects free bound type vars in root type") {
     val a = Type.Var.Bound("a")
     val leaked = Identifier.Name("leaked")

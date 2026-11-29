@@ -573,6 +573,68 @@ object Type {
     }
   }
 
+  /** Free the universals of `t` that sit on contravariant paths: under an odd
+    * number of contravariant arguments, and no invariant or phantom one.
+    *
+    * A type widens into `t` when it fits one instance of each such universal:
+    * whoever has a `t` supplies values of the polymorphic type there, and
+    * those fit every instance. So `(Int -> Int) -> Int` widens into
+    * `(forall r. r -> r) -> Int`. Each such binder is replaced by a fresh free
+    * name (not in `avoid`, and not a name `t` uses), and the names come back
+    * with their kinds, for a solve to choose. The other universals stay
+    * rigid. `kindOf` gives the variances; nothing under a head whose kind it
+    * doesn't give is freed.
+    */
+  def freeContravariantForalls(
+      t: Type,
+      kindOf: Type => Option[Kind],
+      avoid: Set[Var.Bound]
+  ): (Type, List[(Var.Bound, Kind)]) = {
+    var taken = avoid ++ freeBoundTyVars(t :: Nil) ++ binderNames(t)
+    val freed = List.newBuilder[(Var.Bound, Kind)]
+
+    def go(t: Type, contra: Boolean): Type =
+      t match {
+        case ForAll(vars, in) =>
+          if (contra) {
+            val sub: Map[Type.Var, Type.Rho] = vars.iterator.map { case (b, k) =>
+              val b1 = allBinders.iterator.filterNot(taken).next()
+              taken += b1
+              freed += ((b1, k))
+              (b: Type.Var) -> TyVar(b1)
+            }.toMap
+            // the new names are used nowhere in t, so nothing captures them
+            go(substituteRhoVar(in, sub), contra)
+          } else {
+            val in1 = go(in, contra)
+            if (in1 eq in) t else forAll(vars, in1)
+          }
+        case TyApply(_, _) =>
+          val (cons, args) = unapplyAll(t)
+          kindOf(cons) match {
+            case None       => t
+            case Some(kind) =>
+              val variances = kind.toArgs.map(_.variance)
+              val args1 = args.iterator.zipWithIndex.map { case (arg, idx) =>
+                variances.lift(idx) match {
+                  case Some(Variance.Covariant)     => go(arg, contra)
+                  case Some(Variance.Contravariant) => go(arg, !contra)
+                  case _                            => arg
+                }
+              }.toList
+              if (args1.iterator.zip(args.iterator).forall { case (a1, a) => a1 eq a })
+                t
+              else applyAll(cons, args1)
+          }
+        case _ =>
+          // a leaf has no binders, and an exists is compared whole
+          t
+      }
+
+    val t1 = go(t, contra = false)
+    (t1, freed.result())
+  }
+
   /** True when v occurs free in t only on covariant paths: under an even
     * number of contravariant arguments and no invariant one, or not at all.
     * An occurrence under a phantom argument doesn't matter. `kindOf` gives

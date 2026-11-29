@@ -2368,6 +2368,35 @@ class TypeTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("freeContravariantForalls frees only the universals on contravariant paths") {
+    val kindOf = Type.kindOfOption(tc => Type.builtInKinds.get(tc.tpe.toDefined))
+    def free(t: String): (Type, List[(Type.Var.Bound, Kind)]) =
+      Type.freeContravariantForalls(parse(t), kindOf, Set(Type.Var.Bound("a")))
+
+    // under one function argument: freed, with a name it was told to avoid
+    // left alone
+    val (t1, freed1) =
+      free("(forall a. a -> a) -> Bosatsu/Predef::Int")
+    assertEquals(freed1.length, 1)
+    val r = freed1.head._1
+    assertNotEquals(r, Type.Var.Bound("a"))
+    assertEquals(
+      t1,
+      parse(s"(${r.name} -> ${r.name}) -> Bosatsu/Predef::Int")
+    )
+
+    // under two it is covariant again, and in a result it is too
+    List(
+      "((forall a. a -> a) -> Bosatsu/Predef::Int) -> Bosatsu/Predef::Int",
+      "Bosatsu/Predef::Int -> (forall a. a -> a)",
+      "forall a. a -> a"
+    ).foreach { t =>
+      val (t2, freed2) = free(t)
+      assertEquals(freed2, Nil, t)
+      assertEquals(t2, parse(t))
+    }
+  }
+
   test("unshadow doesn't pick a new name a binder in the body would capture") {
     // seed c8_ciY8ftuiIyHx0mDNmcyLV1eSEAG6hWoX1nItijTD= renamed `o` to `a`
     // here, and the inner `exists a` captured it
