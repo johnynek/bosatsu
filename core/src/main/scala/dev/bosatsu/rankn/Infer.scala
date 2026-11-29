@@ -287,6 +287,15 @@ object Infer {
           case _               => None
         }
 
+    /** The existential at the root of t, once the alias at its head, if any,
+      * is expanded.
+      */
+    final def existsAtRoot(t: Type): Option[Type.Exists] =
+      normalizeAliasHead(t) match {
+        case ex: Type.Exists => Some(ex)
+        case _               => None
+      }
+
     final def normalizeAliasesDeep(t: Type): Type =
       if (aliases.isEmpty) t
       else Type.rewriteDeep(normalizeAliasHead)(t)
@@ -1430,14 +1439,29 @@ object Infer {
             case Some(inf) => inf
             case None      =>
               GetEnv.flatMap { env =>
-                env.forAllAliasExpansion(rho) match {
-                  case Some(sigma) =>
+                env.normalizeAliasHead(rho) match {
+                  case sigma: Type.ForAll =>
                     // rho is an alias of a ForAll, which we must skolemize
                     // before we instantiate t. Instantiating t first, as SPEC
                     // does, makes metas older than the skolems, and solving
                     // them to a skolem then fails the escape check.
                     subsCheckAliasExpansion(t, sigma, rho, left, right, direction)
-                  case None =>
+                  case ex: Type.Exists =>
+                    // A path of weak prenex form stops at an existential, so
+                    // a forall can be under the one at rho's root, as in
+                    // exists a. Option[forall b. b -> a]. As for an alias of
+                    // a ForAll, its skolem has to be made before t is
+                    // instantiated. subsCheck does that (DEEP-SKOL) after
+                    // opening ex's existentials as metas in a scope of their
+                    // own, and keeps their witnesses free of the skolem
+                    // (checkWitnessesFree). Its coercion goes through those
+                    // metas, which zonk leaves as they are, so t is coerced
+                    // to rho directly.
+                    for {
+                      _ <- subsCheck(t, ex, left, right, direction)
+                      ks <- checkedKinds
+                    } yield TypedExpr.coerceRho(rho, ks)
+                  case _ =>
                     // Rule SPEC
                     for {
                       faRho <- instantiate(t)
@@ -2796,23 +2820,15 @@ object Infer {
             // than solve the function's type parameters to the alias
             checkSigma(Expr.App(fn, args, tag), tpe)
           case None =>
-            checkApplyDom(TypedExpr.Domain.TypeDom)(fn, args, tag, tpe)
-              .flatMap {
-                case Some(res) => pure(res)
-                case None      =>
-                  tpe match {
-                    case rho: Type.Rho =>
-                      applyRhoExpect(
-                        fn,
-                        args,
-                        tag,
-                        Expected.Check(rho, tpeRegion)
-                      )
-                    case notRho =>
-                      val inner = Expr.App(fn, args, tag)
-                      checkSigma(inner, notRho)
-                  }
-              }
+            tpe match {
+              case rho: Type.Rho =>
+                checkApplyRho(fn, args, tag, rho, tpeRegion)
+              case notRho =>
+                // checkApplyDom has no fast path for a type with a forall
+                // at its root
+                val inner = Expr.App(fn, args, tag)
+                checkSigma(inner, notRho)
+            }
         }
       }
 
@@ -2823,12 +2839,19 @@ object Infer {
         rho: Type.Rho,
         tpeRegion: Region
     ): Infer[TypedExpr.Rho[A]] =
-      checkApplyDom(TypedExpr.Domain.RhoDom)(fn, args, tag, rho)
-        .flatMap {
-          case Some(res) => pure(res)
-          case None      =>
-            applyRhoExpect(fn, args, tag, Expected.Check(rho, tpeRegion))
+      GetEnv.flatMap { env =>
+        env.existsAtRoot(rho) match {
+          case Some(ex) =>
+            checkExistsRoot(Expr.App(fn, args, tag), ex, rho)
+          case None =>
+            checkApplyDom(TypedExpr.Domain.RhoDom)(fn, args, tag, rho)
+              .flatMap {
+                case Some(res) => pure(res)
+                case None      =>
+                  applyRhoExpect(fn, args, tag, Expected.Check(rho, tpeRegion))
+              }
         }
+      }
 
     def applyViaInst[A: HasRegion](
         fn: Expr[A],
@@ -3113,7 +3136,10 @@ object Infer {
               Type.Fun(nameVarsT.map(_._2), bodyT)
             ))
 
-          expect.fold(inferLambda) { (expTy, rr) =>
+          def checkLambda(
+              expTy: Type.Rho,
+              rr: Region
+          ): Infer[TypedExpr.Rho[A]] =
             checkUnpackEscape[TypedExpr.Rho[A]](
               _ => expTy :: Nil,
               lambdaRegion
@@ -3171,6 +3197,16 @@ object Infer {
               typedBody,
               tag
             ))
+
+          expect.fold(inferLambda) { (expTy, rr) =>
+            GetEnv.flatMap { env =>
+              env.existsAtRoot(expTy) match {
+                // a lambda is not a function of an existential type until
+                // its witnesses are chosen (see checkExistsRoot)
+                case Some(ex) => checkExistsRoot(term, ex, expTy)
+                case None     => checkLambda(expTy, rr)
+              }
+            }
           }
         case Let(name, rhs, body, isRecursive, tag) =>
           if (isRecursive.isRecursive) {
@@ -4359,6 +4395,50 @@ object Infer {
           }
       } yield res
     }
+
+    /** Check t, an application or a lambda, against rho, whose root is the
+      * existential ex once the alias at its head, if any, is expanded.
+      *
+      * A path of weak prenex form stops at an existential, since a forall
+      * can't move out of one, so a rho in the form can have one at its root:
+      * the result of `Unit -> exists a. Option[forall b. b -> a]`, which a
+      * lambda's body is checked against. An application checked against ex
+      * would check its arguments before a witness is chosen, against the
+      * metas of the function's type, so `Some(_ -> 1)` gets
+      * `Option[?m -> Int]`, and the skolem for b can't be solved into ?m. A
+      * lambda would unify ex with a function type, which unpacks ex to a
+      * skolem where a witness has to be chosen. The other terms compare their
+      * own type with rho, which opens ex the same way (subsCheckRho), or
+      * check their parts against rho, so each branch of a match chooses its
+      * own witnesses.
+      *
+      * So t is checked against ex as a sigma type (checkSigma). Its
+      * existentials become metas in a scope of their own, which t solves to
+      * its witnesses, and the foralls on covariant paths under them become
+      * skolems. That leaves a rho in weak prenex form, whose root is not an
+      * existential. The witnesses are then packed again.
+      *
+      * Invariant: a witness is chosen once for every instantiation of those
+      * foralls, so it can't name one of their skolems, directly or through a
+      * hidden type unpacked from a value whose type has one
+      * (checkWitnessesFree), and the skolems can't escape into the
+      * environment (checkEscapeSkols). So t's type,
+      * `forall b. exists a. Option[b -> a]` with a's witness free of b, is
+      * the same type as ex, and t is coerced to rho. With
+      * `idpair: forall c. (c -> c, c -> c)`, `Some(idpair)` against
+      * `exists a. Option[forall b. (b -> a, a -> b)]` solves a to the skolem
+      * for b, so it fails: a's one witness would let it cast any type to any
+      * other.
+      */
+    private def checkExistsRoot[A: HasRegion](
+        t: Expr[A],
+        ex: Type.Exists,
+        rho: Type.Rho
+    ): Infer[TypedExpr.Rho[A]] =
+      for {
+        te <- checkSigma(t, ex)
+        ks <- checkedKinds
+      } yield TypedExpr.coerceRho(rho, ks)(te)
 
     /** invariant: rho needs to be in weak-prenex form
       */

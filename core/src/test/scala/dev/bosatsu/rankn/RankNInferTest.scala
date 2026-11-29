@@ -2501,6 +2501,219 @@ mk: Int -> exists b. Box[forall r. Iso[r, b]] = _ -> bx
 """)
   }
 
+  /** Check that a program fails to type because a skolem escaped, into the
+    * witness of an existential or out of its scope, and with no other kind
+    * of error. Checking a term against the type gives NotPolymorphicEnough,
+    * and comparing a type with it gives a SubsumptionCheckFailure, which the
+    * site of the mismatch can wrap.
+    */
+  def assertSkolemEscapes(statements: String): Unit = {
+    val inferErrors = inferErrorsIn(statements)
+    assert(
+      inferErrors.exists {
+        case _: Infer.Error.NotPolymorphicEnough    => true
+        case _: Infer.Error.SubsumptionCheckFailure => true
+        case Infer.Error.ContextualTypeError(_, _, cause) =>
+          cause match {
+            case _: Infer.Error.SubsumptionCheckFailure => true
+            case _                                      => false
+          }
+        case _ => false
+      },
+      s"expected a skolem to escape, found: $inferErrors"
+    )
+  }
+
+  // Option and Unit are local, so the types the tests expect can name them
+  val existsRootPrelude = """#
+enum Option:
+  None
+  Some(a)
+struct Unit
+"""
+
+  test("a term checked against an existential chooses its witness") {
+    // Weak prenex form stops at an existential, so a lambda body can be
+    // checked against one that has a forall under it. An application there
+    // checked its arguments before a witness was chosen, and a lambda
+    // unpacked the existential instead of choosing one.
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> Some(_ -> 1)
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+g: exists a. Option[forall b. b -> a] = Some(_ -> 1)
+""",
+      "exists a. Option[forall b. b -> a]"
+    )
+    // a polymorphic argument, which applyViaInst instantiates
+    parseProgram(
+      existsRootPrelude + """
+k: forall b. b -> Int = _ -> 1
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> Some(k)
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> Some((_ -> 1): forall b. b -> Int)
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+k: forall b. b -> Int = _ -> 1
+g = (Some(k): exists a. Option[forall b. b -> a])
+""",
+      "exists a. Option[forall b. b -> a]"
+    )
+    // the annotation is read as Unit -> forall b. exists a. b -> a (#2567)
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. (forall b. b -> a) = _ -> (_ -> 1)
+""",
+      "Unit -> exists a. (forall b. b -> a)"
+    )
+    // a lambda checked against an existential, which moves into its result
+    parseProgram(
+      existsRootPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1))
+""",
+      "Unit -> exists a. (Unit -> Option[forall b. b -> a])"
+    )
+    // and one that doesn't, whose witness is left for any type
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. (a -> a) = _ -> (x -> x)
+""",
+      "Unit -> exists a. (a -> a)"
+    )
+    // a value whose type has a forall at its root
+    parseProgram(
+      existsRootPrelude + """
+x: forall b. Option[b -> Int] = Some(_ -> 1)
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> x
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+x: forall b. Option[b -> Int] = Some(_ -> 1)
+g: exists a. Option[forall b. b -> a] = x
+""",
+      "exists a. Option[forall b. b -> a]"
+    )
+    // through an alias, a list, and an annotation on the body
+    parseProgram(
+      existsRootPrelude + """
+type E = exists a. Option[forall b. b -> a]
+f: Unit -> E = _ -> Some(_ -> 1)
+""",
+      "Unit -> E"
+    )
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. List[forall b. b -> a] = _ -> [_ -> 1, _ -> 2]
+""",
+      "Unit -> exists a. List[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> (Some(_ -> 1): exists a. Option[forall b. b -> a])
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    // each branch of a match chooses its own witness
+    parseProgram(
+      existsRootPrelude + """
+f: Int -> exists a. Option[forall b. b -> a] = x -> match x:
+  case 0: Some(_ -> 1)
+  case _: Some(_ -> "s")
+""",
+      "Int -> exists a. Option[forall b. b -> a]"
+    )
+  }
+
+  // idpair's two functions have one type for each c
+  val idpairPrelude = existsRootPrelude + """
+idpair: forall c. (c -> c, c -> c) = (x -> x, x -> x)
+op: Option[forall c. (c -> c, c -> c)] = Some(idpair)
+"""
+
+  test("a witness chosen in check mode can't depend on a forall under it") {
+    // a's one witness would be b, so bad would turn "hello" into an Int
+    assertSkolemEscapes(idpairPrelude + """
+def inc(x: Int) -> Int: x.add(1)
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> op
+def bad(z: exists a. Option[forall b. (b -> a, a -> b)]) -> Int:
+  match z:
+    case Some(q):
+      (to_a, _) = q
+      (_, from_a) = q
+      inc(from_a(to_a("hello")))
+    case None: 0
+main = bad(f(Unit))
+""")
+    // an application, in a lambda body and not
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> Some(idpair)
+""")
+    assertSkolemEscapes(idpairPrelude + """
+g: exists a. Option[forall b. (b -> a, a -> b)] = Some(idpair)
+""")
+    assertSkolemEscapes(idpairPrelude + """
+g = (Some(idpair): exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    // a List
+    assertSkolemEscapes(idpairPrelude + """
+ol: List[forall c. (c -> c, c -> c)] = [idpair]
+f: Unit -> exists a. List[forall b. (b -> a, a -> b)] = _ -> ol
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. List[forall b. (b -> a, a -> b)] = _ -> [idpair]
+""")
+    // the annotation on the body
+    assertSkolemEscapes(idpairPrelude + """
+f = _ -> (op: exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> (op: exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> (Some(idpair): exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    // a function that returns op
+    assertSkolemEscapes(idpairPrelude + """
+def konst(x: t) -> (Int -> t): _ -> x
+f = (konst(op): Int -> exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    // a value whose type has a forall at its root
+    assertSkolemEscapes(idpairPrelude + """
+x: forall c. Option[(c -> c, c -> c)] = Some((y -> y, y -> y))
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> x
+""")
+    assertSkolemEscapes(idpairPrelude + """
+x: forall c. Option[(c -> c, c -> c)] = Some((y -> y, y -> y))
+g: exists a. Option[forall b. (b -> a, a -> b)] = x
+""")
+    // through an alias, a nested lambda, and a match branch
+    assertSkolemEscapes(idpairPrelude + """
+type E = exists a. Option[forall b. (b -> a, a -> b)]
+f: Unit -> E = _ -> Some(idpair)
+""")
+    assertSkolemEscapes(idpairPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. (b -> a, a -> b)]) = _ -> (_ -> Some(idpair))
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Int -> exists a. Option[forall b. (b -> a, a -> b)] = x -> match x:
+  case 0: Some(idpair)
+  case _: op
+""")
+  }
+
   // hidden's witness for b is Box[r], so each r has its own hidden type
   val isoPrelude = """#
 struct Box[a](v: a)
