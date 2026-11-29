@@ -2035,33 +2035,35 @@ object Infer {
       */
     private def freeTyVarsThroughUnpacks(
         ts: List[Type]
-    ): Infer[Set[Type.Var]] =
+    ): Infer[SortedSet[Type.Var]] =
       ts.traverse(Type.zonkMeta(_)(zonkThroughAll)).flatMap { zonked =>
-        val vs = Type.freeTyVars(zonked).toSet
-        GetEnv.flatMap { env =>
-          lift(env.unpacks.get).flatMap { unpacks =>
-            val from = unpacks.unpackedFrom
-            def hiddenIn(vs: Iterable[Type.Var]): List[Type.Var.Skolem] =
-              vs.iterator.collect {
-                case sk @ Type.Var.Skolem(_, _, true, id)
-                    if from.contains(id) =>
-                  sk
-              }.toList
+        // freeTyVars is a List in order of first appearance, with no repeats,
+        // so the work below is done in an order no Set iteration decides
+        val vs = Type.freeTyVars(zonked)
+        def hiddenIn(vs: List[Type.Var]): List[Type.Var.Skolem] =
+          vs.collect { case sk @ Type.Var.Skolem(_, _, true, _) => sk }
 
-            if (from.isEmpty) pure(vs)
-            else
-              (hiddenIn(vs), vs).tailRecM[Infer, Set[Type.Var]] {
-                case (Nil, seen)       => pure(Right(seen))
-                case (sk :: rest, seen) =>
-                  from
-                    .getOrElse(sk.id, Nil)
-                    .traverse(Type.zonkMeta(_)(zonkThroughAll))
-                    .map { tpes =>
-                      val next = Type.freeTyVars(tpes).distinct.filterNot(seen)
-                      Left((hiddenIn(next) ::: rest, seen ++ next))
-                    }
+        hiddenIn(vs) match {
+          // no hidden type, so nothing to follow
+          case Nil    => pure(SortedSet.from(vs))
+          case hidden =>
+            GetEnv.flatMap { env =>
+              lift(env.unpacks.get).flatMap { unpacks =>
+                val from = unpacks.unpackedFrom
+                (hidden, SortedSet.from(vs))
+                  .tailRecM[Infer, SortedSet[Type.Var]] {
+                    case (Nil, seen)        => pure(Right(seen))
+                    case (sk :: rest, seen) =>
+                      from
+                        .getOrElse(sk.id, Nil)
+                        .traverse(Type.zonkMeta(_)(zonkThroughAll))
+                        .map { tpes =>
+                          val next = Type.freeTyVars(tpes).filterNot(seen)
+                          Left((hiddenIn(next) ::: rest, seen ++ next))
+                        }
+                  }
               }
-          }
+            }
         }
       }
 
