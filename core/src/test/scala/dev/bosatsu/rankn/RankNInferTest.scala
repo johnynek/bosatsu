@@ -2635,6 +2635,27 @@ f: Int -> exists a. Option[forall b. b -> a] = x -> match x:
 """,
       "Int -> exists a. Option[forall b. b -> a]"
     )
+    // opening a leaves P[?a], an alias of an existential, which is opened
+    // in turn
+    parseProgram(
+      existsRootPrelude + """
+type P[a] = exists c. Option[(a, c)]
+f: Unit -> exists a. P[a] = _ -> Some((1, "s"))
+""",
+      "Unit -> exists a. P[a]"
+    )
+    // the inner lambda's calls share a's witness, which can be a type
+    // unpacked once, outside them
+    parseProgram(
+      existsRootPrelude + """
+def inc(x: Int) -> Int: x.add(1)
+def mk(_: Int) -> exists c. (c, c -> Int): (1, inc)
+h: Unit -> exists a. (Int -> (a, a -> Int)) = _ -> (
+  (v, g) = mk(0)
+  _ -> (v, g))
+""",
+      "Unit -> exists a. (Int -> (a, a -> Int))"
+    )
   }
 
   // idpair's two functions have one type for each c
@@ -2711,6 +2732,16 @@ h: Unit -> exists a. (Unit -> Option[forall b. (b -> a, a -> b)]) = _ -> (_ -> S
 f: Int -> exists a. Option[forall b. (b -> a, a -> b)] = x -> match x:
   case 0: Some(idpair)
   case _: op
+""")
+    // the inner lambda's calls share a's witness, so it can't be the hidden
+    // type of a value each call unpacks: a caller could apply one call's
+    // function to another call's value
+    assertExistentialEscape(existsRootPrelude + """
+def inc(x: Int) -> Int: x.add(1)
+def len(_: String) -> Int: 0
+def mk(i: Int) -> exists c. (c, c -> Int):
+  (1, inc) if i.eq_Int(0) else ("s", len)
+h: Unit -> exists a. (Int -> (a, a -> Int)) = _ -> (i -> mk(i))
 """)
   }
 

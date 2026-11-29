@@ -4415,8 +4415,12 @@ object Infer {
       * So t is checked against ex as a sigma type (checkSigma). Its
       * existentials become metas in a scope of their own, which t solves to
       * its witnesses, and the foralls on covariant paths under them become
-      * skolems. That leaves a rho in weak prenex form, whose root is not an
-      * existential. The witnesses are then packed again.
+      * skolems. That leaves a rho in weak prenex form whose root is not an
+      * existential, though it can be an alias of one, which skolemize keeps:
+      * `exists a. P[a]` with `type P[a] = exists c. Option[(a, c)]` leaves
+      * `P[?a]`. Checking t against that comes back here and opens c. This
+      * ends, since an alias's body can only name aliases defined before it.
+      * The witnesses are then packed again.
       *
       * Invariant: a witness is chosen once for every instantiation of those
       * foralls, so it can't name one of their skolems, directly or through a
