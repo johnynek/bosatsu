@@ -2990,10 +2990,13 @@ object TypedExpr {
 
   // How deep the direct Traverse[TypedExpr].map recurses before handing a
   // subtree to the stack-safe traverse[Id]. Keep it small: each level is two
-  // frames, which are large before the JIT compiles them, and 512 levels
-  // overflowed a 96 KiB thread stack on Java 17. Past it, a deep subtree costs
-  // what map always did when it was traverse[Id].
-  private inline val MaxDirectMapDepth = 64
+  // frames, and before the JIT compiles them they hold every local slot of
+  // map's loop (159), about 1.4 KB a level. A thread that asks for 96 KiB on
+  // Linux x64 gets about 40 KiB for Java frames past the guard and shadow
+  // zones, so 64 levels overflowed it whenever the stack-safety test ran
+  // before the JIT compiled map (CI, Java 17); 16 levels is about 23 KB. Past
+  // it, a deep subtree costs what map always did when it was traverse[Id].
+  private inline val MaxDirectMapDepth = 16
 
   implicit val traverseTypedExpr: Traverse[TypedExpr] =
     new Traverse[TypedExpr] {
