@@ -481,7 +481,7 @@ object PythonGen {
     val str = n.sourceCodeRepr
     if (
       !str.startsWith("___") && Code.python2Name.matcher(str).matches && !Code
-        .pyKeywordList(str)
+        .pyKeywordList(str) && !Code.pyBuiltinNames(str)
     ) Code.Ident(str)
     else {
       // we need to escape
@@ -800,42 +800,6 @@ object PythonGen {
         }
       }
 
-      // A Bosatsu shift count may be negative, which shifts the other way,
-      // but Python raises ValueError for a negative count. A literal count
-      // picks the operator here; any other count is tested when the code
-      // runs. op is the shift for a count >= 0 and opposite the other one.
-      private def intShift(
-          op: Code.IntOp,
-          opposite: Code.IntOp
-      ): List[ValueLike] => Env[ValueLike] = { input =>
-        (Env.newAssignableVar, Env.newAssignableVar).mapN { (tmpArg, tmpCount) =>
-          Env.onLast2(input.head, input.tail.head) { (arg, count) =>
-            def shifted(
-                a: Code.Expression,
-                c: Code.Expression
-            ): Code.Expression =
-              Code.Ternary(
-                Code.Op(a, opposite, Code.Const.Zero.evalMinus(c)),
-                c :< Code.Const.Zero,
-                Code.Op(a, op, c)
-              )
-
-            (arg, count) match {
-              case (_, Code.PyInt(n)) =>
-                if (n.signum >= 0) arg.eval(op, count)
-                else arg.eval(opposite, Code.PyInt(n.negate()))
-              case (Code.Ident(_) | Code.PyInt(_), Code.Ident(_)) =>
-                shifted(arg, count)
-              case _ =>
-                // name both so neither is written, or evaluated, twice
-                Code
-                  .block(tmpArg := arg, tmpCount := count)
-                  .withValue(shifted(tmpArg, tmpCount))
-            }
-          }
-        }.flatten
-      }
-
       private def utf8Bytes(expr: Code.Expression): Code.Expression =
         expr.dot(Code.Ident("encode"))(Code.PyString("utf-8"))
 
@@ -938,6 +902,367 @@ object PythonGen {
           }
         }
       }
+
+      // an intrinsic takes its lowered arguments and returns the result
+      private type Intrinsic = List[ValueLike] => Env[ValueLike]
+
+      private val posInfExpr: Code.Expression =
+        Code.PyFloat(Double.PositiveInfinity)
+      private val negInfExpr: Code.Expression =
+        Code.PyFloat(Double.NegativeInfinity)
+      private val nanExpr: Code.Expression = Code.PyFloat(Double.NaN)
+      private val zeroFloatExpr: Code.Expression = Code.PyFloat(0.0)
+
+      // Python's math functions raise ValueError or OverflowError where
+      // java.lang.Math (the evaluator) and C return NaN or an infinity, and
+      // math.floor/ceil return ints. Each guarded function becomes a module
+      // helper that returns the IEEE 754 result instead, evaluating its
+      // argument once.
+      private def guardedUnaryMath(name: String)(
+          body: (Code.Ident, Code.Ident) => Code.Expression
+      ): Intrinsic = { input =>
+        mathModule.flatMap { math =>
+          Env
+            .ensureHelper(s"float64_${name}_helper") { helperName =>
+              Env.newAssignableVar.map { x =>
+                Env.makeDef(
+                  helperName,
+                  NonEmptyList.one(x),
+                  body(math, x).simplify
+                ) :: Nil
+              }
+            }
+            .flatMap { helper =>
+              Env.onLast(input.head)(arg => helper(arg))
+            }
+        }
+      }
+
+      private def mathCall(
+          math: Code.Ident,
+          name: String,
+          args: Code.Expression*
+      ): Code.Expression =
+        math.dot(Code.Ident(name))(args*)
+
+      // NaN outside the domain, like java.lang.Math.
+      private def nanWhen(
+          name: String
+      )(cond: (Code.Ident, Code.Ident) => Code.Expression): Intrinsic =
+        guardedUnaryMath(name) { (math, x) =>
+          Code.Ternary(nanExpr, cond(math, x), mathCall(math, name, x))
+        }
+
+      // log(x) for x <= 0: -inf at zero (either sign), NaN below.
+      private def logGuarded(name: String): Intrinsic =
+        guardedUnaryMath(name) { (math, x) =>
+          Code.Ternary(
+            mathCall(math, name, x),
+            x :> zeroFloatExpr,
+            Code.Ternary(negInfExpr, x =:= zeroFloatExpr, nanExpr)
+          )
+        }
+
+      // The largest doubles whose exp and sinh/cosh are finite. Above them
+      // the result overflows, which Python reports with OverflowError.
+      private val expFiniteMax = Code.PyFloat(709.782712893384)
+      private val sinhFiniteMax = Code.PyFloat(710.4758600739439)
+
+      private def floorCeil(name: String): Intrinsic =
+        guardedUnaryMath(name) { (math, x) =>
+          // math.floor/ceil raise on NaN and infinities and return an int;
+          // copysign restores -0.0, as in floor(-0.0) and ceil(-0.5).
+          val nonFinite =
+            Code.Op(
+              mathCall(math, "isinf", x),
+              Code.Const.Or,
+              mathCall(math, "isnan", x)
+            )
+          Code.Ternary(
+            x,
+            nonFinite,
+            mathCall(
+              math,
+              "copysign",
+              Code.Ident("float")(mathCall(math, name, x)),
+              x
+            )
+          )
+        }
+
+      private def isInf(math: Code.Ident, x: Code.Ident): Code.Expression =
+        mathCall(math, "isinf", x)
+
+      private def outsideUnit(math: Code.Ident, x: Code.Ident): Code.Expression =
+        mathCall(math, "fabs", x) :> Code.PyFloat(1.0)
+
+      private val sqrtFn: Intrinsic = nanWhen("sqrt")((_, x) => x :< zeroFloatExpr)
+      private val logFn: Intrinsic = logGuarded("log")
+      private val log10Fn: Intrinsic = logGuarded("log10")
+      private val sinFn: Intrinsic = nanWhen("sin")(isInf)
+      private val cosFn: Intrinsic = nanWhen("cos")(isInf)
+      private val tanFn: Intrinsic = nanWhen("tan")(isInf)
+      private val acosFn: Intrinsic = nanWhen("acos")(outsideUnit)
+      private val asinFn: Intrinsic = nanWhen("asin")(outsideUnit)
+      private val floorFn: Intrinsic = floorCeil("floor")
+      private val ceilFn: Intrinsic = floorCeil("ceil")
+
+      private val expFn: Intrinsic =
+        guardedUnaryMath("exp") { (math, x) =>
+          Code.Ternary(posInfExpr, x :> expFiniteMax, mathCall(math, "exp", x))
+        }
+
+      private val sinhFn: Intrinsic =
+        guardedUnaryMath("sinh") { (math, x) =>
+          Code.Ternary(
+            mathCall(math, "copysign", posInfExpr, x),
+            mathCall(math, "fabs", x) :> sinhFiniteMax,
+            mathCall(math, "sinh", x)
+          )
+        }
+
+      private val coshFn: Intrinsic =
+        guardedUnaryMath("cosh") { (math, x) =>
+          Code.Ternary(
+            posInfExpr,
+            mathCall(math, "fabs", x) :> sinhFiniteMax,
+            mathCall(math, "cosh", x)
+          )
+        }
+
+      // math.pow raises ValueError for zero to a negative power (a pole) and
+      // for a negative number to a non-integer power, and OverflowError when
+      // the result is too large. Overflow can't be told apart from a
+      // finite result without computing it, so this helper catches both
+      // and returns what C99 pow (and java.lang.Math.pow) gives.
+      private val powFn: List[ValueLike] => Env[ValueLike] = { input =>
+        mathModule.flatMap { math =>
+          Env
+            .ensureHelper("float64_pow_helper") { helperName =>
+              (Env.newAssignableVar, Env.newAssignableVar).mapN { (x, y) =>
+                val oddInteger =
+                  Code.Op(y, Code.Const.Mod, Code.PyFloat(2.0)) =:=
+                    Code.PyFloat(1.0)
+                val negative = x :< zeroFloatExpr
+                val onError = Code
+                  .Ternary(
+                    Code.Ternary(
+                      mathCall(math, "copysign", posInfExpr, x),
+                      oddInteger,
+                      posInfExpr
+                    ),
+                    x =:= zeroFloatExpr,
+                    Code.Ternary(
+                      nanExpr,
+                      negative.evalAnd(mathCall(math, "floor", y) =!= y),
+                      Code.Ternary(
+                        negInfExpr,
+                        negative.evalAnd(oddInteger),
+                        posInfExpr
+                      )
+                    )
+                  )
+                  .simplify
+                Code.Def(
+                  helperName,
+                  x :: y :: Nil,
+                  Code.TryExcept(
+                    Code.Return(mathCall(math, "pow", x, y)),
+                    NonEmptyList.of(
+                      Code.Ident("ValueError"),
+                      Code.Ident("OverflowError")
+                    ),
+                    Code.Return(onError)
+                  )
+                ) :: Nil
+              }
+            }
+            .flatMap { helper =>
+              Env.onLast2(input.head, input.tail.head)((a, b) => helper(a, b))
+            }
+        }
+      }
+
+      // Python raises on a negative shift count, but a negative left shift
+      // is a right shift by the magnitude, and the reverse. A literal count
+      // picks the direction here; otherwise a helper picks it at runtime.
+      private def shiftFn(left: Boolean): List[ValueLike] => Env[ValueLike] = {
+        val (forward, backward) =
+          if (left) (Code.Const.BitwiseShiftLeft, Code.Const.BitwiseShiftRight)
+          else (Code.Const.BitwiseShiftRight, Code.Const.BitwiseShiftLeft)
+        val key = if (left) "int_shift_left_helper" else "int_shift_right_helper"
+
+        { input =>
+          Env.onLastsM(input) {
+            case a :: (b @ Code.PyInt(k)) :: Nil =>
+              Env.pure(
+                if (k.signum >= 0) a.eval(forward, b)
+                else a.eval(backward, Code.PyInt(k.negate))
+              )
+            case a :: b :: Nil =>
+              Env
+                .ensureHelper(key) { helperName =>
+                  (Env.newAssignableVar, Env.newAssignableVar).mapN { (x, n) =>
+                    Env.makeDef(
+                      helperName,
+                      NonEmptyList.of(x, n),
+                      Code.Ternary(
+                        Code.Op(x, forward, n),
+                        !(n :< Code.Const.Zero),
+                        Code.Op(x, backward, Code.Const.Zero.evalMinus(n))
+                      )
+                    ) :: Nil
+                  }
+                }
+                .map(helper => helper(a, b))
+            case other =>
+              // $COVERAGE-OFF$
+              throw new IllegalStateException(
+                s"expected arity 2 got: $other"
+              )
+            // $COVERAGE-ON$
+          }
+        }
+      }
+
+      // Python 3.11+ refuses int <-> decimal string conversions over 4300
+      // digits (sys.set_int_max_str_digits). Below about 3900 digits
+      // (13000 bits) these helpers use str/int directly; above, they split
+      // the number in half by decimal digits and recurse.
+      private val intStrDirectBits = Code.fromInt(13000)
+      private val intStrDirectDigits = Code.fromInt(4000)
+
+      private def intToStringHelper: Env[Code.Ident] =
+        Env.ensureHelper("int_to_string_helper") { helperName =>
+          (Env.newAssignableVar, Env.newAssignableVar, Env.newAssignableVar)
+            .mapN { (n, k, qr) =>
+              val bits = n.dot(Code.Ident("bit_length"))()
+              val big =
+                Code
+                  .block(
+                    // about half the digits: bits * log10(2) / 2
+                    k := Code.Op(
+                      Code.Op(bits, Code.Const.Times, Code.fromInt(3)),
+                      Code.Const.Div,
+                      Code.fromInt(20)
+                    ),
+                    qr := Code.Ident("divmod")(
+                      n,
+                      Code.Ident("pow")(Code.fromInt(10), k)
+                    )
+                  )
+                  .withValue(
+                    Code.Op(
+                      helperName(qr.get(0)),
+                      Code.Const.Plus,
+                      helperName(qr.get(1))
+                        .dot(Code.Ident("rjust"))(k, Code.PyString("0"))
+                    )
+                  )
+              Env.makeDef(
+                helperName,
+                NonEmptyList.one(n),
+                Code.IfElse(
+                  NonEmptyList.of(
+                    (
+                      bits :< intStrDirectBits,
+                      n.dot(Code.Ident("__str__"))()
+                    ),
+                    (
+                      n :< Code.Const.Zero,
+                      Code.Op(
+                        Code.PyString("-"),
+                        Code.Const.Plus,
+                        helperName(Code.Const.Zero.evalMinus(n))
+                      )
+                    )
+                  ),
+                  big
+                )
+              ) :: Nil
+            }
+        }
+
+      // Bosatsu accepts an optional "-" and ASCII digits only. str.isdigit
+      // also accepts superscripts, which int() then rejects.
+      private def stringToIntHelper: Env[Code.Ident] =
+        Env.ensureHelper("string_to_int_helper") { helperName =>
+          for {
+            parseName <- Env.newHoistedDefName
+            ds <- Env.newAssignableVar
+            k <- Env.newAssignableVar
+            s <- Env.newAssignableVar
+            digits <- Env.newAssignableVar
+            v <- Env.newAssignableVar
+          } yield {
+            val len = ds.len()
+            val minusK = Code.Const.Zero.evalMinus(k)
+            // int(high) * 10**k + int(low), with low the last k digits
+            val split = Code.Op(
+              Code.Op(
+                parseName(Code.SelectRange(ds, None, Some(minusK))),
+                Code.Const.Times,
+                Code.Ident("pow")(Code.fromInt(10), k)
+              ),
+              Code.Const.Plus,
+              parseName(Code.SelectRange(ds, Some(minusK), None))
+            )
+            val parseDef = Env.makeDef(
+              parseName,
+              NonEmptyList.one(ds),
+              (k := Code.Op(len, Code.Const.Div, Code.fromInt(2)))
+                .withValue(
+                  Code.Ternary(
+                    Code.Ident("int")(ds),
+                    !(intStrDirectDigits :< len),
+                    split
+                  )
+                )
+            )
+            val negative =
+              s.dot(Code.Ident("startswith"))(Code.PyString("-"))
+            val helperDef = Env.makeDef(
+              helperName,
+              NonEmptyList.one(s),
+              Code
+                .block(
+                  digits := Code.Ternary(
+                    Code.SelectRange(s, Some(Code.Const.One), None),
+                    negative,
+                    s
+                  )
+                )
+                .withValue(
+                  Code.IfElse(
+                    NonEmptyList.one(
+                      (
+                        Code.Op(
+                          digits =:= Code.PyString(""),
+                          Code.Const.Or,
+                          digits.dot(Code.Ident("strip"))(
+                            Code.PyString("0123456789")
+                          ) =!= Code.PyString("")
+                        ),
+                        Code.MakeTuple(Code.Const.Zero :: Nil)
+                      )
+                    ),
+                    Code
+                      .block(v := parseName(digits))
+                      .withValue(
+                        Code.MakeTuple(
+                          Code.Const.One :: Code.Ternary(
+                            Code.Const.Zero.evalMinus(v),
+                            negative,
+                            v
+                          ) :: Nil
+                        )
+                      )
+                  )
+                )
+            )
+            parseDef :: helperDef :: Nil
+          }
+        }
 
       private val unsigned64TopBitExpr = Code.PyInt(
         java.math.BigInteger.ONE.shiftLeft(63)
@@ -1073,7 +1398,7 @@ object PythonGen {
                   infBySign
                 ),
                 arg1Zero,
-                Code.Op(arg0, Code.Const.Div, arg1)
+                Code.Op(arg0, Code.Const.FloatDiv, arg1)
               )
               .simplify
           }
@@ -1142,16 +1467,41 @@ object PythonGen {
           }
       }
 
+      // Rounding to binary32 overflows from 2^128 - 2^103 (halfway between
+      // the largest float and 2^128) up. Java's (float) cast gives an
+      // infinity there, but struct.pack raises OverflowError, so the helper
+      // passes an infinity of the same sign instead.
+      private val float32OverflowBelow =
+        Code.PyFloat(java.lang.Math.nextDown(3.4028235677973366e38))
+
       private val floatToBits32Fn: List[ValueLike] => Env[ValueLike] = {
         input =>
           structModule.flatMap { struct =>
-            Env.onLast(input.head) { arg =>
-              struct
-                .dot(Code.Ident("unpack"))(
-                  Code.PyString(">I"),
-                  struct.dot(Code.Ident("pack"))(Code.PyString(">f"), arg)
-                )
-                .get(0)
+            mathModule.flatMap { math =>
+              Env
+                .ensureHelper("float64_to_float32_bits_helper") { helperName =>
+                  Env.newAssignableVar.map { x =>
+                    val rounded = Code.Ternary(
+                      mathCall(math, "copysign", posInfExpr, x),
+                      mathCall(math, "fabs", x) :> float32OverflowBelow,
+                      x
+                    )
+                    Env.makeDef(
+                      helperName,
+                      NonEmptyList.one(x),
+                      struct
+                        .dot(Code.Ident("unpack"))(
+                          Code.PyString(">I"),
+                          struct.dot(Code.Ident("pack"))(
+                            Code.PyString(">f"),
+                            rounded
+                          )
+                        )
+                        .get(0)
+                    ) :: Nil
+                  }
+                }
+                .flatMap(helper => Env.onLast(input.head)(helper(_)))
             }
           }
       }
@@ -1495,11 +1845,11 @@ object PythonGen {
           (PredefName.value("eq_Float64"), (eqFloatFn, 2)),
           (
             PredefName.value("shift_left_Int"),
-            (intShift(Code.Const.BitwiseShiftLeft, Code.Const.BitwiseShiftRight), 2)
+            (shiftFn(left = true), 2)
           ),
           (
             PredefName.value("shift_right_Int"),
-            (intShift(Code.Const.BitwiseShiftRight, Code.Const.BitwiseShiftLeft), 2)
+            (shiftFn(left = false), 2)
           ),
           (
             PredefName.value("and_Int"),
@@ -1664,10 +2014,9 @@ object PythonGen {
             PredefName.value("int_to_String"),
             (
               { input =>
-                Env.onLast(input.head) {
-                  case Code.PyInt(i) => Code.PyString(i.toString)
-                  case i             =>
-                    Code.Apply(Code.DotSelect(i, Code.Ident("__str__")), Nil)
+                Env.onLastM(input.head) {
+                  case Code.PyInt(i) => Env.pure(Code.PyString(i.toString))
+                  case i             => intToStringHelper.map(_(i))
                 }
               },
               1
@@ -1677,60 +2026,17 @@ object PythonGen {
             PredefName.value("string_to_Int"),
             (
               { input =>
-                Env.newAssignableVar.flatMap { tmp =>
-                  Env.onLast(input.head) {
-                    case Code.PyString(str) =>
-                      // a literal is parsed now, by the same rule
-                      PredefImpl.parseDecimalInt(str) match {
-                        case Some(bi) =>
-                          Code.MakeTuple(Code.Const.One :: Code.PyInt(bi) :: Nil)
-                        case None =>
-                          Code.MakeTuple(Code.Const.Zero :: Nil)
-                      }
-                    case s =>
-                      // (1, int(t)) if t is an optional "-" then one or more
-                      // ASCII digits else (0,), where t names s so it is
-                      // evaluated once. isdigit would also accept the digits
-                      // of other scripts (and int rejects some, such as
-                      // superscript two), and str.isascii needs Python 3.7
-                      // where Jython runs these tests as Python 2.7. So this
-                      // uses only str methods: lstrip of the ASCII digits
-                      // leaves "" exactly when every character is one. A
-                      // builtin such as max would be hidden in a package that
-                      // defines a top-level value of the same name, since
-                      // top-level names are written to Python as they are.
-                      val (setup, t) =
-                        s match {
-                          case ident @ Code.Ident(_) => (None, ident)
-                          case _                     => (Some(tmp := s), tmp)
-                        }
-                      val empty = Code.PyString("")
-                      def asciiDigits(x: Code.Expression): Code.Expression =
-                        (x =!= empty).evalAnd(
-                          x.dot(Code.Ident("lstrip"))(
-                            Code.PyString("0123456789")
-                          ) =:= empty
-                        )
-                      val negative =
-                        (Code.SelectRange(t, None, Some(Code.Const.One)) =:=
-                          Code.PyString("-")).evalAnd(
-                          asciiDigits(
-                            Code.SelectRange(t, Some(Code.Const.One), None)
-                          )
-                        )
-                      val result =
-                        Code.Ternary(
-                          Code.MakeTuple(
-                            Code.Const.One :: Code.Ident("int")(t) :: Nil
-                          ),
-                          Code.Op(asciiDigits(t), Code.Const.Or, negative),
-                          Code.MakeTuple(Code.Const.Zero :: Nil)
-                        )
-                      setup match {
-                        case Some(assign) => assign.withValue(result)
-                        case None         => result
-                      }
-                  }
+                Env.onLastM(input.head) {
+                  case Code.PyString(str) =>
+                    // a literal is parsed now, by the rule the JVM uses
+                    Env.pure(PredefImpl.parseDecimalInt(str) match {
+                      case Some(bi) =>
+                        Code.MakeTuple(Code.Const.One :: Code.PyInt(bi) :: Nil)
+                      case None =>
+                        Code.MakeTuple(Code.Const.Zero :: Nil)
+                    })
+                  case s =>
+                    stringToIntHelper.map(_(s))
                 }
               },
               1
@@ -3132,23 +3438,23 @@ object PythonGen {
           : Map[Bindable, (List[ValueLike] => Env[ValueLike], Int)] =
         Map(
           (ReservedPackage.Float64.value("abs"), (unaryMath("fabs"), 1)),
-          (ReservedPackage.Float64.value("acos"), (unaryMath("acos"), 1)),
-          (ReservedPackage.Float64.value("asin"), (unaryMath("asin"), 1)),
+          (ReservedPackage.Float64.value("acos"), (acosFn, 1)),
+          (ReservedPackage.Float64.value("asin"), (asinFn, 1)),
           (ReservedPackage.Float64.value("atan"), (unaryMath("atan"), 1)),
           (ReservedPackage.Float64.value("atan2"), (binaryMath("atan2"), 2)),
-          (ReservedPackage.Float64.value("ceil"), (unaryMath("ceil"), 1)),
-          (ReservedPackage.Float64.value("cos"), (unaryMath("cos"), 1)),
-          (ReservedPackage.Float64.value("cosh"), (unaryMath("cosh"), 1)),
-          (ReservedPackage.Float64.value("exp"), (unaryMath("exp"), 1)),
-          (ReservedPackage.Float64.value("floor"), (unaryMath("floor"), 1)),
+          (ReservedPackage.Float64.value("ceil"), (ceilFn, 1)),
+          (ReservedPackage.Float64.value("cos"), (cosFn, 1)),
+          (ReservedPackage.Float64.value("cosh"), (coshFn, 1)),
+          (ReservedPackage.Float64.value("exp"), (expFn, 1)),
+          (ReservedPackage.Float64.value("floor"), (floorFn, 1)),
           (ReservedPackage.Float64.value("hypot"), (binaryMath("hypot"), 2)),
-          (ReservedPackage.Float64.value("log"), (unaryMath("log"), 1)),
-          (ReservedPackage.Float64.value("log10"), (unaryMath("log10"), 1)),
-          (ReservedPackage.Float64.value("pow"), (binaryMath("pow"), 2)),
-          (ReservedPackage.Float64.value("sin"), (unaryMath("sin"), 1)),
-          (ReservedPackage.Float64.value("sinh"), (unaryMath("sinh"), 1)),
-          (ReservedPackage.Float64.value("sqrt"), (unaryMath("sqrt"), 1)),
-          (ReservedPackage.Float64.value("tan"), (unaryMath("tan"), 1)),
+          (ReservedPackage.Float64.value("log"), (logFn, 1)),
+          (ReservedPackage.Float64.value("log10"), (log10Fn, 1)),
+          (ReservedPackage.Float64.value("pow"), (powFn, 2)),
+          (ReservedPackage.Float64.value("sin"), (sinFn, 1)),
+          (ReservedPackage.Float64.value("sinh"), (sinhFn, 1)),
+          (ReservedPackage.Float64.value("sqrt"), (sqrtFn, 1)),
+          (ReservedPackage.Float64.value("tan"), (tanFn, 1)),
           (ReservedPackage.Float64.value("tanh"), (unaryMath("tanh"), 1)),
           (
             ReservedPackage.Float64.value("copy_sign"),
@@ -3311,6 +3617,26 @@ object PythonGen {
             progExtModule.map(_.dot(Code.Ident("int64_to_Int"))(expr))
         }
 
+      // A long list literal is a cons tuple per item, nested as deep as the
+      // list is long, which Python's parser rejects. Bind any item nested
+      // Code.MaxNesting deep (the tail, for a list) to a temporary first.
+      private def shallowTuple(items: List[Expression]): Env[ValueLike] =
+        items
+          .traverse { item =>
+            if (
+              Code.nestingDepth(item, Code.MaxNesting) + 1 >= Code.MaxNesting
+            )
+              Env.newAssignableVar.map(t => (Some(t := item), t))
+            else Env.pure((None, item))
+          }
+          .map { pairs =>
+            val tuple = Code.MakeTuple(pairs.map(_._2))
+            pairs.flatMap(_._1) match {
+              case Nil          => tuple
+              case head :: tail => Code.block(head, tail*).withValue(tuple)
+            }
+          }
+
       /*
        * enums with no fields are integers
        * enums and structs are tuples
@@ -3331,12 +3657,12 @@ object PythonGen {
               if (useInts) Env.pure(vExpr)
               else {
                 // we make a tuple with the variant in the first position
-                Env.onLasts(vExpr :: args)(Code.MakeTuple(_))
+                Env.onLastsM(vExpr :: args)(shallowTuple)
               }
             case MakeStruct(arity) =>
               if (arity == 0) Env.pure(Code.Const.Unit)
               else if (arity == 1) Env.pure(args.head)
-              else Env.onLasts(args)(Code.MakeTuple(_))
+              else Env.onLastsM(args)(shallowTuple)
             case ZeroNat =>
               Env.pure(Code.Const.Zero)
             case SuccNat =>
