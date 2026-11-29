@@ -235,6 +235,55 @@ class ParserTest extends ParserTestBase {
     prop
   }
 
+  test("string escapes must name Unicode scalar values") {
+    val grin = new String(Character.toChars(0x1f600))
+    parseTestAll(Parser.escapedString('"'), "\"\\U0001F600\"", grin)
+    parseTestAll(Parser.escapedString('"'), "\"\\U0010FFFF\"", new String(Character.toChars(0x10ffff)))
+    parseTestAll(Parser.escapedString('"'), "\"\\uD7FF\\uE000\"", "\uD7FF\uE000")
+    parseTestAll(Parser.escapedString('"'), "\"" + grin + "\"", grin)
+
+    // a surrogate escape is half of a UTF-16 pair, not a character: on the
+    // JVM "\ud83d" ++ "\ude00" would merge into one code point
+    val surrogates =
+      List("\\ud83d", "\\ude00", "\\uD800", "\\uDFFF", "\\ud83d\\ude00", "\\U0000D83D")
+    surrogates.foreach { esc =>
+      val str = "\"" + esc + "\""
+      assert(Parser.escapedString('"').parseAll(str).isLeft, str)
+      assert(Lit.parser.parseAll(str).isLeft, str)
+      assert(Lit.parser.parseAll(".'" + esc + "'").isLeft, esc)
+    }
+    // above the last code point, and too large for an Int, fail without throwing
+    List("\\U00110000", "\\UFFFFFFFF", "\\U80000000").foreach { esc =>
+      val str = "\"" + esc + "\""
+      assert(Parser.escapedString('"').parseAll(str).isLeft, str)
+      assert(Parser.unescape(esc).isLeft, esc)
+    }
+    // raw lone surrogates are not characters either
+    List("\"\ud83d\"", "\"\ude00\"", "\"\ude00\ude00\"", "\"a\ud83db\"").foreach { str =>
+      assert(Parser.escapedString('"').parseAll(str).isLeft, str)
+    }
+    List("\\ud83d", "\\ude00", "\\U0000DFFF").foreach { esc =>
+      assert(Parser.unescape(esc).isLeft, esc)
+    }
+    assertEquals(Parser.unescape("\\U0001F600"), Right(grin))
+  }
+
+  test("string patterns reject surrogate escapes") {
+    // "\ud83d${c}" used to match the high half of "😀" and bind c to the
+    // lone low half
+    val bad = List(
+      "\"\\ud83d${c}\"",
+      "\"\\ud83d$.{c}\"",
+      "\"${a}\\ude00\""
+    )
+    bad.foreach { str =>
+      assert(Pattern.matchParser.parseAll(str).isLeft, str)
+      // the same pattern with a scalar value escape parses
+      val ok = str.replace("\\ud83d", "\\u0041").replace("\\ude00", "\\u0041")
+      assert(Pattern.matchParser.parseAll(ok).isRight, ok)
+    }
+  }
+
   test("we can parse interpolated strings") {
     def singleq(str1: String, res: List[Either[Json, String]]) =
       parseTestAll(
