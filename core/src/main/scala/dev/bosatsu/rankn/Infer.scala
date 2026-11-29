@@ -2750,66 +2750,37 @@ object Infer {
                     TypedExpr.liftQuantification(appliedArgsTE, noshadows)
 
                   val appliedArgTypes = appliedArgs.map(_.getType)
-                  val existingQuantVars =
-                    optQ.fold(Set.empty[Type.Var.Bound])(
-                      _.vars.toList.iterator.map(_._1).toSet
-                    )
-                  // Lift top-level existentials from argument types into `toVars`
-                  // so instantiate can solve RHS existential witnesses when those
-                  // witnesses are fully constrained by the function domain shape.
-                  val (appliedToVars, appliedArgShapes) =
-                    appliedArgTypes.toList.foldLeft(
-                      (
-                        List.empty[(Type.Var.Bound, Kind)],
-                        noshadows ++ existingQuantVars,
-                        List.empty[Type]
-                      )
-                    ) { case ((accVars, avoid, accTypesRev), argTy) =>
-                      val (argExists, argNoExists) = Type.liftExistentials(argTy)
-                      NonEmptyList.fromList(argExists) match {
-                        case None =>
-                          (accVars, avoid, argNoExists :: accTypesRev)
-                        case Some(exNel) =>
-                          argNoExists match {
-                            case la: (Type.Leaf | Type.TyApply) =>
-                              // `avoid` carries all lifted existential names so far,
-                              // so each argument's lifted witness names remain distinct.
-                              val ex1 = Type.Exists(exNel, la).unshadow(avoid)
-                              val vars1 = ex1.vars.toList
-                              (
-                                accVars ::: vars1,
-                                avoid ++ vars1.iterator.map(_._1),
-                                ex1.in :: accTypesRev
-                              )
-                            case _ =>
-                              // We only solve RHS existentials for Rho argument types.
-                              // If a top-level forall remains, keep the original arg.
-                              (accVars, avoid, argTy :: accTypesRev)
-                          }
-                      }
-                    } match {
-                      case (vars, _, revTypes) => (vars.toMap, revTypes.reverse)
-                    }
+                  // An argument's existential is chosen by whoever made the
+                  // value, not by this application: matching `exists a. a`
+                  // against the parameter type `Int` must not solve `a := Int`.
+                  // This path has no way to unpack an argument, so leave
+                  // those to the general path, which skolemizes them.
+                  val argHasExists =
+                    appliedArgTypes.exists(t => Type.existList(t).nonEmpty)
 
                   val instEnv =
                     optQ.fold(Map.empty[Type.Var.Bound, Kind])(
                       _.vars.toList.toMap
                     )
-                  Type
-                    .instantiate(
-                      // `us` are function-side binders, so function domain types are
-                      // the left side (`from`) and applied args are the right side (`to`).
-                      us.toList.toMap,
-                      Type.Tuple(fnArgTypes.toList),
-                      appliedToVars,
-                      Type.Tuple(appliedArgShapes),
-                      instEnv
-                    )
-                    .flatMap(Type.Instantiation.Solved.fromInstantiation)
-                    .filter(_.toFrees.isEmpty) match {
+                  val instOpt =
+                    if (argHasExists) None
+                    else
+                      Type
+                        .instantiate(
+                          // `us` are function-side binders, so function domain types are
+                          // the left side (`from`) and applied args are the right side (`to`).
+                          us.toList.toMap,
+                          Type.Tuple(fnArgTypes.toList),
+                          Map.empty,
+                          Type.Tuple(appliedArgTypes.toList),
+                          instEnv
+                        )
+                        .flatMap(Type.Instantiation.Solved.fromInstantiation)
+
+                  instOpt match {
                     case None =>
                       // Either we can't instantiate, or instantiate leaves
-                      // residual frees on either side. Conservative fallback:
+                      // residual frees. Conservative fallback:
                       // we defer to the general apply inference path
                       // (`pureNone` here).
                       //
@@ -2848,7 +2819,14 @@ object Infer {
                         case None    => resTe
                       }
 
-                      pure(Some(maybeQuant))
+                      // instantiate matches shapes only: each solution must
+                      // also have the kind its type parameter declares
+                      validateSubs(
+                        instantiation.subs.toList,
+                        region(fn),
+                        region(tag),
+                        instEnv
+                      ).as(Some(maybeQuant))
                   }
                 }
             case _ =>
