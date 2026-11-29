@@ -1324,18 +1324,6 @@ object Infer {
       def sigma: Type = Type.ForAll(foralls, Type.Exists(exists, in))
     }
 
-    /** True if pat looks inside the value it matches, rather than only
-      * naming all of it.
-      */
-    @annotation.tailrec
-    private def destructures(pat: Pattern): Boolean =
-      pat match {
-        case GenPattern.WildCard | GenPattern.Var(_) => false
-        case GenPattern.Named(_, inner)             => destructures(inner)
-        case GenPattern.Annotation(inner, _)        => destructures(inner)
-        case _                                      => true
-      }
-
     /** For each field of a constructor pattern on a scrutinee
       * `forall foralls. exists exists. in` (ufa), the field's type if it
       * keeps the forall (Right), or else how a constructor pattern on the
@@ -3493,7 +3481,7 @@ object Infer {
             .flatMap { tsigma =>
               unpackScrutinee(
                 tsigma.getType,
-                branches.exists(b => destructures(b.pattern))
+                branches.exists(_.pattern.destructures)
               ).flatMap {
                 case (exSkols, t1, underForAll) =>
                   val check = (t1, region(term))
@@ -3635,7 +3623,7 @@ object Infer {
         case Some(guard @ Expr.MatchGuard(argExpr, pattern, guardOpt, wholeGuardCheckExpr)) =>
           extendEnvList(outerBindings) {
             inferSigma(argExpr).flatMap { targ =>
-              unpackScrutinee(targ.getType, destructures(pattern)).flatMap {
+              unpackScrutinee(targ.getType, pattern.destructures).flatMap {
                 case (_, scrutineeType, underForAll) =>
                   typeCheckPatternUnder(
                     pattern,

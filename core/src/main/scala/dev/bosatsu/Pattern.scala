@@ -42,6 +42,31 @@ sealed abstract class Pattern[+N, +T] derives CanEqual {
         false
     }
 
+  /** True if this pattern looks inside the value it matches, rather than
+    * only naming all of it. A wildcard or a var doesn't, and neither does a
+    * name, an annotation or a union whose patterns all don't. Every other
+    * pattern does, even one that matches anything, such as `[*_]`.
+    *
+    * A match whose patterns don't destructure its scrutinee binds it at the
+    * scrutinee's own type (Infer.unpackScrutinee).
+    */
+  def destructures: Boolean = {
+    @annotation.tailrec
+    def loop(pats: List[Pattern[N, T]]): Boolean =
+      pats match {
+        case Nil                                         => false
+        case (Pattern.WildCard | Pattern.Var(_)) :: rest => loop(rest)
+        case Pattern.Named(_, p) :: rest                 => loop(p :: rest)
+        case Pattern.Annotation(p, _) :: rest            => loop(p :: rest)
+        case Pattern.Union(h, t) :: rest => loop(h :: t.toList ::: rest)
+        case (Pattern.Literal(_) | Pattern.StrPat(_) | Pattern.ListPat(_) |
+            Pattern.PositionalStruct(_, _)) :: _ =>
+          true
+      }
+
+    loop(this :: Nil)
+  }
+
   lazy val searchInfo: Pattern.SearchInfo =
     Pattern.searchInfo(this)
 
