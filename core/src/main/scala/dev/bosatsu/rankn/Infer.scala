@@ -155,12 +155,19 @@ object Infer {
     * newUnpackSkolem), or -1. Ids only grow, so an escape check can tell
     * whether a computation unpacked anything. patternBound has the ids of
     * those a pattern binds for a constructor's own type parameters, which a
-    * function body doesn't pack again (see repackUnpacked).
+    * function body doesn't pack again (see repackUnpacked). unpackedFrom
+    * maps the id of each of these skolems to the types of the value it was
+    * unpacked from: the hidden type can depend on anything free in them
+    * (see freeTyVarsThroughUnpacks).
     */
-  final case class Unpacks(last: Long, patternBound: SortedSet[Long])
+  final case class Unpacks(
+      last: Long,
+      patternBound: SortedSet[Long],
+      unpackedFrom: SortedMap[Long, List[Type]]
+  )
 
   object Unpacks {
-    val empty: Unpacks = Unpacks(-1L, SortedSet.empty)
+    val empty: Unpacks = Unpacks(-1L, SortedSet.empty, SortedMap.empty)
   }
 
   class Env private (
@@ -1085,14 +1092,10 @@ object Infer {
     ): Infer[Unit] =
       if (metas.isEmpty || inner.isEmpty) unit
       else
-        metas.traverse(Type.zonkMeta(_)(zonkThroughAll)).flatMap { witnesses =>
-          val innerSet = inner.toSet
-          val bad = Type
-            .freeTyVars(witnesses)
-            .collect {
-              case sk: Type.Var.Skolem if innerSet(sk) => Type.TyVar(sk): Type
-            }
-            .distinct
+        // a witness can also be a hidden type unpacked from a value whose
+        // type has one of inner (freeTyVarsThroughUnpacks)
+        freeTyVarsThroughUnpacks(metas).flatMap { inWitnesses =>
+          val bad = inner.filter(inWitnesses).map(Type.TyVar(_): Type)
           NonEmptyList.fromList(bad) match {
             case None      => unit
             case Some(nel) => fail(onErr(nel))
@@ -1184,24 +1187,48 @@ object Infer {
           }
       }
 
-    // Replace only the outer existentials with skolems, keep foralls intact.
-    def skolemizeExistsOnly(t: Type): Infer[(List[Type.Var.Skolem], Type)] =
+    /** Unpack the outer existentials of te, the scrutinee of a match, so its
+      * patterns all see the same hidden types. This gives the scrutinee to
+      * match on, the skolems for the hidden types, and the type left. A
+      * forall over the existentials is instantiated first, and the other
+      * foralls are kept.
+      *
+      * The witnesses under a forall can depend on its variables: each use of
+      * `hidden: forall r. exists b. Iso[r, b]` can hide its own Box[r]. So a
+      * skolem names the hidden type of one instantiation. Keeping the forall
+      * over it, as `forall r. Iso[r, sk]`, would let a pattern bind one Iso
+      * for every r, which converts any type to any other.
+      */
+    def unpackScrutinee[A](
+        te: TypedExpr[A]
+    ): Infer[(TypedExpr[A], List[Type.Var.Skolem], Type)] =
+      te.getType match {
+        case fa @ Type.ForAll(_, _: Type.Exists) =>
+          for {
+            rho <- instantiate(fa)
+            ks <- checkedKinds
+            (skols, t1) <- skolemizeExists(rho)
+          } yield (TypedExpr.coerceRho(rho, ks)(te), skols, t1)
+        case t =>
+          skolemizeExists(t).map { case (skols, t1) => (te, skols, t1) }
+      }
+
+    // Replace the outer existentials of t, if it has no forall, with skolems
+    private def skolemizeExists(
+        t: Type
+    ): Infer[(List[Type.Var.Skolem], Type)] =
       t match {
-        case _: (Type.ForAll | Type.Exists) =>
-          val (foralls, exists, rho) = Type.splitQuantifiers(t)
+        case ex @ Type.Exists(exists, rho) =>
           exists
-            .traverse { case (b, k) => newUnpackSkolem(b, k) }
+            .traverse { case (b, k) => newUnpackSkolem(b, k, ex :: Nil) }
             .map { skols =>
               val env = exists.iterator
                 .map(_._1)
                 .zip(skols.iterator.map(Type.TyVar(_)))
-                .toMap[Type.Var, Type.TyVar]
-              val in1 = Type.substituteRhoVar(rho, env)
-              val t1 =
-                Type.quantify(forallList = foralls, existList = Nil, in1)
-              (skols, t1)
+                .toMap[Type.Var, Type.Leaf]
+              (skols.toList, Type.substituteLeafApplyVar(rho, env))
             }
-        case rho: Type.Rho => pure((Nil, rho))
+        case other => pure((Nil, other))
       }
 
     /*
@@ -1391,7 +1418,7 @@ object Infer {
             // many, such as an item of a List or the result of each call,
             // checkUnpackEscape keeps them from leaving.
             vars
-              .traverse { case (b, k) => newUnpackSkolem(b, k) }
+              .traverse { case (b, k) => newUnpackSkolem(b, k, t :: Nil) }
               .flatMap { skols =>
                 val env = vars.iterator
                   .map(_._1)
@@ -1945,16 +1972,26 @@ object Infer {
       * leave a place that can unpack a different value each time it runs, such
       * as a function body (see checkUnpackEscape). This records that one was
       * made.
+      *
+      * from are the types of the value it is unpacked from, which can choose
+      * the hidden type by anything free in them, so the hidden type stands
+      * for those too (see freeTyVarsThroughUnpacks).
       */
     def newUnpackSkolem(
         tv: Type.Var.Bound,
-        kind: Kind
+        kind: Kind,
+        from: List[Type]
     ): Infer[Type.Var.Skolem] =
       for {
         sk <- newSkolemTyVar(tv, kind, existential = true)
         env <- GetEnv
         _ <- lift(env.unpacks.get.flatMap { u =>
-          env.unpacks.set(u.copy(last = sk.id))
+          env.unpacks.set(
+            u.copy(
+              last = sk.id,
+              unpackedFrom = u.unpackedFrom.updated(sk.id, from)
+            )
+          )
         })
       } yield sk
 
@@ -1963,15 +2000,73 @@ object Infer {
       */
     def newPatternSkolem(
         tv: Type.Var.Bound,
-        kind: Kind
+        kind: Kind,
+        from: List[Type]
     ): Infer[Type.Var.Skolem] =
       for {
         sk <- newSkolemTyVar(tv, kind, existential = true)
         env <- GetEnv
         _ <- lift(env.unpacks.get.flatMap { u =>
-          env.unpacks.set(Unpacks(sk.id, u.patternBound + sk.id))
+          env.unpacks.set(
+            Unpacks(
+              sk.id,
+              u.patternBound + sk.id,
+              u.unpackedFrom.updated(sk.id, from)
+            )
+          )
         })
       } yield sk
+
+    /** The free type variables of ts, with every solved meta resolved,
+      * existential ones too (zonkThroughAll), and those of the types each
+      * hidden type among them was unpacked from (newUnpackSkolem), and so on.
+      *
+      * A hidden type is chosen by the value it is unpacked from, so it can
+      * depend on any type free in that value's type. Using
+      * `hidden: forall r. exists b. Iso[r, b]` at a skolem sk unpacks
+      * `exists b. Iso[sk, b]`, whose hidden type can be Box[sk]. So a skolem
+      * escapes wherever such a hidden type does, though no type there names
+      * it.
+      *
+      * The callers ask whether a skolem is in a type outside its scope, or in
+      * the witness of an existential whose scope is outside it, and an
+      * existential meta from outside can't have a witness that names a skolem
+      * made inside. So this looks past existential metas, which zonk does not:
+      * with `w: exists b. Wrap[b]` for `struct Wrap[b](p: forall r. Iso[r, b])`,
+      * checking a Wrap's field solves b's existential meta, and solving it to
+      * the skolem for r makes the field one Iso for every r.
+      */
+    private def freeTyVarsThroughUnpacks(
+        ts: List[Type]
+    ): Infer[Set[Type.Var]] =
+      ts.traverse(Type.zonkMeta(_)(zonkThroughAll)).flatMap { zonked =>
+        val vs = Type.freeTyVars(zonked).toSet
+        GetEnv.flatMap { env =>
+          lift(env.unpacks.get).flatMap { unpacks =>
+            val from = unpacks.unpackedFrom
+            def hiddenIn(vs: Iterable[Type.Var]): List[Type.Var.Skolem] =
+              vs.iterator.collect {
+                case sk @ Type.Var.Skolem(_, _, true, id)
+                    if from.contains(id) =>
+                  sk
+              }.toList
+
+            if (from.isEmpty) pure(vs)
+            else
+              (hiddenIn(vs), vs).tailRecM[Infer, Set[Type.Var]] {
+                case (Nil, seen)       => pure(Right(seen))
+                case (sk :: rest, seen) =>
+                  from
+                    .getOrElse(sk.id, Nil)
+                    .traverse(Type.zonkMeta(_)(zonkThroughAll))
+                    .map { tpes =>
+                      val next = Type.freeTyVars(tpes).distinct.filterNot(seen)
+                      Left((hiddenIn(next) ::: rest, seen ++ next))
+                    }
+              }
+          }
+        }
+      }
 
     /** Resolve every solved meta, existential ones too, without writing
       * anything back. zonk does not look past an existential meta, but a
@@ -2120,8 +2215,14 @@ object Infer {
       skols match {
         case Nil            => pure(a)
         case nel @ (h :: t) =>
+          // A skolem also escapes into the solution of an existential meta
+          // from outside, and through a hidden type unpacked inside its
+          // scope from a value whose type has it (freeTyVarsThroughUnpacks):
+          // checking `hidden: forall r. exists b. Iso[r, b]` against
+          // `forall r. Iso[r, ?b]` solves ?b to a hidden type that can be
+          // Box[sk], and one ?b can't be that for every r.
           envTpes
-            .flatMap(tail => getFreeTyVars(declared :: tail))
+            .flatMap(tail => freeTyVarsThroughUnpacks(declared :: tail))
             .flatMap { escTvs =>
               // if the escaped set is empty, then filter(Set.empty) == Nil
               val badList = if (escTvs.isEmpty) Nil else nel.filter(escTvs)
@@ -2324,7 +2425,11 @@ object Infer {
             } *> writeMeta(m, h)
 
           agree.recoverWithReset { _ =>
-            newUnpackSkolem(Type.Var.Bound(s"meta${m.id}"), m.kind)
+            newUnpackSkolem(
+              Type.Var.Bound(s"meta${m.id}"),
+              m.kind,
+              values.map(_._1)
+            )
               .flatMap(sk => writeMeta(m, Type.Tau.tauVar(sk)))
           }
       }
@@ -3191,12 +3296,13 @@ object Infer {
           //
           // Soundness / existentials: we skolemize only outer existentials in
           // the scrutinee so all branches share the same hidden witness. This
-          // prevents branches from choosing incompatible existential witnesses,
-          // while keeping foralls intact for later instantiation.
+          // prevents branches from choosing incompatible existential witnesses.
+          // A forall over them is instantiated first (see unpackScrutinee);
+          // other foralls are kept intact for later instantiation.
           inferSigma(term)
-            .flatMap { tsigma =>
-              skolemizeExistsOnly(tsigma.getType).flatMap {
-                case (exSkols, t1) =>
+            .flatMap { tsigma0 =>
+              unpackScrutinee(tsigma0).flatMap {
+                case (tsigma, exSkols, t1) =>
                   val check = (t1, region(term))
                   val unskol = unskolemizeExists(exSkols)
 
@@ -3340,8 +3446,8 @@ object Infer {
             .map(guard => (Some(TypedExpr.BoolGuard(guard)), Nil))
         case Some(guard @ Expr.MatchGuard(argExpr, pattern, guardOpt, wholeGuardCheckExpr)) =>
           extendEnvList(outerBindings) {
-            inferSigma(argExpr).flatMap { targ =>
-              skolemizeExistsOnly(targ.getType).flatMap { case (_, scrutineeType) =>
+            inferSigma(argExpr).flatMap { targ0 =>
+              unpackScrutinee(targ0).flatMap { case (targ, _, scrutineeType) =>
                 typeCheckPattern(
                   pattern,
                   (scrutineeType, region(argExpr)),
@@ -3845,7 +3951,9 @@ object Infer {
             .flatMap { env =>
               consExists
                 .traverse { case (b, ka) =>
-                  newPatternSkolem(b, ka.kind)
+                  // the hidden type is chosen by the matched value, whose
+                  // type is the data type applied to the types in env
+                  newPatternSkolem(b, ka.kind, env.values.toList)
                     .map(sk => (b, Type.TyVar(sk)))
                 }
                 .map { skolemSubs =>

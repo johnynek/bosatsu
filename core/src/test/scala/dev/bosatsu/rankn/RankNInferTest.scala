@@ -2050,10 +2050,10 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
 """)
   }
 
-  /** Check that a program fails to type with an ExistentialEscape, and no
-    * other kind of error.
+  /** The inference errors of a program that fails to type, which must have
+    * no other kind of error.
     */
-  def assertExistentialEscape(statements: String): Unit = {
+  def inferErrorsIn(statements: String): List[Infer.Error.Single] = {
     val stmts = Parser.unsafeParse(Statement.parser, statements)
     val errs =
       Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
@@ -2061,7 +2061,7 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
         case Ior.Both(errs, _) => errs.toList
         case Ior.Right(_)      => fail(s"expected a type error in: $statements")
       }
-    val inferErrors = errs.flatMap {
+    errs.flatMap {
       case te: PackageError.TypeErrorIn =>
         te.tpeErr match {
           case combined: Infer.Error.Combine => combined.flatten.toList
@@ -2069,12 +2069,33 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
         }
       case other => fail(s"expected only inference errors, found: $other")
     }
+  }
+
+  /** Check that a program fails to type with an ExistentialEscape, and no
+    * other kind of error.
+    */
+  def assertExistentialEscape(statements: String): Unit = {
+    val inferErrors = inferErrorsIn(statements)
     assert(
       inferErrors.exists {
         case _: Infer.Error.ExistentialEscape => true
         case _                                => false
       },
       s"expected an ExistentialEscape, found: $inferErrors"
+    )
+  }
+
+  /** Check that a program fails to type with a NotPolymorphicEnough, and no
+    * other kind of error.
+    */
+  def assertNotPolymorphicEnough(statements: String): Unit = {
+    val inferErrors = inferErrorsIn(statements)
+    assert(
+      inferErrors.exists {
+        case _: Infer.Error.NotPolymorphicEnough => true
+        case _                                   => false
+      },
+      s"expected a NotPolymorphicEnough, found: $inferErrors"
     )
   }
 
@@ -2212,6 +2233,214 @@ def bad3(z: exists a. Option[forall b. (b -> a, a -> b)]) -> Int:
     case _: 0
 main = bad3(y)
 """)
+    // Checking a Wrap's field against forall r. Iso[r, ?e] solved the
+    // existential meta ?e of the annotation to the skolem for r, which the
+    // escape check didn't look past. The let makes the field be checked
+    // against ?e itself rather than against an ordinary meta.
+    assertNotPolymorphicEnough("""#
+struct Iso[r, b](to: r -> b, from: b -> r)
+struct Wrap[b](p: forall r. Iso[r, b])
+w: exists b. Wrap[b] = (
+  f = y -> y
+  Wrap(Iso(f, f)))
+""")
+    // the same through the exists on the right of a subsumption
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+struct Iso[r, b](to: r -> b, from: b -> r)
+bx: Box[forall r. Iso[r, r]] = Box(Iso(x -> x, x -> x))
+mk: Int -> exists b. Box[forall r. Iso[r, b]] = _ -> bx
+""")
+  }
+
+  // hidden's witness for b is Box[r], so each r has its own hidden type
+  val isoPrelude = """#
+struct Box[a](v: a)
+struct Iso[r, b](to: r -> b, from: b -> r)
+def get(b: Box[a]) -> a:
+  match b:
+    case Box(v): v
+hidden: forall r. exists b. Iso[r, b] = Iso(Box, get)
+"""
+  // use2 needs one b for every r, so it can go from any c to any d
+  val use2Prelude = isoPrelude + """
+def use2(p: forall r. Iso[r, b], v: c) -> d:
+  Iso(m, _) = (p: Iso[c, b])
+  Iso(_, g) = (p: Iso[d, b])
+  g(m(v))
+"""
+
+  test("a hidden type under a forall is one per instantiation") {
+    // Each of these was accepted as coerce: forall c, d. c -> d, and
+    // coerce("s").add(1) failed at runtime with "expected integer". Checking
+    // hidden against forall r. Iso[r, ?b] unpacks hidden at the skolem for
+    // r, and ?b can't be that hidden type, which depends on the skolem.
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v: c) -> d: use2(hidden, v)
+""")
+    // the same without a function around it
+    assertNotPolymorphicEnough(use2Prelude + """
+main = use2(hidden, "s").add(1)
+""")
+    // with the type parameters given, or none of the types
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce[c, d](v: c) -> d: use2(hidden, v)
+""")
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v): use2(hidden, v)
+""")
+    // through a local name for hidden
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v: c) -> d:
+  h = hidden
+  use2(h, v)
+""")
+    // the annotation exists b. forall r. ... is read as
+    // forall r. exists b. ..., which this value's witness r has
+    assertNotPolymorphicEnough(use2Prelude + """
+hidden2: exists b. forall r. Iso[r, b] = Iso(x -> x, x -> x)
+main = use2(hidden2, "s").add(1)
+""")
+    // with the type of hidden spelled with an alias
+    assertNotPolymorphicEnough(use2Prelude + """
+type Hidden[r] = exists b. Iso[r, b]
+hiddenA: forall r. Hidden[r] = Iso(Box, get)
+main = use2(hiddenA, "s").add(1)
+""")
+    assertNotPolymorphicEnough(use2Prelude + """
+type HiddenAll = forall r. exists b. Iso[r, b]
+hiddenA: HiddenAll = Iso(Box, get)
+main = use2(hiddenA, "s").add(1)
+""")
+    // into a struct field that needs one b for every r
+    assertNotPolymorphicEnough(isoPrelude + """
+struct Wrap[b](p: forall r. Iso[r, b])
+w: exists b. Wrap[b] = Wrap(hidden)
+""")
+    // the same with the field checked against the existential meta itself
+    assertNotPolymorphicEnough(isoPrelude + """
+struct Wrap[b](p: forall r. Iso[r, b])
+w: exists b. Wrap[b] = (
+  h = hidden
+  Wrap(h))
+""")
+    // the witness of an exists over a forall can't be a hidden type of
+    // one instantiation of that forall
+    assertNotPolymorphicEnough(isoPrelude + """
+y: exists b. Box[forall r. Iso[r, b]] = (
+  h = hidden
+  Box(h))
+""")
+    // a constructor's own type parameter, from a value made at the skolem
+    assertNotPolymorphicEnough(use2Prelude + """
+enum Ex[r]:
+  Ex1[b](to: r -> b, from: b -> r)
+hiddenE: forall r. Ex[r] = Ex1(Box, get)
+def coerce(v: c) -> d:
+  use2(match hiddenE:
+    case Ex1(t, f): Iso(t, f), v)
+""")
+    // a match unpacks one instantiation of a forall over an existential, so
+    // the pattern can't bind one Iso for every r
+    parseProgramIllTyped(isoPrelude + """
+def coerce(v: c) -> d:
+  match hidden:
+    case p:
+      Iso(m, _) = p
+      Iso(_, g) = p
+      g(m(v))
+""")
+    // a constructor pattern can't move the forall into the field that has
+    // r once the hidden type is unpacked: p would be one Iso for every r
+    parseProgramIllTyped(isoPrelude + """
+x: forall r. exists b. (b -> Int, Iso[r, b]) = (_ -> 0, Iso(Box, get))
+def coerce(v: c) -> d:
+  match x:
+    case (_, p):
+      Iso(m, _) = p
+      Iso(_, g) = p
+      g(m(v))
+""")
+    parseProgramIllTyped(isoPrelude + """
+type HiddenAll = forall r. exists b. Iso[r, b]
+hiddenA: HiddenAll = Iso(Box, get)
+def coerce(v: c) -> d:
+  match hiddenA:
+    case p:
+      Iso(m, _) = p
+      Iso(_, g) = p
+      g(m(v))
+""")
+    parseProgramIllTyped(isoPrelude + """
+def coerce(v: c) -> d:
+  match hidden:
+    case _ if hidden matches q:
+      Iso(m, _) = q
+      Iso(_, g) = q
+      g(m(v))
+""")
+  }
+
+  test("a hidden type under a forall can be used one instantiation at a time") {
+    // a hidden type that doesn't depend on the skolem can leave its scope
+    parseProgram(
+      """#
+struct Pair[a, b](fst: a, snd: b)
+hidden2: exists b. (b, b -> Int) = (1, x -> x.add(1))
+def use(p: forall r. Pair[r -> r, (b, b -> Int)]) -> Int:
+  Pair(_, (x, f)) = p
+  f(x)
+main = use(Pair(x -> x, hidden2))
+""",
+      "Int"
+    )
+    // a parameter that lets each r hide its own type
+    parseProgram(
+      isoPrelude + """
+def use3(p: forall r. exists b. Iso[r, b], v: c) -> c:
+  match (p: exists b. Iso[c, b]):
+    case Iso(m, g): g(m(v))
+def round(v: c) -> c: use3(hidden, v)
+""",
+      "forall c. c -> c"
+    )
+    // one instantiation at a time
+    parseProgram(
+      isoPrelude + """
+def use_int(p: Iso[Int, b], v: Int) -> Int:
+  match p:
+    case Iso(m, g): g(m(v))
+main = use_int(hidden, 2)
+""",
+      "Int"
+    )
+    parseProgram(
+      isoPrelude + """
+def poly(x: r) -> r:
+  match hidden:
+    case Iso(m, g): g(m(x))
+""",
+      "forall r. r -> r"
+    )
+    parseProgram(
+      isoPrelude + """
+def poly(x: r) -> r:
+  match hidden:
+    case p:
+      Iso(m, g) = p
+      g(m(x))
+""",
+      "forall r. r -> r"
+    )
+    // ordinary unpacking inside a polymorphic function
+    parseProgram(
+      """#
+def f(x: exists b. (b, b -> a)) -> a:
+  match x:
+    case (v, g): g(v)
+""",
+      "forall a. (exists b. (b, b -> a)) -> a"
+    )
   }
 
   test("match branches can each pack their own witness") {
