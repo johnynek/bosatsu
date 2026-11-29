@@ -61,6 +61,24 @@ say nothing about it. Known limits of the current statements:
 * Nothing here relates the Scala compiler to `Checked`. That needs a model of
   `TypeValidator`, `TotalityCheck` and the recursion check, or a checker in
   Lean run on the compiler's output.
+
+## Keeping the statements honest
+
+The theorems are worth what `Tm`, `eval`, `Checked` and `Hyps` are worth, and
+a wrong statement builds as well as a right one.
+
+* A hypothesis can be impossible or false. Both have happened: `Model` has no
+  instance for some environments (`cex_no_model`), and `TypedSem` is false
+  without `F.A t`. A field of `Hyps` should come with an environment where it
+  is proved. Only `model` and `model_lfp` have one (`Hyps.ofGood`).
+* `Checked` is tested on programs it must accept (`CoreExamples`). Nothing
+  tests that it rejects a program that loops or crashes.
+* What is not proved goes in `Hyps`, never in a `sorry`. `lake build` only
+  warns about a `sorry`, so CI accepts it; a field of `Hyps` shows in every
+  theorem that uses it.
+* Externals, when the calculus has them, are hypotheses of the same kind: each
+  is assumed to have its declared type, and the theorems are stated relative
+  to that list, as `sem` is relative to `Ext` and `Op`.
 -/
 
 /-- A checked closed program of an admissible type has a value of that type

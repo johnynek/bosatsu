@@ -78,6 +78,52 @@ calculus:
   structurally recursive `double`, and a match with an omitted branch), so the
   definitions are not vacuous
 
+## Design notes
+
+Rules for these proofs, taken from the post
+[So You Want to Build a Mainstream Formally Verifiable Language](https://danilafe.com/blog/verifiable_language/).
+Each is repeated as a comment in the file it applies to.
+
+- **`Checked` is the kernel, the compiler is the elaborator.** A rich language
+  gets a precise meaning cheaply when it elaborates to a small core, which is
+  how Lean itself is built. So `Core.Tm` and `Checked` stay small: a surface
+  feature (nested patterns, guards) reaches them by desugaring, not as a new
+  rule. And the Scala compiler should be related to `Checked` one program at a
+  time, by emitting a core term that a checker for `Checked` accepts. Then
+  `Infer`, `TotalityCheck` and the recursion check need no proof of their own.
+  (`Core`)
+- **A proof about a search breaks when the search changes.** `Sound` is an
+  invariant of how `check` searches, and the Scala checker has since been
+  replaced by a solver (johnynek/bosatsu#2520), so the model is of code that
+  is gone. A theorem about the answer would survive that: the checker hands
+  over a certificate for the types it calls Uninhabited, and Lean proves that
+  a certificate passing a simple check means no values. Not tried yet.
+  (`Inhabitedness`)
+- **Proofs kept apart from the code need a drift alarm.** CI builds this
+  directory (`scripts/check_proofs.sh`), which catches a proof that no longer
+  compiles. Nothing catches the Scala code moving away from what is modelled
+  here. Once `check` follows the solver, running both on the same generated
+  types would.
+- **A theorem is only as good as its statement.** A hypothesis can be false or
+  impossible and everything still builds: `Model` has no instance for some
+  environments (`cex_no_model`), and `TypedSem` is false without its
+  restriction to admissible types. So a hypothesis should come with an
+  environment where it is proved, and `Checked` should be tested both ways:
+  on programs it must accept (`CoreExamples`) and on programs it must reject
+  (none yet). (`CoreSoundness`)
+- **What is not proved is a named hypothesis, never a `sorry`.** `lake build`
+  only warns about a `sorry`, so CI accepts it. A field of `Hyps` is visible
+  in every theorem that uses it, and is paid off by proving it for a class of
+  environments. (`CoreSoundness`)
+- **Foreign code is the trust boundary.** The core has no externals. When they
+  are added, each one is an assumption that a value has its declared type, and
+  the theorems are stated relative to that list, as they are relative to `Ext`
+  and `Op` for external and opaque types now. (`CoreSoundness`)
+- **Purity is what keeps this small.** With no side effects, `eval` needs no
+  store and a type can be read as a proposition. It also makes a further
+  theorem worth stating: a rewrite the compiler does (inlining, sharing,
+  reordering) does not change the result of `eval`.
+
 Run locally:
 
 ```bash

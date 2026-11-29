@@ -1201,6 +1201,13 @@ Which environments have a semantics is the subject of `InhabitednessModels`:
   hand). One unfolding is then not monotone in the other data types, so the
   semantics has to nest fixed points by type level, and the search modelled
   here is not sound for all of them (the `Neg[R]` environment of item 1).
+
+The proof follows the search: `Sound` is an invariant of `check`'s `seen`, `σ`
+and fuel. A change to how the checker searches therefore breaks it, and the
+Scala checker has changed since (item 1). A theorem about the answer would not
+break that way: the checker hands over a certificate for the types it calls
+Uninhabited, and the theorem is that a certificate passing a simple check
+means no value in `sem`. That has not been tried.
 -/
 
 end Inhabitedness

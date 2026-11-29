@@ -30,6 +30,20 @@ The calculus is a cut-down `TypedExpr`:
   constructor rank, callbacks, forcing, `Int`) are not here yet.
 * There are no externals and no top-level bindings: a program is one closed
   term.
+
+## Keeping it small
+
+`Checked` is the kernel of the soundness argument: the one judgment that has
+to be right, as Lean's kernel is for Lean. Two rules follow.
+
+* A feature of the full language reaches this file by desugaring (nested
+  patterns and guards to `mtch`), not as a new rule of `Checked`. The rules of
+  `recursion.md` are the exception: they decide what terminates, so each one
+  needs a rule here.
+* The compiler is to be related to `Checked` one program at a time: it emits a
+  term of `Tm`, and a checker for `Checked` accepts it. `Infer`,
+  `TotalityCheck` and the recursion check are then the elaborator, and need no
+  proof of their own.
 -/
 
 inductive Tm where
