@@ -1182,9 +1182,11 @@ object Infer {
           }
       }
 
-    /** Unpack the outer existentials of te, the scrutinee of a match, so its
-      * patterns all see the same hidden types. This gives the scrutinee to
-      * match on, the skolems for the hidden types, and the type left. A
+    /** Unpack the outer existentials of t, the type of a match's
+      * scrutinee, so its patterns all see the same hidden types.
+      * destructures says whether any of the patterns looks inside the
+      * value. This gives the skolems for the hidden types, the type the
+      * patterns match, and the forall that was instantiated, if any. A
       * forall over the existentials is instantiated first, and the other
       * foralls are kept.
       *
@@ -1192,20 +1194,134 @@ object Infer {
       * `hidden: forall r. exists b. Iso[r, b]` can hide its own Box[r]. So a
       * skolem names the hidden type of one instantiation. Keeping the forall
       * over it, as `forall r. Iso[r, sk]`, would let a pattern bind one Iso
-      * for every r, which converts any type to any other.
+      * for every r, which converts any type to any other. A field that
+      * mentions none of the hidden types can still keep it
+      * (polyFieldTypes).
       */
-    def unpackScrutinee[A](
-        te: TypedExpr[A]
-    ): Infer[(TypedExpr[A], List[Type.Var.Skolem], Type)] =
-      te.getType match {
-        case fa @ Type.ForAll(_, _: Type.Exists) =>
-          for {
-            rho <- instantiate(fa)
-            ks <- checkedKinds
-            (skols, t1) <- skolemizeExists(rho)
-          } yield (TypedExpr.coerceRho(rho, ks)(te), skols, t1)
-        case t =>
-          skolemizeExists(t).map { case (skols, t1) => (te, skols, t1) }
+    def unpackScrutinee(
+        t: Type,
+        destructures: Boolean
+    ): Infer[(List[Type.Var.Skolem], Type, Option[ForAllOverExists])] =
+      t match {
+        case fa @ Type.ForAll(foralls, Type.Exists(exists, in)) =>
+          if (destructures)
+            for {
+              rho <- instantiate(fa)
+              (skols, t1) <- skolemizeExists(rho)
+            } yield (skols, t1, Some(ForAllOverExists(foralls, exists, in)))
+          else
+            // Patterns that only name the whole value bind it at its own
+            // type, as `y = x` would, so `match x: case y: f(y)` checks
+            // whenever `f(x)` does. Nothing is unpacked.
+            pure((Nil, fa, None))
+        case other =>
+          skolemizeExists(other).map { case (skols, t1) => (skols, t1, None) }
+      }
+
+    /** The quantifiers of a scrutinee of type `forall foralls. exists
+      * exists. in`, whose forall a match instantiated once to unpack the
+      * existentials (unpackScrutinee). A field of a constructor pattern
+      * that mentions none of the existentials keeps the forall
+      * (polyFieldTypes).
+      */
+    final case class ForAllOverExists(
+        foralls: NonEmptyList[(Type.Var.Bound, Kind)],
+        exists: NonEmptyList[(Type.Var.Bound, Kind)],
+        in: Type.Leaf | Type.TyApply
+    ) {
+      // the scrutinee's own type
+      def sigma: Type = Type.ForAll(foralls, Type.Exists(exists, in))
+    }
+
+    /** True if pat looks inside the value it matches, rather than only
+      * naming all of it.
+      */
+    @annotation.tailrec
+    private def destructures(pat: Pattern): Boolean =
+      pat match {
+        case GenPattern.WildCard | GenPattern.Var(_) => false
+        case GenPattern.Named(_, inner)             => destructures(inner)
+        case GenPattern.Annotation(inner, _)        => destructures(inner)
+        case _                                      => true
+      }
+
+    /** For each field of a constructor pattern on a scrutinee
+      * `forall foralls. exists exists. in` (ufa), the field's type if it
+      * keeps the forall (Right), or else how a constructor pattern on the
+      * field sees it (Left): the field takes the match's one instantiation,
+      * and its own fields are looked at the same way, with the field's
+      * type as `in`.
+      *
+      * Each field of the matched value is a value of its own. A field whose
+      * type mentions no existential of ufa and no type parameter of the
+      * constructor is the same value at every instantiation of the forall,
+      * since types are erased, so it has type `forall foralls. field`. This
+      * is what taking that field from its own instantiation of the scrutinee
+      * would give, so `case (v, f, id): (id(f(v)), id("s"))` checks for
+      * `forall r. exists b. (b, b -> Int, r -> r)`. The other fields can
+      * depend on the hidden types, which can depend on the forall: with
+      * `forall r. exists b. (b -> Int, Iso[r, b])`, keeping the forall on
+      * the Iso field would give one Iso for every r. Those fields share the
+      * one instantiation.
+      *
+      * This works field by field, not by pushing the forall into the data
+      * type's arguments: with `struct S[x, y](f: x -> y)`, the type
+      * `forall r. exists b. S[b, r]` must not become `exists b. S[b, forall
+      * r. r]`, since the hidden type can be r.
+      *
+      * A field of a field is a value of its own too, so in
+      * `forall r. exists b. (b, (b -> Int, r -> r))` the `r -> r` inside
+      * the second field keeps the forall. A field that mentions a type
+      * parameter of the constructor isn't looked into: that hidden type
+      * isn't one of ufa's existentials.
+      */
+    private def polyFieldTypes(
+        consName: (PackageName, Constructor),
+        ufa: ForAllOverExists,
+        reg: Region
+    ): Infer[List[Either[Option[ForAllOverExists], Type]]] =
+      GetDataCons(consName, reg).map {
+        case (args, consExists, consParams, tpeName) =>
+          val (head, targs) = Type.unapplyAll(ufa.in)
+          if (
+            (head =!= Type.TyConst(tpeName)) ||
+            (targs.lengthCompare(args.length) != 0)
+          ) consParams.map(_ => Left(None))
+          else {
+            val ownParams: Set[Type.Var.Bound] =
+              consExists.iterator.map(_._1).toSet
+            val existNames: Set[Type.Var.Bound] =
+              ufa.exists.iterator.map(_._1).toSet
+            val sub: Map[Type.Var, Type] =
+              args.iterator.map(_._1).zip(targs.iterator).toMap
+            consParams.map { field =>
+              // a constructor's own type parameter is hidden too
+              if (Type.freeBoundTyVars(field :: Nil).exists(ownParams))
+                Left(None)
+              else {
+                val field1 = Type.substituteVar(field, sub)
+                val free = Type.freeBoundTyVars(field1 :: Nil)
+                if (free.exists(existNames))
+                  field1 match {
+                    case la: (Type.Leaf | Type.TyApply) =>
+                      Left(Some(ufa.copy(in = la)))
+                    case _ =>
+                      // a field with quantifiers of its own is matched at
+                      // its instantiated type, as any sigma field is
+                      Left(None)
+                  }
+                else
+                  Right(
+                    Type.forAll(
+                      ufa.foralls.toList.filter { case (b, _) =>
+                        free.contains(b)
+                      },
+                      field1
+                    )
+                  )
+              }
+            }
+          }
       }
 
     // Replace the outer existentials of t, if it has no forall, with skolems
@@ -3274,19 +3390,23 @@ object Infer {
           // Soundness / existentials: we skolemize only outer existentials in
           // the scrutinee so all branches share the same hidden witness. This
           // prevents branches from choosing incompatible existential witnesses.
-          // A forall over them is instantiated first (see unpackScrutinee);
-          // other foralls are kept intact for later instantiation.
+          // A forall over them is instantiated first, unless no pattern looks
+          // inside the scrutinee (see unpackScrutinee); other foralls are kept
+          // intact for later instantiation.
           inferSigma(term)
-            .flatMap { tsigma0 =>
-              unpackScrutinee(tsigma0).flatMap {
-                case (tsigma, exSkols, t1) =>
+            .flatMap { tsigma =>
+              unpackScrutinee(
+                tsigma.getType,
+                branches.exists(b => destructures(b.pattern))
+              ).flatMap {
+                case (exSkols, t1, underForAll) =>
                   val check = (t1, region(term))
                   val unskol = unskolemizeExists(exSkols)
 
                   def inferMatch: Infer[Expected.Inferred[A]] =
                     for {
                       tbranches <- branches.parTraverse { branch =>
-                        inferBranch(branch, check)
+                        inferBranch(branch, check, underForAll)
                       }
                       (rho, resBranches) <- widenBranches(tbranches)
                     } yield (
@@ -3305,13 +3425,13 @@ object Infer {
                           // in the common case there are no existentials save effort
                           branches.parTraverse { branch =>
                             // note, resT is in weak-prenex form, so this call is permitted
-                            checkBranch(branch, check, resT)
+                            checkBranch(branch, check, underForAll, resT)
                           }
                         } else {
                           for {
                             tbranches <- branches.parTraverse { branch =>
                               // note, resT is in weak-prenex form, so this call is permitted
-                              checkBranch(branch, check, resT)
+                              checkBranch(branch, check, underForAll, resT)
                                 .product(
                                   solvedExistentitals(unknownExs).map(
                                     (_, region(branch.expr))
@@ -3423,32 +3543,34 @@ object Infer {
             .map(guard => (Some(TypedExpr.BoolGuard(guard)), Nil))
         case Some(guard @ Expr.MatchGuard(argExpr, pattern, guardOpt, wholeGuardCheckExpr)) =>
           extendEnvList(outerBindings) {
-            inferSigma(argExpr).flatMap { targ0 =>
-              unpackScrutinee(targ0).flatMap { case (targ, _, scrutineeType) =>
-                typeCheckPattern(
-                  pattern,
-                  (scrutineeType, region(argExpr)),
-                  guard.patternRegion
-                ).flatMap { case (typedPattern, guardBindings) =>
-                  for {
-                    // We are already inside extendEnvList(outerBindings).
-                    // Only the optional inner guard opens the extra pattern
-                    // bindings from the whole-guard `matches`.
-                    // `wholeGuardCheckExpr` is just the synthetic re-check of
-                    // wrappers on the original guard site (currently
-                    // annotations), so it must stay in the outer scope.
-                    typedInnerGuard <- extendEnvList(guardBindings)(
-                      guardOpt.traverse(checkRho(_, Type.BoolType))
-                    )
-                    _ <- wholeGuardCheckExpr.traverse(checkRho(_, Type.BoolType)).void
-                  } yield {
-                    val typedGuard =
-                      TypedExpr.MatchGuard(targ, typedPattern, typedInnerGuard)(using
-                        guard.patternRegion
+            inferSigma(argExpr).flatMap { targ =>
+              unpackScrutinee(targ.getType, destructures(pattern)).flatMap {
+                case (_, scrutineeType, underForAll) =>
+                  typeCheckPatternUnder(
+                    pattern,
+                    (scrutineeType, region(argExpr)),
+                    underForAll,
+                    guard.patternRegion
+                  ).flatMap { case (typedPattern, guardBindings) =>
+                    for {
+                      // We are already inside extendEnvList(outerBindings).
+                      // Only the optional inner guard opens the extra pattern
+                      // bindings from the whole-guard `matches`.
+                      // `wholeGuardCheckExpr` is just the synthetic re-check of
+                      // wrappers on the original guard site (currently
+                      // annotations), so it must stay in the outer scope.
+                      typedInnerGuard <- extendEnvList(guardBindings)(
+                        guardOpt.traverse(checkRho(_, Type.BoolType))
                       )
-                    (Some(typedGuard), guardBindings)
+                      _ <- wholeGuardCheckExpr.traverse(checkRho(_, Type.BoolType)).void
+                    } yield {
+                      val typedGuard =
+                        TypedExpr.MatchGuard(targ, typedPattern, typedInnerGuard)(using
+                          guard.patternRegion
+                        )
+                      (Some(typedGuard), guardBindings)
+                    }
                   }
-                }
               }
             }
           }
@@ -3458,12 +3580,14 @@ object Infer {
     def checkBranch[A: HasRegion](
         branch: Expr.Branch[A],
         sigma: (Type, Region),
+        underForAll: Option[ForAllOverExists],
         resT: Type.Rho
     ): Infer[TypedExpr.Branch[A]] = {
       for {
-        (pattern, bindings) <- typeCheckPattern(
+        (pattern, bindings) <- typeCheckPatternUnder(
           branch.pattern,
           sigma,
+          underForAll,
           branch.patternRegion
         )
         (tguard, guardBindings) <- typeCheckBranchGuard(branch, bindings)
@@ -3506,10 +3630,16 @@ object Infer {
 
     def inferBranch[A: HasRegion](
         branch: Expr.Branch[A],
-        sigma: (Type, Region)
+        sigma: (Type, Region),
+        underForAll: Option[ForAllOverExists]
     ): Infer[(TypedExpr.Branch[A], Type.Rho)] = {
       for {
-        patBind <- typeCheckPattern(branch.pattern, sigma, branch.patternRegion)
+        patBind <- typeCheckPatternUnder(
+          branch.pattern,
+          sigma,
+          underForAll,
+          branch.patternRegion
+        )
         (pattern, bindings) = patBind
         (tguard, guardBindings) <- typeCheckBranchGuard(branch, bindings)
         // inferRho returns a TypedExpr.Rho (which is only an alias)
@@ -3532,6 +3662,21 @@ object Infer {
     def typeCheckPattern(
         pat: Pattern,
         sigma: (Type, Region),
+        reg: Region
+    ): Infer[(Pattern, List[(Bindable, Type)])] =
+      typeCheckPatternUnder(pat, sigma, None, reg)
+
+    /** typeCheckPattern, where underForAll is Some when sigma is a match's
+      * scrutinee whose forall was instantiated to unpack its existentials
+      * (unpackScrutinee). It passes through Named and Union, and into a
+      * constructor pattern on a field that shares the instantiation
+      * (polyFieldTypes). A Var, Named or Annotation that gets it names the
+      * whole scrutinee, so the other patterns don't pass it to those.
+      */
+    private def typeCheckPatternUnder(
+        pat: Pattern,
+        sigma: (Type, Region),
+        underForAll: Option[ForAllOverExists],
         reg: Region
     ): Infer[(Pattern, List[(Bindable, Type)])] = {
       @annotation.tailrec
@@ -3643,13 +3788,19 @@ object Infer {
           check.as((pat, Nil))
         case GenPattern.Var(n) =>
           // We always return an annotation here, which is the only
-          // place we need to be careful
-          val t = sigma._1
+          // place we need to be careful. A name for a match's whole
+          // scrutinee gets the scrutinee's own type, as it would if no
+          // other branch destructured it (unpackScrutinee).
+          val t = underForAll.fold(sigma._1)(_.sigma)
           Infer.pure((GenPattern.Annotation(pat, t), List((n, t))))
         case GenPattern.Named(n, p) =>
-          val t0 = sigma._1
+          // The name is the whole value, so under a match's instantiated
+          // forall it gets the scrutinee's own type, as a Var pattern alone
+          // would (unpackScrutinee). The inner pattern's fields are then
+          // checked against that type too.
+          val t0 = underForAll.fold(sigma._1)(_.sigma)
           for {
-            pair0 <- typeCheckPattern(p, sigma, reg)
+            pair0 <- typeCheckPatternUnder(p, sigma, underForAll, reg)
             (p0, ts0) = pair0
             t1 <- maybeWidenNamedBindingType(p0, t0, ts0)
             p1 = GenPattern.Annotation(GenPattern.Named(n, p0), t0)
@@ -3747,9 +3898,10 @@ object Infer {
           for {
             patBind <- checkPat(p, tpe, reg)
             (p1, binds) = patBind
-            // we need to be able to widen sigma into tpe
+            // we need to be able to widen sigma into tpe, the whole
+            // scrutinee's own type if this annotates it (see Var)
             _ <- subsCheck(
-              sigma._1,
+              underForAll.fold(sigma._1)(_.sigma),
               tpe,
               sigma._2,
               reg,
@@ -3770,7 +3922,7 @@ object Infer {
         case GenPattern.PositionalStruct(nm, args) =>
           for {
             foundPatternType <- constructorPatternType(nm, reg)
-            params <- instDataCon(nm, sigma._1, reg, sigma._2)
+            instParams <- instDataCon(nm, sigma._1, reg, sigma._2)
               .mapError { err =>
                 contextualTypeError(
                   Error.MismatchSite.MatchPattern(
@@ -3782,20 +3934,35 @@ object Infer {
                   )
                 )(err)
               }
+            params <- underForAll match {
+              case None      => pure(instParams.map((_, None)))
+              case Some(ufa) =>
+                polyFieldTypes(nm, ufa, reg).map { views =>
+                  instParams.zip(views).map {
+                    case (_, Right(poly))  => (poly, None)
+                    case (inst, Left(sub)) => (inst, sub)
+                  }
+                }
+            }
             // we need to do a pattern linting phase and probably error
             // if the pattern arity does not match the arity of the constructor
             // but we don't want to error type-checking since we want to show
             // the maximimum number of errors to the user
-            envs <- args.zip(params).parTraverse { case (p, t) =>
-              checkPat(p, t, reg)
+            envs <- args.zip(params).parTraverse {
+              // only a constructor pattern looks at the field's own fields;
+              // a name for the field takes the one instantiation
+              case (p @ GenPattern.PositionalStruct(_, _), (t, sub @ Some(_))) =>
+                typeCheckPatternUnder(p, (t, reg), sub, reg)
+              case (p, (t, _)) =>
+                checkPat(p, t, reg)
             }
             pats = envs.map(_._1)
             bindings = envs.map(_._2)
           } yield (GenPattern.PositionalStruct(nm, pats), bindings.flatten)
         case u @ GenPattern.Union(h, t) =>
           (
-            typeCheckPattern(h, sigma, reg),
-            t.parTraverse(typeCheckPattern(_, sigma, reg))
+            typeCheckPatternUnder(h, sigma, underForAll, reg),
+            t.parTraverse(typeCheckPatternUnder(_, sigma, underForAll, reg))
           ).parMapN { case ((h, binds), neList) =>
             val pat = GenPattern.Union(h, neList.map(_._1))
             val allBinds = NonEmptyList(binds, (neList.map(_._2).toList))
