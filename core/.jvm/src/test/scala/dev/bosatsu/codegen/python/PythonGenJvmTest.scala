@@ -213,6 +213,34 @@ class PythonGenJvmTest extends munit.FunSuite {
     )
   }
 
+  // A list literal is a cons tuple per item, nested as deep as the list is
+  // long, and CPython's parser refuses about 200 levels. This literal lives
+  // here rather than in test_workspace because every backend runs those
+  // packages, and the JVM evaluator itself overflows a 1 MB thread stack
+  // near 250 items (#2564).
+  test("a 300-item list literal runs in python") {
+    val n = 300
+    val source =
+      s"""package LongListLiteral
+         |
+         |xs = [${(0 until n).mkString(", ")}]
+         |
+         |tests = TestSuite("Long list literal", [
+         |  Assertion(xs.foldl_List(0, add) matches ${n * (n - 1) / 2}, "sum"),
+         |])
+         |""".stripMargin
+    val dir = Files.createTempDirectory("bosatsu_python_long_list_")
+    try {
+      val file = dir.resolve("LongListLiteral.bosatsu")
+      Files.writeString(file, source, StandardCharsets.UTF_8)
+      runPythonTests(
+        List(file.toString),
+        PackageName.parts("LongListLiteral"),
+        "tests"
+      )
+    } finally deleteRecursively(dir)
+  }
+
   // Float64 math at its poles and overflows, negative shift counts, Ints
   // past Python 3.11's 4300-digit str limit, and top-level names that
   // match Python builtins.
