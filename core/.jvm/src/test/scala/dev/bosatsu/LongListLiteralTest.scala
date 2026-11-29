@@ -1,0 +1,160 @@
+package dev.bosatsu
+
+import cats.data.Chain
+import dev.bosatsu.library.{LibConfig, Libraries, Name, Version}
+import dev.bosatsu.tool.{Output, ShowEdn}
+import java.util.concurrent.{FutureTask, TimeUnit}
+import munit.FunSuite
+import scala.collection.immutable.SortedMap
+import scala.concurrent.duration.DurationInt
+
+class LongListLiteralTest extends FunSuite {
+  override val munitTimeout = 2.minutes
+
+  private type ErrorOr[A] = Either[Throwable, A]
+  private val module = MemoryMain[ErrorOr]
+  private val size = 10000
+  private val literals = (0 until size).mkString(", ")
+  private val sum = size * (size - 1) / 2
+
+  test("check and evaluate 10,000-entry list literals on a 1 MiB stack") {
+    val computed = Vector.tabulate(size) {
+      case 0                          => "*start"
+      case index if index == size / 2 => "*middle"
+      case index if index == size - 1 => "*end"
+      case index                      => s"offset.add($index)"
+    }.mkString(", ")
+    val source = s"""package BigList
+|
+|literal = [$literals]
+|
+|def build(offset: Int, start: List[Int], middle: List[Int], end: List[Int]) -> List[Int]:
+|  items = [$computed]
+|  items
+|
+|def recursive(i: Int) -> List[Int]:
+|  loop i:
+|    case 0: [$literals]
+|    case 1: recursive(0)
+|    case _: []
+|
+|def is_range(items: List[Int], first: Int) -> Bool:
+|  def step((expected, ordered), item):
+|    (expected.add(1), ordered.and(eq_Int(item, expected)))
+|  (next, ordered) = items.foldl_List((first, True), step)
+|  ordered.and(eq_Int(next, first.add($size)))
+|
+|plain_ok = is_range(literal, 0)
+|local_ok = is_range(build(1, [1], [${size / 2 + 1}], [$size]), 1)
+|main = plain_ok.and(local_ok).and(is_range(recursive(1), 0))
+|""".stripMargin
+    checkOnSmallStack(source)
+  }
+
+  test("lower grouped recursion with a 10,000-element list around the self-call") {
+    val source = s"""package BigList
+|
+|def build(offset: Int)(i: Int) -> List[Int]:
+|  recur i:
+|    case 0: [offset]
+|    case 1: [2, $literals, *build(offset)(0)]
+|    case _: []
+|
+|main = eq_Int(build(1)(1).foldl_List(0, add), ${sum + 3})
+|""".stripMargin
+    checkOnSmallStack(source)
+  }
+
+  test("normalize a captured local function returning a 10,000-element list") {
+    val source = s"""package BigList
+|
+|def build(offset: Int, a: Int, b: Int) -> Int:
+|  def items(x: Int, y: Int) -> List[Int]:
+|    [$literals, offset.add(x).add(y)]
+|  first = [$literals, *items(a, b)]
+|  first.foldl_List(0, add).add(items(b, a).foldl_List(0, add))
+|
+|main = eq_Int(build(1, 2, 3), ${3 * sum + 12})
+|""".stripMargin
+    checkOnSmallStack(source)
+  }
+
+  test("library check replays lints for top-level and function-local long lists") {
+    onSmallStack {
+      val name = Name("lists")
+      val libs = Libraries(SortedMap(name -> "src"))
+      val conf = LibConfig.init(name, "https://example.com", Version(0, 0, 1))
+      val source = s"""package BigList
+|
+|literal = [$literals]
+|
+|def build(offset: Int) -> List[Int]:
+|  [offset, *literal, $literals]
+|
+|main = build(0)
+|""".stripMargin
+      val files = List(
+        Chain("repo", "bosatsu_libs.json") -> Json.Writer.write(libs).render,
+        Chain("repo", "src", "lists_conf.json") -> Json.Writer.write(conf).render,
+        Chain("repo", "src", "BigList.bosatsu") -> source
+      )
+      module.runWith(files)(List("check", "--repo_root", "repo", "--no_cache")) match {
+        case Right(Output.Basic(_, _)) => ()
+        case Right(other)               => fail(s"expected check result, got $other")
+        case Left(error)                => throw error
+      }
+    }
+  }
+
+  test("show long lists in typed and Matchless IR, with optional type validation") {
+    onSmallStack {
+      val files = List(Chain.one("BigList.bosatsu") -> s"package BigList\n\nmain = [$literals]\n")
+      val command = List("tool", "show", "--input", "BigList.bosatsu")
+      val modes = List(
+        Nil,
+        List("--ir", "matchless"),
+        List("--validate-typedexpr", "--json")
+      )
+
+      modes.foreach { flags =>
+        val (rendered, appMarker) = module.runWith(files)(command ::: flags) match {
+          case Right(Output.ShowOutput(show, _)) =>
+            (ShowEdn.showDoc(show).render(100), raw"\(app\b".r)
+          case Right(Output.JsonOutput(json, _)) =>
+            (json.render, "\"app\"".r)
+          case Right(other) =>
+            fail(s"expected show result, got $other")
+          case Left(error) =>
+            throw error
+        }
+        assertEquals(appMarker.findAllIn(rendered).size, size, s"flags $flags")
+      }
+    }
+  }
+
+  private def checkOnSmallStack(source: String): Unit =
+    onSmallStack {
+      val filename = "BigList.bosatsu"
+      val files = List(Chain.one(filename) -> source)
+      val inputs = List("--input", filename)
+
+      module.runWith(files)(
+        List("tool", "eval", "--main", "BigList::main") ::: inputs
+      ) match {
+        case Right(Output.EvaluationResult(value, _, _)) =>
+          assertEquals(value.value, Value.True)
+        case Right(other) =>
+          fail(s"expected evaluation result, got $other")
+        case Left(error) =>
+          throw error
+      }
+    }
+
+  private def onSmallStack(run: => Unit): Unit = {
+    val task = new FutureTask[Unit](() => run)
+    val thread = new Thread(null, task, "long-list-literal", 1024L * 1024L)
+    thread.setDaemon(true)
+    thread.start()
+    task.get(110, TimeUnit.SECONDS)
+  }
+}

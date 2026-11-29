@@ -261,11 +261,21 @@ object Type {
       * variables in the body are also avoided to prevent accidental capture,
       * and so are the binders in the body (see ForAll.unshadow).
       */
-    def unshadow[V >: Type.Var.Bound](otherVars: Set[V]): Exists = {
+    def unshadow[V >: Type.Var.Bound](otherVars: Set[V]): Exists =
+      unshadowAvoiding(otherVars, Set.empty)
+
+    def unshadowAvoiding[V >: Type.Var.Bound](
+        otherVars: Set[V],
+        alsoAvoid: Set[Type.Var.Bound]
+    ): Exists = {
       val bound = vars.iterator.map(_._1).toSet
       val freeInBody = freeBoundTyVars(in :: Nil).filterNot(bound).toSet
       val (subst, vars1) =
-        Type.unshadowAvoiding(vars, otherVars ++ freeInBody, binderNames(in))
+        Type.unshadowAvoiding(
+          vars,
+          otherVars ++ freeInBody,
+          alsoAvoid ++ binderNames(in)
+        )
       if (subst.isEmpty) this
       else Exists(vars1, substituteLeafApplyVar(in, subst))
     }

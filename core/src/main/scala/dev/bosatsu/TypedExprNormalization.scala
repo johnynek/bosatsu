@@ -573,8 +573,13 @@ object TypedExprNormalization {
       }
     }
 
-    shareRegion(te, recName.toSet)
+    // Examining and keying every suffix of a large constructor spine can
+    // take quadratic work. Keep this optional pass within a small tree.
+    if (te.size <= MaxShareValueSize) shareRegion(te, recName.toSet)
+    else te
   }
+
+  private val MaxShareValueSize = 512
 
   /** What a normalization run needs from its type environment, built once
     * per normalizeAll or normalize call. TotalityCheck memoizes without
@@ -742,11 +747,8 @@ object TypedExprNormalization {
         if (in1 eq in) a else Annotation(in1, tpe, qev)
       case lam @ AnnotatedLambda(_, _, _) =>
         unshadowInlineLambda(lam, avoid)
-      case app @ App(fn, args, tpe, tag) =>
-        val fn1 = unshadowInlineBinders(fn, avoid)
-        val args1 = ListUtil.mapConserveNel(args)(unshadowInlineBinders(_, avoid))
-        if ((fn1 eq fn) && (args1 eq args)) app
-        else App(fn1, args1, tpe, tag)
+      case app @ App(_, _, _, _) =>
+        TypedExpr.mapAppChildren(app)(unshadowInlineBinders(_, avoid))
       case let @ Let(_, _, _, RecursionKind.NonRecursive, tag) =>
         val let1 = let.unshadowResult(avoid)
         val expr1 = unshadowInlineBinders(let1.expr, avoid)
@@ -991,22 +993,6 @@ object TypedExprNormalization {
         if (loopNameSet(name)) acc + name else acc
       }
 
-    def loopList(
-        exprs: List[TypedExpr[A]],
-        init: Option[Vector[Boolean]]
-    ): Option[Vector[Boolean]] =
-      exprs.foldLeft(init) { (acc, e) =>
-        combineInvariantFlags(
-          acc,
-          outerRecurInvariantFlags(
-            e,
-            loopNames,
-            inNestedLoop,
-            shadowedLoopNames
-          )
-        )
-      }
-
     te match {
       case Generic(_, in) =>
         outerRecurInvariantFlags(
@@ -1029,16 +1015,19 @@ object TypedExprNormalization {
           inNestedLoop,
           addShadowed(shadowedLoopNames, args.toList.map(_._1))
         )
-      case App(fn, args, _, _) =>
-        combineInvariantFlags(
-          outerRecurInvariantFlags(
-            fn,
-            loopNames,
-            inNestedLoop,
-            shadowedLoopNames
-          ),
-          loopList(args.toList, None)
-        )
+      case app @ App(_, _, _, _) =>
+        TypedExpr.foldAppChildren(app, Option.empty[Vector[Boolean]]) {
+          (acc, child) =>
+            combineInvariantFlags(
+              acc,
+              outerRecurInvariantFlags(
+                child,
+                loopNames,
+                inNestedLoop,
+                shadowedLoopNames
+              )
+            )
+        }
       case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
         val (lets, tail) = TypedExpr.flattenLets(let)
         val (fromLets, shadowedTail) =
@@ -1190,13 +1179,10 @@ object TypedExprNormalization {
         val body1 = dropOuterRecurArgs(body, dropPositions, inNestedLoop)
         if (body1 eq body) lam
         else AnnotatedLambda(args, body1, tag)
-      case app @ App(fn, args, tpe, tag) =>
-        val fn1 = dropOuterRecurArgs(fn, dropPositions, inNestedLoop)
-        val args1 = ListUtil.mapConserveNel(args) { arg =>
-          dropOuterRecurArgs(arg, dropPositions, inNestedLoop)
-        }
-        if ((fn1 eq fn) && (args1 eq args)) app
-        else App(fn1, args1, tpe, tag)
+      case app @ App(_, _, _, _) =>
+        TypedExpr.mapAppChildren(app)(
+          dropOuterRecurArgs(_, dropPositions, inNestedLoop)
+        )
       case let @ Let(arg, expr, in, RecursionKind.Recursive, tag) =>
         val expr1 = dropOuterRecurArgs(expr, dropPositions, inNestedLoop)
         val in1 = dropOuterRecurArgs(in, dropPositions, inNestedLoop)
@@ -1288,9 +1274,9 @@ object TypedExprNormalization {
           loop(in, bound, acc)
         case AnnotatedLambda(args, body, _) =>
           loop(body, bound ++ args.iterator.map(_._1), acc)
-        case App(fn, args, _, _) =>
-          args.foldLeft(loop(fn, bound, acc)) { (acc0, a) =>
-            loop(a, bound, acc0)
+        case app @ App(_, _, _, _) =>
+          TypedExpr.foldAppChildren(app, acc) { (acc0, child) =>
+            loop(child, bound, acc0)
           }
         case Let(arg, expr, in, RecursionKind.Recursive, _) =>
           val acc1 = loop(expr, bound + arg, acc)
@@ -1407,11 +1393,18 @@ object TypedExprNormalization {
       case AnnotatedLambda(args, body, _) =>
         val fnVisibleBody = fnVisible && !args.exists(_._1 == fnName)
         hasEscapingFnRef(body, fnName, fnVisibleBody)
-      case App(fn, args, _, _) =>
-        val fnEscapes =
-          if (fnVisible && isSameLocalRef(fnName, fn)) false
-          else hasEscapingFnRef(fn, fnName, fnVisible)
-        fnEscapes || args.exists(hasEscapingFnRef(_, fnName, fnVisible))
+      case app @ App(fn, args, _, _) =>
+        def escapes(child: TypedExpr[A]): Boolean =
+          hasEscapingFnRef(child, fnName, fnVisible)
+        def escapesCallee(callee: TypedExpr[A]): Boolean =
+          !(fnVisible && isSameLocalRef(fnName, callee)) && escapes(callee)
+
+        TypedExpr.flattenApp2(app) match {
+          case Some((steps, last)) =>
+            steps.exists(step => escapesCallee(step.fn) || escapes(step.arg)) ||
+            escapes(last)
+          case None => escapesCallee(fn) || args.exists(escapes)
+        }
       case Let(arg, expr, in, RecursionKind.Recursive, _) =>
         if (arg == fnName) false
         else {
@@ -1476,21 +1469,33 @@ object TypedExprNormalization {
         val body1 = prependArgsToFnCalls(body, fnName, extraArgs, fnVisibleBody)
         if (body1 eq body) lam
         else AnnotatedLambda(args, body1, tag)
-      case app @ App(fn, args, tpe, tag) =>
-        val fnIsCall = fnVisible && isSameLocalRef(fnName, fn)
-        val fn1 =
-          if (fnIsCall) fn
-          else prependArgsToFnCalls(fn, fnName, extraArgs, fnVisible)
+      case App(fn, args, tpe, tag) if fnVisible && isSameLocalRef(fnName, fn) =>
         val args1 = ListUtil.mapConserveNel(args) { arg =>
           prependArgsToFnCalls(arg, fnName, extraArgs, fnVisible)
         }
-        if (fnIsCall) {
-          val extraArgTypes = extraArgs.map(_.getType)
-          val fn2 = retagDirectCallRef(fn1, extraArgTypes)
-          val args2 = args1.prependList(extraArgs)
-          App(fn2, args2, tpe, tag)
-        } else if ((fn1 eq fn) && (args1 eq args)) app
-        else App(fn1, args1, tpe, tag)
+        val extraArgTypes = extraArgs.map(_.getType)
+        App(
+          retagDirectCallRef(fn, extraArgTypes),
+          args1.prependList(extraArgs),
+          tpe,
+          tag
+        )
+      case app @ App(fn, args, tpe, tag) =>
+        def rewrite(child: TypedExpr[A]): TypedExpr[A] =
+          prependArgsToFnCalls(child, fnName, extraArgs, fnVisible)
+
+        // Direct calls are rewritten as a whole because their arity changes.
+        TypedExpr
+          .mapApp2[A](app, callee => !fnVisible || !isSameLocalRef(fnName, callee))(
+            rewrite,
+            identity
+          )
+          .getOrElse {
+            val fn1 = rewrite(fn)
+            val args1 = ListUtil.mapConserveNel(args)(rewrite)
+            if ((fn1 eq fn) && (args1 eq args)) app
+            else App(fn1, args1, tpe, tag)
+          }
       case let @ Let(arg, expr, in, RecursionKind.Recursive, tag) =>
         if (arg == fnName) let
         else {
@@ -1752,6 +1757,16 @@ object TypedExprNormalization {
     loop(in)
   }
 
+  private def isListSpineFn[A](fn: TypedExpr[A], scope: Scope[A]): Boolean =
+    fn match {
+      case Global(PackageName.PredefName, PredefNames.NonEmptyList, _, _) =>
+        true
+      case Global(PackageName.PredefName, PredefNames.concat, _, _) =>
+        scope.getGlobal(PackageName.PredefName, PredefNames.concat).isEmpty
+      case _ =>
+        false
+    }
+
   /** if the te is not in normal form, transform it into normal form
     */
   private def normalizeLetOpt[A: Eq](
@@ -1952,6 +1967,16 @@ object TypedExprNormalization {
             val te1 = ia1.toTypedExpr
             Impl.IntAlgebraic.optimize(ia1, te1).orElse(Some(te1))
         }
+      case app @ App(fn, NonEmptyList(_, _ :: Nil), _, _)
+          if isListSpineFn(fn, scope) =>
+        // These calls have no application rewrite in this scope. Normalize
+        // their children and rebuild the spine without descending into each tail.
+        TypedExpr
+          .mapApp2[A](app, isListSpineFn(_, scope))(
+            child => normalize1(None, child, scope).get,
+            Type.normalize
+          )
+          .filterNot(_ eq app)
       // TODO: we could implement much of the predef at compile time
       case App(fn, args, tpe0, tag) =>
         val tpe = Type.normalize(tpe0)
@@ -2099,8 +2124,8 @@ object TypedExprNormalization {
               hasOuterRecur(in, inNestedLoop)
             case AnnotatedLambda(_, in, _) =>
               hasOuterRecur(in, inNestedLoop)
-            case App(fn, appArgs, _, _) =>
-              hasOuterRecur(fn, inNestedLoop) || appArgs.exists(
+            case app @ App(_, _, _, _) =>
+              TypedExpr.appChildrenExist(app)(
                 hasOuterRecur(_, inNestedLoop)
               )
             case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
@@ -2935,27 +2960,29 @@ object TypedExprNormalization {
           calleeWeight: Int,
           scope: Scope[A]
       )(using NormCtx): Boolean =
-        InlineBenefitModel.shouldInlineCall(
-          InlineBenefitModel.CallSiteSummary(
-            calleeWeight = calleeWeight,
-            containsLoopLike = containsLoopOrRecur(body),
-            exposesBranching = exposesBranching(body),
-            exposesFollowOnReduction = exposesFollowOnReduction(body),
-            args = parameterDemandSummary(lamArgs, body)
-              .iterator
-              .zip(callArgs.iterator)
-              .map { case (demand, argExpr) =>
-                InlineBenefitModel.ArgSummary(
-                  demand = demand,
-                  isCheap = isCheapArgument(argExpr),
-                  resolvesToLambda = ResolveToLambda(argExpr, scope).nonEmpty,
-                  isKnownDirectCallee = isKnownDirectCallee(argExpr, scope),
-                  isKnownValue = isKnownArgumentValue(argExpr)
-                )
-              }
-              .toVector
+        if (calleeWeight > InlineBenefitModel.MaxCallWeightBudget) false
+        else
+          InlineBenefitModel.shouldInlineCall(
+            InlineBenefitModel.CallSiteSummary(
+              calleeWeight = calleeWeight,
+              containsLoopLike = containsLoopOrRecur(body),
+              exposesBranching = exposesBranching(body),
+              exposesFollowOnReduction = exposesFollowOnReduction(body),
+              args = parameterDemandSummary(lamArgs, body)
+                .iterator
+                .zip(callArgs.iterator)
+                .map { case (demand, argExpr) =>
+                  InlineBenefitModel.ArgSummary(
+                    demand = demand,
+                    isCheap = isCheapArgument(argExpr),
+                    resolvesToLambda = ResolveToLambda(argExpr, scope).nonEmpty,
+                    isKnownDirectCallee = isKnownDirectCallee(argExpr, scope),
+                    isKnownValue = isKnownArgumentValue(argExpr)
+                  )
+                }
+                .toVector
+            )
           )
-        )
 
       private def resolveReferencedCallWithBenefit[A](
           resolved: (RecursionKind, TypedExpr[A], Scope[A]),
@@ -3626,6 +3653,15 @@ object TypedExprNormalization {
       def optimize[A](
           root: IntAlgebraic[A],
           te: TypedExpr[A]
+      ): Option[TypedExpr[A]] =
+        // The symbol table hashes and compares whole opaque operands. A
+        // small arithmetic tree can contain a deeply nested operand.
+        if (te.size > MaxSymbolTableInputSize) None
+        else optimizeSmall(root, te)
+
+      private def optimizeSmall[A](
+          root: IntAlgebraic[A],
+          te: TypedExpr[A]
       ): Option[TypedExpr[A]] = {
 
         case class Table(
@@ -3976,6 +4012,7 @@ object TypedExprNormalization {
       // one mul instead of x + (x + x), and 2 * w + 2 * h becomes
       // 2 * (w + h) instead of w + (w + (h + h)).
       private val RingWeights = RingOpt.Weights(mult = 2, add = 1, neg = 1)
+      private val MaxSymbolTableInputSize = 512
       // the most RingOpt passes one optimize call runs
       private val MaxRewrites = 16
 

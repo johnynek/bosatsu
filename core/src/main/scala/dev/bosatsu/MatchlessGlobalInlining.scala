@@ -396,29 +396,40 @@ object MatchlessGlobalInlining {
         }
     }
 
+    def rewriteCallee(fn: Expr[K]): Expr[K] =
+      fn match {
+        case global @ Matchless.Global(_, _, _) => global
+        case other                             => loop(other)
+      }
+
+    def rewriteApp(fn: Expr[K], args: NonEmptyList[Expr[K]]): Expr[K] =
+      inlineGlobal(fn, args) match {
+        case Some(inlined) =>
+          inlined
+        case None =>
+          Matchless.inlineApplyArgs(fn, args) match {
+            case app @ Matchless.App(_, _) => app
+            case reduced                   => loop(reduced)
+          }
+      }
+
     def loop(ex: Expr[K]): Expr[K] =
       ex match {
         case Matchless.Lambda(captures, recursiveName, args, body) =>
           Matchless.Lambda(captures.map(loop), recursiveName, args, loop(body))
         case Matchless.WhileExpr(cond, effectExpr, result) =>
           Matchless.WhileExpr(loopBool(cond), loop(effectExpr), result)
-        case Matchless.App(fn, args) =>
-          val fn1 =
-            fn match {
-              case global @ Matchless.Global(_, _, _) =>
-                global
-              case other =>
-                loop(other)
-            }
-          val args1 = args.map(loop)
-          inlineGlobal(fn1, args1) match {
-            case Some(inlined) =>
-              inlined
-            case None =>
-              Matchless.inlineApplyArgs(fn1, args1) match {
-                case app @ Matchless.App(_, _) => app
-                case reduced                   => loop(reduced)
+        case app @ Matchless.App(fn, args) =>
+          Matchless.flattenApp2(app) match {
+            case Some((steps, last)) =>
+              val steps1 = steps.map { case (fn, arg) =>
+                (rewriteCallee(fn), loop(arg))
               }
+              steps1.toList.foldRight(loop(last)) { case ((fn, arg), tail) =>
+                rewriteApp(fn, NonEmptyList.of(arg, tail))
+              }
+            case None =>
+              rewriteApp(rewriteCallee(fn), args.map(loop))
           }
         case Matchless.Let(arg, value, in) =>
           Matchless.Let(arg, loop(value), loop(in))
@@ -656,30 +667,42 @@ object MatchlessGlobalInlining {
     }
 
   private def isCheapArgument[A](expr: Expr[A]): Boolean =
-    Matchless.isTriviallyCheap(expr) ||
-      (!Matchless.hasSideEffect(expr) &&
-        !Matchless.Expr.readsMutable(expr) &&
-        !Matchless.Expr.containsWhileExpr(expr) &&
-        (Matchless.exprWeight(expr) <= CheapArgWeightBudget))
-
-  private def isKnownArgumentValue[A](expr: Expr[A]): Boolean =
     expr match {
-      case Matchless.Literal(_) |
-          Matchless.LitInt64(_) |
-          Matchless.MakeEnum(_, 0, _) |
-          Matchless.MakeStruct(0) |
-          Matchless.ZeroNat |
-          (_: Matchless.TrueConst.type) =>
-        true
-      case Matchless.App(Matchless.MakeEnum(_, arity, _), args) if args.length == arity =>
-        args.forall(isKnownArgumentValue)
-      case Matchless.App(Matchless.MakeStruct(arity), args) if args.length == arity =>
-        args.forall(isKnownArgumentValue)
-      case Matchless.App(Matchless.SuccNat, NonEmptyList(arg, Nil)) =>
-        isKnownArgumentValue(arg)
+      // A call with even one argument weighs at least four.
+      case Matchless.App(_, _) => false
       case _ =>
-        false
+        Matchless.isTriviallyCheap(expr) ||
+          ((Matchless.exprWeight(expr) <= CheapArgWeightBudget) &&
+            !Matchless.hasSideEffect(expr) &&
+            !Matchless.Expr.readsMutable(expr) &&
+            !Matchless.Expr.containsWhileExpr(expr))
     }
+
+  private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {
+    @annotation.tailrec
+    def loop(todo: List[Expr[A]]): Boolean =
+      todo match {
+        case Nil =>
+          true
+        case head :: tail =>
+          head match {
+            case Matchless.Literal(_) |
+                Matchless.LitInt64(_) |
+                Matchless.MakeEnum(_, 0, _) |
+                Matchless.MakeStruct(0) |
+                Matchless.ZeroNat |
+                (_: Matchless.TrueConst.type) =>
+              loop(tail)
+            case Matchless.App(cons: Matchless.ConsExpr, args)
+                if args.length == cons.arity =>
+              loop(args.toList ::: tail)
+            case _ =>
+              false
+          }
+      }
+
+    loop(expr :: Nil)
+  }
 
   private def isDirectForwardedValue[A](expr: Expr[A]): Boolean =
     expr match {
@@ -807,12 +830,10 @@ object MatchlessGlobalInlining {
           None
       }
 
-    val containsWhile = Matchless.Expr.containsWhileExpr(expr)
-    val exposesFreeMutableAnon = freeMutableAnonIds(expr).nonEmpty
-
     if (
-      containsWhile ||
-      exposesFreeMutableAnon ||
+      (Matchless.exprWeight(expr) > TinyBodyWeightBudget) ||
+      Matchless.Expr.containsWhileExpr(expr) ||
+      freeMutableAnonIds(expr).nonEmpty ||
       Matchless.hasSideEffect(expr) ||
       Matchless.Expr.readsMutable(expr)
     ) None

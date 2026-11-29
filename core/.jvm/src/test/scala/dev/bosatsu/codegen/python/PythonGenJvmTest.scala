@@ -1,10 +1,22 @@
 package dev.bosatsu.codegen.python
 
+import cats.data.NonEmptyList
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.Comparator
 import scala.sys.process.{Process, ProcessLogger}
-import dev.bosatsu.{Identifier, PackageName, Par, Parser, TestUtils}
+import dev.bosatsu.{
+  CompileOptions,
+  Identifier,
+  LocationMap,
+  Package,
+  PackageMap,
+  PackageName,
+  Par,
+  Parser,
+  TestUtils
+}
+import dev.bosatsu.IorMethods.IorExtension
 import scala.concurrent.duration.DurationInt
 
 class PythonGenJvmTest extends munit.FunSuite {
@@ -140,11 +152,16 @@ class PythonGenJvmTest extends munit.FunSuite {
       files: List[String],
       pack: PackageName,
       testName: String
+  ): Unit =
+    runPythonTests(pack, testName)(TestUtils.compileFile(files.head, files.tail*))
+
+  private def runPythonTests(pack: PackageName, testName: String)(
+      compile: Par.EC ?=> PackageMap.Typed[Any]
   ): Unit = {
     val root = Files.createTempDirectory("bosatsu_python_runtime_test_")
     try {
       Par.withEC {
-        val pm = TestUtils.compileFile(files.head, files.tail*)
+        val pm = compile
         val rendered = PythonGen.renderSource(pm, readProgExternals, Map.empty)
         val packages = rendered(())
         val moduleFile = modulePath(root, packages(pack)._1)
@@ -213,32 +230,39 @@ class PythonGenJvmTest extends munit.FunSuite {
     )
   }
 
-  // A list literal is a cons tuple per item, nested as deep as the list is
-  // long, and CPython's parser refuses about 200 levels. This literal lives
-  // here rather than in test_workspace because every backend runs those
-  // packages, and the JVM evaluator itself overflows a 1 MB thread stack
-  // near 250 items (#2564).
-  test("a 300-item list literal runs in python") {
-    val n = 300
+  // Exercise repeated tuple spills, including setup on both sides of a splice.
+  test("a 10,000-item list literal with computed elements and a splice runs in python") {
+    val size = 10000
+    val items = Vector.tabulate(size) { index =>
+      if (index == size / 2) "*middle"
+      else s"offset.add($index)"
+    }.mkString(", ")
     val source =
       s"""package LongListLiteral
          |
-         |xs = [${(0 until n).mkString(", ")}]
+         |def build(offset: Int, middle: List[Int]) -> List[Int]:
+         |  [$items]
+         |
+         |def ordered(items: List[Int]) -> Bool:
+         |  def step((expected, ok), item):
+         |    (expected.add(1), ok.and(eq_Int(item, expected)))
+         |  (next, ok) = items.foldl_List((1, True), step)
+         |  ok.and(eq_Int(next, ${size + 1}))
+         |
+         |xs = build(1, [${size / 2 + 1}])
          |
          |tests = TestSuite("Long list literal", [
-         |  Assertion(xs.foldl_List(0, add) matches ${n * (n - 1) / 2}, "sum"),
+         |  Assertion(ordered(xs), "elements and splice in order"),
          |])
          |""".stripMargin
-    val dir = Files.createTempDirectory("bosatsu_python_long_list_")
-    try {
-      val file = dir.resolve("LongListLiteral.bosatsu")
-      Files.writeString(file, source, StandardCharsets.UTF_8)
-      runPythonTests(
-        List(file.toString),
-        PackageName.parts("LongListLiteral"),
-        "tests"
-      )
-    } finally deleteRecursively(dir)
+    runPythonTests(PackageName.parts("LongListLiteral"), "tests") {
+      val pack = Parser.unsafeParse(Package.parser, source)
+      val inputs = NonEmptyList.one((("LongListLiteral", LocationMap(source)), pack))
+      PackageMap
+        .typeCheckParsed(inputs, Nil, "<predef>", CompileOptions.Default)
+        .strictToValidated
+        .fold(errs => fail(errs.toList.mkString("\n")), identity)
+    }
   }
 
   // Float64 math at its poles and overflows, negative shift counts, Ints

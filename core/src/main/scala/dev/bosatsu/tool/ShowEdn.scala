@@ -1,5 +1,6 @@
 package dev.bosatsu.tool
 
+import cats.Eval
 import cats.data.NonEmptyList
 import cats.parse.{Parser => P}
 import cats.syntax.all._
@@ -702,15 +703,21 @@ object ShowEdn {
             encodeType(tpe)
           )
         )
-      case TypedExpr.App(fn, args, result, ()) =>
-        EList(
-          List(
-            sym("app"),
-            encodeTypedExpr(fn, quotePackageNames),
-            EVector(args.toList.map(encodeTypedExpr(_, quotePackageNames))),
-            encodeType(result)
-          )
-        )
+      case app @ TypedExpr.App(fn, args, result, ()) =>
+        def encodeChild(child: TypedExpr[Unit]): Edn =
+          encodeTypedExpr(child, quotePackageNames)
+
+        def encodeApp(callee: TypedExpr[Unit], args: List[Edn], result: Type): Edn =
+          EList(List(sym("app"), encodeChild(callee), EVector(args), encodeType(result)))
+
+        TypedExpr.flattenApp2(app) match {
+          case Some((steps, last)) =>
+            steps.toList.foldRight(encodeChild(last)) { (step, tail) =>
+              encodeApp(step.fn, encodeChild(step.arg) :: tail :: Nil, step.result)
+            }
+          case None =>
+            encodeApp(fn, args.toList.map(encodeChild), result)
+        }
       case TypedExpr.Let(arg, expr, in, rec, ()) =>
         EList(
           List(
@@ -1906,12 +1913,21 @@ object ShowEdn {
         encodeAnonName(anon)
       case anon: Matchless.LocalAnonMut =>
         encodeAnonMutName(anon)
-      case Matchless.App(fn, args) =>
-        EList(
-          sym("app") ::
-            encodeMatchlessExpr(fn, quotePackageNames) ::
-            args.toList.map(encodeMatchlessExpr(_, quotePackageNames))
-        )
+      case app @ Matchless.App(fn, args) =>
+        def encodeChild(child: Matchless.Expr[?]): Edn =
+          encodeMatchlessExpr(child, quotePackageNames)
+
+        def encodeApp(callee: Matchless.Expr[?], args: List[Edn]): Edn =
+          EList(sym("app") :: encodeChild(callee) :: args)
+
+        Matchless.flattenApp2(app) match {
+          case Some((steps, last)) =>
+            steps.toList.foldRight(encodeChild(last)) { case ((callee, arg), tail) =>
+              encodeApp(callee, encodeChild(arg) :: tail :: Nil)
+            }
+          case None =>
+            encodeApp(fn, args.toList.map(encodeChild))
+        }
       case Matchless.Let(arg, value, in) =>
         EList(
           List(
@@ -2119,54 +2135,47 @@ object ShowEdn {
   private def canUsePlainJsonObject(keys: List[String]): Boolean =
     uniqueKeys(keys) && !keys.exists(reservedJsonFields)
 
-  private[tool] def ednToJson(edn: Edn): Json =
-    edn match {
-      case _: ENil.type =>
-        Json.JNull
-      case EBool(value) =>
-        Json.JBool(value)
-      case EString(value) =>
-        Json.JObject(List(stringField -> Json.JString(value)))
-      case ESymbol(value) =>
-        Json.JString(value)
-      case EKeyword(value) =>
-        Json.JObject(List(keywordField -> Json.JString(value)))
-      case EVector(items) =>
-        Json.JObject(
-          List(vectorField -> Json.JArray(items.map(ednToJson).toVector))
-        )
-      case EList(ESymbol(form) :: rest) =>
-        decodeKeywordPairs(rest) match {
-          case Some(items) if canUsePlainJsonObject(items.map(_._1)) =>
-            Json.JObject(
-              (showFormField -> Json.JString(form)) ::
-                items.map { case (k, v) =>
-                  (k, ednToJson(v))
-                }
-            )
-          case _ =>
-            Json.JArray((ESymbol(form) :: rest).map(ednToJson).toVector)
-        }
-      case EList(items) =>
-        Json.JArray(items.map(ednToJson).toVector)
-      case EMap(items) =>
-        val keyValues = items.collect { case (EKeyword(k), v) =>
-          (k, ednToJson(v))
-        }
-        if ((keyValues.size == items.size) && canUsePlainJsonObject(
-            keyValues.map(_._1)
-          ))
-          Json.JObject(keyValues)
-        else
-          Json.JObject(
-            List(
-              fallbackMapField ->
-                Json.JArray(items.map { case (k, v) =>
-                  Json.JArray(Vector(ednToJson(k), ednToJson(v)))
-                }.toVector)
-            )
-          )
+  private[tool] def ednToJson(edn: Edn): Json = {
+    def loop(value: Edn): Eval[Json] = Eval.defer {
+      def array(items: List[Edn]): Eval[Json] =
+        items.traverse(loop).map(values => Json.JArray(values.toVector))
+
+      def fields(items: List[(String, Edn)]): Eval[List[(String, Json)]] =
+        items.traverse { case (key, child) => loop(child).map(key -> _) }
+
+      value match {
+        case _: ENil.type => Eval.now(Json.JNull)
+        case EBool(value) => Eval.now(Json.JBool(value))
+        case EString(value) =>
+          Eval.now(Json.JObject(List(stringField -> Json.JString(value))))
+        case ESymbol(value) => Eval.now(Json.JString(value))
+        case EKeyword(value) =>
+          Eval.now(Json.JObject(List(keywordField -> Json.JString(value))))
+        case EVector(items) =>
+          array(items).map(values => Json.JObject(List(vectorField -> values)))
+        case EList(items @ (ESymbol(form) :: rest)) =>
+          decodeKeywordPairs(rest) match {
+            case Some(pairs) if canUsePlainJsonObject(pairs.map(_._1)) =>
+              fields(pairs).map { values =>
+                Json.JObject((showFormField -> Json.JString(form)) :: values)
+              }
+            case _ => array(items)
+          }
+        case EList(items) =>
+          array(items)
+        case EMap(items) =>
+          val keyValues = items.collect { case (EKeyword(key), child) => (key, child) }
+          if (keyValues.size == items.size && canUsePlainJsonObject(keyValues.map(_._1)))
+            fields(keyValues).map(Json.JObject(_))
+          else
+            items.traverse { case (k, v) => array(k :: v :: Nil) }.map { pairs =>
+              Json.JObject(List(fallbackMapField -> Json.JArray(pairs.toVector)))
+            }
+      }
     }
+
+    loop(edn).value
+  }
 
   private[tool] def jsonToEdn(json: Json): ErrorOr[Edn] =
     json match {
