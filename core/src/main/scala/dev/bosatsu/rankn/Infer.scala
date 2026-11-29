@@ -751,7 +751,6 @@ object Infer {
         }
     }
 
-    // $COVERAGE-OFF$ needed for Monad, but not actually used
     case class TailRecM[A, B](init: A, fn: A => Infer[Either[A, B]])
         extends Infer[B] {
       def run(env: Env) = {
@@ -765,7 +764,6 @@ object Infer {
         loop(init)
       }
     }
-    // $COVERAGE-ON$
 
     case object GetEnv extends Infer[Env] {
       def run(env: Env): RefSpace[Either[Error, Env]] =
@@ -1102,9 +1100,6 @@ object Infer {
           }
         }
 
-    def getFreeTyVars(ts: List[Type]): Infer[Set[Type.Var]] =
-      ts.traverse(zonkType).map(Type.freeTyVars(_).toSet)
-
     val zonk: Type.Meta => Infer[Option[Type.Tau]] =
       Type.zonk[Infer](SortedSet.empty, readMeta, writeMeta)
 
@@ -1218,18 +1213,27 @@ object Infer {
         t: Type
     ): Infer[(List[Type.Var.Skolem], Type)] =
       t match {
-        case ex @ Type.Exists(exists, rho) =>
-          exists
-            .traverse { case (b, k) => newUnpackSkolem(b, k, ex :: Nil) }
-            .map { skols =>
-              val env = exists.iterator
-                .map(_._1)
-                .zip(skols.iterator.map(Type.TyVar(_)))
-                .toMap[Type.Var, Type.Leaf]
-              (skols.toList, Type.substituteLeafApplyVar(rho, env))
-            }
+        case ex: Type.Exists =>
+          unpackExists(ex).map { case (skols, in1) => (skols.toList, in1) }
         case other => pure((Nil, other))
       }
+
+    /** Unpack a value of type ex: give its hidden types rigid names, skolems
+      * for this one value (newUnpackSkolem), and put them in the type under
+      * the exists.
+      */
+    private def unpackExists(
+        ex: Type.Exists
+    ): Infer[(NonEmptyList[Type.Var.Skolem], Type.Leaf | Type.TyApply)] =
+      ex.vars
+        .traverse { case (b, k) => newUnpackSkolem(b, k, ex :: Nil) }
+        .map { skols =>
+          val env = ex.vars.iterator
+            .map(_._1)
+            .zip(skols.iterator.map(Type.TyVar(_)))
+            .toMap[Type.Var, Type.Leaf | Type.TyApply]
+          (skols, Type.substituteLeafApplyVar(ex.in, env))
+        }
 
     /*
      * Check (a1s => r1) <:< (a2s => r2).
@@ -1411,22 +1415,15 @@ object Infer {
             }
           } else
             (t, rho) match {
-          case (Type.Exists(vars, in), rho2) =>
+          case (ex: Type.Exists, rho2) =>
             // Exists on the left: unpack the value, giving its hidden types
             // rigid names (skolems), and continue. The skolems name the
             // hidden types of this one value, so where the value is one of
             // many, such as an item of a List or the result of each call,
             // checkUnpackEscape keeps them from leaving.
-            vars
-              .traverse { case (b, k) => newUnpackSkolem(b, k, t :: Nil) }
-              .flatMap { skols =>
-                val env = vars.iterator
-                  .map(_._1)
-                  .zip(skols.iterator.map(Type.TyVar(_)))
-                  .toMap[Type.Var, Type.TyVar]
-                val in1 = Type.substituteRhoVar(in, env)
-                subsCheckRho2(in1, rho2, left, right, direction)
-              }
+            unpackExists(ex).flatMap { case (_, in1) =>
+              subsCheckRho2(in1, rho2, left, right, direction)
+            }
           case (rho1, typeExists @ Type.Exists(vars, in)) =>
             subsInstantiate(TypedExpr.Domain.RhoDom)(
               rho1,
