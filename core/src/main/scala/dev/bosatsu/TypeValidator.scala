@@ -355,9 +355,14 @@ object TypeValidator {
           case None =>
             Right(None)
           case Some(inst) =>
+            // The freed universals of `to` keep their declared kinds, so
+            // their solutions are checked too. The other vars of `to` are
+            // given kind `*` whatever their use, so theirs aren't.
+            val freedNames = freedForalls.iterator.map(_._1).toSet
             val wellKinded =
               illKindedSolutions(
-                inst.subs.iterator,
+                inst.subs.iterator ++
+                  inst.toSubs.iterator.filter { case (v, _) => freedNames(v) },
                 rigidWitnesses.reverse,
                 kindOf,
                 envKinds ++ vars ++ toVars
@@ -812,13 +817,20 @@ object TypeValidator {
     * A constructor's own type parameter, such as `b` in
     * `Mapped[b](prev: FreeF[b], fn: b -> a)`, hides a type the value chose.
     * Inference unpacks it to a fresh type variable and annotates each field
-    * pattern with it (`Mapped(prev: FreeF[x], fn: x -> a)`). That type can't
-    * leave the match, so its name has to be fresh. No other hidden type in
-    * the pattern gets the same name. The name isn't free in the scrutinee's
-    * type or in `namesInUse`, the types of the match and of the locals in
-    * scope. Otherwise the branch could use the hidden type as some other
-    * type. One hidden type may get more than one name: the branch then
-    * knows less, which is safe.
+    * pattern with it (`Mapped(prev: FreeF[x], fn: x -> a)`). That type
+    * leaves the match only as far as a Generic that binds `x` with `exists`
+    * and packs it again, with no function in between (Infer's
+    * checkUnpackEscape), so its name has to be fresh. No other hidden type
+    * in the pattern gets the same name. The name isn't free in the
+    * scrutinee's type or in `namesInUse`: the types of the locals in scope,
+    * and the match's type unless such a Generic binds the name (`packable`
+    * in validateTypeConnections). Otherwise the branch could use the hidden
+    * type as some other type. One hidden type may get more than one name:
+    * the branch then knows less, which is safe.
+    *
+    * This does not check that two patterns under one such Generic give
+    * their hidden types different names, which a value combining both
+    * matches would need. Inference names each pattern's hidden types apart.
     *
     * The fields of a constructor pattern quantify its type parameters as
     * existentials, so a field's annotation has to unpack them (see
@@ -1123,17 +1135,30 @@ object TypeValidator {
     }
   }
 
+  /** Check that the types in `te` connect.
+    *
+    * `packable0` are the type variables in scope that an enclosing Generic
+    * binds with `exists`, with no function between it and `te` whose type
+    * has them. A pattern can name a constructor's hidden type with one of
+    * them and let that type leave the match, since the Generic packs it
+    * again (see patternBindingTypes).
+    */
   private def validateTypeConnections[A](
       te: TypedExpr[A],
       locals: Map[Identifier.Bindable, Type],
       globals: Map[(PackageName, Identifier), Type],
       env: TypeEnv[Kind.Arg],
       loopStack: List[LoopContext],
+      packable0: Set[Type.Var.Bound],
       boundKinds: Map[Type.Var.Bound, Kind],
       path: TypeValidation.Path
   ): TypeValidation[Unit] = {
     val (teForalls, teExists, _) = Type.splitQuantifiers(te.getType)
     val inScopeKinds = boundKinds ++ teForalls.iterator ++ teExists.iterator
+    // a name te's own type binds is no longer the one an enclosing Generic
+    // binds
+    val packable =
+      packable0 -- (teForalls.iterator ++ teExists.iterator).map(_._1)
     val kindOf = kindOfForValidation(env, inScopeKinds)
     val normalizeType = normalizeTypeForValidation(env)
     // All checks are directional: left side widens into right side.
@@ -1157,6 +1182,8 @@ object TypeValidator {
               globals,
               env,
               loopStack,
+              packable -- quant.forallList.iterator.map(_._1) ++
+                quant.existList.iterator.map(_._1),
               inScopeKinds ++ quantKinds,
               path / "generic"
             ) :: Nil
@@ -1197,6 +1224,7 @@ object TypeValidator {
               globals,
               env,
               loopStack,
+              packable,
               inScopeKinds,
               path / "annotation"
             ) :: Nil
@@ -1210,6 +1238,11 @@ object TypeValidator {
           globals,
           env,
           loopStack,
+          // the body runs once per call, and a pattern in it can name a
+          // different hidden type each time, so no one Generic outside can
+          // pack the ones the function's type has (Infer's
+          // checkUnpackEscape)
+          packable -- Type.freeBoundTyVars(te.getType :: Nil),
           inScopeKinds,
           path / "lambda"
         )
@@ -1364,6 +1397,7 @@ object TypeValidator {
             globals,
             env,
             loopStack,
+            packable,
             inScopeKinds,
             path / "app" / "fn"
           ) :: args.toList.zipWithIndex.map { case (arg, idx) =>
@@ -1373,6 +1407,7 @@ object TypeValidator {
               globals,
               env,
               loopStack,
+              packable,
               appKinds,
               path / "app" / s"arg[$idx]"
             )
@@ -1529,6 +1564,7 @@ object TypeValidator {
             globals,
             env,
             loopStack,
+            packable,
             inScopeKinds,
             path / "let" / arg.sourceCodeRepr / "expr"
           ) ::
@@ -1538,6 +1574,7 @@ object TypeValidator {
               globals,
               env,
               loopStack,
+              packable,
               inScopeKinds,
               path / "let" / arg.sourceCodeRepr / "in"
             ) :: Nil
@@ -1551,6 +1588,7 @@ object TypeValidator {
             globals,
             env,
             loopStack,
+            packable,
             inScopeKinds,
             path / "loop" / s"init[$idx]"
           )
@@ -1573,6 +1611,7 @@ object TypeValidator {
           globals,
           env,
           LoopContext(argTypes.map(_._2), te.getType) :: loopStack,
+          packable,
           inScopeKinds,
           path / "loop" / "body"
         )
@@ -1587,6 +1626,7 @@ object TypeValidator {
             globals,
             env,
             loopStack,
+            packable,
             inScopeKinds,
             path / "recur" / s"arg[$idx]"
           )
@@ -1645,15 +1685,19 @@ object TypeValidator {
 
       case TypedExpr.Match(arg, branches, _) =>
         // the type variables a pattern can't name a hidden type with, besides
-        // those of the type it matches (see patternBindingTypes)
+        // those of the type it matches (see patternBindingTypes). The match's
+        // type can have a packable one: inference lets a pattern's hidden type
+        // leave the match as far as the Generic quantifyFree puts around it.
         lazy val namesInUse: Set[Type.Var.Bound] =
-          Type.freeBoundTyVars(te.getType :: locals.valuesIterator.toList).toSet
+          Type.freeBoundTyVars(te.getType :: Nil).iterator.filterNot(packable).toSet ++
+            Type.freeBoundTyVars(locals.valuesIterator.toList)
         val argCheck = validateTypeConnections(
           arg,
           locals,
           globals,
           env,
           loopStack,
+          packable,
           inScopeKinds,
           path / "match" / "arg"
         )
@@ -1693,6 +1737,7 @@ object TypeValidator {
                   globals,
                   env,
                   loopStack,
+                  packable,
                   inScopeKinds,
                   branchPath / "body"
                 )
@@ -1712,6 +1757,7 @@ object TypeValidator {
                       globals,
                       env,
                       loopStack,
+                      packable,
                       inScopeKinds,
                       branchPath / "guard"
                     ) :: Nil
@@ -1721,6 +1767,7 @@ object TypeValidator {
                   globals,
                   env,
                   loopStack,
+                  packable,
                   inScopeKinds,
                   branchPath / "body"
                 )
@@ -1732,6 +1779,7 @@ object TypeValidator {
                   globals,
                   env,
                   loopStack,
+                  packable,
                   inScopeKinds,
                   guardPath / "arg"
                 )
@@ -1763,6 +1811,7 @@ object TypeValidator {
                             globals,
                             env,
                             loopStack,
+                            packable,
                             inScopeKinds,
                             guardPath / "inner_guard"
                           ) :: Nil
@@ -1777,6 +1826,7 @@ object TypeValidator {
                     globals,
                     env,
                     loopStack,
+                    packable,
                     inScopeKinds,
                     branchPath / "body"
                   )
@@ -1810,6 +1860,7 @@ object TypeValidator {
             globalValues,
             fullTypeEnv,
             Nil,
+            Set.empty,
             Map.empty,
             path
           ) :: Nil
@@ -1873,6 +1924,7 @@ object TypeValidator {
           globalNames,
           env,
           Nil,
+          Set.empty,
           Map.empty,
           path
         ) :: Nil

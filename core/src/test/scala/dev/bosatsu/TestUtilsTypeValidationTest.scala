@@ -925,6 +925,28 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(ok.isValid, renderErrors(ok))
   }
 
+  test("validateTypes kind-checks a universal of a pattern annotation on a contravariant path") {
+    // `match x: case (_: (forall g: gKind. g[Int] -> g[String]) -> Int): 1`
+    // where `x: (List[Int] -> List[String]) -> Int`. The annotation's `g` is
+    // chosen, as `List`, so the branch could pass a phantom coercion to `x`.
+    def ann(gKind: Kind) =
+      fn(
+        forallHk(gKind)(g =>
+          fn(Type.apply1(g, Type.IntType), Type.apply1(g, Type.StrType))
+        ),
+        Type.IntType
+      )
+    val scrut = fn(fn(listOf(Type.IntType), listOf(Type.StrType)), Type.IntType)
+
+    val bad = validatePatternAnnotation(scrut, ann(phantomToType))
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("pattern annotation type mismatch"), err)
+
+    val ok = validatePatternAnnotation(scrut, ann(coToType))
+    assert(ok.isValid, renderErrors(ok))
+  }
+
   test("validateTypes kind-checks a type parameter solved from an application's result") {
     val intList = TypeAlias(
       PackageName.parts("TypeValidatorTest"),
@@ -985,6 +1007,14 @@ x = 1
       true
     )
 
+  private def fooOf(param: Type): Type =
+    Type.apply1(
+      Type.TyConst(
+        Type.Const.Defined(TestUtils.testPackage, TypeName(Constructor("Foo")))
+      ),
+      param
+    )
+
   // as validateBarUnpack, under a Generic binding `scope`, with `locals` in
   // scope and a body of type `resultType`; `f` is a wildcard unless
   // `bindFn`
@@ -996,13 +1026,20 @@ x = 1
       resultType: Type,
       bindFn: Boolean
   ) = {
-    val fooType = Type.apply1(
-      Type.TyConst(
-        Type.Const.Defined(TestUtils.testPackage, TypeName(Constructor("Foo")))
-      ),
-      param
-    )
-    val fa = TypedExpr.Local(Identifier.Name("fa"), fooType, tag)
+    val (fa, m) = barUnpackMatch(param, hidden, resultType, bindFn)
+    val names: Map[TypedExpr.Name[Unit], Type] =
+      Map[TypedExpr.Name[Unit], Type](fa -> fa.tpe) ++ locals
+    TestUtils.validateTypes(inScope(scope, m), names, fooEnv)
+  }
+
+  // `fa: Foo[param]` and the match of validateBarUnpackIn on it
+  private def barUnpackMatch(
+      param: Type,
+      hidden: Type,
+      resultType: Type,
+      bindFn: Boolean
+  ): (TypedExpr.Local[Unit], TypedExpr[Unit]) = {
+    val fa = TypedExpr.Local(Identifier.Name("fa"), fooOf(param), tag)
     val pattern: Pattern[(PackageName, Constructor), Type] =
       Pattern.PositionalStruct(
         (TestUtils.testPackage, Constructor("Bar")),
@@ -1022,9 +1059,7 @@ x = 1
       NonEmptyList.one(TypedExpr.Branch(pattern, None, body)(using Region.empty)),
       tag
     )
-    val names: Map[TypedExpr.Name[Unit], Type] =
-      Map[TypedExpr.Name[Unit], Type](fa -> fooType) ++ locals
-    TestUtils.validateTypes(inScope(scope, m), names, fooEnv)
+    (fa, m)
   }
 
   test("validateTypes does not choose a constructor's existential in a pattern annotation") {
@@ -1134,7 +1169,8 @@ z = 1
     assert(inLocal.isInvalid, "expected invalid but got valid")
     assert(renderErrors(inLocal).contains("which already names a type here"))
 
-    // the match has type `a`, so the hidden type would leave the match
+    // the match has type `a`, which a forall binds, so the hidden type would
+    // leave the match as any type the caller chose
     val inResult =
       validateBarUnpackIn(scope, Type.IntType, aType, Nil, aType, true)
     assert(inResult.isInvalid, "expected invalid but got valid")
@@ -1144,6 +1180,80 @@ z = 1
     val fresh =
       validateBarUnpackIn(scope, Type.IntType, aType, Nil, Type.IntType, true)
     assert(fresh.isValid, renderErrors(fresh))
+  }
+
+  test("validateTypes lets a hidden type leave the match into a Generic that packs it") {
+    val a = Type.Var.Bound("a")
+    val aType = Type.TyVar(a)
+    // `match fa: case Bar(x: a, f: a -> Int): x`, of type `a`
+    val (fa, m) = barUnpackMatch(Type.IntType, aType, aType, true)
+    def packA(te: TypedExpr[Unit]): TypedExpr[Unit] =
+      TypedExpr.Generic(
+        TypedExpr.Quantification.Exists(NonEmptyList.one(a -> Kind.Type)),
+        te
+      )
+    def lambda(body: TypedExpr[Unit]): TypedExpr[Unit] =
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(fa.name -> fa.tpe), body, tag)
+    def validate(te: TypedExpr[Unit]) =
+      TestUtils.validateTypes(te, Map(fa -> fa.tpe), fooEnv)
+
+    // `exists a. a`: the Generic packs the hidden type again
+    val packed = validate(packA(m))
+    assert(packed.isValid, renderErrors(packed))
+
+    // inside a function whose type doesn't have `a`, as when quantifyFree
+    // binds the hidden type of a match in a def's body
+    val y = Identifier.Name("y")
+    val one = TypedExpr.Literal(Lit.Integer(1), Type.IntType, tag)
+    val inFn = validate(
+      packA(lambda(TypedExpr.Let(y, m, one, RecursionKind.NonRecursive, tag)))
+    )
+    assert(inFn.isValid, renderErrors(inFn))
+
+    // `exists a. Foo[Int] -> a` would say every call returns the same hidden
+    // type
+    val perCall = validate(packA(lambda(m)))
+    val err = renderErrors(perCall)
+    assert(perCall.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("which already names a type here"), err)
+  }
+
+  test("validateTypes accepts what inference gives a match whose hidden type leaves it") {
+    val foo = """#
+enum Foo[a]:
+  Bar[b](b: b, fn: b -> a)
+
+"""
+    List(
+      // quantifyFree binds `b` around the let's value
+      """
+def use(foo: Foo[Int]) -> Int:
+  pair = match foo:
+    case Bar(x, f): (x, f)
+  (y, g) = pair
+  g(y)
+""",
+      // and around a match's scrutinee
+      """
+def use(foo: Foo[Int]) -> Int:
+  match (match foo:
+      case Bar(x, f): (x, f)):
+    case (y, g): g(y)
+""",
+      // and around the def, outside the function
+      """
+def ignore(t: t) -> Int:
+  _ = t
+  0
+
+def use(foo: Foo[Int]) -> Int:
+  ignore(match foo:
+    case Bar(x, _): x)
+"""
+    ).foreach { src =>
+      // checkLast validates every let
+      TestUtils.checkLast(foo + src)(_ => ())
+    }
   }
 
   test("validateTypes accepts a solution whose kind it can't find") {
