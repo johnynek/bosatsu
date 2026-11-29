@@ -977,8 +977,12 @@ object Package {
                     )
                 )
 
-              // one for the package, so its inhabitedness checker is shared
-              val totalityCheck = TotalityCheck(fullTypeEnv)
+              // one for the package, so its inhabitedness checker is shared.
+              // It needs the aliases inference saw: a type can name an alias
+              // from a package this one doesn't import (`type A = B` with B
+              // from a package it exposes), and an alias Inhabitedness can't
+              // expand hides which type a pattern is matching.
+              val totalityCheck = TotalityCheck(inferenceTypeEnv)
               val totalityErrors: List[PackageError] =
                 toErrs(
                   typedLets

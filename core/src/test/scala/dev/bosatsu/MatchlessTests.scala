@@ -4679,6 +4679,198 @@ def guarded(s):
     }
   }
 
+  private def evalMatchlessFns(
+      source: String
+  )(calls: (String, List[Matchless.Expr[Unit]])*): Vector[Value] =
+    TestUtils.checkMatchless(source) { binds =>
+      val byName = binds(TestUtils.testPackage).toMap
+      val evalExprs = calls.toVector.map { case (name, args) =>
+        val fn = byName(Identifier.Name(name))
+        NonEmptyList.fromList(args) match {
+          case Some(nel) => Matchless.App(fn, nel)
+          case None      => fn
+        }
+      }
+      MatchlessToValue
+        .traverse(evalExprs)(matchlessEvalResolveReverseAndStrings)
+        .map(_.value)
+    }
+
+  private def mlStr(s: String): Matchless.Expr[Unit] =
+    Matchless.Literal(Lit.Str(s))
+
+  private def mlInt(i: Int): Matchless.Expr[Unit] =
+    Matchless.Literal(Lit.fromInt(i))
+
+  private def mlSome(e: Matchless.Expr[Unit]): Matchless.Expr[Unit] =
+    Matchless.applyArgs(Matchless.MakeEnum(1, 1, List(0, 1)), NonEmptyList.one(e))
+
+  private def mlPair(a: Matchless.Expr[Unit], b: Matchless.Expr[Unit]): Matchless.Expr[Unit] =
+    Matchless.applyArgs(Matchless.MakeStruct(2), NonEmptyList(a, b :: Nil))
+
+  test("a string search guard can read the leading glob's capture") {
+    // the guard ran before the leading glob's capture was set
+    val got = evalMatchlessFns("""
+def lead(s):
+  match s:
+    case "${a}-${_}=${_}" if a matches "k": a
+    case _: "#"
+""")(
+      "lead" -> List(mlStr("k-v=1")),
+      "lead" -> List(mlStr("x-v=1"))
+    )
+    assertEquals(got, Vector(Value.Str("k"), Value.Str("#")))
+  }
+
+  test("a failed guard backtracks into every glob of a string search") {
+    val got = evalMatchlessFns("""
+def one_segment(s):
+  match s:
+    case "${_}-${y}" if y matches "c": y
+    case _: "#"
+
+def one_char(s):
+  match s:
+    case "${_}$.{c}${_}" if c matches .'b': char_to_String(c)
+    case _: "#"
+
+def left_biased(s):
+  match s:
+    case "${a}-${_}=${z}" if z matches "2": a
+    case _: "#"
+
+def later_segment(s):
+  match s:
+    case "${_}-${m}=${_}" if m matches "w": m
+    case _: "#"
+""")(
+      "one_segment" -> List(mlStr("a-b-c")),
+      "one_char" -> List(mlStr("abc")),
+      "left_biased" -> List(mlStr("k-v=1-w=2")),
+      "later_segment" -> List(mlStr("k-v=1-w=2")),
+      "later_segment" -> List(mlStr("k-v=1"))
+    )
+    assertEquals(
+      got,
+      Vector(Value.Str("c"), Value.Str("b"), Value.Str("k"), Value.Str("w"), Value.Str("#"))
+    )
+  }
+
+  test("a failed guard backtracks into every glob of a list search") {
+    val got = evalMatchlessFns("""
+def after_head(xs):
+  match xs:
+    case [_, *_, y, *_] if y matches 1: 1
+    case _: 0
+
+def after_item(xs):
+  match xs:
+    case [*_, 5, *_, y, *_] if y matches 1: 1
+    case _: 0
+
+def two_items(xs):
+  match xs:
+    case [*_, x, *_, y, *_] if (x, y) matches (3, 1): 1
+    case _: 0
+""")(
+      "after_head" -> List(matchlessListOfInts(2 :: 3 :: 1 :: Nil)),
+      "after_item" -> List(matchlessListOfInts(5 :: 3 :: 1 :: Nil)),
+      "two_items" -> List(matchlessListOfInts(3 :: 2 :: 3 :: 1 :: Nil)),
+      "two_items" -> List(matchlessListOfInts(1 :: 3 :: Nil))
+    )
+    assertEquals(got, Vector(Value.VInt(1), Value.VInt(1), Value.VInt(1), Value.VInt(0)))
+  }
+
+  test("a guard on a search inside a struct, Some or as keeps searching") {
+    // doesMatch dropped the guard when it compiled the parts of these
+    val got = evalMatchlessFns("""
+def in_pair(p):
+  match p:
+    case (_, [*_, x, *_]) if x matches 2: x
+    case _: 0
+
+def in_some(o):
+  match o:
+    case Some([*_, x, *_]) if x matches 2: x
+    case _: 0
+
+def in_as(xs):
+  match xs:
+    case [*_, x, *_] as ys if (x, ys) matches (3, [_, _, _]): x
+    case _: 0
+""")(
+      "in_pair" -> List(mlPair(mlInt(0), matchlessListOfInts(1 :: 2 :: 3 :: Nil))),
+      "in_some" -> List(mlSome(matchlessListOfInts(1 :: 2 :: 3 :: Nil))),
+      "in_as" -> List(matchlessListOfInts(1 :: 2 :: 3 :: Nil))
+    )
+    assertEquals(got, Vector(Value.VInt(2), Value.VInt(2), Value.VInt(3)))
+  }
+
+  test("a list search tries each position before a union's arms") {
+    val got = evalMatchlessFns("""
+def before(xs):
+  match xs:
+    case [*pre, (2 | 1), *_]: pre
+    case _: [99]
+
+def before_bound(xs):
+  match xs:
+    case [*_, ((2 as x) | (1 as x)), *_]: x
+    case _: 0
+""")(
+      "before" -> List(matchlessListOfInts(1 :: 2 :: Nil)),
+      "before_bound" -> List(matchlessListOfInts(1 :: 2 :: Nil))
+    )
+    assertEquals(got, Vector(Value.VList.VNil, Value.VInt(1)))
+  }
+
+  test("a guard that fails on a union's first arm tries the later arms") {
+    val got = evalMatchlessFns("""
+def wild(p):
+  match p:
+    case ((Some(x), _) | (_, Some(x))) if x matches 2: x
+    case _: 0
+
+def middle(p):
+  match p:
+    case ((Some(x), _) | (_, Some(x))) if x matches 2: x
+    case (None, None): -1
+    case _: 0
+
+def total_arm(p):
+  match p:
+    case ((x, _) | (_, x)) if x matches 2: x
+    case _: 0
+
+def in_search(xs):
+  match xs:
+    case [*_, ((1, x) | (x, 1)), *_] if x matches 3: x
+    case _: 0
+""")(
+      "wild" -> List(mlPair(mlSome(mlInt(1)), mlSome(mlInt(2)))),
+      "middle" -> List(mlPair(mlSome(mlInt(1)), mlSome(mlInt(2)))),
+      "total_arm" -> List(mlPair(mlInt(1), mlInt(2))),
+      "in_search" -> List(
+        Matchless.ListExpr.listOf(
+          List(mlPair(mlInt(1), mlInt(2)), mlPair(mlInt(3), mlInt(1)))
+        )
+      )
+    )
+    assertEquals(got, Vector(Value.VInt(2), Value.VInt(2), Value.VInt(2), Value.VInt(3)))
+  }
+
+  test("an inner matches guard keeps its own search going") {
+    val got = evalMatchlessFns("""
+def inner(p):
+  match p:
+    case (_, xs) if xs matches [*_, x, *_] if x matches 3: x
+    case _: 0
+""")(
+      "inner" -> List(mlPair(mlInt(0), matchlessListOfInts(1 :: 2 :: 3 :: Nil)))
+    )
+    assertEquals(got, Vector(Value.VInt(3)))
+  }
+
   test("string matcher covers exact and non-segmented search behaviors") {
     TestUtils.checkMatchless("""
 def literal_prefix_has_tail(s):
