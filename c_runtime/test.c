@@ -2622,6 +2622,27 @@ void test_integer() {
     assert_int_string(bsts_integer_shift_left(shift_cases[i].value, shift), shift_cases[i].expected, shift_cases[i].name);
   }
 
+  // counts too large for a small int: right shifts leave the sign, and 0
+  // shifted either way is 0 (shift_right_Int negates its count)
+  BValue pow70 = bsts_integer_shift_left(bsts_integer_from_int(1), bsts_integer_from_int(70));
+  BValue neg_pow70 = bsts_integer_negate(pow70);
+  BValue pow40_count = bsts_integer_shift_left(bsts_integer_from_int(1), bsts_integer_from_int(40));
+  assert_int_string(bsts_integer_shift_left(i32_pos, neg_pow70), "0", "shift i32_pos >> 2^70");
+  assert_int_string(bsts_integer_shift_left(i32_neg, neg_pow70), "-1", "shift i32_neg >> 2^70");
+  assert_int_string(bsts_integer_shift_left(i128_pos, neg_pow70), "0", "shift i128_pos >> 2^70");
+  assert_int_string(bsts_integer_shift_left(i128_neg, neg_pow70), "-1", "shift i128_neg >> 2^70");
+  assert_int_string(bsts_integer_shift_left(bsts_integer_from_int(0), pow70), "0", "shift 0 << 2^70");
+  assert_int_string(bsts_integer_shift_left(bsts_integer_from_int(0), pow40_count), "0", "shift 0 << 2^40");
+  assert_int_string(bsts_integer_shift_left(bsts_integer_from_int(0), neg_pow70), "0", "shift 0 >> 2^70");
+  assert_int_string(
+      ___bsts_g_Bosatsu_l_Predef_l_shift__right__Int(i32_neg, pow70),
+      "-1",
+      "shift_right_Int(i32_neg, 2^70)");
+  assert_int_string(
+      ___bsts_g_Bosatsu_l_Predef_l_shift__right__Int(bsts_integer_from_int(-1), pow40_count),
+      "-1",
+      "shift_right_Int(-1, 2^40)");
+
   BValue shift_twos_small = bsts_integer_shift_left(bsts_integer_from_int(1), bsts_integer_from_int(40));
   BValue shift_small_left1 = bsts_integer_shift_left(i32_pos, bsts_integer_from_int(1));
   BValue shift_small_right1 = bsts_integer_shift_left(i32_pos, bsts_integer_from_int(-1));

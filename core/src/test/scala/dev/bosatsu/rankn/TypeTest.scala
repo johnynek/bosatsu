@@ -2385,11 +2385,13 @@ class TypeTest extends munit.ScalaCheckSuite {
       parse(s"(${r.name} -> ${r.name}) -> Bosatsu/Predef::Int")
     )
 
-    // under two it is covariant again, and in a result it is too
+    // under two it is covariant again, and in a result it is too. Under a
+    // type whose kind is unknown the variances are unknown, so it stays.
     List(
       "((forall a. a -> a) -> Bosatsu/Predef::Int) -> Bosatsu/Predef::Int",
       "Bosatsu/Predef::Int -> (forall a. a -> a)",
-      "forall a. a -> a"
+      "forall a. a -> a",
+      "T::Unknown[(forall a. a -> a) -> Bosatsu/Predef::Int]"
     ).foreach { t =>
       val (t2, freed2) = free(t)
       assertEquals(freed2, Nil, t)

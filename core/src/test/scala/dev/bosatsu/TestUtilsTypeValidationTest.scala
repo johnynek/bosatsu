@@ -589,6 +589,41 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       listOf(Type.exists(List(q -> Kind.Type), Type.TyVar(q)))
     )
     assert(wider.isValid, renderErrors(wider))
+
+    // choosing a type that isn't a type constant
+    val bad3 = validatePatternAnnotation(scrut, listOf(listOf(Type.IntType)))
+    assert(bad3.isInvalid, "expected invalid but got valid")
+
+    // the annotation's own binder: x is not a List[q] for every q
+    val bad4 = validatePatternAnnotation(
+      scrut,
+      Type.forAll(List(q -> Kind.Type), listOf(Type.TyVar(q)))
+    )
+    assert(bad4.isInvalid, "expected invalid but got valid")
+  }
+
+  test("validateTypes does not name a hidden type with a type variable the scrutinee uses") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val c = Type.Var.Bound("c")
+    val e = Type.Var.Bound("e")
+    // exists e. e -> a, with a and b in scope
+    val scrut = Type.exists(List(e -> Kind.Type), fn(Type.TyVar(e), Type.TyVar(a)))
+    val scope = List(a -> Kind.Type, b -> Kind.Type)
+
+    // `a` was in scope before x was built, so it can't be the name of the
+    // type x hides: this chooses e := a
+    val bad =
+      validatePatternAnnotationIn(scope, scrut, fn(Type.TyVar(a), Type.TyVar(a)))
+    assert(bad.isInvalid, "expected invalid but got valid")
+
+    // a type variable in scope that the scrutinee doesn't use can name it,
+    // as can a local var of the annotation
+    List(b, c).foreach { name =>
+      val ok =
+        validatePatternAnnotationIn(scope, scrut, fn(Type.TyVar(name), Type.TyVar(a)))
+      assert(ok.isValid, renderErrors(ok))
+    }
   }
 
   test("validateTypes keeps a pattern annotation's binders apart from the scrutinee's") {
@@ -946,17 +981,20 @@ x = 1
       param,
       hidden,
       Nil,
-      Type.IntType
+      Type.IntType,
+      true
     )
 
   // as validateBarUnpack, under a Generic binding `scope`, with `locals` in
-  // scope and a body of type `resultType`
+  // scope and a body of type `resultType`; `f` is a wildcard unless
+  // `bindFn`
   private def validateBarUnpackIn(
       scope: List[(Type.Var.Bound, Kind)],
       param: Type,
       hidden: Type,
       locals: List[(TypedExpr.Local[Unit], Type)],
-      resultType: Type
+      resultType: Type,
+      bindFn: Boolean
   ) = {
     val fooType = Type.apply1(
       Type.TyConst(
@@ -970,7 +1008,9 @@ x = 1
         (TestUtils.testPackage, Constructor("Bar")),
         List(
           Pattern.Annotation(Pattern.Var(Identifier.Name("x")), hidden),
-          Pattern.Annotation(Pattern.Var(Identifier.Name("f")), fn(hidden, param))
+          if (bindFn)
+            Pattern.Annotation(Pattern.Var(Identifier.Name("f")), fn(hidden, param))
+          else Pattern.WildCard
         )
       )
     // the body is `x` when the match has the hidden type
@@ -1070,26 +1110,39 @@ z = 1
     val scope = List(a -> Kind.Type)
 
     // the scrutinee is `Foo[a]`: naming `Bar`'s `b` as `a` too would make
-    // `fn: b -> a` an `a -> a`
-    val inScrutinee = validateBarUnpackIn(scope, aType, aType, Nil, Type.IntType)
-    val err = renderErrors(inScrutinee)
-    assert(inScrutinee.isInvalid, s"expected invalid but got valid: $err")
-    assert(err.contains("which already names a type here"), err)
+    // `fn: b -> a` an `a -> a`. Binding `f` already fails to widen
+    // (existentialUnpacks), and without `f` the pattern's names are checked.
+    List(true -> "pattern annotation type mismatch", false -> "which already names a type here")
+      .foreach { case (bindFn, message) =>
+        val inScrutinee =
+          validateBarUnpackIn(scope, aType, aType, Nil, Type.IntType, bindFn)
+        val err = renderErrors(inScrutinee)
+        assert(inScrutinee.isInvalid, s"expected invalid but got valid: $err")
+        assert(err.contains(message), err)
+      }
 
     // a local `y: a` is in scope
     val y = TypedExpr.Local(Identifier.Name("y"), aType, tag)
-    val inLocal =
-      validateBarUnpackIn(scope, Type.IntType, aType, List(y -> aType), Type.IntType)
+    val inLocal = validateBarUnpackIn(
+      scope,
+      Type.IntType,
+      aType,
+      List(y -> aType),
+      Type.IntType,
+      true
+    )
     assert(inLocal.isInvalid, "expected invalid but got valid")
     assert(renderErrors(inLocal).contains("which already names a type here"))
 
     // the match has type `a`, so the hidden type would leave the match
-    val inResult = validateBarUnpackIn(scope, Type.IntType, aType, Nil, aType)
+    val inResult =
+      validateBarUnpackIn(scope, Type.IntType, aType, Nil, aType, true)
     assert(inResult.isInvalid, "expected invalid but got valid")
     assert(renderErrors(inResult).contains("which already names a type here"))
 
     // a name used nowhere else is fine, even one a forall binds
-    val fresh = validateBarUnpackIn(scope, Type.IntType, aType, Nil, Type.IntType)
+    val fresh =
+      validateBarUnpackIn(scope, Type.IntType, aType, Nil, Type.IntType, true)
     assert(fresh.isValid, renderErrors(fresh))
   }
 
