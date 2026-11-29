@@ -4,3 +4,6 @@ import LeanProofs.TrustedForceProjection
 import LeanProofs.TrustedEvalProjection
 import LeanProofs.Inhabitedness
 import LeanProofs.InhabitednessModels
+import LeanProofs.Core
+import LeanProofs.CoreSoundness
+import LeanProofs.CoreExamples

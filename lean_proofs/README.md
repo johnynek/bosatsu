@@ -59,6 +59,25 @@ in `Inhabitedness`:
   fixed point over keys that name no stated variable, which the proof does
   not cover yet
 
+There is a scaffold for the soundness of the whole language, for a core
+calculus:
+
+- `Core` defines a cut-down `TypedExpr` (functions, `forall` and `exists`,
+  data constructors, a match with one optional branch per constructor, and
+  `fix` for a `def` with `recur`), an interpreter `eval` with fuel that returns
+  a value, `timeout` or `wrong`, and the judgment `Checked`: typed, total
+  matches, structural recursion. A branch may be omitted exactly when the
+  inhabitedness checker calls its constructor Uninhabited (`Omit`)
+- `CoreSoundness` proves the theorems we want from the hypotheses in `Hyps`:
+  `never_crashes`, `terminates`, `uninhabited_no_program`, `no_bottom` and
+  `no_cast`. The proofs are complete; what is owed is the fields of `Hyps`,
+  and `CoreGoal` is the statement that pays all of it for first-order good
+  environments. `omit_sound` (an omitted branch has no value to take it) is
+  proved from the checker's soundness theorem
+- `CoreExamples` checks and runs three programs (the polymorphic identity, a
+  structurally recursive `double`, and a match with an omitted branch), so the
+  definitions are not vacuous
+
 Run locally:
 
 ```bash
