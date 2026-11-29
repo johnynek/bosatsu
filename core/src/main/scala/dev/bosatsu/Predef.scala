@@ -3860,36 +3860,39 @@ object PredefImpl {
     runProg(prog).result
   }
 
-  final def shiftRight(a: BigInteger, b: BigInteger): BigInteger = {
-    val bi = b.intValue()
-    val a1 = a.shiftRight(bi)
-    if (b.compareTo(MaxIntBI) > 0) {
-      // $COVERAGE-OFF$
-      // java bigInteger can't actually store arbitrarily large
-      // integers, just blow up here
-      sys.error(s"invalid huge shiftRight($a, $b)")
-      // $COVERAGE-ON$
-    } else {
-      a1
-    }
-  }
+  // Bosatsu Int shifts: shift_left_Int(a, n) is a * 2^n for n >= 0 and
+  // a / 2^-n rounded toward negative infinity for n < 0, and
+  // shift_right_Int(a, n) is shift_left_Int(a, -n). The count is an Int, so
+  // never truncate it to a JVM Int. Shifting 0, and every right shift, has a
+  // value whatever the count. A left shift of a nonzero value by n needs
+  // about n bits; a JVM BigInteger holds at most Int.MaxValue bits, so a
+  // larger result throws ArithmeticException (as BigInteger itself does for
+  // counts just under that), and one too large for the heap runs out of
+  // memory, like building any value that is too large.
+  final def shiftRight(a: BigInteger, b: BigInteger): BigInteger =
+    if (b.signum >= 0) shiftRightBy(a, b) else shiftLeftBy(a, b.negate())
 
   def shift_right_Int(a: Value, b: Value): Value =
     VInt(shiftRight(i(a), i(b)))
 
-  final def shiftLeft(a: BigInteger, b: BigInteger): BigInteger = {
-    val bi = b.intValue()
-    val a1 = a.shiftLeft(bi)
-    if (b.compareTo(MaxIntBI) > 0) {
-      // $COVERAGE-OFF$
-      // java bigInteger can't actually store arbitrarily large
-      // integers, just blow up here
-      sys.error(s"invalid huge shiftLeft($a, $b)")
-      // $COVERAGE-ON$
-    } else {
-      a1
-    }
-  }
+  final def shiftLeft(a: BigInteger, b: BigInteger): BigInteger =
+    if (b.signum >= 0) shiftLeftBy(a, b) else shiftRightBy(a, b.negate())
+
+  // a shifted left by n >= 0 bits
+  private def shiftLeftBy(a: BigInteger, n: BigInteger): BigInteger =
+    if ((a.signum == 0) || (n.signum == 0)) a
+    else if (n.compareTo(MaxIntBI) <= 0) a.shiftLeft(n.intValue())
+    else
+      throw new ArithmeticException(
+        s"shift_left_Int: shifting a nonzero Int left by $n bits needs more than ${Int.MaxValue} bits"
+      )
+
+  // a shifted right by n >= 0 bits: every bit of a is gone once n reaches
+  // a.bitLength, leaving the sign
+  private def shiftRightBy(a: BigInteger, n: BigInteger): BigInteger =
+    if (n.compareTo(BigInteger.valueOf(a.bitLength.toLong)) >= 0) {
+      if (a.signum < 0) BigInteger.ONE.negate() else BigInteger.ZERO
+    } else a.shiftRight(n.intValue())
 
   def shift_left_Int(a: Value, b: Value): Value =
     VInt(shiftLeft(i(a), i(b)))
@@ -4694,10 +4697,25 @@ object PredefImpl {
       case Value.Str(s) => s
       case other        => sys.error(s"type error: $other")
     }
-    try Value.VOption.some(VInt(new BigInteger(str)))
-    catch {
-      case _: NumberFormatException => Value.VOption.none
+    parseDecimalInt(str) match {
+      case Some(bi) => Value.VOption.some(VInt(bi))
+      case None     => Value.VOption.none
     }
+  }
+
+  // string_to_Int accepts an optional '-' and then one or more ASCII digits,
+  // the same rule as the C runtime and the generated Python. BigInteger alone
+  // also takes a leading '+' and the digits of other scripts, such as
+  // Arabic-Indic or fullwidth digits.
+  private[bosatsu] def parseDecimalInt(str: String): Option[BigInteger] = {
+    val start = if (str.startsWith("-")) 1 else 0
+    var idx = start
+    while ((idx < str.length) && {
+        val c = str.charAt(idx)
+        ('0' <= c) && (c <= '9')
+      }) idx += 1
+    if ((idx == str.length) && (idx > start)) Some(new BigInteger(str))
+    else None
   }
 
   def trace(prefix: Value, v: Value): Value = {
