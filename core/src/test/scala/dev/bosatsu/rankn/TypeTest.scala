@@ -373,8 +373,16 @@ class TypeTest extends munit.ScalaCheckSuite {
       Gen.frequency((5, genRhoWithMeta(depth)), (1, genForAll))
     }
 
-  private val genTauWithMeta: Gen[Type.Tau] =
-    genRhoWithMeta(2).map(Type.Tau.unapply(_).get)
+  // a type with no quantifier anywhere, so a Tau, that can have metas
+  private def genTauWithMeta(depth: Int): Gen[Type.Tau] =
+    if (depth <= 0) genLeafWithMeta.map(Type.Tau(_))
+    else {
+      val recur = Gen.lzy(genTauWithMeta(depth - 1))
+      val genApply = Gen.zip(recur, recur).map { case (on, arg) =>
+        Type.Tau.unapply(Type.TyApply(on, arg)).get
+      }
+      Gen.frequency((3, genLeafWithMeta.map(Type.Tau(_))), (2, genApply))
+    }
 
   private def metaKey(m: Type.Meta): (Long, Boolean, Kind) =
     (m.id, m.existential, m.kind)
@@ -386,7 +394,7 @@ class TypeTest extends munit.ScalaCheckSuite {
       Gen.const(Map.empty[(Long, Boolean, Kind), Option[Type.Tau]])
     ) { (accG, m) =>
       accG.flatMap { acc =>
-        Gen.option(genTauWithMeta).map { opt =>
+        Gen.option(genTauWithMeta(2)).map { opt =>
           acc.updated(metaKey(m), opt)
         }
       }
@@ -410,28 +418,52 @@ class TypeTest extends munit.ScalaCheckSuite {
   ): Option[Type.Rho] =
     t match {
       case Type.Exists(vars, in) =>
-        zonkRhoMetaReference(in)(mfn).map(Type.existsRho(vars, _))
+        zonkLeafApplyMetaReference(in)(mfn).map(Type.Exists(vars, _))
+      case la: (Type.Leaf | Type.TyApply) =>
+        zonkLeafApplyMetaReference(la)(mfn)
+    }
+
+  private def zonkLeafApplyMetaReference(
+      t: Type.Leaf | Type.TyApply
+  )(
+      mfn: Type.Meta => Option[Option[Type.Tau]]
+  ): Option[Type.Leaf | Type.TyApply] =
+    t match {
       case Type.TyApply(on, arg) =>
-        (zonkRhoMetaReference(on)(mfn), zonkMetaReference(arg)(mfn)).mapN {
-          case (la: (Type.Leaf | Type.TyApply), arg1) =>
-            Type.TyApply(la, arg1)
-          case (e: Type.Exists, arg1)                 =>
-            val e1 = e.unshadow(Type.freeTyVars(arg1 :: Nil).toSet)
-            Type.existsRho(e1.vars, Type.TyApply(e1.in, arg1))
-        }
+        (zonkLeafApplyMetaReference(on)(mfn), zonkMetaReference(arg)(mfn))
+          .mapN(Type.TyApply(_, _))
       case t @ Type.TyMeta(m) =>
         mfn(m).map {
           case None      => t
-          case Some(rho) => rho
+          case Some(tau) => tau
         }
       case (Type.TyConst(_) | Type.TyVar(_)) =>
         Some(t)
     }
 
-  test("Type.exists preserves Tau when input is Tau") {
+  test("zonking a Tau with Tau solutions gives a Tau") {
+    val genCase =
+      for {
+        t <- genTauWithMeta(3)
+        lookup <- genMetaLookup(t)
+      } yield (t, lookup)
+
+    forAll(genCase) { case (t, lookup) =>
+      def mfn(m: Type.Meta): Option[Option[Type.Tau]] =
+        Some(lookup.getOrElse(metaKey(m), None))
+
+      Type.Tau.zonkMeta[Option](t)(mfn) match {
+        case Some(z) =>
+          assert(Type.Tau.isTau(z), s"zonk of $t is not a Tau: $z")
+        case None    => fail(s"zonk of $t failed")
+      }
+    }
+  }
+
+  test("Type.exists over a Tau is not a Tau") {
     forAll(genExistsVars, genTau) { (vars, in) =>
       val ex = Type.exists(vars, in)
-      assert(Type.Tau.isTau(ex), s"exists($vars, $in) == $ex is not Tau")
+      assert(!Type.Tau.isTau(ex), s"exists($vars, $in) == $ex is a Tau")
     }
   }
 
@@ -465,11 +497,21 @@ class TypeTest extends munit.ScalaCheckSuite {
       assert(Type.Tau.isTau(asTau), s"Tau.unapply get not Tau: $asTau")
     }
 
-    val fa = Type.forAll(
-      NonEmptyList.one((Type.Var.Bound("a"), Kind.Type)),
-      Type.TyVar(Type.Var.Bound("a"))
-    )
+    val a = NonEmptyList.one((Type.Var.Bound("a"), Kind.Type))
+    val tva = Type.TyVar(Type.Var.Bound("a"))
+    val fa = Type.forAll(a, tva)
     assert(Type.Tau.unapply(fa).isEmpty, "Tau.unapply should reject ForAll")
+    val ex = Type.exists(a, Type.Tuple(tva :: Type.IntType :: Nil))
+    assert(Type.Tau.unapply(ex).isEmpty, "Tau.unapply should reject Exists")
+    // nor may a quantifier be anywhere inside
+    assert(
+      Type.Tau.unapply(Type.apply1(Type.ListType, fa)).isEmpty,
+      "Tau.unapply should reject a ForAll in an apply"
+    )
+    assert(
+      Type.Tau.unapply(Type.apply1(Type.ListType, ex)).isEmpty,
+      "Tau.unapply should reject an Exists in an apply"
+    )
     tauProp
   }
 
@@ -499,31 +541,6 @@ class TypeTest extends munit.ScalaCheckSuite {
     val leaf = Type.Tau.unapply(Type.TyVar(Type.Var.Bound("a"))).get
     val m = Type.Tau.TauApply.unapply(leaf)
     assert(m.isEmpty, s"TauApply.unapply should be empty for: $leaf")
-  }
-
-  test("TauExists apply/unapply round trip") {
-    forAll(genExistsVars, genTau) { (vars, in0) =>
-      val in = Type.Tau.unapply(in0).get
-      val ex = Type.Tau.TauExists(vars, in)
-      val expected = Type.existsRho(vars, in)
-
-      assert(Type.Tau.isTau(ex), s"TauExists result not Tau: $ex")
-      assertEquals(ex.toExists, expected)
-      assertEquals(ex.vars, expected.vars)
-      assertEquals(ex.in.asInstanceOf[Type], expected.in: Type)
-
-      val m = Type.Tau.TauExists.unapply(ex)
-      assert(!m.isEmpty, s"TauExists.unapply should match: $ex")
-      val ex1 = m.get
-      assertEquals(ex1.vars, expected.vars)
-      assertEquals(ex1.in.asInstanceOf[Type], expected.in: Type)
-    }
-  }
-
-  test("TauExists unapply rejects non-exists tau") {
-    val leaf = Type.Tau.unapply(Type.TyVar(Type.Var.Bound("b"))).get
-    val m = Type.Tau.TauExists.unapply(leaf)
-    assert(m.isEmpty, s"TauExists.unapply should be empty for: $leaf")
   }
 
   test("normalize preserves free vars") {
@@ -1440,12 +1457,20 @@ class TypeTest extends munit.ScalaCheckSuite {
         .toMap[Type.Var, Type]
     )
 
+  // no forall anywhere, though there can be existentials
+  private def hasNoForAll(t: Type): Boolean =
+    t match {
+      case _: Type.Leaf          => true
+      case Type.TyApply(on, arg) => hasNoForAll(on) && hasNoForAll(arg)
+      case Type.Exists(_, in)    => hasNoForAll(in)
+      case _: Type.ForAll        => false
+    }
+
   test("we can substitute to get an instantiation with only outer rhs foralls") {
     // A single outer quantification can reconstruct RHS foralls only when the
-    // matcher does not open any nested RHS foralls. Tau permits existentials,
-    // but has no foralls anywhere in the type.
+    // matcher does not open any nested RHS foralls.
     val genTarget = NTypeGen.genDepth03.suchThat { t =>
-      Type.Tau.isTau(Type.liftUniversals(t)._2)
+      hasNoForAll(Type.liftUniversals(t)._2)
     }
     forAll(NTypeGen.genDepth03, genTarget) { (t1, t2) =>
       t1 match {

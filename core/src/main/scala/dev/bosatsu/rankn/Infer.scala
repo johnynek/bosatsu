@@ -2095,6 +2095,12 @@ object Infer {
             case (_, Type.TyVar(b @ Type.Var.Bound(_))) =>
               fail(Error.UnexpectedBound(b, t1, r2, r1))
             case (_: Type.Exists, _) | (_, _: Type.Exists) =>
+              // An exists is not a tau, so a meta is never solved to one
+              // (see Type.Tau), and a meta against an exists comes here too.
+              // Checking both ways then solves it to a tau that each way
+              // accepts, such as Phantom[?b] for exists a. Phantom[a], or
+              // fails: unpacking the exists gives a skolem that would escape
+              // into the meta.
               subsCheckRho2(t1, t2, r1, r2, direction) &>
                 subsCheckRho2(t2, t1, r2, r1, direction.flip).void
             case (left, right) =>
@@ -2132,9 +2138,6 @@ object Infer {
               fail(Error.UnexpectedBound(b, t2, r1, r2))
             case (_, Type.TyVar(b @ Type.Var.Bound(_))) =>
               fail(Error.UnexpectedBound(b, t1, r2, r1))
-            case (_: Type.Exists, _) | (_, _: Type.Exists) =>
-              subsCheckRho2(t1, t2, r1, r2, direction) &>
-                subsCheckRho2(t2, t1, r2, r1, direction.flip).void
             case (left, right) =>
               fail(Error.NotUnifiable(left, right, r1, r2, direction))
           }
@@ -2159,8 +2162,8 @@ object Infer {
 
     private val emptyRef = lift(RefSpace.newRef[Option[Type.Tau]](None))
 
-    /** Allocate a new Meta variable which will point to a Tau (no forall
-      * anywhere) type
+    /** Allocate a new Meta variable which will point to a Tau (no forall or
+      * exists anywhere) type
       */
     def newMetaAt(
         kind: Kind,
