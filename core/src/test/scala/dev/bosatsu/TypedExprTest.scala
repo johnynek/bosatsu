@@ -7725,6 +7725,55 @@ def make(y: Int):
     }
   }
 
+  test("coerceRho gives a Rho type to an expression whose type only normalizes to one") {
+    // forall a. Int is sameAs Int, since normalizing drops the unused binder,
+    // but it is not a Type.Rho, so the coerced expression must not keep it
+    val vacuous = Type.ForAll(
+      NonEmptyList.one((Type.Var.Bound("a"), Kind.Type)),
+      Type.IntType
+    )
+    assert(vacuous.sameAs(Type.IntType))
+
+    val coerced = TypedExpr.coerceRho(Type.IntType, _ => None)(varTE("x", vacuous))
+    assertEquals(coerced.getRhoType: Type, Type.IntType)
+  }
+
+  test("coerceRho adds no node to a Generic whose type does not use its binders") {
+    // a Generic's getType is normalized, so forall a. Int is already Int
+    val a = Type.Var.Bound("a")
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
+    val gen = TypedExpr.Generic(
+      TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
+      one
+    )
+    assertEquals(gen.getType, Type.IntType)
+
+    val coerced = TypedExpr.coerceRho(Type.IntType, _ => None)(gen)
+    assert((coerced: TypedExpr[Unit]) eq gen, coerced.reprString)
+  }
+
+  test("coerceRho keeps a binder that a Generic uses only inside its term") {
+    // forall a. Int is the type, but a is the type of a part of the term
+    val a = Type.Var.Bound("a")
+    val listA = Type.TyApply(Type.ListType, Type.TyVar(a))
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
+    val gen = TypedExpr.Generic(
+      TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
+      TypedExpr.Let(
+        Identifier.Name("xs"),
+        varTE("ys", listA),
+        one,
+        RecursionKind.NonRecursive,
+        ()
+      )
+    )
+    assert(gen.getType.sameAs(Type.IntType))
+
+    val coerced = TypedExpr.coerceRho(Type.IntType, _ => None)(gen)
+    assert(coerced.getRhoType.sameAs(Type.IntType), coerced.reprString)
+    assert(!coerced.freeTyVars.contains(a), coerced.reprString)
+  }
+
   test("TestUtils.assertValid enforces annotation evidence targetAtSolve") {
     val qev = TypedExpr.QuantifierEvidence(
       sourceAtSolve = Type.IntType,
