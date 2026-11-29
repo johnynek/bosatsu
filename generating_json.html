@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-33afe9d1*
+0.0.0+1-2edcaddc*
 </div>
 </div>
 <div class="nav-toc">
@@ -80,7 +80,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-33afe9d1*
+0.0.0+1-2edcaddc*
 </div>
 </div>
 <div class="nav-toc">
@@ -210,6 +210,7 @@ run_tests = Step { name: Some(&quot;run tests&quot;), run: Some(&quot;sbt test&q
   <li><code>Float64</code> JSON encoding requires finite values; <code>.NaN</code>, <code>∞</code>, and <code>-∞</code> are not valid JSON numbers.</li>
   <li>If your consumer treats absent and <code>null</code> differently, model that intentionally and test it.</li>
   <li><code>json write</code> requires a serializable value. Function-typed mains are rejected.</li>
+  <li>Non-regular recursive types, which recur at a larger type argument such as <code>enum Nest[a]: Done(a: a), More(x: Nest[(a, a)])</code>, are rejected.</li>
 </ul>
 <h2><a href="#full-commands-used-in-this-workflow-example" name="full-commands-used-in-this-workflow-example" class="anchor"><span class="anchor-link"></span></a>Full commands used in this workflow example</h2>
 <p>These are the exact commands used to generate the four workflow values modeled in this example:</p>
@@ -299,7 +300,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-33afe9d1-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-2edcaddc-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
