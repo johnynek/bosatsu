@@ -976,13 +976,19 @@ object Infer {
           resultRegion: Region
       ): Infer[(NonEmptyList[Type], Rho)] =
         unifyFnRho(arity, fnType, fnRegion, evidenceRegion, direction)
-          .flatMap { case (args, res) =>
-            assertRho(
-              res,
-              s"expected ${show(fnType)} at $fnRegion to be in weak-prenex " +
-                "form.",
-              resultRegion
-            ).map((args, _))
+          .flatMap {
+            case (args, res: Type.Rho) => pure((args, res))
+            // $COVERAGE-OFF$ unreachable: the form rules out a forall result
+            case (_, res) =>
+              fail(
+                Error.ExpectedRho(
+                  res,
+                  s"expected ${show(fnType)} at $fnRegion to be in " +
+                    "weak-prenex form.",
+                  resultRegion
+                )
+              )
+            // $COVERAGE-ON$
           }
 
       /** Skolemize on a function just recurses on the result type.
@@ -1250,27 +1256,6 @@ object Infer {
       val fn = Type.substTy(keys, vals)
       expr.traverseType[cats.Id](fn)
     }
-
-    /*
-     * This asserts that a given Type must be a Rho. We have some
-     * invariants we can't track with the type system, so we dynamically
-     * check those here
-     *
-     * An alternative to calling this method is instantiate, which assigns
-     * new meta variables for each bound variable in ForAll or skolemize
-     * which replaces the ForAll variables with skolem variables
-     */
-    inline def assertRho(
-        t: Type,
-        inline context: => String,
-        inline region: Region
-    ): Infer[Type.Rho] =
-      t match {
-        case r: Type.Rho => pure(r)
-        // $COVERAGE-OFF$ this should be unreachable
-        case _ => fail(Error.ExpectedRho(t, context, region))
-        // $COVERAGE-ON$ this should be unreachable
-      }
 
     /*
      * Return a Rho type (not a Forall), by assigning
