@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-2edcaddc*
+0.0.0+1-b0a099ce*
 </div>
 </div>
 <div class="nav-toc">
@@ -80,7 +80,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-2edcaddc*
+0.0.0+1-b0a099ce*
 </div>
 </div>
 <div class="nav-toc">
@@ -1832,13 +1832,13 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-shift-left-int"></a>
 <h3><a href="#shift-left-int" name="shift-left-int" class="anchor"><span class="anchor-link"></span></a><code>shift_left_Int</code></h3>
-<p>Bitwise left shift.</p>
+<p>Bitwise left shift: arg * 2^shift. A negative shift is a right shift by -shift. Shifting 0 gives 0 for any shift. A left shift of a nonzero value by n needs about n bits, so a shift too large to hold in memory fails at runtime, as building any value that is too large does.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def shift_left_Int(arg: Int, shift: Int) -&gt; Int
 </code></pre>
 <a id="value-shift-right-int"></a>
 <h3><a href="#shift-right-int" name="shift-right-int" class="anchor"><span class="anchor-link"></span></a><code>shift_right_Int</code></h3>
-<p>Bitwise right shift.</p>
+<p>Bitwise right shift: arg / 2^shift, rounded toward negative infinity, so a shift past every bit gives 0 for arg &gt;= 0 and -1 for arg &lt; 0. A negative shift is a left shift by -shift (see shift_left_Int).</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def shift_right_Int(arg: Int, shift: Int) -&gt; Int
 </code></pre>
@@ -1850,7 +1850,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-string-to-int"></a>
 <h3><a href="#string-to-int" name="string-to-int" class="anchor"><span class="anchor-link"></span></a><code>string_to_Int</code></h3>
-<p>Parse a base-10 integer from a string.</p>
+<p>Parse a base-10 integer from a string: an optional &ldquo;-&rdquo; then one or more ASCII digits 0-9, and nothing else (no &ldquo;+&rdquo;, spaces, or other scripts&rsquo; digits).</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-option"><code>Option</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Int(s: String) -&gt; Option[Int]
 </code></pre>
@@ -1973,7 +1973,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-2edcaddc-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-b0a099ce-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

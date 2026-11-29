@@ -2912,7 +2912,10 @@ def rpartition_String(arg: String, sep: String) -> Option[(String, String)]
 
 ### `shift_left_Int`
 
-Bitwise left shift.
+Bitwise left shift: arg * 2^shift. A negative shift is a right shift by
+-shift. Shifting 0 gives 0 for any shift. A left shift of a nonzero value
+by n needs about n bits, so a shift too large to hold in memory fails at
+runtime, as building any value that is too large does.
 
 references: [`Int`](#type-int)
 
@@ -2924,7 +2927,9 @@ def shift_left_Int(arg: Int, shift: Int) -> Int
 
 ### `shift_right_Int`
 
-Bitwise right shift.
+Bitwise right shift: arg / 2^shift, rounded toward negative infinity, so a
+shift past every bit gives 0 for arg >= 0 and -1 for arg < 0. A negative
+shift is a left shift by -shift (see shift_left_Int).
 
 references: [`Int`](#type-int)
 
@@ -2948,7 +2953,8 @@ string_Order: Order[String]
 
 ### `string_to_Int`
 
-Parse a base-10 integer from a string.
+Parse a base-10 integer from a string: an optional "-" then one or more
+ASCII digits 0-9, and nothing else (no "+", spaces, or other scripts' digits).
 
 references: [`Int`](#type-int), [`Option`](#type-option), [`String`](#type-string)
 
