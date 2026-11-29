@@ -1595,6 +1595,22 @@ object TypedExpr {
       ): F[Rho[A]] =
         // zonking preserves Rho-ness
         TypedExpr.zonkMeta(rho)(fn)
+
+      extension [A](rho: Rho[A])
+        /** The type of rho, which is a Type.Rho: each way to make a Rho
+          * above gives it one. getType returns a Type, so this match only
+          * recovers what the constructors established.
+          */
+        def getRhoType: Type.Rho =
+          rho.getType match {
+            case r: Type.Rho => r
+            // $COVERAGE-OFF$ unreachable: every Rho has a Rho type
+            case _ =>
+              throw new IllegalArgumentException(
+                s"type not Rho: ${rho.reprString}"
+              )
+            // $COVERAGE-ON$
+          }
     }
   }
 

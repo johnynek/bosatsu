@@ -599,21 +599,24 @@ object Infer {
       */
     sealed abstract class Expected[R[_]] {
 
+      /** The type of the rho that check mode holds, which fold passes to
+        * check. typeCheckRho needs it in weak prenex form for its lambda and
+        * match cases, so it takes an
+        * `Expected[R] { type CheckRho <: WeakPrenex.Rho }`. applyRhoExpect
+        * only uses instSigma, so it takes any Expected, such as the Check
+        * that checkApply makes for an annotation it does not skolemize.
+        */
+      type CheckRho <: Type.Rho
+
       /** Instantiate sigma into this mode: the result coerces an expression
         * of type sigma.
-        *
-        * In check mode the expected rho is usually in weak prenex form, but
-        * not always: checkApply checks an application against its annotation
-        * without skolemizing it, so a function result can still have a
-        * forall, which subsCheckFn handles, or be an alias of one, which
-        * subsCheckRho handles.
         */
       def instSigma(sigma: Type, r: Region): Infer[FunctionK[TypedExpr, R]]
 
       /** Check against the expected type, or infer, depending on the mode.
         */
       def fold[A](infer: => Infer[Expected.Inferred[A]])(
-          check: (Type.Rho, Region) => Infer[TypedExpr.Rho[A]]
+          check: (CheckRho, Region) => Infer[TypedExpr.Rho[A]]
       ): Infer[R[A]]
 
       /** Rebuild the expression of a result, keeping any inferred type.
@@ -626,13 +629,15 @@ object Infer {
     object Expected {
       type Inferred[A] = (TypedExpr.Rho[A], Type.Rho)
 
-      final case class Check(rho: Type.Rho, region: Region)
+      final case class Check[P <: Type.Rho](rho: P, region: Region)
           extends Expected[TypedExpr.Rho] {
+        type CheckRho = P
+
         def instSigma(sigma: Type, r: Region): Infer[TypedExpr.CoerceRho] =
           subsCheckRho(sigma, rho, r, region, Error.Direction.ExpectRight)
 
         def fold[A](infer: => Infer[Inferred[A]])(
-            check: (Type.Rho, Region) => Infer[TypedExpr.Rho[A]]
+            check: (CheckRho, Region) => Infer[TypedExpr.Rho[A]]
         ): Infer[TypedExpr.Rho[A]] =
           check(rho, region)
 
@@ -643,6 +648,9 @@ object Infer {
       }
 
       case object Inf extends Expected[Inferred] {
+        // inferring never checks against a rho
+        type CheckRho = Nothing
+
         def instSigma(
             sigma: Type,
             r: Region
@@ -658,7 +666,7 @@ object Infer {
           }
 
         def fold[A](infer: => Infer[Inferred[A]])(
-            check: (Type.Rho, Region) => Infer[TypedExpr.Rho[A]]
+            check: (CheckRho, Region) => Infer[TypedExpr.Rho[A]]
         ): Infer[Inferred[A]] =
           infer
 
@@ -865,213 +873,296 @@ object Infer {
     /** What skolemize makes of a type: the skolems for its universals, the
       * metas for its top level existentials, the skolems among skols for
       * universals under those existentials (which their witnesses can't
-      * mention, see checkWitnessesFree), and the rho that is left.
+      * mention, see checkWitnessesFree), and the rho that is left, which is in
+      * weak prenex form.
       */
     final case class Skolemized(
         skols: List[Type.Var.Skolem],
         metas: List[Type.TyMeta],
         innerSkols: List[Type.Var.Skolem],
-        rho: Type.Rho
+        rho: WeakPrenex.Rho
     )
 
-    /** Skolemize on a function just recurses on the result type.
+    /** Weak prenex form, and the rho types in it.
       *
-      * Skolemize replaces ForAll parameters with skolem variables and then
-      * skolemizes recurses on the substituted value
+      * A type is in prenex form when its quantifiers are all at the front, as
+      * for a formula of first order logic
+      * (https://en.wikipedia.org/wiki/Prenex_normal_form). With higher rank
+      * types a forall can move out of a covariant position but not out of a
+      * contravariant one: `Int -> (forall a. a -> a)` is the same type as
+      * `forall a. Int -> a -> a`, but `(forall a. a -> a) -> Int` is not
+      * `forall a. (a -> a) -> Int`. So the prenex form here is weak: the
+      * foralls move out of the results of functions, and the argument types
+      * keep theirs.
       *
-      * otherwise we return the type.
+      * This is the weak prenex conversion pr(sigma) of section 4.6.2 ("The
+      * solution: deep skolemisation") and Figure 7 of Peyton Jones,
+      * Vytiniotis, Weirich and Shields, "Practical type inference for
+      * arbitrary-rank types", Journal of Functional Programming 17(1), 2007,
+      * the paper this inference is based on:
+      * https://www.microsoft.com/en-us/research/publication/practical-type-inference-for-arbitrary-rank-types/
+      * There pr(sigma) is `forall as. s1 -> ... -> sn -> t`: the arguments si
+      * can have foralls, and the results of the arrows have none. Rule
+      * DEEP-SKOL checks against sigma by skolemizing the foralls of
+      * pr(sigma), which leaves the rho `s1 -> ... -> sn -> t` in weak prenex
+      * form, and checking a term against a type does the same. The paper
+      * notes that an earlier version of it kept every type in this form by
+      * its syntax (sigma ::= forall as. rho, rho ::= tau | sigma -> rho). Rho
+      * below does that with a type for the rhos inference checks against,
+      * without changing Type.
       *
-      * The returned type is in weak-prenex form: all ForAlls have been floated
-      * up over covariant parameters
+      * Bosatsu has type constructors as well as functions, so a Rho is a
+      * Type.Rho with no forall on a path from its root that is covariant at
+      * every step. A step goes into the result of a function type, or into a
+      * covariant argument of an applied type, and an alias on the path counts
+      * as its expansion. A path stops at an existential, since a forall can't
+      * in general move out of one: `exists a. Option[forall b. b -> a]` is not
+      * `forall b. exists a. Option[b -> a]` (see
+      * Type.hoistQuantifiersCovariantDeep). Foralls can be anywhere else, such
+      * as in function arguments, and existentials can be anywhere.
       *
-      * see: https://www.csd.uwo.ca/~lkari/prenex.pdf It seems that if C[x] is
-      * covariant, then C[forall x. D[x]] == forall x. C[D[x]]
+      * checkRho checks a term against a Rho, and typeCheckRho relies on the
+      * form: the result of a function type in the form is a Rho that a lambda
+      * body is checked against, and each branch of a match is checked against
+      * the Rho that the match is checked against.
       *
-      * For universal quantification we need that C is covariant which roughly
-      * means C[x] either has x in a return position of a function, or not at
-      * all, which then gives us that (forall x. (A(x) u B(x))) == (forall x
-      * A(x)) u (forall x B(x)) where A(x) and B(x) represent the union branches
-      * of the type C
-      *
-      * Here, we only float quantification above completely covariant paths,
-      * which includes function results returning functions, etc. I don't really
-      * know why this works, but it is skolemizing in a smaller set of cases
-      * compared to *any* covariant path (including contra * contra), yet still
-      * keeping functions in weak-prenex form (which isn't type checked, but is
-      * asserted in the inference and typechecking process).
-      *
-      * So, I guess one argument is we want to skolemize the least we can to
-      * make inference work, especially with function return types, and this is
-      * sufficient to do it. It also passes all the current tests.
-      *
-      * The paper we base the type inference on doesn't have a type system as
-      * complex as bosatsu, so we have to generalize it.
-      *
-      * Existentials don't float. C[exists x. D[x]] is the same type as exists
-      * x. C[D[x]] only when x is covariant in D (Type.occursOnlyCovariantly),
-      * and otherwise checking against the floated type would demand one
-      * witness where the type allows many: each call of a
-      * `Bool -> exists a. (a, a -> Int)` can hide its own type. So only the
-      * existentials at the top of t become metas, which the caller binds, and
-      * a nested one stays where it is to be checked there. The existential
-      * metas are made at existsLevel, the level of the scope that binds them,
-      * and a caller that gets any has to use them inside that scope (Deeper).
-      *
-      * A top level existential whose variable is covariant and only in the
-      * result of a function type moves into that result instead, which is the
-      * same type: `exists a. Bool -> a` is checked as `Bool -> exists a. a`,
-      * so each call can hide its own type.
+      * Rho is opaque outside this object, so a Rho only comes from
+      *   - skolemize, which puts a type in the form,
+      *   - unifyFn, the result of a function type in the form, or
+      *   - BoolType, which has no quantifiers and is not an alias.
+      * The form is a property of a type as it is built. A meta in a Rho can be
+      * solved later, and it is solved to a tau, which has no forall.
       */
-    private def skolemize(
-        t: Type,
-        region: Region,
-        existsLevel: Int
-    ): Infer[Skolemized] =
-      GetEnv.flatMap(env => skolemizeIn(env, t, region, existsLevel))
+    object WeakPrenex {
+      opaque type Rho <: Type.Rho = Type.Rho
 
-    private def skolemizeIn(
-        env: Env,
-        t: Type,
-        region: Region,
-        existsLevel: Int
-    ): Infer[Skolemized] = {
+      // Bool is a data type, not an alias, and has no quantifiers
+      val BoolType: Rho = Type.BoolType
 
-      val kindOf: Type => Option[Kind] = env.getKindOpt(_)
-
-      // b can move into the result of the function type t (see skolemize).
-      // It can't move past a forall in the result: exists b. forall c. R is
-      // not forall c. exists b. R.
-      def movesIntoResult(b: Type.Var.Bound, t: Type.Leaf | Type.TyApply) =
-        t match {
-          case Type.Fun(args, res: (Type.Leaf | Type.TyApply)) =>
-            !Type.freeBoundTyVars(args.toList).contains(b) &&
-            Type.occursOnlyCovariantly(b, res, kindOf)
-          case _ => false
-        }
-
-      // put exists vars over the innermost function result of t they can
-      // move into, as movesIntoResult decides for each function type
-      def moveIntoResult(
-          vars: NonEmptyList[(Type.Var.Bound, Kind)],
-          t: Type.Leaf | Type.TyApply
-      ): Type.Rho =
-        t match {
-          case Type.Fun(args, res: (Type.Leaf | Type.TyApply))
-              if vars.forall { case (b, _) => movesIntoResult(b, t) } =>
-            Type.Fun(args, moveIntoResult(vars, res))
-          case _ =>
-            Type.Exists(vars, t)
-        }
-
-      // Rule PRPOLY, which we only apply on completely covariant paths
-      def prpoly(
-          quant: Type.ForAll | Type.Exists,
-          top: Boolean
-      ): Infer[Skolemized] = {
-        val (univ, exists, ty) = Type.splitQuantifiers(quant)
-        for {
-          sks1 <- univ.traverse { case (b, k) =>
-            newSkolemTyVar(b, k, existential = false)
+      /** The argument types of fnType, as a function of the given arity, and
+        * its result, which is a Rho: the result of a function is covariant,
+        * so a path from it is a path from fnType. An alias of a function type
+        * is read off its expansion, which is in the form too (see Rho). A
+        * type that is not a function is unified with a function of fresh
+        * metas, and its result is a meta.
+        */
+      def unifyFn(
+          arity: Int,
+          fnType: Rho,
+          fnRegion: Region,
+          evidenceRegion: Region,
+          direction: Error.Direction
+      ): Infer[(NonEmptyList[Type], Rho)] =
+        unifyFnRho(arity, fnType, fnRegion, evidenceRegion, direction)
+          .flatMap { case (args, res) =>
+            // the result is a forall only if fnType is not in the form
+            assertRho(
+              res,
+              s"expected ${show(fnType)} at $fnRegion to be in weak-prenex form.",
+              evidenceRegion
+            ).map((args, _))
           }
-          // we only substitute leaves, so ty0 is still Leaf | TyApply
-          ty0 = Type.substituteLeafApplyVar(
-            ty,
-            univ.map(_._1).iterator
-              .zip(sks1.iterator.map(Type.TyVar(_)))
-              .toMap[Type.Var, Type.Leaf]
-          )
-          res <- NonEmptyList.fromList(exists) match {
-            case None =>
-              loopCo(ty0).map { case (sks, ms, rho) =>
-                Skolemized(sks, ms, Nil, rho)
-              }
-            case Some(existsNel) if !top =>
-              // a nested existential stays where it is
-              pure(Skolemized(Nil, Nil, Nil, Type.Exists(existsNel, ty0)))
-            case Some(_) =>
-              val (moved, bound) = exists.partition { case (b, _) =>
-                movesIntoResult(b, ty0)
-              }
-              for {
-                ms <- bound.traverse { case (_, k) =>
-                  newMetaAt(k, existential = true, existsLevel)
-                }
-                ty1 = Type.substituteLeafApplyVar(
-                  ty0,
-                  bound.map(_._1).iterator.zip(ms).toMap[Type.Var, Type.Leaf]
-                )
-                ty2 = NonEmptyList.fromList(moved) match {
-                  case None           => ty1
-                  case Some(movedNel) => moveIntoResult(movedNel, ty1)
-                }
-                (sks2, ms2, ty3) <- loopCo(ty2)
-              } yield Skolemized(sks2, ms ::: ms2, if (ms.isEmpty) Nil else sks2, ty3)
-          }
-        } yield res.copy(skols = sks1 ::: res.skols)
-      }
 
-      // t is on a completely covariant path below the top. An alias there is
-      // skolemized as its expansion when that has a forall to skolemize, as
-      // for type Poly = forall a. a -> a, since the alias stands for that
-      // sigma type. Otherwise we keep the alias as it is.
-      def loopCo(
-          t: Type
-      ): Infer[(List[Type.Var.Skolem], List[Type.TyMeta], Type.Rho)] =
-        t match {
-          case quant: (Type.ForAll | Type.Exists) =>
-            prpoly(quant, top = false).map(s => (s.skols, s.metas, s.rho))
-          case la: (Type.Leaf | Type.TyApply) =>
-            val expanded = env.normalizeAliasHead(la)
-            if (expanded eq la) loopLeafApply(la, allCo = true)
-            else
-              loopCo(expanded).map { res =>
-                if (res._1.isEmpty) (Nil, Nil, la) else res
-              }
-        }
-
-      def loopLeafApply(
-          t: Type.Leaf | Type.TyApply,
-          allCo: Boolean
-      ): Infer[
-        (List[Type.Var.Skolem], List[Type.TyMeta], Type.Leaf | Type.TyApply)
-      ] =
-        t match {
-          case ta @ Type.TyApply(left, right) =>
-            // Rule PRFUN
-            // we know the kind of left is k -> x, and right has kind k
-            (varianceOfCons(ta, region), loopLeafApply(left, allCo))
-              .flatMapN { case (consVar, (sksl, el, ltpe)) =>
-                val allCoRight = allCo && (consVar == Variance.co)
-                loop(right, allCoRight)
-                  .map { case (sksr, er, rtpe) =>
-                    (sksl ::: sksr, el ::: er, Type.TyApply(ltpe, rtpe))
-                  }
-              }
-          case other: Type.Leaf =>
-            // Rule PRMONO
-            pure((Nil, Nil, other))
-        }
-
-      def loop(
+      /** Skolemize on a function just recurses on the result type.
+        *
+        * Skolemize replaces ForAll parameters with skolem variables and then
+        * skolemizes recurses on the substituted value
+        *
+        * otherwise we return the type.
+        *
+        * The returned type is in weak-prenex form (see Rho): all ForAlls have
+        * been floated up over covariant parameters
+        *
+        * see: https://www.csd.uwo.ca/~lkari/prenex.pdf It seems that if C[x]
+        * is covariant, then C[forall x. D[x]] == forall x. C[D[x]]
+        *
+        * For universal quantification we need that C is covariant which
+        * roughly means C[x] either has x in a return position of a function,
+        * or not at all, which then gives us that (forall x. (A(x) u B(x))) ==
+        * (forall x A(x)) u (forall x B(x)) where A(x) and B(x) represent the
+        * union branches of the type C
+        *
+        * Here, we only float quantification above completely covariant paths,
+        * which includes function results returning functions, etc. I don't
+        * really know why this works, but it is skolemizing in a smaller set of
+        * cases compared to *any* covariant path (including contra * contra),
+        * yet still keeping functions in weak-prenex form, which the type of
+        * the result, Rho, records.
+        *
+        * So, I guess one argument is we want to skolemize the least we can to
+        * make inference work, especially with function return types, and this
+        * is sufficient to do it. It also passes all the current tests.
+        *
+        * The paper we base the type inference on doesn't have a type system as
+        * complex as bosatsu, so we have to generalize it.
+        *
+        * Existentials don't float. C[exists x. D[x]] is the same type as
+        * exists x. C[D[x]] only when x is covariant in D
+        * (Type.occursOnlyCovariantly), and otherwise checking against the
+        * floated type would demand one witness where the type allows many:
+        * each call of a `Bool -> exists a. (a, a -> Int)` can hide its own
+        * type. So only the existentials at the top of t become metas, which
+        * the caller binds, and a nested one stays where it is to be checked
+        * there. The existential metas are made at existsLevel, the level of
+        * the scope that binds them, and a caller that gets any has to use them
+        * inside that scope (Deeper).
+        *
+        * A top level existential whose variable is covariant and only in the
+        * result of a function type moves into that result instead, which is
+        * the same type: `exists a. Bool -> a` is checked as
+        * `Bool -> exists a. a`, so each call can hide its own type.
+        */
+      def skolemize(
           t: Type,
-          allCo: Boolean
-      ): Infer[(List[Type.Var.Skolem], List[Type.TyMeta], Type)] =
-        if (allCo) loopCo(t)
-        else
+          region: Region,
+          existsLevel: Int
+      ): Infer[Skolemized] =
+        GetEnv.flatMap(env => skolemizeIn(env, t, region, existsLevel))
+
+      private def skolemizeIn(
+          env: Env,
+          t: Type,
+          region: Region,
+          existsLevel: Int
+      ): Infer[Skolemized] = {
+
+        val kindOf: Type => Option[Kind] = env.getKindOpt(_)
+
+        // b can move into the result of the function type t (see skolemize).
+        // It can't move past a forall in the result: exists b. forall c. R is
+        // not forall c. exists b. R.
+        def movesIntoResult(b: Type.Var.Bound, t: Type.Leaf | Type.TyApply) =
+          t match {
+            case Type.Fun(args, res: (Type.Leaf | Type.TyApply)) =>
+              !Type.freeBoundTyVars(args.toList).contains(b) &&
+              Type.occursOnlyCovariantly(b, res, kindOf)
+            case _ => false
+          }
+
+        // put exists vars over the innermost function result of t they can
+        // move into, as movesIntoResult decides for each function type
+        def moveIntoResult(
+            vars: NonEmptyList[(Type.Var.Bound, Kind)],
+            t: Type.Leaf | Type.TyApply
+        ): Type.Rho =
+          t match {
+            case Type.Fun(args, res: (Type.Leaf | Type.TyApply))
+                if vars.forall { case (b, _) => movesIntoResult(b, t) } =>
+              Type.Fun(args, moveIntoResult(vars, res))
+            case _ =>
+              Type.Exists(vars, t)
+          }
+
+        // Rule PRPOLY, which we only apply on completely covariant paths
+        def prpoly(
+            quant: Type.ForAll | Type.Exists,
+            top: Boolean
+        ): Infer[Skolemized] = {
+          val (univ, exists, ty) = Type.splitQuantifiers(quant)
+          for {
+            sks1 <- univ.traverse { case (b, k) =>
+              newSkolemTyVar(b, k, existential = false)
+            }
+            // we only substitute leaves, so ty0 is still Leaf | TyApply
+            ty0 = Type.substituteLeafApplyVar(
+              ty,
+              univ.map(_._1).iterator
+                .zip(sks1.iterator.map(Type.TyVar(_)))
+                .toMap[Type.Var, Type.Leaf]
+            )
+            res <- NonEmptyList.fromList(exists) match {
+              case None =>
+                loopCo(ty0).map { case (sks, ms, rho) =>
+                  Skolemized(sks, ms, Nil, rho)
+                }
+              case Some(existsNel) if !top =>
+                // a nested existential stays where it is
+                pure(Skolemized(Nil, Nil, Nil, Type.Exists(existsNel, ty0)))
+              case Some(_) =>
+                val (moved, bound) = exists.partition { case (b, _) =>
+                  movesIntoResult(b, ty0)
+                }
+                for {
+                  ms <- bound.traverse { case (_, k) =>
+                    newMetaAt(k, existential = true, existsLevel)
+                  }
+                  ty1 = Type.substituteLeafApplyVar(
+                    ty0,
+                    bound.map(_._1).iterator.zip(ms).toMap[Type.Var, Type.Leaf]
+                  )
+                  ty2 = NonEmptyList.fromList(moved) match {
+                    case None           => ty1
+                    case Some(movedNel) => moveIntoResult(movedNel, ty1)
+                  }
+                  (sks2, ms2, ty3) <- loopCo(ty2)
+                } yield Skolemized(sks2, ms ::: ms2, if (ms.isEmpty) Nil else sks2, ty3)
+            }
+          } yield res.copy(skols = sks1 ::: res.skols)
+        }
+
+        // t is on a completely covariant path below the top. An alias there is
+        // skolemized as its expansion when that has a forall to skolemize, as
+        // for type Poly = forall a. a -> a, since the alias stands for that
+        // sigma type. Otherwise we keep the alias as it is.
+        def loopCo(
+            t: Type
+        ): Infer[(List[Type.Var.Skolem], List[Type.TyMeta], Type.Rho)] =
           t match {
             case quant: (Type.ForAll | Type.Exists) =>
-              pure((Nil, Nil, quant))
+              prpoly(quant, top = false).map(s => (s.skols, s.metas, s.rho))
             case la: (Type.Leaf | Type.TyApply) =>
-              loopLeafApply(la, allCo)
+              val expanded = env.normalizeAliasHead(la)
+              if (expanded eq la) loopLeafApply(la, allCo = true)
+              else
+                loopCo(expanded).map { res =>
+                  if (res._1.isEmpty) (Nil, Nil, la) else res
+                }
           }
 
-      // the top is a completely covariant path
-      t match {
-        case quant: (Type.ForAll | Type.Exists) => prpoly(quant, top = true)
-        case notQuant                           =>
-          loopCo(notQuant).map { case (sks, ms, rho) =>
-            Skolemized(sks, ms, Nil, rho)
+        def loopLeafApply(
+            t: Type.Leaf | Type.TyApply,
+            allCo: Boolean
+        ): Infer[
+          (List[Type.Var.Skolem], List[Type.TyMeta], Type.Leaf | Type.TyApply)
+        ] =
+          t match {
+            case ta @ Type.TyApply(left, right) =>
+              // Rule PRFUN
+              // we know the kind of left is k -> x, and right has kind k
+              (varianceOfCons(ta, region), loopLeafApply(left, allCo))
+                .flatMapN { case (consVar, (sksl, el, ltpe)) =>
+                  val allCoRight = allCo && (consVar == Variance.co)
+                  loop(right, allCoRight)
+                    .map { case (sksr, er, rtpe) =>
+                      (sksl ::: sksr, el ::: er, Type.TyApply(ltpe, rtpe))
+                    }
+                }
+            case other: Type.Leaf =>
+              // Rule PRMONO
+              pure((Nil, Nil, other))
           }
+
+        def loop(
+            t: Type,
+            allCo: Boolean
+        ): Infer[(List[Type.Var.Skolem], List[Type.TyMeta], Type)] =
+          if (allCo) loopCo(t)
+          else
+            t match {
+              case quant: (Type.ForAll | Type.Exists) =>
+                pure((Nil, Nil, quant))
+              case la: (Type.Leaf | Type.TyApply) =>
+                loopLeafApply(la, allCo)
+            }
+
+        // the top is a completely covariant path
+        t match {
+          case quant: (Type.ForAll | Type.Exists) => prpoly(quant, top = true)
+          case notQuant                           =>
+            loopCo(notQuant).map { case (sks, ms, rho) =>
+              Skolemized(sks, ms, Nil, rho)
+            }
+        }
       }
     }
 
@@ -2262,8 +2353,7 @@ object Infer {
         start: Long,
         paramTypes: List[Type],
         te: TypedExpr.Rho[A],
-        rho: Type.Rho,
-        region: Region
+        rho: Type.Rho
     ): Infer[(TypedExpr.Rho[A], Type.Rho)] =
       GetEnv.flatMap { env =>
         lift(env.unpacks.get).flatMap { unpacks =>
@@ -2290,8 +2380,7 @@ object Infer {
                 case None      => pure((zte, rho))
                 case Some(nel) =>
                   val packed = unskolemizeExists(nel.toList)(zte)
-                  assertRho(packed.getType, "a packed function body", region)
-                    .map((packed, _))
+                  pure((packed, packed.getRhoType))
               }
             } yield res
         }
@@ -2373,7 +2462,7 @@ object Infer {
     ): Infer[TypedExpr.Coerce] =
       for {
         outer <- currentLevel
-        Skolemized(skols, metas, innerSkols, rho) <- skolemize(
+        Skolemized(skols, metas, innerSkols, rho) <- WeakPrenex.skolemize(
           declared,
           region,
           outer + 1
@@ -2814,6 +2903,9 @@ object Infer {
                 case None      =>
                   tpe match {
                     case rho: Type.Rho =>
+                      // rho is not skolemized, so it need not be in weak
+                      // prenex form: this Check can go to applyRhoExpect but
+                      // not to typeCheckRho
                       applyRhoExpect(
                         fn,
                         args,
@@ -2832,7 +2924,7 @@ object Infer {
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
         tag: A,
-        rho: Type.Rho,
+        rho: WeakPrenex.Rho,
         tpeRegion: Region
     ): Infer[TypedExpr.Rho[A]] =
       checkApplyDom(TypedExpr.Domain.RhoDom)(fn, args, tag, rho)
@@ -2950,6 +3042,15 @@ object Infer {
         }
       }.flatSequence
 
+    /** Infer fn, check args against its argument types, and coerce the
+      * application, whose type is the result type of fn, into expect.
+      *
+      * This only uses expect.instSigma, so check mode need not hold a rho in
+      * weak prenex form: checkApply checks against an annotation it does not
+      * skolemize, whose function result can still have a forall, which
+      * subsCheckFn handles, or be an alias of one, which subsCheckRho
+      * handles.
+      */
     def applyRhoExpect[R[_], A: HasRegion](
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
@@ -3015,12 +3116,14 @@ object Infer {
           zonkTypedExpr(typedTerm).map(coerce(_))
         }
 
-    /** Invariant: if the second argument is (Check rho) then rho is in weak
-      * prenex form
+    /** Check term against, or infer, a rho type, as expect says.
+      *
+      * In check mode the rho is in weak prenex form, which the lambda and
+      * match cases rely on.
       */
     def typeCheckRho[R[_], A: HasRegion](
         term: Expr[A],
-        expect: Expected[R]
+        expect: Expected[R] { type CheckRho <: WeakPrenex.Rho }
     ): Infer[R[A]] = {
       import Expr._
       term match {
@@ -3113,8 +3216,7 @@ object Infer {
                 start,
                 nameVarsT.toList.map(_._2),
                 typedBody0,
-                bodyT0,
-                lambdaRegion
+                bodyT0
               )
             } yield (
               TypedExpr.Rho.AnnotatedLambda(
@@ -3130,19 +3232,13 @@ object Infer {
               _ => expTy :: Nil,
               lambdaRegion
             )(for {
-              // we know expTy is in weak-prenex form, and since Fn is covariant, bodyT must be
-              // in weak prenex form
-              (varsT, bodyT) <- unifyFnRho(
+              // expTy is in weak prenex form, so the body type is too
+              (varsT, bodyT) <- WeakPrenex.unifyFn(
                 args.length,
                 expTy,
                 rr,
                 region(term),
                 Error.Direction.ExpectLeft
-              )
-              bodyTRho <- assertRho(
-                bodyT,
-                s"expected ${show(expTy)} at $rr to be in weak-prenex form.",
-                region(result)
               )
               // the length of args and varsT must be the same because of unifyFnRho
               zipped = args.zip(varsT)
@@ -3176,7 +3272,7 @@ object Infer {
                     )
                   case ((_, None), _) => unit
                 } &>
-                  checkRho(result, bodyTRho)
+                  checkRho(result, bodyT)
               }
             } yield TypedExpr.Rho.AnnotatedLambda(
               namesVarsT,
@@ -3424,13 +3520,11 @@ object Infer {
                         if (unknownExs.isEmpty) {
                           // in the common case there are no existentials save effort
                           branches.parTraverse { branch =>
-                            // note, resT is in weak-prenex form, so this call is permitted
                             checkBranch(branch, check, underForAll, resT)
                           }
                         } else {
                           for {
                             tbranches <- branches.parTraverse { branch =>
-                              // note, resT is in weak-prenex form, so this call is permitted
                               checkBranch(branch, check, underForAll, resT)
                                 .product(
                                   solvedExistentitals(unknownExs).map(
@@ -3528,9 +3622,6 @@ object Infer {
       } yield (resTRho, resBranches)
     }
 
-    /*
-     * we require resT in weak prenex form because we call checkRho with it
-     */
     def typeCheckBranchGuard[A: HasRegion](
         branch: Expr.Branch[A],
         outerBindings: List[(Bindable, Type)]
@@ -3539,7 +3630,7 @@ object Infer {
         case None =>
           pure((None, Nil))
         case Some(Expr.BoolGuard(guardExpr)) =>
-          extendEnvList(outerBindings)(checkRho(guardExpr, Type.BoolType))
+          extendEnvList(outerBindings)(checkRho(guardExpr, WeakPrenex.BoolType))
             .map(guard => (Some(TypedExpr.BoolGuard(guard)), Nil))
         case Some(guard @ Expr.MatchGuard(argExpr, pattern, guardOpt, wholeGuardCheckExpr)) =>
           extendEnvList(outerBindings) {
@@ -3560,9 +3651,9 @@ object Infer {
                       // wrappers on the original guard site (currently
                       // annotations), so it must stay in the outer scope.
                       typedInnerGuard <- extendEnvList(guardBindings)(
-                        guardOpt.traverse(checkRho(_, Type.BoolType))
+                        guardOpt.traverse(checkRho(_, WeakPrenex.BoolType))
                       )
-                      _ <- wholeGuardCheckExpr.traverse(checkRho(_, Type.BoolType)).void
+                      _ <- wholeGuardCheckExpr.traverse(checkRho(_, WeakPrenex.BoolType)).void
                     } yield {
                       val typedGuard =
                         TypedExpr.MatchGuard(targ, typedPattern, typedInnerGuard)(using
@@ -3581,7 +3672,7 @@ object Infer {
         branch: Expr.Branch[A],
         sigma: (Type, Region),
         underForAll: Option[ForAllOverExists],
-        resT: Type.Rho
+        resT: WeakPrenex.Rho
     ): Infer[TypedExpr.Branch[A]] = {
       for {
         (pattern, bindings) <- typeCheckPatternUnder(
@@ -4341,7 +4432,7 @@ object Infer {
         Error.NotPolymorphicEnough(tpe, t, _, regionT)
       for {
         outer <- currentLevel
-        Skolemized(skols, metas, innerSkols, rho) <- skolemize(
+        Skolemized(skols, metas, innerSkols, rho) <- WeakPrenex.skolemize(
           tpe,
           regionT,
           outer + 1
@@ -4372,11 +4463,11 @@ object Infer {
       } yield res
     }
 
-    /** invariant: rho needs to be in weak-prenex form
+    /** Check t against rho, which is in weak prenex form (see WeakPrenex).
       */
     def checkRho[A: HasRegion](
         t: Expr[A],
-        rho: Type.Rho
+        rho: WeakPrenex.Rho
     ): Infer[TypedExpr.Rho[A]] =
       typeCheckRho(t, Expected.Check(rho, region(t)))
 
