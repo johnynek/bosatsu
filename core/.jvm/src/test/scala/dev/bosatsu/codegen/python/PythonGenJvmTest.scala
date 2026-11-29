@@ -134,42 +134,32 @@ class PythonGenJvmTest extends munit.FunSuite {
     }
   }
 
-  test("Array Int64 helpers work through the shipped ProgExt runtime") {
-    val root = Files.createTempDirectory("bosatsu_python_array_runtime_test_")
+  // Compile the files, render Python for all of them, and run the Bosatsu
+  // Test value `testName` of package `pack` under python3.
+  private def runPythonTests(
+      files: List[String],
+      pack: PackageName,
+      testName: String
+  ): Unit = {
+    val root = Files.createTempDirectory("bosatsu_python_runtime_test_")
     try {
       Par.withEC {
-        val pm = TestUtils.compileFile(
-          "test_workspace/Bosatsu/Collection/Array.bosatsu",
-          "test_workspace/Float64.bosatsu",
-          "test_workspace/List.bosatsu",
-          "test_workspace/Option.bosatsu",
-          "test_workspace/Char.bosatsu",
-          "test_workspace/Bool.bosatsu",
-          "test_workspace/Nat.bosatsu",
-          "test_workspace/BinNat.bosatsu",
-          "test_workspace/Int64.bosatsu",
-          "test_workspace/Rand.bosatsu",
-          "test_workspace/Properties.bosatsu"
-        )
+        val pm = TestUtils.compileFile(files.head, files.tail*)
         val rendered = PythonGen.renderSource(pm, readProgExternals, Map.empty)
         val packages = rendered(())
-        val moduleFile =
-          modulePath(
-            root,
-            packages(PackageName.parts("Bosatsu", "Collection", "Array"))._1
-          )
+        val moduleFile = modulePath(root, packages(pack)._1)
 
         writeModules(packages, root)
         Files.copy(Path.of("test_workspace/ProgExt.py"), root.resolve("ProgExt.py"))
 
-        val runner = root.resolve("run_array_tests.py")
+        val runner = root.resolve("run_tests.py")
         Files.writeString(
           runner,
           runnerScript(
             root.toAbsolutePath,
             moduleFile.toAbsolutePath,
-            "tests",
-            "Bosatsu/Collection/Array"
+            testName,
+            pack.asString
           ),
           StandardCharsets.UTF_8
         )
@@ -192,49 +182,76 @@ class PythonGenJvmTest extends munit.FunSuite {
     } finally deleteRecursively(root)
   }
 
+  test("Array Int64 helpers work through the shipped ProgExt runtime") {
+    runPythonTests(
+      List(
+        "test_workspace/Bosatsu/Collection/Array.bosatsu",
+        "test_workspace/Float64.bosatsu",
+        "test_workspace/List.bosatsu",
+        "test_workspace/Option.bosatsu",
+        "test_workspace/Char.bosatsu",
+        "test_workspace/Bool.bosatsu",
+        "test_workspace/Nat.bosatsu",
+        "test_workspace/BinNat.bosatsu",
+        "test_workspace/Int64.bosatsu",
+        "test_workspace/Rand.bosatsu",
+        "test_workspace/Properties.bosatsu"
+      ),
+      PackageName.parts("Bosatsu", "Collection", "Array"),
+      "tests"
+    )
+  }
+
   test("Int64 wrapper smoke works through the shipped ProgExt runtime") {
-    val root = Files.createTempDirectory("bosatsu_python_runtime_test_")
+    runPythonTests(
+      List(
+        "test_workspace/Int64WrapperSmoke.bosatsu",
+        "test_workspace/Int64.bosatsu"
+      ),
+      PackageName.parts("Int64WrapperSmoke"),
+      "test"
+    )
+  }
+
+  // A list literal is a cons tuple per item, nested as deep as the list is
+  // long, and CPython's parser refuses about 200 levels. This literal lives
+  // here rather than in test_workspace because every backend runs those
+  // packages, and the JVM evaluator itself overflows a 1 MB thread stack
+  // near 250 items (#2564).
+  test("a 300-item list literal runs in python") {
+    val n = 300
+    val source =
+      s"""package LongListLiteral
+         |
+         |xs = [${(0 until n).mkString(", ")}]
+         |
+         |tests = TestSuite("Long list literal", [
+         |  Assertion(xs.foldl_List(0, add) matches ${n * (n - 1) / 2}, "sum"),
+         |])
+         |""".stripMargin
+    val dir = Files.createTempDirectory("bosatsu_python_long_list_")
     try {
-      Par.withEC {
-        val pm = TestUtils.compileFile(
-          "test_workspace/Int64WrapperSmoke.bosatsu",
-          "test_workspace/Int64.bosatsu"
-        )
-        val rendered = PythonGen.renderSource(pm, readProgExternals, Map.empty)
-        val packages = rendered(())
-        val moduleFile =
-          modulePath(root, packages(PackageName.parts("Int64WrapperSmoke"))._1)
+      val file = dir.resolve("LongListLiteral.bosatsu")
+      Files.writeString(file, source, StandardCharsets.UTF_8)
+      runPythonTests(
+        List(file.toString),
+        PackageName.parts("LongListLiteral"),
+        "tests"
+      )
+    } finally deleteRecursively(dir)
+  }
 
-        writeModules(packages, root)
-        Files.copy(Path.of("test_workspace/ProgExt.py"), root.resolve("ProgExt.py"))
-
-        val runner = root.resolve("run_predef_tests.py")
-        Files.writeString(
-          runner,
-          runnerScript(
-            root.toAbsolutePath,
-            moduleFile.toAbsolutePath,
-            "test",
-            "Int64WrapperSmoke"
-          ),
-          StandardCharsets.UTF_8
-        )
-
-        val stdout = new StringBuilder
-        val stderr = new StringBuilder
-        val exit =
-          Process(Seq("python3", runner.toString), root.toFile)
-            .!(ProcessLogger(
-              line => stdout.append(line).append('\n'): Unit,
-              line => stderr.append(line).append('\n'): Unit
-            ))
-
-        assertEquals(
-          exit,
-          0,
-          s"python3 runner failed\nstdout:\n$stdout\nstderr:\n$stderr"
-        )
-      }
-    } finally deleteRecursively(root)
+  // Float64 math at its poles and overflows, negative shift counts, Ints
+  // past Python 3.11's 4300-digit str limit, and top-level names that
+  // match Python builtins.
+  test("backend edge cases run in python") {
+    runPythonTests(
+      List(
+        "test_workspace/BackendEdgeCases.bosatsu",
+        "test_workspace/Float64.bosatsu"
+      ),
+      PackageName.parts("BackendEdgeCases"),
+      "tests"
+    )
   }
 }
