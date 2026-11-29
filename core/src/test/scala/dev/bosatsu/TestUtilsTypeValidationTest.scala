@@ -518,12 +518,15 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(res.isValid, renderErrors(res))
   }
 
-  // `match x: case (_: annType): 1` where `x: scrutType`, inside a Generic
-  // that binds `inScope` when it isn't empty
-  private def validatePatternAnnotation(
+  // `match x: case (_: annType): 1` where `x: scrutType`
+  private def validatePatternAnnotation(scrutType: Type, annType: Type) =
+    validatePatternAnnotationIn(Nil, scrutType, annType)
+
+  // as validatePatternAnnotation, under a Generic binding `scope`
+  private def validatePatternAnnotationIn(
+      scope: List[(Type.Var.Bound, Kind)],
       scrutType: Type,
-      annType: Type,
-      inScope: List[Type.Var.Bound] = Nil
+      annType: Type
   ) = {
     val x = TypedExpr.Local(Identifier.Name("x"), scrutType, tag)
     val pattern: Pattern[(PackageName, Constructor), Type] =
@@ -534,17 +537,18 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       NonEmptyList.one(TypedExpr.Branch(pattern, None, body)(using Region.empty)),
       tag
     )
-    val te = NonEmptyList.fromList(inScope) match {
-      case None => m
-      case Some(vs) =>
-        TypedExpr.Generic(
-          TypedExpr.Quantification.ForAll(vs.map(_ -> Kind.Type)),
-          m
-        )
-    }
     val names: Map[TypedExpr.Name[Unit], Type] = Map(x -> scrutType)
-    TestUtils.validateTypes(te, names, TypeEnv.empty)
+    TestUtils.validateTypes(inScope(scope, m), names, TypeEnv.empty)
   }
+
+  private def inScope(
+      scope: List[(Type.Var.Bound, Kind)],
+      te: TypedExpr[Unit]
+  ): TypedExpr[Unit] =
+    NonEmptyList.fromList(scope) match {
+      case None       => te
+      case Some(vars) => TypedExpr.Generic(TypedExpr.Quantification.ForAll(vars), te)
+    }
 
   private def listOf(t: Type): Type = Type.apply1(Type.ListType, t)
   private def fn(a: Type, b: Type): Type = Type.Fun(NonEmptyList.one(a), b)
@@ -605,17 +609,19 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val e = Type.Var.Bound("e")
     // exists e. e -> a, with a and b in scope
     val scrut = Type.exists(List(e -> Kind.Type), fn(Type.TyVar(e), Type.TyVar(a)))
-    val inScope = List(a, b)
+    val scope = List(a -> Kind.Type, b -> Kind.Type)
 
     // `a` was in scope before x was built, so it can't be the name of the
     // type x hides: this chooses e := a
-    val bad = validatePatternAnnotation(scrut, fn(Type.TyVar(a), Type.TyVar(a)), inScope)
+    val bad =
+      validatePatternAnnotationIn(scope, scrut, fn(Type.TyVar(a), Type.TyVar(a)))
     assert(bad.isInvalid, "expected invalid but got valid")
 
     // a type variable in scope that the scrutinee doesn't use can name it,
     // as can a local var of the annotation
     List(b, c).foreach { name =>
-      val ok = validatePatternAnnotation(scrut, fn(Type.TyVar(name), Type.TyVar(a)), inScope)
+      val ok =
+        validatePatternAnnotationIn(scope, scrut, fn(Type.TyVar(name), Type.TyVar(a)))
       assert(ok.isValid, renderErrors(ok))
     }
   }
@@ -808,5 +814,479 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val res = TestUtils.validateTypes(te, names, TypeEnv.empty)
     val err = renderErrors(res)
     assert(res.isInvalid, s"expected invalid but got valid: $err")
+  }
+
+  test("validateTypes keeps a type variable in scope fixed in a pattern annotation") {
+    val a = Type.Var.Bound("a")
+    val scope = List(a -> Kind.Type)
+    val scrut = listOf(Type.TyVar(a))
+
+    // the caller chose `a`, and it might not be Int
+    val bad = validatePatternAnnotationIn(scope, scrut, listOf(Type.IntType))
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("pattern annotation type mismatch"), err)
+
+    val same = validatePatternAnnotationIn(scope, scrut, listOf(Type.TyVar(a)))
+    assert(same.isValid, renderErrors(same))
+
+    // a universal can still be instantiated, and an existential can still
+    // be unpacked to a type variable in scope
+    val b = Type.Var.Bound("b")
+    val poly = validatePatternAnnotationIn(
+      scope,
+      Type.forAll(List(b -> Kind.Type), listOf(Type.TyVar(b))),
+      listOf(Type.IntType)
+    )
+    assert(poly.isValid, renderErrors(poly))
+    val unpacked = validatePatternAnnotationIn(
+      scope,
+      Type.exists(List(b -> Kind.Type), listOf(Type.TyVar(b))),
+      listOf(Type.TyVar(a))
+    )
+    assert(unpacked.isValid, renderErrors(unpacked))
+  }
+
+  test("validateTypes keeps a type variable in scope fixed in an application's result") {
+    val b = Type.Var.Bound("b")
+    val bType = Type.TyVar(b)
+    // `f(y)` with type `resultType`, where `f: b -> List[b]` and `y: b`
+    def check(resultType: Type) = {
+      val fnType = fn(bType, listOf(bType))
+      val f = TypedExpr.Local(Identifier.Name("f"), fnType, tag)
+      val y = TypedExpr.Local(Identifier.Name("y"), bType, tag)
+      val app = TypedExpr.App(f, NonEmptyList.one(y), resultType, tag)
+      val names: Map[TypedExpr.Name[Unit], Type] = Map(f -> fnType, y -> bType)
+      TestUtils.validateTypes(inScope(List(b -> Kind.Type), app), names, TypeEnv.empty)
+    }
+
+    val bad = check(listOf(Type.IntType))
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("application result type mismatch"), err)
+
+    val ok = check(listOf(bType))
+    assert(ok.isValid, renderErrors(ok))
+  }
+
+  private val phantomToType: Kind = Kind(Kind.Type.phantom)
+  private val coToType: Kind = Kind(Kind.Type.co)
+
+  // `forall f: fKind. in(f)`
+  private def forallHk(fKind: Kind)(in: Type => Type): Type = {
+    val f = Type.Var.Bound("f")
+    Type.forAll(List(f -> fKind), in(Type.TyVar(f)))
+  }
+
+  test("validateTypes kind-checks a type parameter solved from an app arg") {
+    // `g(xs)` where `g: forall f: fKind. f[Int] -> Int` and `xs: List[Int]`
+    def check(fKind: Kind) = {
+      val fnType =
+        forallHk(fKind)(f => fn(Type.apply1(f, Type.IntType), Type.IntType))
+      val g = TypedExpr.Local(Identifier.Name("g"), fnType, tag)
+      val xs = TypedExpr.Local(Identifier.Name("xs"), listOf(Type.IntType), tag)
+      val app = TypedExpr.App(g, NonEmptyList.one(xs), Type.IntType, tag)
+      val names: Map[TypedExpr.Name[Unit], Type] =
+        Map(g -> fnType, xs -> listOf(Type.IntType))
+      TestUtils.validateTypes(app, names, TypeEnv.empty)
+    }
+
+    // List is covariant, so it can't solve a phantom `f`
+    val bad = check(phantomToType)
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("app arg type mismatch"), err)
+
+    val ok = check(coToType)
+    assert(ok.isValid, renderErrors(ok))
+  }
+
+  test("validateTypes kind-checks a universal instantiated at a reference") {
+    def bound(fKind: Kind) = forallHk(fKind)(f => Type.apply1(f, Type.IntType))
+
+    val bad = validateLocalRef(bound(phantomToType), listOf(Type.IntType))
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("local type mismatch"), err)
+
+    val ok = validateLocalRef(bound(coToType), listOf(Type.IntType))
+    assert(ok.isValid, renderErrors(ok))
+  }
+
+  test("validateTypes kind-checks a universal instantiated by a pattern annotation") {
+    def scrut(fKind: Kind) = forallHk(fKind)(f => Type.apply1(f, Type.IntType))
+
+    val bad = validatePatternAnnotation(scrut(phantomToType), listOf(Type.IntType))
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("pattern annotation type mismatch"), err)
+
+    val ok = validatePatternAnnotation(scrut(coToType), listOf(Type.IntType))
+    assert(ok.isValid, renderErrors(ok))
+  }
+
+  test("validateTypes kind-checks a universal of a pattern annotation on a contravariant path") {
+    // `match x: case (_: (forall g: gKind. g[Int] -> g[String]) -> Int): 1`
+    // where `x: (List[Int] -> List[String]) -> Int`. The annotation's `g` is
+    // chosen, as `List`, so the branch could pass a phantom coercion to `x`.
+    def ann(gKind: Kind) =
+      fn(
+        forallHk(gKind)(g =>
+          fn(Type.apply1(g, Type.IntType), Type.apply1(g, Type.StrType))
+        ),
+        Type.IntType
+      )
+    val scrut = fn(fn(listOf(Type.IntType), listOf(Type.StrType)), Type.IntType)
+
+    val bad = validatePatternAnnotation(scrut, ann(phantomToType))
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("pattern annotation type mismatch"), err)
+
+    val ok = validatePatternAnnotation(scrut, ann(coToType))
+    assert(ok.isValid, renderErrors(ok))
+  }
+
+  test("validateTypes kind-checks a type parameter solved from an application's result") {
+    val intList = TypeAlias(
+      PackageName.parts("TypeValidatorTest"),
+      TypeName(Constructor("IntList")),
+      Nil,
+      listOf(Type.IntType)
+    )
+    val env = TypeEnv.empty.addTypeAlias(intList)
+    // `mk(1)` with type `resultType`, where `mk: forall f: fKind. Int -> f[Int]`
+    def check(fKind: Kind, resultType: Type) = {
+      val fnType =
+        forallHk(fKind)(f => fn(Type.IntType, Type.apply1(f, Type.IntType)))
+      val mk = TypedExpr.Local(Identifier.Name("mk"), fnType, tag)
+      val one = TypedExpr.Literal(Lit.Integer(1), Type.IntType, tag)
+      val app = TypedExpr.App(mk, NonEmptyList.one(one), resultType, tag)
+      val names: Map[TypedExpr.Name[Unit], Type] = Map(mk -> fnType)
+      TestUtils.validateTypes(app, names, env)
+    }
+
+    // solved before the args are checked
+    val bad = check(phantomToType, listOf(Type.IntType))
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("solves type parameters to types of the wrong kind"), err)
+    val ok = check(coToType, listOf(Type.IntType))
+    assert(ok.isValid, renderErrors(ok))
+
+    // solved only when the result is checked, after expanding the alias
+    val aliased = Type.TyConst(intList.toTypeConst)
+    val badAliased = check(phantomToType, aliased)
+    val errAliased = renderErrors(badAliased)
+    assert(badAliased.isInvalid, s"expected invalid but got valid: $errAliased")
+    assert(errAliased.contains("application result type mismatch"), errAliased)
+    val okAliased = check(coToType, aliased)
+    assert(okAliased.isValid, renderErrors(okAliased))
+  }
+
+  // `enum Foo[a]: Bar[b](b: b, fn: b -> a)`
+  private lazy val fooEnv: TypeEnv[Kind.Arg] =
+    TestUtils.checkEnvExpr(
+      """#
+enum Foo[a]:
+  Bar[b](b: b, fn: b -> a)
+
+x = 1
+"""
+    )((env, _) => env)
+
+  // `match fa: case Bar(x: hidden, f: hidden -> param): 1` where
+  // `fa: Foo[param]`, with `a` and `b` in scope
+  private def validateBarUnpack(param: Type, hidden: Type) =
+    validateBarUnpackIn(
+      List(Type.Var.Bound("a") -> Kind.Type, Type.Var.Bound("b") -> Kind.Type),
+      param,
+      hidden,
+      Nil,
+      Type.IntType,
+      true
+    )
+
+  private def fooOf(param: Type): Type =
+    Type.apply1(
+      Type.TyConst(
+        Type.Const.Defined(TestUtils.testPackage, TypeName(Constructor("Foo")))
+      ),
+      param
+    )
+
+  // as validateBarUnpack, under a Generic binding `scope`, with `locals` in
+  // scope and a body of type `resultType`; `f` is a wildcard unless
+  // `bindFn`
+  private def validateBarUnpackIn(
+      scope: List[(Type.Var.Bound, Kind)],
+      param: Type,
+      hidden: Type,
+      locals: List[(TypedExpr.Local[Unit], Type)],
+      resultType: Type,
+      bindFn: Boolean
+  ) = {
+    val (fa, m) = barUnpackMatch(param, hidden, resultType, bindFn)
+    val names: Map[TypedExpr.Name[Unit], Type] =
+      Map[TypedExpr.Name[Unit], Type](fa -> fa.tpe) ++ locals
+    TestUtils.validateTypes(inScope(scope, m), names, fooEnv)
+  }
+
+  // `fa: Foo[param]` and the match of validateBarUnpackIn on it
+  private def barUnpackMatch(
+      param: Type,
+      hidden: Type,
+      resultType: Type,
+      bindFn: Boolean
+  ): (TypedExpr.Local[Unit], TypedExpr[Unit]) = {
+    val fa = TypedExpr.Local(Identifier.Name("fa"), fooOf(param), tag)
+    val pattern: Pattern[(PackageName, Constructor), Type] =
+      Pattern.PositionalStruct(
+        (TestUtils.testPackage, Constructor("Bar")),
+        List(
+          Pattern.Annotation(Pattern.Var(Identifier.Name("x")), hidden),
+          if (bindFn)
+            Pattern.Annotation(Pattern.Var(Identifier.Name("f")), fn(hidden, param))
+          else Pattern.WildCard
+        )
+      )
+    // the body is `x` when the match has the hidden type
+    val body =
+      if (resultType.sameAs(hidden)) TypedExpr.Local(Identifier.Name("x"), hidden, tag)
+      else TypedExpr.Literal(Lit.Integer(1), Type.IntType, tag)
+    val m = TypedExpr.Match(
+      fa,
+      NonEmptyList.one(TypedExpr.Branch(pattern, None, body)(using Region.empty)),
+      tag
+    )
+    (fa, m)
+  }
+
+  test("validateTypes does not choose a constructor's existential in a pattern annotation") {
+    // `Bar`'s `b` might not be Int, even with a type variable `b` in scope
+    val bad = validateBarUnpack(Type.IntType, Type.IntType)
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("pattern annotation type mismatch"), err)
+
+    // unpacking: the type variable `a` names the hidden type
+    val ok = validateBarUnpack(Type.IntType, Type.TyVar(Type.Var.Bound("a")))
+    assert(ok.isValid, renderErrors(ok))
+  }
+
+  test("validateTypes keeps a constructor's existential apart from the type args") {
+    // the scrutinee is `Foo[b]`: substituting `b` for `Foo`'s `a` must not
+    // capture `Bar`'s `b`, so `fn: b -> a` is `exists b1. b1 -> b`
+    val res = validateBarUnpack(
+      Type.TyVar(Type.Var.Bound("b")),
+      Type.TyVar(Type.Var.Bound("a"))
+    )
+    assert(res.isValid, renderErrors(res))
+  }
+
+  // `enum P: Pair[b, c](x: b, f: c -> Int)`
+  private lazy val pairEnv: TypeEnv[Kind.Arg] =
+    TestUtils.checkEnvExpr(
+      """#
+enum P:
+  Pair[b, c](x: b, f: c -> Int)
+
+z = 1
+"""
+    )((env, _) => env)
+
+  test("validateTypes rejects naming two constructor type parameters alike") {
+    val a = Type.Var.Bound("a")
+    val q = Type.Var.Bound("q")
+    // `match p: case Pair(x: xName, f: fName -> Int): 1` with `a` and `q` in scope
+    def check(xName: Type.Var.Bound, fName: Type.Var.Bound) = {
+      val pType = Type.TyConst(
+        Type.Const.Defined(TestUtils.testPackage, TypeName(Constructor("P")))
+      )
+      val p = TypedExpr.Local(Identifier.Name("p"), pType, tag)
+      val pattern: Pattern[(PackageName, Constructor), Type] =
+        Pattern.PositionalStruct(
+          (TestUtils.testPackage, Constructor("Pair")),
+          List(
+            Pattern.Annotation(Pattern.Var(Identifier.Name("x")), Type.TyVar(xName)),
+            Pattern.Annotation(
+              Pattern.Var(Identifier.Name("f")),
+              fn(Type.TyVar(fName), Type.IntType)
+            )
+          )
+        )
+      val body = TypedExpr.Literal(Lit.Integer(1), Type.IntType, tag)
+      val m = TypedExpr.Match(
+        p,
+        NonEmptyList.one(TypedExpr.Branch(pattern, None, body)(using Region.empty)),
+        tag
+      )
+      val names: Map[TypedExpr.Name[Unit], Type] = Map(p -> pType)
+      TestUtils.validateTypes(
+        inScope(List(a -> Kind.Type, q -> Kind.Type), m),
+        names,
+        pairEnv
+      )
+    }
+
+    // `b` and `c` might be different types, so `f(x)` would be unsound
+    val bad = check(a, a)
+    val err = renderErrors(bad)
+    assert(bad.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("different hidden types with the same type variable a"), err)
+
+    val ok = check(a, q)
+    assert(ok.isValid, renderErrors(ok))
+  }
+
+  test("validateTypes rejects naming a constructor type parameter with a type in use") {
+    val a = Type.Var.Bound("a")
+    val aType = Type.TyVar(a)
+    val scope = List(a -> Kind.Type)
+
+    // the scrutinee is `Foo[a]`: naming `Bar`'s `b` as `a` too would make
+    // `fn: b -> a` an `a -> a`. Binding `f` already fails to widen
+    // (existentialUnpacks), and without `f` the pattern's names are checked.
+    List(true -> "pattern annotation type mismatch", false -> "which already names a type here")
+      .foreach { case (bindFn, message) =>
+        val inScrutinee =
+          validateBarUnpackIn(scope, aType, aType, Nil, Type.IntType, bindFn)
+        val err = renderErrors(inScrutinee)
+        assert(inScrutinee.isInvalid, s"expected invalid but got valid: $err")
+        assert(err.contains(message), err)
+      }
+
+    // a local `y: a` is in scope
+    val y = TypedExpr.Local(Identifier.Name("y"), aType, tag)
+    val inLocal = validateBarUnpackIn(
+      scope,
+      Type.IntType,
+      aType,
+      List(y -> aType),
+      Type.IntType,
+      true
+    )
+    assert(inLocal.isInvalid, "expected invalid but got valid")
+    assert(renderErrors(inLocal).contains("which already names a type here"))
+
+    // the match has type `a`, which a forall binds, so the hidden type would
+    // leave the match as any type the caller chose
+    val inResult =
+      validateBarUnpackIn(scope, Type.IntType, aType, Nil, aType, true)
+    assert(inResult.isInvalid, "expected invalid but got valid")
+    assert(renderErrors(inResult).contains("which already names a type here"))
+
+    // a name used nowhere else is fine, even one a forall binds
+    val fresh =
+      validateBarUnpackIn(scope, Type.IntType, aType, Nil, Type.IntType, true)
+    assert(fresh.isValid, renderErrors(fresh))
+  }
+
+  test("validateTypes lets a hidden type leave the match into a Generic that packs it") {
+    val a = Type.Var.Bound("a")
+    val aType = Type.TyVar(a)
+    // `match fa: case Bar(x: a, f: a -> Int): x`, of type `a`
+    val (fa, m) = barUnpackMatch(Type.IntType, aType, aType, true)
+    def packA(te: TypedExpr[Unit]): TypedExpr[Unit] =
+      TypedExpr.Generic(
+        TypedExpr.Quantification.Exists(NonEmptyList.one(a -> Kind.Type)),
+        te
+      )
+    def lambda(body: TypedExpr[Unit]): TypedExpr[Unit] =
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(fa.name -> fa.tpe), body, tag)
+    def validate(te: TypedExpr[Unit]) =
+      TestUtils.validateTypes(te, Map(fa -> fa.tpe), fooEnv)
+
+    // `exists a. a`: the Generic packs the hidden type again
+    val packed = validate(packA(m))
+    assert(packed.isValid, renderErrors(packed))
+
+    // inside a function whose type doesn't have `a`, as when quantifyFree
+    // binds the hidden type of a match in a def's body
+    val y = Identifier.Name("y")
+    val one = TypedExpr.Literal(Lit.Integer(1), Type.IntType, tag)
+    val inFn = validate(
+      packA(lambda(TypedExpr.Let(y, m, one, RecursionKind.NonRecursive, tag)))
+    )
+    assert(inFn.isValid, renderErrors(inFn))
+
+    // `exists a. Foo[Int] -> a` would say every call returns the same hidden
+    // type
+    val perCall = validate(packA(lambda(m)))
+    val err = renderErrors(perCall)
+    assert(perCall.isInvalid, s"expected invalid but got valid: $err")
+    assert(err.contains("which already names a type here"), err)
+  }
+
+  test("validateTypes accepts what inference gives a match whose hidden type leaves it") {
+    val foo = """#
+enum Foo[a]:
+  Bar[b](b: b, fn: b -> a)
+
+"""
+    List(
+      // quantifyFree binds `b` around the let's value
+      """
+def use(foo: Foo[Int]) -> Int:
+  pair = match foo:
+    case Bar(x, f): (x, f)
+  (y, g) = pair
+  g(y)
+""",
+      // and around a match's scrutinee
+      """
+def use(foo: Foo[Int]) -> Int:
+  match (match foo:
+      case Bar(x, f): (x, f)):
+    case (y, g): g(y)
+""",
+      // and around the def, outside the function
+      """
+def ignore(t: t) -> Int:
+  _ = t
+  0
+
+def use(foo: Foo[Int]) -> Int:
+  ignore(match foo:
+    case Bar(x, _): x)
+"""
+    ).foreach { src =>
+      // checkLast validates every let
+      TestUtils.checkLast(foo + src)(_ => ())
+    }
+  }
+
+  test("validateTypes accepts a solution whose kind it can't find") {
+    // `f(x)` where `f: forall t. t -> Int` and `x: Dep::Foo`, a type from a
+    // package the environment doesn't have
+    val t = Type.Var.Bound("t")
+    val fnType = Type.forAll(List(t -> Kind.Type), fn(Type.TyVar(t), Type.IntType))
+    val depFoo = Type.TyConst(
+      Type.Const.Defined(PackageName.parts("Dep"), TypeName(Constructor("Foo")))
+    )
+    val f = TypedExpr.Local(Identifier.Name("f"), fnType, tag)
+    val x = TypedExpr.Local(Identifier.Name("x"), depFoo, tag)
+    val app = TypedExpr.App(f, NonEmptyList.one(x), Type.IntType, tag)
+    val names: Map[TypedExpr.Name[Unit], Type] = Map(f -> fnType, x -> depFoo)
+    val res = TestUtils.validateTypes(app, names, TypeEnv.empty)
+    assert(res.isValid, renderErrors(res))
+  }
+
+  test("validateTypes accepts a solution that mentions a binder of the target") {
+    val a = Type.Var.Bound("a")
+    val x = Type.Var.Bound("x")
+    // forall a. List[a]
+    val nilType = Type.forAll(List(a -> Kind.Type), listOf(Type.TyVar(a)))
+    // forall x. List[Option[x]], which solves `a := Option[x]`
+    val target = Type.forAll(
+      List(x -> Kind.Type),
+      listOf(Type.apply1(Type.OptionType, Type.TyVar(x)))
+    )
+
+    val arg = validateArg(target, nilType)
+    assert(arg.isValid, renderErrors(arg))
+
+    val ann = validatePatternAnnotation(nilType, target)
+    assert(ann.isValid, renderErrors(ann))
   }
 }
