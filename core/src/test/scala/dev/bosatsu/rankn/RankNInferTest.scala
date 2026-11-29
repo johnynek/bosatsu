@@ -2820,6 +2820,14 @@ main = match hidden:
 """,
       "(Int, String)"
     )
+    // a union of such patterns
+    parseProgram(
+      use3Prelude + """
+main = match hidden:
+  case p | p: use3(p, 1)
+""",
+      "Int"
+    )
     parseProgram(
       use3Prelude + """
 def f(i: Int) -> Int:
