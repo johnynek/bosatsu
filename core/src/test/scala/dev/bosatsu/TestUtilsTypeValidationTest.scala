@@ -518,17 +518,30 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(res.isValid, renderErrors(res))
   }
 
-  // `match x: case (_: annType): 1` where `x: scrutType`
-  private def validatePatternAnnotation(scrutType: Type, annType: Type) = {
+  // `match x: case (_: annType): 1` where `x: scrutType`, inside a Generic
+  // that binds `inScope` when it isn't empty
+  private def validatePatternAnnotation(
+      scrutType: Type,
+      annType: Type,
+      inScope: List[Type.Var.Bound] = Nil
+  ) = {
     val x = TypedExpr.Local(Identifier.Name("x"), scrutType, tag)
     val pattern: Pattern[(PackageName, Constructor), Type] =
       Pattern.Annotation(Pattern.WildCard, annType)
     val body = TypedExpr.Literal(Lit.Integer(1), Type.IntType, tag)
-    val te = TypedExpr.Match(
+    val m = TypedExpr.Match(
       x,
       NonEmptyList.one(TypedExpr.Branch(pattern, None, body)(using Region.empty)),
       tag
     )
+    val te = NonEmptyList.fromList(inScope) match {
+      case None => m
+      case Some(vs) =>
+        TypedExpr.Generic(
+          TypedExpr.Quantification.ForAll(vs.map(_ -> Kind.Type)),
+          m
+        )
+    }
     val names: Map[TypedExpr.Name[Unit], Type] = Map(x -> scrutType)
     TestUtils.validateTypes(te, names, TypeEnv.empty)
   }
@@ -572,6 +585,39 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       listOf(Type.exists(List(q -> Kind.Type), Type.TyVar(q)))
     )
     assert(wider.isValid, renderErrors(wider))
+
+    // choosing a type that isn't a type constant
+    val bad3 = validatePatternAnnotation(scrut, listOf(listOf(Type.IntType)))
+    assert(bad3.isInvalid, "expected invalid but got valid")
+
+    // the annotation's own binder: x is not a List[q] for every q
+    val bad4 = validatePatternAnnotation(
+      scrut,
+      Type.forAll(List(q -> Kind.Type), listOf(Type.TyVar(q)))
+    )
+    assert(bad4.isInvalid, "expected invalid but got valid")
+  }
+
+  test("validateTypes does not name a hidden type with a type variable the scrutinee uses") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val c = Type.Var.Bound("c")
+    val e = Type.Var.Bound("e")
+    // exists e. e -> a, with a and b in scope
+    val scrut = Type.exists(List(e -> Kind.Type), fn(Type.TyVar(e), Type.TyVar(a)))
+    val inScope = List(a, b)
+
+    // `a` was in scope before x was built, so it can't be the name of the
+    // type x hides: this chooses e := a
+    val bad = validatePatternAnnotation(scrut, fn(Type.TyVar(a), Type.TyVar(a)), inScope)
+    assert(bad.isInvalid, "expected invalid but got valid")
+
+    // a type variable in scope that the scrutinee doesn't use can name it,
+    // as can a local var of the annotation
+    List(b, c).foreach { name =>
+      val ok = validatePatternAnnotation(scrut, fn(Type.TyVar(name), Type.TyVar(a)), inScope)
+      assert(ok.isValid, renderErrors(ok))
+    }
   }
 
   test("validateTypes keeps a pattern annotation's binders apart from the scrutinee's") {

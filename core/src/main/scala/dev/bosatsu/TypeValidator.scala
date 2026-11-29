@@ -328,10 +328,11 @@ object TypeValidator {
     * `toVars`) that is not solved to a type. So each used existential has to
     * match a type variable, two existentials can't match the same one, and
     * nothing else can be solved to a local one. Matching an existential to a
-    * type such as `Int` would choose the hidden type.
+    * type such as `Int` would choose the hidden type, and so would matching
+    * it to a type variable that `from` itself uses.
     *
-    * The in-scope variables are not told apart: one bound to name an
-    * unpacked type and one bound for another reason look the same here.
+    * Otherwise the in-scope variables are not told apart: one bound to name
+    * an unpacked type and one bound for another reason look the same here.
     */
   private def unpacksExistentials(
       exists: List[(Type.Var.Bound, Kind)],
@@ -374,6 +375,9 @@ object TypeValidator {
         // else, such as a type variable in scope, may be solved to it
         val localNames = names.iterator.filter(toVars.contains).toSet
         names.distinct.lengthCompare(names) == 0 &&
+        // a type variable the type already uses was there before the value
+        // was built, so it can't name a type the value hides
+        !names.exists(fromRhoFree) &&
         inst.frees.forall { case (v, (_, t)) =>
           existNames(v) || !localNames(t)
         } &&
