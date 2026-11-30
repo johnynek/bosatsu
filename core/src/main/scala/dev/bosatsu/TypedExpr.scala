@@ -522,6 +522,22 @@ object TypedExpr {
           )
         }
 
+      // Compare the common spine directly so unequal lengths never require
+      // flattening the same suffix multiple times.
+      @annotation.tailrec
+      private def eqBinarySpine(left: TypedExpr[A], right: TypedExpr[A]): Boolean =
+        (left, right) match {
+          case (
+                App(lf, NonEmptyList(la, lt :: Nil), lr, ltag),
+                App(rf, NonEmptyList(ra, rt :: Nil), rr, rtag)
+              ) =>
+            if (eqType(lr, rr) && eqA.eqv(ltag, rtag) && loop(lf, rf) && loop(la, ra))
+              eqBinarySpine(lt, rt)
+            else false
+          case _ =>
+            loop(left, right)
+        }
+
       private def loop(left: TypedExpr[A], right: TypedExpr[A]): Boolean =
         (left, right) match {
           case (Generic(lq, li), Generic(rq, ri)) =>
@@ -544,29 +560,14 @@ object TypedExpr {
             eqIdentifier(ln, rn) &&
             eqType(lt, rt) &&
             eqA.eqv(ltag, rtag)
-          case (lapp @ App(lf, largs, lres, ltag), rapp @ App(rf, rargs, rres, rtag)) =>
-            if (!eqType(lres, rres) || !eqA.eqv(ltag, rtag)) false
-            else {
-              (flattenApp2(lapp), flattenApp2(rapp)) match {
-                case (Some((lsteps, llast)), Some((rsteps, rlast)))
-                    if lsteps.length == rsteps.length =>
-                  val lit = lsteps.iterator
-                  val rit = rsteps.iterator
-                  var same = true
-                  while (same && lit.hasNext) {
-                    val lstep = lit.next()
-                    val rstep = rit.next()
-                    same =
-                      eqType(lstep.result, rstep.result) &&
-                        eqA.eqv(lstep.tag, rstep.tag) &&
-                        loop(lstep.fn, rstep.fn) &&
-                        loop(lstep.arg, rstep.arg)
-                  }
-                  same && loop(llast, rlast)
-                case _ =>
-                  loop(lf, rf) && eqExprs(largs, rargs)
-              }
-            }
+          case (
+                App(_, NonEmptyList(_, _ :: Nil), _, _),
+                App(_, NonEmptyList(_, _ :: Nil), _, _)
+              ) =>
+            eqBinarySpine(left, right)
+          case (App(lf, largs, lres, ltag), App(rf, rargs, rres, rtag)) =>
+            eqType(lres, rres) && eqA.eqv(ltag, rtag) &&
+            loop(lf, rf) && eqExprs(largs, rargs)
           case (Let(ln, le, lin, lrec, ltag), Let(rn, re, rin, rrec, rtag)) =>
             eqBindable(ln, rn) &&
             loop(le, re) &&
@@ -1370,29 +1371,19 @@ object TypedExpr {
   ): Option[(NonEmptyList[App2Step[T]], TypedExpr[T])] = {
     val steps = List.newBuilder[App2Step[T]]
     var cursor: TypedExpr[T] = root
-    var done = false
-    var valid = true
-    var last: TypedExpr[T] = root
+    var collecting = true
 
-    while (valid && !done) {
+    while (collecting) {
       cursor match {
         case App(fn, NonEmptyList(arg, rhs :: Nil), result, tag) if acceptFn(fn) =>
           steps += App2Step(fn, arg, result, tag)
-          rhs match {
-            case next @ App(nextFn, NonEmptyList(_, _ :: Nil), _, _)
-                if acceptFn(nextFn) =>
-              cursor = next
-            case _ =>
-              last = rhs
-              done = true
-          }
+          cursor = rhs
         case _ =>
-          valid = false
+          collecting = false
       }
     }
 
-    if (!valid) None
-    else NonEmptyList.fromList(steps.result()).map((_, last))
+    NonEmptyList.fromList(steps.result()).map((_, cursor))
   }
 
   def rebuildApp2[T](

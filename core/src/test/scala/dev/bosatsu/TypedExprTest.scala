@@ -16,6 +16,23 @@ import rankn.{Type, NTypeGen, RefSpace}
 class TypedExprTest extends munit.ScalaCheckSuite {
   given Region = Region.empty
 
+  test("typed expression equality walks a common application spine once") {
+    val size = 10000
+    val int = Type.IntType
+    val fn = TypedExpr.Local(Identifier.Name("f"), Type.Fun(NonEmptyList.of(int, int), int), ())
+    val zero = TypedExpr.Literal(Lit.fromInt(0), int, ())
+
+    def spine(length: Int): TypedExpr[Unit] =
+      (0 until length).foldLeft(zero: TypedExpr[Unit]) { (tail, _) =>
+        TypedExpr.App(fn, NonEmptyList.of(zero, tail), int, ())
+      }
+
+    val equal = Eq[TypedExpr[Unit]]
+    val long = spine(size)
+    assert(equal.eqv(long, spine(size)))
+    assert(!equal.eqv(long, spine(size - 1)))
+  }
+
   override def scalaCheckTestParameters =
     // PropertyCheckConfiguration(minSuccessful = 5000)
     super.scalaCheckTestParameters.withMinSuccessfulTests(

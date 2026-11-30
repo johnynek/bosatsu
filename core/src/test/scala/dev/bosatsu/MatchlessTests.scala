@@ -2649,6 +2649,20 @@ main = (cmp_guard, enum_guard)
   }
 
   test(
+    "Matchless.reuseConstructors skips the search in large expressions"
+  ) {
+    val shared = Matchless.App(
+      Matchless.MakeStruct(1),
+      NonEmptyList.one(Matchless.Literal(Lit.fromInt(0)))
+    )
+    val args = NonEmptyList(shared, List.fill(1023)(shared))
+    val input: Matchless.Expr[Unit] =
+      Matchless.App(Matchless.MakeStruct(args.length), args)
+
+    assertEquals(Matchless.reuseConstructors(input), input)
+  }
+
+  test(
     "Matchless.reuseConstructors shares constructor apps across if branches"
   ) {
     val x = Identifier.Name("x")

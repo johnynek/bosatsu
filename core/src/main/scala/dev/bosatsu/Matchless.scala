@@ -11,6 +11,7 @@ import cats.implicits._
 
 object Matchless {
   private val PostLoweringCleanupMaxRounds = 4
+  private val MaxConstructorReuseWeight = 512
 
   private[bosatsu] enum LocalPass(val cliName: String) derives CanEqual {
     case HoistInvariantLoopLets extends LocalPass("hoist-invariant-loop-lets")
@@ -2711,11 +2712,16 @@ object Matchless {
       linearScopeCse(rewritten, st1)
     }
 
-    val maxId = 0L.max(maxLocalAnonId(expr)).max(maxLocalAnonMutId(expr))
-    val init = CseState(maxId + 1L)
-    // This pass is a pure optimization. If recursion gets too deep, keep
-    // semantics by returning the original expression.
-    StackSafe.onStackOverflow(recurExpr(expr, init)._1)(expr)
+    StackSafe.onStackOverflow {
+      // Each child scope is rewritten before its parent searches for common
+      // constructors. Bounding the search avoids revisiting every suffix
+      // of a long application spine.
+      if (exprWeight(expr) > MaxConstructorReuseWeight) expr
+      else {
+        val maxId = 0L.max(maxLocalAnonId(expr)).max(maxLocalAnonMutId(expr))
+        recurExpr(expr, CseState(maxId + 1L))._1
+      }
+    }(expr)
   }
 
   private val HoistInvariantLoopLetsMinWeight: Int = 4
