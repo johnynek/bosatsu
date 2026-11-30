@@ -3474,8 +3474,8 @@ x: Inv[exists a. a] = Inv(any)
       """#
 struct Inv[a: *](item: a)
 
-def f(x):
-  inv = Inv(x)
+def f(x: exists a. a):
+  (inv: Inv[exists a. a]) = Inv(x)
   (invE1: Inv[exists a. a]) = inv
   (invE2: Inv[exists b. b]) = inv
   _ = invE1
@@ -3485,6 +3485,71 @@ def f(x):
 main = f
 """,
       "(exists a. a) -> Int"
+    )
+  }
+
+  test("an unannotated parameter is never inferred to have an existential type") {
+    // inv: Inv[t] for the type t of x, and Inv is invariant, so checking inv
+    // against Inv[exists a. a] would have to solve t to exists a. a. A meta
+    // is only solved to a tau, which has no quantifier, so this is rejected,
+    // as it is with a forall in place of the exists.
+    assertTypeErrorsOnly(
+      """#
+struct Inv[a: *](item: a)
+
+def f(x):
+  inv = Inv(x)
+  (invE: Inv[exists a. a]) = inv
+  _ = invE
+  0
+
+main = f
+"""
+    )
+    assertTypeErrorsOnly(
+      """#
+struct Inv[a: *](item: a)
+
+def f(x):
+  inv = Inv(x)
+  (invE: Inv[forall a. a -> a]) = inv
+  _ = invE
+  0
+
+main = f
+"""
+    )
+
+    // The binds of a union pattern are unified, so x: b in L and
+    // x: exists a. a in R would have to solve b to exists a. a.
+    assertTypeErrorsOnly(
+      """#
+enum E[b]: L(x: b), R(x: exists a. a)
+def f(v):
+  match v:
+    case L(x) | R(x): x
+main = f
+"""
+    )
+    assertTypeErrorsOnly(
+      """#
+enum E[b]: L(x: b), R(x: forall a. a -> a)
+def f(v):
+  match v:
+    case L(x) | R(x): x
+main = f
+"""
+    )
+    // with the parameter's type written out, the binds agree
+    parseProgram(
+      """#
+enum E[b]: L(x: b), R(x: exists a. a)
+def f(v: E[exists a. a]) -> exists a. a:
+  match v:
+    case L(x) | R(x): x
+main = f
+""",
+      "E[exists a. a] -> exists a. a"
     )
   }
 
@@ -4708,6 +4773,56 @@ def use(i: Inv[t], g: t) -> t:
     // solved meta, which is not skolemized, so it is rejected. If inference
     // learns to accept it, this should become a parseProgram.
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y)\n")
+  }
+
+  test("a meta is never solved to an existential type") {
+    // Inv's parameter is invariant, so checking ie against Inv[t] would solve
+    // t to exists a. (a, a -> Int) if a tau could have an exists. Packing
+    // makes p's type a subtype of that type but not the reverse, so whether
+    // use accepted p would then depend on whether ie or p were checked first.
+    // A tau has no quantifier, so t is never solved to an existential, and
+    // both orders are rejected, as they are for an Inv of a forall type.
+    val prelude = """#
+struct Inv[a](get: a, put: a -> Int)
+def use(i: Inv[t], g: t) -> t:
+  match i:
+    case Inv(_, _): g
+def use2(g: t, i: Inv[t]) -> t:
+  match i:
+    case Inv(_, _): g
+def useE(i: Inv[exists a. (a, a -> Int)], g: exists a. (a, a -> Int)) -> exists a. (a, a -> Int):
+  match i:
+    case Inv(_, _): g
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+(p: (Int, Int -> Int)) = (1, x -> x)
+(e: exists a. (a, a -> Int)) = p
+"""
+    // with the type written out, p and e are each packed
+    parseProgram(prelude + "main = useE(ie, p)\n", "exists a. (a, a -> Int)")
+    parseProgram(prelude + "main = useE(ie, e)\n", "exists a. (a, a -> Int)")
+
+    assertTypeErrorsOnly(prelude + "main = use(ie, p)\n")
+    assertTypeErrorsOnly(prelude + "main = use(ie, e)\n")
+    assertTypeErrorsOnly(prelude + "main = use2(p, ie)\n")
+    assertTypeErrorsOnly(prelude + "main = use2(e, ie)\n")
+
+    // When the exists hides only a phantom type, t is solved to a tau that
+    // each way of comparing it with the exists accepts: unpacking gives a
+    // skolem that is never compared, so it does not escape into t.
+    parseProgram(
+      prelude + """struct Ph[a](i: Int)
+(iph: Inv[exists a. Ph[a]]) = Inv(Ph(1), _ -> 0)
+main = use(iph, Ph(2))
+""",
+      "forall a. Ph[a]"
+    )
+
+    // the same holds for a forall in the type argument
+    val withForAll = prelude + """(id: forall a. a -> a) = x -> x
+(ifa: Inv[Int -> (forall a. a -> a)]) = Inv(_ -> id, _ -> 0)
+"""
+    parseProgram(withForAll + "main = 1\n", "Int")
+    assertTypeErrorsOnly(withForAll + "main = use(ifa, _ -> id)\n")
   }
 
   test("ill-typed uses of an alias of a forall type are type errors") {
