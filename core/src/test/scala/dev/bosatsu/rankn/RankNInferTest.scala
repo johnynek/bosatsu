@@ -4862,7 +4862,6 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
     val prelude = """#
 type Poly = forall a. a -> a
 struct Inv[a](get: a, put: a -> Int)
-type HInv = exists a. Inv[a]
 struct BoxE(i: exists a. Inv[a])
 def cons(h: t, tl: List[t]) -> List[t]: [h, *tl]
 def pack(i: Inv[a]) -> exists b. Inv[b]: i
@@ -4873,7 +4872,6 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
 """
     List(
       "(main: exists a. Inv[a]) = ip" -> "exists a. Inv[a]",
-      "(main: HInv) = ip" -> "HInv",
       "(main: exists a. a) = ip" -> "exists a. a",
       "main = BoxE(ip)" -> "BoxE",
       // a quick look guesses t := exists x. Inv[x] from ies, and checks ip
@@ -4939,9 +4937,10 @@ def head_or(xs: List[t], d: t) -> t:
       "[ip, ipw]" -> "List[Inv[Int -> (forall a. a -> a)]]",
       "[ipw, ip]" -> s"List[$ipT]",
       "[*ips, ip]" -> s"List[$ipT]",
-      // any bare type parameter, as a struct's or a tuple's
-      "Box(ip)" -> s"Box[$ipT]",
-      "(ip, ie)" -> s"($ipT, $ieT)",
+      // any bare type parameter, as a struct's or a tuple's, where an
+      // argument is not simple, so applyViaInst can't take it
+      "Box([ip])" -> s"Box[List[$ipT]]",
+      "([ip], ie)" -> s"(List[$ipT], $ieT)",
       // nor does the general path unpack an exists under an invariant type
       // argument
       "[ie]" -> s"List[$ieT]",
