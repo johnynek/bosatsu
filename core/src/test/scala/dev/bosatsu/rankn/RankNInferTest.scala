@@ -4914,23 +4914,27 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
     val prelude = """#
 type Poly = forall a. a -> a
 struct Inv[a](get: a, put: a -> Int)
-struct Box[a](item: a)
+struct Tag[a](item: a, f: Int -> Int)
 def head_or(xs: List[t], d: t) -> t:
   match xs:
     case [h, *_]: h
     case []: d
+def g(f: t -> Int, x: t) -> Inv[t]: Inv(x, f)
+def h(f: Poly -> Int) -> Int: f(x -> x)
+def y(f: Int -> Int) -> Int: f(0)
 (p2: Int -> Poly) = _ -> x -> x
 (ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
 (ipw: Inv[Int -> (forall a. a -> a)]) = Inv(p2, _ -> 0)
 (ips: List[Inv[Int -> Poly]]) = [ip]
 (ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+(x: (Inv[Int -> Poly], Poly)) = (ip, z -> z)
+(pi: forall b. Inv[b -> Poly]) = Inv(_ -> z -> z, _ -> 0)
 """
     val ipT = "Inv[Int -> Poly]"
     val ieT = "Inv[exists a. (a, a -> Int)]"
     List(
       "[ip]" -> s"List[$ipT]",
       "[ip, ip]" -> s"List[$ipT]",
-      "[[ip], []]" -> s"List[List[$ipT]]",
       // The guesses agree up to aliases. The one from the tail comes first,
       // since the tail's parameter type, List[a], is not a bare type
       // parameter, so the last item's spelling is the list's.
@@ -4938,9 +4942,9 @@ def head_or(xs: List[t], d: t) -> t:
       "[ipw, ip]" -> s"List[$ipT]",
       "[*ips, ip]" -> s"List[$ipT]",
       // any bare type parameter, as a struct's or a tuple's, where an
-      // argument is not simple, so applyViaInst can't take it
-      "Box([ip])" -> s"Box[List[$ipT]]",
-      "([ip], ie)" -> s"(List[$ipT], $ieT)",
+      // argument is a lambda, so applyViaInst can't take it
+      "Tag(ip, x -> x)" -> s"Tag[$ipT]",
+      "(ip, x -> x)" -> s"forall a. ($ipT, a -> a)",
       // nor does the general path unpack an exists under an invariant type
       // argument
       "[ie]" -> s"List[$ieT]",
@@ -4950,13 +4954,41 @@ def head_or(xs: List[t], d: t) -> t:
       "head_or(ips, Inv(p2, _ -> 0))" -> ipT,
       // Int -> Poly is a polytype only at a covariant place, which the
       // general path instantiates, so there is no guess
-      "[p2]" -> "forall a. List[Int -> a -> a]"
+      "[p2]" -> "forall a. List[Int -> a -> a]",
+      // An application's type is not a guess: the type a quick look gives
+      // g(h, y) is Inv[Poly -> Int], with t := Poly -> Int from h, but the
+      // general path finds Inv[(Int -> Int) -> Int], as it did before bare
+      // type parameters gave guesses.
+      "[g(h, y)]" -> "List[Inv[(Int -> Int) -> Int]]",
+      // so an application of a polytype needs an annotation
+      s"[([ip]: List[$ipT])]" -> s"List[List[$ipT]]",
+      // as does an item with a quantifier outside an invariant place, which
+      // the check of each item would skolemize again (see
+      // Infer.Env.polytypeOnlyAtInvariantPlaces)
+      s"([x]: List[($ipT, Poly)])" -> s"List[($ipT, Poly)]",
+      "([pi]: List[forall b. Inv[b -> Poly]])" ->
+        "List[forall b. Inv[b -> Poly]]"
     ).foreach { case (main, tpe) =>
       parseProgram(prelude + s"main = $main\n", tpe)
     }
 
-    // p2 is checked against the guess, Inv[Int -> Poly]
-    assertTypeErrorsOnly(prelude + "main = [ip, p2]\n")
+    // Annotated, it checks too. The general path's typed tree for this
+    // fails TypeValidator, as it did before bare type parameters gave
+    // guesses, so this only checks inference.
+    checkEnvExpr(
+      prelude + "(main: List[Inv[(Int -> Int) -> Int]]) = [g(h, y)]\n"
+    )((_, lets) => assert(lets.nonEmpty))
+
+    List(
+      // p2 is checked against the guess, Inv[Int -> Poly]
+      "[ip, p2]",
+      // see the annotated lists above
+      "[[ip]]",
+      "[x]",
+      "[pi]"
+    ).foreach { main =>
+      assertTypeErrorsOnly(prelude + s"main = $main\n")
+    }
 
     // The check of each item's application fails at "s", and each falls
     // back to the general path, which checks the items after it again, so
@@ -5069,9 +5101,10 @@ main = get_one(1)(inv64(1))
     // expanded. A quick look commits to a guess for a type parameter, or to
     // a witness, without expanding one: one(inv64(1)) guesses
     // t := P64[Int], which a meta can hold, so it is left to the general
-    // path, and invp64 guesses (Poly, P64[Int]), which none can hold, for
-    // the item type of the list and for the witness. This only infers each
-    // program, as above.
+    // path, and (Poly, P64[Int]), which none can hold, is the item type of
+    // [xp] and the witness for invp64(1). Checking invp64(1) against an
+    // annotation walks no place of its type without a type parameter (see
+    // Infer.quickLookGuesses). This only infers each program, as above.
     val prelude = """#
 type P2[a] = (a, a)
 type P4[a] = P2[P2[a]]
@@ -5089,7 +5122,7 @@ external def invp64(i: Int) -> Inv[(Poly, P64[Int])]
 """
     List(
       "main = one(inv64(1))",
-      "main = [invp64(1)]",
+      "(xp: Inv[(Poly, P64[Int])]) = invp64(1)\nmain = [xp]",
       "(main: exists a. Inv[a]) = invp64(1)"
     ).foreach { stmt =>
       val stmts = Parser.unsafeParse(Statement.parser, prelude + stmt + "\n")

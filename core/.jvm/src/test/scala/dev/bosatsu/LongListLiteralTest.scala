@@ -132,12 +132,14 @@ class LongListLiteralTest extends FunSuite {
     }
   }
 
-  test("check, show and evaluate a 10,000-entry list literal of a polytype") {
+  test("check, show and evaluate 10,000-entry list literals of polytypes") {
     // ip's type has a forall under Inv's invariant type argument, which no
     // meta can hold, so a quick look types each application of
     // NonEmptyList in the literal, and annotates NonEmptyList with its
-    // instantiation (see Infer.quickLookPlan).
-    val items = List.fill(size)("ip").mkString(", ")
+    // instantiation (see Infer.quickLookPlan). x's type also has a forall
+    // at a covariant place, so its list needs an annotation, and each item
+    // is checked against the type the annotation skolemizes once.
+    def items(item: String): String = List.fill(size)(item).mkString(", ")
     val source = s"""package BigList
 |
 |type Poly = forall a. a -> a
@@ -145,12 +147,16 @@ class LongListLiteralTest extends FunSuite {
 |
 |(p2: Int -> Poly) = _ -> x -> x
 |(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+|(x: (Inv[Int -> Poly], Poly)) = (ip, z -> z)
 |
-|items = [$items]
+|ips = [${items("ip")}]
+|(xs: List[(Inv[Int -> Poly], Poly)]) = [${items("x")}]
 |
 |def count(n: Int, _: Inv[Int -> Poly]) -> Int: n.add(1)
+|def count_x(n: Int, _: (Inv[Int -> Poly], Poly)) -> Int: n.add(1)
 |
-|main = eq_Int(items.foldl_List(0, count), $size)
+|ips_ok = eq_Int(ips.foldl_List(0, count), $size)
+|main = ips_ok.and(eq_Int(xs.foldl_List(0, count_x), $size))
 |""".stripMargin
     checkOnSmallStack(source)
 

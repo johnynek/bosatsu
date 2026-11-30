@@ -428,51 +428,66 @@ object Infer {
 
     /** True if t has, at a place under an invariant type argument, a type
       * no meta can hold (metaCanHold), as `Inv[Int -> Poly]` has
-      * `Int -> Poly`, for `struct Inv[a](get: a, put: a -> Int)`.
+      * `Int -> Poly`, for `struct Inv[a](get: a, put: a -> Int)`, and names
+      * no quantifier at any other place.
       *
       * Subsumption unifies the types at an invariant place, and unification
       * only solves a meta to a type it can hold. So checking t against a
       * meta fails, and no type a meta can hold is a supertype of t, unless
       * the type at that place equals one, as `forall a. Int` equals `Int`.
       *
-      * Like isTauThroughAliases, this expands no alias. It walks the other
-      * places of t, and of the bodies of the aliases t names, each once, by
-      * the variances of their kinds, so it takes time linear in t and those
-      * bodies, apart from the metaCanHold checks.
+      * With no quantifier at another place, skolemize leaves t as it is, and
+      * List[t] too, since it only moves the quantifiers on covariant paths.
+      * So checking each item of a list literal against List[t] doesn't
+      * skolemize, zonk and unskolemize the rest of the list again, which
+      * would take time quadratic in its length, as for
+      * `(Inv[Int -> Poly], Poly)` or `forall b. Inv[b -> Poly]`.
+      *
+      * Like isTauThroughAliases, this expands no alias. It walks t outside
+      * its invariant places, and the bodies of the aliases t names, each
+      * once, by the variances of their kinds, so it takes time linear in t
+      * and those bodies, apart from the metaCanHold checks. An application
+      * whose variances it doesn't know, as of a type variable, counts as a
+      * quantifier at another place.
       */
-    final def hasInvariantPlaceNoMetaCanHold(t: Type): Boolean = {
+    final def polytypeOnlyAtInvariantPlaces(t: Type): Boolean = {
+      // found: an invariant place has a type no meta can hold
       @annotation.tailrec
-      def loop(ts: List[Type], seen: Set[Type.Const.Defined]): Boolean =
+      def loop(
+          ts: List[Type],
+          seen: Set[Type.Const.Defined],
+          found: Boolean
+      ): Boolean =
         ts match {
-          case Nil                                   => false
-          case Type.ForAll(_, in) :: rest            => loop(in :: rest, seen)
-          case Type.Exists(_, in) :: rest            => loop(in :: rest, seen)
+          case Nil                                   => found
+          case (_: (Type.ForAll | Type.Exists)) :: _ => false
           case (ap @ Type.TyApply(_, _)) :: rest     =>
             val (on, args) = Type.unapplyAll(ap)
-            val places = getKindOpt(on).fold(Nil)(_.toArgs).zip(args)
-            if (
-              places.exists { case (Kind.Arg(v, _), arg) =>
-                (v == Variance.Invariant) && !metaCanHold(arg)
-              }
-            ) true
+            val kindArgs = getKindOpt(on).fold(Nil)(_.toArgs)
+            if (kindArgs.lengthCompare(args) < 0) false
             else {
-              // an invariant place a meta can hold has no other inside it
-              val inner = places.collect {
-                case (Kind.Arg(Variance.Covariant | Variance.Contravariant, _), arg) =>
-                  arg
+              val places = kindArgs.zip(args)
+              val found1 = found || places.exists {
+                case (Kind.Arg(v, _), arg) =>
+                  (v == Variance.Invariant) && !metaCanHold(arg)
               }
-              loop(on :: inner ::: rest, seen)
+              // the type at an invariant place is not walked: if a meta
+              // can hold it, it names no quantifier
+              val others = places.collect {
+                case (Kind.Arg(v, _), arg) if v != Variance.Invariant => arg
+              }
+              loop(on :: others ::: rest, seen, found1)
             }
           case Type.TyConst(tc @ Type.Const.Defined(_, _)) :: rest
               if !seen(tc) =>
             aliases.get(tc) match {
-              case Some(alias) => loop(alias.rhs :: rest, seen + tc)
-              case None        => loop(rest, seen)
+              case Some(alias) => loop(alias.rhs :: rest, seen + tc, found)
+              case None        => loop(rest, seen, found)
             }
-          case (_: Type.Leaf) :: rest => loop(rest, seen)
+          case (_: Type.Leaf) :: rest => loop(rest, seen, found)
         }
 
-      loop(t :: Nil, Set.empty)
+      loop(t :: Nil, Set.empty, false)
     }
 
     private val kindCache: Type => Either[Region => Error, Kind] =
@@ -3502,15 +3517,15 @@ object Infer {
       * worth committing to without an exists in them: a meta can't hold one
       * of them (Env.metaCanHold), and they are not all lower bounds, or one
       * is a lower bound with a type no meta can hold at an invariant place
-      * (Env.hasInvariantPlaceNoMetaCanHold). Solving the variable as a meta
-      * can fail then, where the quick look's check does not (see
-      * quickLookPlan).
+      * and no quantifier elsewhere (Env.polytypeOnlyAtInvariantPlaces).
+      * Solving the variable as a meta can fail then, where the quick look's
+      * check does not (see quickLookPlan).
       */
     private def worthCommitting(env: Env, gs: List[QuickLookGuess]): Boolean =
       gs.exists(g => !env.metaCanHold(g.tpe)) &&
         gs.exists { g =>
           (g.variance != Variance.Covariant) ||
-          env.hasInvariantPlaceNoMetaCanHold(g.tpe)
+          env.polytypeOnlyAtInvariantPlaces(g.tpe)
         }
 
     /** Look at an application of fn, which a quick look reads the type of
@@ -3518,9 +3533,9 @@ object Infer {
       * if that is known (see quickLookApply).
       *
       * A guess is worth committing to when the guesses for its type
-      * parameter agree, up to aliases, and the guess has an exists, or a
-      * meta can't hold one of them (Env.metaCanHold) and they are not all
-      * lower bounds. The general path would solve the parameter as a meta,
+      * parameter agree, up to aliases, and the guess names an exists
+      * (Env.namesExists), or a meta can't hold one of them (Env.metaCanHold)
+      * and they are not all lower bounds (worthCommitting). The general path would solve the parameter as a meta,
       * and fail where such a guess is the only choice, as Wrap is for f in
       * InvF[f] against InvF[Wrap], with `type Wrap[a] = forall b. b -> a`.
       * That includes a guess that names a quantifier only in an argument an
@@ -3531,10 +3546,11 @@ object Infer {
       * t := forall a. a -> a would reject inc, and the general path finds
       * t := Int -> Int. But a lower bound with a type no meta can hold at
       * an invariant place, as Inv[Int -> Poly] has, has no supertype a meta
-      * can hold (see Env.hasInvariantPlaceNoMetaCanHold), so the general
-      * path finds no solution, and the guess is worth it. A lower bound
-      * with an exists is fine, since packing makes the exists a supertype
-      * of each of its instances.
+      * can hold, so the general path finds no solution, and the guess is
+      * worth it, if it has no quantifier elsewhere, which would make the
+      * check take longer (see Env.polytypeOnlyAtInvariantPlaces). A lower
+      * bound with an exists is fine, since packing makes the exists a
+      * supertype of each of its instances.
       *
       * The guesses come from three sources, in order: places under a type
       * constructor in the parameter types, the arguments of bare type
@@ -3592,14 +3608,25 @@ object Infer {
             // exists a. List[(a, a -> Int)], not List[exists a. ...], and
             // single(id) gets forall a. List[a -> a]. But where the
             // argument's type has a type no meta can hold at an invariant
-            // place, the general path fails (see
-            // Env.hasInvariantPlaceNoMetaCanHold), so that type is a guess:
-            // [ip], for ip: Inv[Int -> Poly], is NonEmptyList(ip, []), which
-            // gets List[Inv[Int -> Poly]].
+            // place, the general path fails, so that type is a guess, if it
+            // has no quantifier elsewhere (see
+            // Env.polytypeOnlyAtInvariantPlaces): [ip], for
+            // ip: Inv[Int -> Poly], is NonEmptyList(ip, []), which gets
+            // List[Inv[Int -> Poly]].
+            //
+            // Only a type read exactly, a literal's, a name's or an
+            // annotation's (depth 0), is a guess here. The type a quick look
+            // gives an application is a guess itself, and the context can
+            // need another typing of it, which the general path finds: with
+            // g(f: t -> Int, x: t) -> Inv[t], h: (Poly -> Int) -> Int and
+            // y: (Int -> Int) -> Int, g(h, y) is an Inv[Poly -> Int] or an
+            // Inv[(Int -> Int) -> Int], and
+            // (main: List[Inv[(Int -> Int) -> Int]]) = [g(h, y)] needs the
+            // second.
             val fromBare =
               bareArgs.flatMap { case (argType, arg) =>
-                quickLookType(env, arg, depth)
-                  .filter(env.hasInvariantPlaceNoMetaCanHold)
+                quickLookType(env, arg, 0)
+                  .filter(env.polytypeOnlyAtInvariantPlaces)
                   .fold(Nil) { tpe =>
                     quickLookGuesses(env, paramSet, argType, tpe, Variance.co)
                   }
