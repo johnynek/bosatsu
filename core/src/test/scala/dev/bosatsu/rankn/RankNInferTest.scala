@@ -4828,7 +4828,7 @@ type Wrap[a] = forall b. b -> a
 type K[a, b] = b
 type Poly0 = forall a. a -> a
 struct InvF[f: * -> *](get: f[Int], put: f[Int] -> Int)
-struct CoF[f: +* -> *](get: f[Int])
+struct CoF[f](get: f[Int])
 def sameF[f: * -> *](i: InvF[f], _: InvF[f]) -> f[Int]:
   match i:
     case InvF(g, _): g
@@ -4841,8 +4841,10 @@ def get_sameF[f: * -> *](_: Int) -> ((InvF[f], InvF[f]) -> f[Int]): sameF
     assertTypeErrorsOnly(prelude + "main = get_sameF(1)(iw, iw)\n")
     parseProgram(prelude + "main = get_sameF(1)(ik, ik)\n", "K[Poly0, Int]")
 
-    // through unifyTau, where subsCheckRho2 compares a covariant type
-    // argument, a leaf, with the list's element meta
+    // through unifyTau: CoF's kind is inferred as +(* -> *) -> *, so CoF is
+    // covariant in f, and subsCheckRho2 compares Wrap, a leaf, with the
+    // list's element meta there. (CoF[f: +* -> *] would be invariant in f,
+    // a constructor of covariant kind, and go through unifyRho instead.)
     assertTypeErrorsOnly(prelude + "main = [cw]\n")
     parseProgram(
       prelude + "(main: List[CoF[Wrap]]) = [cw]\n",

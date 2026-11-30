@@ -1052,14 +1052,19 @@ object Infer {
       *   - skolemize, which puts a type in the form,
       *   - unifyFn, the result of a function type in the form, or
       *   - BoolType, which has no quantifiers and is not an alias.
-      * The form is a property of a type as it is built, and solving the
-      * metas in a Rho keeps it. A meta is only solved to a tau, which has no
-      * forall even once its aliases are expanded (Env.expandsToTau), so
-      * unifying with an invariant type argument never solves a meta to
-      * `Int -> Poly`, for `type Poly = forall a. a -> a`, which would take
-      * the type the Rho stands for out of the form (see RankNInferTest, "a
-      * meta is never solved to a type that names an alias of a quantified
-      * type").
+      * The form is a property of a type as it is built. A meta is only
+      * solved to a tau, which has no forall even once its aliases are
+      * expanded (Env.expandsToTau), so unifying with an invariant type
+      * argument never solves a meta to `Int -> Poly`, for
+      * `type Poly = forall a. a -> a` (see RankNInferTest, "a meta is never
+      * solved to a type that names an alias of a quantified type"). But a
+      * meta of a higher kind can still take the type a Rho stands for out of
+      * the form: `?g[Poly]` is in it, since the path stops at ?g's argument,
+      * which is invariant, and solving ?g to `Fn1[?b]`, whose argument is
+      * covariant, makes it `?b -> Poly`. typeCheckRho still gets a rho where
+      * it needs one: unifyFnRho matches only the syntax of a type, so for a
+      * meta unifyFn gives a fresh meta as the result, never a part of the
+      * meta's solution, and nothing makes a Rho from a zonked type.
       */
     object WeakPrenex {
       opaque type Rho <: Type.Rho = Type.Rho
@@ -2251,9 +2256,10 @@ object Infer {
             // As in unifyRho, a meta only takes a tau that is still one once
             // its aliases are expanded. Not every tau here came through
             // unifyRho: subsCheckRho2 compares two leaves here, so checking
-            // CoF[Wrap] against CoF[?f], for struct CoF[f: +* -> *] and
-            // type Wrap[a] = forall b. b -> a, would otherwise solve ?f to
-            // Wrap. A tau that fails falls through to NotUnifiable below.
+            // CoF[Wrap] against CoF[?f], for struct CoF[f](get: f[Int]),
+            // which is covariant in f, and type Wrap[a] = forall b. b -> a,
+            // would otherwise solve ?f to Wrap. A tau that fails falls
+            // through to NotUnifiable below.
             case (meta @ Type.TyMeta(_), tau) if env.expandsToTau(tau) =>
               unifyVar(meta, tau, r1, r2, direction)
             case (tau, meta @ Type.TyMeta(_)) if env.expandsToTau(tau) =>
