@@ -93,13 +93,35 @@ object Type {
     * methods of Tau refer to it from other files.)
     */
   object TauScope {
-    // no forall or exists anywhere
-    // Any Rho that is not an TyApply is always a Tau
-    // TyApply is Tau
-    opaque type Tau <: Rho = Rho
+    /** A monotype: no forall or exists anywhere. Every Leaf is a Tau, and a
+      * TyApply is one when its parts are.
+      *
+      * This is a property of the syntax, and an alias is a TyConst, so it is
+      * a Leaf: with `type Poly = forall a. a -> a`, both `Poly` and
+      * `Int -> Poly` are taus here, though each stands for a type with a
+      * forall, and an alias can hide an exists the same way. So a type being
+      * a Tau does not mean the type it stands for has no quantifier. That
+      * needs every alias in it expanded (Infer.Env.normalizeAliasesDeep), not
+      * only the one at its head. Unification expands only the alias at the
+      * head of each type it compares, so the type it solves a meta to can
+      * still name such an alias inside it, as `Int -> Poly` (see #2571 and
+      * RankNInferTest, "a meta can be solved to a type that names an alias
+      * of a forall type"). Code that relies on a Tau having no quantifier
+      * must expand its aliases first.
+      *
+      * A meta is only ever solved to a Tau. As in Peyton Jones et al.,
+      * "Practical type inference for arbitrary-rank types" (section 5.7), that
+      * makes what inference finds independent of the order it checks things
+      * in: subsumption between two taus is their equality, so when two uses
+      * of a meta are checked, solving it by either one and checking the
+      * other against that solution gives the same answer. An exists would
+      * break this, since packing makes (Int, Int -> Int) a subtype of
+      * exists a. (a, a -> Int) but not the reverse.
+      */
+    opaque type Tau <: Leaf | TyApply = Leaf | TyApply
 
     object Tau {
-      given Order[Tau] = Rho.orderRho
+      given Order[Tau] = Rho.orderRho.narrow[Tau]
 
       def tauConst(c: Const): Tau = TyConst(c)
       def tauVar(v: Var): Tau = TyVar(v)
@@ -112,7 +134,7 @@ object Type {
         inline def on: Tau = ta.on
         inline def arg: Tau =
           // This cast is safe because TauApply is a Tau
-          ta.arg.asInstanceOf[Rho]
+          ta.arg.asInstanceOf[Leaf | TyApply]
 
         inline def toTyApply: TyApply = ta
       }
@@ -130,26 +152,9 @@ object Type {
         def unapply(t: Tau): TauApplyMatch = new TauApplyMatch(t)
       }
 
-      opaque type TauExists <: Tau = Exists
-      implicit class TauExistsMethods(private val te: TauExists) extends AnyVal {
-        inline def vars: NonEmptyList[(Var.Bound, Kind)] = te.vars
-        inline def in: Tau = te.in
-        inline def toExists: Exists = te
-      }
-
-      object TauExists {
-        def apply(vars: NonEmptyList[(Var.Bound, Kind)], in: Tau): TauExists =
-          existsRho(vars, in)
-
-        // a scala3 zero allocation match result
-        class TauExistsMatch(tau: Tau) extends AnyVal {
-          def isEmpty: Boolean = !tau.isInstanceOf[Exists]
-          def get: TauExists = tau.asInstanceOf[Exists]
-        }
-
-        def unapply(t: Tau): TauExistsMatch = new TauExistsMatch(t)
-      }
-
+      /** True if no forall or exists is written anywhere in t. Aliases are
+        * not expanded, so an alias of a quantified type passes (see Tau).
+        */
       def isTau(t: Type): Boolean = {
         @annotation.tailrec
         def loop(ts: List[Type]): Boolean =
@@ -157,36 +162,34 @@ object Type {
             case (_: Leaf) :: rest        => loop(rest)
             case TyApply(on, arg) :: rest =>
               loop(on :: arg :: rest)
-            case (Exists(_, in) :: rest) =>
-              loop(in :: rest)
-            case (_: ForAll) :: _ => false
-            case Nil              => true
+            case (_: (ForAll | Exists)) :: _ => false
+            case Nil                         => true
           }
 
+        // unification asks this of every type it meets a meta with, so a
+        // Leaf is answered without allocating
         t match {
-          case _: Leaf         => true
-          case TyApply(t1, t2) => loop(t1 :: t2 :: Nil)
-          case Exists(_, in)   => loop(in :: Nil)
-          case _: ForAll       => false
+          case _: Leaf              => true
+          case TyApply(t1, t2)      => loop(t1 :: t2 :: Nil)
+          case _: (ForAll | Exists) => false
         }
       }
 
       // a scala3 zero allocation match result
       class TauMatch(t: Type) extends AnyVal {
         def isEmpty: Boolean = !isTau(t)
-        def get: Tau = t.asInstanceOf[Rho]
+        def get: Tau = t.asInstanceOf[Leaf | TyApply]
       }
 
       def unapply(t: Type): TauMatch = new TauMatch(t)
 
       /** Resolve known meta variables nested inside a Tau. The result is a
-        * Tau: zonking only replaces metas with taus, and lifts an exists out
-        * of the function of an apply.
+        * Tau: zonking only replaces metas with taus.
         */
       def zonkMeta[F[_]: Applicative](t: Tau)(
           mfn: Meta => F[Option[Tau]]
       ): F[Tau] =
-        zonkRhoMeta(t)(mfn)
+        zonkLeafApplyMeta(t)(mfn)
     }
   }
 
@@ -2636,31 +2639,34 @@ object Type {
   def zonkRhoMeta[F[_]: Applicative](
       t: Type.Rho
   )(mfn: Meta => F[Option[Type.Tau]]): F[Type.Rho] =
-    val app = Applicative[F]
     t match {
       case ex @ Exists(vars, in) =>
-        zonkRhoMeta(in)(mfn).map { in1 =>
+        zonkLeafApplyMeta(in)(mfn).map { in1 =>
           if (in1 eq in) ex
-          else existsRho(vars, in1)
+          else Exists(vars, in1)
         }
+      case la: (Leaf | TyApply) => zonkLeafApplyMeta(la)(mfn).widen
+    }
+
+  /** Resolve known meta variables nested inside t. A meta's solution is a
+    * Tau, which is a Leaf or a TyApply, so the result is one too.
+    */
+  def zonkLeafApplyMeta[F[_]: Applicative](
+      t: Leaf | TyApply
+  )(mfn: Meta => F[Option[Type.Tau]]): F[Leaf | TyApply] =
+    t match {
       case ta @ Type.TyApply(on, arg) =>
-        app.map2(zonkRhoMeta(on)(mfn), zonkMeta(arg)(mfn)) {
-          case (la: (Leaf | TyApply), arg1) =>
-            if ((la eq on) && (arg1 eq arg)) ta
-            else TyApply(la, arg1)
-          case (e: Exists, arg1)            =>
-            // zonking replaced an inner Leaf | TyApply with an exists, but
-            // it may shadow values in arg. We need to lift it out
-            // but without pulling arg into the exists.
-            val e1 = e.unshadow(freeTyVars(arg1 :: Nil).toSet)
-            existsRho(e1.vars, TyApply(e1.in, arg1))
+        Applicative[F].map2(zonkLeafApplyMeta(on)(mfn), zonkMeta(arg)(mfn)) {
+          (on1, arg1) =>
+            if ((on1 eq on) && (arg1 eq arg)) ta
+            else TyApply(on1, arg1)
         }
       case t @ Type.TyMeta(m) =>
         mfn(m).map {
           case None      => t
-          case Some(rho) => rho
+          case Some(tau) => tau
         }
-      case (Type.TyConst(_) | Type.TyVar(_)) => app.pure(t)
+      case (Type.TyConst(_) | Type.TyVar(_)) => Applicative[F].pure(t)
     }
 
   private object FullResolved extends TypeParser[Type] {
