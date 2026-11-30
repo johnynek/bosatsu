@@ -2141,6 +2141,14 @@ object Infer {
         direction: Error.Direction
     ): Infer[Unit] =
       GetEnv.flatMap { env =>
+        // normalizeAliasHead expands only the alias at the root of a type,
+        // the constructor unapplyAll finds, and not the aliases in its
+        // arguments: Int -> Poly is Fn1[Int, Poly], whose root Fn1 is not an
+        // alias, so it comes back unchanged. That is enough where a case
+        // takes a type apart, since unifyRho and unifyType expand the root
+        // of each part in turn, and the parts that unify unexpanded keep
+        // their alias spelling. The meta cases below take a type whole, so
+        // they check the aliases in its arguments too.
         val t1n = env.normalizeAliasHead(t1)
         val t2n = env.normalizeAliasHead(t2)
         if ((t1n ne t1) || (t2n ne t2)) unifyType(t1n, t2n, r1, r2, direction)
@@ -2148,12 +2156,11 @@ object Infer {
           (t1, t2) match {
             case (Type.TyMeta(m1), Type.TyMeta(m2)) if m1.id == m2.id => unit
             // We can only assign a Tau type into a MetaVar, and only one that
-            // is still a Tau once its aliases are expanded. Only the alias at
-            // the head of each side was expanded above, so a tau can still
-            // name an alias of a quantified type inside it, as Int -> Poly
-            // does. That one fails below, as Int -> (forall a. a -> a),
-            // which is not a Tau, does, so a meta is never solved to a type
-            // with a quantifier (#2571).
+            // is still a Tau once every alias in it is expanded, since from
+            // then on the meta stands for a monotype. Int -> Poly is a Tau as
+            // written, and its root is expanded, but it is not a Tau once
+            // Poly is expanded. So it falls through to NotUnifiable below,
+            // as Int -> (forall a. a -> a) does (#2571).
             case (meta @ Type.TyMeta(_), Type.Tau(tau))
                 if env.expandsToTau(tau) =>
               unifyVar(meta, tau, r1, r2, direction)
