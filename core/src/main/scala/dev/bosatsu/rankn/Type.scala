@@ -431,6 +431,23 @@ object Type {
     splitExists(rho)._1
   }
 
+  /** True if an exists is written anywhere in t. Aliases are not expanded,
+    * so an alias of an existential type does not count (see Tau).
+    */
+  def hasExists(t: Type): Boolean = {
+    @annotation.tailrec
+    def loop(ts: List[Type]): Boolean =
+      ts match {
+        case Nil                      => false
+        case (_: Exists) :: _         => true
+        case ForAll(_, in) :: rest    => loop(in :: rest)
+        case TyApply(on, arg) :: rest => loop(on :: arg :: rest)
+        case (_: Leaf) :: rest        => loop(rest)
+      }
+
+    loop(t :: Nil)
+  }
+
   def quantVars(t: Type): List[(Var.Bound, Kind)] = {
     val (fa, ex, _) = splitQuantifiers(t)
     fa ::: ex
@@ -1311,6 +1328,27 @@ object Type {
     * compatibility checks, but it does not validate solved substitutions
     * (`Instantiation.subs`) against constructor kinds. That validation needs a
     * full kind environment and happens in inference (`Infer.validateSubs`).
+    *
+    * The match is exact: it finds an instantiation only when one makes `from`
+    * and `to` the same type, up to the names of the binders nested in them.
+    * It solves only the outer quantifiers it is given, the foralls of the left
+    * side (`vars`) and the existentials of the right (`toVars`), and it does
+    * not unpack, pack, skolemize or instantiate a nested one: a nested exists
+    * is compared whole, and a nested forall is matched binder for binder. So
+    * where the two sides are related by subsumption but are not equal, as
+    * `(Int, Int -> Int)` is to `exists a. (a, a -> Int)`, it finds nothing.
+    *
+    * Inference uses it where an exact match is enough: subsumption between a
+    * forall and an existential (`Infer.subsInstantiate`), an application's
+    * result type against the type it is checked against
+    * (`Infer.checkApplyDom`), and an application's parameter types against
+    * its argument types (`Infer.applyViaInst`). The last is the guessing half
+    * of Quick Look (Serrano, Hage, Peyton Jones and Vytiniotis, "A Quick Look
+    * at Impredicativity", ICFP 2020, https://doi.org/10.1145/3408971), with
+    * the result trusted instead of checked, so its soundness rests on this
+    * matcher. `Infer.quickLookApply` guesses the same way, more loosely, and
+    * checks every argument against its guess, so a wrong guess there can only
+    * cause a rejection.
     */
   def instantiate(
       vars: Map[Var.Bound, Kind],
