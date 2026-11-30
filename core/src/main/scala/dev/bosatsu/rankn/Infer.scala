@@ -395,6 +395,20 @@ object Infer {
       aliases.isEmpty || loop(t :: Nil, Set.empty)
     }
 
+    /** True if unification can solve a meta to t. The meta cases of unifyRho
+      * and unifyTau see t with the alias at its head expanded, and take it
+      * only if that is a tau isTauThroughAliases holds for. With
+      * `type Const[a] = Int` and `type Poly = forall a. a -> a`, a meta can
+      * hold `Const[Poly]`, which is Int at its head, but not
+      * `List[Const[Poly]]`, `Poly`, or `Wrap` for
+      * `type Wrap[a] = forall b. b -> a`.
+      */
+    final def metaCanHold(t: Type): Boolean =
+      normalizeAliasHead(t) match {
+        case Type.Tau(tau) => isTauThroughAliases(tau)
+        case _             => false
+      }
+
     private val kindCache: Type => Either[Region => Error, Kind] =
       Type.kindOf[Region => Error](
         b => { region =>
@@ -3415,10 +3429,16 @@ object Infer {
       * if that is known (see quickLookApply).
       *
       * A guess is worth committing to when the guesses for its type
-      * parameter agree, up to aliases, and the guess has an exists, or has a
-      * forall and is not only a lower bound. A lower bound with a forall can
-      * be too small for the other arguments: in cons(inc, ids), with
-      * inc: Int -> Int and ids: List[forall a. a -> a], committing to
+      * parameter agree, up to aliases, and the guess has an exists, or a
+      * meta can't hold one of them (Env.metaCanHold) and they are not all
+      * lower bounds. The general path would solve the parameter as a meta,
+      * and fail where such a guess is the only choice, as Wrap is for f in
+      * InvF[f] against InvF[Wrap], with `type Wrap[a] = forall b. b -> a`.
+      * That includes a guess that names a quantifier only in an argument an
+      * alias drops: with `type Const[a] = Int`, a meta can't hold
+      * List[Const[Poly]], though it is List[Int]. A lower bound with a
+      * forall can be too small for the other arguments: in cons(inc, ids),
+      * with inc: Int -> Int and ids: List[forall a. a -> a], committing to
       * t := forall a. a -> a would reject inc, and the general path finds
       * t := Int -> Int. A lower bound with an exists is fine, since packing
       * makes the exists a supertype of each of its instances.
@@ -3492,7 +3512,7 @@ object Infer {
                     val gs = primary ::: secondary.filter(agrees)
                     val worthIt =
                       Type.hasExists(norm) ||
-                        (!Type.Tau.isTau(norm) &&
+                        (gs.exists(g1 => !env.metaCanHold(g1.tpe)) &&
                           gs.exists(_.variance != Variance.Covariant))
                     if (rest.forall(agrees) && worthIt) (b, (k, g.tpe)) :: Nil
                     else Nil

@@ -4780,6 +4780,7 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
 (iF: Inv[List[F]]) = Inv([x -> x], _ -> 0)
 (ic: Inv[List[Const[Poly]]]) = Inv([1], _ -> 0)
 (icw: Inv[List[Const[forall a. a -> a]]]) = Inv([1], _ -> 0)
+(icc: Inv[Const[Poly]]) = Inv(1, _ -> 0)
 """
     // Const[Poly] is Int, since Const drops its argument, but the check
     // looks at every argument and expands no alias, so it is rejected, as
@@ -4814,6 +4815,15 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
     parseProgram(prelude + "main = same(ic, ic)\n", "List[Const[Poly]]")
     parseProgram(prelude + "main = use(ip, p2)\n", "Int -> Poly")
     parseProgram(prelude + "main = use(ip, _ -> y -> y)\n", "Int -> Poly")
+
+    // A quick look commits to a guess no meta can hold, and Const[Poly]
+    // names Poly though it is Int (see Infer.Env.metaCanHold). So
+    // ic guesses t := List[Const[Poly]], and [1] checks against it.
+    // applyViaInst can't take this, since a list literal is not simple.
+    // With icc, the alias at the guess's head expands to Int, which a meta
+    // can hold, so the general path solves t := Int, as before.
+    parseProgram(prelude + "main = use(ic, [1])\n", "List[Const[Poly]]")
+    parseProgram(prelude + "main = use(icc, (x -> x)(1))\n", "Int")
 
     // too monomorphic for Int -> Poly, so these are type errors
     assertTypeErrorsOnly(
@@ -4861,6 +4871,9 @@ def sameF[f: * -> *](i: InvF[f], _: InvF[f]) -> f[Int]:
   match i:
     case InvF(g, _): g
 def get_sameF[f: * -> *](_: Int) -> ((InvF[f], InvF[f]) -> f[Int]): sameF
+def useF[f: * -> *](i: InvF[f], g: f[Int]) -> f[Int]:
+  match i:
+    case InvF(_, _): g
 external def mk[g: * -> *](i: InvF[g], f: Int -> Int) -> Inv[g[Poly0]]
 (iw: InvF[Wrap]) = InvF(_ -> 1, _ -> 0)
 (ik: InvF[K[Poly0]]) = InvF(1, _ -> 0)
@@ -4878,6 +4891,11 @@ external def mk[g: * -> *](i: InvF[g], f: Int -> Int) -> Inv[g[Poly0]]
         parseProgram(prelude + s"main = sameF($i, $i)\n", tpe)
         parseProgram(prelude + s"main = $annotatedHead($i, $i)\n", tpe)
     }
+
+    // A lambda is not simple, so applyViaInst can't take this, and a quick
+    // look reads f := Wrap off iw's type. No meta can hold Wrap, so the
+    // quick look commits to it and checks the lambda against Wrap[Int].
+    parseProgram(prelude + "main = useF(iw, _ -> 1)\n", "forall a. a -> Int")
 
     // mk(ic, x -> x) is an Inv[?g[Poly0]], with ?g solved to Const from ic.
     // ?g[Poly0] names Poly0, so it is no meta's solution, though it is Int.
