@@ -4751,10 +4751,10 @@ main = [p]
     "a meta is never solved to a type that names an alias of a quantified type"
   ) {
     // Inv's parameter is invariant, so checking ip against Inv[t] unifies t
-    // with Int -> Poly. That is a tau as written, but not once Poly is
-    // expanded, so a meta can't hold it, as it can't hold
-    // Int -> (forall a. a -> a) (see Infer.Env.expandsToTau). An alias of an
-    // exists is the same. get_same(1) is not a name, so no quick look
+    // with Int -> Poly. That is a tau as written, but Poly is an alias of a
+    // forall, so a meta can't hold it, as it can't hold
+    // Int -> (forall a. a -> a) (see Infer.Env.isTauThroughAliases). An alias
+    // of an exists is the same. get_same(1) is not a name, so no quick look
     // guesses t, and each application is rejected whichever way its type is
     // spelled. Before #2571, the alias spellings solved t to Int -> Poly and
     // Int -> Hidden.
@@ -4771,6 +4771,7 @@ def same(i: Inv[t], _: Inv[t]) -> t:
   match i:
     case Inv(g, _): g
 def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
+def pack(i: Inv[a]) -> exists b. Inv[b]: i
 (p2: Int -> Poly) = _ -> x -> x
 (ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
 (ipw: Inv[Int -> (forall a. a -> a)]) = Inv(p2, _ -> 0)
@@ -4778,21 +4779,39 @@ def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
 (ihw: Inv[Int -> (exists a. (a, a -> Int))]) = Inv(_ -> (1, x -> x), _ -> 0)
 (iF: Inv[List[F]]) = Inv([x -> x], _ -> 0)
 (ic: Inv[List[Const[Poly]]]) = Inv([1], _ -> 0)
+(icw: Inv[List[Const[forall a. a -> a]]]) = Inv([1], _ -> 0)
 """
-    List("ip", "ipw", "ih", "ihw").foreach { i =>
+    // Const[Poly] is Int, since Const drops its argument, but the check
+    // looks at every argument and expands no alias, so it is rejected, as
+    // Const[forall a. a -> a] is. Before #2571, Const[Poly] was a meta's
+    // solution.
+    //
+    // Annotating get_same(1) with its type lets each of these read t off the
+    // arguments' types, as for a name (see Infer.applyViaInst and
+    // Infer.quickLookApply), and no meta holds it.
+    val annotatedHead = "(get_same(1): forall t. (Inv[t], Inv[t]) -> t)"
+    List(
+      "ip" -> "Int -> Poly",
+      "ipw" -> "Int -> (forall a. a -> a)",
+      "ih" -> "Int -> Hidden",
+      "ihw" -> "Int -> (exists a. (a, a -> Int))",
+      "ic" -> "List[Const[Poly]]",
+      "icw" -> "List[Const[forall a. a -> a]]"
+    ).foreach { case (i, tpe) =>
       assertTypeErrorsOnly(prelude + s"main = get_same(1)($i, $i)\n")
+      parseProgram(prelude + s"main = $annotatedHead($i, $i)\n", tpe)
     }
 
-    // An alias whose expansion is a tau can be a meta's solution, which
-    // keeps the alias's spelling. Const[Poly] is Int, since Const ignores
-    // its argument.
+    // An alias of a tau can be a meta's solution, which keeps the alias's
+    // spelling.
     parseProgram(prelude + "main = get_same(1)(iF, iF)\n", "List[F]")
-    parseProgram(prelude + "main = get_same(1)(ic, ic)\n", "List[Const[Poly]]")
 
     // A quick look guesses t := Int -> Poly from ip, as it does for the type
     // written out, and checks each argument against the guess, which
-    // skolemizes Poly.
+    // skolemizes Poly. With ic, the arguments' types match the parameter
+    // types exactly, so applyViaInst gives t := List[Const[Poly]].
     parseProgram(prelude + "main = same(ip, ip)\n", "Int -> Poly")
+    parseProgram(prelude + "main = same(ic, ic)\n", "List[Const[Poly]]")
     parseProgram(prelude + "main = use(ip, p2)\n", "Int -> Poly")
     parseProgram(prelude + "main = use(ip, _ -> y -> y)\n", "Int -> Poly")
 
@@ -4806,15 +4825,21 @@ def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
     // makes no guess from an element, whose parameter type is a bare type
     // parameter, and packing into an existential solves the witness as a
     // meta. The types written out were rejected before #2571 too. An
-    // annotation gives the list its element type.
+    // annotation gives the list its element type, and a function that packs
+    // its argument, as pack does, reads its type parameter off the
+    // argument's type, as same does.
     List("ip", "ipw").foreach { i =>
       assertTypeErrorsOnly(prelude + s"main = [$i]\n")
       assertTypeErrorsOnly(prelude + s"(main: exists a. Inv[a]) = $i\n")
+      parseProgram(
+        prelude + s"(main: List[Inv[Int -> Poly]]) = [$i]\n",
+        "List[Inv[Int -> Poly]]"
+      )
+      parseProgram(
+        prelude + s"(main: exists a. Inv[a]) = pack($i)\n",
+        "exists a. Inv[a]"
+      )
     }
-    parseProgram(
-      prelude + "(main: List[Inv[Int -> Poly]]) = [ip]\n",
-      "List[Inv[Int -> Poly]]"
-    )
   }
 
   test(
@@ -4822,24 +4847,47 @@ def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
   ) {
     // Wrap, given no argument, has kind * -> * and is the type lambda
     // λa. forall b. b -> a, so a meta of that kind can't hold it (see
-    // Infer.Env.expandsToTau). K[Poly0] is λb. b, which can.
+    // Infer.Env.isTauThroughAliases). K[Poly0] is λb. b, but it names
+    // Poly0, so it can't either, as for Const[Poly] at kind *.
     val prelude = """#
 type Wrap[a] = forall b. b -> a
 type K[a, b] = b
+type Const[a] = Int
 type Poly0 = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
 struct InvF[f: * -> *](get: f[Int], put: f[Int] -> Int)
 struct CoF[f](get: f[Int])
 def sameF[f: * -> *](i: InvF[f], _: InvF[f]) -> f[Int]:
   match i:
     case InvF(g, _): g
 def get_sameF[f: * -> *](_: Int) -> ((InvF[f], InvF[f]) -> f[Int]): sameF
+external def mk[g: * -> *](i: InvF[g], f: Int -> Int) -> Inv[g[Poly0]]
 (iw: InvF[Wrap]) = InvF(_ -> 1, _ -> 0)
 (ik: InvF[K[Poly0]]) = InvF(1, _ -> 0)
+(ic: InvF[Const]) = InvF(1, _ -> 0)
 (cw: CoF[Wrap]) = CoF(_ -> 1)
 """
-    // through unifyRho, where an invariant type argument is unified
-    assertTypeErrorsOnly(prelude + "main = get_sameF(1)(iw, iw)\n")
-    parseProgram(prelude + "main = get_sameF(1)(ik, ik)\n", "K[Poly0, Int]")
+    // Through unifyRho, where an invariant type argument is unified. As at
+    // kind *, naming sameF, or annotating get_sameF(1) with its type, lets
+    // applyViaInst read f off the arguments' types instead.
+    val annotatedHead =
+      "(get_sameF(1): forall f: * -> *. (InvF[f], InvF[f]) -> f[Int])"
+    List("iw" -> "forall a. a -> Int", "ik" -> "K[Poly0, Int]").foreach {
+      case (i, tpe) =>
+        assertTypeErrorsOnly(prelude + s"main = get_sameF(1)($i, $i)\n")
+        parseProgram(prelude + s"main = sameF($i, $i)\n", tpe)
+        parseProgram(prelude + s"main = $annotatedHead($i, $i)\n", tpe)
+    }
+
+    // mk(ic, x -> x) is an Inv[?g[Poly0]], with ?g solved to Const from ic.
+    // ?g[Poly0] names Poly0, so it is no meta's solution, though it is Int.
+    // Before #2571, the list was a List[Inv[Const[Poly0]]], and annotated
+    // with that type, it checks.
+    assertTypeErrorsOnly(prelude + "main = [mk(ic, x -> x)]\n")
+    parseProgram(
+      prelude + "(main: List[Inv[Const[Poly0]]]) = [mk(ic, x -> x)]\n",
+      "List[Inv[Const[Poly0]]]"
+    )
 
     // through unifyTau: CoF's kind is inferred as +(* -> *) -> *, so CoF is
     // covariant in f, and subsCheckRho2 compares Wrap, a leaf, with the
@@ -4850,6 +4898,39 @@ def get_sameF[f: * -> *](_: Int) -> ((InvF[f], InvF[f]) -> f[Int]): sameF
       prelude + "(main: List[CoF[Wrap]]) = [cw]\n",
       "List[CoF[Wrap]]"
     )
+  }
+
+  test("a meta's solution is checked without expanding its aliases") {
+    // Each alias squares the size of the one before, so P64[Int] has 2^32
+    // leaves once every alias in it is expanded. Checking t's solution looks
+    // at each alias's body once (see Infer.Env.isTauThroughAliases), so this
+    // is as quick as it was before #2571. t is solved to P64[Int] with only
+    // the alias at its root expanded. This only infers the program:
+    // parseProgram also validates its types, which expands every alias.
+    val program = """#
+type P2[a] = (a, a)
+type P4[a] = P2[P2[a]]
+type P8[a] = P4[P4[a]]
+type P16[a] = P8[P8[a]]
+type P32[a] = P16[P16[a]]
+type P64[a] = P32[P32[a]]
+struct Inv[a](get: a, put: a -> Int)
+def one(i: Inv[t]) -> t:
+  match i:
+    case Inv(g, _): g
+def get_one(_: Int) -> (Inv[t] -> t): one
+external def inv64(i: Int) -> Inv[P64[Int]]
+main = get_one(1)(inv64(1))
+"""
+    val stmts = Parser.unsafeParse(Statement.parser, program)
+    Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+      case Ior.Right(prog) =>
+        val tpe = prog.lets.last._3.getType
+        val half = "P2[P4[P8[P16[P32[Int]]]]]"
+        assert(tpe.sameAs(typeFrom(s"($half, $half)")), tpe.toString)
+      case other =>
+        fail(s"expected a well-typed program, found: $other")
+    }
   }
 
   test("a meta is never solved to an existential type") {
