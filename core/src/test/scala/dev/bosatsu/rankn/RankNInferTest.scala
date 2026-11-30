@@ -4801,6 +4801,20 @@ def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
       prelude + "(h: Int -> Int -> Int) = _ -> y -> y\nmain = use(ip, h)\n"
     )
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
+
+    // These are rejected for the same reason: a list literal's quick look
+    // makes no guess from an element, whose parameter type is a bare type
+    // parameter, and packing into an existential solves the witness as a
+    // meta. The types written out were rejected before #2571 too. An
+    // annotation gives the list its element type.
+    List("ip", "ipw").foreach { i =>
+      assertTypeErrorsOnly(prelude + s"main = [$i]\n")
+      assertTypeErrorsOnly(prelude + s"(main: exists a. Inv[a]) = $i\n")
+    }
+    parseProgram(
+      prelude + "(main: List[Inv[Int -> Poly]]) = [ip]\n",
+      "List[Inv[Int -> Poly]]"
+    )
   }
 
   test(
