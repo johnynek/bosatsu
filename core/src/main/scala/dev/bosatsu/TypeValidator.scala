@@ -1,5 +1,6 @@
 package dev.bosatsu
 
+import cats.Eval
 import cats.data.{Chain, NonEmptyList, Validated, ValidatedNec}
 import dev.bosatsu.rankn._
 import Identifier.Constructor
@@ -34,6 +35,10 @@ object TypeValidator {
     path.reverseIterator.take(2).toList == List("fn", "app")
 
   private case class LoopContext(argTypes: List[Type], recurType: Type)
+
+  private final class ApplicationTypeNames(names: => Set[Type.Var.Bound]) {
+    lazy val mentioned: Set[Type.Var.Bound] = names
+  }
 
   private val typeValidationPass: TypeValidation[Unit] =
     TypeValidation.pass
@@ -708,9 +713,8 @@ object TypeValidator {
         case TypedExpr.Local(_, _, _) | TypedExpr.Global(_, _, _, _) |
             TypedExpr.Literal(_, _, _) =>
           ()
-        case TypedExpr.App(fn, args, _, _) =>
-          checkExpr(fn)
-          args.iterator.foreach(checkExpr)
+        case app @ TypedExpr.App(_, _, _, _) =>
+          TypedExpr.foldAppChildren(app, ())((_, child) => checkExpr(child))
         case TypedExpr.Let(_, expr0, in, _, _) =>
           checkExpr(expr0)
           checkExpr(in)
@@ -1152,7 +1156,21 @@ object TypeValidator {
       packable0: Set[Type.Var.Bound],
       boundKinds: Map[Type.Var.Bound, Kind],
       path: TypeValidation.Path
-  ): TypeValidation[Unit] = {
+  )(using ApplicationTypeNames): TypeValidation[Unit] =
+    validateTypeConnectionsStep(
+      te, locals, globals, env, loopStack, packable0, boundKinds, path
+    ).value
+
+  private def validateTypeConnectionsStep[A](
+      te: TypedExpr[A],
+      locals: Map[Identifier.Bindable, Type],
+      globals: Map[(PackageName, Identifier), Type],
+      env: TypeEnv[Kind.Arg],
+      loopStack: List[LoopContext],
+      packable0: Set[Type.Var.Bound],
+      boundKinds: Map[Type.Var.Bound, Kind],
+      path: TypeValidation.Path
+  )(using appNames: ApplicationTypeNames): Eval[TypeValidation[Unit]] = {
     val (teForalls, teExists, _) = Type.splitQuantifiers(te.getType)
     val inScopeKinds = boundKinds ++ teForalls.iterator ++ teExists.iterator
     // a name te's own type binds is no longer the one an enclosing Generic
@@ -1162,7 +1180,7 @@ object TypeValidator {
     val kindOf = kindOfForValidation(env, inScopeKinds)
     val normalizeType = normalizeTypeForValidation(env)
     // All checks are directional: left side widens into right side.
-    te match {
+    val checked = te match {
       case TypedExpr.Generic(quant, in) =>
         val quantKinds = quant.vars.iterator.toMap
         val expected =
@@ -1322,8 +1340,10 @@ object TypeValidator {
             val avoid = accKinds.keySet ++ inScopeKinds.keySet
             val quantUnshadowed = Type
               .quantify(foralls0, exists0, rho0) match {
-              case fa: Type.ForAll => fa.unshadow(avoid)
-              case ex: Type.Exists => ex.unshadow(avoid)
+              case fa: Type.ForAll =>
+                fa.unshadowAvoiding(avoid, appNames.mentioned)
+              case ex: Type.Exists =>
+                ex.unshadowAvoiding(avoid, appNames.mentioned)
               case tpe             => tpe
             }
             val (foralls, exists, rho) = Type.splitQuantifiers(quantUnshadowed)
@@ -1383,38 +1403,45 @@ object TypeValidator {
               }
           }
 
-        val appKinds =
-          inScopeKinds ++ appDecomposition.fold(_ => Map.empty, _._3)
+        val appBoundKinds = appDecomposition.fold(_ => Map.empty, _._3)
+        val appKinds = inScopeKinds ++ appBoundKinds
+        // Fresh application variables are needed to check this call, but a
+        // descendant cannot refer to a name absent from the typed tree and
+        // its bindings. Carrying those variables along the spine makes each
+        // constructor validate against a larger set of irrelevant kinds.
+        val childKinds = inScopeKinds ++ appBoundKinds.iterator.filter {
+          case (name, _) => appNames.mentioned(name)
+        }
 
         // here we check children recursively. This does not propagate solve
         // substitutions upward; it validates each subtree against its own
         // annotated type. P1/P2/P3 below then check the application-specific
         // relation between fn/arg/result boundary types at this node.
-        val childChecks = (
-          validateTypeConnections(
-            fn,
-            locals,
-            globals,
-            env,
-            loopStack,
-            packable,
-            inScopeKinds,
-            path / "app" / "fn"
-          ) :: args.toList.zipWithIndex.map { case (arg, idx) =>
-            validateTypeConnections(
+        // Each application contributes its own kind scope and diagnostic
+        // path. Defer the child checks so all of those scopes stay intact
+        // as Eval walks a long application spine.
+        val fnCheck = Eval.defer {
+          validateTypeConnectionsStep(
+            fn, locals, globals, env, loopStack, packable,
+            inScopeKinds, path / "app" / "fn"
+          )
+        }
+        val childChecks = args.toList.zipWithIndex.foldLeft(fnCheck) {
+          case (checks, (arg, idx)) =>
+            val argCheck = Eval.defer(validateTypeConnectionsStep(
               arg,
               locals,
               globals,
               env,
               loopStack,
               packable,
-              appKinds,
+              childKinds,
               path / "app" / s"arg[$idx]"
-            )
-          }
-        ).sequence_
+            ))
+            (checks, argCheck).mapN(_ *> _)
+        }
 
-        val appTypeChecks = appDecomposition match {
+        def appTypeChecks: TypeValidation[Unit] = appDecomposition match {
           case Left(message) =>
             typeValidationFail(path, message)
           case Right((expectedArgTypes0, expectedResult0, appBoundKinds)) =>
@@ -1549,7 +1576,7 @@ object TypeValidator {
             }
         }
 
-        (childChecks :: appTypeChecks :: Nil).sequence_
+        return childChecks.map(_ *> appTypeChecks)
 
       case TypedExpr.Let(arg, expr, in, rec, _) =>
         val exprLocals =
@@ -1839,6 +1866,7 @@ object TypeValidator {
 
         (argCheck :: branchChecks).sequence_
     }
+    Eval.now(checked)
   }
 
   private def validateLetList[A](
@@ -1849,8 +1877,11 @@ object TypeValidator {
       stage: String
   ): TypeValidation[Unit] = {
     val localNames = lets.iterator.map { case (n, _, te) => (n, te.getType) }.toMap
+    lazy val bindingNames =
+      Type.freeBoundTyVars((localNames.valuesIterator ++ globalValues.valuesIterator).toList)
 
     lets.map { case (name, _, te) =>
+      given ApplicationTypeNames = new ApplicationTypeNames(te.allBound.toSet ++ bindingNames)
       val path = Chain.one(stage) / pack.asString / name.sourceCodeRepr
       (
         validateTypedExprInvariants(te, path) ::
@@ -1915,6 +1946,11 @@ object TypeValidator {
         ((p, n), t)
       }.toMap
 
+    given ApplicationTypeNames = new ApplicationTypeNames(
+      te.allBound.toSet ++ Type.freeBoundTyVars(
+        names.valuesIterator.toList ::: globalValuesFromTypeEnv(env).valuesIterator.toList
+      )
+    )
     val path = Chain.one("typed-expr")
     (
       validateTypedExprInvariants(te, path) ::

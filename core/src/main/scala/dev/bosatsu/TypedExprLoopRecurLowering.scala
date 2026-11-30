@@ -56,14 +56,10 @@ object TypedExprLoopRecurLowering {
             rewriteTailCalls(name, _, tailPos = false, canRecur)
           )
         Recur(args1, tpe, tag)
-      case app @ App(fn, args, tpe, tag) =>
-        val fn1 = rewriteTailCalls(name, fn, tailPos = false, canRecur)
-        val args1 =
-          ListUtil.mapConserveNel(args)(
-            rewriteTailCalls(name, _, tailPos = false, canRecur)
-          )
-        if ((fn1 eq fn) && (args1 eq args)) app
-        else App(fn1, args1, tpe, tag)
+      case app @ App(_, _, _, _) =>
+        TypedExpr.mapAppChildren(app)(
+          rewriteTailCalls(name, _, tailPos = false, canRecur)
+        )
       case let @ Let(arg, ex, in, rec, tag) =>
         if (arg == name) {
           if (rec.isRecursive) {
@@ -139,8 +135,8 @@ object TypedExprLoopRecurLowering {
         hasOuterRecur(in, inNestedLoop)
       case AnnotatedLambda(_, in, _) =>
         hasOuterRecur(in, inNestedLoop)
-      case App(fn, appArgs, _, _) =>
-        hasOuterRecur(fn, inNestedLoop) || appArgs.exists(
+      case app @ App(_, _, _, _) =>
+        TypedExpr.appChildrenExist(app)(
           hasOuterRecur(_, inNestedLoop)
         )
       case Let(_, expr, in, _, _) =>
@@ -468,16 +464,53 @@ object TypedExprLoopRecurLowering {
                     .fromList(expandedGroups)
                     .flatMap(rewriteToHelper(_, tpe, tag, canRecur))
               case None =>
-                map2(
-                  recur(fn, canRecur),
-                  args.traverse(recur(_, canRecur))
-                ) { case (fn1, args1) =>
-                  val changed = fn1.changed || args1.exists(_.changed)
-                  val sawSelf = fn1.sawSelfRef || args1.exists(_.sawSelfRef)
-                  val expr1 =
-                    if (changed) App(fn1.expr, args1.map(_.expr), tpe, tag)
-                    else app
-                  RewriteResult(expr1, changed, sawSelf)
+                // Leave possible self-calls and eta expansions intact so recur
+                // can check their full application groups at the spine boundary.
+                val spine = flattenApp2[A](app, callee => {
+                  val (head, _) = unapplyApp(callee, Nil)
+                  stripTypeWrappers(head) match {
+                    case Local(n, _, _)           => !canRecur || n != fnName
+                    case AnnotatedLambda(_, _, _) => false
+                    case _                        => true
+                  }
+                })
+                spine match {
+                  case Some((steps, last)) =>
+                    val rewritten = steps.traverse { step =>
+                      map2(recur(step.fn, canRecur), recur(step.arg, canRecur)) {
+                        (fn1, arg1) => (fn1, arg1)
+                      }
+                    }
+                    map2(rewritten, recur(last, canRecur)) { (steps1, last1) =>
+                      val changed = last1.changed || steps1.exists {
+                        case (fn1, arg1) => fn1.changed || arg1.changed
+                      }
+                      val sawSelf = last1.sawSelfRef || steps1.exists {
+                        case (fn1, arg1) => fn1.sawSelfRef || arg1.sawSelfRef
+                      }
+                      val expr1 =
+                        if (!changed) app
+                        else {
+                          val rebuilt = steps.zip(steps1).map {
+                            case (step, (fn1, arg1)) =>
+                              step.copy(fn = fn1.expr, arg = arg1.expr)
+                          }
+                          rebuildApp2(rebuilt, last1.expr)
+                        }
+                      RewriteResult(expr1, changed, sawSelf)
+                    }
+                  case None =>
+                    map2(
+                      recur(fn, canRecur),
+                      args.traverse(recur(_, canRecur))
+                    ) { (fn1, args1) =>
+                      val changed = fn1.changed || args1.exists(_.changed)
+                      val sawSelf = fn1.sawSelfRef || args1.exists(_.sawSelfRef)
+                      val expr1 =
+                        if (changed) App(fn1.expr, args1.map(_.expr), tpe, tag)
+                        else app
+                      RewriteResult(expr1, changed, sawSelf)
+                    }
                 }
             }
           }
@@ -624,16 +657,22 @@ object TypedExprLoopRecurLowering {
           // Type-level stability is checked on self-call heads at App sites.
           val canRecurBody = canRecur && !args.exists(_._1 == fnName)
           loop(body, canRecurBody, expectedVarsInScope, expectedVarsShadowed)
-        case App(fn, args, _, _) =>
-          val selfHeadTypeStable =
-            if (isSelfHead(fn, canRecur))
-              !expectedVarsShadowed && fn.getType.sameAs(expectedFnType)
-            else true
-          selfHeadTypeStable &&
-            loop(fn, canRecur, expectedVarsInScope, expectedVarsShadowed) &&
-            args.forall(
-              loop(_, canRecur, expectedVarsInScope, expectedVarsShadowed)
-            )
+        case app @ App(fn, args, _, _) =>
+          def valid(child: TypedExpr[A]): Boolean =
+            loop(child, canRecur, expectedVarsInScope, expectedVarsShadowed)
+
+          def validFn(fn: TypedExpr[A]): Boolean =
+            (!isSelfHead(fn, canRecur) ||
+              (!expectedVarsShadowed && fn.getType.sameAs(expectedFnType))) &&
+            valid(fn)
+
+          TypedExpr.flattenApp2(app) match {
+            case Some((steps, last)) =>
+              steps.forall(step => validFn(step.fn) && valid(step.arg)) &&
+              valid(last)
+            case None =>
+              validFn(fn) && args.forall(valid)
+          }
         case Let(arg, ex, in, rec, _) =>
           if (arg == fnName) {
             if (rec.isRecursive)
@@ -876,11 +915,8 @@ object TypedExprLoopRecurLowering {
         val body1 = lowerExpr(body)
         if (body1 eq body) lam
         else AnnotatedLambda(args, body1, tag)
-      case app @ App(fn, args, tpe, tag) =>
-        val fn1 = lowerExpr(fn)
-        val args1 = ListUtil.mapConserveNel(args)(lowerExpr(_))
-        if ((fn1 eq fn) && (args1 eq args)) app
-        else App(fn1, args1, tpe, tag)
+      case app @ App(_, _, _, _) =>
+        TypedExpr.mapAppChildren(app)(lowerExpr(_))
       case let @ Let(arg, expr, in, rec, tag) =>
         val expr1 = lowerExpr(expr)
         val expr2 =

@@ -144,10 +144,10 @@ object ShadowedBindingTypeCheck {
       case TypedExpr.Local(_, _, _) | TypedExpr.Global(_, _, _, _) |
           TypedExpr.Literal(_, _, _) =>
         unitValid
-      case TypedExpr.App(fn, args, _, _) =>
-        checkExpr(fn, env, tctx, regionOf) *> args.traverse_(
-          checkExpr(_, env, tctx, regionOf)
-        )
+      case app @ TypedExpr.App(_, _, _, _) =>
+        TypedExpr.foldAppChildren(app, unitValid) { (acc, child) =>
+          acc *> checkExpr(child, env, tctx, regionOf)
+        }
       case TypedExpr.Let(arg, rhs, body, recursive, tag) =>
         val tpe = rhs.getType
         val current = BoundInfo(

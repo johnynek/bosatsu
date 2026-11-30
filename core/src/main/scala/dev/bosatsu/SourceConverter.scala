@@ -981,23 +981,20 @@ final class SourceConverter(
               }
 
             val pn = PackageName.PredefName
-            def mkC(c: String): Expr[Declaration] =
-              Expr.Global(pn, Identifier.Constructor(c), l)
-            def mkN(c: String): Expr[Declaration] =
-              Expr.Global(pn, Identifier.Name(c), l)
-
-            val Empty: Expr[Declaration] = mkC("EmptyList")
+            val Empty: Expr[Declaration] = Expr.Global(pn, PredefNames.EmptyList, l)
+            val consFn = Expr.Global[Declaration](pn, PredefNames.NonEmptyList, l)
+            val concatFn = Expr.Global[Declaration](pn, PredefNames.concat, l)
             def cons(
                 head: Expr[Declaration],
                 tail: Expr[Declaration]
             ): Expr[Declaration] =
-              Expr.buildApp(mkC("NonEmptyList"), head :: tail :: Nil, l)
+              Expr.buildApp(consFn, head :: tail :: Nil, l)
 
             def concat(
                 headList: Expr[Declaration],
                 tail: Expr[Declaration]
             ): Expr[Declaration] =
-              Expr.buildApp(mkN("concat"), headList :: tail :: Nil, l)
+              Expr.buildApp(concatFn, headList :: tail :: Nil, l)
 
             revDecs.map(_.foldLeft(Empty) {
               case (tail, SpliceOrItem.Item(i)) =>

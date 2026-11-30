@@ -291,31 +291,28 @@ object PythonGen {
     )(fn: List[Expression] => Env[ValueLike]): Env[ValueLike] = {
       def loop(
           cs: List[ValueLike],
-          setup: List[Statement],
+          setup: Statement,
           args: List[Expression]
       ): Env[ValueLike] =
         cs match {
           case Nil =>
             val res = fn(args.reverse)
-            NonEmptyList.fromList(setup) match {
-              case None      => res
-              case Some(nel) =>
-                val stmts = nel.reverse
-                val stmt = Code.block(stmts.head, stmts.tail*)
-                res.map(stmt.withValue(_))
+            setup match {
+              case Code.Pass => res
+              case _         => res.map(setup.withValue(_))
             }
           case (e: Expression) :: t            => loop(t, setup, e :: args)
           case (ifelse @ IfElse(_, _)) :: tail =>
             // we allocate a result and assign
             // the result on each value
             Env.newAssignableVar.flatMap { v =>
-              loop(tail, (v := ifelse) :: setup, v :: args)
+              loop(tail, setup :+ (v := ifelse), v :: args)
             }
           case WithValue(decl, v) :: tail =>
-            loop(v :: tail, decl :: setup, args)
+            loop(v :: tail, setup :+ decl, args)
         }
 
-      loop(cs, Nil, Nil)
+      loop(cs, Code.Pass, Nil)
     }
 
     def onLasts(cs: List[ValueLike])(
@@ -4008,6 +4005,30 @@ object PythonGen {
                 inF.map((bi := vE).withValue(_))
               }
         }
+      private def applyExpr(
+          fn: Expr[K],
+          args: NonEmptyList[Env[ValueLike]],
+          slotName: Option[Code.Ident],
+          inlineSlots: InlineSlots
+      ): Env[ValueLike] =
+        fn match {
+          case PredefExternal((external, _)) =>
+            args.toList.sequence.flatMap(external)
+          case cons: ConsExpr =>
+            args.sequence.flatMap(values => makeCons(cons, values.toList))
+          case _ =>
+            (loop(fn, slotName, inlineSlots), args.sequence).flatMapN {
+              (fnValue, argValues) =>
+                Env.onLasts(fnValue :: argValues.toList) {
+                  case callee :: arguments => Code.Apply(callee, arguments)
+                  case Nil =>
+                    // $COVERAGE-OFF$
+                    sys.error("expected a function and its arguments")
+                    // $COVERAGE-ON$
+                }
+            }
+        }
+
       def loop(
           expr: Expr[K],
           slotName: Option[Code.Ident],
@@ -4117,29 +4138,19 @@ object PythonGen {
                   // $COVERAGE-ON$
                 }
             }
-          case App(PredefExternal((fn, _)), args) =>
-            args.toList
-              .traverse(loop(_, slotName, inlineSlots))
-              .flatMap(fn)
-          case App(cons: ConsExpr, args) =>
-            args.traverse(loop(_, slotName, inlineSlots)).flatMap { pxs =>
-              makeCons(cons, pxs.toList)
+          case app @ App(fn, args) =>
+            def lower(arg: Expr[K]): Env[ValueLike] =
+              loop(arg, slotName, inlineSlots)
+
+            Matchless.flattenApp2(app) match {
+              case Some((steps, last)) =>
+                val steps1 = steps.map { case (callee, arg) => (callee, lower(arg)) }
+                steps1.toList.foldRight(lower(last)) { case ((callee, arg), tail) =>
+                  applyExpr(callee, NonEmptyList.of(arg, tail), slotName, inlineSlots)
+                }
+              case None =>
+                applyExpr(fn, args.map(lower), slotName, inlineSlots)
             }
-          case App(expr, args) =>
-            (
-              loop(expr, slotName, inlineSlots),
-              args.traverse(loop(_, slotName, inlineSlots))
-            ).mapN { (fn, args) =>
-              Env.onLasts(fn :: args.toList) {
-                case fn :: args => Code.Apply(fn, args)
-                case other      =>
-                  // $COVERAGE-OFF$
-                  throw new IllegalStateException(
-                    s"got $other, expected to match $expr"
-                  )
-                // $COVERAGE-ON$
-              }
-            }.flatten
           case Let(localOrBind, fn: Lambda[?], in) =>
             localOrBind match {
               case Right(b) if fn.captures.isEmpty =>

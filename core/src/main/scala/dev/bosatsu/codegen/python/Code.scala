@@ -1,7 +1,7 @@
 package dev.bosatsu.codegen.python
 
 import cats.Eq
-import cats.data.{Chain, NonEmptyList}
+import cats.data.{Chain, NonEmptyChain, NonEmptyList}
 import java.math.BigInteger
 import dev.bosatsu.{Lit, PredefImpl}
 import org.typelevel.paiges.Doc
@@ -95,27 +95,11 @@ object Code {
   }
 
   sealed abstract class Statement extends Code derives CanEqual {
-    def statements: NonEmptyList[Statement] =
-      this match {
-        case Block(ss) => ss
-        case notBlock  => NonEmptyList.one(notBlock)
-      }
-
     def +:(stmt: Statement): Statement =
-      stmt match {
-        case Pass => this
-        case _    =>
-          if (this == Pass) stmt
-          else Block(stmt :: statements)
-      }
+      Block.combine(stmt, this)
 
     def :+(stmt: Statement): Statement =
-      stmt match {
-        case Pass => this
-        case _    =>
-          if (this == Pass) stmt
-          else Block(statements ::: stmt.statements)
-      }
+      Block.combine(this, stmt)
 
     def withValue(vl: ValueLike): ValueLike =
       this match {
@@ -332,7 +316,7 @@ object Code {
         Doc.intercalate(Doc.hardLine, i1 :: i2) + el
 
       case Block(stmts) =>
-        Doc.intercalate(Doc.hardLine, stmts.map(toDoc).toList)
+        Doc.intercalate(Doc.hardLine, stmts.iterator.map(toDoc).toList)
 
       case Def(nm, args, body) =>
         defDoc + Doc.space + Doc.text(nm.name) +
@@ -836,7 +820,21 @@ object Code {
       extendList: List[Expression],
       body: Statement
   ) extends Statement
-  case class Block(stmts: NonEmptyList[Statement]) extends Statement
+  final case class Block private (stmts: NonEmptyChain[Statement])
+      extends Statement
+  object Block {
+    // A block contains only immediate statements. Chain concatenation lets
+    // codegen combine setup blocks without scanning their statements again.
+    def combine(first: Statement, last: Statement): Statement =
+      (first, last) match {
+        case (Pass, _)                => last
+        case (_, Pass)                => first
+        case (Block(lhs), Block(rhs)) => Block(lhs ++ rhs)
+        case (Block(lhs), _)          => Block(lhs :+ last)
+        case (_, Block(rhs))          => Block(first +: rhs)
+        case _                        => Block(NonEmptyChain.of(first, last))
+      }
+  }
   case class IfStatement(
       conds: NonEmptyList[(Expression, Statement)],
       elseCond: Option[Statement]
@@ -930,22 +928,15 @@ object Code {
   def flatten(s: Statement): List[Statement] =
     s match {
       case Pass         => Nil
-      case Block(stmts) => stmts.toList.flatMap(flatten)
+      case Block(stmts) => stmts.toChain.toList
       case single       => single :: Nil
     }
 
   def block(stmt: Statement, rest: Statement*): Statement =
-    blockFromList(stmt :: rest.toList)
+    rest.foldLeft(stmt)(Block.combine)
 
-  def blockFromList(list: List[Statement]): Statement = {
-    val all = list.flatMap(flatten)
-    all match {
-      case Nil          => Pass
-      case one :: Nil   => one
-      case head :: tail =>
-        Block(NonEmptyList(head, tail))
-    }
-  }
+  def blockFromList(list: List[Statement]): Statement =
+    list.foldLeft[Statement](Pass)(Block.combine)
 
   // just for better type inference
   def pass: Statement = Pass
@@ -1003,12 +994,10 @@ object Code {
             case Assign(ident: Ident, ex0) :: tail
                 if inlinable(ident, ex0, expr) =>
               simplifyStack(substitute(Map(ident -> ex0), expr), tail)
-            case Block(items) :: tail =>
-              simplifyStack(expr, items.toList reverse_::: tail)
             case _ =>
               blockFromList((Return(expr) :: stmts).reverse)
           }
-        stmts.toList.reverse match {
+        stmts.toChain.reverseIterator.toList match {
           case Return(expr) :: tail => simplifyStack(expr, tail)
           case _                    => stmt
         }
@@ -1154,7 +1143,7 @@ object Code {
       case While(cond, body) =>
         (freeIdents(cond) -- bound) ++ freeIdentsInStatement(body, bound)
       case Block(stmts) =>
-        stmts.toList.foldLeft(Set.empty[Ident]) { (acc, st) =>
+        stmts.foldLeft(Set.empty[Ident]) { (acc, st) =>
           acc ++ freeIdentsInStatement(st, bound)
         }
       case Def(name, args, body) =>
@@ -1180,7 +1169,7 @@ object Code {
       case Return(_) | Call(_) | Pass | Import(_, _) =>
         Set.empty
       case Block(stmts) =>
-        stmts.toList.foldLeft(Set.empty[Ident])(_ ++ assignedIdents(_))
+        stmts.foldLeft(Set.empty[Ident])(_ ++ assignedIdents(_))
       case IfStatement(conds, elseCond) =>
         val condsAssigned =
           conds.foldLeft(Set.empty[Ident]) { case (acc, (_, s)) =>
@@ -1255,7 +1244,7 @@ object Code {
           val bodyStmt = opt.getOrElse(Pass)
           (Some(While(cond, bodyStmt)), loopLiveOut, ch)
         case Block(items) =>
-          val (opt, liveIn, ch) = optimizeBlockOnce(items.toList, liveOut)
+          val (opt, liveIn, ch) = optimizeBlockOnce(items.toChain.toList, liveOut)
           (Some(blockFromList(opt)), liveIn, ch)
         case Def(name, args, body) =>
           val (bodyOpt, _, ch) = optStmt(body, Set.empty)

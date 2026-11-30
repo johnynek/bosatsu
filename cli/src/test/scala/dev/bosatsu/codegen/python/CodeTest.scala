@@ -172,7 +172,9 @@ class CodeTest extends munit.ScalaCheckSuite {
           body <- recStmt
         } yield Code.ClassDef(nm, ex, body)
 
-      val genBlock = genNel(5, recStmt).map(Code.Block(_))
+      val genBlock = genNel(5, recStmt).map { stmts =>
+        Code.blockFromList(stmts.toList)
+      }
       val genRet = recVL.map(Code.toReturn(_))
       val genAlways = recVL.map(Code.always(_))
       val genAssign =
@@ -481,14 +483,14 @@ else:
       def passCount(s: Statement): Int =
         s match {
           case Pass     => 1
-          case Block(s) => s.toList.map(passCount).sum
+          case Block(s) => s.iterator.map(passCount).sum
           case _        => 0
         }
 
       def notPassCount(s: Statement): Int =
         s match {
           case Pass     => 0
-          case Block(s) => s.toList.map(notPassCount).sum
+          case Block(s) => s.iterator.map(notPassCount).sum
           case _        => 1
         }
 
@@ -500,6 +502,19 @@ else:
         }
         assertEquals(notPassCount(h), 0)
       }
+    }
+  }
+
+  test("combining blocks keeps their immediate statements flat and ordered") {
+    import Code.*
+
+    val statements = (1 to 6).toList.map(index => Assign(Ident("x"), fromInt(index)))
+    val (first, last) = statements.splitAt(3)
+    val lhs = blockFromList(Pass :: first)
+    val rhs = blockFromList(last :+ Pass)
+    List(lhs :+ rhs, lhs +: rhs, block(lhs, Pass, rhs)).foreach {
+      case Block(items) => assertEquals(items.toChain.toList, statements)
+      case other        => fail(s"expected a block, got $other")
     }
   }
 

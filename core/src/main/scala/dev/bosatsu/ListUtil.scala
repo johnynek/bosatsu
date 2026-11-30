@@ -3,17 +3,6 @@ package dev.bosatsu
 import cats.data.NonEmptyList
 
 private[bosatsu] object ListUtil {
-  // filter b from a pretty short lst but try to conserve lst if possible
-  def filterNot[A](lst: List[A])(b: A => Boolean): List[A] =
-    lst match {
-      case Nil       => lst
-      case h :: tail =>
-        val t1 = filterNot(tail)(b)
-        if (b(h)) t1
-        else if (t1 eq tail) lst
-        else (h :: t1) // we only allocate here
-    }
-
   def greedyGroup[A, G](
       list: NonEmptyList[A]
   )(one: A => G)(combine: (G, A) => Option[G]): NonEmptyList[G] = {

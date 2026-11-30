@@ -235,7 +235,7 @@ sealed abstract class TypedExpr[+T] { self: Product =>
         Nil
       case AnnotatedLambda(args, res, _) =>
         val nameSet = args.toList.iterator.map(_._1).toSet
-        ListUtil.filterNot(res.freeVarsDup)(nameSet)
+        res.freeVarsDup.filterNot(nameSet)
       case app @ App(fn, args, _, _) =>
         TypedExpr.flattenApp2(app) match {
           case Some((steps, last)) =>
@@ -251,21 +251,21 @@ sealed abstract class TypedExpr[+T] { self: Product =>
         }
       case Let(arg, argE, in, RecursionKind.Recursive, _) =>
         val argFree0 = argE.freeVarsDup
-        val argFree = ListUtil.filterNot(argFree0)(_ == arg)
-        argFree ::: (ListUtil.filterNot(in.freeVarsDup)(_ == arg))
+        val argFree = argFree0.filterNot(_ == arg)
+        argFree ::: (in.freeVarsDup.filterNot(_ == arg))
       case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
         val (lets, tail) = TypedExpr.flattenLets(let)
         val rev = lets.reverseIterator
         var acc = tail.freeVarsDup
         while (rev.hasNext) {
           val (arg, rhs, _) = rev.next()
-          acc = rhs.freeVarsDup ::: ListUtil.filterNot(acc)(_ == arg)
+          acc = rhs.freeVarsDup ::: acc.filterNot(_ == arg)
         }
         acc
       case Loop(args, body, _) =>
         val argsSet = args.iterator.map(_._1).toSet
         val argsFree = args.foldMap(_._2.freeVarsDup)
-        argsFree ::: ListUtil.filterNot(body.freeVarsDup)(argsSet)
+        argsFree ::: body.freeVarsDup.filterNot(argsSet)
       case Recur(args, _, _) =>
         args.reduceMap(_.freeVarsDup)
       case Literal(_, _, _) =>
@@ -278,21 +278,21 @@ sealed abstract class TypedExpr[+T] { self: Product =>
           val bodyBinds = branch.allBindings.toSet
           branch.guardNode match {
             case None =>
-              ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              branch.expr.freeVarsDup.filterNot(bodyBinds)
             case Some(BoolGuard(guardExpr)) =>
-              val guardFree = ListUtil.filterNot(guardExpr.freeVarsDup)(outerBinds)
-              val bodyFree = ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              val guardFree = guardExpr.freeVarsDup.filterNot(outerBinds)
+              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
               guardFree ::: bodyFree
             case Some(MatchGuard(argExpr, pattern, guardOpt)) =>
               val innerBinds = pattern.names.toSet
-              val argExprFree = ListUtil.filterNot(argExpr.freeVarsDup)(outerBinds)
+              val argExprFree = argExpr.freeVarsDup.filterNot(outerBinds)
               val innerGuardFree =
                 guardOpt.fold(Nil: List[Bindable]) { innerGuard =>
-                  ListUtil.filterNot(innerGuard.freeVarsDup)(
+                  innerGuard.freeVarsDup.filterNot(
                     outerBinds | innerBinds
                   )
                 }
-              val bodyFree = ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
               argExprFree ::: innerGuardFree ::: bodyFree
           }
         }
@@ -522,6 +522,22 @@ object TypedExpr {
           )
         }
 
+      // Compare the common spine directly so unequal lengths never require
+      // flattening the same suffix multiple times.
+      @annotation.tailrec
+      private def eqBinarySpine(left: TypedExpr[A], right: TypedExpr[A]): Boolean =
+        (left, right) match {
+          case (
+                App(lf, NonEmptyList(la, lt :: Nil), lr, ltag),
+                App(rf, NonEmptyList(ra, rt :: Nil), rr, rtag)
+              ) =>
+            if (eqType(lr, rr) && eqA.eqv(ltag, rtag) && loop(lf, rf) && loop(la, ra))
+              eqBinarySpine(lt, rt)
+            else false
+          case _ =>
+            loop(left, right)
+        }
+
       private def loop(left: TypedExpr[A], right: TypedExpr[A]): Boolean =
         (left, right) match {
           case (Generic(lq, li), Generic(rq, ri)) =>
@@ -544,29 +560,14 @@ object TypedExpr {
             eqIdentifier(ln, rn) &&
             eqType(lt, rt) &&
             eqA.eqv(ltag, rtag)
-          case (lapp @ App(lf, largs, lres, ltag), rapp @ App(rf, rargs, rres, rtag)) =>
-            if (!eqType(lres, rres) || !eqA.eqv(ltag, rtag)) false
-            else {
-              (flattenApp2(lapp), flattenApp2(rapp)) match {
-                case (Some((lsteps, llast)), Some((rsteps, rlast)))
-                    if lsteps.length == rsteps.length =>
-                  val lit = lsteps.iterator
-                  val rit = rsteps.iterator
-                  var same = true
-                  while (same && lit.hasNext) {
-                    val lstep = lit.next()
-                    val rstep = rit.next()
-                    same =
-                      eqType(lstep.result, rstep.result) &&
-                        eqA.eqv(lstep.tag, rstep.tag) &&
-                        loop(lstep.fn, rstep.fn) &&
-                        loop(lstep.arg, rstep.arg)
-                  }
-                  same && loop(llast, rlast)
-                case _ =>
-                  loop(lf, rf) && eqExprs(largs, rargs)
-              }
-            }
+          case (
+                App(_, NonEmptyList(_, _ :: Nil), _, _),
+                App(_, NonEmptyList(_, _ :: Nil), _, _)
+              ) =>
+            eqBinarySpine(left, right)
+          case (App(lf, largs, lres, ltag), App(rf, rargs, rres, rtag)) =>
+            eqType(lres, rres) && eqA.eqv(ltag, rtag) &&
+            loop(lf, rf) && eqExprs(largs, rargs)
           case (Let(ln, le, lin, lrec, ltag), Let(rn, re, rin, rrec, rtag)) =>
             eqBindable(ln, rn) &&
             loop(le, re) &&
@@ -1361,31 +1362,28 @@ object TypedExpr {
   // into steps [(f0, x0), (f1, x1), ...] and the final `last`.
   def flattenApp2[T](
       root: App[T]
+  ): Option[(NonEmptyList[App2Step[T]], TypedExpr[T])] =
+    flattenApp2[T](root, _ => true)
+
+  def flattenApp2[T](
+      root: App[? <: T],
+      acceptFn: TypedExpr[T] => Boolean
   ): Option[(NonEmptyList[App2Step[T]], TypedExpr[T])] = {
     val steps = List.newBuilder[App2Step[T]]
     var cursor: TypedExpr[T] = root
-    var done = false
-    var valid = true
-    var last: TypedExpr[T] = root
+    var collecting = true
 
-    while (valid && !done) {
+    while (collecting) {
       cursor match {
-        case App(fn, NonEmptyList(arg, rhs :: Nil), result, tag) =>
+        case App(fn, NonEmptyList(arg, rhs :: Nil), result, tag) if acceptFn(fn) =>
           steps += App2Step(fn, arg, result, tag)
-          rhs match {
-            case next @ App(_, NonEmptyList(_, _ :: Nil), _, _) =>
-              cursor = next
-            case _ =>
-              last = rhs
-              done = true
-          }
+          cursor = rhs
         case _ =>
-          valid = false
+          collecting = false
       }
     }
 
-    if (!valid) None
-    else NonEmptyList.fromList(steps.result()).map((_, last))
+    NonEmptyList.fromList(steps.result()).map((_, cursor))
   }
 
   def rebuildApp2[T](
@@ -1400,6 +1398,58 @@ object TypedExpr {
     }
     res
   }
+
+  private[bosatsu] def mapApp2[T](
+      root: App[? <: T],
+      acceptFn: TypedExpr[T] => Boolean
+  )(mapExpr: TypedExpr[T] => TypedExpr[T], mapType: Type => Type)
+      : Option[TypedExpr[T]] =
+    flattenApp2(root, acceptFn).map { case (steps, last) =>
+      val mappedSteps = ListUtil.mapConserveNel(steps) { step =>
+        val fn = mapExpr(step.fn)
+        val arg = mapExpr(step.arg)
+        val result = mapType(step.result)
+        if ((fn eq step.fn) && (arg eq step.arg) && (result == step.result)) step
+        else step.copy(fn = fn, arg = arg, result = result)
+      }
+      val mappedLast = mapExpr(last)
+      if ((mappedSteps eq steps) && (mappedLast eq last)) root
+      else rebuildApp2(mappedSteps, mappedLast)
+    }
+
+  private[bosatsu] def mapAppChildren[T](app: App[T])(
+      mapExpr: TypedExpr[T] => TypedExpr[T]
+  ): TypedExpr[T] =
+    mapApp2[T](app, _ => true)(mapExpr, identity).getOrElse {
+      val fn = mapExpr(app.fn)
+      val args = ListUtil.mapConserveNel(app.args)(mapExpr)
+      if ((fn eq app.fn) && (args eq app.args)) app
+      else App(fn, args, app.result, app.tag)
+    }
+
+  private[bosatsu] def appChildrenExist[T](app: App[T])(
+      predicate: TypedExpr[T] => Boolean
+  ): Boolean =
+    flattenApp2(app) match {
+      case Some((steps, last)) =>
+        steps.exists(step => predicate(step.fn) || predicate(step.arg)) ||
+        predicate(last)
+      case None =>
+        predicate(app.fn) || app.args.exists(predicate)
+    }
+
+  private[bosatsu] def foldAppChildren[T, B](app: App[T], initial: B)(
+      step: (B, TypedExpr[T]) => B
+  ): B =
+    flattenApp2(app) match {
+      case Some((steps, last)) =>
+        val beforeLast = steps.foldLeft(initial) { (acc, call) =>
+          step(step(acc, call.fn), call.arg)
+        }
+        step(beforeLast, last)
+      case None =>
+        app.args.foldLeft(step(initial, app.fn))(step)
+    }
 
   sealed trait Domain {
     type TypeKind <: Type

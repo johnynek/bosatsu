@@ -406,6 +406,41 @@ object MatchlessToValue {
             }
         }
 
+      private def compileAppSpine(app: Expr[F]): Scoped[Value] = {
+        @annotation.tailrec
+        def evaluateStaticTail(
+            stepsRev: List[(Scoped[Value], Scoped[Value])],
+            tail: Scoped[Value]
+        ): Scoped[Value] =
+          (stepsRev, tail) match {
+            case (Nil, _) =>
+              tail
+            case ((Static(fn), Static(arg)) :: rest, Static(right)) =>
+              evaluateStaticTail(
+                rest,
+                Static(fn.applyAll(NonEmptyList.of(arg, right)))
+              )
+            case _ =>
+              val steps = stepsRev.reverse
+              Dynamic { scope =>
+                // Evaluate function and left argument before descending into
+                // the right argument. Apply the functions on the way back out.
+                val valuesRev = steps.foldLeft(List.empty[(Value, Value)]) {
+                  case (acc, (fn, arg)) => (fn(scope), arg(scope)) :: acc
+                }
+                valuesRev.foldLeft(tail(scope)) { case (right, (fn, arg)) =>
+                  fn.applyAll(NonEmptyList.of(arg, right))
+                }
+              }
+          }
+
+        val (stepsRev, tail) =
+          foldApp2(app, List.empty[(Scoped[Value], Scoped[Value])]) { (acc, fn, arg) =>
+            (loop(fn), loop(arg)) :: acc
+          }
+        evaluateStaticTail(stepsRev, loop(tail))
+      }
+
       def loop(me: Expr[F]): Scoped[Value] =
         me match {
           case Lambda(Nil, None, args, res) =>
@@ -484,6 +519,8 @@ object MatchlessToValue {
               }
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
+          case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
+            compileAppSpine(app)
           case App(expr, args)  =>
             // TODO: App(lambda(while
             // can be optimized into a while

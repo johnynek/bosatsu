@@ -33,7 +33,7 @@ sealed abstract class Expr[T] derives CanEqual {
         Nil
       case Lambda(args, res, _) =>
         val nameSet = args.toList.iterator.map(_._1).toSet
-        ListUtil.filterNot(res.freeVarsDup)(nameSet)
+        res.freeVarsDup.filterNot(nameSet)
       case app @ App(fn, args, _) =>
         Expr.flattenApp2(app) match {
           case Some((steps, last)) =>
@@ -51,10 +51,10 @@ sealed abstract class Expr[T] derives CanEqual {
         val argFree0 = argE.freeVarsDup
         val argFree =
           if (rec.isRecursive) {
-            ListUtil.filterNot(argFree0)(_ == arg)
+            argFree0.filterNot(_ == arg)
           } else argFree0
 
-        argFree ::: (ListUtil.filterNot(in.freeVarsDup)(_ == arg))
+        argFree ::: (in.freeVarsDup.filterNot(_ == arg))
       case Literal(_, _) =>
         Nil
       case Match(arg, branches, _) =>
@@ -65,21 +65,21 @@ sealed abstract class Expr[T] derives CanEqual {
           val bodyBinds = branch.allBindings.toSet
           branch.guardNode match {
             case None =>
-              ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              branch.expr.freeVarsDup.filterNot(bodyBinds)
             case Some(BoolGuard(guardExpr)) =>
-              val guardFree = ListUtil.filterNot(guardExpr.freeVarsDup)(outerBinds)
-              val bodyFree = ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              val guardFree = guardExpr.freeVarsDup.filterNot(outerBinds)
+              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
               guardFree ::: bodyFree
             case Some(MatchGuard(argExpr, pattern, guardOpt, _)) =>
               val innerBinds = pattern.names.toSet
-              val argFree = ListUtil.filterNot(argExpr.freeVarsDup)(outerBinds)
+              val argFree = argExpr.freeVarsDup.filterNot(outerBinds)
               val innerGuardFree =
                 guardOpt.fold(Nil: List[Bindable]) { innerGuard =>
-                  ListUtil.filterNot(innerGuard.freeVarsDup)(
+                  innerGuard.freeVarsDup.filterNot(
                     outerBinds | innerBinds
                   )
                 }
-              val bodyFree = ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
               argFree ::: innerGuardFree ::: bodyFree
           }
         }

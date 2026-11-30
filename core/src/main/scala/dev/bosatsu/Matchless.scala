@@ -11,6 +11,7 @@ import cats.implicits._
 
 object Matchless {
   private val PostLoweringCleanupMaxRounds = 4
+  private val MaxConstructorReuseWeight = 512
 
   private[bosatsu] enum LocalPass(val cliName: String) derives CanEqual {
     case HoistInvariantLoopLets extends LocalPass("hoist-invariant-loop-lets")
@@ -112,6 +113,24 @@ object Matchless {
     private given Order[Lit] = Order.fromOrdering(using Lit.litOrdering)
 
     given exprOrder[A: Order]: Order[Expr[A]] with {
+      @annotation.tailrec
+      private def compareApp2(left: Expr[A], right: Expr[A]): Int =
+        (left, right) match {
+          case (
+                App(fnL, NonEmptyList(argL, tailL :: Nil)),
+                App(fnR, NonEmptyList(argR, tailR :: Nil))
+              ) =>
+            val fnCmp = compareExpr(fnL, fnR)
+            if (fnCmp != 0) fnCmp
+            else {
+              val argCmp = compareExpr(argL, argR)
+              if (argCmp != 0) argCmp
+              else compareApp2(tailL, tailR)
+            }
+          case _ =>
+            compareExpr(left, right)
+        }
+
       private def compareExpr(left: Expr[A], right: Expr[A]): Int =
         (left, right) match {
           case (
@@ -166,6 +185,8 @@ object Matchless {
           case (LocalAnonMut(left), LocalAnonMut(right)) =>
             java.lang.Long.compare(left, right)
 
+          case (App(_, NonEmptyList(_, _ :: Nil)), App(_, NonEmptyList(_, _ :: Nil))) =>
+            compareApp2(left, right)
           case (App(fnL, argsL), App(fnR, argsR)) =>
             val c1 = compareExpr(fnL, fnR)
             if (c1 != 0) c1
@@ -289,6 +310,8 @@ object Matchless {
             true
           case Lambda(captures, _, _, body) =>
             captures.exists(loopExpr) || loopExpr(body)
+          case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+            existsApp2(app)(loopExpr)
           case App(fn, args) =>
             loopExpr(fn) || args.exists(loopExpr)
           case Let(_, value, in) =>
@@ -355,6 +378,8 @@ object Matchless {
             captures.exists(loopExpr) || loopExpr(body)
           case WhileExpr(cond, effectExpr, _) =>
             loopBool(cond) || loopExpr(effectExpr)
+          case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+            existsApp2(app)(loopExpr)
           case App(fn, args) =>
             loopExpr(fn) || args.exists(loopExpr)
           case Let(_, value, in) =>
@@ -448,6 +473,8 @@ object Matchless {
           case WhileExpr(cond, effectExpr, _) =>
             if (BoolExpr.referencesBindable(cond, target)) true
             else loopExpr(effectExpr)
+          case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+            existsApp2(app)(checkExpr)
           case App(fn, args) =>
             if (checkExpr(fn)) true
             else loopExprList(args.toList)
@@ -525,6 +552,8 @@ object Matchless {
           case WhileExpr(cond, effectExpr, _) =>
             if (BoolExpr.referencesLocalAnon(cond, target)) true
             else loopExpr(effectExpr)
+          case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+            existsApp2(app)(checkExpr)
           case App(fn, args) =>
             if (checkExpr(fn)) true
             else loopExprList(args.toList)
@@ -614,6 +643,46 @@ object Matchless {
   // we aggregate all the applications to potentially make dispatch more efficient
   // note fn is never an App
   case class App[A](fn: Expr[A], arg: NonEmptyList[Expr[A]]) extends Expr[A]
+
+  // Matchless retains the right-deep binary application shape of TypedExpr.
+  private[bosatsu] def foldApp2[A, B](root: Expr[A], initial: B)(
+      step: (B, Expr[A], Expr[A]) => B
+  ): (B, Expr[A]) = {
+    @annotation.tailrec
+    def loop(expr: Expr[A], acc: B): (B, Expr[A]) =
+      expr match {
+        case App(fn, NonEmptyList(arg, tail :: Nil)) =>
+          loop(tail, step(acc, fn, arg))
+        case _ =>
+          (acc, expr)
+      }
+
+    loop(root, initial)
+  }
+
+  private[bosatsu] def flattenApp2[A](
+      root: Expr[A]
+  ): Option[(NonEmptyList[(Expr[A], Expr[A])], Expr[A])] = {
+    val (stepsRev, last) =
+      foldApp2(root, List.empty[(Expr[A], Expr[A])]) { (acc, fn, arg) =>
+        (fn, arg) :: acc
+      }
+    NonEmptyList.fromList(stepsRev.reverse).map((_, last))
+  }
+
+  private def existsApp2[A](root: Expr[A])(p: Expr[A] => Boolean): Boolean = {
+    @annotation.tailrec
+    def loop(expr: Expr[A]): Boolean =
+      expr match {
+        case App(fn, NonEmptyList(arg, tail :: Nil)) =>
+          if (p(fn) || p(arg)) true else loop(tail)
+        case _ =>
+          p(expr)
+      }
+
+    loop(root)
+  }
+
   case class Let[A](
       arg: Either[LocalAnon, Bindable],
       expr: Expr[A],
@@ -859,6 +928,19 @@ object Matchless {
           val (cond1, st1) = loopBool(cond, env, st)
           val (effectExpr1, st2) = loopExpr(effectExpr, env, st1)
           (WhileExpr(cond1, effectExpr1, result1), st2)
+        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+          val ((stepsRev, st1), last) =
+            foldApp2(app, (List.empty[(Expr[A], Expr[A])], st)) {
+              case ((acc, st0), fn, arg) =>
+                val (fn1, stFn) = loopExpr(fn, env, st0)
+                val (arg1, stArg) = loopExpr(arg, env, stFn)
+                ((fn1, arg1) :: acc, stArg)
+            }
+          val (last1, st2) = loopExpr(last, env, st1)
+          val result = stepsRev.foldLeft(last1) { case (tail, (fn, arg)) =>
+            App(fn, NonEmptyList.of(arg, tail))
+          }
+          (result, st2)
         case App(fn, args) =>
           val (fn1, st1) = loopExpr(fn, env, st)
           val (args1Rev, st2) =
@@ -1246,6 +1328,11 @@ object Matchless {
           1 + captures.iterator.map(loopExpr).sum + loopExpr(body)
         case WhileExpr(cond, effectExpr, _) =>
           2 + loopBool(cond) + loopExpr(effectExpr)
+        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+          val (weight, last) = foldApp2(app, 0) { (weight, fn, arg) =>
+            weight + 2 + loopExpr(fn) + loopExpr(arg)
+          }
+          weight + loopExpr(last)
         case App(fn, args) =>
           2 + loopExpr(fn) + args.iterator.map(loopExpr).sum
         case Let(_, value, in) =>
@@ -1427,9 +1514,9 @@ object Matchless {
     * actual arguments.
     */
   def inlineApplyArgs[A](fn: Expr[A], args: NonEmptyList[Expr[A]]): Expr[A] = {
-    val argNames = allNamesMany(args.iterator)
-    val argAnonIds = args.foldMap(allLocalAnonIds)
-    val argMutIds = args.foldMap(allLocalAnonMutIds)
+    lazy val argNames = allNamesMany(args.iterator)
+    lazy val argAnonIds = args.foldMap(allLocalAnonIds)
+    lazy val argMutIds = args.foldMap(allLocalAnonMutIds)
 
     case class RenameEnv(
         bindables: Map[Bindable, Bindable],
@@ -2071,6 +2158,11 @@ object Matchless {
           loopExpr(body, acc3)
         case WhileExpr(cond, effectExpr, _) =>
           loopExpr(effectExpr, loopBool(cond, acc))
+        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+          val (acc1, last) = foldApp2(app, acc) { (names, fn, arg) =>
+            loopExpr(arg, loopExpr(fn, names))
+          }
+          loopExpr(last, acc1)
         case App(fn, appArgs) =>
           appArgs.toList.foldLeft(loopExpr(fn, acc)) { case (accN, exN) =>
             loopExpr(exN, accN)
@@ -2256,95 +2348,6 @@ object Matchless {
         val anon = LocalAnon(nextAnon)
         (anon, copy(nextAnon = nextAnon + 1L))
       }
-    }
-
-    def maxAnonExpr(ex: Expr[A]): Long = {
-      def loopExpr(e: Expr[A], curr: Long): Long =
-        e match {
-          case Lambda(captures, _, _, body) =>
-            val c1 = captures.foldLeft(curr) { case (acc, c) =>
-              loopExpr(c, acc)
-            }
-            loopExpr(body, c1)
-          case WhileExpr(cond, effectExpr, result) =>
-            val c1 = curr.max(result.ident)
-            loopExpr(effectExpr, loopBool(cond, c1))
-          case App(fn, args) =>
-            args.toList.foldLeft(loopExpr(fn, curr)) { case (acc, a) =>
-              loopExpr(a, acc)
-            }
-          case Let(arg, value, in) =>
-            val c1 = arg match {
-              case Left(LocalAnon(id)) => curr.max(id)
-              case Right(_)            => curr
-            }
-            loopExpr(in, loopExpr(value, c1))
-          case LetMut(name, span) =>
-            loopExpr(span, curr.max(name.ident))
-          case If(cond, thenExpr, elseExpr) =>
-            loopExpr(elseExpr, loopExpr(thenExpr, loopBool(cond, curr)))
-          case SwitchVariant(on, _, cases, default) =>
-            val curr1 = loopExpr(on, curr)
-            val curr2 = default.fold(curr1)(loopExpr(_, curr1))
-            cases.foldLeft(curr2) {
-              case (acc, (_, branch)) =>
-                loopExpr(branch, acc)
-            }
-          case Always(cond, thenExpr) =>
-            loopExpr(thenExpr, loopBool(cond, curr))
-          case PrevNat(of) =>
-            loopExpr(of, curr)
-          case LocalAnon(id) =>
-            curr.max(id)
-          case LocalAnonMut(id) =>
-            curr.max(id)
-          case ge: GetEnumElement[?] =>
-            loopExpr(ge.arg, curr)
-          case gs: GetStructElement[?] =>
-            loopExpr(gs.arg, curr)
-          case Local(_) | ClosureSlot(_) | Global(_, _, _) | Literal(_) |
-              LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
-            curr
-        }
-
-      def loopBool(b: BoolExpr[A], curr: Long): Long =
-        b match {
-          case CompareLit(expr, _, _) =>
-            loopExpr(expr, curr)
-          case CompareInt(left, _, right) =>
-            loopExpr(right, loopExpr(left, curr))
-          case CompareInt64(left, _, right) =>
-            loopExpr(right, loopExpr(left, curr))
-          case CompareFloat64(left, _, right) =>
-            loopExpr(right, loopExpr(left, curr))
-          case EqualsNat(expr, _) =>
-            loopExpr(expr, curr)
-          case And(left, right) =>
-            loopBool(right, loopBool(left, curr))
-          case CheckVariant(expr, _, _, _) =>
-            loopExpr(expr, curr)
-          case CheckVariantSet(expr, _, _, _) =>
-            loopExpr(expr, curr)
-          case SetMut(target, value) =>
-            loopExpr(value, curr.max(target.ident))
-          case TrueConst =>
-            curr
-          case LetBool(arg, value, in) =>
-            val c1 = arg match {
-              case Left(LocalAnon(id)) => curr.max(id)
-              case Right(_)            => curr
-            }
-            loopBool(in, loopExpr(value, c1))
-          case LetMutBool(name, in) =>
-            loopBool(in, curr.max(name.ident))
-        }
-
-      loopExpr(ex, 0L)
-    }
-
-    object CseState {
-      def initFromExpr(ex: Expr[A]): CseState =
-        CseState(maxAnonExpr(ex) + 1L)
     }
 
     def isImmutableCheap(ex: Expr[A]): Boolean =
@@ -2709,10 +2712,16 @@ object Matchless {
       linearScopeCse(rewritten, st1)
     }
 
-    val init = CseState.initFromExpr(expr)
-    // This pass is a pure optimization. If recursion gets too deep, keep
-    // semantics by returning the original expression.
-    StackSafe.onStackOverflow(recurExpr(expr, init)._1)(expr)
+    StackSafe.onStackOverflow {
+      // Each child scope is rewritten before its parent searches for common
+      // constructors. Bounding the search avoids revisiting every suffix
+      // of a long application spine.
+      if (exprWeight(expr) > MaxConstructorReuseWeight) expr
+      else {
+        val maxId = 0L.max(maxLocalAnonId(expr)).max(maxLocalAnonMutId(expr))
+        recurExpr(expr, CseState(maxId + 1L))._1
+      }
+    }(expr)
   }
 
   private val HoistInvariantLoopLetsMinWeight: Int = 4
@@ -3839,8 +3848,10 @@ object Matchless {
     bx match {
       case _: CheapExpr[?] => false
       case Always(b, x)    => hasSideEffect(b) || hasSideEffect(x)
-      case App(f, as)      =>
-        (f :: as).exists(hasSideEffect(_))
+      case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+        existsApp2(app)(hasSideEffect(_))
+      case App(f, as) =>
+        hasSideEffect(f) || as.exists(hasSideEffect(_))
       case If(c, t, f) =>
         hasSideEffect(c) || hasSideEffect(t) || hasSideEffect(f)
       case SwitchVariant(on, _, cases, default) =>
@@ -5777,6 +5788,14 @@ object Matchless {
       e match {
         case cheap: CheapExpr[B] =>
           substituteLocalsCheap(m, cheap)
+        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+          val (stepsRev, last) =
+            foldApp2(app, List.empty[(Expr[B], Expr[B])]) { (acc, fn, arg) =>
+              (substituteLocals(m, fn), substituteLocals(m, arg)) :: acc
+            }
+          stepsRev.foldLeft(substituteLocals(m, last)) { case (tail, (fn, arg)) =>
+            applyArgs(fn, NonEmptyList.of(arg, tail))
+          }
         case App(fn, appArgs) =>
           applyArgs(
             substituteLocals(m, fn),

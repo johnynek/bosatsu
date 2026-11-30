@@ -49,5 +49,6 @@ object PredefNames {
   val cmp_Int: Name = PredefName.value("cmp_Int")
   val eq_Int: Name = PredefName.value("eq_Int")
   val char_to_String: Name = PredefName.value("char_to_String")
+  val concat: Name = PredefName.value("concat")
   val concat_String: Name = PredefName.value("concat_String")
 }
