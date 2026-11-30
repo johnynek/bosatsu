@@ -5064,6 +5064,43 @@ main = get_one(1)(inv64(1))
     }
   }
 
+  test("a quick look's guesses are checked without expanding their aliases") {
+    // As above, P64[Int] has 2^32 leaves once every alias in it is
+    // expanded. A quick look commits to a guess for a type parameter, or to
+    // a witness, without expanding one: one(inv64(1)) guesses
+    // t := P64[Int], which a meta can hold, so it is left to the general
+    // path, and invp64 guesses (Poly, P64[Int]), which none can hold, for
+    // the item type of the list and for the witness. This only infers each
+    // program, as above.
+    val prelude = """#
+type P2[a] = (a, a)
+type P4[a] = P2[P2[a]]
+type P8[a] = P4[P4[a]]
+type P16[a] = P8[P8[a]]
+type P32[a] = P16[P16[a]]
+type P64[a] = P32[P32[a]]
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+def one(i: Inv[t]) -> t:
+  match i:
+    case Inv(g, _): g
+external def inv64(i: Int) -> Inv[P64[Int]]
+external def invp64(i: Int) -> Inv[(Poly, P64[Int])]
+"""
+    List(
+      "main = one(inv64(1))",
+      "main = [invp64(1)]",
+      "(main: exists a. Inv[a]) = invp64(1)"
+    ).foreach { stmt =>
+      val stmts = Parser.unsafeParse(Statement.parser, prelude + stmt + "\n")
+      Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+        case Ior.Right(_) => ()
+        case other        =>
+          fail(s"expected $stmt to be well-typed, found: $other")
+      }
+    }
+  }
+
   test("a meta is never solved to an existential type") {
     // Inv's parameter is invariant, so checking ie against Inv[t] would solve
     // t to exists a. (a, a -> Int) if a tau could have an exists. Packing

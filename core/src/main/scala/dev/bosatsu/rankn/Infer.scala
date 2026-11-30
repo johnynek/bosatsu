@@ -375,13 +375,30 @@ object Infer {
       *     `type P2[a] = (a, a)`, `type P4[a] = P2[P2[a]]`, and so on, each
       *     alias squares the size of the one before.
       */
-    final def isTauThroughAliases(t: Type.Tau): Boolean = {
+    final def isTauThroughAliases(t: Type.Tau): Boolean =
+      aliases.isEmpty || !namesQuantifier(t, forallsToo = true)
+
+    /** True if an exists is written in t, in the body of an alias it names,
+      * in the body of an alias that body names, and so on. As
+      * isTauThroughAliases, this expands no alias, so it holds for
+      * `List[Const[Hidden]]`, for `type Const[a] = Int` and
+      * `type Hidden = exists a. (a, a -> Int)`, though that is `List[Int]`.
+      */
+    final def namesExists(t: Type): Boolean =
+      namesQuantifier(t, forallsToo = false)
+
+    // true if an exists, or a forall when forallsToo, is written in t, in
+    // the body of an alias it names, and so on, looking at each alias's
+    // body once
+    private def namesQuantifier(t: Type, forallsToo: Boolean): Boolean = {
       @annotation.tailrec
       def loop(ts: List[Type], seen: Set[Type.Const.Defined]): Boolean =
         ts match {
-          case Nil                                   => true
-          case (_: (Type.ForAll | Type.Exists)) :: _ => false
-          case Type.TyApply(on, arg) :: rest         =>
+          case Nil                        => false
+          case Type.Exists(_, _) :: _     => true
+          case Type.ForAll(_, in) :: rest =>
+            if (forallsToo) true else loop(in :: rest, seen)
+          case Type.TyApply(on, arg) :: rest =>
             loop(on :: arg :: rest, seen)
           case Type.TyConst(tc @ Type.Const.Defined(_, _)) :: rest
               if !seen(tc) =>
@@ -392,7 +409,7 @@ object Infer {
           case (_: Type.Leaf) :: rest => loop(rest, seen)
         }
 
-      aliases.isEmpty || loop(t :: Nil, Set.empty)
+      loop(t :: Nil, Set.empty)
     }
 
     /** True if unification can solve a meta to t. The meta cases of unifyRho
@@ -3390,6 +3407,12 @@ object Infer {
       * reports. A place under a phantom type argument tells nothing, and
       * neither does a type with a meta: unification solves the parameter as
       * it does in the general path.
+      *
+      * The walk also stops at a place of paramType with no type parameter,
+      * which gives no guess. Expanding the alias at the head of each side
+      * at each step could take time exponential in their sizes there: with
+      * `type P2[a] = (a, a)`, `type P4[a] = P2[P2[a]]`, and so on,
+      * `P64[Int]` has 2^32 leaves.
       */
     private def quickLookGuesses(
         env: Env,
@@ -3403,6 +3426,8 @@ object Infer {
           if (Type.metaTvs(tpe :: Nil).isEmpty)
             QuickLookGuess(b, tpe, variance) :: Nil
           else Nil
+        case _ if !Type.freeBoundTyVars(paramType :: Nil).exists(params) =>
+          Nil
         case _ =>
           (
             Type.unapplyAll(env.normalizeAliasHead(paramType)),
@@ -3592,12 +3617,16 @@ object Infer {
                   .map(_.filter(_.param === b))
                   .filter(_.nonEmpty) match {
                   case (primary @ (g :: rest)) :: later =>
-                    val norm = env.normalizeAliasesDeep(g.tpe)
+                    // Expanding every alias can take time exponential in
+                    // the size of a type, so only guesses spelled
+                    // differently are expanded to compare them.
+                    lazy val norm = env.normalizeAliasesDeep(g.tpe)
                     def agrees(g1: QuickLookGuess): Boolean =
-                      env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
+                      g1.tpe.sameAs(g.tpe) ||
+                        env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
                     val gs = primary ::: later.flatten.filter(agrees)
                     val worthIt =
-                      Type.hasExists(norm) || worthCommitting(env, gs)
+                      env.namesExists(g.tpe) || worthCommitting(env, gs)
                     if (rest.forall(agrees) && worthIt) (b, (k, g.tpe)) :: Nil
                     else Nil
                   case _ =>
@@ -3634,9 +3663,11 @@ object Infer {
       * es: List[exists a. (a, a -> Int)], cons(p, es) gives
       * t := exists a. (a, a -> Int), and checking p against that packs it.
       *
-      * Only guesses with a quantifier are worth it (see quickLookPlan), and
-      * they come from places under a type constructor in a parameter type,
-      * which say what the type parameter is. The guesses are all made before
+      * Only guesses that name a quantifier are worth it (see quickLookPlan),
+      * and they come from places under a type constructor in a parameter
+      * type, which say what the type parameter is, or from the argument of a
+      * bare type parameter, when no type a meta can hold is a supertype of
+      * its type. The guesses are all made before
       * anything is checked, so what is left is solved through metas, which
       * hold taus, whose subsumption is equality. That keeps the answer
       * independent of the order of the arguments: use(ie, p) and
@@ -5207,8 +5238,10 @@ object Infer {
           case Some((ex, witnessed)) =>
             // t is checked against the existential's body with the
             // witnesses in it, and packed: subsCheck reads the same
-            // witnesses off that body (subsInstantiate). The body is not
-            // looked at again here, so this ends.
+            // witnesses off that body (subsInstantiate). The body has no
+            // exists at its root, and no witness has one, so this ends. An
+            // alias there can stand for one, which checkExistsRoot brings
+            // back to checkSigma, but with one alias fewer to expand.
             val regionT = region(t)
             for {
               te <- checkSigmaSkolemized(t, witnessed)
@@ -5235,20 +5268,23 @@ object Infer {
       * as for an application's type parameters (see quickLookApply), a
       * witness is guessed from the type a quick look reads off t
       * (quickLookType), at the places the variable has in the body. The
-      * guesses for each variable must agree, up to aliases, and they are
-      * only worth it where skolemize's metas can fail (worthCommitting).
+      * guesses for each variable must be the same type, spelled the same
+      * way, and they are only worth it where skolemize's metas can fail
+      * (worthCommitting). No check here expands an alias, which can take
+      * time exponential in the size of a type (see Env.isTauThroughAliases).
       *
-      * A witness with an exists is left to the metas, which unpack an
-      * existential in t's type and pack its hidden type, so t's type
-      * `exists b. b` is not the witness for `exists a. a`. It can also come
+      * A witness that names an exists (Env.namesExists) is left to the
+      * metas, which unpack an existential in t's type and pack its hidden
+      * type, so t's type `exists b. b` is not the witness for
+      * `exists a. a`. Such a witness can also come
       * from a quick look at an application whose guess is too big, where
       * the general path finds one of its instances (see quickLookOrElse):
       * `both(ef, (x -> x)(fp))` gets the type
       * `((exists a. (a, a -> Int)) -> Int, (exists a. (a, a -> Int)) -> Int)`
       * from ef, and checked against `exists c. (c -> Int, c -> Int)` it
-      * needs `c := (Int, Int -> Int)`. A witness without one is worth it
-      * only where the metas fail, which the general path can't change,
-      * since it fails where a meta has to hold the witness too.
+      * needs `c := (Int, Int -> Int)`. A witness without an exists is only
+      * worth it where the metas would have to hold it, or a supertype of
+      * it, and can't, so they fail.
       *
       * t is then checked against the body with the witnesses in it, so the
       * checker decides, and a wrong guess makes the check fail. A guess is a
@@ -5273,14 +5309,10 @@ object Infer {
         )
         byVar <- vars.traverse { v =>
           guesses.filter(_.param === v) match {
-            case gs @ (g :: rest) =>
-              val norm = env.normalizeAliasesDeep(g.tpe)
-              if (
-                !Type.hasExists(norm) &&
-                rest.forall(g1 => env.normalizeAliasesDeep(g1.tpe).sameAs(norm))
-              ) Some((v: Type.Var, g.tpe, gs))
-              else None
-            case Nil =>
+            case gs @ (g :: rest)
+                if !env.namesExists(g.tpe) && rest.forall(_.tpe.sameAs(g.tpe)) =>
+              Some((v: Type.Var, g.tpe, gs))
+            case _ =>
               None
           }
         }
