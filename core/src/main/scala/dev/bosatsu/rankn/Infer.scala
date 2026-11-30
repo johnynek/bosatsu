@@ -409,6 +409,55 @@ object Infer {
         case _             => false
       }
 
+    /** True if t has, at a place under an invariant type argument, a type
+      * no meta can hold (metaCanHold), as `Inv[Int -> Poly]` has
+      * `Int -> Poly`, for `struct Inv[a](get: a, put: a -> Int)`.
+      *
+      * Subsumption unifies the types at an invariant place, and unification
+      * only solves a meta to a type it can hold. So checking t against a
+      * meta fails, and no type a meta can hold is a supertype of t, unless
+      * the type at that place equals one, as `forall a. Int` equals `Int`.
+      *
+      * Like isTauThroughAliases, this expands no alias. It walks the other
+      * places of t, and of the bodies of the aliases t names, each once, by
+      * the variances of their kinds, so it takes time linear in t and those
+      * bodies, apart from the metaCanHold checks.
+      */
+    final def hasInvariantPlaceNoMetaCanHold(t: Type): Boolean = {
+      @annotation.tailrec
+      def loop(ts: List[Type], seen: Set[Type.Const.Defined]): Boolean =
+        ts match {
+          case Nil                                   => false
+          case Type.ForAll(_, in) :: rest            => loop(in :: rest, seen)
+          case Type.Exists(_, in) :: rest            => loop(in :: rest, seen)
+          case (ap @ Type.TyApply(_, _)) :: rest     =>
+            val (on, args) = Type.unapplyAll(ap)
+            val places = getKindOpt(on).fold(Nil)(_.toArgs).zip(args)
+            if (
+              places.exists { case (Kind.Arg(v, _), arg) =>
+                (v == Variance.Invariant) && !metaCanHold(arg)
+              }
+            ) true
+            else {
+              // an invariant place a meta can hold has no other inside it
+              val inner = places.collect {
+                case (Kind.Arg(Variance.Covariant | Variance.Contravariant, _), arg) =>
+                  arg
+              }
+              loop(on :: inner ::: rest, seen)
+            }
+          case Type.TyConst(tc @ Type.Const.Defined(_, _)) :: rest
+              if !seen(tc) =>
+            aliases.get(tc) match {
+              case Some(alias) => loop(alias.rhs :: rest, seen + tc)
+              case None        => loop(rest, seen)
+            }
+          case (_: Type.Leaf) :: rest => loop(rest, seen)
+        }
+
+      loop(t :: Nil, Set.empty)
+    }
+
     private val kindCache: Type => Either[Region => Error, Kind] =
       Type.kindOf[Region => Error](
         b => { region =>
@@ -3440,16 +3489,24 @@ object Infer {
       * forall can be too small for the other arguments: in cons(inc, ids),
       * with inc: Int -> Int and ids: List[forall a. a -> a], committing to
       * t := forall a. a -> a would reject inc, and the general path finds
-      * t := Int -> Int. A lower bound with an exists is fine, since packing
-      * makes the exists a supertype of each of its instances.
+      * t := Int -> Int. But a lower bound with a type no meta can hold at
+      * an invariant place, as Inv[Int -> Poly] has, has no supertype a meta
+      * can hold (see Env.hasInvariantPlaceNoMetaCanHold), so the general
+      * path finds no solution, and the guess is worth it. A lower bound
+      * with an exists is fine, since packing makes the exists a supertype
+      * of each of its instances.
       *
-      * The guesses from the arguments come first. A guess from expected only
-      * counts when it agrees with them, and otherwise is dropped, since the
-      * result is checked against expected anyway: with
+      * The guesses come from three sources, in order: places under a type
+      * constructor in the parameter types, the arguments of bare type
+      * parameters, and expected. The first source with a guess for a type
+      * parameter decides it, and a guess from a later one only counts when
+      * it agrees, and otherwise is dropped, since its argument, or the
+      * result, is checked against the guess anyway. With
       * es: List[exists a. (a, a -> Int)], (first(es): Option[exists a. a])
-      * commits to t := exists a. (a, a -> Int). So a quick look that
-      * commits from the arguments alone commits with expected too, which
-      * applyViaInst relies on.
+      * commits to t := exists a. (a, a -> Int). So a guess from a bare type
+      * parameter never stops a commit the other arguments make, and a quick
+      * look that commits from the arguments alone commits with expected
+      * too, which applyViaInst relies on.
       */
     private def quickLookPlan[A](
         env: Env,
@@ -3471,22 +3528,39 @@ object Infer {
           case (params, argTypes, result)
               if argTypes.length == args.length =>
             val paramSet = params.iterator.map(_._1).toSet
+            val (bareArgs, otherArgs) =
+              argTypes.toList.zip(args.toList).partition {
+                case (Type.TyVar(b: Type.Var.Bound), _) => paramSet(b)
+                case _                                  => false
+              }
             val fromArgs =
-              argTypes.toList.zip(args.toList).flatMap {
-                // a bare type parameter is better served by the general
-                // path, which unpacks an existential argument and packs
-                // the result again: single(e) gets
-                // exists a. List[(a, a -> Int)], not List[exists a. ...]
-                case (Type.TyVar(b: Type.Var.Bound), _) if paramSet(b) =>
-                  Nil
-                // nor does a parameter type without a type parameter, so we
-                // don't look at its argument, which can be a nest of
+              otherArgs.flatMap {
+                // a parameter type without a type parameter gives no guess,
+                // so we don't look at its argument, which can be a nest of
                 // applications, as a chain of Int additions is
                 case (argType, _)
                     if !Type.freeBoundTyVars(argType :: Nil).exists(paramSet) =>
                   Nil
                 case (argType, arg) =>
                   quickLookType(env, arg, depth).fold(Nil) { tpe =>
+                    quickLookGuesses(env, paramSet, argType, tpe, Variance.co)
+                  }
+              }
+            // A bare type parameter is better served by the general path,
+            // which unpacks an existential argument and packs the result
+            // again, and instantiates a forall: single(e) gets
+            // exists a. List[(a, a -> Int)], not List[exists a. ...], and
+            // single(id) gets forall a. List[a -> a]. But where the
+            // argument's type has a type no meta can hold at an invariant
+            // place, the general path fails (see
+            // Env.hasInvariantPlaceNoMetaCanHold), so that type is a guess:
+            // [ip], for ip: Inv[Int -> Poly], is NonEmptyList(ip, []), which
+            // gets List[Inv[Int -> Poly]].
+            val fromBare =
+              bareArgs.flatMap { case (argType, arg) =>
+                quickLookType(env, arg, depth)
+                  .filter(env.hasInvariantPlaceNoMetaCanHold)
+                  .fold(Nil) { tpe =>
                     quickLookGuesses(env, paramSet, argType, tpe, Variance.co)
                   }
               }
@@ -3498,25 +3572,25 @@ object Infer {
               }
             val committed =
               params.flatMap { case (b, k) =>
-                val fromArgsB = fromArgs.filter(_.param === b)
-                val fromResultB = fromResult.filter(_.param === b)
-                // the arguments' guesses come first (see above)
-                val (primary, secondary) =
-                  if (fromArgsB.isEmpty) (fromResultB, Nil)
-                  else (fromArgsB, fromResultB)
-                primary match {
-                  case g :: rest =>
+                // the first source with a guess decides (see above)
+                List(fromArgs, fromBare, fromResult)
+                  .map(_.filter(_.param === b))
+                  .filter(_.nonEmpty) match {
+                  case (primary @ (g :: rest)) :: later =>
                     val norm = env.normalizeAliasesDeep(g.tpe)
                     def agrees(g1: QuickLookGuess): Boolean =
                       env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
-                    val gs = primary ::: secondary.filter(agrees)
+                    val gs = primary ::: later.flatten.filter(agrees)
                     val worthIt =
                       Type.hasExists(norm) ||
                         (gs.exists(g1 => !env.metaCanHold(g1.tpe)) &&
-                          gs.exists(_.variance != Variance.Covariant))
+                          gs.exists { g1 =>
+                            (g1.variance != Variance.Covariant) ||
+                            env.hasInvariantPlaceNoMetaCanHold(g1.tpe)
+                          })
                     if (rest.forall(agrees) && worthIt) (b, (k, g.tpe)) :: Nil
                     else Nil
-                  case Nil =>
+                  case _ =>
                     Nil
                 }
               }
@@ -3810,11 +3884,13 @@ object Infer {
                   }
             }
         case App(fn, args, tag) =>
+          // te is not zonked here: quantify zonks the whole tree once, as it
+          // does for checkApplyDom's. A quick look checks its arguments
+          // here, so a list literal, a nest of applications as deep as the
+          // list is long, can come here at each level, and zonking each
+          // level's tree would take time quadratic in its length.
           def coerceApp(te: TypedExpr[A]): Infer[R[A]] =
-            for {
-              co <- expect.instSigma(te.getType, HasRegion.region(tag))
-              z <- zonkTypedExpr(te)
-            } yield co(z)
+            expect.instSigma(te.getType, HasRegion.region(tag)).map(_(te))
 
           applyViaInst(fn, args, tag)
             .flatMap {

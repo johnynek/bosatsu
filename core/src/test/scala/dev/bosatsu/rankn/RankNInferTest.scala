@@ -4831,25 +4831,86 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
     )
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
 
-    // These are rejected for the same reason: a list literal's quick look
-    // makes no guess from an element, whose parameter type is a bare type
-    // parameter, and packing into an existential solves the witness as a
-    // meta. The types written out were rejected before #2571 too. An
-    // annotation gives the list its element type, and a function that packs
-    // its argument, as pack does, reads its type parameter off the
-    // argument's type, as same does.
-    List("ip", "ipw").foreach { i =>
-      assertTypeErrorsOnly(prelude + s"main = [$i]\n")
-      assertTypeErrorsOnly(prelude + s"(main: exists a. Inv[a]) = $i\n")
-      parseProgram(
-        prelude + s"(main: List[Inv[Int -> Poly]]) = [$i]\n",
-        "List[Inv[Int -> Poly]]"
-      )
-      parseProgram(
-        prelude + s"(main: exists a. Inv[a]) = pack($i)\n",
-        "exists a. Inv[a]"
-      )
+    // A list literal's quick look guesses its item type from ip, as for the
+    // type written out (see "an item of a list literal can give it a
+    // polytype"). Packing into an existential solves the witness as a meta,
+    // so that is rejected. The types written out were rejected before #2571
+    // too. A function that packs its argument, as pack does, reads its type
+    // parameter off the argument's type, as same does.
+    List("ip" -> "Int -> Poly", "ipw" -> "Int -> (forall a. a -> a)").foreach {
+      case (i, tpe) =>
+        parseProgram(prelude + s"main = [$i]\n", s"List[Inv[$tpe]]")
+        parseProgram(
+          prelude + s"(main: List[Inv[Int -> Poly]]) = [$i]\n",
+          "List[Inv[Int -> Poly]]"
+        )
+        assertTypeErrorsOnly(prelude + s"(main: exists a. Inv[a]) = $i\n")
+        parseProgram(
+          prelude + s"(main: exists a. Inv[a]) = pack($i)\n",
+          "exists a. Inv[a]"
+        )
     }
+  }
+
+  test("an item of a list literal can give it a polytype") {
+    // A list literal is a nest of NonEmptyList applications, whose item
+    // parameter is a bare type parameter. The general path solves it as a
+    // meta. ip's type has Int -> Poly under Inv's invariant type argument,
+    // so no type a meta can hold is a supertype of it, and the general path
+    // fails. A quick look guesses the item type from it instead (see
+    // Infer.quickLookPlan). Before #2571, [ip] was a List[Inv[Int -> Poly]]
+    // and [ipw] was rejected.
+    val prelude = """#
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+struct Box[a](item: a)
+def head_or(xs: List[t], d: t) -> t:
+  match xs:
+    case [h, *_]: h
+    case []: d
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ipw: Inv[Int -> (forall a. a -> a)]) = Inv(p2, _ -> 0)
+(ips: List[Inv[Int -> Poly]]) = [ip]
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+"""
+    val ipT = "Inv[Int -> Poly]"
+    val ieT = "Inv[exists a. (a, a -> Int)]"
+    List(
+      "[ip]" -> s"List[$ipT]",
+      "[ip, ip]" -> s"List[$ipT]",
+      "[[ip], []]" -> s"List[List[$ipT]]",
+      // The guesses agree up to aliases. The one from the tail comes first,
+      // since the tail's parameter type, List[a], is not a bare type
+      // parameter, so the last item's spelling is the list's.
+      "[ip, ipw]" -> "List[Inv[Int -> (forall a. a -> a)]]",
+      "[ipw, ip]" -> s"List[$ipT]",
+      "[*ips, ip]" -> s"List[$ipT]",
+      // any bare type parameter, as a struct's or a tuple's
+      "Box(ip)" -> s"Box[$ipT]",
+      "(ip, ie)" -> s"($ipT, $ieT)",
+      // nor does the general path unpack an exists under an invariant type
+      // argument
+      "[ie]" -> s"List[$ieT]",
+      // a lower bound from a place under a type constructor is a guess for
+      // the same reason: Inv(p2, _ -> 0) is not simple, so applyViaInst
+      // can't take this
+      "head_or(ips, Inv(p2, _ -> 0))" -> ipT,
+      // Int -> Poly is a polytype only at a covariant place, which the
+      // general path instantiates, so there is no guess
+      "[p2]" -> "forall a. List[Int -> a -> a]"
+    ).foreach { case (main, tpe) =>
+      parseProgram(prelude + s"main = $main\n", tpe)
+    }
+
+    // p2 is checked against the guess, Inv[Int -> Poly]
+    assertTypeErrorsOnly(prelude + "main = [ip, p2]\n")
+
+    // The check of each item's application fails at "s", and each falls
+    // back to the general path, which checks the items after it again, so
+    // this takes time quadratic in its length (see Infer.quickLookOrElse).
+    val items = List.fill(200)("ip").mkString(", ")
+    assertTypeErrorsOnly(prelude + s"main = [$items, \"s\"]\n")
   }
 
   test(

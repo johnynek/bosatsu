@@ -132,6 +132,42 @@ class LongListLiteralTest extends FunSuite {
     }
   }
 
+  test("check, show and evaluate a 10,000-entry list literal of a polytype") {
+    // ip's type has a forall under Inv's invariant type argument, which no
+    // meta can hold, so a quick look types each application of
+    // NonEmptyList in the literal, and annotates NonEmptyList with its
+    // instantiation (see Infer.quickLookPlan).
+    val items = List.fill(size)("ip").mkString(", ")
+    val source = s"""package BigList
+|
+|type Poly = forall a. a -> a
+|struct Inv[a](get: a, put: a -> Int)
+|
+|(p2: Int -> Poly) = _ -> x -> x
+|(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+|
+|items = [$items]
+|
+|def count(n: Int, _: Inv[Int -> Poly]) -> Int: n.add(1)
+|
+|main = eq_Int(items.foldl_List(0, count), $size)
+|""".stripMargin
+    checkOnSmallStack(source)
+
+    onSmallStack {
+      val files = List(Chain.one("BigList.bosatsu") -> source)
+      val command = List("tool", "show", "--input", "BigList.bosatsu")
+      List(List("--ir", "matchless"), List("--validate-typedexpr", "--json"))
+        .foreach { flags =>
+          module.runWith(files)(command ::: flags) match {
+            case Right(Output.ShowOutput(_, _) | Output.JsonOutput(_, _)) => ()
+            case Right(other) => fail(s"expected show result, got $other")
+            case Left(error)  => throw error
+          }
+        }
+    }
+  }
+
   private def checkOnSmallStack(source: String): Unit =
     onSmallStack {
       val filename = "BigList.bosatsu"
