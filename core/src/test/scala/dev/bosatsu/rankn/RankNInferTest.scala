@@ -5064,6 +5064,19 @@ def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
     List("both(ef, (x -> x)(fp))", "both((x -> x)(fp), ef)").foreach { main =>
       parseProgram(prelude + s"main = $main\n", s"($fpT, $fpT)")
     }
+
+    // Checked against an existential type, the application is checked as a
+    // sigma type and comes back to the quick look with the existential
+    // opened, where it falls back to the general path, as without a quick
+    // look. The general path's typed tree for these fails TypeValidator, as
+    // apply_to(ef, p) did before quick looks (see #2575), so this only
+    // checks inference, which is what compiling a package does.
+    List(
+      "main = (both(ef, (x -> x)(fp)): exists c. (c -> Int, c -> Int))",
+      "f: Unit -> exists c. (c -> Int, c -> Int) = _ -> both(ef, (x -> x)(fp))"
+    ).foreach { stmt =>
+      checkEnvExpr(prelude + stmt + "\n")((_, lets) => assert(lets.nonEmpty))
+    }
   }
 
   test("a quick look reads the type of a lambda whose parameters are annotated") {

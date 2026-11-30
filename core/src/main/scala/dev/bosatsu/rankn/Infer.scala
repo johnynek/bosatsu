@@ -2983,7 +2983,35 @@ object Infer {
             checkSigma(Expr.App(fn, args, tag), tpe)
           case None =>
             tpe match {
+              case rho: Type.Rho if env.existsAtRoot(rho).isEmpty =>
+                // applyViaInst can leave this application to a quick look,
+                // which checkApplyRho, here, never reaches. So the quick
+                // look is here, with the annotation as the type the result
+                // is checked against, and checkApplyRho as its fallback.
+                // Each other branch checks the application against a
+                // sigma type, which comes to typeCheckRho's App case and
+                // its quick look, so its fallback is not the same quick
+                // look again in a retry, where it couldn't fall back.
+                quickLookOrElse(
+                  fn,
+                  args,
+                  tag,
+                  Some(rho),
+                  te =>
+                    for {
+                      co <- subsCheckRho(
+                        te.getType,
+                        rho,
+                        region(tag),
+                        tpeRegion,
+                        Error.Direction.ExpectRight
+                      )
+                      z <- zonkTypedExpr(te)
+                    } yield co(z)
+                )(checkApplyRho(fn, args, tag, rho, tpeRegion))
               case rho: Type.Rho =>
+                // checkApplyRho checks against the existential at its root
+                // as a sigma type (checkExistsRoot)
                 checkApplyRho(fn, args, tag, rho, tpeRegion)
               case notRho =>
                 // checkApplyDom has no fast path for a type with a forall
@@ -3666,38 +3694,30 @@ object Infer {
             res <- zonkTypedExpr(TypedExpr.Global(pack, name, vSigma, tag))
           } yield coerce(res)
         case Annotation(App(fn, args, tag), resT, annTag) =>
-          def coerceAnnotated(te: TypedExpr[A]): Infer[R[A]] =
-            for {
-              co1 <- subsCheck(
-                te.getType,
-                resT,
-                region(tag),
-                region(annTag),
-                Error.Direction.ExpectRight
-              )
-              co2 <- expect.instSigma(resT, region(annTag))
-              z <- zonkTypedExpr(te)
-            } yield co2(co1(z))
-
           applyViaInst(fn, args, tag)
             .flatMap {
               case Some(te) =>
-                coerceAnnotated(te)
-              case None =>
-                // resT is the type the result is checked against, even with
-                // a quantifier at its root, so it can guess too. And when
-                // applyViaInst declined for the quick look, checkApply need
-                // not reach one: with a resT that solves no type parameter
-                // it goes to the general path.
-                quickLookOrElse(fn, args, tag, Some(resT), coerceAnnotated) {
-                  (
-                    checkApply(fn, args, tag, resT, region(annTag)),
-                    expect.instSigma(resT, region(annTag))
+                for {
+                  co1 <- subsCheck(
+                    te.getType,
+                    resT,
+                    region(tag),
+                    region(annTag),
+                    Error.Direction.ExpectRight
                   )
-                    .parFlatMapN { (typedTerm, coerce) =>
-                      zonkTypedExpr(typedTerm).map(coerce(_))
-                    }
-                }
+                  co2 <- expect.instSigma(resT, region(annTag))
+                  z <- zonkTypedExpr(te)
+                } yield co2(co1(z))
+              case None =>
+                // checkApply makes sure a quick look happens, which
+                // applyViaInst may have left the application to
+                (
+                  checkApply(fn, args, tag, resT, region(annTag)),
+                  expect.instSigma(resT, region(annTag))
+                )
+                  .parFlatMapN { (typedTerm, coerce) =>
+                    zonkTypedExpr(typedTerm).map(coerce(_))
+                  }
             }
         case App(fn, args, tag) =>
           def coerceApp(te: TypedExpr[A]): Infer[R[A]] =
@@ -3711,10 +3731,26 @@ object Infer {
               case Some(te) =>
                 coerceApp(te)
               case None =>
-                quickLookOrElse(fn, args, tag, expect.checkedRho, coerceApp) {
+                def general: Infer[R[A]] =
                   expect.fold(applyRhoExpect(fn, args, tag, Expected.Inf)) {
                     (rho, reg) =>
                       checkApplyRho(fn, args, tag, rho, reg)
+                  }
+
+                GetEnv.flatMap { env =>
+                  expect.checkedRho match {
+                    case Some(rho) if env.existsAtRoot(rho).isDefined =>
+                      // checkApplyRho checks against the existential at the
+                      // root of rho as a sigma type, which comes back here
+                      // with the existential opened. The quick look happens
+                      // then, so its fallback is the general path. Here its
+                      // fallback would be that check, with the same quick
+                      // look again in a retry, where it couldn't fall back.
+                      general
+                    case expected =>
+                      quickLookOrElse(fn, args, tag, expected, coerceApp)(
+                        general
+                      )
                   }
                 }
             }
