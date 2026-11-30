@@ -4747,33 +4747,60 @@ main = [p]
     )
   }
 
-  test("a meta can be solved to a type that names an alias of a forall type") {
-    // Inv's parameter is invariant, so checking ip against Inv[t] unifies
-    // t with Int -> Poly, a tau whose result is an alias of a forall type.
-    // The rho a second argument is checked against is then that meta, which
-    // is not in weak prenex form once solved (see Infer's WeakPrenex).
+  test(
+    "a meta is never solved to a type that names an alias of a quantified type"
+  ) {
+    // Inv's parameter is invariant, so checking ip against Inv[t] unifies t
+    // with Int -> Poly. That is a tau as written, but not once Poly is
+    // expanded, so a meta can't hold it, as it can't hold
+    // Int -> (forall a. a -> a) (see Infer.Env.expandsToTau). An alias of an
+    // exists is the same. get_same(1) is not a name, so no quick look
+    // guesses t, and each application is rejected whichever way its type is
+    // spelled. Before #2571, the alias spellings solved t to Int -> Poly and
+    // Int -> Hidden.
     val prelude = """#
 type Poly = forall a. a -> a
+type Hidden = exists a. (a, a -> Int)
+type F = Int -> Int
+type Const[a] = Int
 struct Inv[a](get: a, put: a -> Int)
 def use(i: Inv[t], g: t) -> t:
   match i:
     case Inv(_, _): g
+def same(i: Inv[t], _: Inv[t]) -> t:
+  match i:
+    case Inv(g, _): g
+def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
 (p2: Int -> Poly) = _ -> x -> x
 (ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ipw: Inv[Int -> (forall a. a -> a)]) = Inv(p2, _ -> 0)
+(ih: Inv[Int -> Hidden]) = Inv(_ -> (1, x -> x), _ -> 0)
+(ihw: Inv[Int -> (exists a. (a, a -> Int))]) = Inv(_ -> (1, x -> x), _ -> 0)
+(iF: Inv[List[F]]) = Inv([x -> x], _ -> 0)
+(ic: Inv[List[Const[Poly]]]) = Inv([1], _ -> 0)
 """
+    List("ip", "ipw", "ih", "ihw").foreach { i =>
+      assertTypeErrorsOnly(prelude + s"main = get_same(1)($i, $i)\n")
+    }
+
+    // An alias whose expansion is a tau can be a meta's solution, which
+    // keeps the alias's spelling. Const[Poly] is Int, since Const ignores
+    // its argument.
+    parseProgram(prelude + "main = get_same(1)(iF, iF)\n", "List[F]")
+    parseProgram(prelude + "main = get_same(1)(ic, ic)\n", "List[Const[Poly]]")
+
+    // A quick look guesses t := Int -> Poly from ip, as it does for the type
+    // written out, and checks each argument against the guess, which
+    // skolemizes Poly.
+    parseProgram(prelude + "main = same(ip, ip)\n", "Int -> Poly")
     parseProgram(prelude + "main = use(ip, p2)\n", "Int -> Poly")
+    parseProgram(prelude + "main = use(ip, _ -> y -> y)\n", "Int -> Poly")
 
     // too monomorphic for Int -> Poly, so these are type errors
     assertTypeErrorsOnly(
       prelude + "(h: Int -> Int -> Int) = _ -> y -> y\nmain = use(ip, h)\n"
     )
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
-
-    // This lambda has the type Int -> Poly. Checked against the solved meta,
-    // which is not skolemized, it would be rejected, but a quick look
-    // guesses t := Int -> Poly from ip, and checking the lambda against that
-    // skolemizes Poly.
-    parseProgram(prelude + "main = use(ip, _ -> y -> y)\n", "Int -> Poly")
   }
 
   test("a meta is never solved to an existential type") {

@@ -352,6 +352,17 @@ object Infer {
       if (aliases.isEmpty) t
       else Type.rewriteDeep(normalizeAliasHead)(t)
 
+    /** True if t still has no forall or exists once every alias in it is
+      * expanded. No quantifier is written in a Tau, but it can name an alias
+      * of a quantified type, as `Int -> Poly` does for
+      * `type Poly = forall a. a -> a` (see Type.Tau). A meta is only solved
+      * to a tau this holds for (see unifyRho), spelled as it is: with
+      * `type Const[a] = Int`, a meta can be solved to `Int -> Const[Poly]`,
+      * which is `Int -> Int`.
+      */
+    final def expandsToTau(t: Type.Tau): Boolean =
+      aliases.isEmpty || Type.Tau.isTau(normalizeAliasesDeep(t))
+
     private val kindCache: Type => Either[Region => Error, Kind] =
       Type.kindOf[Region => Error](
         b => { region =>
@@ -1004,17 +1015,13 @@ object Infer {
       *   - skolemize, which puts a type in the form,
       *   - unifyFn, the result of a function type in the form, or
       *   - BoolType, which has no quantifiers and is not an alias.
-      * The form is a property of a type as it is built. A meta in a Rho can
-      * be solved later to a tau, which has no forall but can name an alias
-      * of one: unifying with an invariant type argument can solve a meta to
-      * `Int -> Poly`, for `type Poly = forall a. a -> a`, and then the type
-      * the Rho stands for is not in the form. typeCheckRho still gets a rho
-      * where it needs one: unifyFnRho matches only the syntax of a type, so
-      * for a meta unifyFn gives a fresh meta as the result, never a part of
-      * the meta's solution, and nothing makes a Rho from a zonked type. But
-      * a lambda that has the type can then fail to check against the meta,
-      * when that fresh meta is unified with the alias (see RankNInferTest,
-      * "a meta can be solved to a type that names an alias of a forall
+      * The form is a property of a type as it is built, and solving the
+      * metas in a Rho keeps it. A meta is only solved to a tau, which has no
+      * forall even once its aliases are expanded (Env.expandsToTau), so
+      * unifying with an invariant type argument never solves a meta to
+      * `Int -> Poly`, for `type Poly = forall a. a -> a`, which would take
+      * the type the Rho stands for out of the form (see RankNInferTest, "a
+      * meta is never solved to a type that names an alias of a quantified
       * type").
       */
     object WeakPrenex {
@@ -2133,19 +2140,25 @@ object Infer {
         r2: Region,
         direction: Error.Direction
     ): Infer[Unit] =
-      normalizeAliasPair(t1, t2).flatMap { case (t1n, t2n) =>
+      GetEnv.flatMap { env =>
+        val t1n = env.normalizeAliasHead(t1)
+        val t2n = env.normalizeAliasHead(t2)
         if ((t1n ne t1) || (t2n ne t2)) unifyType(t1n, t2n, r1, r2, direction)
         else
           (t1, t2) match {
             case (Type.TyMeta(m1), Type.TyMeta(m2)) if m1.id == m2.id => unit
-            case (meta @ Type.TyMeta(_), Type.Tau(tau))               =>
-              // We can only assign a Tau type into a MetaVar. Only the alias
-              // at the head of each side was expanded above, so tau can still
-              // name an alias of a quantified type inside it (see Type.Tau
-              // and #2571).
+            // We can only assign a Tau type into a MetaVar, and only one that
+            // is still a Tau once its aliases are expanded. Only the alias at
+            // the head of each side was expanded above, so a tau can still
+            // name an alias of a quantified type inside it, as Int -> Poly
+            // does. That one fails below, as Int -> (forall a. a -> a),
+            // which is not a Tau, does, so a meta is never solved to a type
+            // with a quantifier (#2571).
+            case (meta @ Type.TyMeta(_), Type.Tau(tau))
+                if env.expandsToTau(tau) =>
               unifyVar(meta, tau, r1, r2, direction)
-            case (Type.Tau(tau), meta @ Type.TyMeta(_)) =>
-              // We can only assign a Tau type into a MetaVar
+            case (Type.Tau(tau), meta @ Type.TyMeta(_))
+                if env.expandsToTau(tau) =>
               unifyVar(meta, tau, r2, r1, direction.flip)
             case (t1 @ Type.TyApply(a1, b1), t2 @ Type.TyApply(a2, b2)) =>
               validateKinds(t1, r1) &>
@@ -2187,7 +2200,12 @@ object Infer {
         else
           (t1, t2) match {
             case (Type.TyMeta(m1), Type.TyMeta(m2)) if m1.id == m2.id => unit
-            case (meta @ Type.TyMeta(_), tau)                         =>
+            // Unlike in unifyRho, tau needs no Env.expandsToTau check: every
+            // tau that reaches here passes it. unifyRho checks the ones it
+            // passes on, a leaf passes once the alias at its head is
+            // expanded, a meta's solution passes, and so does each part of a
+            // passing tau whose head is not an alias.
+            case (meta @ Type.TyMeta(_), tau) =>
               unifyVar(meta, tau, r1, r2, direction)
             case (tau, meta @ Type.TyMeta(_)) =>
               unifyVar(meta, tau, r2, r1, direction.flip)

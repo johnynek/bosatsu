@@ -102,12 +102,9 @@ object Type {
       * forall, and an alias can hide an exists the same way. So a type being
       * a Tau does not mean the type it stands for has no quantifier. That
       * needs every alias in it expanded (Infer.Env.normalizeAliasesDeep), not
-      * only the one at its head. Unification expands only the alias at the
-      * head of each type it compares, so the type it solves a meta to can
-      * still name such an alias inside it, as `Int -> Poly` (see #2571 and
-      * RankNInferTest, "a meta can be solved to a type that names an alias
-      * of a forall type"). Code that relies on a Tau having no quantifier
-      * must expand its aliases first.
+      * only the one at its head. Code that relies on a Tau having no
+      * quantifier must expand its aliases first, as unification does before
+      * it solves a meta (Infer.Env.expandsToTau).
       *
       * A meta is only ever solved to a Tau. As in Peyton Jones et al.,
       * "Practical type inference for arbitrary-rank types" (section 5.7), that
