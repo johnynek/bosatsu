@@ -4781,6 +4781,9 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
 (ic: Inv[List[Const[Poly]]]) = Inv([1], _ -> 0)
 (icw: Inv[List[Const[forall a. a -> a]]]) = Inv([1], _ -> 0)
 (icc: Inv[Const[Poly]]) = Inv(1, _ -> 0)
+(ich: Inv[Const[Hidden]]) = Inv(1, _ -> 0)
+def three(_: Inv[t], _: Int -> Int) -> Inv[List[t]]: Inv([], _ -> 0)
+def apply_it(f: Int -> r) -> r: f(0)
 """
     // Const[Poly] is Int, since Const drops its argument, but the check
     // looks at every argument and expands no alias, so it is rejected, as
@@ -4824,6 +4827,16 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
     // can hold, so the general path solves t := Int, as before.
     parseProgram(prelude + "main = use(ic, [1])\n", "List[Const[Poly]]")
     parseProgram(prelude + "main = use(icc, (x -> x)(1))\n", "Int")
+
+    // Const[Hidden] names an exists only in the argument Const drops, so it
+    // is Int too, which has none, and it is left to the general path, as
+    // before. Committing t := Const[Hidden] would make x an
+    // Inv[List[Const[Hidden]]], which no meta can hold, so apply_it would
+    // reject the lambda.
+    parseProgram(
+      prelude + "x = three(ich, z -> z)\nmain = apply_it(_ -> x)\n",
+      "Inv[List[Int]]"
+    )
 
     // too monomorphic for Int -> Poly, so these are type errors
     assertTypeErrorsOnly(

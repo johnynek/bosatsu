@@ -3533,9 +3533,9 @@ object Infer {
       * if that is known (see quickLookApply).
       *
       * A guess is worth committing to when the guesses for its type
-      * parameter agree, up to aliases, and the guess names an exists
-      * (Env.namesExists), or a meta can't hold one of them (Env.metaCanHold)
-      * and they are not all lower bounds (worthCommitting). The general path would solve the parameter as a meta,
+      * parameter agree, up to aliases, and the guess has an exists, or a
+      * meta can't hold one of them (Env.metaCanHold) and they are not all
+      * lower bounds (worthCommitting). The general path would solve the parameter as a meta,
       * and fail where such a guess is the only choice, as Wrap is for f in
       * InvF[f] against InvF[Wrap], with `type Wrap[a] = forall b. b -> a`.
       * That includes a guess that names a quantifier only in an argument an
@@ -3646,14 +3646,18 @@ object Infer {
                   case (primary @ (g :: rest)) :: later =>
                     // Expanding every alias can take time exponential in
                     // the size of a type, so only guesses spelled
-                    // differently are expanded to compare them.
+                    // differently are expanded to compare them, and only a
+                    // guess that names an exists to see if it has one: it
+                    // may only be in an argument an alias drops, as in
+                    // Const[Hidden], which is Int.
                     lazy val norm = env.normalizeAliasesDeep(g.tpe)
                     def agrees(g1: QuickLookGuess): Boolean =
                       g1.tpe.sameAs(g.tpe) ||
                         env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
                     val gs = primary ::: later.flatten.filter(agrees)
                     val worthIt =
-                      env.namesExists(g.tpe) || worthCommitting(env, gs)
+                      (env.namesExists(g.tpe) && Type.hasExists(norm)) ||
+                        worthCommitting(env, gs)
                     if (rest.forall(agrees) && worthIt) (b, (k, g.tpe)) :: Nil
                     else Nil
                   case _ =>
