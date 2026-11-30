@@ -4831,12 +4831,11 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
     )
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
 
-    // A list literal's quick look guesses its item type from ip, as for the
-    // type written out (see "an item of a list literal can give it a
-    // polytype"). Packing into an existential solves the witness as a meta,
-    // so that is rejected. The types written out were rejected before #2571
-    // too. A function that packs its argument, as pack does, reads its type
-    // parameter off the argument's type, as same does.
+    // A list literal's quick look guesses its item type from ip, and packing
+    // into an existential reads its witness off ip's type, as for the type
+    // written out (see "an item of a list literal can give it a polytype"
+    // and "a term packs into an existential whose witness no meta can
+    // hold"). Before #2571, the types written out were rejected.
     List("ip" -> "Int -> Poly", "ipw" -> "Int -> (forall a. a -> a)").foreach {
       case (i, tpe) =>
         parseProgram(prelude + s"main = [$i]\n", s"List[Inv[$tpe]]")
@@ -4844,11 +4843,65 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
           prelude + s"(main: List[Inv[Int -> Poly]]) = [$i]\n",
           "List[Inv[Int -> Poly]]"
         )
-        assertTypeErrorsOnly(prelude + s"(main: exists a. Inv[a]) = $i\n")
+        parseProgram(
+          prelude + s"(main: exists a. Inv[a]) = $i\n",
+          "exists a. Inv[a]"
+        )
         parseProgram(
           prelude + s"(main: exists a. Inv[a]) = pack($i)\n",
           "exists a. Inv[a]"
         )
+    }
+  }
+
+  test("a term packs into an existential whose witness no meta can hold") {
+    // Checking a term against an existential makes a meta for each of its
+    // variables, and the term's type solves them to its witnesses. A meta
+    // can't hold Int -> Poly, so a witness no meta can hold is read off the
+    // term's type first (see Infer.quickLookWitnesses).
+    val prelude = """#
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+type HInv = exists a. Inv[a]
+struct BoxE(i: exists a. Inv[a])
+def cons(h: t, tl: List[t]) -> List[t]: [h, *tl]
+def pack(i: Inv[a]) -> exists b. Inv[b]: i
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ies: List[exists x. Inv[x]]) = []
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+"""
+    List(
+      "(main: exists a. Inv[a]) = ip" -> "exists a. Inv[a]",
+      "(main: HInv) = ip" -> "HInv",
+      "(main: exists a. a) = ip" -> "exists a. a",
+      "main = BoxE(ip)" -> "BoxE",
+      // a quick look guesses t := exists x. Inv[x] from ies, and checks ip
+      // against it
+      "main = cons(ip, ies)" -> "List[exists x. Inv[x]]",
+      // the witness can come from the type a quick look gives an
+      // application, here a list literal
+      "(main: exists a. List[Inv[a]]) = [ip]" -> "exists a. List[Inv[a]]",
+      // or an annotation, where a quick look can't type a tuple of p2,
+      // which gives no guess, and ip
+      "(main: exists a. (a, Inv[a])) = ((p2, ip): (Int -> Poly, Inv[Int -> Poly]))" ->
+        "exists a. (a, Inv[a])",
+      // pack reads its type parameter off ie's type
+      "(main: exists a. Inv[a]) = pack(ie)" -> "exists a. Inv[a]"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(prelude + stmt + "\n", tpe)
+    }
+
+    List(
+      // the term is checked against the witness: ip is no Inv of a pair
+      "(main: exists a. Inv[(a, a)]) = ip",
+      // see the annotated tuple above
+      "(main: exists a. (a, Inv[a])) = (p2, ip)",
+      // A witness with an exists is left to the metas, which can't hold
+      // one, since a guess with one can be too big. pack, above, packs ie.
+      "(main: exists a. Inv[a]) = ie"
+    ).foreach { stmt =>
+      assertTypeErrorsOnly(prelude + stmt + "\n")
     }
   }
 

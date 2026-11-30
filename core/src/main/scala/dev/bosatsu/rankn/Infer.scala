@@ -3473,6 +3473,21 @@ object Infer {
         case _ => None
       }
 
+    /** True if gs, guesses for one variable that agree up to aliases, are
+      * worth committing to without an exists in them: a meta can't hold one
+      * of them (Env.metaCanHold), and they are not all lower bounds, or one
+      * is a lower bound with a type no meta can hold at an invariant place
+      * (Env.hasInvariantPlaceNoMetaCanHold). Solving the variable as a meta
+      * can fail then, where the quick look's check does not (see
+      * quickLookPlan).
+      */
+    private def worthCommitting(env: Env, gs: List[QuickLookGuess]): Boolean =
+      gs.exists(g => !env.metaCanHold(g.tpe)) &&
+        gs.exists { g =>
+          (g.variance != Variance.Covariant) ||
+          env.hasInvariantPlaceNoMetaCanHold(g.tpe)
+        }
+
     /** Look at an application of fn, which a quick look reads the type of
       * (quickLookType), to args, whose result is checked against expected,
       * if that is known (see quickLookApply).
@@ -3582,12 +3597,7 @@ object Infer {
                       env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
                     val gs = primary ::: later.flatten.filter(agrees)
                     val worthIt =
-                      Type.hasExists(norm) ||
-                        (gs.exists(g1 => !env.metaCanHold(g1.tpe)) &&
-                          gs.exists { g1 =>
-                            (g1.variance != Variance.Covariant) ||
-                            env.hasInvariantPlaceNoMetaCanHold(g1.tpe)
-                          })
+                      Type.hasExists(norm) || worthCommitting(env, gs)
                     if (rest.forall(agrees) && worthIt) (b, (k, g.tpe)) :: Nil
                     else Nil
                   case _ =>
@@ -5187,8 +5197,102 @@ object Infer {
       * own (see Type.Meta). In `x -> (x: exists a. a)` checking x against the
       * existential meta solves that meta to x's meta, which becomes the
       * hidden witness, and the lambda gets `forall b. b -> exists a. a`.
+      *
+      * A meta only holds a tau, so where t's type needs a witness no meta
+      * can hold, it is read off t's type first (see quickLookWitnesses).
       */
-    def checkSigma[A: HasRegion](t: Expr[A], tpe: Type): Infer[TypedExpr[A]] = {
+    def checkSigma[A: HasRegion](t: Expr[A], tpe: Type): Infer[TypedExpr[A]] =
+      GetEnv.flatMap { env =>
+        quickLookWitnesses(env, t, tpe) match {
+          case Some((ex, witnessed)) =>
+            // t is checked against the existential's body with the
+            // witnesses in it, and packed: subsCheck reads the same
+            // witnesses off that body (subsInstantiate). The body is not
+            // looked at again here, so this ends.
+            val regionT = region(t)
+            for {
+              te <- checkSigmaSkolemized(t, witnessed)
+              co <- subsCheck(
+                witnessed,
+                ex,
+                regionT,
+                regionT,
+                Error.Direction.ExpectRight
+              )
+            } yield co(te)
+          case None =>
+            checkSigmaSkolemized(t, tpe)
+        }
+      }
+
+    /** The existential at the root of tpe, if any, and its body with
+      * witnesses for its variables in it, if they are worth committing to.
+      *
+      * skolemize makes a meta for each variable of the existential, and t
+      * solves them to its witnesses. But a meta can't hold `Int -> Poly`,
+      * for `type Poly = forall a. a -> a`, so checking
+      * `ip: Inv[Int -> Poly]` against `exists a. Inv[a]` that way fails. So
+      * as for an application's type parameters (see quickLookApply), a
+      * witness is guessed from the type a quick look reads off t
+      * (quickLookType), at the places the variable has in the body. The
+      * guesses for each variable must agree, up to aliases, and they are
+      * only worth it where skolemize's metas can fail (worthCommitting).
+      *
+      * A witness with an exists is left to the metas, which unpack an
+      * existential in t's type and pack its hidden type, so t's type
+      * `exists b. b` is not the witness for `exists a. a`. It can also come
+      * from a quick look at an application whose guess is too big, where
+      * the general path finds one of its instances (see quickLookOrElse):
+      * `both(ef, (x -> x)(fp))` gets the type
+      * `((exists a. (a, a -> Int)) -> Int, (exists a. (a, a -> Int)) -> Int)`
+      * from ef, and checked against `exists c. (c -> Int, c -> Int)` it
+      * needs `c := (Int, Int -> Int)`. A witness without one is worth it
+      * only where the metas fail, which the general path can't change,
+      * since it fails where a meta has to hold the witness too.
+      *
+      * t is then checked against the body with the witnesses in it, so the
+      * checker decides, and a wrong guess makes the check fail. A guess is a
+      * part of t's type reached without passing a binder, so it is well
+      * scoped, and subsCheck checks its kind when it packs it.
+      */
+    private def quickLookWitnesses[A](
+        env: Env,
+        t: Expr[A],
+        tpe: Type
+    ): Option[(Type.Exists, Type)] =
+      for {
+        ex <- env.existsAtRoot(tpe)
+        tType <- quickLookType(env, t, quickLookDepth)
+        vars = ex.vars.map(_._1)
+        guesses = quickLookGuesses(
+          env,
+          vars.toList.toSet,
+          ex.in,
+          tType,
+          Variance.co
+        )
+        byVar <- vars.traverse { v =>
+          guesses.filter(_.param === v) match {
+            case gs @ (g :: rest) =>
+              val norm = env.normalizeAliasesDeep(g.tpe)
+              if (
+                !Type.hasExists(norm) &&
+                rest.forall(g1 => env.normalizeAliasesDeep(g1.tpe).sameAs(norm))
+              ) Some((v: Type.Var, g.tpe, gs))
+              else None
+            case Nil =>
+              None
+          }
+        }
+        if byVar.exists { case (_, _, gs) => worthCommitting(env, gs) }
+        witnesses = byVar.toList.iterator.map { case (v, w, _) => (v, w) }.toMap
+      } yield (ex, Type.substituteVar(ex.in, witnesses))
+
+    /** checkSigma, with a meta for each variable of an existential. */
+    private def checkSigmaSkolemized[A: HasRegion](
+        t: Expr[A],
+        tpe: Type
+    ): Infer[TypedExpr[A]] = {
       val regionT = region(t)
       val onErr: NonEmptyList[Type] => Error =
         Error.NotPolymorphicEnough(tpe, t, _, regionT)
