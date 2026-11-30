@@ -1763,6 +1763,11 @@ object TypedExprNormalization {
         true
       case Global(PackageName.PredefName, PredefNames.concat, _, _) =>
         scope.getGlobal(PackageName.PredefName, PredefNames.concat).isEmpty
+      case Annotation(inner, _, _) =>
+        // Infer can annotate the function with the type it instantiates it
+        // to, as a quick look does at each item of a list literal of
+        // polytypes (see Infer.quickLookPlan), which adds no rewrite
+        isListSpineFn(inner, scope)
       case _ =>
         false
     }

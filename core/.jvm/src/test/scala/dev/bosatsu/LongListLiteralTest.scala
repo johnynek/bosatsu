@@ -1,12 +1,14 @@
 package dev.bosatsu
 
-import cats.data.Chain
+import cats.data.{Chain, Ior}
 import dev.bosatsu.library.{LibConfig, Libraries, Name, Version}
 import dev.bosatsu.tool.{Output, ShowEdn}
 import java.util.concurrent.{FutureTask, TimeUnit}
 import munit.FunSuite
 import scala.collection.immutable.SortedMap
 import scala.concurrent.duration.DurationInt
+
+import TestUtils.{predefResolvedImport, testPackage}
 
 class LongListLiteralTest extends FunSuite {
   override val munitTimeout = 2.minutes
@@ -128,6 +130,84 @@ class LongListLiteralTest extends FunSuite {
             throw error
         }
         assertEquals(appMarker.findAllIn(rendered).size, size, s"flags $flags")
+      }
+    }
+  }
+
+  test("check, show and evaluate 10,000-entry list literals of polytypes") {
+    // ip's type has a forall under Inv's invariant type argument, which no
+    // meta can hold, so a quick look types each application of
+    // NonEmptyList in the literal, and annotates NonEmptyList with its
+    // instantiation (see Infer.quickLookPlan). x's type also has a forall
+    // at a covariant place, so its list needs an annotation, and each item
+    // is checked against the type the annotation skolemizes once.
+    def items(item: String): String = List.fill(size)(item).mkString(", ")
+    val source = s"""package BigList
+|
+|type Poly = forall a. a -> a
+|struct Inv[a](get: a, put: a -> Int)
+|
+|(p2: Int -> Poly) = _ -> x -> x
+|(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+|(x: (Inv[Int -> Poly], Poly)) = (ip, z -> z)
+|
+|ips = [${items("ip")}]
+|(xs: List[(Inv[Int -> Poly], Poly)]) = [${items("x")}]
+|
+|def count(n: Int, _: Inv[Int -> Poly]) -> Int: n.add(1)
+|def count_x(n: Int, _: (Inv[Int -> Poly], Poly)) -> Int: n.add(1)
+|
+|ips_ok = eq_Int(ips.foldl_List(0, count), $size)
+|main = ips_ok.and(eq_Int(xs.foldl_List(0, count_x), $size))
+|""".stripMargin
+    checkOnSmallStack(source)
+
+    onSmallStack {
+      val files = List(Chain.one("BigList.bosatsu") -> source)
+      val command = List("tool", "show", "--input", "BigList.bosatsu")
+      List(List("--ir", "matchless"), List("--validate-typedexpr", "--json"))
+        .foreach { flags =>
+          module.runWith(files)(command ::: flags) match {
+            case Right(Output.ShowOutput(_, _) | Output.JsonOutput(_, _)) => ()
+            case Right(other) => fail(s"expected show result, got $other")
+            case Left(error)  => throw error
+          }
+        }
+    }
+  }
+
+  test("reject ill-typed 10,000-entry list literals of polytypes quickly") {
+    // "s" fails the check of each NonEmptyList application of a literal.
+    // Below the first item, or the annotation, each application is checked
+    // against the list's type, by checkApplyDom, which makes the guess the
+    // quick look would (see Infer.quickLookOrElse). With a quick look at
+    // each level, each fell back to the general path, which checked the rest
+    // of the list again: at 1,000 items each of these took 10 to 20 seconds.
+    def items(item: String): String = List.fill(size)(item).mkString(", ")
+    val prelude = """type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(p: (Int, Int -> Int)) = (1, x -> x)
+"""
+    List(
+      s"main = [${items("ip")}, \"s\"]",
+      s"(main: List[Inv[Int -> Poly]]) = [${items("ip")}, \"s\"]",
+      s"(main: List[exists a. (a, a -> Int)]) = [${items("p")}, \"s\"]"
+    ).foreach { main =>
+      onSmallStack {
+        val stmts = Parser.unsafeParse(Statement.parser, prelude + main + "\n")
+        val errors =
+          Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+            case Ior.Left(errs)    => errs.toList
+            case Ior.Both(errs, _) => errs.toList
+            case Ior.Right(_)      => Nil
+          }
+        val typeErrors = errors.collect { case te: PackageError.TypeErrorIn =>
+          te
+        }
+        assert(typeErrors.nonEmpty, main.take(80))
       }
     }
   }

@@ -375,13 +375,30 @@ object Infer {
       *     `type P2[a] = (a, a)`, `type P4[a] = P2[P2[a]]`, and so on, each
       *     alias squares the size of the one before.
       */
-    final def isTauThroughAliases(t: Type.Tau): Boolean = {
+    final def isTauThroughAliases(t: Type.Tau): Boolean =
+      aliases.isEmpty || !namesQuantifier(t, forallsToo = true)
+
+    /** True if an exists is written in t, in the body of an alias it names,
+      * in the body of an alias that body names, and so on. As
+      * isTauThroughAliases, this expands no alias, so it holds for
+      * `List[Const[Hidden]]`, for `type Const[a] = Int` and
+      * `type Hidden = exists a. (a, a -> Int)`, though that is `List[Int]`.
+      */
+    final def namesExists(t: Type): Boolean =
+      namesQuantifier(t, forallsToo = false)
+
+    // true if an exists, or a forall when forallsToo, is written in t, in
+    // the body of an alias it names, and so on, looking at each alias's
+    // body once
+    private def namesQuantifier(t: Type, forallsToo: Boolean): Boolean = {
       @annotation.tailrec
       def loop(ts: List[Type], seen: Set[Type.Const.Defined]): Boolean =
         ts match {
-          case Nil                                   => true
-          case (_: (Type.ForAll | Type.Exists)) :: _ => false
-          case Type.TyApply(on, arg) :: rest         =>
+          case Nil                        => false
+          case Type.Exists(_, _) :: _     => true
+          case Type.ForAll(_, in) :: rest =>
+            if (forallsToo) true else loop(in :: rest, seen)
+          case Type.TyApply(on, arg) :: rest =>
             loop(on :: arg :: rest, seen)
           case Type.TyConst(tc @ Type.Const.Defined(_, _)) :: rest
               if !seen(tc) =>
@@ -392,7 +409,85 @@ object Infer {
           case (_: Type.Leaf) :: rest => loop(rest, seen)
         }
 
-      aliases.isEmpty || loop(t :: Nil, Set.empty)
+      loop(t :: Nil, Set.empty)
+    }
+
+    /** True if unification can solve a meta to t. The meta cases of unifyRho
+      * and unifyTau see t with the alias at its head expanded, and take it
+      * only if that is a tau isTauThroughAliases holds for. With
+      * `type Const[a] = Int` and `type Poly = forall a. a -> a`, a meta can
+      * hold `Const[Poly]`, which is Int at its head, but not
+      * `List[Const[Poly]]`, `Poly`, or `Wrap` for
+      * `type Wrap[a] = forall b. b -> a`.
+      */
+    final def metaCanHold(t: Type): Boolean =
+      normalizeAliasHead(t) match {
+        case Type.Tau(tau) => isTauThroughAliases(tau)
+        case _             => false
+      }
+
+    /** True if t has, at a place under an invariant type argument, a type
+      * no meta can hold (metaCanHold), as `Inv[Int -> Poly]` has
+      * `Int -> Poly`, for `struct Inv[a](get: a, put: a -> Int)`, and names
+      * no quantifier at any other place.
+      *
+      * Subsumption unifies the types at an invariant place, and unification
+      * only solves a meta to a type it can hold. So checking t against a
+      * meta fails, and no type a meta can hold is a supertype of t, unless
+      * the type at that place equals one, as `forall a. Int` equals `Int`.
+      *
+      * With no quantifier at another place, skolemize leaves t as it is, and
+      * List[t] too, since it only moves the quantifiers on covariant paths.
+      * So checking each item of a list literal against List[t] doesn't
+      * skolemize, zonk and unskolemize the rest of the list again, which
+      * would take time quadratic in its length, as for
+      * `(Inv[Int -> Poly], Poly)` or `forall b. Inv[b -> Poly]`.
+      *
+      * Like isTauThroughAliases, this expands no alias. It walks t outside
+      * its invariant places, and the bodies of the aliases t names, each
+      * once, by the variances of their kinds, so it takes time linear in t
+      * and those bodies, apart from the metaCanHold checks. An application
+      * whose variances it doesn't know, as of a type variable, counts as a
+      * quantifier at another place.
+      */
+    final def polytypeOnlyAtInvariantPlaces(t: Type): Boolean = {
+      // found: an invariant place has a type no meta can hold
+      @annotation.tailrec
+      def loop(
+          ts: List[Type],
+          seen: Set[Type.Const.Defined],
+          found: Boolean
+      ): Boolean =
+        ts match {
+          case Nil                                   => found
+          case (_: (Type.ForAll | Type.Exists)) :: _ => false
+          case (ap @ Type.TyApply(_, _)) :: rest     =>
+            val (on, args) = Type.unapplyAll(ap)
+            val kindArgs = getKindOpt(on).fold(Nil)(_.toArgs)
+            if (kindArgs.lengthCompare(args) < 0) false
+            else {
+              val places = kindArgs.zip(args)
+              val found1 = found || places.exists {
+                case (Kind.Arg(v, _), arg) =>
+                  (v == Variance.Invariant) && !metaCanHold(arg)
+              }
+              // the type at an invariant place is not walked: if a meta
+              // can hold it, it names no quantifier
+              val others = places.collect {
+                case (Kind.Arg(v, _), arg) if v != Variance.Invariant => arg
+              }
+              loop(on :: others ::: rest, seen, found1)
+            }
+          case Type.TyConst(tc @ Type.Const.Defined(_, _)) :: rest
+              if !seen(tc) =>
+            aliases.get(tc) match {
+              case Some(alias) => loop(alias.rhs :: rest, seen + tc, found)
+              case None        => loop(rest, seen, found)
+            }
+          case (_: Type.Leaf) :: rest => loop(rest, seen, found)
+        }
+
+      loop(t :: Nil, Set.empty, false)
     }
 
     private val kindCache: Type => Either[Region => Error, Kind] =
@@ -2952,15 +3047,45 @@ object Infer {
         other
     }
 
+    /** True if tpe is written with a forall or an exists at its root. */
+    private def hasOuterQuantifiers(tpe: Type): Boolean =
+      Type.forallList(tpe).nonEmpty || Type.existList(tpe).nonEmpty
+
+    /** The parameter types of a function of type fnType, applied to arity
+      * arguments, and the instantiation that makes its result type tpe
+      * exactly (Type.instantiate), if that solves each of its type
+      * parameters. This is how checkApplyDom instantiates the function.
+      */
+    private def instantiateFromResult(
+        fnType: Type,
+        arity: Int,
+        tpe: Type
+    ): Option[(NonEmptyList[Type], Type.Instantiation.Solved)] =
+      fnType match {
+        case Type.Fun.SimpleUniversal(univ, inT, outT)
+            if !hasOuterQuantifiers(tpe) && (inT.length == arity) =>
+          // TODO: we could support frees it seems but
+          // it triggers failures in tests now
+          Type
+            .instantiate(univ.iterator.toMap, outT, Map.empty, tpe, Map.empty)
+            .flatMap(Type.Instantiation.Solved.fromInstantiation)
+            .collect {
+              // we made some progress and there are no frees,
+              // otherwise we learned nothing
+              case instantiation if instantiation.subs.nonEmpty =>
+                (inT, instantiation)
+            }
+        case _ =>
+          None
+      }
+
     def checkApplyDom[A: HasRegion](dom: TypedExpr.Domain)(
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
         tag: A,
         tpe: dom.TypeKind
-    ): Infer[Option[dom.ExprKind[A]]] = {
-      val hasOuterQuantifiers =
-        Type.forallList(tpe).nonEmpty || Type.existList(tpe).nonEmpty
-      if (hasOuterQuantifiers) {
+    ): Infer[Option[dom.ExprKind[A]]] =
+      if (hasOuterQuantifiers(tpe)) {
         // This fast-path instantiates universals from the function result (`outT`)
         // against `tpe`, then checks arguments with the solved substitutions.
         // For quantified `tpe`, instantiate can solve to terms mentioning those
@@ -2971,25 +3096,8 @@ object Infer {
       } else {
         val infOpt = maybeSimple(fn).flatTraverse { inferFnExpr =>
           inferFnExpr.map { fnTe =>
-            fnTe.getType match {
-              case Type.Fun.SimpleUniversal(univ, inT, outT)
-                  if inT.length == args.length =>
-                // see if we can instantiate the result type
-                // if we can, we use that to fix the known parameters and continue
-                // if instantiate works, we know outT => tpe
-                // TODO: we could support frees it seems but
-                // it triggers failures in tests now
-                Type
-                  .instantiate(univ.iterator.toMap, outT, Map.empty, tpe, Map.empty)
-                  .flatMap(Type.Instantiation.Solved.fromInstantiation)
-                  .collect {
-                    // we made some progress and there are no frees,
-                    // otherwise we learned nothing
-                    case instantiation if instantiation.subs.nonEmpty =>
-                      (fnTe, inT, instantiation)
-                  }
-              case _ =>
-                None
+            instantiateFromResult(fnTe.getType, args.length, tpe).map {
+              case (inT, instantiation) => (fnTe, inT, instantiation)
             }
           }
         }
@@ -3035,7 +3143,6 @@ object Infer {
           case None => pure(None)
         }
       }
-    }
 
     def checkApply[A: HasRegion](
         fn: Expr[A],
@@ -3146,9 +3253,10 @@ object Infer {
       *
       * When a quick look at the arguments would commit, this declines before
       * it checks anything, and leaves the application to the quick look,
-      * which commits then too (see quickLookPlan) and checks each argument
-      * once. Otherwise an annotated argument would be checked here, dropped
-      * when the match fails, and checked again by the quick look. An
+      * which commits then too (see quickLookPlan), or to checkApplyDom when
+      * that makes the same guesses (see quickLookOrElse), and either checks
+      * each argument once. Otherwise an annotated argument would be checked
+      * here, dropped when the match fails, and checked again. An
       * annotated application is also looked at here twice, from its
       * annotation and again from checkApply, so a nest of them, as in
       * use(ie, (use(ie, (p: E)): E)), would take time exponential in its
@@ -3327,6 +3435,12 @@ object Infer {
       * reports. A place under a phantom type argument tells nothing, and
       * neither does a type with a meta: unification solves the parameter as
       * it does in the general path.
+      *
+      * The walk also stops at a place of paramType with no type parameter,
+      * which gives no guess. Expanding the alias at the head of each side
+      * at each step could take time exponential in their sizes there: with
+      * `type P2[a] = (a, a)`, `type P4[a] = P2[P2[a]]`, and so on,
+      * `P64[Int]` has 2^32 leaves.
       */
     private def quickLookGuesses(
         env: Env,
@@ -3340,6 +3454,8 @@ object Infer {
           if (Type.metaTvs(tpe :: Nil).isEmpty)
             QuickLookGuess(b, tpe, variance) :: Nil
           else Nil
+        case _ if !Type.freeBoundTyVars(paramType :: Nil).exists(params) =>
+          Nil
         case _ =>
           (
             Type.unapplyAll(env.normalizeAliasHead(paramType)),
@@ -3410,26 +3526,56 @@ object Infer {
         case _ => None
       }
 
+    /** True if gs, guesses for one variable that agree up to aliases, are
+      * worth committing to without an exists in them: a meta can't hold one
+      * of them (Env.metaCanHold), and they are not all lower bounds, or one
+      * is a lower bound with a type no meta can hold at an invariant place
+      * and no quantifier elsewhere (Env.polytypeOnlyAtInvariantPlaces).
+      * Solving the variable as a meta can fail then, where the quick look's
+      * check does not (see quickLookPlan).
+      */
+    private def worthCommitting(env: Env, gs: List[QuickLookGuess]): Boolean =
+      gs.exists(g => !env.metaCanHold(g.tpe)) &&
+        gs.exists { g =>
+          (g.variance != Variance.Covariant) ||
+          env.polytypeOnlyAtInvariantPlaces(g.tpe)
+        }
+
     /** Look at an application of fn, which a quick look reads the type of
       * (quickLookType), to args, whose result is checked against expected,
       * if that is known (see quickLookApply).
       *
       * A guess is worth committing to when the guesses for its type
-      * parameter agree, up to aliases, and the guess has an exists, or has a
-      * forall and is not only a lower bound. A lower bound with a forall can
-      * be too small for the other arguments: in cons(inc, ids), with
-      * inc: Int -> Int and ids: List[forall a. a -> a], committing to
+      * parameter agree, up to aliases, and the guess has an exists, or a
+      * meta can't hold one of them (Env.metaCanHold) and they are not all
+      * lower bounds (worthCommitting). The general path would solve the parameter as a meta,
+      * and fail where such a guess is the only choice, as Wrap is for f in
+      * InvF[f] against InvF[Wrap], with `type Wrap[a] = forall b. b -> a`.
+      * That includes a guess that names a quantifier only in an argument an
+      * alias drops: with `type Const[a] = Int`, a meta can't hold
+      * List[Const[Poly]], though it is List[Int]. A lower bound with a
+      * forall can be too small for the other arguments: in cons(inc, ids),
+      * with inc: Int -> Int and ids: List[forall a. a -> a], committing to
       * t := forall a. a -> a would reject inc, and the general path finds
-      * t := Int -> Int. A lower bound with an exists is fine, since packing
-      * makes the exists a supertype of each of its instances.
+      * t := Int -> Int. But a lower bound with a type no meta can hold at
+      * an invariant place, as Inv[Int -> Poly] has, has no supertype a meta
+      * can hold, so the general path finds no solution, and the guess is
+      * worth it, if it has no quantifier elsewhere, which would make the
+      * check take longer (see Env.polytypeOnlyAtInvariantPlaces). A lower
+      * bound with an exists is fine, since packing makes the exists a
+      * supertype of each of its instances.
       *
-      * The guesses from the arguments come first. A guess from expected only
-      * counts when it agrees with them, and otherwise is dropped, since the
-      * result is checked against expected anyway: with
+      * The guesses come from three sources, in order: places under a type
+      * constructor in the parameter types, the arguments of bare type
+      * parameters, and expected. The first source with a guess for a type
+      * parameter decides it, and a guess from a later one only counts when
+      * it agrees, and otherwise is dropped, since its argument, or the
+      * result, is checked against the guess anyway. With
       * es: List[exists a. (a, a -> Int)], (first(es): Option[exists a. a])
-      * commits to t := exists a. (a, a -> Int). So a quick look that
-      * commits from the arguments alone commits with expected too, which
-      * applyViaInst relies on.
+      * commits to t := exists a. (a, a -> Int). So a guess from a bare type
+      * parameter never stops a commit the other arguments make, and a quick
+      * look that commits from the arguments alone commits with expected
+      * too, which applyViaInst relies on.
       */
     private def quickLookPlan[A](
         env: Env,
@@ -3451,22 +3597,50 @@ object Infer {
           case (params, argTypes, result)
               if argTypes.length == args.length =>
             val paramSet = params.iterator.map(_._1).toSet
+            val (bareArgs, otherArgs) =
+              argTypes.toList.zip(args.toList).partition {
+                case (Type.TyVar(b: Type.Var.Bound), _) => paramSet(b)
+                case _                                  => false
+              }
             val fromArgs =
-              argTypes.toList.zip(args.toList).flatMap {
-                // a bare type parameter is better served by the general
-                // path, which unpacks an existential argument and packs
-                // the result again: single(e) gets
-                // exists a. List[(a, a -> Int)], not List[exists a. ...]
-                case (Type.TyVar(b: Type.Var.Bound), _) if paramSet(b) =>
-                  Nil
-                // nor does a parameter type without a type parameter, so we
-                // don't look at its argument, which can be a nest of
+              otherArgs.flatMap {
+                // a parameter type without a type parameter gives no guess,
+                // so we don't look at its argument, which can be a nest of
                 // applications, as a chain of Int additions is
                 case (argType, _)
                     if !Type.freeBoundTyVars(argType :: Nil).exists(paramSet) =>
                   Nil
                 case (argType, arg) =>
                   quickLookType(env, arg, depth).fold(Nil) { tpe =>
+                    quickLookGuesses(env, paramSet, argType, tpe, Variance.co)
+                  }
+              }
+            // A bare type parameter is better served by the general path,
+            // which unpacks an existential argument and packs the result
+            // again, and instantiates a forall: single(e) gets
+            // exists a. List[(a, a -> Int)], not List[exists a. ...], and
+            // single(id) gets forall a. List[a -> a]. But where the
+            // argument's type has a type no meta can hold at an invariant
+            // place, the general path fails, so that type is a guess, if it
+            // has no quantifier elsewhere (see
+            // Env.polytypeOnlyAtInvariantPlaces): [ip], for
+            // ip: Inv[Int -> Poly], is NonEmptyList(ip, []), which gets
+            // List[Inv[Int -> Poly]].
+            //
+            // Only a type read exactly, a literal's, a name's or an
+            // annotation's (depth 0), is a guess here. The type a quick look
+            // gives an application is a guess itself, and the context can
+            // need another typing of it, which the general path finds: with
+            // g(f: t -> Int, x: t) -> Inv[t], h: (Poly -> Int) -> Int and
+            // y: (Int -> Int) -> Int, g(h, y) is an Inv[Poly -> Int] or an
+            // Inv[(Int -> Int) -> Int], and
+            // (main: List[Inv[(Int -> Int) -> Int]]) = [g(h, y)] needs the
+            // second.
+            val fromBare =
+              bareArgs.flatMap { case (argType, arg) =>
+                quickLookType(env, arg, 0)
+                  .filter(env.polytypeOnlyAtInvariantPlaces)
+                  .fold(Nil) { tpe =>
                     quickLookGuesses(env, paramSet, argType, tpe, Variance.co)
                   }
               }
@@ -3478,25 +3652,28 @@ object Infer {
               }
             val committed =
               params.flatMap { case (b, k) =>
-                val fromArgsB = fromArgs.filter(_.param === b)
-                val fromResultB = fromResult.filter(_.param === b)
-                // the arguments' guesses come first (see above)
-                val (primary, secondary) =
-                  if (fromArgsB.isEmpty) (fromResultB, Nil)
-                  else (fromArgsB, fromResultB)
-                primary match {
-                  case g :: rest =>
-                    val norm = env.normalizeAliasesDeep(g.tpe)
+                // the first source with a guess decides (see above)
+                List(fromArgs, fromBare, fromResult)
+                  .map(_.filter(_.param === b))
+                  .filter(_.nonEmpty) match {
+                  case (primary @ (g :: rest)) :: later =>
+                    // Expanding every alias can take time exponential in
+                    // the size of a type, so only guesses spelled
+                    // differently are expanded to compare them, and only a
+                    // guess that names an exists to see if it has one: it
+                    // may only be in an argument an alias drops, as in
+                    // Const[Hidden], which is Int.
+                    lazy val norm = env.normalizeAliasesDeep(g.tpe)
                     def agrees(g1: QuickLookGuess): Boolean =
-                      env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
-                    val gs = primary ::: secondary.filter(agrees)
+                      g1.tpe.sameAs(g.tpe) ||
+                        env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
+                    val gs = primary ::: later.flatten.filter(agrees)
                     val worthIt =
-                      Type.hasExists(norm) ||
-                        (!Type.Tau.isTau(norm) &&
-                          gs.exists(_.variance != Variance.Covariant))
+                      (env.namesExists(g.tpe) && Type.hasExists(norm)) ||
+                        worthCommitting(env, gs)
                     if (rest.forall(agrees) && worthIt) (b, (k, g.tpe)) :: Nil
                     else Nil
-                  case Nil =>
+                  case _ =>
                     Nil
                 }
               }
@@ -3510,6 +3687,34 @@ object Infer {
               )
             )
         }
+
+    /** True if checkApplyDom, checking the application of fn to arity
+      * arguments against rho, would solve the type parameters to plan's
+      * guesses: plan guesses each of them, and matching the result type with
+      * rho exactly (instantiateFromResult) gives the same types. It then
+      * checks each argument against the same type as the quick look. fn
+      * must be a name, whose type checkApplyDom reads as the quick look does.
+      */
+    private def sameAsResultMatch[A](
+        env: Env,
+        fn: Expr[A],
+        arity: Int,
+        plan: QuickLookPlan,
+        rho: Type
+    ): Boolean =
+      fn match {
+        case Expr.Local(_, _) | Expr.Global(_, _, _)
+            if plan.solved.size == plan.params.length =>
+          quickLookType(env, fn, 0)
+            .flatMap(instantiateFromResult(_, arity, rho))
+            .exists { case (_, inst) =>
+              plan.solved.forall { case (b, (_, guess)) =>
+                inst.subs.get(b).exists { case (_, t) => t.sameAs(guess) }
+              }
+            }
+        case _ =>
+          false
+      }
 
     /** Check an application by a quick look, as in Serrano, Hage, Peyton
       * Jones and Vytiniotis, "A Quick Look at Impredicativity", ICFP 2020
@@ -3530,9 +3735,11 @@ object Infer {
       * es: List[exists a. (a, a -> Int)], cons(p, es) gives
       * t := exists a. (a, a -> Int), and checking p against that packs it.
       *
-      * Only guesses with a quantifier are worth it (see quickLookPlan), and
-      * they come from places under a type constructor in a parameter type,
-      * which say what the type parameter is. The guesses are all made before
+      * Only guesses that name a quantifier are worth it (see quickLookPlan),
+      * and they come from places under a type constructor in a parameter
+      * type, which say what the type parameter is, or from the argument of a
+      * bare type parameter, when no type a meta can hold is a supertype of
+      * its type. The guesses are all made before
       * anything is checked, so what is left is solved through metas, which
       * hold taus, whose subsumption is equality. That keeps the answer
       * independent of the order of the arguments: use(ie, p) and
@@ -3544,8 +3751,9 @@ object Infer {
       * validateSubs checks its kind.
       *
       * This gives None, without changing any state, when there is nothing
-      * worth committing to, and otherwise the checked application, failing
-      * if the check fails.
+      * worth committing to, or when checkApplyDom would commit to the same
+      * guesses (see quickLookOrElse), and otherwise the checked application,
+      * failing if the check fails.
       */
     def quickLookApply[A: HasRegion](
         fn: Expr[A],
@@ -3558,7 +3766,12 @@ object Infer {
         case Some(inferFn) =>
           GetEnv.flatMap { env =>
             quickLookPlan(env, fn, args, expected, quickLookDepth)
-              .filter(_.solved.nonEmpty)
+              .filter { plan =>
+                plan.solved.nonEmpty &&
+                !expected.exists { rho =>
+                  sameAsResultMatch(env, fn, args.length, plan, rho)
+                }
+              }
               .traverse { plan =>
                 inferFn.flatMap(checkQuickLook(_, fn, args, tag, plan))
               }
@@ -3582,6 +3795,20 @@ object Infer {
       * Only a quick look that committed can fail: when there is nothing to
       * commit to, quickLookApply gives None and general runs once, outside
       * the recovery.
+      *
+      * When expected is known, general is checkApplyRho against it, whose
+      * fast path (checkApplyDom) matches the function's result type with
+      * expected exactly. When that solves each type parameter to the quick
+      * look's guess (sameAsResultMatch), the two check the arguments against
+      * the same types, so the fallback would repeat the checks that failed,
+      * in a retry, where they can only fail again. So quickLookApply gives
+      * None then too, and general runs once. Each level of a list literal
+      * checked against a list type is such an application. Otherwise a
+      * failing item near the end of [ip, ..., ip, "s"], checked against
+      * List[Inv[Int -> Poly]], would make each level check the rest of the
+      * list again. Even a list that checks would nest a recovery at each
+      * level, whose state each read of a ref can walk down
+      * (RefSpace.State.Fork), which also takes time quadratic in its length.
       */
     private def quickLookOrElse[A: HasRegion, B](
         fn: Expr[A],
@@ -3790,11 +4017,13 @@ object Infer {
                   }
             }
         case App(fn, args, tag) =>
+          // te is not zonked here: quantify zonks the whole tree once, as it
+          // does for checkApplyDom's. A quick look checks its arguments
+          // here, so a list literal, a nest of applications as deep as the
+          // list is long, can come here at each level, and zonking each
+          // level's tree would take time quadratic in its length.
           def coerceApp(te: TypedExpr[A]): Infer[R[A]] =
-            for {
-              co <- expect.instSigma(te.getType, HasRegion.region(tag))
-              z <- zonkTypedExpr(te)
-            } yield co(z)
+            expect.instSigma(te.getType, HasRegion.region(tag)).map(_(te))
 
           applyViaInst(fn, args, tag)
             .flatMap {
@@ -5091,8 +5320,103 @@ object Infer {
       * own (see Type.Meta). In `x -> (x: exists a. a)` checking x against the
       * existential meta solves that meta to x's meta, which becomes the
       * hidden witness, and the lambda gets `forall b. b -> exists a. a`.
+      *
+      * A meta only holds a tau, so where t's type needs a witness no meta
+      * can hold, it is read off t's type first (see quickLookWitnesses).
       */
-    def checkSigma[A: HasRegion](t: Expr[A], tpe: Type): Infer[TypedExpr[A]] = {
+    def checkSigma[A: HasRegion](t: Expr[A], tpe: Type): Infer[TypedExpr[A]] =
+      GetEnv.flatMap { env =>
+        quickLookWitnesses(env, t, tpe) match {
+          case Some((ex, witnessed)) =>
+            // t is checked against the existential's body with the
+            // witnesses in it, and packed: subsCheck reads the same
+            // witnesses off that body (subsInstantiate). The body has no
+            // exists at its root, and no witness has one, so this ends. An
+            // alias there can stand for one, which checkExistsRoot brings
+            // back to checkSigma, but with one alias fewer to expand.
+            val regionT = region(t)
+            for {
+              te <- checkSigmaSkolemized(t, witnessed)
+              co <- subsCheck(
+                witnessed,
+                ex,
+                regionT,
+                regionT,
+                Error.Direction.ExpectRight
+              )
+            } yield co(te)
+          case None =>
+            checkSigmaSkolemized(t, tpe)
+        }
+      }
+
+    /** The existential at the root of tpe, if any, and its body with
+      * witnesses for its variables in it, if they are worth committing to.
+      *
+      * skolemize makes a meta for each variable of the existential, and t
+      * solves them to its witnesses. But a meta can't hold `Int -> Poly`,
+      * for `type Poly = forall a. a -> a`, so checking
+      * `ip: Inv[Int -> Poly]` against `exists a. Inv[a]` that way fails. So
+      * as for an application's type parameters (see quickLookApply), a
+      * witness is guessed from the type a quick look reads off t
+      * (quickLookType), at the places the variable has in the body. The
+      * guesses for each variable must be the same type, spelled the same
+      * way, and they are only worth it where skolemize's metas can fail
+      * (worthCommitting). No check here expands an alias, which can take
+      * time exponential in the size of a type (see Env.isTauThroughAliases).
+      *
+      * A witness that names an exists (Env.namesExists) is left to the
+      * metas, which unpack an existential in t's type and pack its hidden
+      * type, so t's type `exists b. b` is not the witness for
+      * `exists a. a`. Such a witness can also come
+      * from a quick look at an application whose guess is too big, where
+      * the general path finds one of its instances (see quickLookOrElse):
+      * `both(ef, (x -> x)(fp))` gets the type
+      * `((exists a. (a, a -> Int)) -> Int, (exists a. (a, a -> Int)) -> Int)`
+      * from ef, and checked against `exists c. (c -> Int, c -> Int)` it
+      * needs `c := (Int, Int -> Int)`. A witness without an exists is only
+      * worth it where the metas would have to hold it, or a supertype of
+      * it, and can't, so they fail.
+      *
+      * t is then checked against the body with the witnesses in it, so the
+      * checker decides, and a wrong guess makes the check fail. A guess is a
+      * part of t's type reached without passing a binder, so it is well
+      * scoped, and subsCheck checks its kind when it packs it.
+      */
+    private def quickLookWitnesses[A](
+        env: Env,
+        t: Expr[A],
+        tpe: Type
+    ): Option[(Type.Exists, Type)] =
+      for {
+        ex <- env.existsAtRoot(tpe)
+        tType <- quickLookType(env, t, quickLookDepth)
+        vars = ex.vars.map(_._1)
+        guesses = quickLookGuesses(
+          env,
+          vars.toList.toSet,
+          ex.in,
+          tType,
+          Variance.co
+        )
+        byVar <- vars.traverse { v =>
+          guesses.filter(_.param === v) match {
+            case gs @ (g :: rest)
+                if !env.namesExists(g.tpe) && rest.forall(_.tpe.sameAs(g.tpe)) =>
+              Some((v: Type.Var, g.tpe, gs))
+            case _ =>
+              None
+          }
+        }
+        if byVar.exists { case (_, _, gs) => worthCommitting(env, gs) }
+        witnesses = byVar.toList.iterator.map { case (v, w, _) => (v, w) }.toMap
+      } yield (ex, Type.substituteVar(ex.in, witnesses))
+
+    /** checkSigma, with a meta for each variable of an existential. */
+    private def checkSigmaSkolemized[A: HasRegion](
+        t: Expr[A],
+        tpe: Type
+    ): Infer[TypedExpr[A]] = {
       val regionT = region(t)
       val onErr: NonEmptyList[Type] => Error =
         Error.NotPolymorphicEnough(tpe, t, _, regionT)

@@ -4780,6 +4780,10 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
 (iF: Inv[List[F]]) = Inv([x -> x], _ -> 0)
 (ic: Inv[List[Const[Poly]]]) = Inv([1], _ -> 0)
 (icw: Inv[List[Const[forall a. a -> a]]]) = Inv([1], _ -> 0)
+(icc: Inv[Const[Poly]]) = Inv(1, _ -> 0)
+(ich: Inv[Const[Hidden]]) = Inv(1, _ -> 0)
+def three(_: Inv[t], _: Int -> Int) -> Inv[List[t]]: Inv([], _ -> 0)
+def apply_it(f: Int -> r) -> r: f(0)
 """
     // Const[Poly] is Int, since Const drops its argument, but the check
     // looks at every argument and expands no alias, so it is rejected, as
@@ -4815,31 +4819,196 @@ def pack(i: Inv[a]) -> exists b. Inv[b]: i
     parseProgram(prelude + "main = use(ip, p2)\n", "Int -> Poly")
     parseProgram(prelude + "main = use(ip, _ -> y -> y)\n", "Int -> Poly")
 
+    // A quick look commits to a guess no meta can hold, and Const[Poly]
+    // names Poly though it is Int (see Infer.Env.metaCanHold). So
+    // ic guesses t := List[Const[Poly]], and [1] checks against it.
+    // applyViaInst can't take this, since a list literal is not simple.
+    // With icc, the alias at the guess's head expands to Int, which a meta
+    // can hold, so the general path solves t := Int, as before.
+    parseProgram(prelude + "main = use(ic, [1])\n", "List[Const[Poly]]")
+    parseProgram(prelude + "main = use(icc, (x -> x)(1))\n", "Int")
+
+    // Const[Hidden] names an exists only in the argument Const drops, so it
+    // is Int too, which has none, and it is left to the general path, as
+    // before. Committing t := Const[Hidden] would make x an
+    // Inv[List[Const[Hidden]]], which no meta can hold, so apply_it would
+    // reject the lambda.
+    parseProgram(
+      prelude + "x = three(ich, z -> z)\nmain = apply_it(_ -> x)\n",
+      "Inv[List[Int]]"
+    )
+
     // too monomorphic for Int -> Poly, so these are type errors
     assertTypeErrorsOnly(
       prelude + "(h: Int -> Int -> Int) = _ -> y -> y\nmain = use(ip, h)\n"
     )
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
 
-    // These are rejected for the same reason: a list literal's quick look
-    // makes no guess from an element, whose parameter type is a bare type
-    // parameter, and packing into an existential solves the witness as a
-    // meta. The types written out were rejected before #2571 too. An
-    // annotation gives the list its element type, and a function that packs
-    // its argument, as pack does, reads its type parameter off the
-    // argument's type, as same does.
-    List("ip", "ipw").foreach { i =>
-      assertTypeErrorsOnly(prelude + s"main = [$i]\n")
-      assertTypeErrorsOnly(prelude + s"(main: exists a. Inv[a]) = $i\n")
-      parseProgram(
-        prelude + s"(main: List[Inv[Int -> Poly]]) = [$i]\n",
-        "List[Inv[Int -> Poly]]"
-      )
-      parseProgram(
-        prelude + s"(main: exists a. Inv[a]) = pack($i)\n",
-        "exists a. Inv[a]"
-      )
+    // A list literal's quick look guesses its item type from ip, and packing
+    // into an existential reads its witness off ip's type, as for the type
+    // written out (see "an item of a list literal can give it a polytype"
+    // and "a term packs into an existential whose witness no meta can
+    // hold"). Before #2571, the types written out were rejected.
+    List("ip" -> "Int -> Poly", "ipw" -> "Int -> (forall a. a -> a)").foreach {
+      case (i, tpe) =>
+        parseProgram(prelude + s"main = [$i]\n", s"List[Inv[$tpe]]")
+        parseProgram(
+          prelude + s"(main: List[Inv[Int -> Poly]]) = [$i]\n",
+          "List[Inv[Int -> Poly]]"
+        )
+        parseProgram(
+          prelude + s"(main: exists a. Inv[a]) = $i\n",
+          "exists a. Inv[a]"
+        )
+        parseProgram(
+          prelude + s"(main: exists a. Inv[a]) = pack($i)\n",
+          "exists a. Inv[a]"
+        )
     }
+  }
+
+  test("a term packs into an existential whose witness no meta can hold") {
+    // Checking a term against an existential makes a meta for each of its
+    // variables, and the term's type solves them to its witnesses. A meta
+    // can't hold Int -> Poly, so a witness no meta can hold is read off the
+    // term's type first (see Infer.quickLookWitnesses).
+    val prelude = """#
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+struct BoxE(i: exists a. Inv[a])
+def cons(h: t, tl: List[t]) -> List[t]: [h, *tl]
+def pack(i: Inv[a]) -> exists b. Inv[b]: i
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ies: List[exists x. Inv[x]]) = []
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+"""
+    List(
+      "(main: exists a. Inv[a]) = ip" -> "exists a. Inv[a]",
+      "(main: exists a. a) = ip" -> "exists a. a",
+      "main = BoxE(ip)" -> "BoxE",
+      // a quick look guesses t := exists x. Inv[x] from ies, and checks ip
+      // against it
+      "main = cons(ip, ies)" -> "List[exists x. Inv[x]]",
+      // the witness can come from the type a quick look gives an
+      // application, here a list literal
+      "(main: exists a. List[Inv[a]]) = [ip]" -> "exists a. List[Inv[a]]",
+      // or an annotation, where a quick look can't type a tuple of p2,
+      // which gives no guess, and ip
+      "(main: exists a. (a, Inv[a])) = ((p2, ip): (Int -> Poly, Inv[Int -> Poly]))" ->
+        "exists a. (a, Inv[a])",
+      // pack reads its type parameter off ie's type
+      "(main: exists a. Inv[a]) = pack(ie)" -> "exists a. Inv[a]"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(prelude + stmt + "\n", tpe)
+    }
+
+    List(
+      // the term is checked against the witness: ip is no Inv of a pair
+      "(main: exists a. Inv[(a, a)]) = ip",
+      // see the annotated tuple above
+      "(main: exists a. (a, Inv[a])) = (p2, ip)",
+      // A witness with an exists is left to the metas, which can't hold
+      // one, since a guess with one can be too big. pack, above, packs ie.
+      "(main: exists a. Inv[a]) = ie"
+    ).foreach { stmt =>
+      assertTypeErrorsOnly(prelude + stmt + "\n")
+    }
+  }
+
+  test("an item of a list literal can give it a polytype") {
+    // A list literal is a nest of NonEmptyList applications, whose item
+    // parameter is a bare type parameter. The general path solves it as a
+    // meta. ip's type has Int -> Poly under Inv's invariant type argument,
+    // so no type a meta can hold is a supertype of it, and the general path
+    // fails. A quick look guesses the item type from it instead (see
+    // Infer.quickLookPlan). Before #2571, [ip] was a List[Inv[Int -> Poly]]
+    // and [ipw] was rejected.
+    val prelude = """#
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+struct Tag[a](item: a, f: Int -> Int)
+def head_or(xs: List[t], d: t) -> t:
+  match xs:
+    case [h, *_]: h
+    case []: d
+def g(f: t -> Int, x: t) -> Inv[t]: Inv(x, f)
+def h(f: Poly -> Int) -> Int: f(x -> x)
+def y(f: Int -> Int) -> Int: f(0)
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ipw: Inv[Int -> (forall a. a -> a)]) = Inv(p2, _ -> 0)
+(ips: List[Inv[Int -> Poly]]) = [ip]
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+(x: (Inv[Int -> Poly], Poly)) = (ip, z -> z)
+(pi: forall b. Inv[b -> Poly]) = Inv(_ -> z -> z, _ -> 0)
+"""
+    val ipT = "Inv[Int -> Poly]"
+    val ieT = "Inv[exists a. (a, a -> Int)]"
+    List(
+      "[ip]" -> s"List[$ipT]",
+      "[ip, ip]" -> s"List[$ipT]",
+      // The guesses agree up to aliases. The one from the tail comes first,
+      // since the tail's parameter type, List[a], is not a bare type
+      // parameter, so the last item's spelling is the list's.
+      "[ip, ipw]" -> "List[Inv[Int -> (forall a. a -> a)]]",
+      "[ipw, ip]" -> s"List[$ipT]",
+      "[*ips, ip]" -> s"List[$ipT]",
+      // any bare type parameter, as a struct's or a tuple's, where an
+      // argument is a lambda, so applyViaInst can't take it
+      "Tag(ip, x -> x)" -> s"Tag[$ipT]",
+      "(ip, x -> x)" -> s"forall a. ($ipT, a -> a)",
+      // nor does the general path unpack an exists under an invariant type
+      // argument
+      "[ie]" -> s"List[$ieT]",
+      // a lower bound from a place under a type constructor is a guess for
+      // the same reason: Inv(p2, _ -> 0) is not simple, so applyViaInst
+      // can't take this
+      "head_or(ips, Inv(p2, _ -> 0))" -> ipT,
+      // Int -> Poly is a polytype only at a covariant place, which the
+      // general path instantiates, so there is no guess
+      "[p2]" -> "forall a. List[Int -> a -> a]",
+      // An application's type is not a guess: the type a quick look gives
+      // g(h, y) is Inv[Poly -> Int], with t := Poly -> Int from h, but the
+      // general path finds Inv[(Int -> Int) -> Int], as it did before bare
+      // type parameters gave guesses.
+      "[g(h, y)]" -> "List[Inv[(Int -> Int) -> Int]]",
+      // so an application of a polytype needs an annotation
+      s"[([ip]: List[$ipT])]" -> s"List[List[$ipT]]",
+      // as does an item with a quantifier outside an invariant place, which
+      // the check of each item would skolemize again (see
+      // Infer.Env.polytypeOnlyAtInvariantPlaces)
+      s"([x]: List[($ipT, Poly)])" -> s"List[($ipT, Poly)]",
+      "([pi]: List[forall b. Inv[b -> Poly]])" ->
+        "List[forall b. Inv[b -> Poly]]"
+    ).foreach { case (main, tpe) =>
+      parseProgram(prelude + s"main = $main\n", tpe)
+    }
+
+    // Annotated, it checks too. The general path's typed tree for this
+    // fails TypeValidator, as it did before bare type parameters gave
+    // guesses, so this only checks inference.
+    checkEnvExpr(
+      prelude + "(main: List[Inv[(Int -> Int) -> Int]]) = [g(h, y)]\n"
+    )((_, lets) => assert(lets.nonEmpty))
+
+    List(
+      // p2 is checked against the guess, Inv[Int -> Poly]
+      "[ip, p2]",
+      // see the annotated lists above
+      "[[ip]]",
+      "[x]",
+      "[pi]"
+    ).foreach { main =>
+      assertTypeErrorsOnly(prelude + s"main = $main\n")
+    }
+
+    // The check of each item's application fails at "s". Below the first,
+    // each is left to checkApplyDom, which makes the quick look's guess, so
+    // none falls back and checks the items after it again (see
+    // Infer.quickLookOrElse, and LongListLiteralTest for 10,000 items).
+    val items = List.fill(200)("ip").mkString(", ")
+    assertTypeErrorsOnly(prelude + s"main = [$items, \"s\"]\n")
   }
 
   test(
@@ -4861,6 +5030,9 @@ def sameF[f: * -> *](i: InvF[f], _: InvF[f]) -> f[Int]:
   match i:
     case InvF(g, _): g
 def get_sameF[f: * -> *](_: Int) -> ((InvF[f], InvF[f]) -> f[Int]): sameF
+def useF[f: * -> *](i: InvF[f], g: f[Int]) -> f[Int]:
+  match i:
+    case InvF(_, _): g
 external def mk[g: * -> *](i: InvF[g], f: Int -> Int) -> Inv[g[Poly0]]
 (iw: InvF[Wrap]) = InvF(_ -> 1, _ -> 0)
 (ik: InvF[K[Poly0]]) = InvF(1, _ -> 0)
@@ -4878,6 +5050,11 @@ external def mk[g: * -> *](i: InvF[g], f: Int -> Int) -> Inv[g[Poly0]]
         parseProgram(prelude + s"main = sameF($i, $i)\n", tpe)
         parseProgram(prelude + s"main = $annotatedHead($i, $i)\n", tpe)
     }
+
+    // A lambda is not simple, so applyViaInst can't take this, and a quick
+    // look reads f := Wrap off iw's type. No meta can hold Wrap, so the
+    // quick look commits to it and checks the lambda against Wrap[Int].
+    parseProgram(prelude + "main = useF(iw, _ -> 1)\n", "forall a. a -> Int")
 
     // mk(ic, x -> x) is an Inv[?g[Poly0]], with ?g solved to Const from ic.
     // ?g[Poly0] names Poly0, so it is no meta's solution, though it is Int.
@@ -4930,6 +5107,44 @@ main = get_one(1)(inv64(1))
         assert(tpe.sameAs(typeFrom(s"($half, $half)")), tpe.toString)
       case other =>
         fail(s"expected a well-typed program, found: $other")
+    }
+  }
+
+  test("a quick look's guesses are checked without expanding their aliases") {
+    // As above, P64[Int] has 2^32 leaves once every alias in it is
+    // expanded. A quick look commits to a guess for a type parameter, or to
+    // a witness, without expanding one: one(inv64(1)) guesses
+    // t := P64[Int], which a meta can hold, so it is left to the general
+    // path, and (Poly, P64[Int]), which none can hold, is the item type of
+    // [xp] and the witness for invp64(1). Checking invp64(1) against an
+    // annotation walks no place of its type without a type parameter (see
+    // Infer.quickLookGuesses). This only infers each program, as above.
+    val prelude = """#
+type P2[a] = (a, a)
+type P4[a] = P2[P2[a]]
+type P8[a] = P4[P4[a]]
+type P16[a] = P8[P8[a]]
+type P32[a] = P16[P16[a]]
+type P64[a] = P32[P32[a]]
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+def one(i: Inv[t]) -> t:
+  match i:
+    case Inv(g, _): g
+external def inv64(i: Int) -> Inv[P64[Int]]
+external def invp64(i: Int) -> Inv[(Poly, P64[Int])]
+"""
+    List(
+      "main = one(inv64(1))",
+      "(xp: Inv[(Poly, P64[Int])]) = invp64(1)\nmain = [xp]",
+      "(main: exists a. Inv[a]) = invp64(1)"
+    ).foreach { stmt =>
+      val stmts = Parser.unsafeParse(Statement.parser, prelude + stmt + "\n")
+      Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+        case Ior.Right(_) => ()
+        case other        =>
+          fail(s"expected $stmt to be well-typed, found: $other")
+      }
     }
   }
 
@@ -5266,6 +5481,38 @@ def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
       (1 to 30).foldLeft(leaf)((acc, _) => s"head_or(es, $acc)")
     assertTypeErrorsOnly(quickLookPrelude + s"main = ${nest("\"s\"")}\n")
     parseProgram(quickLookPrelude + s"main = ${nest("p")}\n", existsE)
+  }
+
+  test("an application checkApplyDom would guess the same way goes to it") {
+    // Each NonEmptyList application of a list literal checked against a
+    // list type, the outermost one, or those below the first item of an
+    // unannotated literal, is checked against the list's type. The quick
+    // look guesses the item type from it, and checkApplyDom gets the same
+    // type by matching the result type with it, and makes the same checks.
+    // So the application goes to checkApplyDom, which has no fallback that
+    // checks the rest of the list again (see Infer.quickLookOrElse). The
+    // types and typed trees stay valid. LongListLiteralTest checks that
+    // such lists with 10,000 items and a bad last one fail quickly.
+    val ifaT = "Inv[Int -> (forall a. a -> a)]"
+    List(
+      s"(main: List[$ifaT]) = [ifa, ifa, ifa]" -> s"List[$ifaT]",
+      "main = [ifa, ifa, ifa]" -> s"List[$ifaT]",
+      s"(main: List[$existsE]) = [p, p, p]" -> s"List[$existsE]",
+      s"(main: List[$existsE]) = [p, e, *es]" -> s"List[$existsE]",
+      // cons's guesses, from es and the annotation, are the same too
+      s"(main: List[$existsE]) = cons(p, es)" -> s"List[$existsE]"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(quickLookPrelude + stmt + "\n", tpe)
+    }
+
+    List(
+      s"(main: List[$ifaT]) = [ifa, ifa, \"s\"]",
+      "main = [ifa, ifa, \"s\"]",
+      s"(main: List[$existsE]) = [p, p, \"s\"]",
+      s"(main: List[$existsE]) = cons(\"s\", es)"
+    ).foreach { stmt =>
+      assertTypeErrorsOnly(quickLookPrelude + stmt + "\n")
+    }
   }
 
   test("nested annotated arguments are checked once") {
