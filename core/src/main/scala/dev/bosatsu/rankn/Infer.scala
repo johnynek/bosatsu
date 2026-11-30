@@ -356,12 +356,49 @@ object Infer {
       * expanded. No quantifier is written in a Tau, but it can name an alias
       * of a quantified type, as `Int -> Poly` does for
       * `type Poly = forall a. a -> a` (see Type.Tau). A meta is only solved
-      * to a tau this holds for (see unifyRho), spelled as it is: with
-      * `type Const[a] = Int`, a meta can be solved to `Int -> Const[Poly]`,
-      * which is `Int -> Int`.
+      * to a tau this holds for (see unifyRho and unifyTau), spelled as it
+      * is: with `type Const[a] = Int`, a meta can be solved to
+      * `Int -> Const[Poly]`, which is `Int -> Int`.
+      *
+      * A meta can have a higher kind, and an alias given fewer arguments
+      * than it has parameters is a type constructor: a type lambda, which
+      * Type has no other way to write. With `type Wrap[a] = forall b. b -> a`,
+      * `Wrap` has kind `* -> *` and is `λa. forall b. b -> a`, so a meta
+      * solved to it would stand for a forall once applied. normalizeAliasHead
+      * leaves such an alias unexpanded, so this expands it to its body, with
+      * each missing parameter left as its own variable, and checks that:
+      * `Wrap` is not a tau, and `K[Poly]`, for `type K[a, b] = b`, is
+      * `λb. b`, so it is one. An argument the body drops, as K drops Poly,
+      * is not checked, as for Const[Poly].
       */
-    final def expandsToTau(t: Type.Tau): Boolean =
-      aliases.isEmpty || Type.Tau.isTau(normalizeAliasesDeep(t))
+    final def expandsToTau(t: Type.Tau): Boolean = {
+      @annotation.tailrec
+      def loop(ts: List[Type]): Boolean =
+        ts match {
+          case Nil          => true
+          case head :: rest =>
+            Type.unapplyAll(head) match {
+              case (_: (Type.ForAll | Type.Exists), _) => false
+              case (Type.TyConst(tc @ Type.Const.Defined(_, _)), args) =>
+                aliases.get(tc) match {
+                  case Some(alias) =>
+                    val missing =
+                      alias.typeParams.drop(args.length).map(Type.TyVar(_))
+                    // with the missing parameters supplied, this always
+                    // expands. As in normalizeAliasHead, an alias that
+                    // expands to head itself is a leaf.
+                    alias.expandWith(args ::: missing) match {
+                      case Some(t1) if t1 != head => loop(t1 :: rest)
+                      case _                      => loop(args ::: rest)
+                    }
+                  case None => loop(args ::: rest)
+                }
+              case (_, args) => loop(args ::: rest)
+            }
+        }
+
+      aliases.isEmpty || loop(t :: Nil)
+    }
 
     private val kindCache: Type => Either[Region => Error, Kind] =
       Type.kindOf[Region => Error](
@@ -2157,10 +2194,11 @@ object Infer {
             case (Type.TyMeta(m1), Type.TyMeta(m2)) if m1.id == m2.id => unit
             // We can only assign a Tau type into a MetaVar, and only one that
             // is still a Tau once every alias in it is expanded, since from
-            // then on the meta stands for a monotype. Int -> Poly is a Tau as
-            // written, and its root is expanded, but it is not a Tau once
-            // Poly is expanded. So it falls through to NotUnifiable below,
-            // as Int -> (forall a. a -> a) does (#2571).
+            // then on the meta stands for a monotype, or for a constructor of
+            // monotypes when its kind is higher (see Env.expandsToTau).
+            // Int -> Poly is a Tau as written, and its root is expanded, but
+            // it is not a Tau once Poly is expanded. So it falls through to
+            // NotUnifiable below, as Int -> (forall a. a -> a) does (#2571).
             case (meta @ Type.TyMeta(_), Type.Tau(tau))
                 if env.expandsToTau(tau) =>
               unifyVar(meta, tau, r1, r2, direction)
@@ -2202,19 +2240,23 @@ object Infer {
         r2: Region,
         direction: Error.Direction
     ): Infer[Unit] =
-      normalizeAliasPair(t1, t2).flatMap { case (t1n, t2n) =>
+      GetEnv.flatMap { env =>
+        // as in unifyRho, this expands only the alias at each root
+        val t1n = env.normalizeAliasHead(t1)
+        val t2n = env.normalizeAliasHead(t2)
         if ((t1n ne t1) || (t2n ne t2)) unifyType(t1n, t2n, r1, r2, direction)
         else
           (t1, t2) match {
             case (Type.TyMeta(m1), Type.TyMeta(m2)) if m1.id == m2.id => unit
-            // Unlike in unifyRho, tau needs no Env.expandsToTau check: every
-            // tau that reaches here passes it. unifyRho checks the ones it
-            // passes on, a leaf passes once the alias at its head is
-            // expanded, a meta's solution passes, and so does each part of a
-            // passing tau whose head is not an alias.
-            case (meta @ Type.TyMeta(_), tau) =>
+            // As in unifyRho, a meta only takes a tau that is still one once
+            // its aliases are expanded. Not every tau here came through
+            // unifyRho: subsCheckRho2 compares two leaves here, so checking
+            // CoF[Wrap] against CoF[?f], for struct CoF[f: +* -> *] and
+            // type Wrap[a] = forall b. b -> a, would otherwise solve ?f to
+            // Wrap. A tau that fails falls through to NotUnifiable below.
+            case (meta @ Type.TyMeta(_), tau) if env.expandsToTau(tau) =>
               unifyVar(meta, tau, r1, r2, direction)
-            case (tau, meta @ Type.TyMeta(_)) =>
+            case (tau, meta @ Type.TyMeta(_)) if env.expandsToTau(tau) =>
               unifyVar(meta, tau, r2, r1, direction.flip)
             case (Type.Tau.TauApply(t1), Type.Tau.TauApply(t2)) =>
               validateKinds(t1.toTyApply, r1) &>

@@ -4803,6 +4803,39 @@ def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
   }
 
+  test(
+    "a meta of a higher kind is never solved to a quantified type lambda"
+  ) {
+    // Wrap, given no argument, has kind * -> * and is the type lambda
+    // λa. forall b. b -> a, so a meta of that kind can't hold it (see
+    // Infer.Env.expandsToTau). K[Poly0] is λb. b, which can.
+    val prelude = """#
+type Wrap[a] = forall b. b -> a
+type K[a, b] = b
+type Poly0 = forall a. a -> a
+struct InvF[f: * -> *](get: f[Int], put: f[Int] -> Int)
+struct CoF[f: +* -> *](get: f[Int])
+def sameF[f: * -> *](i: InvF[f], _: InvF[f]) -> f[Int]:
+  match i:
+    case InvF(g, _): g
+def get_sameF[f: * -> *](_: Int) -> ((InvF[f], InvF[f]) -> f[Int]): sameF
+(iw: InvF[Wrap]) = InvF(_ -> 1, _ -> 0)
+(ik: InvF[K[Poly0]]) = InvF(1, _ -> 0)
+(cw: CoF[Wrap]) = CoF(_ -> 1)
+"""
+    // through unifyRho, where an invariant type argument is unified
+    assertTypeErrorsOnly(prelude + "main = get_sameF(1)(iw, iw)\n")
+    parseProgram(prelude + "main = get_sameF(1)(ik, ik)\n", "K[Poly0, Int]")
+
+    // through unifyTau, where subsCheckRho2 compares a covariant type
+    // argument, a leaf, with the list's element meta
+    assertTypeErrorsOnly(prelude + "main = [cw]\n")
+    parseProgram(
+      prelude + "(main: List[CoF[Wrap]]) = [cw]\n",
+      "List[CoF[Wrap]]"
+    )
+  }
+
   test("a meta is never solved to an existential type") {
     // Inv's parameter is invariant, so checking ie against Inv[t] would solve
     // t to exists a. (a, a -> Int) if a tau could have an exists. Packing

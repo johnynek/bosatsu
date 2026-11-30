@@ -102,9 +102,13 @@ object Type {
       * forall, and an alias can hide an exists the same way. So a type being
       * a Tau does not mean the type it stands for has no quantifier. That
       * needs every alias in it expanded (Infer.Env.normalizeAliasesDeep), not
-      * only the one at its head. Code that relies on a Tau having no
-      * quantifier must expand its aliases first, as unification does before
-      * it solves a meta (Infer.Env.expandsToTau).
+      * only the one at its head. An alias given fewer arguments than it has
+      * parameters is a type lambda, which normalizeAliasesDeep leaves as it
+      * is, and it can hide a quantifier too: with
+      * `type Wrap[a] = forall b. b -> a`, `Wrap` has kind `* -> *` and is
+      * `λa. forall b. b -> a`. Code that relies on a Tau having no quantifier
+      * must check its aliases first, as unification does before it solves a
+      * meta (Infer.Env.expandsToTau).
       *
       * A meta is only ever solved to a Tau. As in Peyton Jones et al.,
       * "Practical type inference for arbitrary-rank types" (section 5.7), that
