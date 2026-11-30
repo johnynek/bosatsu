@@ -4999,6 +4999,19 @@ main = pick(pi, es)
       s"(Some(p): Option[$existsE])" -> s"Option[$existsE]"
     )
 
+    // checked against a type with an existential at its root, the
+    // application is checked as a sigma type, and the quick look happens
+    // once the existential is opened
+    List(
+      s"f: Int -> $existsE = _ -> use(ie, p)" -> s"Int -> $existsE",
+      s"f: Int -> $existsE = _ -> head_or(es, p)" -> s"Int -> $existsE",
+      "f: Int -> Hidden = _ -> use(ie, p)" -> "Int -> Hidden",
+      s"main = (use(ie, p): $existsE)" -> existsE,
+      "main = (use(ie, p): Hidden)" -> "Hidden"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(quickLookPrelude + stmt + "\n", tpe)
+    }
+
     // an annotation that solves no type parameter: the quick look still
     // reads t off the arguments, as it does without the annotation
     val consume = quickLookPrelude + "def consume(_: Inv[t], _: t) -> Int: 0\n"
