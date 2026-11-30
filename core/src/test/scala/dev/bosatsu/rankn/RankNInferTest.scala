@@ -4769,10 +4769,11 @@ def use(i: Inv[t], g: t) -> t:
     )
     assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
 
-    // This lambda has the type Int -> Poly, but it is checked against the
-    // solved meta, which is not skolemized, so it is rejected. If inference
-    // learns to accept it, this should become a parseProgram.
-    assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y)\n")
+    // This lambda has the type Int -> Poly. Checked against the solved meta,
+    // which is not skolemized, it would be rejected, but a quick look
+    // guesses t := Int -> Poly from ip, and checking the lambda against that
+    // skolemizes Poly.
+    parseProgram(prelude + "main = use(ip, _ -> y -> y)\n", "Int -> Poly")
   }
 
   test("a meta is never solved to an existential type") {
@@ -4780,8 +4781,10 @@ def use(i: Inv[t], g: t) -> t:
     // t to exists a. (a, a -> Int) if a tau could have an exists. Packing
     // makes p's type a subtype of that type but not the reverse, so whether
     // use accepted p would then depend on whether ie or p were checked first.
-    // A tau has no quantifier, so t is never solved to an existential, and
-    // both orders are rejected, as they are for an Inv of a forall type.
+    // A tau has no quantifier, so t is never solved to an existential.
+    // Instead a quick look reads t := exists a. (a, a -> Int) off ie's type
+    // before it checks either argument, so both orders check, and p is
+    // packed, as for an Inv of a forall type.
     val prelude = """#
 struct Inv[a](get: a, put: a -> Int)
 def use(i: Inv[t], g: t) -> t:
@@ -4801,19 +4804,23 @@ def useE(i: Inv[exists a. (a, a -> Int)], g: exists a. (a, a -> Int)) -> exists 
     parseProgram(prelude + "main = useE(ie, p)\n", "exists a. (a, a -> Int)")
     parseProgram(prelude + "main = useE(ie, e)\n", "exists a. (a, a -> Int)")
 
-    assertTypeErrorsOnly(prelude + "main = use(ie, p)\n")
-    assertTypeErrorsOnly(prelude + "main = use(ie, e)\n")
-    assertTypeErrorsOnly(prelude + "main = use2(p, ie)\n")
-    assertTypeErrorsOnly(prelude + "main = use2(e, ie)\n")
+    List("use(ie, p)", "use(ie, e)", "use2(p, ie)", "use2(e, ie)").foreach {
+      main =>
+        parseProgram(prelude + s"main = $main\n", "exists a. (a, a -> Int)")
+    }
 
-    // When the exists hides only a phantom type, t is solved to a tau that
-    // each way of comparing it with the exists accepts: unpacking gives a
-    // skolem that is never compared, so it does not escape into t.
-    parseProgram(
-      prelude + """struct Ph[a](i: Int)
+    // When the exists hides only a phantom type, Inv still forces t to it,
+    // and Ph(2) packs into it.
+    val phantom = prelude + """struct Ph[a](i: Int)
 (iph: Inv[exists a. Ph[a]]) = Inv(Ph(1), _ -> 0)
-main = use(iph, Ph(2))
-""",
+"""
+    parseProgram(phantom + "main = use(iph, Ph(2))\n", "exists a. Ph[a]")
+    // Without a quick look, which can't see the type of a lambda's
+    // argument, t is solved to a tau that each way of comparing it with the
+    // exists accepts: unpacking gives a skolem that is never compared, so it
+    // does not escape into t.
+    parseProgram(
+      phantom + "main = (i -> use(i, Ph(2)))(iph)\n",
       "forall a. Ph[a]"
     )
 
@@ -4821,8 +4828,10 @@ main = use(iph, Ph(2))
     val withForAll = prelude + """(id: forall a. a -> a) = x -> x
 (ifa: Inv[Int -> (forall a. a -> a)]) = Inv(_ -> id, _ -> 0)
 """
-    parseProgram(withForAll + "main = 1\n", "Int")
-    assertTypeErrorsOnly(withForAll + "main = use(ifa, _ -> id)\n")
+    parseProgram(
+      withForAll + "main = use(ifa, _ -> id)\n",
+      "Int -> (forall a. a -> a)"
+    )
   }
 
   test("ill-typed uses of an alias of a forall type are type errors") {
@@ -4852,5 +4861,273 @@ type Q = Int -> Poly
 (g: Q) = x -> _ -> x
 """
     )
+  }
+
+  // The definitions the quick look tests share (see Infer.quickLookApply).
+  private val quickLookPrelude = """#
+enum Option:
+  None
+  Some(a)
+struct Inv[a](get: a, put: a -> Int)
+def use(i: Inv[t], g: t) -> t:
+  match i:
+    case Inv(_, _): g
+def use2(g: t, i: Inv[t]) -> t:
+  match i:
+    case Inv(_, _): g
+def head_or(xs: List[t], d: t) -> t:
+  match xs:
+    case [h, *_]: h
+    case []: d
+def cons(h: t, tl: List[t]) -> List[t]: [h, *tl]
+def single(x: t) -> List[t]: [x]
+def first(xs: List[t]) -> Option[t]:
+  match xs:
+    case [h, *_]: Some(h)
+    case []: None
+def apply_to(f: t -> Int, x: t) -> Int: f(x)
+(id: forall a. a -> a) = x -> x
+(ids: List[forall a. a -> a]) = []
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+(p: (Int, Int -> Int)) = (1, x -> x)
+(e: exists a. (a, a -> Int)) = p
+(es: List[exists a. (a, a -> Int)]) = [p]
+(ef: (exists a. (a, a -> Int)) -> Int) = _ -> 0
+(idf: Int -> (forall a. a -> a)) = _ -> id
+(ifa: Inv[Int -> (forall a. a -> a)]) = Inv(idf, _ -> 0)
+(inc: Int -> Int) = x -> x.add(1)
+type Hidden = exists a. (a, a -> Int)
+(ih: Inv[Hidden]) = Inv((1, x -> x), _ -> 0)
+(eh: Hidden) = p
+"""
+
+  private val existsE = "exists a. (a, a -> Int)"
+
+  // each main, with the type it should get
+  private def assertQuickLookTypes(rows: (String, String)*): Unit =
+    rows.foreach { case (main, tpe) =>
+      parseProgram(quickLookPrelude + s"main = $main\n", tpe)
+    }
+
+  test("an application guesses a type parameter from an argument's type") {
+    // the existential is the type argument of List, Inv or a function
+    // type, so it is the type parameter, and the other argument has it
+    assertQuickLookTypes(
+      "use(ie, e)" -> existsE,
+      "use2(e, ie)" -> existsE,
+      "cons(e, es)" -> s"List[$existsE]",
+      "[e, *es]" -> s"List[$existsE]",
+      "head_or(es, e)" -> existsE,
+      "apply_to(ef, e)" -> "Int"
+    )
+  }
+
+  test("an application packs an argument into the existential it guesses") {
+    // the order of the arguments does not matter
+    assertQuickLookTypes(
+      "use(ie, p)" -> existsE,
+      "use2(p, ie)" -> existsE,
+      "cons(p, es)" -> s"List[$existsE]",
+      "cons((1, x -> x), es)" -> s"List[$existsE]",
+      "[p, *es]" -> s"List[$existsE]",
+      "head_or(es, p)" -> existsE,
+      "head_or(es, (1, x -> x))" -> existsE,
+      "apply_to(ef, p)" -> "Int"
+    )
+
+    // a guess can come from the type a nested application is guessed to
+    // have, as a list literal is one
+    assertQuickLookTypes(
+      "cons(p, cons(e, es))" -> s"List[$existsE]",
+      "cons(p, cons(p, es))" -> s"List[$existsE]",
+      "[p, e, p, *es]" -> s"List[$existsE]"
+    )
+
+    // or have, when the function has no type parameters
+    parseProgram(
+      quickLookPrelude + s"""def mk_es(_: Int) -> List[$existsE]: es
+main = cons(p, mk_es(1))
+""",
+      s"List[$existsE]"
+    )
+
+    // or from the type an annotation gives
+    assertQuickLookTypes(
+      s"cons(p, ([p]: List[$existsE]))" -> s"List[$existsE]"
+    )
+  }
+
+  test("a place under a phantom type argument is not a guess") {
+    // Ph[Int] says nothing about t, so it does not disagree with es
+    parseProgram(
+      quickLookPrelude + """struct Ph[a](i: Int)
+def pick(_: Ph[t], xs: List[t]) -> List[t]: xs
+(pi: Ph[Int]) = Ph(1)
+main = pick(pi, es)
+""",
+      s"List[$existsE]"
+    )
+  }
+
+  test("an application guesses a forall type under an invariant type argument") {
+    val idfT = "Int -> (forall a. a -> a)"
+    assertQuickLookTypes(
+      "use(ifa, idf)" -> idfT,
+      "use(ifa, _ -> id)" -> idfT,
+      "use2(_ -> id, ifa)" -> idfT
+    )
+  }
+
+  test("an application's guess sees through an alias of an existential") {
+    assertQuickLookTypes(
+      "use(ih, eh)" -> "Hidden",
+      "use(ih, e)" -> "Hidden",
+      "use(ie, eh)" -> existsE,
+      "use(ih, p)" -> "Hidden",
+      // a bare type parameter unpacks the argument and packs the result,
+      // whichever way the argument's type is spelled
+      "single(eh)" -> "exists a. List[(a, a -> Int)]",
+      "Some(eh)" -> "exists a. Option[(a, a -> Int)]"
+    )
+  }
+
+  test("an application's guess uses the type it is checked against") {
+    assertQuickLookTypes(
+      s"(cons(p, es): List[$existsE])" -> s"List[$existsE]",
+      s"(use2(p, ie): $existsE)" -> existsE,
+      s"(head_or(es, p): $existsE)" -> existsE,
+      s"(Some(p): Option[$existsE])" -> s"Option[$existsE]"
+    )
+
+    // checked against a type with an existential at its root, the
+    // application is checked as a sigma type, and the quick look happens
+    // once the existential is opened
+    List(
+      s"f: Int -> $existsE = _ -> use(ie, p)" -> s"Int -> $existsE",
+      s"f: Int -> $existsE = _ -> head_or(es, p)" -> s"Int -> $existsE",
+      "f: Int -> Hidden = _ -> use(ie, p)" -> "Int -> Hidden",
+      s"main = (use(ie, p): $existsE)" -> existsE,
+      "main = (use(ie, p): Hidden)" -> "Hidden"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(quickLookPrelude + stmt + "\n", tpe)
+    }
+
+    // an annotation that solves no type parameter: the quick look still
+    // reads t off the arguments, as it does without the annotation
+    val consume = quickLookPrelude + "def consume(_: Inv[t], _: t) -> Int: 0\n"
+    List(
+      "consume(ifa, idf)",
+      "(consume(ifa, idf): Int)",
+      "consume(ie, p)",
+      "(consume(ie, p): Int)"
+    ).foreach { main =>
+      parseProgram(consume + s"main = $main\n", "Int")
+    }
+  }
+
+  test("an application keeps the types it had without a quick look") {
+    assertQuickLookTypes(
+      // a bare type parameter gets the tighter type the general path gives
+      "single(e)" -> "exists a. List[(a, a -> Int)]",
+      "Some(e)" -> "exists a. Option[(a, a -> Int)]",
+      "(e, e)" -> "exists a, b. ((a, a -> Int), (b, b -> Int))",
+      // applyViaInst matches these exactly
+      "first(es)" -> s"Option[$existsE]",
+      "first(ids)" -> "Option[forall a. a -> a]",
+      // a forall that only bounds t from below is not a guess
+      "cons(id, ids)" -> "forall a. List[a -> a]",
+      "cons(x -> x, ids)" -> "forall a. List[a -> a]",
+      "single(id)" -> "forall a. List[a -> a]",
+      "cons(inc, ids)" -> "List[Int -> Int]",
+      "[inc, *ids]" -> "List[Int -> Int]",
+      "head_or(ids, inc)" -> "Int -> Int"
+    )
+  }
+
+  test("an application's guess does not accept an ill-typed argument") {
+    // the check fails, and so does the general path it falls back to
+    List(
+      "use(ie, \"s\")",
+      "use2(_ -> 1, ie)",
+      "use(ifa, inc)",
+      "cons(\"s\", es)",
+      "head_or(es, 1)",
+      "cons(p, cons(\"s\", es))",
+      "apply_to(ef, \"s\")",
+      // a literal's type gives no guess for List[t]
+      "head_or(1, p)",
+      // concat's two List[t] give guesses for t that disagree, so there is
+      // no quick look
+      "[*es, *ids]"
+    ).foreach { main =>
+      assertTypeErrorsOnly(quickLookPrelude + s"main = $main\n")
+    }
+  }
+
+  test("an application falls back to the general path when its guess fails") {
+    // ef's type guesses t := exists a. (a, a -> Int), an upper bound, but
+    // the second argument needs t := (Int, Int -> Int), which the general
+    // path finds from it. The quick look can't see the type of an
+    // application of a lambda.
+    val prelude = quickLookPrelude + """
+def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
+(fp: ((Int, Int -> Int)) -> Int) = _ -> 1
+"""
+    val fpT = "((Int, Int -> Int)) -> Int"
+    List("both(ef, (x -> x)(fp))", "both((x -> x)(fp), ef)").foreach { main =>
+      parseProgram(prelude + s"main = $main\n", s"($fpT, $fpT)")
+    }
+
+    // Checked against an existential type, the application is checked as a
+    // sigma type and comes back to the quick look with the existential
+    // opened, where it falls back to the general path, as without a quick
+    // look. The general path's typed tree for these fails TypeValidator, as
+    // apply_to(ef, p) did before quick looks (see #2575), so this only
+    // checks inference, which is what compiling a package does.
+    List(
+      "main = (both(ef, (x -> x)(fp)): exists c. (c -> Int, c -> Int))",
+      "f: Unit -> exists c. (c -> Int, c -> Int) = _ -> both(ef, (x -> x)(fp))"
+    ).foreach { stmt =>
+      checkEnvExpr(prelude + stmt + "\n")((_, lets) => assert(lets.nonEmpty))
+    }
+  }
+
+  test("a quick look reads the type of a lambda whose parameters are annotated") {
+    assertQuickLookTypes(
+      // t := exists a. (a, a -> Int), which p packs into
+      s"apply_to((y: $existsE) -> ef(y), p)" -> "Int",
+      // t := forall a. a -> a, which a meta can't hold
+      "apply_to((g: forall a. a -> a) -> g(1).add(1), id)" -> "Int"
+    )
+  }
+
+  test("nested applications whose quick looks fail take polynomial time") {
+    // Each head_or guesses t := exists a. (a, a -> Int) from es. With a
+    // fallback at each level the time would double with each level, so
+    // this would not finish.
+    def nest(leaf: String): String =
+      (1 to 30).foldLeft(leaf)((acc, _) => s"head_or(es, $acc)")
+    assertTypeErrorsOnly(quickLookPrelude + s"main = ${nest("\"s\"")}\n")
+    parseProgram(quickLookPrelude + s"main = ${nest("p")}\n", existsE)
+  }
+
+  test("nested annotated arguments are checked once") {
+    // applyViaInst leaves each use to the quick look before it checks the
+    // annotated argument. Checking it there too would make this take time
+    // exponential in its depth: about 2.4 times longer for each level, so
+    // more than munit's 30 second timeout here.
+    val nest = (1 to 16).foldLeft("p")((acc, _) => s"use(ie, ($acc: $existsE))")
+    parseProgram(quickLookPrelude + s"main = $nest\n", existsE)
+  }
+
+  test("nested match branches whose checks fail take polynomial time") {
+    // Each branch's check fails and is retried to explain the error, around
+    // a quick look that fails and falls back. Retries don't nest (see
+    // Infer.RetryScope). If they did, each level would take about twice as
+    // long, so this would take more than munit's 30 second timeout.
+    val nest = (1 to 18).foldLeft("head_or(es, \"s\")") { (acc, _) =>
+      s"(head_or(es, $acc) if True else p)"
+    }
+    assertTypeErrorsOnly(quickLookPrelude + s"main = $nest\n")
   }
 }

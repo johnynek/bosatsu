@@ -91,7 +91,11 @@ sealed abstract class Infer[+A] {
   *   - Existential types (skolemization + escape checks) integrated into
   *     inference.
   *   - Limited impredicativity via instantiation in some application/annotation
-  *     paths to handle common practical cases.
+  *     paths to handle common practical cases, and a quick look at an
+  *     application's arguments, which guesses its type parameters and then
+  *     checks the arguments (see Impl.quickLookApply), after Serrano, Hage,
+  *     Peyton Jones and Vytiniotis, "A Quick Look at Impredicativity":
+  *     https://www.microsoft.com/en-us/research/publication/a-quick-look-at-impredicativity/
   */
 object Infer {
 
@@ -170,6 +174,33 @@ object Infer {
     val empty: Unpacks = Unpacks(-1L, SortedSet.empty, SortedMap.empty)
   }
 
+  /** Which retry of a failed check inference is in, if any. A retry checks a
+    * term again, so with a retry at each level of a nest of terms that fail,
+    * the time would double with each level. So the retries inside one are
+    * limited, and the scope only gets deeper.
+    */
+  enum RetryScope derives CanEqual {
+
+    /** In no retry. A quick look whose check fails falls back to the
+      * general path (see Impl.quickLookOrElse), and a match branch whose
+      * check fails is inferred again to explain the error
+      * (Impl.checkBranch).
+      */
+    case Outside
+
+    /** In the general path that a failed quick look fell back to. A quick
+      * look in here can't fall back again.
+      */
+    case QuickLookFallback
+
+    /** In the inference of a failed match branch, whose only use is the
+      * type it gives the error message. Neither retry happens in here: an
+      * explanation in here would be discarded, and the only thing a
+      * fallback could change is whether that type is found.
+      */
+    case BranchErrorExplanation
+  }
+
   class Env private (
       val uniq: Ref[Long],
       /** What inference has unpacked from values of existential types (see
@@ -194,7 +225,10 @@ object Infer {
       /** The level new metas get: the number of existential scopes (see
         * Type.Meta) around this point of inference.
         */
-      val level: Int
+      val level: Int,
+      /** Which retry of a failed check this is in (see RetryScope).
+        */
+      val retryScope: RetryScope
   ) {
 
     def this(
@@ -213,11 +247,12 @@ object Infer {
         typeCons,
         variances,
         aliases,
-        level = 0
+        level = 0,
+        retryScope = RetryScope.Outside
       )
 
     override def toString() =
-      s"Env($uniq, $vars, $typeCons, $variances, $aliases, $level)"
+      s"Env($uniq, $vars, $typeCons, $variances, $aliases, $level, $retryScope)"
 
     def addVars(vt: NonEmptyList[(Name, Type)]): Env = {
       // later bindings shadow earlier ones, in vt and in vars
@@ -232,7 +267,8 @@ object Infer {
         typeCons,
         variances,
         aliases,
-        level
+        level,
+        retryScope
       )
     }
 
@@ -246,7 +282,23 @@ object Infer {
         typeCons,
         variances,
         aliases,
-        level + 1
+        level + 1,
+        retryScope
+      )
+
+    /** This environment inside a retry of a failed check (see RetryScope).
+      */
+    def inRetry(scope: RetryScope): Env =
+      new Env(
+        uniq,
+        unpacks,
+        vars,
+        openVars,
+        typeCons,
+        variances,
+        aliases,
+        level,
+        scope
       )
 
     @annotation.tailrec
@@ -629,6 +681,10 @@ object Infer {
           check: (CheckRho, Region) => Infer[TypedExpr.Rho[A]]
       ): Infer[R[A]]
 
+      /** The rho check mode checks against, or None when inferring.
+        */
+      def checkedRho: Option[Type.Rho]
+
       /** Rebuild the expression of a result, keeping any inferred type.
         */
       def mapExpr[A, B](ra: R[A])(
@@ -650,6 +706,8 @@ object Infer {
             check: (CheckRho, Region) => Infer[TypedExpr.Rho[A]]
         ): Infer[TypedExpr.Rho[A]] =
           check(rho, region)
+
+        def checkedRho: Option[Type.Rho] = Some(rho)
 
         def mapExpr[A, B](ra: TypedExpr.Rho[A])(
             fn: TypedExpr.Rho[A] => TypedExpr.Rho[B]
@@ -679,6 +737,8 @@ object Infer {
             check: (CheckRho, Region) => Infer[TypedExpr.Rho[A]]
         ): Infer[Inferred[A]] =
           infer
+
+        def checkedRho: Option[Type.Rho] = None
 
         def mapExpr[A, B](ra: Inferred[A])(
             fn: TypedExpr.Rho[A] => TypedExpr.Rho[B]
@@ -807,6 +867,10 @@ object Infer {
       */
     case class Deeper[A](in: Infer[A]) extends Infer[A] {
       def run(env: Env) = in.run(env.deeper)
+    }
+
+    case class InRetry[A](scope: RetryScope, in: Infer[A]) extends Infer[A] {
+      def run(env: Env) = in.run(env.inRetry(scope))
     }
 
     val currentLevel: Infer[Int] = GetEnv.map(_.level)
@@ -2919,7 +2983,35 @@ object Infer {
             checkSigma(Expr.App(fn, args, tag), tpe)
           case None =>
             tpe match {
+              case rho: Type.Rho if env.existsAtRoot(rho).isEmpty =>
+                // applyViaInst can leave this application to a quick look,
+                // which checkApplyRho, here, never reaches. So the quick
+                // look is here, with the annotation as the type the result
+                // is checked against, and checkApplyRho as its fallback.
+                // Each other branch checks the application against a
+                // sigma type, which comes to typeCheckRho's App case and
+                // its quick look, so its fallback is not the same quick
+                // look again in a retry, where it couldn't fall back.
+                quickLookOrElse(
+                  fn,
+                  args,
+                  tag,
+                  Some(rho),
+                  te =>
+                    for {
+                      co <- subsCheckRho(
+                        te.getType,
+                        rho,
+                        region(tag),
+                        tpeRegion,
+                        Error.Direction.ExpectRight
+                      )
+                      z <- zonkTypedExpr(te)
+                    } yield co(z)
+                )(checkApplyRho(fn, args, tag, rho, tpeRegion))
               case rho: Type.Rho =>
+                // checkApplyRho checks against the existential at its root
+                // as a sigma type (checkExistsRoot)
                 checkApplyRho(fn, args, tag, rho, tpeRegion)
               case notRho =>
                 // checkApplyDom has no fast path for a type with a forall
@@ -2954,7 +3046,58 @@ object Infer {
         }
       }
 
+    /** Type an application whose function and arguments are all simple
+      * (maybeSimple) by matching the function's parameter types against the
+      * argument types exactly (Type.instantiate), and trust the
+      * instantiation that gives: the arguments are not checked against it.
+      * An argument with a forall at its root is matched by its body, and the
+      * application is generalized over the forall's binders
+      * (TypedExpr.liftQuantification).
+      *
+      * In the terms of Quick Look (Serrano, Hage, Peyton Jones and
+      * Vytiniotis, "A Quick Look at Impredicativity", ICFP 2020,
+      * https://doi.org/10.1145/3408971; see quickLookApply), this is the case
+      * where the guesses come from every place of every parameter type, a
+      * bare type parameter included, they determine every type parameter,
+      * and each argument's type is exactly its instantiated parameter type.
+      * Checking the arguments would then only confirm the match, so this
+      * skips it. For the same reason it can commit to a forall that only
+      * bounds a type parameter from below, as t := forall a. a -> a in
+      * first(ids), which quickLookApply won't: no other argument is left for
+      * that type to be too small for.
+      *
+      * The cost of skipping the check is that soundness rests on the
+      * matcher, where #2558 found four holes. An exact match also needs every
+      * argument to be simple and every type to match as written, and it can't
+      * unpack an argument's existential, so an argument with one at its root
+      * turns it off. quickLookApply, which runs next, covers those cases by
+      * checking. It could cover this one too, with Type.instantiate as one
+      * more source of guesses, at the cost of checking the arguments.
+      *
+      * When a quick look at the arguments would commit, this declines before
+      * it checks anything, and leaves the application to the quick look,
+      * which commits then too (see quickLookPlan) and checks each argument
+      * once. Otherwise an annotated argument would be checked here, dropped
+      * when the match fails, and checked again by the quick look. An
+      * annotated application is also looked at here twice, from its
+      * annotation and again from checkApply, so a nest of them, as in
+      * use(ie, (use(ie, (p: E)): E)), would take time exponential in its
+      * depth. With every argument simple, as the match needs, a quick look
+      * at depth 0 reads the same types as one at any depth.
+      */
     def applyViaInst[A: HasRegion](
+        fn: Expr[A],
+        args: NonEmptyList[Expr[A]],
+        tag: A
+    ): Infer[Option[TypedExpr[A]]] =
+      GetEnv.flatMap { env =>
+        if (quickLookPlan(env, fn, args, None, 0).exists(_.solved.nonEmpty))
+          pureNone
+        else applyByExactMatch(fn, args, tag)
+      }
+
+    /** The exact match of applyViaInst. */
+    private def applyByExactMatch[A: HasRegion](
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
         tag: A
@@ -2964,8 +3107,8 @@ object Infer {
           fnTe.getType match {
             case Type.Fun.SimpleUniversal(us, fnArgTypes, resT)
                 if fnArgTypes.length == args.length =>
-              infArgs.sequence
-                .flatMap { appliedArgsTE =>
+              (infArgs.sequence, GetEnv).tupled
+                .flatMap { case (appliedArgsTE, env) =>
                   val appliedArgTypes0 = appliedArgsTE.map(_.getType)
                   // we can lift any quantification of the args
                   // outside of the function application
@@ -2981,9 +3124,13 @@ object Infer {
                   // value, not by this application: matching `exists a. a`
                   // against the parameter type `Int` must not solve `a := Int`.
                   // This path has no way to unpack an argument, so leave
-                  // those to the general path, which skolemizes them.
+                  // those to the quick look or the general path, which
+                  // check them. An alias is transparent, so an argument
+                  // whose type is an alias of an existential is one too.
                   val argHasExists =
-                    appliedArgTypes.exists(t => Type.existList(t).nonEmpty)
+                    appliedArgTypes.exists { t =>
+                      Type.existList(env.normalizeAliasHead(t)).nonEmpty
+                    }
 
                   val instEnv =
                     optQ.fold(Map.empty[Type.Var.Bound, Kind])(
@@ -3061,6 +3208,387 @@ object Infer {
           }
         }
       }.flatSequence
+
+    /** A guess a quick look makes for a type parameter of a function, from
+      * one place where it occurs in the function's type (see
+      * quickLookApply).
+      *
+      * tpe is the type at the same place in the type of the argument, or in
+      * the type the result is checked against. variance is that of the
+      * place in the constraint the argument or result puts on the
+      * parameter: the argument's type is a subtype of its parameter type,
+      * and the result type is a subtype of the expected type. So a
+      * Covariant guess is a lower bound, as List[t] against an argument of
+      * type List[S] allows any supertype of S, a Contravariant guess is an
+      * upper bound, and an Invariant one is the only choice.
+      */
+    private final case class QuickLookGuess(
+        param: Type.Var.Bound,
+        tpe: Type,
+        variance: Variance
+    )
+
+    /** What a quick look at an application finds: the type parameters of
+      * the function, its argument and result types, and the guesses for its
+      * type parameters worth committing to.
+      */
+    private final case class QuickLookPlan(
+        params: List[(Type.Var.Bound, Kind)],
+        argTypes: NonEmptyList[Type],
+        result: Type,
+        solved: SortedMap[Type.Var.Bound, (Kind, Type)]
+    )
+
+    /** How deep a quick look goes into nested applications and lambdas.
+      * Each of them is looked at by at most this many of the applications
+      * and lambdas around it, so a long list literal, a chain of
+      * NonEmptyList applications, costs linear time, and the recursion
+      * stays shallow.
+      */
+    private val quickLookDepth = 8
+
+    /** The guesses for the type parameters params where they occur in
+      * paramType, read off the type at the same place in tpe (see
+      * QuickLookGuess). variance is that of paramType's place.
+      *
+      * The alias at the head of each side is expanded at each step. The walk
+      * stops at a quantifier on either side, so a guess never names one of
+      * its binders, and where the two sides differ, which the check then
+      * reports. A place under a phantom type argument tells nothing, and
+      * neither does a type with a meta: unification solves the parameter as
+      * it does in the general path.
+      */
+    private def quickLookGuesses(
+        env: Env,
+        params: Set[Type.Var.Bound],
+        paramType: Type,
+        tpe: Type,
+        variance: Variance
+    ): List[QuickLookGuess] =
+      paramType match {
+        case Type.TyVar(b: Type.Var.Bound) if params(b) =>
+          if (Type.metaTvs(tpe :: Nil).isEmpty)
+            QuickLookGuess(b, tpe, variance) :: Nil
+          else Nil
+        case _ =>
+          (
+            Type.unapplyAll(env.normalizeAliasHead(paramType)),
+            Type.unapplyAll(env.normalizeAliasHead(tpe))
+          ) match {
+            case ((pc @ Type.TyConst(c), pArgs), (Type.TyConst(c1), tArgs))
+                if (c == c1) && pArgs.nonEmpty &&
+                  (pArgs.lengthCompare(tArgs) == 0) =>
+              env
+                .getKindOpt(pc)
+                .toList
+                .flatMap(_.toArgs)
+                .iterator
+                .zip(pArgs.iterator.zip(tArgs.iterator))
+                .flatMap { case (Kind.Arg(argVariance, _), (p1, t1)) =>
+                  val v1 = variance * argVariance
+                  if (v1 == Variance.Phantom) Nil
+                  else quickLookGuesses(env, params, p1, t1, v1)
+                }
+                .toList
+            case _ =>
+              Nil
+          }
+      }
+
+    /** The type a quick look reads off term without checking it: the type
+      * of a literal or a name, the type an annotation gives, the type an
+      * application is guessed to have, or that of a lambda whose parameters
+      * are all annotated, looking at most depth applications and lambdas
+      * deep.
+      */
+    private def quickLookType[A](
+        env: Env,
+        term: Expr[A],
+        depth: Int
+    ): Option[Type] =
+      term match {
+        case Expr.Literal(lit, _)       => Some(Type.getTypeOf(lit))
+        case Expr.Local(name, _)        => env.vars.get((None, name))
+        case Expr.Global(pack, name, _) => env.vars.get((Some(pack), name))
+        case Expr.Annotation(_, tpe, _) => Some(tpe)
+        case Expr.App(fn, args, _) if depth > 0 =>
+          // the result type with the guesses substituted, if they leave no
+          // type parameter in it
+          quickLookPlan(env, fn, args, None, depth - 1).flatMap { plan =>
+            val subMap = plan.solved.iterator
+              .map { case (b, (_, t)) => (b, t) }
+              .toMap[Type.Var, Type]
+            val res = Type.substituteVar(plan.result, subMap)
+            val unsolved =
+              plan.params.iterator.map(_._1).filterNot(plan.solved.contains)
+                .toSet
+            if (Type.freeBoundTyVars(res :: Nil).exists(unsolved)) None
+            else Some(res)
+          }
+        case Expr.Lambda(args, body, _) if depth > 0 =>
+          // the parameter types, to the type of the body with the
+          // parameters in scope
+          for {
+            params <- args.traverse { case (name, tpeOpt) =>
+              tpeOpt.map { tpe =>
+                val n: Name = (None, name)
+                (n, tpe)
+              }
+            }
+            res <- quickLookType(env.addVars(params), body, depth - 1)
+          } yield Type.Fun(params.map(_._2), res)
+        case _ => None
+      }
+
+    /** Look at an application of fn, which a quick look reads the type of
+      * (quickLookType), to args, whose result is checked against expected,
+      * if that is known (see quickLookApply).
+      *
+      * A guess is worth committing to when the guesses for its type
+      * parameter agree, up to aliases, and the guess has an exists, or has a
+      * forall and is not only a lower bound. A lower bound with a forall can
+      * be too small for the other arguments: in cons(inc, ids), with
+      * inc: Int -> Int and ids: List[forall a. a -> a], committing to
+      * t := forall a. a -> a would reject inc, and the general path finds
+      * t := Int -> Int. A lower bound with an exists is fine, since packing
+      * makes the exists a supertype of each of its instances.
+      *
+      * The guesses from the arguments come first. A guess from expected only
+      * counts when it agrees with them, and otherwise is dropped, since the
+      * result is checked against expected anyway: with
+      * es: List[exists a. (a, a -> Int)], (first(es): Option[exists a. a])
+      * commits to t := exists a. (a, a -> Int). So a quick look that
+      * commits from the arguments alone commits with expected too, which
+      * applyViaInst relies on.
+      */
+    private def quickLookPlan[A](
+        env: Env,
+        fn: Expr[A],
+        args: NonEmptyList[Expr[A]],
+        expected: Option[Type],
+        depth: Int
+    ): Option[QuickLookPlan] =
+      quickLookType(env, fn, 0)
+        .flatMap {
+          case Type.Fun.SimpleUniversal(us, argTypes, result) =>
+            Some((us.toList, argTypes, result))
+          case Type.Fun(argTypes, result) =>
+            Some((Nil, argTypes, result))
+          case _ =>
+            None
+        }
+        .collect {
+          case (params, argTypes, result)
+              if argTypes.length == args.length =>
+            val paramSet = params.iterator.map(_._1).toSet
+            val fromArgs =
+              argTypes.toList.zip(args.toList).flatMap {
+                // a bare type parameter is better served by the general
+                // path, which unpacks an existential argument and packs
+                // the result again: single(e) gets
+                // exists a. List[(a, a -> Int)], not List[exists a. ...]
+                case (Type.TyVar(b: Type.Var.Bound), _) if paramSet(b) =>
+                  Nil
+                // nor does a parameter type without a type parameter, so we
+                // don't look at its argument, which can be a nest of
+                // applications, as a chain of Int additions is
+                case (argType, _)
+                    if !Type.freeBoundTyVars(argType :: Nil).exists(paramSet) =>
+                  Nil
+                case (argType, arg) =>
+                  quickLookType(env, arg, depth).fold(Nil) { tpe =>
+                    quickLookGuesses(env, paramSet, argType, tpe, Variance.co)
+                  }
+              }
+            // the result type is a subtype of expected, so it starts
+            // contravariant
+            val fromResult =
+              expected.fold(Nil) { exp =>
+                quickLookGuesses(env, paramSet, result, exp, Variance.contra)
+              }
+            val committed =
+              params.flatMap { case (b, k) =>
+                val fromArgsB = fromArgs.filter(_.param === b)
+                val fromResultB = fromResult.filter(_.param === b)
+                // the arguments' guesses come first (see above)
+                val (primary, secondary) =
+                  if (fromArgsB.isEmpty) (fromResultB, Nil)
+                  else (fromArgsB, fromResultB)
+                primary match {
+                  case g :: rest =>
+                    val norm = env.normalizeAliasesDeep(g.tpe)
+                    def agrees(g1: QuickLookGuess): Boolean =
+                      env.normalizeAliasesDeep(g1.tpe).sameAs(norm)
+                    val gs = primary ::: secondary.filter(agrees)
+                    val worthIt =
+                      Type.hasExists(norm) ||
+                        (!Type.Tau.isTau(norm) &&
+                          gs.exists(_.variance != Variance.Covariant))
+                    if (rest.forall(agrees) && worthIt) (b, (k, g.tpe)) :: Nil
+                    else Nil
+                  case Nil =>
+                    Nil
+                }
+              }
+
+            QuickLookPlan(
+              params,
+              argTypes,
+              result,
+              SortedMap.from(committed)(using
+                Type.Var.Bound.orderBound.toOrdering
+              )
+            )
+        }
+
+    /** Check an application by a quick look, as in Serrano, Hage, Peyton
+      * Jones and Vytiniotis, "A Quick Look at Impredicativity", ICFP 2020
+      * (https://doi.org/10.1145/3408971, also at
+      * https://www.microsoft.com/en-us/research/publication/a-quick-look-at-impredicativity/):
+      * guess the function's type parameters from the types of the arguments
+      * and the type the result is checked against, then check each argument
+      * against its parameter type with the guesses substituted. #2575
+      * describes how this adapts the paper to Bosatsu, whose type
+      * constructors have variances and whose types can have existentials.
+      *
+      * applyViaInst runs first and covers the case where the argument types
+      * match the parameter types exactly, which needs no check (see there).
+      *
+      * This is how an application instantiates a type parameter to a type
+      * with a forall or an exists when applyViaInst can't match its type
+      * exactly: a meta only holds a tau. So with
+      * es: List[exists a. (a, a -> Int)], cons(p, es) gives
+      * t := exists a. (a, a -> Int), and checking p against that packs it.
+      *
+      * Only guesses with a quantifier are worth it (see quickLookPlan), and
+      * they come from places under a type constructor in a parameter type,
+      * which say what the type parameter is. The guesses are all made before
+      * anything is checked, so what is left is solved through metas, which
+      * hold taus, whose subsumption is equality. That keeps the answer
+      * independent of the order of the arguments: use(ie, p) and
+      * use2(p, ie), with the two parameters swapped, check the same way.
+      *
+      * The checker decides, so a guess only picks an instantiation, and a
+      * wrong one makes the check fail. A guess is a part of an argument's
+      * type reached without passing a binder, so it is well scoped, and
+      * validateSubs checks its kind.
+      *
+      * This gives None, without changing any state, when there is nothing
+      * worth committing to, and otherwise the checked application, failing
+      * if the check fails.
+      */
+    def quickLookApply[A: HasRegion](
+        fn: Expr[A],
+        args: NonEmptyList[Expr[A]],
+        tag: A,
+        expected: Option[Type]
+    ): Infer[Option[TypedExpr[A]]] =
+      maybeSimple(fn) match {
+        case None          => pureNone
+        case Some(inferFn) =>
+          GetEnv.flatMap { env =>
+            quickLookPlan(env, fn, args, expected, quickLookDepth)
+              .filter(_.solved.nonEmpty)
+              .traverse { plan =>
+                inferFn.flatMap(checkQuickLook(_, fn, args, tag, plan))
+              }
+          }
+      }
+
+    /** Check an application by a quick look (quickLookApply) and coerce it
+      * with coerce, or run general when there is nothing to commit to.
+      *
+      * When the check fails, the guesses may be wrong where the general
+      * path's are right: an upper bound with an exists can be too big for
+      * another argument, which needs one of its instances. So we undo the
+      * check and run general. That checks the arguments again, so with a
+      * fallback at each level, a nest of applications whose checks fail
+      * would take time that doubles with each level. So a quick look can only
+      * fall back outside any retry (see RetryScope), which makes the time at
+      * most quadratic in the depth of the nest. The cost is that in a retry,
+      * an application whose guess is wrong where the general path's would be
+      * right is rejected.
+      *
+      * Only a quick look that committed can fail: when there is nothing to
+      * commit to, quickLookApply gives None and general runs once, outside
+      * the recovery.
+      */
+    private def quickLookOrElse[A: HasRegion, B](
+        fn: Expr[A],
+        args: NonEmptyList[Expr[A]],
+        tag: A,
+        expected: Option[Type],
+        coerce: TypedExpr[A] => Infer[B]
+    )(general: => Infer[B]): Infer[B] =
+      GetEnv.flatMap { env =>
+        val viaQuickLook: Infer[Option[B]] =
+          quickLookApply(fn, args, tag, expected).flatMap(_.traverse(coerce))
+        val orFallBack: Infer[Option[B]] =
+          if (env.retryScope == RetryScope.Outside)
+            viaQuickLook.recoverWithReset { _ =>
+              InRetry(RetryScope.QuickLookFallback, general).map(Some(_))
+            }
+          else viaQuickLook
+
+        orFallBack.flatMap {
+          case Some(res) => pure(res)
+          case None      => general
+        }
+      }
+
+    private def checkQuickLook[A: HasRegion](
+        fnTe: TypedExpr[A],
+        fn: Expr[A],
+        args: NonEmptyList[Expr[A]],
+        tag: A,
+        plan: QuickLookPlan
+    ): Infer[TypedExpr[A]] = {
+      val regTe = region(tag)
+      val fnName = functionNameHint(fn)
+      val validKinds: Infer[Unit] =
+        validateSubs(plan.solved.toList, region(fn), regTe)
+      // the type parameters with no guess become metas
+      val unsolvedMetas: Infer[List[(Type.Var, Type)]] =
+        plan.params
+          .filterNot { case (b, _) => plan.solved.contains(b) }
+          .traverse { case (b, k) => newMetaType(k).map(m => (b, m)) }
+
+      for {
+        metas <- unsolvedMetas
+        subMap = plan.solved.iterator
+          .map { case (b, (_, t)) => (b: Type.Var, t) }
+          .toMap ++ metas
+        argTypes = plan.argTypes.map(Type.substituteVar(_, subMap))
+        resT = Type.substituteVar(plan.result, subMap)
+        argsTE <- validKinds.parProductR {
+          args.zip(argTypes).zipWithIndex.parTraverse {
+            case ((argExpr, argTpe), idx) =>
+              checkSigma(argExpr, argTpe)
+                .mapError { err =>
+                  contextualTypeError(
+                    Error.MismatchSite.AppArg(
+                      fnName,
+                      fnTe.getType,
+                      argTpe,
+                      idx,
+                      args.length,
+                      region(fn),
+                      region(argExpr),
+                      regTe
+                    )
+                  )(err)
+                }
+          }
+        }
+      } yield TypedExpr.App(
+        // fn's type widens to its instantiation, which has metas until it
+        // is zonked, so this has no quantifier evidence
+        TypedExpr.Annotation(fnTe, Type.Fun(argTypes, resT), None),
+        argsTE,
+        resT,
+        tag
+      )
+    }
 
     /** Infer fn, check args against its argument types, and coerce the
       * application, whose type is the result type of fn, into expect.
@@ -3181,6 +3709,8 @@ object Infer {
                   z <- zonkTypedExpr(te)
                 } yield co2(co1(z))
               case None =>
+                // checkApply makes sure a quick look happens, which
+                // applyViaInst may have left the application to
                 (
                   checkApply(fn, args, tag, resT, region(annTag)),
                   expect.instSigma(resT, region(annTag))
@@ -3190,17 +3720,38 @@ object Infer {
                   }
             }
         case App(fn, args, tag) =>
+          def coerceApp(te: TypedExpr[A]): Infer[R[A]] =
+            for {
+              co <- expect.instSigma(te.getType, HasRegion.region(tag))
+              z <- zonkTypedExpr(te)
+            } yield co(z)
+
           applyViaInst(fn, args, tag)
             .flatMap {
               case Some(te) =>
-                for {
-                  co <- expect.instSigma(te.getType, HasRegion.region(tag))
-                  z <- zonkTypedExpr(te)
-                } yield co(z)
+                coerceApp(te)
               case None =>
-                expect.fold(applyRhoExpect(fn, args, tag, Expected.Inf)) {
-                  (rho, reg) =>
-                    checkApplyRho(fn, args, tag, rho, reg)
+                def general: Infer[R[A]] =
+                  expect.fold(applyRhoExpect(fn, args, tag, Expected.Inf)) {
+                    (rho, reg) =>
+                      checkApplyRho(fn, args, tag, rho, reg)
+                  }
+
+                GetEnv.flatMap { env =>
+                  expect.checkedRho match {
+                    case Some(rho) if env.existsAtRoot(rho).isDefined =>
+                      // checkApplyRho checks against the existential at the
+                      // root of rho as a sigma type, which comes back here
+                      // with the existential opened. The quick look happens
+                      // then, so its fallback is the general path. Here its
+                      // fallback would be that check, with the same quick
+                      // look again in a retry, where it couldn't fall back.
+                      general
+                    case expected =>
+                      quickLookOrElse(fn, args, tag, expected, coerceApp)(
+                        general
+                      )
+                  }
                 }
             }
         case Generic(tpes, in) =>
@@ -3723,15 +4274,23 @@ object Infer {
         // refs, so the body is not re-inferring a fresh environment here.
         branchBindings = bindings ++ guardBindings
         tres <- extendEnvList(branchBindings)(
-          checkRho(branch.expr, resT)
-            .recoverWithReset { err =>
+          GetEnv.flatMap { env =>
+            val checked = checkRho(branch.expr, resT)
+            // In an explanation, which is only used for the type it finds,
+            // this explanation would be discarded, so a nest of failing
+            // branches explains only its outermost failure.
+            if (env.retryScope == RetryScope.BranchErrorExplanation) checked
+            else checked.recoverWithReset { err =>
               // The inferred type is only used to explain a failed check, so
               // infer it only then. The failed check's state changes are
               // discarded first, so this infers from the same state the check
               // started in. Inferring on every branch would type check each
               // branch body twice, which is exponential in how deeply matches
               // nest in branches (an if/elif chain nests one match per elif).
-              inferRho(branch.expr).peek.flatMap { inferResult =>
+              InRetry(
+                RetryScope.BranchErrorExplanation,
+                inferRho(branch.expr)
+              ).peek.flatMap { inferResult =>
                 val inferredResType = inferResult match {
                   case Right((_, inferred)) => Some(inferred: Type)
                   case Left(_)              => None
@@ -3749,6 +4308,7 @@ object Infer {
                 )
               }
             }
+          }
         )
       } yield TypedExpr.Branch.fromGuardNode(pattern, tguard, tres)(using
         branch.patternRegion
