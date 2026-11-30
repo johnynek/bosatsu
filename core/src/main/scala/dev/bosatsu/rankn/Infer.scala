@@ -3047,15 +3047,45 @@ object Infer {
         other
     }
 
+    /** True if tpe is written with a forall or an exists at its root. */
+    private def hasOuterQuantifiers(tpe: Type): Boolean =
+      Type.forallList(tpe).nonEmpty || Type.existList(tpe).nonEmpty
+
+    /** The parameter types of a function of type fnType, applied to arity
+      * arguments, and the instantiation that makes its result type tpe
+      * exactly (Type.instantiate), if that solves each of its type
+      * parameters. This is how checkApplyDom instantiates the function.
+      */
+    private def instantiateFromResult(
+        fnType: Type,
+        arity: Int,
+        tpe: Type
+    ): Option[(NonEmptyList[Type], Type.Instantiation.Solved)] =
+      fnType match {
+        case Type.Fun.SimpleUniversal(univ, inT, outT)
+            if !hasOuterQuantifiers(tpe) && (inT.length == arity) =>
+          // TODO: we could support frees it seems but
+          // it triggers failures in tests now
+          Type
+            .instantiate(univ.iterator.toMap, outT, Map.empty, tpe, Map.empty)
+            .flatMap(Type.Instantiation.Solved.fromInstantiation)
+            .collect {
+              // we made some progress and there are no frees,
+              // otherwise we learned nothing
+              case instantiation if instantiation.subs.nonEmpty =>
+                (inT, instantiation)
+            }
+        case _ =>
+          None
+      }
+
     def checkApplyDom[A: HasRegion](dom: TypedExpr.Domain)(
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
         tag: A,
         tpe: dom.TypeKind
-    ): Infer[Option[dom.ExprKind[A]]] = {
-      val hasOuterQuantifiers =
-        Type.forallList(tpe).nonEmpty || Type.existList(tpe).nonEmpty
-      if (hasOuterQuantifiers) {
+    ): Infer[Option[dom.ExprKind[A]]] =
+      if (hasOuterQuantifiers(tpe)) {
         // This fast-path instantiates universals from the function result (`outT`)
         // against `tpe`, then checks arguments with the solved substitutions.
         // For quantified `tpe`, instantiate can solve to terms mentioning those
@@ -3066,25 +3096,8 @@ object Infer {
       } else {
         val infOpt = maybeSimple(fn).flatTraverse { inferFnExpr =>
           inferFnExpr.map { fnTe =>
-            fnTe.getType match {
-              case Type.Fun.SimpleUniversal(univ, inT, outT)
-                  if inT.length == args.length =>
-                // see if we can instantiate the result type
-                // if we can, we use that to fix the known parameters and continue
-                // if instantiate works, we know outT => tpe
-                // TODO: we could support frees it seems but
-                // it triggers failures in tests now
-                Type
-                  .instantiate(univ.iterator.toMap, outT, Map.empty, tpe, Map.empty)
-                  .flatMap(Type.Instantiation.Solved.fromInstantiation)
-                  .collect {
-                    // we made some progress and there are no frees,
-                    // otherwise we learned nothing
-                    case instantiation if instantiation.subs.nonEmpty =>
-                      (fnTe, inT, instantiation)
-                  }
-              case _ =>
-                None
+            instantiateFromResult(fnTe.getType, args.length, tpe).map {
+              case (inT, instantiation) => (fnTe, inT, instantiation)
             }
           }
         }
@@ -3130,7 +3143,6 @@ object Infer {
           case None => pure(None)
         }
       }
-    }
 
     def checkApply[A: HasRegion](
         fn: Expr[A],
@@ -3241,9 +3253,10 @@ object Infer {
       *
       * When a quick look at the arguments would commit, this declines before
       * it checks anything, and leaves the application to the quick look,
-      * which commits then too (see quickLookPlan) and checks each argument
-      * once. Otherwise an annotated argument would be checked here, dropped
-      * when the match fails, and checked again by the quick look. An
+      * which commits then too (see quickLookPlan), or to checkApplyDom when
+      * that makes the same guesses (see quickLookOrElse), and either checks
+      * each argument once. Otherwise an annotated argument would be checked
+      * here, dropped when the match fails, and checked again. An
       * annotated application is also looked at here twice, from its
       * annotation and again from checkApply, so a nest of them, as in
       * use(ie, (use(ie, (p: E)): E)), would take time exponential in its
@@ -3675,6 +3688,34 @@ object Infer {
             )
         }
 
+    /** True if checkApplyDom, checking the application of fn to arity
+      * arguments against rho, would solve the type parameters to plan's
+      * guesses: plan guesses each of them, and matching the result type with
+      * rho exactly (instantiateFromResult) gives the same types. It then
+      * checks each argument against the same type as the quick look. fn
+      * must be a name, whose type checkApplyDom reads as the quick look does.
+      */
+    private def sameAsResultMatch[A](
+        env: Env,
+        fn: Expr[A],
+        arity: Int,
+        plan: QuickLookPlan,
+        rho: Type
+    ): Boolean =
+      fn match {
+        case Expr.Local(_, _) | Expr.Global(_, _, _)
+            if plan.solved.size == plan.params.length =>
+          quickLookType(env, fn, 0)
+            .flatMap(instantiateFromResult(_, arity, rho))
+            .exists { case (_, inst) =>
+              plan.solved.forall { case (b, (_, guess)) =>
+                inst.subs.get(b).exists { case (_, t) => t.sameAs(guess) }
+              }
+            }
+        case _ =>
+          false
+      }
+
     /** Check an application by a quick look, as in Serrano, Hage, Peyton
       * Jones and Vytiniotis, "A Quick Look at Impredicativity", ICFP 2020
       * (https://doi.org/10.1145/3408971, also at
@@ -3710,8 +3751,9 @@ object Infer {
       * validateSubs checks its kind.
       *
       * This gives None, without changing any state, when there is nothing
-      * worth committing to, and otherwise the checked application, failing
-      * if the check fails.
+      * worth committing to, or when checkApplyDom would commit to the same
+      * guesses (see quickLookOrElse), and otherwise the checked application,
+      * failing if the check fails.
       */
     def quickLookApply[A: HasRegion](
         fn: Expr[A],
@@ -3724,7 +3766,12 @@ object Infer {
         case Some(inferFn) =>
           GetEnv.flatMap { env =>
             quickLookPlan(env, fn, args, expected, quickLookDepth)
-              .filter(_.solved.nonEmpty)
+              .filter { plan =>
+                plan.solved.nonEmpty &&
+                !expected.exists { rho =>
+                  sameAsResultMatch(env, fn, args.length, plan, rho)
+                }
+              }
               .traverse { plan =>
                 inferFn.flatMap(checkQuickLook(_, fn, args, tag, plan))
               }
@@ -3748,6 +3795,20 @@ object Infer {
       * Only a quick look that committed can fail: when there is nothing to
       * commit to, quickLookApply gives None and general runs once, outside
       * the recovery.
+      *
+      * When expected is known, general is checkApplyRho against it, whose
+      * fast path (checkApplyDom) matches the function's result type with
+      * expected exactly. When that solves each type parameter to the quick
+      * look's guess (sameAsResultMatch), the two check the arguments against
+      * the same types, so the fallback would repeat the checks that failed,
+      * in a retry, where they can only fail again. So quickLookApply gives
+      * None then too, and general runs once. Each level of a list literal
+      * checked against a list type is such an application. Otherwise a
+      * failing item near the end of [ip, ..., ip, "s"], checked against
+      * List[Inv[Int -> Poly]], would make each level check the rest of the
+      * list again. Even a list that checks would nest a recovery at each
+      * level, whose state each read of a ref can walk down
+      * (RefSpace.State.Fork), which also takes time quadratic in its length.
       */
     private def quickLookOrElse[A: HasRegion, B](
         fn: Expr[A],

@@ -5003,9 +5003,10 @@ def y(f: Int -> Int) -> Int: f(0)
       assertTypeErrorsOnly(prelude + s"main = $main\n")
     }
 
-    // The check of each item's application fails at "s", and each falls
-    // back to the general path, which checks the items after it again, so
-    // this takes time quadratic in its length (see Infer.quickLookOrElse).
+    // The check of each item's application fails at "s". Below the first,
+    // each is left to checkApplyDom, which makes the quick look's guess, so
+    // none falls back and checks the items after it again (see
+    // Infer.quickLookOrElse, and LongListLiteralTest for 10,000 items).
     val items = List.fill(200)("ip").mkString(", ")
     assertTypeErrorsOnly(prelude + s"main = [$items, \"s\"]\n")
   }
@@ -5480,6 +5481,38 @@ def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
       (1 to 30).foldLeft(leaf)((acc, _) => s"head_or(es, $acc)")
     assertTypeErrorsOnly(quickLookPrelude + s"main = ${nest("\"s\"")}\n")
     parseProgram(quickLookPrelude + s"main = ${nest("p")}\n", existsE)
+  }
+
+  test("an application checkApplyDom would guess the same way goes to it") {
+    // Each NonEmptyList application of a list literal checked against a
+    // list type, the outermost one, or those below the first item of an
+    // unannotated literal, is checked against the list's type. The quick
+    // look guesses the item type from it, and checkApplyDom gets the same
+    // type by matching the result type with it, and makes the same checks.
+    // So the application goes to checkApplyDom, which has no fallback that
+    // checks the rest of the list again (see Infer.quickLookOrElse). The
+    // types and typed trees stay valid. LongListLiteralTest checks that
+    // such lists with 10,000 items and a bad last one fail quickly.
+    val ifaT = "Inv[Int -> (forall a. a -> a)]"
+    List(
+      s"(main: List[$ifaT]) = [ifa, ifa, ifa]" -> s"List[$ifaT]",
+      "main = [ifa, ifa, ifa]" -> s"List[$ifaT]",
+      s"(main: List[$existsE]) = [p, p, p]" -> s"List[$existsE]",
+      s"(main: List[$existsE]) = [p, e, *es]" -> s"List[$existsE]",
+      // cons's guesses, from es and the annotation, are the same too
+      s"(main: List[$existsE]) = cons(p, es)" -> s"List[$existsE]"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(quickLookPrelude + stmt + "\n", tpe)
+    }
+
+    List(
+      s"(main: List[$ifaT]) = [ifa, ifa, \"s\"]",
+      "main = [ifa, ifa, \"s\"]",
+      s"(main: List[$existsE]) = [p, p, \"s\"]",
+      s"(main: List[$existsE]) = cons(\"s\", es)"
+    ).foreach { stmt =>
+      assertTypeErrorsOnly(quickLookPrelude + stmt + "\n")
+    }
   }
 
   test("nested annotated arguments are checked once") {

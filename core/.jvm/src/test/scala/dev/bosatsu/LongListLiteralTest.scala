@@ -1,12 +1,14 @@
 package dev.bosatsu
 
-import cats.data.Chain
+import cats.data.{Chain, Ior}
 import dev.bosatsu.library.{LibConfig, Libraries, Name, Version}
 import dev.bosatsu.tool.{Output, ShowEdn}
 import java.util.concurrent.{FutureTask, TimeUnit}
 import munit.FunSuite
 import scala.collection.immutable.SortedMap
 import scala.concurrent.duration.DurationInt
+
+import TestUtils.{predefResolvedImport, testPackage}
 
 class LongListLiteralTest extends FunSuite {
   override val munitTimeout = 2.minutes
@@ -171,6 +173,42 @@ class LongListLiteralTest extends FunSuite {
             case Left(error)  => throw error
           }
         }
+    }
+  }
+
+  test("reject ill-typed 10,000-entry list literals of polytypes quickly") {
+    // "s" fails the check of each NonEmptyList application of a literal.
+    // Below the first item, or the annotation, each application is checked
+    // against the list's type, by checkApplyDom, which makes the guess the
+    // quick look would (see Infer.quickLookOrElse). With a quick look at
+    // each level, each fell back to the general path, which checked the rest
+    // of the list again: at 1,000 items each of these took 10 to 20 seconds.
+    def items(item: String): String = List.fill(size)(item).mkString(", ")
+    val prelude = """type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(p: (Int, Int -> Int)) = (1, x -> x)
+"""
+    List(
+      s"main = [${items("ip")}, \"s\"]",
+      s"(main: List[Inv[Int -> Poly]]) = [${items("ip")}, \"s\"]",
+      s"(main: List[exists a. (a, a -> Int)]) = [${items("p")}, \"s\"]"
+    ).foreach { main =>
+      onSmallStack {
+        val stmts = Parser.unsafeParse(Statement.parser, prelude + main + "\n")
+        val errors =
+          Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+            case Ior.Left(errs)    => errs.toList
+            case Ior.Both(errs, _) => errs.toList
+            case Ior.Right(_)      => Nil
+          }
+        val typeErrors = errors.collect { case te: PackageError.TypeErrorIn =>
+          te
+        }
+        assert(typeErrors.nonEmpty, main.take(80))
+      }
     }
   }
 
