@@ -49,9 +49,18 @@ class RankNInferTest extends munit.FunSuite with ParTest {
       .runFully(Map.empty, Map.empty, Type.builtInKinds)
   }
 
+  private def assertReplayableSubtype(left: Type, right: Type): Unit = {
+    val proof = Infer.subtypeProof(left, right, Map.empty, emptyRegion, emptyRegion)
+      .runFully(Map.empty, Map.empty, Type.builtInKinds)
+      .fold(error => fail(s"failed to derive ${left.show} <: ${right.show}: $error"), identity)
+    assertEquals(proof.validate(TypeEnv.empty, left, right, Map.empty), Right(()))
+  }
+
   def assertTypesUnify(left: String, right: String) = {
     val res = runUnify(left, right)
     assert(res.isRight, s"$left does not unify with $right\n\n$res")
+    assertReplayableSubtype(typeFrom(left), typeFrom(right))
+    assertReplayableSubtype(typeFrom(right), typeFrom(left))
   }
 
   // Test that left is strictly smaller (not equal to right)
@@ -63,6 +72,7 @@ class RankNInferTest extends munit.FunSuite with ParTest {
       .substitutionCheck(t1, t2, emptyRegion, emptyRegion)
       .runFully(Map.empty, Map.empty, Type.builtInKinds)
     assert(res1.isRight, s"$left is not :<: $right\n\n$res1")
+    assertReplayableSubtype(t1, t2)
 
     val res2 = Infer
       .substitutionCheck(t2, t1, emptyRegion, emptyRegion)

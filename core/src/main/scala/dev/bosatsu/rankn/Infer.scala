@@ -811,7 +811,7 @@ object Infer {
       /** Instantiate sigma into this mode: the result coerces an expression
         * of type sigma.
         */
-      def instSigma(sigma: Type, r: Region): Infer[FunctionK[TypedExpr, R]]
+      def instSigma(sigma: Type, r: Region): Infer[Subsumption[R]]
 
       /** Check against the expected type, or infer, depending on the mode.
         */
@@ -837,7 +837,7 @@ object Infer {
           extends Expected[TypedExpr.Rho] {
         type CheckRho = P
 
-        def instSigma(sigma: Type, r: Region): Infer[TypedExpr.CoerceRho] =
+        def instSigma(sigma: Type, r: Region): Infer[Subsumption[TypedExpr.Rho]] =
           subsCheckRho(sigma, rho, r, region, Error.Direction.ExpectRight)
 
         def fold[A](infer: => Infer[Inferred[A]])(
@@ -860,15 +860,16 @@ object Infer {
         def instSigma(
             sigma: Type,
             r: Region
-        ): Infer[FunctionK[TypedExpr, Inferred]] =
+        ): Infer[Subsumption[Inferred]] =
           for {
-            rho <- instantiate(sigma)
+            (rho, proof) <- instantiateWithProof(sigma)
             ks <- checkedKinds
           } yield {
             val coerce = TypedExpr.coerceRho(rho, ks)
-            new FunctionK[TypedExpr, Inferred] {
+            val inferred = new FunctionK[TypedExpr, Inferred] {
               def apply[A](te: TypedExpr[A]): Inferred[A] = (coerce(te), rho)
             }
+            new Subsumption(TermJudgment.Subtype(proof), inferred)
           }
 
         def fold[A](infer: => Infer[Inferred[A]])(
@@ -1058,19 +1059,6 @@ object Infer {
       val emptyRegion = Region(0, 0)
       GetEnv.map(env => tpe => env.getKind(tpe, emptyRegion).toOption)
     }
-
-    private def normalizeAliasPair(
-        left: Type,
-        right: Type
-    ): Infer[(Type, Type)] =
-      GetEnv.map { env =>
-        if (env.aliases.isEmpty) (left, right)
-        else
-          (
-            env.normalizeAliasHead(left),
-            env.normalizeAliasHead(right)
-          )
-      }
 
     // on t[a] we know t: k -> *, what is the variance
     // in the arg a
@@ -1467,23 +1455,23 @@ object Infer {
      * so the result never stands for a sigma type.
      */
     def instantiate(t: Type): Infer[Type.Rho] =
+      instantiateWithProof(t).map(_._1)
+
+    private def instantiateWithProof(t: Type): Infer[(Type.Rho, SubtypeProof.Draft)] =
       t match {
         case Type.ForAll(univs, rho) =>
-          // TODO: it may be possible to improve type checking
-          // by pushing foralls into covariant constructors
-          // but it's not trivial
-          univs
-            .traverse { case (_, k) => newMetaType(k).map(Type.Tau(_)) }
-            .flatMap { vars1T =>
-              // the body can be an alias of a ForAll, as in
-              // forall b. Const[b] with type Const[b] = forall a. a -> b
-              instantiate(substTyRho(univs.map(_._1), vars1T)(rho))
+          univs.traverse { case (_, k) => newMetaType(k).map(Type.Tau(_)) }.flatMap { witnesses =>
+            // An alias at the head of the instance may expose another forall.
+            instantiateWithProof(substTyRho(univs.map(_._1), witnesses)(rho)).map {
+              case (instance, body) =>
+                (instance, SubtypeProof.Derivation.ForallLeft(witnesses, body))
             }
+          }
         case rho: Type.Rho =>
           GetEnv.flatMap { env =>
             env.forAllAliasExpansion(rho) match {
-              case Some(sigma) => instantiate(sigma)
-              case None        => pure(rho)
+              case Some(sigma) => instantiateWithProof(sigma)
+              case None        => pure((rho, SubtypeProof.Derivation.Same))
             }
           }
       }
@@ -1645,349 +1633,124 @@ object Infer {
           (skols, Type.substituteLeafApplyVar(ex.in, env))
         }
 
-    /*
-     * Check (a1s => r1) <:< (a2s => r2).
-     *
-     * r2 is usually a Rho in weak prenex form, and then the result coercion
-     * is pushed into the function. But callers that check against a type they
-     * have not skolemized, such as an annotation on an application or the
-     * widest branch type of a match, can pass a function type whose result
-     * still has a forall: Int -> (forall a. a -> a).
-     */
-    def subsCheckFn(
-        a1s: NonEmptyList[Type],
-        r1: Type,
-        a2s: NonEmptyList[Type],
-        r2: Type,
-        left: Region,
-        right: Region,
-        direction: Error.Direction
-    ): Infer[TypedExpr.CoerceRho] =
-      // The arguments and the result are compared for each call, which can
-      // pass or return a value with a different hidden type each time, so
-      // the hidden types they unpack can't leave the two function types:
-      // Bool -> exists a. (a, a -> Int) is not exists a. Bool -> (a, a -> Int)
-      checkUnpackEscape[TypedExpr.CoerceRho](
-        _ => a1s.toList ::: r1 :: a2s.toList ::: (r2 :: Nil),
-        right
-      )(for {
-        // note due to contravariance in input, we reverse the order there
-        // we know that they have the same length because we have already called unifyFnRho
-        // We must still check argument subtyping to validate the function subtype
-        // relation (and report errors), but value-level argument coercions are
-        // inserted at application sites, not by TypedExpr.coerceFn.
-        _ <- a2s.zip(a1s).parTraverse { case (a2, a1) =>
-          subsCheck(a2, a1, right, left, direction.flip)
-        }
-        // When the input types are only alias-equivalent, keep the destination
-        // alias spelling so we avoid dropping a transparent alias from the
-        // function type. Otherwise preserve the original source type a1.
-        outArgs <- GetEnv.map { env =>
-          if (env.aliases.isEmpty) a1s
-          else
-            a1s.zip(a2s).map { case (a1, a2) =>
-              val same =
-                env.normalizeAliasesDeep(a1).sameAs(env.normalizeAliasesDeep(a2))
-              if (same) a2 else a1
-            }
-        }
-        coerce <- r2 match {
-          case rhoR2: Type.Rho =>
-            for {
-              cores <- subsCheckRho(r1, rhoR2, left, right, direction)
-              ks <- checkedKinds
-            } yield TypedExpr.coerceFn(outArgs, rhoR2, cores, ks)
-          case sigmaR2 =>
-            // Skolemize the forall in the result (DEEP-SKOL), as we do for
-            // a covariant type argument, then widen the whole function.
-            for {
-              _ <- subsCheck(r1, sigmaR2, left, right, direction)
-              ks <- checkedKinds
-            } yield TypedExpr.coerceRho(Type.Fun(outArgs, sigmaR2), ks)
-        }
-      } yield coerce)
+    /** Term checking can open a particular package before comparing types.
+      * An opening introduces a value-scoped witness, which may appear in the
+      * type of the resulting term. Only a Subtype premise is a type judgment.
+      */
+    enum TermJudgment {
+      case Subtype(proof: SubtypeProof.Draft)
+      case Specialize(witnesses: NonEmptyList[Type], body: TermJudgment)
+      case Unpack(names: NonEmptyList[Type.Var.Skolem], body: TermJudgment)
+    }
 
-    /*
-     * If t <:< rho then coerce to rho
-     *
-     * rho is usually in weak prenex form, which means that all the covariant
-     * positions have lifted the ForAlls out, e.g.
-     * forall a. a -> (forall b. b -> b)
-     * was rewritten to:
-     * forall a, b. a -> (b -> b)
-     * It need not be: an annotation that checkApply checks against without
-     * skolemizing it, or the widest branch type widenBranches checks each
-     * branch against, can keep a forall in a function result, and
-     * subsCheckFn handles that. Such a result can also be an alias of a
-     * forall, as in (g(1): Int -> Poly) with type Poly = forall a. a -> a,
-     * so rho need not be a Rho once the alias at its head is expanded, and
-     * subsCheckAliasExpansion handles that.
-     */
-    def subsCheckRho(
-        t: Type,
-        rho: Type.Rho,
-        left: Region,
-        right: Region,
+    /** The inference result retains its judgment while lowering to the
+      * current TypedExpr representation.
+      */
+    final class Subsumption[R[_]](
+        val judgment: TermJudgment,
+        val coerce: FunctionK[TypedExpr, R]
+    ) extends FunctionK[TypedExpr, R] {
+      def apply[A](term: TypedExpr[A]): R[A] = coerce(term)
+    }
+
+    private def provedAnnotation(dom: TypedExpr.Domain)(
+        target: dom.TypeKind,
+        proof: SubtypeProof.Draft,
+        evidence: Option[TypedExpr.QuantifierEvidence]
+    ): Subsumption[dom.ExprKind] =
+      new Subsumption(
+        TermJudgment.Subtype(proof),
+        new FunctionK[TypedExpr, dom.ExprKind] {
+          def apply[A](term: TypedExpr[A]): dom.ExprKind[A] =
+            dom.Annotation(term, target, evidence)
+        }
+      )
+
+    private def specializeProof(witnesses: List[Type]): SubtypeProof.Draft = {
+      import SubtypeProof.Derivation.{ForallLeft, Same}
+      NonEmptyList.fromList(witnesses).fold[SubtypeProof.Draft](Same)(ForallLeft(_, Same))
+    }
+
+    private def termSubtype(
+        left: Type,
+        right: Type,
+        leftRegion: Region,
+        rightRegion: Region,
         direction: Error.Direction
-    ): Infer[TypedExpr.CoerceRho] =
-      (t, rho) match {
-        case (t: Type.ForAll, rho) =>
-          subsInstantiate(TypedExpr.Domain.RhoDom)(t, rho, left, right) match {
-            case Some(inf) => inf
-            case None      =>
-              GetEnv.flatMap { env =>
-                env.normalizeAliasHead(rho) match {
-                  case sigma: Type.ForAll =>
-                    // rho is an alias of a ForAll, which we must skolemize
-                    // before we instantiate t. Instantiating t first, as SPEC
-                    // does, makes metas older than the skolems, and solving
-                    // them to a skolem then fails the escape check.
-                    subsCheckAliasExpansion(t, sigma, rho, left, right, direction)
-                  case ex: Type.Exists =>
-                    // A path of weak prenex form stops at an existential, so
-                    // a forall can be under the one at rho's root, as in
-                    // exists a. Option[forall b. b -> a]. As for an alias of
-                    // a ForAll, its skolem has to be made before t is
-                    // instantiated. subsCheck does that (DEEP-SKOL) after
-                    // opening ex's existentials as metas in a scope of their
-                    // own, and keeps their witnesses free of the skolem
-                    // (checkWitnessesFree). Its coercion goes through those
-                    // metas, which zonk leaves as they are, so t is coerced
-                    // to rho directly.
-                    for {
-                      _ <- subsCheck(t, ex, left, right, direction)
-                      ks <- checkedKinds
-                    } yield TypedExpr.coerceRho(rho, ks)
-                  case _ =>
-                    // Rule SPEC
-                    for {
-                      faRho <- instantiate(t)
-                      coerce <- subsCheckRho2(faRho, rho, left, right, direction)
-                    } yield coerce
-                }
-              }
+    ): Infer[TermJudgment] =
+      GetEnv.flatMap { env =>
+        val source = env.normalizeAliasHead(left)
+        val target = env.normalizeAliasHead(right)
+
+        def compare(from: Type): Infer[TermJudgment] =
+          termSubtype(from, right, leftRegion, rightRegion, direction)
+
+        def prove: Infer[TermJudgment] =
+          deriveSubtype(left, right, leftRegion, rightRegion, direction).map(TermJudgment.Subtype(_))
+
+        @annotation.tailrec
+        def forallOverExists(tpe: Type): Boolean =
+          env.normalizeAliasHead(tpe) match {
+            case _: Type.Exists => true
+            case Type.ForAll(_, body) => forallOverExists(body)
+            case _ => false
           }
-        // for existential lower bounds, we skolemize the existentials
-        // then verify they don't escape after inference and unskolemize
-        // them (if they are free in the resulting type)
-        case (rhot: Type.Rho, rho) =>
-          subsCheckRho2(rhot, rho, left, right, direction)
+
+        lazy val checksPolymorphicTarget = target match {
+          case _: Type.ForAll => true
+          case _ => SubtypeProof.covariantForall(target, env.getKindOpt, inspectForall(env)).nonEmpty
+        }
+        if (source.sameAs(target)) pure(TermJudgment.Subtype(SubtypeProof.Derivation.Same))
+        else source match {
+          case ex: Type.Exists if !checksPolymorphicTarget =>
+            unpackExists(ex).flatMap { case (names, opened) =>
+              compare(opened).map(TermJudgment.Unpack(names, _))
+            }
+          case fa: Type.ForAll if forallOverExists(fa.in) && !checksPolymorphicTarget =>
+            exactSubtype(source, target, leftRegion, rightRegion) match {
+              case Some(exact) => exact.map(TermJudgment.Subtype(_))
+              case None =>
+                for {
+                  witnesses <- fa.vars.traverse { case (_, kind) => newMetaType(kind) }
+                  child <- compare(SubtypeProof.substitute(fa.vars, fa.in, witnesses))
+                } yield TermJudgment.Specialize(witnesses, child)
+            }
+          case _ => prove
+        }
       }
 
-    /*
-     * Check t1 <:< rho1 and coerce to rho, where t1 and rho1 are t and rho
-     * with the aliases at their heads expanded, and one of them is a ForAll:
-     * an alias is transparent, so `type Poly = forall a. a -> a` is spelled
-     * as a Rho but stands for a sigma type. The sigma rule skolemizes the
-     * expected side before it instantiates the other (DEEP-SKOL). We then
-     * widen to rho to keep its alias spelling, as for an alias of a Rho.
-     */
-    private def subsCheckAliasExpansion(
-        t1: Type,
-        rho1: Type,
-        rho: Type.Rho,
-        left: Region,
-        right: Region,
+    def subsCheckRho(
+        left: Type,
+        right: Type.Rho,
+        leftRegion: Region,
+        rightRegion: Region,
         direction: Error.Direction
-    ): Infer[TypedExpr.CoerceRho] =
+    ): Infer[Subsumption[TypedExpr.Rho]] =
       for {
-        coerce <- subsCheck(t1, rho1, left, right, direction)
+        judgment <- termSubtype(left, right, leftRegion, rightRegion, direction)
         kinds <- checkedKinds
-      } yield coerce.andThen(TypedExpr.coerceRho(rho, kinds))
+      } yield new Subsumption(judgment, TypedExpr.coerceRho(right, kinds))
 
-    // this is only safe when the type is already correct and a Rho
-    // which it is in subsCheckRho2 because the types match exactly
-    private val idRhoCoerce =
-      pure(new FunctionK[TypedExpr, TypedExpr.Rho] {
-        def apply[A](te: TypedExpr[A]): TypedExpr.Rho[A] =
-          // this assertion should never fail because we only use it
-          // when the input te is a Rho and the result type is the same
-          TypedExpr.Rho.assertRho(te)
-      })
-    // if t <:< rho, then coerce to rho
-    def subsCheckRho2(
-        t: Type.Rho,
-        rho: Type.Rho,
-        left: Region,
-        right: Region,
+    def subsCheck(
+        left: Type,
+        right: Type,
+        leftRegion: Region,
+        rightRegion: Region,
         direction: Error.Direction
-    ): Infer[TypedExpr.CoerceRho] =
-      if (t == rho) {
-        // This is safe because we have verified the input is Rho and the input type
-        // is the expected type
-        idRhoCoerce
-      } else
-        normalizeAliasPair(t, rho).flatMap { case (t1, rho1) =>
-          if ((t1 ne t) || (rho1 ne rho)) {
-            (t1, rho1) match {
-              case (tRho: Type.Rho, rhoRho: Type.Rho) =>
-                for {
-                  coerce <- subsCheckRho2(tRho, rhoRho, left, right, direction)
-                  kinds <- checkedKinds
-                } yield {
-                  if (rhoRho eq rho) coerce
-                  else {
-                    val widenToAlias =
-                      new FunctionK[TypedExpr.Rho, TypedExpr.Rho] {
-                        def apply[A](te: TypedExpr.Rho[A]): TypedExpr.Rho[A] =
-                          TypedExpr.coerceRho(rho, kinds)(te)
-                      }
-                    coerce.andThen(widenToAlias)
-                  }
-                }
-              case _ =>
-                subsCheckAliasExpansion(t1, rho1, rho, left, right, direction)
+    ): Infer[Subsumption[TypedExpr]] =
+      right match {
+        case rho: Type.Rho =>
+          subsCheckRho(left, rho, leftRegion, rightRegion, direction).map { checked =>
+            new Subsumption(checked.judgment, TypedExpr.widenCoerceRho(checked.coerce))
+          }
+        case target =>
+          termSubtype(left, target, leftRegion, rightRegion, direction).map { judgment =>
+            val coerce = new FunctionK[TypedExpr, TypedExpr] {
+              def apply[A](term: TypedExpr[A]): TypedExpr[A] =
+                if (term.getType.sameAs(target)) term
+                else TypedExpr.Annotation(term, target, None)
             }
-          } else
-            (t, rho) match {
-          case (ex: Type.Exists, rho2) =>
-            // Exists on the left: unpack the value, giving its hidden types
-            // rigid names (skolems), and continue. The skolems name the
-            // hidden types of this one value, so where the value is one of
-            // many, such as an item of a List or the result of each call,
-            // checkUnpackEscape keeps them from leaving.
-            unpackExists(ex).flatMap { case (_, in1) =>
-              subsCheckRho2(in1, rho2, left, right, direction)
-            }
-          case (rho1, typeExists @ Type.Exists(vars, in)) =>
-            subsInstantiate(TypedExpr.Domain.RhoDom)(
-              rho1,
-              typeExists,
-              left,
-              right
-            ) match {
-              case Some(inf) => inf
-              case None      =>
-                // Exists on the right: choose a witness via fresh existential
-                // metas, in a scope of their own so unifying them with a meta
-                // from outside solves them rather than the outside meta.
-                Deeper(
-                  vars
-                    .traverse { case (_, k) => newExistential(k) }
-                    .flatMap { metas =>
-                      val env = vars.iterator
-                        .map(_._1)
-                        .zip(metas.iterator)
-                        .toMap[Type.Var, Type.Rho]
-                      val in1 = Type.substituteRhoVar(in, env)
-                      for {
-                        coerce <- subsCheckRho2(
-                          rho1,
-                          in1,
-                          left,
-                          right,
-                          direction
-                        )
-                        ks <- checkedKinds
-                      } yield TypedExpr
-                        .widenCoerceRho(coerce)
-                        .andThen(TypedExpr.coerceRho(typeExists, ks))
-                    }
-                )
-            }
-          case (rho1, Type.Fun(a2, r2)) =>
-            // Rule FUN
-            unifyFnRho(a2.length, rho1, left, right, direction).flatMap {
-              case (a1, r1) =>
-                subsCheckFn(a1, r1, a2, r2, left, right, direction)
-            }
-          case (Type.Fun(a1, r1), rho2) =>
-            // Rule FUN
-            unifyFnRho(
-              a1.length,
-              rho2,
-              right,
-              left,
-              direction.flip
-            ).flatMap { case (a2, r2) =>
-              subsCheckFn(a1, r1, a2, r2, left, right, direction)
-            }
-          case (rho1: (Type.Leaf | Type.TyApply), ta @ Type.TyApply(l2, r2)) =>
-            for {
-              (kl, kr) <- validateKinds(ta, right)
-              (l1, r1) <- unifyTyApp(rho1, kl, kr, left, right, direction)
-              // Check from right to left
-              _ <- subsCheckRho2(l1, l2, left, right, direction)
-              _ <- subsCheckTyArg(
-                kl.arg.variance,
-                r1,
-                r2,
-                left,
-                right,
-                direction
-              )
-              ks <- checkedKinds
-            } yield TypedExpr.coerceRho(ta, ks)
-          case (ta @ Type.TyApply(l1, r1), rho2: Type.Leaf) =>
-            // here we know that rho2 != TyApply
-            for {
-              (kl, kr) <- validateKinds(ta, left)
-              // here we set the kinds of l2: kl and r2: k2
-              // so the kinds definitely match
-              (l2, r2) <- unifyTyApp(
-                rho2,
-                kl,
-                kr,
-                right,
-                left,
-                direction.flip
-              )
-              // Check from right to left
-              _ <- subsCheckRho2(l1, l2, left, right, direction)
-              // we know that l2 has kind kl
-              _ <- subsCheckTyArg(
-                kl.arg.variance,
-                r1,
-                r2,
-                left,
-                right,
-                direction
-              )
-              ks <- checkedKinds
-            } yield TypedExpr.coerceRho(rho2, ks)
-          case (t1: Type.Leaf, t2: Type.Leaf) =>
-            // rule: MONO
-            for {
-              _ <- unifyTau(Type.Tau(t1), Type.Tau(t2), left, right, direction)
-              ck <- checkedKinds
-            } yield TypedExpr.coerceRho(
-              t1,
-              ck
-            ) // TODO this coerce seems right, since we have unified
-        }
-        }
-
-    /** Check the arguments r1 and r2 of two applied types against each other
-      * by the variance of the argument.
-      *
-      * A type constructor can hold many values of its argument, as a function
-      * can return a different value from each call, so a hidden type that
-      * comparing them unpacks names one of those values, and can't leave the
-      * comparison: List[exists a. (a, a -> Int)] is not
-      * exists a. List[(a, a -> Int)], since each item can hide its own type.
-      */
-    private def subsCheckTyArg(
-        variance: Variance,
-        r1: Type,
-        r2: Type,
-        left: Region,
-        right: Region,
-        direction: Error.Direction
-    ): Infer[Unit] =
-      variance match {
-        case Variance.Phantom =>
-          // this doesn't matter
-          unit
-        case notPhantom =>
-          checkUnpackEscape[Unit](_ => r1 :: r2 :: Nil, right) {
-            notPhantom match {
-              case Variance.Covariant =>
-                subsCheck(r1, r2, left, right, direction).void
-              case Variance.Contravariant =>
-                subsCheck(r2, r1, right, left, direction.flip).void
-              case _ =>
-                unifyType(r1, r2, left, right, direction)
-            }
+            new Subsumption(judgment, coerce)
           }
       }
 
@@ -2304,7 +2067,7 @@ object Infer {
               validateKinds(t1, r1) &>
                 validateKinds(t2, r2) &>
                 unifyRho(a1, a2, r1, r2, direction) &>
-                // as for subsCheckTyArg, the argument can hold many values
+                // as for deriveArgument, the argument can hold many values
                 checkUnpackEscape[Unit](_ => b1 :: b2 :: Nil, r2)(
                   unifyType(b1, b2, r1, r2, direction)
                 )
@@ -2321,8 +2084,7 @@ object Infer {
               // accepts, such as Phantom[?b] for exists a. Phantom[a], or
               // fails: unpacking the exists gives a skolem that would escape
               // into the meta.
-              subsCheckRho2(t1, t2, r1, r2, direction) &>
-                subsCheckRho2(t2, t1, r2, r1, direction.flip).void
+              deriveInvariant(t1, t2, r1, r2, direction).void
             case (left, right) =>
               fail(Error.NotUnifiable(left, right, r1, r2, direction))
           }
@@ -2345,7 +2107,7 @@ object Infer {
             case (Type.TyMeta(m1), Type.TyMeta(m2)) if m1.id == m2.id => unit
             // As in unifyRho, a meta only takes a tau that names no alias of
             // a quantified type. Not every tau here came through unifyRho:
-            // subsCheckRho2 compares two leaves here, so checking CoF[Wrap]
+            // subsumption compares two leaves here, so checking CoF[Wrap]
             // against CoF[?f], for struct CoF[f](get: f[Int]), which is
             // covariant in f, and type Wrap[a] = forall b. b -> a, would
             // otherwise solve ?f to Wrap. A tau that fails falls through to
@@ -2360,7 +2122,7 @@ object Infer {
               validateKinds(t1.toTyApply, r1) &>
                 validateKinds(t2.toTyApply, r2) &>
                 unifyTau(t1.on, t2.on, r1, r2, direction) &>
-                // as for subsCheckTyArg, the argument can hold many values
+                // as for deriveArgument, the argument can hold many values
                 checkUnpackEscape[Unit](_ => t1.arg :: t2.arg :: Nil, r2)(
                   unifyTau(t1.arg, t2.arg, r1, r2, direction)
                 )
@@ -2375,6 +2137,318 @@ object Infer {
           }
       }
 
+    // Monomorphic aliases can encode very large types. Searching for a
+    // forall must keep those aliases compact.
+    private def inspectForall(env: Env)(tpe: Type): Type =
+      if (env.aliases.isEmpty) tpe
+      else tpe match {
+        case Type.Tau(tau) if env.isTauThroughAliases(tau) => tpe
+        case _ => env.normalizeAliasHead(tpe)
+      }
+
+    /** Read a solved head without rewriting metavariables in its arguments.
+      * The monotype check still needs the original alias applications there.
+      */
+    private def zonkHead(tpe: Type): Infer[Type] =
+      tpe match {
+        case Type.TyMeta(meta) => zonkThroughAll(meta).map(_.getOrElse(tpe))
+        case _ => pure(tpe)
+      }
+
+    /** Solve only a type judgment. Rigid variables introduced here belong to
+      * proof binders, so they cannot become hidden types of terms.
+      */
+    def deriveSubtype(
+        left: Type,
+        right: Type,
+        leftRegion: Region,
+        rightRegion: Region,
+        direction: Error.Direction
+    ): Infer[SubtypeProof.Draft] = {
+      import SubtypeProof.Derivation._
+
+      val mismatch = Error.NotUnifiable(left, right, leftRegion, rightRegion, direction)
+
+      def sub(l: Type, r: Type): Infer[SubtypeProof.Draft] =
+        deriveSubtype(l, r, leftRegion, rightRegion, direction)
+
+      def withRigids(
+          vars: NonEmptyList[(Type.Var.Bound, Kind)],
+          source: Type,
+          existential: Boolean
+      )(check: Type => Infer[SubtypeProof.Draft])(
+          rule: (NonEmptyList[Type.Var.Skolem], SubtypeProof.Draft) => SubtypeProof.Draft
+      ): Infer[SubtypeProof.Draft] =
+        for {
+          names <- vars.traverse { case (name, kind) =>
+            newSkolemTyVar(name, kind, existential)
+          }
+          opened = SubtypeProof.substitute(vars, source, names.map(Type.TyVar(_)))
+          child <- check(opened)
+          proof <- checkEscapeSkols(
+            names.toList, right, envTypes.map(left :: _), child,
+            escaped =>
+              if (existential) Error.ExistentialEscape(escaped, right, rightRegion)
+              else Error.SubsumptionCheckFailure(
+                left, right, leftRegion, rightRegion, escaped, direction
+              )
+          )((proof, names) => rule(names, proof))
+        } yield proof
+
+      def specialize(fa: Type.ForAll, target: Type): Infer[SubtypeProof.Draft] =
+        for {
+          witnesses <- fa.vars.traverse { case (_, kind) => newMetaType(kind) }
+          child <- sub(SubtypeProof.substitute(fa.vars, fa.in, witnesses), target)
+        } yield ForallLeft(witnesses, child)
+
+      def pack(source: Type, ex: Type.Exists): Infer[SubtypeProof.Draft] =
+        Deeper(for {
+          witnesses <- ex.vars.traverse { case (_, kind) => newExistential(kind) }
+          child <- sub(source, SubtypeProof.substitute(ex.vars, ex.in, witnesses))
+        } yield ExistsRight(witnesses, child))
+
+      def application(
+          lf: Type,
+          la: Type,
+          rf: Type,
+          ra: Type,
+          variance: Variance
+      ): Infer[SubtypeProof.Draft] = {
+        sub(lf, rf).flatMap { prefix =>
+          deriveArgument(variance, la, ra, leftRegion, rightRegion, direction)
+            .map(Apply(prefix, _))
+        }
+      }
+
+      for {
+        env <- GetEnv
+        l0 <- zonkHead(left)
+        r0 <- zonkHead(right)
+        same = l0.sameAs(r0)
+        l = if (same) l0 else env.normalizeAliasHead(l0)
+        r = if (same) r0 else env.normalizeAliasHead(r0)
+        proof <-
+          if (l.sameAs(r)) pure(Same)
+          else (l, r) match {
+            case (_, Type.ForAll(vars, body)) =>
+              withRigids(vars, body, existential = false)(sub(l, _))(ForallRight(_, _))
+            case (Type.Exists(vars, body), _) =>
+              withRigids(vars, body, existential = true)(sub(_, r))(ExistsLeft(_, _))
+            case _ =>
+              exactSubtype(l, r, leftRegion, rightRegion) match {
+                case Some(exact) => exact
+                case None =>
+                  val lifted = SubtypeProof.covariantForall(r, env.getKindOpt, inspectForall(env)).flatMap { path =>
+                    SubtypeProof.liftForall(r, path, env.getKindOpt, inspectForall(env)).map((path, _))
+                  }
+                  lifted match {
+                    case Some((path, target)) => sub(l, target).map(LiftForall(path, _))
+                    case None => (l, r) match {
+                      case (fa @ Type.ForAll(_, _: Type.Exists), ex: Type.Exists) =>
+                        specialize(fa, ex)
+                      case (_, ex: Type.Exists) => pack(l, ex)
+                      case (fa: Type.ForAll, _) => specialize(fa, r)
+                      case (meta: Type.TyMeta, Type.Tau(tau)) if env.isTauThroughAliases(tau) =>
+                        unifyTau(Type.Tau(meta), tau, leftRegion, rightRegion, direction).as(Same)
+                      case (Type.Tau(tau), meta: Type.TyMeta) if env.isTauThroughAliases(tau) =>
+                        unifyTau(tau, Type.Tau(meta), leftRegion, rightRegion, direction).as(Same)
+                      case (l: (Type.Leaf | Type.TyApply), r @ Type.TyApply(rf, ra)) =>
+                        for {
+                          (fk, ak) <- validateKinds(r, rightRegion)
+                          (lf, la) <- unifyTyApp(l, fk, ak, leftRegion, rightRegion, direction)
+                          p <- application(lf, la, rf, ra, fk.arg.variance)
+                        } yield p
+                      case (l @ Type.TyApply(lf, la), r: Type.Leaf) =>
+                        for {
+                          (fk, ak) <- validateKinds(l, leftRegion)
+                          (rf, ra) <- unifyTyApp(r, fk, ak, rightRegion, leftRegion, direction.flip)
+                          p <- application(lf, la, rf, ra, fk.arg.variance)
+                        } yield p
+                      case (l: Type.Leaf, r: Type.Leaf) =>
+                        unifyTau(Type.Tau(l), Type.Tau(r), leftRegion, rightRegion, direction).as(Same)
+                      case _ => fail(mismatch)
+                    }
+                  }
+              }
+          }
+      } yield proof
+    }
+
+    private def deriveArgument(
+        variance: Variance,
+        left: Type,
+        right: Type,
+        leftRegion: Region,
+        rightRegion: Region,
+        direction: Error.Direction
+    ): Infer[SubtypeProof.Argument[Type.Var.Skolem]] = {
+      import SubtypeProof.Argument
+
+      variance match {
+        case Variance.Covariant =>
+          deriveSubtype(left, right, leftRegion, rightRegion, direction).map(Argument.Co(_))
+        case Variance.Contravariant =>
+          deriveSubtype(right, left, rightRegion, leftRegion, direction.flip).map(Argument.Contra(_))
+        case Variance.Invariant =>
+          deriveInvariant(left, right, leftRegion, rightRegion, direction)
+            .map { case (lr, rl) => Argument.Invariant(lr, rl) }
+        case Variance.Phantom => pure(Argument.Phantom)
+      }
+    }
+
+    /** Preserve rho unification in invariant positions. Quantified arguments
+      * compare both ways, while tau metas still cannot hold a non-tau rho.
+      */
+    private def deriveInvariant(
+        left: Type,
+        right: Type,
+        leftRegion: Region,
+        rightRegion: Region,
+        direction: Error.Direction
+    ): Infer[(SubtypeProof.Draft, SubtypeProof.Draft)] = {
+      import SubtypeProof.{Argument, Derivation}
+      import Derivation.{Apply, Same}
+
+      def equal(l: Type, r: Type): Infer[(SubtypeProof.Draft, SubtypeProof.Draft)] =
+        deriveInvariant(l, r, leftRegion, rightRegion, direction)
+
+      for {
+        env <- GetEnv
+        l0 <- zonkHead(left)
+        r0 <- zonkHead(right)
+        same = l0.sameAs(r0)
+        l = if (same) l0 else env.normalizeAliasHead(l0)
+        r = if (same) r0 else env.normalizeAliasHead(r0)
+        pair <-
+          if (l.sameAs(r)) pure((Same, Same))
+          else (l, r) match {
+            case (Type.Tau(lt), Type.Tau(rt))
+                if env.isTauThroughAliases(lt) && env.isTauThroughAliases(rt) =>
+              unifyTau(lt, rt, leftRegion, rightRegion, direction).as((Same, Same))
+            case (l @ Type.TyApply(lf, la), r @ Type.TyApply(rf, ra)) =>
+              for {
+                _ <- validateKinds(l, leftRegion)
+                (kind, _) <- validateKinds(r, rightRegion)
+                (lfProof, rfProof) <- equal(lf, rf)
+                (laProof, raProof) <- equal(la, ra)
+              } yield {
+                val (lr, rl) = kind.arg.variance match {
+                  case Variance.Covariant => (Argument.Co(laProof), Argument.Co(raProof))
+                  case Variance.Contravariant => (Argument.Contra(raProof), Argument.Contra(laProof))
+                  case Variance.Invariant =>
+                    (Argument.Invariant(laProof, raProof), Argument.Invariant(raProof, laProof))
+                  case Variance.Phantom => (Argument.Phantom, Argument.Phantom)
+                }
+                (Apply(lfProof, lr), Apply(rfProof, rl))
+              }
+            case (_: (Type.ForAll | Type.Exists), _) | (_, _: (Type.ForAll | Type.Exists)) =>
+              deriveSubtype(l, r, leftRegion, rightRegion, direction).flatMap { lr =>
+                deriveSubtype(r, l, rightRegion, leftRegion, direction.flip).map((lr, _))
+              }
+            case _ => fail(Error.NotUnifiable(l, r, leftRegion, rightRegion, direction))
+          }
+      } yield pair
+    }
+
+    /** The exact matcher can choose impredicative witnesses that a tau meta
+      * cannot hold. Keep the match only if the substitutions close its two
+      * bodies; other constraints are handled by the judgment's rules.
+      */
+    private def exactSubtype(
+        left: Type,
+        right: Type,
+        leftRegion: Region,
+        rightRegion: Region
+    ): Option[Infer[SubtypeProof.Draft]] = {
+      import SubtypeProof.Derivation._
+
+      def attempt(
+          from: Type,
+          foralls: List[(Type.Var.Bound, Kind)],
+          to: Type,
+          exists: List[(Type.Var.Bound, Kind)]
+      ): Option[Infer[SubtypeProof.Draft]] =
+        if (foralls.isEmpty && exists.isEmpty) None
+        else Type.instantiate(foralls.toMap, from, exists.toMap, to, Map.empty).flatMap { inst =>
+          for {
+            ws <- foralls.traverse { case (b, _) => inst.subs.get(b).map(_._2) }
+            es <- exists.traverse { case (b, _) => inst.toSubs.get(b).map(_._2) }
+            if Type.substituteVar(from, foralls.iterator.map(_._1: Type.Var).zip(ws.iterator).toMap)
+              .sameAs(Type.substituteVar(to, exists.iterator.map(_._1: Type.Var).zip(es.iterator).toMap))
+          } yield {
+            // Existential witnesses are chosen after forall instantiation.
+            // validateSubs also rejects solutions still naming solver binders.
+            val pack = NonEmptyList.fromList(es).fold[SubtypeProof.Draft](Same)(ExistsRight(_, Same))
+            val proof = NonEmptyList.fromList(ws).fold(pack)(ForallLeft(_, pack))
+            validateSubs(inst.subs.toList, leftRegion, rightRegion)
+              .parProductR(validateSubs(inst.toSubs.toList, rightRegion, leftRegion)).as(proof)
+          }
+        }
+
+      val (foralls, from) = Type.liftUniversals(left)
+      val (exists, to) = right match {
+        case Type.Exists(vars, body) => (vars.toList, body)
+        case _ => (Nil, right)
+      }
+      attempt(from, foralls, right, Nil)
+        .orElse(attempt(left, Nil, to, exists))
+        .orElse(attempt(from, foralls, to, exists))
+    }
+
+    def closeSubtype(
+        left: Type,
+        right: Type,
+        scope: Map[Type.Var.Bound, Kind],
+        leftRegion: Region,
+        rightRegion: Region
+    ): Infer[SubtypeProof] =
+      for {
+        env <- GetEnv
+        rigid <- scope.toList.traverse { case (name, kind) =>
+          newSkolemTyVar(name, kind, existential = false).map(name -> _)
+        }
+        freeze = rigid.iterator.map { case (b, sk) => (b: Type.Var) -> Type.TyVar(sk) }.toMap
+        thaw = rigid.iterator.map { case (b, sk) => (sk: Type.Var) -> Type.TyVar(b) }.toMap
+        l = Type.substituteVar(left, freeze)
+        r = Type.substituteVar(right, freeze)
+        _ <- kindOf(l, leftRegion).parProduct(kindOf(r, rightRegion)).void
+        draft <- deriveSubtype(l, r, leftRegion, rightRegion, Error.Direction.ExpectRight)
+        closed <- {
+          lazy val resolveWitness: Type.Meta => Infer[Option[Type.Tau]] = { meta =>
+            readMeta(meta).flatMap {
+              case Some(solution) => Type.Tau.zonkMeta(solution)(resolveWitness).map(Some(_))
+              case None =>
+                // A phantom argument may leave a proof-local witness unused.
+                val constant =
+                  if (meta.kind == Kind.Type) Some(Type.IntType)
+                  else env.variances.toList
+                    .sortBy { case (c, _) => (c.packageName.asString, c.name.ident.asString) }
+                    .collectFirst {
+                      case (c, kind) if Kind.leftSubsumesRight(meta.kind, kind) => Type.TyConst(c)
+                    }
+                constant match {
+                  case Some(tc) => pure(Some(Type.Tau(tc)))
+                  case None => fail(Error.UnexpectedMeta(meta, Type.TyMeta(meta), leftRegion, rightRegion))
+                }
+            }
+          }
+          SubtypeProof.close(
+            draft,
+            Type.zonkMeta(_)(resolveWitness),
+            witness =>
+              Type.freeTyVars(witness :: Nil).collectFirst { case sk: Type.Var.Skolem => sk } match {
+                case Some(sk) => fail(Error.SubsumptionCheckFailure(
+                  left, right, leftRegion, rightRegion, NonEmptyList.one(Type.TyVar(sk)),
+                  Error.Direction.ExpectRight
+                ))
+                case None => pure(witness)
+              },
+            thaw,
+            scope.keySet ++ Type.tyVarBinders(left :: right :: Nil)
+          )
+        }
+      } yield closed
+
     /** for a type to be unified, we mean we can substitute in either direction
       */
     def unifyType(
@@ -2388,8 +2462,7 @@ object Infer {
         case (rho1: Type.Rho, rho2: Type.Rho) =>
           unifyRho(rho1, rho2, r1, r2, direction)
         case (t1, t2) =>
-          subsCheck(t1, t2, r1, r2, direction) &>
-            subsCheck(t2, t1, r2, r1, direction.flip).void
+          deriveInvariant(t1, t2, r1, r2, direction).void
       }
 
     private val emptyRef = lift(RefSpace.newRef[Option[Type.Tau]](None))
@@ -2689,129 +2762,6 @@ object Infer {
             }
       }
 
-    /** Skolemize declared, run fn on its rho, then check that none of the
-      * skolems escaped into declared or envTpes.
-      *
-      * The escape check sees only the metas fn solved before its Infer
-      * returned, so fn returns a pure coercion: it can't put off inference
-      * work until the coercion is applied. checkSigma has to check a term
-      * before the escape check, so it runs it itself.
-      *
-      * The existential metas of declared get a scope of their own (see
-      * Type.Meta), so they can't escape: unifying one with a meta from
-      * outside solves it to that meta.
-      */
-    def subsUpper(
-        declared: Type,
-        region: Region,
-        envTpes: Infer[List[Type]]
-    )(
-        fn: Type.Rho => Infer[TypedExpr.Coerce]
-    )(
-        onErr: NonEmptyList[Type] => Error
-    ): Infer[TypedExpr.Coerce] =
-      for {
-        outer <- currentLevel
-        Skolemized(skols, metas, innerSkols, rho) <- WeakPrenex.skolemize(
-          declared,
-          region,
-          outer + 1
-        )
-        // metas are existentials introduced from covariant positions in declared;
-        // callers decide whether to quantify them.
-        coerce <- if (metas.isEmpty) fn(rho) else Deeper(fn(rho))
-        _ <- checkWitnessesFree(metas, innerSkols, onErr)
-        // if there are no skolem variables, we can shortcut here, because empty.filter(fn) == empty
-        res <- checkEscapeSkols(skols, declared, envTpes, coerce, onErr) {
-          (coerce, nel) => coerce.andThen(unskolemize(nel))
-        }
-      } yield res
-
-    def subsInstantiate(dom: TypedExpr.Domain)(
-        inferred: Type,
-        declared: dom.TypeKind,
-        left: Region,
-        right: Region
-    ): Option[Infer[dom.Co]] =
-      {
-        val (fromForalls, fromT) = Type.liftUniversals(inferred)
-        val fromVars = fromForalls.toMap
-
-        val (toExists, toT) = Type.liftExistentials(declared)
-        val toVars = toExists.toMap
-        val toForalls = Type.forallList(toT).toMap
-
-        if (fromVars.isEmpty && toVars.isEmpty) None
-        else {
-          Type
-            .instantiate(fromVars, fromT, toVars, toT, Map.empty)
-            .map { instantiation =>
-              val validFromKinds =
-                validateSubs(
-                  instantiation.subs.toList,
-                  left,
-                  right,
-                  toVars ++ toForalls
-                )
-              val validToKinds =
-                validateSubs(instantiation.toSubs.toList, right, left, fromVars)
-
-              val quantifierEvidence = quantifierEvidenceFromInstantiation(
-                sourceAtSolve = inferred,
-                targetAtSolve = declared,
-                instantiation = instantiation
-              )
-
-              validFromKinds.parProductR(validToKinds)
-                .as {
-                  new FunctionK[TypedExpr, dom.ExprKind] {
-                    def apply[A](te: TypedExpr[A]): dom.ExprKind[A] =
-                      dom.Annotation(te, declared, quantifierEvidence)
-                  }
-                }
-            }
-        }
-      }
-    // note, this is identical to subsCheckRho when declared is a Rho type
-    def subsCheck(
-        inferred: Type,
-        declared: Type,
-        left: Region,
-        right: Region,
-        direction: Error.Direction
-    ): Infer[TypedExpr.Coerce] =
-      subsInstantiate(TypedExpr.Domain.TypeDom)(
-        inferred,
-        declared,
-        left,
-        right
-      ) match {
-        case Some(inf) => inf
-        case None      =>
-          // DEEP-SKOL rule
-          subsUpper(
-            declared,
-            right,
-            pure(inferred :: Nil)
-          ) { rho =>
-            // subsCheck only needs a coercion; any meta writes happen during
-            // subsCheckRho, and remaining existentials are handled by callers
-            // that produce a TypedExpr (e.g. checkSigma/quantify).
-            TypedExpr.substCoerceRho(
-              subsCheckRho(inferred, rho, left, right, direction)
-            )
-          } {
-            Error.SubsumptionCheckFailure(
-              inferred,
-              declared,
-              left,
-              right,
-              _,
-              direction
-            )
-          }
-      }
-
     def inferForAll[A: HasRegion](
         tpes: NonEmptyList[(Type.Var.Bound, Kind)],
         expr: Expr[A]
@@ -3060,7 +3010,7 @@ object Infer {
         fnType: Type,
         arity: Int,
         tpe: Type
-    ): Option[(NonEmptyList[Type], Type.Instantiation.Solved)] =
+    ): Option[(NonEmptyList[Type], Type.Instantiation.Solved, SubtypeProof.Draft)] =
       fnType match {
         case Type.Fun.SimpleUniversal(univ, inT, outT)
             if !hasOuterQuantifiers(tpe) && (inT.length == arity) =>
@@ -3069,11 +3019,17 @@ object Infer {
           Type
             .instantiate(univ.iterator.toMap, outT, Map.empty, tpe, Map.empty)
             .flatMap(Type.Instantiation.Solved.fromInstantiation)
-            .collect {
-              // we made some progress and there are no frees,
-              // otherwise we learned nothing
-              case instantiation if instantiation.subs.nonEmpty =>
-                (inT, instantiation)
+            .flatMap { instantiation =>
+              val substitutions = instantiation.subs.iterator.map { case (b, (_, t)) =>
+                (b: Type.Var) -> t
+              }.toMap
+              Option.when(
+                instantiation.subs.nonEmpty &&
+                  Type.substituteVar(outT, substitutions).sameAs(tpe)
+              ) {
+                val proof = specializeProof(univ.toList.map { case (b, _) => substitutions(b) })
+                (inT, instantiation, proof)
+              }
             }
         case _ =>
           None
@@ -3097,13 +3053,13 @@ object Infer {
         val infOpt = maybeSimple(fn).flatTraverse { inferFnExpr =>
           inferFnExpr.map { fnTe =>
             instantiateFromResult(fnTe.getType, args.length, tpe).map {
-              case (inT, instantiation) => (fnTe, inT, instantiation)
+              case (inT, instantiation, proof) => (fnTe, inT, instantiation, proof)
             }
           }
         }
 
         infOpt.flatMap {
-          case Some((fnTe, inT, instantiation)) =>
+          case Some((fnTe, inT, instantiation, proof)) =>
             val regTe = region(tag)
             val validKinds: Infer[Unit] =
               validateSubs(instantiation.subs.toList, region(fn), regTe)
@@ -3137,7 +3093,10 @@ object Infer {
                     }
                 }
                 .map { argsTE =>
-                  Some(dom.App(fnTe, argsTE, tpe, tag))
+                  val fnType = Type.Fun(subIn, tpe)
+                  val evidence = quantifierEvidenceFromInstantiation(fnTe.getType, fnType, instantiation)
+                  val specialize = provedAnnotation(TypedExpr.Domain.TypeDom)(fnType, proof, evidence)
+                  Some(dom.App(specialize(fnTe), argsTE, tpe, tag))
                 }
             }
           case None => pure(None)
@@ -3346,8 +3305,7 @@ object Infer {
                         instantiation.subs.view
                           .mapValues(_._2)
                           .toMap[Type.Var, Type]
-                      val fnType0 = Type.Fun(appliedArgTypes, resT)
-                      val fnType1 = Type.substituteVar(fnType0, subMap)
+                      val fnType1 = Type.substituteVar(Type.Fun(fnArgTypes, resT), subMap)
                       val resType = Type.substituteVar(resT, subMap)
                       val quantifierEvidence = quantifierEvidenceFromInstantiation(
                         sourceAtSolve = fnTe.getType,
@@ -3355,16 +3313,11 @@ object Infer {
                         instantiation = instantiation
                       )
 
-                      val resTe = TypedExpr.App(
-                        TypedExpr.Annotation(
-                          fnTe,
-                          fnType1,
-                          quantifierEvidence
-                        ),
-                        appliedArgs,
-                        resType,
-                        tag
+                      val proof = specializeProof(us.toList.map { case (b, _) => subMap(b) })
+                      val specialize = provedAnnotation(TypedExpr.Domain.TypeDom)(
+                        fnType1, proof, quantifierEvidence
                       )
+                      val resTe = TypedExpr.App(specialize(fnTe), appliedArgs, resType, tag)
 
                       val maybeQuant = optQ match {
                         case Some(q) => TypedExpr.Generic(q, resTe)
@@ -3707,7 +3660,7 @@ object Infer {
             if plan.solved.size == plan.params.length =>
           quickLookType(env, fn, 0)
             .flatMap(instantiateFromResult(_, arity, rho))
-            .exists { case (_, inst) =>
+            .exists { case (_, inst, _) =>
               plan.solved.forall { case (b, (_, guess)) =>
                 inst.subs.get(b).exists { case (_, t) => t.sameAs(guess) }
               }
@@ -3877,14 +3830,13 @@ object Infer {
                 }
           }
         }
-      } yield TypedExpr.App(
-        // fn's type widens to its instantiation, which has metas until it
-        // is zonked, so this has no quantifier evidence
-        TypedExpr.Annotation(fnTe, Type.Fun(argTypes, resT), None),
-        argsTE,
-        resT,
-        tag
-      )
+      } yield {
+        val proof = specializeProof(plan.params.map { case (b, _) => subMap(b) })
+        val specialize = provedAnnotation(TypedExpr.Domain.TypeDom)(
+          Type.Fun(argTypes, resT), proof, None
+        )
+        TypedExpr.App(specialize(fnTe), argsTE, resT, tag)
+      }
     }
 
     /** Infer fn, check args against its argument types, and coerce the
@@ -3893,8 +3845,7 @@ object Infer {
       * This only uses expect.instSigma, so check mode need not hold a rho in
       * weak prenex form: checkApply checks against an annotation it does not
       * skolemize, whose function result can still have a forall, which
-      * subsCheckFn handles, or be an alias of one, which subsCheckRho
-      * handles.
+      * subsumption handles, including transparent aliases.
       */
     def applyRhoExpect[R[_], A: HasRegion](
         fn: Expr[A],
@@ -4294,49 +4245,31 @@ object Infer {
                               rho,
                               Map.empty
                             )
-                            .flatMap(
-                              Type.Instantiation.Solved.fromInstantiation
-                            ) match {
-                            case Some(instantiation) =>
-                              // we know that substituting in gives rho
-                              // check kinds
-                              // substitute
-                              // see if substitute rho with subs <:< expected
-                              // else set inferred value
-                              val validKinds: Infer[Unit] =
-                                validateSubs(
-                                  instantiation.subs.toList,
-                                  region(term),
-                                  region(tag)
-                                )
+                            .flatMap(Type.Instantiation.Solved.fromInstantiation)
+                            .flatMap { instantiation =>
+                              val subst = instantiation.subs.iterator.map { case (b, (_, t)) =>
+                                (b: Type.Var) -> t
+                              }.toMap
+                              Option.when(Type.substituteVar(in, subst).sameAs(rho)) {
+                                val proof = specializeProof(fas.toList.map { case (b, _) => subst(b) })
+                                (instantiation, proof)
+                              }
+                            } match {
+                            case Some((instantiation, proof)) =>
+                              val validKinds =
+                                validateSubs(instantiation.subs.toList, region(term), region(tag))
+                              val evidence =
+                                quantifierEvidenceFromInstantiation(te.getType, rho, instantiation)
+                              val specialize =
+                                provedAnnotation(TypedExpr.Domain.RhoDom)(rho, proof, evidence)
+                              val annotated = specialize(te)
 
-                              def inferAnnotated: Infer[Expected.Inferred[A]] =
-                                checkedKinds.map { ks =>
-                                  (TypedExpr.coerceRho(rho, ks)(te), rho)
-                                }
-
-                              validKinds.parProductR(expect.fold(inferAnnotated) { (r1, reg1) =>
-                                val quantifierEvidence =
-                                  quantifierEvidenceFromInstantiation(
-                                    sourceAtSolve = te.getType,
-                                    targetAtSolve = rho,
-                                    instantiation = instantiation
-                                  )
+                              validKinds.parProductR(expect.fold(pure((annotated, rho))) { (r1, reg1) =>
                                 for {
-                                  co <- subsCheckRho2(
-                                    rho,
-                                    r1,
-                                    region(term),
-                                    reg1,
-                                    Error.Direction.ExpectRight
+                                  co <- subsCheckRho(
+                                    rho, r1, region(term), reg1, Error.Direction.ExpectRight
                                   )
-                                  z <- zonkTypedExpr(
-                                    TypedExpr.Annotation(
-                                      te,
-                                      rho,
-                                      quantifierEvidence
-                                    )
-                                  )
+                                  z <- TypedExpr.Rho.zonkMeta(annotated)(zonk)
                                 } yield co(z)
                               })
                             case None =>
@@ -4488,7 +4421,7 @@ object Infer {
         resBranches <- withIdx.parTraverse { case (te, (branch, tpe, idx)) =>
           if (idx != maxIdx) {
             // unfortunately we have to check each branch again to get the correct coerce
-            subsCheckRho2(
+            subsCheckRho(
               tpe,
               resTRho,
               region(te),
@@ -5330,7 +5263,7 @@ object Infer {
           case Some((ex, witnessed)) =>
             // t is checked against the existential's body with the
             // witnesses in it, and packed: subsCheck reads the same
-            // witnesses off that body (subsInstantiate). The body has no
+            // witnesses off that body in the exact subtype rule. The body has no
             // exists at its root, and no witness has one, so this ends. An
             // alias there can stand for one, which checkExistsRoot brings
             // back to checkSigma, but with one alias fewer to expand.
@@ -5701,10 +5634,20 @@ object Infer {
     run(groups).parProductL(checkExternals)
   }
 
+  /** Check a type judgment under the enclosing term's type binders. */
+  private[rankn] def subtypeProof(
+      left: Type,
+      right: Type,
+      scope: Map[Type.Var.Bound, Kind],
+      leftRegion: Region,
+      rightRegion: Region
+  ): Infer[SubtypeProof] =
+    closeSubtype(left, right, scope, leftRegion, rightRegion)
+
   /** This is useful to testing purposes.
     *
     * Given types a and b, can we substitute a for for b
     */
   def substitutionCheck(a: Type, b: Type, ra: Region, rb: Region): Infer[Unit] =
-    subsCheck(a, b, ra, rb, Error.Direction.ExpectRight).void
+    deriveSubtype(a, b, ra, rb, Error.Direction.ExpectRight).void
 }
