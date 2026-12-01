@@ -3,7 +3,6 @@ package dev.bosatsu
 import cats.data.{Chain, Ior}
 import dev.bosatsu.library.{LibConfig, Libraries, Name, Version}
 import dev.bosatsu.tool.{Output, ShowEdn}
-import java.util.concurrent.{FutureTask, TimeUnit}
 import munit.FunSuite
 import scala.collection.immutable.SortedMap
 import scala.concurrent.duration.DurationInt
@@ -230,11 +229,6 @@ struct Inv[a](get: a, put: a -> Int)
       }
     }
 
-  private def onSmallStack(run: => Unit): Unit = {
-    val task = new FutureTask[Unit](() => run)
-    val thread = new Thread(null, task, "long-list-literal", 1024L * 1024L)
-    thread.setDaemon(true)
-    thread.start()
-    task.get(110, TimeUnit.SECONDS)
-  }
+  private def onSmallStack(run: => Unit): Unit =
+    SmallStack.run("long-list-literal")(run)
 }
