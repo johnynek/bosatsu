@@ -41,7 +41,7 @@ object Type {
       fullyResolvedDocument.document(t).render(80)
   }
 
-  private final case class ExitBound(vars: List[Type.Var.Bound])
+  final private case class ExitBound(vars: List[Type.Var.Bound])
 
   /** A type with no top level universal quantification.
     *
@@ -87,25 +87,25 @@ object Type {
     override def normalize: Leaf = this
   }
 
-  /** Tau is defined in its own object, so that it is opaque in the rest of
-    * this file and only the definitions here can see it is a Rho. Use it
-    * through the export, as Type.Tau. (The object can't be private: inline
-    * methods of Tau refer to it from other files.)
+  /** Tau is defined in its own object, so that it is opaque in the rest of this
+    * file and only the definitions here can see it is a Rho. Use it through the
+    * export, as Type.Tau. (The object can't be private: inline methods of Tau
+    * refer to it from other files.)
     */
   object TauScope {
+
     /** A monotype: no forall or exists anywhere. Every Leaf is a Tau, and a
       * TyApply is one when its parts are.
       *
-      * This is a property of the syntax, and an alias is a TyConst, so it is
-      * a Leaf: with `type Poly = forall a. a -> a`, both `Poly` and
-      * `Int -> Poly` are taus here, though each stands for a type with a
-      * forall, and an alias can hide an exists the same way. So a type being
-      * a Tau does not mean the type it stands for has no quantifier, and
-      * expanding the alias at its head (Infer.Env.normalizeAliasHead) does
-      * not show it, since the alias can be in an argument. An alias given
-      * fewer arguments than it has parameters is a type lambda, which
-      * expanding aliases leaves as it is, and it can hide a quantifier too:
-      * with
+      * This is a property of the syntax, and an alias is a TyConst, so it is a
+      * Leaf: with `type Poly = forall a. a -> a`, both `Poly` and `Int -> Poly`
+      * are taus here, though each stands for a type with a forall, and an alias
+      * can hide an exists the same way. So a type being a Tau does not mean the
+      * type it stands for has no quantifier, and expanding the alias at its
+      * head (Infer.Env.normalizeAliasHead) does not show it, since the alias
+      * can be in an argument. An alias given fewer arguments than it has
+      * parameters is a type lambda, which expanding aliases leaves as it is,
+      * and it can hide a quantifier too: with
       * `type Wrap[a] = forall b. b -> a`, `Wrap` has kind `* -> *` and is
       * `λa. forall b. b -> a`. Code that relies on a Tau having no quantifier
       * must check the aliases it names first, as unification does before it
@@ -113,12 +113,12 @@ object Type {
       *
       * A meta is only ever solved to a Tau. As in Peyton Jones et al.,
       * "Practical type inference for arbitrary-rank types" (section 5.7), that
-      * makes what inference finds independent of the order it checks things
-      * in: subsumption between two taus is their equality, so when two uses
-      * of a meta are checked, solving it by either one and checking the
-      * other against that solution gives the same answer. An exists would
-      * break this, since packing makes (Int, Int -> Int) a subtype of
-      * exists a. (a, a -> Int) but not the reverse.
+      * makes what inference finds independent of the order it checks things in:
+      * subsumption between two taus is their equality, so when two uses of a
+      * meta are checked, solving it by either one and checking the other
+      * against that solution gives the same answer. An exists would break this,
+      * since packing makes (Int, Int -> Int) a subtype of exists a. (a, a ->
+      * Int) but not the reverse.
       */
     opaque type Tau <: Leaf | TyApply = Leaf | TyApply
 
@@ -154,8 +154,8 @@ object Type {
         def unapply(t: Tau): TauApplyMatch = new TauApplyMatch(t)
       }
 
-      /** True if no forall or exists is written anywhere in t. Aliases are
-        * not expanded, so an alias of a quantified type passes (see Tau).
+      /** True if no forall or exists is written anywhere in t. Aliases are not
+        * expanded, so an alias of a quantified type passes (see Tau).
         */
       def isTau(t: Type): Boolean = {
         @annotation.tailrec
@@ -185,8 +185,8 @@ object Type {
 
       def unapply(t: Type): TauMatch = new TauMatch(t)
 
-      /** Resolve known meta variables nested inside a Tau. The result is a
-        * Tau: zonking only replaces metas with taus.
+      /** Resolve known meta variables nested inside a Tau. The result is a Tau:
+        * zonking only replaces metas with taus.
         */
       def zonkMeta[F[_]: Applicative](t: Tau)(
           mfn: Meta => F[Option[Tau]]
@@ -221,14 +221,14 @@ object Type {
       * The body is updated consistently with any binder renaming. Free bound
       * variables in the body are also avoided to prevent accidental capture,
       * and a new name is not one a binder in the body uses: the body is
-      * substituted without renaming its binders, so one of those would
-      * capture it.
+      * substituted without renaming its binders, so one of those would capture
+      * it.
       */
     def unshadow[V >: Type.Var.Bound](otherVars: Set[V]): ForAll =
       unshadowAvoiding(otherVars, Set.empty)
 
-    /** [[unshadow]], where a new name also avoids `alsoAvoid`. Only the
-      * binders in `otherVars` are renamed.
+    /** [[unshadow]], where a new name also avoids `alsoAvoid`. Only the binders
+      * in `otherVars` are renamed.
       */
     def unshadowAvoiding[V >: Type.Var.Bound](
         otherVars: Set[V],
@@ -420,7 +420,8 @@ object Type {
       case Some(existsNel) =>
         // Callers may handle returned existentials independently from the
         // residual type, so keep binder names disjoint from retained universals.
-        val ex1 = Exists(existsNel, rho1).unshadow(foralls.iterator.map(_._1).toSet)
+        val ex1 =
+          Exists(existsNel, rho1).unshadow(foralls.iterator.map(_._1).toSet)
         (ex1.vars.toList, forAll(foralls, ex1.in))
     }
   }
@@ -433,8 +434,8 @@ object Type {
     splitExists(rho)._1
   }
 
-  /** True if an exists is written anywhere in t. Aliases are not expanded,
-    * so an alias of an existential type does not count (see Tau).
+  /** True if an exists is written anywhere in t. Aliases are not expanded, so
+    * an alias of an existential type does not count (see Tau).
     */
   def hasExists(t: Type): Boolean = {
     @annotation.tailrec
@@ -517,8 +518,8 @@ object Type {
 
   /** Hoist forall binders out of unique covariant arguments.
     *
-    * This is the opposite direction of [[pushDownForAllCovariant]].
-    * We only hoist binders that appear in exactly one covariant argument.
+    * This is the opposite direction of [[pushDownForAllCovariant]]. We only
+    * hoist binders that appear in exactly one covariant argument.
     */
   def hoistForAllCovariant(
       tpe: Type,
@@ -538,32 +539,31 @@ object Type {
         val (hoistedRev, argsRev) =
           cargs.iterator.zipWithIndex.foldLeft(
             (List.empty[(Type.Var.Bound, Kind)], List.empty[Type])
-          ) {
-            case ((hoistedAccRev, argsAccRev), (arg, idx)) =>
-              val isCovariant =
-                kindArgs.lift(idx).exists(_.variance == Variance.co)
+          ) { case ((hoistedAccRev, argsAccRev), (arg, idx)) =>
+            val isCovariant =
+              kindArgs.lift(idx).exists(_.variance == Variance.co)
 
-              if (!isCovariant) (hoistedAccRev, arg :: argsAccRev)
-              else
-                arg match {
-                  case fa: ForAll =>
-                    val avoid =
-                      outerBoundSet ++
-                        hoistedAccRev.iterator.map(_._1).toSet ++
-                        freeByArg.iterator.zipWithIndex.collect {
-                          case (freeSet, i) if i != idx => freeSet
-                        }.flatten
-                    val fa1 = fa.unshadow(avoid)
-                    val (movable, blocked) =
-                      fa1.vars.toList.partition { case (b, _) => !avoid(b) }
-                    val arg1 = forAll(blocked, fa1.in)
-                    (
-                      movable.reverse_:::(hoistedAccRev),
-                      arg1 :: argsAccRev
-                    )
-                  case notForAll =>
-                    (hoistedAccRev, notForAll :: argsAccRev)
-                }
+            if (!isCovariant) (hoistedAccRev, arg :: argsAccRev)
+            else
+              arg match {
+                case fa: ForAll =>
+                  val avoid =
+                    outerBoundSet ++
+                      hoistedAccRev.iterator.map(_._1).toSet ++
+                      freeByArg.iterator.zipWithIndex.collect {
+                        case (freeSet, i) if i != idx => freeSet
+                      }.flatten
+                  val fa1 = fa.unshadow(avoid)
+                  val (movable, blocked) =
+                    fa1.vars.toList.partition { case (b, _) => !avoid(b) }
+                  val arg1 = forAll(blocked, fa1.in)
+                  (
+                    movable.reverse_:::(hoistedAccRev),
+                    arg1 :: argsAccRev
+                  )
+                case notForAll =>
+                  (hoistedAccRev, notForAll :: argsAccRev)
+              }
           }
 
         val hoisted = hoistedRev.reverse
@@ -579,8 +579,8 @@ object Type {
     * That is the weak-prenex form inference gives to a term checked against a
     * type, since skolemization floats universals over all-covariant paths.
     *
-    * `kindOf` must give the kind of every applied head on those paths. Where
-    * it does not, that part of the type is left unchanged.
+    * `kindOf` must give the kind of every applied head on those paths. Where it
+    * does not, that part of the type is left unchanged.
     */
   def hoistForAllCovariantDeep(
       tpe: Type,
@@ -609,13 +609,13 @@ object Type {
     * number of contravariant arguments, and no invariant or phantom one.
     *
     * A type widens into `t` when it fits one instance of each such universal:
-    * whoever has a `t` supplies values of the polymorphic type there, and
-    * those fit every instance. So `(Int -> Int) -> Int` widens into
+    * whoever has a `t` supplies values of the polymorphic type there, and those
+    * fit every instance. So `(Int -> Int) -> Int` widens into
     * `(forall r. r -> r) -> Int`. Each such binder is replaced by a fresh free
     * name (not in `avoid`, and not a name `t` uses), and the names come back
-    * with their kinds, for a solve to choose. The other universals stay
-    * rigid. `kindOf` gives the variances; nothing under a head whose kind it
-    * doesn't give is freed.
+    * with their kinds, for a solve to choose. The other universals stay rigid.
+    * `kindOf` gives the variances; nothing under a head whose kind it doesn't
+    * give is freed.
     */
   def freeContravariantForalls(
       t: Type,
@@ -629,11 +629,12 @@ object Type {
       t match {
         case ForAll(vars, in) =>
           if (contra) {
-            val sub: Map[Type.Var, Type.Rho] = vars.iterator.map { case (b, k) =>
-              val b1 = allBinders.iterator.filterNot(taken).next()
-              taken += b1
-              freed += ((b1, k))
-              (b: Type.Var) -> TyVar(b1)
+            val sub: Map[Type.Var, Type.Rho] = vars.iterator.map {
+              case (b, k) =>
+                val b1 = allBinders.iterator.filterNot(taken).next()
+                taken += b1
+                freed += ((b1, k))
+                (b: Type.Var) -> TyVar(b1)
             }.toMap
             // the new names are used nowhere in t, so nothing captures them
             go(substituteRhoVar(in, sub), contra)
@@ -654,7 +655,11 @@ object Type {
                   case _                            => arg
                 }
               }.toList
-              if (args1.iterator.zip(args.iterator).forall { case (a1, a) => a1 eq a })
+              if (
+                args1.iterator.zip(args.iterator).forall { case (a1, a) =>
+                  a1 eq a
+                }
+              )
                 t
               else applyAll(cons, args1)
           }
@@ -667,16 +672,16 @@ object Type {
     (t1, freed.result())
   }
 
-  /** True when v occurs free in t only on covariant paths: under an even
-    * number of contravariant arguments and no invariant one, or not at all.
-    * An occurrence under a phantom argument doesn't matter. `kindOf` gives
-    * the variances, and an argument of a head whose kind it doesn't give
-    * counts as invariant.
+  /** True when v occurs free in t only on covariant paths: under an even number
+    * of contravariant arguments and no invariant one, or not at all. An
+    * occurrence under a phantom argument doesn't matter. `kindOf` gives the
+    * variances, and an argument of a head whose kind it doesn't give counts as
+    * invariant.
     *
     * This is when an `exists v` can move over a covariant position: for a
-    * covariant C, `C[exists v. G[v]]` and `exists v. C[G[v]]` are the same
-    * type only when v is covariant in G, since then `exists b. b` is a witness
-    * that fits every value. Otherwise only `exists v. C[G[v]]` is a subtype of
+    * covariant C, `C[exists v. G[v]]` and `exists v. C[G[v]]` are the same type
+    * only when v is covariant in G, since then `exists b. b` is a witness that
+    * fits every value. Otherwise only `exists v. C[G[v]]` is a subtype of
     * `C[exists v. G[v]]`: each call of a `Bool -> exists a. (a, a -> Int)` can
     * hide its own type, and no one type need fit all of them.
     */
@@ -713,16 +718,16 @@ object Type {
     *
     * This puts a type in a weak-prenex form, with universals outside
     * existentials as in every `Type`, that is the same type. So two binders
-    * stay where they are. An existential whose variable is not covariant in
-    * its body (see occursOnlyCovariantly): `Bool -> exists a. (a, a -> Int)`
-    * is not `exists a. Bool -> (a, a -> Int)`. And a universal under an
-    * existential of the type, which would have to move outside it:
+    * stay where they are. An existential whose variable is not covariant in its
+    * body (see occursOnlyCovariantly): `Bool -> exists a. (a, a -> Int)` is not
+    * `exists a. Bool -> (a, a -> Int)`. And a universal under an existential of
+    * the type, which would have to move outside it:
     * `exists a. Option[forall b. b -> a]` is not
     * `forall b. exists a. Option[b -> a]`.
     *
     * A hoisted binder is renamed where it would clash with another binder or
-    * capture a free variable. `kindOf` must give the kind of every applied
-    * head on those paths. Where it does not, that part of the type is left
+    * capture a free variable. `kindOf` must give the kind of every applied head
+    * on those paths. Where it does not, that part of the type is left
     * unchanged.
     */
   def hoistQuantifiersCovariantDeep(
@@ -814,8 +819,8 @@ object Type {
 
   /** When a quantified type is applied to args, its body moves under the
     * binders together with the args. Return the free bound variables of `fn`
-    * and `args` if any of `binders` is among them, since those binders must
-    * be renamed to keep from capturing a variable of an arg.
+    * and `args` if any of `binders` is among them, since those binders must be
+    * renamed to keep from capturing a variable of an arg.
     */
   private def bindersCapturing(
       fn: Type,
@@ -856,7 +861,7 @@ object Type {
   /** Applying a Rho never introduces a forall, so the result is a Rho. */
   def applyAllRho(fn: Rho, args: List[Type]): Rho =
     fn match {
-      case la: (Leaf | TyApply) => applyAllLeafApply(la, args)
+      case la: (Leaf | TyApply)  => applyAllLeafApply(la, args)
       case ex @ Exists(vars, in) =>
         if (args.isEmpty) ex
         else
@@ -876,12 +881,16 @@ object Type {
 
   def applyAll(fn: Type, args: List[Type]): Type =
     fn match {
-      case rho: Rho => applyAllRho(rho, args)
+      case rho: Rho   => applyAllRho(rho, args)
       case fa: ForAll =>
         if (args.isEmpty) fa
         else {
           val (foralls, exists, rho) = splitQuantifiers(fa)
-          bindersCapturing(fa, foralls.iterator ++ exists.iterator, args) match {
+          bindersCapturing(
+            fa,
+            foralls.iterator ++ exists.iterator,
+            args
+          ) match {
             case None =>
               // we don't need to rename the vars
               quantify(foralls, exists, applyAllLeafApply(rho, args))
@@ -1137,12 +1146,12 @@ object Type {
         })
     }
 
-  /** Rewrite every node of a type with `head`, repeating at a node until
-    * `head` returns it unchanged (by reference), then rewriting its children.
+  /** Rewrite every node of a type with `head`, repeating at a node until `head`
+    * returns it unchanged (by reference), then rewriting its children.
     *
-    * A rewrite, such as expanding a type alias, can turn a Rho into a ForAll
-    * or an Exists, so changed nodes are rebuilt with the total smart
-    * constructors, which lift quantifiers as needed.
+    * A rewrite, such as expanding a type alias, can turn a Rho into a ForAll or
+    * an Exists, so changed nodes are rebuilt with the total smart constructors,
+    * which lift quantifiers as needed.
     */
   def rewriteDeep(head: Type => Type): Type => Type = {
     def loop(t: Type): Type = {
@@ -1174,7 +1183,9 @@ object Type {
   def packageNamesIn(t: Type): List[PackageName] =
     allConsts(t :: Nil).map(_.tpe.toDefined.packageName).distinct
 
-  private inline def exists[A](as: Iterable[A])(inline fn: A => Boolean): Boolean = {
+  private inline def exists[A](
+      as: Iterable[A]
+  )(inline fn: A => Boolean): Boolean = {
     var ex = false
     val iter = as.iterator
     while (!ex && iter.hasNext) {
@@ -1183,7 +1194,9 @@ object Type {
     ex
   }
 
-  private inline def forall[A](as: Iterable[A])(inline fn: A => Boolean): Boolean = {
+  private inline def forall[A](
+      as: Iterable[A]
+  )(inline fn: A => Boolean): Boolean = {
     var all = true
     val iter = as.iterator
     while (all && iter.hasNext) {
@@ -1263,8 +1276,8 @@ object Type {
 
     def renameRho(rho: Type.Rho): Type.Rho =
       rho match {
-        case leaf: Type.Leaf        => renameLeaf(leaf)
-        case Type.TyApply(on, a)    =>
+        case leaf: Type.Leaf     => renameLeaf(leaf)
+        case Type.TyApply(on, a) =>
           Type.TyApply(renameLeafApply(on), renameType(a))
         case Type.Exists(vars, in1) =>
           Type.Exists(vars, renameLeafApply(in1))
@@ -1281,12 +1294,12 @@ object Type {
   }
 
   /** A successful instantiation result from [[instantiate]].
-   *
+    *
     * `frees` are variables from the left side that remain universally
     * quantified. The mapped bound variable is the name that must appear on the
-    * right side after alpha-renaming.
-    * This is not a complete list of right-side universal binders: a binder can
-    * occur only inside a solved substitution in `subs`.
+    * right side after alpha-renaming. This is not a complete list of right-side
+    * universal binders: a binder can occur only inside a solved substitution in
+    * `subs`.
     *
     * `subs` are variables from the left side that were solved to concrete
     * types. These substitutions are structural candidates only; callers still
@@ -1308,8 +1321,8 @@ object Type {
 
   object Instantiation {
 
-    /** An instantiation that left no variable of the left side free: `frees`
-      * is empty, so every one was solved in `subs`.
+    /** An instantiation that left no variable of the left side free: `frees` is
+      * empty, so every one was solved in `subs`.
       */
     opaque type Solved <: Instantiation = Instantiation
 
@@ -1332,8 +1345,8 @@ object Type {
     * full kind environment and happens in inference (`Infer.validateSubs`).
     *
     * The match is exact: it finds an instantiation only when one makes `from`
-    * and `to` the same type, up to the names of the binders nested in them.
-    * It solves only the outer quantifiers it is given, the foralls of the left
+    * and `to` the same type, up to the names of the binders nested in them. It
+    * solves only the outer quantifiers it is given, the foralls of the left
     * side (`vars`) and the existentials of the right (`toVars`), and it does
     * not unpack, pack, skolemize or instantiate a nested one: a nested exists
     * is compared whole, and a nested forall is matched binder for binder. So
@@ -1343,14 +1356,14 @@ object Type {
     * Inference uses it where an exact match is enough: subsumption between a
     * forall and an existential (`Infer.subsInstantiate`), an application's
     * result type against the type it is checked against
-    * (`Infer.checkApplyDom`), and an application's parameter types against
-    * its argument types (`Infer.applyViaInst`). The last is the guessing half
-    * of Quick Look (Serrano, Hage, Peyton Jones and Vytiniotis, "A Quick Look
-    * at Impredicativity", ICFP 2020, https://doi.org/10.1145/3408971), with
-    * the result trusted instead of checked, so its soundness rests on this
-    * matcher. `Infer.quickLookApply` guesses the same way, more loosely, and
-    * checks every argument against its guess, so a wrong guess there can only
-    * cause a rejection.
+    * (`Infer.checkApplyDom`), and an application's parameter types against its
+    * argument types (`Infer.applyViaInst`). The last is the guessing half of
+    * Quick Look (Serrano, Hage, Peyton Jones and Vytiniotis, "A Quick Look at
+    * Impredicativity", ICFP 2020, https://doi.org/10.1145/3408971), with the
+    * result trusted instead of checked, so its soundness rests on this matcher.
+    * `Infer.quickLookApply` guesses the same way, more loosely, and checks
+    * every argument against its guess, so a wrong guess there can only cause a
+    * rejection.
     */
   def instantiate(
       vars: Map[Var.Bound, Kind],
@@ -1408,7 +1421,9 @@ object Type {
         else
           substituteVar(
             t,
-            ren.iterator.map { case (b, b1) => (b: Type.Var) -> TyVar(b1) }.toMap
+            ren.iterator.map { case (b, b1) =>
+              (b: Type.Var) -> TyVar(b1)
+            }.toMap
           )
 
       val vars1 = vars.map { case (b, k) => (varRename.getOrElse(b, b), k) }
@@ -1441,18 +1456,26 @@ object Type {
         if (original.isEmpty) inst
         else
           Instantiation(
-            frees = inst.frees.iterator.map { case (b, (k, b1)) =>
-              (originalName(b), (k, originalName(b1)))
-            }.to(SortedMap),
-            subs = inst.subs.iterator.map { case (b, (k, t)) =>
-              (originalName(b), (k, originalType(t)))
-            }.to(SortedMap),
-            toFrees = inst.toFrees.iterator.map { case (b, (k, b1)) =>
-              (originalName(b), (k, originalName(b1)))
-            }.to(SortedMap),
-            toSubs = inst.toSubs.iterator.map { case (b, (k, t)) =>
-              (originalName(b), (k, originalType(t)))
-            }.to(SortedMap)
+            frees = inst.frees.iterator
+              .map { case (b, (k, b1)) =>
+                (originalName(b), (k, originalName(b1)))
+              }
+              .to(SortedMap),
+            subs = inst.subs.iterator
+              .map { case (b, (k, t)) =>
+                (originalName(b), (k, originalType(t)))
+              }
+              .to(SortedMap),
+            toFrees = inst.toFrees.iterator
+              .map { case (b, (k, b1)) =>
+                (originalName(b), (k, originalName(b1)))
+              }
+              .to(SortedMap),
+            toSubs = inst.toSubs.iterator
+              .map { case (b, (k, t)) =>
+                (originalName(b), (k, originalType(t)))
+              }
+              .to(SortedMap)
           )
       }
     }
@@ -1476,8 +1499,8 @@ object Type {
     @annotation.tailrec
     def loop(ts: List[Type], acc: Set[Var.Bound]): Set[Var.Bound] =
       ts match {
-        case Nil                       => acc
-        case TyApply(on, arg) :: rest  => loop(on :: arg :: rest, acc)
+        case Nil                      => acc
+        case TyApply(on, arg) :: rest => loop(on :: arg :: rest, acc)
         case ForAll(vars, in) :: rest =>
           loop(in :: rest, acc ++ vars.iterator.map(_._1))
         case Exists(vars, in) :: rest =>
@@ -1531,7 +1554,7 @@ object Type {
             case Some(b1) => TyVar(b1)
             case None     => t
           }
-        case leaf: Leaf          => leaf
+        case leaf: Leaf            => leaf
         case ap @ TyApply(on, arg) =>
           val on1 = leafApply(on, ren)
           val arg1 = tpe(arg, ren)
@@ -1540,7 +1563,7 @@ object Type {
 
     def rho(r: Rho, ren: Map[Var.Bound, Var.Bound]): Rho =
       r match {
-        case la: (Leaf | TyApply) => leafApply(la, ren)
+        case la: (Leaf | TyApply)  => leafApply(la, ren)
         case ex @ Exists(vars, in) =>
           val (vars1, ren1) = bind(vars, ren)
           val in1 = leafApply(in, ren1)
@@ -1549,7 +1572,7 @@ object Type {
 
     def tpe(t: Type, ren: Map[Var.Bound, Var.Bound]): Type =
       t match {
-        case r: Rho => rho(r, ren)
+        case r: Rho                => rho(r, ren)
         case fa @ ForAll(vars, in) =>
           val (vars1, ren1) = bind(vars, ren)
           val in1 = rho(in, ren1)
@@ -1595,7 +1618,9 @@ object Type {
       def removeFromFixed(keys: IterableOnce[Var.Bound]): State =
         copy(fromFixed = fromFixed -- keys)
 
-      def addFromFixed(keys: IterableOnce[(Var.Bound, (Kind, BoundState))]): State =
+      def addFromFixed(
+          keys: IterableOnce[(Var.Bound, (Kind, BoundState))]
+      ): State =
         copy(fromFixed = fromFixed ++ keys)
     }
 
@@ -1628,7 +1653,12 @@ object Type {
                   state.getFrom(fromB) match {
                     case Some((fromBKind, _))
                         if Kind.leftSubsumesRight(kind, fromBKind) =>
-                      Some(state.updatedTo(toB, (fromBKind, BoundState.Free(fromB))))
+                      Some(
+                        state.updatedTo(
+                          toB,
+                          (fromBKind, BoundState.Free(fromB))
+                        )
+                      )
                     case _ => None
                   }
                 case _ if freeVarsInScopeForToSolve(from, state) =>
@@ -1675,196 +1705,212 @@ object Type {
               }) =>
           loopSolveTo(from, toB, state)
         case _ =>
-        from match {
-          case TyVar(b: Var.Bound) =>
-          state.getFrom(b) match {
-            case Some((kind, opt)) =>
-              opt match {
-                case BoundState.Unknown =>
-                  to match {
-                    case tv @ TyVar(toB: Var.Bound) =>
-                      // `rightFrees` are RHS forall-bound names currently in scope.
-                      // If we bind `b` to one of these names, we must remember the
-                      // exact name so later occurrences of `b` are forced to the same
-                      // RHS binder (not just any same-kinded binder).
-                      state.rightFrees.get(toB) match {
-                        case Some(toBKind) =>
-                          if (Kind.leftSubsumesRight(kind, toBKind)) {
-                            Some(state.updatedFrom(b, (toBKind, BoundState.Free(toB))))
-                          } else None
-                        case None =>
-                          // `env` vars are fixed names already in scope on the RHS.
-                          // Matching against them is a concrete substitution, not a
-                          // free RHS-forall witness, so store as Fixed(TyVar(toB)).
-                          env.get(toB) match {
-                            case Some(toBKind)
-                                if (Kind.leftSubsumesRight(kind, toBKind)) =>
-                              Some(
-                                state.updatedFrom(b, (toBKind, BoundState.Fixed(tv)))
-                              )
-                            case _ =>
-                              state.getTo(toB) match {
-                                case Some((toBKind, _))
-                                    if (Kind.leftSubsumesRight(kind, toBKind)) =>
-                                  // RHS existential var: keep a symbolic link from
-                                  // the left var to this right var. If the right var
-                                  // later solves, we compose that into fromSubs at
-                                  // result extraction.
-                                  Some(
-                                    state.updatedFrom(b, (toBKind, BoundState.Free(toB)))
+          from match {
+            case TyVar(b: Var.Bound) =>
+              state.getFrom(b) match {
+                case Some((kind, opt)) =>
+                  opt match {
+                    case BoundState.Unknown =>
+                      to match {
+                        case tv @ TyVar(toB: Var.Bound) =>
+                          // `rightFrees` are RHS forall-bound names currently in scope.
+                          // If we bind `b` to one of these names, we must remember the
+                          // exact name so later occurrences of `b` are forced to the same
+                          // RHS binder (not just any same-kinded binder).
+                          state.rightFrees.get(toB) match {
+                            case Some(toBKind) =>
+                              if (Kind.leftSubsumesRight(kind, toBKind)) {
+                                Some(
+                                  state.updatedFrom(
+                                    b,
+                                    (toBKind, BoundState.Free(toB))
                                   )
-                                case _ => None
+                                )
+                              } else None
+                            case None =>
+                              // `env` vars are fixed names already in scope on the RHS.
+                              // Matching against them is a concrete substitution, not a
+                              // free RHS-forall witness, so store as Fixed(TyVar(toB)).
+                              env.get(toB) match {
+                                case Some(toBKind)
+                                    if (Kind
+                                      .leftSubsumesRight(kind, toBKind)) =>
+                                  Some(
+                                    state.updatedFrom(
+                                      b,
+                                      (toBKind, BoundState.Fixed(tv))
+                                    )
+                                  )
+                                case _ =>
+                                  state.getTo(toB) match {
+                                    case Some((toBKind, _))
+                                        if (Kind
+                                          .leftSubsumesRight(kind, toBKind)) =>
+                                      // RHS existential var: keep a symbolic link from
+                                      // the left var to this right var. If the right var
+                                      // later solves, we compose that into fromSubs at
+                                      // result extraction.
+                                      Some(
+                                        state.updatedFrom(
+                                          b,
+                                          (toBKind, BoundState.Free(toB))
+                                        )
+                                      )
+                                    case _ => None
+                                  }
                               }
+                            // don't set to vars to non-free bound variables
+                            // this shouldn't happen in real inference
                           }
-                        // don't set to vars to non-free bound variables
-                        // this shouldn't happen in real inference
+                        case _ if freeVarsInScopeForFromSolve(to, state) =>
+                          // We only allow non-variable substitutions that are closed with
+                          // respect to out-of-scope binders. RHS foralls currently in
+                          // scope (`rightFrees`) and RHS solver vars (`toFixed`) are
+                          // safe to reference.
+                          Some(
+                            state.updatedFrom(b, (kind, BoundState.Fixed(to)))
+                          )
+                        case _ => None
                       }
-                    case _ if freeVarsInScopeForFromSolve(to, state) =>
-                      // We only allow non-variable substitutions that are closed with
-                      // respect to out-of-scope binders. RHS foralls currently in
-                      // scope (`rightFrees`) and RHS solver vars (`toFixed`) are
-                      // safe to reference.
-                      Some(state.updatedFrom(b, (kind, BoundState.Fixed(to))))
-                    case _ => None
+                    case BoundState.Fixed(set) =>
+                      if (set.sameAs(to)) Some(state)
+                      else None
+                    case BoundState.Free(rightName) =>
+                      // `b` was previously matched to a specific RHS forall binder.
+                      // Keep that identity stable across repeated uses of `b`
+                      // (e.g. `a -> a` cannot match `x -> y`).
+                      to match {
+                        case TyVar(toB: Var.Bound) if rightName === toB =>
+                          Some(state)
+                        case _ => None
+                      }
                   }
-                case BoundState.Fixed(set) =>
-                  if (set.sameAs(to)) Some(state)
-                  else None
-                case BoundState.Free(rightName) =>
-                  // `b` was previously matched to a specific RHS forall binder.
-                  // Keep that identity stable across repeated uses of `b`
-                  // (e.g. `a -> a` cannot match `x -> y`).
-                  to match {
-                    case TyVar(toB: Var.Bound) if rightName === toB =>
-                      Some(state)
-                    case _ => None
+                case None =>
+                  // not a variable, we can use, but also not the same as the right
+                  None
+              }
+            case TyApply(a, b) =>
+              to match {
+                case TyApply(ta, tb) =>
+                  // Descend structurally on both sides of application. This is sound
+                  // because nested left-side quantifiers do not become instantiation
+                  // variables: the ForAll branch below removes those binders from the
+                  // `fixed` map while recursing and restores any outer solutions after.
+                  // So argument-position recursion cannot "lift" inner left binders
+                  // into top-level frees/substitutions.
+                  loop(a, ta, state, atRoot = false).flatMap { s1 =>
+                    loop(b, tb, s1, atRoot = false)
                   }
-              }
-            case None =>
-              // not a variable, we can use, but also not the same as the right
-              None
-          }
-        case TyApply(a, b) =>
-          to match {
-            case TyApply(ta, tb) =>
-              // Descend structurally on both sides of application. This is sound
-              // because nested left-side quantifiers do not become instantiation
-              // variables: the ForAll branch below removes those binders from the
-              // `fixed` map while recursing and restores any outer solutions after.
-              // So argument-position recursion cannot "lift" inner left binders
-              // into top-level frees/substitutions.
-              loop(a, ta, state, atRoot = false).flatMap { s1 =>
-                loop(b, tb, s1, atRoot = false)
-              }
-            case fa: ForAll =>
-              // the binders must not shadow a name in scope on the right,
-              // including the right existentials; and a new name must not be
-              // one the left side uses, or it would match that by name
-              val fa1 = fa.unshadowAvoiding(
-                state.rightFrees.keySet ++ env.keySet ++ state.toFixed.keySet,
-                leftNames
-              )
+                case fa: ForAll =>
+                  // the binders must not shadow a name in scope on the right,
+                  // including the right existentials; and a new name must not be
+                  // one the left side uses, or it would match that by name
+                  val fa1 = fa.unshadowAvoiding(
+                    state.rightFrees.keySet ++ env.keySet ++ state.toFixed.keySet,
+                    leftNames
+                  )
 
-              loop(
-                from,
-                fa1.in,
-                state.copy(rightFrees =
-                  state.rightFrees ++ fa1.vars.iterator
-                ),
-                atRoot = false
-              )
-                .flatMap { s1 =>
-                  // A left var matched in here to one of these binders, or to
-                  // a type naming one, would carry the name out of its scope,
-                  // where it means nothing or another binder of the same
-                  // name. Only the outer binders of `to` scope over the
-                  // whole match, and callers keep them in scope.
-                  val bound = fa1.vars.iterator.map(_._1).toSet
-                  val escapes = !atRoot && exists(s1.fromFixed) {
-                    case (_, (_, BoundState.Free(r)))  => bound(r)
-                    case (_, (_, BoundState.Fixed(t))) =>
-                      exists(freeBoundTyVars(t :: Nil))(bound)
-                    case (_, (_, BoundState.Unknown)) => false
-                  }
-                  if (escapes) None
-                  else Some(s1.copy(rightFrees = state.rightFrees))
+                  loop(
+                    from,
+                    fa1.in,
+                    state.copy(rightFrees =
+                      state.rightFrees ++ fa1.vars.iterator
+                    ),
+                    atRoot = false
+                  )
+                    .flatMap { s1 =>
+                      // A left var matched in here to one of these binders, or to
+                      // a type naming one, would carry the name out of its scope,
+                      // where it means nothing or another binder of the same
+                      // name. Only the outer binders of `to` scope over the
+                      // whole match, and callers keep them in scope.
+                      val bound = fa1.vars.iterator.map(_._1).toSet
+                      val escapes = !atRoot && exists(s1.fromFixed) {
+                        case (_, (_, BoundState.Free(r)))  => bound(r)
+                        case (_, (_, BoundState.Fixed(t))) =>
+                          exists(freeBoundTyVars(t :: Nil))(bound)
+                        case (_, (_, BoundState.Unknown)) => false
+                      }
+                      if (escapes) None
+                      else Some(s1.copy(rightFrees = state.rightFrees))
+                    }
+                case _ => None
+              }
+            case ForAll(shadows, from1) =>
+              // These binders are local to `from1`; they are rigid and cannot be solved
+              // as top-level instantiation variables. Remove any colliding entries while
+              // descending, then restore only the previous outer state on return.
+              val noShadow = state.removeFromFixed(shadows.iterator.map(_._1))
+              loop(from1, to, noShadow, atRoot).map { s1 =>
+                s1.addFromFixed(shadows.iterator.flatMap { case (v, _) =>
+                  state.getFrom(v).map(v -> _)
+                })
+              }
+            case ex: Exists =>
+              // We can't use sameAt to compare Var.Bound since we know the variances
+              // there.
+              // Compare `from` with the left vars solved so far substituted in:
+              // otherwise a solved left var would match a right name that happens
+              // to be spelled the same.
+              val solved: Map[Type.Var, Type] =
+                state.fromFixed.iterator.collect {
+                  case (b, (_, BoundState.Fixed(t))) => (b: Type.Var) -> t
+                  case (b, (_, BoundState.Free(r))) => (b: Type.Var) -> TyVar(r)
+                }.toMap
+              val ex1 = substituteVar(ex, solved)
+              // If we only matched via sameAs, unresolved Unknown vars that are free
+              // in `from` would be unsound (they later round-trip as quantified frees).
+              val hasUnknown = exists(freeBoundTyVars(ex1 :: Nil)) { b =>
+                state.getFrom(b) match {
+                  case Some((_, BoundState.Unknown)) => true
+                  case _                             => false
                 }
-            case _ => None
+              }
+              if (!hasUnknown && ex1.sameAs(to)) Some(state)
+              else None
+            case leaf: Leaf =>
+              // not a bound var (that case is above), so it has none to solve
+              if (leaf.sameAs(to)) Some(state) else None
           }
-        case ForAll(shadows, from1) =>
-          // These binders are local to `from1`; they are rigid and cannot be solved
-          // as top-level instantiation variables. Remove any colliding entries while
-          // descending, then restore only the previous outer state on return.
-          val noShadow = state.removeFromFixed(shadows.iterator.map(_._1))
-          loop(from1, to, noShadow, atRoot).map { s1 =>
-            s1.addFromFixed(shadows.iterator.flatMap { case (v, _) =>
-              state.getFrom(v).map(v -> _)
-            })
-          }
-        case ex: Exists =>
-          // We can't use sameAt to compare Var.Bound since we know the variances
-          // there.
-          // Compare `from` with the left vars solved so far substituted in:
-          // otherwise a solved left var would match a right name that happens
-          // to be spelled the same.
-          val solved: Map[Type.Var, Type] = state.fromFixed.iterator
-            .collect {
-              case (b, (_, BoundState.Fixed(t))) => (b: Type.Var) -> t
-              case (b, (_, BoundState.Free(r)))  => (b: Type.Var) -> TyVar(r)
-            }
-            .toMap
-          val ex1 = substituteVar(ex, solved)
-          // If we only matched via sameAs, unresolved Unknown vars that are free
-          // in `from` would be unsound (they later round-trip as quantified frees).
-          val hasUnknown = exists(freeBoundTyVars(ex1 :: Nil)) { b =>
-            state.getFrom(b) match {
-              case Some((_, BoundState.Unknown)) => true
-              case _                             => false
-            }
-          }
-          if (!hasUnknown && ex1.sameAs(to)) Some(state)
-          else None
-        case leaf: Leaf =>
-          // not a bound var (that case is above), so it has none to solve
-          if (leaf.sameAs(to)) Some(state) else None
-      }
       }
 
     val initState = State(
       fromFixed =
         vars.iterator.map { case (v, a) => (v, (a, BoundState.Unknown)) }.toMap,
-      toFixed =
-        toVars.iterator.map { case (v, a) => (v, (a, BoundState.Unknown)) }.toMap,
+      toFixed = toVars.iterator.map { case (v, a) =>
+        (v, (a, BoundState.Unknown))
+      }.toMap,
       rightFrees = Map.empty
     )
 
     loop(from, to, initState, atRoot = true)
       .map { state =>
-        val toSubMap: Map[Type.Var, Type] = state.toFixed.iterator
-          .collect { case (t, (_, BoundState.Fixed(f))) =>
+        val toSubMap: Map[Type.Var, Type] = state.toFixed.iterator.collect {
+          case (t, (_, BoundState.Fixed(f))) =>
             (t: Type.Var) -> f
-          }
-          .toMap
+        }.toMap
 
         // Compose left substitutions through solved right existentials so callers
         // see fully-materialized from-side substitutions when possible.
-        val fromSubs = state.fromFixed.iterator.flatMap {
-          case (t, (k, BoundState.Fixed(f))) =>
-            Some((t, (k, substituteVar(f, toSubMap))))
-          case (t, (k, BoundState.Free(t1))) =>
-            toSubMap.get(t1).map { solved =>
-              (t, (k, substituteVar(solved, toSubMap)))
-            }
-          case (_, (_, BoundState.Unknown)) =>
-            None
-        }.to(SortedMap)
+        val fromSubs = state.fromFixed.iterator
+          .flatMap {
+            case (t, (k, BoundState.Fixed(f))) =>
+              Some((t, (k, substituteVar(f, toSubMap))))
+            case (t, (k, BoundState.Free(t1))) =>
+              toSubMap.get(t1).map { solved =>
+                (t, (k, substituteVar(solved, toSubMap)))
+              }
+            case (_, (_, BoundState.Unknown)) =>
+              None
+          }
+          .to(SortedMap)
 
         Instantiation(
           frees = state.fromFixed.iterator
             .collect {
               case (t, (k, BoundState.Free(t1))) if !toSubMap.contains(t1) =>
                 (t, (k, t1))
-              case (t, (k, BoundState.Unknown))  => (t, (k, t))
+              case (t, (k, BoundState.Unknown)) => (t, (k, t))
             }
             .to(SortedMap),
           subs = fromSubs,
@@ -1892,11 +1938,10 @@ object Type {
     val check = scala.collection.mutable.ArrayDeque.empty[Type | ExitBound]
     val boundCount = scala.collection.mutable.HashMap.empty[Type.Var.Bound, Int]
 
-    inline def foreach[A](iter: Iterator[A])(inline fn: A => Unit): Unit = {
+    inline def foreach[A](iter: Iterator[A])(inline fn: A => Unit): Unit =
       while (iter.hasNext) {
         fn(iter.next())
       }
-    }
 
     inline def record(tv: Type.Var): Unit =
       if (seen.add(tv)) acc += tv
@@ -1977,8 +2022,8 @@ object Type {
     }
 
   /** Normalize the parts of a quantified type: drop unused and duplicate
-    * binders, order them by first appearance and give them canonical names.
-    * The result is the normalized forall binders, exists binders and body.
+    * binders, order them by first appearance and give them canonical names. The
+    * result is the normalized forall binders, exists binders and body.
     */
   private def normalizeQuantified(
       foralls0: List[(Var.Bound, Kind)],
@@ -2064,7 +2109,9 @@ object Type {
     foldKinds[Either[A, Kind]](Right(_), b => Left(unknownVar(b)), cons) {
       (ap, left, right) =>
         (left, right).tupled.flatMap { case (fn, arg) =>
-          Kind.validApply[A](fn, arg, invalidApply(ap))(kindSubsumeError(ap, _, arg))
+          Kind.validApply[A](fn, arg, invalidApply(ap))(
+            kindSubsumeError(ap, _, arg)
+          )
         }
     }
 
@@ -2073,21 +2120,30 @@ object Type {
     * trampoline child visits so deeply nested serialized types are stack safe.
     */
   private[bosatsu] def foldKinds[A](
-      known: Kind => A, unbound: Var.Bound => A, const: TyConst => A
+      known: Kind => A,
+      unbound: Var.Bound => A,
+      const: TyConst => A
   )(applyKind: (TyApply, A, A) => A): Type => A = {
     val fn = memoizeDagHashedConcurrent[(Type, Map[Var.Bound, Kind]), Eval[A]] {
-      case ((tpe, locals), rec) => tpe match {
-        case TyVar(b @ Var.Bound(_)) => Eval.now(locals.get(b).fold(unbound(b))(known))
-        case TyVar(Var.Skolem(_, k, _, _)) => Eval.now(known(k))
-        case TyMeta(Meta(k, _, _, _, _)) => Eval.now(known(k))
-        case tc @ TyConst(_) => Eval.now(const(tc))
-        case ap @ TyApply(left, right) =>
-          Eval.defer(rec((left, locals))).flatMap { lk =>
-            rec((right, locals)).map(rk => applyKind(ap, lk, rk))
-          }.memoize
-        case ForAll(vars, in) => Eval.defer(rec((in, locals ++ vars.toList))).memoize
-        case Exists(vars, in) => Eval.defer(rec((in, locals ++ vars.toList))).memoize
-      }
+      case ((tpe, locals), rec) =>
+        tpe match {
+          case TyVar(b @ Var.Bound(_)) =>
+            Eval.now(locals.get(b).fold(unbound(b))(known))
+          case TyVar(Var.Skolem(_, k, _, _)) => Eval.now(known(k))
+          case TyMeta(Meta(k, _, _, _, _))   => Eval.now(known(k))
+          case tc @ TyConst(_)               => Eval.now(const(tc))
+          case ap @ TyApply(left, right)     =>
+            Eval
+              .defer(rec((left, locals)))
+              .flatMap { lk =>
+                rec((right, locals)).map(rk => applyKind(ap, lk, rk))
+              }
+              .memoize
+          case ForAll(vars, in) =>
+            Eval.defer(rec((in, locals ++ vars.toList))).memoize
+          case Exists(vars, in) =>
+            Eval.defer(rec((in, locals ++ vars.toList))).memoize
+        }
     }
     t => fn((t, Map.empty)).value
   }
@@ -2278,7 +2334,9 @@ object Type {
         TyConst(Type.Const.predef(s"Tuple$i"))
 
       private val tupTypes: Array[Type.TyConst] =
-        (Iterator.single(UnitType) ++ (1 to MaxArity).iterator.map(alloc)).toArray
+        (Iterator.single(UnitType) ++ (1 to MaxArity).iterator.map(
+          alloc
+        )).toArray
 
       private val arities: Map[Type.TyConst, Int] =
         tupTypes.iterator.zipWithIndex.toMap
@@ -2666,7 +2724,7 @@ object Type {
       t: Type
   )(m: Meta => F[Option[Type.Tau]]): F[Type] =
     t match {
-      case rho: Rho         => zonkRhoMeta(rho)(m).widen
+      case rho: Rho              => zonkRhoMeta(rho)(m).widen
       case fa @ ForAll(vars, in) =>
         zonkRhoMeta(in)(m).map { tpe =>
           if (tpe eq in) fa
@@ -2688,8 +2746,8 @@ object Type {
       case la: (Leaf | TyApply) => zonkLeafApplyMeta(la)(mfn).widen
     }
 
-  /** Resolve known meta variables nested inside t. A meta's solution is a
-    * Tau, which is a Leaf or a TyApply, so the result is one too.
+  /** Resolve known meta variables nested inside t. A meta's solution is a Tau,
+    * which is a Leaf or a TyApply, so the result is one too.
     */
   def zonkLeafApplyMeta[F[_]: Applicative](
       t: Leaf | TyApply

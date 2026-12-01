@@ -82,10 +82,11 @@ class CheckedNamesTest extends munit.FunSuite {
   }
 
   test("scanning the Predef source finds its names") {
-    val names = BosatsuSourceNames.scan(predefSource, Predef.predefString) match {
-      case Right(names) => names
-      case Left(err)    => fail(err)
-    }
+    val names =
+      BosatsuSourceNames.scan(predefSource, Predef.predefString) match {
+        case Right(names) => names
+        case Left(err)    => fail(err)
+      }
     assertEquals(names.packageName, "Bosatsu/Predef")
     assert(names.exportedValues.contains("cmp_Int"), names.exportedValues)
     assert(!names.exportedValues.contains("Bool"), names.exportedValues)

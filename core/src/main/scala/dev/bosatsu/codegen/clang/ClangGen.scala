@@ -6,7 +6,16 @@ import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource, Idents}
 import dev.bosatsu.rankn.{DataRepr, Type}
-import dev.bosatsu.{Identifier, InSetCompiler, Int64Intrinsics, Lit, Matchless, Package, Predef, PackageName}
+import dev.bosatsu.{
+  Identifier,
+  InSetCompiler,
+  Int64Intrinsics,
+  Lit,
+  Matchless,
+  Package,
+  Predef,
+  PackageName
+}
 import dev.bosatsu.Matchless.Expr
 import dev.bosatsu.Identifier.Bindable
 import org.typelevel.paiges.Doc
@@ -31,7 +40,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         b: Bindable
     ): Option[(Code.Include, Code.Ident, Int)]
 
-    final def filter(keep: (K, PackageName, Bindable) => Boolean): ExternalResolver = {
+    final def filter(
+        keep: (K, PackageName, Bindable) => Boolean
+    ): ExternalResolver = {
       val underlying = this
       new ExternalResolver {
         def names: Iterable[(K, PackageName, SortedSet[Bindable])] =
@@ -39,7 +50,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             (k, pack, values.filter(keep(k, pack, _)))
           }
 
-        def apply(k: K, pack: PackageName, name: Bindable): Option[(Code.Include, Code.Ident, Int)] =
+        def apply(
+            k: K,
+            pack: PackageName,
+            name: Bindable
+        ): Option[(Code.Include, Code.Ident, Int)] =
           if (keep(k, pack, name)) underlying(k, pack, name) else None
       }
     }
@@ -202,7 +217,10 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       }
   }
 
-  private def render(res: env.T[Unit], externals: ExternalResolver): Either[Error, Doc] = {
+  private def render(
+      res: env.T[Unit],
+      externals: ExternalResolver
+  ): Either[Error, Doc] = {
     import env.monadImpl
     env.run(allValues, externals, deps *> res)
   }
@@ -464,8 +482,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
               .map {
-                case expr: Code.Expression
-                    if rel == Matchless.CompareRel.Ne =>
+                case expr: Code.Expression if rel == Matchless.CompareRel.Ne =>
                   !expr
                 case other =>
                   other
@@ -476,7 +493,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 RuntimeIdent("bsts_integer_cmp"),
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
-              .flatMap(_.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName))
+              .flatMap(
+                _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+              )
         }
 
       def compareIntZeroExpr(
@@ -488,7 +507,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             RuntimeIdent("bsts_integer_cmp_zero"),
             NonEmptyList.one(left)
           )(newLocalName)
-          .flatMap(_.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName))
+          .flatMap(
+            _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+          )
 
       def compareInt64Expr(
           left: Code.Expression,
@@ -513,8 +534,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
               .map {
-                case expr: Code.Expression
-                    if rel == Matchless.CompareRel.Ne =>
+                case expr: Code.Expression if rel == Matchless.CompareRel.Ne =>
                   !expr
                 case other =>
                   other
@@ -525,7 +545,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 RuntimeIdent("bsts_float64_cmp_total"),
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
-              .flatMap(_.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName))
+              .flatMap(
+                _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+              )
         }
 
       def boolToValue(boolExpr: BoolExpr[K]): T[Code.ValueLike] =
@@ -535,13 +557,19 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               lit match {
                 case c: Lit.Chr =>
                   vl.onExpr { e =>
-                    pv(charCodePoint(e).bin(compareRelBinOp(rel), Code.IntLiteral(c.toCodePoint)))
+                    pv(
+                      charCodePoint(e).bin(
+                        compareRelBinOp(rel),
+                        Code.IntLiteral(c.toCodePoint)
+                      )
+                    )
                   }(newLocalName)
                 case Lit.Str(_) =>
                   vl.onExpr { e =>
                     literal(lit).flatMap { litStr =>
                       rel match {
-                        case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
+                        case Matchless.CompareRel.Eq |
+                            Matchless.CompareRel.Ne =>
                           Code.ValueLike
                             .applyArgs(
                               RuntimeIdent("bsts_string_equals"),
@@ -561,7 +589,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                               NonEmptyList(e, litStr :: Nil)
                             )(newLocalName)
                             .flatMap(
-                              _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+                              _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(
+                                newLocalName
+                              )
                             )
                       }
                     }
@@ -596,13 +626,17 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             }
           case CompareInt64(left, rel, right) =>
             (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
-              lv.onExpr(leftExpr => rv.onExpr(compareInt64Expr(leftExpr, rel, _))(newLocalName))(
+              lv.onExpr(leftExpr =>
+                rv.onExpr(compareInt64Expr(leftExpr, rel, _))(newLocalName)
+              )(
                 newLocalName
               )
             }
           case CompareFloat64(left, rel, right) =>
             (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
-              lv.onExpr(leftExpr => rv.onExpr(compareFloat64Expr(leftExpr, rel, _))(newLocalName))(
+              lv.onExpr(leftExpr =>
+                rv.onExpr(compareFloat64Expr(leftExpr, rel, _))(newLocalName)
+              )(
                 newLocalName
               )
             }
@@ -692,7 +726,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               name <- getAnon(idx)
               vl <- innerToValue(expr)
             } yield (name := vl) +: Code.TrueLit
-          case TrueConst               => pv(Code.TrueLit)
+          case TrueConst => pv(Code.TrueLit)
           case LetBool(name @ Left(LocalAnon(_)), argV, in)
               if !Matchless.BoolExpr.usesBinding(in, name) =>
             (innerToValue(argV), boolToValue(in)).mapN { (value, result) =>
@@ -714,9 +748,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         }
 
       object StringApi {
-        def fromString(s: String): T[Code.ValueLike] = {
+        def fromString(s: String): T[Code.ValueLike] =
           staticStringLiteral(s)
-        }
 
       }
 
@@ -825,7 +858,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
           case Lit.Str(toStr) => StringApi.fromString(toStr)
           case f: Lit.Float64 =>
-            val rawBits = BigInt(java.lang.Long.toUnsignedString(f.toRawLongBits))
+            val rawBits = BigInt(
+              java.lang.Long.toUnsignedString(f.toRawLongBits)
+            )
             pv(
               RuntimeIdent("bsts_float64_from_bits")(
                 Code.Ident("UINT64_C")(Code.IntLiteral(rawBits))
@@ -877,10 +912,17 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           case _ => None
         }
 
-      def bindValue(nameHint: String, value: Code.ValueLike): T[Code.ValueLike] =
+      def bindValue(
+          nameHint: String,
+          value: Code.ValueLike
+      ): T[Code.ValueLike] =
         for {
           name <- newLocalName(nameHint)
-          assign <- Code.ValueLike.declareVar(Code.TypeIdent.BValue, name, value)(
+          assign <- Code.ValueLike.declareVar(
+            Code.TypeIdent.BValue,
+            name,
+            value
+          )(
             newLocalName
           )
         } yield assign +: name
@@ -908,18 +950,20 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           arguments: T[NonEmptyList[CallArgument]],
           ordered: Boolean
       ): T[Code.ValueLike] = {
-        val args: T[NonEmptyList[Code.ValueLike]] = arguments.flatMap { values =>
-          // A spill can also come from a nested call in an argument. Its
-          // setup must run after the earlier operands have been evaluated.
-          val before =
-            if (ordered) values.length - 1
-            else values.toList.lastIndexWhere(arg => hasSetup(arg.value))
-          if (before <= 0) monadImpl.pure(values.map(_.value))
-          else
-            values.zipWithIndex.traverse { case (arg, index) =>
-              if (index < before && !arg.canDelay) bindValue("app_arg", arg.value)
-              else pv(arg.value)
-            }
+        val args: T[NonEmptyList[Code.ValueLike]] = arguments.flatMap {
+          values =>
+            // A spill can also come from a nested call in an argument. Its
+            // setup must run after the earlier operands have been evaluated.
+            val before =
+              if (ordered) values.length - 1
+              else values.toList.lastIndexWhere(arg => hasSetup(arg.value))
+            if (before <= 0) monadImpl.pure(values.map(_.value))
+            else
+              values.zipWithIndex.traverse { case (arg, index) =>
+                if (index < before && !arg.canDelay)
+                  bindValue("app_arg", arg.value)
+                else pv(arg.value)
+              }
         }
 
         def applyIndirect(
@@ -1006,7 +1050,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         app match {
           case App(fn @ Global(_, pack, fnName), args @ NonEmptyList(_, Nil)) =>
             optimizeInt64LiteralCall(pack, fnName, args)
-              .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
+              .getOrElse(
+                applyExpr(fn, args.traverse(lowerArgument), ordered = false)
+              )
           case App(fn, args) =>
             Matchless.flattenApp2(app) match {
               case Some((steps, last)) =>
@@ -1014,18 +1060,23 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 // nesting depth bounded across long chains of calls.
                 val maxDepth = 32
                 val spills = steps.tail.lengthCompare(maxDepth) >= 0
-                steps.toList.foldRight((0, innerToValue(last))) {
-                  case ((callee, arg), (depth, tail)) =>
-                    val tail1 =
-                      if (depth < maxDepth) tail
-                      else tail.flatMap(bindValue("app_tail", _))
-                    val args1 =
-                      (lowerArgument(arg), tail1).mapN { (left, right) =>
-                        NonEmptyList.of(left, CallArgument(right, canDelay = false))
-                      }
-                    val depth1 = if (depth < maxDepth) depth + 1 else 1
-                    (depth1, applyExpr(callee, args1, ordered = spills))
-                }._2
+                steps.toList
+                  .foldRight((0, innerToValue(last))) {
+                    case ((callee, arg), (depth, tail)) =>
+                      val tail1 =
+                        if (depth < maxDepth) tail
+                        else tail.flatMap(bindValue("app_tail", _))
+                      val args1 =
+                        (lowerArgument(arg), tail1).mapN { (left, right) =>
+                          NonEmptyList.of(
+                            left,
+                            CallArgument(right, canDelay = false)
+                          )
+                        }
+                      val depth1 = if (depth < maxDepth) depth + 1 else 1
+                      (depth1, applyExpr(callee, args1, ordered = spills))
+                  }
+                  ._2
               case None =>
                 applyExpr(fn, args.traverse(lowerArgument), ordered = false)
             }
@@ -1042,7 +1093,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 case None         => result
               }
             }
-          case Let(name, argV, in)     =>
+          case Let(name, argV, in) =>
             handleLet(name, argV, innerToValue(in))
           case app @ App(_, _)       => innerApp(app)
           case Global(k, pack, name) =>
@@ -1111,7 +1162,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     Code.Switch(
                       variantName,
                       caseBlocks,
-                      defaultVL.map(v => Code.block(resultName := v, Code.Break))
+                      defaultVL.map(v =>
+                        Code.block(resultName := v, Code.Break)
+                      )
                     )
 
                   Code.WithValue(
@@ -1656,7 +1709,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   state: State,
                   key: (K, PackageName, Bindable),
                   seen: Set[(K, PackageName, Bindable)]
-              ): EitherT[Eval, Error, (State, Option[(Code.Ident, Int)])] = {
+              ): EitherT[Eval, Error, (State, Option[(Code.Ident, Int)])] =
                 if (seen(key)) result(state, None)
                 else
                   state.allValues.get(key) match {
@@ -1664,7 +1717,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                         if fn.captures.isEmpty =>
                       result(state, Some((ident, fn.arity)))
                     case Some((Matchless.Global(nextK, nextPack, nextB), _)) =>
-                      val nextKey = (ns.depFor(nextK, nextPack), nextPack, nextB)
+                      val nextKey =
+                        (ns.depFor(nextK, nextPack), nextPack, nextB)
                       loop(state, nextKey, seen + key)
                     case None =>
                       // this is external
@@ -1678,7 +1732,6 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     case _ =>
                       result(state, None)
                   }
-              }
 
               loop(s, (ns.depFor(k, pack), pack, b), Set.empty)
             }
@@ -1769,7 +1822,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 cached <- read(_.staticStringCache.get(key))
                 ident <- cached match {
                   case Some(i) => monadImpl.pure(i)
-                  case None =>
+                  case None    =>
                     for {
                       ident <- newTopName("strlit")
                       _ <- declareStaticStringObject(ident)
@@ -1869,7 +1922,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   val runFn = entry match {
                     case Package.TestEntry.PlainTest(_, _, _) =>
                       RuntimeIdent("bsts_test_run")
-                    case Package.TestEntry.ProgTest(_, _, _)  =>
+                    case Package.TestEntry.ProgTest(_, _, _) =>
                       RuntimeIdent("bsts_test_run_prog")
                   }
                   (Code.StrLiteral(p.asString), i, runFn)

@@ -9,7 +9,9 @@ class LongElifChainTest extends FunSuite {
 
   private val size = 10000
 
-  test("type check and normalize a 10,000-branch if/elif chain on a 1 MiB stack") {
+  test(
+    "type check and normalize a 10,000-branch if/elif chain on a 1 MiB stack"
+  ) {
     val elifs = (1 until size).map(i => s"  elif eq_Int(x, $i): $i\n").mkString
     val source =
       s"def classify(x: Int) -> Int:\n  if eq_Int(x, 0): 0\n${elifs}  else: -1\n"
@@ -43,7 +45,7 @@ class LongElifChainTest extends FunSuite {
           stmts
         ) match {
           case Ior.Right(program) => program
-          case other              => fail(s"expected a typed program, got $other")
+          case other => fail(s"expected a typed program, got $other")
         }
 
       // Normalization folds each elif guard into a match nested in the last

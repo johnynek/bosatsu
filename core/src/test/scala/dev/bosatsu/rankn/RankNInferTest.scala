@@ -1628,7 +1628,9 @@ main = widen(["s"])
     )
   }
 
-  test("a pattern annotation's binders don't capture the scrutinee's variables") {
+  test(
+    "a pattern annotation's binders don't capture the scrutinee's variables"
+  ) {
     // the annotation's `a` is its own forall binder, not f's `a` solved
     // to String
     parseProgramIllTyped("""#
@@ -1761,7 +1763,9 @@ main = go(([], 1))
     )
   }
 
-  test("an application doesn't match a nested forall of the parameter by name") {
+  test(
+    "an application doesn't match a nested forall of the parameter by name"
+  ) {
     // p needs a function that takes a polymorphic value, but g takes the
     // value at each type, and only gets a String
     parseProgramIllTyped("""#
@@ -1780,7 +1784,9 @@ main = f(g, 1)
     )
   }
 
-  test("applyViaInst falls back when existential argument witness remains abstract") {
+  test(
+    "applyViaInst falls back when existential argument witness remains abstract"
+  ) {
     parseProgram(
       """#
 struct Box[a](item: a)
@@ -2116,10 +2122,14 @@ def add(x):
     def assertOnlyTypeErrors(statements: String): Unit = {
       val stmts = Parser.unsafeParse(Statement.parser, statements)
       val errs =
-        Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+        Package.inferBody(
+          testPackage,
+          predefResolvedImport :: Nil,
+          stmts
+        ) match {
           case Ior.Left(errs)    => errs.toList
           case Ior.Both(errs, _) => errs.toList
-          case Ior.Right(_)      => fail(s"expected a type error in: $statements")
+          case Ior.Right(_) => fail(s"expected a type error in: $statements")
         }
       val inferErrors = errs.flatMap {
         case te: PackageError.TypeErrorIn =>
@@ -2298,8 +2308,8 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
 """)
   }
 
-  /** The inference errors of a program that fails to type, which must have
-    * no other kind of error.
+  /** The inference errors of a program that fails to type, which must have no
+    * other kind of error.
     */
   def inferErrorsIn(statements: String): List[Infer.Error.Single] = {
     val stmts = Parser.unsafeParse(Statement.parser, statements)
@@ -2319,8 +2329,8 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
     }
   }
 
-  /** Check that a program fails to type with an ExistentialEscape, and no
-    * other kind of error.
+  /** Check that a program fails to type with an ExistentialEscape, and no other
+    * kind of error.
     */
   def assertExistentialEscape(statements: String): Unit = {
     val inferErrors = inferErrorsIn(statements)
@@ -2502,17 +2512,17 @@ mk: Int -> exists b. Box[forall r. Iso[r, b]] = _ -> bx
   }
 
   /** Check that a program fails to type because a skolem escaped, into the
-    * witness of an existential or out of its scope, and with no other kind
-    * of error. Checking a term against the type gives NotPolymorphicEnough,
-    * and comparing a type with it gives a SubsumptionCheckFailure, which the
-    * site of the mismatch can wrap.
+    * witness of an existential or out of its scope, and with no other kind of
+    * error. Checking a term against the type gives NotPolymorphicEnough, and
+    * comparing a type with it gives a SubsumptionCheckFailure, which the site
+    * of the mismatch can wrap.
     */
   def assertSkolemEscapes(statements: String): Unit = {
     val inferErrors = inferErrorsIn(statements)
     assert(
       inferErrors.exists {
-        case _: Infer.Error.NotPolymorphicEnough    => true
-        case _: Infer.Error.SubsumptionCheckFailure => true
+        case _: Infer.Error.NotPolymorphicEnough          => true
+        case _: Infer.Error.SubsumptionCheckFailure       => true
         case Infer.Error.ContextualTypeError(_, _, cause) =>
           cause match {
             case _: Infer.Error.SubsumptionCheckFailure => true
@@ -3488,7 +3498,9 @@ main = f
     )
   }
 
-  test("an unannotated parameter is never inferred to have an existential type") {
+  test(
+    "an unannotated parameter is never inferred to have an existential type"
+  ) {
     // inv: Inv[t] for the type t of x, and Inv is invariant, so checking inv
     // against Inv[exists a. a] would have to solve t to exists a. a. A meta
     // is only solved to a tau, which has no quantifier, so this is rejected,
@@ -3802,7 +3814,10 @@ x = 1
       alam(
         "xs",
         forallListA,
-        matche(v("xs"), NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0))))
+        matche(
+          v("xs"),
+          NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0)))
+        )
       )
 
     testType(term, typeFrom("(forall a. List[a]) -> Int"))
@@ -3824,7 +3839,10 @@ x = 1
       alam(
         "xs",
         listInt,
-        matche(v("xs"), NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0))))
+        matche(
+          v("xs"),
+          NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0)))
+        )
       )
 
     testType(term, typeFrom("List[Int] -> Int"))
@@ -3844,13 +3862,18 @@ x = 1
     val term =
       lambda(
         "xs",
-        matche(v("xs"), NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0))))
+        matche(
+          v("xs"),
+          NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0)))
+        )
       )
 
     testType(term, typeFrom("forall a. List[a] -> Int"))
   }
 
-  test("pattern instantiation pushes forall through mixed-variance constructor args") {
+  test(
+    "pattern instantiation pushes forall through mixed-variance constructor args"
+  ) {
     parseProgram(
       """#
 struct Ret
@@ -4261,7 +4284,9 @@ main = branch
     )
   }
 
-  test("polymorphic match result can be instantiated at higher-order call sites") {
+  test(
+    "polymorphic match result can be instantiated at higher-order call sites"
+  ) {
     parseProgram(
       """#
 enum Option:
@@ -4300,8 +4325,8 @@ def unsafe_coerce[a, b](x: a) -> b:
 def int_is_string(n: Int) -> String:
   unsafe_coerce(n)
 """
-    TestUtils.evalFail(source :: Nil) {
-      case _: PackageError.TypeErrorIn => ()
+    TestUtils.evalFail(source :: Nil) { case _: PackageError.TypeErrorIn =>
+      ()
     }
   }
 
@@ -5341,7 +5366,9 @@ main = pick(pi, es)
     )
   }
 
-  test("an application guesses a forall type under an invariant type argument") {
+  test(
+    "an application guesses a forall type under an invariant type argument"
+  ) {
     val idfT = "Int -> (forall a. a -> a)"
     assertQuickLookTypes(
       "use(ifa, idf)" -> idfT,
@@ -5464,7 +5491,9 @@ def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
     }
   }
 
-  test("a quick look reads the type of a lambda whose parameters are annotated") {
+  test(
+    "a quick look reads the type of a lambda whose parameters are annotated"
+  ) {
     assertQuickLookTypes(
       // t := exists a. (a, a -> Int), which p packs into
       s"apply_to((y: $existsE) -> ef(y), p)" -> "Int",

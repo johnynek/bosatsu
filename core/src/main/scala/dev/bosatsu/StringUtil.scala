@@ -17,14 +17,14 @@ abstract class GenericStringUtil {
       s"\\u$strPad$strHex"
     }.toArray
 
-  /** Whether a \u escape of a high surrogate followed by a \u escape of a
-    * low surrogate is one code point. JSON writes a code point above 0xFFFF
-    * as such a UTF-16 pair. Bosatsu strings are sequences of Unicode scalar
-    * values, and Bosatsu writes such a code point as one \U escape, so in
-    * Bosatsu any escape of a surrogate is an error. Either way a lone
-    * surrogate is never a character: on the JVM two lone surrogates in a row
-    * would merge into one code point. This is a def, not a val, because
-    * escapedToken reads it while this class is constructed.
+  /** Whether a \u escape of a high surrogate followed by a \u escape of a low
+    * surrogate is one code point. JSON writes a code point above 0xFFFF as such
+    * a UTF-16 pair. Bosatsu strings are sequences of Unicode scalar values, and
+    * Bosatsu writes such a code point as one \U escape, so in Bosatsu any
+    * escape of a surrogate is an error. Either way a lone surrogate is never a
+    * character: on the JVM two lone surrogates in a row would merge into one
+    * code point. This is a def, not a val, because escapedToken reads it while
+    * this class is constructed.
     */
   protected def combineSurrogateEscapes: Boolean = false
 
@@ -62,7 +62,7 @@ abstract class GenericStringUtil {
       if (combineSurrogateEscapes) {
         val lowEscape: P[Long => Long] =
           (P.string("\\u") *> hex4Long.filter(GenericStringUtil.isLowSurrogate))
-            .map { low => high => GenericStringUtil.combineSurrogates(high, low) }
+            .map(low => high => GenericStringUtil.combineSurrogates(high, low))
         P.select(hex4Long.map { cp =>
           if (GenericStringUtil.isHighSurrogate(cp)) Left(cp) else Right(cp)
         })(lowEscape)
@@ -89,10 +89,9 @@ abstract class GenericStringUtil {
       }
 
     val second: P[Int => Int] =
-      P.charWhere(c => GenericStringUtil.isLowSurrogate(c.toLong)).map { low =>
-        { high =>
+      P.charWhere(c => GenericStringUtil.isLowSurrogate(c.toLong)).map {
+        low => high =>
           GenericStringUtil.combineSurrogates(high.toLong, low.toLong).toInt
-        }
       }
 
     P.select(first)(second)
@@ -244,10 +243,10 @@ abstract class GenericStringUtil {
                 loop(idx + 2)
               case None =>
                 c match {
-                  case 'o'   => loop(decodeNum(idx + 2, 2, 8, codePoint = false))
-                  case 'x'   => loop(decodeNum(idx + 2, 2, 16, codePoint = false))
-                  case 'u'   => loop(decodeNum(idx + 2, 4, 16, codePoint = true))
-                  case 'U'   => loop(decodeNum(idx + 2, 8, 16, codePoint = true))
+                  case 'o' => loop(decodeNum(idx + 2, 2, 8, codePoint = false))
+                  case 'x' => loop(decodeNum(idx + 2, 2, 16, codePoint = false))
+                  case 'u' => loop(decodeNum(idx + 2, 4, 16, codePoint = true))
+                  case 'U' => loop(decodeNum(idx + 2, 8, 16, codePoint = true))
                   case other =>
                     // \c is interpretted as just \c, if the character isn't escaped
                     sb.append('\\')

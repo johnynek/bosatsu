@@ -157,12 +157,12 @@ object Infer {
     *
     * last is the id of the latest skolem made for a hidden type (see
     * newUnpackSkolem), or -1. Ids only grow, so an escape check can tell
-    * whether a computation unpacked anything. patternBound has the ids of
-    * those a pattern binds for a constructor's own type parameters, which a
-    * function body doesn't pack again (see repackUnpacked). unpackedFrom
-    * maps the id of each of these skolems to the types of the value it was
-    * unpacked from: the hidden type can depend on anything free in them
-    * (see freeTyVarsThroughUnpacks).
+    * whether a computation unpacked anything. patternBound has the ids of those
+    * a pattern binds for a constructor's own type parameters, which a function
+    * body doesn't pack again (see repackUnpacked). unpackedFrom maps the id of
+    * each of these skolems to the types of the value it was unpacked from: the
+    * hidden type can depend on anything free in them (see
+    * freeTyVarsThroughUnpacks).
     */
   final case class Unpacks(
       last: Long,
@@ -181,22 +181,21 @@ object Infer {
     */
   enum RetryScope derives CanEqual {
 
-    /** In no retry. A quick look whose check fails falls back to the
-      * general path (see Impl.quickLookOrElse), and a match branch whose
-      * check fails is inferred again to explain the error
-      * (Impl.checkBranch).
+    /** In no retry. A quick look whose check fails falls back to the general
+      * path (see Impl.quickLookOrElse), and a match branch whose check fails is
+      * inferred again to explain the error (Impl.checkBranch).
       */
     case Outside
 
-    /** In the general path that a failed quick look fell back to. A quick
-      * look in here can't fall back again.
+    /** In the general path that a failed quick look fell back to. A quick look
+      * in here can't fall back again.
       */
     case QuickLookFallback
 
-    /** In the inference of a failed match branch, whose only use is the
-      * type it gives the error message. Neither retry happens in here: an
-      * explanation in here would be discarded, and the only thing a
-      * fallback could change is whether that type is found.
+    /** In the inference of a failed match branch, whose only use is the type it
+      * gives the error message. Neither retry happens in here: an explanation
+      * in here would be discarded, and the only thing a fallback could change
+      * is whether that type is found.
       */
     case BranchErrorExplanation
   }
@@ -214,9 +213,9 @@ object Infer {
         * Escape checks and generalization only look for metas and free type
         * variables in the environment, and a closed type can never gain one:
         * zonking only replaces metas. Most of the environment is closed (the
-        * types of imported values, constructors and inferred top-level
-        * values), so those checks scan this map instead of `vars`, which keeps
-        * them from costing time proportional to everything in scope.
+        * types of imported values, constructors and inferred top-level values),
+        * so those checks scan this map instead of `vars`, which keeps them from
+        * costing time proportional to everything in scope.
         */
       val openVars: Map[Name, Type],
       val typeCons: Map[(PackageName, Constructor), Cons],
@@ -327,9 +326,9 @@ object Infer {
 
     /** The ForAll that the alias at the head of t expands to, if it is one.
       *
-      * Aliases are transparent, so `type Poly = forall a. a -> a` is spelled
-      * as a Rho but stands for a sigma type: it is instantiated and
-      * skolemized as its expansion.
+      * Aliases are transparent, so `type Poly = forall a. a -> a` is spelled as
+      * a Rho but stands for a sigma type: it is instantiated and skolemized as
+      * its expansion.
       */
     final def forAllAliasExpansion(t: Type): Option[Type.ForAll] =
       if (aliases.isEmpty) None
@@ -339,8 +338,8 @@ object Infer {
           case _               => None
         }
 
-    /** The existential at the root of t, once the alias at its head, if any,
-      * is expanded.
+    /** The existential at the root of t, once the alias at its head, if any, is
+      * expanded.
       */
     final def existsAtRoot(t: Type): Option[Type.Exists] =
       normalizeAliasHead(t) match {
@@ -352,37 +351,37 @@ object Infer {
       if (aliases.isEmpty) t
       else Type.rewriteDeep(normalizeAliasHead)(t)
 
-    /** True if no forall or exists is written in t, in the body of an alias
-      * it names, in the body of an alias that body names, and so on. No
-      * quantifier is written in a Tau, but it can name an alias of a
-      * quantified type, as `Int -> Poly` does for
-      * `type Poly = forall a. a -> a` (see Type.Tau). A meta is only solved
-      * to a tau this holds for (see unifyRho and unifyTau), spelled as it is.
+    /** True if no forall or exists is written in t, in the body of an alias it
+      * names, in the body of an alias that body names, and so on. No quantifier
+      * is written in a Tau, but it can name an alias of a quantified type, as
+      * `Int -> Poly` does for `type Poly = forall a. a -> a` (see Type.Tau). A
+      * meta is only solved to a tau this holds for (see unifyRho and unifyTau),
+      * spelled as it is.
       *
       * This checks the aliases t names, and expands none of them:
       *   - A meta can have a higher kind, and an alias given fewer arguments
-      *     than it has parameters is a type lambda, which Type has no other
-      *     way to write. With `type Wrap[a] = forall b. b -> a`, `Wrap` has
-      *     kind `* -> *` and is `λa. forall b. b -> a`, so a meta solved to
-      *     it would stand for a forall once applied. Its body has a forall,
-      *     so `Wrap` fails, whatever it is applied to.
+      *     than it has parameters is a type lambda, which Type has no other way
+      *     to write. With `type Wrap[a] = forall b. b -> a`, `Wrap` has kind
+      *     `* -> *` and is `λa. forall b. b -> a`, so a meta solved to it would
+      *     stand for a forall once applied. Its body has a forall, so `Wrap`
+      *     fails, whatever it is applied to.
       *   - Every argument is checked, even one the alias's body drops: with
       *     `type Const[a] = Int`, `List[Const[Poly]]` fails, though it is
       *     `List[Int]`. That only refuses a meta a type it could have held,
       *     which is safe, and keeps this from expanding anything.
-      *   - It looks at each alias's body once, so it takes time linear in t
-      *     and the bodies it reaches. Expanding would not: with
+      *   - It looks at each alias's body once, so it takes time linear in t and
+      *     the bodies it reaches. Expanding would not: with
       *     `type P2[a] = (a, a)`, `type P4[a] = P2[P2[a]]`, and so on, each
       *     alias squares the size of the one before.
       */
     final def isTauThroughAliases(t: Type.Tau): Boolean =
       aliases.isEmpty || !namesQuantifier(t, forallsToo = true)
 
-    /** True if an exists is written in t, in the body of an alias it names,
-      * in the body of an alias that body names, and so on. As
-      * isTauThroughAliases, this expands no alias, so it holds for
-      * `List[Const[Hidden]]`, for `type Const[a] = Int` and
-      * `type Hidden = exists a. (a, a -> Int)`, though that is `List[Int]`.
+    /** True if an exists is written in t, in the body of an alias it names, in
+      * the body of an alias that body names, and so on. As isTauThroughAliases,
+      * this expands no alias, so it holds for `List[Const[Hidden]]`, for
+      * `type Const[a] = Int` and `type Hidden = exists a. (a, a -> Int)`,
+      * though that is `List[Int]`.
       */
     final def namesExists(t: Type): Boolean =
       namesQuantifier(t, forallsToo = false)
@@ -413,8 +412,8 @@ object Infer {
     }
 
     /** True if unification can solve a meta to t. The meta cases of unifyRho
-      * and unifyTau see t with the alias at its head expanded, and take it
-      * only if that is a tau isTauThroughAliases holds for. With
+      * and unifyTau see t with the alias at its head expanded, and take it only
+      * if that is a tau isTauThroughAliases holds for. With
       * `type Const[a] = Int` and `type Poly = forall a. a -> a`, a meta can
       * hold `Const[Poly]`, which is Int at its head, but not
       * `List[Const[Poly]]`, `Poly`, or `Wrap` for
@@ -426,29 +425,29 @@ object Infer {
         case _             => false
       }
 
-    /** True if t has, at a place under an invariant type argument, a type
-      * no meta can hold (metaCanHold), as `Inv[Int -> Poly]` has
-      * `Int -> Poly`, for `struct Inv[a](get: a, put: a -> Int)`, and names
-      * no quantifier at any other place.
+    /** True if t has, at a place under an invariant type argument, a type no
+      * meta can hold (metaCanHold), as `Inv[Int -> Poly]` has `Int -> Poly`,
+      * for `struct Inv[a](get: a, put: a -> Int)`, and names no quantifier at
+      * any other place.
       *
       * Subsumption unifies the types at an invariant place, and unification
-      * only solves a meta to a type it can hold. So checking t against a
-      * meta fails, and no type a meta can hold is a supertype of t, unless
-      * the type at that place equals one, as `forall a. Int` equals `Int`.
+      * only solves a meta to a type it can hold. So checking t against a meta
+      * fails, and no type a meta can hold is a supertype of t, unless the type
+      * at that place equals one, as `forall a. Int` equals `Int`.
       *
       * With no quantifier at another place, skolemize leaves t as it is, and
-      * List[t] too, since it only moves the quantifiers on covariant paths.
-      * So checking each item of a list literal against List[t] doesn't
-      * skolemize, zonk and unskolemize the rest of the list again, which
-      * would take time quadratic in its length, as for
-      * `(Inv[Int -> Poly], Poly)` or `forall b. Inv[b -> Poly]`.
+      * List[t] too, since it only moves the quantifiers on covariant paths. So
+      * checking each item of a list literal against List[t] doesn't skolemize,
+      * zonk and unskolemize the rest of the list again, which would take time
+      * quadratic in its length, as for `(Inv[Int -> Poly], Poly)` or
+      * `forall b. Inv[b -> Poly]`.
       *
-      * Like isTauThroughAliases, this expands no alias. It walks t outside
-      * its invariant places, and the bodies of the aliases t names, each
-      * once, by the variances of their kinds, so it takes time linear in t
-      * and those bodies, apart from the metaCanHold checks. An application
-      * whose variances it doesn't know, as of a type variable, counts as a
-      * quantifier at another place.
+      * Like isTauThroughAliases, this expands no alias. It walks t outside its
+      * invariant places, and the bodies of the aliases t names, each once, by
+      * the variances of their kinds, so it takes time linear in t and those
+      * bodies, apart from the metaCanHold checks. An application whose
+      * variances it doesn't know, as of a type variable, counts as a quantifier
+      * at another place.
       */
     final def polytypeOnlyAtInvariantPlaces(t: Type): Boolean = {
       // found: an invariant place has a type no meta can hold
@@ -659,11 +658,12 @@ object Infer {
         badTvs: NonEmptyList[Type],
         reg: Region
     ) extends TypeError
-    /** A hidden type of an existential value unpacked inside a function
-      * body, or inside a type argument (the arguments and result of a
-      * function type, or the items of a List), escaped into the type `into`
-      * outside it. Each of the values unpacked there, one per call or per
-      * item, can hide a different type, so no one type outside can name it.
+
+    /** A hidden type of an existential value unpacked inside a function body,
+      * or inside a type argument (the arguments and result of a function type,
+      * or the items of a List), escaped into the type `into` outside it. Each
+      * of the values unpacked there, one per call or per item, can hide a
+      * different type, so no one type outside can name it.
       */
     case class ExistentialEscape(
         escaped: NonEmptyList[Type],
@@ -792,24 +792,24 @@ object Infer {
     */
   private object Impl {
 
-    /** The mode of typeCheckRho, which sets what it returns: checking
-      * against a rho gives an expression of that type, and inferring gives an
-      * expression along with the rho type inferred for it.
+    /** The mode of typeCheckRho, which sets what it returns: checking against a
+      * rho gives an expression of that type, and inferring gives an expression
+      * along with the rho type inferred for it.
       */
     sealed abstract class Expected[R[_]] {
 
-      /** The type of the rho that check mode holds, which fold passes to
-        * check. typeCheckRho needs it in weak prenex form for its lambda and
-        * match cases, so it takes an
-        * `Expected[R] { type CheckRho <: WeakPrenex.Rho }`. applyRhoExpect
-        * only uses instSigma, so it takes any Expected, such as the Check
-        * that checkApplyRho makes for an annotation that checkApply does
-        * not skolemize.
+      /** The type of the rho that check mode holds, which fold passes to check.
+        * typeCheckRho needs it in weak prenex form for its lambda and match
+        * cases, so it takes an
+        * `Expected[R] { type CheckRho <: WeakPrenex.Rho }`. applyRhoExpect only
+        * uses instSigma, so it takes any Expected, such as the Check that
+        * checkApplyRho makes for an annotation that checkApply does not
+        * skolemize.
         */
       type CheckRho <: Type.Rho
 
-      /** Instantiate sigma into this mode: the result coerces an expression
-        * of type sigma.
+      /** Instantiate sigma into this mode: the result coerces an expression of
+        * type sigma.
         */
       def instSigma(sigma: Type, r: Region): Infer[FunctionK[TypedExpr, R]]
 
@@ -1014,8 +1014,8 @@ object Infer {
     val currentLevel: Infer[Int] = GetEnv.map(_.level)
 
     /** Run fa, then run unpackEscapes on outside(a) if fa unpacked a value of
-      * an existential type (see checkUnpackEscape). This is its own node,
-      * since it wraps every comparison of type arguments.
+      * an existential type (see checkUnpackEscape). This is its own node, since
+      * it wraps every comparison of type arguments.
       */
     case class CheckUnpackEscape[A](
         fa: Infer[A],
@@ -1108,20 +1108,20 @@ object Infer {
       * keep theirs.
       *
       * This is the weak prenex conversion pr(sigma) of section 4.6.2 ("The
-      * solution: deep skolemisation") and Figure 7 of Peyton Jones,
-      * Vytiniotis, Weirich and Shields, "Practical type inference for
-      * arbitrary-rank types", Journal of Functional Programming 17(1), 2007,
-      * the paper this inference is based on:
+      * solution: deep skolemisation") and Figure 7 of Peyton Jones, Vytiniotis,
+      * Weirich and Shields, "Practical type inference for arbitrary-rank
+      * types", Journal of Functional Programming 17(1), 2007, the paper this
+      * inference is based on:
       * https://www.microsoft.com/en-us/research/publication/practical-type-inference-for-arbitrary-rank-types/
       * There pr(sigma) is `forall as. s1 -> ... -> sn -> t`: the arguments si
       * can have foralls, and the results of the arrows have none. Rule
-      * DEEP-SKOL checks against sigma by skolemizing the foralls of
-      * pr(sigma), which leaves the rho `s1 -> ... -> sn -> t` in weak prenex
-      * form, and checking a term against a type does the same. The paper
-      * notes that an earlier version of it kept every type in this form by
-      * its syntax (sigma ::= forall as. rho, rho ::= tau | sigma -> rho). Rho
-      * below does that with a type for the rhos inference checks against,
-      * without changing Type.
+      * DEEP-SKOL checks against sigma by skolemizing the foralls of pr(sigma),
+      * which leaves the rho `s1 -> ... -> sn -> t` in weak prenex form, and
+      * checking a term against a type does the same. The paper notes that an
+      * earlier version of it kept every type in this form by its syntax (sigma
+      * ::= forall as. rho, rho ::= tau | sigma -> rho). Rho below does that
+      * with a type for the rhos inference checks against, without changing
+      * Type.
       *
       * Bosatsu has type constructors as well as functions, so a Rho is a
       * Type.Rho with no forall on a path from its root that is covariant at
@@ -1142,19 +1142,19 @@ object Infer {
       *   - skolemize, which puts a type in the form,
       *   - unifyFn, the result of a function type in the form, or
       *   - BoolType, which has no quantifiers and is not an alias.
-      * The form is a property of a type as it is built. A meta is only
-      * solved to a tau that names no alias of a quantified type
-      * (Env.isTauThroughAliases), so unifying with an invariant type
-      * argument never solves a meta to `Int -> Poly`, for
-      * `type Poly = forall a. a -> a` (see RankNInferTest, "a meta is never
-      * solved to a type that names an alias of a quantified type"). But a
-      * meta of a higher kind can still take the type a Rho stands for out of
-      * the form: `?g[Poly]` is in it, since the path stops at ?g's argument,
-      * which is invariant, and solving ?g to `Fn1[?b]`, whose argument is
-      * covariant, makes it `?b -> Poly`. typeCheckRho still gets a rho where
-      * it needs one: unifyFnRho matches only the syntax of a type, so for a
-      * meta unifyFn gives a fresh meta as the result, never a part of the
-      * meta's solution, and nothing makes a Rho from a zonked type.
+      * The form is a property of a type as it is built. A meta is only solved
+      * to a tau that names no alias of a quantified type
+      * (Env.isTauThroughAliases), so unifying with an invariant type argument
+      * never solves a meta to `Int -> Poly`, for `type Poly = forall a. a -> a`
+      * (see RankNInferTest, "a meta is never solved to a type that names an
+      * alias of a quantified type"). But a meta of a higher kind can still take
+      * the type a Rho stands for out of the form: `?g[Poly]` is in it, since
+      * the path stops at ?g's argument, which is invariant, and solving ?g to
+      * `Fn1[?b]`, whose argument is covariant, makes it `?b -> Poly`.
+      * typeCheckRho still gets a rho where it needs one: unifyFnRho matches
+      * only the syntax of a type, so for a meta unifyFn gives a fresh meta as
+      * the result, never a part of the meta's solution, and nothing makes a Rho
+      * from a zonked type.
       */
     object WeakPrenex {
       opaque type Rho <: Type.Rho = Type.Rho
@@ -1163,12 +1163,12 @@ object Infer {
       val BoolType: Rho = Type.BoolType
 
       /** The argument types of fnType, as a function of the given arity, and
-        * its result, which is a Rho: the result of a function is covariant,
-        * so a path from it is a path from fnType. An alias of a function type
-        * is read off its expansion, which is in the form too (see Rho). A
-        * type that is not a function is unified with a function of fresh
-        * metas, and its result is a meta. resultRegion is where an internal
-        * error reports if the result is a forall, which the form rules out.
+        * its result, which is a Rho: the result of a function is covariant, so
+        * a path from it is a path from fnType. An alias of a function type is
+        * read off its expansion, which is in the form too (see Rho). A type
+        * that is not a function is unified with a function of fresh metas, and
+        * its result is a meta. resultRegion is where an internal error reports
+        * if the result is a forall, which the form rules out.
         */
       def unifyFn(
           arity: Int,
@@ -1204,21 +1204,21 @@ object Infer {
         * The returned type is in weak-prenex form (see Rho): all ForAlls have
         * been floated up over covariant parameters
         *
-        * see: https://www.csd.uwo.ca/~lkari/prenex.pdf It seems that if C[x]
-        * is covariant, then C[forall x. D[x]] == forall x. C[D[x]]
+        * see: https://www.csd.uwo.ca/~lkari/prenex.pdf It seems that if C[x] is
+        * covariant, then C[forall x. D[x]] == forall x. C[D[x]]
         *
-        * For universal quantification we need that C is covariant which
-        * roughly means C[x] either has x in a return position of a function,
-        * or not at all, which then gives us that (forall x. (A(x) u B(x))) ==
-        * (forall x A(x)) u (forall x B(x)) where A(x) and B(x) represent the
-        * union branches of the type C
+        * For universal quantification we need that C is covariant which roughly
+        * means C[x] either has x in a return position of a function, or not at
+        * all, which then gives us that (forall x. (A(x) u B(x))) == (forall x
+        * A(x)) u (forall x B(x)) where A(x) and B(x) represent the union
+        * branches of the type C
         *
         * Here, we only float quantification above completely covariant paths,
         * which includes function results returning functions, etc. I don't
         * really know why this works, but it is skolemizing in a smaller set of
         * cases compared to *any* covariant path (including contra * contra),
-        * yet still keeping functions in weak-prenex form, which the type of
-        * the result, Rho, records.
+        * yet still keeping functions in weak-prenex form, which the type of the
+        * result, Rho, records.
         *
         * So, I guess one argument is we want to skolemize the least we can to
         * make inference work, especially with function return types, and this
@@ -1227,21 +1227,20 @@ object Infer {
         * The paper we base the type inference on doesn't have a type system as
         * complex as bosatsu, so we have to generalize it.
         *
-        * Existentials don't float. C[exists x. D[x]] is the same type as
-        * exists x. C[D[x]] only when x is covariant in D
-        * (Type.occursOnlyCovariantly), and otherwise checking against the
-        * floated type would demand one witness where the type allows many:
-        * each call of a `Bool -> exists a. (a, a -> Int)` can hide its own
-        * type. So only the existentials at the top of t become metas, which
-        * the caller binds, and a nested one stays where it is to be checked
-        * there. The existential metas are made at existsLevel, the level of
-        * the scope that binds them, and a caller that gets any has to use them
-        * inside that scope (Deeper).
+        * Existentials don't float. C[exists x. D[x]] is the same type as exists x.
+        * C[D[x]] only when x is covariant in D (Type.occursOnlyCovariantly),
+        * and otherwise checking against the floated type would demand one
+        * witness where the type allows many: each call of a
+        * `Bool -> exists a. (a, a -> Int)` can hide its own type. So only the
+        * existentials at the top of t become metas, which the caller binds, and
+        * a nested one stays where it is to be checked there. The existential
+        * metas are made at existsLevel, the level of the scope that binds them,
+        * and a caller that gets any has to use them inside that scope (Deeper).
         *
         * A top level existential whose variable is covariant and only in the
-        * result of a function type moves into that result instead, which is
-        * the same type: `exists a. Bool -> a` is checked as
-        * `Bool -> exists a. a`, so each call can hide its own type.
+        * result of a function type moves into that result instead, which is the
+        * same type: `exists a. Bool -> a` is checked as `Bool -> exists a. a`,
+        * so each call can hide its own type.
         */
       def skolemize(
           t: Type,
@@ -1297,7 +1296,9 @@ object Infer {
             // we only substitute leaves, so ty0 is still Leaf | TyApply
             ty0 = Type.substituteLeafApplyVar(
               ty,
-              univ.map(_._1).iterator
+              univ
+                .map(_._1)
+                .iterator
                 .zip(sks1.iterator.map(Type.TyVar(_)))
                 .toMap[Type.Var, Type.Leaf]
             )
@@ -1406,9 +1407,9 @@ object Infer {
       * metas. skolemize makes inner for the foralls under the top level
       * existentials that metas stand for: in
       * `exists a. Option[forall b. (b -> a, a -> b)]` the witness for a is
-      * chosen once for every b, so it can't be b. Otherwise the term would
-      * only have the type forall b. exists a. ..., whose witness can depend
-      * on b, and could turn a String into an Int.
+      * chosen once for every b, so it can't be b. Otherwise the term would only
+      * have the type forall b. exists a. ..., whose witness can depend on b,
+      * and could turn a String into an Int.
       */
     private def checkWitnessesFree(
         metas: List[Type.TyMeta],
@@ -1488,21 +1489,19 @@ object Infer {
           }
       }
 
-    /** Unpack the outer existentials of t, the type of a match's
-      * scrutinee, so its patterns all see the same hidden types.
-      * destructures says whether any of the patterns looks inside the
-      * value. This gives the skolems for the hidden types, the type the
-      * patterns match, and the forall that was instantiated, if any. A
-      * forall over the existentials is instantiated first, and the other
-      * foralls are kept.
+    /** Unpack the outer existentials of t, the type of a match's scrutinee, so
+      * its patterns all see the same hidden types. destructures says whether
+      * any of the patterns looks inside the value. This gives the skolems for
+      * the hidden types, the type the patterns match, and the forall that was
+      * instantiated, if any. A forall over the existentials is instantiated
+      * first, and the other foralls are kept.
       *
       * The witnesses under a forall can depend on its variables: each use of
       * `hidden: forall r. exists b. Iso[r, b]` can hide its own Box[r]. So a
       * skolem names the hidden type of one instantiation. Keeping the forall
-      * over it, as `forall r. Iso[r, sk]`, would let a pattern bind one Iso
-      * for every r, which converts any type to any other. A field that
-      * mentions none of the hidden types can still keep it
-      * (polyFieldTypes).
+      * over it, as `forall r. Iso[r, sk]`, would let a pattern bind one Iso for
+      * every r, which converts any type to any other. A field that mentions
+      * none of the hidden types can still keep it (polyFieldTypes).
       */
     def unpackScrutinee(
         t: Type,
@@ -1524,11 +1523,10 @@ object Infer {
           skolemizeExists(other).map { case (skols, t1) => (skols, t1, None) }
       }
 
-    /** The quantifiers of a scrutinee of type `forall foralls. exists
-      * exists. in`, whose forall a match instantiated once to unpack the
-      * existentials (unpackScrutinee). A field of a constructor pattern
-      * that mentions none of the existentials keeps the forall
-      * (polyFieldTypes).
+    /** The quantifiers of a scrutinee of type `forall foralls. exists exists.
+      * in`, whose forall a match instantiated once to unpack the existentials
+      * (unpackScrutinee). A field of a constructor pattern that mentions none
+      * of the existentials keeps the forall (polyFieldTypes).
       */
     final case class ForAllOverExists(
         foralls: NonEmptyList[(Type.Var.Bound, Kind)],
@@ -1540,34 +1538,33 @@ object Infer {
     }
 
     /** For each field of a constructor pattern on a scrutinee
-      * `forall foralls. exists exists. in` (ufa), the field's type if it
-      * keeps the forall (Right), or else how a constructor pattern on the
-      * field sees it (Left): the field takes the match's one instantiation,
-      * and its own fields are looked at the same way, with the field's
-      * type as `in`.
+      * `forall foralls. exists exists. in` (ufa), the field's type if it keeps
+      * the forall (Right), or else how a constructor pattern on the field sees
+      * it (Left): the field takes the match's one instantiation, and its own
+      * fields are looked at the same way, with the field's type as `in`.
       *
       * Each field of the matched value is a value of its own. A field whose
       * type mentions no existential of ufa and no type parameter of the
       * constructor is the same value at every instantiation of the forall,
-      * since types are erased, so it has type `forall foralls. field`. This
-      * is what taking that field from its own instantiation of the scrutinee
-      * would give, so `case (v, f, id): (id(f(v)), id("s"))` checks for
-      * `forall r. exists b. (b, b -> Int, r -> r)`. The other fields can
-      * depend on the hidden types, which can depend on the forall: with
-      * `forall r. exists b. (b -> Int, Iso[r, b])`, keeping the forall on
-      * the Iso field would give one Iso for every r. Those fields share the
-      * one instantiation.
+      * since types are erased, so it has type `forall foralls. field`. This is
+      * what taking that field from its own instantiation of the scrutinee would
+      * give, so `case (v, f, id): (id(f(v)), id("s"))` checks for
+      * `forall r. exists b. (b, b -> Int, r -> r)`. The other fields can depend
+      * on the hidden types, which can depend on the forall: with
+      * `forall r. exists b. (b -> Int, Iso[r, b])`, keeping the forall on the
+      * Iso field would give one Iso for every r. Those fields share the one
+      * instantiation.
       *
       * This works field by field, not by pushing the forall into the data
       * type's arguments: with `struct S[x, y](f: x -> y)`, the type
       * `forall r. exists b. S[b, r]` must not become `exists b. S[b, forall
-      * r. r]`, since the hidden type can be r.
+      *   r. r]`, since the hidden type can be r.
       *
       * A field of a field is a value of its own too, so in
-      * `forall r. exists b. (b, (b -> Int, r -> r))` the `r -> r` inside
-      * the second field keeps the forall. A field that mentions a type
-      * parameter of the constructor isn't looked into: that hidden type
-      * isn't one of ufa's existentials.
+      * `forall r. exists b. (b, (b -> Int, r -> r))` the `r -> r` inside the
+      * second field keeps the forall. A field that mentions a type parameter of
+      * the constructor isn't looked into: that hidden type isn't one of ufa's
+      * existentials.
       */
     private def polyFieldTypes(
         consName: (PackageName, Constructor),
@@ -1629,8 +1626,8 @@ object Infer {
       }
 
     /** Unpack a value of type ex: give its hidden types rigid names, skolems
-      * for this one value (newUnpackSkolem), and put them in the type under
-      * the exists.
+      * for this one value (newUnpackSkolem), and put them in the type under the
+      * exists.
       */
     private def unpackExists(
         ex: Type.Exists
@@ -1687,7 +1684,9 @@ object Infer {
           else
             a1s.zip(a2s).map { case (a1, a2) =>
               val same =
-                env.normalizeAliasesDeep(a1).sameAs(env.normalizeAliasesDeep(a2))
+                env
+                  .normalizeAliasesDeep(a1)
+                  .sameAs(env.normalizeAliasesDeep(a2))
               if (same) a2 else a1
             }
         }
@@ -1742,7 +1741,14 @@ object Infer {
                     // before we instantiate t. Instantiating t first, as SPEC
                     // does, makes metas older than the skolems, and solving
                     // them to a skolem then fails the escape check.
-                    subsCheckAliasExpansion(t, sigma, rho, left, right, direction)
+                    subsCheckAliasExpansion(
+                      t,
+                      sigma,
+                      rho,
+                      left,
+                      right,
+                      direction
+                    )
                   case ex: Type.Exists =>
                     // A path of weak prenex form stops at an existential, so
                     // a forall can be under the one at rho's root, as in
@@ -1762,7 +1768,13 @@ object Infer {
                     // Rule SPEC
                     for {
                       faRho <- instantiate(t)
-                      coerce <- subsCheckRho2(faRho, rho, left, right, direction)
+                      coerce <- subsCheckRho2(
+                        faRho,
+                        rho,
+                        left,
+                        right,
+                        direction
+                      )
                     } yield coerce
                 }
               }
@@ -1840,131 +1852,140 @@ object Infer {
             }
           } else
             (t, rho) match {
-          case (ex: Type.Exists, rho2) =>
-            // Exists on the left: unpack the value, giving its hidden types
-            // rigid names (skolems), and continue. The skolems name the
-            // hidden types of this one value, so where the value is one of
-            // many, such as an item of a List or the result of each call,
-            // checkUnpackEscape keeps them from leaving.
-            unpackExists(ex).flatMap { case (_, in1) =>
-              subsCheckRho2(in1, rho2, left, right, direction)
+              case (ex: Type.Exists, rho2) =>
+                // Exists on the left: unpack the value, giving its hidden types
+                // rigid names (skolems), and continue. The skolems name the
+                // hidden types of this one value, so where the value is one of
+                // many, such as an item of a List or the result of each call,
+                // checkUnpackEscape keeps them from leaving.
+                unpackExists(ex).flatMap { case (_, in1) =>
+                  subsCheckRho2(in1, rho2, left, right, direction)
+                }
+              case (rho1, typeExists @ Type.Exists(vars, in)) =>
+                subsInstantiate(TypedExpr.Domain.RhoDom)(
+                  rho1,
+                  typeExists,
+                  left,
+                  right
+                ) match {
+                  case Some(inf) => inf
+                  case None      =>
+                    // Exists on the right: choose a witness via fresh existential
+                    // metas, in a scope of their own so unifying them with a meta
+                    // from outside solves them rather than the outside meta.
+                    Deeper(
+                      vars
+                        .traverse { case (_, k) => newExistential(k) }
+                        .flatMap { metas =>
+                          val env = vars.iterator
+                            .map(_._1)
+                            .zip(metas.iterator)
+                            .toMap[Type.Var, Type.Rho]
+                          val in1 = Type.substituteRhoVar(in, env)
+                          for {
+                            coerce <- subsCheckRho2(
+                              rho1,
+                              in1,
+                              left,
+                              right,
+                              direction
+                            )
+                            ks <- checkedKinds
+                          } yield TypedExpr
+                            .widenCoerceRho(coerce)
+                            .andThen(TypedExpr.coerceRho(typeExists, ks))
+                        }
+                    )
+                }
+              case (rho1, Type.Fun(a2, r2)) =>
+                // Rule FUN
+                unifyFnRho(a2.length, rho1, left, right, direction).flatMap {
+                  case (a1, r1) =>
+                    subsCheckFn(a1, r1, a2, r2, left, right, direction)
+                }
+              case (Type.Fun(a1, r1), rho2) =>
+                // Rule FUN
+                unifyFnRho(
+                  a1.length,
+                  rho2,
+                  right,
+                  left,
+                  direction.flip
+                ).flatMap { case (a2, r2) =>
+                  subsCheckFn(a1, r1, a2, r2, left, right, direction)
+                }
+              case (
+                    rho1: (Type.Leaf | Type.TyApply),
+                    ta @ Type.TyApply(l2, r2)
+                  ) =>
+                for {
+                  (kl, kr) <- validateKinds(ta, right)
+                  (l1, r1) <- unifyTyApp(rho1, kl, kr, left, right, direction)
+                  // Check from right to left
+                  _ <- subsCheckRho2(l1, l2, left, right, direction)
+                  _ <- subsCheckTyArg(
+                    kl.arg.variance,
+                    r1,
+                    r2,
+                    left,
+                    right,
+                    direction
+                  )
+                  ks <- checkedKinds
+                } yield TypedExpr.coerceRho(ta, ks)
+              case (ta @ Type.TyApply(l1, r1), rho2: Type.Leaf) =>
+                // here we know that rho2 != TyApply
+                for {
+                  (kl, kr) <- validateKinds(ta, left)
+                  // here we set the kinds of l2: kl and r2: k2
+                  // so the kinds definitely match
+                  (l2, r2) <- unifyTyApp(
+                    rho2,
+                    kl,
+                    kr,
+                    right,
+                    left,
+                    direction.flip
+                  )
+                  // Check from right to left
+                  _ <- subsCheckRho2(l1, l2, left, right, direction)
+                  // we know that l2 has kind kl
+                  _ <- subsCheckTyArg(
+                    kl.arg.variance,
+                    r1,
+                    r2,
+                    left,
+                    right,
+                    direction
+                  )
+                  ks <- checkedKinds
+                } yield TypedExpr.coerceRho(rho2, ks)
+              case (t1: Type.Leaf, t2: Type.Leaf) =>
+                // rule: MONO
+                for {
+                  _ <- unifyTau(
+                    Type.Tau(t1),
+                    Type.Tau(t2),
+                    left,
+                    right,
+                    direction
+                  )
+                  ck <- checkedKinds
+                } yield TypedExpr.coerceRho(
+                  t1,
+                  ck
+                ) // TODO this coerce seems right, since we have unified
             }
-          case (rho1, typeExists @ Type.Exists(vars, in)) =>
-            subsInstantiate(TypedExpr.Domain.RhoDom)(
-              rho1,
-              typeExists,
-              left,
-              right
-            ) match {
-              case Some(inf) => inf
-              case None      =>
-                // Exists on the right: choose a witness via fresh existential
-                // metas, in a scope of their own so unifying them with a meta
-                // from outside solves them rather than the outside meta.
-                Deeper(
-                  vars
-                    .traverse { case (_, k) => newExistential(k) }
-                    .flatMap { metas =>
-                      val env = vars.iterator
-                        .map(_._1)
-                        .zip(metas.iterator)
-                        .toMap[Type.Var, Type.Rho]
-                      val in1 = Type.substituteRhoVar(in, env)
-                      for {
-                        coerce <- subsCheckRho2(
-                          rho1,
-                          in1,
-                          left,
-                          right,
-                          direction
-                        )
-                        ks <- checkedKinds
-                      } yield TypedExpr
-                        .widenCoerceRho(coerce)
-                        .andThen(TypedExpr.coerceRho(typeExists, ks))
-                    }
-                )
-            }
-          case (rho1, Type.Fun(a2, r2)) =>
-            // Rule FUN
-            unifyFnRho(a2.length, rho1, left, right, direction).flatMap {
-              case (a1, r1) =>
-                subsCheckFn(a1, r1, a2, r2, left, right, direction)
-            }
-          case (Type.Fun(a1, r1), rho2) =>
-            // Rule FUN
-            unifyFnRho(
-              a1.length,
-              rho2,
-              right,
-              left,
-              direction.flip
-            ).flatMap { case (a2, r2) =>
-              subsCheckFn(a1, r1, a2, r2, left, right, direction)
-            }
-          case (rho1: (Type.Leaf | Type.TyApply), ta @ Type.TyApply(l2, r2)) =>
-            for {
-              (kl, kr) <- validateKinds(ta, right)
-              (l1, r1) <- unifyTyApp(rho1, kl, kr, left, right, direction)
-              // Check from right to left
-              _ <- subsCheckRho2(l1, l2, left, right, direction)
-              _ <- subsCheckTyArg(
-                kl.arg.variance,
-                r1,
-                r2,
-                left,
-                right,
-                direction
-              )
-              ks <- checkedKinds
-            } yield TypedExpr.coerceRho(ta, ks)
-          case (ta @ Type.TyApply(l1, r1), rho2: Type.Leaf) =>
-            // here we know that rho2 != TyApply
-            for {
-              (kl, kr) <- validateKinds(ta, left)
-              // here we set the kinds of l2: kl and r2: k2
-              // so the kinds definitely match
-              (l2, r2) <- unifyTyApp(
-                rho2,
-                kl,
-                kr,
-                right,
-                left,
-                direction.flip
-              )
-              // Check from right to left
-              _ <- subsCheckRho2(l1, l2, left, right, direction)
-              // we know that l2 has kind kl
-              _ <- subsCheckTyArg(
-                kl.arg.variance,
-                r1,
-                r2,
-                left,
-                right,
-                direction
-              )
-              ks <- checkedKinds
-            } yield TypedExpr.coerceRho(rho2, ks)
-          case (t1: Type.Leaf, t2: Type.Leaf) =>
-            // rule: MONO
-            for {
-              _ <- unifyTau(Type.Tau(t1), Type.Tau(t2), left, right, direction)
-              ck <- checkedKinds
-            } yield TypedExpr.coerceRho(
-              t1,
-              ck
-            ) // TODO this coerce seems right, since we have unified
-        }
         }
 
-    /** Check the arguments r1 and r2 of two applied types against each other
-      * by the variance of the argument.
+    /** Check the arguments r1 and r2 of two applied types against each other by
+      * the variance of the argument.
       *
       * A type constructor can hold many values of its argument, as a function
       * can return a different value from each call, so a hidden type that
       * comparing them unpacks names one of those values, and can't leave the
-      * comparison: List[exists a. (a, a -> Int)] is not
-      * exists a. List[(a, a -> Int)], since each item can hide its own type.
+      * comparison: List[exists a. (a, a -> Int)] is not exists a. List[(a, a ->
+      * Int)], since each item can hide its own type.
       */
     private def subsCheckTyArg(
         variance: Variance,
@@ -2107,14 +2128,14 @@ object Infer {
 
     /** Resolve the metas in a type that is to be the solution of a meta at
       * level. This is zonk, except that a meta from a scope deeper than level
-      * can't stay: the solution must not refer to it. An unsolved one is
-      * solved to a fresh ordinary meta at level, which lowers it out of its
-      * scope, so an existential meta gets the outer meta as its witness. A
-      * solved one is replaced by its solution, which zonk does not look past
-      * for an existential meta.
+      * can't stay: the solution must not refer to it. An unsolved one is solved
+      * to a fresh ordinary meta at level, which lowers it out of its scope, so
+      * an existential meta gets the outer meta as its witness. A solved one is
+      * replaced by its solution, which zonk does not look past for an
+      * existential meta.
       *
-      * A meta at level or shallower is only zonked: its solution can't refer
-      * to anything deeper than it.
+      * A meta at level or shallower is only zonked: its solution can't refer to
+      * anything deeper than it.
       */
     private def zonkToLevel(
         level: Int
@@ -2138,10 +2159,10 @@ object Infer {
     /** Solve the unbound meta ty1 to ty2.
       *
       * A meta's solution never refers to a meta from a deeper scope (see
-      * Type.Meta), so an outer meta never refers to the existential metas
-      * that a scope binds and checking can't let them escape. So between two
-      * metas the deeper one points at the other one, and a type ty1 is
-      * solved to has its deeper metas lowered to ty1's level first.
+      * Type.Meta), so an outer meta never refers to the existential metas that
+      * a scope binds and checking can't let them escape. So between two metas
+      * the deeper one points at the other one, and a type ty1 is solved to has
+      * its deeper metas lowered to ty1's level first.
       */
     def unifyUnboundVar(
         ty1: Type.TyMeta,
@@ -2350,11 +2371,9 @@ object Infer {
             // covariant in f, and type Wrap[a] = forall b. b -> a, would
             // otherwise solve ?f to Wrap. A tau that fails falls through to
             // NotUnifiable below.
-            case (meta @ Type.TyMeta(_), tau)
-                if env.isTauThroughAliases(tau) =>
+            case (meta @ Type.TyMeta(_), tau) if env.isTauThroughAliases(tau) =>
               unifyVar(meta, tau, r1, r2, direction)
-            case (tau, meta @ Type.TyMeta(_))
-                if env.isTauThroughAliases(tau) =>
+            case (tau, meta @ Type.TyMeta(_)) if env.isTauThroughAliases(tau) =>
               unifyVar(meta, tau, r2, r1, direction.flip)
             case (Type.Tau.TauApply(t1), Type.Tau.TauApply(t2)) =>
               validateKinds(t1.toTyApply, r1) &>
@@ -2420,16 +2439,15 @@ object Infer {
     def newExistential(kind: Kind): Infer[Type.TyMeta] =
       newMetaType0(kind, existential = true)
 
-    /** A skolem for a hidden type of a value unpacked from an existential,
-      * by a pattern match or by using the value where its body's type is
-      * expected. It names the hidden type of that one value, so it must not
-      * leave a place that can unpack a different value each time it runs, such
-      * as a function body (see checkUnpackEscape). This records that one was
-      * made.
+    /** A skolem for a hidden type of a value unpacked from an existential, by a
+      * pattern match or by using the value where its body's type is expected.
+      * It names the hidden type of that one value, so it must not leave a place
+      * that can unpack a different value each time it runs, such as a function
+      * body (see checkUnpackEscape). This records that one was made.
       *
       * from are the types of the value it is unpacked from, which can choose
-      * the hidden type by anything free in them, so the hidden type stands
-      * for those too (see freeTyVarsThroughUnpacks).
+      * the hidden type by anything free in them, so the hidden type stands for
+      * those too (see freeTyVarsThroughUnpacks).
       */
     def newUnpackSkolem(
         tv: Type.Var.Bound,
@@ -2479,16 +2497,16 @@ object Infer {
       * depend on any type free in that value's type. Using
       * `hidden: forall r. exists b. Iso[r, b]` at a skolem sk unpacks
       * `exists b. Iso[sk, b]`, whose hidden type can be Box[sk]. So a skolem
-      * escapes wherever such a hidden type does, though no type there names
-      * it.
+      * escapes wherever such a hidden type does, though no type there names it.
       *
       * The callers ask whether a skolem is in a type outside its scope, or in
       * the witness of an existential whose scope is outside it, and an
       * existential meta from outside can't have a witness that names a skolem
       * made inside. So this looks past existential metas, which zonk does not:
-      * with `w: exists b. Wrap[b]` for `struct Wrap[b](p: forall r. Iso[r, b])`,
-      * checking a Wrap's field solves b's existential meta, and solving it to
-      * the skolem for r makes the field one Iso for every r.
+      * with `w: exists b. Wrap[b]` for
+      * `struct Wrap[b](p: forall r. Iso[r, b])`, checking a Wrap's field solves
+      * b's existential meta, and solving it to the skolem for r makes the field
+      * one Iso for every r.
       */
     private def freeTyVarsThroughUnpacks(
         ts: List[Type]
@@ -2525,8 +2543,8 @@ object Infer {
       }
 
     /** Resolve every solved meta, existential ones too, without writing
-      * anything back. zonk does not look past an existential meta, but a
-      * hidden type that escapes into one has still escaped.
+      * anything back. zonk does not look past an existential meta, but a hidden
+      * type that escapes into one has still escaped.
       */
     private val zonkThroughAll: Type.Meta => Infer[Option[Type.Tau]] = {
       lazy val fn: Type.Meta => Infer[Option[Type.Tau]] = { m =>
@@ -2542,17 +2560,16 @@ object Infer {
       * unpacked existential (newUnpackSkolem) is free in a type outside: the
       * environment's types or outside(a).
       *
-      * fa is a place that can see more than one value, such as a function
-      * body or a type argument of a type constructor, and each value can be
-      * unpacked with a different hidden type. No one type outside can name
-      * all of them: in
-      * `def f(x: exists a. (a, a -> Int)): (fst(x), snd(x))` the result type
+      * fa is a place that can see more than one value, such as a function body
+      * or a type argument of a type constructor, and each value can be unpacked
+      * with a different hidden type. No one type outside can name all of them:
+      * in `def f(x: exists a. (a, a -> Int)): (fst(x), snd(x))` the result type
       * `(sk, sk -> Int)` would let a caller apply one call's function to
       * another call's value.
       *
       * Skolems are numbered from the same counter as everything else, so the
-      * ones made inside fa are those numbered from where it started. When
-      * fa unpacked nothing, nothing is scanned.
+      * ones made inside fa are those numbered from where it started. When fa
+      * unpacked nothing, nothing is scanned.
       */
     private def checkUnpackEscape[A](
         outside: A => List[Type],
@@ -2590,14 +2607,13 @@ object Infer {
         }
       } yield ()
 
-    /** Pack again, around an inferred function body te of type rho, the
-      * hidden types the body unpacked since start (newUnpackSkolem) that
-      * appear in its type but in none of paramTypes or the environment's
-      * types.
-      * Each call then returns a value of an existential type hiding the type
-      * of that call's value: `def f(x: exists a. (a, a -> Int)): [x]` gets
-      * `(exists a. (a, a -> Int)) -> exists b. List[(b, b -> Int)]`.
-      * Hidden types that do appear outside are left for checkUnpackEscape.
+    /** Pack again, around an inferred function body te of type rho, the hidden
+      * types the body unpacked since start (newUnpackSkolem) that appear in its
+      * type but in none of paramTypes or the environment's types. Each call
+      * then returns a value of an existential type hiding the type of that
+      * call's value: `def f(x: exists a. (a, a -> Int)): [x]` gets
+      * `(exists a. (a, a -> Int)) -> exists b. List[(b, b -> Int)]`. Hidden
+      * types that do appear outside are left for checkUnpackEscape.
       */
     private def repackUnpacked[A](
         start: Long,
@@ -2620,12 +2636,15 @@ object Infer {
               // only the ones in the body's type, and not a constructor's
               // own type parameter a pattern bound: its binder would have to
               // be at the match
-              inner = Type.freeTyVars(bodyType :: Nil).collect {
-                case sk @ Type.Var.Skolem(_, _, true, id)
-                    if (id >= start) && !outsideVars(sk) &&
-                      !unpacks.patternBound(id) =>
-                  sk
-              }.distinct
+              inner = Type
+                .freeTyVars(bodyType :: Nil)
+                .collect {
+                  case sk @ Type.Var.Skolem(_, _, true, id)
+                      if (id >= start) && !outsideVars(sk) &&
+                        !unpacks.patternBound(id) =>
+                    sk
+                }
+                .distinct
               res <- NonEmptyList.fromList(inner) match {
                 case None      => pure((zte, rho))
                 case Some(nel) =>
@@ -2693,13 +2712,13 @@ object Infer {
       * skolems escaped into declared or envTpes.
       *
       * The escape check sees only the metas fn solved before its Infer
-      * returned, so fn returns a pure coercion: it can't put off inference
-      * work until the coercion is applied. checkSigma has to check a term
-      * before the escape check, so it runs it itself.
+      * returned, so fn returns a pure coercion: it can't put off inference work
+      * until the coercion is applied. checkSigma has to check a term before the
+      * escape check, so it runs it itself.
       *
       * The existential metas of declared get a scope of their own (see
-      * Type.Meta), so they can't escape: unifying one with a meta from
-      * outside solves it to that meta.
+      * Type.Meta), so they can't escape: unifying one with a meta from outside
+      * solves it to that meta.
       */
     def subsUpper(
         declared: Type,
@@ -2732,46 +2751,46 @@ object Infer {
         declared: dom.TypeKind,
         left: Region,
         right: Region
-    ): Option[Infer[dom.Co]] =
-      {
-        val (fromForalls, fromT) = Type.liftUniversals(inferred)
-        val fromVars = fromForalls.toMap
+    ): Option[Infer[dom.Co]] = {
+      val (fromForalls, fromT) = Type.liftUniversals(inferred)
+      val fromVars = fromForalls.toMap
 
-        val (toExists, toT) = Type.liftExistentials(declared)
-        val toVars = toExists.toMap
-        val toForalls = Type.forallList(toT).toMap
+      val (toExists, toT) = Type.liftExistentials(declared)
+      val toVars = toExists.toMap
+      val toForalls = Type.forallList(toT).toMap
 
-        if (fromVars.isEmpty && toVars.isEmpty) None
-        else {
-          Type
-            .instantiate(fromVars, fromT, toVars, toT, Map.empty)
-            .map { instantiation =>
-              val validFromKinds =
-                validateSubs(
-                  instantiation.subs.toList,
-                  left,
-                  right,
-                  toVars ++ toForalls
-                )
-              val validToKinds =
-                validateSubs(instantiation.toSubs.toList, right, left, fromVars)
-
-              val quantifierEvidence = quantifierEvidenceFromInstantiation(
-                sourceAtSolve = inferred,
-                targetAtSolve = declared,
-                instantiation = instantiation
+      if (fromVars.isEmpty && toVars.isEmpty) None
+      else {
+        Type
+          .instantiate(fromVars, fromT, toVars, toT, Map.empty)
+          .map { instantiation =>
+            val validFromKinds =
+              validateSubs(
+                instantiation.subs.toList,
+                left,
+                right,
+                toVars ++ toForalls
               )
+            val validToKinds =
+              validateSubs(instantiation.toSubs.toList, right, left, fromVars)
 
-              validFromKinds.parProductR(validToKinds)
-                .as {
-                  new FunctionK[TypedExpr, dom.ExprKind] {
-                    def apply[A](te: TypedExpr[A]): dom.ExprKind[A] =
-                      dom.Annotation(te, declared, quantifierEvidence)
-                  }
+            val quantifierEvidence = quantifierEvidenceFromInstantiation(
+              sourceAtSolve = inferred,
+              targetAtSolve = declared,
+              instantiation = instantiation
+            )
+
+            validFromKinds
+              .parProductR(validToKinds)
+              .as {
+                new FunctionK[TypedExpr, dom.ExprKind] {
+                  def apply[A](te: TypedExpr[A]): dom.ExprKind[A] =
+                    dom.Annotation(te, declared, quantifierEvidence)
                 }
-            }
-        }
+              }
+          }
       }
+    }
     // note, this is identical to subsCheckRho when declared is a Rho type
     def subsCheck(
         inferred: Type,
@@ -2853,18 +2872,17 @@ object Infer {
         .map(_.to(SortedMap))
 
     /** Merge per-branch solutions of an existential meta during `match`
-      * checking. If the branches' witnesses unify, m gets that one.
-      * Otherwise m gets a fresh existential skolem to represent "some
-      * witness": each time the match runs it gives the value of one branch,
-      * so m hides the type of whichever branch ran.
+      * checking. If the branches' witnesses unify, m gets that one. Otherwise m
+      * gets a fresh existential skolem to represent "some witness": each time
+      * the match runs it gives the value of one branch, so m hides the type of
+      * whichever branch ran.
       *
       * That is sound only where the match runs once for each value of m's
-      * existential. If m's scope contains a function whose body has the
-      * match, each call can run another branch, and one hidden type can't
-      * stand for all of them: with `exists a. Bool -> (a, a -> Int)` a caller
-      * could apply one call's function to another call's value. So the
-      * skolem is an unpack skolem, which checkUnpackEscape keeps from leaving
-      * such a function body.
+      * existential. If m's scope contains a function whose body has the match,
+      * each call can run another branch, and one hidden type can't stand for
+      * all of them: with `exists a. Bool -> (a, a -> Int)` a caller could apply
+      * one call's function to another call's value. So the skolem is an unpack
+      * skolem, which checkUnpackEscape keeps from leaving such a function body.
       */
     def unifyExistential(
         m: Type.Meta,
@@ -2993,7 +3011,7 @@ object Infer {
 
         if (
           hasMetaInSnapshots || hasMetaInSolutions ||
-            hasFreeTyVarInSnapshots || hasFreeTyVarInSolutions
+          hasFreeTyVarInSnapshots || hasFreeTyVarInSolutions
         ) None
         else
           Some(
@@ -3052,9 +3070,9 @@ object Infer {
       Type.forallList(tpe).nonEmpty || Type.existList(tpe).nonEmpty
 
     /** The parameter types of a function of type fnType, applied to arity
-      * arguments, and the instantiation that makes its result type tpe
-      * exactly (Type.instantiate), if that solves each of its type
-      * parameters. This is how checkApplyDom instantiates the function.
+      * arguments, and the instantiation that makes its result type tpe exactly
+      * (Type.instantiate), if that solves each of its type parameters. This is
+      * how checkApplyDom instantiates the function.
       */
     private def instantiateFromResult(
         fnType: Type,
@@ -3225,43 +3243,41 @@ object Infer {
 
     /** Type an application whose function and arguments are all simple
       * (maybeSimple) by matching the function's parameter types against the
-      * argument types exactly (Type.instantiate), and trust the
-      * instantiation that gives: the arguments are not checked against it.
-      * An argument with a forall at its root is matched by its body, and the
-      * application is generalized over the forall's binders
-      * (TypedExpr.liftQuantification).
+      * argument types exactly (Type.instantiate), and trust the instantiation
+      * that gives: the arguments are not checked against it. An argument with a
+      * forall at its root is matched by its body, and the application is
+      * generalized over the forall's binders (TypedExpr.liftQuantification).
       *
-      * In the terms of Quick Look (Serrano, Hage, Peyton Jones and
-      * Vytiniotis, "A Quick Look at Impredicativity", ICFP 2020,
+      * In the terms of Quick Look (Serrano, Hage, Peyton Jones and Vytiniotis,
+      * "A Quick Look at Impredicativity", ICFP 2020,
       * https://doi.org/10.1145/3408971; see quickLookApply), this is the case
-      * where the guesses come from every place of every parameter type, a
-      * bare type parameter included, they determine every type parameter,
-      * and each argument's type is exactly its instantiated parameter type.
-      * Checking the arguments would then only confirm the match, so this
-      * skips it. For the same reason it can commit to a forall that only
-      * bounds a type parameter from below, as t := forall a. a -> a in
-      * first(ids), which quickLookApply won't: no other argument is left for
-      * that type to be too small for.
+      * where the guesses come from every place of every parameter type, a bare
+      * type parameter included, they determine every type parameter, and each
+      * argument's type is exactly its instantiated parameter type. Checking the
+      * arguments would then only confirm the match, so this skips it. For the
+      * same reason it can commit to a forall that only bounds a type parameter
+      * from below, as t := forall a. a -> a in first(ids), which quickLookApply
+      * won't: no other argument is left for that type to be too small for.
       *
-      * The cost of skipping the check is that soundness rests on the
-      * matcher, where #2558 found four holes. An exact match also needs every
-      * argument to be simple and every type to match as written, and it can't
-      * unpack an argument's existential, so an argument with one at its root
-      * turns it off. quickLookApply, which runs next, covers those cases by
-      * checking. It could cover this one too, with Type.instantiate as one
-      * more source of guesses, at the cost of checking the arguments.
+      * The cost of skipping the check is that soundness rests on the matcher,
+      * where #2558 found four holes. An exact match also needs every argument
+      * to be simple and every type to match as written, and it can't unpack an
+      * argument's existential, so an argument with one at its root turns it
+      * off. quickLookApply, which runs next, covers those cases by checking. It
+      * could cover this one too, with Type.instantiate as one more source of
+      * guesses, at the cost of checking the arguments.
       *
-      * When a quick look at the arguments would commit, this declines before
-      * it checks anything, and leaves the application to the quick look,
-      * which commits then too (see quickLookPlan), or to checkApplyDom when
-      * that makes the same guesses (see quickLookOrElse), and either checks
-      * each argument once. Otherwise an annotated argument would be checked
-      * here, dropped when the match fails, and checked again. An
-      * annotated application is also looked at here twice, from its
-      * annotation and again from checkApply, so a nest of them, as in
-      * use(ie, (use(ie, (p: E)): E)), would take time exponential in its
-      * depth. With every argument simple, as the match needs, a quick look
-      * at depth 0 reads the same types as one at any depth.
+      * When a quick look at the arguments would commit, this declines before it
+      * checks anything, and leaves the application to the quick look, which
+      * commits then too (see quickLookPlan), or to checkApplyDom when that
+      * makes the same guesses (see quickLookOrElse), and either checks each
+      * argument once. Otherwise an annotated argument would be checked here,
+      * dropped when the match fails, and checked again. An annotated
+      * application is also looked at here twice, from its annotation and again
+      * from checkApply, so a nest of them, as in use(ie, (use(ie, (p: E)): E)),
+      * would take time exponential in its depth. With every argument simple, as
+      * the match needs, a quick look at depth 0 reads the same types as one at
+      * any depth.
       */
     def applyViaInst[A: HasRegion](
         fn: Expr[A],
@@ -3292,7 +3308,9 @@ object Infer {
                   // outside of the function application
                   // We have to lift *before* substitution
                   val noshadows =
-                    Type.freeBoundTyVars(resT :: appliedArgTypes0.toList).toSet ++
+                    Type
+                      .freeBoundTyVars(resT :: appliedArgTypes0.toList)
+                      .toSet ++
                       us.iterator.map(_._1)
                   val (optQ, appliedArgs) =
                     TypedExpr.liftQuantification(appliedArgsTE, noshadows)
@@ -3349,11 +3367,12 @@ object Infer {
                       val fnType0 = Type.Fun(appliedArgTypes, resT)
                       val fnType1 = Type.substituteVar(fnType0, subMap)
                       val resType = Type.substituteVar(resT, subMap)
-                      val quantifierEvidence = quantifierEvidenceFromInstantiation(
-                        sourceAtSolve = fnTe.getType,
-                        targetAtSolve = fnType1,
-                        instantiation = instantiation
-                      )
+                      val quantifierEvidence =
+                        quantifierEvidenceFromInstantiation(
+                          sourceAtSolve = fnTe.getType,
+                          targetAtSolve = fnType1,
+                          instantiation = instantiation
+                        )
 
                       val resTe = TypedExpr.App(
                         TypedExpr.Annotation(
@@ -3387,41 +3406,39 @@ object Infer {
         }
       }.flatSequence
 
-    /** A guess a quick look makes for a type parameter of a function, from
-      * one place where it occurs in the function's type (see
-      * quickLookApply).
+    /** A guess a quick look makes for a type parameter of a function, from one
+      * place where it occurs in the function's type (see quickLookApply).
       *
-      * tpe is the type at the same place in the type of the argument, or in
-      * the type the result is checked against. variance is that of the
-      * place in the constraint the argument or result puts on the
-      * parameter: the argument's type is a subtype of its parameter type,
-      * and the result type is a subtype of the expected type. So a
-      * Covariant guess is a lower bound, as List[t] against an argument of
-      * type List[S] allows any supertype of S, a Contravariant guess is an
-      * upper bound, and an Invariant one is the only choice.
+      * tpe is the type at the same place in the type of the argument, or in the
+      * type the result is checked against. variance is that of the place in the
+      * constraint the argument or result puts on the parameter: the argument's
+      * type is a subtype of its parameter type, and the result type is a
+      * subtype of the expected type. So a Covariant guess is a lower bound, as
+      * List[t] against an argument of type List[S] allows any supertype of S, a
+      * Contravariant guess is an upper bound, and an Invariant one is the only
+      * choice.
       */
-    private final case class QuickLookGuess(
+    final private case class QuickLookGuess(
         param: Type.Var.Bound,
         tpe: Type,
         variance: Variance
     )
 
-    /** What a quick look at an application finds: the type parameters of
-      * the function, its argument and result types, and the guesses for its
-      * type parameters worth committing to.
+    /** What a quick look at an application finds: the type parameters of the
+      * function, its argument and result types, and the guesses for its type
+      * parameters worth committing to.
       */
-    private final case class QuickLookPlan(
+    final private case class QuickLookPlan(
         params: List[(Type.Var.Bound, Kind)],
         argTypes: NonEmptyList[Type],
         result: Type,
         solved: SortedMap[Type.Var.Bound, (Kind, Type)]
     )
 
-    /** How deep a quick look goes into nested applications and lambdas.
-      * Each of them is looked at by at most this many of the applications
-      * and lambdas around it, so a long list literal, a chain of
-      * NonEmptyList applications, costs linear time, and the recursion
-      * stays shallow.
+    /** How deep a quick look goes into nested applications and lambdas. Each of
+      * them is looked at by at most this many of the applications and lambdas
+      * around it, so a long list literal, a chain of NonEmptyList applications,
+      * costs linear time, and the recursion stays shallow.
       */
     private val quickLookDepth = 8
 
@@ -3430,17 +3447,17 @@ object Infer {
       * QuickLookGuess). variance is that of paramType's place.
       *
       * The alias at the head of each side is expanded at each step. The walk
-      * stops at a quantifier on either side, so a guess never names one of
-      * its binders, and where the two sides differ, which the check then
-      * reports. A place under a phantom type argument tells nothing, and
-      * neither does a type with a meta: unification solves the parameter as
-      * it does in the general path.
+      * stops at a quantifier on either side, so a guess never names one of its
+      * binders, and where the two sides differ, which the check then reports. A
+      * place under a phantom type argument tells nothing, and neither does a
+      * type with a meta: unification solves the parameter as it does in the
+      * general path.
       *
       * The walk also stops at a place of paramType with no type parameter,
-      * which gives no guess. Expanding the alias at the head of each side
-      * at each step could take time exponential in their sizes there: with
-      * `type P2[a] = (a, a)`, `type P4[a] = P2[P2[a]]`, and so on,
-      * `P64[Int]` has 2^32 leaves.
+      * which gives no guess. Expanding the alias at the head of each side at
+      * each step could take time exponential in their sizes there: with
+      * `type P2[a] = (a, a)`, `type P4[a] = P2[P2[a]]`, and so on, `P64[Int]`
+      * has 2^32 leaves.
       */
     private def quickLookGuesses(
         env: Env,
@@ -3481,11 +3498,10 @@ object Infer {
           }
       }
 
-    /** The type a quick look reads off term without checking it: the type
-      * of a literal or a name, the type an annotation gives, the type an
-      * application is guessed to have, or that of a lambda whose parameters
-      * are all annotated, looking at most depth applications and lambdas
-      * deep.
+    /** The type a quick look reads off term without checking it: the type of a
+      * literal or a name, the type an annotation gives, the type an application
+      * is guessed to have, or that of a lambda whose parameters are all
+      * annotated, looking at most depth applications and lambdas deep.
       */
     private def quickLookType[A](
         env: Env,
@@ -3506,7 +3522,9 @@ object Infer {
               .toMap[Type.Var, Type]
             val res = Type.substituteVar(plan.result, subMap)
             val unsolved =
-              plan.params.iterator.map(_._1).filterNot(plan.solved.contains)
+              plan.params.iterator
+                .map(_._1)
+                .filterNot(plan.solved.contains)
                 .toSet
             if (Type.freeBoundTyVars(res :: Nil).exists(unsolved)) None
             else Some(res)
@@ -3526,13 +3544,13 @@ object Infer {
         case _ => None
       }
 
-    /** True if gs, guesses for one variable that agree up to aliases, are
-      * worth committing to without an exists in them: a meta can't hold one
-      * of them (Env.metaCanHold), and they are not all lower bounds, or one
-      * is a lower bound with a type no meta can hold at an invariant place
-      * and no quantifier elsewhere (Env.polytypeOnlyAtInvariantPlaces).
-      * Solving the variable as a meta can fail then, where the quick look's
-      * check does not (see quickLookPlan).
+    /** True if gs, guesses for one variable that agree up to aliases, are worth
+      * committing to without an exists in them: a meta can't hold one of them
+      * (Env.metaCanHold), and they are not all lower bounds, or one is a lower
+      * bound with a type no meta can hold at an invariant place and no
+      * quantifier elsewhere (Env.polytypeOnlyAtInvariantPlaces). Solving the
+      * variable as a meta can fail then, where the quick look's check does not
+      * (see quickLookPlan).
       */
     private def worthCommitting(env: Env, gs: List[QuickLookGuess]): Boolean =
       gs.exists(g => !env.metaCanHold(g.tpe)) &&
@@ -3542,40 +3560,39 @@ object Infer {
         }
 
     /** Look at an application of fn, which a quick look reads the type of
-      * (quickLookType), to args, whose result is checked against expected,
-      * if that is known (see quickLookApply).
+      * (quickLookType), to args, whose result is checked against expected, if
+      * that is known (see quickLookApply).
       *
-      * A guess is worth committing to when the guesses for its type
-      * parameter agree, up to aliases, and the guess has an exists, or a
-      * meta can't hold one of them (Env.metaCanHold) and they are not all
-      * lower bounds (worthCommitting). The general path would solve the parameter as a meta,
+      * A guess is worth committing to when the guesses for its type parameter
+      * agree, up to aliases, and the guess has an exists, or a meta can't hold
+      * one of them (Env.metaCanHold) and they are not all lower bounds
+      * (worthCommitting). The general path would solve the parameter as a meta,
       * and fail where such a guess is the only choice, as Wrap is for f in
-      * InvF[f] against InvF[Wrap], with `type Wrap[a] = forall b. b -> a`.
-      * That includes a guess that names a quantifier only in an argument an
-      * alias drops: with `type Const[a] = Int`, a meta can't hold
-      * List[Const[Poly]], though it is List[Int]. A lower bound with a
-      * forall can be too small for the other arguments: in cons(inc, ids),
-      * with inc: Int -> Int and ids: List[forall a. a -> a], committing to
-      * t := forall a. a -> a would reject inc, and the general path finds
-      * t := Int -> Int. But a lower bound with a type no meta can hold at
-      * an invariant place, as Inv[Int -> Poly] has, has no supertype a meta
-      * can hold, so the general path finds no solution, and the guess is
-      * worth it, if it has no quantifier elsewhere, which would make the
-      * check take longer (see Env.polytypeOnlyAtInvariantPlaces). A lower
-      * bound with an exists is fine, since packing makes the exists a
-      * supertype of each of its instances.
+      * InvF[f] against InvF[Wrap], with `type Wrap[a] = forall b. b -> a`. That
+      * includes a guess that names a quantifier only in an argument an alias
+      * drops: with `type Const[a] = Int`, a meta can't hold List[Const[Poly]],
+      * though it is List[Int]. A lower bound with a forall can be too small for
+      * the other arguments: in cons(inc, ids), with inc: Int -> Int and ids:
+      * List[forall a. a -> a], committing to t := forall a. a -> a would reject
+      * inc, and the general path finds t := Int -> Int. But a lower bound with
+      * a type no meta can hold at an invariant place, as Inv[Int -> Poly] has,
+      * has no supertype a meta can hold, so the general path finds no solution,
+      * and the guess is worth it, if it has no quantifier elsewhere, which
+      * would make the check take longer (see
+      * Env.polytypeOnlyAtInvariantPlaces). A lower bound with an exists is
+      * fine, since packing makes the exists a supertype of each of its
+      * instances.
       *
       * The guesses come from three sources, in order: places under a type
       * constructor in the parameter types, the arguments of bare type
       * parameters, and expected. The first source with a guess for a type
-      * parameter decides it, and a guess from a later one only counts when
-      * it agrees, and otherwise is dropped, since its argument, or the
-      * result, is checked against the guess anyway. With
-      * es: List[exists a. (a, a -> Int)], (first(es): Option[exists a. a])
-      * commits to t := exists a. (a, a -> Int). So a guess from a bare type
-      * parameter never stops a commit the other arguments make, and a quick
-      * look that commits from the arguments alone commits with expected
-      * too, which applyViaInst relies on.
+      * parameter decides it, and a guess from a later one only counts when it
+      * agrees, and otherwise is dropped, since its argument, or the result, is
+      * checked against the guess anyway. With es: List[exists a. (a, a ->
+      * Int)], (first(es): Option[exists a. a]) commits to t := exists a. (a, a
+      * -> Int). So a guess from a bare type parameter never stops a commit the
+      * other arguments make, and a quick look that commits from the arguments
+      * alone commits with expected too, which applyViaInst relies on.
       */
     private def quickLookPlan[A](
         env: Env,
@@ -3594,8 +3611,7 @@ object Infer {
             None
         }
         .collect {
-          case (params, argTypes, result)
-              if argTypes.length == args.length =>
+          case (params, argTypes, result) if argTypes.length == args.length =>
             val paramSet = params.iterator.map(_._1).toSet
             val (bareArgs, otherArgs) =
               argTypes.toList.zip(args.toList).partition {
@@ -3688,12 +3704,12 @@ object Infer {
             )
         }
 
-    /** True if checkApplyDom, checking the application of fn to arity
-      * arguments against rho, would solve the type parameters to plan's
-      * guesses: plan guesses each of them, and matching the result type with
-      * rho exactly (instantiateFromResult) gives the same types. It then
-      * checks each argument against the same type as the quick look. fn
-      * must be a name, whose type checkApplyDom reads as the quick look does.
+    /** True if checkApplyDom, checking the application of fn to arity arguments
+      * against rho, would solve the type parameters to plan's guesses: plan
+      * guesses each of them, and matching the result type with rho exactly
+      * (instantiateFromResult) gives the same types. It then checks each
+      * argument against the same type as the quick look. fn must be a name,
+      * whose type checkApplyDom reads as the quick look does.
       */
     private def sameAsResultMatch[A](
         env: Env,
@@ -3716,44 +3732,43 @@ object Infer {
           false
       }
 
-    /** Check an application by a quick look, as in Serrano, Hage, Peyton
-      * Jones and Vytiniotis, "A Quick Look at Impredicativity", ICFP 2020
+    /** Check an application by a quick look, as in Serrano, Hage, Peyton Jones
+      * and Vytiniotis, "A Quick Look at Impredicativity", ICFP 2020
       * (https://doi.org/10.1145/3408971, also at
       * https://www.microsoft.com/en-us/research/publication/a-quick-look-at-impredicativity/):
-      * guess the function's type parameters from the types of the arguments
-      * and the type the result is checked against, then check each argument
-      * against its parameter type with the guesses substituted. #2575
-      * describes how this adapts the paper to Bosatsu, whose type
-      * constructors have variances and whose types can have existentials.
+      * guess the function's type parameters from the types of the arguments and
+      * the type the result is checked against, then check each argument against
+      * its parameter type with the guesses substituted. #2575 describes how
+      * this adapts the paper to Bosatsu, whose type constructors have variances
+      * and whose types can have existentials.
       *
       * applyViaInst runs first and covers the case where the argument types
       * match the parameter types exactly, which needs no check (see there).
       *
-      * This is how an application instantiates a type parameter to a type
-      * with a forall or an exists when applyViaInst can't match its type
-      * exactly: a meta only holds a tau. So with
-      * es: List[exists a. (a, a -> Int)], cons(p, es) gives
-      * t := exists a. (a, a -> Int), and checking p against that packs it.
+      * This is how an application instantiates a type parameter to a type with
+      * a forall or an exists when applyViaInst can't match its type exactly: a
+      * meta only holds a tau. So with es: List[exists a. (a, a -> Int)],
+      * cons(p, es) gives t := exists a. (a, a -> Int), and checking p against
+      * that packs it.
       *
       * Only guesses that name a quantifier are worth it (see quickLookPlan),
-      * and they come from places under a type constructor in a parameter
-      * type, which say what the type parameter is, or from the argument of a
-      * bare type parameter, when no type a meta can hold is a supertype of
-      * its type. The guesses are all made before
-      * anything is checked, so what is left is solved through metas, which
-      * hold taus, whose subsumption is equality. That keeps the answer
-      * independent of the order of the arguments: use(ie, p) and
-      * use2(p, ie), with the two parameters swapped, check the same way.
+      * and they come from places under a type constructor in a parameter type,
+      * which say what the type parameter is, or from the argument of a bare
+      * type parameter, when no type a meta can hold is a supertype of its type.
+      * The guesses are all made before anything is checked, so what is left is
+      * solved through metas, which hold taus, whose subsumption is equality.
+      * That keeps the answer independent of the order of the arguments: use(ie,
+      * p) and use2(p, ie), with the two parameters swapped, check the same way.
       *
-      * The checker decides, so a guess only picks an instantiation, and a
-      * wrong one makes the check fail. A guess is a part of an argument's
-      * type reached without passing a binder, so it is well scoped, and
-      * validateSubs checks its kind.
+      * The checker decides, so a guess only picks an instantiation, and a wrong
+      * one makes the check fail. A guess is a part of an argument's type
+      * reached without passing a binder, so it is well scoped, and validateSubs
+      * checks its kind.
       *
-      * This gives None, without changing any state, when there is nothing
-      * worth committing to, or when checkApplyDom would commit to the same
-      * guesses (see quickLookOrElse), and otherwise the checked application,
-      * failing if the check fails.
+      * This gives None, without changing any state, when there is nothing worth
+      * committing to, or when checkApplyDom would commit to the same guesses
+      * (see quickLookOrElse), and otherwise the checked application, failing if
+      * the check fails.
       */
     def quickLookApply[A: HasRegion](
         fn: Expr[A],
@@ -3778,37 +3793,36 @@ object Infer {
           }
       }
 
-    /** Check an application by a quick look (quickLookApply) and coerce it
-      * with coerce, or run general when there is nothing to commit to.
+    /** Check an application by a quick look (quickLookApply) and coerce it with
+      * coerce, or run general when there is nothing to commit to.
       *
-      * When the check fails, the guesses may be wrong where the general
-      * path's are right: an upper bound with an exists can be too big for
-      * another argument, which needs one of its instances. So we undo the
-      * check and run general. That checks the arguments again, so with a
-      * fallback at each level, a nest of applications whose checks fail
-      * would take time that doubles with each level. So a quick look can only
-      * fall back outside any retry (see RetryScope), which makes the time at
-      * most quadratic in the depth of the nest. The cost is that in a retry,
-      * an application whose guess is wrong where the general path's would be
-      * right is rejected.
+      * When the check fails, the guesses may be wrong where the general path's
+      * are right: an upper bound with an exists can be too big for another
+      * argument, which needs one of its instances. So we undo the check and run
+      * general. That checks the arguments again, so with a fallback at each
+      * level, a nest of applications whose checks fail would take time that
+      * doubles with each level. So a quick look can only fall back outside any
+      * retry (see RetryScope), which makes the time at most quadratic in the
+      * depth of the nest. The cost is that in a retry, an application whose
+      * guess is wrong where the general path's would be right is rejected.
       *
       * Only a quick look that committed can fail: when there is nothing to
-      * commit to, quickLookApply gives None and general runs once, outside
-      * the recovery.
+      * commit to, quickLookApply gives None and general runs once, outside the
+      * recovery.
       *
-      * When expected is known, general is checkApplyRho against it, whose
-      * fast path (checkApplyDom) matches the function's result type with
-      * expected exactly. When that solves each type parameter to the quick
-      * look's guess (sameAsResultMatch), the two check the arguments against
-      * the same types, so the fallback would repeat the checks that failed,
-      * in a retry, where they can only fail again. So quickLookApply gives
-      * None then too, and general runs once. Each level of a list literal
-      * checked against a list type is such an application. Otherwise a
-      * failing item near the end of [ip, ..., ip, "s"], checked against
-      * List[Inv[Int -> Poly]], would make each level check the rest of the
-      * list again. Even a list that checks would nest a recovery at each
-      * level, whose state each read of a ref can walk down
-      * (RefSpace.State.Fork), which also takes time quadratic in its length.
+      * When expected is known, general is checkApplyRho against it, whose fast
+      * path (checkApplyDom) matches the function's result type with expected
+      * exactly. When that solves each type parameter to the quick look's guess
+      * (sameAsResultMatch), the two check the arguments against the same types,
+      * so the fallback would repeat the checks that failed, in a retry, where
+      * they can only fail again. So quickLookApply gives None then too, and
+      * general runs once. Each level of a list literal checked against a list
+      * type is such an application. Otherwise a failing item near the end of
+      * [ip, ..., ip, "s"], checked against List[Inv[Int -> Poly]], would make
+      * each level check the rest of the list again. Even a list that checks
+      * would nest a recovery at each level, whose state each read of a ref can
+      * walk down (RefSpace.State.Fork), which also takes time quadratic in its
+      * length.
       */
     private def quickLookOrElse[A: HasRegion, B](
         fn: Expr[A],
@@ -3852,9 +3866,9 @@ object Infer {
 
       for {
         metas <- unsolvedMetas
-        subMap = plan.solved.iterator
-          .map { case (b, (_, t)) => (b: Type.Var, t) }
-          .toMap ++ metas
+        subMap = plan.solved.iterator.map { case (b, (_, t)) =>
+          (b: Type.Var, t)
+        }.toMap ++ metas
         argTypes = plan.argTypes.map(Type.substituteVar(_, subMap))
         resT = Type.substituteVar(plan.result, subMap)
         argsTE <- validKinds.parProductR {
@@ -3893,8 +3907,7 @@ object Infer {
       * This only uses expect.instSigma, so check mode need not hold a rho in
       * weak prenex form: checkApply checks against an annotation it does not
       * skolemize, whose function result can still have a forall, which
-      * subsCheckFn handles, or be an alias of one, which subsCheckRho
-      * handles.
+      * subsCheckFn handles, or be an alias of one, which subsCheckRho handles.
       */
     def applyRhoExpect[R[_], A: HasRegion](
         fn: Expr[A],
@@ -3963,8 +3976,8 @@ object Infer {
 
     /** Check term against, or infer, a rho type, as expect says.
       *
-      * In check mode the rho is in weak prenex form, which the lambda and
-      * match cases rely on.
+      * In check mode the rho is in weak prenex form, which the lambda and match
+      * cases rely on.
       */
     def typeCheckRho[R[_], A: HasRegion](
         term: Expr[A],
@@ -4067,34 +4080,36 @@ object Infer {
             checkUnpackEscape[Expected.Inferred[A]](
               res => res._1.getType :: Nil,
               lambdaRegion
-            )(for {
-              nameVarsT <- args.parTraverse {
-                case (n, Some(tpe)) =>
-                  // The environment can hold sigma types; instantiation happens
-                  // at use sites (instSigma), so we keep the annotation as-is.
-                  pure((n, tpe))
-                case (n, None) =>
-                  // all functions args of kind type
-                  newMeta.map((n, _))
-              }
-              start <- GetEnv.flatMap(env => lift(env.uniq.get))
-              (typedBody0, bodyT0) <- extendEnvNonEmptyList(nameVarsT)(
-                inferRho(result)
+            )(
+              for {
+                nameVarsT <- args.parTraverse {
+                  case (n, Some(tpe)) =>
+                    // The environment can hold sigma types; instantiation happens
+                    // at use sites (instSigma), so we keep the annotation as-is.
+                    pure((n, tpe))
+                  case (n, None) =>
+                    // all functions args of kind type
+                    newMeta.map((n, _))
+                }
+                start <- GetEnv.flatMap(env => lift(env.uniq.get))
+                (typedBody0, bodyT0) <- extendEnvNonEmptyList(nameVarsT)(
+                  inferRho(result)
+                )
+                (typedBody, bodyT) <- repackUnpacked(
+                  start,
+                  nameVarsT.toList.map(_._2),
+                  typedBody0,
+                  bodyT0
+                )
+              } yield (
+                TypedExpr.Rho.AnnotatedLambda(
+                  nameVarsT,
+                  typedBody,
+                  tag
+                ),
+                Type.Fun(nameVarsT.map(_._2), bodyT)
               )
-              (typedBody, bodyT) <- repackUnpacked(
-                start,
-                nameVarsT.toList.map(_._2),
-                typedBody0,
-                bodyT0
-              )
-            } yield (
-              TypedExpr.Rho.AnnotatedLambda(
-                nameVarsT,
-                typedBody,
-                tag
-              ),
-              Type.Fun(nameVarsT.map(_._2), bodyT)
-            ))
+            )
 
           def checkLambda(
               expTy: WeakPrenex.Rho,
@@ -4103,55 +4118,57 @@ object Infer {
             checkUnpackEscape[TypedExpr.Rho[A]](
               _ => expTy :: Nil,
               lambdaRegion
-            )(for {
-              // expTy is in weak prenex form, so the body type is too
-              (varsT, bodyT) <- WeakPrenex.unifyFn(
-                args.length,
-                expTy,
-                rr,
-                region(term),
-                Error.Direction.ExpectLeft,
-                region(result)
+            )(
+              for {
+                // expTy is in weak prenex form, so the body type is too
+                (varsT, bodyT) <- WeakPrenex.unifyFn(
+                  args.length,
+                  expTy,
+                  rr,
+                  region(term),
+                  Error.Direction.ExpectLeft,
+                  region(result)
+                )
+                // the length of args and varsT must be the same because of unifyFn
+                zipped = args.zip(varsT)
+                // If a lambda parameter is annotated, we treat that annotation as the
+                // binder type seen in the body. This prevents the body from relying on a
+                // more specific contextual type (from the expected function type), which
+                // would effectively let it "see through" the annotation and make the code
+                // harder to read and reason about.
+                namesVarsT = zipped.map {
+                  case ((n, Some(tpe)), _) => (n, tpe)
+                  case ((n, None), t)      => (n, t)
+                }
+                typedBody <- extendEnvNonEmptyList(namesVarsT) {
+                  // We only use subsCheck here as a constraint check: in check mode,
+                  // parameter annotations are upper bounds on the contextual arg types
+                  // (since a -> b <:< c -> d implies c <:< a). We do not apply the
+                  // resulting coercions because the binder is already fixed by the
+                  // expected function type; any widening is handled at use sites
+                  // (instSigma on locals or at application), not by rewriting the
+                  // lambda body.
+                  zipped.parTraverse_ {
+                    case ((_, Some(tpe)), varT) =>
+                      // since a -> b <:< c -> d means, b <:< d and c <:< a
+                      // we check that the varT <:< tpe
+                      subsCheck(
+                        varT,
+                        tpe,
+                        region(term),
+                        rr,
+                        Error.Direction.ExpectRight
+                      )
+                    case ((_, None), _) => unit
+                  } &>
+                    checkRho(result, bodyT)
+                }
+              } yield TypedExpr.Rho.AnnotatedLambda(
+                namesVarsT,
+                typedBody,
+                tag
               )
-              // the length of args and varsT must be the same because of unifyFn
-              zipped = args.zip(varsT)
-              // If a lambda parameter is annotated, we treat that annotation as the
-              // binder type seen in the body. This prevents the body from relying on a
-              // more specific contextual type (from the expected function type), which
-              // would effectively let it "see through" the annotation and make the code
-              // harder to read and reason about.
-              namesVarsT = zipped.map {
-                case ((n, Some(tpe)), _) => (n, tpe)
-                case ((n, None), t)      => (n, t)
-              }
-              typedBody <- extendEnvNonEmptyList(namesVarsT) {
-                // We only use subsCheck here as a constraint check: in check mode,
-                // parameter annotations are upper bounds on the contextual arg types
-                // (since a -> b <:< c -> d implies c <:< a). We do not apply the
-                // resulting coercions because the binder is already fixed by the
-                // expected function type; any widening is handled at use sites
-                // (instSigma on locals or at application), not by rewriting the
-                // lambda body.
-                zipped.parTraverse_ {
-                  case ((_, Some(tpe)), varT) =>
-                    // since a -> b <:< c -> d means, b <:< d and c <:< a
-                    // we check that the varT <:< tpe
-                    subsCheck(
-                      varT,
-                      tpe,
-                      region(term),
-                      rr,
-                      Error.Direction.ExpectRight
-                    )
-                  case ((_, None), _) => unit
-                } &>
-                  checkRho(result, bodyT)
-              }
-            } yield TypedExpr.Rho.AnnotatedLambda(
-              namesVarsT,
-              typedBody,
-              tag
-            ))
+            )
 
           expect.fold(inferLambda) { (expTy, rr) =>
             GetEnv.flatMap { env =>
@@ -4315,30 +4332,32 @@ object Infer {
                                   (TypedExpr.coerceRho(rho, ks)(te), rho)
                                 }
 
-                              validKinds.parProductR(expect.fold(inferAnnotated) { (r1, reg1) =>
-                                val quantifierEvidence =
-                                  quantifierEvidenceFromInstantiation(
-                                    sourceAtSolve = te.getType,
-                                    targetAtSolve = rho,
-                                    instantiation = instantiation
-                                  )
-                                for {
-                                  co <- subsCheckRho2(
-                                    rho,
-                                    r1,
-                                    region(term),
-                                    reg1,
-                                    Error.Direction.ExpectRight
-                                  )
-                                  z <- zonkTypedExpr(
-                                    TypedExpr.Annotation(
-                                      te,
-                                      rho,
-                                      quantifierEvidence
+                              validKinds.parProductR(
+                                expect.fold(inferAnnotated) { (r1, reg1) =>
+                                  val quantifierEvidence =
+                                    quantifierEvidenceFromInstantiation(
+                                      sourceAtSolve = te.getType,
+                                      targetAtSolve = rho,
+                                      instantiation = instantiation
                                     )
-                                  )
-                                } yield co(z)
-                              })
+                                  for {
+                                    co <- subsCheckRho2(
+                                      rho,
+                                      r1,
+                                      region(term),
+                                      reg1,
+                                      Error.Direction.ExpectRight
+                                    )
+                                    z <- zonkTypedExpr(
+                                      TypedExpr.Annotation(
+                                        te,
+                                        rho,
+                                        quantifierEvidence
+                                      )
+                                    )
+                                  } yield co(z)
+                                }
+                              )
                             case None =>
                               default
                           }
@@ -4377,54 +4396,53 @@ object Infer {
               unpackScrutinee(
                 tsigma.getType,
                 branches.exists(_.pattern.destructures)
-              ).flatMap {
-                case (exSkols, t1, underForAll) =>
-                  val check = (t1, region(term))
-                  val unskol = unskolemizeExists(exSkols)
+              ).flatMap { case (exSkols, t1, underForAll) =>
+                val check = (t1, region(term))
+                val unskol = unskolemizeExists(exSkols)
 
-                  def inferMatch: Infer[Expected.Inferred[A]] =
-                    for {
-                      tbranches <- branches.parTraverse { branch =>
-                        inferBranch(branch, check, underForAll)
-                      }
-                      (rho, resBranches) <- widenBranches(tbranches)
-                    } yield (
-                      unskol(
-                        TypedExpr.Rho.Match(matchKind, tsigma, resBranches, tag)
-                      ),
-                      rho
-                    )
+                def inferMatch: Infer[Expected.Inferred[A]] =
+                  for {
+                    tbranches <- branches.parTraverse { branch =>
+                      inferBranch(branch, check, underForAll)
+                    }
+                    (rho, resBranches) <- widenBranches(tbranches)
+                  } yield (
+                    unskol(
+                      TypedExpr.Rho.Match(matchKind, tsigma, resBranches, tag)
+                    ),
+                    rho
+                  )
 
-                  expect.fold(inferMatch) { (resT, _) =>
-                    for {
-                      rest <- envTypes
-                      unknownExs <- unsolvedExistentials(resT :: rest)
-                      tbranches <-
-                        if (unknownExs.isEmpty) {
-                          // in the common case there are no existentials save effort
-                          branches.parTraverse { branch =>
-                            checkBranch(branch, check, underForAll, resT)
-                          }
-                        } else {
-                          for {
-                            tbranches <- branches.parTraverse { branch =>
-                              checkBranch(branch, check, underForAll, resT)
-                                .product(
-                                  solvedExistentitals(unknownExs).map(
-                                    (_, region(branch.expr))
-                                  )
-                                )
-                            }
-                            _ <- unifyBranchExistentials(
-                              unknownExs,
-                              tbranches.map(_._2)
-                            )
-                          } yield tbranches.map(_._1)
+                expect.fold(inferMatch) { (resT, _) =>
+                  for {
+                    rest <- envTypes
+                    unknownExs <- unsolvedExistentials(resT :: rest)
+                    tbranches <-
+                      if (unknownExs.isEmpty) {
+                        // in the common case there are no existentials save effort
+                        branches.parTraverse { branch =>
+                          checkBranch(branch, check, underForAll, resT)
                         }
-                    } yield unskol(
-                      TypedExpr.Rho.Match(matchKind, tsigma, tbranches, tag)
-                    )
-                  }
+                      } else {
+                        for {
+                          tbranches <- branches.parTraverse { branch =>
+                            checkBranch(branch, check, underForAll, resT)
+                              .product(
+                                solvedExistentitals(unknownExs).map(
+                                  (_, region(branch.expr))
+                                )
+                              )
+                          }
+                          _ <- unifyBranchExistentials(
+                            unknownExs,
+                            tbranches.map(_._2)
+                          )
+                        } yield tbranches.map(_._1)
+                      }
+                  } yield unskol(
+                    TypedExpr.Rho.Match(matchKind, tsigma, tbranches, tag)
+                  )
+                }
               }
             }
       }
@@ -4496,8 +4514,8 @@ object Infer {
               Error.Direction.ExpectRight
             )
               .map { coerce =>
-                branch.copyNode(branch.pattern, branch.guardNode, coerce(te))(using
-                  branch.patternRegion
+                branch.copyNode(branch.pattern, branch.guardNode, coerce(te))(
+                  using branch.patternRegion
                 )
               }
           } else pure(branch)
@@ -4508,7 +4526,7 @@ object Infer {
     def typeCheckBranchGuard[A: HasRegion](
         branch: Expr.Branch[A],
         outerBindings: List[(Bindable, Type)]
-    ): Infer[(Option[TypedExpr.BranchGuard[A]], List[(Bindable, Type)])] = {
+    ): Infer[(Option[TypedExpr.BranchGuard[A]], List[(Bindable, Type)])] =
       branch.guardNode match {
         case None =>
           pure((None, Nil))
@@ -4516,7 +4534,14 @@ object Infer {
           extendEnvList(outerBindings)(
             checkRho(guardExpr, WeakPrenex.BoolType)
           ).map(guard => (Some(TypedExpr.BoolGuard(guard)), Nil))
-        case Some(guard @ Expr.MatchGuard(argExpr, pattern, guardOpt, wholeGuardCheckExpr)) =>
+        case Some(
+              guard @ Expr.MatchGuard(
+                argExpr,
+                pattern,
+                guardOpt,
+                wholeGuardCheckExpr
+              )
+            ) =>
           extendEnvList(outerBindings) {
             inferSigma(argExpr).flatMap { targ =>
               unpackScrutinee(targ.getType, pattern.destructures).flatMap {
@@ -4542,7 +4567,11 @@ object Infer {
                         .void
                     } yield {
                       val typedGuard =
-                        TypedExpr.MatchGuard(targ, typedPattern, typedInnerGuard)(using
+                        TypedExpr.MatchGuard(
+                          targ,
+                          typedPattern,
+                          typedInnerGuard
+                        )(using
                           guard.patternRegion
                         )
                       (Some(typedGuard), guardBindings)
@@ -4552,14 +4581,13 @@ object Infer {
             }
           }
       }
-    }
 
     def checkBranch[A: HasRegion](
         branch: Expr.Branch[A],
         sigma: (Type, Region),
         underForAll: Option[ForAllOverExists],
         resT: WeakPrenex.Rho
-    ): Infer[TypedExpr.Branch[A]] = {
+    ): Infer[TypedExpr.Branch[A]] =
       for {
         (pattern, bindings) <- typeCheckPatternUnder(
           branch.pattern,
@@ -4579,46 +4607,46 @@ object Infer {
             // this explanation would be discarded, so a nest of failing
             // branches explains only its outermost failure.
             if (env.retryScope == RetryScope.BranchErrorExplanation) checked
-            else checked.recoverWithReset { err =>
-              // The inferred type is only used to explain a failed check, so
-              // infer it only then. The failed check's state changes are
-              // discarded first, so this infers from the same state the check
-              // started in. Inferring on every branch would type check each
-              // branch body twice, which is exponential in how deeply matches
-              // nest in branches (an if/elif chain nests one match per elif).
-              InRetry(
-                RetryScope.BranchErrorExplanation,
-                inferRho(branch.expr)
-              ).peek.flatMap { inferResult =>
-                val inferredResType = inferResult match {
-                  case Right((_, inferred)) => Some(inferred: Type)
-                  case Left(_)              => None
+            else
+              checked.recoverWithReset { err =>
+                // The inferred type is only used to explain a failed check, so
+                // infer it only then. The failed check's state changes are
+                // discarded first, so this infers from the same state the check
+                // started in. Inferring on every branch would type check each
+                // branch body twice, which is exponential in how deeply matches
+                // nest in branches (an if/elif chain nests one match per elif).
+                InRetry(
+                  RetryScope.BranchErrorExplanation,
+                  inferRho(branch.expr)
+                ).peek.flatMap { inferResult =>
+                  val inferredResType = inferResult match {
+                    case Right((_, inferred)) => Some(inferred: Type)
+                    case Left(_)              => None
+                  }
+                  fail(
+                    contextualTypeError(
+                      Error.MismatchSite.MatchBranchResult(
+                        expectedResultType = resT,
+                        inferredResultType = inferredResType,
+                        scrutineeRegion = sigma._2,
+                        patternRegion = branch.patternRegion,
+                        branchRegion = region(branch.expr)
+                      )
+                    )(err)
+                  )
                 }
-                fail(
-                  contextualTypeError(
-                    Error.MismatchSite.MatchBranchResult(
-                      expectedResultType = resT,
-                      inferredResultType = inferredResType,
-                      scrutineeRegion = sigma._2,
-                      patternRegion = branch.patternRegion,
-                      branchRegion = region(branch.expr)
-                    )
-                  )(err)
-                )
               }
-            }
           }
         )
       } yield TypedExpr.Branch.fromGuardNode(pattern, tguard, tres)(using
         branch.patternRegion
       )
-    }
 
     def inferBranch[A: HasRegion](
         branch: Expr.Branch[A],
         sigma: (Type, Region),
         underForAll: Option[ForAllOverExists]
-    ): Infer[(TypedExpr.Branch[A], Type.Rho)] = {
+    ): Infer[(TypedExpr.Branch[A], Type.Rho)] =
       for {
         patBind <- typeCheckPatternUnder(
           branch.pattern,
@@ -4636,7 +4664,6 @@ object Infer {
         ),
         res._2
       )
-    }
 
     /** patterns can be a sigma type, not neccesarily a rho/tau return a list of
       * bound names and their (sigma) types. We always check a pattern against
@@ -4675,16 +4702,16 @@ object Infer {
 
       def singletonParametricPattern(in: Pattern): Boolean =
         unwrapPattern(in) match {
-          case GenPattern.ListPat(Nil)                => true
-          case GenPattern.PositionalStruct(_, Nil)    => true
-          case _                                      => false
+          case GenPattern.ListPat(Nil)             => true
+          case GenPattern.PositionalStruct(_, Nil) => true
+          case _                                   => false
         }
 
       def maybeWidenNamedBindingType(
           innerPattern: Pattern,
           expectedType: Type,
           innerBindings: List[(Bindable, Type)]
-      ): Infer[Type] = {
+      ): Infer[Type] =
         if (!singletonParametricPattern(innerPattern)) pure(expectedType)
         else {
           val innerBindingTypes = innerBindings.map(_._2)
@@ -4716,8 +4743,11 @@ object Infer {
             pure(expectedType)
           else {
             val usedBounds0 =
-              (Type.tyVarBinders(expectedType :: innerBindingTypes) ++ freeBounds).toSet
-            val alignedMetas = Type.alignBinders(freeMetas, usedBounds0.contains)
+              (Type.tyVarBinders(
+                expectedType :: innerBindingTypes
+              ) ++ freeBounds).toSet
+            val alignedMetas =
+              Type.alignBinders(freeMetas, usedBounds0.contains)
             val usedBounds1 = usedBounds0 ++ alignedMetas.map(_._2)
             val alignedSkolems =
               Type.alignBinders(freeSkolems, usedBounds1.contains)
@@ -4739,7 +4769,7 @@ object Infer {
                 alignedSkolems.map { case (sk, b) => (b, sk.kind) }
 
             NonEmptyList.fromList(quantifiers) match {
-              case None => pure(expectedType)
+              case None                => pure(expectedType)
               case Some(generalizeNel) =>
                 val generalized = Type.forAll(generalizeNel, renamedExpected)
                 GetEnv.map { env =>
@@ -4751,7 +4781,6 @@ object Infer {
             }
           }
         }
-      }
 
       pat match {
         case GenPattern.WildCard     => Infer.pure((pat, Nil))
@@ -4937,7 +4966,10 @@ object Infer {
             envs <- args.zip(params).parTraverse {
               // only a constructor pattern looks at the field's own fields;
               // a name for the field takes the one instantiation
-              case (p @ GenPattern.PositionalStruct(_, _), (t, sub @ Some(_))) =>
+              case (
+                    p @ GenPattern.PositionalStruct(_, _),
+                    (t, sub @ Some(_))
+                  ) =>
                 typeCheckPatternUnder(p, (t, reg), sub, reg)
               case (p, (t, _)) =>
                 checkPat(p, t, reg)
@@ -5080,7 +5112,7 @@ object Infer {
             sigma,
             {
               case tc: Type.TyConst if tc == thisTpe => Some(kindOfThisTpe)
-              case _                                  => None
+              case _                                 => None
             }
           )
           loop(revArgs, Kind.Type, pushedTpe)
@@ -5200,18 +5232,18 @@ object Infer {
     /** Bind the existential metas that skolemizing a checked type introduced.
       *
       * An unsolved meta means the term checks for any witness, so it becomes a
-      * variable bound by a `Generic`. A solved meta has a witness that
-      * subterms were typed against, for instance an `Int` literal checked
-      * against the meta, so the witness stays in the term and an `Annotation`
-      * hides it behind an existential, recording it as evidence. Writing a
-      * bound variable over a solved meta would leave those subterms typed
-      * against the witness inside a term typed against the variable.
+      * variable bound by a `Generic`. A solved meta has a witness that subterms
+      * were typed against, for instance an `Int` literal checked against the
+      * meta, so the witness stays in the term and an `Annotation` hides it
+      * behind an existential, recording it as evidence. Writing a bound
+      * variable over a solved meta would leave those subterms typed against the
+      * witness inside a term typed against the variable.
       *
       * `rho` is the type the term was checked against. The annotation is that
-      * type when the term has it once the witnesses are filled in. Checking
-      * can give a term another type, for instance a match that repacks an
-      * existential from a pattern, and then the annotation only hides the
-      * metas the term's own type refers to.
+      * type when the term has it once the witnesses are filled in. Checking can
+      * give a term another type, for instance a match that repacks an
+      * existential from a pattern, and then the annotation only hides the metas
+      * the term's own type refers to.
       */
     def quantifyMetas(
         metas: List[Type.TyMeta],
@@ -5255,7 +5287,9 @@ object Infer {
                 binders = nel.toList
                   .zip(witnesses)
                   .filter { case (m, w) => w.isEmpty || pos.contains(m.toMeta) }
-                  .sortBy { case (m, _) => pos.getOrElse(m.toMeta, Int.MaxValue) }
+                  .sortBy { case (m, _) =>
+                    pos.getOrElse(m.toMeta, Int.MaxValue)
+                  }
                 used = fa.allBound ++ Type.freeBoundTyVars(
                   checkedRho :: witnesses.flatten
                 )
@@ -5279,9 +5313,11 @@ object Infer {
                       te
                     case Some(hiddenNel) =>
                       val varOf: SortedMap[Type.Meta, Type.Tau] =
-                        aligned.iterator.map { case ((m, _), n) =>
-                          (m.toMeta, Type.Tau.tauVar(n))
-                        }.to(SortedMap)
+                        aligned.iterator
+                          .map { case ((m, _), n) =>
+                            (m.toMeta, Type.Tau.tauVar(n))
+                          }
+                          .to(SortedMap)
                       val coerce = Type.exists(
                         hiddenNel.map { case (n, (k, _)) => (n, k) },
                         Type.zonkMeta[Id](shape)(varOf.get)
@@ -5291,7 +5327,8 @@ object Infer {
                         sourceAtSolve = te.getType,
                         targetAtSolve = coerce,
                         forallSolved = SortedMap.empty(using boundOrdering),
-                        existsHidden = SortedMap.from(hidden)(using boundOrdering)
+                        existsHidden =
+                          SortedMap.from(hidden)(using boundOrdering)
                       )
                       TypedExpr.Annotation(te, coerce, Some(evidence))
                   }
@@ -5310,19 +5347,19 @@ object Infer {
       * resulting rho, then check that none of the skolems escaped into the
       * environment.
       *
-      * The escape check has to come after t is checked, because checking t
-      * can solve a meta in the environment to one of them. In
+      * The escape check has to come after t is checked, because checking t can
+      * solve a meta in the environment to one of them. In
       * `x -> (x: forall a. a -> a)` the lambda argument x has a meta type, and
       * checking x against `sk -> sk` solves that meta to `sk -> sk`, so the
       * lambda's type would mention the skolem.
       *
-      * The existential metas can't escape: t is checked in a scope of their
-      * own (see Type.Meta). In `x -> (x: exists a. a)` checking x against the
-      * existential meta solves that meta to x's meta, which becomes the
-      * hidden witness, and the lambda gets `forall b. b -> exists a. a`.
+      * The existential metas can't escape: t is checked in a scope of their own
+      * (see Type.Meta). In `x -> (x: exists a. a)` checking x against the
+      * existential meta solves that meta to x's meta, which becomes the hidden
+      * witness, and the lambda gets `forall b. b -> exists a. a`.
       *
-      * A meta only holds a tau, so where t's type needs a witness no meta
-      * can hold, it is read off t's type first (see quickLookWitnesses).
+      * A meta only holds a tau, so where t's type needs a witness no meta can
+      * hold, it is read off t's type first (see quickLookWitnesses).
       */
     def checkSigma[A: HasRegion](t: Expr[A], tpe: Type): Infer[TypedExpr[A]] =
       GetEnv.flatMap { env =>
@@ -5350,38 +5387,37 @@ object Infer {
         }
       }
 
-    /** The existential at the root of tpe, if any, and its body with
-      * witnesses for its variables in it, if they are worth committing to.
+    /** The existential at the root of tpe, if any, and its body with witnesses
+      * for its variables in it, if they are worth committing to.
       *
       * skolemize makes a meta for each variable of the existential, and t
-      * solves them to its witnesses. But a meta can't hold `Int -> Poly`,
-      * for `type Poly = forall a. a -> a`, so checking
-      * `ip: Inv[Int -> Poly]` against `exists a. Inv[a]` that way fails. So
-      * as for an application's type parameters (see quickLookApply), a
-      * witness is guessed from the type a quick look reads off t
-      * (quickLookType), at the places the variable has in the body. The
-      * guesses for each variable must be the same type, spelled the same
-      * way, and they are only worth it where skolemize's metas can fail
-      * (worthCommitting). No check here expands an alias, which can take
-      * time exponential in the size of a type (see Env.isTauThroughAliases).
+      * solves them to its witnesses. But a meta can't hold `Int -> Poly`, for
+      * `type Poly = forall a. a -> a`, so checking `ip: Inv[Int -> Poly]`
+      * against `exists a. Inv[a]` that way fails. So as for an application's
+      * type parameters (see quickLookApply), a witness is guessed from the type
+      * a quick look reads off t (quickLookType), at the places the variable has
+      * in the body. The guesses for each variable must be the same type,
+      * spelled the same way, and they are only worth it where skolemize's metas
+      * can fail (worthCommitting). No check here expands an alias, which can
+      * take time exponential in the size of a type (see
+      * Env.isTauThroughAliases).
       *
-      * A witness that names an exists (Env.namesExists) is left to the
-      * metas, which unpack an existential in t's type and pack its hidden
-      * type, so t's type `exists b. b` is not the witness for
-      * `exists a. a`. Such a witness can also come
-      * from a quick look at an application whose guess is too big, where
-      * the general path finds one of its instances (see quickLookOrElse):
-      * `both(ef, (x -> x)(fp))` gets the type
+      * A witness that names an exists (Env.namesExists) is left to the metas,
+      * which unpack an existential in t's type and pack its hidden type, so t's
+      * type `exists b. b` is not the witness for `exists a. a`. Such a witness
+      * can also come from a quick look at an application whose guess is too
+      * big, where the general path finds one of its instances (see
+      * quickLookOrElse): `both(ef, (x -> x)(fp))` gets the type
       * `((exists a. (a, a -> Int)) -> Int, (exists a. (a, a -> Int)) -> Int)`
-      * from ef, and checked against `exists c. (c -> Int, c -> Int)` it
-      * needs `c := (Int, Int -> Int)`. A witness without an exists is only
-      * worth it where the metas would have to hold it, or a supertype of
-      * it, and can't, so they fail.
+      * from ef, and checked against `exists c. (c -> Int, c -> Int)` it needs
+      * `c := (Int, Int -> Int)`. A witness without an exists is only worth it
+      * where the metas would have to hold it, or a supertype of it, and can't,
+      * so they fail.
       *
       * t is then checked against the body with the witnesses in it, so the
       * checker decides, and a wrong guess makes the check fail. A guess is a
-      * part of t's type reached without passing a binder, so it is well
-      * scoped, and subsCheck checks its kind when it packs it.
+      * part of t's type reached without passing a binder, so it is well scoped,
+      * and subsCheck checks its kind when it packs it.
       */
     private def quickLookWitnesses[A](
         env: Env,
@@ -5402,7 +5438,8 @@ object Infer {
         byVar <- vars.traverse { v =>
           guesses.filter(_.param === v) match {
             case gs @ (g :: rest)
-                if !env.namesExists(g.tpe) && rest.forall(_.tpe.sameAs(g.tpe)) =>
+                if !env
+                  .namesExists(g.tpe) && rest.forall(_.tpe.sameAs(g.tpe)) =>
               Some((v: Type.Var, g.tpe, gs))
             case _ =>
               None
@@ -5456,37 +5493,35 @@ object Infer {
     /** Check t, an application or a lambda, against rho, whose root is the
       * existential ex once the alias at its head, if any, is expanded.
       *
-      * A path of weak prenex form stops at an existential, since a forall
-      * can't move out of one, so a rho in the form can have one at its root:
-      * the result of `Unit -> exists a. Option[forall b. b -> a]`, which a
-      * lambda's body is checked against. An application checked against ex
-      * would check its arguments before a witness is chosen, against the
-      * metas of the function's type, so `Some(_ -> 1)` gets
-      * `Option[?m -> Int]`, and the skolem for b can't be solved into ?m. A
-      * lambda would unify ex with a function type, which unpacks ex to a
-      * skolem where a witness has to be chosen. The other terms compare their
-      * own type with rho, which opens ex the same way (subsCheckRho), or
-      * check their parts against rho, so each branch of a match chooses its
-      * own witnesses.
+      * A path of weak prenex form stops at an existential, since a forall can't
+      * move out of one, so a rho in the form can have one at its root: the
+      * result of `Unit -> exists a. Option[forall b. b -> a]`, which a lambda's
+      * body is checked against. An application checked against ex would check
+      * its arguments before a witness is chosen, against the metas of the
+      * function's type, so `Some(_ -> 1)` gets `Option[?m -> Int]`, and the
+      * skolem for b can't be solved into ?m. A lambda would unify ex with a
+      * function type, which unpacks ex to a skolem where a witness has to be
+      * chosen. The other terms compare their own type with rho, which opens ex
+      * the same way (subsCheckRho), or check their parts against rho, so each
+      * branch of a match chooses its own witnesses.
       *
       * So t is checked against ex as a sigma type (checkSigma). Its
-      * existentials become metas in a scope of their own, which t solves to
-      * its witnesses, and the foralls on covariant paths under them become
-      * skolems. That leaves a rho in weak prenex form whose root is not an
-      * existential, though it can be an alias of one, which skolemize keeps:
+      * existentials become metas in a scope of their own, which t solves to its
+      * witnesses, and the foralls on covariant paths under them become skolems.
+      * That leaves a rho in weak prenex form whose root is not an existential,
+      * though it can be an alias of one, which skolemize keeps:
       * `exists a. P[a]` with `type P[a] = exists c. Option[(a, c)]` leaves
-      * `P[?a]`. Checking t against that comes back here and opens c. This
-      * ends, since an alias's body can only name aliases defined before it.
-      * The witnesses are then packed again.
+      * `P[?a]`. Checking t against that comes back here and opens c. This ends,
+      * since an alias's body can only name aliases defined before it. The
+      * witnesses are then packed again.
       *
       * Invariant: a witness is chosen once for every instantiation of those
       * foralls, so it can't name one of their skolems, directly or through a
       * hidden type unpacked from a value whose type has one
-      * (checkWitnessesFree), and the skolems can't escape into the
-      * environment (checkEscapeSkols). So t's type,
-      * `forall b. exists a. Option[b -> a]` with a's witness free of b, is
-      * the same type as ex, and t is coerced to rho. With
-      * `idpair: forall c. (c -> c, c -> c)`, `Some(idpair)` against
+      * (checkWitnessesFree), and the skolems can't escape into the environment
+      * (checkEscapeSkols). So t's type, `forall b. exists a. Option[b -> a]`
+      * with a's witness free of b, is the same type as ex, and t is coerced to
+      * rho. With `idpair: forall c. (c -> c, c -> c)`, `Some(idpair)` against
       * `exists a. Option[forall b. (b -> a, a -> b)]` solves a to the skolem
       * for b, so it fails: a's one witness would let it cast any type to any
       * other.
