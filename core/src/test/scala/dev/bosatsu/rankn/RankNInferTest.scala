@@ -2991,16 +2991,8 @@ main = use(Pair(x -> x, hidden2))
         case _ => false
       }, term.reprString)
       assert(TypedExpr.existsIn(term) {
-        case TypedExpr.Generic(
-              TypedExpr.Quantification.Opening(_),
-              TypedExpr.Let(
-                _,
-                TypedExpr.Global(_, Identifier.Name("hidden2"), _, _),
-                body,
-                RecursionKind.NonRecursive,
-                _
-              )
-            ) => body.getType.sameAs(Type.IntType)
+        case TypedExpr.Let(_, TypedExpr.Global(_, Identifier.Name("hidden2"), _, _),
+              TypedExpr.Generic(TypedExpr.Quantification.Exists(_), body), RecursionKind.NonRecursive, _) => body.getType.sameAs(Type.IntType)
         case _ => false
       }, term.reprString)
       val globals = lets.iterator.map { case (name, _, expr) =>
@@ -3192,6 +3184,66 @@ main = g(1)
     }
   }
 
+  test("updating a generic record keeps type binders on its copied fields") {
+    parseProgram(
+      """struct Step[a](title: String, payload: Option[a] = None)
+        |base = Step { title: "base" }
+        |result = Step { title: "changed", ..base }
+        |""".stripMargin,
+      "Step[forall a. a]"
+    )
+  }
+
+  test("constructor patterns check aliases at the root and below an existential") {
+    List("(Int, Int -> Int)", "exists a. (a, a -> Int)").foreach { target =>
+      parseProgram(
+        s"""type P = $target
+           |(p: P) = (1, x -> x)
+           |main = match p:
+           |  case (v, f): f(v)
+           |""".stripMargin, "Int"
+      )
+    }
+    parseProgram(
+      """struct Box[a](v: a)
+        |struct Iso[r, b](to: r -> b, from: b -> r)
+        |def get(b: Box[a]) -> a:
+        |  match b:
+        |    case Box(v): v
+        |type G[a] = forall b. exists c. (a, a -> Int, Iso[b, c])
+        |(x: exists a. G[a]) = (41, n -> n.add(1), Iso(Box, get))
+        |main = match x:
+        |  case (n, f, _): f(n)
+        |""".stripMargin, "Int"
+    )
+  }
+
+  test("a let shares its existential witness across separate uses") {
+    val prelude = """external pair: exists a. (a, a -> Int)
+        |external def fst[a, b](p: (a, b)) -> a
+        |external def snd[a, b](p: (a, b)) -> b
+        |""".stripMargin
+    parseProgram(prelude + """result = (
+        |  p = pair
+        |  snd(p)(fst(p)))
+        |""".stripMargin, "Int")
+    parseProgram(prelude + """result = (
+        |  p = pair
+        |  p)
+        |""".stripMargin, "exists a. (a, a -> Int)")
+    parseProgram(prelude + """external def consume[t](p: (t, t -> Int)) -> Int
+        |result = consume((
+        |  p = pair
+        |  p))
+        |""".stripMargin, "Int")
+    parseProgramIllTyped(prelude + """external other: exists a. (a, a -> Int)
+        |result = (
+        |  p = pair
+        |  q = other
+        |  snd(p)(fst(q)))
+        |""".stripMargin)
+  }
+
   test("two opened arguments scope their consumer with distinct generic and let binders") {
     checkEnvExpr(
       """external left: exists a. (a, a -> Int)
@@ -3204,10 +3256,8 @@ main = g(1)
       val binders = List.newBuilder[Type.Var.Bound]
       term.traverseUp[cats.Id] { node =>
         node match {
-          case TypedExpr.Generic(
-                TypedExpr.Quantification.Opening(vars),
-                TypedExpr.Let(_, _, _, RecursionKind.NonRecursive, _)
-              ) =>
+          case TypedExpr.Let(_, _, TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
+                RecursionKind.NonRecursive, _) =>
             binders ++= vars.toList.map(_._1)
           case TypedExpr.Annotation(_, _, Some(_: TypedExpr.SubtypeEvidence)) => ()
           case TypedExpr.Annotation(_, _, _) =>
@@ -3222,7 +3272,39 @@ main = g(1)
       assertEquals(term.getType, Type.IntType)
       val validated = TestUtils.validateTypes(term, Map.empty, env)
       assert(validated.isValid, validated.toString)
-      assert(TypedExprNormalization.normalize(term).isEmpty)
+      val normalized = TypedExprNormalization.normalize(term).getOrElse(term)
+      val checked = TestUtils.validateTypes(normalized, Map.empty, env)
+      assert(checked.isValid, checked.toString)
+    }
+  }
+
+  test("opening a later operand keeps strict computations in order") {
+    checkEnvExpr(
+      """external def first(i: Int) -> Int
+        |external def make(i: Int) -> exists a. (a, a -> Int)
+        |external def use[t](i: Int, p: (t, t -> Int)) -> Int
+        |result = use(first(1), make(2))
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      def producers(expr: TypedExpr[Declaration]): List[String] = expr match {
+        case TypedExpr.Let(_, rhs, body, RecursionKind.NonRecursive, _) =>
+          val name = List("first", "make").filter { n =>
+            TypedExpr.existsIn(rhs) {
+              case TypedExpr.Global(_, Identifier.Name(fn), _, _) => n == fn
+              case _ => false
+            }
+          }
+          name ::: producers(body)
+        case TypedExpr.Generic(_, body) => producers(body)
+        case _ => Nil
+      }
+      val normalized = TypedExprNormalization.normalize(term).getOrElse(term)
+      List(term, normalized).foreach { tree =>
+        assertEquals(producers(tree), List("first", "make"), tree.reprString)
+        val checked = TestUtils.validateTypes(tree, Map.empty, env)
+        assert(checked.isValid, checked.toString)
+      }
     }
   }
 
@@ -5635,14 +5717,13 @@ def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
     // Checked against an existential type, the application is checked as a
     // sigma type and comes back to the quick look with the existential
     // opened, where it falls back to the general path, as without a quick
-    // look. The general path's typed tree for these fails TypeValidator, as
-    // apply_to(ef, p) did before quick looks (see #2575), so this only
-    // checks inference, which is what compiling a package does.
+    // look. Check the certificates produced by that path as well.
+    val pair = "exists c. (c -> Int, c -> Int)"
     List(
-      "main = (both(ef, (x -> x)(fp)): exists c. (c -> Int, c -> Int))",
-      "f: Unit -> exists c. (c -> Int, c -> Int) = _ -> both(ef, (x -> x)(fp))"
-    ).foreach { stmt =>
-      checkEnvExpr(prelude + stmt + "\n")((_, lets) => assert(lets.nonEmpty))
+      s"main = (both(ef, (x -> x)(fp)): $pair)" -> pair,
+      s"f: Unit -> $pair = _ -> both(ef, (x -> x)(fp))" -> s"() -> $pair"
+    ).foreach { case (stmt, result) =>
+      parseProgram(prelude + stmt + "\n", result)
     }
   }
 

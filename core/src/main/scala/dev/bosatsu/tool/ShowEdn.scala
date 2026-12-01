@@ -476,8 +476,9 @@ object ShowEdn {
             })
           )
         )
-      case Pattern.Annotation(pattern, tpe) =>
-        EList(List(sym("pann"), encodePattern(pattern, quotePackageNames), encodeType(tpe)))
+      case ann @ Pattern.Annotation(pattern, tpe) =>
+        val cert = ann.evidence.toList.flatMap(p => List(EVector(p.slots.map(encodeType)), encodeSubtypeProof(p.proof)))
+        EList(List(sym("pann"), encodePattern(pattern, quotePackageNames), encodeType(tpe)) ::: cert)
       case Pattern.PositionalStruct((pack, cons), params) =>
         EList(
           List(
@@ -548,6 +549,9 @@ object ShowEdn {
         } yield Pattern.ListPat(parts)
       case EList(ESymbol("pann") :: patEdn :: typeEdn :: Nil) =>
         (decodePattern(patEdn), decodeType(typeEdn)).mapN(Pattern.Annotation(_, _))
+      case EList(ESymbol("pann") :: pat :: tpe :: EVector(slots) :: proof :: Nil) =>
+        (decodePattern(pat), decodeType(tpe), slots.traverse(decodeType), decodeSubtypeProof(proof))
+          .mapN((p, t, ws, ev) => Pattern.Annotation(p, t, Some(dev.bosatsu.rankn.PatternProof(ws, ev))))
       case EList(ESymbol("pstruct") :: fqnEdn :: paramsEdn :: Nil) =>
         for {
           fqn <- asStringAtom(fqnEdn)
@@ -584,7 +588,7 @@ object ShowEdn {
   private def encodeQuant(q: TypedExpr.Quantification): Edn =
     EList(
       List(
-        sym(if (q.opensValue) "open-quant" else "quant"),
+        sym("quant"),
         EVector(q.forallList.map(encodeKindBinder)),
         EVector(q.existList.map(encodeKindBinder))
       )
@@ -592,21 +596,14 @@ object ShowEdn {
 
   private def decodeQuant(edn: Edn): ErrorOr[TypedExpr.Quantification] =
     edn match {
-      case EList(ESymbol(mode @ ("quant" | "open-quant")) :: forallEdn :: existsEdn :: Nil) =>
+      case EList(ESymbol("quant") :: forallEdn :: existsEdn :: Nil) =>
         for {
           forallRaw <- asVector(forallEdn)
           existsRaw <- asVector(existsEdn)
           foralls <- forallRaw.traverse(decodeKindBinder)
           exists <- existsRaw.traverse(decodeKindBinder)
-          quant <-
-            (mode, foralls) match {
-              case ("open-quant", Nil) =>
-                NonEmptyList.fromList(exists).map(TypedExpr.Quantification.Opening(_))
-                  .toRight("an existential opening must bind types")
-              case ("open-quant", _) => Left("an existential opening only binds hidden types")
-              case _ => TypedExpr.Quantification.fromLists(foralls, exists)
-                .toRight("quantification cannot be empty")
-            }
+          quant <- TypedExpr.Quantification.fromLists(foralls, exists)
+            .toRight("quantification cannot be empty")
         } yield quant
       case other =>
         err(s"invalid quantification: ${rendered(other)}")
@@ -749,8 +746,6 @@ object ShowEdn {
         EList(
           List(sym("generic"), encodeQuant(quant), encodeTypedExpr(in, quotePackageNames))
         )
-      case TypedExpr.Annotation(_, _, Some(_: TypedExpr.PendingOpening)) =>
-        sys.error("cannot serialize an unscoped existential opening")
       case TypedExpr.Annotation(term, coerce, None) =>
         EList(
           List(sym("widen"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames))

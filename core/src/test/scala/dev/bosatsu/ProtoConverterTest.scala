@@ -215,7 +215,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     testFn(expr)
   }
 
-  test("protobuf keeps the opening marker on the existential generic") {
+  test("protobuf round trips an existential let and its subtype certificate") {
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
     val name = Identifier.Name("value")
@@ -228,11 +228,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
         SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
       ))
     )
-    val term = TypedExpr.Generic(
-      TypedExpr.Quantification.Opening(NonEmptyList.one(b -> Kind.Type)),
-      TypedExpr.Let(name, pack, TypedExpr.Local(name, Type.TyVar(b), region),
-        RecursionKind.NonRecursive, region)
-    )
+    val q = TypedExpr.Quantification.Exists(NonEmptyList.one(b -> Kind.Type))
+    val x = TypedExpr.Local(name, Type.TyVar(b), region)
+    val term = TypedExpr.Let(name, pack, TypedExpr.Generic(q, x), RecursionKind.NonRecursive, region)
 
     val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
     val expressions = state.expressions.inOrder.map(e => proto.TypedExpr.parseFrom(e.toByteArray))
@@ -246,7 +244,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
   }
 
-  test("annotation protobuf prefers a proof and still reads an annotation without one") {
+  test("annotation protobuf prefers a proof over obsolete quantifier evidence") {
     val a = Type.Var.Bound("a")
     val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
@@ -280,7 +278,104 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
         assertEquals(certificate.validate(TypeEnv.empty, inner.getType, target, Map.empty), Right(()))
       case other => fail(s"expected a certified annotation, got $other")
     }
-    assertEquals(read(annotation.copy(subtypeProof = None)), TypedExpr.Annotation(term, target, None))
+  }
+
+  test("legacy bare applications and pattern annotations acquire checkable witnesses") {
+    val base = compilePackage("package Legacy\n\nmain = 1\n")
+    val (program, imports) = base.program
+    val a = Type.Var.Bound("a")
+    def arrow(t: Type): Type = Type.Fun(NonEmptyList.one(t), t)
+    val scheme = Type.forAll(List(a -> Kind.Type), arrow(Type.TyVar(a)))
+    val f = TypedExpr.Local(Identifier.Name("f"), scheme, Region.empty)
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
+    def tree(ann: Type, arg: TypedExpr[Region]) = {
+      val call = TypedExpr.App(f, NonEmptyList.one(arg), Type.IntType, Region.empty)
+      val pat = Pattern.Annotation(Pattern.WildCard, ann)
+      val branch = TypedExpr.Branch(pat, None, call)(using Region.empty)
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(f.name -> scheme),
+        TypedExpr.Match(f, NonEmptyList.one(branch), Region.empty), Region.empty)
+    }
+    def encode(expr: TypedExpr[Region]) = {
+      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, expr))
+      ProtoConverter.packageToProto(base.copy(program = (program.copy(lets = lets), imports))).get
+    }
+    def decode(p: proto.Package) = ProtoConverter.packagesFromProto(Nil, proto.Package.parseFrom(p.toByteArray) :: Nil)
+      .map(_._2.head.lets.head._3)
+    def check(e: TypedExpr[Region]) = TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
+    val bare = tree(arrow(Type.IntType), one)
+    val rawErrors = check(bare).toString
+    assert(rawErrors.contains("missing pattern proof"), rawErrors)
+    val migrated = decode(encode(bare).copy(explicitTypeConnections = false)).get
+    assert(check(migrated).isValid, check(migrated).toString)
+    val wire = encode(migrated)
+    assert(wire.patterns.exists(_.value.annotationPat.exists(_.subtypeProof.isDefined)))
+    assert(wire.expressions.exists(_.value.annotationExpr.exists(_.subtypeProof.isDefined)))
+    assertEquals(decode(wire).get, migrated)
+    val forged = wire.copy(patterns = wire.patterns.map { p =>
+      p.value.annotationPat.fold(p)(ann =>
+        p.withAnnotationPat(ann.withSubtypeProof(proto.SubtypeProof().withSame(true))))
+    })
+    assert(check(decode(forged).get).isInvalid)
+    val badArg = TypedExpr.Literal(Lit.Str("s"), Type.StrType, Region.empty)
+    assert(decode(encode(tree(arrow(Type.IntType), badArg)).copy(explicitTypeConnections = false)).isFailure)
+    assert(decode(encode(tree(Type.IntType, one)).copy(explicitTypeConnections = false)).isFailure)
+  }
+
+  test("decoding a legacy annotation reconstructs its proof in scope or fails the package") {
+    val pack = compilePackage("package Legacy\n\nmain = 1\n")
+    val (program, imports) = pack.program
+    val a = Type.Var.Bound("a")
+    val f = Type.Var.Bound("f")
+    val x = Identifier.Name("x")
+    val arg = Type.apply1(Type.TyVar(f), Type.IntType)
+    val target = Type.exists(List(a -> Kind.Type), Type.apply1(Type.TyVar(f), Type.TyVar(a)))
+    val local = TypedExpr.Local(x, arg, Region.empty)
+    val scope = NonEmptyList.one(f -> Kind.Cons(Kind.Type.co, Kind.Type))
+    def decode(tpe: Type) = {
+      val old = TypedExpr.Generic(TypedExpr.Quantification.ForAll(scope),
+        TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> arg),
+          TypedExpr.Annotation(local, tpe, None), Region.empty))
+      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
+      val source = pack.copy(program = (program.copy(lets = lets), imports))
+      ProtoConverter.packageToProto(source).flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil))
+    }
+
+    val upgraded = decode(target).get._2.head
+    assert(TypedExpr.existsIn(upgraded.lets.head._3) {
+      case TypedExpr.Annotation(term, to, Some(TypedExpr.SubtypeEvidence(proof))) =>
+        proof.validate(TypeEnv.empty, term.getType, to, scope.toList.toMap).isRight
+      case _ => false
+    })
+    val annotations = ProtoConverter.packageToProto(upgraded).get.expressions.flatMap(_.value.annotationExpr)
+    assert(annotations.nonEmpty && annotations.forall(_.subtypeProof.nonEmpty))
+    assert(decode(Type.StrType).failed.get.getMessage.contains("cannot reconstruct subtype proof"))
+  }
+
+  test("legacy annotations restore universal result binders and existential packing") {
+    val pack = compilePackage("package Legacy\n\nmain = 1\n")
+    val (program, imports) = pack.program
+    val a = Type.Var.Bound("a")
+    val v = Type.Var.Bound("v")
+    def list(t: Type): Type = Type.apply1(Type.ListType, t)
+    val allLists = Type.forAll(NonEmptyList.one(a -> Kind.Type), list(Type.TyVar(a)))
+    val nil = TypedExpr.Global(PackageName.PredefName, Identifier.Constructor("EmptyList"), allLists, Region.empty)
+    val result = TypedExpr.Annotation(nil, list(Type.TyVar(v)), None)
+    val args = NonEmptyList.one(Identifier.Name("x") -> Type.IntType)
+    val lam = TypedExpr.AnnotatedLambda(args, result, Region.empty)
+    val old = TypedExpr.Annotation(lam, Type.Fun(NonEmptyList.one(Type.IntType), allLists), None)
+    val oldPack = TypedExpr.Generic(TypedExpr.Quantification.Exists(NonEmptyList.one(v -> Kind.Type)),
+      TypedExpr.Annotation(TypedExpr.Literal(Lit.Integer(1), Type.IntType, Region.empty), Type.TyVar(v), None))
+    val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old),
+      (Identifier.Name("packed"), RecursionKind.NonRecursive, oldPack))
+    val source = pack.copy(program = (program.copy(lets = lets), imports))
+    val upgraded = ProtoConverter.packageToProto(source)
+      .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil)).get._2.head.lets.map(_._3)
+    val known: Map[TypedExpr.Name[Region], Type] = Map(nil -> allLists)
+    upgraded.foreach { expr =>
+      assert(expr.freeTyVars.isEmpty, expr.reprString)
+      val checked = TypeValidator.validateTypes(expr, known, TypeEnv.empty)
+      assert(checked.isValid, checked.toString)
+    }
   }
 
   test("we can roundtrip Loop/Recur TypedExpr through proto") {

@@ -6,7 +6,7 @@ import cats.data.{NonEmptyList, ReaderT}
 import cats.parse.{Parser => P}
 //import cats.effect.IO
 import dev.bosatsu.graph.Memoize
-import dev.bosatsu.rankn.{ConstructorParam, DefinedType, SubtypeProof, Type, TypeAlias, TypeEnv}
+import dev.bosatsu.rankn.{ConstructorParam, DefinedType, Infer, SubtypeProof, Type, TypeAlias, TypeEnv}
 import dev.bosatsu.tool.CliException
 import scala.util.{Failure, Success, Try}
 import scala.reflect.ClassTag
@@ -503,6 +503,52 @@ object ProtoConverter {
       buildTable(types.toArray)(typeFromProto)
     }
 
+  private def decodeProof(typeOf: Int => Try[Type], str: Int => Try[String])(proof: proto.SubtypeProof): Try[SubtypeProof] = {
+    import SubtypeProof.{Argument, Derivation}
+    import proto.SubtypeProof.Rule
+
+    def nonEmpty[A](items: List[A]): Try[NonEmptyList[A]] =
+      NonEmptyList.fromList(items).fold[Try[NonEmptyList[A]]](
+        Failure(new Exception("empty subtype proof step"))
+      )(Success(_))
+
+    def child(p: Option[proto.SubtypeProof]): Try[SubtypeProof] =
+      p.fold[Try[SubtypeProof]](
+        Failure(new Exception("missing subtype proof premise"))
+      )(decodeProof(typeOf, str))
+
+    def witnesses(step: proto.SubtypeProof.Witnesses) =
+      (step.types.toList.traverse(typeOf).flatMap(nonEmpty), child(step.body)).tupled
+
+    def opening(step: proto.SubtypeProof.Opening) =
+      (step.names.toList.traverse(i => str(i).map(Type.Var.Bound(_))).flatMap(nonEmpty),
+        child(step.body)).tupled
+
+    proof.rule match {
+      case Rule.Same(true) => Success(Derivation.Same)
+      case Rule.Apply(app) =>
+        import proto.SubtypeProof.Apply.Argument as Encoded
+        val arg: Try[Argument[Type.Var.Bound]] = app.argument match {
+          case Encoded.Covariant(p)     => decodeProof(typeOf, str)(p).map(Argument.Co(_))
+          case Encoded.Contravariant(p) => decodeProof(typeOf, str)(p).map(Argument.Contra(_))
+          case Encoded.Invariant(p) =>
+            (child(p.forward), child(p.backward)).mapN(Argument.Invariant(_, _))
+          case Encoded.Phantom(true) => Success(Argument.Phantom)
+          case _ => Failure(new Exception("invalid subtype proof argument"))
+        }
+        (child(app.prefix), arg).mapN(Derivation.Apply(_, _))
+      case Rule.ForallLeft(step)  => witnesses(step).map(Derivation.ForallLeft(_, _))
+      case Rule.ExistsRight(step) => witnesses(step).map(Derivation.ExistsRight(_, _))
+      case Rule.ForallRight(step) => opening(step).map(Derivation.ForallRight(_, _))
+      case Rule.ExistsLeft(step)  => opening(step).map(Derivation.ExistsLeft(_, _))
+      case Rule.LiftForall(step) =>
+        (nonEmpty(step.path.toList), child(step.body)).mapN(Derivation.LiftForall(_, _))
+      case Rule.Rebase(step) =>
+        (typeOf(step.sourceType), child(step.body)).mapN(Derivation.Rebase(_, _))
+      case _ => Failure(new Exception("invalid subtype proof rule"))
+    }
+  }
+
   def buildPatterns(
       pats: Seq[proto.Pattern]
   ): DTab[Array[Pattern[(PackageName, Constructor), Type]]] =
@@ -573,12 +619,16 @@ object ProtoConverter {
                   .traverse(decodePart)
                   .map(Pattern.StrPat(_))
             }
-          case Value.AnnotationPat(proto.AnnotationPat(pidx, tidx, _)) =>
-            (
-              pat(pidx),
-              ds.tryType(tidx - 1, s"invalid type index $tidx in: $p")
-            )
-              .mapN(Pattern.Annotation(_, _))
+          case Value.AnnotationPat(ann) =>
+            def typeOf(i: Int) = ds.tryType(i - 1, s"invalid pattern type index: $i")
+            val evidence = ann.subtypeProof match {
+              case Some(encoded) =>
+                (ann.slots.toList.traverse(typeOf), decodeProof(typeOf, str)(encoded))
+                  .mapN((slots, proof) => Some(rankn.PatternProof(slots, proof)))
+              case None if ann.slots.isEmpty => Success(None)
+              case None => Failure(new Exception("missing proof for pattern slots"))
+            }
+            (pat(ann.pattern), typeOf(ann.typeOfPattern), evidence).mapN(Pattern.Annotation(_, _, _))
           case Value.StructPat(proto.StructPattern(packIdx, cidx, args, _)) =>
             str(packIdx)
               .product(str(cidx))
@@ -639,7 +689,7 @@ object ProtoConverter {
       case Declaration.MatchKind.Loop  => proto.MatchKind.Loop
     }
 
-  def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
+  private[bosatsu] def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
     ReaderT[Try, DecodeState, Array[TypedExpr[Region]]] { ds =>
       def expressionFromProto(
           ex: proto.TypedExpr,
@@ -697,55 +747,10 @@ object ProtoConverter {
               }
           }
 
-        def decodeProof(proof: proto.SubtypeProof): Try[SubtypeProof] = {
-          import SubtypeProof.{Argument, Derivation}
-          import proto.SubtypeProof.Rule
-
-          def nonEmpty[A](items: List[A]): Try[NonEmptyList[A]] =
-            NonEmptyList.fromList(items).fold[Try[NonEmptyList[A]]](
-              Failure(new Exception("empty subtype proof step"))
-            )(Success(_))
-
-          def child(p: Option[proto.SubtypeProof]): Try[SubtypeProof] =
-            p.fold[Try[SubtypeProof]](
-              Failure(new Exception("missing subtype proof premise"))
-            )(decodeProof)
-
-          def witnesses(step: proto.SubtypeProof.Witnesses) =
-            (step.types.toList.traverse(typeOf).flatMap(nonEmpty), child(step.body)).tupled
-
-          def opening(step: proto.SubtypeProof.Opening) =
-            (step.names.toList.traverse(i => str(i).map(Type.Var.Bound(_))).flatMap(nonEmpty),
-              child(step.body)).tupled
-
-          proof.rule match {
-            case Rule.Same(true) => Success(Derivation.Same)
-            case Rule.Apply(app) =>
-              import proto.SubtypeProof.Apply.Argument as Encoded
-              val arg: Try[Argument[Type.Var.Bound]] = app.argument match {
-                case Encoded.Covariant(p)     => decodeProof(p).map(Argument.Co(_))
-                case Encoded.Contravariant(p) => decodeProof(p).map(Argument.Contra(_))
-                case Encoded.Invariant(p) =>
-                  (child(p.forward), child(p.backward)).mapN(Argument.Invariant(_, _))
-                case Encoded.Phantom(true) => Success(Argument.Phantom)
-                case _ => Failure(new Exception("invalid subtype proof argument"))
-              }
-              (child(app.prefix), arg).mapN(Derivation.Apply(_, _))
-            case Rule.ForallLeft(step)  => witnesses(step).map(Derivation.ForallLeft(_, _))
-            case Rule.ExistsRight(step) => witnesses(step).map(Derivation.ExistsRight(_, _))
-            case Rule.ForallRight(step) => opening(step).map(Derivation.ForallRight(_, _))
-            case Rule.ExistsLeft(step)  => opening(step).map(Derivation.ExistsLeft(_, _))
-            case Rule.LiftForall(step) =>
-              (nonEmpty(step.path.toList), child(step.body)).mapN(Derivation.LiftForall(_, _))
-            case Rule.Rebase(step) =>
-              (typeOf(step.sourceType), child(step.body)).mapN(Derivation.Rebase(_, _))
-            case _ => Failure(new Exception("invalid subtype proof rule"))
-          }
-        }
 
         ex.value match {
           case Value.Empty => Failure(new Exception("invalid empty TypedExpr"))
-          case Value.GenericExpr(proto.GenericExpr(forAlls, exists, expr, opensValue, _)) =>
+          case Value.GenericExpr(proto.GenericExpr(forAlls, exists, expr, _)) =>
             val faList = forAlls.traverse { varKind =>
               (str(varKind.varName), kindFromProto(varKind.kind))
                 .mapN((n, k) => (Type.Var.Bound(n), k))
@@ -757,21 +762,18 @@ object ProtoConverter {
             }
 
             (faList, exList, exprOf(expr))
-              .flatMapN { (fa, ex, e) =>
-                if (opensValue) {
-                  (fa.toList, NonEmptyList.fromList(ex.toList), e) match {
-                    case (Nil, Some(vars), TypedExpr.Let(_, _, _, RecursionKind.NonRecursive, _)) =>
-                      Success(TypedExpr.Generic(TypedExpr.Quantification.Opening(vars), e))
-                    case _ =>
-                      Failure(new Exception("invalid existential opening"))
-                  }
-                } else
-                  Success(TypedExpr.Quantification.fromLists(fa.toList, ex.toList)
-                    .fold(e)(TypedExpr.Generic(_, e)))
+              .mapN { (fa, ex, e) =>
+                TypedExpr.Quantification.fromLists(
+                  forallList = fa.toList,
+                  existList = ex.toList
+                ) match {
+                  case Some(q) => TypedExpr.Generic(q, e)
+                  case None    => e
+                }
               }
           case Value.AnnotationExpr(ann) =>
             val evidence: Try[Option[TypedExpr.AnnotationEvidence]] = ann.subtypeProof match {
-              case Some(proof) => decodeProof(proof).map(p => Some(TypedExpr.SubtypeEvidence(p)))
+              case Some(proof) => decodeProof(typeOf, str)(proof).map(p => Some(TypedExpr.SubtypeEvidence(p)))
               case None        => quantifierEvidenceFromProto(ann.quantifierEvidence)
             }
             (exprOf(ann.expr), typeOf(ann.typeOf), evidence).mapN(TypedExpr.Annotation(_, _, _))
@@ -1187,17 +1189,13 @@ object ProtoConverter {
                   )
                 }
             case ann @ Pattern.Annotation(p, tpe) =>
-              patternToProto(p)
-                .product(typeToProto(tpe))
-                .flatMap { case (pidx, tidx) =>
-                  writePattern(
-                    ann,
-                    proto.Pattern(
-                      proto.Pattern.Value
-                        .AnnotationPat(proto.AnnotationPat(pidx, tidx))
-                    )
-                  )
-                }
+              val ev = ann.evidence.traverse { ev =>
+                (ev.slots.traverse(typeToProto), encodeProof(ev.proof)).tupled
+              }
+              (patternToProto(p), typeToProto(tpe), ev).tupled.flatMap { case (pi, ti, cert) =>
+                writePattern(ann, proto.Pattern(proto.Pattern.Value.AnnotationPat(
+                  proto.AnnotationPat(pi, ti, cert.toList.flatMap(_._1), cert.map(_._2)))))
+              }
             case pos @ Pattern.PositionalStruct((packName, consName), params) =>
               typeConstToProto(Type.Const.Defined(packName, TypeName(consName)))
                 .flatMap { ptc =>
@@ -1301,11 +1299,9 @@ object ProtoConverter {
               }
               (fas, exs, recurse(exprA))
                 .flatMapN { (fas, exs, exid) =>
-                  val ex = proto.GenericExpr(forAlls = fas, exists = exs, expr = exid, opensValue = quant.opensValue)
+                  val ex = proto.GenericExpr(forAlls = fas, exists = exs, expr = exid)
                   writeTypedExpr(g, proto.TypedExpr.Value.GenericExpr(ex))
                 }
-            case Annotation(_, _, Some(_: PendingOpening)) =>
-              tabFail(new Exception("cannot serialize an unscoped existential opening"))
             case a @ Annotation(term, tpe, qev) =>
               val termA: TypedExpr[A] = term
               (
@@ -2189,7 +2185,8 @@ object ProtoConverter {
           exports = exps,
           lets = lets,
           externalDefs = exdefs,
-          typeAliases = tas
+          typeAliases = tas,
+          explicitTypeConnections = true
         )
       }
 
@@ -2574,6 +2571,36 @@ object ProtoConverter {
 
             tab1
               .run(DecodeState.init(pack.strings))
+              .flatMap { decoded =>
+                val needsProof = !pack.explicitTypeConnections ||
+                  pack.expressions.exists(_.value.annotationExpr.exists(_.subtypeProof.isEmpty))
+                if (!needsProof) Success(decoded)
+                else packageDeps(pack).traverse(load).flatMap { deps =>
+                  val env = deps.foldLeft(TypeEnv.empty: TypeEnv[Kind.Arg]) { (acc, dep) =>
+                    acc ++ dep.fold(_._2, _.types)
+                  } ++ decoded.types
+                  val kinds = Type.builtInKinds ++ env.toKindMap
+                  val aliases = env.allTypeAliases.iterator.map(a => a.toTypeConst -> a).toMap
+                  val values: Map[Infer.Name, Type] =
+                    (env.referencedPackages.iterator.flatMap { p =>
+                      env.localValuesOf(p).iterator.map { case (n, t) => ((Some(p), n), t) }
+                    } ++ (deps.collect { case Right(p) => p } :+ decoded).iterator.flatMap { p =>
+                      p.lets.iterator.map { case (n, _, e) => ((Some(p.name), n), e.getType) }
+                    }).toMap
+                  decoded.lets.traverse { case (name, rec, expr) =>
+                    val bindings = if (rec.isRecursive) values.updated((None, name), expr.getType) else values
+                    Infer.certifyTypeConnections(expr, legacy = true).runFully(bindings, env.typeConstructors, kinds, aliases) match {
+                      case Right(term) => Success((name, rec, term))
+                      case Left(err) => Failure(new Exception(
+                        s"cannot reconstruct subtype proof in ${decoded.name.asString}::${name.sourceCodeRepr}: $err"
+                      ))
+                    }
+                  }.map { lets =>
+                    val (program, imports) = decoded.program
+                    decoded.copy(program = (program.copy(lets = lets), imports))
+                  }
+                }
+              }
               .flatMap(decoded =>
                 checkInt64Intrinsics(decoded, Int64Intrinsics.checkPackage(decoded))
               )

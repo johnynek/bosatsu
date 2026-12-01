@@ -2,7 +2,7 @@ package dev.bosatsu
 
 import cats.Eq
 import cats.data.NonEmptyList
-import dev.bosatsu.rankn.{SubtypeProof, Type, TypeEnv}
+import dev.bosatsu.rankn.{PatternProof, SubtypeProof, Type, TypeEnv}
 import dev.bosatsu.pattern.StrPart
 
 import Identifier.{Bindable, Constructor}
@@ -581,6 +581,21 @@ object TypedExprNormalization {
 
   private val MaxShareValueSize = 512
 
+  /** Removing a pattern can lose the evidence used by its bindings. A
+    * matched nullary constructor also gives the name its polymorphic scheme.
+    */
+  private def requiresPatternScope(pat: Pattern[(PackageName, Constructor), Type]): Boolean = pat match {
+    case a @ Pattern.Annotation(in, _) => a.evidence.nonEmpty || requiresPatternScope(in)
+    case Pattern.Named(_, in) => PatternProof.singleton(in).nonEmpty || requiresPatternScope(in)
+    case Pattern.Union(h, t) => requiresPatternScope(h) || t.exists(requiresPatternScope)
+    case Pattern.PositionalStruct(_, ps) => ps.exists(requiresPatternScope)
+    case Pattern.ListPat(ps) => ps.exists {
+      case Pattern.ListPart.Item(p) => requiresPatternScope(p)
+      case _ => false
+    }
+    case _ => false
+  }
+
   /** What a normalization run needs from its type environment, built once
     * per normalizeAll or normalize call. TotalityCheck memoizes without
     * locking, so a context is never shared between runs.
@@ -593,7 +608,7 @@ object TypedExprNormalization {
 
     def asType[A](expr: TypedExpr[A], tpe: Type): Option[TypedExpr[A]] =
       if (tpe.sameAs(expr.getType)) Some(expr)
-      else if (SubtypeProof.prenexEquivalent(expr.getType, tpe, kindOf, typeEnv.expandAliasesDeep))
+      else if (SubtypeProof.prenexEquivalent(expr.getType, tpe, kindOf, typeEnv.normalizeAliasHead))
         Some(Annotation(expr, tpe, Some(SubtypeEvidence(
           SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
         ))))
@@ -601,15 +616,6 @@ object TypedExprNormalization {
 
     lazy val totality: TotalityCheck = TotalityCheck(typeEnv)
   }
-
-  // An opening uses the RHS of its let as a package, while occurrences
-  // of the bound name have its opened type. Ordinary let inlining cannot
-  // substitute that RHS into those occurrences.
-  private def hasOpening[A](te: TypedExpr[A]): Boolean =
-    TypedExpr.existsIn(te) {
-      case Generic(q, _) => q.opensValue
-      case _             => false
-    }
 
   def normalizeAll[A: Eq, V](
       pack: PackageName,
@@ -631,13 +637,8 @@ object TypedExprNormalization {
         case (b, r, t) :: tail =>
           // if we have a recursive value it shadows the scope
           val (optName, s0) = nameScope(b, r, scope)
-          val scoped = hasOpening(t)
-          val normTE =
-            if (scoped) t
-            else {
-              val normTE0 = normalize1(optName, t, s0).get
-              unshadowInlineBinders(shareImmutableValues(normTE0, optName), Set.empty)
-            }
+          val normTE0 = normalize1(optName, t, s0).get
+          val normTE = unshadowInlineBinders(shareImmutableValues(normTE0, optName), Set.empty)
           val rec1 =
             if (
               r.isRecursive && (SelfCallKind(b, normTE) == SelfCallKind.NoCall)
@@ -645,9 +646,7 @@ object TypedExprNormalization {
               RecursionKind.NonRecursive
             else r
           // built from s0 so opaque ids keep increasing (see ScopeBinding)
-          val scope1 =
-            if (scoped) s0
-            else s0.updatedGlobal(pack, b, (rec1, normTE, s0))
+          val scope1 = s0.updatedGlobal(pack, b, (rec1, normTE, s0))
           loop(scope1, tail, (b, rec1, normTE) :: acc)
       }
 
@@ -1912,8 +1911,8 @@ object TypedExprNormalization {
               // x -> f(x) == f (eta conversion)
               // note, e1 is already normalized, so fn is normalized
               ctx.asType(fn, te.getType)
-            case Let(arg1, ex, in, rec, tag1)
-                if !isSuspensionLambda &&
+            case let @ Let(arg1, ex, in, rec, tag1)
+                if !isSuspensionLambda && !bindsExistential(let) &&
                   !Impl.isSimple(ex, lambdaSimple = true) &&
                   doesntUseArgs(ex) &&
                   doesntShadow(arg1) =>
@@ -2049,7 +2048,7 @@ object TypedExprNormalization {
             appLambda(lam, args, tpe, tag)
               .flatMap(normalize1(namerec, _, scope))
               .orElse(rebuild)
-          case Let(arg1, ex, in, rec, tag1) if a1.forall(_.notFree(arg1)) =>
+          case let @ Let(arg1, ex, in, rec, tag1) if !bindsExistential(let) && a1.forall(_.notFree(arg1)) =>
             // (app (let x y z) w) == (let x y (app z w)) if w does not have x free
             normalize1(
               namerec,
@@ -2079,6 +2078,17 @@ object TypedExprNormalization {
                 }
             }
         }
+      // A package and its local have different types here. Keep their binder
+      // while normalizing both children, including other single-use lets.
+      case let @ Let(arg, source, Generic(q, body), RecursionKind.NonRecursive, tag)
+          if bindsExistential(let) =>
+        val normalized = normalize1(None, source, scope).get
+        // Alpha-equivalent types can list multiple existential slots in a
+        // different order. References in the body use the original order.
+        val rhs = if (normalized.getType == source.getType) normalized else source
+        val in = normalize1(namerec, body, scope.shadow(arg :: Nil)).get
+        val result = Let(arg, rhs, Generic(q, in), RecursionKind.NonRecursive, tag)
+        Option.when((result: TypedExpr[A]) =!= let)(result)
       case Let(arg, ex, in, rec, tag) =>
         // note, Infer has already checked
         // to make sure rec is accurate
@@ -2099,8 +2109,8 @@ object TypedExprNormalization {
           normalize1(namerec, in, scope)
         } else
           ex2 match {
-            case Let(ex1a, ex1ex, ex1in, RecursionKind.NonRecursive, ex1tag)
-                if !rec1.isRecursive && in.notFree(ex1a) =>
+            case let @ Let(ex1a, ex1ex, ex1in, RecursionKind.NonRecursive, ex1tag)
+                if !rec1.isRecursive && !bindsExistential(let) && in.notFree(ex1a) =>
               // according to a SPJ paper, it is generally better
               // to float lets out of nesting inside in:
               // let foo = let bar = x in bar in foo
@@ -2286,7 +2296,7 @@ object TypedExprNormalization {
           scope)
 
       case Match(_, NonEmptyList(Branch.Unguarded(p, e), Nil), _)
-          if !e.freeVarsDup.exists(p.names.toSet) =>
+          if !requiresPatternScope(p) && !e.freeVarsDup.exists(p.names.toSet) =>
         // match x:
         //   foo: fn
         //
@@ -2294,9 +2304,9 @@ object TypedExprNormalization {
         normalize1(namerec, e, scope)
       case Match(
             arg,
-            NonEmptyList(Branch.Unguarded(Pattern.SinglyNamed(y), e), Nil),
+            NonEmptyList(Branch.Unguarded(p @ Pattern.SinglyNamed(y), e), Nil),
             tag
-          ) =>
+          ) if !requiresPatternScope(p) =>
         // match x:
         //   y: fn
         // let y = x in fn
@@ -2534,15 +2544,12 @@ object TypedExprNormalization {
         }
     }
 
-  def normalize[A: Eq](te: TypedExpr[A]): Option[TypedExpr[A]] =
-    if (hasOpening(te)) None
-    else {
-      given NormCtx = NormCtx(TypeEnv.empty)
-      val norm0 = normalize1(None, te, emptyScope).get
-      val norm1 = unshadowInlineBinders(shareImmutableValues(norm0, None), Set.empty)
-      if ((norm1: TypedExpr[A]) === te) None
-      else Some(norm1)
-    }
+  def normalize[A: Eq](te: TypedExpr[A]): Option[TypedExpr[A]] = {
+    given NormCtx = NormCtx(TypeEnv.empty)
+    val norm0 = normalize1(None, te, emptyScope).get
+    val norm1 = unshadowInlineBinders(shareImmutableValues(norm0, None), Set.empty)
+    Option.unless((norm1: TypedExpr[A]) === te)(norm1)
+  }
 
   private object Impl {
 
@@ -3266,9 +3273,15 @@ object TypedExprNormalization {
               evaluate(t, s, totalityCheck)
             case _ => None
           }
-        case Generic(_, in) =>
-          // if we can evaluate, we are okay
-          evaluate(in, scope, totalityCheck)
+        case Generic(q, in) =>
+          // Folding a match moves these fields into the caller. A field
+          // that mentions a binder of this Generic must stay in its scope.
+          evaluate(in, scope, totalityCheck).filter {
+            case EvalResult.Cons(_, _, fields) =>
+              val bound = q.vars.iterator.map(_._1: Type.Var).toSet
+              !fields.exists(_.freeTyVars.exists(bound))
+            case _: EvalResult.Constant[?] => true
+          }
         case Annotation(te0, tpe0, _) =>
           val tpe = Type.normalize(tpe0)
           if (tpe.sameAs(te0.getType)) evaluate(te0, scope, totalityCheck)
@@ -3339,7 +3352,10 @@ object TypedExprNormalization {
             }
         }
 
-      evaluate(m.arg, scope, totalityCheck).flatMap {
+      // Projecting constructor arguments or literals discards the pattern.
+      // Keep the match when a binder relies on its annotation evidence.
+      if (m.branches.exists(b => requiresPatternScope(b.pattern))) None
+      else evaluate(m.arg, scope, totalityCheck).flatMap {
         case EvalResult.Cons(p, c, args) =>
           // The Option signals we can't complete
           def filterPatAgainst(
@@ -3375,8 +3391,8 @@ object TypedExprNormalization {
                 filterPatAgainst(p, evaluated).map { p1 =>
                   p1.map(bp => Pattern.Named(n, bp))
                 }
-              case Pattern.Annotation(p, tpe) =>
-                filterPatAgainst(p, evaluated).map(_.map(Pattern.Annotation(_, tpe)))
+              case a @ Pattern.Annotation(p, tpe) =>
+                filterPatAgainst(p, evaluated).map(_.map(Pattern.Annotation(_, tpe, a.evidence)))
               case Pattern.Union(h, t) =>
                 (
                   filterPatAgainst(h, evaluated),

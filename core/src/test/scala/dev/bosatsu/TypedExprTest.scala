@@ -6662,9 +6662,6 @@ def make(y: Int):
             qev.traverse {
               case ev: TypedExpr.QuantifierEvidence =>
                 ev.traverseTypes(fn).map(ev => ev: TypedExpr.AnnotationEvidence)
-              case TypedExpr.PendingOpening(ws) =>
-                ws.traverse { case (t, k) => fn(t).map(_ -> k) }
-                  .map(ws => TypedExpr.PendingOpening(ws): TypedExpr.AnnotationEvidence)
               case TypedExpr.SubtypeEvidence(proof) =>
                 SubtypeProof.traverseWitnesses(proof)((t, _) => fn(t))
                   .map(TypedExpr.SubtypeEvidence(_))

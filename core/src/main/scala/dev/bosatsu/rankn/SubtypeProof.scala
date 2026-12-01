@@ -25,7 +25,7 @@ object SubtypeProof {
         right: Type,
         scope: Map[Type.Var.Bound, Kind]
     )(using Binder <:< Type.Var.Bound): Either[Failure, Unit] =
-      replay(this, env, left, right, scope)
+      new Checker(env).validate(this, left, right, scope)
   }
 
   enum Argument[+Binder] derives CanEqual {
@@ -51,12 +51,24 @@ object SubtypeProof {
       binders.iterator.map(_._1: Type.Var).zip(witnesses.iterator).toMap
     )
 
+  /** A call has a concrete arrow. Weak-prenex spelling can differ on each
+    * parameter independently, including in contravariant positions. */
+  private[bosatsu] def sameArrow(fn: Type, call: Type, kindOf: Type => Option[Kind],
+      inspect: Type => Type): Boolean =
+    fn.sameAs(call) || ((inspect(fn), call) match {
+      case (Type.Fun(ps, r), Type.Fun(args, result)) =>
+        def eqv(a: Type, b: Type) = a.sameAs(b) || prenexEquivalent(a, b, kindOf, inspect)
+        eqv(r, result) && ps.toList.corresponds(args.toList)(eqv)
+      case _ => false
+    })
+
   private[bosatsu] def prenexEquivalent(
       left: Type,
       right: Type,
       kindOf: Type => Option[Kind],
-      expand: Type => Type
+      inspect: Type => Type
   ): Boolean = {
+    val expand = Type.rewriteDeep(inspect, preserveQuantifierOrder = true)
     val l = expand(left)
     val r = expand(right)
     l.sameAs(r) ||
@@ -252,25 +264,35 @@ object SubtypeProof {
     )
   }
 
-  private def replay[B](
-      proof: Derivation[B],
-      env: TypeEnv[Kind.Arg],
-      from: Type,
-      to: Type,
-      scope: Scope
-  )(using bound: B <:< Type.Var.Bound): Either[Failure, Unit] = {
-    import Derivation._
-    type Result = Either[Failure, Unit]
-    val pass: Eval[Result] = Eval.now(Right(()))
-    val kinds = Type.builtInKinds ++ env.toKindMap
+  /** Shared by the certificates of a validation run. */
+  final class Checker(env: TypeEnv[Kind.Arg]) {
+    private lazy val kinds = Type.builtInKinds ++ env.toKindMap
 
-    val kindCache = scala.collection.mutable.Map.empty[Scope, Type => Option[Kind]]
-    def kindIn(scope: Scope): Type => Option[Kind] =
+    private val kindCache = scala.collection.mutable.Map.empty[Scope, Type => Option[Kind]]
+    private[bosatsu] def kindIn(scope: Scope): Type => Option[Kind] =
       kindCache.getOrElseUpdate(scope,
         Type.foldKinds[Option[Kind]](Some(_), scope.get, tc => kinds.get(tc.tpe.toDefined)) {
           (_, fn, arg) => (fn, arg).flatMapN((f, a) => Kind.validApply[Unit](f, a, ())(_ => ()).toOption)
         }
       )
+
+    def validate[B](
+        proof: Derivation[B], left: Type, right: Type, scope: Scope
+    )(using B <:< Type.Var.Bound): Either[Failure, Unit] =
+      replay(proof, env, left, right, scope, kindIn)
+  }
+
+  private def replay[B](
+      proof: Derivation[B],
+      env: TypeEnv[Kind.Arg],
+      from: Type,
+      to: Type,
+      scope: Scope,
+      kindIn: Scope => Type => Option[Kind]
+  )(using bound: B <:< Type.Var.Bound): Either[Failure, Unit] = {
+    import Derivation._
+    type Result = Either[Failure, Unit]
+    val pass: Eval[Result] = Eval.now(Right(()))
 
     def closed(t: Type, scope: Scope): Boolean =
       Type.metaTvs(t :: Nil).isEmpty && Type.freeTyVars(t :: Nil).forall {
@@ -278,7 +300,11 @@ object SubtypeProof {
         case _ => false
       }
 
-    def loop(proof: Derivation[B], l: Type, r: Type, scope: Scope): Eval[Result] = Eval.defer {
+    def loop(proof: Derivation[B], left: Type, right: Type, scope: Scope): Eval[Result] = Eval.defer {
+      // Follow the quantifiers in the order Infer used. Expanding below an
+      // existential can move a forall in an alias outside that existential.
+      val l = env.normalizeAliasHead(left)
+      val r = env.normalizeAliasHead(right)
       def fail(detail: String): Eval[Result] = Eval.now(Left(Failure(l, r, detail)))
       lazy val kindOf = kindIn(scope)
 
@@ -289,7 +315,7 @@ object SubtypeProof {
         if (!vars.iterator.zip(types.iterator).forall { case ((_, expected), tpe) =>
             closed(tpe, scope) && kindOf(tpe).exists(Kind.leftSubsumesRight(expected, _))
           }) fail("witness is out of scope or has the wrong kind")
-        else next(types.map(env.expandAliasesDeep))
+        else next(types)
 
       def open(
           vars: Binders,
@@ -301,9 +327,6 @@ object SubtypeProof {
           fail("opening requires distinct fresh binders")
         else next(bs.map(Type.TyVar(_)), scope ++ bs.iterator.zip(vars.iterator.map(_._2)))
       }
-
-      def instance(vars: Binders, body: Type, types: NonEmptyList[Type]): Type =
-        env.expandAliasesDeep(substitute(vars, body, types))
 
       // Expanding an alias can merge adjacent groups of the same
       // quantifier. A rule can justify the prefix present before expansion.
@@ -320,7 +343,9 @@ object SubtypeProof {
 
       (proof, l, r) match {
         case (Same, _, _) =>
-          if (l.sameAs(r)) pass else fail("types disagree")
+          val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+          if (l.sameAs(r) || expand(l).sameAs(expand(r))) pass
+          else fail("types disagree")
 
         case (Apply(prefix, arg), Type.TyApply(lf, la), Type.TyApply(rf, ra)) =>
           (kindOf(lf), kindOf(rf)) match {
@@ -347,29 +372,29 @@ object SubtypeProof {
 
         case (ForallLeft(ws, child), Type.ForAll(vars, body), _) =>
           prefix(vars, ws, body, Type.forAll) { (vs, in) =>
-            instantiate(vs, ws)(ts => loop(child, instance(vs, in, ts), r, scope))
+            instantiate(vs, ws)(ts => loop(child, substitute(vs, in, ts), r, scope))
           }
         case (ExistsRight(ws, child), _, Type.Exists(vars, body)) =>
           prefix(vars, ws, body, Type.exists) { (vs, in) =>
-            instantiate(vs, ws)(ts => loop(child, l, instance(vs, in, ts), scope))
+            instantiate(vs, ws)(ts => loop(child, l, substitute(vs, in, ts), scope))
           }
         case (ForallRight(ns, child), _, Type.ForAll(vars, body)) =>
           prefix(vars, ns, body, Type.forAll) { (vs, in) =>
-            open(vs, ns)((ts, inner) => loop(child, l, instance(vs, in, ts), inner))
+            open(vs, ns)((ts, inner) => loop(child, l, substitute(vs, in, ts), inner))
           }
         case (ExistsLeft(ns, child), Type.Exists(vars, body), _) =>
           prefix(vars, ns, body, Type.exists) { (vs, in) =>
-            open(vs, ns)((ts, inner) => loop(child, instance(vs, in, ts), r, inner))
+            open(vs, ns)((ts, inner) => loop(child, substitute(vs, in, ts), r, inner))
           }
         case (LiftForall(path, child), _, _) =>
-          liftForall(r, path, kindOf, identity) match {
+          liftForall(r, path, kindOf, env.normalizeAliasHead) match {
             case Some(lifted) => loop(child, l, lifted, scope)
             case None => fail("path must select a universal in a covariant position")
           }
         case (Rebase(source, child), _, _) =>
           if (closed(source, scope) && kindOf(source).nonEmpty &&
-              prenexEquivalent(l, source, kindOf, env.expandAliasesDeep))
-            loop(child, env.expandAliasesDeep(source), r, scope)
+              prenexEquivalent(l, source, kindOf, env.normalizeAliasHead))
+            loop(child, source, r, scope)
           else fail("source is not weak-prenex equivalent to the operand")
 
         case _ => fail("rule does not match the judgment")
@@ -381,6 +406,6 @@ object SubtypeProof {
       Left(Failure(from, to, "endpoint contains an out-of-scope variable or an unsolved meta"))
     else if (kindOf(from).isEmpty || kindOf(to).isEmpty)
       Left(Failure(from, to, "endpoint is ill-kinded"))
-    else loop(proof, env.expandAliasesDeep(from), env.expandAliasesDeep(to), scope).value
+    else loop(proof, from, to, scope).value
   }
 }

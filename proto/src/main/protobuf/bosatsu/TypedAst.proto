@@ -204,7 +204,6 @@ message GenericExpr {
   repeated VarKind forAlls = 1;
   repeated VarKind exists = 2;
   int32 expr = 3;
-  bool opensValue = 4;
 }
 
 message AnnotationExpr {
@@ -361,6 +360,9 @@ message StrPat {
 message AnnotationPat {
   int32 pattern = 1;
   int32 typeOfPattern = 2;
+  // Used forall witnesses followed by the names of opened existential slots.
+  repeated int32 slots = 3;
+  SubtypeProof subtypeProof = 4;
 }
 
 message StructPattern {
@@ -458,6 +460,8 @@ message Package {
   repeated Let lets = 9;
   repeated ExternalDef externalDefs = 10;
   repeated TypeAlias typeAliases = 11;
+  // Older packages can contain implicit polymorphic applications and pattern conversions.
+  bool explicitTypeConnections = 12;
 }
 
 message Packages {

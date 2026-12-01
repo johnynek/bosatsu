@@ -8,7 +8,7 @@ import cats.syntax.all._
 
 import dev.bosatsu.{
   Declaration,
-  ExistentialOpening,
+  ExistentialLets,
   Expr,
   HasRegion,
   Identifier,
@@ -864,13 +864,13 @@ object Infer {
         ): Infer[Subsumption[Inferred]] =
           for {
             (rho, proof) <- instantiateWithProof(sigma)
-            coerce <- annotateRho(sigma, rho, proof, r, r, Error.Direction.ExpectRight)
+            coerce <- subsumption(TypedExpr.Domain.RhoDom)(sigma, rho, r, r, Error.Direction.ExpectRight,
+              TermJudgment.Subtype(proof), Some(proof))
           } yield {
-            val inferred = new FunctionK[TypedExpr, [X] =>> Infer[Inferred[X]]] {
+            new Subsumption[Inferred] {
               def apply[A](te: TypedExpr[A]): Infer[Inferred[A]] =
                 coerce(te).map((_, rho))
             }
-            new Subsumption(TermJudgment.Subtype(proof), inferred)
           }
 
         def fold[A](infer: => Infer[Inferred[A]])(
@@ -1637,46 +1637,13 @@ object Infer {
       * An opening introduces a value-scoped witness, which may appear in the
       * type of the resulting term. Only a Subtype premise is a type judgment.
       */
-    enum TermJudgment {
+    private enum TermJudgment {
       case Subtype(proof: SubtypeProof.Draft)
       case Specialize(witnesses: NonEmptyList[Type], instance: Type, body: TermJudgment)
       case Unpack(names: NonEmptyList[Type.Var.Skolem], opened: Type, body: TermJudgment)
     }
 
-    /** The inference result retains its judgment while lowering to the
-      * current TypedExpr representation.
-      */
-    final class Subsumption[R[_]](
-        val judgment: TermJudgment,
-        val coerce: FunctionK[TypedExpr, [X] =>> Infer[R[X]]]
-    ) {
-      def apply[A](term: TypedExpr[A]): Infer[R[A]] = coerce(term)
-    }
-
-    private def annotateRho(
-        source: Type,
-        target: Type.Rho,
-        proof: SubtypeProof,
-        leftRegion: Region,
-        rightRegion: Region,
-        direction: Error.Direction
-    ): Infer[FunctionK[TypedExpr, [X] =>> Infer[TypedExpr.Rho[X]]]] =
-      (zonkType(source), GetEnv).mapN { (solved, env) =>
-        val kinds = env.getKindOpt
-        lazy val expand = Type.rewriteDeep(inspectForall(env))
-        new FunctionK[TypedExpr, [X] =>> Infer[TypedExpr.Rho[X]]] {
-          def apply[A](term: TypedExpr[A]): Infer[TypedExpr.Rho[A]] = {
-            val actual = term.getType
-            if (actual == source || actual == solved)
-              pure(TypedExpr.certifyRho(term, target, proof))
-            else if (SubtypeProof.prenexEquivalent(actual, solved, kinds, expand))
-              pure(TypedExpr.certifyRho(term, target, SubtypeProof.Derivation.Rebase(solved, proof)))
-            else
-              lowerActualRho(term, target, leftRegion, rightRegion, direction)
-                .recoverWithReset(_ => pure(TypedExpr.coerceRho(target, kinds)(term)))
-          }
-        }
-      }
+    type Subsumption[R[_]] = FunctionK[TypedExpr, [X] =>> Infer[R[X]]]
 
     private def provedAnnotation(dom: TypedExpr.Domain)(
         target: dom.TypeKind,
@@ -1817,8 +1784,9 @@ object Infer {
           val specialized = TypedExpr.Annotation(term, instance, Some(TypedExpr.SubtypeEvidence(proof)))
           lowerTermJudgment(body, specialized, target)(certify)
         case TermJudgment.Unpack(names, opened, body) =>
-          val ws = names.map(n => (Type.TyVar(n): Type, n.kind))
-          val source = TypedExpr.Annotation(term, opened, Some(TypedExpr.PendingOpening(ws)))
+          val name = Identifier.synthetic(s"package${names.head.id}")
+          val source = TypedExpr.Let(name, term, TypedExpr.Local(name, opened, term.tag),
+            RecursionKind.NonRecursive, term.tag)
           lowerTermJudgment(body, source, target)(certify)
         case TermJudgment.Subtype(proof) =>
           annotationProof(proof, term.getType, target).map(certify(term, _))
@@ -1856,86 +1824,61 @@ object Infer {
       } yield result
     }
 
-    def subsCheckRho(
+    private def subsumption(dom: TypedExpr.Domain)(
+        source: Type,
+        target: dom.TypeKind,
+        leftRegion: Region,
+        rightRegion: Region,
+        direction: Error.Direction,
+        judgment: TermJudgment,
+        certificate: Option[SubtypeProof]
+    ): Infer[Subsumption[dom.ExprKind]] =
+      (zonkType(source), GetEnv).mapN { (solved, env) =>
+        new Subsumption[dom.ExprKind] {
+          def apply[A](term: TypedExpr[A]): Infer[dom.ExprKind[A]] = {
+            def annotate(value: TypedExpr[A], proof: SubtypeProof): dom.ExprKind[A] =
+              dom.Annotation(value, target, Some(TypedExpr.SubtypeEvidence(proof)))
+
+            def applyJudgment(value: TypedExpr[A]): Infer[dom.ExprKind[A]] = certificate match {
+              case Some(proof) => pure(annotate(value, proof))
+              case None        => lowerTermJudgment(judgment, value, target)(annotate)
+            }
+
+            val actual = term.getType
+            if (actual == source || actual == solved) applyJudgment(term)
+            else if (actual.sameAs(solved) ||
+                SubtypeProof.prenexEquivalent(actual, solved, env.getKindOpt, env.normalizeAliasHead)) {
+              // The proof's quantifier slots belong to the type as checked.
+              // Align the operand before applying a witness or opening its let.
+              val proof = if (actual.sameAs(solved)) SubtypeProof.Derivation.Same
+                          else SubtypeProof.Derivation.Rebase(solved, SubtypeProof.Derivation.Same)
+              applyJudgment(TypedExpr.Annotation(term, solved, Some(TypedExpr.SubtypeEvidence(proof))))
+            } else lowerActual(term, target, leftRegion, rightRegion, direction)(annotate)
+          }
+        }
+      }
+
+    private def checkSubtype(dom: TypedExpr.Domain)(
         left: Type,
-        right: Type.Rho,
+        right: dom.TypeKind,
         leftRegion: Region,
         rightRegion: Region,
         direction: Error.Direction
-    ): Infer[Subsumption[TypedExpr.Rho]] =
+    ): Infer[Subsumption[dom.ExprKind]] =
       for {
         judgment <- termSubtype(left, right, leftRegion, rightRegion, direction)
-        closed <- closeTermJudgment(judgment, right)
-        coerce <- closed match {
-          case Some(proof) =>
-            annotationProof(proof, left, right)
-              .flatMap(annotateRho(left, right, _, leftRegion, rightRegion, direction))
-          case None =>
-            zonkType(left).map { solved =>
-              new FunctionK[TypedExpr, [X] =>> Infer[TypedExpr.Rho[X]]] {
-                def apply[A](term: TypedExpr[A]): Infer[TypedExpr.Rho[A]] =
-                  if (term.getType == left || term.getType == solved)
-                    lowerTermJudgment(judgment, term, right)(TypedExpr.certifyRho(_, right, _))
-                  else lowerActualRho(term, right, leftRegion, rightRegion, direction)
-                    .recoverWithReset(_ => pure(TypedExpr.Rho.Annotation(term, right, None)))
-              }
-            }
-        }
-      } yield new Subsumption(judgment, coerce)
+        draft <- closeTermJudgment(judgment, right)
+        proof <- draft.traverse(annotationProof(_, left, right))
+        result <- subsumption(dom)(left, right, leftRegion, rightRegion, direction, judgment, proof)
+      } yield result
 
-    def subsCheck(
-        left: Type,
-        right: Type,
-        leftRegion: Region,
-        rightRegion: Region,
-        direction: Error.Direction
-    ): Infer[Subsumption[TypedExpr]] =
-      right match {
-        case rho: Type.Rho =>
-          subsCheckRho(left, rho, leftRegion, rightRegion, direction).map { checked =>
-            new Subsumption(checked.judgment,
-              new FunctionK[TypedExpr, [X] =>> Infer[TypedExpr[X]]] {
-                def apply[A](term: TypedExpr[A]): Infer[TypedExpr[A]] =
-                  checked(term).map(x => x: TypedExpr[A])
-              }
-            )
-          }
-        case target =>
-          for {
-            judgment <- termSubtype(left, target, leftRegion, rightRegion, direction)
-            closed <- closeTermJudgment(judgment, target)
-            evidence <- closed match {
-              case Some(proof) =>
-                annotationProof(proof, left, target).map(p => Some(TypedExpr.SubtypeEvidence(p)))
-              case None => pure(None)
-            }
-            solved <- zonkType(left)
-            env <- GetEnv
-          } yield {
-            lazy val expand = Type.rewriteDeep(inspectForall(env))
-            val coerce = new FunctionK[TypedExpr, [X] =>> Infer[TypedExpr[X]]] {
-              def apply[A](term: TypedExpr[A]): Infer[TypedExpr[A]] = {
-                val actual = term.getType
-                def annotate(value: TypedExpr[A], cert: SubtypeProof): TypedExpr[A] =
-                  if (value.getType.sameAs(target)) value
-                  else TypedExpr.Annotation(value, target, Some(TypedExpr.SubtypeEvidence(cert)))
+    def subsCheckRho(left: Type, right: Type.Rho, leftRegion: Region, rightRegion: Region,
+        direction: Error.Direction): Infer[Subsumption[TypedExpr.Rho]] =
+      checkSubtype(TypedExpr.Domain.RhoDom)(left, right, leftRegion, rightRegion, direction)
 
-                if (actual.sameAs(target)) pure(term)
-                else evidence match {
-                  case Some(cert) if actual == left || actual == solved => pure(annotate(term, cert.proof))
-                  case Some(cert) if SubtypeProof.prenexEquivalent(actual, solved, env.getKindOpt, expand) =>
-                    pure(annotate(term, SubtypeProof.Derivation.Rebase(solved, cert.proof)))
-                  case None if actual == left || actual == solved =>
-                    lowerTermJudgment(judgment, term, target)(annotate)
-                  case _ =>
-                    lowerActual(term, target, leftRegion, rightRegion, direction)(annotate)
-                      .recoverWithReset(_ => pure(TypedExpr.Annotation(term, target, None)))
-                }
-              }
-            }
-            new Subsumption(judgment, coerce)
-          }
-      }
+    def subsCheck(left: Type, right: Type, leftRegion: Region, rightRegion: Region,
+        direction: Error.Direction): Infer[Subsumption[TypedExpr]] =
+      checkSubtype(TypedExpr.Domain.TypeDom)(left, right, leftRegion, rightRegion, direction)
 
     def unifyFnRho(
         arity: Int,
@@ -2587,15 +2530,34 @@ object Infer {
     ): Infer[SubtypeProof] =
       for {
         env <- GetEnv
-        rigid <- scope.toList.traverse { case (name, kind) =>
-          newSkolemTyVar(name, kind, existential = false).map(name -> _)
-        }
-        freeze = rigid.iterator.map { case (b, sk) => (b: Type.Var) -> Type.TyVar(sk) }.toMap
-        thaw = rigid.iterator.map { case (b, sk) => (sk: Type.Var) -> Type.TyVar(b) }.toMap
+        (freeze, thaw) <- rigidSubstitution(scope)
         l = Type.substituteVar(left, freeze)
         r = Type.substituteVar(right, freeze)
         _ <- kindOf(l, leftRegion).parProduct(kindOf(r, rightRegion)).void
-        draft <- deriveSubtype(l, r, leftRegion, rightRegion, Error.Direction.ExpectRight)
+        draft <-
+          if (l.sameAs(r)) pure(SubtypeProof.Derivation.Same)
+          else if (SubtypeProof.prenexEquivalent(l, r, env.getKindOpt, env.normalizeAliasHead))
+            pure(SubtypeProof.Derivation.Rebase(r, SubtypeProof.Derivation.Same))
+          else {
+            def derive(target: Type) =
+              deriveSubtype(l, target, leftRegion, rightRegion, Error.Direction.ExpectRight)
+            derive(r).recoverWithReset { err =>
+              // A witness returned by a function can vary per call. If a
+              // covariant existential needs one uniform witness, any value
+              // of kind Type packs into the closed type exists t. t.
+              env.existsAtRoot(r) match {
+                case Some(ex) if ex.vars.forall { case (b, k) =>
+                      k == Kind.Type && Type.occursOnlyCovariantly(b, ex.in, env.getKindOpt)
+                    } =>
+                  val b = Type.Var.Bound("t")
+                  val top = Type.exists(NonEmptyList.one(b -> Kind.Type), Type.TyVar(b))
+                  val ws = ex.vars.map(_ => top: Type)
+                  derive(SubtypeProof.substitute(ex.vars, ex.in, ws))
+                    .map(SubtypeProof.Derivation.ExistsRight(ws, _))
+                case _ => fail(err)
+              }
+            }
+          }
         closed <- {
           lazy val resolveWitness: Type.Meta => Infer[Option[Type.Tau]] = { meta =>
             readMeta(meta).flatMap {
@@ -4042,6 +4004,62 @@ object Infer {
           zonkTypedExpr(typedTerm).flatMap(coerce(_))
         }
 
+    /** Give all references in the body of a nonrecursive let the same view
+      * of its package. Close the names at the let before exporting its type.
+      */
+    private def checkPackageLet[A: HasRegion, R[_]](
+        name: Bindable,
+        source: TypedExpr[A],
+        ex: Type.Exists,
+        body: Expr[A],
+        tag: A,
+        expect: Expected[R] { type CheckRho <: WeakPrenex.Rho }
+    ): Infer[R[A]] =
+      unpackExists(ex).flatMap { case (skolems, payload) =>
+        def bind(term: TypedExpr.Rho[A]): Infer[TypedExpr.Rho[A]] =
+          TypedExpr.Rho.zonkMeta(term)(zonk).map { solved =>
+            val avoid = solved.allBound ++ source.allBound
+            val aligned = skolems.map { sk =>
+              val name = Iterator.from(0).map(i => Type.Var.Bound(s"$$let${sk.id}_$i")).find(b => !avoid(b)).get
+              (sk, name)
+            }
+            val variables = aligned.map { case (sk, b) => (b, sk.kind) }
+            val renamed = TypedExpr.Rho.substTyExpr(skolems, aligned.map {
+              case (_, b) => Type.Tau.tauVar(b)
+            }, solved)
+            TypedExpr.Rho.Let(name, source, TypedExpr.Rho.exists(variables, renamed),
+              RecursionKind.NonRecursive, tag)
+          }
+
+        def scoped[T](out: Type, at: Region, result: T): Infer[T] =
+          checkEscapeSkols(skolems.toList, out, envTypes, result,
+            escaped => Error.ExistentialEscape(escaped, out, at))((v, _) => v)
+
+        def inferBody: Infer[Expected.Inferred[A]] =
+          for {
+            (term, _) <- extendEnv(name, payload)(inferRho(body))
+            result <- bind(term)
+            tpe = result.getRhoType
+            checked <- scoped(tpe, region(tag), (result, tpe))
+          } yield checked
+
+        expect.fold(inferBody) { (rho, at) =>
+          val checked = extendEnv(name, payload)(typeCheckRho(body, Expected.Check(rho, at)))
+            .flatMap(scoped(rho, at, _)).flatMap(bind)
+          checked.recoverWithReset {
+            // If an outer meta needs the payload, pass the finished package
+            // to the consumer, which can bind its own witness there.
+            case _: Error.ExistentialEscape =>
+              for {
+                (term, tpe) <- inferBody
+                co <- subsCheckRho(tpe, rho, region(tag), at, Error.Direction.ExpectRight)
+                result <- co(term)
+              } yield result
+            case err => fail(err)
+          }
+        }
+      }
+
     /** Check term against, or infer, a rho type, as expect says.
       *
       * In check mode the rho is in weak prenex form, which the lambda and
@@ -4304,37 +4322,23 @@ object Infer {
               )
             }
           } else {
-            // In this branch, we typecheck the rhs *without* name in the environment
-            // so any recursion in this case won't typecheck, and shadowing rules are
-            // in place
-            val rhsBody = rhs match {
-              case Expr.Annotated(tpe) =>
-                // check in parallel so we collect more errors
-                checkSigma(rhs, tpe)
-                  .parProduct(
-                    extendEnv(name, tpe)(typeCheckRho(body, expect))
-                  )
-              case _ =>
-                // we don't know the type of rhs, so we have to infer then check the body
-                for {
-                  typedRhs <- inferSigma(rhs)
-                  typedBody <- extendEnv(name, typedRhs.getType)(
-                    typeCheckRho(body, expect)
-                  )
-                } yield (typedRhs, typedBody)
-            }
-
-            rhsBody.map { case (rhs, body) =>
-              // Note: in this branch, we know isRecursive.isRecursive == false
-              expect.mapExpr(body)(
-                TypedExpr.Rho.Let(
-                  name,
-                  rhs,
-                  _,
-                  recursive = RecursionKind.NonRecursive,
-                  tag
-                )
-              )
+            def bind(source: TypedExpr[A], ex: Option[Type.Exists]): Infer[R[A]] =
+              ex match {
+                case Some(pack) => checkPackageLet(name, source, pack, body, tag, expect)
+                case None =>
+                  extendEnv(name, source.getType)(typeCheckRho(body, expect)).map { in =>
+                    expect.mapExpr(in)(TypedExpr.Rho.Let(name, source, _, RecursionKind.NonRecursive, tag))
+                  }
+              }
+            GetEnv.flatMap { env =>
+              rhs match {
+                case Expr.Annotated(tpe) if env.existsAtRoot(tpe).isEmpty =>
+                  (checkSigma(rhs, tpe), extendEnv(name, tpe)(typeCheckRho(body, expect))).parMapN {
+                    (source, in) =>
+                      expect.mapExpr(in)(TypedExpr.Rho.Let(name, source, _, RecursionKind.NonRecursive, tag))
+                  }
+                case _ => inferSigma(rhs).flatMap(source => bind(source, env.existsAtRoot(source.getType)))
+              }
             }
           }
         case Annotation(term, tpe, tag) =>
@@ -4447,7 +4451,11 @@ object Infer {
               ).flatMap {
                 case (exSkols, t1, underForAll) =>
                   val check = (t1, region(term))
-                  val unskol = unskolemizeExists(exSkols)
+                  def closeMatch(bs: NonEmptyList[TypedExpr.Branch[A]]): Infer[TypedExpr.Rho[A]] = {
+                    val term = TypedExpr.Rho.Match(matchKind, tsigma, bs, tag)
+                    if (exSkols.isEmpty) pure(term)
+                    else TypedExpr.Rho.zonkMeta(term)(zonk).map(unskolemizeExists(exSkols).apply(_))
+                  }
 
                   def inferMatch: Infer[Expected.Inferred[A]] =
                     for {
@@ -4455,12 +4463,8 @@ object Infer {
                         inferBranch(branch, check, underForAll)
                       }
                       (rho, resBranches) <- widenBranches(tbranches)
-                    } yield (
-                      unskol(
-                        TypedExpr.Rho.Match(matchKind, tsigma, resBranches, tag)
-                      ),
-                      rho
-                    )
+                      term <- closeMatch(resBranches)
+                    } yield (term, rho)
 
                   expect.fold(inferMatch) { (resT, _) =>
                     for {
@@ -4488,9 +4492,8 @@ object Infer {
                             )
                           } yield tbranches.map(_._1)
                         }
-                    } yield unskol(
-                      TypedExpr.Rho.Match(matchKind, tsigma, tbranches, tag)
-                    )
+                      term <- closeMatch(tbranches)
+                    } yield term
                   }
               }
             }
@@ -5233,12 +5236,12 @@ object Infer {
 
     def quantify[A](
         env: Infer[Map[Name, Type]],
-        rho: TypedExpr.Rho[A]
+        term: TypedExpr[A]
     ): Infer[TypedExpr[A]] =
       for {
         e <- env
-        zrho <- TypedExpr.Rho.zonkMeta(rho)(zonk)
-        q <- TypedExpr.quantify(e, zrho, readMeta, writeMeta)
+        zonked <- zonkTypedExpr(term)
+        q <- TypedExpr.quantify(e, zonked, readMeta, writeMeta)
       } yield q
 
     // allocate this once and reuse. Callers only look for metas and free type
@@ -5359,16 +5362,7 @@ object Infer {
                           Some(TypedExpr.SubtypeEvidence(ExistsRight(witnesses, Same)))
                         case _ => None
                       }
-                      val evidence = proof.getOrElse {
-                        val boundOrdering = Type.Var.Bound.orderBound.toOrdering
-                        TypedExpr.QuantifierEvidence(
-                          sourceAtSolve = te.getType,
-                          targetAtSolve = coerce,
-                          forallSolved = SortedMap.empty(using boundOrdering),
-                          existsHidden = SortedMap.from(hidden)(using boundOrdering)
-                        )
-                      }
-                      TypedExpr.Annotation(te, coerce, Some(evidence))
+                      TypedExpr.Annotation(te, coerce, proof)
                   }
                 TypedExpr.quantVars(
                   forallList = Nil,
@@ -5535,7 +5529,7 @@ object Infer {
                   zonked <- TypedExpr.zonkMeta(te)(zonkThroughAll)
                 } yield {
                   val body = unskolemize(foralls)(zonked)
-                  val expand = Type.rewriteDeep(inspectForall(env))
+                  val expand = inspectForall(env)
                   Option.when(SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, expand)) {
                     import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
                     val premise =
@@ -5644,7 +5638,7 @@ object Infer {
         env <- GetEnv
         result <- {
           val kinds = env.getKindOpt
-          val expand = Type.rewriteDeep(inspectForall(env))
+          val expand = inspectForall(env)
           if (te.getType.sameAs(rho))
             pure(TypedExpr.certifyRho(te, rho, SubtypeProof.Derivation.Same))
           else if (SubtypeProof.prenexEquivalent(te.getType, rho, kinds, expand))
@@ -5682,7 +5676,9 @@ object Infer {
     // values are of kind Type
     expr match {
       case Expr.Annotated(tpe) =>
-        extendEnv(name, tpe)(checkSigma(expr, tpe))
+        extendEnv(name, tpe) {
+          checkSigma(expr, tpe).flatMap(quantify(getOpenEnv, _))
+        }
       case notAnnotated =>
         newMeta.flatMap { tpe =>
           extendEnv(name, tpe)(
@@ -5691,8 +5687,23 @@ object Infer {
         }
     }
 
+  private[bosatsu] def certifyTypeConnections[A: HasRegion](expr: TypedExpr[A], legacy: Boolean = false): Infer[TypedExpr[A]] =
+    GetEnv.flatMap(env => TypedTreeEvidence.certify(expr, env, legacy))
+
+  private def scopeExistentialLets[A: HasRegion](checked: Infer[TypedExpr[A]], recursive: Option[Bindable] = None): Infer[TypedExpr[A]] =
+    (checked, GetEnv).tupled.flatMap { case (te, env) =>
+      ExistentialLets.scope(te, env.normalizeAliasHead) match {
+        case Right(result) =>
+          val certify = certifyTypeConnections(result)
+          recursive.fold(certify)(name => extendEnv(name, result.getType)(certify))
+        case Left((source, opened)) =>
+          val at = region(source.tag)
+          fail(Error.NotUnifiable(source.getType, opened, at, at, Error.Direction.ExpectRight))
+      }
+    }
+
   def typeCheck[A: HasRegion](t: Expr[A]): Infer[TypedExpr[A]] =
-    typeCheckMeta(t, None).map(ExistentialOpening.lower)
+    scopeExistentialLets(typeCheckMeta(t, None))
 
   private def unskolemize(
       skols: NonEmptyList[Type.Var.Skolem]
@@ -5815,7 +5826,7 @@ object Infer {
         case group :: tail =>
           for {
             groupChain <- group.parTraverse { case (name, rec, expr) =>
-              (if (rec.isRecursive) recursiveTypeCheck(name, expr).map(ExistentialOpening.lower)
+              (if (rec.isRecursive) scopeExistentialLets(recursiveTypeCheck(name, expr), Some(name))
                else typeCheck(expr))
                 .map(te => (name, rec, te))
             }
@@ -5858,6 +5869,12 @@ object Infer {
 
     run(groups).parProductL(checkExternals)
   }
+
+  private[rankn] def rigidSubstitution(scope: Map[Type.Var.Bound, Kind]): Infer[(Map[Type.Var, Type], Map[Type.Var, Type])] =
+    scope.toList.traverse { case (b, k) => newSkolemTyVar(b, k, existential = false).map(b -> _) }.map { pairs =>
+      (pairs.iterator.map { case (b, sk) => (b: Type.Var) -> Type.TyVar(sk) }.toMap,
+        pairs.iterator.map { case (b, sk) => (sk: Type.Var) -> Type.TyVar(b) }.toMap)
+    }
 
   /** Check a type judgment under the enclosing term's type binders. */
   private[rankn] def subtypeProof(

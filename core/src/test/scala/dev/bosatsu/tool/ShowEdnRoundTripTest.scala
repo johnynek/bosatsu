@@ -102,6 +102,29 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     assertEquals(decoded, Right(expr))
   }
 
+  test("pattern EDN preserves a named existential slot and its proof") {
+    val a = Type.Var.Bound("a")
+    val hidden = Type.TyVar(Type.Var.Bound("hidden"))
+    val source = Type.exists(List(a -> Kind.Type), Type.TyVar(a))
+    val subject = TypedExpr.Local(Identifier.Name("x"), source, ())
+    val pattern = Pattern.Annotation(Pattern.WildCard, hidden,
+      Some(dev.bosatsu.rankn.PatternProof(hidden :: Nil, SubtypeProof.Derivation.Same)))
+    val branch = TypedExpr.Branch(pattern, None, TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ()))(using Region.empty)
+    val expr = TypedExpr.Match(subject, NonEmptyList.one(branch), ())
+    assertEquals(ShowEdn.typedExprCodec.parse(ShowEdn.typedExprCodec.render(expr, 120)), Right(expr))
+  }
+
+  test("typedExpr EDN round trips an existential let") {
+    val a = Type.Var.Bound("a")
+    val q = TypedExpr.Quantification.Exists(NonEmptyList.one(a -> Kind.Type))
+    val x = Identifier.Name("x")
+    val rhs = TypedExpr.Local(Identifier.Name("pkg"), Type.exists(q.vars, Type.TyVar(a)), ())
+    val body = TypedExpr.Local(x, Type.TyVar(a), ())
+    val term = TypedExpr.Let(x, rhs, TypedExpr.Generic(q, body), RecursionKind.NonRecursive, ())
+    val rendered = ShowEdn.typedExprCodec.render(term, 120)
+    assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(term))
+  }
+
   test("typedExpr codec round trips explicit BoolGuard branches") {
     val intType = Type.IntType
     val boolType = Type.BoolType

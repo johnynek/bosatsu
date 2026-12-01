@@ -1144,7 +1144,7 @@ object Type {
     * or an Exists, so changed nodes are rebuilt with the total smart
     * constructors, which lift quantifiers as needed.
     */
-  def rewriteDeep(head: Type => Type): Type => Type = {
+  def rewriteDeep(head: Type => Type, preserveQuantifierOrder: Boolean = false): Type => Type = {
     def loop(t: Type): Type = {
       val t0 = head(t)
       if (t0 ne t) loop(t0)
@@ -1156,7 +1156,9 @@ object Type {
             else forAll(vars, in1)
           case ex @ Exists(vars, in) =>
             val in1 = loop(in)
-            if (in1 eq in) ex
+            // An alias can hide a forall immediately under this existential.
+            // Keep that alias opaque when checking a proof with ordered binders.
+            if ((in1 eq in) || (preserveQuantifierOrder && in1.isInstanceOf[ForAll])) ex
             else exists(vars, in1)
           case ta @ TyApply(on, arg) =>
             val on1 = loop(on)

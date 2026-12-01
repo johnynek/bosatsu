@@ -128,6 +128,20 @@ class InferSubtypeProofTest extends munit.FunSuite {
     assert(prove(l, r, TypeEnv.empty, Map.empty).isLeft)
   }
 
+  test("expanding an alias cannot move a universal outside an existential") {
+    val a = Bound("a")
+    val alias = TypeAlias(
+      PackageName.parts("ProofTest"), TypeName(Identifier.Constructor("G")),
+      List(a -> Kind.Type.in), parse("forall b. (b -> a, a -> b)")
+    )
+    val env = TypeEnv.empty.addTypeAlias(alias)
+    val perType = parse("forall b. exists a. (b -> a, a -> b)")
+    val uniform = Type.exists(NonEmptyList.one(a -> Kind.Type), Type.apply1(alias.toTypeTyConst, Type.TyVar(a)))
+    assert(Same.validate(env, perType, uniform, Map.empty).isLeft)
+    assert(Rebase(uniform, Same).validate(env, perType, uniform, Map.empty).isLeft)
+    assert(prove(perType, uniform, env, Map.empty).isLeft)
+  }
+
   test("applying a higher-kinded witness can expose an alias") {
     val alias = TypeAlias(
       PackageName.parts("ProofTest"), TypeName(Identifier.Constructor("Box")),

@@ -1881,7 +1881,14 @@ object Generators {
       val oneLet = Gen.zip(
         bindIdentGen.filter(b => !exts(b)),
         genRecursionKind,
-        genTypedExpr(genA, 4, theseTypes)
+        genTypedExpr(genA, 4, theseTypes).map(_.traverseUp[cats.Id] {
+          // The package codec reconstructs missing proofs. Arbitrary, unrelated
+          // endpoint types are only suitable for the raw expression-table law.
+          case TypedExpr.Annotation(term, _, _) =>
+            TypedExpr.Annotation(term, term.getType,
+              Some(TypedExpr.SubtypeEvidence(rankn.SubtypeProof.Derivation.Same)))
+          case other => other
+        })
       )
 
       Gen.choose(0, 6).flatMap(Gen.listOfN(_, oneLet))

@@ -451,7 +451,6 @@ object TypedExpr {
           case (Some(l: QuantifierEvidence), Some(r: QuantifierEvidence)) =>
             eqQuantifierEvidence(l, r)
           case (Some(SubtypeEvidence(l)), Some(SubtypeEvidence(r))) => l.equals(r)
-          case (Some(l: PendingOpening), Some(r: PendingOpening)) => l.equals(r)
           case (None, None)       => true
           case _                  => false
         }
@@ -607,8 +606,6 @@ object TypedExpr {
     def forallList: List[(Type.Var.Bound, Kind)]
     def concat(that: Quantification): Quantification
 
-    def opensValue: Boolean = false
-
     // Return this quantification, where the vars avoid otherVars
     def unshadow(
         otherVars: Set[Type.Var.Bound]
@@ -626,9 +623,6 @@ object TypedExpr {
           case Quantification.Exists(exists) =>
             val (m, ex) = Type.unshadow(exists, otherVars)
             (m, Quantification.Exists(ex))
-          case Quantification.Opening(exists) =>
-            val (m, ex) = Type.unshadow(exists, otherVars)
-            (m, Quantification.Opening(ex))
         }
       } else (Map.empty, this)
 
@@ -651,7 +645,6 @@ object TypedExpr {
           case ForAll(vars1) => ForAll(vars ::: vars1)
           case Exists(evars) => Dual(vars, evars)
           case Dual(f, e)    => Dual(vars ::: f, e)
-          case Opening(_)     => sys.error("an existential opening has its own let scope")
         }
 
       def existsQuant(fn: ((Type.Var.Bound, Kind)) => Boolean): Boolean =
@@ -666,24 +659,11 @@ object TypedExpr {
           case ForAll(vars1) => Dual(vars1, vars)
           case Exists(evars) => Exists(vars ::: evars)
           case Dual(f, e)    => Dual(f, vars ::: e)
-          case Opening(_)     => sys.error("an existential opening has its own let scope")
         }
 
       def existsQuant(fn: ((Type.Var.Bound, Kind)) => Boolean): Boolean =
         vars.exists(fn)
     }
-    /** The existential binders come from the RHS of the enclosed let. */
-    final case class Opening(vars: NonEmptyList[(Type.Var.Bound, Kind)])
-        extends Quantification {
-      override def opensValue: Boolean = true
-      def existList: List[(Type.Var.Bound, Kind)] = vars.toList
-      def forallList: List[(Type.Var.Bound, Kind)] = Nil
-      def concat(that: Quantification): Quantification =
-        sys.error("an existential opening has its own let scope")
-      def existsQuant(fn: ((Type.Var.Bound, Kind)) => Boolean): Boolean =
-        vars.exists(fn)
-    }
-
     case class Dual(
         foralls: NonEmptyList[(Type.Var.Bound, Kind)],
         exists: NonEmptyList[(Type.Var.Bound, Kind)]
@@ -697,7 +677,6 @@ object TypedExpr {
           case ForAll(vars1) => Dual(foralls ::: vars1, exists)
           case Exists(evars) => Dual(foralls, exists ::: evars)
           case Dual(f, e)    => Dual(foralls ::: f, exists ::: e)
-          case Opening(_)     => sys.error("an existential opening has its own let scope")
         }
 
       def existsQuant(fn: ((Type.Var.Bound, Kind)) => Boolean): Boolean =
@@ -710,9 +689,6 @@ object TypedExpr {
 
         def compare(a: Quantification, b: Quantification): Int =
           (a, b) match {
-            case (Opening(v0), Opening(v1)) => nelist.compare(v0, v1)
-            case (Opening(_), _) => 1
-            case (_, Opening(_)) => -1
             case (ForAll(v0), ForAll(v1))         => nelist.compare(v0, v1)
             case (ForAll(_), _)                   => -1
             case (Exists(_), ForAll(_))           => 1
@@ -747,12 +723,6 @@ object TypedExpr {
   sealed trait AnnotationEvidence
 
   final case class SubtypeEvidence(proof: SubtypeProof) extends AnnotationEvidence
-
-  // Infer still needs the opened type while checking its consumers.
-  // Scope this operation before handing the tree to normalization.
-  private[bosatsu] final case class PendingOpening(
-      witnesses: NonEmptyList[(Type, Kind)]
-  ) extends AnnotationEvidence
 
   case class QuantifierEvidence(
       sourceAtSolve: Type,
@@ -1520,7 +1490,7 @@ object TypedExpr {
           coerce: Type,
           evidence: Option[AnnotationEvidence]
       ): TypedExpr[T] =
-        TypedExpr.Annotation(term, coerce, evidence)
+        ann(term, coerce, evidence)
 
       def App[T](
           fn: TypedExpr[T],
@@ -1542,7 +1512,7 @@ object TypedExpr {
           coerce: Type.Rho,
           evidence: Option[AnnotationEvidence]
       ): Rho[T] =
-        Rho.Annotation(term, coerce, evidence)
+        annRho(term, coerce, evidence)
 
       def App[T](
           fn: TypedExpr[T],
@@ -2245,7 +2215,11 @@ object TypedExpr {
             case Pattern.ListPat(items) :: tail =>
               val next = items.collect { case Pattern.ListPart.Item(p) => p }
               loop(next ::: tail)
-            case Pattern.Annotation(p, tpe) :: tail =>
+            case (ann @ Pattern.Annotation(p, tpe)) :: tail =>
+              ann.evidence.foreach { ev =>
+                foreach(ev.slots.iterator)(visitType(_, shadowed))
+                foreach(SubtypeProof.witnesses(ev.proof)) { case (w, scope) => visitType(w, shadowed ++ scope) }
+              }
               visitType(tpe, shadowed)
               loop(p :: tail)
             case Pattern.PositionalStruct(_, params) :: tail =>
@@ -2262,8 +2236,6 @@ object TypedExpr {
           shadowed: Set[Type.Var.Bound]
       ): Unit =
         qev match {
-          case Some(PendingOpening(ws)) =>
-            foreach(ws.iterator) { case (t, _) => visitType(t, shadowed) }
           case Some(SubtypeEvidence(proof)) =>
             foreach(SubtypeProof.witnesses(proof)) { case (tpe, scope) =>
               visitType(tpe, shadowed ++ scope)
@@ -2426,7 +2398,11 @@ object TypedExpr {
             case Pattern.ListPat(items) :: tail =>
               val next = items.collect { case Pattern.ListPart.Item(p) => p }
               loop(next ::: tail)
-            case Pattern.Annotation(p, tpe) :: tail =>
+            case (ann @ Pattern.Annotation(p, tpe)) :: tail =>
+              ann.evidence.foreach { ev =>
+                foreach(ev.slots.iterator)(addType(_))
+                addEvidenceTypes(Some(SubtypeEvidence(ev.proof)))
+              }
               tpe match {
                 case Type.TyVar(v) => record(v)
                 case _             => ()
@@ -2443,8 +2419,6 @@ object TypedExpr {
 
       def addEvidenceTypes(qev: Option[AnnotationEvidence]): Unit =
         qev match {
-          case Some(PendingOpening(ws)) =>
-            foreach(ws.iterator) { case (t, _) => addType(t) }
           case Some(SubtypeEvidence(proof)) =>
             foreach(SubtypeProof.witnesses(proof)) { case (tpe, scope) =>
               foreach(scope.iterator)(bind(_))
@@ -2602,9 +2576,6 @@ object TypedExpr {
               termF: F[TypedExpr[A]]
           ): F[TypedExpr[A]] = {
             val qevF = qev.traverse {
-              case PendingOpening(ws) =>
-                ws.traverse { case (t, k) => applyFn(t, ctx).map(_ -> k) }
-                  .map(ws => PendingOpening(ws): AnnotationEvidence)
               case SubtypeEvidence(proof) =>
                 SubtypeProof.traverseWitnesses(proof)((t, scope) => applyFn(t, ctx ++ scope))
                   .map(SubtypeEvidence(_))
@@ -2674,12 +2645,14 @@ object TypedExpr {
               guard: GuardF[F, A],
               exprF: F[TypedExpr[A]]
           ): F[Branch[A]] = {
-            val patternF = pattern.traverseType(t => applyFn(t, ctx))
+            def traversePat(p: BranchPattern) = p.traverseType[F, Type](
+              t => applyFn(t, ctx), Some(_.traverse((t, bound) => applyFn(t, ctx ++ bound))))
+            val patternF = traversePat(pattern)
             val guardNodeF: F[Option[BranchGuard[A]]] =
               guard match {
                 case GuardF.Mtch(argF, guardPattern, innerF, guardRegion) =>
                   (
-                    guardPattern.traverseType(t => applyFn(t, ctx)),
+                    traversePat(guardPattern),
                     argF,
                     innerF.sequence
                   ).mapN { (guardPattern1, argExpr, inner) =>
@@ -2854,7 +2827,7 @@ object TypedExpr {
     */
   def quantify[F[_]: Monad, A](
       env: Map[(Option[PackageName], Identifier), Type],
-      rho: TypedExpr.Rho[A],
+      rho: TypedExpr[A],
       readFn: Type.Meta => F[Option[Type.Tau]],
       writeFn: (Type.Meta, Type.Tau) => F[Unit]
   ): F[TypedExpr[A]] = {
@@ -3862,47 +3835,25 @@ object TypedExpr {
   ): TypedExpr[A] =
     substituteAll(Map(ident -> ex), in)
 
-  /** Like substituteAll, but None if in contains a lambda or a loop, so the
-    * substitution never moves a replacement under one.
+  // normalize(expr) can run without the aliases in the package environment.
+  // Preserve a let whose continuation binds existential names in either mode.
+  private[bosatsu] def bindsExistential[A](e: TypedExpr[A]): Boolean = e match {
+    case Let(_, _, Generic(_: Quantification.Exists, _), RecursionKind.NonRecursive, _) => true
+    case _ => false
+  }
+
+  /** Avoid moving a strict computation into a lambda or loop, or past
+    * the evaluation of an existential package.
     */
   def substituteNoLambda[A](
       table: Map[Bindable, Substitution[A]],
       in: TypedExpr[A]
-  ): Option[TypedExpr[A]] =
-    if (containsLambdaOrLoop(in)) None
-    else Some(substituteAll(table, in))
-
-  private def containsLambdaOrLoop[A](in: TypedExpr[A]): Boolean = {
-    var stack: List[TypedExpr[A]] = in :: Nil
-    var found = false
-    while (!found && stack.nonEmpty) {
-      val head = stack.head
-      stack = stack.tail
-      head match {
-        case AnnotatedLambda(_, _, _) | Loop(_, _, _) =>
-          found = true
-        case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) =>
-          ()
-        case Generic(_, expr) =>
-          stack = expr :: stack
-        case Annotation(term, _, _) =>
-          stack = term :: stack
-        case App(fn, args, _, _) =>
-          stack = fn :: args.toList ::: stack
-        case Let(_, expr, in, _, _) =>
-          stack = expr :: in :: stack
-        case Recur(args, _, _) =>
-          stack = args.toList ::: stack
-        case m: MatchExpr[A] =>
-          stack = m.arg :: stack
-          val branches = m.branches.iterator
-          while (branches.hasNext) {
-            val branch = branches.next()
-            stack = branch.expr :: branch.foldGuardExpr(stack)((st, g) => g :: st)
-          }
-      }
+  ): Option[TypedExpr[A]] = {
+    val blocked = existsIn(in) {
+      case AnnotatedLambda(_, _, _) | Loop(_, _, _) => true
+      case e => bindsExistential(e)
     }
-    found
+    Option.unless(blocked)(substituteAll(table, in))
   }
 
   // The names free in the replacements of table, along with its keys.
@@ -4201,8 +4152,6 @@ object TypedExpr {
             substituteTypeVar(of, env),
             Type.substituteVar(tpe, env),
             qev.map {
-              case PendingOpening(ws) =>
-                PendingOpening(ws.map { case (t, k) => (Type.substituteVar(t, env), k) })
               case SubtypeEvidence(proof) =>
                 SubtypeEvidence(SubtypeProof.substituteWitnesses(proof, env))
               case ev: QuantifierEvidence =>
@@ -4285,9 +4234,10 @@ object TypedExpr {
           Literal(lit, Type.substituteVar(tpe, env), tag)
         case m @ Match(expr, branches, tag) =>
           val branches1 = branches.map { branch =>
-            val p1 = branch.pattern.mapType(Type.substituteVar(_, env))
+            def substPat(p: Pattern[(PackageName, Constructor), Type]) = p.traverseType[Id, Type](Type.substituteVar(_, env), Some(_.substitute(env)))
+            val p1 = substPat(branch.pattern)
             val g1 = branch.mapGuardNodeScoped(
-              _.mapType(Type.substituteVar(_, env)),
+              substPat,
               substituteTypeVar(_, env),
               substituteTypeVar(_, env)
             )
@@ -4593,7 +4543,6 @@ object TypedExpr {
           }
 
           q1 match {
-            case Opening(_) => Generic(q0, ex)
             case ForAll(vars) =>
               val fa1 = Type.alignBinders(vars, avoid.contains)
               val subs = toSubMap(fa1.iterator)
@@ -4627,9 +4576,7 @@ object TypedExpr {
     }
 
     expr match {
-      case _ if q.opensValue =>
-        Generic(q, expr)
-      case Generic(oldQuant, ex0) if !oldQuant.opensValue =>
+      case Generic(oldQuant, ex0) =>
         normalizeQuantVars(q.concat(oldQuant), ex0)
       case Annotation(term, tpe, _)
           if Type
@@ -4706,12 +4653,16 @@ object TypedExpr {
 
   private[bosatsu] def existsIn[A](te: TypedExpr[A])(
       pred: TypedExpr[A] => Boolean
-  ): Boolean = {
+  ): Boolean = findIn(te)(pred).nonEmpty
+
+  private[bosatsu] def findIn[A](te: TypedExpr[A])(
+      pred: TypedExpr[A] => Boolean
+  ): Option[TypedExpr[A]] = {
     @annotation.tailrec
-    def loop(todo: List[TypedExpr[A]]): Boolean =
+    def loop(todo: List[TypedExpr[A]]): Option[TypedExpr[A]] =
       todo match {
-        case Nil => false
-        case next :: _ if pred(next) => true
+        case Nil => None
+        case next :: _ if pred(next) => Some(next)
         case Generic(_, in) :: rest => loop(in :: rest)
         case Annotation(in, _, _) :: rest => loop(in :: rest)
         case AnnotatedLambda(_, in, _) :: rest => loop(in :: rest)
