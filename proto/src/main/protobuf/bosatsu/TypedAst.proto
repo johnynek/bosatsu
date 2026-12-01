@@ -204,12 +204,62 @@ message GenericExpr {
   repeated VarKind forAlls = 1;
   repeated VarKind exists = 2;
   int32 expr = 3;
+  bool opensValue = 4;
 }
 
 message AnnotationExpr {
   int32 expr = 1;
   int32 typeOf = 2;
   QuantifierEvidence quantifierEvidence = 3;
+  SubtypeProof subtypeProof = 4;
+}
+
+message SubtypeProof {
+  message Witnesses {
+    repeated int32 types = 1;
+    SubtypeProof body = 2;
+  }
+
+  message Opening {
+    repeated int32 names = 1;
+    SubtypeProof body = 2;
+  }
+
+  message Lift {
+    repeated int32 path = 1;
+    SubtypeProof body = 2;
+  }
+
+  message Rebase {
+    int32 sourceType = 1;
+    SubtypeProof body = 2;
+  }
+
+  message Invariant {
+    SubtypeProof forward = 1;
+    SubtypeProof backward = 2;
+  }
+
+  message Apply {
+    SubtypeProof prefix = 1;
+    oneof argument {
+      SubtypeProof covariant = 2;
+      SubtypeProof contravariant = 3;
+      Invariant invariant = 4;
+      bool phantom = 5;
+    }
+  }
+
+  oneof rule {
+    bool same = 1;
+    Apply apply = 2;
+    Witnesses forallLeft = 3;
+    Witnesses existsRight = 4;
+    Opening forallRight = 5;
+    Opening existsLeft = 6;
+    Lift liftForall = 7;
+    Rebase rebase = 8;
+  }
 }
 
 message QuantifierSolution {

@@ -48,6 +48,23 @@ class InferSubtypeProofTest extends munit.FunSuite {
     }
   }
 
+  test("existential openings can nest inside covariant results") {
+    check(
+      "exists a. (a, a -> List[exists b. (b, b -> a)])",
+      "exists a. (a, a -> List[exists b. (b, b -> exists c. c)])"
+    )
+  }
+
+  test("rebasing across a prenex rewrite requires the same witness scope") {
+    val actual = parse("forall a. Int -> a -> a")
+    val declared = parse("Int -> (forall a. a -> a)")
+    assertEquals(Rebase(declared, Same).validate(TypeEnv.empty, actual, declared, Map.empty), Right(()))
+
+    val perCall = parse("Int -> (exists a. (a, a -> Int))")
+    val shared = parse("exists a. Int -> (a, a -> Int)")
+    assert(Rebase(shared, Same).validate(TypeEnv.empty, perCall, shared, Map.empty).isLeft)
+  }
+
   test("deep skolemization records its covariant path") {
     check("forall a. List[a -> Int]", "List[forall b. b -> exists c. c]") match {
       case LiftForall(path, _) => assertEquals(path, NonEmptyList.one(0))

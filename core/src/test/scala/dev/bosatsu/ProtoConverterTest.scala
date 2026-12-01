@@ -4,7 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.Eq
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, Type}
+import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, SubtypeProof, Type, TypeEnv}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import scala.util.{Failure, Success, Try}
@@ -213,6 +213,74 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     }
 
     testFn(expr)
+  }
+
+  test("protobuf keeps the opening marker on the existential generic") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val name = Identifier.Name("value")
+    val region = Region.empty
+    val target = Type.exists(NonEmptyList.one(a -> Kind.Type), Type.TyVar(a))
+    val pack = TypedExpr.Annotation(
+      TypedExpr.Literal(Lit.fromInt(1), Type.IntType, region),
+      target,
+      Some(TypedExpr.SubtypeEvidence(
+        SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
+      ))
+    )
+    val term = TypedExpr.Generic(
+      TypedExpr.Quantification.Opening(NonEmptyList.one(b -> Kind.Type)),
+      TypedExpr.Let(name, pack, TypedExpr.Local(name, Type.TyVar(b), region),
+        RecursionKind.NonRecursive, region)
+    )
+
+    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
+    val expressions = state.expressions.inOrder.map(e => proto.TypedExpr.parseFrom(e.toByteArray))
+    val read = for {
+      tps <- ProtoConverter.buildTypes(state.types.inOrder)
+      result <- ProtoConverter.buildExprs(expressions)
+        .map(_(root - 1)).local[ProtoConverter.DecodeState](_.withTypes(tps))
+    } yield result
+    val decoded = read.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
+    assertEquals(decoded, term: TypedExpr[Region])
+    assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
+  }
+
+  test("annotation protobuf prefers a proof and still reads an annotation without one") {
+    val a = Type.Var.Bound("a")
+    val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
+    val proof = SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
+    val expr = TypedExpr.Annotation(term, target, Some(TypedExpr.SubtypeEvidence(proof)))
+    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).get
+    val raw = state.expressions.inOrder(root - 1)
+    val annotation = raw.value match {
+      case proto.TypedExpr.Value.AnnotationExpr(value) => value
+      case other => fail(s"expected an annotation, got $other")
+    }
+    assert(annotation.subtypeProof.nonEmpty)
+    assertEquals(annotation.quantifierEvidence, None)
+
+    def read(value: proto.AnnotationExpr): TypedExpr[Region] = {
+      val bytes = raw.copy(value = proto.TypedExpr.Value.AnnotationExpr(value)).toByteArray
+      val expressions = state.expressions.inOrder.updated(root - 1, proto.TypedExpr.parseFrom(bytes))
+      val decoded = for {
+        types <- ProtoConverter.buildTypes(state.types.inOrder)
+        expression <- ProtoConverter.buildExprs(expressions)
+          .map(_(root - 1))
+          .local[ProtoConverter.DecodeState](_.withTypes(types))
+      } yield expression
+      decoded.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
+    }
+
+    val decoded = read(annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence())))
+    assertEquals(decoded, expr)
+    decoded match {
+      case TypedExpr.Annotation(inner, target, Some(TypedExpr.SubtypeEvidence(certificate))) =>
+        assertEquals(certificate.validate(TypeEnv.empty, inner.getType, target, Map.empty), Right(()))
+      case other => fail(s"expected a certified annotation, got $other")
+    }
+    assertEquals(read(annotation.copy(subtypeProof = None)), TypedExpr.Annotation(term, target, None))
   }
 
   test("we can roundtrip Loop/Recur TypedExpr through proto") {

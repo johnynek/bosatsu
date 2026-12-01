@@ -1,7 +1,7 @@
 package dev.bosatsu.rankn
 
-import cats.{Eval, Monad}
-import cats.data.NonEmptyList
+import cats.{Applicative, Eval, Id, Monad}
+import cats.data.{Chain, Const, NonEmptyList}
 import cats.syntax.all._
 import dev.bosatsu.{Kind, Variance}
 
@@ -17,6 +17,7 @@ object SubtypeProof {
     case ForallRight(names: NonEmptyList[Binder], body: Derivation[Binder])
     case ExistsLeft(names: NonEmptyList[Binder], body: Derivation[Binder])
     case LiftForall(path: NonEmptyList[Int], body: Derivation[Binder])
+    case Rebase(source: Type, body: Derivation[Binder])
 
     def validate(
         env: TypeEnv[Kind.Arg],
@@ -49,6 +50,19 @@ object SubtypeProof {
       body,
       binders.iterator.map(_._1: Type.Var).zip(witnesses.iterator).toMap
     )
+
+  private[bosatsu] def prenexEquivalent(
+      left: Type,
+      right: Type,
+      kindOf: Type => Option[Kind],
+      expand: Type => Type
+  ): Boolean = {
+    val l = expand(left)
+    val r = expand(right)
+    l.sameAs(r) ||
+      Type.hoistQuantifiersCovariantDeep(l, kindOf)
+        .sameAs(Type.hoistQuantifiersCovariantDeep(r, kindOf))
+  }
 
   /** Find one universal reachable through covariant arguments on this side
     * of any existential. The chosen path is part of the derivation.
@@ -126,6 +140,95 @@ object SubtypeProof {
     loop(tpe, path.toList).value.map { case (vars, body) => Type.forAll(vars, body) }
   }
 
+  private def transform[F[_]: Applicative, B, C, S](
+      proof: Derivation[B],
+      initial: S
+  )(
+      witness: (Type, S) => F[Type],
+      bind: (NonEmptyList[B], S) => (NonEmptyList[C], S)
+  ): F[Derivation[C]] = {
+    import Derivation._
+
+    def loop(p: Derivation[B], scope: S): Eval[F[Derivation[C]]] = Eval.defer {
+      def under(names: NonEmptyList[B], body: Derivation[B])(
+          rule: (NonEmptyList[C], Derivation[C]) => Derivation[C]
+      ): Eval[F[Derivation[C]]] = {
+        val (next, inner) = bind(names, scope)
+        loop(body, inner).map(_.map(rule(next, _)))
+      }
+
+      def withWitnesses(types: NonEmptyList[Type], body: Derivation[B])(
+          rule: (NonEmptyList[Type], Derivation[C]) => Derivation[C]
+      ): Eval[F[Derivation[C]]] =
+        loop(body, scope).map { rest =>
+          (types.traverse(witness(_, scope)), rest).mapN(rule)
+        }
+
+      def argument(arg: Argument[B]): Eval[F[Argument[C]]] =
+        arg match {
+          case Argument.Co(child) => loop(child, scope).map(_.map(Argument.Co(_)))
+          case Argument.Contra(child) => loop(child, scope).map(_.map(Argument.Contra(_)))
+          case Argument.Invariant(lr, rl) =>
+            (loop(lr, scope), loop(rl, scope)).mapN((l, r) => (l, r).mapN(Argument.Invariant(_, _)))
+          case Argument.Phantom => Eval.now(Applicative[F].pure(Argument.Phantom))
+        }
+
+      p match {
+        case Same => Eval.now(Applicative[F].pure(Same))
+        case Apply(prefix, arg) =>
+          (loop(prefix, scope), argument(arg)).mapN((p, a) => (p, a).mapN(Apply(_, _)))
+        case ForallLeft(types, child) => withWitnesses(types, child)(ForallLeft(_, _))
+        case ExistsRight(types, child) => withWitnesses(types, child)(ExistsRight(_, _))
+        case ForallRight(names, child) => under(names, child)(ForallRight(_, _))
+        case ExistsLeft(names, child) => under(names, child)(ExistsLeft(_, _))
+        case LiftForall(path, child) => loop(child, scope).map(_.map(LiftForall(path, _)))
+        case Rebase(source, child) =>
+          loop(child, scope).map(rest => (witness(source, scope), rest).mapN(Rebase(_, _)))
+      }
+    }
+
+    loop(proof, initial).value
+  }
+
+  def traverseWitnesses[F[_]: Applicative](proof: SubtypeProof)(
+      fn: (Type, Set[Type.Var.Bound]) => F[Type]
+  ): F[SubtypeProof] =
+    transform(proof, Set.empty[Type.Var.Bound])(fn, (names, scope) => (names, scope ++ names.iterator))
+
+  def witnesses(proof: SubtypeProof): Iterator[(Type, Set[Type.Var.Bound])] = {
+    type Collected[A] = Const[Chain[(Type, Set[Type.Var.Bound])], A]
+    traverseWitnesses[Collected](proof)((tpe, scope) => Const(Chain.one((tpe, scope))))
+      .getConst.iterator
+  }
+
+  def substituteWitnesses(
+      proof: SubtypeProof,
+      env: Map[Type.Var, Type]
+  ): SubtypeProof = {
+    val avoid = Type.freeBoundTyVars(env.values.toList).toSet
+    lazy val fresh = {
+      val mentioned = witnesses(proof).flatMap { case (tpe, scope) =>
+        Type.freeBoundTyVars(tpe :: Nil).iterator ++ scope
+      }.toSet
+      freshNames(avoid ++ mentioned)
+    }
+    transform[Id, Type.Var.Bound, Type.Var.Bound, Map[Type.Var, Type]](proof, env)(
+      Type.substituteVar(_, _),
+      (names, scope) => {
+        val renamed = names.map(n => if (avoid(n)) fresh.next() else n)
+        val inner = names.iterator.zip(renamed.iterator).foldLeft(scope) {
+          case (s, (old, name)) =>
+            if (old.equals(name)) s - old
+            else s.updated(old, Type.TyVar(name))
+        }
+        (renamed, inner)
+      }
+    )
+  }
+
+  private def freshNames(avoid: Set[Type.Var.Bound]): Iterator[Type.Var.Bound] =
+    Iterator.from(0).map(i => Type.Var.Bound(s"$$proof$i")).filterNot(avoid)
+
   /** Resolve solver references before renaming rigid variables. The map at
     * each witness contains exactly the surrounding proof binders.
     */
@@ -134,55 +237,19 @@ object SubtypeProof {
       zonk: Type => F[Type],
       check: Type => F[Type],
       scope: Map[Type.Var, Type],
-      avoid: Set[Type.Var.Bound]
+      avoid: => Set[Type.Var.Bound]
   ): F[SubtypeProof] = {
-    import Derivation._
-    val fresh = Iterator.from(0).map(i => Type.Var.Bound(s"$$proof$i")).filterNot(avoid)
-    val F = Monad[F]
-
-    def loop(draft: Draft, scope: Map[Type.Var, Type]): Eval[F[SubtypeProof]] = Eval.defer {
-      def bind(
-          skolems: NonEmptyList[Type.Var.Skolem],
-          child: Draft
-      )(rule: (NonEmptyList[Type.Var.Bound], SubtypeProof) => SubtypeProof): Eval[F[SubtypeProof]] = {
+    lazy val fresh = freshNames(avoid)
+    transform(proof, scope)(
+      (tpe, inner) => zonk(tpe).flatMap(t => check(Type.substituteVar(t, inner))),
+      (skolems, inner) => {
         val names = skolems.map(_ => fresh.next())
-        val inner = scope ++ skolems.iterator.zip(names.iterator).map { case (sk, name) =>
+        val renamed = inner ++ skolems.iterator.zip(names.iterator).map { case (sk, name) =>
           (sk: Type.Var) -> Type.TyVar(name)
         }
-        loop(child, inner).map(_.map(rule(names, _)))
+        (names, renamed)
       }
-
-      def witness(
-          types: NonEmptyList[Type],
-          child: Draft
-      )(rule: (NonEmptyList[Type], SubtypeProof) => SubtypeProof): Eval[F[SubtypeProof]] =
-        loop(child, scope).map { rest =>
-          val resolved = types.traverse(tpe => zonk(tpe).flatMap(t => check(Type.substituteVar(t, scope))))
-          (resolved, rest).mapN(rule)
-        }
-
-      def argument(arg: Argument[Type.Var.Skolem]): Eval[F[Argument[Type.Var.Bound]]] =
-        arg match {
-          case Argument.Co(child) => loop(child, scope).map(_.map(Argument.Co(_)))
-          case Argument.Contra(child) => loop(child, scope).map(_.map(Argument.Contra(_)))
-          case Argument.Invariant(lr, rl) =>
-            (loop(lr, scope), loop(rl, scope)).mapN((l, r) => (l, r).mapN(Argument.Invariant(_, _)))
-          case Argument.Phantom => Eval.now(F.pure(Argument.Phantom))
-        }
-
-      draft match {
-        case Same => Eval.now(F.pure(Same))
-        case Apply(prefix, arg) =>
-          (loop(prefix, scope), argument(arg)).mapN((p, a) => (p, a).mapN(Apply(_, _)))
-        case ForallLeft(types, child) => witness(types, child)(ForallLeft(_, _))
-        case ExistsRight(types, child) => witness(types, child)(ExistsRight(_, _))
-        case ForallRight(names, child) => bind(names, child)(ForallRight(_, _))
-        case ExistsLeft(names, child) => bind(names, child)(ExistsLeft(_, _))
-        case LiftForall(path, child) => loop(child, scope).map(_.map(LiftForall(path, _)))
-      }
-    }
-
-    loop(proof, scope).value
+    )
   }
 
   private def replay[B](
@@ -219,8 +286,7 @@ object SubtypeProof {
           vars: Binders,
           types: NonEmptyList[Type]
       )(next: NonEmptyList[Type] => Eval[Result]): Eval[Result] =
-        if (vars.length != types.length) fail("wrong number of witnesses")
-        else if (!vars.iterator.zip(types.iterator).forall { case ((_, expected), tpe) =>
+        if (!vars.iterator.zip(types.iterator).forall { case ((_, expected), tpe) =>
             closed(tpe, scope) && kindOf(tpe).exists(Kind.leftSubsumesRight(expected, _))
           }) fail("witness is out of scope or has the wrong kind")
         else next(types.map(env.expandAliasesDeep))
@@ -231,13 +297,26 @@ object SubtypeProof {
       )(next: (NonEmptyList[Type], Scope) => Eval[Result]): Eval[Result] = {
         val bs = names.map(bound)
         val set = bs.iterator.toSet
-        if (bs.length != vars.length || bs.length != set.size || set.exists(scope.contains))
+        if (bs.length != set.size || set.exists(scope.contains))
           fail("opening requires distinct fresh binders")
         else next(bs.map(Type.TyVar(_)), scope ++ bs.iterator.zip(vars.iterator.map(_._2)))
       }
 
       def instance(vars: Binders, body: Type, types: NonEmptyList[Type]): Type =
         env.expandAliasesDeep(substitute(vars, body, types))
+
+      // Expanding an alias can merge adjacent groups of the same
+      // quantifier. A rule can justify the prefix present before expansion.
+      def prefix[A](
+          vars: Binders,
+          items: NonEmptyList[A],
+          body: Type,
+          quantify: (List[(Type.Var.Bound, Kind)], Type) => Type
+      )(next: (Binders, Type) => Eval[Result]): Eval[Result] = {
+        val (chosen, remaining) = vars.toList.splitAt(items.length)
+        if (chosen.length < items.length) fail("too many witnesses or binders")
+        else next(NonEmptyList.fromListUnsafe(chosen), quantify(remaining, body))
+      }
 
       (proof, l, r) match {
         case (Same, _, _) =>
@@ -252,7 +331,9 @@ object SubtypeProof {
                 case Right(()) => (rk.variance, arg) match {
                   case (Variance.Covariant, Argument.Co(child)) => loop(child, la, ra, scope)
                   case (Variance.Contravariant, Argument.Contra(child)) => loop(child, ra, la, scope)
-                  case (Variance.Invariant, Argument.Invariant(lr, rl)) =>
+                  // A metasolved constructor can have a more permissive
+                  // variance than the invariant kind it was checked against.
+                  case (_, Argument.Invariant(lr, rl)) =>
                     loop(lr, la, ra, scope).flatMap {
                       case Right(()) => loop(rl, ra, la, scope)
                       case failure   => Eval.now(failure)
@@ -265,18 +346,32 @@ object SubtypeProof {
           }
 
         case (ForallLeft(ws, child), Type.ForAll(vars, body), _) =>
-          instantiate(vars, ws)(ts => loop(child, instance(vars, body, ts), r, scope))
+          prefix(vars, ws, body, Type.forAll) { (vs, in) =>
+            instantiate(vs, ws)(ts => loop(child, instance(vs, in, ts), r, scope))
+          }
         case (ExistsRight(ws, child), _, Type.Exists(vars, body)) =>
-          instantiate(vars, ws)(ts => loop(child, l, instance(vars, body, ts), scope))
+          prefix(vars, ws, body, Type.exists) { (vs, in) =>
+            instantiate(vs, ws)(ts => loop(child, l, instance(vs, in, ts), scope))
+          }
         case (ForallRight(ns, child), _, Type.ForAll(vars, body)) =>
-          open(vars, ns)((ts, inner) => loop(child, l, instance(vars, body, ts), inner))
+          prefix(vars, ns, body, Type.forAll) { (vs, in) =>
+            open(vs, ns)((ts, inner) => loop(child, l, instance(vs, in, ts), inner))
+          }
         case (ExistsLeft(ns, child), Type.Exists(vars, body), _) =>
-          open(vars, ns)((ts, inner) => loop(child, instance(vars, body, ts), r, inner))
+          prefix(vars, ns, body, Type.exists) { (vs, in) =>
+            open(vs, ns)((ts, inner) => loop(child, instance(vs, in, ts), r, inner))
+          }
         case (LiftForall(path, child), _, _) =>
           liftForall(r, path, kindOf, identity) match {
             case Some(lifted) => loop(child, l, lifted, scope)
             case None => fail("path must select a universal in a covariant position")
           }
+        case (Rebase(source, child), _, _) =>
+          if (closed(source, scope) && kindOf(source).nonEmpty &&
+              prenexEquivalent(l, source, kindOf, env.expandAliasesDeep))
+            loop(child, env.expandAliasesDeep(source), r, scope)
+          else fail("source is not weak-prenex equivalent to the operand")
+
         case _ => fail("rule does not match the judgment")
       }
     }

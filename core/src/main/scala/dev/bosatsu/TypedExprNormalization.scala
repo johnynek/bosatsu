@@ -2,7 +2,7 @@ package dev.bosatsu
 
 import cats.Eq
 import cats.data.NonEmptyList
-import dev.bosatsu.rankn.{Type, TypeEnv}
+import dev.bosatsu.rankn.{SubtypeProof, Type, TypeEnv}
 import dev.bosatsu.pattern.StrPart
 
 import Identifier.{Bindable, Constructor}
@@ -591,8 +591,25 @@ object TypedExprNormalization {
         typeEnv.getType(const).map(_.kindOf)
       }
 
+    def asType[A](expr: TypedExpr[A], tpe: Type): Option[TypedExpr[A]] =
+      if (tpe.sameAs(expr.getType)) Some(expr)
+      else if (SubtypeProof.prenexEquivalent(expr.getType, tpe, kindOf, typeEnv.expandAliasesDeep))
+        Some(Annotation(expr, tpe, Some(SubtypeEvidence(
+          SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
+        ))))
+      else None
+
     lazy val totality: TotalityCheck = TotalityCheck(typeEnv)
   }
+
+  // An opening uses the RHS of its let as a package, while occurrences
+  // of the bound name have its opened type. Ordinary let inlining cannot
+  // substitute that RHS into those occurrences.
+  private def hasOpening[A](te: TypedExpr[A]): Boolean =
+    TypedExpr.existsIn(te) {
+      case Generic(q, _) => q.opensValue
+      case _             => false
+    }
 
   def normalizeAll[A: Eq, V](
       pack: PackageName,
@@ -614,9 +631,13 @@ object TypedExprNormalization {
         case (b, r, t) :: tail =>
           // if we have a recursive value it shadows the scope
           val (optName, s0) = nameScope(b, r, scope)
-          val normTE0 = normalize1(optName, t, s0).get
+          val scoped = hasOpening(t)
           val normTE =
-            unshadowInlineBinders(shareImmutableValues(normTE0, optName), Set.empty)
+            if (scoped) t
+            else {
+              val normTE0 = normalize1(optName, t, s0).get
+              unshadowInlineBinders(shareImmutableValues(normTE0, optName), Set.empty)
+            }
           val rec1 =
             if (
               r.isRecursive && (SelfCallKind(b, normTE) == SelfCallKind.NoCall)
@@ -624,7 +645,9 @@ object TypedExprNormalization {
               RecursionKind.NonRecursive
             else r
           // built from s0 so opaque ids keep increasing (see ScopeBinding)
-          val scope1 = s0.updatedGlobal(pack, b, (rec1, normTE, s0))
+          val scope1 =
+            if (scoped) s0
+            else s0.updatedGlobal(pack, b, (rec1, normTE, s0))
           loop(scope1, tail, (b, rec1, normTE) :: acc)
       }
 
@@ -654,9 +677,6 @@ object TypedExprNormalization {
       case None        => Some(te)
       case s @ Some(_) => s
     }
-
-  private def setType[A](expr: TypedExpr[A], tpe: Type): TypedExpr[A] =
-    if (!tpe.sameAs(expr.getType)) Annotation(expr, tpe, None) else expr
 
   private def unshadowInlineBranch[A](
       branch: Branch[A],
@@ -801,16 +821,18 @@ object TypedExprNormalization {
       args: NonEmptyList[TypedExpr[A]],
       tpe: Type,
       tag: A
-  ): TypedExpr[A] = {
+  )(using ctx: NormCtx): Option[TypedExpr[A]] = {
     val AnnotatedLambda(lamArgs, expr, _) =
       unshadowInlineLambda(f1, TypedExpr.freeVarsSet(args.toList))
     // Now that we certainly don't shadow we can convert this:
     // ((y1, y2, ..., yn) -> z)(x1, x2, ..., xn) = let y1 = x1 in let y2 = x2 in ... z
-    val lets = lamArgs.zip(args).map { case ((n, ltpe), arg) =>
-      (n, setType(arg, ltpe))
+    if (lamArgs.length != args.length) None
+    else {
+      val lets = lamArgs.zip(args).traverse { case ((n, ltpe), arg) =>
+        ctx.asType(arg, ltpe).map(n -> _)
+      }
+      (lets, ctx.asType(expr, tpe)).mapN(TypedExpr.letAllNonRec(_, _, tag))
     }
-    val expr2 = setType(expr, tpe)
-    TypedExpr.letAllNonRec(lets, expr2, tag)
   }
 
   private def boolConst[A](te: TypedExpr[A]): Option[Boolean] =
@@ -1368,14 +1390,18 @@ object TypedExprNormalization {
         val in1 = retagDirectCallRef(in, extraArgTypes)
         val tpe1 = prependCallArgTypes(tpe, extraArgTypes)
         val qev1 =
-          qev.map(_.mapTypes(prependCallArgTypes(_, extraArgTypes)))
+          qev.map {
+            case ev: QuantifierEvidence => ev.mapTypes(prependCallArgTypes(_, extraArgTypes))
+            case cert                    => cert
+          }
         if ((in1 eq in) && (tpe1 == tpe) && qev1.equals(qev)) a
         else Annotation(in1, tpe1, qev1)
       case g @ Generic(q, in) =>
         val in1 = retagDirectCallRef(in, extraArgTypes)
         if (in1 eq in) g else Generic(q, in1)
       case other =>
-        setType(other, prependCallArgTypes(other.getType, extraArgTypes))
+        // This rewrite only visits a named function and its type wrappers.
+        other
     }
 
   // Return true when fnName appears in a non-direct-call position.
@@ -1396,8 +1422,16 @@ object TypedExprNormalization {
       case app @ App(fn, args, _, _) =>
         def escapes(child: TypedExpr[A]): Boolean =
           hasEscapingFnRef(child, fnName, fnVisible)
+        def retaggable(callee: TypedExpr[A]): Boolean =
+          callee match {
+            case Annotation(_, _, Some(_: SubtypeEvidence)) => false
+            case Annotation(inner, _, _) => retaggable(inner)
+            case Generic(_, inner) => retaggable(inner)
+            case _ => true
+          }
+
         def escapesCallee(callee: TypedExpr[A]): Boolean =
-          !(fnVisible && isSameLocalRef(fnName, callee)) && escapes(callee)
+          !(fnVisible && isSameLocalRef(fnName, callee) && retaggable(callee)) && escapes(callee)
 
         TypedExpr.flattenApp2(app) match {
           case Some((steps, last)) =>
@@ -1580,6 +1614,7 @@ object TypedExprNormalization {
     te match {
       case Generic(q, in) =>
         prependLambdaArgs(in, extraArgs).map(Generic(q, _))
+      case Annotation(_, _, Some(_: SubtypeEvidence)) => None
       case Annotation(in, tpe, qev) =>
         prependLambdaArgs(in, extraArgs).map(Annotation(_, tpe, qev))
       case AnnotatedLambda(args, body, tag) =>
@@ -1791,6 +1826,17 @@ object TypedExprNormalization {
         val g1 = TypedExpr.normalizeQuantVars(quant, sin)
         if (g1 === te) None
         else Some(g1)
+      case a @ Annotation(term, tpe, Some(cert: SubtypeEvidence)) =>
+        val normalized = normalize1(namerec, term, scope).get
+        if (normalized.getType != term.getType) None
+        else if (normalized.getType.sameAs(tpe)) Some(normalized)
+        else (normalized, tpe) match {
+          case (gen @ Generic(_, _), rho: Type.Rho) =>
+            val inst = TypedExpr.instantiateTo(gen, rho, ctx.kindOf, Some(cert))
+            Option.when((inst: TypedExpr[A]) =!= a)(inst)
+          case _ =>
+            Option.when(!(normalized eq term))(Annotation(normalized, tpe, Some(cert)))
+        }
       case Annotation(term, tpe, qev) =>
         // if we annotate twice, we can ignore the inner annotation
         // we should have type annotation where we normalize type parameters
@@ -1809,7 +1855,10 @@ object TypedExprNormalization {
             val nt = Type.normalize(tpe)
             val qev1 =
               if (nt == tpe) qev
-              else qev.map(_.mapTypes(Type.normalize))
+              else qev.map {
+                case ev: QuantifierEvidence => ev.mapTypes(Type.normalize)
+                case cert                    => cert
+              }
             if (notSameTpe eq term) {
               if (nt == tpe) None
               else Some(Annotation(term, nt, qev1))
@@ -1862,7 +1911,7 @@ object TypedExprNormalization {
                 if matchesArgs(aargs) && doesntUseArgs(fn) =>
               // x -> f(x) == f (eta conversion)
               // note, e1 is already normalized, so fn is normalized
-              Some(setType(fn, te.getType))
+              ctx.asType(fn, te.getType)
             case Let(arg1, ex, in, rec, tag1)
                 if !isSuspensionLambda &&
                   !Impl.isSimple(ex, lambdaSimple = true) &&
@@ -1991,11 +2040,15 @@ object TypedExprNormalization {
         lazy val a1 = ListUtil.mapConserveNel(args) { a =>
           normalize1(None, a, scope).get
         }
+        def rebuild: Option[TypedExpr[A]] =
+          Option.when(!(f1 eq fn) || tpe != tpe0 || !(a1 eq args))(App(f1, a1, tpe, tag))
+
         f1 match {
           case Impl.DirectLambdaExpr(Nil, args1, body, ftag) =>
             val lam = AnnotatedLambda(args1, body, ftag)
-            val l = appLambda[A](lam, args, tpe, tag)
-            normalize1(namerec, l, scope)
+            appLambda(lam, args, tpe, tag)
+              .flatMap(normalize1(namerec, _, scope))
+              .orElse(rebuild)
           case Let(arg1, ex, in, rec, tag1) if a1.forall(_.notFree(arg1)) =>
             // (app (let x y z) w) == (let x y (app z w)) if w does not have x free
             normalize1(
@@ -2006,8 +2059,9 @@ object TypedExprNormalization {
             Impl.ResolveToLambda.resolveCalleeCallWithBenefit(f1, args, scope) match {
               case Some((args1, body, ftag)) =>
                 val lam = AnnotatedLambda(args1, body, ftag)
-                val l = appLambda[A](lam, args, tpe, tag)
-                normalize1(namerec, l, scope)
+                appLambda(lam, args, tpe, tag)
+                  .flatMap(normalize1(namerec, _, scope))
+                  .orElse(rebuild)
               case None =>
                 App(f1, args, tpe, tag) match {
                   case intApp @ Impl.IntAlgebraic(_) =>
@@ -2021,8 +2075,7 @@ object TypedExprNormalization {
                     // argument on its own first is what it avoids.
                     normalize1(namerec, intApp, scope)
                   case _ =>
-                    if ((f1 eq fn) && (tpe == tpe0) && (a1 eq args)) None
-                    else Some(App(f1, a1, tpe, tag))
+                    rebuild
                 }
             }
         }
@@ -2481,13 +2534,15 @@ object TypedExprNormalization {
         }
     }
 
-  def normalize[A: Eq](te: TypedExpr[A]): Option[TypedExpr[A]] = {
-    given NormCtx = NormCtx(TypeEnv.empty)
-    val norm0 = normalize1(None, te, emptyScope).get
-    val norm1 = unshadowInlineBinders(shareImmutableValues(norm0, None), Set.empty)
-    if ((norm1: TypedExpr[A]) === te) None
-    else Some(norm1)
-  }
+  def normalize[A: Eq](te: TypedExpr[A]): Option[TypedExpr[A]] =
+    if (hasOpening(te)) None
+    else {
+      given NormCtx = NormCtx(TypeEnv.empty)
+      val norm0 = normalize1(None, te, emptyScope).get
+      val norm1 = unshadowInlineBinders(shareImmutableValues(norm0, None), Set.empty)
+      if ((norm1: TypedExpr[A]) === te) None
+      else Some(norm1)
+    }
 
   private object Impl {
 
@@ -3126,7 +3181,7 @@ object TypedExprNormalization {
         result: EvalResult[A],
         asType: Type,
         totalityCheck: TotalityCheck
-    ): Option[EvalResult[A]] =
+    )(using ctx: NormCtx): Option[EvalResult[A]] =
       result match {
         case lit @ EvalResult.Constant(value) =>
           if (asType.sameAs(Type.getTypeOf(value))) Some(lit)
@@ -3136,11 +3191,9 @@ object TypedExprNormalization {
             dt.extractTypeArgs(asType).flatMap { typeArgs =>
               dt.instantiateConstructorFieldTypes(ctor, typeArgs).flatMap { fieldTypes =>
                 if (fieldTypes.lengthCompare(args.length) == 0) {
-                  val typedArgs =
-                    args.iterator.zip(fieldTypes.iterator).map { case (arg, tpe) =>
-                      setType(arg, tpe)
-                    }.toList
-                  Some(EvalResult.Cons(pack, cons, typedArgs))
+                  args.zip(fieldTypes).traverse { case (arg, tpe) =>
+                    ctx.asType(arg, tpe)
+                  }.map(EvalResult.Cons(pack, cons, _))
                 } else None
               }
             }
@@ -3169,7 +3222,7 @@ object TypedExprNormalization {
         te: TypedExpr[A],
         scope: Scope[A],
         totalityCheck: TotalityCheck
-    ): Option[EvalResult[A]] =
+    )(using NormCtx): Option[EvalResult[A]] =
       te match {
         case Literal(lit, _, _) => Some(EvalResult.Constant(lit))
         case Local(b, _, _)     =>
@@ -3242,7 +3295,7 @@ object TypedExprNormalization {
         m: Match[? <: A],
         scope: Scope[A],
         totalityCheck: TotalityCheck
-    ): Option[TypedExpr[A]] = {
+    )(using NormCtx): Option[TypedExpr[A]] = {
       def evalBool(te: TypedExpr[A]): Option[Boolean] = {
         val te1: TypedExpr[A] =
           te match {

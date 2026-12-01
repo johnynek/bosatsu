@@ -700,7 +700,7 @@ object TypeValidator {
         case TypedExpr.Generic(_, in) =>
           checkExpr(in)
         case TypedExpr.Annotation(term, tpe, qev) =>
-          qev.foreach { ev =>
+          qev.collect { case ev: TypedExpr.QuantifierEvidence => ev }.foreach { ev =>
             Require(
               ev.targetAtSolve.sameAs(tpe),
               s"quantifier evidence invariant violated: targetAtSolve ${ev.targetAtSolve} " +
@@ -1147,9 +1147,23 @@ object TypeValidator {
     * them and let that type leave the match, since the Generic packs it
     * again (see patternBindingTypes).
     */
+  private final case class Locals(
+      types: Map[Identifier.Bindable, Type],
+      opened: Set[Identifier.Bindable]
+  ) {
+    def get(name: Identifier.Bindable): Option[Type] = types.get(name)
+    def valuesIterator: Iterator[Type] = types.valuesIterator
+    def updated(name: Identifier.Bindable, tpe: Type): Locals =
+      Locals(types.updated(name, tpe), opened - name)
+    def ++(bindings: Iterable[(Identifier.Bindable, Type)]): Locals =
+      Locals(types ++ bindings, opened -- bindings.iterator.map(_._1))
+    def open(name: Identifier.Bindable, tpe: Type): Locals =
+      Locals(types.updated(name, tpe), opened + name)
+  }
+
   private def validateTypeConnections[A](
       te: TypedExpr[A],
-      locals: Map[Identifier.Bindable, Type],
+      locals: Locals,
       globals: Map[(PackageName, Identifier), Type],
       env: TypeEnv[Kind.Arg],
       loopStack: List[LoopContext],
@@ -1163,7 +1177,7 @@ object TypeValidator {
 
   private def validateTypeConnectionsStep[A](
       te: TypedExpr[A],
-      locals: Map[Identifier.Bindable, Type],
+      locals: Locals,
       globals: Map[(PackageName, Identifier), Type],
       env: TypeEnv[Kind.Arg],
       loopStack: List[LoopContext],
@@ -1181,6 +1195,43 @@ object TypeValidator {
     val normalizeType = normalizeTypeForValidation(env)
     // All checks are directional: left side widens into right side.
     val checked = te match {
+      case TypedExpr.Generic(TypedExpr.Quantification.Opening(vars), in) =>
+        in match {
+          case TypedExpr.Let(name, source, body, RecursionKind.NonRecursive, _) =>
+            val names = vars.iterator.map(_._1).toSet
+            val sourceType = source.getType
+            val fresh =
+              names.size == vars.length &&
+                !names.exists(boundKinds.contains) &&
+                !Type.freeBoundTyVars(locals.valuesIterator.toList).exists(names) &&
+                !source.freeTyVars.exists {
+                  case b: Type.Var.Bound => names(b)
+                  case _ => false
+                }
+            normalizeType(sourceType) match {
+              case Type.Exists(bound, under)
+                  if fresh && vars.length <= bound.length &&
+                    vars.iterator.zip(bound.iterator).forall { case ((_, k1), (_, k2)) => k1 == k2 } =>
+                val (chosen, remaining) = bound.toList.splitAt(vars.length)
+                val witnesses = chosen.iterator.zip(vars.iterator).map {
+                  case ((old, _), (opened, _)) => (old: Type.Var) -> Type.TyVar(opened)
+                }.toMap
+                val openedType = Type.substituteVar(Type.exists(remaining, under), witnesses)
+                val sourceCheck = validateTypeConnections(
+                  source, locals, globals, env, loopStack, packable0, boundKinds, path / "package"
+                )
+                val bodyCheck = validateTypeConnections(
+                  body, locals.open(name, openedType), globals, env, loopStack,
+                  packable0 -- names, boundKinds ++ vars.iterator, path / "opened"
+                )
+                (sourceCheck, bodyCheck).mapN((_, _) => ())
+              case _ =>
+                typeValidationFail(path, "existential opening requires one fresh binder of the correct kind per hidden type")
+            }
+          case _ =>
+            typeValidationFail(path, "existential opening requires a nonrecursive let")
+        }
+
       case TypedExpr.Generic(quant, in) =>
         val quantKinds = quant.vars.iterator.toMap
         val expected =
@@ -1209,12 +1260,23 @@ object TypeValidator {
 
       case TypedExpr.Annotation(term, tpe, qev) =>
         val evidenceCheck = qev match {
-          case Some(ev) if !ev.targetAtSolve.sameAs(tpe) =>
+          case Some(_: TypedExpr.PendingOpening) =>
+            typeValidationFail(path, "unscoped existential opening")
+          case Some(TypedExpr.SubtypeEvidence(proof)) =>
+            proof.validate(env, term.getType, tpe, boundKinds) match {
+              case Right(()) => typeValidationPass
+              case Left(failure) =>
+                typeValidationFail(
+                  path,
+                  s"invalid annotation proof: ${failure.detail} (${failure.left.show} <: ${failure.right.show})"
+                )
+            }
+          case Some(ev: TypedExpr.QuantifierEvidence) if !ev.targetAtSolve.sameAs(tpe) =>
             typeValidationFail(
               path,
               s"annotation evidence target mismatch: evidence=${ev.targetAtSolve.show}, annotation=${tpe.show}"
             )
-          case Some(ev) if ev.existsHidden.nonEmpty =>
+          case Some(ev: TypedExpr.QuantifierEvidence) if ev.existsHidden.nonEmpty =>
             // the annotation packs witnesses into existentials, so the term
             // has to widen into the annotation with the witnesses filled in
             withHiddenWitnesses(ev) match {
@@ -1267,6 +1329,12 @@ object TypeValidator {
 
       case TypedExpr.Local(name, tpe, _) =>
         locals.get(name) match {
+          case Some(expected) if locals.opened(name) =>
+            if (normalizeType(expected).sameAs(normalizeType(tpe))) typeValidationPass
+            else typeValidationFail(
+              path,
+              s"opened local type mismatch: expected ${expected.show}, got ${tpe.show}"
+            )
           case Some(expected) =>
             if (isAppFnPath(path)) typeValidationPass
             else
@@ -1887,7 +1955,7 @@ object TypeValidator {
         validateTypedExprInvariants(te, path) ::
           validateTypeConnections(
             te,
-            localNames,
+            Locals(localNames, Set.empty),
             globalValues,
             fullTypeEnv,
             Nil,
@@ -1956,7 +2024,7 @@ object TypeValidator {
       validateTypedExprInvariants(te, path) ::
         validateTypeConnections(
           te,
-          localNames,
+          Locals(localNames, Set.empty),
           globalNames,
           env,
           Nil,

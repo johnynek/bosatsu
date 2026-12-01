@@ -17,7 +17,7 @@ import dev.bosatsu.{
   Parser,
   Platform
 }
-import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, Type, TypeEnv}
+import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, SubtypeProof, Type, TypeEnv}
 import dev.bosatsu.{
   ExportedName,
   Identifier,
@@ -87,6 +87,20 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
       case Right(value) => value
       case Left(err)    => fail(err)
     }
+
+  test("typedExpr EDN round trips a proof with an opening and a witness") {
+    import SubtypeProof.Derivation.{ExistsLeft, ExistsRight, Same}
+
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("$proof0")
+    val tpe = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val term = TypedExpr.Local(Identifier.Name("x"), tpe, ())
+    val proof = ExistsLeft(NonEmptyList.one(b), ExistsRight(NonEmptyList.one(Type.TyVar(b)), Same))
+    val expr = TypedExpr.Annotation(term, tpe, Some(TypedExpr.SubtypeEvidence(proof)))
+    val rendered = ShowEdn.typedExprCodec.render(expr, 120)
+    val decoded = ShowEdn.typedExprCodec.parse(rendered)
+    assertEquals(decoded, Right(expr))
+  }
 
   test("typedExpr codec round trips explicit BoolGuard branches") {
     val intType = Type.IntType

@@ -11,7 +11,7 @@ import scala.collection.immutable.{SortedMap, SortedSet}
 import Arbitrary.arbitrary
 import Identifier.{Bindable, Constructor}
 import TestUtils.{checkEnvExpr, checkLast}
-import rankn.{Type, NTypeGen, RefSpace}
+import rankn.{NTypeGen, RefSpace, SubtypeProof, Type, TypeEnv}
 
 class TypedExprTest extends munit.ScalaCheckSuite {
   given Region = Region.empty
@@ -5449,7 +5449,7 @@ x = Foo
         case TypedExpr.Generic(quant, expr) =>
           loop(expr) -- quant.vars.iterator.map(_._1)
         case TypedExpr.Annotation(of, tpe, qev) =>
-          loop(of) ++ Type.freeTyVars(tpe :: qev.toList.flatMap(qevTypes))
+          loop(of) ++ Type.freeTyVars(tpe :: qev.toList.collect { case ev: TypedExpr.QuantifierEvidence => ev }.flatMap(qevTypes))
         case TypedExpr.AnnotatedLambda(args, res, _) =>
           loop(res) ++ Type.freeTyVars(args.toList.map { case (_, t) => t })
         case TypedExpr.Local(_, tpe, _) =>
@@ -6659,7 +6659,16 @@ def make(y: Int):
           (
             traverse(of)(fn),
             fn(tpe),
-            qev.traverse(_.traverseTypes(fn))
+            qev.traverse {
+              case ev: TypedExpr.QuantifierEvidence =>
+                ev.traverseTypes(fn).map(ev => ev: TypedExpr.AnnotationEvidence)
+              case TypedExpr.PendingOpening(ws) =>
+                ws.traverse { case (t, k) => fn(t).map(_ -> k) }
+                  .map(ws => TypedExpr.PendingOpening(ws): TypedExpr.AnnotationEvidence)
+              case TypedExpr.SubtypeEvidence(proof) =>
+                SubtypeProof.traverseWitnesses(proof)((t, _) => fn(t))
+                  .map(TypedExpr.SubtypeEvidence(_))
+            }
           ).mapN(TypedExpr.Annotation(_, _, _))
         case lam @ TypedExpr.AnnotatedLambda(args, res, tag) =>
           val a1 = args.traverse { case (n, t) => fn(t).map(n -> _) }
@@ -7429,7 +7438,7 @@ def make(y: Int):
       case TypedExpr.Annotation(
             TypedExpr.Local(_, localTpe, _),
             coerce,
-            Some(qev1)
+            Some(qev1: TypedExpr.QuantifierEvidence)
           ) =>
         assertEquals(localTpe, Type.IntType)
         assertEquals(coerce, Type.StrType)
@@ -7808,6 +7817,21 @@ def make(y: Int):
       TestUtils.assertValid(te)
     }
     assert(err.getMessage.contains("quantifier evidence invariant violated"))
+  }
+
+  test("lifting an argument's quantifiers proves its renamed instantiation") {
+    val a = Type.Var.Bound("a")
+    val tpe = Type.forAll(NonEmptyList.one(a -> Kind.Type), Type.TyVar(a))
+    val term = TypedExpr.Local(Identifier.Name("polymorphic"), tpe, ())
+    val (quantification, args) = TypedExpr.liftQuantification(NonEmptyList.one(term), Set(a))
+    val scope = quantification.get.vars.toList.toMap
+    assert(!scope.contains(a))
+
+    args.head match {
+      case TypedExpr.Annotation(inner, target, Some(TypedExpr.SubtypeEvidence(proof))) =>
+        assertEquals(proof.validate(TypeEnv.empty, inner.getType, target, scope), Right(()))
+      case other => fail(s"expected proof of instantiation, got ${other.reprString}")
+    }
   }
 
   test("TypedExpr.liftQuantification makes all args Rho types") {

@@ -1,7 +1,7 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.rankn.{Type, TypeAlias, TypeEnv}
+import dev.bosatsu.rankn.{SubtypeProof, Type, TypeAlias, TypeEnv}
 import Identifier.Constructor
 import scala.collection.immutable.SortedMap
 
@@ -12,6 +12,33 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       res: cats.data.ValidatedNec[TestUtils.TypeValidationError, Unit]
   ): String =
     res.fold(_.toNonEmptyList.toList.map(_.toString).mkString("\n"), _ => "")
+
+  test("two packages cannot use the same opened witness") {
+    val x = Identifier.Name("x")
+    val y = Identifier.Name("y")
+    val a = Type.Var.Bound("a")
+    val hidden = Type.Var.Bound("hidden")
+    val tpe = Type.exists(NonEmptyList.one(a -> Kind.Type), Type.TyVar(a))
+    val left = TypedExpr.Local(Identifier.Name("left"), tpe, tag)
+    val right = TypedExpr.Local(Identifier.Name("right"), tpe, tag)
+    val vars = TypedExpr.Quantification.Opening(NonEmptyList.one(hidden -> Kind.Type))
+    val valid = TypedExpr.Generic(vars, TypedExpr.Let(
+      x, left, TypedExpr.Local(x, Type.TyVar(hidden), tag), RecursionKind.NonRecursive, tag
+    ))
+    val invalid = TypedExpr.Generic(vars, TypedExpr.Let(
+      x, left,
+      TypedExpr.Generic(vars, TypedExpr.Let(
+        y, right, TypedExpr.Local(y, Type.TyVar(hidden), tag), RecursionKind.NonRecursive, tag
+      )),
+      RecursionKind.NonRecursive, tag
+    ))
+    val names: Map[TypedExpr.Name[Unit], Type] = Map(left -> tpe, right -> tpe)
+    val accepted = TestUtils.validateTypes(valid, names, TypeEnv.empty)
+    assert(accepted.isValid, renderErrors(accepted))
+    val rejected = TestUtils.validateTypes(invalid, names, TypeEnv.empty)
+    assert(rejected.isInvalid)
+    assert(renderErrors(rejected).contains("fresh binder"), renderErrors(rejected))
+  }
 
   test("validateTypes accepts NamedChar bindings from string patterns") {
     val input = Identifier.Name("input")
@@ -425,6 +452,19 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val err = renderErrors(res)
     assert(res.isInvalid, s"expected invalid but got valid: $err")
     assert(err.contains("annotation hides witnesses"), err)
+  }
+
+  test("validateTypes rejects a certificate with the wrong existential witness") {
+    import SubtypeProof.Derivation.{ExistsRight, Same}
+
+    val a = Type.Var.Bound("a")
+    val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
+    val proof = ExistsRight(NonEmptyList.one(Type.StrType), Same)
+    val annotated = TypedExpr.Annotation(term, target, Some(TypedExpr.SubtypeEvidence(proof)))
+    val res = TestUtils.validateTypes(annotated, Map.empty, TypeEnv.empty)
+    assert(res.isInvalid)
+    assert(renderErrors(res).contains("invalid annotation proof"), renderErrors(res))
   }
 
   test("validateTypes accepts alias-expanded nested foralls without crashing") {

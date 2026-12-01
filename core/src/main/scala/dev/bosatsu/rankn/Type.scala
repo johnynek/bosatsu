@@ -2222,33 +2222,11 @@ object Type {
         t match {
           case ForAll(univ, Fun(args, resT)) =>
             resT match {
-              case ForAll(univR, res) =>
-                // we need to relabel univR if it intersects univ
-                val firstSet = univ.iterator.map(_._1).toSet
-                val intersects = univR.filter { case (b, _) => firstSet(b) }
-
-                NonEmptyList.fromList(intersects) match {
-                  case None =>
-                    Some((univ ::: univR, args, res))
-                  case Some(interNel) =>
-                    val good = univR.collect {
-                      case pair @ (b, _) if !firstSet(b) => pair
-                    }
-                    val avoid = firstSet ++ good.iterator.map(_._1)
-                    val rename = alignBinders(interNel, avoid)
-                    val subMap =
-                      rename.iterator
-                        .map { case ((oldB, _), newB) =>
-                          (oldB, Type.TyVar(newB))
-                        }
-                        .toMap[Type.Var, Type.Rho]
-
-                    val bounds = univ.concat(good) ::: rename.map {
-                      case ((_, k), b) => (b, k)
-                    }
-                    val newRes = Type.substituteVar(res, subMap)
-                    Some((bounds, args, newRes))
-                }
+              case fa: ForAll =>
+                // Keep binder order for proofs that specialize the result.
+                val avoid = univ.iterator.map(_._1).toSet ++ freeBoundTyVars(args.toList)
+                val result = fa.unshadow(avoid)
+                Some((univ ::: result.vars, args, result.in))
               case res => Some((univ, args, res))
             }
           case _ => None

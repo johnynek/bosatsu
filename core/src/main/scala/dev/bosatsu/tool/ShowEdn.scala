@@ -12,6 +12,7 @@ import dev.bosatsu.rankn.{
   DataRepr,
   DefinedType,
   RefSpace,
+  SubtypeProof,
   Type,
   TypeAlias,
   TypeEnv
@@ -583,7 +584,7 @@ object ShowEdn {
   private def encodeQuant(q: TypedExpr.Quantification): Edn =
     EList(
       List(
-        sym("quant"),
+        sym(if (q.opensValue) "open-quant" else "quant"),
         EVector(q.forallList.map(encodeKindBinder)),
         EVector(q.existList.map(encodeKindBinder))
       )
@@ -591,15 +592,21 @@ object ShowEdn {
 
   private def decodeQuant(edn: Edn): ErrorOr[TypedExpr.Quantification] =
     edn match {
-      case EList(ESymbol("quant") :: forallEdn :: existsEdn :: Nil) =>
+      case EList(ESymbol(mode @ ("quant" | "open-quant")) :: forallEdn :: existsEdn :: Nil) =>
         for {
           forallRaw <- asVector(forallEdn)
           existsRaw <- asVector(existsEdn)
           foralls <- forallRaw.traverse(decodeKindBinder)
           exists <- existsRaw.traverse(decodeKindBinder)
-          quant <- TypedExpr.Quantification
-            .fromLists(foralls, exists)
-            .toRight("quantification cannot be empty")
+          quant <-
+            (mode, foralls) match {
+              case ("open-quant", Nil) =>
+                NonEmptyList.fromList(exists).map(TypedExpr.Quantification.Opening(_))
+                  .toRight("an existential opening must bind types")
+              case ("open-quant", _) => Left("an existential opening only binds hidden types")
+              case _ => TypedExpr.Quantification.fromLists(foralls, exists)
+                .toRight("quantification cannot be empty")
+            }
         } yield quant
       case other =>
         err(s"invalid quantification: ${rendered(other)}")
@@ -660,6 +667,79 @@ object ShowEdn {
         err(s"invalid quantifier evidence: ${rendered(other)}")
     }
 
+  private def encodeSubtypeProof(proof: SubtypeProof): Edn = {
+    import SubtypeProof.{Argument, Derivation}
+
+    def step(name: String, args: List[Edn], body: SubtypeProof): Edn =
+      EList(List(sym(name), EVector(args), encodeSubtypeProof(body)))
+
+    proof match {
+      case Derivation.Same => sym("same")
+      case Derivation.Apply(prefix, argument) =>
+        val arg = argument match {
+          case Argument.Co(p)     => EList(List(sym("co"), encodeSubtypeProof(p)))
+          case Argument.Contra(p) => EList(List(sym("contra"), encodeSubtypeProof(p)))
+          case Argument.Invariant(lr, rl) =>
+            EList(List(sym("invariant"), encodeSubtypeProof(lr), encodeSubtypeProof(rl)))
+          case Argument.Phantom => sym("phantom")
+        }
+        EList(List(sym("apply"), encodeSubtypeProof(prefix), arg))
+      case Derivation.ForallLeft(ws, body) => step("forall-left", ws.toList.map(encodeType), body)
+      case Derivation.ExistsRight(ws, body) => step("exists-right", ws.toList.map(encodeType), body)
+      case Derivation.ForallRight(ns, body) => step("forall-right", ns.toList.map(b => nameAtom(b.name)), body)
+      case Derivation.ExistsLeft(ns, body) => step("exists-left", ns.toList.map(b => nameAtom(b.name)), body)
+      case Derivation.LiftForall(path, body) => step("lift-forall", path.toList.map(i => sym(i.toString)), body)
+      case Derivation.Rebase(source, body) =>
+        EList(List(sym("prenex-source"), encodeType(source), encodeSubtypeProof(body)))
+    }
+  }
+
+  private def decodeSubtypeProof(edn: Edn): ErrorOr[SubtypeProof] = {
+    import SubtypeProof.{Argument, Derivation}
+
+    def args[A](values: Edn)(decode: Edn => ErrorOr[A]): ErrorOr[NonEmptyList[A]] =
+      asVector(values).flatMap(_.traverse(decode))
+        .flatMap(items => NonEmptyList.fromList(items).toRight("empty subtype proof step"))
+
+    def name(e: Edn): ErrorOr[Type.Var.Bound] =
+      asStringAtom(e).map(Type.Var.Bound(_))
+
+    def index(e: Edn): ErrorOr[Int] =
+      e match {
+        case ESymbol(s) => s.toIntOption.filter(_ >= 0).toRight("invalid subtype proof path")
+        case _          => Left("invalid subtype proof path")
+      }
+
+    def arg(e: Edn): ErrorOr[Argument[Type.Var.Bound]] =
+      e match {
+        case ESymbol("phantom") => Right(Argument.Phantom)
+        case EList(ESymbol("co") :: p :: Nil) => decodeSubtypeProof(p).map(Argument.Co(_))
+        case EList(ESymbol("contra") :: p :: Nil) => decodeSubtypeProof(p).map(Argument.Contra(_))
+        case EList(ESymbol("invariant") :: lr :: rl :: Nil) =>
+          (decodeSubtypeProof(lr), decodeSubtypeProof(rl)).mapN(Argument.Invariant(_, _))
+        case _ => Left("invalid subtype proof argument")
+      }
+
+    edn match {
+      case ESymbol("same") => Right(Derivation.Same)
+      case EList(ESymbol("apply") :: prefix :: argument :: Nil) =>
+        (decodeSubtypeProof(prefix), arg(argument)).mapN(Derivation.Apply(_, _))
+      case EList(ESymbol("forall-left") :: ws :: body :: Nil) =>
+        (args(ws)(decodeType), decodeSubtypeProof(body)).mapN(Derivation.ForallLeft(_, _))
+      case EList(ESymbol("exists-right") :: ws :: body :: Nil) =>
+        (args(ws)(decodeType), decodeSubtypeProof(body)).mapN(Derivation.ExistsRight(_, _))
+      case EList(ESymbol("forall-right") :: ns :: body :: Nil) =>
+        (args(ns)(name), decodeSubtypeProof(body)).mapN(Derivation.ForallRight(_, _))
+      case EList(ESymbol("exists-left") :: ns :: body :: Nil) =>
+        (args(ns)(name), decodeSubtypeProof(body)).mapN(Derivation.ExistsLeft(_, _))
+      case EList(ESymbol("lift-forall") :: path :: body :: Nil) =>
+        (args(path)(index), decodeSubtypeProof(body)).mapN(Derivation.LiftForall(_, _))
+      case EList(ESymbol("prenex-source") :: source :: body :: Nil) =>
+        (decodeType(source), decodeSubtypeProof(body)).mapN(Derivation.Rebase(_, _))
+      case _ => Left("invalid subtype proof rule")
+    }
+  }
+
   private def encodeTypedExpr(
       te: TypedExpr[Unit],
       quotePackageNames: Boolean = false
@@ -669,11 +749,16 @@ object ShowEdn {
         EList(
           List(sym("generic"), encodeQuant(quant), encodeTypedExpr(in, quotePackageNames))
         )
+      case TypedExpr.Annotation(_, _, Some(_: TypedExpr.PendingOpening)) =>
+        sys.error("cannot serialize an unscoped existential opening")
       case TypedExpr.Annotation(term, coerce, None) =>
         EList(
           List(sym("widen"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames))
         )
-      case TypedExpr.Annotation(term, coerce, Some(qev)) =>
+      case TypedExpr.Annotation(term, coerce, Some(TypedExpr.SubtypeEvidence(proof))) =>
+        EList(List(sym("certify"), encodeType(coerce), encodeSubtypeProof(proof),
+          encodeTypedExpr(term, quotePackageNames)))
+      case TypedExpr.Annotation(term, coerce, Some(qev: TypedExpr.QuantifierEvidence)) =>
         EList(
           List(
             sym("instantiate"),
@@ -835,6 +920,11 @@ object ShowEdn {
         ).mapN { (coerce, qev, term) =>
           TypedExpr.Annotation(term, coerce, Some(qev))
         }
+      case EList(ESymbol("certify") :: typeEdn :: proofEdn :: termEdn :: Nil) =>
+        (decodeType(typeEdn), decodeSubtypeProof(proofEdn), decodeTypedExpr(termEdn))
+          .mapN { (coerce, proof, term) =>
+            TypedExpr.Annotation(term, coerce, Some(TypedExpr.SubtypeEvidence(proof)))
+          }
       case EList(ESymbol("ann") :: typeEdn :: termEdn :: Nil) =>
         // Backward-compatible decoder for older serialized forms.
         (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN {
