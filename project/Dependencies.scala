@@ -22,7 +22,7 @@ object Dependencies {
   // SDK shipped with the pinned GraalVM Java 23.0.2 builder.
   lazy val nativeImageSdk =
     Def.setting("org.graalvm.sdk" % "nativeimage" % "25.6.5.1")
-  lazy val jython = Def.setting("org.python" % "jython-standalone" % "2.7.4")
+  lazy val jython = Def.setting("org.python" % "jython-standalone" % "2.7.5")
   lazy val http4sCore = Def.setting("org.http4s" %% "http4s-core" % "0.23.39")
   lazy val http4sEmber =
     Def.setting("org.http4s" %% "http4s-ember-client" % "0.23.39")
