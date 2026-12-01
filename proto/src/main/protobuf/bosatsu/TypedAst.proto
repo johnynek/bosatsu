@@ -214,51 +214,26 @@ message AnnotationExpr {
 }
 
 message SubtypeProof {
-  message Witnesses {
-    repeated int32 types = 1;
-    SubtypeProof body = 2;
+  // Prefix order. Apply consumes a prefix proof followed by its argument
+  // proofs (forward, then backward for invariant arguments). Each binder,
+  // lift or rebase consumes one premise. Same consumes none.
+  // Flat steps keep protobuf nesting independent of derivation depth.
+  message Indices {
+    repeated int32 values = 1;
   }
-
-  message Opening {
-    repeated int32 names = 1;
-    SubtypeProof body = 2;
-  }
-
-  message Lift {
-    repeated int32 path = 1;
-    SubtypeProof body = 2;
-  }
-
-  message Rebase {
-    int32 sourceType = 1;
-    SubtypeProof body = 2;
-  }
-
-  message Invariant {
-    SubtypeProof forward = 1;
-    SubtypeProof backward = 2;
-  }
-
-  message Apply {
-    SubtypeProof prefix = 1;
-    oneof argument {
-      SubtypeProof covariant = 2;
-      SubtypeProof contravariant = 3;
-      Invariant invariant = 4;
-      bool phantom = 5;
+  message Step {
+    oneof rule {
+      bool same = 1;
+      Variance apply = 2;
+      Indices forallLeft = 3;
+      Indices existsRight = 4;
+      Indices forallRight = 5;
+      Indices existsLeft = 6;
+      Indices liftForall = 7;
+      int32 rebase = 8;
     }
   }
-
-  oneof rule {
-    bool same = 1;
-    Apply apply = 2;
-    Witnesses forallLeft = 3;
-    Witnesses existsRight = 4;
-    Opening forallRight = 5;
-    Opening existsLeft = 6;
-    Lift liftForall = 7;
-    Rebase rebase = 8;
-  }
+  repeated Step steps = 1;
 }
 
 message QuantifierSolution {

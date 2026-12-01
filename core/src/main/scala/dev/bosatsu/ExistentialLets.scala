@@ -48,7 +48,12 @@ private[bosatsu] object ExistentialLets {
 
   def scope[A](expr: TypedExpr[A], expand: Type => Type): Either[(TypedExpr[A], Type), TypedExpr[A]] = {
     def unscoped(e: TypedExpr[A]): Boolean =
-      Payload.unapply(e).exists { case (rhs, _) => expand(rhs.getType).isInstanceOf[Type.Exists] }
+      Payload.unapply(e).exists { case (rhs, _) =>
+        expand(rhs.getType) match {
+          case Type.Exists(_, _) => true
+          case _                 => false
+        }
+      }
 
     if (!TypedExpr.existsIn(expr)(unscoped)) Right(expr)
     else {
@@ -113,7 +118,7 @@ private[bosatsu] object ExistentialLets {
       def wrap(body: Expr): Expr =
         Let(name, rhs, quant.fold(body)(Generic(_, body)), RecursionKind.NonRecursive, rhs.tag)
     }
-    case class Plan[B](value: B, bindings: List[Binding] = Nil) {
+    case class Plan[B](value: B, bindings: List[Binding]) {
       def map[C](f: B => C): Plan[C] = Plan(f(value), bindings)
     }
 
@@ -137,7 +142,7 @@ private[bosatsu] object ExistentialLets {
     // Store earlier strict operands before evaluating a later package. Type
     // applications can stay with the consumer, and lambdas defer their bodies.
     def save(e: Expr, later: Set[Bound]): F[Plan[Expr]] = e match {
-      case _: AnnotatedLambda[A] | _: Local[A] => pure(Plan(e))
+      case _: AnnotatedLambda[A] | _: Local[A] => pure(Plan(e, Nil))
       case Annotation(inner, target, ev @ Some(_: SubtypeEvidence)) if mentions(e, later) =>
         save(inner, later).map(_.map(Annotation(_, target, ev)))
       case _ if !mentions(e, later) =>
@@ -148,9 +153,9 @@ private[bosatsu] object ExistentialLets {
 
     def operands(es: NonEmptyList[Expr]): F[Plan[NonEmptyList[Expr]]] =
       es.traverse(visit).flatMap { evaluated =>
-        evaluated.toList.reverse.foldM(Plan(List.empty[Expr])) { (tail, head) =>
+        evaluated.toList.reverse.foldM(Plan(List.empty[Expr], Nil)) { (tail, head) =>
           val stored =
-            if (tail.bindings.isEmpty) pure(Plan(head.value))
+            if (tail.bindings.isEmpty) pure(Plan(head.value, Nil))
             else save(head.value, introduced(tail.bindings))
           stored.map(p => Plan(p.value :: tail.value, head.bindings ::: p.bindings ::: tail.bindings))
         }.map(_.map(NonEmptyList.fromListUnsafe))
@@ -169,7 +174,7 @@ private[bosatsu] object ExistentialLets {
                 Plan(Local(name, opened, e.tag), p.bindings :+ Binding(name, p.value, Some(q)))
               }
             }
-          case None => pure(Plan(e))
+          case None => pure(Plan(e, Nil))
         }
       case Annotation(of, tpe, ev) => visit(of).map(_.map(Annotation(_, tpe, ev)))
       case App(fn, args, tpe, tag) =>
@@ -192,22 +197,22 @@ private[bosatsu] object ExistentialLets {
         visit(in).flatMap { p =>
           val bound = q.vars.iterator.map(_._1).toSet
           if (p.bindings.exists(b => mentions(b.rhs, bound)))
-            close(p).filter(_.getType.sameAs(in.getType)).map(body => Plan(Generic(q, body)))
+            close(p).filter(_.getType.sameAs(in.getType)).map(body => Plan(Generic(q, body), Nil))
           else pure(p.map(Generic(q, _)))
         }
       case AnnotatedLambda(args, in, tag) =>
-        region(in).map(body => Plan(AnnotatedLambda(args, body, tag)))
+        region(in).map(body => Plan(AnnotatedLambda(args, body, tag), Nil))
       case m @ Match(arg, branches, tag) =>
         (visit(arg), branches.traverse { b =>
           (b.traverseGuardNodeExpr(region), region(b.expr)).mapN((g, in) =>
             b.copyNode(b.pattern, g, in)(using b.patternRegion))
         }).mapN((p, bs) => p.map(Match(m.matchKind, _, bs, tag)))
       case Let(x, rhs, in, rec, tag) =>
-        (region(rhs), region(in)).mapN((r, b) => Plan(Let(x, r, b, rec, tag)))
+        (region(rhs), region(in)).mapN((r, b) => Plan(Let(x, r, b, rec, tag), Nil))
       case Loop(args, in, tag) =>
         (operands(args.map(_._2)), region(in)).mapN((p, b) => p.map(es => Loop(args.map(_._1).zip(es), b, tag)))
       case Recur(args, tpe, tag) => operands(args).map(_.map(Recur(_, tpe, tag)))
-      case _ => pure(Plan(e))
+      case _ => pure(Plan(e, Nil))
     }).value))
 
     val body = TypedExpr.substituteTypeVar(generic.in, renaming)

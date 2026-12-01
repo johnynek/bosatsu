@@ -1,6 +1,6 @@
 package dev.bosatsu.rankn
 
-import cats.Applicative
+import cats.{Applicative, Eval}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{Identifier, Kind, PackageName, Pattern, PredefNames}
@@ -10,6 +10,12 @@ import dev.bosatsu.{Identifier, Kind, PackageName, Pattern, PredefNames}
   * Empty slots mean the proof applies directly to the scrutinee.
   */
 final case class PatternProof(slots: List[Type], proof: SubtypeProof) {
+  override lazy val hashCode: Int = (slots, SubtypeProof.structuralHash.hash(proof)).hashCode
+  override def equals(that: Any): Boolean = that match {
+    case other: PatternProof => slots == other.slots && SubtypeProof.structuralHash.eqv(proof, other.proof)
+    case _                   => false
+  }
+
   def traverse[F[_]: Applicative](
       f: (Type, Set[Type.Var.Bound]) => F[Type]
   ): F[PatternProof] =
@@ -28,12 +34,12 @@ final case class PatternProof(slots: List[Type], proof: SubtypeProof) {
       target: Type,
       scope: Map[Type.Var.Bound, Kind],
       expand: Type => Type
-  ): Either[String, Map[Type.Var.Bound, (Type.Var.Bound, Kind)]] =
+  ): Either[String, PatternProof.Opened] =
     if (slots.isEmpty)
       checker
         .validate(proof, source, target, scope)
         .leftMap(_.detail)
-        .as(Map.empty)
+        .as(PatternProof.Opened.empty)
     else {
       val (fs, es, body) = PatternProof.binders(expand(source))
       val (ws, opened) = slots.splitAt(fs.size)
@@ -70,12 +76,36 @@ final case class PatternProof(slots: List[Type], proof: SubtypeProof) {
         checker
           .validate(proof, payload, target, inner)
           .leftMap(_.detail)
-          .as(introduced.map { case ((b, k), n) => b -> (n, k) }.toMap)
+          .as(PatternProof.Opened(
+            introduced.map { case ((b, k), n) => b -> (n, k) }.toMap,
+            fs.iterator.map(_._1).zip(ws.iterator).toMap
+          ))
       }
     }
 }
 
 object PatternProof {
+  /** All projections of a polymorphic package instantiate its universals
+    * consistently whenever their existential slots are opened together.
+    * Universals absent from a field impose no constraint.
+    */
+  final class Instances {
+    private val chosen = scala.collection.mutable.Map.empty[Type.Var.Bound, Type]
+    def conflict(witnesses: Iterator[(Type.Var.Bound, Type)], same: (Type, Type) => Boolean)
+        : Option[(Type.Var.Bound, Type, Type)] =
+      witnesses.map { case (name, witness) =>
+        (name, chosen.getOrElseUpdate(name, witness), witness)
+      }.find { case (_, previous, witness) => !same(previous, witness) }
+  }
+
+  final case class Opened(
+      slots: Map[Type.Var.Bound, (Type.Var.Bound, Kind)],
+      instantiations: Map[Type.Var.Bound, Type]
+  )
+  object Opened {
+    val empty: Opened = Opened(Map.empty, Map.empty)
+  }
+
   type Binders = List[(Type.Var.Bound, Kind)]
 
   /** Vacuous constructor parameters need no witness in this field. */
@@ -126,10 +156,25 @@ object PatternProof {
       expected: Type,
       cons: Infer.Cons,
       avoid: Set[Type.Var.Bound],
-      kindOf: Type => Option[Kind]
+      kindOf: Type => Option[Kind],
+      aliasHead: Type => Type
   ): Option[Fields] = {
+    // A constructor projection eliminates outer quantifiers. Expose an alias
+    // beneath them without rewriting any constructor argument. For projection
+    // we may use a uniform package at an inner forall's chosen instance.
+    def expose(t: Type, bound: Set[Type.Var.Bound]): Eval[Type] = Eval.defer {
+      aliasHead(t) match {
+        case fa: Type.ForAll =>
+          val q = fa.unshadow(bound)
+          expose(q.in, bound ++ q.vars.iterator.map(_._1)).map(Type.forAll(q.vars, _))
+        case ex: Type.Exists =>
+          val q = ex.unshadow(bound)
+          expose(q.in, bound ++ q.vars.iterator.map(_._1)).map(Type.exists(q.vars, _))
+        case head => Eval.now(head)
+      }
+    }
     val (params, locals, fields, owner) = cons
-    val pushed = Type.pushDownForAllCovariant(expected, kindOf)
+    val pushed = Type.pushDownForAllCovariant(expose(expected, Set.empty).value, kindOf)
     val (fs, es, rho) = Type.splitQuantifiers(pushed)
     val (head, args) = Type.unapplyAll(rho)
     if (!head.sameAs(Type.TyConst(owner)) || args.size != params.size) None

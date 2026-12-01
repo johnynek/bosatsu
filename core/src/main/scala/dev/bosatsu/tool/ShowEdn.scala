@@ -665,76 +665,41 @@ object ShowEdn {
     }
 
   private def encodeSubtypeProof(proof: SubtypeProof): Edn = {
-    import SubtypeProof.{Argument, Derivation}
-
-    def step(name: String, args: List[Edn], body: SubtypeProof): Edn =
-      EList(List(sym(name), EVector(args), encodeSubtypeProof(body)))
-
-    proof match {
-      case Derivation.Same => sym("same")
-      case Derivation.Apply(prefix, argument) =>
-        val arg = argument match {
-          case Argument.Co(p)     => EList(List(sym("co"), encodeSubtypeProof(p)))
-          case Argument.Contra(p) => EList(List(sym("contra"), encodeSubtypeProof(p)))
-          case Argument.Invariant(lr, rl) =>
-            EList(List(sym("invariant"), encodeSubtypeProof(lr), encodeSubtypeProof(rl)))
-          case Argument.Phantom => sym("phantom")
-        }
-        EList(List(sym("apply"), encodeSubtypeProof(prefix), arg))
-      case Derivation.ForallLeft(ws, body) => step("forall-left", ws.toList.map(encodeType), body)
-      case Derivation.ExistsRight(ws, body) => step("exists-right", ws.toList.map(encodeType), body)
-      case Derivation.ForallRight(ns, body) => step("forall-right", ns.toList.map(b => nameAtom(b.name)), body)
-      case Derivation.ExistsLeft(ns, body) => step("exists-left", ns.toList.map(b => nameAtom(b.name)), body)
-      case Derivation.LiftForall(path, body) => step("lift-forall", path.toList.map(i => sym(i.toString)), body)
-      case Derivation.Rebase(source, body) =>
-        EList(List(sym("prenex-source"), encodeType(source), encodeSubtypeProof(body)))
-    }
+    import SubtypeProof.Step
+    def step(op: String, args: List[Edn]) = EList(sym(op) :: args)
+    EVector(SubtypeProof.steps(proof).map {
+      case Step.Same            => sym("same")
+      case Step.Apply(v)        => step("apply", encodeVariance(v) :: Nil)
+      case Step.ForallLeft(ws)  => step("forall-left", ws.toList.map(encodeType))
+      case Step.ExistsRight(ws) => step("exists-right", ws.toList.map(encodeType))
+      case Step.ForallRight(ns) => step("forall-right", ns.toList.map(n => nameAtom(n.name)))
+      case Step.ExistsLeft(ns)  => step("exists-left", ns.toList.map(n => nameAtom(n.name)))
+      case Step.LiftForall(p)   => step("lift-forall", p.toList.map(i => sym(i.toString)))
+      case Step.Rebase(t)       => step("prenex-source", encodeType(t) :: Nil)
+    }.toList)
   }
 
   private def decodeSubtypeProof(edn: Edn): ErrorOr[SubtypeProof] = {
-    import SubtypeProof.{Argument, Derivation}
-
-    def args[A](values: Edn)(decode: Edn => ErrorOr[A]): ErrorOr[NonEmptyList[A]] =
-      asVector(values).flatMap(_.traverse(decode))
-        .flatMap(items => NonEmptyList.fromList(items).toRight("empty subtype proof step"))
-
-    def name(e: Edn): ErrorOr[Type.Var.Bound] =
-      asStringAtom(e).map(Type.Var.Bound(_))
-
-    def index(e: Edn): ErrorOr[Int] =
-      e match {
-        case ESymbol(s) => s.toIntOption.filter(_ >= 0).toRight("invalid subtype proof path")
-        case _          => Left("invalid subtype proof path")
-      }
-
-    def arg(e: Edn): ErrorOr[Argument[Type.Var.Bound]] =
-      e match {
-        case ESymbol("phantom") => Right(Argument.Phantom)
-        case EList(ESymbol("co") :: p :: Nil) => decodeSubtypeProof(p).map(Argument.Co(_))
-        case EList(ESymbol("contra") :: p :: Nil) => decodeSubtypeProof(p).map(Argument.Contra(_))
-        case EList(ESymbol("invariant") :: lr :: rl :: Nil) =>
-          (decodeSubtypeProof(lr), decodeSubtypeProof(rl)).mapN(Argument.Invariant(_, _))
-        case _ => Left("invalid subtype proof argument")
-      }
-
-    edn match {
-      case ESymbol("same") => Right(Derivation.Same)
-      case EList(ESymbol("apply") :: prefix :: argument :: Nil) =>
-        (decodeSubtypeProof(prefix), arg(argument)).mapN(Derivation.Apply(_, _))
-      case EList(ESymbol("forall-left") :: ws :: body :: Nil) =>
-        (args(ws)(decodeType), decodeSubtypeProof(body)).mapN(Derivation.ForallLeft(_, _))
-      case EList(ESymbol("exists-right") :: ws :: body :: Nil) =>
-        (args(ws)(decodeType), decodeSubtypeProof(body)).mapN(Derivation.ExistsRight(_, _))
-      case EList(ESymbol("forall-right") :: ns :: body :: Nil) =>
-        (args(ns)(name), decodeSubtypeProof(body)).mapN(Derivation.ForallRight(_, _))
-      case EList(ESymbol("exists-left") :: ns :: body :: Nil) =>
-        (args(ns)(name), decodeSubtypeProof(body)).mapN(Derivation.ExistsLeft(_, _))
-      case EList(ESymbol("lift-forall") :: path :: body :: Nil) =>
-        (args(path)(index), decodeSubtypeProof(body)).mapN(Derivation.LiftForall(_, _))
-      case EList(ESymbol("prenex-source") :: source :: body :: Nil) =>
-        (decodeType(source), decodeSubtypeProof(body)).mapN(Derivation.Rebase(_, _))
+    import SubtypeProof.Step
+    def args[A](es: List[Edn])(read: Edn => ErrorOr[A]) =
+      NonEmptyList.fromList(es).toRight("empty subtype proof step").flatMap(_.traverse(read))
+    def name(e: Edn) = asStringAtom(e).map(Type.Var.Bound(_))
+    def index(e: Edn): ErrorOr[Int] = e match {
+      case ESymbol(s) => s.toIntOption.filter(_ >= 0).toRight("invalid subtype proof path")
+      case _          => Left("invalid subtype proof path")
+    }
+    def step(e: Edn): ErrorOr[Step] = e match {
+      case ESymbol("same")                        => Right(Step.Same)
+      case EList(ESymbol("apply") :: v :: Nil)    => decodeVariance(v).map(Step.Apply(_))
+      case EList(ESymbol("forall-left") :: ws)    => args(ws)(decodeType).map(Step.ForallLeft(_))
+      case EList(ESymbol("exists-right") :: ws)   => args(ws)(decodeType).map(Step.ExistsRight(_))
+      case EList(ESymbol("forall-right") :: ns)   => args(ns)(name).map(Step.ForallRight(_))
+      case EList(ESymbol("exists-left") :: ns)    => args(ns)(name).map(Step.ExistsLeft(_))
+      case EList(ESymbol("lift-forall") :: path)  => args(path)(index).map(Step.LiftForall(_))
+      case EList(ESymbol("prenex-source") :: t :: Nil) => decodeType(t).map(Step.Rebase(_))
       case _ => Left("invalid subtype proof rule")
     }
+    asVector(edn).flatMap(_.traverse(step)).flatMap(SubtypeProof.fromSteps)
   }
 
   private def encodeTypedExpr(

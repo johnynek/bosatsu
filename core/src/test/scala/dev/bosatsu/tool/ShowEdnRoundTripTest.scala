@@ -88,6 +88,15 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
       case Left(err)    => fail(err)
     }
 
+  test("deep certificates round trip through rendered EDN") {
+    import SubtypeProof.Derivation.{Rebase, Same}
+    val proof = (1 to 2000).foldLeft[SubtypeProof](Same)((p, _) => Rebase(Type.IntType, p))
+    val x = TypedExpr.Local(Identifier.Name("x"), Type.IntType, ())
+    val expr = TypedExpr.Annotation(x, Type.IntType, Some(TypedExpr.SubtypeEvidence(proof)))
+    val rendered = ShowEdn.typedExprCodec.render(expr, 120)
+    assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(expr: TypedExpr[Unit]))
+  }
+
   test("typedExpr EDN round trips a proof with an opening and a witness") {
     import SubtypeProof.Derivation.{ExistsLeft, ExistsRight, Same}
 

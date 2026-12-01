@@ -1,6 +1,6 @@
 package dev.bosatsu.rankn
 
-import cats.{Applicative, Eval, Id, Monad}
+import cats.{Applicative, Eval, Hash, Id, Monad}
 import cats.data.{Chain, Const, NonEmptyList}
 import cats.syntax.all._
 import dev.bosatsu.{Kind, Variance}
@@ -33,6 +33,75 @@ object SubtypeProof {
     case Contra(proof: Derivation[Binder])
     case Invariant(forward: Derivation[Binder], backward: Derivation[Binder])
     case Phantom
+  }
+
+  /** A closed certificate in prefix order. The rule determines the number
+    * of premises, so neither the wire formats nor key comparisons recurse.
+    */
+  enum Step derives CanEqual {
+    case Same
+    case Apply(variance: Variance)
+    case ForallLeft(witnesses: NonEmptyList[Type])
+    case ExistsRight(witnesses: NonEmptyList[Type])
+    case ForallRight(names: NonEmptyList[Type.Var.Bound])
+    case ExistsLeft(names: NonEmptyList[Type.Var.Bound])
+    case LiftForall(path: NonEmptyList[Int])
+    case Rebase(source: Type)
+  }
+
+  def steps(proof: SubtypeProof): Iterator[Step] =
+    Iterator.unfold(List(proof)) {
+      case Nil => None
+      case p :: rest => Some(p match {
+        case Derivation.Same => (Step.Same, rest)
+        case Derivation.Apply(prefix, arg) =>
+          val (v, children) = arg match {
+            case Argument.Phantom           => (Variance.Phantom, rest)
+            case Argument.Co(a)             => (Variance.Covariant, a :: rest)
+            case Argument.Contra(a)         => (Variance.Contravariant, a :: rest)
+            case Argument.Invariant(lr, rl) => (Variance.Invariant, lr :: rl :: rest)
+          }
+          (Step.Apply(v), prefix :: children)
+        case Derivation.ForallLeft(ws, b)  => (Step.ForallLeft(ws), b :: rest)
+        case Derivation.ExistsRight(ws, b) => (Step.ExistsRight(ws), b :: rest)
+        case Derivation.ForallRight(ns, b) => (Step.ForallRight(ns), b :: rest)
+        case Derivation.ExistsLeft(ns, b)  => (Step.ExistsLeft(ns), b :: rest)
+        case Derivation.LiftForall(p, b)   => (Step.LiftForall(p), b :: rest)
+        case Derivation.Rebase(t, b)       => (Step.Rebase(t), b :: rest)
+      })
+    }
+
+  def fromSteps(steps: List[Step]): Either[String, SubtypeProof] =
+    steps.reverse.foldM[[x] =>> Either[String, x], List[SubtypeProof]](Nil) { (stack, step) =>
+      (step, stack) match {
+        case (Step.Same, _) => Right(Derivation.Same :: stack)
+        case (Step.Apply(Variance.Phantom), p :: rest) =>
+          Right(Derivation.Apply(p, Argument.Phantom) :: rest)
+        case (Step.Apply(Variance.Covariant), p :: a :: rest) =>
+          Right(Derivation.Apply(p, Argument.Co(a)) :: rest)
+        case (Step.Apply(Variance.Contravariant), p :: a :: rest) =>
+          Right(Derivation.Apply(p, Argument.Contra(a)) :: rest)
+        case (Step.Apply(Variance.Invariant), p :: lr :: rl :: rest) =>
+          Right(Derivation.Apply(p, Argument.Invariant(lr, rl)) :: rest)
+        case (Step.ForallLeft(ws), b :: rest)  => Right(Derivation.ForallLeft(ws, b) :: rest)
+        case (Step.ExistsRight(ws), b :: rest) => Right(Derivation.ExistsRight(ws, b) :: rest)
+        case (Step.ForallRight(ns), b :: rest) => Right(Derivation.ForallRight(ns, b) :: rest)
+        case (Step.ExistsLeft(ns), b :: rest)  => Right(Derivation.ExistsLeft(ns, b) :: rest)
+        case (Step.LiftForall(p), b :: rest)   => Right(Derivation.LiftForall(p, b) :: rest)
+        case (Step.Rebase(t), b :: rest)       => Right(Derivation.Rebase(t, b) :: rest)
+        case _ => Left("missing subtype proof premise")
+      }
+    }.flatMap {
+      case root :: Nil => Right(root)
+      case _           => Left("expected exactly one subtype proof")
+    }
+
+  // Steps have only concrete, immutable fields. Syntax (including binder
+  // spelling) determines the identity of a certificate in serialized trees.
+  given structuralHash: Hash[SubtypeProof] with {
+    def hash(p: SubtypeProof): Int = scala.util.hashing.MurmurHash3.orderedHash(steps(p))
+    def eqv(a: SubtypeProof, b: SubtypeProof): Boolean =
+      (a eq b) || steps(a).sameElements(steps(b))
   }
 
   final case class Failure(left: Type, right: Type, detail: String)

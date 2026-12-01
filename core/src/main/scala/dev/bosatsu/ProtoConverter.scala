@@ -504,49 +504,27 @@ object ProtoConverter {
     }
 
   private def decodeProof(typeOf: Int => Try[Type], str: Int => Try[String])(proof: proto.SubtypeProof): Try[SubtypeProof] = {
-    import SubtypeProof.{Argument, Derivation}
-    import proto.SubtypeProof.Rule
+    import SubtypeProof.Step
+    import proto.SubtypeProof.Step.Rule
 
-    def nonEmpty[A](items: List[A]): Try[NonEmptyList[A]] =
-      NonEmptyList.fromList(items).fold[Try[NonEmptyList[A]]](
-        Failure(new Exception("empty subtype proof step"))
-      )(Success(_))
+    def indices(is: proto.SubtypeProof.Indices): Try[NonEmptyList[Int]] =
+      NonEmptyList.fromList(is.values.toList).toRight(new Exception("empty subtype proof step")).toTry
+    def types(is: proto.SubtypeProof.Indices) = indices(is).flatMap(_.traverse(typeOf))
+    def names(is: proto.SubtypeProof.Indices) = indices(is).flatMap(_.traverse(i => str(i).map(Type.Var.Bound(_))))
 
-    def child(p: Option[proto.SubtypeProof]): Try[SubtypeProof] =
-      p.fold[Try[SubtypeProof]](
-        Failure(new Exception("missing subtype proof premise"))
-      )(decodeProof(typeOf, str))
-
-    def witnesses(step: proto.SubtypeProof.Witnesses) =
-      (step.types.toList.traverse(typeOf).flatMap(nonEmpty), child(step.body)).tupled
-
-    def opening(step: proto.SubtypeProof.Opening) =
-      (step.names.toList.traverse(i => str(i).map(Type.Var.Bound(_))).flatMap(nonEmpty),
-        child(step.body)).tupled
-
-    proof.rule match {
-      case Rule.Same(true) => Success(Derivation.Same)
-      case Rule.Apply(app) =>
-        import proto.SubtypeProof.Apply.Argument as Encoded
-        val arg: Try[Argument[Type.Var.Bound]] = app.argument match {
-          case Encoded.Covariant(p)     => decodeProof(typeOf, str)(p).map(Argument.Co(_))
-          case Encoded.Contravariant(p) => decodeProof(typeOf, str)(p).map(Argument.Contra(_))
-          case Encoded.Invariant(p) =>
-            (child(p.forward), child(p.backward)).mapN(Argument.Invariant(_, _))
-          case Encoded.Phantom(true) => Success(Argument.Phantom)
-          case _ => Failure(new Exception("invalid subtype proof argument"))
-        }
-        (child(app.prefix), arg).mapN(Derivation.Apply(_, _))
-      case Rule.ForallLeft(step)  => witnesses(step).map(Derivation.ForallLeft(_, _))
-      case Rule.ExistsRight(step) => witnesses(step).map(Derivation.ExistsRight(_, _))
-      case Rule.ForallRight(step) => opening(step).map(Derivation.ForallRight(_, _))
-      case Rule.ExistsLeft(step)  => opening(step).map(Derivation.ExistsLeft(_, _))
-      case Rule.LiftForall(step) =>
-        (nonEmpty(step.path.toList), child(step.body)).mapN(Derivation.LiftForall(_, _))
-      case Rule.Rebase(step) =>
-        (typeOf(step.sourceType), child(step.body)).mapN(Derivation.Rebase(_, _))
-      case _ => Failure(new Exception("invalid subtype proof rule"))
-    }
+    proof.steps.toList.traverse { encoded =>
+      encoded.rule match {
+        case Rule.Same(true)     => Success(Step.Same)
+        case Rule.Apply(v)       => varianceFromProto(v).map(Step.Apply(_))
+        case Rule.ForallLeft(is) => types(is).map(Step.ForallLeft(_))
+        case Rule.ExistsRight(is) => types(is).map(Step.ExistsRight(_))
+        case Rule.ForallRight(is) => names(is).map(Step.ForallRight(_))
+        case Rule.ExistsLeft(is) => names(is).map(Step.ExistsLeft(_))
+        case Rule.LiftForall(is) => indices(is).filter(_.forall(_ >= 0)).map(Step.LiftForall(_))
+        case Rule.Rebase(i)      => typeOf(i).map(Step.Rebase(_))
+        case _ => Failure(new Exception("invalid subtype proof rule"))
+      }
+    }.flatMap(steps => SubtypeProof.fromSteps(steps).leftMap(new Exception(_)).toTry)
   }
 
   def buildPatterns(
@@ -1504,41 +1482,24 @@ object ProtoConverter {
     }
 
   private def encodeProof(proof: SubtypeProof): Tab[proto.SubtypeProof] = {
-    import SubtypeProof.{Argument, Derivation}
-    import proto.SubtypeProof.Rule
+    import SubtypeProof.Step
+    import proto.SubtypeProof.{Indices, Step as WireStep}
+    import WireStep.Rule
 
-    def witnesses(types: NonEmptyList[Type], body: SubtypeProof) =
-      (types.toList.traverse(typeToProto), encodeProof(body))
-        .mapN((ts, p) => proto.SubtypeProof.Witnesses(ts, Some(p)))
-
-    def opening(names: NonEmptyList[Type.Var.Bound], body: SubtypeProof) =
-      (names.toList.traverse(n => getId(n.name)), encodeProof(body))
-        .mapN((ns, p) => proto.SubtypeProof.Opening(ns, Some(p)))
-
-    val rule: Tab[Rule] = proof match {
-      case Derivation.Same => tabPure(Rule.Same(true))
-      case Derivation.Apply(prefix, argument) =>
-        import proto.SubtypeProof.Apply.Argument as Encoded
-        val arg: Tab[Encoded] = argument match {
-          case Argument.Co(p)     => encodeProof(p).map(Encoded.Covariant(_))
-          case Argument.Contra(p) => encodeProof(p).map(Encoded.Contravariant(_))
-          case Argument.Invariant(lr, rl) =>
-            (encodeProof(lr), encodeProof(rl))
-              .mapN((l, r) => Encoded.Invariant(proto.SubtypeProof.Invariant(Some(l), Some(r))))
-          case Argument.Phantom => tabPure(Encoded.Phantom(true))
-        }
-        (encodeProof(prefix), arg).mapN((p, a) => Rule.Apply(proto.SubtypeProof.Apply(Some(p), a)))
-      case Derivation.ForallLeft(types, body)  => witnesses(types, body).map(Rule.ForallLeft(_))
-      case Derivation.ExistsRight(types, body) => witnesses(types, body).map(Rule.ExistsRight(_))
-      case Derivation.ForallRight(names, body) => opening(names, body).map(Rule.ForallRight(_))
-      case Derivation.ExistsLeft(names, body)  => opening(names, body).map(Rule.ExistsLeft(_))
-      case Derivation.LiftForall(path, body) =>
-        encodeProof(body).map(p => Rule.LiftForall(proto.SubtypeProof.Lift(path.toList, Some(p))))
-      case Derivation.Rebase(source, body) =>
-        (typeToProto(source), encodeProof(body))
-          .mapN((tpe, p) => Rule.Rebase(proto.SubtypeProof.Rebase(tpe, Some(p))))
+    def types(ws: NonEmptyList[Type]) = ws.toList.traverse(typeToProto).map(Indices(_))
+    def names(ns: NonEmptyList[Type.Var.Bound]) = ns.toList.traverse(n => getId(n.name)).map(Indices(_))
+    def rule(s: Step): Tab[Rule] = s match {
+      case Step.Same            => tabPure(Rule.Same(true))
+      case Step.Apply(v)        => tabPure(Rule.Apply(varianceToProto(v)))
+      case Step.ForallLeft(ws)  => types(ws).map(Rule.ForallLeft(_))
+      case Step.ExistsRight(ws) => types(ws).map(Rule.ExistsRight(_))
+      case Step.ForallRight(ns) => names(ns).map(Rule.ForallRight(_))
+      case Step.ExistsLeft(ns)  => names(ns).map(Rule.ExistsLeft(_))
+      case Step.LiftForall(p)   => tabPure(Rule.LiftForall(Indices(p.toList)))
+      case Step.Rebase(t)       => typeToProto(t).map(Rule.Rebase(_))
     }
-    rule.map(proto.SubtypeProof(_))
+
+    SubtypeProof.steps(proof).toList.traverse(s => rule(s).map(WireStep(_))).map(proto.SubtypeProof(_))
   }
 
   private def typeParamToProto(

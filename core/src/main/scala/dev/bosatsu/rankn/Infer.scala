@@ -351,7 +351,7 @@ object Infer {
 
     final def normalizeAliasesDeep(t: Type): Type =
       if (aliases.isEmpty) t
-      else Type.rewriteDeep(normalizeAliasHead)(t)
+      else Type.rewriteDeep(normalizeAliasHead, preserveQuantifierOrder = false)(t)
 
     /** True if no forall or exists is written in t, in the body of an alias
       * it names, in the body of an alias that body names, and so on. No
@@ -5687,14 +5687,14 @@ object Infer {
         }
     }
 
-  private[bosatsu] def certifyTypeConnections[A: HasRegion](expr: TypedExpr[A], legacy: Boolean = false): Infer[TypedExpr[A]] =
+  private[bosatsu] def certifyTypeConnections[A: HasRegion](expr: TypedExpr[A], legacy: Boolean): Infer[TypedExpr[A]] =
     GetEnv.flatMap(env => TypedTreeEvidence.certify(expr, env, legacy))
 
-  private def scopeExistentialLets[A: HasRegion](checked: Infer[TypedExpr[A]], recursive: Option[Bindable] = None): Infer[TypedExpr[A]] =
+  private def scopeExistentialLets[A: HasRegion](checked: Infer[TypedExpr[A]], recursive: Option[Bindable]): Infer[TypedExpr[A]] =
     (checked, GetEnv).tupled.flatMap { case (te, env) =>
       ExistentialLets.scope(te, env.normalizeAliasHead) match {
         case Right(result) =>
-          val certify = certifyTypeConnections(result)
+          val certify = certifyTypeConnections(result, legacy = false)
           recursive.fold(certify)(name => extendEnv(name, result.getType)(certify))
         case Left((source, opened)) =>
           val at = region(source.tag)
@@ -5703,7 +5703,7 @@ object Infer {
     }
 
   def typeCheck[A: HasRegion](t: Expr[A]): Infer[TypedExpr[A]] =
-    scopeExistentialLets(typeCheckMeta(t, None))
+    scopeExistentialLets(typeCheckMeta(t, None), None)
 
   private def unskolemize(
       skols: NonEmptyList[Type.Var.Skolem]

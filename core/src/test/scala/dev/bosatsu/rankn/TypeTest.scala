@@ -2740,11 +2740,11 @@ class TypeTest extends munit.ScalaCheckSuite {
       case t if t == Type.IntType => Type.StrType
       case t                      => t
     }
-    val after = Type.rewriteDeep(head)(before)
+    val after = Type.rewriteDeep(head, preserveQuantifierOrder = false)(before)
     val expected =
       Type.Exists(vars, Type.TyApply(Type.TyApply(Type.DictType, Type.TyVar(a)), Type.StrType))
     assert(after.sameAs(expected), s"$after is not $expected")
     // nothing to rewrite keeps the same instance
-    assert(Type.rewriteDeep(head)(expected) eq expected)
+    assert(Type.rewriteDeep(head, preserveQuantifierOrder = false)(expected) eq expected)
   }
 }

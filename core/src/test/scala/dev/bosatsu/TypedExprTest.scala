@@ -5613,6 +5613,154 @@ x = Foo
     }
   }
 
+  // freeVarsDup and size as defined before they walked matches nested in
+  // last branches in a loop: recursive on every node.
+  private object RecursiveFreeVarsOracle {
+    def freeVarsDup[A](te: TypedExpr[A]): List[Bindable] =
+      te match {
+        case TypedExpr.Generic(_, expr)      => freeVarsDup(expr)
+        case TypedExpr.Annotation(t, _, _)   => freeVarsDup(t)
+        case TypedExpr.Local(ident, _, _)    => ident :: Nil
+        case TypedExpr.Global(_, _, _, _)    => Nil
+        case TypedExpr.Literal(_, _, _)      => Nil
+        case TypedExpr.AnnotatedLambda(args, res, _) =>
+          val nameSet = args.toList.iterator.map(_._1).toSet
+          freeVarsDup(res).filterNot(nameSet)
+        case TypedExpr.App(fn, args, _, _) =>
+          freeVarsDup(fn) ::: args.toList.flatMap(freeVarsDup(_))
+        case TypedExpr.Let(arg, argE, in, _, _) =>
+          freeVarsDup(argE).filterNot(_ == arg) :::
+            freeVarsDup(in).filterNot(_ == arg)
+        case TypedExpr.Loop(args, body, _) =>
+          val argsSet = args.iterator.map(_._1).toSet
+          args.toList.flatMap(a => freeVarsDup(a._2)) :::
+            freeVarsDup(body).filterNot(argsSet)
+        case TypedExpr.Recur(args, _, _) =>
+          args.toList.flatMap(freeVarsDup(_))
+        case TypedExpr.Match(arg, branches, _) =>
+          val branchFrees = branches.toList.map { branch =>
+            val outerBinds = branch.pattern.names.toSet
+            val bodyBinds = branch.allBindings.toSet
+            val guardFree =
+              branch.guardNode match {
+                case None =>
+                  Nil
+                case Some(TypedExpr.BoolGuard(guardExpr)) =>
+                  freeVarsDup(guardExpr).filterNot(outerBinds)
+                case Some(TypedExpr.MatchGuard(argExpr, pattern, guardOpt)) =>
+                  val innerBinds = pattern.names.toSet
+                  freeVarsDup(argExpr).filterNot(outerBinds) :::
+                    guardOpt.fold(List.empty[Bindable]) { inner =>
+                      freeVarsDup(inner).filterNot(outerBinds | innerBinds)
+                    }
+              }
+            guardFree ::: freeVarsDup(branch.expr).filterNot(bodyBinds)
+          }
+          val branchFreeMax = branchFrees.zipWithIndex
+            .flatMap { case (names, br) => names.map((_, br)) }
+            .groupBy(identity)
+            .map { case ((name, branch), names) => (names.length, branch, name) }
+            .groupBy(_._3)
+            .toList
+            .flatMap { case (_, vs) =>
+              val (cnt, branch, name) = vs.maxBy(_._1)
+              List.fill(cnt)((branch, name))
+            }
+            .sorted
+            .map(_._2)
+          freeVarsDup(arg) ::: branchFreeMax
+      }
+
+    def size[A](te: TypedExpr[A]): Int =
+      te match {
+        case TypedExpr.Generic(_, g)                => size(g)
+        case TypedExpr.Annotation(a, _, _)          => size(a)
+        case TypedExpr.AnnotatedLambda(_, res, _)   => size(res)
+        case TypedExpr.Local(_, _, _) | TypedExpr.Literal(_, _, _) |
+            TypedExpr.Global(_, _, _, _) =>
+          1
+        case TypedExpr.App(fn, args, _, _) =>
+          size(fn) + args.toList.map(size(_)).sum
+        case TypedExpr.Let(_, e, in, _, _) => size(e) + size(in)
+        case TypedExpr.Loop(args, body, _) =>
+          args.toList.map(a => size(a._2)).sum + size(body)
+        case TypedExpr.Recur(args, _, _) => args.toList.map(size(_)).sum
+        case TypedExpr.Match(a, branches, _) =>
+          size(a) + branches.toList.map { branch =>
+            size(branch.expr) + branch.guardExprIterator.map(size(_)).sum
+          }.sum
+      }
+  }
+
+  // Matches nested in last branches, as an if/elif chain normalizes to, over
+  // a few names, so that branches often list a name equally often.
+  private val genLastBranchMatches: Gen[TypedExpr[Unit]] = {
+    val names = List("a", "b", "c").map(Identifier.Name(_))
+    val local = Gen.oneOf(names).map(TypedExpr.Local(_, Type.IntType, ()))
+    val fn = TypedExpr.Global(
+      PackageName.PredefName,
+      Identifier.Name("add"),
+      Type.IntType,
+      ()
+    )
+    val leaf: Gen[TypedExpr[Unit]] =
+      Gen.choose(0, 3).flatMap(Gen.listOfN(_, local)).map {
+        case Nil    => TypedExpr.Literal(Lit.fromInt(0), Type.IntType, ())
+        case h :: t => TypedExpr.App(fn, NonEmptyList(h, t), Type.IntType, ())
+      }
+    val pattern: Gen[Pattern[(PackageName, Constructor), Type]] =
+      Gen.oneOf(Pattern.WildCard :: names.map(Pattern.Var(_)))
+    val guard: Gen[Option[TypedExpr.BranchGuard[Unit]]] =
+      Gen.frequency(
+        (3, Gen.const(None)),
+        (2, leaf.map(g => Some(TypedExpr.BoolGuard(g)))),
+        (
+          1,
+          Gen.zip(leaf, pattern, Gen.option(leaf)).map { case (arg, p, inner) =>
+            Some(TypedExpr.MatchGuard(arg, p, inner)(using Region.empty))
+          }
+        )
+      )
+    def branch(body: Gen[TypedExpr[Unit]]): Gen[TypedExpr.Branch[Unit]] =
+      Gen.zip(pattern, guard, body).map { case (p, g, b) =>
+        TypedExpr.Branch.fromGuardNode(p, g, b)(using Region.empty)
+      }
+    def level(inner: TypedExpr[Unit]): Gen[TypedExpr[Unit]] =
+      Gen
+        .zip(
+          leaf,
+          Gen.choose(0, 2).flatMap(Gen.listOfN(_, branch(leaf))),
+          branch(Gen.const(inner))
+        )
+        .map { case (arg, others, last) =>
+          TypedExpr.Match(arg, NonEmptyList.ofInitLast(others, last), ())
+        }
+
+    Gen.choose(1, 30).flatMap { depth =>
+      (1 to depth).foldLeft(leaf)((acc, _) => acc.flatMap(level))
+    }
+  }
+
+  test("TypedExpr.freeVarsDup and size match recursive oracle") {
+    forAll(Gen.oneOf(genTypedExpr, genLastBranchMatches)) { te =>
+      assertEquals(te.freeVarsDup, RecursiveFreeVarsOracle.freeVarsDup(te))
+      assertEquals(te.size, RecursiveFreeVarsOracle.size(te))
+      // the inner matches, which the outer ones did not compute
+      te match {
+        case m @ TypedExpr.Match(_, _, _) =>
+          TypedExpr.lastBranchMatches(m).toList.foreach { level =>
+            assertEquals(
+              level.freeVarsDup,
+              RecursiveFreeVarsOracle.freeVarsDup(level)
+            )
+            assertEquals(level.size, RecursiveFreeVarsOracle.size(level))
+          }
+        case _ =>
+          ()
+      }
+    }
+  }
+
   test("TypedExpr.Quantification.fromLists and concat cover all constructors") {
     val a = (Type.Var.Bound("a"), Kind.Type)
     val b = (Type.Var.Bound("b"), Kind.Type)

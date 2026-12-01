@@ -244,6 +244,23 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
   }
 
+  test("deep certificates survive a binary protobuf round trip") {
+    import SubtypeProof.Derivation.{Rebase, Same}
+    val proof = (1 to 10000).foldLeft[SubtypeProof](Same)((p, _) => Rebase(Type.IntType, p))
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
+    val term = TypedExpr.Annotation(one, Type.IntType, Some(TypedExpr.SubtypeEvidence(proof)))
+    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
+    val expressions = state.expressions.inOrder.map(e => proto.TypedExpr.parseFrom(e.toByteArray))
+    val read = for {
+      types <- ProtoConverter.buildTypes(state.types.inOrder)
+      expr <- ProtoConverter.buildExprs(expressions)
+        .map(_(root - 1)).local[ProtoConverter.DecodeState](_.withTypes(types))
+    } yield expr
+    val decoded = read.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
+    assertEquals(decoded, term: TypedExpr[Region])
+    assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
+  }
+
   test("annotation protobuf prefers a proof over obsolete quantifier evidence") {
     val a = Type.Var.Bound("a")
     val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
@@ -313,9 +330,17 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assertEquals(decode(wire).get, migrated)
     val forged = wire.copy(patterns = wire.patterns.map { p =>
       p.value.annotationPat.fold(p)(ann =>
-        p.withAnnotationPat(ann.withSubtypeProof(proto.SubtypeProof().withSame(true))))
+        p.withAnnotationPat(ann.withSubtypeProof(proto.SubtypeProof(List(proto.SubtypeProof.Step().withSame(true))))))
     })
     assert(check(decode(forged).get).isInvalid)
+    val same = proto.SubtypeProof.Step().withSame(true)
+    val missingChild = proto.SubtypeProof.Step().withApply(proto.Variance.Covariant)
+    List(Nil, List(same, same), List(missingChild, same)).foreach { steps =>
+      val malformed = wire.copy(patterns = wire.patterns.map { p =>
+        p.value.annotationPat.fold(p)(ann => p.withAnnotationPat(ann.withSubtypeProof(proto.SubtypeProof(steps))))
+      })
+      assert(decode(malformed).isFailure)
+    }
     val badArg = TypedExpr.Literal(Lit.Str("s"), Type.StrType, Region.empty)
     assert(decode(encode(tree(arrow(Type.IntType), badArg)).copy(explicitTypeConnections = false)).isFailure)
     assert(decode(encode(tree(Type.IntType, one)).copy(explicitTypeConnections = false)).isFailure)

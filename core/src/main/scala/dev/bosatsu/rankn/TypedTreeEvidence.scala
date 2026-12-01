@@ -33,8 +33,10 @@ private[rankn] object TypedTreeEvidence {
     import ExistentialLets.Locals
     type LoopSig = Option[(List[Type], Type)]
 
-    def missing(ann: Annotation[?]): Boolean =
-      !ann.evidence.exists(_.isInstanceOf[SubtypeEvidence])
+    def missing[B](ann: Annotation[B]): Boolean = ann.evidence match {
+      case Some(SubtypeEvidence(_)) => false
+      case _                        => true
+    }
     def restore(e: TypedExpr[A], scope: Scope): TypedExpr[A] = e match {
       // In older trees an existential could bind the target of a bare
       // annotation. Put it on the coercion so Infer can choose the witness.
@@ -118,6 +120,8 @@ private[rankn] object TypedTreeEvidence {
           .map(p => Annotation(term, to, Some(SubtypeEvidence(p))))
       }
 
+    val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+
     def patternProof(
         from: Type,
         to: Type,
@@ -129,7 +133,7 @@ private[rankn] object TypedTreeEvidence {
       prove(from, to, scope).map(PatternProof(Nil, _)).recoverWithReset {
         error =>
           val (fs, es, body) =
-            PatternProof.binders(env.normalizeAliasesDeep(from))
+            PatternProof.binders(expand(from))
           val vars = fs ::: es
           if (es.isEmpty) fail(error)
           else {
@@ -146,7 +150,7 @@ private[rankn] object TypedTreeEvidence {
               case (freeze, thaw) =>
                 val left = Type.substituteVar(body, freeze -- vars.map(_._1))
                 val right =
-                  Type.substituteVar(env.normalizeAliasesDeep(to), freeze)
+                  Type.substituteVar(expand(to), freeze)
                 val choice = for {
                   inst <- Type.instantiate(
                     vars.toMap,
@@ -191,8 +195,8 @@ private[rankn] object TypedTreeEvidence {
 
     case class Checked(
         pat: Pat,
-        locals: Bindings = Map.empty,
-        kinds: Scope = Map.empty
+        locals: Bindings,
+        kinds: Scope
     )
     def joined(pat: Pat, parts: List[Checked]): Checked =
       Checked(
@@ -201,139 +205,146 @@ private[rankn] object TypedTreeEvidence {
         parts.iterator.flatMap(_.kinds).toMap
       )
 
+    type Pending = Map[Type.Var.Bound, PatternProof.Instances]
     def checkPattern(
         p: Pat,
         expected: Type,
         scope: Scope,
-        pending: Set[Type.Var.Bound],
+        pending: Pending,
         at: Region
-    ): Infer[Checked] = p match {
-      case ann @ Pattern.Annotation(inner, to) =>
-        val ev =
-          if (ann.evidence.nonEmpty || eqv(expected, to)) pure(ann.evidence)
-          else patternProof(expected, to, scope, at).map(Some(_))
-        ev.flatMap { cert =>
-          val opened = cert
-            .filter(_.slots.nonEmpty)
-            .fold(Map.empty[Type.Var.Bound, Kind]) { c =>
-              val (fs, es, _) =
-                PatternProof.binders(env.normalizeAliasesDeep(expected))
-              es.zip(c.slots.drop(fs.size))
-                .collect { case ((_, k), Type.TyVar(n: Type.Var.Bound)) =>
-                  n -> k
+    ): Infer[Checked] = pure(()).flatMap { _ =>
+      p match {
+        case ann @ Pattern.Annotation(inner, to) =>
+          val ev =
+            if (ann.evidence.nonEmpty || eqv(expected, to)) pure(ann.evidence)
+            else patternProof(expected, to, scope, at).map(Some(_))
+          ev.flatMap { cert =>
+            val (opened, conflict) = cert.filter(_.slots.nonEmpty) match {
+              case None => (Map.empty[Type.Var.Bound, Kind], None)
+              case Some(c) =>
+                val (fs, es, _) = PatternProof.binders(expand(expected))
+                val (ws, slots) = c.slots.splitAt(fs.size)
+                val opened = es.zip(slots).collect { case ((_, k), Type.TyVar(n: Type.Var.Bound)) => n -> k }.toMap
+                val conflict = es.iterator.flatMap { case (name, _) =>
+                  pending.get(name).flatMap(_.conflict(fs.iterator.map(_._1).zip(ws.iterator), eqv))
+                }.nextOption()
+                (opened, conflict)
+            }
+            conflict match {
+              case Some((_, l, r)) => fail(Infer.Error.NotUnifiable(l, r, at, at, Infer.Error.Direction.ExpectRight))
+              case None =>
+                checkPattern(inner, to, scope ++ opened, Map.empty, at).map { i =>
+                  i.copy(pat = Pattern.Annotation(i.pat, to, cert), kinds = i.kinds ++ opened)
                 }
-                .toMap
             }
-          checkPattern(inner, to, scope ++ opened, Set.empty, at).map { i =>
+          }
+        case Pattern.Var(n)       => pure(Checked(p, Map(n -> expected), Map.empty))
+        case Pattern.Named(n, in) =>
+          checkPattern(in, expected, scope, pending, at).map { i =>
+            val binding = PatternProof.singleton(in).flatMap { case (pkg, cons) =>
+              env.vars.get((Some(pkg), cons))
+            }
             i.copy(
-              pat = Pattern.Annotation(i.pat, to, cert),
-              kinds = i.kinds ++ opened
+              pat = Pattern.Named(n, i.pat),
+              locals = i.locals.updated(n, binding.getOrElse(expected))
             )
           }
-        }
-      case Pattern.Var(n)       => pure(Checked(p, Map(n -> expected)))
-      case Pattern.Named(n, in) =>
-        checkPattern(in, expected, scope, pending, at).map { i =>
-          val binding = PatternProof.singleton(in).flatMap { case (pkg, cons) =>
-            env.vars.get((Some(pkg), cons))
+        case Pattern.Union(h, t) =>
+          (h :: t).traverse(checkPattern(_, expected, scope, pending, at)).map {
+            parts =>
+              joined(
+                Pattern.Union(
+                  parts.head.pat,
+                  NonEmptyList.fromListUnsafe(parts.tail.map(_.pat))
+                ),
+                parts.toList
+              )
           }
-          i.copy(
-            pat = Pattern.Named(n, i.pat),
-            locals = i.locals.updated(n, binding.getOrElse(expected))
-          )
-        }
-      case Pattern.Union(h, t) =>
-        (h :: t).traverse(checkPattern(_, expected, scope, pending, at)).map {
-          parts =>
-            joined(
-              Pattern.Union(
-                parts.head.pat,
-                NonEmptyList.fromListUnsafe(parts.tail.map(_.pat))
-              ),
-              parts.toList
-            )
-        }
-      case Pattern.PositionalStruct(n, args) =>
-        env.typeCons
-          .get(n)
-          .flatMap(
-            PatternProof.fields(
-              env.normalizeAliasesDeep(expected),
-              _,
-              scope.keySet ++ pending,
-              kindOf(scope)
-            )
-          ) match {
-          case Some(fields) if fields.items.size == args.size =>
-            val next =
-              fields.outer.toSet ++ fields.constructor.iterator.map(_._2)
-            args
-              .zip(fields.items)
-              .traverse { case (a, f) =>
-                checkPattern(a, f.tpe, scope, next & f.inherited, at)
-              }
-              .map(parts =>
-                joined(Pattern.PositionalStruct(n, parts.map(_.pat)), parts)
+        case Pattern.PositionalStruct(n, args) =>
+          env.typeCons
+            .get(n)
+            .flatMap(
+              PatternProof.fields(
+                expand(expected),
+                _,
+                scope.keySet ++ pending.keySet,
+                kindOf(scope),
+                env.normalizeAliasHead
               )
-          case Some(fields) =>
-            fail(
-              Infer.Error.ConstructorArityMismatch(
-                (Some(n._1), n._2),
-                fields.items.size,
-                args.size,
-                at
-              )
-            )
-          case None =>
-            env.typeCons.get(n) match {
-              case None => fail(Infer.Error.UnknownConstructor(n, at, env))
-              case Some((_, _, _, owner)) =>
-                fail(
-                  Infer.Error.NotUnifiable(
-                    expected,
-                    Type.TyConst(owner),
-                    at,
-                    at,
-                    Infer.Error.Direction.ExpectRight
-                  )
+            ) match {
+            case Some(fields) if fields.items.size == args.size =>
+              lazy val origin = new PatternProof.Instances
+              val next = fields.outer.iterator.map(n => n -> pending.getOrElse(n, origin)).toMap ++
+                fields.constructor.iterator.map { case (_, n) => n -> origin }
+              args
+                .zip(fields.items)
+                .traverse { case (a, f) =>
+                  checkPattern(a, f.tpe, scope, next.filter(kv => f.inherited(kv._1)), at)
+                }
+                .map(parts =>
+                  joined(Pattern.PositionalStruct(n, parts.map(_.pat)), parts)
                 )
-            }
-        }
-      case Pattern.ListPat(parts) =>
-        PatternProof.listItem(env.normalizeAliasesDeep(expected)) match {
-          case Some(item) =>
-            parts
-              .traverse {
-                case Pattern.ListPart.Item(in) =>
-                  checkPattern(in, item, scope, pending, at)
-                    .map(i => (Pattern.ListPart.Item(i.pat), i))
-                case part @ Pattern.ListPart.NamedList(name) =>
-                  pure((part, Checked(p, Map(name -> expected))))
-                case part => pure((part, Checked(p)))
-              }
-              .map(ps => joined(Pattern.ListPat(ps.map(_._1)), ps.map(_._2)))
-          case None =>
-            fail(
-              Infer.Error.NotUnifiable(
-                expected,
-                Type.ListType,
-                at,
-                at,
-                Infer.Error.Direction.ExpectRight
+            case Some(fields) =>
+              fail(
+                Infer.Error.ConstructorArityMismatch(
+                  (Some(n._1), n._2),
+                  fields.items.size,
+                  args.size,
+                  at
+                )
               )
+            case None =>
+              env.typeCons.get(n) match {
+                case None => fail(Infer.Error.UnknownConstructor(n, at, env))
+                case Some((_, _, _, owner)) =>
+                  fail(
+                    Infer.Error.NotUnifiable(
+                      expected,
+                      Type.TyConst(owner),
+                      at,
+                      at,
+                      Infer.Error.Direction.ExpectRight
+                    )
+                  )
+              }
+          }
+        case Pattern.ListPat(parts) =>
+          PatternProof.listItem(expand(expected)) match {
+            case Some(item) =>
+              parts
+                .traverse {
+                  case Pattern.ListPart.Item(in) =>
+                    checkPattern(in, item, scope, pending, at)
+                      .map(i => (Pattern.ListPart.Item(i.pat), i))
+                  case part @ Pattern.ListPart.NamedList(name) =>
+                    pure((part, Checked(p, Map(name -> expected), Map.empty)))
+                  case part => pure((part, Checked(p, Map.empty, Map.empty)))
+                }
+                .map(ps => joined(Pattern.ListPat(ps.map(_._1)), ps.map(_._2)))
+            case None =>
+              fail(
+                Infer.Error.NotUnifiable(
+                  expected,
+                  Type.ListType,
+                  at,
+                  at,
+                  Infer.Error.Direction.ExpectRight
+                )
+              )
+          }
+        case Pattern.StrPat(parts) =>
+          pure(
+            Checked(
+              p,
+              parts.toList.collect {
+                case Pattern.StrPart.NamedStr(n)  => n -> Type.StrType
+                case Pattern.StrPart.NamedChar(n) => n -> Type.CharType
+              }.toMap,
+              Map.empty
             )
-        }
-      case Pattern.StrPat(parts) =>
-        pure(
-          Checked(
-            p,
-            parts.toList.collect {
-              case Pattern.StrPart.NamedStr(n)  => n -> Type.StrType
-              case Pattern.StrPart.NamedChar(n) => n -> Type.CharType
-            }.toMap
           )
-        )
-      case _ => pure(Checked(p))
+        case _ => pure(Checked(p, Map.empty, Map.empty))
+      }
     }
 
     def go(
@@ -441,7 +452,7 @@ private[rankn] object TypedTreeEvidence {
               b.pattern,
               arg.getType,
               scope,
-              Set.empty,
+              Map.empty,
               b.patternRegion
             ).flatMap { pat =>
               val outer = locals ++ pat.locals
@@ -461,7 +472,7 @@ private[rankn] object TypedTreeEvidence {
                       )
                   }
                 case Some(g @ MatchGuard(a, gp, cond)) =>
-                  checkPattern(gp, a.getType, kinds, Set.empty, g.patternRegion)
+                  checkPattern(gp, a.getType, kinds, Map.empty, g.patternRegion)
                     .flatMap { checked =>
                       val inner = outer ++ checked.locals
                       val innerKinds = kinds ++ checked.kinds
@@ -486,7 +497,7 @@ private[rankn] object TypedTreeEvidence {
             }
           (child(arg), branches.traverse(branch))
             .mapN(Match(m.matchKind, _, _, tag))
-        case _: Literal[?] => pure(e)
+        case Literal(_, _, _) => pure(e)
       }
     }
     go(expr, Map.empty, Locals(Map.empty, Map.empty), None)

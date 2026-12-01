@@ -1144,33 +1144,30 @@ object Type {
     * or an Exists, so changed nodes are rebuilt with the total smart
     * constructors, which lift quantifiers as needed.
     */
-  def rewriteDeep(head: Type => Type, preserveQuantifierOrder: Boolean = false): Type => Type = {
-    def loop(t: Type): Type = {
+  def rewriteDeep(head: Type => Type, preserveQuantifierOrder: Boolean): Type => Type = {
+    def loop(t: Type): Eval[Type] = Eval.defer {
       val t0 = head(t)
       if (t0 ne t) loop(t0)
-      else
-        t match {
-          case fa @ ForAll(vars, in) =>
-            val in1 = loop(in)
-            if (in1 eq in) fa
-            else forAll(vars, in1)
-          case ex @ Exists(vars, in) =>
-            val in1 = loop(in)
-            // An alias can hide a forall immediately under this existential.
-            // Keep that alias opaque when checking a proof with ordered binders.
-            if ((in1 eq in) || (preserveQuantifierOrder && in1.isInstanceOf[ForAll])) ex
-            else exists(vars, in1)
-          case ta @ TyApply(on, arg) =>
-            val on1 = loop(on)
-            val arg1 = loop(arg)
-            if ((on1 eq on) && (arg1 eq arg)) ta
-            else apply1(on1, arg1)
-          case leaf: Leaf =>
-            leaf
-        }
+      else t match {
+        case fa @ ForAll(vars, in) =>
+          loop(in).map(in1 => if (in1 eq in) fa else forAll(vars, in1))
+        case ex @ Exists(vars, in) =>
+          loop(in).map {
+            case in1 if in1 eq in => ex
+            // A forall exposed here would move outside the existential when
+            // rebuilt. Keep the alias opaque for comparisons of proof endpoints.
+            case ForAll(_, _) if preserveQuantifierOrder => ex
+            case in1 => exists(vars, in1)
+          }
+        case ta @ TyApply(on, arg) =>
+          (loop(on), loop(arg)).mapN { (on1, arg1) =>
+            if ((on1 eq on) && (arg1 eq arg)) ta else apply1(on1, arg1)
+          }
+        case leaf: Leaf => Eval.now(leaf)
+      }
     }
 
-    loop
+    t => loop(t).value
   }
 
   def packageNamesIn(t: Type): List[PackageName] =

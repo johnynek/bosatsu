@@ -751,8 +751,14 @@ object Pattern {
     }
 
   implicit class InvariantPattern[N, T](val pat: Pattern[N, T]) extends AnyVal {
-    def traverseType[F[_]: Applicative, T1](fn: T => F[T1], proofFn: Option[rankn.PatternProof => F[rankn.PatternProof]] = None): F[Pattern[N, T1]] =
-      traversePattern[F, N, T1](
+    def traverseType[F[_]: Applicative, T1](fn: T => F[T1]): F[Pattern[N, T1]] =
+      traverseTypeWithProof(fn, Applicative[F].pure(_))
+
+    def traverseTypeWithProof[F[_]: Applicative, T1](
+        fn: T => F[T1],
+        proofFn: rankn.PatternProof => F[rankn.PatternProof]
+    ): F[Pattern[N, T1]] =
+      traversePatternWithProof[F, N, T1](
         (n, args) => args.map(PositionalStruct(n, _)),
         fn,
         parts => parts.map(ListPat(_)),
@@ -776,8 +782,15 @@ object Pattern {
     def traversePattern[F[_]: Applicative, N1, T1](
         parts: (N, F[List[Pattern[N1, T1]]]) => F[Pattern[N1, T1]],
         tpeFn: T => F[T1],
+        listFn: F[List[ListPart[Pattern[N1, T1]]]] => F[Pattern[N1, T1]]
+    ): F[Pattern[N1, T1]] =
+      traversePatternWithProof(parts, tpeFn, listFn, Applicative[F].pure(_))
+
+    private def traversePatternWithProof[F[_]: Applicative, N1, T1](
+        parts: (N, F[List[Pattern[N1, T1]]]) => F[Pattern[N1, T1]],
+        tpeFn: T => F[T1],
         listFn: F[List[ListPart[Pattern[N1, T1]]]] => F[Pattern[N1, T1]],
-        proofFn: Option[rankn.PatternProof => F[rankn.PatternProof]] = None
+        proofFn: rankn.PatternProof => F[rankn.PatternProof]
     ): F[Pattern[N1, T1]] = {
       lazy val pwild: F[Pattern[N1, T1]] = Applicative[F].pure(Pattern.WildCard)
 
@@ -801,7 +814,7 @@ object Pattern {
             }
             listFn(items1)
           case ann @ Pattern.Annotation(p, tpe) =>
-            val ev = proofFn.fold(Applicative[F].pure(ann.evidence))(f => ann.evidence.traverse(f))
+            val ev = ann.evidence.traverse(proofFn)
             (go(p), tpeFn(tpe), ev).mapN(Pattern.Annotation(_, _, _))
           case Pattern.PositionalStruct(name, params) =>
             val p1 = params.traverse(go(_))
@@ -905,9 +918,12 @@ object Pattern {
   case class Annotation[N, T](
       pattern: Pattern[N, T],
       tpe: T,
-      evidence: Option[rankn.PatternProof] = None
+      evidence: Option[rankn.PatternProof]
   ) extends Pattern[N, T]
   object Annotation {
+    def apply[N, T](pattern: Pattern[N, T], tpe: T): Annotation[N, T] =
+      Annotation(pattern, tpe, None)
+
     // Syntax and matching only need the pattern and its annotated type.
     def unapply[N, T](ann: Annotation[N, T]): Some[(Pattern[N, T], T)] =
       Some((ann.pattern, ann.tpe))
