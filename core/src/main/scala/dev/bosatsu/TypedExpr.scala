@@ -83,12 +83,21 @@ sealed abstract class TypedExpr[+T] { self: Product =>
         args.foldMap(_._2.size) + body.size
       case Recur(args, _, _) =>
         args.foldMap(_.size)
-      case Match(a, branches, _) =>
-        a.size + branches.foldMap { branch =>
+      case m @ Match(_, _, _) =>
+        // Add up the matches nested in last branches in a loop (see
+        // lastBranchMatches), then the innermost last body.
+        val levels = TypedExpr.lastBranchMatches(m)
+        levels.foldLeft(levels.last.branches.last.expr.size) { (acc, level) =>
+          val branches = level.branches
           // a MatchGuard counts both its argument and its inner guard
-          branch.foldGuardExpr(branch.expr.size) { (acc, guardExpr) =>
-            acc + guardExpr.size
+          val lastGuards =
+            branches.last.foldGuardExpr(0)((acc, guardExpr) => acc + guardExpr.size)
+          val others = branches.init.foldMap { branch =>
+            branch.foldGuardExpr(branch.expr.size) { (acc, guardExpr) =>
+              acc + guardExpr.size
+            }
           }
+          acc + level.arg.size + others + lastGuards
         }
     }
 
@@ -270,48 +279,8 @@ sealed abstract class TypedExpr[+T] { self: Product =>
         args.reduceMap(_.freeVarsDup)
       case Literal(_, _, _) =>
         Nil
-      case Match(arg, branches, _) =>
-        val argFree = arg.freeVarsDup
-
-        val branchFrees = branches.toList.map { branch =>
-          val outerBinds = branch.pattern.names.toSet
-          val bodyBinds = branch.allBindings.toSet
-          branch.guardNode match {
-            case None =>
-              branch.expr.freeVarsDup.filterNot(bodyBinds)
-            case Some(BoolGuard(guardExpr)) =>
-              val guardFree = guardExpr.freeVarsDup.filterNot(outerBinds)
-              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
-              guardFree ::: bodyFree
-            case Some(MatchGuard(argExpr, pattern, guardOpt)) =>
-              val innerBinds = pattern.names.toSet
-              val argExprFree = argExpr.freeVarsDup.filterNot(outerBinds)
-              val innerGuardFree =
-                guardOpt.fold(Nil: List[Bindable]) { innerGuard =>
-                  innerGuard.freeVarsDup.filterNot(
-                    outerBinds | innerBinds
-                  )
-                }
-              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
-              argExprFree ::: innerGuardFree ::: bodyFree
-          }
-        }
-        // we can only take one branch, so count the max on each branch:
-        val branchFreeMax = branchFrees.zipWithIndex
-          .flatMap { case (names, br) => names.map((_, br)) }
-          // these groupBys are okay because we sort at the end
-          .groupBy(identity) // group-by-name x branch
-          .map { case ((name, branch), names) => (names.length, branch, name) }
-          .groupBy(_._3) // group by just the name now
-          .toList
-          .flatMap { case (_, vs) =>
-            val (cnt, branch, name) = vs.maxBy(_._1)
-            List.fill(cnt)((branch, name))
-          }
-          .sorted
-          .map(_._2)
-
-        argFree ::: branchFreeMax
+      case m @ Match(_, _, _) =>
+        TypedExpr.matchFreeVarsDup(m)
     }
 
   /** All variables (free or bound) in this expression in order encountered and
@@ -3769,6 +3738,127 @@ object TypedExpr {
 
   private def freeVarsDup[A](ts: List[TypedExpr[A]]): List[Bindable] =
     ts.flatMap(_.freeVarsDup)
+
+  /** m, then the match that is the body of its last branch, and so on, ending
+    * with the first match whose last branch body is not a match. An if/elif
+    * chain normalizes to this shape, nested as deep as it has branches, so
+    * code that would recurse through it walks this list instead.
+    */
+  private[bosatsu] def lastBranchMatches[A](m: Match[A]): NonEmptyList[Match[A]] = {
+    @annotation.tailrec
+    def loop(m: Match[A], acc: List[Match[A]]): NonEmptyList[Match[A]] =
+      m.branches.last.expr match {
+        case next @ Match(_, _, _) => loop(next, m :: acc)
+        case _                     => NonEmptyList(m, acc).reverse
+      }
+
+    loop(m, Nil)
+  }
+
+  // What a branch's guard reads, outside the names its pattern binds (and,
+  // for an inner guard, the names the guard's pattern binds).
+  private def guardFreeVarsDup[A](branch: Branch[A]): List[Bindable] =
+    branch.guardNode match {
+      case None =>
+        Nil
+      case Some(BoolGuard(guardExpr)) =>
+        guardExpr.freeVarsDup.filterNot(branch.pattern.names.toSet)
+      case Some(MatchGuard(argExpr, pattern, guardOpt)) =>
+        val outerBinds = branch.pattern.names.toSet
+        val innerBinds = pattern.names.toSet
+        val argExprFree = argExpr.freeVarsDup.filterNot(outerBinds)
+        val innerGuardFree =
+          guardOpt.fold(Nil: List[Bindable]) { innerGuard =>
+            innerGuard.freeVarsDup.filterNot(outerBinds | innerBinds)
+          }
+        argExprFree ::: innerGuardFree
+    }
+
+  // The free names of a branch whose body has free names bodyFree.
+  private def branchFreeVarsDup[A](
+      branch: Branch[A],
+      bodyFree: List[Bindable]
+  ): List[Bindable] =
+    guardFreeVarsDup(branch) ::: bodyFree.filterNot(branch.allBindings.toSet)
+
+  // Only one branch runs, so each name appears as many times as the most
+  // any one branch lists it. The result is sorted by branch, then by name,
+  // so it depends only on how many times each branch lists each name, never
+  // on the order of a branch's list: the groupBy order decides which of
+  // several branches listing a name equally often holds it, and for a name
+  // that order follows the hashes of its (name, branch) keys, or, when those
+  // collide, the branches in order.
+  private def maxBranchFreeVarsDup(
+      branchFrees: List[List[Bindable]]
+  ): List[Bindable] =
+    branchFrees.zipWithIndex
+      .flatMap { case (names, br) => names.map((_, br)) }
+      // these groupBys are okay because we sort at the end
+      .groupBy(identity) // group-by-name x branch
+      .map { case ((name, branch), names) => (names.length, branch, name) }
+      .groupBy(_._3) // group by just the name now
+      .toList
+      .flatMap { case (_, vs) =>
+        val (cnt, branch, name) = vs.maxBy(_._1)
+        List.fill(cnt)((branch, name))
+      }
+      .sorted
+      .map(_._2)
+
+  private def addNameCounts(
+      counts: Map[Bindable, Int],
+      names: List[Bindable]
+  ): Map[Bindable, Int] =
+    names.foldLeft(counts)((acc, n) => acc.updated(n, acc.getOrElse(n, 0) + 1))
+
+  /** The freeVarsDup of a match. For matches nested in last branches (see
+    * lastBranchMatches), building each one's list would take time and space
+    * quadratic in their number, since each lists the names of all those
+    * inside it, and recursing would take a stack frame for each. Instead,
+    * this counts the names of the inner matches from the innermost out, and
+    * gives the outermost's last branch a body list with those counts, which
+    * by maxBranchFreeVarsDup gives the same result.
+    */
+  private def matchFreeVarsDup[A](m: Match[A]): List[Bindable] = {
+    def otherBranchFrees(level: Match[A]): List[List[Bindable]] =
+      level.branches.init.map(b => branchFreeVarsDup(b, b.expr.freeVarsDup))
+
+    val lastBody =
+      m.branches.last.expr match {
+        case next @ Match(_, _, _) =>
+          // the innermost's last body is no match, so its list is direct
+          val inner = lastBranchMatches(next)
+          val counts = inner.init.reverseIterator.foldLeft(
+            addNameCounts(Map.empty, inner.last.freeVarsDup)
+          ) { (lastBodyCounts, level) =>
+            // level's counts: its arg's, plus each name's most in a branch
+            val last = level.branches.last
+            val lastCounts =
+              addNameCounts(
+                lastBodyCounts -- last.allBindings,
+                guardFreeVarsDup(last)
+              )
+            val maxCounts =
+              otherBranchFrees(level).foldLeft(lastCounts) { (acc, free) =>
+                addNameCounts(Map.empty, free).foldLeft(acc) {
+                  case (acc, (name, cnt)) =>
+                    if (acc.getOrElse(name, 0) >= cnt) acc
+                    else acc.updated(name, cnt)
+                }
+              }
+            addNameCounts(maxCounts, level.arg.freeVarsDup)
+          }
+          counts.iterator.flatMap { case (name, cnt) =>
+            Iterator.fill(cnt)(name)
+          }.toList
+        case body =>
+          body.freeVarsDup
+      }
+
+    m.arg.freeVarsDup ::: maxBranchFreeVarsDup(
+      otherBranchFrees(m) :+ branchFreeVarsDup(m.branches.last, lastBody)
+    )
+  }
 
   /** Return the list of all vars (free or bound)
     */
