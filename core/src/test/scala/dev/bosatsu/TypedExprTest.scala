@@ -5499,8 +5499,11 @@ x = Foo
           freeVarsDup(res).filterNot(nameSet)
         case TypedExpr.App(fn, args, _, _) =>
           freeVarsDup(fn) ::: args.toList.flatMap(freeVarsDup(_))
-        case TypedExpr.Let(arg, argE, in, _, _) =>
-          freeVarsDup(argE).filterNot(_ == arg) :::
+        case TypedExpr.Let(arg, argE, in, rec, _) =>
+          // only a recursive let has its own name in scope in its value:
+          // in a nonrecursive `x = x`, the second x is the outer one
+          val argFree = freeVarsDup(argE)
+          (if (rec.isRecursive) argFree.filterNot(_ == arg) else argFree) :::
             freeVarsDup(in).filterNot(_ == arg)
         case TypedExpr.Loop(args, body, _) =>
           val argsSet = args.iterator.map(_._1).toSet
@@ -5609,6 +5612,19 @@ x = Foo
 
     Gen.choose(1, 30).flatMap { depth =>
       (1 to depth).foldLeft(leaf)((acc, _) => acc.flatMap(level))
+    }
+  }
+
+  test("a let's own name is free in its value unless the let is recursive") {
+    val x = Identifier.Name("x")
+    val ref = TypedExpr.Local(x, Type.IntType, ())
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
+    def let(rec: RecursionKind): TypedExpr[Unit] = TypedExpr.Let(x, ref, one, rec, ())
+    // x = x; 1
+    assertEquals(let(RecursionKind.NonRecursive).freeVarsDup, x :: Nil)
+    assertEquals(let(RecursionKind.Recursive).freeVarsDup, Nil)
+    List(RecursionKind.NonRecursive, RecursionKind.Recursive).foreach { rec =>
+      assertEquals(RecursiveFreeVarsOracle.freeVarsDup(let(rec)), let(rec).freeVarsDup)
     }
   }
 
