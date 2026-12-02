@@ -2546,6 +2546,39 @@ object Infer {
         .orElse(attempt(from, foralls, to, exists))
     }
 
+    /** deriveSubtype, with one more way to pack an existential at the root
+      * of right. A witness returned by a function can vary per call, so
+      * `Unit -> exists a. Option[a]` has no one witness for
+      * `exists a. Unit -> Option[a]`. If the existential needs one uniform
+      * witness and its variables are only in covariant positions, any value
+      * of kind Type packs into the closed type `exists t. t`.
+      */
+    private def deriveSubtypeOrTop(
+        left: Type,
+        right: Type,
+        leftRegion: Region,
+        rightRegion: Region
+    ): Infer[SubtypeProof.Draft] = {
+      def derive(target: Type) =
+        deriveSubtype(left, target, leftRegion, rightRegion, Error.Direction.ExpectRight)
+
+      derive(right).recoverWithReset { err =>
+        GetEnv.flatMap { env =>
+          env.existsAtRoot(right) match {
+            case Some(ex) if ex.vars.forall { case (b, k) =>
+                  k == Kind.Type && Type.occursOnlyCovariantly(b, ex.in, env.getKindOpt)
+                } =>
+              val b = Type.Var.Bound("t")
+              val top = Type.exists(NonEmptyList.one(b -> Kind.Type), Type.TyVar(b))
+              val ws = ex.vars.map(_ => top: Type)
+              derive(SubtypeProof.substitute(ex.vars, ex.in, ws))
+                .map(SubtypeProof.Derivation.ExistsRight(ws, _))
+            case _ => fail(err)
+          }
+        }
+      }
+    }
+
     /** Produce a replayable certificate under the caller's lexical type
       * binders. Give those binders rigid identities during inference. In the
       * finished proof, resolve witness metas, restore the caller's names, and
@@ -2572,26 +2605,7 @@ object Infer {
           if (l.sameAs(r)) pure(SubtypeProof.Derivation.Same)
           else if (SubtypeProof.prenexEquivalent(l, r, env.getKindOpt, env.normalizeAliasHead))
             pure(SubtypeProof.Derivation.Rebase(r, SubtypeProof.Derivation.Same))
-          else {
-            def derive(target: Type) =
-              deriveSubtype(l, target, leftRegion, rightRegion, Error.Direction.ExpectRight)
-            derive(r).recoverWithReset { err =>
-              // A witness returned by a function can vary per call. If a
-              // covariant existential needs one uniform witness, any value
-              // of kind Type packs into the closed type exists t. t.
-              env.existsAtRoot(r) match {
-                case Some(ex) if ex.vars.forall { case (b, k) =>
-                      k == Kind.Type && Type.occursOnlyCovariantly(b, ex.in, env.getKindOpt)
-                    } =>
-                  val b = Type.Var.Bound("t")
-                  val top = Type.exists(NonEmptyList.one(b -> Kind.Type), Type.TyVar(b))
-                  val ws = ex.vars.map(_ => top: Type)
-                  derive(SubtypeProof.substitute(ex.vars, ex.in, ws))
-                    .map(SubtypeProof.Derivation.ExistsRight(ws, _))
-                case _ => fail(err)
-              }
-            }
-          }
+          else deriveSubtypeOrTop(l, r, leftRegion, rightRegion)
         closed <- {
           lazy val resolveWitness: Type.Meta => Infer[Option[Type.Tau]] = { meta =>
             readMeta(meta).flatMap {
@@ -5322,7 +5336,8 @@ object Infer {
       */
     def quantifyMetas(
         metas: List[Type.TyMeta],
-        rho: Type.Rho
+        rho: Type.Rho,
+        region: Region
     ): FunctionK[TypedExpr, [X] =>> Infer[TypedExpr[X]]] =
       NonEmptyList.fromList(metas.filter(_.toMeta.existential)) match {
         case None =>
@@ -5379,41 +5394,37 @@ object Infer {
                     pure(None)
                 }
                 te <- TypedExpr.zonkMeta(fa)(zFn)
-              } yield {
-                val packed =
-                  NonEmptyList.fromList(hidden) match {
-                    case None =>
-                      te
-                    case Some(hiddenNel) =>
-                      val varOf: SortedMap[Type.Meta, Type.Tau] =
-                        aligned.iterator.map { case ((m, _), n) =>
-                          (m.toMeta, Type.Tau.tauVar(n))
-                        }.to(SortedMap)
-                      val binders = hiddenNel.map { case (n, (k, _)) => (n, k) }
-                      val body = Type.zonkMeta[Id](shape)(varOf.get)
-                      val coerce = Type.exists(binders, body)
-                      import SubtypeProof.Derivation.{ExistsRight, Same}
-                      val witnesses = hiddenNel.map(_._2._2)
-                      body match {
-                        case _: Type.Rho
-                            if SubtypeProof.substitute(binders, body, witnesses).sameAs(te.getType) =>
-                          TypedExpr.Annotation(
-                            te, coerce, TypedExpr.SubtypeEvidence(ExistsRight(witnesses, Same))
-                          )
-                        case _ =>
-                          // the term's type is not yet the body at these
-                          // witnesses, spelled the same way
-                          TypedExpr.proveWhenZonked(te, coerce)
-                      }
-                  }
-                TypedExpr.quantVars(
-                  forallList = Nil,
-                  existList = unsolved.map { case (m, n) =>
-                    (n, m.toMeta.kind)
-                  },
-                  packed
-                )
-              }
+                packed <- NonEmptyList.fromList(hidden) match {
+                  case None =>
+                    pure(te)
+                  case Some(hiddenNel) =>
+                    import SubtypeProof.Derivation.{ExistsRight, Same}
+                    val varOf: SortedMap[Type.Meta, Type.Tau] =
+                      aligned.iterator.map { case ((m, _), n) =>
+                        (m.toMeta, Type.Tau.tauVar(n))
+                      }.to(SortedMap)
+                    val binders = hiddenNel.map { case (n, (k, _)) => (n, k) }
+                    val body = Type.zonkMeta[Id](shape)(varOf.get)
+                    val coerce = Type.exists(binders, body)
+                    val witnesses = hiddenNel.map(_._2._2)
+                    val witnessed = SubtypeProof.substitute(binders, body, witnesses)
+                    // shape is the term's type with these metas in it, or a
+                    // type that is the same once they are filled in, so the
+                    // body at the witnesses is the type the term has now
+                    val proof: Infer[SubtypeProof] =
+                      if (witnessed.sameAs(te.getType)) pure(ExistsRight(witnesses, Same))
+                      else
+                        deriveSubtype(te.getType, witnessed, region, region, Error.Direction.ExpectRight)
+                          .flatMap(premise => annotationProof(ExistsRight(witnesses, premise), te.getType, coerce))
+                    proof.map(p => TypedExpr.Annotation(te, coerce, TypedExpr.SubtypeEvidence(p)))
+                }
+              } yield TypedExpr.quantVars(
+                forallList = Nil,
+                existList = unsolved.map { case (m, n) =>
+                  (n, m.toMeta.kind)
+                },
+                packed
+              )
           }
       }
 
@@ -5618,7 +5629,7 @@ object Infer {
                 // quantifyMetas binds the metas, so it runs in their scope
                 qte <- packed match {
                   case Some(pack) => pure(Right(pack))
-                  case None       => quantifyMetas(metas, rho)(zte).map(Left(_))
+                  case None       => quantifyMetas(metas, rho, regionT)(zte).map(Left(_))
                 }
               } yield qte
 
@@ -5690,7 +5701,15 @@ object Infer {
           else {
             val at = region(t)
             lowerActualRho(te, rho, at, at, Error.Direction.ExpectRight)
-              .recoverWithReset(_ => pure(TypedExpr.proveWhenZonkedRho(te, rho)))
+              .recoverWithReset { _ =>
+                // A lambda checked against ex gets the existential in its
+                // result, so each call could return another witness. One
+                // witness for all the calls has to hold any of them.
+                for {
+                  draft <- deriveSubtypeOrTop(te.getType, rho, at, at)
+                  proof <- annotationProof(draft, te.getType, rho)
+                } yield TypedExpr.certifyRho(te, rho, proof)
+              }
           }
         }
       } yield result

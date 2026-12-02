@@ -33,7 +33,10 @@ private[rankn] object TypedTreeEvidence {
     import ExistentialLets.Locals
     type LoopSig = Option[(List[Type], Type)]
 
-    def missing[B](ann: Annotation[B]): Boolean = TypedExpr.needsProof(ann)
+    // Inference proves every annotation where it builds it. Only a tree
+    // decoded from a package without proofs has placeholders to replace.
+    def missing[B](ann: Annotation[B]): Boolean =
+      legacy && TypedExpr.legacyNeedsProof(ann)
     def restore(e: TypedExpr[A], scope: Scope): TypedExpr[A] = e match {
       // In older trees an existential could bind the target of a bare
       // annotation. Put it on the coercion so Infer can choose the witness.
@@ -46,7 +49,7 @@ private[rankn] object TypedTreeEvidence {
           TypedExpr.quantVars(
             q.forallList,
             Nil,
-            TypedExpr.proveWhenZonked(term, Type.exists(q.existList, target))
+            TypedExpr.legacyUnproved(term, Type.exists(q.existList, target))
           ),
           scope
         )

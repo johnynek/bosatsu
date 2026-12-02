@@ -2542,6 +2542,35 @@ enum Option:
 struct Unit
 """
 
+  test("a lambda checked against an existential packs the witness of every call") {
+    // The inner lambda gets the existential in its result, where each call
+    // could hide another type. Its one witness for the checked type is the
+    // closed type that holds any of them, and inference proves that where
+    // it builds the annotation.
+    checkEnvExpr(
+      existsRootPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1))
+"""
+    ) { (_, lets) =>
+      val term = lets.last._3
+      val t = Type.Var.Bound("t")
+      val top = Type.exists(NonEmptyList.one((t, Kind.Type)), Type.TyVar(t))
+      assert(TypedExpr.existsIn(term) {
+        case TypedExpr.Annotation(
+              _: TypedExpr.AnnotatedLambda[?],
+              _: Type.Exists,
+              TypedExpr.SubtypeEvidence(SubtypeProof.Derivation.ExistsRight(ws, _))
+            ) =>
+          ws.toList == List(top)
+        case _ => false
+      }, term.reprString)
+      assert(!TypedExpr.existsIn(term) {
+        case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.legacyNeedsProof(ann)
+        case _ => false
+      }, term.reprString)
+    }
+  }
+
   test("a term checked against an existential chooses its witness") {
     // Weak prenex form stops at an existential, so a lambda body can be
     // checked against one that has a forall under it. An application there
@@ -2986,7 +3015,7 @@ main = use(Pair(x -> x, hidden2))
       val term = lets.last._3
       assertEquals(term.getType, Type.IntType)
       assert(!TypedExpr.existsIn(term) {
-        case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.needsProof(ann)
+        case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.legacyNeedsProof(ann)
         case _ => false
       }, term.reprString)
       assert(TypedExpr.existsIn(term) {
@@ -3258,7 +3287,7 @@ main = g(1)
           case TypedExpr.Let(_, _, TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
                 RecursionKind.NonRecursive, _) =>
             binders ++= vars.toList.map(_._1)
-          case ann @ TypedExpr.Annotation(_, _, _) if TypedExpr.needsProof(ann) =>
+          case ann @ TypedExpr.Annotation(_, _, _) if TypedExpr.legacyNeedsProof(ann) =>
             fail(s"expected a proof or a scoped opening in ${node.reprString}")
           case _ => ()
         }

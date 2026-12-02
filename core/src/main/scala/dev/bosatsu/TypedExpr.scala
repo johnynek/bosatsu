@@ -3898,29 +3898,25 @@ object TypedExpr {
     if (Rho.sameRho(te.getType, tpe)) Rho.trustSameAs(te)
     else Rho.Annotation(te, tpe, evidence)
 
-  /** Widen term to target with a judgment that cannot be solved yet: its
-    * types still have metas that the rest of inference solves, or it was read
-    * from a package written before proofs were stored. Same is the
-    * placeholder, and TypedTreeEvidence.certify, which runs on every tree
-    * after inference and after reading such a package, proves each of these
-    * (see [[needsProof]]). TypeValidator rejects a placeholder that is left.
+  /** An annotation read from a package written before proofs were stored.
+    * Its judgment can only be solved once the whole package and the types
+    * of its dependencies are decoded, so Same stands in for the proof until
+    * TypedTreeEvidence.certify derives it (see [[legacyNeedsProof]]). No
+    * other code builds an annotation without the proof of its judgment, and
+    * TypeValidator rejects a placeholder that is left in a tree.
     */
-  private[bosatsu] def proveWhenZonked[A](
+  private[bosatsu] def legacyUnproved[A](
       term: TypedExpr[A],
       target: Type
   ): TypedExpr[A] =
     Annotation(term, target, SubtypeEvidence.same)
 
-  private[bosatsu] def proveWhenZonkedRho[A](
-      term: TypedExpr[A],
-      target: Type.Rho
-  ): Rho[A] =
-    Rho.Annotation(term, target, SubtypeEvidence.same)
-
-  /** True for the placeholder of [[proveWhenZonked]]: Same between two types
-    * that are not spelled the same way.
+  /** True for the placeholder of [[legacyUnproved]]: Same between two types
+    * that are not spelled the same way. Only meaningful for a tree decoded
+    * from a package without proofs. Elsewhere Same is a proof like any other
+    * and can hold between two spellings, for instance through an alias.
     */
-  private[bosatsu] def needsProof[A](ann: Annotation[A]): Boolean =
+  private[bosatsu] def legacyNeedsProof[A](ann: Annotation[A]): Boolean =
     ann.evidence.proof match {
       case SubtypeProof.Derivation.Same => !ann.term.getType.sameAs(ann.coerce)
       case _                            => false

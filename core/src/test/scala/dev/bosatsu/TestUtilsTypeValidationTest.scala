@@ -698,15 +698,15 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
   test("validateTypes rejects the placeholder of a judgment that was never proved") {
     val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
     def placeholder(e: TypedExpr[Unit]): Boolean = TypedExpr.existsIn(e) {
-      case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.needsProof(ann)
+      case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.legacyNeedsProof(ann)
       case _                                   => false
     }
-    val unproved = TypedExpr.proveWhenZonked(term, Type.StrType)
+    val unproved = TypedExpr.legacyUnproved(term, Type.StrType)
     assert(placeholder(unproved))
     val res = TestUtils.validateTypes(unproved, Map.empty, TypeEnv.empty)
     assert(renderErrors(res).contains("invalid annotation proof: types disagree"), renderErrors(res))
     // Same is a proof, not a placeholder, when the two types agree
-    val agreed = TypedExpr.proveWhenZonked(term, Type.IntType)
+    val agreed = TypedExpr.legacyUnproved(term, Type.IntType)
     assert(!placeholder(agreed))
     val valid = TestUtils.validateTypes(agreed, Map.empty, TypeEnv.empty)
     assert(valid.isValid, renderErrors(valid))

@@ -715,15 +715,16 @@ object ProtoConverter {
                 }
               }
           case Value.AnnotationExpr(ann) =>
-            val evidence: Try[TypedExpr.SubtypeEvidence] = ann.subtypeProof match {
-              case Some(proof) => decodeProof(typeOf, str)(proof).map(TypedExpr.SubtypeEvidence(_))
+            ann.subtypeProof match {
+              case Some(proof) =>
+                (exprOf(ann.expr), typeOf(ann.typeOf), decodeProof(typeOf, str)(proof))
+                  .mapN((term, tpe, p) => TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(p)))
               case None        =>
                 // A package written before proofs were stored. The package
-                // decoder sees the missing proof and proves this placeholder
-                // (see TypedExpr.proveWhenZonked).
-                Success(TypedExpr.SubtypeEvidence.same)
+                // decoder sees the missing proof and derives it once the
+                // whole package is decoded.
+                (exprOf(ann.expr), typeOf(ann.typeOf)).mapN(TypedExpr.legacyUnproved(_, _))
             }
-            (exprOf(ann.expr), typeOf(ann.typeOf), evidence).mapN(TypedExpr.Annotation(_, _, _))
           case Value.LambdaExpr(proto.LambdaExpr(varsName, varsTpe, expr, _)) =>
             (
               varsName.traverse(bindable(_)),
