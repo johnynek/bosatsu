@@ -224,9 +224,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val pack = TypedExpr.Annotation(
       TypedExpr.Literal(Lit.fromInt(1), Type.IntType, region),
       target,
-      Some(TypedExpr.SubtypeEvidence(
+      TypedExpr.SubtypeEvidence(
         SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
-      ))
+      )
     )
     val q = TypedExpr.Quantification.Exists(NonEmptyList.one(b -> Kind.Type))
     val x = TypedExpr.Local(name, Type.TyVar(b), region)
@@ -245,10 +245,12 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
   }
 
   test("deep certificates survive a binary protobuf round trip") {
-    import SubtypeProof.Derivation.{Rebase, Same}
-    val proof = (1 to 10000).foldLeft[SubtypeProof](Same)((p, _) => Rebase(Type.IntType, p))
+    import SubtypeProof.Derivation.{Rebase, Same, Trans}
+    val proof = (1 to 10000).foldLeft[SubtypeProof](Same) { (p, i) =>
+      if (i % 2 == 0) Rebase(Type.IntType, p) else Trans(Type.IntType, Same, p)
+    }
     val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
-    val term = TypedExpr.Annotation(one, Type.IntType, Some(TypedExpr.SubtypeEvidence(proof)))
+    val term = TypedExpr.Annotation(one, Type.IntType, TypedExpr.SubtypeEvidence(proof))
     val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
     val expressions = state.expressions.inOrder.map(e => proto.TypedExpr.parseFrom(e.toByteArray))
     val read = for {
@@ -266,7 +268,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
     val proof = SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
-    val expr = TypedExpr.Annotation(term, target, Some(TypedExpr.SubtypeEvidence(proof)))
+    val expr = TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence(proof))
     val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).get
     val raw = state.expressions.inOrder(root - 1)
     val annotation = raw.value match {
@@ -291,7 +293,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val decoded = read(annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence())))
     assertEquals(decoded, expr)
     decoded match {
-      case TypedExpr.Annotation(inner, target, Some(TypedExpr.SubtypeEvidence(certificate))) =>
+      case TypedExpr.Annotation(inner, target, TypedExpr.SubtypeEvidence(certificate)) =>
         assertEquals(certificate.validate(TypeEnv.empty, inner.getType, target, Map.empty), Right(()))
       case other => fail(s"expected a certified annotation, got $other")
     }
@@ -346,6 +348,13 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assert(decode(encode(tree(Type.IntType, one)).copy(explicitTypeConnections = false)).isFailure)
   }
 
+  // A package written before subtype proofs were stored has none on its
+  // annotations. The encoder always writes one, so remove them on the wire.
+  private def withoutProofs(pack: proto.Package): proto.Package =
+    pack.copy(expressions = pack.expressions.map { e =>
+      e.value.annotationExpr.fold(e)(ann => e.withAnnotationExpr(ann.clearSubtypeProof))
+    })
+
   test("decoding a legacy annotation reconstructs its proof in scope or fails the package") {
     val pack = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = pack.program
@@ -359,15 +368,15 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     def decode(tpe: Type) = {
       val old = TypedExpr.Generic(TypedExpr.Quantification.ForAll(scope),
         TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> arg),
-          TypedExpr.Annotation(local, tpe, None), Region.empty))
+          TypedExpr.Annotation(local, tpe, TypedExpr.SubtypeEvidence.same), Region.empty))
       val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
       val source = pack.copy(program = (program.copy(lets = lets), imports))
-      ProtoConverter.packageToProto(source).flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil))
+      ProtoConverter.packageToProto(source).flatMap(p => ProtoConverter.packagesFromProto(Nil, withoutProofs(p) :: Nil))
     }
 
     val upgraded = decode(target).get._2.head
     assert(TypedExpr.existsIn(upgraded.lets.head._3) {
-      case TypedExpr.Annotation(term, to, Some(TypedExpr.SubtypeEvidence(proof))) =>
+      case TypedExpr.Annotation(term, to, TypedExpr.SubtypeEvidence(proof)) =>
         proof.validate(TypeEnv.empty, term.getType, to, scope.toList.toMap).isRight
       case _ => false
     })
@@ -384,17 +393,17 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     def list(t: Type): Type = Type.apply1(Type.ListType, t)
     val allLists = Type.forAll(NonEmptyList.one(a -> Kind.Type), list(Type.TyVar(a)))
     val nil = TypedExpr.Global(PackageName.PredefName, Identifier.Constructor("EmptyList"), allLists, Region.empty)
-    val result = TypedExpr.Annotation(nil, list(Type.TyVar(v)), None)
+    val result = TypedExpr.Annotation(nil, list(Type.TyVar(v)), TypedExpr.SubtypeEvidence.same)
     val args = NonEmptyList.one(Identifier.Name("x") -> Type.IntType)
     val lam = TypedExpr.AnnotatedLambda(args, result, Region.empty)
-    val old = TypedExpr.Annotation(lam, Type.Fun(NonEmptyList.one(Type.IntType), allLists), None)
+    val old = TypedExpr.Annotation(lam, Type.Fun(NonEmptyList.one(Type.IntType), allLists), TypedExpr.SubtypeEvidence.same)
     val oldPack = TypedExpr.Generic(TypedExpr.Quantification.Exists(NonEmptyList.one(v -> Kind.Type)),
-      TypedExpr.Annotation(TypedExpr.Literal(Lit.Integer(1), Type.IntType, Region.empty), Type.TyVar(v), None))
+      TypedExpr.Annotation(TypedExpr.Literal(Lit.Integer(1), Type.IntType, Region.empty), Type.TyVar(v), TypedExpr.SubtypeEvidence.same))
     val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old),
       (Identifier.Name("packed"), RecursionKind.NonRecursive, oldPack))
     val source = pack.copy(program = (program.copy(lets = lets), imports))
     val upgraded = ProtoConverter.packageToProto(source)
-      .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil)).get._2.head.lets.map(_._3)
+      .flatMap(p => ProtoConverter.packagesFromProto(Nil, withoutProofs(p) :: Nil)).get._2.head.lets.map(_._3)
     val known: Map[TypedExpr.Name[Region], Type] = Map(nil -> allLists)
     upgraded.foreach { expr =>
       assert(expr.freeTyVars.isEmpty, expr.reprString)

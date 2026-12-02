@@ -12,6 +12,22 @@ import scala.util.hashing.MurmurHash3
 type SubtypeProof = SubtypeProof.Derivation[Type.Var.Bound]
 
 object SubtypeProof {
+  /** The rules for a judgment `left <: right`:
+    *
+    *   - Same is reflexivity: the two types agree once aliases are expanded.
+    *   - Trans is transitivity through a stated middle type.
+    *   - Apply is variance. For `F[a] <: G[b]` the prefix proves `F <: G`,
+    *     and the argument follows the variance of the parameter: Co proves
+    *     `a <: b`, Contra proves `b <: a`, Invariant proves both, and
+    *     Phantom needs no premise.
+    *   - ForallLeft instantiates the leading universals of left at its
+    *     witnesses, and ExistsRight hides its witnesses behind the leading
+    *     existentials of right.
+    *   - ForallRight and ExistsLeft prove the judgment at fresh rigid names
+    *     for the universals of right or the existentials of left.
+    *   - LiftForall moves the universal at a covariant path of right to its
+    *     root, and Rebase restates left as a weak-prenex equivalent source.
+    */
   enum Derivation[+Binder] derives CanEqual {
     case Same
     case Apply(prefix: Derivation[Binder], argument: Argument[Binder])
@@ -21,6 +37,11 @@ object SubtypeProof {
     case ExistsLeft(names: NonEmptyList[Binder], body: Derivation[Binder])
     case LiftForall(path: NonEmptyList[Int], body: Derivation[Binder])
     case Rebase(source: Type, body: Derivation[Binder])
+    /** Transitivity: `first` proves `left <: middle` and `second` proves
+      * `middle <: right`. Rewrites that change one endpoint of a judgment
+      * compose their own step with the proof already in the tree.
+      */
+    case Trans(middle: Type, first: Derivation[Binder], second: Derivation[Binder])
   }
 
   object Derivation {
@@ -53,6 +74,7 @@ object SubtypeProof {
     case ExistsLeft(names: NonEmptyList[Type.Var.Bound])
     case LiftForall(path: NonEmptyList[Int])
     case Rebase(source: Type)
+    case Trans(middle: Type)
   }
 
   def steps(proof: SubtypeProof): Iterator[Step] =
@@ -74,6 +96,7 @@ object SubtypeProof {
         case Derivation.ExistsLeft(ns, b)  => (Step.ExistsLeft(ns), b :: rest)
         case Derivation.LiftForall(p, b)   => (Step.LiftForall(p), b :: rest)
         case Derivation.Rebase(t, b)       => (Step.Rebase(t), b :: rest)
+        case Derivation.Trans(m, f, s)     => (Step.Trans(m), f :: s :: rest)
       })
     }
 
@@ -98,6 +121,7 @@ object SubtypeProof {
         case (Step.ExistsLeft(ns), b :: rest)  => Right(Derivation.ExistsLeft(ns, b) :: rest)
         case (Step.LiftForall(p), b :: rest)   => Right(Derivation.LiftForall(p, b) :: rest)
         case (Step.Rebase(t), b :: rest)       => Right(Derivation.Rebase(t, b) :: rest)
+        case (Step.Trans(m), f :: s :: rest)   => Right(Derivation.Trans(m, f, s) :: rest)
         case _ => Left("missing subtype proof premise")
       }
     }.flatMap {
@@ -205,6 +229,10 @@ object SubtypeProof {
         case LiftForall(path, child) => loop(child, scope).map(_.map(LiftForall(path, _)))
         case Rebase(source, child) =>
           loop(child, scope).map(rest => (witness(source, scope), rest).mapN(Rebase(_, _)))
+        case Trans(middle, first, second) =>
+          (loop(first, scope), loop(second, scope)).mapN { (f, s) =>
+            (witness(middle, scope), f, s).mapN(Trans(_, _, _))
+          }
       }
     }
 
@@ -406,6 +434,13 @@ object SubtypeProof {
               prenexEquivalent(l, source, kindOf, env.normalizeAliasHead))
             loop(child, source, r, scope)
           else fail("source is not weak-prenex equivalent to the operand")
+        case (Trans(middle, first, second), _, _) =>
+          if (closed(middle, scope) && kindOf(middle).nonEmpty)
+            loop(first, l, middle, scope).flatMap {
+              case Right(()) => loop(second, middle, r, scope)
+              case failure   => Eval.now(failure)
+            }
+          else fail("middle type is out of scope or ill-kinded")
 
         case _ => fail("rule does not match the judgment")
       }

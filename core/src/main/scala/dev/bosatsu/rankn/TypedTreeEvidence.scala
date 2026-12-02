@@ -33,10 +33,7 @@ private[rankn] object TypedTreeEvidence {
     import ExistentialLets.Locals
     type LoopSig = Option[(List[Type], Type)]
 
-    def missing[B](ann: Annotation[B]): Boolean = ann.evidence match {
-      case Some(SubtypeEvidence(_)) => false
-      case _                        => true
-    }
+    def missing[B](ann: Annotation[B]): Boolean = TypedExpr.needsProof(ann)
     def restore(e: TypedExpr[A], scope: Scope): TypedExpr[A] = e match {
       // In older trees an existential could bind the target of a bare
       // annotation. Put it on the coercion so Infer can choose the witness.
@@ -49,7 +46,7 @@ private[rankn] object TypedTreeEvidence {
           TypedExpr.quantVars(
             q.forallList,
             Nil,
-            TypedExpr.Annotation(term, Type.exists(q.existList, target), None)
+            TypedExpr.proveWhenZonked(term, Type.exists(q.existList, target))
           ),
           scope
         )
@@ -117,7 +114,7 @@ private[rankn] object TypedTreeEvidence {
         val at = region(term.tag)
         Infer
           .subtypeProof(term.getType, to, scope, at, at)
-          .map(p => Annotation(term, to, Some(SubtypeEvidence(p))))
+          .map(p => Annotation(term, to, SubtypeEvidence(p)))
       }
 
     val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
@@ -364,7 +361,7 @@ private[rankn] object TypedTreeEvidence {
               val at = region(term.tag)
               Infer
                 .subtypeProof(term.getType, to, scope, at, at)
-                .map(p => Annotation(term, to, Some(SubtypeEvidence(p))))
+                .map(p => Annotation(term, to, SubtypeEvidence(p)))
             } else pure(ann.copy(term = term))
           }
         case AnnotatedLambda(args, res, tag) =>
@@ -400,7 +397,7 @@ private[rankn] object TypedTreeEvidence {
               val at = region[A](tag)
               Infer.subtypeProof(f.getType, arrow, scope, at, at).map { proof =>
                 App(
-                  Annotation(f, arrow, Some(SubtypeEvidence(proof))),
+                  Annotation(f, arrow, SubtypeEvidence(proof)),
                   as,
                   result,
                   tag

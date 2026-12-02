@@ -120,6 +120,98 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(renderErrors(rejected).contains("fields instantiate"), renderErrors(rejected))
   }
 
+  test("normalization composes two widenings by transitivity") {
+    import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same, Trans}
+    val a = Type.Var.Bound("a")
+    val at = Type.TyVar(a)
+    val poly = Type.forAll(List(a -> Kind.Type), fn1(at, at))
+    val mono = fn1(Type.IntType, Type.IntType)
+    val hidden = Type.exists(List(a -> Kind.Type), fn1(at, at))
+    val id = TypedExpr.Local(Identifier.Name("id"), poly, tag)
+    val ints = NonEmptyList.one(Type.IntType: Type)
+    val instantiate: SubtypeProof = ForallLeft(ints, Same)
+    val hide: SubtypeProof = ExistsRight(ints, Same)
+    val tree = TypedExpr.Annotation(
+      TypedExpr.Annotation(id, mono, TypedExpr.SubtypeEvidence(instantiate)),
+      hidden,
+      TypedExpr.SubtypeEvidence(hide)
+    )
+    val composed: TypedExpr[Unit] =
+      TypedExpr.Annotation(id, hidden, TypedExpr.SubtypeEvidence(Trans(mono, instantiate, hide)))
+    assertEquals(TypedExprNormalization.normalize(tree), Some(composed))
+    val names: Map[TypedExpr.Name[Unit], Type] = Map(id -> poly)
+    List(tree, composed).foreach { e =>
+      val result = TestUtils.validateTypes(e, names, TypeEnv.empty)
+      assert(result.isValid, renderErrors(result))
+    }
+    // the middle type is what the first proof reaches, not any type
+    val wrong = TypedExpr.Annotation(id, hidden,
+      TypedExpr.SubtypeEvidence(Trans(fn1(Type.StrType, Type.StrType), instantiate, hide)))
+    assert(TestUtils.validateTypes(wrong, names, TypeEnv.empty).isInvalid)
+  }
+
+  test("normalization drops two widenings that return to the type of the term") {
+    import SubtypeProof.Derivation.{Rebase, Same}
+    val a = Type.Var.Bound("a")
+    val at = Type.TyVar(a)
+    // the same type in two weak-prenex spellings
+    val outside = Type.forAll(List(a -> Kind.Type), fn1(Type.IntType, at))
+    val inside = fn1(Type.IntType, Type.forAll(List(a -> Kind.Type), at))
+    val f = TypedExpr.Local(Identifier.Name("f"), outside, tag)
+    val tree = TypedExpr.Annotation(
+      TypedExpr.Annotation(f, inside, TypedExpr.SubtypeEvidence(Rebase(inside, Same))),
+      outside,
+      TypedExpr.SubtypeEvidence(Rebase(outside, Same))
+    )
+    val names: Map[TypedExpr.Name[Unit], Type] = Map(f -> outside)
+    val result = TestUtils.validateTypes(tree, names, TypeEnv.empty)
+    assert(result.isValid, renderErrors(result))
+    assertEquals(TypedExprNormalization.normalize(tree), Some(f: TypedExpr[Unit]))
+  }
+
+  test("normalization carries a proof to an operand whose type it spelled another way") {
+    import SubtypeProof.Argument.Co
+    import SubtypeProof.Derivation.{Apply, ForallLeft, Rebase, Same, Trans}
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val outside = Type.forAll(List(a -> Kind.Type), fn1(Type.IntType, Type.TyVar(a)))
+    val target = fn1(Type.IntType, Type.StrType)
+    val g = TypedExpr.Local(Identifier.Name("g"), outside, tag)
+    val names: Map[TypedExpr.Name[Unit], Type] = Map(g -> outside)
+    // (x -> g)(1) is used at another spelling of g's type, and reduces to g
+    def call(used: Type): TypedExpr[Unit] = TypedExpr.App(
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(Identifier.Name("x") -> Type.IntType), g, tag),
+      NonEmptyList.one(TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)),
+      used,
+      tag
+    )
+    def check(used: Type, proof: SubtypeProof, reduced: SubtypeProof): Unit = {
+      val tree = TypedExpr.Annotation(call(used), target, TypedExpr.SubtypeEvidence(proof))
+      val expected: TypedExpr[Unit] = TypedExpr.Annotation(g, target, TypedExpr.SubtypeEvidence(reduced))
+      assertEquals(TypedExprNormalization.normalize(tree), Some(expected))
+      List(tree, expected).foreach { e =>
+        val result = TestUtils.validateTypes(e, names, TypeEnv.empty)
+        assert(result.isValid, renderErrors(result))
+      }
+    }
+
+    // only the binder's name differs, so the reduction needs no node, and
+    // the proof restates g's type as the one it was derived for
+    val renamed = Type.forAll(List(b -> Kind.Type), fn1(Type.IntType, Type.TyVar(b)))
+    assert(renamed != outside && renamed.sameAs(outside))
+    val instantiate: SubtypeProof = ForallLeft(NonEmptyList.one(Type.StrType), Same)
+    check(renamed, instantiate, Rebase(renamed, instantiate))
+
+    // with the forall in the result, the reduction widens g to that
+    // spelling, and the two widenings compose
+    val inside = fn1(Type.IntType, Type.forAll(List(a -> Kind.Type), Type.TyVar(a)))
+    val result: SubtypeProof = Apply(Same, Co(instantiate))
+    check(inside, result, Trans(inside, Rebase(inside, Same), result))
+    // the proof for the inside spelling does not apply to g's own type
+    val stale = TypedExpr.Annotation(g, target, TypedExpr.SubtypeEvidence(result))
+    assert(TestUtils.validateTypes(stale, names, TypeEnv.empty).isInvalid)
+  }
+
   test("normalization keeps the hidden type used only by a branch guard") {
     import SubtypeProof.Derivation.{ForallLeft, Same}
     val a = Type.Var.Bound("a")
@@ -131,7 +223,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val x = TypedExpr.Local(Identifier.Name("x"), packed, tag)
     val id = TypedExpr.Local(Identifier.Name("id"), poly(fn1(at, at)), tag)
     val pred = TypedExpr.Local(Identifier.Name("pred"), poly(fn1(fn1(at, at), Type.BoolType)), tag)
-    val inst = Some(TypedExpr.SubtypeEvidence(ForallLeft(NonEmptyList.one(st), Same)))
+    val inst = TypedExpr.SubtypeEvidence(ForallLeft(NonEmptyList.one(st), Same))
     val guard = TypedExpr.App(TypedExpr.Annotation(pred, fn1(fn1(st, st), Type.BoolType), inst),
       NonEmptyList.one(TypedExpr.Annotation(id, fn1(st, st), inst)), Type.BoolType, tag)
     val pattern = Pattern.Annotation(Pattern.WildCard, st, Some(PatternProof(List(st), Same)))
@@ -150,7 +242,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
   test("deep chains of certified applications validate without recursion") {
     val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
     val id = TypedExpr.Local(Identifier.Name("id"), fn1(Type.IntType, Type.IntType), tag)
-    val same = Some(TypedExpr.SubtypeEvidence(SubtypeProof.Derivation.Same))
+    val same = TypedExpr.SubtypeEvidence(SubtypeProof.Derivation.Same)
     val expr = (0 until 10000).foldLeft[TypedExpr[Unit]](one) { (arg, _) =>
       TypedExpr.Annotation(TypedExpr.App(id, NonEmptyList.one(arg), Type.IntType, tag), Type.IntType, same)
     }
@@ -457,8 +549,8 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val names: Map[TypedExpr.Name[Unit], Type] = Map(f -> polyIdType)
     def check(callee: TypedExpr[Unit]) = TestUtils.validateTypes(
       TypedExpr.App(callee, NonEmptyList.one(arg), Type.IntType, tag), names, TypeEnv.empty)
-    def at(witness: Type) = TypedExpr.Annotation(f, intToInt, Some(TypedExpr.SubtypeEvidence(
-      SubtypeProof.Derivation.ForallLeft(NonEmptyList.one(witness), SubtypeProof.Derivation.Same))))
+    def at(witness: Type) = TypedExpr.Annotation(f, intToInt, TypedExpr.SubtypeEvidence(
+      SubtypeProof.Derivation.ForallLeft(NonEmptyList.one(witness), SubtypeProof.Derivation.Same)))
     assert(check(f).isInvalid)
     assert(check(at(Type.IntType)).isValid)
     assert(check(at(Type.StrType)).isInvalid)
@@ -586,7 +678,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val evidence = TypedExpr.SubtypeEvidence(
       SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(witness), SubtypeProof.Derivation.Same)
     )
-    val te = TypedExpr.Annotation(term, coerce, Some(evidence))
+    val te = TypedExpr.Annotation(term, coerce, evidence)
     val names: Map[TypedExpr.Name[Unit], Type] = Map(term -> listInt)
     validateLegacy(te, names, TypeEnv.empty)
   }
@@ -603,10 +695,21 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(err.contains("invalid annotation proof"), err)
   }
 
-  test("validateTypes rejects an annotation whose proof is missing") {
+  test("validateTypes rejects the placeholder of a judgment that was never proved") {
     val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
-    val res = TestUtils.validateTypes(TypedExpr.Annotation(term, Type.StrType, None), Map.empty, TypeEnv.empty)
-    assert(renderErrors(res).contains("missing subtype proof"), renderErrors(res))
+    def placeholder(e: TypedExpr[Unit]): Boolean = TypedExpr.existsIn(e) {
+      case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.needsProof(ann)
+      case _                                   => false
+    }
+    val unproved = TypedExpr.proveWhenZonked(term, Type.StrType)
+    assert(placeholder(unproved))
+    val res = TestUtils.validateTypes(unproved, Map.empty, TypeEnv.empty)
+    assert(renderErrors(res).contains("invalid annotation proof: types disagree"), renderErrors(res))
+    // Same is a proof, not a placeholder, when the two types agree
+    val agreed = TypedExpr.proveWhenZonked(term, Type.IntType)
+    assert(!placeholder(agreed))
+    val valid = TestUtils.validateTypes(agreed, Map.empty, TypeEnv.empty)
+    assert(valid.isValid, renderErrors(valid))
   }
 
   test("validateTypes accepts alias-expanded nested foralls without crashing") {

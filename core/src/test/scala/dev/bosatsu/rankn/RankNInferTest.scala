@@ -2986,8 +2986,7 @@ main = use(Pair(x -> x, hidden2))
       val term = lets.last._3
       assertEquals(term.getType, Type.IntType)
       assert(!TypedExpr.existsIn(term) {
-        case TypedExpr.Annotation(_, _, Some(_: TypedExpr.SubtypeEvidence)) => false
-        case TypedExpr.Annotation(_, _, _) => true
+        case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.needsProof(ann)
         case _ => false
       }, term.reprString)
       assert(TypedExpr.existsIn(term) {
@@ -3176,7 +3175,7 @@ main = g(1)
         |""".stripMargin
     ) { (env, lets) =>
       lets.last._3 match {
-        case TypedExpr.Annotation(term, tpe, Some(TypedExpr.SubtypeEvidence(proof))) =>
+        case TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(proof)) =>
           assertEquals(proof.validate(env, term.getType, tpe, Map.empty), Right(()))
         case other =>
           fail(s"expected a certified annotation, got ${other.reprString}")
@@ -3259,8 +3258,7 @@ main = g(1)
           case TypedExpr.Let(_, _, TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
                 RecursionKind.NonRecursive, _) =>
             binders ++= vars.toList.map(_._1)
-          case TypedExpr.Annotation(_, _, Some(_: TypedExpr.SubtypeEvidence)) => ()
-          case TypedExpr.Annotation(_, _, _) =>
+          case ann @ TypedExpr.Annotation(_, _, _) if TypedExpr.needsProof(ann) =>
             fail(s"expected a proof or a scoped opening in ${node.reprString}")
           case _ => ()
         }
@@ -3323,7 +3321,7 @@ main = g(1)
               NonEmptyList(TypedExpr.Annotation(
                 inner,
                 target,
-                Some(TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsLeft(_, _)))
+                TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsLeft(_, _))
               ), Nil),
               _,
               _
@@ -3346,7 +3344,7 @@ main = g(1)
         case TypedExpr.Annotation(
               inner,
               target,
-              Some(TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsRight(ws, _)))
+              TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
             ) =>
           assertEquals(ws, NonEmptyList.one(Type.IntType: Type))
           assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
@@ -3373,11 +3371,9 @@ main = g(1)
           case TypedExpr.Annotation(
                 _,
                 _,
-                Some(TypedExpr.SubtypeEvidence(SubtypeProof.Derivation.ExistsRight(ws, _)))
+                TypedExpr.SubtypeEvidence(SubtypeProof.Derivation.ExistsRight(ws, _))
               ) =>
             witnesses ++= ws.toList.filter(t => Type.freeTyVars(t :: Nil).isEmpty)
-          case TypedExpr.Annotation(_, _, None) =>
-            fail(s"expected a proof for ${node.reprString}")
           case _ => ()
         }
         node

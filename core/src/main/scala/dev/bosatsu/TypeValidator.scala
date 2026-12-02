@@ -70,13 +70,6 @@ object TypeValidator {
       }
     te.foreachType(t => checkType(t, Set.empty): Unit)
 
-    val invalidEvidence = TypedExpr.findIn(te) {
-      case TypedExpr.Annotation(_, target, Some(ev: TypedExpr.QuantifierEvidence)) =>
-        !ev.targetAtSolve.sameAs(target)
-      case _ => false
-    }
-    Require(invalidEvidence.isEmpty, s"quantifier evidence invariant violated in ${te.repr}")
-
     val tp = te.getType
     lazy val teStr = Type.fullyResolvedDocument.document(tp).render(80)
     Require(
@@ -554,20 +547,16 @@ object TypeValidator {
           path / "generic"
         ).map(quantCheck *> _)
 
-      case TypedExpr.Annotation(term, tpe, qev) =>
-        val evidenceCheck = qev match {
-          case Some(TypedExpr.SubtypeEvidence(proof)) =>
-            checker.validate(proof, term.getType, tpe, boundKinds) match {
-              case Right(()) => typeValidationPass
-              case Left(failure) =>
-                typeValidationFail(
-                  path,
-                  s"invalid annotation proof: ${failure.detail} (${failure.left.show} <: ${failure.right.show})"
-                )
-            }
-          case _ =>
-            typeValidationFail(path, s"missing subtype proof for annotation: ${term.getType.show} <: ${tpe.show}")
-        }
+      case TypedExpr.Annotation(term, tpe, evidence) =>
+        val evidenceCheck =
+          checker.validate(evidence.proof, term.getType, tpe, boundKinds) match {
+            case Right(()) => typeValidationPass
+            case Left(failure) =>
+              typeValidationFail(
+                path,
+                s"invalid annotation proof: ${failure.detail} (${failure.left.show} <: ${failure.right.show})"
+              )
+          }
         child(term, path / "annotation").map(evidenceCheck *> _)
 
       case TypedExpr.AnnotatedLambda(args, body, _) =>

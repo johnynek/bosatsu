@@ -522,6 +522,7 @@ object ProtoConverter {
         case Rule.ExistsLeft(is) => names(is).map(Step.ExistsLeft(_))
         case Rule.LiftForall(is) => indices(is).filter(_.forall(_ >= 0)).map(Step.LiftForall(_))
         case Rule.Rebase(i)      => typeOf(i).map(Step.Rebase(_))
+        case Rule.Trans(i)       => typeOf(i).map(Step.Trans(_))
         case _ => Failure(new Exception("invalid subtype proof rule"))
       }
     }.flatMap(steps => SubtypeProof.fromSteps(steps).leftMap(new Exception(_)).toTry)
@@ -690,42 +691,6 @@ object ProtoConverter {
         def exprRegion: Try[Region] =
           regionFromProto(ex.region)
 
-        def solvedFromProto(
-            solved: Seq[proto.QuantifierSolution]
-        ): Try[SortedMap[Type.Var.Bound, (Kind, Type)]] =
-          solved.toList
-            .traverse { qs =>
-              (str(qs.varName), kindFromProto(qs.kind), typeOf(qs.typeOf))
-                .mapN { (nm, k, tpe) =>
-                  (Type.Var.Bound(nm), (k, tpe))
-                }
-            }
-            .map(s => SortedMap.from(s))
-
-        def quantifierEvidenceFromProto(
-            qev: Option[proto.QuantifierEvidence]
-        ): Try[Option[TypedExpr.QuantifierEvidence]] =
-          qev match {
-            case None => Success(None)
-            case Some(proto.QuantifierEvidence(src, dst, fs, exs, _)) =>
-              (
-                typeOf(src),
-                typeOf(dst),
-                solvedFromProto(fs),
-                solvedFromProto(exs)
-              ).mapN { (sourceAtSolve, targetAtSolve, forallSolved, existsHidden) =>
-                Some(
-                  TypedExpr.QuantifierEvidence(
-                    sourceAtSolve = sourceAtSolve,
-                    targetAtSolve = targetAtSolve,
-                    forallSolved = forallSolved,
-                    existsHidden = existsHidden
-                  )
-                )
-              }
-          }
-
-
         ex.value match {
           case Value.Empty => Failure(new Exception("invalid empty TypedExpr"))
           case Value.GenericExpr(proto.GenericExpr(forAlls, exists, expr, _)) =>
@@ -750,9 +715,13 @@ object ProtoConverter {
                 }
               }
           case Value.AnnotationExpr(ann) =>
-            val evidence: Try[Option[TypedExpr.AnnotationEvidence]] = ann.subtypeProof match {
-              case Some(proof) => decodeProof(typeOf, str)(proof).map(p => Some(TypedExpr.SubtypeEvidence(p)))
-              case None        => quantifierEvidenceFromProto(ann.quantifierEvidence)
+            val evidence: Try[TypedExpr.SubtypeEvidence] = ann.subtypeProof match {
+              case Some(proof) => decodeProof(typeOf, str)(proof).map(TypedExpr.SubtypeEvidence(_))
+              case None        =>
+                // A package written before proofs were stored. The package
+                // decoder sees the missing proof and proves this placeholder
+                // (see TypedExpr.proveWhenZonked).
+                Success(TypedExpr.SubtypeEvidence.same)
             }
             (exprOf(ann.expr), typeOf(ann.typeOf), evidence).mapN(TypedExpr.Annotation(_, _, _))
           case Value.LambdaExpr(proto.LambdaExpr(varsName, varsTpe, expr, _)) =>
@@ -1214,34 +1183,6 @@ object ProtoConverter {
       proto.VarKind(id, Some(kindToProto(k)))
     }
 
-  private def quantifierSolutionToProto(
-      solved: (Type.Var.Bound, (Kind, Type))
-  ): Tab[proto.QuantifierSolution] = {
-    val (v, (k, tpe)) = solved
-    getId(v.name)
-      .product(typeToProto(tpe))
-      .map { case (varName, typeOf) =>
-        proto.QuantifierSolution(varName, Some(kindToProto(k)), typeOf)
-      }
-  }
-
-  private def quantifierEvidenceToProto(
-      qev: TypedExpr.QuantifierEvidence
-  ): Tab[proto.QuantifierEvidence] =
-    (
-      typeToProto(qev.sourceAtSolve),
-      typeToProto(qev.targetAtSolve),
-      qev.forallSolved.toList.traverse(quantifierSolutionToProto),
-      qev.existsHidden.toList.traverse(quantifierSolutionToProto)
-    ).mapN { (sourceType, targetType, forallSolved, existsHidden) =>
-      proto.QuantifierEvidence(
-        sourceType = sourceType,
-        targetType = targetType,
-        forallSolved = forallSolved,
-        existsHidden = existsHidden
-      )
-    }
-
   def typedExprToProto[A: HasRegion](te: TypedExpr[A]): Tab[Int] =
     ProtoState
       .get
@@ -1285,14 +1226,13 @@ object ProtoConverter {
               (
                 recurse(termA),
                 typeToProto(tpe),
-                qev.collect { case ev: QuantifierEvidence => ev }.traverse(quantifierEvidenceToProto),
-                qev.collect { case SubtypeEvidence(proof) => proof }.traverse(encodeProof)
-              ).flatMapN { (term, tpe, qevp, proof) =>
+                encodeProof(qev.proof)
+              ).flatMapN { (term, tpe, proof) =>
                   val ex = proto.AnnotationExpr(
                     expr = term,
                     typeOf = tpe,
-                    quantifierEvidence = qevp,
-                    subtypeProof = proof
+                    quantifierEvidence = None,
+                    subtypeProof = Some(proof)
                   )
                   writeTypedExpr(a, proto.TypedExpr.Value.AnnotationExpr(ex))
                 }
@@ -1497,6 +1437,7 @@ object ProtoConverter {
       case Step.ExistsLeft(ns)  => names(ns).map(Rule.ExistsLeft(_))
       case Step.LiftForall(p)   => tabPure(Rule.LiftForall(Indices(p.toList)))
       case Step.Rebase(t)       => typeToProto(t).map(Rule.Rebase(_))
+      case Step.Trans(t)        => typeToProto(t).map(Rule.Trans(_))
     }
 
     SubtypeProof.steps(proof).toList.traverse(s => rule(s).map(WireStep(_))).map(proto.SubtypeProof(_))

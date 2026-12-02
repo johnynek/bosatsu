@@ -6,7 +6,7 @@ import cats.implicits._
 import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop
 import org.scalacheck.Prop.forAll
-import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.immutable.SortedSet
 
 import Arbitrary.arbitrary
 import Identifier.{Bindable, Constructor}
@@ -1281,7 +1281,7 @@ foo = _ -> 1
 
     val changed = branch.mapGuardNodeExprScoped(
       identity,
-      TypedExpr.Annotation(_, boolTpe, None)
+      TypedExpr.Annotation(_, boolTpe, TypedExpr.SubtypeEvidence.same)
     )
     assert(!(changed eq branch.guardNode))
 
@@ -1290,7 +1290,7 @@ foo = _ -> 1
             guard @ TypedExpr.MatchGuard(
               argExpr1,
               pattern1,
-              Some(TypedExpr.Annotation(innerGuard1, guardTpe, None))
+              Some(TypedExpr.Annotation(innerGuard1, guardTpe, _))
             )
           ) =>
         assertEquals(argExpr1, argExpr)
@@ -2586,7 +2586,7 @@ def g(x: Int, y: Int, z: Int) -> Int: z * ((y - z) + x)
           ()
         ),
         intTpe,
-        None
+        TypedExpr.SubtypeEvidence.same
       )
     val root =
       TypedExpr.Let(xName, opaque, wrappedMatch, RecursionKind.NonRecursive, ())
@@ -3017,7 +3017,9 @@ def f(xs: List[Int]) -> Int:
     // not depend on it
     val b = Type.Var.Bound("b")
     val packed = Type.exists(List((b, Kind.Type)), Type.TyVar(b))
-    check(TypedExpr.Annotation(inner, packed, None))
+    check(TypedExpr.Annotation(inner, packed, TypedExpr.SubtypeEvidence(
+      SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(intTpe), SubtypeProof.Derivation.Same)
+    )))
   }
 
   test("normalization never shares a recursive call outside its definition") {
@@ -3100,7 +3102,7 @@ def f(b: Bool) -> Int:
       ()
     )
     val body = TypedExpr.Match(
-      TypedExpr.Annotation(opaqueApp, intTpe, None),
+      TypedExpr.Annotation(opaqueApp, intTpe, TypedExpr.SubtypeEvidence.same),
       NonEmptyList.one(
         TypedExpr.Branch(Pattern.WildCard, Some(guardExpr), int(1))
       ),
@@ -3363,7 +3365,7 @@ main = match Some(1):
 
     val lam =
       TypedExpr.AnnotatedLambda(NonEmptyList.one((xName, aTy)), app(fVar, xVar, aTy), ())
-    val ann = TypedExpr.Annotation(lam, fnType, None)
+    val ann = TypedExpr.Annotation(lam, fnType, TypedExpr.SubtypeEvidence.same)
     val polyDef = TypedExpr.Generic(
       TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
       ann
@@ -3571,7 +3573,7 @@ main = match Some(1):
     )
     val polyDef = TypedExpr.Generic(
       TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
-      TypedExpr.Annotation(monoShape, fType, None)
+      TypedExpr.Annotation(monoShape, fType, TypedExpr.SubtypeEvidence.same)
     )
     val root = TypedExpr.Let(
       fName,
@@ -3770,7 +3772,7 @@ main = match Some(1):
     val xVar = TypedExpr.Local(xName, intTpe, ())
     val yVar = TypedExpr.Local(yName, intTpe, ())
 
-    val wrappedHead = TypedExpr.Generic(q, TypedExpr.Annotation(fVar, fType, None))
+    val wrappedHead = TypedExpr.Generic(q, TypedExpr.Annotation(fVar, fType, TypedExpr.SubtypeEvidence.same))
     val groupedSelf = TypedExpr.App(
       TypedExpr.App(wrappedHead, NonEmptyList.one(xVar), innerFnType, ()),
       NonEmptyList.one(yVar),
@@ -3789,7 +3791,7 @@ main = match Some(1):
       TypedExpr.AnnotatedLambda(NonEmptyList.one((yName, intTpe)), innerBody, ())
     val wrappedInner = TypedExpr.Generic(
       q,
-      TypedExpr.Annotation(innerLam, innerFnType, None)
+      TypedExpr.Annotation(innerLam, innerFnType, TypedExpr.SubtypeEvidence.same)
     )
     val expr = TypedExpr.AnnotatedLambda(
       NonEmptyList.one((xName, intTpe)),
@@ -3827,7 +3829,7 @@ main = match Some(1):
       ()
     )
     val genericSelf = TypedExpr.Generic(q, groupedSelf)
-    val annotationSelf = TypedExpr.Annotation(groupedSelf, intTpe, None)
+    val annotationSelf = TypedExpr.Annotation(groupedSelf, intTpe, TypedExpr.SubtypeEvidence.same)
 
     val lambdaApp = TypedExpr.App(
       TypedExpr.AnnotatedLambda(
@@ -3890,7 +3892,7 @@ main = match Some(1):
       ()
     )
     val unchangedGeneric = TypedExpr.Generic(q, int(0))
-    val unchangedAnnotation = TypedExpr.Annotation(int(1), intTpe, None)
+    val unchangedAnnotation = TypedExpr.Annotation(int(1), intTpe, TypedExpr.SubtypeEvidence.same)
     val body = TypedExpr.Match(
       yVar,
       NonEmptyList.of(
@@ -4433,7 +4435,7 @@ main = match Some(1):
           ()
         ),
         fnType,
-        None
+        TypedExpr.SubtypeEvidence.same
       )
     )
     val root = TypedExpr.Let(fName, fDef, fVar, RecursionKind.Recursive, ())
@@ -5041,7 +5043,7 @@ def poly[a](n: Nat, x: a) -> Nat:
   test("normalization removes non-recursive identity let bindings") {
     val xName = Identifier.Name("x")
     val xVar = TypedExpr.Local(xName, intTpe, ())
-    val wrappedX = TypedExpr.Annotation(xVar, intTpe, None)
+    val wrappedX = TypedExpr.Annotation(xVar, intTpe, TypedExpr.SubtypeEvidence.same)
     val body =
       TypedExpr.App(PredefAdd, NonEmptyList.of(xVar, int(1)), intTpe, ())
     val identLet =
@@ -5276,139 +5278,6 @@ x = Foo
     }
   }
 
-  test("coerceFn does not rewrite pattern-bound local types") {
-    val xName = Identifier.Name("x")
-    val yName = Identifier.Name("y")
-    val yLocal = TypedExpr.Local(yName, intTpe, ())
-    val body = TypedExpr.Match(
-      yLocal,
-      NonEmptyList.one(
-        branch(
-          Pattern.Var(xName): Pattern[(PackageName, Constructor), Type],
-          TypedExpr.Local(xName, intTpe, ())
-        )
-      ),
-      ()
-    )
-    val lam =
-      TypedExpr.AnnotatedLambda(NonEmptyList.one((xName, intTpe)), body, ())
-    val coerced =
-      TypedExpr.coerceFn(
-        NonEmptyList.one(Type.StrType),
-        Type.IntType,
-        TypedExpr.coerceRho(Type.IntType, _ => None),
-        _ => None
-      )(lam)
-
-    def localTypesOf(te: TypedExpr[Unit], target: Bindable): List[Type] =
-      te match {
-        case TypedExpr.Local(n, tpe, _) if n == target =>
-          tpe :: Nil
-        case TypedExpr.Generic(_, in) =>
-          localTypesOf(in, target)
-        case TypedExpr.Annotation(in, _, _) =>
-          localTypesOf(in, target)
-        case TypedExpr.AnnotatedLambda(_, in, _) =>
-          localTypesOf(in, target)
-        case TypedExpr.App(fn, args, _, _) =>
-          localTypesOf(fn, target) ::: args.toList.flatMap(
-            localTypesOf(_, target)
-          )
-        case TypedExpr.Let(_, ex, in, _, _) =>
-          localTypesOf(ex, target) ::: localTypesOf(in, target)
-        case TypedExpr.Loop(args, in, _) =>
-          args.toList.flatMap { case (_, init) =>
-            localTypesOf(init, target)
-          } ::: localTypesOf(
-            in,
-            target
-          )
-        case TypedExpr.Recur(args, _, _) =>
-          args.toList.flatMap(localTypesOf(_, target))
-        case TypedExpr.Match(arg, branches, _) =>
-          localTypesOf(arg, target) ::: branches.toList.flatMap {
-            case TypedExpr.Branch(_, guard, in) =>
-              guard.fold(List.empty[Type])(
-                localTypesOf(_, target)
-              ) ::: localTypesOf(
-                in,
-                target
-              )
-          }
-        case TypedExpr.Local(_, _, _) | TypedExpr.Global(_, _, _, _) |
-            TypedExpr.Literal(_, _, _) =>
-          Nil
-      }
-
-    val xTypes = localTypesOf(coerced, xName).toSet
-    assert(xTypes.nonEmpty)
-    assertEquals(xTypes, Set[Type](intTpe))
-  }
-
-  test("coerceFn does not rewrite MatchGuard-bound local types") {
-    val xName = Identifier.Name("x")
-    val yName = Identifier.Name("y")
-    val yLocal = TypedExpr.Local(yName, intTpe, ())
-    val innerX = TypedExpr.Local(xName, intTpe, ())
-    val body = TypedExpr.Match(
-      yLocal,
-      NonEmptyList.one(
-        TypedExpr.Branch.fromGuardNode(
-          Pattern.WildCard,
-          Some(
-            TypedExpr.MatchGuard(
-              yLocal,
-              Pattern.Var(xName): Pattern[(PackageName, Constructor), Type],
-              Some(
-                TypedExpr.App(
-                  PredefEqInt,
-                  NonEmptyList.of(innerX, int(0)),
-                  boolTpe,
-                  ()
-                )
-              )
-            )(using Region.empty)
-          ),
-          innerX
-        )(using Region.empty)
-      ),
-      ()
-    )
-    val lam =
-      TypedExpr.AnnotatedLambda(
-        NonEmptyList.of((xName, intTpe), (yName, intTpe)),
-        body,
-        ()
-      )
-    val coerced =
-      TypedExpr.coerceFn(
-        NonEmptyList.of(Type.StrType, Type.IntType),
-        Type.IntType,
-        TypedExpr.coerceRho(Type.IntType, _ => None),
-        _ => None
-      )(lam)
-
-    coerced match {
-      case TypedExpr.AnnotatedLambda(args, TypedExpr.Match(_, NonEmptyList(branch1, Nil), _), _) =>
-        assertEquals(args.toList, List((xName, Type.StrType), (yName, intTpe)))
-        assertEquals(branch1.expr, innerX)
-        branch1.guardNode match {
-          case Some(TypedExpr.MatchGuard(argExpr, _, Some(innerGuard))) =>
-            assertEquals(argExpr, yLocal)
-            innerGuard match {
-              case TypedExpr.App(_, NonEmptyList(arg0, _ :: Nil), _, _) =>
-                assertEquals(arg0, innerX)
-              case other =>
-                fail(s"expected inner MatchGuard predicate after coercion, got: $other")
-            }
-          case other =>
-            fail(s"expected MatchGuard after coercion, got: $other")
-        }
-      case other =>
-        fail(s"expected coerced lambda with guarded match body, got: $other")
-    }
-  }
-
   def gen[A](g: Gen[A]): Gen[TypedExpr[A]] =
     Generators.genTypedExpr(g, 3, NTypeGen.genDepth03)
 
@@ -5438,18 +5307,19 @@ x = Foo
     p.traverseType(t => Writer[SortedSet[Type], Type](SortedSet(t), t)).run._1
 
   private def freeTyVarsReference[A](te: TypedExpr[A]): List[Type.Var] = {
-    def qevTypes(qev: TypedExpr.QuantifierEvidence): List[Type] =
-      qev.sourceAtSolve ::
-        qev.targetAtSolve ::
-        qev.forallSolved.valuesIterator.map(_._2).toList :::
-        qev.existsHidden.valuesIterator.map(_._2).toList
-
     def loop(self: TypedExpr[A]): Set[Type.Var] =
       self match {
         case TypedExpr.Generic(quant, expr) =>
           loop(expr) -- quant.vars.iterator.map(_._1)
         case TypedExpr.Annotation(of, tpe, qev) =>
-          loop(of) ++ Type.freeTyVars(tpe :: qev.toList.collect { case ev: TypedExpr.QuantifierEvidence => ev }.flatMap(qevTypes))
+          // a proof binder is in scope only in the witnesses under it
+          val witnessed = SubtypeProof.witnesses(qev.proof).flatMap { case (t, scope) =>
+            Type.freeTyVars(t :: Nil).filter {
+              case b: Type.Var.Bound => !scope(b)
+              case _                 => true
+            }
+          }
+          loop(of) ++ Type.freeTyVars(tpe :: Nil) ++ witnessed
         case TypedExpr.AnnotatedLambda(args, res, _) =>
           loop(res) ++ Type.freeTyVars(args.toList.map { case (_, t) => t })
         case TypedExpr.Local(_, tpe, _) =>
@@ -6612,7 +6482,7 @@ def make(y: Int):
     val defExpr = TypedExpr.Annotation(
       TypedExpr.AnnotatedLambda(NonEmptyList.one((aName, intTpe)), defBody, ()),
       fnTpe,
-      None
+      TypedExpr.SubtypeEvidence.same
     )
 
     val shadowNoChange =
@@ -6622,7 +6492,7 @@ def make(y: Int):
     val shadowRecursive =
       TypedExpr.Let(fName, int(8), int(9), RecursionKind.Recursive, ())
 
-    val annotationNoChange = TypedExpr.Annotation(int(10), intTpe, None)
+    val annotationNoChange = TypedExpr.Annotation(int(10), intTpe, TypedExpr.SubtypeEvidence.same)
     val genericNoChange = TypedExpr.Generic(
       TypedExpr.Quantification.ForAll(
         NonEmptyList.one((Type.Var.Bound("qa"), Kind.Type))
@@ -6807,13 +6677,8 @@ def make(y: Int):
           (
             traverse(of)(fn),
             fn(tpe),
-            qev.traverse {
-              case ev: TypedExpr.QuantifierEvidence =>
-                ev.traverseTypes(fn).map(ev => ev: TypedExpr.AnnotationEvidence)
-              case TypedExpr.SubtypeEvidence(proof) =>
-                SubtypeProof.traverseWitnesses(proof)((t, _) => fn(t))
-                  .map(TypedExpr.SubtypeEvidence(_))
-            }
+            SubtypeProof.traverseWitnesses(qev.proof)((t, _) => fn(t))
+              .map(TypedExpr.SubtypeEvidence(_))
           ).mapN(TypedExpr.Annotation(_, _, _))
         case lam @ TypedExpr.AnnotatedLambda(args, res, tag) =>
           val a1 = args.traverse { case (n, t) => fn(t).map(n -> _) }
@@ -7212,7 +7077,7 @@ def make(y: Int):
       TypedExpr.Local(Identifier.Name("base"), intT, -1)
     var idx = 0
     while (idx < depth) {
-      cursor = TypedExpr.Annotation(cursor, intT, None)
+      cursor = TypedExpr.Annotation(cursor, intT, TypedExpr.SubtypeEvidence.same)
       idx = idx + 1
     }
     cursor
@@ -7555,22 +7420,21 @@ def make(y: Int):
     }
   }
 
-  test("TypedExpr.zonkMeta zonks quantifier evidence types") {
+  test("TypedExpr.zonkMeta zonks the witnesses of a subtype proof") {
+    import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same, Trans}
+
     val k = Kind.Type
     val m1 = Type.Meta(k, 1001L, existential = false, level = 0, RefSpace.constRef(None))
     val m2 = Type.Meta(k, 1002L, existential = true, level = 0, RefSpace.constRef(None))
-    val a = Type.Var.Bound("a")
-    val e = Type.Var.Bound("e")
-    val qev = TypedExpr.QuantifierEvidence(
-      sourceAtSolve = Type.TyMeta(m1),
-      targetAtSolve = Type.TyMeta(m2),
-      forallSolved = SortedMap(a -> (k, Type.TyMeta(m1))),
-      existsHidden = SortedMap(e -> (k, Type.TyMeta(m2)))
+    val proof: SubtypeProof = Trans(
+      Type.TyMeta(m1),
+      ForallLeft(NonEmptyList.one(Type.TyMeta(m1)), Same),
+      ExistsRight(NonEmptyList.one(Type.TyMeta(m2)), Same)
     )
     val te: TypedExpr[Unit] = TypedExpr.Annotation(
       TypedExpr.Local(Identifier.Name("x"), Type.TyMeta(m1), ()),
       Type.TyMeta(m2),
-      Some(qev)
+      TypedExpr.SubtypeEvidence(proof)
     )
 
     val zonked = TypedExpr.zonkMeta[cats.Id, Unit](te) { m =>
@@ -7583,14 +7447,14 @@ def make(y: Int):
       case TypedExpr.Annotation(
             TypedExpr.Local(_, localTpe, _),
             coerce,
-            Some(qev1: TypedExpr.QuantifierEvidence)
+            TypedExpr.SubtypeEvidence(proof1)
           ) =>
         assertEquals(localTpe, Type.IntType)
         assertEquals(coerce, Type.StrType)
-        assertEquals(qev1.sourceAtSolve, Type.IntType)
-        assertEquals(qev1.targetAtSolve, Type.StrType)
-        assertEquals(qev1.forallSolved.valuesIterator.map(_._2).toList, Type.IntType :: Nil)
-        assertEquals(qev1.existsHidden.valuesIterator.map(_._2).toList, Type.StrType :: Nil)
+        assertEquals(
+          SubtypeProof.witnesses(proof1).map(_._1).toList,
+          List[Type](Type.IntType, Type.IntType, Type.StrType)
+        )
       case other =>
         fail(s"expected annotation with evidence, got: ${other.reprString}")
     }
@@ -7705,7 +7569,7 @@ def make(y: Int):
       TypedExpr.Annotation(
         TypedExpr.Local(xName, Type.TyMeta(meta), ()),
         Type.IntType,
-        None
+        TypedExpr.SubtypeEvidence.same
       )
     val branch = TypedExpr.Branch.fromGuardNode(
       Pattern.WildCard,
@@ -7760,25 +7624,26 @@ def make(y: Int):
     }
   }
 
-  test("TypedExpr.quantify handles metas and skolems inside quantifier evidence") {
+  test("TypedExpr.quantify handles metas and skolems inside a subtype proof") {
+    import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same}
+
     type S[A] = State[Map[Type.Meta, Type.Tau], A]
     val k = Kind.Type
     val mForall = Type.Meta(k, 2001L, existential = false, level = 0, RefSpace.constRef(None))
     val mExists = Type.Meta(k, 2002L, existential = true, level = 0, RefSpace.constRef(None))
     val exSkolem = Type.Var.Skolem("ex", k, existential = true, id = 99L)
-    val qev = TypedExpr.QuantifierEvidence(
-      sourceAtSolve = Type.TyMeta(mForall),
-      targetAtSolve = Type.TyVar(exSkolem),
-      forallSolved = SortedMap(Type.Var.Bound("fa") -> (k, Type.TyMeta(mForall))),
-      existsHidden = SortedMap(
-        Type.Var.Bound("ex") -> (k, Type.TyApply(Type.TyMeta(mExists), Type.TyVar(exSkolem)))
+    val proof: SubtypeProof = ForallLeft(
+      NonEmptyList.one(Type.TyMeta(mForall)),
+      ExistsRight(
+        NonEmptyList.one(Type.TyApply(Type.TyMeta(mExists), Type.TyVar(exSkolem))),
+        Same
       )
     )
     val rho: TypedExpr.Rho[Unit] = TypedExpr.Rho.assertRho(
       TypedExpr.Annotation(
         TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ()),
         Type.IntType,
-        Some(qev)
+        TypedExpr.SubtypeEvidence(proof)
       )
     )
 
@@ -7812,156 +7677,93 @@ def make(y: Int):
     }
   }
 
-  test("instantiateTo reuses matching quantifier evidence") {
+  test("instantiateTo substitutes the witnesses of a proof that instantiates every binder") {
+    import SubtypeProof.Derivation.{ForallLeft, Same}
+
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
     val fromBody = Type.Tuple(List(Type.TyVar(a), Type.TyVar(b)))
-    val target = Type.Tuple(List(Type.IntType, Type.IntType))
+    val target = Type.Tuple(List(Type.IntType, Type.StrType))
     val gen: TypedExpr.Generic[Unit] = TypedExpr.Generic(
       TypedExpr.Quantification.ForAll(
         NonEmptyList.of((a, Kind.Type), (b, Kind.Type))
       ),
       TypedExpr.Local(Identifier.Name("x"), fromBody, ())
     )
-
-    val evidence = TypedExpr.QuantifierEvidence(
-      sourceAtSolve = gen.getType,
-      targetAtSolve = target,
-      forallSolved = SortedMap(a -> (Kind.Type, Type.IntType)),
-      existsHidden = SortedMap.empty
+    val evidence = TypedExpr.SubtypeEvidence(
+      ForallLeft(NonEmptyList.of(Type.IntType, Type.StrType), Same)
     )
+    assertEquals(evidence.proof.validate(TypeEnv.empty, gen.getType, target, Map.empty), Right(()))
 
-    val instantiated =
-      TypedExpr.instantiateTo(gen, target, _ => None, Some(evidence))
-
-    instantiated match {
-      case TypedExpr.Annotation(
-            TypedExpr.Generic(quant, TypedExpr.Local(_, innerTpe, _)),
-            coerce,
-            Some(ev1)
-          ) =>
-        assertEquals(quant.forallList.map(_._1), List(b))
-        assertEquals(
-          innerTpe,
-          Type.Tuple(List(Type.IntType, Type.TyVar(b)))
-        )
-        assertEquals(coerce, target)
-        assertEquals(ev1, evidence)
-      case other =>
-        fail(s"expected annotation with reused evidence, got: ${other.reprString}")
-    }
+    assertEquals(
+      TypedExpr.instantiateTo(gen, target, evidence): TypedExpr[Unit],
+      TypedExpr.Local(Identifier.Name("x"), target, ())
+    )
   }
 
-  test("instantiateTo ignores non-matching evidence and solves directly") {
+  test("instantiateTo renames a binder that shadows a variable of its witness") {
+    import SubtypeProof.Derivation.{ForallLeft, Same}
+
+    // forall a, b. (a, b) at a := b0, b := Int, where the witness b0 is the
+    // outer variable named like the second binder
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val fromBody = Type.Tuple(List(Type.TyVar(a), Type.TyVar(b)))
+    val target = Type.Tuple(List(Type.TyVar(b), Type.IntType))
+    val gen: TypedExpr.Generic[Unit] = TypedExpr.Generic(
+      TypedExpr.Quantification.ForAll(
+        NonEmptyList.of((a, Kind.Type), (b, Kind.Type))
+      ),
+      TypedExpr.Local(Identifier.Name("x"), fromBody, ())
+    )
+    val evidence = TypedExpr.SubtypeEvidence(
+      ForallLeft(NonEmptyList.of(Type.TyVar(b), Type.IntType), Same)
+    )
+    assertEquals(
+      evidence.proof.validate(TypeEnv.empty, gen.getType, target, Map(b -> Kind.Type)),
+      Right(())
+    )
+
+    assertEquals(
+      TypedExpr.instantiateTo(gen, target, evidence): TypedExpr[Unit],
+      TypedExpr.Local(Identifier.Name("x"), target, ())
+    )
+  }
+
+  test("instantiateTo keeps the Generic under its proof when the proof does more than instantiate") {
+    import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same}
+
     val a = Type.Var.Bound("a")
     val gen: TypedExpr.Generic[Unit] = TypedExpr.Generic(
       TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
       TypedExpr.Local(Identifier.Name("x"), Type.TyVar(a), ())
     )
-
-    val wrongEvidence = TypedExpr.QuantifierEvidence(
-      sourceAtSolve = Type.StrType,
-      targetAtSolve = Type.IntType,
-      forallSolved = SortedMap(a -> (Kind.Type, Type.StrType)),
-      existsHidden = SortedMap.empty
-    )
-
-    val instantiated =
-      TypedExpr.instantiateTo(gen, Type.IntType, _ => None, Some(wrongEvidence))
-
-    instantiated match {
-      case TypedExpr.Local(_, tpe, _) =>
-        assertEquals(tpe, Type.IntType)
-      case other =>
-        fail(s"expected direct solved local, got: ${other.reprString}")
+    val hidden: Type.Rho = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a)) match {
+      case rho: Type.Rho => rho
+      case other         => fail(s"expected a rho, got: $other")
     }
-  }
+    val evidence = TypedExpr.SubtypeEvidence(
+      ForallLeft(NonEmptyList.one(Type.IntType), ExistsRight(NonEmptyList.one(Type.IntType), Same))
+    )
+    assertEquals(evidence.proof.validate(TypeEnv.empty, gen.getType, hidden, Map.empty), Right(()))
 
-  test("instantiateTo falls back to annotation when no instantiation exists") {
-    val a = Type.Var.Bound("a")
-    val fnType = Type.Fun(Type.TyVar(a), Type.TyVar(a))
-    val gen: TypedExpr.Generic[Unit] = TypedExpr.Generic(
-      TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
-      TypedExpr.Local(Identifier.Name("f"), fnType, ())
+    assertEquals(
+      TypedExpr.instantiateTo(gen, hidden, evidence): TypedExpr[Unit],
+      TypedExpr.Annotation(gen, hidden, evidence)
     )
 
-    val instantiated = TypedExpr.instantiateTo(gen, Type.IntType, _ => None, None)
-
-    instantiated match {
-      case TypedExpr.Annotation(term @ TypedExpr.Generic(_, _), coerce, None) =>
-        assertEquals(coerce, Type.IntType)
-        assert(term.getType.sameAs(gen.getType))
-      case other =>
-        fail(s"expected fallback annotation, got: ${other.reprString}")
-    }
-  }
-
-  test("coerceRho gives a Rho type to an expression whose type only normalizes to one") {
-    // forall a. Int is sameAs Int, since normalizing drops the unused binder,
-    // but it is not a Type.Rho, so the coerced expression must not keep it
-    val vacuous = Type.ForAll(
-      NonEmptyList.one((Type.Var.Bound("a"), Kind.Type)),
-      Type.IntType
+    // too few witnesses leave a binder, so nothing is substituted
+    val two: TypedExpr.Generic[Unit] = TypedExpr.Generic(
+      TypedExpr.Quantification.ForAll(
+        NonEmptyList.of((a, Kind.Type), (Type.Var.Bound("b"), Kind.Type))
+      ),
+      TypedExpr.Local(Identifier.Name("x"), Type.TyVar(a), ())
     )
-    assert(vacuous.sameAs(Type.IntType))
-
-    val coerced = TypedExpr.coerceRho(Type.IntType, _ => None)(varTE("x", vacuous))
-    assertEquals(coerced.getRhoType: Type, Type.IntType)
-  }
-
-  test("coerceRho adds no node to a Generic whose type does not use its binders") {
-    // a Generic's getType is normalized, so forall a. Int is already Int
-    val a = Type.Var.Bound("a")
-    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
-    val gen = TypedExpr.Generic(
-      TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
-      one
+    val partial = TypedExpr.SubtypeEvidence(ForallLeft(NonEmptyList.one(Type.IntType), Same))
+    assertEquals(
+      TypedExpr.instantiateTo(two, Type.IntType, partial): TypedExpr[Unit],
+      TypedExpr.Annotation(two, Type.IntType, partial)
     )
-    assertEquals(gen.getType, Type.IntType)
-
-    val coerced = TypedExpr.coerceRho(Type.IntType, _ => None)(gen)
-    assert((coerced: TypedExpr[Unit]) eq gen, coerced.reprString)
-  }
-
-  test("coerceRho keeps a binder that a Generic uses only inside its term") {
-    // forall a. Int is the type, but a is the type of a part of the term
-    val a = Type.Var.Bound("a")
-    val listA = Type.TyApply(Type.ListType, Type.TyVar(a))
-    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
-    val gen = TypedExpr.Generic(
-      TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
-      TypedExpr.Let(
-        Identifier.Name("xs"),
-        varTE("ys", listA),
-        one,
-        RecursionKind.NonRecursive,
-        ()
-      )
-    )
-    assert(gen.getType.sameAs(Type.IntType))
-
-    val coerced = TypedExpr.coerceRho(Type.IntType, _ => None)(gen)
-    assert(coerced.getRhoType.sameAs(Type.IntType), coerced.reprString)
-    assert(!coerced.freeTyVars.contains(a), coerced.reprString)
-  }
-
-  test("TestUtils.assertValid enforces annotation evidence targetAtSolve") {
-    val qev = TypedExpr.QuantifierEvidence(
-      sourceAtSolve = Type.IntType,
-      targetAtSolve = Type.StrType,
-      forallSolved = SortedMap.empty,
-      existsHidden = SortedMap.empty
-    )
-    val te: TypedExpr[Unit] = TypedExpr.Annotation(
-      TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ()),
-      Type.IntType,
-      Some(qev)
-    )
-
-    val err = intercept[IllegalArgumentException] {
-      TestUtils.assertValid(te)
-    }
-    assert(err.getMessage.contains("quantifier evidence invariant violated"))
   }
 
   test("lifting an argument's quantifiers proves its renamed instantiation") {
@@ -7973,7 +7775,7 @@ def make(y: Int):
     assert(!scope.contains(a))
 
     args.head match {
-      case TypedExpr.Annotation(inner, target, Some(TypedExpr.SubtypeEvidence(proof))) =>
+      case TypedExpr.Annotation(inner, target, TypedExpr.SubtypeEvidence(proof)) =>
         assertEquals(proof.validate(TypeEnv.empty, inner.getType, target, scope), Right(()))
       case other => fail(s"expected proof of instantiation, got ${other.reprString}")
     }

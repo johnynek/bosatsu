@@ -152,7 +152,7 @@ private[bosatsu] object ExistentialLets {
     // applications can stay with the consumer, and lambdas defer their bodies.
     def save(e: Expr, later: Set[Bound]): F[Plan[Expr]] = e match {
       case _: AnnotatedLambda[A] | _: Local[A] => pure(Plan(e, Nil))
-      case Annotation(inner, target, ev @ Some(_: SubtypeEvidence)) if mentions(e, later) =>
+      case Annotation(inner, target, ev) if mentions(e, later) =>
         save(inner, later).map(_.map(Annotation(_, target, ev)))
       case _ if !mentions(e, later) =>
         val name = terms.next()

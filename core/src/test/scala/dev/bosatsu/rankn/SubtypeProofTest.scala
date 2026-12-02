@@ -1,7 +1,7 @@
 package dev.bosatsu.rankn
 
 import cats.data.NonEmptyList
-import dev.bosatsu.Variance
+import dev.bosatsu.{Kind, Variance}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
@@ -23,7 +23,8 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     nonEmpty(NTypeGen.genBound).map(Step.ForallRight(_)),
     nonEmpty(NTypeGen.genBound).map(Step.ExistsLeft(_)),
     nonEmpty(Gen.choose(0, Type.MaxArity)).map(Step.LiftForall(_)),
-    NTypeGen.genDepth03.map(Step.Rebase(_))
+    NTypeGen.genDepth03.map(Step.Rebase(_)),
+    NTypeGen.genDepth03.map(Step.Trans(_))
   )
 
   private def genProof(depth: Int): Gen[SubtypeProof] =
@@ -46,6 +47,7 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
         case Step.ExistsLeft(ns) => child.map(Derivation.ExistsLeft(ns, _))
         case Step.LiftForall(path) => child.map(Derivation.LiftForall(path, _))
         case Step.Rebase(source) => child.map(Derivation.Rebase(source, _))
+        case Step.Trans(middle) => Gen.zip(child, child).map { case (f, s) => Derivation.Trans(middle, f, s) }
       }
     }
 
@@ -68,5 +70,28 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     assert(fromSteps(Nil).isLeft)
     assert(fromSteps(List(Step.Apply(Variance.Invariant), Step.Same, Step.Same)).isLeft)
     assert(fromSteps(List(Step.Same, Step.Same)).isLeft)
+    assert(fromSteps(List(Step.Trans(Type.IntType), Step.Same)).isLeft)
+  }
+
+  test("transitivity replays both premises through the middle type") {
+    import Derivation.{ExistsRight, ForallLeft, Same, Trans}
+
+    val a = Type.Var.Bound("a")
+    val idAll = Type.forAll(NonEmptyList.one(a -> Kind.Type), Type.Fun(NonEmptyList.one(Type.TyVar(a)), Type.TyVar(a)))
+    val idInt = Type.Fun(NonEmptyList.one(Type.IntType), Type.IntType)
+    val hidden = Type.exists(NonEmptyList.one(a -> Kind.Type), Type.Fun(NonEmptyList.one(Type.TyVar(a)), Type.TyVar(a)))
+    val ints = NonEmptyList.one(Type.IntType: Type)
+    val instantiate = ForallLeft(ints, Same)
+    val hide = ExistsRight(ints, Same)
+    val both: SubtypeProof = Trans(idInt, instantiate, hide)
+
+    assertEquals(both.validate(TypeEnv.empty, idAll, hidden, Map.empty), Right(()))
+    // each premise is checked against the stated middle type
+    assert(Trans(Type.StrType, instantiate, hide).validate(TypeEnv.empty, idAll, hidden, Map.empty).isLeft)
+    assert(Trans(idInt, Same, hide).validate(TypeEnv.empty, idAll, hidden, Map.empty).isLeft)
+    assert(Trans(idInt, instantiate, Same).validate(TypeEnv.empty, idAll, hidden, Map.empty).isLeft)
+    // the middle type is closed in the scope of the judgment
+    val open = Type.Fun(NonEmptyList.one(Type.TyVar(Type.Var.Bound("b"))), Type.IntType)
+    assert(Trans(open, instantiate, hide).validate(TypeEnv.empty, idAll, hidden, Map.empty).isLeft)
   }
 }

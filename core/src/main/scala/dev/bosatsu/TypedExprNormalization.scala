@@ -604,17 +604,33 @@ object TypedExprNormalization {
     * locking, so a context is never shared between runs.
     */
   private final class NormCtx(typeEnv: TypeEnv[Kind.Arg]) {
+    // The kinds TypeValidator replays a proof with: functions and tuples
+    // are built in, and the weak-prenex spelling of a function's result
+    // depends on the variance in its kind.
     lazy val kindOf: Type => Option[Kind] =
       Type.kindOfOption { case const @ Type.TyConst(_) =>
         typeEnv.getType(const).map(_.kindOf)
+          .orElse(Type.builtInKinds.get(const.tpe.toDefined))
       }
 
     def asType[A](expr: TypedExpr[A], tpe: Type): Option[TypedExpr[A]] =
       if (tpe.sameAs(expr.getType)) Some(expr)
       else if (SubtypeProof.prenexEquivalent(expr.getType, tpe, kindOf, typeEnv.normalizeAliasHead))
-        Some(Annotation(expr, tpe, Some(SubtypeEvidence(
+        Some(Annotation(expr, tpe, SubtypeEvidence(
           SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
-        ))))
+        )))
+      else None
+
+    /** `evidence` proves `proved <: target`, and a rewrite has left a term
+      * of type `actual` where the proof's operand was. The proof for
+      * `actual <: target` first restates actual as proved, which needs the
+      * two to be the same type up to weak-prenex spelling. None means the
+      * rewrite changed the type by more than that, so it has no proof here.
+      */
+    def rebase(actual: Type, proved: Type, evidence: SubtypeEvidence): Option[SubtypeEvidence] =
+      if (actual == proved) Some(evidence)
+      else if (SubtypeProof.prenexEquivalent(actual, proved, kindOf, typeEnv.normalizeAliasHead))
+        Some(SubtypeEvidence(SubtypeProof.Derivation.Rebase(proved, evidence.proof)))
       else None
 
     lazy val totality: TotalityCheck = TotalityCheck(typeEnv)
@@ -1460,21 +1476,14 @@ object TypedExprNormalization {
       case l @ Local(n, tpe, tag) =>
         val tpe1 = prependCallArgTypes(tpe, extraArgTypes)
         if (tpe1 == tpe) l else Local(n, tpe1, tag)
-      case a @ Annotation(in, tpe, qev) =>
-        val in1 = retagDirectCallRef(in, extraArgTypes)
-        val tpe1 = prependCallArgTypes(tpe, extraArgTypes)
-        val qev1 =
-          qev.map {
-            case ev: QuantifierEvidence => ev.mapTypes(prependCallArgTypes(_, extraArgTypes))
-            case cert                    => cert
-          }
-        if ((in1 eq in) && (tpe1 == tpe) && qev1.equals(qev)) a
-        else Annotation(in1, tpe1, qev1)
       case g @ Generic(q, in) =>
         val in1 = retagDirectCallRef(in, extraArgTypes)
         if (in1 eq in) g else Generic(q, in1)
       case other =>
-        // This rewrite only visits a named function and its type wrappers.
+        // This rewrite only visits a named function under its Generics. A
+        // callee under an Annotation is not retagged (see retaggable in
+        // hasEscapingFnRef): its proof is about the type before the new
+        // parameters, and no rule here derives the proof for the new arrow.
         other
     }
 
@@ -1498,8 +1507,7 @@ object TypedExprNormalization {
           hasEscapingFnRef(child, fnName, fnVisible)
         def retaggable(callee: TypedExpr[A]): Boolean =
           callee match {
-            case Annotation(_, _, Some(_: SubtypeEvidence)) => false
-            case Annotation(inner, _, _) => retaggable(inner)
+            case Annotation(_, _, _) => false
             case Generic(_, inner) => retaggable(inner)
             case _ => true
           }
@@ -1688,9 +1696,9 @@ object TypedExprNormalization {
     te match {
       case Generic(q, in) =>
         prependLambdaArgs(in, extraArgs).map(Generic(q, _))
-      case Annotation(_, _, Some(_: SubtypeEvidence)) => None
-      case Annotation(in, tpe, qev) =>
-        prependLambdaArgs(in, extraArgs).map(Annotation(_, tpe, qev))
+      case Annotation(_, _, _) =>
+        // the proof is about the lambda's type before the new parameters
+        None
       case AnnotatedLambda(args, body, tag) =>
         val allArgs = args.prependList(extraArgs.toList)
         Some(AnnotatedLambda(allArgs, body, tag))
@@ -1900,43 +1908,30 @@ object TypedExprNormalization {
         val g1 = TypedExpr.normalizeQuantVars(quant, sin)
         if (g1 === te) None
         else Some(g1)
-      case a @ Annotation(term, tpe, Some(cert: SubtypeEvidence)) =>
+      case a @ Annotation(term, tpe, ev) =>
         val normalized = normalize1(namerec, term, scope).get
-        if (normalized.getType != term.getType) None
-        else if (normalized.getType.sameAs(tpe)) Some(normalized)
-        else (normalized, tpe) match {
-          case (gen @ Generic(_, _), rho: Type.Rho) =>
-            val inst = TypedExpr.instantiateTo(gen, rho, ctx.kindOf, Some(cert))
-            Option.when((inst: TypedExpr[A]) =!= a)(inst)
-          case _ =>
-            Option.when(!(normalized eq term))(Annotation(normalized, tpe, Some(cert)))
-        }
-      case Annotation(term, tpe, qev) =>
-        // if we annotate twice, we can ignore the inner annotation
-        // we should have type annotation where we normalize type parameters
-        val e1 = normalize1(namerec, term, scope).get
-        (e1, tpe) match {
-          case _ if e1.getType.sameAs(tpe) =>
-            // the type is already right
-            Some(e1)
-          case (gen @ Generic(_, _), rho: Type.Rho) =>
-            val inst = TypedExpr.instantiateTo(gen, rho, ctx.kindOf, qev)
-            // we compare thes to te because instantiate
-            // can add an Annotation back
-            if ((inst: TypedExpr[A]) =!= te) Some(inst)
-            else None
-          case (notSameTpe, _) =>
-            val nt = Type.normalize(tpe)
-            val qev1 =
-              if (nt == tpe) qev
-              else qev.map {
-                case ev: QuantifierEvidence => ev.mapTypes(Type.normalize)
-                case cert                    => cert
-              }
-            if (notSameTpe eq term) {
-              if (nt == tpe) None
-              else Some(Annotation(term, nt, qev1))
-            } else Some(Annotation(notSameTpe, nt, qev1))
+        if (normalized.getType.sameAs(tpe)) Some(normalized)
+        else ctx.rebase(normalized.getType, term.getType, ev) match {
+          case None =>
+            // normalizing the operand changed its type by more than
+            // spelling, and no proof connects the new type to tpe
+            None
+          case Some(ev1) =>
+            (normalized, tpe) match {
+              case (gen @ Generic(_, _), rho: Type.Rho) =>
+                val inst = TypedExpr.instantiateTo(gen, rho, ev1)
+                Option.when((inst: TypedExpr[A]) =!= a)(inst)
+              case (Annotation(inner, middle, first), _) =>
+                // Two widenings in a row are one widening, by transitivity.
+                Some(
+                  if (inner.getType.sameAs(tpe)) inner
+                  else Annotation(inner, tpe, SubtypeEvidence(
+                    SubtypeProof.Derivation.Trans(middle, first.proof, ev1.proof)
+                  ))
+                )
+              case _ =>
+                Option.when(!(normalized eq term))(Annotation(normalized, tpe, ev1))
+            }
         }
 
       case AnnotatedLambda(lamArgs0, expr, tag) =>
@@ -2799,7 +2794,7 @@ object TypedExprNormalization {
             val quant = Quantification.ForAll(NonEmptyList(h, t))
             val asGen = Generic(quant, body)
 
-            TypedExpr.instantiateTo(asGen, rho, ctx.kindOf, qev) match {
+            TypedExpr.instantiateTo(asGen, rho, qev) match {
               case AnnotatedLambda(a, e, t) => Some((Nil, a, e, t))
               case Generic(
                     Quantification.ForAll(nel),
@@ -2849,7 +2844,7 @@ object TypedExprNormalization {
                 val quant = Quantification.ForAll(NonEmptyList(h, t))
                 val asGen = Generic(quant, body)
 
-                TypedExpr.instantiateTo(asGen, rho, ctx.kindOf, qev) match {
+                TypedExpr.instantiateTo(asGen, rho, qev) match {
                   case AnnotatedLambda(a, e, t) => Some((Nil, a, e, t))
                   case Generic(
                         Quantification.ForAll(nel),

@@ -92,9 +92,35 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     import SubtypeProof.Derivation.{Rebase, Same}
     val proof = (1 to 2000).foldLeft[SubtypeProof](Same)((p, _) => Rebase(Type.IntType, p))
     val x = TypedExpr.Local(Identifier.Name("x"), Type.IntType, ())
-    val expr = TypedExpr.Annotation(x, Type.IntType, Some(TypedExpr.SubtypeEvidence(proof)))
+    val expr = TypedExpr.Annotation(x, Type.IntType, TypedExpr.SubtypeEvidence(proof))
     val rendered = ShowEdn.typedExprCodec.render(expr, 120)
     assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(expr: TypedExpr[Unit]))
+  }
+
+  test("typedExpr EDN round trips a transitive proof and rejects forms without one") {
+    import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same, Trans}
+
+    val a = Type.Var.Bound("a")
+    val poly = Type.forAll(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val hidden = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val ints = NonEmptyList.one(Type.IntType: Type)
+    val term = TypedExpr.Local(Identifier.Name("x"), poly, ())
+    val proof: SubtypeProof = Trans(Type.IntType, ForallLeft(ints, Same), ExistsRight(ints, Same))
+    assertEquals(proof.validate(TypeEnv.empty, poly, hidden, Map.empty), Right(()))
+    val expr = TypedExpr.Annotation(term, hidden, TypedExpr.SubtypeEvidence(proof))
+    val rendered = ShowEdn.typedExprCodec.render(expr, 120)
+    assert(rendered.contains("(trans "), rendered)
+    assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(expr: TypedExpr[Unit]))
+
+    // the forms written before every annotation had a proof
+    val local = ShowEdn.typedExprCodec.render(term, 120)
+    val tpe = ShowEdn.typeCodec.render(hidden, 120)
+    List(s"(widen $tpe $local)", s"(ann $tpe $local)", s"(instantiate $tpe (qe) $local)").foreach { old =>
+      ShowEdn.typedExprCodec.parse(old) match {
+        case Left(err) => assert(err.contains("has no subtype proof"), err)
+        case Right(te) => fail(s"expected $old to be rejected, got: ${te.reprString}")
+      }
+    }
   }
 
   test("typedExpr EDN round trips a proof with an opening and a witness") {
@@ -105,7 +131,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     val tpe = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     val term = TypedExpr.Local(Identifier.Name("x"), tpe, ())
     val proof = ExistsLeft(NonEmptyList.one(b), ExistsRight(NonEmptyList.one(Type.TyVar(b)), Same))
-    val expr = TypedExpr.Annotation(term, tpe, Some(TypedExpr.SubtypeEvidence(proof)))
+    val expr = TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(proof))
     val rendered = ShowEdn.typedExprCodec.render(expr, 120)
     val decoded = ShowEdn.typedExprCodec.parse(rendered)
     assertEquals(decoded, Right(expr))

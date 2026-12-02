@@ -609,61 +609,6 @@ object ShowEdn {
         err(s"invalid quantification: ${rendered(other)}")
     }
 
-  private def encodeSolvedQuantifierMap(
-      solved: scala.collection.immutable.SortedMap[Type.Var.Bound, (Kind, Type)]
-  ): Edn =
-    EVector(solved.toList.map { case (b, (k, tpe)) =>
-      EVector(List(encodeKindBinder((b, k)), encodeType(tpe)))
-    })
-
-  private def decodeSolvedQuantifierMap(
-      edn: Edn
-  ): ErrorOr[scala.collection.immutable.SortedMap[Type.Var.Bound, (Kind, Type)]] =
-    for {
-      raw <- asVector(edn)
-      parsed <- raw.toList.traverse {
-        case EVector(List(binderEdn, typeEdn)) =>
-          (decodeKindBinder(binderEdn), decodeType(typeEdn))
-            .mapN { case ((b, k), tpe) => (b, (k, tpe)) }
-        case other =>
-          err[(Type.Var.Bound, (Kind, Type))](
-            s"invalid quantifier solution: ${rendered(other)}"
-          )
-      }
-    } yield scala.collection.immutable.SortedMap.from(parsed)(
-      using Ordering.by[Type.Var.Bound, String](_.name)
-    )
-
-  private def encodeQuantifierEvidence(
-      qev: TypedExpr.QuantifierEvidence
-  ): Edn =
-    EList(
-      List(
-        sym("qe"),
-        encodeType(qev.sourceAtSolve),
-        encodeType(qev.targetAtSolve),
-        encodeSolvedQuantifierMap(qev.forallSolved),
-        encodeSolvedQuantifierMap(qev.existsHidden)
-      )
-    )
-
-  private def decodeQuantifierEvidence(
-      edn: Edn
-  ): ErrorOr[TypedExpr.QuantifierEvidence] =
-    edn match {
-      case EList(
-            ESymbol("qe") :: sourceEdn :: targetEdn :: forallEdn :: existsEdn :: Nil
-          ) =>
-        (
-          decodeType(sourceEdn),
-          decodeType(targetEdn),
-          decodeSolvedQuantifierMap(forallEdn),
-          decodeSolvedQuantifierMap(existsEdn)
-        ).mapN(TypedExpr.QuantifierEvidence(_, _, _, _))
-      case other =>
-        err(s"invalid quantifier evidence: ${rendered(other)}")
-    }
-
   private def encodeSubtypeProof(proof: SubtypeProof): Edn = {
     import SubtypeProof.Step
     def step(op: String, args: List[Edn]) = EList(sym(op) :: args)
@@ -676,6 +621,7 @@ object ShowEdn {
       case Step.ExistsLeft(ns)  => step("exists-left", ns.toList.map(n => nameAtom(n.name)))
       case Step.LiftForall(p)   => step("lift-forall", p.toList.map(i => sym(i.toString)))
       case Step.Rebase(t)       => step("prenex-source", encodeType(t) :: Nil)
+      case Step.Trans(t)        => step("trans", encodeType(t) :: Nil)
     }.toList)
   }
 
@@ -697,6 +643,7 @@ object ShowEdn {
       case EList(ESymbol("exists-left") :: ns)    => args(ns)(name).map(Step.ExistsLeft(_))
       case EList(ESymbol("lift-forall") :: path)  => args(path)(index).map(Step.LiftForall(_))
       case EList(ESymbol("prenex-source") :: t :: Nil) => decodeType(t).map(Step.Rebase(_))
+      case EList(ESymbol("trans") :: t :: Nil)    => decodeType(t).map(Step.Trans(_))
       case _ => Left("invalid subtype proof rule")
     }
     asVector(edn).flatMap(_.traverse(step)).flatMap(SubtypeProof.fromSteps)
@@ -711,22 +658,9 @@ object ShowEdn {
         EList(
           List(sym("generic"), encodeQuant(quant), encodeTypedExpr(in, quotePackageNames))
         )
-      case TypedExpr.Annotation(term, coerce, None) =>
-        EList(
-          List(sym("widen"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames))
-        )
-      case TypedExpr.Annotation(term, coerce, Some(TypedExpr.SubtypeEvidence(proof))) =>
+      case TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence(proof)) =>
         EList(List(sym("certify"), encodeType(coerce), encodeSubtypeProof(proof),
           encodeTypedExpr(term, quotePackageNames)))
-      case TypedExpr.Annotation(term, coerce, Some(qev: TypedExpr.QuantifierEvidence)) =>
-        EList(
-          List(
-            sym("instantiate"),
-            encodeType(coerce),
-            encodeQuantifierEvidence(qev),
-            encodeTypedExpr(term, quotePackageNames)
-          )
-        )
       case TypedExpr.AnnotatedLambda(args, expr, ()) =>
         EList(
           List(
@@ -866,30 +800,15 @@ object ShowEdn {
     edn match {
       case EList(ESymbol("generic") :: quantEdn :: inEdn :: Nil) =>
         (decodeQuant(quantEdn), decodeTypedExpr(inEdn)).mapN(TypedExpr.Generic(_, _))
-      case EList(ESymbol("widen") :: typeEdn :: termEdn :: Nil) =>
-        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN {
-          (coerce, term) => TypedExpr.Annotation(term, coerce, None)
-        }
-      case EList(
-            ESymbol("instantiate") :: typeEdn :: evidenceEdn :: termEdn :: Nil
-          ) =>
-        (
-          decodeType(typeEdn),
-          decodeQuantifierEvidence(evidenceEdn),
-          decodeTypedExpr(termEdn)
-        ).mapN { (coerce, qev, term) =>
-          TypedExpr.Annotation(term, coerce, Some(qev))
-        }
       case EList(ESymbol("certify") :: typeEdn :: proofEdn :: termEdn :: Nil) =>
         (decodeType(typeEdn), decodeSubtypeProof(proofEdn), decodeTypedExpr(termEdn))
           .mapN { (coerce, proof, term) =>
-            TypedExpr.Annotation(term, coerce, Some(TypedExpr.SubtypeEvidence(proof)))
+            TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence(proof))
           }
-      case EList(ESymbol("ann") :: typeEdn :: termEdn :: Nil) =>
-        // Backward-compatible decoder for older serialized forms.
-        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN {
-          (coerce, term) => TypedExpr.Annotation(term, coerce, None)
-        }
+      case EList(ESymbol(form @ ("widen" | "instantiate" | "ann")) :: _) =>
+        // Older forms of an annotation have no subtype proof, and nothing
+        // here can derive one: that needs the type environment of the package.
+        err(s"$form has no subtype proof, expected certify: ${rendered(edn)}")
       case EList(ESymbol("lambda") :: argsEdn :: bodyEdn :: Nil) =>
         for {
           argsRaw <- asVector(argsEdn)

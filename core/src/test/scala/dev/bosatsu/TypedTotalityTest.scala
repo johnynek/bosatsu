@@ -447,7 +447,7 @@ def deep_total(x: Result[Value, Value]) -> Value:
       var expr = expr0
       var idx = 0
       while (idx < depth) {
-        expr = TypedExpr.Annotation(expr, tpe, None)
+        expr = TypedExpr.Annotation(expr, tpe, TypedExpr.SubtypeEvidence.same)
         idx += 1
       }
 

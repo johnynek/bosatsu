@@ -1653,7 +1653,7 @@ object Infer {
     ): FunctionK[TypedExpr, dom.ExprKind] =
       new FunctionK[TypedExpr, dom.ExprKind] {
         def apply[A](term: TypedExpr[A]): dom.ExprKind[A] =
-          dom.Annotation(term, target, Some(TypedExpr.SubtypeEvidence(proof)))
+          dom.Annotation(term, target, TypedExpr.SubtypeEvidence(proof))
       }
 
     /** The caller obtained the target by substituting these witnesses in
@@ -1802,7 +1802,7 @@ object Infer {
       judgment match {
         case TermJudgment.Specialize(witnesses, instance, body) =>
           val proof = ForallLeft(witnesses, Same)
-          val specialized = TypedExpr.Annotation(term, instance, Some(TypedExpr.SubtypeEvidence(proof)))
+          val specialized = TypedExpr.Annotation(term, instance, TypedExpr.SubtypeEvidence(proof))
           lowerTermJudgment(body, specialized, target)(certify)
         case TermJudgment.Unpack(names, opened, body) =>
           val name = Identifier.synthetic(s"package${names.head.id}")
@@ -1858,7 +1858,7 @@ object Infer {
         new Subsumption[dom.ExprKind] {
           def apply[A](term: TypedExpr[A]): Infer[dom.ExprKind[A]] = {
             def annotate(value: TypedExpr[A], proof: SubtypeProof): dom.ExprKind[A] =
-              dom.Annotation(value, target, Some(TypedExpr.SubtypeEvidence(proof)))
+              dom.Annotation(value, target, TypedExpr.SubtypeEvidence(proof))
 
             def applyJudgment(value: TypedExpr[A]): Infer[dom.ExprKind[A]] = certificate match {
               case Some(proof) => pure(annotate(value, proof))
@@ -1873,7 +1873,7 @@ object Infer {
               // Align the operand before applying a witness or opening its let.
               val proof = if (actual.sameAs(solved)) SubtypeProof.Derivation.Same
                           else SubtypeProof.Derivation.Rebase(solved, SubtypeProof.Derivation.Same)
-              applyJudgment(TypedExpr.Annotation(term, solved, Some(TypedExpr.SubtypeEvidence(proof))))
+              applyJudgment(TypedExpr.Annotation(term, solved, TypedExpr.SubtypeEvidence(proof)))
             } else lowerActual(term, target, leftRegion, rightRegion, direction)(annotate)
           }
         }
@@ -5394,13 +5394,17 @@ object Infer {
                       val coerce = Type.exists(binders, body)
                       import SubtypeProof.Derivation.{ExistsRight, Same}
                       val witnesses = hiddenNel.map(_._2._2)
-                      val proof = body match {
+                      body match {
                         case _: Type.Rho
                             if SubtypeProof.substitute(binders, body, witnesses).sameAs(te.getType) =>
-                          Some(TypedExpr.SubtypeEvidence(ExistsRight(witnesses, Same)))
-                        case _ => None
+                          TypedExpr.Annotation(
+                            te, coerce, TypedExpr.SubtypeEvidence(ExistsRight(witnesses, Same))
+                          )
+                        case _ =>
+                          // the term's type is not yet the body at these
+                          // witnesses, spelled the same way
+                          TypedExpr.proveWhenZonked(te, coerce)
                       }
-                      TypedExpr.Annotation(te, coerce, proof)
                   }
                 TypedExpr.quantVars(
                   forallList = Nil,
@@ -5472,7 +5476,7 @@ object Infer {
                 val pack = for {
                   draft <- deriveSubtype(term.getType, tpe, at, at, Error.Direction.ExpectRight)
                   proof <- annotationProof(draft, term.getType, tpe)
-                } yield TypedExpr.Annotation(term, tpe, Some(TypedExpr.SubtypeEvidence(proof)))
+                } yield TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(proof))
 
                 pack.recoverWithReset(_ => check)
               }
@@ -5573,9 +5577,9 @@ object Infer {
                     val premise =
                       if (body.getType.sameAs(witnessed)) Same
                       else Rebase(witnessed, Same)
-                    TypedExpr.Annotation(body, target, Some(TypedExpr.SubtypeEvidence(
+                    TypedExpr.Annotation(body, target, TypedExpr.SubtypeEvidence(
                       ExistsRight(witnesses, premise)
-                    )))
+                    ))
                   }
                 }
             }
@@ -5686,7 +5690,7 @@ object Infer {
           else {
             val at = region(t)
             lowerActualRho(te, rho, at, at, Error.Direction.ExpectRight)
-              .recoverWithReset(_ => pure(TypedExpr.coerceRho(rho, kinds)(te)))
+              .recoverWithReset(_ => pure(TypedExpr.proveWhenZonkedRho(te, rho)))
           }
         }
       } yield result
