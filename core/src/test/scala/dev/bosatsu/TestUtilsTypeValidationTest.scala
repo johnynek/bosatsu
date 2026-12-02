@@ -1,7 +1,7 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.rankn.{Infer, PatternProof, SubtypeProof, Type, TypeAlias, TypeEnv}
+import dev.bosatsu.rankn.{Infer, SubtypeProof, Type, TypeAlias, TypeEnv}
 import Identifier.Constructor
 
 class TestUtilsTypeValidationTest extends munit.FunSuite {
@@ -98,11 +98,9 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     def check(other: Type) = {
       val f = TypedExpr.Local(Identifier.Name("f"), fn1(Type.IntType, hidden), tag)
       val g = TypedExpr.Local(Identifier.Name("g"), fn1(hidden, other), tag)
-      def field(v: TypedExpr.Local[Unit], witness: Type) =
-        Pattern.Annotation(Pattern.Var(v.name), v.getType,
-          Some(PatternProof(List(witness, hidden), SubtypeProof.Derivation.Same)))
+      def field(v: TypedExpr.Local[Unit]) = Pattern.Annotation(Pattern.Var(v.name), v.getType)
       val tuple = Pattern.PositionalStruct((PackageName.PredefName, Constructor("Tuple2")),
-        List(field(f, Type.IntType), field(g, other)))
+        List(field(f), field(g)))
       val first = TypedExpr.App(f, NonEmptyList.one(one), hidden, tag)
       val body = TypedExpr.App(g, NonEmptyList.one(first), other, tag)
       val tree = TypedExpr.Match(value, NonEmptyList.one(TypedExpr.Branch(tuple, None, body)(using Region.empty)), tag)
@@ -226,7 +224,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val inst = TypedExpr.SubtypeEvidence(ForallLeft(NonEmptyList.one(st), Same))
     val guard = TypedExpr.App(TypedExpr.Annotation(pred, fn1(fn1(st, st), Type.BoolType), inst),
       NonEmptyList.one(TypedExpr.Annotation(id, fn1(st, st), inst)), Type.BoolType, tag)
-    val pattern = Pattern.Annotation(Pattern.WildCard, st, Some(PatternProof(List(st), Same)))
+    val pattern = Pattern.Annotation(Pattern.WildCard, st)
     def int(i: Int) = TypedExpr.Literal(Lit.fromInt(i), Type.IntType, tag)
     val tree = TypedExpr.Match(x, NonEmptyList.of(
       TypedExpr.Branch(pattern, Some(guard), int(1))(using Region.empty),
@@ -888,8 +886,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val hidden = Type.TyVar(b)
     val x = TypedExpr.Local(Identifier.Name("pkg"), Type.exists(List(a -> Kind.Type), Type.TyVar(a)), tag)
     val value = TypedExpr.Local(Identifier.Name("value"), hidden, tag)
-    val cert = rankn.PatternProof(hidden :: Nil, SubtypeProof.Derivation.Same)
-    val pat = Pattern.Annotation(Pattern.Var(value.name), hidden, Some(cert))
+    val pat = Pattern.Annotation(Pattern.Var(value.name), hidden)
     val tree = inScope(List(b -> Kind.Type),
       TypedExpr.Match(x, NonEmptyList.one(TypedExpr.Branch(pat, None, value)(using Region.empty)), tag))
     assert(TestUtils.validateTypes(tree, Map(x -> x.tpe), TypeEnv.empty).isInvalid)
@@ -899,8 +896,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val a = Type.Var.Bound("a")
     val payload = Type.TyVar(a)
     val hidden = Type.TyVar(Type.Var.Bound("b"))
-    val cert = rankn.PatternProof(hidden :: Nil, SubtypeProof.Derivation.Same)
-    val field = Pattern.Annotation(Pattern.WildCard, hidden, Some(cert))
+    val field = Pattern.Annotation(Pattern.WildCard, hidden)
     val pat = Pattern.PositionalStruct((PackageName.PredefName, Constructor("Tuple2")), List(field, field))
     def checked(source: Type) = {
       val x = TypedExpr.Local(Identifier.Name("pair"), source, tag)
@@ -923,10 +919,9 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val p = TypedExpr.Local(Identifier.Name("p"), source, tag)
     val q = TypedExpr.Local(Identifier.Name("q"), source, tag)
     val x = TypedExpr.Local(Identifier.Name("x"), hidden, tag)
-    val cert = rankn.PatternProof(hidden :: Nil, SubtypeProof.Derivation.Same)
     def unpack(value: TypedExpr[Unit]) =
       TypedExpr.Match(value, NonEmptyList.one(TypedExpr.Branch(
-        Pattern.Annotation(Pattern.Var(x.name), hidden, Some(cert)), None, x)(using Region.empty)), tag)
+        Pattern.Annotation(Pattern.Var(x.name), hidden), None, x)(using Region.empty)), tag)
     def checked(body: TypedExpr[Unit]) =
       TestUtils.validateTypes(TypedExpr.Generic(
         TypedExpr.Quantification.Exists(NonEmptyList.one(b -> Kind.Type)), body),

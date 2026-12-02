@@ -2110,11 +2110,7 @@ object TypedExpr {
             case Pattern.ListPat(items) :: tail =>
               val next = items.collect { case Pattern.ListPart.Item(p) => p }
               loop(next ::: tail)
-            case (ann @ Pattern.Annotation(p, tpe)) :: tail =>
-              ann.evidence.foreach { ev =>
-                foreach(ev.slots.iterator)(visitType(_, shadowed))
-                foreach(SubtypeProof.witnesses(ev.proof)) { case (w, scope) => visitType(w, shadowed ++ scope) }
-              }
+            case Pattern.Annotation(p, tpe) :: tail =>
               visitType(tpe, shadowed)
               loop(p :: tail)
             case Pattern.PositionalStruct(_, params) :: tail =>
@@ -2255,11 +2251,7 @@ object TypedExpr {
             case Pattern.ListPat(items) :: tail =>
               val next = items.collect { case Pattern.ListPart.Item(p) => p }
               loop(next ::: tail)
-            case (ann @ Pattern.Annotation(p, tpe)) :: tail =>
-              ann.evidence.foreach { ev =>
-                foreach(ev.slots.iterator)(addType(_))
-                addEvidenceTypes(SubtypeEvidence(ev.proof))
-              }
+            case Pattern.Annotation(p, tpe) :: tail =>
               tpe match {
                 case Type.TyVar(v) => record(v)
                 case _             => ()
@@ -2485,8 +2477,7 @@ object TypedExpr {
               guard: GuardF[F, A],
               exprF: F[TypedExpr[A]]
           ): F[Branch[A]] = {
-            def traversePat(p: BranchPattern) = p.traverseTypeWithProof[F, Type](
-              t => applyFn(t, ctx), _.traverse((t, bound) => applyFn(t, ctx ++ bound)))
+            def traversePat(p: BranchPattern) = p.traverseType[F, Type](applyFn(_, ctx))
             val patternF = traversePat(pattern)
             val guardNodeF: F[Option[BranchGuard[A]]] =
               guard match {
@@ -3867,7 +3858,7 @@ object TypedExpr {
           Literal(lit, Type.substituteVar(tpe, env), tag)
         case m @ Match(expr, branches, tag) =>
           val branches1 = branches.map { branch =>
-            def substPat(p: Pattern[(PackageName, Constructor), Type]) = p.traverseTypeWithProof[Id, Type](Type.substituteVar(_, env), _.substitute(env))
+            def substPat(p: Pattern[(PackageName, Constructor), Type]) = p.traverseType[Id, Type](Type.substituteVar(_, env))
             val p1 = substPat(branch.pattern)
             val g1 = branch.mapGuardNodeScoped(
               substPat,

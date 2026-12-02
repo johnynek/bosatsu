@@ -119,85 +119,15 @@ private[rankn] object TypedTreeEvidence {
 
     val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
 
-    def patternProof(
-        from: Type,
-        to: Type,
-        scope: Scope,
-        at: Region
-    ): Infer[PatternProof] = {
-      def prove(a: Type, b: Type, kinds: Scope) =
-        Infer.subtypeProof(a, b, kinds, at, at)
-      prove(from, to, scope).map(PatternProof(Nil, _)).recoverWithReset {
-        error =>
-          val (fs, es, body) =
-            PatternProof.binders(expand(from))
-          val vars = fs ::: es
-          if (es.isEmpty) fail(error)
-          else {
-            val local = Type
-              .freeBoundTyVars(to :: Nil)
-              .iterator
-              .filterNot(scope.contains)
-              .map(_ -> Kind.Type)
-              .toMap
-            // The matcher sees rigid atoms for all names other than the
-            // quantified slots. For a newly opened name its actual kind comes
-            // from the matched existential binder before we prove the residual.
-            Infer.rigidSubstitution(scope ++ local).flatMap {
-              case (freeze, thaw) =>
-                val left = Type.substituteVar(body, freeze -- vars.map(_._1))
-                val right =
-                  Type.substituteVar(expand(to), freeze)
-                val choice = for {
-                  inst <- Type.instantiate(
-                    vars.toMap,
-                    left,
-                    Map.empty,
-                    right,
-                    Map.empty
-                  )
-                  slots <- vars.traverse { case (b, _) =>
-                    inst.subs.get(b).map(s => Type.substituteVar(s._2, thaw))
-                  }
-                  names = slots.drop(fs.size).collect {
-                    case Type.TyVar(b: Type.Var.Bound) => b
-                  }
-                  if names.distinct.size == es.size
-                  if !Type
-                    .freeBoundTyVars(from :: slots.take(fs.size))
-                    .exists(names.toSet)
-                  if es.zip(names).forall { case ((_, k), n) =>
-                    scope.get(n).forall(_ == k)
-                  }
-                } yield (
-                  slots,
-                  scope ++ es.zip(names).map { case ((_, k), n) => n -> k }
-                )
-                choice match {
-                  case None              => fail(error)
-                  case Some((ws, inner)) =>
-                    val payload = Type.substituteVar(
-                      body,
-                      vars.iterator
-                        .zip(ws)
-                        .map { case ((b, _), t) => (b: Type.Var) -> t }
-                        .toMap
-                    )
-                    prove(payload, to, inner).map(PatternProof(ws, _))
-                }
-            }
-          }
-      }
-    }
-
-    case class Checked(
-        pat: Pat,
-        locals: Bindings,
-        kinds: Scope
-    )
-    def joined(pat: Pat, parts: List[Checked]): Checked =
+    // What a pattern brings into scope for its branch: the types of the
+    // names it binds, and the type variables its annotations give to hidden
+    // types. The tree keeps no proof for a pattern. An annotation that
+    // changes the type it annotates must have one all the same, so that the
+    // branch is only accepted when TypeValidator can find it again.
+    case class Checked(locals: Bindings, kinds: Scope)
+    val nothing = Checked(Map.empty, Map.empty)
+    def joined(parts: List[Checked]): Checked =
       Checked(
-        pat,
         parts.iterator.flatMap(_.locals).toMap,
         parts.iterator.flatMap(_.kinds).toMap
       )
@@ -211,52 +141,39 @@ private[rankn] object TypedTreeEvidence {
         at: Region
     ): Infer[Checked] = pure(()).flatMap { _ =>
       p match {
-        case ann @ Pattern.Annotation(inner, to) =>
-          val ev =
-            if (ann.evidence.nonEmpty || eqv(expected, to)) pure(ann.evidence)
-            else patternProof(expected, to, scope, at).map(Some(_))
-          ev.flatMap { cert =>
-            val (opened, conflict) = cert.filter(_.slots.nonEmpty) match {
-              case None => (Map.empty[Type.Var.Bound, Kind], None)
-              case Some(c) =>
+        case Pattern.Annotation(inner, to) =>
+          val slots =
+            if (eqv(expected, to)) pure(List.empty[Type])
+            else PatternProof.derive(expected, to, scope, expand, at).map(_.slots)
+          slots.flatMap { used =>
+            val (opened, conflict) =
+              if (used.isEmpty) (Map.empty[Type.Var.Bound, Kind], None)
+              else {
                 val (fs, es, _) = PatternProof.binders(expand(expected))
-                val (ws, slots) = c.slots.splitAt(fs.size)
-                val opened = es.zip(slots).collect { case ((_, k), Type.TyVar(n: Type.Var.Bound)) => n -> k }.toMap
+                val (ws, names) = used.splitAt(fs.size)
+                val opened = es.zip(names).collect { case ((_, k), Type.TyVar(n: Type.Var.Bound)) => n -> k }.toMap
                 val conflict = es.iterator.flatMap { case (name, _) =>
                   pending.get(name).flatMap(_.conflict(fs.iterator.map(_._1).zip(ws.iterator), eqv))
                 }.nextOption()
                 (opened, conflict)
-            }
+              }
             conflict match {
               case Some((_, l, r)) => fail(Infer.Error.NotUnifiable(l, r, at, at, Infer.Error.Direction.ExpectRight))
               case None =>
-                checkPattern(inner, to, scope ++ opened, Map.empty, at).map { i =>
-                  i.copy(pat = Pattern.Annotation(i.pat, to, cert), kinds = i.kinds ++ opened)
-                }
+                checkPattern(inner, to, scope ++ opened, Map.empty, at)
+                  .map(i => i.copy(kinds = i.kinds ++ opened))
             }
           }
-        case Pattern.Var(n)       => pure(Checked(p, Map(n -> expected), Map.empty))
+        case Pattern.Var(n)       => pure(Checked(Map(n -> expected), Map.empty))
         case Pattern.Named(n, in) =>
           checkPattern(in, expected, scope, pending, at).map { i =>
             val binding = PatternProof.singleton(in).flatMap { case (pkg, cons) =>
               env.vars.get((Some(pkg), cons))
             }
-            i.copy(
-              pat = Pattern.Named(n, i.pat),
-              locals = i.locals.updated(n, binding.getOrElse(expected))
-            )
+            i.copy(locals = i.locals.updated(n, binding.getOrElse(expected)))
           }
         case Pattern.Union(h, t) =>
-          (h :: t).traverse(checkPattern(_, expected, scope, pending, at)).map {
-            parts =>
-              joined(
-                Pattern.Union(
-                  parts.head.pat,
-                  NonEmptyList.fromListUnsafe(parts.tail.map(_.pat))
-                ),
-                parts.toList
-              )
-          }
+          (h :: t).traverse(checkPattern(_, expected, scope, pending, at)).map(parts => joined(parts.toList))
         case Pattern.PositionalStruct(n, args) =>
           env.typeCons
             .get(n)
@@ -278,9 +195,7 @@ private[rankn] object TypedTreeEvidence {
                 .traverse { case (a, f) =>
                   checkPattern(a, f.tpe, scope, next.filter(kv => f.inherited(kv._1)), at)
                 }
-                .map(parts =>
-                  joined(Pattern.PositionalStruct(n, parts.map(_.pat)), parts)
-                )
+                .map(joined)
             case Some(fields) =>
               fail(
                 Infer.Error.ConstructorArityMismatch(
@@ -310,14 +225,11 @@ private[rankn] object TypedTreeEvidence {
             case Some(item) =>
               parts
                 .traverse {
-                  case Pattern.ListPart.Item(in) =>
-                    checkPattern(in, item, scope, pending, at)
-                      .map(i => (Pattern.ListPart.Item(i.pat), i))
-                  case part @ Pattern.ListPart.NamedList(name) =>
-                    pure((part, Checked(p, Map(name -> expected), Map.empty)))
-                  case part => pure((part, Checked(p, Map.empty, Map.empty)))
+                  case Pattern.ListPart.Item(in)       => checkPattern(in, item, scope, pending, at)
+                  case Pattern.ListPart.NamedList(name) => pure(Checked(Map(name -> expected), Map.empty))
+                  case Pattern.ListPart.WildList        => pure(nothing)
                 }
-                .map(ps => joined(Pattern.ListPat(ps.map(_._1)), ps.map(_._2)))
+                .map(joined)
             case None =>
               fail(
                 Infer.Error.NotUnifiable(
@@ -332,7 +244,6 @@ private[rankn] object TypedTreeEvidence {
         case Pattern.StrPat(parts) =>
           pure(
             Checked(
-              p,
               parts.toList.collect {
                 case Pattern.StrPart.NamedStr(n)  => n -> Type.StrType
                 case Pattern.StrPart.NamedChar(n) => n -> Type.CharType
@@ -340,7 +251,7 @@ private[rankn] object TypedTreeEvidence {
               Map.empty
             )
           )
-        case _ => pure(Checked(p, Map.empty, Map.empty))
+        case _ => pure(nothing)
       }
     }
 
@@ -463,12 +374,12 @@ private[rankn] object TypedTreeEvidence {
               b.guardNode match {
                 case None =>
                   body(kinds, outer).map(
-                    b.copyNode(pat.pat, None, _)(using b.patternRegion)
+                    b.copyNode(b.pattern, None, _)(using b.patternRegion)
                   )
                 case Some(BoolGuard(g)) =>
                   (go(g, kinds, outer, loop), body(kinds, outer)).mapN {
                     (guard, result) =>
-                      b.copyNode(pat.pat, Some(BoolGuard(guard)), result)(using
+                      b.copyNode(b.pattern, Some(BoolGuard(guard)), result)(using
                         b.patternRegion
                       )
                   }
@@ -484,9 +395,9 @@ private[rankn] object TypedTreeEvidence {
                       )
                         .mapN { (arg, guard, result) =>
                           b.copyNode(
-                            pat.pat,
+                            b.pattern,
                             Some(
-                              MatchGuard(arg, checked.pat, guard)(using
+                              MatchGuard(arg, gp, guard)(using
                                 g.patternRegion
                               )
                             ),

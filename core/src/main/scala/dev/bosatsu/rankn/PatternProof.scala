@@ -1,33 +1,20 @@
 package dev.bosatsu.rankn
 
-import cats.{Applicative, Eval}
+import cats.Eval
 import cats.data.NonEmptyList
 import cats.syntax.all._
-import dev.bosatsu.{Identifier, Kind, PackageName, Pattern, PredefNames}
+import dev.bosatsu.{Identifier, Kind, PackageName, Pattern, PredefNames, Region}
 
-/** An annotation can first instantiate the scrutinee's universals and name its
-  * existential slots. The residual conversion is an ordinary subtype proof.
-  * Empty slots mean the proof applies directly to the scrutinee.
+/** The evidence that a checked pattern annotation is a sound use of the type
+  * it annotates. An annotation can first instantiate the scrutinee's
+  * universals and name its existential slots. The residual conversion is an
+  * ordinary subtype proof. Empty slots mean the proof applies directly to the
+  * scrutinee.
+  *
+  * A tree never stores one. PatternProof.derive finds it from the two types
+  * whenever it is needed, and the result is replayed like any certificate.
   */
-final case class PatternProof(slots: List[Type], proof: SubtypeProof) {
-  override lazy val hashCode: Int = (slots, SubtypeProof.structuralHash.hash(proof)).hashCode
-  override def equals(that: Any): Boolean = that match {
-    case other: PatternProof => slots == other.slots && SubtypeProof.structuralHash.eqv(proof, other.proof)
-    case _                   => false
-  }
-
-  def traverse[F[_]: Applicative](
-      f: (Type, Set[Type.Var.Bound]) => F[Type]
-  ): F[PatternProof] =
-    (slots.traverse(f(_, Set.empty)), SubtypeProof.traverseWitnesses(proof)(f))
-      .mapN(PatternProof(_, _))
-
-  def substitute(env: Map[Type.Var, Type]): PatternProof =
-    PatternProof(
-      slots.map(Type.substituteVar(_, env)),
-      SubtypeProof.substituteWitnesses(proof, env)
-    )
-
+final class PatternProof private (val slots: List[Type], val proof: SubtypeProof) {
   def validate(
       checker: SubtypeProof.Checker,
       source: Type,
@@ -85,6 +72,136 @@ final case class PatternProof(slots: List[Type], proof: SubtypeProof) {
 }
 
 object PatternProof {
+  type Scope = Map[Type.Var.Bound, Kind]
+
+  /** Find the proof a checked pattern annotation needs: either the scrutinee
+    * is a subtype of the annotation as it stands, or the annotation first
+    * names the scrutinee's existential slots and instantiates its universals.
+    * The slots are the only solution of a one-sided match, so the same types
+    * always give the same proof.
+    */
+  private[rankn] def derive(
+      from: Type,
+      to: Type,
+      scope: Scope,
+      expand: Type => Type,
+      at: Region
+  ): Infer[PatternProof] = {
+    def prove(a: Type, b: Type, kinds: Scope) =
+      Infer.subtypeProof(a, b, kinds, at, at)
+    prove(from, to, scope).map(new PatternProof(Nil, _)).recoverWithReset { error =>
+      val (fs, es, body) = binders(expand(from))
+      val vars = fs ::: es
+      if (es.isEmpty) Infer.fail(error)
+      else {
+        val local = Type
+          .freeBoundTyVars(to :: Nil)
+          .iterator
+          .filterNot(scope.contains)
+          .map(_ -> Kind.Type)
+          .toMap
+        // The matcher sees rigid atoms for all names other than the
+        // quantified slots. For a newly opened name its actual kind comes
+        // from the matched existential binder before we prove the residual.
+        Infer.rigidSubstitution(scope ++ local).flatMap { case (freeze, thaw) =>
+          val left = Type.substituteVar(body, freeze -- vars.map(_._1))
+          val right = Type.substituteVar(expand(to), freeze)
+          val choice = for {
+            inst <- Type.instantiate(vars.toMap, left, Map.empty, right, Map.empty)
+            slots <- vars.traverse { case (b, _) =>
+              inst.subs.get(b).map(s => Type.substituteVar(s._2, thaw))
+            }
+            names = slots.drop(fs.size).collect {
+              case Type.TyVar(b: Type.Var.Bound) => b
+            }
+            if names.distinct.size == es.size
+            if !Type.freeBoundTyVars(from :: slots.take(fs.size)).exists(names.toSet)
+            if es.zip(names).forall { case ((_, k), n) => scope.get(n).forall(_ == k) }
+          } yield (slots, scope ++ es.zip(names).map { case ((_, k), n) => n -> k })
+          choice match {
+            case None              => Infer.fail(error)
+            case Some((ws, inner)) =>
+              val payload = Type.substituteVar(
+                body,
+                vars.iterator.zip(ws).map { case ((b, _), t) => (b: Type.Var) -> t }.toMap
+              )
+              prove(payload, to, inner).map(new PatternProof(ws, _))
+          }
+        }
+      }
+    }
+  }
+
+  /** True when matching `pattern` changes a type the branch can see: an
+    * annotation that is not just the type it annotates, or a name that gets
+    * a nullary constructor's scheme. A rewrite that drops such a pattern
+    * would leave its bindings at types the branch does not expect.
+    *
+    * This reads the same field types as proof search, and answers true
+    * when it cannot tell.
+    */
+  def coerces(
+      scrutinee: Type,
+      pattern: Pattern[(PackageName, Identifier.Constructor), Type],
+      cons: ((PackageName, Identifier.Constructor)) => Option[Infer.Cons],
+      kindOf: Type => Option[Kind],
+      aliasHead: Type => Type
+  ): Boolean = {
+    type Pat = Pattern[(PackageName, Identifier.Constructor), Type]
+    lazy val expand = Type.rewriteDeep(aliasHead, preserveQuantifierOrder = true)
+    def same(a: Type, b: Type): Boolean =
+      a.sameAs(b) || SubtypeProof.prenexEquivalent(a, b, kindOf, aliasHead)
+    // nothing below a pattern like this can change a type
+    def inert(p: Pat): Boolean = p match {
+      case Pattern.WildCard | Pattern.Literal(_) | Pattern.Var(_) | Pattern.StrPat(_) => true
+      case _ => false
+    }
+    @annotation.tailrec
+    def loop(todo: List[(Type, Pat)]): Boolean = todo match {
+      case Nil                   => false
+      case (expected, p) :: rest =>
+        p match {
+          case Pattern.Annotation(in, to) => !same(expected, to) || loop((to, in) :: rest)
+          case Pattern.Named(_, in)       => singleton(in).nonEmpty || loop((expected, in) :: rest)
+          case Pattern.Union(h, t)        => loop((h :: t.toList).map((expected, _)) ::: rest)
+          case Pattern.PositionalStruct(name, args) =>
+            if (args.forall(inert)) loop(rest)
+            else
+              cons(name).flatMap(fields(expand(expected), _, Set.empty, kindOf, aliasHead)) match {
+                case Some(fs) if fs.items.size == args.size =>
+                  loop(fs.items.map(_.tpe).zip(args) ::: rest)
+                case _ => true
+              }
+          case Pattern.ListPat(parts) =>
+            val items = parts.collect { case Pattern.ListPart.Item(in) => in }
+            if (items.forall(inert)) loop(rest)
+            else
+              listItem(expand(expected)) match {
+                case Some(item) => loop(items.map((item, _)) ::: rest)
+                case None       => true
+              }
+          case _ => loop(rest)
+        }
+    }
+    loop((scrutinee, pattern) :: Nil)
+  }
+
+  /** Finds pattern proofs outside inference, for a tree whose types are
+    * already fixed. A proof found here is a candidate: the caller replays it
+    * with a SubtypeProof.Checker, so nothing rests on this search being right.
+    */
+  final class Search(env: TypeEnv[Kind.Arg]) {
+    private lazy val kinds = Type.builtInKinds ++ env.toKindMap
+    private lazy val aliases = env.allTypeAliases.iterator.map(a => a.toTypeConst -> a).toMap
+    private val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+    private val nowhere = Region(0, 0)
+
+    def find(from: Type, to: Type, scope: Scope): Option[PatternProof] =
+      derive(from, to, scope, expand, nowhere)
+        .runFully(Map.empty, env.typeConstructors, kinds, aliases)
+        .toOption
+  }
+
   /** All projections of a polymorphic package instantiate its universals
     * consistently whenever their existential slots are opened together.
     * Universals absent from a field impose no constraint.

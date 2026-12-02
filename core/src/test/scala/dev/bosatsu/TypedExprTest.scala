@@ -3172,8 +3172,9 @@ main = match Some(1):
             case None             =>
               fail(s"missing let main in ${pack.lets.map(_._1)}")
           }
+          // removing the Some patterns needs the type of Some's field
           out = Some(
-            TypedExprNormalization.normalize(mainExpr).getOrElse(mainExpr).void
+            TypedExprNormalization.normalize(mainExpr, PackageMap.predefCompiled.types).getOrElse(mainExpr).void
           )
         }
       )

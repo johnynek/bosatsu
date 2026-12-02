@@ -340,9 +340,6 @@ message StrPat {
 message AnnotationPat {
   int32 pattern = 1;
   int32 typeOfPattern = 2;
-  // Used forall witnesses followed by the names of opened existential slots.
-  repeated int32 slots = 3;
-  SubtypeProof subtypeProof = 4;
 }
 
 message StructPattern {

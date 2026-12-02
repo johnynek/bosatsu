@@ -598,16 +598,12 @@ object ProtoConverter {
                   .traverse(decodePart)
                   .map(Pattern.StrPat(_))
             }
-          case Value.AnnotationPat(ann) =>
-            def typeOf(i: Int) = ds.tryType(i - 1, s"invalid pattern type index: $i")
-            val evidence = ann.subtypeProof match {
-              case Some(encoded) =>
-                (ann.slots.toList.traverse(typeOf), decodeProof(typeOf, str)(encoded))
-                  .mapN((slots, proof) => Some(rankn.PatternProof(slots, proof)))
-              case None if ann.slots.isEmpty => Success(None)
-              case None => Failure(new Exception("missing proof for pattern slots"))
-            }
-            (pat(ann.pattern), typeOf(ann.typeOfPattern), evidence).mapN(Pattern.Annotation(_, _, _))
+          case Value.AnnotationPat(proto.AnnotationPat(pidx, tidx, _)) =>
+            (
+              pat(pidx),
+              ds.tryType(tidx - 1, s"invalid type index $tidx in: $p")
+            )
+              .mapN(Pattern.Annotation(_, _))
           case Value.StructPat(proto.StructPattern(packIdx, cidx, args, _)) =>
             str(packIdx)
               .product(str(cidx))
@@ -1159,13 +1155,17 @@ object ProtoConverter {
                   )
                 }
             case ann @ Pattern.Annotation(p, tpe) =>
-              val ev = ann.evidence.traverse { ev =>
-                (ev.slots.traverse(typeToProto), encodeProof(ev.proof)).tupled
-              }
-              (patternToProto(p), typeToProto(tpe), ev).tupled.flatMap { case (pi, ti, cert) =>
-                writePattern(ann, proto.Pattern(proto.Pattern.Value.AnnotationPat(
-                  proto.AnnotationPat(pi, ti, cert.toList.flatMap(_._1), cert.map(_._2)))))
-              }
+              patternToProto(p)
+                .product(typeToProto(tpe))
+                .flatMap { case (pidx, tidx) =>
+                  writePattern(
+                    ann,
+                    proto.Pattern(
+                      proto.Pattern.Value
+                        .AnnotationPat(proto.AnnotationPat(pidx, tidx))
+                    )
+                  )
+                }
             case pos @ Pattern.PositionalStruct((packName, consName), params) =>
               typeConstToProto(Type.Const.Defined(packName, TypeName(consName)))
                 .flatMap { ptc =>

@@ -303,7 +303,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     }
   }
 
-  test("legacy bare applications and pattern annotations acquire checkable witnesses") {
+  test("legacy bare applications acquire checkable witnesses under a checked pattern annotation") {
     val base = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = base.program
     val a = Type.Var.Bound("a")
@@ -326,27 +326,15 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       .map(_._2.head.lets.head._3)
     def check(e: TypedExpr[Region]) = TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
     val bare = tree(arrow(Type.IntType), one)
+    // the pattern needs no stored proof, but the call still does
     val rawErrors = check(bare).toString
-    assert(rawErrors.contains("missing pattern proof"), rawErrors)
+    assert(rawErrors.contains("application type mismatch"), rawErrors)
+    assert(!rawErrors.contains("pattern"), rawErrors)
     val migrated = decode(encode(bare).copy(explicitTypeConnections = false)).get
     assert(check(migrated).isValid, check(migrated).toString)
     val wire = encode(migrated)
-    assert(wire.patterns.exists(_.value.annotationPat.exists(_.subtypeProof.isDefined)))
     assert(wire.expressions.exists(_.value.annotationExpr.exists(_.subtypeProof.isDefined)))
     assertEquals(decode(wire).get, migrated)
-    val forged = wire.copy(patterns = wire.patterns.map { p =>
-      p.value.annotationPat.fold(p)(ann =>
-        p.withAnnotationPat(ann.withSubtypeProof(proto.SubtypeProof(List(proto.SubtypeProof.Step().withSame(true))))))
-    })
-    assert(check(decode(forged).get).isInvalid)
-    val same = proto.SubtypeProof.Step().withSame(true)
-    val missingChild = proto.SubtypeProof.Step().withApply(proto.Variance.Covariant)
-    List(Nil, List(same, same), List(missingChild, same)).foreach { steps =>
-      val malformed = wire.copy(patterns = wire.patterns.map { p =>
-        p.value.annotationPat.fold(p)(ann => p.withAnnotationPat(ann.withSubtypeProof(proto.SubtypeProof(steps))))
-      })
-      assert(decode(malformed).isFailure)
-    }
     val badArg = TypedExpr.Literal(Lit.Str("s"), Type.StrType, Region.empty)
     assert(decode(encode(tree(arrow(Type.IntType), badArg)).copy(explicitTypeConnections = false)).isFailure)
     assert(decode(encode(tree(Type.IntType, one)).copy(explicitTypeConnections = false)).isFailure)

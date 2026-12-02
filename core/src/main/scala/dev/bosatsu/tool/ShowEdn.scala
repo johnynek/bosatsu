@@ -476,9 +476,8 @@ object ShowEdn {
             })
           )
         )
-      case ann @ Pattern.Annotation(pattern, tpe) =>
-        val cert = ann.evidence.toList.flatMap(p => List(EVector(p.slots.map(encodeType)), encodeSubtypeProof(p.proof)))
-        EList(List(sym("pann"), encodePattern(pattern, quotePackageNames), encodeType(tpe)) ::: cert)
+      case Pattern.Annotation(pattern, tpe) =>
+        EList(List(sym("pann"), encodePattern(pattern, quotePackageNames), encodeType(tpe)))
       case Pattern.PositionalStruct((pack, cons), params) =>
         EList(
           List(
@@ -549,9 +548,6 @@ object ShowEdn {
         } yield Pattern.ListPat(parts)
       case EList(ESymbol("pann") :: patEdn :: typeEdn :: Nil) =>
         (decodePattern(patEdn), decodeType(typeEdn)).mapN(Pattern.Annotation(_, _))
-      case EList(ESymbol("pann") :: pat :: tpe :: EVector(slots) :: proof :: Nil) =>
-        (decodePattern(pat), decodeType(tpe), slots.traverse(decodeType), decodeSubtypeProof(proof))
-          .mapN((p, t, ws, ev) => Pattern.Annotation(p, t, Some(dev.bosatsu.rankn.PatternProof(ws, ev))))
       case EList(ESymbol("pstruct") :: fqnEdn :: paramsEdn :: Nil) =>
         for {
           fqn <- asStringAtom(fqnEdn)

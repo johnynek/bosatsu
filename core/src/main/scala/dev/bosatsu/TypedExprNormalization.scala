@@ -581,23 +581,21 @@ object TypedExprNormalization {
 
   private val MaxShareValueSize = 512
 
-  /** Removing a pattern can lose the evidence used by its bindings. A
-    * matched nullary constructor also gives the name its polymorphic scheme.
+  /** Removing a pattern can lose a type its bindings rely on: an annotation
+    * can name a hidden type or instantiate a field, and a matched nullary
+    * constructor gives the name its polymorphic scheme.
     */
-  private def requiresPatternScope(pat: Pattern[(PackageName, Constructor), Type]): Boolean = {
-    type Pat = Pattern[(PackageName, Constructor), Type]
-    @annotation.tailrec
-    def loop(todo: List[Pat]): Boolean = todo match {
-      case Nil => false
-      case (a @ Pattern.Annotation(in, _)) :: rest => a.evidence.nonEmpty || loop(in :: rest)
-      case Pattern.Named(_, in) :: rest => PatternProof.singleton(in).nonEmpty || loop(in :: rest)
-      case Pattern.Union(h, t) :: rest => loop(h :: t.toList ::: rest)
-      case Pattern.PositionalStruct(_, ps) :: rest => loop(ps ::: rest)
-      case Pattern.ListPat(ps) :: rest => loop(ps.collect { case Pattern.ListPart.Item(p) => p } ::: rest)
-      case _ :: rest => loop(rest)
+  private def requiresPatternScope(
+      scrutinee: Type,
+      pat: Pattern[(PackageName, Constructor), Type]
+  )(using ctx: NormCtx): Boolean =
+    ctx.coerces(scrutinee, pat)
+
+  private def guardRequiresPatternScope[A](branch: Branch[A])(using NormCtx): Boolean =
+    branch.guardNode.exists {
+      case MatchGuard(arg, pattern, _) => requiresPatternScope(arg.getType, pattern)
+      case BoolGuard(_)                => false
     }
-    loop(pat :: Nil)
-  }
 
   /** What a normalization run needs from its type environment, built once
     * per normalizeAll or normalize call. TotalityCheck memoizes without
@@ -632,6 +630,9 @@ object TypedExprNormalization {
       else if (SubtypeProof.prenexEquivalent(actual, proved, kindOf, typeEnv.normalizeAliasHead))
         Some(SubtypeEvidence(SubtypeProof.Derivation.Rebase(proved, evidence.proof)))
       else None
+
+    def coerces(scrutinee: Type, pat: Pattern[(PackageName, Constructor), Type]): Boolean =
+      PatternProof.coerces(scrutinee, pat, typeEnv.typeConstructors.get, kindOf, typeEnv.normalizeAliasHead)
 
     lazy val totality: TotalityCheck = TotalityCheck(typeEnv)
   }
@@ -989,13 +990,13 @@ object TypedExprNormalization {
               Branch.Unguarded(TruePattern, ifTrue),
               Branch.Unguarded(falseOrTop, ifFalse) :: Nil
             ) if (falseOrTop == FalsePattern) ||
-              (totalityCheck.isWildLike(falseOrTop) && !requiresPatternScope(falseOrTop)) =>
+              (totalityCheck.isWildLike(falseOrTop) && !requiresPatternScope(arg.getType, falseOrTop)) =>
           Some((ifTrue, ifFalse))
         case NonEmptyList(
               Branch.Unguarded(FalsePattern, ifFalse),
               Branch.Unguarded(trueOrTop, ifTrue) :: Nil
             ) if (trueOrTop == TruePattern) ||
-              (totalityCheck.isWildLike(trueOrTop) && !requiresPatternScope(trueOrTop)) =>
+              (totalityCheck.isWildLike(trueOrTop) && !requiresPatternScope(arg.getType, trueOrTop)) =>
           Some((ifTrue, ifFalse))
         case _ =>
           None
@@ -1015,8 +1016,8 @@ object TypedExprNormalization {
             if (selected eq inner.expr) Some(inner)
             else {
               val selectedFree = if (cond) trueFree else falseFree
-              if (inner.allBindings.exists(selectedFree) || requiresPatternScope(inner.pattern) ||
-                  inner.guardPattern.exists(requiresPatternScope)) None
+              if (inner.allBindings.exists(selectedFree) || requiresPatternScope(innerArg.getType, inner.pattern) ||
+                  guardRequiresPatternScope(inner)) None
               else
                 Some(inner.copyNode(inner.pattern, inner.guardNode, selected)(using
                   inner.patternRegion
@@ -2409,7 +2410,7 @@ object TypedExprNormalization {
         case None =>
           branches match {
             case NonEmptyList(Branch.Unguarded(p, e), Nil)
-                if !requiresPatternScope(p) && !e.freeVarsDup.exists(p.names.toSet) =>
+                if !e.freeVarsDup.exists(p.names.toSet) && !requiresPatternScope(arg.getType, p) =>
               // match x:
               //   foo: fn
               //
@@ -2418,7 +2419,7 @@ object TypedExprNormalization {
             case NonEmptyList(
                   Branch.Unguarded(p @ Pattern.SinglyNamed(y), e),
                   Nil
-                ) if !requiresPatternScope(p) =>
+                ) if !requiresPatternScope(arg.getType, p) =>
               // match x:
               //   y: fn
               // let y = x in fn
@@ -2532,7 +2533,7 @@ object TypedExprNormalization {
       if (
         (bs.lengthCompare(1) > 0) &&
         totalityCheck.isWildLike(head.pattern) &&
-        !requiresPatternScope(head.pattern) &&
+        !requiresPatternScope(arg1.getType, head.pattern) &&
         head.guardBindings.isEmpty
       )
         head.guard.map { g =>
@@ -2596,8 +2597,8 @@ object TypedExprNormalization {
         if (
           tailBranch.guardNode.isEmpty &&
           tailBranch.pattern.names.isEmpty &&
-          !requiresPatternScope(tailBranch.pattern) &&
-          !requiresPatternScope(head.pattern) &&
+          !requiresPatternScope(m.arg.getType, tailBranch.pattern) &&
+          !requiresPatternScope(m.arg.getType, head.pattern) &&
           head.guardBindings.isEmpty
         ) {
           val p2 = tailBranch.pattern
@@ -2746,8 +2747,15 @@ object TypedExprNormalization {
     loop(m.arg, argFixed, m.branches.toList.toVector, fixedCount, None, Some(m.branches))
   }
 
-  def normalize[A: Eq](te: TypedExpr[A]): Option[TypedExpr[A]] = {
-    given NormCtx = NormCtx(TypeEnv.empty)
+  /** Normalize with no type environment. A rewrite that needs the fields of
+    * a constructor, such as one that removes a constructor pattern, does not
+    * apply.
+    */
+  def normalize[A: Eq](te: TypedExpr[A]): Option[TypedExpr[A]] =
+    normalize(te, TypeEnv.empty)
+
+  def normalize[A: Eq](te: TypedExpr[A], typeEnv: TypeEnv[Kind.Arg]): Option[TypedExpr[A]] = {
+    given NormCtx = NormCtx(typeEnv)
     val norm0 = normalize1(None, te, emptyScope).get
     val norm1 = unshadowInlineBinders(shareImmutableValues(norm0, None), Set.empty)
     Option.unless((norm1: TypedExpr[A]) === te)(norm1)
@@ -3556,7 +3564,7 @@ object TypedExprNormalization {
 
       // Projecting constructor arguments or literals discards the pattern.
       // Keep the match when a binder relies on its annotation evidence.
-      if (m.branches.exists(b => requiresPatternScope(b.pattern))) None
+      if (m.branches.exists(b => requiresPatternScope(m.arg.getType, b.pattern))) None
       else evaluate(m.arg, scope, totalityCheck).flatMap {
         case EvalResult.Cons(p, c, args) =>
           // The Option signals we can't complete
@@ -3593,8 +3601,8 @@ object TypedExprNormalization {
                 filterPatAgainst(p, evaluated).map { p1 =>
                   p1.map(bp => Pattern.Named(n, bp))
                 }
-              case a @ Pattern.Annotation(p, tpe) =>
-                filterPatAgainst(p, evaluated).map(_.map(Pattern.Annotation(_, tpe, a.evidence)))
+              case Pattern.Annotation(p, tpe) =>
+                filterPatAgainst(p, evaluated).map(_.map(Pattern.Annotation(_, tpe)))
               case Pattern.Union(h, t) =>
                 (
                   filterPatAgainst(h, evaluated),
