@@ -231,9 +231,19 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       TypedExpr.Branch(Pattern.WildCard, None, int(0))(using Region.empty)
     ), tag)
     val names: Map[TypedExpr.Name[Unit], Type] = Map(x -> packed, id -> id.getType, pred -> pred.getType)
-    List(tree, TypedExprNormalization.normalize(tree).getOrElse(tree)).foreach { e =>
-      val result = TestUtils.validateTypes(e, names, TypeEnv.empty)
+    // the guard folds into an if over the two bodies, which matches on Bool
+    val env = PackageMap.predefCompiled.types
+    val normalized = TypedExprNormalization.normalize(tree, env).getOrElse(fail("the guard was not folded"))
+    List(tree, normalized).foreach { e =>
+      val result = TestUtils.validateTypes(e, names, env)
       assert(result.isValid, renderErrors(result))
+    }
+    // the guard is still under the pattern that names s
+    normalized match {
+      case TypedExpr.Match(_, NonEmptyList(TypedExpr.Branch.Unguarded(kept, body), Nil), _) =>
+        assertEquals(kept, pattern)
+        assert(body.freeTyVars.contains(s), body.reprString)
+      case other => fail(other.reprString)
     }
   }
 

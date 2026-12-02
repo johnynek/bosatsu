@@ -135,8 +135,8 @@ object PatternProof {
 
   /** True when matching `pattern` changes a type the branch can see: an
     * annotation that is not just the type it annotates, or a name that gets
-    * a nullary constructor's scheme. A rewrite that drops such a pattern
-    * would leave its bindings at types the branch does not expect.
+    * the scheme of a nullary constructor of a type with parameters. A rewrite
+    * that drops such a pattern has to give its bindings those types itself.
     *
     * This reads the same field types as proof search, and answers true
     * when it cannot tell.
@@ -163,7 +163,9 @@ object PatternProof {
       case (expected, p) :: rest =>
         p match {
           case Pattern.Annotation(in, to) => !same(expected, to) || loop((to, in) :: rest)
-          case Pattern.Named(_, in)       => singleton(in).nonEmpty || loop((expected, in) :: rest)
+          // `[]` has the scheme forall a. List[a], and `True` is just Bool
+          case Pattern.Named(_, in)       =>
+            singleton(in).exists(cons(_).forall(_._1.nonEmpty)) || loop((expected, in) :: rest)
           case Pattern.Union(h, t)        => loop((h :: t.toList).map((expected, _)) ::: rest)
           case Pattern.PositionalStruct(name, args) =>
             if (args.forall(inert)) loop(rest)

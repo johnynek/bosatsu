@@ -152,6 +152,52 @@ object SubtypeProof {
         .sameAs(Type.hoistQuantifiersCovariantDeep(r, kindOf))
   }
 
+  /** Try to prove `left <: right` by choosing witnesses alone: types for the
+    * leading universals of left, for the leading existentials of right, or
+    * for both, that make the two bodies the same type. The matcher can choose
+    * a quantified witness, which a meta in inference cannot hold.
+    *
+    * None means no such choice exists, and the other rules can still prove
+    * the judgment: `(exists a. a) -> Int <: Int -> Int` compares
+    * `Int <: exists a. a` inside the argument.
+    *
+    * Nothing here knows the kinds of constructors, so the witnesses come back
+    * unchecked, with the instantiation that chose them. Inference validates
+    * them (Infer.validateSubs), and replaying the proof checks them too.
+    */
+  private[bosatsu] def exact(left: Type, right: Type): Option[(Type.Instantiation, Derivation[Nothing])] = {
+    import Derivation._
+
+    def attempt(
+        from: Type,
+        foralls: List[(Type.Var.Bound, Kind)],
+        to: Type,
+        exists: List[(Type.Var.Bound, Kind)]
+    ): Option[(Type.Instantiation, Derivation[Nothing])] =
+      if (foralls.isEmpty && exists.isEmpty) None
+      else Type.instantiate(foralls.toMap, from, exists.toMap, to, Map.empty).flatMap { inst =>
+        for {
+          ws <- foralls.traverse { case (b, _) => inst.subs.get(b).map(_._2) }
+          es <- exists.traverse { case (b, _) => inst.toSubs.get(b).map(_._2) }
+          if Type.substituteVar(from, foralls.iterator.map(_._1: Type.Var).zip(ws.iterator).toMap)
+            .sameAs(Type.substituteVar(to, exists.iterator.map(_._1: Type.Var).zip(es.iterator).toMap))
+        } yield {
+          // Existential witnesses are chosen after forall instantiation.
+          val pack = NonEmptyList.fromList(es).fold[Derivation[Nothing]](Same)(ExistsRight(_, Same))
+          (inst, NonEmptyList.fromList(ws).fold(pack)(ForallLeft(_, pack)))
+        }
+      }
+
+    val (foralls, from) = Type.liftUniversals(left)
+    val (exists, to) = right match {
+      case Type.Exists(vars, body) => (vars.toList, body)
+      case _                       => (Nil, right)
+    }
+    attempt(from, foralls, right, Nil)
+      .orElse(attempt(left, Nil, to, exists))
+      .orElse(attempt(from, foralls, to, exists))
+  }
+
   /** Traverse the types carried by a derivation with the applicative effect
     * of `witness`. At a proof binder, `bind` chooses its new names and the
     * scope visible in that premise. Sibling premises retain the parent scope.

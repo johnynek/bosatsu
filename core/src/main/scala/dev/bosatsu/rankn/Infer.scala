@@ -2497,54 +2497,21 @@ object Infer {
       } yield pair
     }
 
-    /** Try to make the two types equal by choosing witnesses for leading
-      * universals on the left or existentials on the right. The exact matcher
-      * can choose impredicative witnesses that a tau meta cannot hold.
-      * None means this shortcut did not apply, including when there are no
-      * such binders. The other rules can still prove the judgment. For example,
-      * `(exists a. a) -> Int <: Int -> Int` uses contravariance to compare
-      * `Int <: exists a. a` inside the argument.
+    /** SubtypeProof.exact, with the witnesses it chose validated. None means
+      * that shortcut did not apply, and the other rules can still prove the
+      * judgment.
       */
     private def exactSubtype(
         left: Type,
         right: Type,
         leftRegion: Region,
         rightRegion: Region
-    ): Option[Infer[SubtypeProof.Draft]] = {
-      import SubtypeProof.Derivation._
-
-      def attempt(
-          from: Type,
-          foralls: List[(Type.Var.Bound, Kind)],
-          to: Type,
-          exists: List[(Type.Var.Bound, Kind)]
-      ): Option[Infer[SubtypeProof.Draft]] =
-        if (foralls.isEmpty && exists.isEmpty) None
-        else Type.instantiate(foralls.toMap, from, exists.toMap, to, Map.empty).flatMap { inst =>
-          for {
-            ws <- foralls.traverse { case (b, _) => inst.subs.get(b).map(_._2) }
-            es <- exists.traverse { case (b, _) => inst.toSubs.get(b).map(_._2) }
-            if Type.substituteVar(from, foralls.iterator.map(_._1: Type.Var).zip(ws.iterator).toMap)
-              .sameAs(Type.substituteVar(to, exists.iterator.map(_._1: Type.Var).zip(es.iterator).toMap))
-          } yield {
-            // Existential witnesses are chosen after forall instantiation.
-            // validateSubs also rejects solutions still naming solver binders.
-            val pack = NonEmptyList.fromList(es).fold[SubtypeProof.Draft](Same)(ExistsRight(_, Same))
-            val proof = NonEmptyList.fromList(ws).fold(pack)(ForallLeft(_, pack))
-            validateSubs(inst.subs.toList, leftRegion, rightRegion)
-              .parProductR(validateSubs(inst.toSubs.toList, rightRegion, leftRegion)).as(proof)
-          }
-        }
-
-      val (foralls, from) = Type.liftUniversals(left)
-      val (exists, to) = right match {
-        case Type.Exists(vars, body) => (vars.toList, body)
-        case _ => (Nil, right)
+    ): Option[Infer[SubtypeProof.Draft]] =
+      SubtypeProof.exact(left, right).map { case (inst, proof) =>
+        // validateSubs also rejects solutions still naming solver binders.
+        validateSubs(inst.subs.toList, leftRegion, rightRegion)
+          .parProductR(validateSubs(inst.toSubs.toList, rightRegion, leftRegion)).as(proof)
       }
-      attempt(from, foralls, right, Nil)
-        .orElse(attempt(left, Nil, to, exists))
-        .orElse(attempt(from, foralls, to, exists))
-    }
 
     /** deriveSubtype, with one more way to pack an existential at the root
       * of right, used when the ordinary rules find no witness.

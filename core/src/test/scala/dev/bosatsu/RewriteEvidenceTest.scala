@@ -56,6 +56,135 @@ main = count(1, ["a"], [2])
     assert(!TypedExpr.existsIn(count)(unrecorded), count.reprString)
   }
 
+  private val isMatch: TypedExpr[Any] => Boolean = {
+    case TypedExpr.Match(_, _, _) => true
+    case _                        => false
+  }
+
+  test("a match on a known constructor uses the types its arguments show for the hidden ones") {
+    // Link hides b. The pattern names it, and the call shows it is Int.
+    val use = optimized("""
+package Test
+
+export (Chain(), use, main)
+
+enum Chain[a: +*]:
+  Leaf(value: a)
+  Link[b](prev: Chain[b], fn: b -> Chain[a])
+
+def depth(c: Chain[a]) -> Int:
+  match c:
+    case Leaf(_): 0
+    case Link(_, _): 1
+
+def use(x: Chain[Int], f: Int -> Chain[String]) -> Int:
+  match Link(x, f):
+    case Leaf(_): 0
+    case Link(prev, fn):
+      match prev:
+        case Leaf(v): depth(fn(v))
+        case Link(_, _): 2
+
+main = use(Leaf(1), _ -> Leaf("a"))
+""", "use")
+
+    // only the match on x is left, and nothing names a hidden type
+    val onConstructor: TypedExpr[Any] => Boolean = {
+      case TypedExpr.Match(TypedExpr.Local(_, _, _), _, _) => false
+      case other                                           => isMatch(other)
+    }
+    assert(!TypedExpr.existsIn(use)(onConstructor), use.reprString)
+    assertEquals(use.freeTyVars, Nil, use.reprString)
+    assert(!TypedExpr.existsIn(use)(unrecorded), use.reprString)
+  }
+
+  test("a name for a matched nullary constructor is bound to the constructor") {
+    import rankn.SubtypeProof.Derivation.{ForallLeft, Same}
+    val a = Type.Var.Bound("a")
+    def option(t: Type): Type = Type.TyApply(Type.OptionType, t)
+    val scheme = Type.forAll(List(a -> Kind.Type), option(Type.TyVar(a)))
+    val noneName = (PackageName.PredefName, Identifier.Constructor("None"))
+    val none = TypedExpr.Global(noneName._1, noneName._2, scheme, ())
+    def at(term: TypedExpr[Unit], t: Type): TypedExpr[Unit] =
+      TypedExpr.Annotation(term, option(t), TypedExpr.SubtypeEvidence(ForallLeft(NonEmptyList.one(t), Same)))
+    val n = Identifier.Name("n")
+    // match (None: Option[Int]): case None as n: (n: Option[String])
+    // n is None at every Option type, not only at the type of the value
+    val named: Pattern[(PackageName, Identifier.Constructor), Type] =
+      Pattern.Named(n, Pattern.PositionalStruct(noneName, Nil))
+    val some: Pattern[(PackageName, Identifier.Constructor), Type] =
+      Pattern.PositionalStruct((PackageName.PredefName, Identifier.Constructor("Some")), Pattern.WildCard :: Nil)
+    val tree: TypedExpr[Unit] = TypedExpr.Match(at(none, Type.IntType), NonEmptyList.of(
+      TypedExpr.Branch(named, None, at(TypedExpr.Local(n, scheme, ()), Type.StrType))(using Region.empty),
+      TypedExpr.Branch(some, None, at(none, Type.StrType))(using Region.empty)
+    ), ())
+    val env = PackageMap.predefCompiled.types
+    assert(TestUtils.validateRecorded(tree, Map.empty, env).isValid)
+
+    val rewritten = TypedExprNormalization.normalize(tree, env).getOrElse(fail("the match was kept"))
+    assert(!TypedExpr.existsIn(rewritten)(isMatch), rewritten.reprString)
+    assertEquals(rewritten.getType, option(Type.StrType))
+    val checked = TestUtils.validateRecorded(rewritten, Map.empty, env)
+    assert(checked.isValid, checked.toString)
+  }
+
+  test("a pattern annotation that picks an instance becomes a widening with its proof") {
+    import rankn.SubtypeProof.Derivation.{ForallLeft, Same}
+    val a = Type.Var.Bound("a")
+    def fn(t: Type): Type = Type.Fun(NonEmptyList.one(t), t)
+    val poly = Type.forAll(List(a -> Kind.Type), fn(Type.TyVar(a)))
+    val x = TypedExpr.Local(Identifier.Name("x"), poly, ())
+    val y = Identifier.Name("y")
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
+    // match x: case (y: Int -> Int): y(1), for x: forall a. a -> a
+    val pattern: Pattern[(PackageName, Identifier.Constructor), Type] =
+      Pattern.Annotation(Pattern.Var(y), fn(Type.IntType))
+    val body = TypedExpr.App(TypedExpr.Local(y, fn(Type.IntType), ()), NonEmptyList.one(one), Type.IntType, ())
+    val tree: TypedExpr[Unit] =
+      TypedExpr.Match(x, NonEmptyList.one(TypedExpr.Branch(pattern, None, body)(using Region.empty)), ())
+    val names: Map[TypedExpr.Name[Unit], Type] = Map(x -> poly)
+    val env = PackageMap.predefCompiled.types
+
+    val rewritten = TypedExprNormalization.normalize(tree, env).getOrElse(fail("the match was kept"))
+    assert(!TypedExpr.existsIn(rewritten)(isMatch), rewritten.reprString)
+    val instance = TypedExpr.SubtypeEvidence(ForallLeft(NonEmptyList.one(Type.IntType), Same))
+    assert(TypedExpr.existsIn(rewritten) {
+      case TypedExpr.Annotation(TypedExpr.Local(_, _, _), tpe, evidence) =>
+        tpe.sameAs(fn(Type.IntType)) && (evidence == instance)
+      case _ => false
+    }, rewritten.reprString)
+    val checked = TestUtils.validateRecorded(rewritten, names, env)
+    assert(checked.isValid, checked.toString)
+  }
+
+  test("a pattern that names a hidden type is dropped only when nothing uses the name") {
+    val a = Type.Var.Bound("a")
+    val s = Type.Var.Bound("s")
+    val packed = Type.exists(List(a -> Kind.Type), Type.TyVar(a))
+    val x = TypedExpr.Local(Identifier.Name("x"), packed, ())
+    val y = Identifier.Name("y")
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
+    val names: Map[TypedExpr.Name[Unit], Type] = Map(x -> packed)
+    val env = PackageMap.predefCompiled.types
+    def matching(pattern: Pattern[(PackageName, Identifier.Constructor), Type], body: TypedExpr[Unit]): TypedExpr[Unit] =
+      TypedExpr.Match(x, NonEmptyList.one(TypedExpr.Branch(pattern, None, body)(using Region.empty)), ())
+
+    // match x: case (_: s): 1
+    val unused = matching(Pattern.Annotation(Pattern.WildCard, Type.TyVar(s)), one)
+    assertEquals(TypedExprNormalization.normalize(unused, env), Some(one: TypedExpr[Unit]))
+
+    // match x: case (y: s): (z: s) -> y, whose type has the hidden s: only
+    // the match gives s a meaning, so it stays
+    val used = matching(
+      Pattern.Annotation(Pattern.Var(y), Type.TyVar(s)),
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(Identifier.Name("z") -> Type.TyVar(s)),
+        TypedExpr.Local(y, Type.TyVar(s), ()), ())
+    )
+    val kept = TypedExprNormalization.normalize(used, env).getOrElse(used)
+    assert(TypedExpr.existsIn(kept)(isMatch), kept.reprString)
+    assert(TestUtils.validateTypes(unused, names, env).isValid)
+  }
+
   test("a rewrite of an ill typed tree goes ahead and leaves the mismatch for validation") {
     val x = Identifier.Name("x")
     val lam = TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> Type.IntType), TypedExpr.Local(x, Type.IntType, ()), ())
