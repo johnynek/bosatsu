@@ -650,23 +650,55 @@ object TypedExpr {
 
   sealed abstract class Name[+A] extends TypedExpr[A] with Product
 
-  /** The certificate an Annotation carries: a replayable proof that the
-    * type of its term is a subtype of the type it widens to. Equality and
-    * hashing are structural and do not recurse on the JVM stack.
+  /** What an Annotation knows about why the type of its term is a subtype
+    * of the type it widens to.
+    *
+    * Inference records the proof it found, and TypeValidator replays it. A
+    * tree read from a file that stores no proof has Unrecorded evidence:
+    * finding the proof again takes a search, which only TypeValidator needs,
+    * so nothing pays for it when the tree is read.
     */
-  final case class SubtypeEvidence(proof: SubtypeProof) {
-    override lazy val hashCode: Int = SubtypeProof.structuralHash.hash(proof)
-    override def equals(that: Any): Boolean = that match {
-      case other: SubtypeEvidence => SubtypeProof.structuralHash.eqv(proof, other.proof)
-      case _                      => false
-    }
+  sealed abstract class SubtypeEvidence derives CanEqual {
+    def proofOption: Option[SubtypeProof] =
+      this match {
+        case SubtypeEvidence.Proved(proof) => Some(proof)
+        case SubtypeEvidence.Unrecorded    => None
+      }
+
+    def mapProof(fn: SubtypeProof => SubtypeProof): SubtypeEvidence =
+      this match {
+        case SubtypeEvidence.Proved(proof) => SubtypeEvidence.Proved(fn(proof))
+        case SubtypeEvidence.Unrecorded    => this
+      }
+
+    def traverseProof[F[_]: Applicative](fn: SubtypeProof => F[SubtypeProof]): F[SubtypeEvidence] =
+      this match {
+        case SubtypeEvidence.Proved(proof) => fn(proof).map(SubtypeEvidence.Proved(_))
+        case SubtypeEvidence.Unrecorded    => Applicative[F].pure(this)
+      }
   }
   object SubtypeEvidence {
-    /** The two types are the same, possibly after expanding aliases. */
-    val same: SubtypeEvidence = SubtypeEvidence(SubtypeProof.Derivation.Same)
+    /** A replayable proof. Equality and hashing are structural and do not
+      * recurse on the JVM stack.
+      */
+    final case class Proved(proof: SubtypeProof) extends SubtypeEvidence {
+      override lazy val hashCode: Int = SubtypeProof.structuralHash.hash(proof)
+      override def equals(that: Any): Boolean = that match {
+        case other: Proved => SubtypeProof.structuralHash.eqv(proof, other.proof)
+        case _             => false
+      }
+    }
+    case object Unrecorded extends SubtypeEvidence
 
-    given Hash[SubtypeEvidence] =
-      Hash.by[SubtypeEvidence, SubtypeProof](_.proof)(using SubtypeProof.structuralHash)
+    def apply(proof: SubtypeProof): SubtypeEvidence = Proved(proof)
+
+    /** The two types are the same, possibly after expanding aliases. */
+    val same: SubtypeEvidence = Proved(SubtypeProof.Derivation.Same)
+
+    given Hash[SubtypeEvidence] with {
+      def hash(ev: SubtypeEvidence): Int = ev.hashCode
+      def eqv(a: SubtypeEvidence, b: SubtypeEvidence): Boolean = a == b
+    }
   }
 
   /** This says that the resulting term is generic on a given param
@@ -682,9 +714,10 @@ object TypedExpr {
   }
   // Annotation really means "widen", the term has a type that is a subtype of coerce, so we are widening
   // to the given type. This happens on Locals/Globals also in their tpe
-  // The evidence is a subtype proof connecting term.getType to coerce. Every
-  // rewrite that changes either endpoint has to supply the proof for the new
-  // judgment (see SubtypeProof.Derivation.Trans), TypeValidator replays it.
+  // The evidence connects term.getType to coerce. A rewrite that changes
+  // either endpoint of a recorded proof has to supply the proof for the new
+  // judgment (see SubtypeProof.Derivation.Trans). TypeValidator replays a
+  // recorded proof, and searches for one where none is recorded.
   case class Annotation[T](
       term: TypedExpr[T],
       coerce: Type,
@@ -2126,7 +2159,7 @@ object TypedExpr {
           ev: SubtypeEvidence,
           shadowed: Set[Type.Var.Bound]
       ): Unit =
-        foreach(SubtypeProof.witnesses(ev.proof)) { case (tpe, scope) =>
+        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) { case (tpe, scope) =>
           visitType(tpe, shadowed ++ scope)
         }
 
@@ -2267,7 +2300,7 @@ object TypedExpr {
       }
 
       def addEvidenceTypes(ev: SubtypeEvidence): Unit =
-        foreach(SubtypeProof.witnesses(ev.proof)) { case (tpe, scope) =>
+        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) { case (tpe, scope) =>
           foreach(scope.iterator)(bind(_))
           addType(tpe)
           foreach(scope.iterator)(unbind(_))
@@ -2411,9 +2444,9 @@ object TypedExpr {
               ctx: Set[Type.Var.Bound],
               termF: F[TypedExpr[A]]
           ): F[TypedExpr[A]] = {
-            val qevF =
-              SubtypeProof.traverseWitnesses(qev.proof)((t, scope) => applyFn(t, ctx ++ scope))
-                .map(SubtypeEvidence(_))
+            val qevF = qev.traverseProof(
+              SubtypeProof.traverseWitnesses(_)((t, scope) => applyFn(t, ctx ++ scope))
+            )
             (termF, applyFn(coerce, ctx), qevF).mapN(Annotation(_, _, _))
           }
 
@@ -3268,8 +3301,8 @@ object TypedExpr {
   ): TypedExpr.Rho[A] = {
     import SubtypeProof.Derivation.{ForallLeft, Same}
 
-    val pushed = evidence.proof match {
-      case ForallLeft(ws, Same)
+    val pushed = evidence match {
+      case SubtypeEvidence.Proved(ForallLeft(ws, Same))
           if gen.quant.existList.isEmpty && ws.length == gen.quant.forallList.length =>
         // a witness can name a variable free in instTpe that a binder of
         // gen shadows
@@ -3780,7 +3813,7 @@ object TypedExpr {
           Annotation(
             substituteTypeVar(of, env),
             Type.substituteVar(tpe, env),
-            SubtypeEvidence(SubtypeProof.substituteWitnesses(qev.proof, env))
+            qev.mapProof(SubtypeProof.substituteWitnesses(_, env))
           )
         case AnnotatedLambda(args, res, tag) =>
           AnnotatedLambda(

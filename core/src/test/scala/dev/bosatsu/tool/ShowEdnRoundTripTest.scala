@@ -97,7 +97,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(expr: TypedExpr[Unit]))
   }
 
-  test("typedExpr EDN round trips a transitive proof and rejects forms without one") {
+  test("typedExpr EDN round trips a transitive proof and an annotation without a proof") {
     import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same, Trans}
 
     val a = Type.Var.Bound("a")
@@ -112,14 +112,13 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     assert(rendered.contains("(trans "), rendered)
     assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(expr: TypedExpr[Unit]))
 
-    // the forms written before every annotation had a proof
+    // an annotation with no recorded proof, and the older forms of one
+    val unrecorded: TypedExpr[Unit] = TypedExpr.Annotation(term, hidden, TypedExpr.SubtypeEvidence.Unrecorded)
     val local = ShowEdn.typedExprCodec.render(term, 120)
     val tpe = ShowEdn.typeCodec.render(hidden, 120)
+    assertEquals(ShowEdn.typedExprCodec.render(unrecorded, 120), s"(widen $tpe $local)")
     List(s"(widen $tpe $local)", s"(ann $tpe $local)", s"(instantiate $tpe (qe) $local)").foreach { old =>
-      ShowEdn.typedExprCodec.parse(old) match {
-        case Left(err) => assert(err.contains("has no subtype proof"), err)
-        case Right(te) => fail(s"expected $old to be rejected, got: ${te.reprString}")
-      }
+      assertEquals(ShowEdn.typedExprCodec.parse(old), Right(unrecorded), old)
     }
   }
 

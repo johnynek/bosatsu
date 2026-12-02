@@ -2557,7 +2557,7 @@ h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1
         case TypedExpr.Annotation(
               lam: TypedExpr.AnnotatedLambda[?],
               target: Type.Exists,
-              TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
             ) =>
           ws.toList == List(Type.top) &&
             proof.validate(env, lam.getType, target, Map.empty).isRight
@@ -3195,7 +3195,7 @@ main = g(1)
         |""".stripMargin
     ) { (env, lets) =>
       lets.last._3 match {
-        case TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(proof)) =>
+        case TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence.Proved(proof)) =>
           assertEquals(proof.validate(env, term.getType, tpe, Map.empty), Right(()))
         case other =>
           fail(s"expected a certified annotation, got ${other.reprString}")
@@ -3339,7 +3339,7 @@ main = g(1)
               NonEmptyList(TypedExpr.Annotation(
                 inner,
                 target,
-                TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsLeft(_, _))
+                TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsLeft(_, _))
               ), Nil),
               _,
               _
@@ -3362,7 +3362,7 @@ main = g(1)
         case TypedExpr.Annotation(
               inner,
               target,
-              TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
             ) =>
           assertEquals(ws, NonEmptyList.one(Type.IntType: Type))
           assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
@@ -3389,7 +3389,7 @@ main = g(1)
           case TypedExpr.Annotation(
                 _,
                 _,
-                TypedExpr.SubtypeEvidence(SubtypeProof.Derivation.ExistsRight(ws, _))
+                TypedExpr.SubtypeEvidence.Proved(SubtypeProof.Derivation.ExistsRight(ws, _))
               ) =>
             witnesses ++= ws.toList.filter(t => Type.freeTyVars(t :: Nil).isEmpty)
           case _ => ()

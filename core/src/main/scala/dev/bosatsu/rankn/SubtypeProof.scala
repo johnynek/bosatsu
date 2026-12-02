@@ -1,7 +1,7 @@
 package dev.bosatsu.rankn
 
 import cats.{Applicative, Eval, Hash, Id, Monad}
-import cats.data.{Chain, Const, NonEmptyList}
+import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{Kind, Variance}
 import scala.util.hashing.MurmurHash3
@@ -244,10 +244,44 @@ object SubtypeProof {
   ): F[SubtypeProof] =
     transform(proof, Set.empty[Type.Var.Bound])(fn, (names, scope) => (names, scope ++ names.iterator))
 
+  /** Each witness type with the names the proof binds around it, in the
+    * order traverseWitnesses visits them. Type traversals of a tree call
+    * this for every annotation, so it reads the proof without rebuilding it.
+    */
   def witnesses(proof: SubtypeProof): Iterator[(Type, Set[Type.Var.Bound])] = {
-    type Collected[A] = Const[Chain[(Type, Set[Type.Var.Bound])], A]
-    traverseWitnesses[Collected](proof)((tpe, scope) => Const(Chain.one((tpe, scope))))
-      .getConst.iterator
+    import Derivation._
+    type Scope = Set[Type.Var.Bound]
+    type Found = List[(Type, Scope)]
+
+    @annotation.tailrec
+    def loop(todo: List[(SubtypeProof, Scope)], found: Found): Found =
+      todo match {
+        case Nil                => found.reverse
+        case (p, scope) :: rest =>
+          p match {
+            case Same               => loop(rest, found)
+            case Apply(prefix, arg) =>
+              val children = arg match {
+                case Argument.Co(child)         => (child, scope) :: rest
+                case Argument.Contra(child)     => (child, scope) :: rest
+                case Argument.Invariant(lr, rl) => (lr, scope) :: (rl, scope) :: rest
+                case Argument.Phantom           => rest
+              }
+              loop((prefix, scope) :: children, found)
+            case ForallLeft(types, child) =>
+              loop((child, scope) :: rest, types.foldLeft(found)((acc, t) => (t, scope) :: acc))
+            case ExistsRight(types, child) =>
+              loop((child, scope) :: rest, types.foldLeft(found)((acc, t) => (t, scope) :: acc))
+            case ForallRight(names, child) => loop((child, scope ++ names.iterator) :: rest, found)
+            case ExistsLeft(names, child)  => loop((child, scope ++ names.iterator) :: rest, found)
+            case LiftForall(_, child)      => loop((child, scope) :: rest, found)
+            case Rebase(source, child)     => loop((child, scope) :: rest, (source, scope) :: found)
+            case Trans(middle, first, second) =>
+              loop((first, scope) :: (second, scope) :: rest, (middle, scope) :: found)
+          }
+      }
+
+    loop((proof, Set.empty) :: Nil, Nil).iterator
   }
 
   def substituteWitnesses(

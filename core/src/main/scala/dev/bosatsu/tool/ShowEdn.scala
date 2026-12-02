@@ -654,9 +654,11 @@ object ShowEdn {
         EList(
           List(sym("generic"), encodeQuant(quant), encodeTypedExpr(in, quotePackageNames))
         )
-      case TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence(proof)) =>
+      case TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Proved(proof)) =>
         EList(List(sym("certify"), encodeType(coerce), encodeSubtypeProof(proof),
           encodeTypedExpr(term, quotePackageNames)))
+      case TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded) =>
+        EList(List(sym("widen"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames)))
       case TypedExpr.AnnotatedLambda(args, expr, ()) =>
         EList(
           List(
@@ -801,10 +803,15 @@ object ShowEdn {
           .mapN { (coerce, proof, term) =>
             TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence(proof))
           }
-      case EList(ESymbol(form @ ("widen" | "instantiate" | "ann")) :: _) =>
-        // Older forms of an annotation have no subtype proof, and nothing
-        // here can derive one: that needs the type environment of the package.
-        err(s"$form has no subtype proof, expected certify: ${rendered(edn)}")
+      case EList(ESymbol("widen" | "ann") :: typeEdn :: termEdn :: Nil) =>
+        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN { (coerce, term) =>
+          TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded)
+        }
+      case EList(ESymbol("instantiate") :: typeEdn :: _ :: termEdn :: Nil) =>
+        // an older form whose evidence was not a proof
+        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN { (coerce, term) =>
+          TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded)
+        }
       case EList(ESymbol("lambda") :: argsEdn :: bodyEdn :: Nil) =>
         for {
           argsRaw <- asVector(argsEdn)

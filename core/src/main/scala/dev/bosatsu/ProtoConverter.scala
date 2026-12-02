@@ -6,7 +6,7 @@ import cats.data.{NonEmptyList, ReaderT}
 import cats.parse.{Parser => P}
 //import cats.effect.IO
 import dev.bosatsu.graph.Memoize
-import dev.bosatsu.rankn.{ConstructorParam, DefinedType, Infer, SubtypeProof, Type, TypeAlias, TypeEnv}
+import dev.bosatsu.rankn.{ConstructorParam, DefinedType, SubtypeProof, Type, TypeAlias, TypeEnv}
 import dev.bosatsu.tool.CliException
 import scala.util.{Failure, Success, Try}
 import scala.reflect.ClassTag
@@ -664,32 +664,11 @@ object ProtoConverter {
       case Declaration.MatchKind.Loop  => proto.MatchKind.Loop
     }
 
-  /** Every annotation in the table has to carry its subtype proof. */
-  private[bosatsu] def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
-    decodeExprs(exprs) { (term, target) =>
-      Failure(new Exception(
-        show"annotation has no subtype proof: ${term.getType} <: $target"
-      ))
-    }
-
-  /** Packages written before subtype proofs were stored have annotations
-    * without one. The proof needs the binders in scope at the annotation
-    * and the types of the package's dependencies, and the expression table
-    * is decoded bottom up before either is known. So this table holds such
-    * an annotation with Same in place of its proof, which is not a valid
-    * tree. It is private so that the only caller is the package decoder,
-    * which passes every let it reads from this table through
-    * Infer.certifyTypeConnections(_, legacy = true). That derives the proof
-    * of every annotation again, or fails the package.
+  /** An annotation written without a proof is read as it is, with its
+    * evidence unrecorded. Finding the proof needs inference, and only
+    * TypeValidator wants it, so reading a package never pays for that.
     */
-  private def buildLegacyExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
-    decodeExprs(exprs) { (term, target) =>
-      Success(TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.same))
-    }
-
-  private def decodeExprs(exprs: Seq[proto.TypedExpr])(
-      withoutProof: (TypedExpr[Region], Type) => Try[TypedExpr[Region]]
-  ): DTab[Array[TypedExpr[Region]]] =
+  private[bosatsu] def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
     ReaderT[Try, DecodeState, Array[TypedExpr[Region]]] { ds =>
       def expressionFromProto(
           ex: proto.TypedExpr,
@@ -741,7 +720,8 @@ object ProtoConverter {
                 (exprOf(ann.expr), typeOf(ann.typeOf), decodeProof(typeOf, str)(proof))
                   .mapN((term, tpe, p) => TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(p)))
               case None        =>
-                (exprOf(ann.expr), typeOf(ann.typeOf)).flatMapN(withoutProof)
+                (exprOf(ann.expr), typeOf(ann.typeOf))
+                  .mapN(TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded))
             }
           case Value.LambdaExpr(proto.LambdaExpr(varsName, varsTpe, expr, _)) =>
             (
@@ -1249,13 +1229,13 @@ object ProtoConverter {
               (
                 recurse(termA),
                 typeToProto(tpe),
-                encodeProof(qev.proof)
+                qev.proofOption.traverse(encodeProof)
               ).flatMapN { (term, tpe, proof) =>
                   val ex = proto.AnnotationExpr(
                     expr = term,
                     typeOf = tpe,
                     quantifierEvidence = None,
-                    subtypeProof = Some(proof)
+                    subtypeProof = proof
                   )
                   writeTypedExpr(a, proto.TypedExpr.Value.AnnotationExpr(ex))
                 }
@@ -2481,12 +2461,6 @@ object ProtoConverter {
                 prog <- buildProgram(packageName, lets, eds)
               } yield Package(packageName, imps, exps, (prog, impMap))
 
-            // A package written before every type connection was explicit,
-            // or one with an annotation that has no proof. Its trees are
-            // only valid once their evidence has been derived below.
-            val legacy = !pack.explicitTypeConnections ||
-              pack.expressions.exists(_.value.annotationExpr.exists(_.subtypeProof.isEmpty))
-
             // build up the decoding state by decoding the tables in order
             val tab1 = Scoped.run(
               Scoped(buildTypes(pack.types))(_.withTypes(_)),
@@ -2497,42 +2471,11 @@ object ProtoConverter {
                 _.withTypeAliases(_)
               ),
               Scoped(buildPatterns(pack.patterns))(_.withPatterns(_)),
-              Scoped(
-                if (legacy) buildLegacyExprs(pack.expressions)
-                else buildExprs(pack.expressions)
-              )(_.withExprs(_))
+              Scoped(buildExprs(pack.expressions))(_.withExprs(_))
             )(tab)
 
             tab1
               .run(DecodeState.init(pack.strings))
-              .flatMap { decoded =>
-                if (!legacy) Success(decoded)
-                else packageDeps(pack).traverse(load).flatMap { deps =>
-                  val env = deps.foldLeft(TypeEnv.empty: TypeEnv[Kind.Arg]) { (acc, dep) =>
-                    acc ++ dep.fold(_._2, _.types)
-                  } ++ decoded.types
-                  val kinds = Type.builtInKinds ++ env.toKindMap
-                  val aliases = env.allTypeAliases.iterator.map(a => a.toTypeConst -> a).toMap
-                  val values: Map[Infer.Name, Type] =
-                    (env.referencedPackages.iterator.flatMap { p =>
-                      env.localValuesOf(p).iterator.map { case (n, t) => ((Some(p), n), t) }
-                    } ++ (deps.collect { case Right(p) => p } :+ decoded).iterator.flatMap { p =>
-                      p.lets.iterator.map { case (n, _, e) => ((Some(p.name), n), e.getType) }
-                    }).toMap
-                  decoded.lets.traverse { case (name, rec, expr) =>
-                    val bindings = if (rec.isRecursive) values.updated((None, name), expr.getType) else values
-                    Infer.certifyTypeConnections(expr, legacy = true).runFully(bindings, env.typeConstructors, kinds, aliases) match {
-                      case Right(term) => Success((name, rec, term))
-                      case Left(err) => Failure(new Exception(
-                        s"cannot reconstruct subtype proof in ${decoded.name.asString}::${name.sourceCodeRepr}: $err"
-                      ))
-                    }
-                  }.map { lets =>
-                    val (program, imports) = decoded.program
-                    decoded.copy(program = (program.copy(lets = lets), imports))
-                  }
-                }
-              }
               .flatMap(decoded =>
                 checkInt64Intrinsics(decoded, Int64Intrinsics.checkPackage(decoded))
               )

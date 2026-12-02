@@ -5314,7 +5314,7 @@ x = Foo
           loop(expr) -- quant.vars.iterator.map(_._1)
         case TypedExpr.Annotation(of, tpe, qev) =>
           // a proof binder is in scope only in the witnesses under it
-          val witnessed = SubtypeProof.witnesses(qev.proof).flatMap { case (t, scope) =>
+          val witnessed = qev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_)).flatMap { case (t, scope) =>
             Type.freeTyVars(t :: Nil).filter {
               case b: Type.Var.Bound => !scope(b)
               case _                 => true
@@ -6678,8 +6678,7 @@ def make(y: Int):
           (
             traverse(of)(fn),
             fn(tpe),
-            SubtypeProof.traverseWitnesses(qev.proof)((t, _) => fn(t))
-              .map(TypedExpr.SubtypeEvidence(_))
+            qev.traverseProof(SubtypeProof.traverseWitnesses(_)((t, _) => fn(t)))
           ).mapN(TypedExpr.Annotation(_, _, _))
         case lam @ TypedExpr.AnnotatedLambda(args, res, tag) =>
           val a1 = args.traverse { case (n, t) => fn(t).map(n -> _) }
@@ -7448,7 +7447,7 @@ def make(y: Int):
       case TypedExpr.Annotation(
             TypedExpr.Local(_, localTpe, _),
             coerce,
-            TypedExpr.SubtypeEvidence(proof1)
+            TypedExpr.SubtypeEvidence.Proved(proof1)
           ) =>
         assertEquals(localTpe, Type.IntType)
         assertEquals(coerce, Type.StrType)
@@ -7691,7 +7690,7 @@ def make(y: Int):
       ),
       TypedExpr.Local(Identifier.Name("x"), fromBody, ())
     )
-    val evidence = TypedExpr.SubtypeEvidence(
+    val evidence = TypedExpr.SubtypeEvidence.Proved(
       ForallLeft(NonEmptyList.of(Type.IntType, Type.StrType), Same)
     )
     assertEquals(evidence.proof.validate(TypeEnv.empty, gen.getType, target, Map.empty), Right(()))
@@ -7717,7 +7716,7 @@ def make(y: Int):
       ),
       TypedExpr.Local(Identifier.Name("x"), fromBody, ())
     )
-    val evidence = TypedExpr.SubtypeEvidence(
+    val evidence = TypedExpr.SubtypeEvidence.Proved(
       ForallLeft(NonEmptyList.of(Type.TyVar(b), Type.IntType), Same)
     )
     assertEquals(
@@ -7743,7 +7742,7 @@ def make(y: Int):
       case rho: Type.Rho => rho
       case other         => fail(s"expected a rho, got: $other")
     }
-    val evidence = TypedExpr.SubtypeEvidence(
+    val evidence = TypedExpr.SubtypeEvidence.Proved(
       ForallLeft(NonEmptyList.one(Type.IntType), ExistsRight(NonEmptyList.one(Type.IntType), Same))
     )
     assertEquals(evidence.proof.validate(TypeEnv.empty, gen.getType, hidden, Map.empty), Right(()))
@@ -7776,7 +7775,7 @@ def make(y: Int):
     assert(!scope.contains(a))
 
     args.head match {
-      case TypedExpr.Annotation(inner, target, TypedExpr.SubtypeEvidence(proof)) =>
+      case TypedExpr.Annotation(inner, target, TypedExpr.SubtypeEvidence.Proved(proof)) =>
         assertEquals(proof.validate(TypeEnv.empty, inner.getType, target, scope), Right(()))
       case other => fail(s"expected proof of instantiation, got ${other.reprString}")
     }

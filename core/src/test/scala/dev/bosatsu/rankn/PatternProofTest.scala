@@ -10,7 +10,7 @@ class PatternProofTest extends munit.FunSuite {
 
   private val env = PackageMap.predefCompiled.types
   private val checker = new SubtypeProof.Checker(env)
-  private val search = new PatternProof.Search(env)
+  private val search = new ProofSearch(env)
   private val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
 
   private val tuple2: (PackageName, Constructor) = (PackageName.PredefName, Constructor("Tuple2"))
@@ -29,7 +29,7 @@ class PatternProofTest extends munit.FunSuite {
 
   // what a branch learns from a proof that the search found and the checker accepts
   private def opened(from: Type, to: Type): Option[PatternProof.Opened] =
-    search.find(from, to, Map.empty).map { proof =>
+    search.pattern(from, to, Map.empty).map { proof =>
       proof.validate(checker, from, to, Map.empty, expand) match {
         case Right(o)  => o
         case Left(err) => fail(s"the search found a proof the checker rejects: $err")
@@ -89,11 +89,11 @@ class PatternProofTest extends munit.FunSuite {
   }
 
   test("the search finds nothing for an annotation the scrutinee cannot be used at") {
-    assertEquals(search.find(Type.IntType, Type.StrType, Map.empty).map(_.slots), None)
+    assertEquals(search.pattern(Type.IntType, Type.StrType, Map.empty).map(_.slots), None)
     // one hidden type cannot be two names
     val packed = exists("a", pair(v("a"), v("a")))
-    assertEquals(search.find(packed, pair(v("h"), v("k")), Map.empty).map(_.slots), None)
+    assertEquals(search.pattern(packed, pair(v("h"), v("k")), Map.empty).map(_.slots), None)
     // nor a type the branch already knows
-    assertEquals(search.find(packed, pair(Type.IntType, Type.IntType), Map.empty).map(_.slots), None)
+    assertEquals(search.pattern(packed, pair(Type.IntType, Type.IntType), Map.empty).map(_.slots), None)
   }
 }

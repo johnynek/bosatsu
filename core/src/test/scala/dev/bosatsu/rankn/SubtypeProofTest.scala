@@ -1,6 +1,6 @@
 package dev.bosatsu.rankn
 
-import cats.data.NonEmptyList
+import cats.data.{Chain, NonEmptyList, Writer}
 import dev.bosatsu.{Kind, Variance}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -54,6 +54,18 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
   property("a proof round-trips through its prefix steps") {
     forAll(genProof(5)) { proof =>
       assertEquals(fromSteps(steps(proof).toList), Right(proof))
+    }
+  }
+
+  property("witnesses lists what traverseWitnesses visits, in the same order and scopes") {
+    forAll(genProof(5)) { proof =>
+      val visited = SubtypeProof
+        .traverseWitnesses[[x] =>> Writer[Chain[(Type, Set[Type.Var.Bound])], x]](proof) { (tpe, scope) =>
+          Writer(Chain.one((tpe, scope)), tpe)
+        }
+        .written
+        .toList
+      assertEquals(SubtypeProof.witnesses(proof).toList, visited)
     }
   }
 

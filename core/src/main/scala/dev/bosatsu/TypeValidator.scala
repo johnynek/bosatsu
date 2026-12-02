@@ -195,7 +195,7 @@ object TypeValidator {
       escaping: => Packable,
       knownSlots: => Map[Type.Var.Bound, Type.Var.Bound],
       path: TypeValidation.Path
-  )(using checker: SubtypeProof.Checker, search: PatternProof.Search): TypeValidation[(Map[Identifier.Bindable, Type], Map[Type.Var.Bound, Kind])] = {
+  )(using checker: SubtypeProof.Checker, search: ProofSearch): TypeValidation[(Map[Identifier.Bindable, Type], Map[Type.Var.Bound, Kind])] = {
     type Bindings = Map[Identifier.Bindable, Type]
     type Matched = (Bindings, List[Unpack])
     val normalizeType = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
@@ -332,7 +332,7 @@ object TypeValidator {
           // two types, then check it like any stored certificate.
           val proof =
             if (same(expectedType, annType, checker.kindIn(kinds), env)) Right(PatternProof.Opened.empty)
-            else search.find(expectedType, annType, kinds) match {
+            else search.pattern(expectedType, annType, kinds) match {
               case Some(p) => p.validate(checker, expectedType, annType, kinds, normalizeType)
               case None    => Left("no pattern proof found")
             }
@@ -458,7 +458,7 @@ object TypeValidator {
       packable: Packable,
       boundKinds: Map[Type.Var.Bound, Kind],
       path: TypeValidation.Path
-  )(using SubtypeProof.Checker, PatternProof.Search): TypeValidation[Unit] =
+  )(using SubtypeProof.Checker, ProofSearch): TypeValidation[Unit] =
     validateTypeConnectionsStep(
       te, locals, globals, env, loopStack, packable, boundKinds, path
     ).value
@@ -478,7 +478,7 @@ object TypeValidator {
       packable: Packable,
       boundKinds: Map[Type.Var.Bound, Kind],
       path: TypeValidation.Path
-  )(using checker: SubtypeProof.Checker, search: PatternProof.Search): Eval[TypeValidation[Unit]] = Eval.defer {
+  )(using checker: SubtypeProof.Checker, search: ProofSearch): Eval[TypeValidation[Unit]] = Eval.defer {
     lazy val kindOf = checker.kindIn(boundKinds)
 
     def connected(a: Type, b: Type, at: TypeValidation.Path, message: => String): TypeValidation[Unit] =
@@ -553,15 +553,22 @@ object TypeValidator {
         ).map(quantCheck *> _)
 
       case TypedExpr.Annotation(term, tpe, evidence) =>
-        val evidenceCheck =
-          checker.validate(evidence.proof, term.getType, tpe, boundKinds) match {
-            case Right(()) => typeValidationPass
-            case Left(failure) =>
-              typeValidationFail(
-                path,
-                s"invalid annotation proof: ${failure.detail} (${failure.left.show} <: ${failure.right.show})"
-              )
-          }
+        // A recorded proof is replayed as it is. Where none is recorded,
+        // find one again from the two types and replay that.
+        val proof = evidence.proofOption.orElse(search.subtype(term.getType, tpe, boundKinds))
+        val evidenceCheck = proof match {
+          case None =>
+            typeValidationFail(path, s"no annotation proof found: ${term.getType.show} <: ${tpe.show}")
+          case Some(p) =>
+            checker.validate(p, term.getType, tpe, boundKinds) match {
+              case Right(()) => typeValidationPass
+              case Left(failure) =>
+                typeValidationFail(
+                  path,
+                  s"invalid annotation proof: ${failure.detail} (${failure.left.show} <: ${failure.right.show})"
+                )
+            }
+        }
         child(term, path / "annotation").map(evidenceCheck *> _)
 
       case TypedExpr.AnnotatedLambda(args, body, _) =>
@@ -839,10 +846,10 @@ object TypeValidator {
   ): TypeValidation[Unit] = {
     val localNames = lets.iterator.map { case (n, _, te) => (n, te.getType) }.toMap
     val proofs = new SubtypeProof.Checker(fullTypeEnv)
-    val patterns = new PatternProof.Search(fullTypeEnv)
+    val patterns = new ProofSearch(fullTypeEnv)
     lets.map { case (name, _, te) =>
       given SubtypeProof.Checker = proofs
-      given PatternProof.Search = patterns
+      given ProofSearch = patterns
       val path = Chain.one(stage) / pack.asString / name.sourceCodeRepr
       (
         validateTypedExprInvariants(te, path) ::
@@ -908,7 +915,7 @@ object TypeValidator {
       }.toMap
 
     given SubtypeProof.Checker = new SubtypeProof.Checker(env)
-    given PatternProof.Search = new PatternProof.Search(env)
+    given ProofSearch = new ProofSearch(env)
     val path = Chain.one("typed-expr")
     (
       validateTypedExprInvariants(te, path) ::

@@ -13,8 +13,10 @@ import dev.bosatsu.{
 }
 import HasRegion.region
 
-/** Elaborate the connections in a zonked term. Old protobuf trees use the same
-  * producer after their lexical scopes and dependencies are available.
+/** Elaborate the connections in a zonked term. In legacy mode this also
+  * brings a tree written by an older compiler up to date. Reading a package
+  * never does that: it would cost a search for every annotation, so it is a
+  * step for a caller that wants to validate such a tree.
   */
 private[rankn] object TypedTreeEvidence {
   type Scope = Map[Type.Var.Bound, Kind]
@@ -269,10 +271,10 @@ private[rankn] object TypedTreeEvidence {
         case ann @ Annotation(in, to, _) =>
           child(in).flatMap { term =>
             // Inference proves every annotation where it builds it. A
-            // legacy tree was decoded from a package written before proofs
+            // legacy tree was read from a package written before proofs
             // were stored, so none of its evidence is trusted: every
-            // annotation gets a proof derived here, or decoding fails.
-            if (legacy) {
+            // annotation gets a proof derived here, or the tree is rejected.
+            if (legacy || (ann.evidence == SubtypeEvidence.Unrecorded)) {
               val at = region(term.tag)
               Infer
                 .subtypeProof(term.getType, to, scope, at, at)

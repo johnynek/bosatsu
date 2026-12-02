@@ -4,7 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.Eq
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, SubtypeProof, Type, TypeEnv}
+import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, Infer, SubtypeProof, Type, TypeEnv}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import scala.util.{Failure, Success, Try}
@@ -290,20 +290,33 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       decoded.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
     }
 
-    // a table of expressions cannot hold an annotation without its proof
-    val unproved = Try(read(annotation.clearSubtypeProof))
-    assert(unproved.failed.get.getMessage.contains("annotation has no subtype proof"), unproved.toString)
+    // an annotation written without a proof is read as it is
+    assertEquals(read(annotation.clearSubtypeProof),
+      TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.Unrecorded))
 
     val decoded = read(annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence())))
     assertEquals(decoded, expr)
     decoded match {
-      case TypedExpr.Annotation(inner, target, TypedExpr.SubtypeEvidence(certificate)) =>
+      case TypedExpr.Annotation(inner, target, TypedExpr.SubtypeEvidence.Proved(certificate)) =>
         assertEquals(certificate.validate(TypeEnv.empty, inner.getType, target, Map.empty), Right(()))
       case other => fail(s"expected a certified annotation, got $other")
     }
   }
 
-  test("legacy bare applications acquire checkable witnesses under a checked pattern annotation") {
+  // A package written before subtype proofs were stored has none on its
+  // annotations. The encoder writes the proofs it has, so remove them on the
+  // wire.
+  private def withoutProofs(pack: proto.Package): proto.Package =
+    pack.copy(expressions = pack.expressions.map { e =>
+      e.value.annotationExpr.fold(e)(ann => e.withAnnotationExpr(ann.clearSubtypeProof))
+    })
+
+  // Reading an old package leaves its trees as they were written. This
+  // brings one up to date: every widening explicit, each with its proof.
+  private def certifyLegacy(expr: TypedExpr[Region]): Either[Infer.Error, TypedExpr[Region]] =
+    Infer.certifyTypeConnections(expr, legacy = true).runFully(Map.empty, Map.empty, Type.builtInKinds, Map.empty)
+
+  test("a legacy tree with bare applications is read as written and can then be certified") {
     val base = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = base.program
     val a = Type.Var.Bound("a")
@@ -326,28 +339,24 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       .map(_._2.head.lets.head._3)
     def check(e: TypedExpr[Region]) = TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
     val bare = tree(arrow(Type.IntType), one)
-    // the pattern needs no stored proof, but the call still does
+    // the pattern needs no stored proof, but the call needs a widening
     val rawErrors = check(bare).toString
     assert(rawErrors.contains("application type mismatch"), rawErrors)
     assert(!rawErrors.contains("pattern"), rawErrors)
-    val migrated = decode(encode(bare).copy(explicitTypeConnections = false)).get
+    // reading does not repair the tree
+    val read = decode(encode(bare).copy(explicitTypeConnections = false)).get
+    assertEquals(read, bare)
+    val migrated = certifyLegacy(read).fold(err => fail(err.toString), identity)
     assert(check(migrated).isValid, check(migrated).toString)
     val wire = encode(migrated)
     assert(wire.expressions.exists(_.value.annotationExpr.exists(_.subtypeProof.isDefined)))
     assertEquals(decode(wire).get, migrated)
     val badArg = TypedExpr.Literal(Lit.Str("s"), Type.StrType, Region.empty)
-    assert(decode(encode(tree(arrow(Type.IntType), badArg)).copy(explicitTypeConnections = false)).isFailure)
-    assert(decode(encode(tree(Type.IntType, one)).copy(explicitTypeConnections = false)).isFailure)
+    assert(certifyLegacy(tree(arrow(Type.IntType), badArg)).isLeft)
+    assert(certifyLegacy(tree(Type.IntType, one)).isLeft)
   }
 
-  // A package written before subtype proofs were stored has none on its
-  // annotations. The encoder always writes one, so remove them on the wire.
-  private def withoutProofs(pack: proto.Package): proto.Package =
-    pack.copy(expressions = pack.expressions.map { e =>
-      e.value.annotationExpr.fold(e)(ann => e.withAnnotationExpr(ann.clearSubtypeProof))
-    })
-
-  test("decoding a legacy annotation reconstructs its proof in scope or fails the package") {
+  test("an annotation read without a proof is unrecorded, and validation finds the proof or rejects it") {
     val pack = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = pack.program
     val a = Type.Var.Bound("a")
@@ -363,21 +372,26 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
           TypedExpr.Annotation(local, tpe, TypedExpr.SubtypeEvidence.same), Region.empty))
       val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
       val source = pack.copy(program = (program.copy(lets = lets), imports))
-      ProtoConverter.packageToProto(source).flatMap(p => ProtoConverter.packagesFromProto(Nil, withoutProofs(p) :: Nil))
+      ProtoConverter.packageToProto(source)
+        .flatMap(p => ProtoConverter.packagesFromProto(Nil, withoutProofs(p) :: Nil)).get._2.head
     }
+    def check(p: Package.Typed[Region]) = TestUtils.validateTypes(p.lets.head._3, Map.empty, TypeEnv.empty)
 
-    val upgraded = decode(target).get._2.head
-    assert(TypedExpr.existsIn(upgraded.lets.head._3) {
-      case TypedExpr.Annotation(term, to, TypedExpr.SubtypeEvidence(proof)) =>
-        proof.validate(TypeEnv.empty, term.getType, to, scope.toList.toMap).isRight
+    val read = decode(target)
+    assert(TypedExpr.existsIn(read.lets.head._3) {
+      case TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded) => true
       case _ => false
     })
-    val annotations = ProtoConverter.packageToProto(upgraded).get.expressions.flatMap(_.value.annotationExpr)
-    assert(annotations.nonEmpty && annotations.forall(_.subtypeProof.nonEmpty))
-    assert(decode(Type.StrType).failed.get.getMessage.contains("cannot reconstruct subtype proof"))
+    assert(check(read).isValid, check(read).toString)
+    // nothing is derived on the way back out either
+    val annotations = ProtoConverter.packageToProto(read).get.expressions.flatMap(_.value.annotationExpr)
+    assert(annotations.nonEmpty && annotations.forall(_.subtypeProof.isEmpty))
+    // F[Int] is not a String: the package still reads, and validation rejects it
+    val wrong = check(decode(Type.StrType)).toString
+    assert(wrong.contains("no annotation proof found"), wrong)
   }
 
-  test("legacy annotations restore universal result binders and existential packing") {
+  test("certifying a legacy tree restores universal result binders and existential packing") {
     val pack = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = pack.program
     val a = Type.Var.Bound("a")
@@ -394,12 +408,13 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old),
       (Identifier.Name("packed"), RecursionKind.NonRecursive, oldPack))
     val source = pack.copy(program = (program.copy(lets = lets), imports))
-    val upgraded = ProtoConverter.packageToProto(source)
+    val read = ProtoConverter.packageToProto(source)
       .flatMap(p => ProtoConverter.packagesFromProto(Nil, withoutProofs(p) :: Nil)).get._2.head.lets.map(_._3)
     val known: Map[TypedExpr.Name[Region], Type] = Map(nil -> allLists)
-    upgraded.foreach { expr =>
-      assert(expr.freeTyVars.isEmpty, expr.reprString)
-      val checked = TypeValidator.validateTypes(expr, known, TypeEnv.empty)
+    read.foreach { expr =>
+      val upgraded = certifyLegacy(expr).fold(err => fail(err.toString), identity)
+      assert(upgraded.freeTyVars.isEmpty, upgraded.reprString)
+      val checked = TypeValidator.validateTypes(upgraded, known, TypeEnv.empty)
       assert(checked.isValid, checked.toString)
     }
   }

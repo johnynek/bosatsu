@@ -628,7 +628,7 @@ object TypedExprNormalization {
     def rebase(actual: Type, proved: Type, evidence: SubtypeEvidence): Option[SubtypeEvidence] =
       if (actual == proved) Some(evidence)
       else if (SubtypeProof.prenexEquivalent(actual, proved, kindOf, typeEnv.normalizeAliasHead))
-        Some(SubtypeEvidence(SubtypeProof.Derivation.Rebase(proved, evidence.proof)))
+        Some(evidence.mapProof(SubtypeProof.Derivation.Rebase(proved, _)))
       else None
 
     def coerces(scrutinee: Type, pat: Pattern[(PackageName, Constructor), Type]): Boolean =
@@ -1926,9 +1926,11 @@ object TypedExprNormalization {
                 // Two widenings in a row are one widening, by transitivity.
                 Some(
                   if (inner.getType.sameAs(tpe)) inner
-                  else Annotation(inner, tpe, SubtypeEvidence(
-                    SubtypeProof.Derivation.Trans(middle, first.proof, ev1.proof)
-                  ))
+                  else Annotation(inner, tpe, (first, ev1) match {
+                    case (SubtypeEvidence.Proved(p1), SubtypeEvidence.Proved(p2)) =>
+                      SubtypeEvidence(SubtypeProof.Derivation.Trans(middle, p1, p2))
+                    case _ => SubtypeEvidence.Unrecorded
+                  })
                 )
               case _ =>
                 Option.when(!(normalized eq term))(Annotation(normalized, tpe, ev1))

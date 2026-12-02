@@ -12,7 +12,8 @@ import dev.bosatsu.{Identifier, Kind, PackageName, Pattern, PredefNames, Region}
   * scrutinee.
   *
   * A tree never stores one. PatternProof.derive finds it from the two types
-  * whenever it is needed, and the result is replayed like any certificate.
+  * whenever it is needed (see ProofSearch), and the result is replayed like
+  * any certificate.
   */
 final class PatternProof private (val slots: List[Type], val proof: SubtypeProof) {
   def validate(
@@ -184,22 +185,6 @@ object PatternProof {
         }
     }
     loop((scrutinee, pattern) :: Nil)
-  }
-
-  /** Finds pattern proofs outside inference, for a tree whose types are
-    * already fixed. A proof found here is a candidate: the caller replays it
-    * with a SubtypeProof.Checker, so nothing rests on this search being right.
-    */
-  final class Search(env: TypeEnv[Kind.Arg]) {
-    private lazy val kinds = Type.builtInKinds ++ env.toKindMap
-    private lazy val aliases = env.allTypeAliases.iterator.map(a => a.toTypeConst -> a).toMap
-    private val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
-    private val nowhere = Region(0, 0)
-
-    def find(from: Type, to: Type, scope: Scope): Option[PatternProof] =
-      derive(from, to, scope, expand, nowhere)
-        .runFully(Map.empty, env.typeConstructors, kinds, aliases)
-        .toOption
   }
 
   /** All projections of a polymorphic package instantiate its universals
