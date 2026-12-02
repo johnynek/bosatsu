@@ -654,9 +654,9 @@ object TypedExpr {
     * of the type it widens to.
     *
     * Inference records the proof it found, and TypeValidator replays it. A
-    * tree read from a file that stores no proof has Unrecorded evidence:
-    * finding the proof again takes a search, which only TypeValidator needs,
-    * so nothing pays for it when the tree is read.
+    * proof stays in memory: no file stores one, so a tree that has been
+    * written and read has Unrecorded evidence. Finding the proof again takes
+    * a search, which only TypeValidator needs, so nothing else pays for it.
     */
   sealed abstract class SubtypeEvidence derives CanEqual {
     def proofOption: Option[SubtypeProof] =

@@ -34,6 +34,24 @@ object TypeValidator {
 
   private case class LoopContext(argTypes: List[Type], recurType: Type)
 
+  /** How an annotation has to justify its widening.
+    *
+    * A tree that inference or a rewrite has just built records a proof on
+    * every annotation. Checking it with Recorded replays those proofs and
+    * searches for none, and an annotation without a proof is an error: some
+    * step dropped it.
+    *
+    * A tree read from a package has no proofs, since a package stores none.
+    * Checking it with Searched finds each one again from the two types and
+    * replays what it finds.
+    *
+    * A pattern never records its proof, so that one is searched for either
+    * way.
+    */
+  enum Evidence derives CanEqual {
+    case Recorded, Searched
+  }
+
   private val typeValidationPass: TypeValidation[Unit] =
     TypeValidation.pass
 
@@ -182,7 +200,7 @@ object TypeValidator {
     * existentials. A field annotation opens some of those slots. The tree
     * does not say which: `search` finds the slots and the proof again from
     * the field's type and the annotation, and the proof is then checked like
-    * a stored one. The slots have names distinct from everything above
+    * a recorded one. The slots have names distinct from everything above
     * them, and `pending` maps each one still to be unpacked to the hidden
     * type it stands for.
     */
@@ -328,8 +346,8 @@ object TypeValidator {
           }
 
         case Pattern.Annotation(inner, annType: Type) =>
-          // The tree stores no proof for a pattern. Find one again from the
-          // two types, then check it like any stored certificate.
+          // The tree records no proof for a pattern. Find one again from
+          // the two types, then check it like any recorded certificate.
           val proof =
             if (same(expectedType, annType, checker.kindIn(kinds), env)) Right(PatternProof.Opened.empty)
             else search.pattern(expectedType, annType, kinds) match {
@@ -458,7 +476,7 @@ object TypeValidator {
       packable: Packable,
       boundKinds: Map[Type.Var.Bound, Kind],
       path: TypeValidation.Path
-  )(using SubtypeProof.Checker, ProofSearch): TypeValidation[Unit] =
+  )(using SubtypeProof.Checker, ProofSearch, Evidence): TypeValidation[Unit] =
     validateTypeConnectionsStep(
       te, locals, globals, env, loopStack, packable, boundKinds, path
     ).value
@@ -478,7 +496,7 @@ object TypeValidator {
       packable: Packable,
       boundKinds: Map[Type.Var.Bound, Kind],
       path: TypeValidation.Path
-  )(using checker: SubtypeProof.Checker, search: ProofSearch): Eval[TypeValidation[Unit]] = Eval.defer {
+  )(using checker: SubtypeProof.Checker, search: ProofSearch, required: Evidence): Eval[TypeValidation[Unit]] = Eval.defer {
     lazy val kindOf = checker.kindIn(boundKinds)
 
     def connected(a: Type, b: Type, at: TypeValidation.Path, message: => String): TypeValidation[Unit] =
@@ -553,13 +571,18 @@ object TypeValidator {
         ).map(quantCheck *> _)
 
       case TypedExpr.Annotation(term, tpe, evidence) =>
-        // A recorded proof is replayed as it is. Where none is recorded,
-        // find one again from the two types and replay that.
-        val proof = evidence.proofOption.orElse(search.subtype(term.getType, tpe, boundKinds))
+        // A recorded proof is replayed as it is. Where none is recorded and
+        // none has to be, find one again from the two types and replay that.
+        def judgment = s"${term.getType.show} <: ${tpe.show}"
+        val proof = (evidence.proofOption, required) match {
+          case (Some(recorded), _)       => Right(recorded)
+          case (None, Evidence.Recorded) => Left(s"annotation has no recorded proof: $judgment")
+          case (None, Evidence.Searched) =>
+            search.subtype(term.getType, tpe, boundKinds).toRight(s"no annotation proof found: $judgment")
+        }
         val evidenceCheck = proof match {
-          case None =>
-            typeValidationFail(path, s"no annotation proof found: ${term.getType.show} <: ${tpe.show}")
-          case Some(p) =>
+          case Left(message) => typeValidationFail(path, message)
+          case Right(p) =>
             checker.validate(p, term.getType, tpe, boundKinds) match {
               case Right(()) => typeValidationPass
               case Left(failure) =>
@@ -842,7 +865,8 @@ object TypeValidator {
       lets: List[(Identifier.Bindable, RecursionKind, TypedExpr[A])],
       fullTypeEnv: TypeEnv[Kind.Arg],
       globalValues: Map[(PackageName, Identifier), Type],
-      stage: String
+      stage: String,
+      evidence: Evidence
   ): TypeValidation[Unit] = {
     val localNames = lets.iterator.map { case (n, _, te) => (n, te.getType) }.toMap
     val proofs = new SubtypeProof.Checker(fullTypeEnv)
@@ -850,6 +874,7 @@ object TypeValidator {
     lets.map { case (name, _, te) =>
       given SubtypeProof.Checker = proofs
       given ProofSearch = patterns
+      given Evidence = evidence
       val path = Chain.one(stage) / pack.asString / name.sourceCodeRepr
       (
         validateTypedExprInvariants(te, path) ::
@@ -903,7 +928,8 @@ object TypeValidator {
   def validateTypes[A](
       te: TypedExpr[A],
       names: Map[TypedExpr.Name[A], Type],
-      env: TypeEnv[Kind.Arg]
+      env: TypeEnv[Kind.Arg],
+      evidence: Evidence
   ): ValidatedNec[TypeValidationError, Unit] = {
     val localNames =
       names.iterator.collect { case (TypedExpr.Local(n, _, _), t) =>
@@ -916,6 +942,7 @@ object TypeValidator {
 
     given SubtypeProof.Checker = new SubtypeProof.Checker(env)
     given ProofSearch = new ProofSearch(env)
+    given Evidence = evidence
     val path = Chain.one("typed-expr")
     (
       validateTypedExprInvariants(te, path) ::
@@ -934,16 +961,18 @@ object TypeValidator {
 
   def validatePackageMap[A](
       pm: PackageMap.Typed[A],
-      stage: String = "package-map"
+      stage: String,
+      evidence: Evidence
   ): ValidatedNec[TypeValidationError, Unit] = {
     val packs = pm.toMap.values.toList
-    validatePackagesInEnv(packs, packs, stage)
+    validatePackagesInEnv(packs, packs, stage, evidence)
   }
 
   def validatePackagesInEnv[A, B](
       packs: List[Package.Typed[A]],
       envPacks: List[Package.Typed[B]],
-      stage: String
+      stage: String,
+      evidence: Evidence
   ): ValidatedNec[TypeValidationError, Unit] = {
     val envPackageMap = PackageMap.fromIterable(envPacks)
     val fullTypeEnv = allTypeEnvOfPackageMap(envPackageMap)
@@ -953,24 +982,29 @@ object TypeValidator {
       }.toMap
 
     packs.map { pack =>
-      validateLetList(pack.name, pack.lets, fullTypeEnv, globalValues, stage)
+      validateLetList(pack.name, pack.lets, fullTypeEnv, globalValues, stage, evidence)
     }.sequence_
   }
 
   def assertPackageMapTypeConnections[A](
       pm: PackageMap.Typed[A],
-      stage: String
+      stage: String,
+      evidence: Evidence
   ): Unit =
-    assertTypeValidationResult(stage, validatePackageMap(pm, stage))
+    assertTypeValidationResult(stage, validatePackageMap(pm, stage, evidence))
 
+  /** Check the trees of `unoptimized`, which inference has just built, and
+    * check them again after each rewrite. Every annotation has to carry its
+    * proof at every stage, so a rewrite that loses one is reported.
+    */
   def assertRewritePipelineTypeConnections[A: cats.Eq](
       unoptimized: PackageMap.Typed[A]
   ): Unit = {
-    assertPackageMapTypeConnections(unoptimized, "unoptimized")
+    assertPackageMapTypeConnections(unoptimized, "unoptimized", Evidence.Recorded)
     val lowered = lowerPackageMap(unoptimized)
-    assertPackageMapTypeConnections(lowered, "loop/recur lowered")
+    assertPackageMapTypeConnections(lowered, "loop/recur lowered", Evidence.Recorded)
     val normalized = normalizePackageMap(lowered)
-    assertPackageMapTypeConnections(normalized, "typed expr normalization")
+    assertPackageMapTypeConnections(normalized, "typed expr normalization", Evidence.Recorded)
   }
 
   def normalizeWithRewriteValidation(
@@ -986,7 +1020,7 @@ object TypeValidator {
       globalValuesFromTypeEnv(fullTypeEnv) ++ letGlobalValues(pack, unoptimized.lets)
     assertTypeValidationResult(
       "unoptimized",
-      validateLetList(pack, unoptimized.lets, fullTypeEnv, unoptGlobals, "unoptimized")
+      validateLetList(pack, unoptimized.lets, fullTypeEnv, unoptGlobals, "unoptimized", Evidence.Recorded)
     )
 
     val loweredLets = TypedExprLoopRecurLowering.lowerAll(unoptimized.lets)
@@ -999,7 +1033,8 @@ object TypeValidator {
         loweredLets,
         fullTypeEnv,
         loweredGlobals,
-        "loop/recur lowered"
+        "loop/recur lowered",
+        Evidence.Recorded
       )
     )
 
@@ -1014,7 +1049,8 @@ object TypeValidator {
         normalizedLets,
         fullTypeEnv,
         normalizedGlobals,
-        "typed expr normalization"
+        "typed expr normalization",
+        Evidence.Recorded
       )
     )
 

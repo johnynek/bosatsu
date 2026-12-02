@@ -27,6 +27,7 @@ import dev.bosatsu.{
   RecursionKind,
   Referant,
   Region,
+  TestUtils,
   TypeName,
   TypedExpr
 }
@@ -88,16 +89,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
       case Left(err)    => fail(err)
     }
 
-  test("deep certificates round trip through rendered EDN") {
-    import SubtypeProof.Derivation.{Rebase, Same}
-    val proof = (1 to 2000).foldLeft[SubtypeProof](Same)((p, _) => Rebase(Type.IntType, p))
-    val x = TypedExpr.Local(Identifier.Name("x"), Type.IntType, ())
-    val expr = TypedExpr.Annotation(x, Type.IntType, TypedExpr.SubtypeEvidence(proof))
-    val rendered = ShowEdn.typedExprCodec.render(expr, 120)
-    assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(expr: TypedExpr[Unit]))
-  }
-
-  test("typedExpr EDN round trips a transitive proof and an annotation without a proof") {
+  test("typedExpr EDN writes an annotation without its proof and reads the older forms") {
     import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same, Trans}
 
     val a = Type.Var.Bound("a")
@@ -107,33 +99,18 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     val term = TypedExpr.Local(Identifier.Name("x"), poly, ())
     val proof: SubtypeProof = Trans(Type.IntType, ForallLeft(ints, Same), ExistsRight(ints, Same))
     assertEquals(proof.validate(TypeEnv.empty, poly, hidden, Map.empty), Right(()))
-    val expr = TypedExpr.Annotation(term, hidden, TypedExpr.SubtypeEvidence(proof))
-    val rendered = ShowEdn.typedExprCodec.render(expr, 120)
-    assert(rendered.contains("(trans "), rendered)
-    assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(expr: TypedExpr[Unit]))
-
-    // an annotation with no recorded proof, and the older forms of one
+    val proved: TypedExpr[Unit] = TypedExpr.Annotation(term, hidden, TypedExpr.SubtypeEvidence(proof))
     val unrecorded: TypedExpr[Unit] = TypedExpr.Annotation(term, hidden, TypedExpr.SubtypeEvidence.Unrecorded)
+
+    // a proof stays in memory: the rendered tree has the two types only
     val local = ShowEdn.typedExprCodec.render(term, 120)
     val tpe = ShowEdn.typeCodec.render(hidden, 120)
-    assertEquals(ShowEdn.typedExprCodec.render(unrecorded, 120), s"(widen $tpe $local)")
-    List(s"(widen $tpe $local)", s"(ann $tpe $local)", s"(instantiate $tpe (qe) $local)").foreach { old =>
-      assertEquals(ShowEdn.typedExprCodec.parse(old), Right(unrecorded), old)
+    List(proved, unrecorded).foreach { expr =>
+      assertEquals(ShowEdn.typedExprCodec.render(expr, 120), s"(ann $tpe $local)")
     }
-  }
-
-  test("typedExpr EDN round trips a proof with an opening and a witness") {
-    import SubtypeProof.Derivation.{ExistsLeft, ExistsRight, Same}
-
-    val a = Type.Var.Bound("a")
-    val b = Type.Var.Bound("$proof0")
-    val tpe = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
-    val term = TypedExpr.Local(Identifier.Name("x"), tpe, ())
-    val proof = ExistsLeft(NonEmptyList.one(b), ExistsRight(NonEmptyList.one(Type.TyVar(b)), Same))
-    val expr = TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(proof))
-    val rendered = ShowEdn.typedExprCodec.render(expr, 120)
-    val decoded = ShowEdn.typedExprCodec.parse(rendered)
-    assertEquals(decoded, Right(expr))
+    List(s"(ann $tpe $local)", s"(instantiate $tpe (qe) $local)").foreach { written =>
+      assertEquals(ShowEdn.typedExprCodec.parse(written), Right(unrecorded), written)
+    }
   }
 
   test("pattern EDN round trips an annotation that names an existential slot") {
@@ -468,7 +445,8 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
           case Left(err)    =>
             fail(s"failed to parse encoded package ${pack.name.asString}: $err")
         }
-        assertEquals(parsed, pack)
+        // the rendered package has no proofs
+        assertEquals(parsed, TestUtils.unrecordedPackage(pack))
       }
     }
   }

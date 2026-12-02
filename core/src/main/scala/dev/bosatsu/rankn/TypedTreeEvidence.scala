@@ -110,22 +110,29 @@ private[rankn] object TypedTreeEvidence {
         env.normalizeAliasHead
       )
 
+    // Inference has already accepted this tree, and nothing here may reject
+    // a program it accepted. A connection this pass cannot prove is recorded
+    // without a proof, for TypeValidator to report. Only a legacy tree, which
+    // no inference has vouched for, is rejected.
+    def connect(term: Term, to: Type, scope: Scope): Infer[Term] = {
+      val at = region(term.tag)
+      val proof = Infer.subtypeProof(term.getType, to, scope, at, at).map(SubtypeEvidence(_))
+      val evidence =
+        if (legacy) proof
+        else proof.recoverWithReset(_ => pure(SubtypeEvidence.Unrecorded))
+      evidence.map(Annotation(term, to, _))
+    }
+
     def widen(term: Term, to: Type, scope: Scope): Infer[Term] =
       if (eqv(term.getType, to)) pure(term)
-      else {
-        val at = region(term.tag)
-        Infer
-          .subtypeProof(term.getType, to, scope, at, at)
-          .map(p => Annotation(term, to, SubtypeEvidence(p)))
-      }
+      else connect(term, to, scope)
 
     val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
 
     // What a pattern brings into scope for its branch: the types of the
     // names it binds, and the type variables its annotations give to hidden
-    // types. The tree keeps no proof for a pattern. An annotation that
-    // changes the type it annotates must have one all the same, so that the
-    // branch is only accepted when TypeValidator can find it again.
+    // types. The tree keeps no proof for a pattern. Finding the proof here
+    // gives the slots an annotation opens, which the branch needs in scope.
     case class Checked(locals: Bindings, kinds: Scope)
     val nothing = Checked(Map.empty, Map.empty)
     def joined(parts: List[Checked]): Checked =
@@ -271,15 +278,11 @@ private[rankn] object TypedTreeEvidence {
         case ann @ Annotation(in, to, _) =>
           child(in).flatMap { term =>
             // Inference proves every annotation where it builds it. A
-            // legacy tree was read from a package written before proofs
-            // were stored, so none of its evidence is trusted: every
-            // annotation gets a proof derived here, or the tree is rejected.
-            if (legacy || (ann.evidence == SubtypeEvidence.Unrecorded)) {
-              val at = region(term.tag)
-              Infer
-                .subtypeProof(term.getType, to, scope, at, at)
-                .map(p => Annotation(term, to, SubtypeEvidence(p)))
-            } else pure(ann.copy(term = term))
+            // legacy tree was written by a compiler that proved nothing,
+            // so every annotation in it gets a proof derived here, or the
+            // tree is rejected.
+            if (legacy || (ann.evidence == SubtypeEvidence.Unrecorded)) connect(term, to, scope)
+            else pure(ann.copy(term = term))
           }
         case AnnotatedLambda(args, res, tag) =>
           go(res, scope, locals ++ args.toList, loop)
@@ -310,17 +313,7 @@ private[rankn] object TypedTreeEvidence {
                 env.normalizeAliasHead
               )
             ) pure(App(f, as, result, tag))
-            else {
-              val at = region[A](tag)
-              Infer.subtypeProof(f.getType, arrow, scope, at, at).map { proof =>
-                App(
-                  Annotation(f, arrow, SubtypeEvidence(proof)),
-                  as,
-                  result,
-                  tag
-                )
-              }
-            }
+            else connect(f, arrow, scope).map(App(_, as, result, tag))
           }
         case Let(n, rhs, in, rec, tag) =>
           val bound = locals.updated(n, rhs.getType)
@@ -361,14 +354,18 @@ private[rankn] object TypedTreeEvidence {
             case _ => pure(e)
           }
         case m @ Match(arg, branches, tag) =>
+          // None for a pattern this pass cannot type: its branch stays as
+          // inference built it
+          def typed(p: Pat, tpe: Type, k: Scope, at: Region): Infer[Option[Checked]] = {
+            val checked = checkPattern(p, tpe, k, Map.empty, at).map(Option(_))
+            if (legacy) checked else checked.recoverWithReset(_ => pure(None))
+          }
           def branch(b: Branch[A]): Infer[Branch[A]] =
-            checkPattern(
-              b.pattern,
-              arg.getType,
-              scope,
-              Map.empty,
-              b.patternRegion
-            ).flatMap { pat =>
+            typed(b.pattern, arg.getType, scope, b.patternRegion).flatMap {
+              case None      => pure(b)
+              case Some(pat) => certified(b, pat)
+            }
+          def certified(b: Branch[A], pat: Checked): Infer[Branch[A]] = {
               val outer = locals ++ pat.locals
               val kinds = scope ++ pat.kinds
               def body(k: Scope, l: Locals) =
@@ -386,8 +383,10 @@ private[rankn] object TypedTreeEvidence {
                       )
                   }
                 case Some(g @ MatchGuard(a, gp, cond)) =>
-                  checkPattern(gp, a.getType, kinds, Map.empty, g.patternRegion)
-                    .flatMap { checked =>
+                  typed(gp, a.getType, kinds, g.patternRegion)
+                    .flatMap {
+                    case None          => pure(b)
+                    case Some(checked) =>
                       val inner = outer ++ checked.locals
                       val innerKinds = kinds ++ checked.kinds
                       (
@@ -408,7 +407,7 @@ private[rankn] object TypedTreeEvidence {
                         }
                     }
               }
-            }
+          }
           (child(arg), branches.traverse(branch))
             .mapN(Match(m.matchKind, _, _, tag))
         case Literal(_, _, _) => pure(e)

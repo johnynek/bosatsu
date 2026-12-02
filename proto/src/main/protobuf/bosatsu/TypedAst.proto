@@ -209,36 +209,8 @@ message GenericExpr {
 message AnnotationExpr {
   int32 expr = 1;
   int32 typeOf = 2;
-  // No longer written or read. Packages written before subtypeProof have
-  // their proofs derived again when they are decoded.
+  // No longer written or read: an annotation's evidence stays in memory.
   QuantifierEvidence quantifierEvidence = 3;
-  // Always written: the proof that the type of expr is a subtype of typeOf.
-  SubtypeProof subtypeProof = 4;
-}
-
-message SubtypeProof {
-  // Prefix order. Apply consumes a prefix proof followed by its argument
-  // proofs (forward, then backward for invariant arguments). Each binder,
-  // lift or rebase consumes one premise. Trans consumes the proof into its
-  // middle type followed by the proof out of it. Same consumes none.
-  // Flat steps keep protobuf nesting independent of derivation depth.
-  message Indices {
-    repeated int32 values = 1;
-  }
-  message Step {
-    oneof rule {
-      bool same = 1;
-      Variance apply = 2;
-      Indices forallLeft = 3;
-      Indices existsRight = 4;
-      Indices forallRight = 5;
-      Indices existsLeft = 6;
-      Indices liftForall = 7;
-      int32 rebase = 8;
-      int32 trans = 9;
-    }
-  }
-  repeated Step steps = 1;
 }
 
 message QuantifierSolution {
@@ -437,8 +409,6 @@ message Package {
   repeated Let lets = 9;
   repeated ExternalDef externalDefs = 10;
   repeated TypeAlias typeAliases = 11;
-  // Older packages can contain implicit polymorphic applications and pattern conversions.
-  bool explicitTypeConnections = 12;
 }
 
 message Packages {

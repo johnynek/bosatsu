@@ -6,7 +6,7 @@ import cats.data.{NonEmptyList, ReaderT}
 import cats.parse.{Parser => P}
 //import cats.effect.IO
 import dev.bosatsu.graph.Memoize
-import dev.bosatsu.rankn.{ConstructorParam, DefinedType, SubtypeProof, Type, TypeAlias, TypeEnv}
+import dev.bosatsu.rankn.{ConstructorParam, DefinedType, Type, TypeAlias, TypeEnv}
 import dev.bosatsu.tool.CliException
 import scala.util.{Failure, Success, Try}
 import scala.reflect.ClassTag
@@ -503,31 +503,6 @@ object ProtoConverter {
       buildTable(types.toArray)(typeFromProto)
     }
 
-  private def decodeProof(typeOf: Int => Try[Type], str: Int => Try[String])(proof: proto.SubtypeProof): Try[SubtypeProof] = {
-    import SubtypeProof.Step
-    import proto.SubtypeProof.Step.Rule
-
-    def indices(is: proto.SubtypeProof.Indices): Try[NonEmptyList[Int]] =
-      NonEmptyList.fromList(is.values.toList).toRight(new Exception("empty subtype proof step")).toTry
-    def types(is: proto.SubtypeProof.Indices) = indices(is).flatMap(_.traverse(typeOf))
-    def names(is: proto.SubtypeProof.Indices) = indices(is).flatMap(_.traverse(i => str(i).map(Type.Var.Bound(_))))
-
-    proof.steps.toList.traverse { encoded =>
-      encoded.rule match {
-        case Rule.Same(true)     => Success(Step.Same)
-        case Rule.Apply(v)       => varianceFromProto(v).map(Step.Apply(_))
-        case Rule.ForallLeft(is) => types(is).map(Step.ForallLeft(_))
-        case Rule.ExistsRight(is) => types(is).map(Step.ExistsRight(_))
-        case Rule.ForallRight(is) => names(is).map(Step.ForallRight(_))
-        case Rule.ExistsLeft(is) => names(is).map(Step.ExistsLeft(_))
-        case Rule.LiftForall(is) => indices(is).filter(_.forall(_ >= 0)).map(Step.LiftForall(_))
-        case Rule.Rebase(i)      => typeOf(i).map(Step.Rebase(_))
-        case Rule.Trans(i)       => typeOf(i).map(Step.Trans(_))
-        case _ => Failure(new Exception("invalid subtype proof rule"))
-      }
-    }.flatMap(steps => SubtypeProof.fromSteps(steps).leftMap(new Exception(_)).toTry)
-  }
-
   def buildPatterns(
       pats: Seq[proto.Pattern]
   ): DTab[Array[Pattern[(PackageName, Constructor), Type]]] =
@@ -664,9 +639,10 @@ object ProtoConverter {
       case Declaration.MatchKind.Loop  => proto.MatchKind.Loop
     }
 
-  /** An annotation written without a proof is read as it is, with its
-    * evidence unrecorded. Finding the proof needs inference, and only
-    * TypeValidator wants it, so reading a package never pays for that.
+  /** A package stores the type an annotation widens to and never the proof
+    * that it may. Only TypeValidator wants the proof, and it can find one
+    * again from the two types, so a tree that has been written and read has
+    * every annotation's evidence unrecorded.
     */
   private[bosatsu] def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
     ReaderT[Try, DecodeState, Array[TypedExpr[Region]]] { ds =>
@@ -715,14 +691,8 @@ object ProtoConverter {
                 }
               }
           case Value.AnnotationExpr(ann) =>
-            ann.subtypeProof match {
-              case Some(proof) =>
-                (exprOf(ann.expr), typeOf(ann.typeOf), decodeProof(typeOf, str)(proof))
-                  .mapN((term, tpe, p) => TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(p)))
-              case None        =>
-                (exprOf(ann.expr), typeOf(ann.typeOf))
-                  .mapN(TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded))
-            }
+            (exprOf(ann.expr), typeOf(ann.typeOf))
+              .mapN(TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded))
           case Value.LambdaExpr(proto.LambdaExpr(varsName, varsTpe, expr, _)) =>
             (
               varsName.traverse(bindable(_)),
@@ -1224,21 +1194,13 @@ object ProtoConverter {
                   val ex = proto.GenericExpr(forAlls = fas, exists = exs, expr = exid)
                   writeTypedExpr(g, proto.TypedExpr.Value.GenericExpr(ex))
                 }
-            case a @ Annotation(term, tpe, qev) =>
+            case a @ Annotation(term, tpe, _) =>
+              // the evidence is not written (see buildExprs)
               val termA: TypedExpr[A] = term
-              (
-                recurse(termA),
-                typeToProto(tpe),
-                qev.proofOption.traverse(encodeProof)
-              ).flatMapN { (term, tpe, proof) =>
-                  val ex = proto.AnnotationExpr(
-                    expr = term,
-                    typeOf = tpe,
-                    quantifierEvidence = None,
-                    subtypeProof = proof
-                  )
-                  writeTypedExpr(a, proto.TypedExpr.Value.AnnotationExpr(ex))
-                }
+              (recurse(termA), typeToProto(tpe)).flatMapN { (term, tpe) =>
+                val ex = proto.AnnotationExpr(expr = term, typeOf = tpe, quantifierEvidence = None)
+                writeTypedExpr(a, proto.TypedExpr.Value.AnnotationExpr(ex))
+              }
             case al @ AnnotatedLambda(args, res, _) =>
               args.toList
                 .traverse { case (n, tpe) =>
@@ -1423,28 +1385,6 @@ object ProtoConverter {
       case None | Some(proto.Kind(proto.Kind.Value.Empty, _)) =>
         Failure(new Exception("missing Kind"))
     }
-
-  private def encodeProof(proof: SubtypeProof): Tab[proto.SubtypeProof] = {
-    import SubtypeProof.Step
-    import proto.SubtypeProof.{Indices, Step as WireStep}
-    import WireStep.Rule
-
-    def types(ws: NonEmptyList[Type]) = ws.toList.traverse(typeToProto).map(Indices(_))
-    def names(ns: NonEmptyList[Type.Var.Bound]) = ns.toList.traverse(n => getId(n.name)).map(Indices(_))
-    def rule(s: Step): Tab[Rule] = s match {
-      case Step.Same            => tabPure(Rule.Same(true))
-      case Step.Apply(v)        => tabPure(Rule.Apply(varianceToProto(v)))
-      case Step.ForallLeft(ws)  => types(ws).map(Rule.ForallLeft(_))
-      case Step.ExistsRight(ws) => types(ws).map(Rule.ExistsRight(_))
-      case Step.ForallRight(ns) => names(ns).map(Rule.ForallRight(_))
-      case Step.ExistsLeft(ns)  => names(ns).map(Rule.ExistsLeft(_))
-      case Step.LiftForall(p)   => tabPure(Rule.LiftForall(Indices(p.toList)))
-      case Step.Rebase(t)       => typeToProto(t).map(Rule.Rebase(_))
-      case Step.Trans(t)        => typeToProto(t).map(Rule.Trans(_))
-    }
-
-    SubtypeProof.steps(proof).toList.traverse(s => rule(s).map(WireStep(_))).map(proto.SubtypeProof(_))
-  }
 
   private def typeParamToProto(
       tv: (Type.Var.Bound, Kind.Arg)
@@ -2090,8 +2030,7 @@ object ProtoConverter {
           exports = exps,
           lets = lets,
           externalDefs = exdefs,
-          typeAliases = tas,
-          explicitTypeConnections = true
+          typeAliases = tas
         )
       }
 

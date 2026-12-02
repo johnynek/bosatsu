@@ -63,7 +63,7 @@ object SubtypeProof {
   }
 
   /** A closed certificate in prefix order. The rule determines the number
-    * of premises, so neither the wire formats nor key comparisons recurse.
+    * of premises, so comparing and hashing two certificates never recurses.
     */
   enum Step derives CanEqual {
     case Same
@@ -100,37 +100,8 @@ object SubtypeProof {
       })
     }
 
-  /** Inverse of [[steps]]. Each rule consumes exactly its premises. A valid
-    * prefix encoding leaves one complete proof after the last rule is read.
-    */
-  def fromSteps(steps: List[Step]): Either[String, SubtypeProof] =
-    steps.reverse.foldM[[x] =>> Either[String, x], List[SubtypeProof]](Nil) { (stack, step) =>
-      (step, stack) match {
-        case (Step.Same, _) => Right(Derivation.Same :: stack)
-        case (Step.Apply(Variance.Phantom), p :: rest) =>
-          Right(Derivation.Apply(p, Argument.Phantom) :: rest)
-        case (Step.Apply(Variance.Covariant), p :: a :: rest) =>
-          Right(Derivation.Apply(p, Argument.Co(a)) :: rest)
-        case (Step.Apply(Variance.Contravariant), p :: a :: rest) =>
-          Right(Derivation.Apply(p, Argument.Contra(a)) :: rest)
-        case (Step.Apply(Variance.Invariant), p :: lr :: rl :: rest) =>
-          Right(Derivation.Apply(p, Argument.Invariant(lr, rl)) :: rest)
-        case (Step.ForallLeft(ws), b :: rest)  => Right(Derivation.ForallLeft(ws, b) :: rest)
-        case (Step.ExistsRight(ws), b :: rest) => Right(Derivation.ExistsRight(ws, b) :: rest)
-        case (Step.ForallRight(ns), b :: rest) => Right(Derivation.ForallRight(ns, b) :: rest)
-        case (Step.ExistsLeft(ns), b :: rest)  => Right(Derivation.ExistsLeft(ns, b) :: rest)
-        case (Step.LiftForall(p), b :: rest)   => Right(Derivation.LiftForall(p, b) :: rest)
-        case (Step.Rebase(t), b :: rest)       => Right(Derivation.Rebase(t, b) :: rest)
-        case (Step.Trans(m), f :: s :: rest)   => Right(Derivation.Trans(m, f, s) :: rest)
-        case _ => Left("missing subtype proof premise")
-      }
-    }.flatMap {
-      case root :: Nil => Right(root)
-      case _           => Left("expected exactly one subtype proof")
-    }
-
   // Steps have only concrete, immutable fields. Syntax (including binder
-  // spelling) determines the identity of a certificate in serialized trees.
+  // spelling) determines the identity of a certificate.
   given structuralHash: Hash[SubtypeProof] with {
     def hash(p: SubtypeProof): Int = MurmurHash3.orderedHash(steps(p))
     def eqv(a: SubtypeProof, b: SubtypeProof): Boolean =

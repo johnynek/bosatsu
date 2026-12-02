@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import cats.Eq
+import cats.{Eq, Eval}
 import cats.data.NonEmptyList
 import dev.bosatsu.rankn.{PatternProof, SubtypeProof, Type, TypeEnv}
 import dev.bosatsu.pattern.StrPart
@@ -611,25 +611,33 @@ object TypedExprNormalization {
           .orElse(Type.builtInKinds.get(const.tpe.toDefined))
       }
 
-    def asType[A](expr: TypedExpr[A], tpe: Type): Option[TypedExpr[A]] =
-      if (tpe.sameAs(expr.getType)) Some(expr)
+    // No rewrite declines for want of a proof. Where the proof a rewrite
+    // needs is not at hand, the annotation it builds has unrecorded
+    // evidence. TypeValidator finds that proof again or reports that there
+    // is none, which is how a rewrite that does not preserve types shows up.
+
+    /** `expr` where a rewrite needs a term of type `tpe`. In a well typed
+      * tree the two differ at most in weak-prenex spelling.
+      */
+    def asType[A](expr: TypedExpr[A], tpe: Type): TypedExpr[A] =
+      if (tpe.sameAs(expr.getType)) expr
       else if (SubtypeProof.prenexEquivalent(expr.getType, tpe, kindOf, typeEnv.normalizeAliasHead))
-        Some(Annotation(expr, tpe, SubtypeEvidence(
+        Annotation(expr, tpe, SubtypeEvidence(
           SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
-        )))
-      else None
+        ))
+      else Annotation(expr, tpe, SubtypeEvidence.Unrecorded)
 
     /** `evidence` proves `proved <: target`, and a rewrite has left a term
       * of type `actual` where the proof's operand was. The proof for
       * `actual <: target` first restates actual as proved, which needs the
-      * two to be the same type up to weak-prenex spelling. None means the
-      * rewrite changed the type by more than that, so it has no proof here.
+      * two to be the same type up to weak-prenex spelling. Otherwise the
+      * old proof says nothing about the new operand.
       */
-    def rebase(actual: Type, proved: Type, evidence: SubtypeEvidence): Option[SubtypeEvidence] =
-      if (actual == proved) Some(evidence)
+    def rebase(actual: Type, proved: Type, evidence: SubtypeEvidence): SubtypeEvidence =
+      if (actual == proved) evidence
       else if (SubtypeProof.prenexEquivalent(actual, proved, kindOf, typeEnv.normalizeAliasHead))
-        Some(evidence.mapProof(SubtypeProof.Derivation.Rebase(proved, _)))
-      else None
+        evidence.mapProof(SubtypeProof.Derivation.Rebase(proved, _))
+      else SubtypeEvidence.Unrecorded
 
     def coerces(scrutinee: Type, pat: Pattern[(PackageName, Constructor), Type]): Boolean =
       PatternProof.coerces(scrutinee, pat, typeEnv.typeConstructors.get, kindOf, typeEnv.normalizeAliasHead)
@@ -916,10 +924,10 @@ object TypedExprNormalization {
     // ((y1, y2, ..., yn) -> z)(x1, x2, ..., xn) = let y1 = x1 in let y2 = x2 in ... z
     if (lamArgs.length != args.length) None
     else {
-      val lets = lamArgs.zip(args).traverse { case ((n, ltpe), arg) =>
-        ctx.asType(arg, ltpe).map(n -> _)
+      val lets = lamArgs.zip(args).map { case ((n, ltpe), arg) =>
+        n -> ctx.asType(arg, ltpe)
       }
-      (lets, ctx.asType(expr, tpe)).mapN(TypedExpr.letAllNonRec(_, _, tag))
+      Some(TypedExpr.letAllNonRec(lets, ctx.asType(expr, tpe), tag))
     }
   }
 
@@ -1469,6 +1477,47 @@ object TypedExprNormalization {
           prependCallArgTypesRho(rho, extraArgTypes)
       }
 
+  /** True when prependCallArgTypes gives `fnType` the new parameters. */
+  private def takesCallArgs(fnType: Type): Boolean =
+    fnType match {
+      case Type.ForAll(_, Type.Fun(_, _)) | Type.Fun(_, _) => true
+      case _                                               => false
+    }
+
+  /** From a proof of `a <: b`, the proof of the same judgment once
+    * prependCallArgTypes has given both arrows the same new parameters.
+    *
+    * Every rule applies where it did. A rule that states a type (the middle
+    * of Trans, the source of Rebase) states it with the new parameters, and
+    * a path into an arrow counts them. An Apply proof is unchanged: it
+    * compares the arrows argument by argument, and the new parameters are
+    * below its innermost prefix, where the two sides are the same type.
+    */
+  private def prependCallArgProof(
+      proof: SubtypeProof,
+      extraArgTypes: List[Type]
+  ): SubtypeProof = {
+    import SubtypeProof.Derivation._
+    val extra = extraArgTypes.length
+    def withArgs(t: Type): Type = prependCallArgTypes(t, extraArgTypes)
+
+    def loop(p: SubtypeProof): Eval[SubtypeProof] = Eval.defer {
+      p match {
+        case Same | Apply(_, _)  => Eval.now(p)
+        case ForallLeft(ws, b)   => loop(b).map(ForallLeft(ws, _))
+        case ExistsRight(ws, b)  => loop(b).map(ExistsRight(ws, _))
+        case ForallRight(ns, b)  => loop(b).map(ForallRight(ns, _))
+        case ExistsLeft(ns, b)   => loop(b).map(ExistsLeft(ns, _))
+        case LiftForall(path, b) =>
+          loop(b).map(LiftForall(NonEmptyList(path.head + extra, path.tail), _))
+        case Rebase(source, b)   => loop(b).map(Rebase(withArgs(source), _))
+        case Trans(middle, f, s) => (loop(f), loop(s)).mapN(Trans(withArgs(middle), _, _))
+      }
+    }
+
+    if (extra == 0) proof else loop(proof).value
+  }
+
   private def retagDirectCallRef[A](
       te: TypedExpr[A],
       extraArgTypes: List[Type]
@@ -1480,11 +1529,16 @@ object TypedExprNormalization {
       case g @ Generic(q, in) =>
         val in1 = retagDirectCallRef(in, extraArgTypes)
         if (in1 eq in) g else Generic(q, in1)
+      case a @ Annotation(in, tpe, ev) =>
+        // the callee is used at an instance of its type, and the instance
+        // gets the same new parameters (see retaggable in hasEscapingFnRef)
+        val in1 = retagDirectCallRef(in, extraArgTypes)
+        val tpe1 = prependCallArgTypes(tpe, extraArgTypes)
+        if ((in1 eq in) && (tpe1 == tpe)) a
+        else Annotation(in1, tpe1, ev.mapProof(prependCallArgProof(_, extraArgTypes)))
       case other =>
-        // This rewrite only visits a named function under its Generics. A
-        // callee under an Annotation is not retagged (see retaggable in
-        // hasEscapingFnRef): its proof is about the type before the new
-        // parameters, and no rule here derives the proof for the new arrow.
+        // This rewrite only visits a named function under its Generics and
+        // Annotations.
         other
     }
 
@@ -1508,7 +1562,9 @@ object TypedExprNormalization {
           hasEscapingFnRef(child, fnName, fnVisible)
         def retaggable(callee: TypedExpr[A]): Boolean =
           callee match {
-            case Annotation(_, _, _) => false
+            // an annotation that is not at an arrow cannot take the new
+            // parameters, so such a use is not a direct call
+            case Annotation(inner, tpe, _) => takesCallArgs(tpe) && retaggable(inner)
             case Generic(_, inner) => retaggable(inner)
             case _ => true
           }
@@ -1697,9 +1753,11 @@ object TypedExprNormalization {
     te match {
       case Generic(q, in) =>
         prependLambdaArgs(in, extraArgs).map(Generic(q, _))
-      case Annotation(_, _, _) =>
-        // the proof is about the lambda's type before the new parameters
-        None
+      case Annotation(in, tpe, ev) if takesCallArgs(tpe) =>
+        val extraTypes = extraArgs.toList.map(_._2)
+        prependLambdaArgs(in, extraArgs).map(
+          Annotation(_, prependCallArgTypes(tpe, extraTypes), ev.mapProof(prependCallArgProof(_, extraTypes)))
+        )
       case AnnotatedLambda(args, body, tag) =>
         val allArgs = args.prependList(extraArgs.toList)
         Some(AnnotatedLambda(allArgs, body, tag))
@@ -1912,29 +1970,25 @@ object TypedExprNormalization {
       case a @ Annotation(term, tpe, ev) =>
         val normalized = normalize1(namerec, term, scope).get
         if (normalized.getType.sameAs(tpe)) Some(normalized)
-        else ctx.rebase(normalized.getType, term.getType, ev) match {
-          case None =>
-            // normalizing the operand changed its type by more than
-            // spelling, and no proof connects the new type to tpe
-            None
-          case Some(ev1) =>
-            (normalized, tpe) match {
-              case (gen @ Generic(_, _), rho: Type.Rho) =>
-                val inst = TypedExpr.instantiateTo(gen, rho, ev1)
-                Option.when((inst: TypedExpr[A]) =!= a)(inst)
-              case (Annotation(inner, middle, first), _) =>
-                // Two widenings in a row are one widening, by transitivity.
-                Some(
-                  if (inner.getType.sameAs(tpe)) inner
-                  else Annotation(inner, tpe, (first, ev1) match {
-                    case (SubtypeEvidence.Proved(p1), SubtypeEvidence.Proved(p2)) =>
-                      SubtypeEvidence(SubtypeProof.Derivation.Trans(middle, p1, p2))
-                    case _ => SubtypeEvidence.Unrecorded
-                  })
-                )
-              case _ =>
-                Option.when(!(normalized eq term))(Annotation(normalized, tpe, ev1))
-            }
+        else {
+          val ev1 = ctx.rebase(normalized.getType, term.getType, ev)
+          (normalized, tpe) match {
+            case (gen @ Generic(_, _), rho: Type.Rho) =>
+              val inst = TypedExpr.instantiateTo(gen, rho, ev1)
+              Option.when((inst: TypedExpr[A]) =!= a)(inst)
+            case (Annotation(inner, middle, first), _) =>
+              // Two widenings in a row are one widening, by transitivity.
+              Some(
+                if (inner.getType.sameAs(tpe)) inner
+                else Annotation(inner, tpe, (first, ev1) match {
+                  case (SubtypeEvidence.Proved(p1), SubtypeEvidence.Proved(p2)) =>
+                    SubtypeEvidence(SubtypeProof.Derivation.Trans(middle, p1, p2))
+                  case _ => SubtypeEvidence.Unrecorded
+                })
+              )
+            case _ =>
+              Option.when(!(normalized eq term))(Annotation(normalized, tpe, ev1))
+          }
         }
 
       case AnnotatedLambda(lamArgs0, expr, tag) =>
@@ -1983,7 +2037,7 @@ object TypedExprNormalization {
                 if matchesArgs(aargs) && doesntUseArgs(fn) =>
               // x -> f(x) == f (eta conversion)
               // note, e1 is already normalized, so fn is normalized
-              ctx.asType(fn, te.getType)
+              Some(ctx.asType(fn, te.getType))
             case let @ Let(arg1, ex, in, rec, tag1)
                 if !isSuspensionLambda && !bindsExistential(let) &&
                   !Impl.isSimple(ex, lambdaSimple = true) &&
@@ -3409,11 +3463,11 @@ object TypedExprNormalization {
           totalityCheck.inEnv.getConstructor(pack, cons).flatMap { case (dt, ctor) =>
             dt.extractTypeArgs(asType).flatMap { typeArgs =>
               dt.instantiateConstructorFieldTypes(ctor, typeArgs).flatMap { fieldTypes =>
-                if (fieldTypes.lengthCompare(args.length) == 0) {
-                  args.zip(fieldTypes).traverse { case (arg, tpe) =>
+                if (fieldTypes.lengthCompare(args.length) == 0)
+                  Some(EvalResult.Cons(pack, cons, args.zip(fieldTypes).map { case (arg, tpe) =>
                     ctx.asType(arg, tpe)
-                  }.map(EvalResult.Cons(pack, cons, _))
-                } else None
+                  }))
+                else None
               }
             }
           }

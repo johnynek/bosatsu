@@ -12,7 +12,6 @@ import dev.bosatsu.rankn.{
   DataRepr,
   DefinedType,
   RefSpace,
-  SubtypeProof,
   Type,
   TypeAlias,
   TypeEnv
@@ -605,46 +604,6 @@ object ShowEdn {
         err(s"invalid quantification: ${rendered(other)}")
     }
 
-  private def encodeSubtypeProof(proof: SubtypeProof): Edn = {
-    import SubtypeProof.Step
-    def step(op: String, args: List[Edn]) = EList(sym(op) :: args)
-    EVector(SubtypeProof.steps(proof).map {
-      case Step.Same            => sym("same")
-      case Step.Apply(v)        => step("apply", encodeVariance(v) :: Nil)
-      case Step.ForallLeft(ws)  => step("forall-left", ws.toList.map(encodeType))
-      case Step.ExistsRight(ws) => step("exists-right", ws.toList.map(encodeType))
-      case Step.ForallRight(ns) => step("forall-right", ns.toList.map(n => nameAtom(n.name)))
-      case Step.ExistsLeft(ns)  => step("exists-left", ns.toList.map(n => nameAtom(n.name)))
-      case Step.LiftForall(p)   => step("lift-forall", p.toList.map(i => sym(i.toString)))
-      case Step.Rebase(t)       => step("prenex-source", encodeType(t) :: Nil)
-      case Step.Trans(t)        => step("trans", encodeType(t) :: Nil)
-    }.toList)
-  }
-
-  private def decodeSubtypeProof(edn: Edn): ErrorOr[SubtypeProof] = {
-    import SubtypeProof.Step
-    def args[A](es: List[Edn])(read: Edn => ErrorOr[A]) =
-      NonEmptyList.fromList(es).toRight("empty subtype proof step").flatMap(_.traverse(read))
-    def name(e: Edn) = asStringAtom(e).map(Type.Var.Bound(_))
-    def index(e: Edn): ErrorOr[Int] = e match {
-      case ESymbol(s) => s.toIntOption.filter(_ >= 0).toRight("invalid subtype proof path")
-      case _          => Left("invalid subtype proof path")
-    }
-    def step(e: Edn): ErrorOr[Step] = e match {
-      case ESymbol("same")                        => Right(Step.Same)
-      case EList(ESymbol("apply") :: v :: Nil)    => decodeVariance(v).map(Step.Apply(_))
-      case EList(ESymbol("forall-left") :: ws)    => args(ws)(decodeType).map(Step.ForallLeft(_))
-      case EList(ESymbol("exists-right") :: ws)   => args(ws)(decodeType).map(Step.ExistsRight(_))
-      case EList(ESymbol("forall-right") :: ns)   => args(ns)(name).map(Step.ForallRight(_))
-      case EList(ESymbol("exists-left") :: ns)    => args(ns)(name).map(Step.ExistsLeft(_))
-      case EList(ESymbol("lift-forall") :: path)  => args(path)(index).map(Step.LiftForall(_))
-      case EList(ESymbol("prenex-source") :: t :: Nil) => decodeType(t).map(Step.Rebase(_))
-      case EList(ESymbol("trans") :: t :: Nil)    => decodeType(t).map(Step.Trans(_))
-      case _ => Left("invalid subtype proof rule")
-    }
-    asVector(edn).flatMap(_.traverse(step)).flatMap(SubtypeProof.fromSteps)
-  }
-
   private def encodeTypedExpr(
       te: TypedExpr[Unit],
       quotePackageNames: Boolean = false
@@ -654,11 +613,9 @@ object ShowEdn {
         EList(
           List(sym("generic"), encodeQuant(quant), encodeTypedExpr(in, quotePackageNames))
         )
-      case TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Proved(proof)) =>
-        EList(List(sym("certify"), encodeType(coerce), encodeSubtypeProof(proof),
-          encodeTypedExpr(term, quotePackageNames)))
-      case TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded) =>
-        EList(List(sym("widen"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames)))
+      case TypedExpr.Annotation(term, coerce, _) =>
+        // the evidence stays in memory, as it does for a stored package
+        EList(List(sym("ann"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames)))
       case TypedExpr.AnnotatedLambda(args, expr, ()) =>
         EList(
           List(
@@ -798,12 +755,7 @@ object ShowEdn {
     edn match {
       case EList(ESymbol("generic") :: quantEdn :: inEdn :: Nil) =>
         (decodeQuant(quantEdn), decodeTypedExpr(inEdn)).mapN(TypedExpr.Generic(_, _))
-      case EList(ESymbol("certify") :: typeEdn :: proofEdn :: termEdn :: Nil) =>
-        (decodeType(typeEdn), decodeSubtypeProof(proofEdn), decodeTypedExpr(termEdn))
-          .mapN { (coerce, proof, term) =>
-            TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence(proof))
-          }
-      case EList(ESymbol("widen" | "ann") :: typeEdn :: termEdn :: Nil) =>
+      case EList(ESymbol("ann") :: typeEdn :: termEdn :: Nil) =>
         (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN { (coerce, term) =>
           TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded)
         }

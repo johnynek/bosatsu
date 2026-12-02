@@ -749,8 +749,9 @@ object Type {
   }
 
   /** Lift the forall at a path in the format returned by [[covariantForall]].
-    * Check every index and its variance since paths can come from serialized
-    * proofs. Rename the binder if lifting it would capture a free variable.
+    * Check every index and its variance since a path can come from a proof
+    * that a rewrite has changed. Rename the binder if lifting it would
+    * capture a free variable.
     */
   private[rankn] def liftForall(
       tpe: Type,

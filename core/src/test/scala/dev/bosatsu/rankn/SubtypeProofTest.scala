@@ -6,7 +6,7 @@ import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
 class SubtypeProofTest extends munit.ScalaCheckSuite {
-  import SubtypeProof.{Argument, Derivation, Step, fromSteps, steps}
+  import SubtypeProof.{Argument, Derivation, Step}
 
   private def nonEmpty[A](element: Gen[A]): Gen[NonEmptyList[A]] =
     for {
@@ -51,9 +51,12 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
       }
     }
 
-  property("a proof round-trips through its prefix steps") {
-    forAll(genProof(5)) { proof =>
-      assertEquals(fromSteps(steps(proof).toList), Right(proof))
+  property("the hash of a proof agrees with structural equality") {
+    val hash = SubtypeProof.structuralHash
+    forAll(genProof(5), genProof(5)) { (a, b) =>
+      assert(hash.eqv(a, a))
+      assertEquals(hash.eqv(a, b), a.equals(b))
+      if (a.equals(b)) assertEquals(hash.hash(a), hash.hash(b))
     }
   }
 
@@ -67,22 +70,6 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
         .toList
       assertEquals(SubtypeProof.witnesses(proof).toList, visited)
     }
-  }
-
-  property("every accepted step list re-encodes exactly") {
-    // An arbitrary list can have missing premises or several roots. Include
-    // complete trees too, so the success case runs regularly.
-    val lists = Gen.oneOf(Gen.listOf(genStep), genProof(5).map(steps(_).toList))
-    forAll(lists) { input =>
-      fromSteps(input).foreach(proof => assertEquals(steps(proof).toList, input))
-    }
-  }
-
-  test("missing premises and trailing roots are rejected") {
-    assert(fromSteps(Nil).isLeft)
-    assert(fromSteps(List(Step.Apply(Variance.Invariant), Step.Same, Step.Same)).isLeft)
-    assert(fromSteps(List(Step.Same, Step.Same)).isLeft)
-    assert(fromSteps(List(Step.Trans(Type.IntType), Step.Same)).isLeft)
   }
 
   test("every type of kind Type is a subtype of Type.top") {

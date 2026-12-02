@@ -5763,14 +5763,12 @@ object Infer {
 
   private def scopeExistentialLets[A: HasRegion](checked: Infer[TypedExpr[A]], recursive: Option[Bindable]): Infer[TypedExpr[A]] =
     (checked, GetEnv).tupled.flatMap { case (te, env) =>
-      ExistentialLets.scope(te, env.normalizeAliasHead) match {
-        case Right(result) =>
-          val certify = certifyTypeConnections(result, legacy = false)
-          recursive.fold(certify)(name => extendEnv(name, result.getType)(certify))
-        case Left((source, opened)) =>
-          val at = region(source.tag)
-          fail(Error.NotUnifiable(source.getType, opened, at, at, Error.Direction.ExpectRight))
-      }
+      // Inference has accepted the term by now, so neither step here can
+      // reject it. An opening that finds no scope stays as inference built
+      // it, for TypeValidator to report.
+      val result = ExistentialLets.scope(te, env.normalizeAliasHead).getOrElse(te)
+      val certify = certifyTypeConnections(result, legacy = false)
+      recursive.fold(certify)(name => extendEnv(name, result.getType)(certify))
     }
 
   def typeCheck[A: HasRegion](t: Expr[A]): Infer[TypedExpr[A]] =
