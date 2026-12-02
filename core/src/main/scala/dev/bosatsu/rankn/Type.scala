@@ -2255,6 +2255,14 @@ object Type {
   val UnitType: Type.TyConst =
     TyConst(Const.predef(PredefName.typeName("Unit")))
 
+  /** `exists a. a`, the top of the subtype order on types of kind Type: a
+    * value of any such type packs into it, hiding its whole type.
+    */
+  val top: Type = {
+    val a = Var.Bound("a")
+    exists(NonEmptyList.one((a, Kind.Type)), TyVar(a))
+  }
+
   def const(pn: PackageName, name: TypeName): Type.Leaf =
     TyConst(Type.Const.Defined(pn, name))
 

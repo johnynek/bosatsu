@@ -290,6 +290,10 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       decoded.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
     }
 
+    // a table of expressions cannot hold an annotation without its proof
+    val unproved = Try(read(annotation.clearSubtypeProof))
+    assert(unproved.failed.get.getMessage.contains("annotation has no subtype proof"), unproved.toString)
+
     val decoded = read(annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence())))
     assertEquals(decoded, expr)
     decoded match {

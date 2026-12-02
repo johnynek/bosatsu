@@ -73,6 +73,21 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     assert(fromSteps(List(Step.Trans(Type.IntType), Step.Same)).isLeft)
   }
 
+  test("every type of kind Type is a subtype of Type.top") {
+    import Derivation.{ExistsRight, Same}
+
+    val env = TypeEnv.empty
+    val pack: Type => SubtypeProof = t => ExistsRight(NonEmptyList.one(t), Same)
+    val list = Type.TyApply(Type.ListType, Type.IntType)
+    List[Type](Type.IntType, list, Type.Fun(NonEmptyList.one(list), Type.StrType), Type.top).foreach { t =>
+      assertEquals(pack(t).validate(env, t, Type.top, Map.empty), Right(()))
+    }
+    // a constructor is not a type of values
+    assert(pack(Type.ListType).validate(env, Type.ListType, Type.top, Map.empty).isLeft)
+    // and top is not a subtype of the types below it
+    assert(Same.validate(env, Type.top, Type.IntType, Map.empty).isLeft)
+  }
+
   test("transitivity replays both premises through the middle type") {
     import Derivation.{ExistsRight, ForallLeft, Same, Trans}
 

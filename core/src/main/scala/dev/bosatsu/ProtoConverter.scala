@@ -668,7 +668,32 @@ object ProtoConverter {
       case Declaration.MatchKind.Loop  => proto.MatchKind.Loop
     }
 
+  /** Every annotation in the table has to carry its subtype proof. */
   private[bosatsu] def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
+    decodeExprs(exprs) { (term, target) =>
+      Failure(new Exception(
+        show"annotation has no subtype proof: ${term.getType} <: $target"
+      ))
+    }
+
+  /** Packages written before subtype proofs were stored have annotations
+    * without one. The proof needs the binders in scope at the annotation
+    * and the types of the package's dependencies, and the expression table
+    * is decoded bottom up before either is known. So this table holds such
+    * an annotation with Same in place of its proof, which is not a valid
+    * tree. It is private so that the only caller is the package decoder,
+    * which passes every let it reads from this table through
+    * Infer.certifyTypeConnections(_, legacy = true). That derives the proof
+    * of every annotation again, or fails the package.
+    */
+  private def buildLegacyExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
+    decodeExprs(exprs) { (term, target) =>
+      Success(TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.same))
+    }
+
+  private def decodeExprs(exprs: Seq[proto.TypedExpr])(
+      withoutProof: (TypedExpr[Region], Type) => Try[TypedExpr[Region]]
+  ): DTab[Array[TypedExpr[Region]]] =
     ReaderT[Try, DecodeState, Array[TypedExpr[Region]]] { ds =>
       def expressionFromProto(
           ex: proto.TypedExpr,
@@ -720,10 +745,7 @@ object ProtoConverter {
                 (exprOf(ann.expr), typeOf(ann.typeOf), decodeProof(typeOf, str)(proof))
                   .mapN((term, tpe, p) => TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence(p)))
               case None        =>
-                // A package written before proofs were stored. The package
-                // decoder sees the missing proof and derives it once the
-                // whole package is decoded.
-                (exprOf(ann.expr), typeOf(ann.typeOf)).mapN(TypedExpr.legacyUnproved(_, _))
+                (exprOf(ann.expr), typeOf(ann.typeOf)).flatMapN(withoutProof)
             }
           case Value.LambdaExpr(proto.LambdaExpr(varsName, varsTpe, expr, _)) =>
             (
@@ -2459,6 +2481,12 @@ object ProtoConverter {
                 prog <- buildProgram(packageName, lets, eds)
               } yield Package(packageName, imps, exps, (prog, impMap))
 
+            // A package written before every type connection was explicit,
+            // or one with an annotation that has no proof. Its trees are
+            // only valid once their evidence has been derived below.
+            val legacy = !pack.explicitTypeConnections ||
+              pack.expressions.exists(_.value.annotationExpr.exists(_.subtypeProof.isEmpty))
+
             // build up the decoding state by decoding the tables in order
             val tab1 = Scoped.run(
               Scoped(buildTypes(pack.types))(_.withTypes(_)),
@@ -2469,15 +2497,16 @@ object ProtoConverter {
                 _.withTypeAliases(_)
               ),
               Scoped(buildPatterns(pack.patterns))(_.withPatterns(_)),
-              Scoped(buildExprs(pack.expressions))(_.withExprs(_))
+              Scoped(
+                if (legacy) buildLegacyExprs(pack.expressions)
+                else buildExprs(pack.expressions)
+              )(_.withExprs(_))
             )(tab)
 
             tab1
               .run(DecodeState.init(pack.strings))
               .flatMap { decoded =>
-                val needsProof = !pack.explicitTypeConnections ||
-                  pack.expressions.exists(_.value.annotationExpr.exists(_.subtypeProof.isEmpty))
-                if (!needsProof) Success(decoded)
+                if (!legacy) Success(decoded)
                 else packageDeps(pack).traverse(load).flatMap { deps =>
                   val env = deps.foldLeft(TypeEnv.empty: TypeEnv[Kind.Arg]) { (acc, dep) =>
                     acc ++ dep.fold(_._2, _.types)

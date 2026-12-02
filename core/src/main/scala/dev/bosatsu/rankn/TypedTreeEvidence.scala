@@ -33,15 +33,11 @@ private[rankn] object TypedTreeEvidence {
     import ExistentialLets.Locals
     type LoopSig = Option[(List[Type], Type)]
 
-    // Inference proves every annotation where it builds it. Only a tree
-    // decoded from a package without proofs has placeholders to replace.
-    def missing[B](ann: Annotation[B]): Boolean =
-      legacy && TypedExpr.legacyNeedsProof(ann)
     def restore(e: TypedExpr[A], scope: Scope): TypedExpr[A] = e match {
       // In older trees an existential could bind the target of a bare
       // annotation. Put it on the coercion so Infer can choose the witness.
       case TypedExpr.Generic(q, ann @ TypedExpr.Annotation(term, target, _))
-          if q.existList.nonEmpty && missing(ann) &&
+          if q.existList.nonEmpty &&
             !q.existList.exists { case (b, _) =>
               term.freeTyVars.contains(b)
             } =>
@@ -49,13 +45,14 @@ private[rankn] object TypedTreeEvidence {
           TypedExpr.quantVars(
             q.forallList,
             Nil,
-            TypedExpr.legacyUnproved(term, Type.exists(q.existList, target))
+            // go derives the proof for the new target
+            ann.copy(coerce = Type.exists(q.existList, target))
           ),
           scope
         )
       // A result type could be specialized at a free name in a lambda,
       // then quantified only in the annotation above it.
-      case ann @ TypedExpr.Annotation(term, target, _) if missing(ann) =>
+      case ann @ TypedExpr.Annotation(term, target, _) =>
         val source = term.getType
         val free = Type.freeBoundTyVars(source :: Nil).toSet -- scope.keySet
         if (free.isEmpty) ann
@@ -360,7 +357,11 @@ private[rankn] object TypedTreeEvidence {
           go(in, scope ++ q.vars.iterator, locals, loop).map(Generic(q, _))
         case ann @ Annotation(in, to, _) =>
           child(in).flatMap { term =>
-            if (missing(ann)) {
+            // Inference proves every annotation where it builds it. A
+            // legacy tree was decoded from a package written before proofs
+            // were stored, so none of its evidence is trusted: every
+            // annotation gets a proof derived here, or decoding fails.
+            if (legacy) {
               val at = region(term.tag)
               Infer
                 .subtypeProof(term.getType, to, scope, at, at)

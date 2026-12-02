@@ -2547,11 +2547,22 @@ object Infer {
     }
 
     /** deriveSubtype, with one more way to pack an existential at the root
-      * of right. A witness returned by a function can vary per call, so
-      * `Unit -> exists a. Option[a]` has no one witness for
-      * `exists a. Unit -> Option[a]`. If the existential needs one uniform
-      * witness and its variables are only in covariant positions, any value
-      * of kind Type packs into the closed type `exists t. t`.
+      * of right, used when the ordinary rules find no witness.
+      *
+      * A witness returned by a function can vary per call, so no single type
+      * `w` gives `Unit -> exists a. Option[a] <: Unit -> Option[w]`, and
+      * that is what packing `exists a. Unit -> Option[a]` asks for. But
+      * `X <: Type.top` holds for every X of kind Type, and if `a` is only in
+      * covariant positions of `T[a]` then `T[X] <: T[Type.top]` for every
+      * X. So `T[Type.top]`, where each occurrence of `a` hides its own type,
+      * is a supertype of every instance of `T`, and it packs into
+      * `exists a. T[a]` with the witness `Type.top`. That makes the two types
+      * equal: pushing the one existential down to each covariant occurrence
+      * loses nothing.
+      *
+      * The rule picks `Type.top` for each variable and derives
+      * `left <: T[Type.top]`. Under an invariant or contravariant occurrence
+      * `T[X] <: T[Type.top]` fails, so there the rule does not apply.
       */
     private def deriveSubtypeOrTop(
         left: Type,
@@ -2568,9 +2579,7 @@ object Infer {
             case Some(ex) if ex.vars.forall { case (b, k) =>
                   k == Kind.Type && Type.occursOnlyCovariantly(b, ex.in, env.getKindOpt)
                 } =>
-              val b = Type.Var.Bound("t")
-              val top = Type.exists(NonEmptyList.one(b -> Kind.Type), Type.TyVar(b))
-              val ws = ex.vars.map(_ => top: Type)
+              val ws = ex.vars.map(_ => Type.top)
               derive(SubtypeProof.substitute(ex.vars, ex.in, ws))
                 .map(SubtypeProof.Derivation.ExistsRight(ws, _))
             case _ => fail(err)
@@ -5704,7 +5713,8 @@ object Infer {
               .recoverWithReset { _ =>
                 // A lambda checked against ex gets the existential in its
                 // result, so each call could return another witness. One
-                // witness for all the calls has to hold any of them.
+                // witness for all the calls has to hold any of them
+                // (see deriveSubtypeOrTop).
                 for {
                   draft <- deriveSubtypeOrTop(te.getType, rho, at, at)
                   proof <- annotationProof(draft, te.getType, rho)

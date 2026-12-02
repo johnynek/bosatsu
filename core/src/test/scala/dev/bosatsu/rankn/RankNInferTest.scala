@@ -2551,21 +2551,16 @@ struct Unit
       existsRootPrelude + """
 h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1))
 """
-    ) { (_, lets) =>
+    ) { (env, lets) =>
       val term = lets.last._3
-      val t = Type.Var.Bound("t")
-      val top = Type.exists(NonEmptyList.one((t, Kind.Type)), Type.TyVar(t))
       assert(TypedExpr.existsIn(term) {
         case TypedExpr.Annotation(
-              _: TypedExpr.AnnotatedLambda[?],
-              _: Type.Exists,
-              TypedExpr.SubtypeEvidence(SubtypeProof.Derivation.ExistsRight(ws, _))
+              lam: TypedExpr.AnnotatedLambda[?],
+              target: Type.Exists,
+              TypedExpr.SubtypeEvidence(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
             ) =>
-          ws.toList == List(top)
-        case _ => false
-      }, term.reprString)
-      assert(!TypedExpr.existsIn(term) {
-        case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.legacyNeedsProof(ann)
+          ws.toList == List(Type.top) &&
+            proof.validate(env, lam.getType, target, Map.empty).isRight
         case _ => false
       }, term.reprString)
     }
@@ -3014,10 +3009,6 @@ main = use(Pair(x -> x, hidden2))
     ) { (env, lets) =>
       val term = lets.last._3
       assertEquals(term.getType, Type.IntType)
-      assert(!TypedExpr.existsIn(term) {
-        case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.legacyNeedsProof(ann)
-        case _ => false
-      }, term.reprString)
       assert(TypedExpr.existsIn(term) {
         case TypedExpr.Let(_, TypedExpr.Global(_, Identifier.Name("hidden2"), _, _),
               TypedExpr.Generic(TypedExpr.Quantification.Exists(_), body), RecursionKind.NonRecursive, _) => body.getType.sameAs(Type.IntType)
@@ -3287,8 +3278,6 @@ main = g(1)
           case TypedExpr.Let(_, _, TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
                 RecursionKind.NonRecursive, _) =>
             binders ++= vars.toList.map(_._1)
-          case ann @ TypedExpr.Annotation(_, _, _) if TypedExpr.legacyNeedsProof(ann) =>
-            fail(s"expected a proof or a scoped opening in ${node.reprString}")
           case _ => ()
         }
         node

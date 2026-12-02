@@ -680,7 +680,9 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     )
     val te = TypedExpr.Annotation(term, coerce, evidence)
     val names: Map[TypedExpr.Name[Unit], Type] = Map(term -> listInt)
-    validateLegacy(te, names, TypeEnv.empty)
+    // the proof as written is what is checked: validateLegacy would derive
+    // every annotation's proof again
+    TestUtils.validateTypes(te, names, TypeEnv.empty)
   }
 
   test("validateTypes accepts an annotation hiding the term's witness") {
@@ -695,20 +697,13 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(err.contains("invalid annotation proof"), err)
   }
 
-  test("validateTypes rejects the placeholder of a judgment that was never proved") {
+  test("validateTypes rejects Same between two types that disagree") {
     val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
-    def placeholder(e: TypedExpr[Unit]): Boolean = TypedExpr.existsIn(e) {
-      case ann @ TypedExpr.Annotation(_, _, _) => TypedExpr.legacyNeedsProof(ann)
-      case _                                   => false
-    }
-    val unproved = TypedExpr.legacyUnproved(term, Type.StrType)
-    assert(placeholder(unproved))
-    val res = TestUtils.validateTypes(unproved, Map.empty, TypeEnv.empty)
+    def widen(to: Type) = TestUtils.validateTypes(
+      TypedExpr.Annotation(term, to, TypedExpr.SubtypeEvidence.same), Map.empty, TypeEnv.empty)
+    val res = widen(Type.StrType)
     assert(renderErrors(res).contains("invalid annotation proof: types disagree"), renderErrors(res))
-    // Same is a proof, not a placeholder, when the two types agree
-    val agreed = TypedExpr.legacyUnproved(term, Type.IntType)
-    assert(!placeholder(agreed))
-    val valid = TestUtils.validateTypes(agreed, Map.empty, TypeEnv.empty)
+    val valid = widen(Type.IntType)
     assert(valid.isValid, renderErrors(valid))
   }
 
