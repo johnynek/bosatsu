@@ -1616,9 +1616,8 @@ object Infer {
         case other => pure((Nil, other))
       }
 
-    /** Unpack a value of type ex: give its hidden types rigid names, skolems
-      * for this one value (newUnpackSkolem), and put them in the type under
-      * the exists.
+    /** Open this existential value as described in [[dev.bosatsu.ExistentialLets]].
+      * Allocate one skolem per hidden type and substitute it into the payload.
       */
     private def unpackExists(
         ex: Type.Exists
@@ -1633,9 +1632,12 @@ object Infer {
           (skols, Type.substituteLeafApplyVar(ex.in, env))
         }
 
-    /** Term checking can open a particular package before comparing types.
-      * An opening introduces a value-scoped witness, which may appear in the
-      * type of the resulting term. Only a Subtype premise is a type judgment.
+    /** Instructions for using a term at a target type. Specialize instantiates
+      * its leading universals. Unpack opens one existential value (see
+      * [[dev.bosatsu.ExistentialLets]]). Subtype proves the remaining type
+      * comparison. For example, using `x: exists a. P[a]` at `P[s]` needs
+      * a term scope tying `s` to `x`. A SubtypeProof must hold for every
+      * value of its source type and cannot introduce that dependency.
       */
     private enum TermJudgment {
       case Subtype(proof: SubtypeProof.Draft)
@@ -1654,11 +1656,21 @@ object Infer {
           dom.Annotation(term, target, Some(TypedExpr.SubtypeEvidence(proof)))
       }
 
+    /** The caller obtained the target by substituting these witnesses in
+      * binder order. ForallLeft performs that substitution and Same checks
+      * the resulting body against the target. With no binders, Same suffices.
+      */
     private def specializeProof(witnesses: List[Type]): SubtypeProof.Derivation[Nothing] = {
       import SubtypeProof.Derivation.{ForallLeft, Same}
       NonEmptyList.fromList(witnesses).fold[SubtypeProof.Derivation[Nothing]](Same)(ForallLeft(_, Same))
     }
 
+    /** Type.Fun.SimpleUniversal lists the outer binders first, followed by
+      * those of a polymorphic result. Replay each group where it was bound.
+      * In `forall a. A[a] -> (forall b. B[a, b])`, specializing `a`
+      * fixes the arrow's parameters. Its last type argument is the covariant
+      * result, so only that argument needs the proof specializing `b`.
+      */
     private def specializeFunctionProof(
         source: Type,
         witnesses: List[Type]
@@ -1684,13 +1696,16 @@ object Infer {
         draft,
         Type.zonkMeta(_)(zonkThroughAll),
         pure(_),
+        // No proof binders are in scope at the root. close extends this map
+        // as it descends. Skolems from the enclosing term keep their identity
+        // here so generalizing that term can bind them in its annotations too.
         Map.empty,
         Type.tyVarBinders(left :: right :: Nil) ++ Type.freeBoundTyVars(left :: right :: Nil)
       )
 
-    /** An opening belongs inside a type proof if none of the witnesses
-      * introduced by the opening are needed in the result. In that case
-      * the entire specialization and opening spine is a subtype judgment.
+    /** An existential opening (see [[dev.bosatsu.ExistentialLets]]) can be
+      * recorded as ExistsLeft if its skolems stay local to the proof. If a
+      * skolem occurs in the result, the typed term must bind its value.
       */
     private def closeTermJudgment(
         judgment: TermJudgment,
@@ -1749,7 +1764,7 @@ object Infer {
 
         lazy val checksPolymorphicTarget = target match {
           case _: Type.ForAll => true
-          case _ => SubtypeProof.covariantForall(target, env.getKindOpt, inspectForall(env)).nonEmpty
+          case _ => Type.covariantForall(target, env.getKindOpt, inspectForall(env)).nonEmpty
         }
         if (source.sameAs(target)) pure(TermJudgment.Subtype(SubtypeProof.Derivation.Same))
         else source match {
@@ -1771,6 +1786,12 @@ object Infer {
         }
       }
 
+    /** Elaborate a successful termSubtype derivation from `term.getType` to
+      * `target`. Emit the instantiations and value-scoped lets it requires,
+      * then pass the resulting operand and a proof of `operand.getType <: target`
+      * to `certify`. If the comparison fails, termSubtype reports the error
+      * before lowering starts.
+      */
     private def lowerTermJudgment[A, B](
         judgment: TermJudgment,
         term: TypedExpr[A],
@@ -2364,8 +2385,8 @@ object Infer {
               exactSubtype(l, r, leftRegion, rightRegion) match {
                 case Some(exact) => exact
                 case None =>
-                  val lifted = SubtypeProof.covariantForall(r, env.getKindOpt, inspectForall(env)).flatMap { path =>
-                    SubtypeProof.liftForall(r, path, env.getKindOpt, inspectForall(env)).map((path, _))
+                  val lifted = Type.covariantForall(r, env.getKindOpt, inspectForall(env)).flatMap { path =>
+                    Type.liftForall(r, path, env.getKindOpt, inspectForall(env)).map((path, _))
                   }
                   lifted match {
                     case Some((path, target)) => sub(l, target).map(LiftForall(path, _))
@@ -2476,9 +2497,13 @@ object Infer {
       } yield pair
     }
 
-    /** The exact matcher can choose impredicative witnesses that a tau meta
-      * cannot hold. Keep the match only if the substitutions close its two
-      * bodies; other constraints are handled by the judgment's rules.
+    /** Try to make the two types equal by choosing witnesses for leading
+      * universals on the left or existentials on the right. The exact matcher
+      * can choose impredicative witnesses that a tau meta cannot hold.
+      * None means this shortcut did not apply, including when there are no
+      * such binders. The other rules can still prove the judgment. For example,
+      * `(exists a. a) -> Int <: Int -> Int` uses contravariance to compare
+      * `Int <: exists a. a` inside the argument.
       */
     private def exactSubtype(
         left: Type,
@@ -2521,6 +2546,11 @@ object Infer {
         .orElse(attempt(from, foralls, to, exists))
     }
 
+    /** Produce a replayable certificate under the caller's lexical type
+      * binders. Give those binders rigid identities during inference. In the
+      * finished proof, resolve witness metas, restore the caller's names, and
+      * bind each proof-local skolem where its quantifier rule introduced it.
+      */
     def closeSubtype(
         left: Type,
         right: Type,
@@ -2533,6 +2563,10 @@ object Infer {
         (freeze, thaw) <- rigidSubstitution(scope)
         l = Type.substituteVar(left, freeze)
         r = Type.substituteVar(right, freeze)
+        // Even Same can skip a malformed subterm, so kind-check both endpoints.
+        // The rules check kind compatibility where they substitute a witness.
+        // For example, `forall f: * -> *. f` can specialize to List, whose
+        // covariant kind is more specific than the binder's invariant kind.
         _ <- kindOf(l, leftRegion).parProduct(kindOf(r, rightRegion)).void
         draft <-
           if (l.sameAs(r)) pure(SubtypeProof.Derivation.Same)
@@ -4004,10 +4038,11 @@ object Infer {
           zonkTypedExpr(typedTerm).flatMap(coerce(_))
         }
 
-    /** Give all references in the body of a nonrecursive let the same view
-      * of its package. Close the names at the let before exporting its type.
+    /** Open the existential RHS once (see [[dev.bosatsu.ExistentialLets]]).
+      * Every reference to the let-bound name in the body shares its hidden
+      * types. Bind their names in the body before exporting the let's type.
       */
-    private def checkPackageLet[A: HasRegion, R[_]](
+    private def checkExistentialLet[A: HasRegion, R[_]](
         name: Bindable,
         source: TypedExpr[A],
         ex: Type.Exists,
@@ -4324,7 +4359,7 @@ object Infer {
           } else {
             def bind(source: TypedExpr[A], ex: Option[Type.Exists]): Infer[R[A]] =
               ex match {
-                case Some(pack) => checkPackageLet(name, source, pack, body, tag, expect)
+                case Some(exists) => checkExistentialLet(name, source, exists, body, tag, expect)
                 case None =>
                   extendEnv(name, source.getType)(typeCheckRho(body, expect)).map { in =>
                     expect.mapExpr(in)(TypedExpr.Rho.Let(name, source, _, RecursionKind.NonRecursive, tag))
@@ -4451,6 +4486,9 @@ object Infer {
               ).flatMap {
                 case (exSkols, t1, underForAll) =>
                   val check = (t1, region(term))
+                  // A solved meta can refer to a skolem from the scrutinee.
+                  // Expose those solutions first, then give each scrutinee
+                  // skolem still free in the match an existential binder.
                   def closeMatch(bs: NonEmptyList[TypedExpr.Branch[A]]): Infer[TypedExpr.Rho[A]] = {
                     val term = TypedExpr.Rho.Match(matchKind, tsigma, bs, tag)
                     if (exSkols.isEmpty) pure(term)

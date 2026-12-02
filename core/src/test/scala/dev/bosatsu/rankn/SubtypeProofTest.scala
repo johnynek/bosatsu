@@ -1,0 +1,72 @@
+package dev.bosatsu.rankn
+
+import cats.data.NonEmptyList
+import dev.bosatsu.Variance
+import org.scalacheck.Gen
+import org.scalacheck.Prop.forAll
+
+class SubtypeProofTest extends munit.ScalaCheckSuite {
+  import SubtypeProof.{Argument, Derivation, Step, fromSteps, steps}
+
+  private def nonEmpty[A](element: Gen[A]): Gen[NonEmptyList[A]] =
+    for {
+      head <- element
+      size <- Gen.choose(0, 3)
+      tail <- Gen.listOfN(size, element)
+    } yield NonEmptyList(head, tail)
+
+  private val genStep: Gen[Step] = Gen.oneOf(
+    Gen.const(Step.Same),
+    NTypeGen.genVariance.map(Step.Apply(_)),
+    nonEmpty(NTypeGen.genDepth03).map(Step.ForallLeft(_)),
+    nonEmpty(NTypeGen.genDepth03).map(Step.ExistsRight(_)),
+    nonEmpty(NTypeGen.genBound).map(Step.ForallRight(_)),
+    nonEmpty(NTypeGen.genBound).map(Step.ExistsLeft(_)),
+    nonEmpty(Gen.choose(0, Type.MaxArity)).map(Step.LiftForall(_)),
+    NTypeGen.genDepth03.map(Step.Rebase(_))
+  )
+
+  private def genProof(depth: Int): Gen[SubtypeProof] =
+    if (depth == 0) Gen.const(Derivation.Same)
+    else {
+      val child = genProof(depth - 1)
+      genStep.flatMap {
+        case Step.Same => Gen.const(Derivation.Same)
+        case Step.Apply(v) =>
+          val arg = v match {
+            case Variance.Phantom => Gen.const(Argument.Phantom)
+            case Variance.Covariant => child.map(Argument.Co(_))
+            case Variance.Contravariant => child.map(Argument.Contra(_))
+            case Variance.Invariant => Gen.zip(child, child).map(Argument.Invariant(_, _))
+          }
+          Gen.zip(child, arg).map(Derivation.Apply(_, _))
+        case Step.ForallLeft(ts) => child.map(Derivation.ForallLeft(ts, _))
+        case Step.ExistsRight(ts) => child.map(Derivation.ExistsRight(ts, _))
+        case Step.ForallRight(ns) => child.map(Derivation.ForallRight(ns, _))
+        case Step.ExistsLeft(ns) => child.map(Derivation.ExistsLeft(ns, _))
+        case Step.LiftForall(path) => child.map(Derivation.LiftForall(path, _))
+        case Step.Rebase(source) => child.map(Derivation.Rebase(source, _))
+      }
+    }
+
+  property("a proof round-trips through its prefix steps") {
+    forAll(genProof(5)) { proof =>
+      assertEquals(fromSteps(steps(proof).toList), Right(proof))
+    }
+  }
+
+  property("every accepted step list re-encodes exactly") {
+    // An arbitrary list can have missing premises or several roots. Include
+    // complete trees too, so the success case runs regularly.
+    val lists = Gen.oneOf(Gen.listOf(genStep), genProof(5).map(steps(_).toList))
+    forAll(lists) { input =>
+      fromSteps(input).foreach(proof => assertEquals(steps(proof).toList, input))
+    }
+  }
+
+  test("missing premises and trailing roots are rejected") {
+    assert(fromSteps(Nil).isLeft)
+    assert(fromSteps(List(Step.Apply(Variance.Invariant), Step.Same, Step.Same)).isLeft)
+    assert(fromSteps(List(Step.Same, Step.Same)).isLeft)
+  }
+}

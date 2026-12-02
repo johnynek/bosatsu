@@ -708,6 +708,86 @@ object Type {
     loop(t, Variance.co)
   }
 
+  /** Find the first nested forall by visiting covariant arguments from left
+    * to right. Each path element is a zero-based argument index in an applied
+    * type constructor. An outer forall already binds the whole type and has
+    * no path to lift. Stop at an existential because moving a forall past
+    * it would let the hidden type vary with each universal instantiation.
+    */
+  private[rankn] def covariantForall(
+      tpe: Type,
+      kindOf: Type => Option[Kind],
+      inspect: Type => Type
+  ): Option[NonEmptyList[Int]] = {
+    def loop(tpe: Type, reverse: List[Int]): Eval[Option[NonEmptyList[Int]]] =
+      Eval.defer {
+        inspect(tpe) match {
+          case _: Type.ForAll => Eval.now(NonEmptyList.fromList(reverse.reverse))
+          case ap: Type.TyApply =>
+            val (head, args) = unapplyAll(ap)
+            val children =
+              args.iterator.zip(kindOf(head).toList.flatMap(_.toArgs)).zipWithIndex
+                .collect { case ((arg, Kind.Arg(Variance.Covariant, _)), idx) => (arg, idx) }
+                .toList
+
+            def first(rest: List[(Type, Int)]): Eval[Option[NonEmptyList[Int]]] =
+              rest match {
+                case Nil => Eval.now(None)
+                case (arg, idx) :: tail =>
+                  loop(arg, idx :: reverse).flatMap {
+                    case None  => first(tail)
+                    case found => Eval.now(found)
+                  }
+              }
+
+            first(children)
+          case _ => Eval.now(None)
+        }
+      }
+
+    loop(tpe, Nil).value
+  }
+
+  /** Lift the forall at a path in the format returned by [[covariantForall]].
+    * Check every index and its variance since paths can come from serialized
+    * proofs. Rename the binder if lifting it would capture a free variable.
+    */
+  private[rankn] def liftForall(
+      tpe: Type,
+      path: NonEmptyList[Int],
+      kindOf: Type => Option[Kind],
+      inspect: Type => Type
+  ): Option[Type] = {
+    val avoid = freeBoundTyVars(tpe :: Nil).toSet
+
+    def loop(tpe: Type, steps: List[Int]): Eval[Option[(NonEmptyList[(Var.Bound, Kind)], Type)]] =
+      Eval.defer {
+        (inspect(tpe), steps) match {
+          case (fa: Type.ForAll, Nil) =>
+            val fresh = fa.unshadow(avoid)
+            Eval.now(Some((fresh.vars, fresh.in)))
+          case (ap: Type.TyApply, idx :: rest) =>
+            val (head, args) = unapplyAll(ap)
+            val child = for {
+              kind <- kindOf(head)
+              argKind <- kind.toArgs.lift(idx)
+              if argKind.variance == Variance.co
+              arg <- args.lift(idx)
+            } yield arg
+            child match {
+              case None => Eval.now(None)
+              case Some(arg) =>
+                loop(arg, rest).map(_.map { case (vars, body) =>
+                  (vars, applyAll(head, args.updated(idx, body)))
+                })
+            }
+          case _ => Eval.now(None)
+        }
+      }
+
+    loop(tpe, path.toList).value.map { case (vars, body) => forAll(vars, body) }
+  }
+
   /** Hoist forall binders, and the exists binders whose variables occur only
     * covariantly in their bodies, out of every all-covariant path.
     *

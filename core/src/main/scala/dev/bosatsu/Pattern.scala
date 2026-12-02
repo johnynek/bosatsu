@@ -915,6 +915,11 @@ object Pattern {
 
     lazy val toSeqPattern: SeqPattern[Pattern[N, T]] = toNamedSeqPattern.unname
   }
+  /** In a checked pattern, evidence records how to use the scrutinee at
+    * the annotated type, including any hidden types named in this branch.
+    * Parsed patterns have no proof yet. Checked patterns can also omit it
+    * when the two types agree and no hidden types need names.
+    */
   case class Annotation[N, T](
       pattern: Pattern[N, T],
       tpe: T,

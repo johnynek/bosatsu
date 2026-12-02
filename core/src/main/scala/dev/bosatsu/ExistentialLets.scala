@@ -5,7 +5,16 @@ import cats.data.{NonEmptyList, OptionT}
 import cats.syntax.all._
 import dev.bosatsu.rankn.Type
 
-/** Scope the payloads that Infer used while checking a larger expression. */
+/** A value of type `exists a. P[a]` is called an existential package. It
+  * contains a value of `P[a]` for some hidden choice of `a`. Opening the
+  * package means giving that choice a fresh rigid name `s` and using the
+  * value at type `P[s]` within a scope. Two uses of one let-bound value
+  * share its `s`. Two values of the same existential type can hide different
+  * types.
+  *
+  * Place the scopes needed by Infer in the typed tree. A nonrecursive Let
+  * binds the value once and a Generic in its body binds the hidden names.
+  */
 private[bosatsu] object ExistentialLets {
   import TypedExpr._
   import Type.Var.Bound

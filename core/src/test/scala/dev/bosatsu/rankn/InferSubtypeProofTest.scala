@@ -107,7 +107,26 @@ class InferSubtypeProofTest extends munit.FunSuite {
   }
 
   test("negative argument compares in the reverse direction") {
+    val proof = check("(exists a. a) -> Int", "Int -> Int")
+    assert(SubtypeProof.steps(proof).contains(SubtypeProof.Step.ExistsRight(NonEmptyList.one(Type.IntType))))
     check("List[(exists a. a) -> Int]", "List[Int -> Int]")
+  }
+
+  test("higher-kinded witnesses can have more specific variance than their binder") {
+    val witness = NonEmptyList.one[Type](Type.ListType)
+    assertEquals(check("forall f: * -> *. f", "List"), ForallLeft(witness, Same))
+    assertEquals(check("List", "exists f: * -> *. f"), ExistsRight(witness, Same))
+
+    val poly = parse("forall f: * -> *. f")
+    assert(prove(poly, Type.IntType, TypeEnv.empty, Map.empty).isLeft)
+    assert(ForallLeft(NonEmptyList.one(Type.IntType), Same)
+      .validate(TypeEnv.empty, poly, Type.IntType, Map.empty).isLeft)
+  }
+
+  test("even reflexive subtype judgments require well-kinded endpoints") {
+    val invalid = parse("Int[Int]")
+    assert(prove(invalid, invalid, TypeEnv.empty, Map.empty).isLeft)
+    assert(Same.validate(TypeEnv.empty, invalid, invalid, Map.empty).isLeft)
   }
 
   test("scope supplied by the caller can be used as a witness") {

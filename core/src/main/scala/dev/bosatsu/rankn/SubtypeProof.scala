@@ -4,8 +4,11 @@ import cats.{Applicative, Eval, Hash, Id, Monad}
 import cats.data.{Chain, Const, NonEmptyList}
 import cats.syntax.all._
 import dev.bosatsu.{Kind, Variance}
+import scala.util.hashing.MurmurHash3
 
-/** A type-level judgment. Opening a particular value is a term operation. */
+/** A certificate that the source type is a subtype of the target type.
+  * Opening a particular existential value is described in [[dev.bosatsu.ExistentialLets]].
+  */
 type SubtypeProof = SubtypeProof.Derivation[Type.Var.Bound]
 
 object SubtypeProof {
@@ -18,14 +21,17 @@ object SubtypeProof {
     case ExistsLeft(names: NonEmptyList[Binder], body: Derivation[Binder])
     case LiftForall(path: NonEmptyList[Int], body: Derivation[Binder])
     case Rebase(source: Type, body: Derivation[Binder])
+  }
 
-    def validate(
-        env: TypeEnv[Kind.Arg],
-        left: Type,
-        right: Type,
-        scope: Map[Type.Var.Bound, Kind]
-    )(using Binder <:< Type.Var.Bound): Either[Failure, Unit] =
-      new Checker(env).validate(this, left, right, scope)
+  object Derivation {
+    extension (proof: SubtypeProof)
+      def validate(
+          env: TypeEnv[Kind.Arg],
+          left: Type,
+          right: Type,
+          scope: Map[Type.Var.Bound, Kind]
+      ): Either[Failure, Unit] =
+        new Checker(env).validate(proof, left, right, scope)
   }
 
   enum Argument[+Binder] derives CanEqual {
@@ -50,7 +56,7 @@ object SubtypeProof {
   }
 
   def steps(proof: SubtypeProof): Iterator[Step] =
-    Iterator.unfold(List(proof)) {
+    Iterator.unfold(proof :: Nil) {
       case Nil => None
       case p :: rest => Some(p match {
         case Derivation.Same => (Step.Same, rest)
@@ -71,6 +77,9 @@ object SubtypeProof {
       })
     }
 
+  /** Inverse of [[steps]]. Each rule consumes exactly its premises. A valid
+    * prefix encoding leaves one complete proof after the last rule is read.
+    */
   def fromSteps(steps: List[Step]): Either[String, SubtypeProof] =
     steps.reverse.foldM[[x] =>> Either[String, x], List[SubtypeProof]](Nil) { (stack, step) =>
       (step, stack) match {
@@ -99,7 +108,7 @@ object SubtypeProof {
   // Steps have only concrete, immutable fields. Syntax (including binder
   // spelling) determines the identity of a certificate in serialized trees.
   given structuralHash: Hash[SubtypeProof] with {
-    def hash(p: SubtypeProof): Int = scala.util.hashing.MurmurHash3.orderedHash(steps(p))
+    def hash(p: SubtypeProof): Int = MurmurHash3.orderedHash(steps(p))
     def eqv(a: SubtypeProof, b: SubtypeProof): Boolean =
       (a eq b) || steps(a).sameElements(steps(b))
   }
@@ -120,8 +129,11 @@ object SubtypeProof {
       binders.iterator.map(_._1: Type.Var).zip(witnesses.iterator).toMap
     )
 
-  /** A call has a concrete arrow. Weak-prenex spelling can differ on each
-    * parameter independently, including in contravariant positions. */
+  /** Callers build `call` with Type.Fun from the argument and result types
+    * stored on the application. Only the function operand can have an alias
+    * at its head. Its parameters and result can each have a different
+    * weak-prenex spelling from the corresponding type at the call site.
+    */
   private[bosatsu] def sameArrow(fn: Type, call: Type, kindOf: Type => Option[Kind],
       inspect: Type => Type): Boolean =
     fn.sameAs(call) || ((inspect(fn), call) match {
@@ -145,82 +157,10 @@ object SubtypeProof {
         .sameAs(Type.hoistQuantifiersCovariantDeep(r, kindOf))
   }
 
-  /** Find one universal reachable through covariant arguments on this side
-    * of any existential. The chosen path is part of the derivation.
+  /** Traverse the types carried by a derivation with the applicative effect
+    * of `witness`. At a proof binder, `bind` chooses its new names and the
+    * scope visible in that premise. Sibling premises retain the parent scope.
     */
-  private[rankn] def covariantForall(
-      tpe: Type,
-      kindOf: Type => Option[Kind],
-      inspect: Type => Type
-  ): Option[NonEmptyList[Int]] = {
-    def loop(tpe: Type, reverse: List[Int]): Eval[Option[NonEmptyList[Int]]] =
-      Eval.defer {
-        inspect(tpe) match {
-          case _: Type.ForAll => Eval.now(NonEmptyList.fromList(reverse.reverse))
-          case ap: Type.TyApply =>
-            val (head, args) = Type.unapplyAll(ap)
-            val children =
-              args.iterator.zip(kindOf(head).toList.flatMap(_.toArgs)).zipWithIndex
-                .collect { case ((arg, Kind.Arg(Variance.Covariant, _)), idx) => (arg, idx) }
-                .toList
-
-            def first(rest: List[(Type, Int)]): Eval[Option[NonEmptyList[Int]]] =
-              rest match {
-                case Nil => Eval.now(None)
-                case (arg, idx) :: tail =>
-                  loop(arg, idx :: reverse).flatMap {
-                    case None  => first(tail)
-                    case found => Eval.now(found)
-                  }
-              }
-
-            first(children)
-          case _ => Eval.now(None)
-        }
-      }
-
-    loop(tpe, Nil).value
-  }
-
-  /** Follow an explicit path and lift the indicated universal. Free names
-    * on the original type prevent capture when the binder moves out.
-    */
-  private[rankn] def liftForall(
-      tpe: Type,
-      path: NonEmptyList[Int],
-      kindOf: Type => Option[Kind],
-      inspect: Type => Type
-  ): Option[Type] = {
-    val avoid = Type.freeBoundTyVars(tpe :: Nil).toSet
-
-    def loop(tpe: Type, steps: List[Int]): Eval[Option[(Binders, Type)]] =
-      Eval.defer {
-        (inspect(tpe), steps) match {
-          case (fa: Type.ForAll, Nil) =>
-            val fresh = fa.unshadow(avoid)
-            Eval.now(Some((fresh.vars, fresh.in)))
-          case (ap: Type.TyApply, idx :: rest) =>
-            val (head, args) = Type.unapplyAll(ap)
-            val child = for {
-              kind <- kindOf(head)
-              argKind <- kind.toArgs.lift(idx)
-              if argKind.variance == Variance.co
-              arg <- args.lift(idx)
-            } yield arg
-            child match {
-              case None => Eval.now(None)
-              case Some(arg) =>
-                loop(arg, rest).map(_.map { case (vars, body) =>
-                  (vars, Type.applyAll(head, args.updated(idx, body)))
-                })
-            }
-          case _ => Eval.now(None)
-        }
-      }
-
-    loop(tpe, path.toList).value.map { case (vars, body) => Type.forAll(vars, body) }
-  }
-
   private def transform[F[_]: Applicative, B, C, S](
       proof: Derivation[B],
       initial: S
@@ -337,6 +277,8 @@ object SubtypeProof {
   final class Checker(env: TypeEnv[Kind.Arg]) {
     private lazy val kinds = Type.builtInKinds ++ env.toKindMap
 
+    // Each enclosing scope gets one fold. Type.foldKinds memoizes each type
+    // together with the binders introduced inside it, across calls to the fold.
     private val kindCache = scala.collection.mutable.Map.empty[Scope, Type => Option[Kind]]
     private[bosatsu] def kindIn(scope: Scope): Type => Option[Kind] =
       kindCache.getOrElseUpdate(scope,
@@ -345,20 +287,20 @@ object SubtypeProof {
         }
       )
 
-    def validate[B](
-        proof: Derivation[B], left: Type, right: Type, scope: Scope
-    )(using B <:< Type.Var.Bound): Either[Failure, Unit] =
+    def validate(
+        proof: SubtypeProof, left: Type, right: Type, scope: Scope
+    ): Either[Failure, Unit] =
       replay(proof, env, left, right, scope, kindIn)
   }
 
-  private def replay[B](
-      proof: Derivation[B],
+  private def replay(
+      proof: SubtypeProof,
       env: TypeEnv[Kind.Arg],
       from: Type,
       to: Type,
       scope: Scope,
       kindIn: Scope => Type => Option[Kind]
-  )(using bound: B <:< Type.Var.Bound): Either[Failure, Unit] = {
+  ): Either[Failure, Unit] = {
     import Derivation._
     type Result = Either[Failure, Unit]
     val pass: Eval[Result] = Eval.now(Right(()))
@@ -369,7 +311,7 @@ object SubtypeProof {
         case _ => false
       }
 
-    def loop(proof: Derivation[B], left: Type, right: Type, scope: Scope): Eval[Result] = Eval.defer {
+    def loop(proof: SubtypeProof, left: Type, right: Type, scope: Scope): Eval[Result] = Eval.defer {
       // Follow the quantifiers in the order Infer used. Expanding below an
       // existential can move a forall in an alias outside that existential.
       val l = env.normalizeAliasHead(left)
@@ -388,13 +330,12 @@ object SubtypeProof {
 
       def open(
           vars: Binders,
-          names: NonEmptyList[B]
+          names: NonEmptyList[Type.Var.Bound]
       )(next: (NonEmptyList[Type], Scope) => Eval[Result]): Eval[Result] = {
-        val bs = names.map(bound)
-        val set = bs.iterator.toSet
-        if (bs.length != set.size || set.exists(scope.contains))
+        val set = names.iterator.toSet
+        if (names.length != set.size || set.exists(scope.contains))
           fail("opening requires distinct fresh binders")
-        else next(bs.map(Type.TyVar(_)), scope ++ bs.iterator.zip(vars.iterator.map(_._2)))
+        else next(names.map(Type.TyVar(_)), scope ++ names.iterator.zip(vars.iterator.map(_._2)))
       }
 
       // Expanding an alias can merge adjacent groups of the same
@@ -456,7 +397,7 @@ object SubtypeProof {
             open(vs, ns)((ts, inner) => loop(child, substitute(vs, in, ts), r, inner))
           }
         case (LiftForall(path, child), _, _) =>
-          liftForall(r, path, kindOf, env.normalizeAliasHead) match {
+          Type.liftForall(r, path, kindOf, env.normalizeAliasHead) match {
             case Some(lifted) => loop(child, l, lifted, scope)
             case None => fail("path must select a universal in a covariant position")
           }
