@@ -535,6 +535,23 @@ def g(v: forall a. In1[a]) -> Int: never3(v)
 main = g
 """)
 
+  // Scoping an opening moves the lets on the way to it. They keep the names
+  // the user wrote, so a let that shadows a name at another type is still
+  // an error where there is an opening after it.
+  test("A let that shadows a name at another type is rejected beside an opening") {
+    val body = pairs + """
+def fst_of(p: exists a. (a, a -> Int), y: Int) -> exists b. (b, String, Int):
+  w = y
+  y = "one"
+  (first(p), y, w)
+
+main = (fst_of, run, mkp)
+"""
+    Par.withEC {
+      TestUtils.evalFail(List(source(body))) { case _: PackageError.ShadowedBindingTypeError => () }
+    }
+  }
+
   // A pattern annotation records no proof, and the validator builds one by
   // matching the two types. An instance under a type argument is found by
   // comparing them part by part (SubtypeProof.structural).

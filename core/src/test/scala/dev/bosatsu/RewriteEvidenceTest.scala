@@ -1,7 +1,8 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.rankn.{Infer, Type, TypeEnv}
+import cats.Hash
+import dev.bosatsu.rankn.{Infer, SubtypeProof, Type, TypeEnv}
 
 /** Once inference has accepted a term, nothing after it rejects the term or
   * declines to rewrite it. A step that lacks a proof leaves the annotation's
@@ -173,7 +174,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
   }
 
   test("a name for a matched nullary constructor is bound to the constructor") {
-    import rankn.SubtypeProof.Derivation.{ForallLeft, Same}
+    import SubtypeProof.Derivation.{ForallLeft, Same}
     val a = Type.Var.Bound("a")
     def option(t: Type): Type = Type.TyApply(Type.OptionType, t)
     val scheme = Type.forAll(List(a -> Kind.Type), option(Type.TyVar(a)))
@@ -203,7 +204,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
   }
 
   test("a pattern annotation that picks an instance becomes a widening with its proof") {
-    import rankn.SubtypeProof.Derivation.{ForallLeft, Same}
+    import SubtypeProof.Derivation.{ForallLeft, Same}
     val a = Type.Var.Bound("a")
     def fn(t: Type): Type = Type.Fun(NonEmptyList.one(t), t)
     val poly = Type.forAll(List(a -> Kind.Type), fn(Type.TyVar(a)))
@@ -278,7 +279,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
       TypedExpr.Local(x, Type.StrType, ()), RecursionKind.NonRecursive, ())
     val hidden = Type.exists(List(Type.Var.Bound("a") -> Kind.Type), Type.TyVar(Type.Var.Bound("a")))
     val packed: TypedExpr[Unit] = TypedExpr.Annotation(ill, hidden, TypedExpr.SubtypeEvidence(
-      rankn.SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.StrType), rankn.SubtypeProof.Derivation.Same)))
+      SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.StrType), SubtypeProof.Derivation.Same)))
     val reduced = TypedExprNormalization.normalize(packed).getOrElse(fail("the let was kept"))
     assert(TypedExpr.existsIn(reduced)(unrecorded), reduced.reprString)
 
@@ -295,7 +296,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
 
   test("unrecorded evidence has no proof to change, and evidence hashes with its equality") {
     import TypedExpr.SubtypeEvidence
-    import rankn.SubtypeProof.Derivation.{Same, Trans}
+    import SubtypeProof.Derivation.{Same, Trans}
     val none: SubtypeEvidence = SubtypeEvidence.Unrecorded
     assertEquals(none.proofOption, None)
     assertEquals(none.mapProof(Trans(Type.IntType, _, Same)), none)
@@ -303,7 +304,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
     val proved = SubtypeEvidence(Same)
     assertEquals(proved.mapProof(Trans(Type.IntType, _, Same)), SubtypeEvidence(Trans(Type.IntType, Same, Same)))
     assertEquals(proved.traverseProof[Option](_ => None), None)
-    val hash = summon[cats.Hash[SubtypeEvidence]]
+    val hash = summon[Hash[SubtypeEvidence]]
     assert(hash.eqv(proved, SubtypeEvidence.same))
     assertEquals(hash.hash(proved), hash.hash(SubtypeEvidence.same))
     assert(!hash.eqv(proved, none))
@@ -327,7 +328,6 @@ main = use(Leaf(1), _ -> Leaf("a"))
   }
 
   test("giving an arrow new parameters keeps each rule of its proof in place") {
-    import rankn.SubtypeProof
     import SubtypeProof.Derivation._
     val env = PackageMap.predefCompiled.types
     val a = Type.Var.Bound("a")
@@ -396,7 +396,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
     val hidden = Type.exists(List(a -> Kind.Type), Type.TyVar(a))
     val pair = Type.exists(List(a -> Kind.Type), Type.Tuple(List(Type.TyVar(a), Type.IntType)))
     val pack = TypedExpr.SubtypeEvidence(
-      rankn.SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), rankn.SubtypeProof.Derivation.Same))
+      SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same))
     // ((x: exists a. a): exists a. (a, Int)), whatever the second step is
     def twice(first: TypedExpr.SubtypeEvidence, second: TypedExpr.SubtypeEvidence): TypedExpr[Unit] =
       TypedExpr.Annotation(TypedExpr.Annotation(x, hidden, first), pair, second)
@@ -438,7 +438,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
   }
 
   test("a match on a known constructor gives each field the type its pattern picks") {
-    import rankn.SubtypeProof.Derivation.{ForallLeft, Same}
+    import SubtypeProof.Derivation.{ForallLeft, Same}
     val env = PackageMap.predefCompiled.types
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
@@ -502,8 +502,8 @@ main = use(Leaf(1), _ -> Leaf("a"))
   }
 
   test("a local function used at a wider type gets its captures as parameters with its proof") {
-    import rankn.SubtypeProof.Derivation.{Apply, ForallLeft, Same}
-    import rankn.SubtypeProof.Argument.Co
+    import SubtypeProof.Derivation.{Apply, ForallLeft, Same}
+    import SubtypeProof.Argument.Co
     val env = PackageMap.predefCompiled.types
     val a = Type.Var.Bound("a")
     def fn(from: Type, to: Type): Type = Type.Fun(NonEmptyList.one(from), to)
@@ -540,6 +540,75 @@ main = use(Leaf(1), _ -> Leaf("a"))
       case _ => false
     }, rewritten.reprString)
     assert(!TypedExpr.existsIn(rewritten)(unrecorded), rewritten.reprString)
+  }
+
+  test("matching a constructor that is reached by name does not compute a field again") {
+    val calls: TypedExpr[Any] => Boolean = {
+      case TypedExpr.Global(_, Identifier.Name("expensive"), _, _) => true
+      case _                                                       => false
+    }
+    val expensive = """
+def expensive(xs: List[Int]) -> Int:
+  recur xs:
+    case []: 0
+    case [h, *t]: expensive(t).add(h)
+"""
+    // table is built once. Reading its field in get must not build it again
+    // on every call.
+    val get = optimized(s"""
+package Test
+
+export (Box(), table, get, main)
+
+struct Box(a: Int, b: Int)
+$expensive
+table = Box(expensive([1, 2, 3]), 1)
+
+def get(z: Int) -> Int:
+  match table:
+    case Box(a, _): a.add(z)
+
+main = get(1)
+""", "get")
+    assert(!TypedExpr.existsIn(get)(calls), get.reprString)
+
+    // x is built once per call of use, outside the function given to map
+    val use = optimized(s"""
+package Test
+
+export (Box(), use, main)
+
+struct Box(a: Int, b: Int)
+$expensive
+def use(ys: List[Int], zs: List[Int]) -> List[Int]:
+  x = Box(expensive(ys), 1)
+  zs.map_List(z -> (
+    match x:
+      case Box(a, _): a.add(z)))
+
+main = use([1], [2])
+""", "use")
+    assert(!TypedExpr.existsIn(use) {
+      case TypedExpr.AnnotatedLambda(params, body, _) => (params.length == 1) && TypedExpr.existsIn(body)(calls)
+      case _                                          => false
+    }, use.reprString)
+
+    // a field that is a name or a function costs nothing to read again, so
+    // the match on it still goes
+    val cheap = optimized("""
+package Test
+
+export (Box(), cheap, main)
+
+struct Box(a: Int, b: Int)
+
+def cheap(y: Int, z: Int) -> Int:
+  match Box(y, z):
+    case Box(a, _): a.add(1)
+
+main = cheap(1, 2)
+""", "cheap")
+    assert(!TypedExpr.existsIn(cheap)(isMatch), cheap.reprString)
   }
 
   test("a pattern whose names the branch does not use is dropped with its match") {

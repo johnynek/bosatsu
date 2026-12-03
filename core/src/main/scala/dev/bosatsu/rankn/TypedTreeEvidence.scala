@@ -6,6 +6,7 @@ import dev.bosatsu.{
   HasRegion,
   Identifier,
   Kind,
+  PackageName,
   Pattern,
   Region,
   TypedExpr
@@ -15,7 +16,7 @@ import HasRegion.region
 /** Elaborate the connections in a zonked term. */
 private[rankn] object TypedTreeEvidence {
   type Scope = Map[Type.Var.Bound, Kind]
-  type Pat = Pattern[(dev.bosatsu.PackageName, Identifier.Constructor), Type]
+  type Pat = Pattern[(PackageName, Identifier.Constructor), Type]
 
   /** Make every connection in `expr` explicit, and prove each one.
     *

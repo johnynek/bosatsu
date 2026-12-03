@@ -622,6 +622,18 @@ object TypeValidator {
 
       case TypedExpr.AnnotatedLambda(args, body, _) =>
         val argsMap = args.iterator.toMap
+        // A parameter's type can only name type variables that are bound
+        // around the lambda. One that names another could be captured by a
+        // Generic inside the body: in `(x: a) -> (forall a. x)` the inner
+        // binder would make x a value of every type.
+        val unbound = Type.freeBoundTyVars(args.toList.map(_._2)).filterNot(boundKinds.contains)
+        val scopeCheck =
+          if (unbound.isEmpty) typeValidationPass
+          else
+            typeValidationFail(
+              path,
+              s"lambda parameter types name type variables that are not in scope: ${unbound.map(_.name).mkString(", ")}"
+            )
         validateTypeConnectionsStep(
           body,
           locals ++ argsMap,
@@ -635,7 +647,7 @@ object TypeValidator {
           packable -- Type.freeBoundTyVars(te.getType :: Nil),
           boundKinds,
           path / "lambda"
-        )
+        ).map(scopeCheck *> _)
 
       case TypedExpr.Local(name, tpe, _) =>
         Eval.now(locals.get(name) match {

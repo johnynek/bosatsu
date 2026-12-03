@@ -318,6 +318,32 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assertEquals(renderErrors(TestUtils.validateTypes(matchOn(p, twoNames), Map(p -> mixed), predefTypes)), "")
   }
 
+  test("validateTypes rejects a lambda parameter at a type variable nothing binds") {
+    import SubtypeProof.Derivation.{ForallLeft, Same}
+    val a = Type.Var.Bound("a")
+    val ta = Type.TyVar(a)
+    val x = Identifier.Name("x")
+    val y = Identifier.Name("y")
+    val f = Identifier.Name("f")
+    val binder = TypedExpr.Quantification.ForAll(NonEmptyList.one(a -> Kind.Type))
+    // f = (x: a) -> ((forall a. x): Int), with no binder for the lambda's a.
+    // The Generic inside would capture it and make x a value of every type.
+    val cast = TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> ta),
+      TypedExpr.Annotation(TypedExpr.Generic(binder, TypedExpr.Local(x, ta, tag)), Type.IntType,
+        TypedExpr.SubtypeEvidence(ForallLeft(NonEmptyList.one(Type.IntType), Same))), tag)
+    // forall a. (y: a) -> f(y), which would be a function from any type to Int
+    val body = TypedExpr.Generic(binder,
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(y -> ta),
+        TypedExpr.App(TypedExpr.Local(f, fn1(ta, Type.IntType), tag), NonEmptyList.one(TypedExpr.Local(y, ta, tag)), Type.IntType, tag), tag))
+    val tree: TypedExpr[Unit] = TypedExpr.Let(f, cast, body, RecursionKind.NonRecursive, tag)
+    val errors = renderErrors(TestUtils.validateRecorded(tree, Map.empty, predefTypes))
+    assert(errors.contains("lambda parameter types name type variables that are not in scope: a"), errors)
+    // under a binder for a, the same lambda is in scope
+    val identity: TypedExpr[Unit] = TypedExpr.Generic(binder,
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> ta), TypedExpr.Local(x, ta, tag), tag))
+    assertEquals(renderErrors(TestUtils.validateRecorded(identity, Map.empty, predefTypes)), "")
+  }
+
   test("validateTypes rejects a literal, a guard and a recur at the wrong type") {
     def errors(tree: TypedExpr[Unit]): String =
       renderErrors(TestUtils.validateTypes(tree, Map.empty, predefTypes))

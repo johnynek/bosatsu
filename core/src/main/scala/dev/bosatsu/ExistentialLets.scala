@@ -127,7 +127,7 @@ private[bosatsu] object ExistentialLets {
         name: Identifier.Bindable,
         rhs: Expr,
         quant: Option[Quantification.Exists],
-        rec: RecursionKind = RecursionKind.NonRecursive
+        rec: RecursionKind
     ) {
       def wrap(body: Expr): Expr =
         Let(name, rhs, quant.fold(body)(Generic(_, body)), rec, rhs.tag)
@@ -161,7 +161,7 @@ private[bosatsu] object ExistentialLets {
         save(inner, later).map(_.map(Annotation(_, target, ev)))
       case _ if !mentions(e, later) =>
         val name = terms.next()
-        pure(Plan(Local(name, e.getType, e.tag), Binding(name, e, None) :: Nil))
+        pure(Plan(Local(name, e.getType, e.tag), Binding(name, e, None, RecursionKind.NonRecursive) :: Nil))
       case _ => accept(None)
     }
 
@@ -185,7 +185,7 @@ private[bosatsu] object ExistentialLets {
               claimed ++= bs
               visit(source).map { p =>
                 val name = terms.next()
-                Plan(Local(name, opened, e.tag), p.bindings :+ Binding(name, p.value, Some(q)))
+                Plan(Local(name, opened, e.tag), p.bindings :+ Binding(name, p.value, Some(q), RecursionKind.NonRecursive))
               }
             }
           case None => pure(Plan(e, Nil))
@@ -202,18 +202,31 @@ private[bosatsu] object ExistentialLets {
           p.map(Let(x, _, Generic(q, b), RecursionKind.NonRecursive, tag))
         }
       case Let(x, rhs, in, rec, tag) =>
-        // A package opened in the continuation can have its scope outside
-        // this let, so the let moves out with it, under a name that nothing
-        // on the way can capture. A recursive definition is a region of its
-        // own: it is evaluated once, where the let is.
-        val name = terms.next()
-        val rename = Map[Identifier.Bindable, TypedExpr.Substitution[A]](x -> name)
+        // A recursive definition is a region of its own: it is evaluated
+        // once, where the let is.
         val definition: F[Plan[Expr]] =
-          if (rec.isRecursive) region(TypedExpr.substituteAll(rename, rhs)).map(Plan(_, Nil))
+          if (rec.isRecursive) region(rhs).map(Plan(_, Nil))
           else visit(rhs)
-        (definition, visit(TypedExpr.substituteAll(rename, in))).mapN { (l, r) =>
-          if (r.bindings.isEmpty) l.map(Let(name, _, r.value, rec, tag))
-          else Plan(r.value, l.bindings ::: Binding(name, l.value, None, rec) :: r.bindings)
+        (definition, visit(in)).mapN { (l, r) =>
+          if (r.bindings.isEmpty) l.map(Let(x, _, r.value, rec, tag))
+          else {
+            // A package opened in the continuation has its scope outside
+            // this let, so the definition moves out with it. Out there it
+            // could capture a use of another `x`, so it moves under a new
+            // name, and whatever moves with it reads that name.
+            //
+            // `x` itself stays where it was, as a let of the new name. The
+            // checks that run on this tree go by the names the user wrote:
+            // a let that shadows a name at another type is an error
+            // (ShadowedBindingTypeCheck), and it would not be reported for
+            // a let that had only a compiler's name.
+            val name = terms.next()
+            val rename = Map[Identifier.Bindable, TypedExpr.Substitution[A]](x -> name)
+            val moved = r.bindings.map(b => b.copy(rhs = TypedExpr.substituteAll(rename, b.rhs)))
+            val defined = TypedExpr.substituteAll(rename, l.value)
+            val here = Let(x, Local(name, defined.getType, tag), r.value, RecursionKind.NonRecursive, tag)
+            Plan(here, l.bindings ::: Binding(name, defined, None, rec) :: moved)
+          }
         }
       case Generic(q, in) =>
         visit(in).flatMap { p =>

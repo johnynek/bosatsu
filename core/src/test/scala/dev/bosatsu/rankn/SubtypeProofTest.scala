@@ -1,7 +1,7 @@
 package dev.bosatsu.rankn
 
 import cats.data.{Chain, NonEmptyList, Writer}
-import dev.bosatsu.{Kind, Variance}
+import dev.bosatsu.{Kind, PackageMap, Variance}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import scala.annotation.tailrec
@@ -482,7 +482,7 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
   }
 
   test("a proof is found part by part where one type is an instance of the other under an argument") {
-    val env = dev.bosatsu.PackageMap.predefCompiled.types
+    val env = PackageMap.predefCompiled.types
     val checker = new SubtypeProof.Checker(env)
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
@@ -536,6 +536,91 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     val ph = Type.Var.Bound("ph")
     val phantom = Map(ph -> Kind(Kind.Type.phantom))
     assert(found(Type.TyApply(Type.TyVar(ph), Type.IntType), Type.TyApply(Type.TyVar(ph), Type.StrType), phantom).nonEmpty)
+  }
+
+  test("a variable a type binds has its binder's kind, not that of a name in scope") {
+    import Derivation.{Rebase, Same}
+    val env = PackageMap.predefCompiled.types
+    val a = Type.Var.Bound("a")
+    val f = Type.Var.Bound("f")
+    val tf = Type.TyVar(f)
+    def fn(from: Type, to: Type): Type = Type.Fun(NonEmptyList.one(from), to)
+    def at(t: Type): Type = Type.TyApply(tf, t)
+    val contra = Kind(Kind.Type.contra)
+    val co = Kind(Kind.Type.co)
+    def inside(k: Kind): Type =
+      Type.forAll(NonEmptyList.one(f -> k), fn(at(Type.IntType), at(Type.bottom)))
+    def outside(k: Kind): Type =
+      Type.forAll(NonEmptyList.of(f -> k, a -> Kind.Type), fn(at(Type.IntType), at(Type.TyVar(a))))
+
+    // forall f: -* -> *. f[Int] -> f[forall a. a] holds of the identity,
+    // since a predicate on Int is one on the bottom type. With the forall
+    // moved out it would turn a predicate on Int into one on any type, so
+    // the two are different types, whatever f means outside them.
+    List(Map.empty[Type.Var.Bound, Kind], Map(f -> co)).foreach { scope =>
+      val proof: SubtypeProof = Rebase(outside(contra), Same)
+      assertEquals(
+        proof.validate(env, inside(contra), outside(contra), scope).left.map(_.detail),
+        Left(SubtypeProof.Failure.Detail.NotPrenexEquivalent(outside(contra)))
+      )
+    }
+    // for a covariant f they are the same type, also where a contravariant
+    // f is in scope
+    List(Map.empty[Type.Var.Bound, Kind], Map(f -> contra)).foreach { scope =>
+      val proof: SubtypeProof = Rebase(outside(co), Same)
+      assertEquals(proof.validate(env, inside(co), outside(co), scope), Right(()))
+    }
+    // and the variance of an occurrence is read the same way
+    val kindOf = new SubtypeProof.Checker(env).kindIn(Map(f -> co))
+    val under = Type.forAll(NonEmptyList.one(f -> contra), at(Type.TyVar(a)))
+    assertEquals(Type.occurrenceVariance(a, under, kindOf), Variance.contra)
+    assertEquals(Type.occurrenceVariance(a, at(Type.TyVar(a)), kindOf), Variance.co)
+  }
+
+  test("a quantified type is not a witness for a type constructor") {
+    import Derivation.{ExistsRight, ForallLeft, Same}
+    import SubtypeProof.Failure.Detail
+    val env = PackageMap.predefCompiled.types
+    val a = Type.Var.Bound("a")
+    val c = Type.Var.Bound("c")
+    val f = Type.Var.Bound("f")
+    val tf = Type.TyVar(f)
+    val unary = Kind(Kind.Type.in)
+    def fn(from: Type, to: Type): Type = Type.Fun(NonEmptyList.one(from), to)
+    def all(v: Type.Var.Bound, t: Type): Type = Type.forAll(NonEmptyList.one(v -> Kind.Type), t)
+    def some(v: Type.Var.Bound, t: Type): Type = Type.exists(NonEmptyList.one(v -> Kind.Type), t)
+    def dict(k: Type, v: Type): Type = Type.TyApply(Type.TyApply(Type.DictType, k), v)
+    // forall c. Dict[c], which has the kind of its body, * -> *
+    val quantified: Type = Type.ForAll(NonEmptyList.one(c -> Kind.Type), Type.TyApply(Type.DictType, Type.TyVar(c)))
+    // forall f. (exists a. f[a]) -> (forall a. f[a] -> Int) -> Int
+    val left = Type.forAll(NonEmptyList.one(f -> unary),
+      fn(some(a, Type.TyApply(tf, Type.TyVar(a))), fn(all(a, fn(Type.TyApply(tf, Type.TyVar(a)), Type.IntType)), Type.IntType)))
+    // what substituting it for f spells: the forall has moved outside the exists
+    val right = fn(all(c, some(a, dict(Type.TyVar(c), Type.TyVar(a)))),
+      fn(all(a, fn(all(c, dict(Type.TyVar(c), Type.TyVar(a))), Type.IntType)), Type.IntType))
+    val one = NonEmptyList.one(quantified)
+    assertEquals(
+      (ForallLeft(one, Same): SubtypeProof).validate(env, left, right, Map.empty).left.map(_.detail),
+      Left(Detail.IllKinded(quantified))
+    )
+    // nor for an existential
+    val packed = Type.exists(NonEmptyList.one(f -> unary), Type.TyApply(tf, Type.IntType))
+    assertEquals(
+      (ExistsRight(one, Same): SubtypeProof).validate(env, Type.IntType, packed, Map.empty).left.map(_.detail),
+      Left(Detail.IllKinded(quantified))
+    )
+    // a constructor that is not quantified is, and so is a quantified type
+    // of values
+    val listOfInt = Type.exists(NonEmptyList.one(f -> unary), Type.TyApply(tf, Type.IntType))
+    assertEquals(
+      (ExistsRight(NonEmptyList.one(Type.ListType), Same): SubtypeProof)
+        .validate(env, Type.TyApply(Type.ListType, Type.IntType), listOfInt, Map.empty),
+      Right(())
+    )
+    val checker = new SubtypeProof.Checker(env)
+    assertEquals(checker.witnessKind(all(c, fn(Type.TyVar(c), Type.TyVar(c))), Map.empty), Some(Kind.Type))
+    assertEquals(checker.witnessKind(Type.ListType, Map.empty), Some(Kind(Kind.Type.co)))
+    assertEquals(checker.witnessKind(quantified, Map.empty), None)
   }
 
   test("prenexEquivalent holds for one type with its quantifiers in other places") {

@@ -1660,10 +1660,15 @@ object Infer {
       * binder order. ForallLeft performs that substitution and Same checks
       * the resulting body against the target. With no binders, Same suffices.
       */
-    private def specializeProof(witnesses: List[Type]): SubtypeProof.Derivation[Nothing] = {
-      import SubtypeProof.Derivation.{ForallLeft, Same}
-      NonEmptyList.fromList(witnesses).fold[SubtypeProof.Derivation[Nothing]](Same)(ForallLeft(_, Same))
-    }
+    private def specializeProof(witnesses: List[Type]): SubtypeProof.Derivation[Nothing] =
+      specializeThen(witnesses, SubtypeProof.Derivation.Same)
+
+    /** Instantiate at `witnesses`, if there are any, and go on with `body`. */
+    private def specializeThen(
+        witnesses: List[Type],
+        body: SubtypeProof.Derivation[Nothing]
+    ): SubtypeProof.Derivation[Nothing] =
+      NonEmptyList.fromList(witnesses).fold(body)(SubtypeProof.Derivation.ForallLeft(_, body))
 
     /** Type.Fun.SimpleUniversal lists the outer binders first, followed by
       * those of a polymorphic result. Replay each group where it was bound.
@@ -1675,14 +1680,11 @@ object Infer {
         source: Type,
         witnesses: List[Type]
     ): SubtypeProof.Derivation[Nothing] = {
-      import SubtypeProof.Derivation.{Apply, ForallLeft, Same}
+      import SubtypeProof.Derivation.{Apply, Same}
       source match {
         case Type.ForAll(outer, Type.Fun(_, _: Type.ForAll)) =>
           val (first, result) = witnesses.splitAt(outer.length)
-          ForallLeft(
-            NonEmptyList.fromListUnsafe(first),
-            Apply(Same, SubtypeProof.Argument.Co(specializeProof(result)))
-          )
+          specializeThen(first, Apply(Same, SubtypeProof.Argument.Co(specializeProof(result))))
         case _ => specializeProof(witnesses)
       }
     }
@@ -2524,8 +2526,8 @@ object Infer {
     ): Option[Infer[SubtypeProof.Draft]] =
       SubtypeProof.exact(left, right).map { case (inst, proof) =>
         // validateSubs also rejects solutions still naming solver binders.
-        validateSubs(inst.subs.toList, leftRegion, rightRegion)
-          .parProductR(validateSubs(inst.toSubs.toList, rightRegion, leftRegion)).as(proof)
+        validateSubs(inst.subs.toList, leftRegion, rightRegion, Map.empty)
+          .parProductR(validateSubs(inst.toSubs.toList, rightRegion, leftRegion, Map.empty)).as(proof)
       }
 
     /** deriveSubtype, with one more way to pack an existential at the root
@@ -4168,7 +4170,7 @@ object Infer {
           TypedExpr.Rho.zonkMeta(term)(zonk).map { solved =>
             val avoid = solved.allBound ++ source.allBound
             val aligned = skolems.map { sk =>
-              val name = Iterator.from(0).map(i => Type.Var.Bound(s"$$let${sk.id}_$i")).find(b => !avoid(b)).get
+              val name = Iterator.from(0).map(i => Type.Var.Bound(s"$$let${sk.id}_$i")).filterNot(avoid).next()
               (sk, name)
             }
             val variables = aligned.map { case (sk, b) => (b, sk.kind) }
@@ -5567,6 +5569,21 @@ object Infer {
                 // Each branch builds a package. Opening the expected
                 // existential before entering the match would merge the
                 // branch witnesses into a single unknown type.
+                //
+                // A let goes the same way, because its body may be such a
+                // match: `y = 1` in front of an `if` whose branches hide
+                // different types. The let rule checks the body against
+                // the type the let is checked against, so the existential
+                // reaches the match unopened.
+                //
+                // This gives a let no way of being checked that it did not
+                // have already. checkBranch checks a branch body against
+                // the type of its match (`checkRho(branch.expr, resT)`), so
+                // a let that is the body of a branch has always been checked
+                // against an existential at the root this way. Whatever
+                // term the let ends in is checked as it would be there: a
+                // name packs where it is used, an application or a lambda
+                // goes to checkExistsRoot, a match checks each branch.
                 checkRho(t, WeakPrenex.existential(rho))
               case _ =>
                 check

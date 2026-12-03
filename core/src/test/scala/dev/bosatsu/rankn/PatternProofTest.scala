@@ -1,7 +1,7 @@
 package dev.bosatsu.rankn
 
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Kind, PackageMap, PackageName, Par, Pattern, TestUtils}
+import dev.bosatsu.{Identifier, Kind, PackageMap, PackageName, Par, Pattern, TestUtils, TypeName}
 
 import Identifier.{Constructor, Name}
 
@@ -203,7 +203,7 @@ main: Pair[Int] = (1, 2)
     val aliasEnv = found.getOrElse(fail("no types"))
     val aliasChecker = new SubtypeProof.Checker(aliasEnv)
     val aliasExpand = Type.rewriteDeep(aliasEnv.normalizeAliasHead, preserveQuantifierOrder = true)
-    val pairOf = Type.TyConst(Type.Const.Defined(PackageName.parse("Test").get, dev.bosatsu.TypeName("Pair")))
+    val pairOf = Type.TyConst(Type.Const.Defined(PackageName.parse("Test").get, TypeName("Pair")))
     def aliased(t: Type): Type = Type.TyApply(pairOf, t)
 
     // the search runs inference with the aliases of the environment

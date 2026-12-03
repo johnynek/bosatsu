@@ -40,7 +40,7 @@ final class PatternProof private (val slots: List[Type], val proof: SubtypeProof
                 case b: Type.Var.Bound => scope.contains(b); case _ => false
               } &&
                 Type.metaTvs(w :: Nil).isEmpty && checker
-                  .kindIn(scope)(w)
+                  .witnessKind(w, scope)
                   .exists(Kind.leftSubsumesRight(k, _))) =>
             Failure.Witness(w, k)
         }

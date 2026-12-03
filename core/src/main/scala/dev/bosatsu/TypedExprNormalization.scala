@@ -1033,7 +1033,7 @@ object TypedExprNormalization {
       args: NonEmptyList[TypedExpr[A]],
       tpe: Type,
       tag: A,
-      proofs: Option[CallProofs] = None
+      proofs: Option[CallProofs]
   )(using ctx: NormCtx): Option[TypedExpr[A]] = {
     val AnnotatedLambda(lamArgs, expr, _) =
       unshadowInlineLambda(f1, TypedExpr.freeVarsSet(args.toList))
@@ -2297,7 +2297,8 @@ object TypedExprNormalization {
         f1 match {
           case Impl.DirectLambdaExpr(Nil, args1, body, ftag) =>
             val lam = AnnotatedLambda(args1, body, ftag)
-            appLambda(lam, args, tpe, tag)
+            // a lambda applied where it is written has no widening of its own
+            appLambda(lam, args, tpe, tag, None)
               .flatMap(normalize1(namerec, _, scope))
               .orElse(rebuild)
           case let @ Let(arg1, ex, in, rec, tag1) if !bindsExistential(let) && a1.forall(_.notFree(arg1)) =>
@@ -3801,6 +3802,15 @@ object TypedExprNormalization {
               case _                                 => false
             }
 
+          // matches every value and gives it no name
+          @annotation.tailrec
+          def ignores(pat: Pat): Boolean =
+            pat match {
+              case Pattern.WildCard             => true
+              case Pattern.Annotation(inner, _) => ignores(inner)
+              case _                            => false
+            }
+
           // The Option signals we can't complete
           def filterPatAgainst(
               pat: Pat,
@@ -3817,9 +3827,17 @@ object TypedExprNormalization {
                       // normalization can commit to the wrong branch.
                       args0.iterator.zip(args1.iterator).toList
                         .traverse { case (pat1, arg1) =>
-                          // a pattern that matches every value needs no
-                          // look at this one, which may not be known
-                          if (matchesAll(pat1)) Some(Some(pat1))
+                          // A pattern that matches every value needs no
+                          // look at this one, which may not be a known
+                          // value. But a pattern that names it binds the
+                          // name to this expression at the match, and the
+                          // constructor may be a shared value reached by
+                          // name: `table = Box(f(x), 1)` matched in a
+                          // function would compute `f(x)` on every call.
+                          // So an expression that is named has to be one
+                          // that costs nothing to repeat.
+                          if (ignores(pat1) || (matchesAll(pat1) && isSimple(arg1, lambdaSimple = true)))
+                            Some(Some(pat1))
                           else evaluate(arg1, scope, totalityCheck).flatMap {
                             filterPatAgainst(pat1, _)
                           }

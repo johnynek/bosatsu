@@ -4,6 +4,7 @@ import cats.{Applicative, Eval, Hash, Id, Monad}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{Kind, Variance}
+import scala.collection.mutable
 import scala.util.hashing.MurmurHash3
 
 /** A certificate that the source type is a subtype of the target type.
@@ -689,7 +690,7 @@ object SubtypeProof {
         val renamed = names.map(n => if (avoid(n)) fresh.next() else n)
         val inner = names.iterator.zip(renamed.iterator).foldLeft(scope) {
           case (s, (old, name)) =>
-            if (old.equals(name)) s - old
+            if (old === name) s - old
             else s.updated(old, Type.TyVar(name))
         }
         (renamed, inner)
@@ -724,18 +725,44 @@ object SubtypeProof {
   }
 
   /** Shared by the certificates of a validation run. */
+  /** The kind of a type a proof puts for a quantified variable, or None
+    * where it cannot be put for one.
+    *
+    * The kind fold gives a quantifier the kind of its body, so
+    * `forall c. Iso[c]` passes for a type of kind `* -> *`. Putting it for
+    * `f` in `exists a. f[a]` applies it under its own binder and spells
+    * `forall c. exists a. Iso[c, a]`, where the instance that is meant is
+    * `exists a. forall c. Iso[c, a]`. The first is a weaker type, so a
+    * proof that went through it would not be about the judgment it claims.
+    * A witness that is itself quantified therefore has to be a type of
+    * values, of kind Type.
+    */
+  private def witnessKind(tpe: Type, kindOf: Type => Option[Kind]): Option[Kind] =
+    kindOf(tpe).filter { kind =>
+      tpe match {
+        case _: (Type.ForAll | Type.Exists) => kind == Kind.Type
+        case _                              => true
+      }
+    }
+
   final class Checker(env: TypeEnv[Kind.Arg]) {
     private lazy val kinds = Type.builtInKinds ++ env.toKindMap
 
     // Each enclosing scope gets one fold. Type.foldKinds memoizes each type
     // together with the binders introduced inside it, across calls to the fold.
-    private val kindCache = scala.collection.mutable.Map.empty[Scope, Type => Option[Kind]]
+    private val kindCache = mutable.Map.empty[Scope, Type => Option[Kind]]
     private[bosatsu] def kindIn(scope: Scope): Type => Option[Kind] =
       kindCache.getOrElseUpdate(scope,
         Type.foldKinds[Option[Kind]](Some(_), scope.get, tc => kinds.get(tc.tpe.toDefined)) {
           (_, fn, arg) => (fn, arg).flatMapN((f, a) => Kind.validApply[Unit](f, a, ())(_ => ()).toOption)
         }
       )
+
+    /** The kind of `tpe` as a witness under `scope` (see witnessKind in the
+      * companion): None for a quantified type of a higher kind.
+      */
+    private[bosatsu] def witnessKind(tpe: Type, scope: Scope): Option[Kind] =
+      SubtypeProof.witnessKind(tpe, kindIn(scope))
 
     def validate(
         proof: SubtypeProof, left: Type, right: Type, scope: Scope
@@ -779,10 +806,12 @@ object SubtypeProof {
           types: NonEmptyList[Type]
       )(next: NonEmptyList[Type] => Eval[Result]): Eval[Result] =
         vars.iterator.zip(types.iterator).flatMap { case ((_, expected), tpe) =>
-          illFormed(tpe).orElse(kindOf(tpe).collect {
-            case found if !Kind.leftSubsumesRight(expected, found) =>
-              Failure.Detail.WitnessKind(tpe, expected, found)
-          })
+          illFormed(tpe)
+            .orElse(Option.when(witnessKind(tpe, kindOf).isEmpty)(Failure.Detail.IllKinded(tpe)))
+            .orElse(kindOf(tpe).collect {
+              case found if !Kind.leftSubsumesRight(expected, found) =>
+                Failure.Detail.WitnessKind(tpe, expected, found)
+            })
         }.nextOption() match {
           case Some(detail) => fail(detail)
           case None         => next(types)
@@ -807,9 +836,10 @@ object SubtypeProof {
           quantify: (List[(Type.Var.Bound, Kind)], Type) => Type
       )(next: (Binders, Type) => Eval[Result]): Eval[Result] = {
         val (chosen, remaining) = vars.toList.splitAt(items.length)
-        if (chosen.length < items.length)
-          fail(Failure.Detail.TooManyBinders(items.length, vars.length))
-        else next(NonEmptyList.fromListUnsafe(chosen), quantify(remaining, body))
+        NonEmptyList.fromList(chosen).filter(_.length == items.length) match {
+          case Some(used) => next(used, quantify(remaining, body))
+          case None       => fail(Failure.Detail.TooManyBinders(items.length, vars.length))
+        }
       }
 
       (proof, l, r) match {

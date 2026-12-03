@@ -725,29 +725,50 @@ object Type {
       t: Type,
       kindOf: Type => Option[Kind]
   ): Variance = {
-    def loop(t: Type, variance: Variance): Variance =
+    def loop(t: Type, variance: Variance, kindOf: Type => Option[Kind]): Variance =
       t match {
         case TyVar(b: Var.Bound) =>
           if (b === v) variance else Variance.phantom
         case ForAll(vars, in) =>
           if (vars.exists { case (b, _) => b === v }) Variance.phantom
-          else loop(in, variance)
+          else loop(in, variance, kindUnder(vars.toList, kindOf))
         case Exists(vars, in) =>
           if (vars.exists { case (b, _) => b === v }) Variance.phantom
-          else loop(in, variance)
+          else loop(in, variance, kindUnder(vars.toList, kindOf))
         case ta: TyApply =>
           val (cons, args) = unapplyAll(ta)
           val argVariances =
             kindOf(cons).fold(List.empty[Variance])(_.toArgs.map(_.variance))
-          args.iterator.zipWithIndex.foldLeft(loop(cons, variance)) {
+          args.iterator.zipWithIndex.foldLeft(loop(cons, variance, kindOf)) {
             case (acc, (arg, idx)) =>
-              acc + loop(arg, variance * argVariances.lift(idx).getOrElse(Variance.in))
+              acc + loop(arg, variance * argVariances.lift(idx).getOrElse(Variance.in), kindOf)
           }
         case TyVar(_: Var.Skolem) | TyConst(_) | TyMeta(_) => Variance.phantom
       }
 
-    loop(t, Variance.co)
+    loop(t, Variance.co, kindOf)
   }
+
+  /** `kindOf` for the body of a type that binds `bound`. A variable the
+    * type binds has the kind its binder gives it, whatever a variable of the
+    * same name outside the type has: under `forall f: -* -> *`, `f` is
+    * contravariant even where a covariant `f` is in scope. Asking the outer
+    * `kindOf` there would read the wrong variance, and a variance decides
+    * which quantifiers may move.
+    */
+  private def kindUnder(
+      bound: List[(Var.Bound, Kind)],
+      kindOf: Type => Option[Kind]
+  ): Type => Option[Kind] =
+    if (bound.isEmpty) kindOf
+    else {
+      // a later binder shadows an earlier one of the same name
+      val kinds = bound.toMap
+      {
+        case TyVar(b: Var.Bound) if kinds.contains(b) => kinds.get(b)
+        case other                                    => kindOf(other)
+      }
+    }
 
   /** Find the first nested forall by visiting covariant arguments from left
     * to right. Each path element is a zero-based argument index in an applied
@@ -849,10 +870,12 @@ object Type {
     */
   def hoistQuantifiersCovariantDeep(
       tpe: Type,
-      kindOf: Type => Option[Kind]
+      outerKindOf: Type => Option[Kind]
   ): Type = {
     val (outerForalls, outerExists, rho0) = splitQuantifiers(tpe)
     val (cons, cargs) = unapplyAll(rho0)
+    // everything below is under this type's own binders
+    val kindOf = kindUnder(outerForalls ::: outerExists, outerKindOf)
     kindOf(cons) match {
       case None =>
         tpe
@@ -888,8 +911,9 @@ object Type {
             val (fas, exs, argRho) =
               if (fas0.nonEmpty && outerExists.nonEmpty) (Nil, Nil, arg)
               else {
+                val argKindOf = kindUnder(fas0 ::: exs0, kindOf)
                 val (hoistedExs, keptExs) = exs0.partition { case (b, _) =>
-                  occursOnlyCovariantly(b, argBody, kindOf)
+                  occursOnlyCovariantly(b, argBody, argKindOf)
                 }
                 (fas0, hoistedExs, quantify(Nil, keptExs, argBody))
               }

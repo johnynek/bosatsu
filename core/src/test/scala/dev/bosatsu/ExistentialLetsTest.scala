@@ -38,6 +38,28 @@ class ExistentialLetsTest extends munit.FunSuite {
     assert(scoped.getType.sameAs(tree.getType), scoped.reprString)
   }
 
+  test("a let on the way to an opening keeps its name where it was") {
+    val one: TypedExpr[Unit] = Literal(Lit.fromInt(1), Type.IntType, ())
+    val y = Name("y")
+    // y = 1; (the opening). The opening's scope is outside the let, so the
+    // definition of y moves out with it under another name, and y stays as
+    // a let of that name.
+    val tree = hiding(List(h), Let(y, one, opening("x", p, opened), RecursionKind.NonRecursive, ()))
+    val scoped = scope(tree).fold(left => fail(s"unscoped: $left"), identity)
+    assert(TypedExpr.existsIn(scoped) {
+      case Let(`y`, Local(moved, Type.IntType, _), _, _, _) => moved != y
+      case _                                              => false
+    }, scoped.reprString)
+    assert(scoped.getType.sameAs(tree.getType), scoped.reprString)
+    // with nothing to scope after it, a let is left alone
+    val plain: TypedExpr[Unit] = Let(y, one, Local(y, Type.IntType, ()), RecursionKind.NonRecursive, ())
+    assertEquals(scope(hiding(List(h), Let(Name("q"), opening("x", p, opened), plain, RecursionKind.NonRecursive, ()))).map(
+      TypedExpr.existsIn(_) {
+        case Let(`y`, Literal(_, _, _), Local(`y`, _, _), _, _) => true
+        case _                                                  => false
+      }), Right(true))
+  }
+
   test("an opening with no binder for its hidden type is reported") {
     val tree = opening("x", p, opened)
     assertEquals(scope(tree), Left((p, opened)))

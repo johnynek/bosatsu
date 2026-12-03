@@ -2,7 +2,7 @@ package dev.bosatsu.rankn
 
 import cats.Id
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Kind, PackageName, Parser, Region, TypeName, TypeRef, TypeRefConverter}
+import dev.bosatsu.{Identifier, Kind, PackageName, Par, Parser, Region, TestUtils, TypeName, TypeRef, TypeRefConverter}
 import Type.Var.Bound
 
 class InferSubtypeProofTest extends munit.FunSuite {
@@ -217,7 +217,6 @@ class InferSubtypeProofTest extends munit.FunSuite {
   }
 
   test("a witness nothing constrains is filled in by its kind") {
-    import dev.bosatsu.{Par, TestUtils}
     var found: Option[TypeEnv[Kind.Arg]] = None
     Par.withEC {
       TestUtils.testInferred(
