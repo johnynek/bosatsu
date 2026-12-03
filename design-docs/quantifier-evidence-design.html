@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-c394102e*
+0.0.0+1-768b4fc2*
 </div>
 </div>
 <div class="nav-toc">
@@ -80,7 +80,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-c394102e*
+0.0.0+1-768b4fc2*
 </div>
 </div>
 <div class="nav-toc">
@@ -124,6 +124,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#quantifier-evidence-on-typedexpr-annotation" name="quantifier-evidence-on-typedexpr-annotation" class="anchor"><span class="anchor-link"></span></a>Quantifier Evidence on <code>TypedExpr.Annotation</code></h1>
 <h2><a href="#status" name="status" class="anchor"><span class="anchor-link"></span></a>Status</h2>
+<p>Superseded. Inference now records a <code>SubtypeProof</code> on each <code>TypedExpr.Annotation</code>, a derivation that <code>TypeValidator</code> replays, and <code>QuantifierEvidence</code> has been removed. A proof stays in memory: a package stores only the type an annotation widens to, and <code>TypeValidator</code> finds the proof again for a tree read from one. The protobuf field remains so that older packages still parse. The rest of this document is kept as a record of the earlier design.</p>
 <p>This document records the current converged direction after exploring multiple alternatives (new <code>Instantiate</code> node, DB-index-only approaches, stricter quantifier ordering).</p>
 <h3><a href="#final-direction-in-this-document" name="final-direction-in-this-document" class="anchor"><span class="anchor-link"></span></a>Final direction in this document</h3>
 <ol>
@@ -585,7 +586,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-c394102e-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-768b4fc2-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
