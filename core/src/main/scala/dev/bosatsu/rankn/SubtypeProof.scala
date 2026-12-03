@@ -12,31 +12,65 @@ import scala.util.hashing.MurmurHash3
 type SubtypeProof = SubtypeProof.Derivation[Type.Var.Bound]
 
 object SubtypeProof {
-  /** The rules for a judgment `left <: right`:
-    *
-    *   - Same is reflexivity: the two types agree once aliases are expanded.
-    *   - Trans is transitivity through a stated middle type.
-    *   - Apply is variance. For `F[a] <: G[b]` the prefix proves `F <: G`,
-    *     and the argument follows the variance of the parameter: Co proves
-    *     `a <: b`, Contra proves `b <: a`, Invariant proves both, and
-    *     Phantom needs no premise.
-    *   - ForallLeft instantiates the leading universals of left at its
-    *     witnesses, and ExistsRight hides its witnesses behind the leading
-    *     existentials of right.
-    *   - ForallRight and ExistsLeft prove the judgment at fresh rigid names
-    *     for the universals of right or the existentials of left.
-    *   - LiftForall moves the universal at a covariant path of right to its
-    *     root, and Rebase restates left as a weak-prenex equivalent source.
+  /** A derivation of a judgment `left <: right`. Each case is one rule: its
+    * comment says what it concludes and what its premises have to prove.
     */
   enum Derivation[+Binder] derives CanEqual {
+    /** Reflexivity: `left` and `right` are the same type once aliases are
+      * expanded.
+      */
     case Same
+
+    /** Variance. `left` is `F[a]` and `right` is `G[b]`. `prefix` proves
+      * `F <: G`, and `argument` relates `a` and `b` as the variance of the
+      * parameter requires (see [[Argument]]).
+      */
     case Apply(prefix: Derivation[Binder], argument: Argument[Binder])
+
+    /** Instantiation. `left` is `forall xs. L`. `body` proves
+      * `L[xs := witnesses] <: right`, the witnesses taken in binder order.
+      */
     case ForallLeft(witnesses: NonEmptyList[Type], body: Derivation[Binder])
+
+    /** Packing. `right` is `exists xs. R`. `body` proves
+      * `left <: R[xs := witnesses]`: the witnesses are the hidden types.
+      */
     case ExistsRight(witnesses: NonEmptyList[Type], body: Derivation[Binder])
+
+    /** Generalization. `right` is `forall xs. R`. `body` proves
+      * `left <: R[xs := names]`, where `names` are type variables in scope
+      * nowhere else, so the premise holds at every instance.
+      */
     case ForallRight(names: NonEmptyList[Binder], body: Derivation[Binder])
+
+    /** Opening. `left` is `exists xs. L`. `body` proves
+      * `L[xs := names] <: right`, where `names` are type variables in scope
+      * nowhere else, so the premise holds whatever the hidden types are.
+      */
     case ExistsLeft(names: NonEmptyList[Binder], body: Derivation[Binder])
+
+    /** Moves a forall of `right` to its root. `path` is a list of zero-based
+      * argument indices, each through a covariant parameter, that leads to a
+      * forall inside `right`: `[0]` in `Option[forall a. a -> a]`. Writing
+      * that forall at the root gives the same type, here
+      * `forall a. Option[a -> a]`, and `body` proves `left <:` that type. A
+      * ForallRight can then name its binders.
+      */
     case LiftForall(path: NonEmptyList[Int], body: Derivation[Binder])
+
+    /** Restates `left`. `source` is `left` with its quantifiers written in
+      * other places that mean the same type (see [[prenexEquivalent]]), and
+      * `body` proves `source <: right`.
+      *
+      * The other rules read quantifiers off the way a type is written:
+      * ForallLeft instantiates the foralls at the root of `left`, in their
+      * order. So a proof built for `forall a. Int -> a -> a` does not apply
+      * to a term whose type is written `Int -> forall a. a -> a`. Rebase with
+      * the first as `source` says which spelling the rest of the proof is
+      * about.
+      */
     case Rebase(source: Type, body: Derivation[Binder])
+
     /** Transitivity: `first` proves `left <: middle` and `second` proves
       * `middle <: right`. Rewrites that change one endpoint of a judgment
       * compose their own step with the proof already in the tree.
@@ -55,11 +89,26 @@ object SubtypeProof {
         new Checker(env).validate(proof, left, right, scope)
   }
 
+  /** The premise of [[Derivation.Apply]] for the arguments of
+    * `F[a] <: G[b]`, one case for each variance of the parameter.
+    */
   enum Argument[+Binder] derives CanEqual {
+    /** Covariant: `proof` proves `a <: b`. */
     case Co(proof: Derivation[Binder])
+    /** Contravariant: `proof` proves `b <: a`. */
     case Contra(proof: Derivation[Binder])
+    /** Invariant: `forward` proves `a <: b` and `backward` proves `b <: a`. */
     case Invariant(forward: Derivation[Binder], backward: Derivation[Binder])
+    /** Phantom: the parameter is unused, so there is nothing to prove. */
     case Phantom
+
+    /** The variance of the parameter this premise is for. */
+    def variance: Variance = this match {
+      case Co(_)           => Variance.Covariant
+      case Contra(_)       => Variance.Contravariant
+      case Invariant(_, _) => Variance.Invariant
+      case Phantom         => Variance.Phantom
+    }
   }
 
   /** A closed certificate in prefix order. The rule determines the number
@@ -83,13 +132,13 @@ object SubtypeProof {
       case p :: rest => Some(p match {
         case Derivation.Same => (Step.Same, rest)
         case Derivation.Apply(prefix, arg) =>
-          val (v, children) = arg match {
-            case Argument.Phantom           => (Variance.Phantom, rest)
-            case Argument.Co(a)             => (Variance.Covariant, a :: rest)
-            case Argument.Contra(a)         => (Variance.Contravariant, a :: rest)
-            case Argument.Invariant(lr, rl) => (Variance.Invariant, lr :: rl :: rest)
+          val children = arg match {
+            case Argument.Phantom           => rest
+            case Argument.Co(a)             => a :: rest
+            case Argument.Contra(a)         => a :: rest
+            case Argument.Invariant(lr, rl) => lr :: rl :: rest
           }
-          (Step.Apply(v), prefix :: children)
+          (Step.Apply(arg.variance), prefix :: children)
         case Derivation.ForallLeft(ws, b)  => (Step.ForallLeft(ws), b :: rest)
         case Derivation.ExistsRight(ws, b) => (Step.ExistsRight(ws), b :: rest)
         case Derivation.ForallRight(ns, b) => (Step.ForallRight(ns), b :: rest)
@@ -108,7 +157,79 @@ object SubtypeProof {
       (a eq b) || steps(a).sameElements(steps(b))
   }
 
-  final case class Failure(left: Type, right: Type, detail: String)
+  /** Replaying a proof failed at the judgment `left <: right`: the judgment
+    * the proof was given for, or a premise reached by following its rules.
+    */
+  final case class Failure(left: Type, right: Type, detail: Failure.Detail) {
+    def message: String = s"${detail.message} (${left.show} <: ${right.show})"
+  }
+
+  object Failure {
+    /** Each way a rule can fail to apply to the judgment it was given. */
+    enum Detail derives CanEqual {
+      /** Same was given and the two types are different. */
+      case TypesDisagree
+      /** The rule at the head of the proof is not one for types of this
+        * shape: ForallLeft where `left` is not a forall, for example.
+        */
+      case RuleMismatch(rule: Step)
+      /** A type the proof supplies, or an endpoint of the judgment, names a
+        * type variable that is not in scope or holds an unsolved meta.
+        */
+      case OutOfScope(tpe: Type)
+      /** A type the proof supplies, or an endpoint of the judgment, has no
+        * kind.
+        */
+      case IllKinded(tpe: Type)
+      /** A witness has a kind its binder does not accept. */
+      case WitnessKind(witness: Type, expected: Kind, found: Kind)
+      /** ForallRight or ExistsLeft names a variable twice, or one already
+        * in scope.
+        */
+      case BindersNotFresh(names: NonEmptyList[Type.Var.Bound])
+      /** A rule gives `used` witnesses or names for a quantifier that binds
+        * only `available` variables.
+        */
+      case TooManyBinders(used: Int, available: Int)
+      /** Apply was given for `left = F[a]` and `right = G[b]`, and `F` and
+        * `G` do not take a first argument of one kind and variance. None is
+        * a constructor with no kind.
+        */
+      case ApplicationKinds(leftKind: Option[Kind], rightKind: Option[Kind])
+      /** Apply was given for `left = F[a]` and `right = G[b]` with the
+        * premise for a `found` parameter, where the parameter is `expected`.
+        */
+      case ArgumentVariance(expected: Variance, found: Variance)
+      /** LiftForall names a path that does not lead to a forall of `right`
+        * through covariant parameters.
+        */
+      case NoCovariantForall(path: NonEmptyList[Int])
+      /** Rebase names a source that is not `left` written another way. */
+      case NotPrenexEquivalent(source: Type)
+
+      def message: String = this match {
+        case TypesDisagree       => "types disagree"
+        case RuleMismatch(rule)  => s"rule ${rule.productPrefix} does not match the judgment"
+        case OutOfScope(tpe)     => s"${tpe.show} names an out-of-scope variable or an unsolved meta"
+        case IllKinded(tpe)      => s"${tpe.show} is ill-kinded"
+        case WitnessKind(w, expected, found) =>
+          s"witness ${w.show} has kind ${Kind.toDoc(found).render(80)}, and its binder needs ${Kind.toDoc(expected).render(80)}"
+        case BindersNotFresh(names) =>
+          s"opening requires distinct fresh binders: ${names.toList.map(_.name).mkString(", ")}"
+        case TooManyBinders(used, available) =>
+          s"too many witnesses or binders: $used for $available"
+        case ApplicationKinds(l, r) =>
+          def show(k: Option[Kind]) = k.fold("no kind")(Kind.toDoc(_).render(80))
+          s"incompatible application kinds: ${show(l)} and ${show(r)}"
+        case ArgumentVariance(expected, found) =>
+          s"argument proof disagrees with variance: a $found proof for a $expected parameter"
+        case NoCovariantForall(path) =>
+          s"path ${path.toList.mkString("[", ", ", "]")} must select a universal in a covariant position"
+        case NotPrenexEquivalent(source) =>
+          s"source ${source.show} is not weak-prenex equivalent to the operand"
+      }
+    }
+  }
 
   private[rankn] type Draft = Derivation[Type.Var.Skolem]
   private type Scope = Map[Type.Var.Bound, Kind]
@@ -138,6 +259,29 @@ object SubtypeProof {
       case _ => false
     })
 
+  /** True when `left` and `right` are one type written with its quantifiers
+    * in different places, once aliases are expanded. Each is then a subtype
+    * of the other.
+    *
+    * Weak-prenex form moves a forall out of every covariant position, and
+    * with it an exists whose variable occurs only covariantly in its body
+    * (Type.hoistQuantifiersCovariantDeep). Two types are equivalent here
+    * when that form of each is the same type.
+    *
+    * These pairs are equivalent:
+    *   - `Int -> forall a. a -> a` and `forall a. Int -> a -> a`
+    *   - `Option[forall a. a -> a]` and `forall a. Option[a -> a]`
+    *   - `Unit -> exists a. Option[a]` and `exists a. Unit -> Option[a]`
+    *
+    * These are not:
+    *   - `(forall a. a -> a) -> Int` and `forall a. (a -> a) -> Int`: the
+    *     forall is in a contravariant position
+    *   - `Bool -> exists a. (a, a -> Int)` and
+    *     `exists a. Bool -> (a, a -> Int)`: `a` is not covariant in the body,
+    *     so each call can hide a type of its own
+    *   - `forall a. a -> a` and `Int -> Int`: the first is a subtype of the
+    *     second, and it is not the same type
+    */
   private[bosatsu] def prenexEquivalent(
       left: Type,
       right: Type,
@@ -198,15 +342,23 @@ object SubtypeProof {
       .orElse(attempt(from, foralls, to, exists))
   }
 
-  /** Stand-ins for the free type variables of `types`, and the way back.
+  /** Stand-ins for the free type variables of `types`, and the way back,
+    * for the matcher ([[Type.instantiate]]) and nothing else.
     *
     * In a finished tree a free type variable is one in scope, and it is the
-    * same type on both sides of a judgment. The matcher behind [[exact]]
-    * needs the kind of such a variable before it will compare one, and a
-    * tree does not carry those. A rigid variable needs none: it only ever
-    * equals itself. The kind given here is never read.
+    * same type on both sides of a judgment. The matcher compares a free
+    * bound variable only when it is given that variable's kind, which a tree
+    * does not carry. A skolem needs none: the matcher compares one only for
+    * identity, never reads its kind, and checks the kind of no solution it
+    * returns.
+    *
+    * So `Kind.Type` below is a placeholder and not a claim about the
+    * variable. That is harmless only because no stand-in leaves this file:
+    * both callers map the stand-ins back before they return. What they
+    * return is unchecked for kinds either way, and replaying the proof built
+    * from it checks every witness against the real scope.
     */
-  private[bosatsu] def rigid(types: List[Type]): (Map[Type.Var, Type], Map[Type.Var, Type]) = {
+  private def rigid(types: List[Type]): (Map[Type.Var, Type], Map[Type.Var, Type]) = {
     val pairs = Type.freeBoundTyVars(types).distinct.zipWithIndex.map { case (b, idx) =>
       (b, Type.Var.Skolem(b.name, Kind.Type, existential = false, -1L - idx))
     }
@@ -214,14 +366,36 @@ object SubtypeProof {
       pairs.iterator.map { case (b, sk) => (sk: Type.Var) -> (Type.TyVar(b): Type) }.toMap)
   }
 
-  /** [[exact]] for the two types of a judgment in a finished tree (see
-    * [[rigid]]).
+  /** [[exact]] for the two types of a judgment in a finished tree, where a
+    * free type variable is a fixed type that is in scope.
     */
   private[bosatsu] def exactInScope(left: Type, right: Type): Option[SubtypeProof] = {
     val (freeze, thaw) = rigid(left :: right :: Nil)
     exact(Type.substituteVar(left, freeze), Type.substituteVar(right, freeze)).map { case (_, proof) =>
       substituteWitnesses(proof, thaw)
     }
+  }
+
+  /** The types that, put for `vars` in `from`, make it the same type as
+    * `to`, in the order of `vars`: [[Type.instantiate]] for types in a
+    * finished tree, where every other free type variable is a fixed type
+    * that is in scope. None when some variable has no such type. The kinds
+    * of the solutions are not checked here.
+    */
+  private[rankn] def solveInScope(
+      vars: List[(Type.Var.Bound, Kind)],
+      from: Type,
+      to: Type
+  ): Option[List[Type]] = {
+    val (freeze, thaw) = rigid(from :: to :: Nil)
+    val solving = vars.iterator.map(_._1: Type.Var).toSet
+    for {
+      inst <- Type.instantiate(
+        vars.toMap, Type.substituteVar(from, freeze -- solving), Map.empty,
+        Type.substituteVar(to, freeze), Map.empty
+      )
+      solved <- vars.traverse { case (b, _) => inst.subs.get(b).map(s => Type.substituteVar(s._2, thaw)) }
+    } yield solved
   }
 
   /** Traverse the types carried by a derivation with the applicative effect
@@ -421,17 +595,27 @@ object SubtypeProof {
       // existential can move a forall in an alias outside that existential.
       val l = env.normalizeAliasHead(left)
       val r = env.normalizeAliasHead(right)
-      def fail(detail: String): Eval[Result] = Eval.now(Left(Failure(l, r, detail)))
+      def fail(detail: Failure.Detail): Eval[Result] = Eval.now(Left(Failure(l, r, detail)))
+      // why a type the proof supplies cannot be used here, if it cannot
+      def illFormed(tpe: Type): Option[Failure.Detail] =
+        if (!closed(tpe, scope)) Some(Failure.Detail.OutOfScope(tpe))
+        else if (kindOf(tpe).isEmpty) Some(Failure.Detail.IllKinded(tpe))
+        else None
       lazy val kindOf = kindIn(scope)
 
       def instantiate(
           vars: Binders,
           types: NonEmptyList[Type]
       )(next: NonEmptyList[Type] => Eval[Result]): Eval[Result] =
-        if (!vars.iterator.zip(types.iterator).forall { case ((_, expected), tpe) =>
-            closed(tpe, scope) && kindOf(tpe).exists(Kind.leftSubsumesRight(expected, _))
-          }) fail("witness is out of scope or has the wrong kind")
-        else next(types)
+        vars.iterator.zip(types.iterator).flatMap { case ((_, expected), tpe) =>
+          illFormed(tpe).orElse(kindOf(tpe).collect {
+            case found if !Kind.leftSubsumesRight(expected, found) =>
+              Failure.Detail.WitnessKind(tpe, expected, found)
+          })
+        }.nextOption() match {
+          case Some(detail) => fail(detail)
+          case None         => next(types)
+        }
 
       def open(
           vars: Binders,
@@ -439,7 +623,7 @@ object SubtypeProof {
       )(next: (NonEmptyList[Type], Scope) => Eval[Result]): Eval[Result] = {
         val set = names.iterator.toSet
         if (names.length != set.size || set.exists(scope.contains))
-          fail("opening requires distinct fresh binders")
+          fail(Failure.Detail.BindersNotFresh(names))
         else next(names.map(Type.TyVar(_)), scope ++ names.iterator.zip(vars.iterator.map(_._2)))
       }
 
@@ -452,7 +636,8 @@ object SubtypeProof {
           quantify: (List[(Type.Var.Bound, Kind)], Type) => Type
       )(next: (Binders, Type) => Eval[Result]): Eval[Result] = {
         val (chosen, remaining) = vars.toList.splitAt(items.length)
-        if (chosen.length < items.length) fail("too many witnesses or binders")
+        if (chosen.length < items.length)
+          fail(Failure.Detail.TooManyBinders(items.length, vars.length))
         else next(NonEmptyList.fromListUnsafe(chosen), quantify(remaining, body))
       }
 
@@ -460,7 +645,7 @@ object SubtypeProof {
         case (Same, _, _) =>
           val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
           if (l.sameAs(r) || expand(l).sameAs(expand(r))) pass
-          else fail("types disagree")
+          else fail(Failure.Detail.TypesDisagree)
 
         case (Apply(prefix, arg), Type.TyApply(lf, la), Type.TyApply(rf, ra)) =>
           (kindOf(lf), kindOf(rf)) match {
@@ -479,10 +664,11 @@ object SubtypeProof {
                       case failure   => Eval.now(failure)
                     }
                   case (Variance.Phantom, Argument.Phantom) => pass
-                  case _ => fail("argument proof disagrees with variance")
+                  // l and r of the failure are the two applications
+                  case _ => fail(Failure.Detail.ArgumentVariance(rk.variance, arg.variance))
                 }
               }
-            case _ => fail("incompatible application kinds")
+            case (lk, rk) => fail(Failure.Detail.ApplicationKinds(lk, rk))
           }
 
         case (ForallLeft(ws, child), Type.ForAll(vars, body), _) =>
@@ -504,30 +690,34 @@ object SubtypeProof {
         case (LiftForall(path, child), _, _) =>
           Type.liftForall(r, path, kindOf, env.normalizeAliasHead) match {
             case Some(lifted) => loop(child, l, lifted, scope)
-            case None => fail("path must select a universal in a covariant position")
+            case None => fail(Failure.Detail.NoCovariantForall(path))
           }
         case (Rebase(source, child), _, _) =>
-          if (closed(source, scope) && kindOf(source).nonEmpty &&
-              prenexEquivalent(l, source, kindOf, env.normalizeAliasHead))
-            loop(child, source, r, scope)
-          else fail("source is not weak-prenex equivalent to the operand")
+          illFormed(source) match {
+            case Some(detail) => fail(detail)
+            case None         =>
+              if (prenexEquivalent(l, source, kindOf, env.normalizeAliasHead)) loop(child, source, r, scope)
+              else fail(Failure.Detail.NotPrenexEquivalent(source))
+          }
         case (Trans(middle, first, second), _, _) =>
-          if (closed(middle, scope) && kindOf(middle).nonEmpty)
-            loop(first, l, middle, scope).flatMap {
-              case Right(()) => loop(second, middle, r, scope)
-              case failure   => Eval.now(failure)
-            }
-          else fail("middle type is out of scope or ill-kinded")
+          illFormed(middle) match {
+            case Some(detail) => fail(detail)
+            case None         =>
+              loop(first, l, middle, scope).flatMap {
+                case Right(()) => loop(second, middle, r, scope)
+                case failure   => Eval.now(failure)
+              }
+          }
 
-        case _ => fail("rule does not match the judgment")
+        case _ => fail(Failure.Detail.RuleMismatch(steps(proof).next()))
       }
     }
 
     val kindOf = kindIn(scope)
-    if (!closed(from, scope) || !closed(to, scope))
-      Left(Failure(from, to, "endpoint contains an out-of-scope variable or an unsolved meta"))
-    else if (kindOf(from).isEmpty || kindOf(to).isEmpty)
-      Left(Failure(from, to, "endpoint is ill-kinded"))
-    else loop(proof, from, to, scope).value
+    (from :: to :: Nil).find(!closed(_, scope)).map(Failure.Detail.OutOfScope(_))
+      .orElse((from :: to :: Nil).find(kindOf(_).isEmpty).map(Failure.Detail.IllKinded(_))) match {
+        case Some(detail) => Left(Failure(from, to, detail))
+        case None         => loop(proof, from, to, scope).value
+      }
   }
 }

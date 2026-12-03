@@ -186,4 +186,26 @@ class InferSubtypeProofTest extends munit.FunSuite {
     val illKinded = ExistsRight(NonEmptyList.one(Type.ListType), Same)
     assert(illKinded.validate(env, left, right, Map.empty).isLeft)
   }
+
+  test("an existential packs at the bound its variance allows") {
+    // each call hides its own type, and every one of them takes forall a. a
+    check("Unit -> exists a. (a -> Int)", "exists a. Unit -> (a -> Int)") match {
+      case ExistsRight(types, _) => assertEquals(types.toList, List(Type.bottom))
+      case proof                 => fail(s"expected a pack at the bottom type, got $proof")
+    }
+    // one variable at each bound
+    check(
+      "Unit -> exists a, b. (a -> Int, List[b])",
+      "exists a, b. Unit -> (a -> Int, List[b])"
+    ) match {
+      case ExistsRight(types, _) => assertEquals(types.toList, List(Type.bottom, Type.top))
+      case proof                 => fail(s"expected a pack at both bounds, got $proof")
+    }
+    // a variable that occurs both ways has no bound
+    val left = parse("Unit -> exists a. (a, a -> Int)")
+    val right = parse("exists a. Unit -> (a, a -> Int)")
+    assert(prove(left, right, TypeEnv.empty, Map.empty).isLeft)
+    // and the other direction needs no bound at all
+    check("exists a. Unit -> (a, a -> Int)", "Unit -> exists a. (a, a -> Int)")
+  }
 }

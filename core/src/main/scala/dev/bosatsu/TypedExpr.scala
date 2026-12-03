@@ -2818,9 +2818,13 @@ object TypedExpr {
           // the proof is about the type the term has now, so a meta in
           // that type can't get a binder between the term and its proof
           deepQuantify(env + coerce + term.getType, term).map { t1 =>
-            // An annotation can restate a type with its binders in another
-            // order, which is the order a proof above this node lists its
-            // witnesses in. So it goes only when the two spellings are one.
+            // This is `==` and not `sameAs` on purpose. `sameAs` holds
+            // for `forall a, b. (a, b)` and `forall b, a. (a, b)`, which
+            // are one type. But a proof above this node lists its witnesses
+            // by position, in the binder order of `coerce` as written, and
+            // would give them to the wrong binders of `t1.getType`. So the
+            // annotation is dropped only where the two are written the
+            // same, and is otherwise kept for the order it restates.
             if (t1.getType == coerce) t1 else Annotation(t1, coerce, qev)
           }
         case AnnotatedLambda(args, expr, tag) =>

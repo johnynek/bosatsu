@@ -21,7 +21,22 @@ final class ProofSearch(env: TypeEnv[Kind.Arg]) {
   def subtype(left: Type, right: Type, scope: Map[Type.Var.Bound, Kind]): Option[SubtypeProof] =
     run(Infer.subtypeProof(left, right, scope, nowhere, nowhere))
 
-  /** The proof a pattern annotation needs (see PatternProof.derive). */
+  /** Search for a proof that a pattern annotated `to` may match a scrutinee
+    * of type `from`, under the type variables in `scope`.
+    *
+    * Some(p) is a claim of one of two things, by whether `p.slots` is empty:
+    *
+    *   - `from <: to`, with `p.proof` deriving it. The annotation uses the
+    *     scrutinee at a supertype.
+    *   - `from` is `forall xs. exists ys. T`, and `to` names its hidden
+    *     types: there are types `ws` in scope and distinct new type variables
+    *     `ns`, free in neither `from` nor `ws`, with
+    *     `T[xs := ws, ys := ns] <: to`. `p.slots` is `ws` followed by `ns`,
+    *     and `p.proof` derives that judgment with `ns` in scope.
+    *
+    * The claim is checked by `p.validate`, not trusted. None means the
+    * search found neither. It does not show that neither holds.
+    */
   def pattern(from: Type, to: Type, scope: Map[Type.Var.Bound, Kind]): Option[PatternProof] =
     run(PatternProof.derive(from, to, scope, expand, nowhere))
 }

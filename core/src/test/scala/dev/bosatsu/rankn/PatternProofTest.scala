@@ -119,4 +119,74 @@ class PatternProofTest extends munit.FunSuite {
     // nor a type the branch already knows
     assertEquals(search.pattern(packed, pair(Type.IntType, Type.IntType), Map.empty).map(_.slots), None)
   }
+
+  test("a proof that does not fit says which part is wrong") {
+    import PatternProof.Failure
+
+    val b = Type.Var.Bound("b")
+    val packed = exists("a", fn(v("a"), Type.IntType))
+    val named = fn(v("h"), Type.IntType)
+    val naming = PatternProof.matched(packed, named, Map.empty, expand).getOrElse(fail("no proof"))
+
+    // Int hides no type for h to name
+    assertEquals(
+      naming.validate(checker, Type.IntType, named, Map.empty, expand),
+      Left(Failure.Binders(Type.IntType, naming.slots))
+    )
+    // h is already a type of another kind
+    assertEquals(
+      naming.validate(checker, packed, named, Map(Type.Var.Bound("h") -> Kind(Kind.Type.co)), expand),
+      Left(Failure.Binders(packed, naming.slots))
+    )
+    // the slots are right and the rest of the proof is for another type
+    naming.validate(checker, packed, fn(v("h"), Type.StrType), Map.empty, expand) match {
+      case Left(Failure.Residual(inner)) =>
+        assertEquals(inner.detail, SubtypeProof.Failure.Detail.TypesDisagree)
+      case other => fail(s"expected the subtype proof to fail: $other")
+    }
+
+    // forall x. exists a. x -> a, used at x = b where b is in scope
+    val poly = forall("x", exists("a", fn(v("x"), v("a"))))
+    val used = fn(v("b"), v("h"))
+    val scope = Map(b -> Kind.Type)
+    val instance = PatternProof.matched(poly, used, scope, expand).getOrElse(fail("no proof"))
+    assert(instance.validate(checker, poly, used, scope, expand).isRight)
+    // and b is not a type where it is not in scope
+    assertEquals(
+      instance.validate(checker, poly, used, Map.empty, expand),
+      Left(Failure.Witness(Type.TyVar(b), Kind.Type))
+    )
+    List(
+      Failure.Binders(packed, naming.slots),
+      Failure.Witness(Type.TyVar(b), Kind.Type)
+    ).foreach(f => assert(f.message.nonEmpty))
+  }
+
+  test("one owner cannot instantiate a universal at two types") {
+    val x = Type.Var.Bound("x")
+    val y = Type.Var.Bound("y")
+    def same(l: Type, r: Type): Boolean = l.sameAs(r)
+
+    assertEquals(PatternProof.conflict[Int](Nil, same), None)
+    // two fields of one value agree, and name different universals
+    assertEquals(
+      PatternProof.conflict(
+        List((1, List(x -> Type.IntType)), (1, List(x -> Type.IntType, y -> Type.StrType))),
+        same
+      ),
+      None
+    )
+    // another value can pick another type
+    assertEquals(
+      PatternProof.conflict(List((1, List(x -> Type.IntType)), (2, List(x -> Type.StrType))), same),
+      None
+    )
+    assertEquals(
+      PatternProof.conflict(
+        List((1, List(x -> Type.IntType)), (2, List(x -> Type.IntType)), (1, List(x -> Type.StrType))),
+        same
+      ),
+      Some((1, x, Type.IntType, Type.StrType))
+    )
+  }
 }

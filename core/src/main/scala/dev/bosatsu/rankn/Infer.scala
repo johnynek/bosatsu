@@ -1814,27 +1814,39 @@ object Infer {
       }
     }
 
+    /** [[lowerActual]] for a rho target, giving the term annotated at it. */
     private def lowerActualRho[A](
         term: TypedExpr[A],
         target: Type.Rho,
-        leftRegion: Region,
-        rightRegion: Region,
+        termRegion: Region,
+        targetRegion: Region,
         direction: Error.Direction
     ): Infer[TypedExpr.Rho[A]] =
-      lowerActual(term, target, leftRegion, rightRegion, direction)(
+      lowerActual(term, target, termRegion, targetRegion, direction)(
         TypedExpr.certifyRho(_, target, _)
       )
 
+    /** Use `term` at `target`, starting from the type the term actually has
+      * (`term.getType`) and not from a type it was expected to have.
+      *
+      * This checks `term.getType <: target` and fails with a type error at
+      * the two regions if it does not hold. Otherwise `certify` gets the
+      * operand and a proof of `operand.getType <: target`. The operand is
+      * `term` where a subtype proof alone relates the two types. Where the
+      * comparison had to open an existential value whose hidden type shows
+      * in `target`, it is `term` inside the lets and instantiations that
+      * bind it (see [[lowerTermJudgment]]).
+      */
     private def lowerActual[A, B](
         term: TypedExpr[A],
         target: Type,
-        leftRegion: Region,
-        rightRegion: Region,
+        termRegion: Region,
+        targetRegion: Region,
         direction: Error.Direction
     )(certify: (TypedExpr[A], SubtypeProof) => B): Infer[B] = {
       val source = term.getType
       for {
-        judgment <- termSubtype(source, target, leftRegion, rightRegion, direction)
+        judgment <- termSubtype(source, target, termRegion, targetRegion, direction)
         closed <- closeTermJudgment(judgment, target)
         result <- closed match {
           case Some(proof) =>
@@ -1845,11 +1857,23 @@ object Infer {
       } yield result
     }
 
+    /** The coercion for a check of `source <: target` that has already
+      * succeeded: a function taking a term that was checked at `source` to
+      * the same term annotated at `target`. `source` is the smaller type,
+      * the one the term has, and `target` the one it is used at.
+      *
+      * `judgment` is the derivation of `source <: target`, and `certificate`
+      * is its proof when it is a subtype proof alone. A term given to the
+      * coercion later may carry a type written differently from `source`,
+      * since the caller builds the term after this check. The three cases in
+      * `apply` handle that: the type is `source` itself, or the same type
+      * respelled, or another type, which is compared with `target` afresh.
+      */
     private def subsumption(dom: TypedExpr.Domain)(
         source: Type,
         target: dom.TypeKind,
-        leftRegion: Region,
-        rightRegion: Region,
+        sourceRegion: Region,
+        targetRegion: Region,
         direction: Error.Direction,
         judgment: TermJudgment,
         certificate: Option[SubtypeProof]
@@ -1866,6 +1890,12 @@ object Infer {
             }
 
             val actual = term.getType
+            // `==` and not `sameAs`: the proof names quantifier slots by
+            // position, in the binder order of `source` as it is written.
+            // `sameAs` also holds for a type whose binders are in another
+            // order, and the witnesses would then go to the wrong binders.
+            // Such a type takes the next case, which first annotates the
+            // term at `solved`, so the proof starts from the type it is for.
             if (actual == source || actual == solved) applyJudgment(term)
             else if (actual.sameAs(solved) ||
                 SubtypeProof.prenexEquivalent(actual, solved, env.getKindOpt, env.normalizeAliasHead)) {
@@ -1874,11 +1904,19 @@ object Infer {
               val proof = if (actual.sameAs(solved)) SubtypeProof.Derivation.Same
                           else SubtypeProof.Derivation.Rebase(solved, SubtypeProof.Derivation.Same)
               applyJudgment(TypedExpr.Annotation(term, solved, TypedExpr.SubtypeEvidence(proof)))
-            } else lowerActual(term, target, leftRegion, rightRegion, direction)(annotate)
+            } else lowerActual(term, target, sourceRegion, targetRegion, direction)(annotate)
           }
         }
       }
 
+    /** Check `left <: right`: a term of type `left` may be used where one of
+      * type `right` is expected. This fails with a type error if it does not
+      * hold. Otherwise the result is the coercion that annotates such a term
+      * at `right`, with the proof (see [[subsumption]]).
+      *
+      * `leftRegion` and `rightRegion` are where the two types came from, for
+      * the error.
+      */
     private def checkSubtype(dom: TypedExpr.Domain)(
         left: Type,
         right: dom.TypeKind,
@@ -1893,10 +1931,12 @@ object Infer {
         result <- subsumption(dom)(left, right, leftRegion, rightRegion, direction, judgment, proof)
       } yield result
 
+    /** Check `left <: right` for a rho `right` (see [[checkSubtype]]). */
     def subsCheckRho(left: Type, right: Type.Rho, leftRegion: Region, rightRegion: Region,
         direction: Error.Direction): Infer[Subsumption[TypedExpr.Rho]] =
       checkSubtype(TypedExpr.Domain.RhoDom)(left, right, leftRegion, rightRegion, direction)
 
+    /** Check `left <: right` (see [[checkSubtype]]). */
     def subsCheck(left: Type, right: Type, leftRegion: Region, rightRegion: Region,
         direction: Error.Direction): Infer[Subsumption[TypedExpr]] =
       checkSubtype(TypedExpr.Domain.TypeDom)(left, right, leftRegion, rightRegion, direction)
@@ -2443,8 +2483,14 @@ object Infer {
       }
     }
 
-    /** Preserve rho unification in invariant positions. Quantified arguments
-      * compare both ways, while tau metas still cannot hold a non-tau rho.
+    /** Prove `left` and `right` equal, for an invariant position: the result
+      * is a proof of `left <: right` and a proof of `right <: left`, in that
+      * order.
+      *
+      * This keeps rho unification where it applied before proofs: two types
+      * with no quantifier are unified, and both proofs are then Same or
+      * built from Same. A quantified argument is compared both ways with
+      * deriveSubtype. A tau meta still cannot hold a rho that is not a tau.
       */
     private def deriveInvariant(
         left: Type,
@@ -2474,6 +2520,13 @@ object Infer {
               unifyTau(lt, rt, leftRegion, rightRegion, direction).as((Same, Same))
             case (l @ Type.TyApply(lf, la), r @ Type.TyApply(rf, ra)) =>
               for {
+                // Both applications are kind-checked, and an ill-kinded one
+                // fails here. Only one head's kind is kept, for its variance:
+                // `equal(lf, rf)` below makes the two heads the same type.
+                // If one head is a meta its kind can have a less specific
+                // variance than the constructor it is solved to. Whichever
+                // is read, the arguments are proved equal in both
+                // directions, which holds at every variance.
                 _ <- validateKinds(l, leftRegion)
                 (kind, _) <- validateKinds(r, rightRegion)
                 (lfProof, rfProof) <- equal(lf, rf)
@@ -2518,20 +2571,36 @@ object Infer {
       *
       * A witness returned by a function can vary per call, so no single type
       * `w` gives `Unit -> exists a. Option[a] <: Unit -> Option[w]`, and
-      * that is what packing `exists a. Unit -> Option[a]` asks for. But
-      * `X <: Type.top` holds for every X of kind Type, and if `a` is only in
-      * covariant positions of `T[a]` then `T[X] <: T[Type.top]` for every
-      * X. So `T[Type.top]`, where each occurrence of `a` hides its own type,
-      * is a supertype of every instance of `T`, and it packs into
-      * `exists a. T[a]` with the witness `Type.top`. That makes the two types
-      * equal: pushing the one existential down to each covariant occurrence
+      * that is what packing `exists a. Unit -> Option[a]` asks for. But one
+      * type stands for every choice when the variable occurs in `T[a]` with
+      * one variance:
+      *
+      *   - Only covariantly: `X <: Type.top` for every X of kind Type, so
+      *     `T[X] <: T[Type.top]` for every X.
+      *   - Only contravariantly: `Type.bottom <: X` for every X, so
+      *     `T[X] <: T[Type.bottom]` for every X. That gives
+      *     `Unit -> exists a. (a -> Int) <: exists a. Unit -> (a -> Int)`
+      *     with `forall a. a` for the witness.
+      *   - Not at all, or only under phantom parameters: every instance of
+      *     `T` is a subtype of every other, so any witness does, and
+      *     `Type.top` is used.
+      *
+      * In each case that instance of `T` is a supertype of every instance,
+      * and it packs into `exists a. T[a]` with that witness. That makes the
+      * two types equal: pushing the one existential down to each occurrence
       * loses nothing.
       *
-      * The rule picks `Type.top` for each variable and derives
-      * `left <: T[Type.top]`. Under an invariant or contravariant occurrence
-      * `T[X] <: T[Type.top]` fails, so there the rule does not apply.
+      * The rule picks the witness for each variable and derives
+      * `left <: T[witnesses]`. A variable that occurs both ways, or under an
+      * invariant parameter, has no such bound, and then the rule does not
+      * apply. Neither does it for a variable of another kind than Type.
+      *
+      * Checking a term against `exists a. T[a]` reaches this only for the
+      * covariant case, since only there is the existential moved into a
+      * function result first (see skolemize). The other cases serve a proof
+      * asked for between two given types (closeSubtype).
       */
-    private def deriveSubtypeOrTop(
+    private def deriveSubtypeOrBound(
         left: Type,
         right: Type,
         leftRegion: Region,
@@ -2542,14 +2611,22 @@ object Infer {
 
       derive(right).recoverWithReset { err =>
         GetEnv.flatMap { env =>
-          env.existsAtRoot(right) match {
-            case Some(ex) if ex.vars.forall { case (b, k) =>
-                  k == Kind.Type && Type.occursOnlyCovariantly(b, ex.in, env.getKindOpt)
-                } =>
-              val ws = ex.vars.map(_ => Type.top)
+          val witnesses = env.existsAtRoot(right).flatMap { ex =>
+            ex.vars.traverse { case (b, k) =>
+              if (k == Kind.Type)
+                Type.occurrenceVariance(b, ex.in, env.getKindOpt) match {
+                  case Variance.Covariant | Variance.Phantom => Some(Type.top)
+                  case Variance.Contravariant                => Some(Type.bottom)
+                  case Variance.Invariant                    => None
+                }
+              else None
+            }.map((ex, _))
+          }
+          witnesses match {
+            case Some((ex, ws)) =>
               derive(SubtypeProof.substitute(ex.vars, ex.in, ws))
                 .map(SubtypeProof.Derivation.ExistsRight(ws, _))
-            case _ => fail(err)
+            case None => fail(err)
           }
         }
       }
@@ -2581,7 +2658,7 @@ object Infer {
           if (l.sameAs(r)) pure(SubtypeProof.Derivation.Same)
           else if (SubtypeProof.prenexEquivalent(l, r, env.getKindOpt, env.normalizeAliasHead))
             pure(SubtypeProof.Derivation.Rebase(r, SubtypeProof.Derivation.Same))
-          else deriveSubtypeOrTop(l, r, leftRegion, rightRegion)
+          else deriveSubtypeOrBound(l, r, leftRegion, rightRegion)
         closed <- {
           lazy val resolveWitness: Type.Meta => Infer[Option[Type.Tau]] = { meta =>
             readMeta(meta).flatMap {
@@ -5681,9 +5758,9 @@ object Infer {
                 // A lambda checked against ex gets the existential in its
                 // result, so each call could return another witness. One
                 // witness for all the calls has to hold any of them
-                // (see deriveSubtypeOrTop).
+                // (see deriveSubtypeOrBound).
                 for {
-                  draft <- deriveSubtypeOrTop(te.getType, rho, at, at)
+                  draft <- deriveSubtypeOrBound(te.getType, rho, at, at)
                   proof <- annotationProof(draft, te.getType, rho)
                 } yield TypedExpr.certifyRho(te, rho, proof)
               }

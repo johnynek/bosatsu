@@ -355,7 +355,8 @@ object TypeValidator {
           val proof =
             if (same(expectedType, annType, checker.kindIn(kinds), env)) Right(PatternProof.Opened.empty)
             else {
-              def check(p: PatternProof) = p.validate(checker, expectedType, annType, kinds, normalizeType)
+              def check(p: PatternProof) =
+                p.validate(checker, expectedType, annType, kinds, normalizeType).leftMap(_.message)
               def searched = required match {
                 case Evidence.Searched => search.pattern(expectedType, annType, kinds).map(check)
                 case Evidence.Recorded => None
@@ -430,17 +431,15 @@ object TypeValidator {
     // A hidden slot beneath a forall can depend on its instantiation. Fields
     // from a single unpack must agree wherever both specify that universal.
     def consistentInstances(unpacks: List[Unpack]): TypeValidation[Unit] = {
-      val byOwner = scala.collection.mutable.Map.empty[TypeValidation.Path, PatternProof.Instances]
-      unpacks.traverse_ { u =>
-        if (u.instantiations.isEmpty) typeValidationPass
-        else {
-          val owner = byOwner.getOrElseUpdate(u.hidden.at, new PatternProof.Instances)
-          owner.conflict(u.instantiations.iterator, same(_, _, checker.kindIn(boundKinds), env)) match {
-            case None => typeValidationPass
-            case Some((n, t, w)) =>
-              typeValidationFail(u.at, s"fields instantiate ${n.name} at both ${t.show} and ${w.show}")
+      val sameType = same(_, _, checker.kindIn(boundKinds), env)
+      PatternProof.conflict(unpacks.map(u => (u.hidden.at, u.instantiations.toList)), sameType) match {
+        case None                   => typeValidationPass
+        case Some((owner, n, t, w)) =>
+          // point at the unpack that gave the second type
+          val at = unpacks.collectFirst {
+            case u if (u.hidden.at === owner) && u.instantiations.get(n).exists(!sameType(t, _)) => u.at
           }
-        }
+          typeValidationFail(at.getOrElse(owner), s"fields instantiate ${n.name} at both ${t.show} and ${w.show}")
       }
     }
 
@@ -600,7 +599,7 @@ object TypeValidator {
               case Left(failure) =>
                 typeValidationFail(
                   path,
-                  s"invalid annotation proof: ${failure.detail} (${failure.left.show} <: ${failure.right.show})"
+                  s"invalid annotation proof: ${failure.message}"
                 )
             }
         }

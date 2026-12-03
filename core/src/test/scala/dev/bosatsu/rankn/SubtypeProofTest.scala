@@ -129,4 +129,123 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     val open = Type.Fun(NonEmptyList.one(Type.TyVar(Type.Var.Bound("b"))), Type.IntType)
     assert(Trans(open, instantiate, hide).validate(TypeEnv.empty, idAll, hidden, Map.empty).isLeft)
   }
+
+  test("Type.bottom is a subtype of every type of kind Type") {
+    import Derivation.{ForallLeft, Same}
+
+    val env = TypeEnv.empty
+    val list = Type.TyApply(Type.ListType, Type.IntType)
+    List[Type](Type.IntType, list, Type.Fun(NonEmptyList.one(list), Type.StrType), Type.top, Type.bottom).foreach { t =>
+      val proof: SubtypeProof = ForallLeft(NonEmptyList.one(t), Same)
+      assertEquals(proof.validate(env, Type.bottom, t, Map.empty), Right(()))
+    }
+    // and no type below it is one of them
+    assert(Same.validate(env, Type.IntType, Type.bottom, Map.empty).isLeft)
+  }
+
+  test("a failed replay says which rule failed and on which judgment") {
+    import Derivation.{Apply, ExistsLeft, ForallLeft, LiftForall, Rebase, Same, Trans}
+    import SubtypeProof.Failure
+    import Failure.Detail
+
+    val env = TypeEnv.empty
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    def fn(from: Type, to: Type): Type = Type.Fun(NonEmptyList.one(from), to)
+    val idAll = Type.forAll(NonEmptyList.one(a -> Kind.Type), fn(Type.TyVar(a), Type.TyVar(a)))
+    val idInt = fn(Type.IntType, Type.IntType)
+    val hidden = Type.exists(NonEmptyList.one(a -> Kind.Type), fn(Type.TyVar(a), Type.IntType))
+    val ints = Type.TyApply(Type.ListType, Type.IntType)
+    val strs = Type.TyApply(Type.ListType, Type.StrType)
+    val one = NonEmptyList.one(Type.IntType: Type)
+
+    def failure(proof: SubtypeProof, left: Type, right: Type, scope: Map[Type.Var.Bound, Kind] = Map.empty) =
+      proof.validate(env, left, right, scope) match {
+        case Left(f)   =>
+          // every failure can be shown
+          assert(f.message.contains(f.detail.message), f.message)
+          f
+        case Right(()) => fail(s"expected $proof to fail")
+      }
+
+    assertEquals(failure(Same, Type.IntType, Type.StrType), Failure(Type.IntType, Type.StrType, Detail.TypesDisagree))
+    // the failure is at the premise that failed, not at the root
+    assertEquals(
+      failure(Apply(Same, Argument.Co(Same)), ints, strs),
+      Failure(Type.IntType, Type.StrType, Detail.TypesDisagree)
+    )
+    // List is covariant, and the two applications are the judgment
+    assertEquals(
+      failure(Apply(Same, Argument.Contra(Same)), ints, strs),
+      Failure(ints, strs, Detail.ArgumentVariance(Variance.Covariant, Variance.Contravariant))
+    )
+    assertEquals(
+      failure(Apply(Same, Argument.Phantom), ints, strs).detail,
+      Detail.ArgumentVariance(Variance.Covariant, Variance.Phantom)
+    )
+    // Int is not applied to anything
+    val intOfInt = Type.TyApply(Type.IntType, Type.IntType)
+    assertEquals(failure(Same, intOfInt, intOfInt).detail, Detail.IllKinded(intOfInt))
+    assertEquals(
+      failure(ForallLeft(one, Same), Type.IntType, Type.IntType).detail,
+      Detail.RuleMismatch(Step.ForallLeft(one))
+    )
+    assertEquals(
+      failure(ForallLeft(NonEmptyList.one(Type.TyVar(b)), Same), idAll, idInt).detail,
+      Detail.OutOfScope(Type.TyVar(b))
+    )
+    failure(ForallLeft(NonEmptyList.one(Type.ListType), Same), idAll, idInt).detail match {
+      case Detail.WitnessKind(Type.ListType, Kind.Type, found) => assertEquals(found, Kind(Kind.Type.co))
+      case other                                               => fail(s"expected a kind mismatch: $other")
+    }
+    assertEquals(
+      failure(ForallLeft(NonEmptyList.of(Type.IntType, Type.IntType), Same), idAll, idInt).detail,
+      Detail.TooManyBinders(2, 1)
+    )
+    // b is already a type here
+    assertEquals(
+      failure(ExistsLeft(NonEmptyList.one(b), Same), hidden, fn(Type.TyVar(b), Type.IntType), Map(b -> Kind.Type)).detail,
+      Detail.BindersNotFresh(NonEmptyList.one(b))
+    )
+    assertEquals(
+      failure(LiftForall(NonEmptyList.one(0), Same), ints, ints).detail,
+      Detail.NoCovariantForall(NonEmptyList.one(0))
+    )
+    assertEquals(failure(Rebase(Type.StrType, Same), Type.IntType, Type.StrType).detail, Detail.NotPrenexEquivalent(Type.StrType))
+    assertEquals(
+      failure(Trans(Type.TyVar(b), Same, Same), Type.IntType, Type.IntType).detail,
+      Detail.OutOfScope(Type.TyVar(b))
+    )
+    assertEquals(failure(Same, Type.TyVar(b), Type.IntType).detail, Detail.OutOfScope(Type.TyVar(b)))
+    // Dict is invariant in its first argument, and List is covariant
+    assertEquals(
+      failure(Apply(Same, Argument.Co(Same)), Type.TyApply(Type.DictType, Type.IntType), ints).detail,
+      Detail.ApplicationKinds(Some(Kind(Kind.Type.in, Kind.Type.co)), Some(Kind(Kind.Type.co)))
+    )
+  }
+
+  test("prenexEquivalent holds for one type with its quantifiers in other places") {
+    val env = TypeEnv.empty
+    val checker = new SubtypeProof.Checker(env)
+    val a = Type.Var.Bound("a")
+    val ta = Type.TyVar(a)
+    def fn(from: Type, to: Type): Type = Type.Fun(NonEmptyList.one(from), to)
+    def all(t: Type): Type = Type.forAll(NonEmptyList.one(a -> Kind.Type), t)
+    def some(t: Type): Type = Type.exists(NonEmptyList.one(a -> Kind.Type), t)
+    def list(t: Type): Type = Type.TyApply(Type.ListType, t)
+    def equivalent(l: Type, r: Type): Boolean =
+      SubtypeProof.prenexEquivalent(l, r, checker.kindIn(Map.empty), env.normalizeAliasHead)
+
+    assert(equivalent(fn(Type.IntType, all(fn(ta, ta))), all(fn(Type.IntType, fn(ta, ta)))))
+    assert(equivalent(list(all(fn(ta, ta))), all(list(fn(ta, ta)))))
+    assert(equivalent(fn(Type.UnitType, some(list(ta))), some(fn(Type.UnitType, list(ta)))))
+
+    // a forall in a contravariant position
+    assert(!equivalent(fn(all(fn(ta, ta)), Type.IntType), all(fn(fn(ta, ta), Type.IntType))))
+    // an exists whose variable is not covariant in its body
+    val pkg = Type.Tuple(List(ta, fn(ta, Type.IntType)))
+    assert(!equivalent(fn(Type.BoolType, some(pkg)), some(fn(Type.BoolType, pkg))))
+    // a subtype is not the same type
+    assert(!equivalent(all(fn(ta, ta)), fn(Type.IntType, Type.IntType)))
+  }
 }

@@ -22,58 +22,91 @@ final class PatternProof private (val slots: List[Type], val proof: SubtypeProof
       target: Type,
       scope: Map[Type.Var.Bound, Kind],
       expand: Type => Type
-  ): Either[String, PatternProof.Opened] =
+  ): Either[PatternProof.Failure, PatternProof.Opened] = {
+    import PatternProof.Failure
     if (slots.isEmpty)
       checker
         .validate(proof, source, target, scope)
-        .leftMap(_.detail)
+        .leftMap(Failure.Residual(_))
         .as(PatternProof.Opened.empty)
     else {
-      val (fs, es, body) = PatternProof.binders(expand(source))
+      val (fs, es, body) = Type.usedQuantifiers(expand(source))
       val (ws, opened) = slots.splitAt(fs.size)
       val names = opened.collect { case Type.TyVar(b: Type.Var.Bound) => b }
       val forbidden = Type.freeBoundTyVars(source :: ws).toSet
+      def badWitness: Option[Failure] =
+        ws.zip(fs).collectFirst {
+          case (w, (_, k)) if !(Type.freeTyVars(w :: Nil).forall {
+                case b: Type.Var.Bound => scope.contains(b); case _ => false
+              } &&
+                Type.metaTvs(w :: Nil).isEmpty && checker
+                  .kindIn(scope)(w)
+                  .exists(Kind.leftSubsumesRight(k, _))) =>
+            Failure.Witness(w, k)
+        }
       if (
         es.isEmpty || ws.size != fs.size || opened.size != es.size || names.distinct.size != es.size ||
         names.exists(forbidden) || !names.zip(es).forall { case (n, (_, k)) =>
           scope.get(n).forall(_ == k)
         }
       )
-        Left("invalid existential pattern binders")
-      else if (
-        !ws.zip(fs).forall { case (w, (_, k)) =>
-          Type.freeTyVars(w :: Nil).forall {
-            case b: Type.Var.Bound => scope.contains(b); case _ => false
-          } &&
-          Type.metaTvs(w :: Nil).isEmpty && checker
-            .kindIn(scope)(w)
-            .exists(Kind.leftSubsumesRight(k, _))
-        }
-      ) Left("invalid universal pattern witness")
-      else {
-        val vars = fs ::: es
-        val payload = Type.substituteVar(
-          body,
-          vars.iterator
-            .zip(slots)
-            .map { case ((b, _), w) => (b: Type.Var) -> w }
-            .toMap
-        )
-        val introduced = es.zip(names)
-        val inner = scope ++ introduced.map { case ((_, k), n) => n -> k }
-        checker
-          .validate(proof, payload, target, inner)
-          .leftMap(_.detail)
-          .as(PatternProof.Opened(
-            introduced.map { case ((b, k), n) => b -> (n, k) }.toMap,
-            fs.iterator.map(_._1).zip(ws.iterator).toMap
-          ))
+        Left(Failure.Binders(source, slots))
+      else badWitness match {
+        case Some(failure) => Left(failure)
+        case None          =>
+          val vars = fs ::: es
+          val payload = Type.substituteVar(
+            body,
+            vars.iterator
+              .zip(slots)
+              .map { case ((b, _), w) => (b: Type.Var) -> w }
+              .toMap
+          )
+          val introduced = es.zip(names)
+          val inner = scope ++ introduced.map { case ((_, k), n) => n -> k }
+          checker
+            .validate(proof, payload, target, inner)
+            .leftMap(Failure.Residual(_))
+            .as(PatternProof.Opened(
+              introduced.map { case ((b, k), n) => b -> (n, k) }.toMap,
+              fs.iterator.map(_._1).zip(ws.iterator).toMap
+            ))
       }
     }
+  }
 }
 
 object PatternProof {
   type Scope = Map[Type.Var.Bound, Kind]
+
+  /** Why a pattern proof does not justify matching a scrutinee of one type
+    * with an annotation of another.
+    */
+  enum Failure derives CanEqual {
+    /** The slots do not name the existentials of `source`. It has none, or
+      * the number of slots is wrong, or a slot that should be a new name is
+      * not a type variable, repeats one, is free in the scrutinee or in a
+      * witness, or is in scope at another kind.
+      */
+    case Binders(source: Type, slots: List[Type])
+    /** A type given for a universal of the scrutinee names a variable not
+      * in scope, holds an unsolved meta, or has a kind the binder, of kind
+      * `expected`, does not accept.
+      */
+    case Witness(witness: Type, expected: Kind)
+    /** The slots are good, and the subtype proof from the opened scrutinee
+      * to the annotation fails.
+      */
+    case Residual(failure: SubtypeProof.Failure)
+
+    def message: String = this match {
+      case Binders(source, slots) =>
+        s"invalid existential pattern binders: ${slots.map(_.show).mkString("[", ", ", "]")} for ${source.show}"
+      case Witness(witness, expected) =>
+        s"invalid universal pattern witness: ${witness.show} for a binder of kind ${Kind.toDoc(expected).render(80)}"
+      case Residual(failure) => failure.message
+    }
+  }
 
   /** Find the proof a checked pattern annotation needs: either the scrutinee
     * is a subtype of the annotation as it stands, or the annotation first
@@ -91,7 +124,7 @@ object PatternProof {
     def prove(a: Type, b: Type, kinds: Scope) =
       Infer.subtypeProof(a, b, kinds, at, at)
     prove(from, to, scope).map(new PatternProof(Nil, _)).recoverWithReset { error =>
-      val (fs, es, body) = binders(expand(from))
+      val (fs, es, body) = Type.usedQuantifiers(expand(from))
       val vars = fs ::: es
       if (es.isEmpty) Infer.fail(error)
       else {
@@ -145,23 +178,13 @@ object PatternProof {
     */
   def matched(from: Type, to: Type, scope: Scope, expand: Type => Type): Option[PatternProof] =
     SubtypeProof.exactInScope(from, to).map(new PatternProof(Nil, _)).orElse {
-      val (fs, es, body) = binders(expand(from))
+      val (fs, es, body) = Type.usedQuantifiers(expand(from))
       val vars = fs ::: es
       if (es.isEmpty) None
-      else {
-        val target = expand(to)
-        val bound = vars.iterator.map(_._1).toSet
-        // every name but a quantified slot is a fixed type to the matcher
-        val (freeze, thaw) = SubtypeProof.rigid(body :: target :: Nil)
-        val left = Type.substituteVar(body, freeze.filterNot { case (v, _) =>
-          v match {
-            case b: Type.Var.Bound => bound(b)
-            case _                 => false
-          }
-        })
+      else
         for {
-          inst <- Type.instantiate(vars.toMap, left, Map.empty, Type.substituteVar(target, freeze), Map.empty)
-          slots <- vars.traverse { case (b, _) => inst.subs.get(b).map(s => Type.substituteVar(s._2, thaw)) }
+          // every name but a quantified slot is a fixed type to the matcher
+          slots <- SubtypeProof.solveInScope(vars, body, expand(to))
           names = slots.drop(fs.size).collect { case Type.TyVar(b: Type.Var.Bound) => b }
           if names.distinct.size == es.size
           if !Type.freeBoundTyVars(from :: slots.take(fs.size)).exists(names.toSet)
@@ -174,7 +197,6 @@ object PatternProof {
             if (payload.sameAs(to)) Some(SubtypeProof.Derivation.Same: SubtypeProof)
             else SubtypeProof.exactInScope(payload, to)
         } yield new PatternProof(slots, residual)
-      }
     }
 
   /** True when matching `pattern` changes a type the branch can see: an
@@ -233,40 +255,49 @@ object PatternProof {
     loop((scrutinee, pattern) :: Nil)
   }
 
-  /** All projections of a polymorphic package instantiate its universals
-    * consistently whenever their existential slots are opened together.
-    * Universals absent from a field impose no constraint.
+  /** A value of type `forall xs. exists ys. T` is used at one instance of
+    * `xs` wherever a pattern names its hidden types `ys`: the fields of one
+    * match that open them together must not instantiate a universal at two
+    * different types. A universal a field does not mention constrains
+    * nothing.
+    *
+    * `choices` lists, for each annotation that opens hidden types, the value
+    * that owns them and the type it gives each universal. The result is the
+    * first universal that one owner gets at two types that `same` tells
+    * apart, with the two types in the order they were given.
     */
-  final class Instances {
-    private val chosen = scala.collection.mutable.Map.empty[Type.Var.Bound, Type]
-    def conflict(witnesses: Iterator[(Type.Var.Bound, Type)], same: (Type, Type) => Boolean)
-        : Option[(Type.Var.Bound, Type, Type)] =
-      witnesses.map { case (name, witness) =>
-        (name, chosen.getOrElseUpdate(name, witness), witness)
-      }.find { case (_, previous, witness) => !same(previous, witness) }
+  def conflict[Owner](
+      choices: List[(Owner, List[(Type.Var.Bound, Type)])],
+      same: (Type, Type) => Boolean
+  ): Option[(Owner, Type.Var.Bound, Type, Type)] = {
+    @annotation.tailrec
+    def loop(
+        todo: List[(Owner, Type.Var.Bound, Type)],
+        chosen: Map[(Owner, Type.Var.Bound), Type]
+    ): Option[(Owner, Type.Var.Bound, Type, Type)] =
+      todo match {
+        case Nil                           => None
+        case (owner, name, witness) :: rest =>
+          chosen.get((owner, name)) match {
+            case Some(previous) if !same(previous, witness) => Some((owner, name, previous, witness))
+            case Some(_)                                    => loop(rest, chosen)
+            case None => loop(rest, chosen.updated((owner, name), witness))
+          }
+      }
+    loop(choices.flatMap { case (owner, ws) => ws.map { case (n, w) => (owner, n, w) } }, Map.empty)
   }
 
+  /** What a valid proof with slots gives its branch. `slots` maps each
+    * existential of the scrutinee to the name and kind the annotation gives
+    * it, and `instantiations` maps each universal of the scrutinee to the
+    * type the annotation picks for it.
+    */
   final case class Opened(
       slots: Map[Type.Var.Bound, (Type.Var.Bound, Kind)],
       instantiations: Map[Type.Var.Bound, Type]
   )
   object Opened {
     val empty: Opened = Opened(Map.empty, Map.empty)
-  }
-
-  type Binders = List[(Type.Var.Bound, Kind)]
-
-  /** Vacuous constructor parameters need no witness in this field. */
-  def binders(t: Type): (Binders, Binders, Type) = {
-    val (fs, es, body) = Type.splitQuantifiers(t)
-    val free = Type.freeBoundTyVars(body :: Nil).toSet
-    def used(bs: Binders, shadowed: Set[Type.Var.Bound]) =
-      bs.foldRight((shadowed, List.empty[(Type.Var.Bound, Kind)])) {
-        case (b @ (n, _), (seen, kept)) =>
-          (seen + n, if (free(n) && !seen(n)) b :: kept else kept)
-      }
-    val (hidden, exists) = used(es, Set.empty)
-    (used(fs, hidden)._2, exists, body)
   }
 
   /** After matching a nullary constructor, a name for the whole value can use
@@ -290,7 +321,29 @@ object PatternProof {
     case _                        => None
   }
 
+  /** One field of a constructor, as a pattern for it sees it.
+    *
+    * `tpe` is the field's type under the quantifiers of the value being
+    * matched, so it stands alone: matching `exists a. (a, a -> Int)` gives
+    * the fields `exists a. a` and `exists a. a -> Int`.
+    *
+    * `inherited` holds the type variables free in the field's type before
+    * those quantifiers went back on. A hidden type among them is the same
+    * type in every field that inherits it.
+    */
   final case class Field(tpe: Type, inherited: Set[Type.Var.Bound])
+
+  /** The fields of a constructor matched against a type (see [[fields]]),
+    * with the two kinds of hidden type its field patterns can name.
+    *
+    * `outer` are the existentials of the matched type itself: for
+    * `exists a. (a, a -> Int)` that is `a`. They belong to the value being
+    * matched, which an enclosing pattern may have reached.
+    *
+    * `constructor` are the constructor's own existential type parameters,
+    * each as the declared name and the fresh name the field types use for
+    * it. They belong to this constructor application.
+    */
   final case class Fields(
       items: List[Field],
       outer: List[Type.Var.Bound],
@@ -309,7 +362,8 @@ object PatternProof {
   ): Option[Fields] = {
     // A constructor projection eliminates outer quantifiers. Expose an alias
     // beneath them without rewriting any constructor argument. For projection
-    // we may use a uniform package at an inner forall's chosen instance.
+    // we may use one existential package (see ExistentialLets) at an inner
+    // forall's chosen instance.
     def expose(t: Type, bound: Set[Type.Var.Bound]): Eval[Type] = Eval.defer {
       aliasHead(t) match {
         case fa: Type.ForAll =>

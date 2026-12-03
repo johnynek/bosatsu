@@ -399,6 +399,27 @@ object Type {
     (fas, exs, rho1)
   }
 
+  /** [[splitQuantifiers]] without the binders that bind nothing: one the
+    * body does not mention, and one that a binder nearer the body hides by
+    * taking its name. An existential is nearer the body than a universal.
+    *
+    * These are the binders a use of the type has to give a type for. In
+    * `forall a, b. exists c. Foo[b]` that is only `b`.
+    */
+  def usedQuantifiers(
+      t: Type
+  ): (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], Leaf | TyApply) = {
+    val (fs, es, body) = splitQuantifiers(t)
+    val free = freeBoundTyVars(body :: Nil).toSet
+    def used(bs: List[(Var.Bound, Kind)], shadowed: Set[Var.Bound]) =
+      bs.foldRight((shadowed, List.empty[(Var.Bound, Kind)])) {
+        case (b @ (n, _), (seen, kept)) =>
+          (seen + n, if (free(n) && !seen(n)) b :: kept else kept)
+      }
+    val (hidden, exists) = used(es, Set.empty)
+    (used(fs, hidden)._2, exists, body)
+  }
+
   /** Lift all top-level universal binders from a type.
     *
     * The returned `Rho` has no outer `ForAll`.
@@ -684,25 +705,45 @@ object Type {
       v: Var.Bound,
       t: Type,
       kindOf: Type => Option[Kind]
-  ): Boolean = {
-    def loop(t: Type, variance: Variance): Boolean =
+  ): Boolean =
+    occurrenceVariance(v, t, kindOf) match {
+      case Variance.Covariant | Variance.Phantom     => true
+      case Variance.Contravariant | Variance.Invariant => false
+    }
+
+  /** How the free occurrences of v in t vary together: Covariant when each
+    * is under an even number of contravariant arguments and no invariant
+    * one, Contravariant when each is under an odd number, and Invariant when
+    * some are one and some the other or any is under an invariant argument.
+    * Phantom means v does not occur, or occurs only under phantom arguments.
+    *
+    * `kindOf` gives the variances, and an argument of a head whose kind it
+    * doesn't give counts as invariant.
+    */
+  def occurrenceVariance(
+      v: Var.Bound,
+      t: Type,
+      kindOf: Type => Option[Kind]
+  ): Variance = {
+    def loop(t: Type, variance: Variance): Variance =
       t match {
         case TyVar(b: Var.Bound) =>
-          (b =!= v) || (variance == Variance.co) ||
-          (variance == Variance.phantom)
+          if (b === v) variance else Variance.phantom
         case ForAll(vars, in) =>
-          vars.exists { case (b, _) => b === v } || loop(in, variance)
+          if (vars.exists { case (b, _) => b === v }) Variance.phantom
+          else loop(in, variance)
         case Exists(vars, in) =>
-          vars.exists { case (b, _) => b === v } || loop(in, variance)
+          if (vars.exists { case (b, _) => b === v }) Variance.phantom
+          else loop(in, variance)
         case ta: TyApply =>
           val (cons, args) = unapplyAll(ta)
           val argVariances =
             kindOf(cons).fold(List.empty[Variance])(_.toArgs.map(_.variance))
-          loop(cons, variance) &&
-          args.iterator.zipWithIndex.forall { case (arg, idx) =>
-            loop(arg, variance * argVariances.lift(idx).getOrElse(Variance.in))
+          args.iterator.zipWithIndex.foldLeft(loop(cons, variance)) {
+            case (acc, (arg, idx)) =>
+              acc + loop(arg, variance * argVariances.lift(idx).getOrElse(Variance.in))
           }
-        case TyVar(_: Var.Skolem) | TyConst(_) | TyMeta(_) => true
+        case TyVar(_: Var.Skolem) | TyConst(_) | TyMeta(_) => Variance.phantom
       }
 
     loop(t, Variance.co)
@@ -2262,6 +2303,14 @@ object Type {
   val top: Type = {
     val a = Var.Bound("a")
     exists(NonEmptyList.one((a, Kind.Type)), TyVar(a))
+  }
+
+  /** `forall a. a`, the bottom of the subtype order on types of kind Type:
+    * it instantiates to any such type. No value has it.
+    */
+  val bottom: Type = {
+    val a = Var.Bound("a")
+    forAll(NonEmptyList.one((a, Kind.Type)), TyVar(a))
   }
 
   def const(pn: PackageName, name: TypeName): Type.Leaf =
