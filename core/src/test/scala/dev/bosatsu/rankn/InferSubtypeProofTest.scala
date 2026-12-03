@@ -208,4 +208,27 @@ class InferSubtypeProofTest extends munit.FunSuite {
     // and the other direction needs no bound at all
     check("exists a. Unit -> (a, a -> Int)", "Unit -> exists a. (a, a -> Int)")
   }
+
+  test("the proof of the bound rule is the one its comment walks through") {
+    import SubtypeProof.Argument.{Co, Contra}
+    // This is the derivation in the comment on Infer.deriveSubtypeOrBound.
+    // Keep the two in step.
+    //
+    // Each call hides its own type `s`. A function that takes `s` is also
+    // one that takes the bottom type, which instantiates to `s`.
+    check("Bool -> exists a. (a -> Int)", "exists a. Bool -> (a -> Int)") match {
+      case ExistsRight(witnesses, inFunction) =>
+        assertEquals(witnesses.toList, List(Type.bottom))
+        inFunction match {
+          case Apply(Same, Co(ExistsLeft(hidden, inResult))) =>
+            val s: Type = Type.TyVar(hidden.head)
+            assertEquals(
+              inResult,
+              Apply(Apply(Same, Contra(ForallLeft(NonEmptyList.one(s), Same))), Co(Same))
+            )
+          case proof => fail(s"expected an opening in the result, got $proof")
+        }
+      case proof => fail(s"expected a pack at the bottom type, got $proof")
+    }
+  }
 }

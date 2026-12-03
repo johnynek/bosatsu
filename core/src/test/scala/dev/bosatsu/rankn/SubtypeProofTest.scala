@@ -4,6 +4,7 @@ import cats.data.{Chain, NonEmptyList, Writer}
 import dev.bosatsu.{Kind, Variance}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
+import scala.annotation.tailrec
 
 class SubtypeProofTest extends munit.ScalaCheckSuite {
   import SubtypeProof.{Argument, Derivation, Step}
@@ -50,6 +51,110 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
         case Step.Trans(middle) => Gen.zip(child, child).map { case (f, s) => Derivation.Trans(middle, f, s) }
       }
     }
+
+  /** How many premises a rule has. A proof's steps are in prefix order, so
+    * this is what says where each premise ends.
+    */
+  private def premises(step: Step): Int =
+    step match {
+      case Step.Same => 0
+      case Step.Apply(Variance.Phantom) => 1
+      case Step.Apply(Variance.Covariant | Variance.Contravariant) => 2
+      case Step.Apply(Variance.Invariant) => 3
+      case Step.Trans(_) => 2
+      case Step.ForallLeft(_) | Step.ExistsRight(_) | Step.ForallRight(_) |
+          Step.ExistsLeft(_) | Step.LiftForall(_) | Step.Rebase(_) => 1
+    }
+
+  /** The inverse of SubtypeProof.steps: the one proof these steps are the
+    * prefix order of. Left where they stop before a premise is given, or go
+    * on after the proof is complete.
+    */
+  private def fromSteps(steps: List[Step]): Either[String, SubtypeProof] = {
+    type Read[A] = Either[String, (A, List[Step])]
+
+    // read one proof off the front, and return it with the steps after it
+    def read(steps: List[Step]): Read[SubtypeProof] =
+      steps match {
+        case Nil => Left("the steps end where a premise is expected")
+        case step :: rest =>
+          def one(rule: SubtypeProof => SubtypeProof): Read[SubtypeProof] =
+            read(rest).map { case (body, after) => (rule(body), after) }
+          def two[A](from: List[Step])(rule: (SubtypeProof, SubtypeProof) => A): Read[A] =
+            read(from).flatMap { case (first, mid) =>
+              read(mid).map { case (second, after) => (rule(first, second), after) }
+            }
+
+          step match {
+            case Step.Same => Right((Derivation.Same, rest))
+            case Step.Apply(variance) =>
+              read(rest).flatMap { case (prefix, args) =>
+                val argument: Read[Argument[Type.Var.Bound]] = variance match {
+                  case Variance.Phantom => Right((Argument.Phantom, args))
+                  case Variance.Covariant =>
+                    read(args).map { case (a, after) => (Argument.Co(a), after) }
+                  case Variance.Contravariant =>
+                    read(args).map { case (a, after) => (Argument.Contra(a), after) }
+                  case Variance.Invariant => two(args)(Argument.Invariant(_, _))
+                }
+                argument.map { case (arg, after) => (Derivation.Apply(prefix, arg), after) }
+              }
+            case Step.ForallLeft(ws) => one(Derivation.ForallLeft(ws, _))
+            case Step.ExistsRight(ws) => one(Derivation.ExistsRight(ws, _))
+            case Step.ForallRight(ns) => one(Derivation.ForallRight(ns, _))
+            case Step.ExistsLeft(ns) => one(Derivation.ExistsLeft(ns, _))
+            case Step.LiftForall(path) => one(Derivation.LiftForall(path, _))
+            case Step.Rebase(source) => one(Derivation.Rebase(source, _))
+            case Step.Trans(middle) => two(rest)(Derivation.Trans(middle, _, _))
+          }
+      }
+
+    read(steps).flatMap {
+      case (proof, Nil) => Right(proof)
+      case (_, extra) => Left(s"${extra.length} steps follow a complete proof")
+    }
+  }
+
+  /** The steps of a proof that starts with as many of `steps` as one proof
+    * can hold: stop where the proof is complete, and give every premise
+    * still open at the end Same.
+    */
+  private def completed(steps: List[Step]): List[Step] = {
+    @tailrec def loop(rest: List[Step], open: Int, acc: List[Step]): List[Step] =
+      if (open == 0) acc.reverse
+      else
+        rest match {
+          case Nil => acc.reverse ::: List.fill(open)(Step.Same)
+          case step :: tail => loop(tail, open - 1 + premises(step), step :: acc)
+        }
+
+    loop(steps, 1, Nil)
+  }
+
+  property("steps and fromSteps round trip a proof") {
+    forAll(genProof(5)) { proof =>
+      assertEquals(fromSteps(SubtypeProof.steps(proof).toList), Right(proof))
+    }
+  }
+
+  property("steps and fromSteps round trip a list of steps") {
+    forAll(Gen.listOf(genStep)) { raw =>
+      val steps = completed(raw)
+      assertEquals(fromSteps(steps).map(SubtypeProof.steps(_).toList), Right(steps))
+      // an arbitrary list is a proof only if it is already complete
+      fromSteps(raw).foreach(proof => assertEquals(SubtypeProof.steps(proof).toList, raw))
+      assertEquals(fromSteps(raw).isRight, raw == steps)
+    }
+  }
+
+  property("the steps of a proof end where the proof does") {
+    forAll(genProof(5), genStep) { (proof, extra) =>
+      val steps = SubtypeProof.steps(proof).toList
+      // no proper prefix is a proof, and nothing can follow one
+      steps.inits.drop(1).foreach(prefix => assert(fromSteps(prefix).isLeft, prefix))
+      assert(fromSteps(steps :+ extra).isLeft)
+    }
+  }
 
   property("the hash of a proof agrees with structural equality") {
     val hash = SubtypeProof.structuralHash

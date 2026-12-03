@@ -2567,38 +2567,112 @@ object Infer {
       }
 
     /** deriveSubtype, with one more way to pack an existential at the root
-      * of right, used when the ordinary rules find no witness.
+      * of `right`, tried only after the ordinary rules have failed.
       *
-      * A witness returned by a function can vary per call, so no single type
-      * `w` gives `Unit -> exists a. Option[a] <: Unit -> Option[w]`, and
-      * that is what packing `exists a. Unit -> Option[a]` asks for. But one
-      * type stands for every choice when the variable occurs in `T[a]` with
-      * one variance:
+      * ==The problem==
       *
-      *   - Only covariantly: `X <: Type.top` for every X of kind Type, so
-      *     `T[X] <: T[Type.top]` for every X.
-      *   - Only contravariantly: `Type.bottom <: X` for every X, so
-      *     `T[X] <: T[Type.bottom]` for every X. That gives
-      *     `Unit -> exists a. (a -> Int) <: exists a. Unit -> (a -> Int)`
-      *     with `forall a. a` for the witness.
-      *   - Not at all, or only under phantom parameters: every instance of
-      *     `T` is a subtype of every other, so any witness does, and
-      *     `Type.top` is used.
+      * A function that returns an existential can hide another type on each
+      * call:
       *
-      * In each case that instance of `T` is a supertype of every instance,
-      * and it packs into `exists a. T[a]` with that witness. That makes the
-      * two types equal: pushing the one existential down to each occurrence
-      * loses nothing.
+      * {{{
+      * def pick(b: Bool) -> exists a. (a -> Int):
+      *   if b: (x: Int) -> x
+      *   else: (_: String) -> 0
+      * }}}
       *
-      * The rule picks the witness for each variable and derives
-      * `left <: T[witnesses]`. A variable that occurs both ways, or under an
-      * invariant parameter, has no such bound, and then the rule does not
-      * apply. Neither does it for a variable of another kind than Type.
+      * `exists a. Bool -> (a -> Int)` promises one hidden type for all the
+      * calls. To pack `pick` into it the ordinary rule needs a single `w`
+      * with `Bool -> exists a. (a -> Int) <: Bool -> (w -> Int)`. It is
+      * neither Int nor String, and the type a call hides has no name outside
+      * that call, so solving for `w` fails (ExistentialEscape).
       *
-      * Checking a term against `exists a. T[a]` reaches this only for the
-      * covariant case, since only there is the existential moved into a
-      * function result first (see skolemize). The other cases serve a proof
-      * asked for between two given types (closeSubtype).
+      * ==The rule==
+      *
+      * Pick the witness for each variable from how it occurs in the body
+      * `T` of the existential (Type.occurrenceVariance):
+      *
+      *   - only covariantly, not at all, or only under phantom parameters:
+      *     `Type.top`, which is `exists x. x`
+      *   - only contravariantly: `Type.bottom`, which is `forall x. x`
+      *   - both ways, or under an invariant parameter: there is none, and
+      *     the rule does not apply. Nor does it for a variable whose kind
+      *     is not Type, since top and bottom have kind Type.
+      *
+      * Then derive `left <: T[witnesses]` with the ordinary rules, and
+      * conclude with `ExistsRight(witnesses, _)`.
+      *
+      * ==Why it is sound==
+      *
+      * The rule is no new axiom. It is a choice of witnesses for a rule the
+      * proof system already has. ExistsRight is sound for any witnesses of
+      * the binders' kinds: `T[w] <: exists a. T[a]`, by hiding `w`. Its
+      * premise `left <: T[witnesses]` is derived by the ordinary rules, and
+      * the finished proof is replayed by SubtypeProof.Checker like any
+      * other, which knows nothing of this rule. So the variance of a
+      * variable only decides which witness is worth trying. A wrong choice
+      * makes the premise fail. It can't prove a judgment that does not hold.
+      * And both witnesses are closed types, so no skolem of the proof or of
+      * the term can escape through them.
+      *
+      * ==Why these witnesses succeed==
+      *
+      * Every `X` of kind Type packs into top, `X <: exists x. x`, and bottom
+      * instantiates to it, `forall x. x <: X`. So where `a` is covariant in
+      * `T`, `T[X] <: T[top]` for every `X`, and where it is contravariant,
+      * `T[X] <: T[bottom]`. Either way one instance of `T` is above all the
+      * others, and it is the one that holds whatever each call hides. For
+      * `pick`:
+      *
+      * {{{
+      * Bool -> exists a. (a -> Int)  <:  exists a. Bool -> (a -> Int)
+      *   ExistsRight(a := forall x. x), which leaves
+      * Bool -> exists a. (a -> Int)  <:  Bool -> ((forall x. x) -> Int)
+      *   Apply: a function result is covariant, which leaves
+      * exists a. (a -> Int)  <:  (forall x. x) -> Int
+      *   ExistsLeft(s): `s` names what this one call hides, which leaves
+      * s -> Int  <:  (forall x. x) -> Int
+      *   Apply: a function argument is contravariant, which leaves
+      * forall x. x  <:  s
+      *   ForallLeft(x := s), then Same
+      * }}}
+      *
+      * (InferSubtypeProofTest checks that this is the proof.) The covariant
+      * case is the mirror image: it ends in `s <: exists x. x`, proved by
+      * `ExistsRight(x := s)`.
+      *
+      * Read as a program: whoever opens the packed value gets a
+      * `Bool -> (a -> Int)` for an `a` it knows nothing about. It can only
+      * pass the result a value that has every type, and such a value is an
+      * Int for the one call and a String for the other.
+      *
+      * An invariant variable has no such reading.
+      * `Bool -> exists a. (a, a -> Int)` is not
+      * `exists a. Bool -> (a, a -> Int)`: with one hidden type for all the
+      * calls, the `a` from one call could be given to the `a -> Int` from
+      * another, an Int to a function on Strings. The witness would have to
+      * be above and below every type at once.
+      *
+      * ==Where it is used==
+      *
+      * closeSubtype uses it for a proof asked for between two given types,
+      * in every case above. checkExistsRoot uses it to pack a term it
+      * checked against an existential, and that reaches only the covariant
+      * case: skolemize moves a top level existential into a function result
+      * only where its variable is covariant there. (A lone covariant
+      * variable is often not even a case for this rule, since the two types
+      * are then one type in two spellings, see prenexEquivalent. The rule is
+      * reached where that check can't see it, such as a forall under the
+      * existential.)
+      *
+      * So a term is not yet accepted at the contravariant shape (issue
+      * #2586 lists what would be):
+      * `f: exists a. Bool -> (a -> Int) = pick` is checked against
+      * `Bool -> (?a -> Int)` with one meta for `a`, and fails. Accepting it
+      * takes two changes. skolemize (movesIntoResult) has to move the
+      * existential into the result for a contravariant variable as well.
+      * And checkSigma has to coerce the term it then checked, whose type is
+      * `Bool -> exists a. (a -> Int)`, back to the declared type with this
+      * rule, as checkExistsRoot does.
       */
     private def deriveSubtypeOrBound(
         left: Type,
@@ -2658,6 +2732,9 @@ object Infer {
           if (l.sameAs(r)) pure(SubtypeProof.Derivation.Same)
           else if (SubtypeProof.prenexEquivalent(l, r, env.getKindOpt, env.normalizeAliasHead))
             pure(SubtypeProof.Derivation.Rebase(r, SubtypeProof.Derivation.Same))
+          // The two types are given and no term is at hand, so there is
+          // no witness to read off one. Where the ordinary rules find none,
+          // deriveSubtypeOrBound tries the top or bottom type, by variance.
           else deriveSubtypeOrBound(l, r, leftRegion, rightRegion)
         closed <- {
           lazy val resolveWitness: Type.Meta => Infer[Option[Type.Tau]] = { meta =>
@@ -5757,8 +5834,17 @@ object Infer {
               .recoverWithReset { _ =>
                 // A lambda checked against ex gets the existential in its
                 // result, so each call could return another witness. One
-                // witness for all the calls has to hold any of them
-                // (see deriveSubtypeOrBound).
+                // witness for all the calls has to hold any of them.
+                //
+                // For `_ -> (_ -> Some(_ -> 1))` checked against
+                // `Unit -> exists a. (Unit -> Option[forall b. b -> a])`,
+                // the inner lambda is `te`, with the type
+                // `Unit -> exists a. Option[forall b. b -> a]`, and `rho` is
+                // `exists a. Unit -> Option[forall b. b -> a]`. No one type
+                // is what every call hides, but each of them packs into
+                // `exists x. x`, so that is the witness for `a`. This is
+                // an ExistsRight with a chosen witness, so it is as sound as
+                // any other pack (see deriveSubtypeOrBound).
                 for {
                   draft <- deriveSubtypeOrBound(te.getType, rho, at, at)
                   proof <- annotationProof(draft, te.getType, rho)
