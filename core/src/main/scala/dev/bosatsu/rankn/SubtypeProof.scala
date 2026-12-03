@@ -198,6 +198,32 @@ object SubtypeProof {
       .orElse(attempt(from, foralls, to, exists))
   }
 
+  /** Stand-ins for the free type variables of `types`, and the way back.
+    *
+    * In a finished tree a free type variable is one in scope, and it is the
+    * same type on both sides of a judgment. The matcher behind [[exact]]
+    * needs the kind of such a variable before it will compare one, and a
+    * tree does not carry those. A rigid variable needs none: it only ever
+    * equals itself. The kind given here is never read.
+    */
+  private[bosatsu] def rigid(types: List[Type]): (Map[Type.Var, Type], Map[Type.Var, Type]) = {
+    val pairs = Type.freeBoundTyVars(types).distinct.zipWithIndex.map { case (b, idx) =>
+      (b, Type.Var.Skolem(b.name, Kind.Type, existential = false, -1L - idx))
+    }
+    (pairs.iterator.map { case (b, sk) => (b: Type.Var) -> (Type.TyVar(sk): Type) }.toMap,
+      pairs.iterator.map { case (b, sk) => (sk: Type.Var) -> (Type.TyVar(b): Type) }.toMap)
+  }
+
+  /** [[exact]] for the two types of a judgment in a finished tree (see
+    * [[rigid]]).
+    */
+  private[bosatsu] def exactInScope(left: Type, right: Type): Option[SubtypeProof] = {
+    val (freeze, thaw) = rigid(left :: right :: Nil)
+    exact(Type.substituteVar(left, freeze), Type.substituteVar(right, freeze)).map { case (_, proof) =>
+      substituteWitnesses(proof, thaw)
+    }
+  }
+
   /** Traverse the types carried by a derivation with the applicative effect
     * of `witness`. At a proof binder, `bind` chooses its new names and the
     * scope visible in that premise. Sibling premises retain the parent scope.

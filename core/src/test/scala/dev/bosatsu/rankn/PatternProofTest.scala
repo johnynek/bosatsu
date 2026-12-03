@@ -69,6 +69,29 @@ class PatternProofTest extends munit.FunSuite {
     assert(coerces(Type.IntType, tuple(bind("x", Type.IntType), Pattern.WildCard)))
   }
 
+  test("matching the two types gives the proof the search finds, where it gives one") {
+    val h = Type.Var.Bound("h")
+    def slots(from: Type, to: Type) = (
+      PatternProof.matched(from, to, Map.empty, expand).map(_.slots),
+      search.pattern(from, to, Map.empty).map(_.slots)
+    )
+    val packed = exists("a", fn(v("a"), Type.IntType))
+    val poly = forall("b", exists("a", fn(v("b"), v("a"))))
+    val id = forall("a", fn(v("a"), v("a")))
+    List(
+      (packed, fn(v("h"), Type.IntType), List[Type](Type.TyVar(h))),
+      (poly, fn(Type.IntType, v("h")), List[Type](Type.IntType, Type.TyVar(h))),
+      (id, fn(Type.IntType, Type.IntType), Nil)
+    ).foreach { case (from, to, expected) =>
+      assertEquals(slots(from, to), (Some(expected), Some(expected)))
+      val proof = PatternProof.matched(from, to, Map.empty, expand).getOrElse(fail("no proof"))
+      assert(proof.validate(checker, from, to, Map.empty, expand).isRight)
+    }
+    // neither finds one for an annotation the scrutinee cannot be used at
+    assertEquals(slots(Type.IntType, Type.StrType), (None, None))
+    assertEquals(slots(exists("a", pair(v("a"), v("a"))), pair(v("h"), v("k"))), (None, None))
+  }
+
   test("the search names existential slots and instantiates universals") {
     val h = Type.Var.Bound("h")
     val packed = exists("a", fn(v("a"), Type.IntType))

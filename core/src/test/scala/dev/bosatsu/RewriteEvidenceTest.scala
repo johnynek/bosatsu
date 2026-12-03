@@ -25,6 +25,69 @@ class RewriteEvidenceTest extends munit.FunSuite {
     out.getOrElse(fail(s"missing $name"))
   }
 
+  test("type parameters declared out of their order of appearance keep their proofs") {
+    // The type of a definition lists its binders in order of appearance,
+    // whatever order they are declared in, and a proof lists its witnesses
+    // in the order of the type it instantiates.
+    List(
+      """
+package Test
+
+def swap[b, a](x: a, y: b) -> (b, a): (y, x)
+
+main = swap(1, "a")
+""" -> "swap",
+      """
+package Test
+
+export (Sub(), widen)
+
+struct Sub[a: -*, b: +*](sub: forall f: +* -> *. f[a] -> f[b])
+
+def widen[f: +* -> *, a, b](s: Sub[a, b], fa: f[a]) -> f[b]:
+  Sub { sub } = s
+  sub(fa)
+
+main = 1
+""" -> "widen"
+    ).foreach { case (source, name) =>
+      // optimized validates the tree at every stage
+      assert(!TypedExpr.existsIn(optimized(source, name))(unrecorded))
+    }
+  }
+
+  test("a pattern proof comes from matching the two types, and only a read tree is searched") {
+    val a = Type.Var.Bound("a")
+    val h = Type.Var.Bound("h")
+    def fn(x: Type, y: Type): Type = Type.Fun(NonEmptyList.one(x), y)
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ())
+    val env = PackageMap.predefCompiled.types
+    def matching(scrutinee: Type, annotation: Type): (TypedExpr[Unit], Map[TypedExpr.Name[Unit], Type]) = {
+      val x = TypedExpr.Local(Identifier.Name("x"), scrutinee, ())
+      val pattern: Pattern[(PackageName, Identifier.Constructor), Type] =
+        Pattern.Annotation(Pattern.WildCard, annotation)
+      (TypedExpr.Match(x, NonEmptyList.one(TypedExpr.Branch(pattern, None, one)(using Region.empty)), ()),
+        Map(x -> scrutinee))
+    }
+
+    // naming a hidden type, and picking an instance, need no search
+    List(
+      matching(Type.exists(List(a -> Kind.Type), fn(Type.TyVar(a), Type.IntType)), fn(Type.TyVar(h), Type.IntType)),
+      matching(Type.forAll(List(a -> Kind.Type), fn(Type.TyVar(a), Type.TyVar(a))), fn(Type.IntType, Type.IntType))
+    ).foreach { case (tree, names) =>
+      val checked = TestUtils.validateRecorded(tree, names, env)
+      assert(checked.isValid, checked.toString)
+    }
+
+    // Int -> Int is a (forall a. a) -> Int, but only by comparing the
+    // arguments: a search finds that, and matching does not
+    val (deep, names) = matching(fn(Type.IntType, Type.IntType),
+      fn(Type.forAll(List(a -> Kind.Type), Type.TyVar(a)), Type.IntType))
+    assert(TestUtils.validateTypes(deep, names, env).isValid)
+    val strict = TestUtils.validateRecorded(deep, names, env).toString
+    assert(strict.contains("matching the two types gives no pattern proof"), strict)
+  }
+
   test("giving a closure its captures as parameters keeps the proof at each use") {
     // len captures y, and each call uses it at an instance of its type
     val count = optimized("""

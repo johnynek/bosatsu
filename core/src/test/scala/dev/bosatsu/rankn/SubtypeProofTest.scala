@@ -72,6 +72,27 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("an instance proof is built by matching, with the type variables in scope fixed") {
+    import Derivation.{ExistsRight, ForallLeft, Same}
+    val a = Type.Var.Bound("a")
+    val b = Type.TyVar(Type.Var.Bound("b"))
+    def fn(x: Type, y: Type): Type = Type.Fun(NonEmptyList.one(x), y)
+    val poly = Type.forAll(List(a -> Kind.Type), fn(Type.TyVar(a), b))
+    val scope: Map[Type.Var.Bound, Kind] = Map(Type.Var.Bound("b") -> Kind.Type)
+    def check(left: Type, right: Type, expected: SubtypeProof) = {
+      assertEquals(SubtypeProof.exactInScope(left, right), Some(expected))
+      assertEquals(expected.validate(TypeEnv.empty, left, right, scope), Right(()))
+    }
+    // b is free in both types: it is the b in scope, not a witness
+    check(poly, fn(Type.IntType, b), ForallLeft(NonEmptyList.one(Type.IntType), Same))
+    check(poly, fn(b, b), ForallLeft(NonEmptyList.one(b), Same))
+    check(fn(b, b), Type.exists(List(a -> Kind.Type), fn(Type.TyVar(a), b)), ExistsRight(NonEmptyList.one(b), Same))
+    // a free variable is not a witness for itself being another type
+    assertEquals(SubtypeProof.exactInScope(fn(b, b), fn(Type.IntType, b)), None)
+    // the matcher alone needs to be told the kind of b
+    assertEquals(SubtypeProof.exact(poly, fn(Type.IntType, b)), None)
+  }
+
   test("every type of kind Type is a subtype of Type.top") {
     import Derivation.{ExistsRight, Same}
 

@@ -2818,7 +2818,10 @@ object TypedExpr {
           // the proof is about the type the term has now, so a meta in
           // that type can't get a binder between the term and its proof
           deepQuantify(env + coerce + term.getType, term).map { t1 =>
-            ann(t1, coerce, qev)
+            // An annotation can restate a type with its binders in another
+            // order, which is the order a proof above this node lists its
+            // witnesses in. So it goes only when the two spellings are one.
+            if (t1.getType == coerce) t1 else Annotation(t1, coerce, qev)
           }
         case AnnotatedLambda(args, expr, tag) =>
           val env1 = env ++ args.iterator.map(_._2)

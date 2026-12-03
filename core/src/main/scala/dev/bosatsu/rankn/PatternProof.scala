@@ -133,6 +133,50 @@ object PatternProof {
     }
   }
 
+  /** The proof [[derive]] finds, built without inference where the two
+    * types settle it by matching alone: the annotation is an instance of the
+    * scrutinee, or it names the scrutinee's existential slots (and picks
+    * instances of its universals) and is then that payload or an instance
+    * of it. `FlatMap(prev: Eval[h], fn: h -> Eval[c])` is the second kind:
+    * against the field type `exists b. Eval[b]`, `Eval[h]` names b as h.
+    *
+    * None says only that matching does not settle it. The result is a
+    * candidate like any other and is checked by `validate`.
+    */
+  def matched(from: Type, to: Type, scope: Scope, expand: Type => Type): Option[PatternProof] =
+    SubtypeProof.exactInScope(from, to).map(new PatternProof(Nil, _)).orElse {
+      val (fs, es, body) = binders(expand(from))
+      val vars = fs ::: es
+      if (es.isEmpty) None
+      else {
+        val target = expand(to)
+        val bound = vars.iterator.map(_._1).toSet
+        // every name but a quantified slot is a fixed type to the matcher
+        val (freeze, thaw) = SubtypeProof.rigid(body :: target :: Nil)
+        val left = Type.substituteVar(body, freeze.filterNot { case (v, _) =>
+          v match {
+            case b: Type.Var.Bound => bound(b)
+            case _                 => false
+          }
+        })
+        for {
+          inst <- Type.instantiate(vars.toMap, left, Map.empty, Type.substituteVar(target, freeze), Map.empty)
+          slots <- vars.traverse { case (b, _) => inst.subs.get(b).map(s => Type.substituteVar(s._2, thaw)) }
+          names = slots.drop(fs.size).collect { case Type.TyVar(b: Type.Var.Bound) => b }
+          if names.distinct.size == es.size
+          if !Type.freeBoundTyVars(from :: slots.take(fs.size)).exists(names.toSet)
+          if es.zip(names).forall { case ((_, k), n) => scope.get(n).forall(_ == k) }
+          payload = Type.substituteVar(
+            body,
+            vars.iterator.zip(slots).map { case ((b, _), t) => (b: Type.Var) -> t }.toMap
+          )
+          residual <-
+            if (payload.sameAs(to)) Some(SubtypeProof.Derivation.Same: SubtypeProof)
+            else SubtypeProof.exactInScope(payload, to)
+        } yield new PatternProof(slots, residual)
+      }
+    }
+
   /** True when matching `pattern` changes a type the branch can see: an
     * annotation that is not just the type it annotates, or a name that gets
     * the scheme of a nullary constructor of a type with parameters. A rewrite

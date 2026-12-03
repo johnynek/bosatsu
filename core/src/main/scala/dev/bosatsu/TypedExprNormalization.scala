@@ -716,13 +716,13 @@ object TypedExprNormalization {
       a.sameAs(b) || SubtypeProof.prenexEquivalent(a, b, kindOf, typeEnv.normalizeAliasHead)
 
     /** `expr` used at `tpe`, with the proof that this only widens its type.
-      * The proof is one that chooses witnesses alone (SubtypeProof.exact),
+      * The proof is one that chooses witnesses alone (SubtypeProof.exactInScope),
       * which is what a pattern annotation that picks an instance of a
       * polymorphic value needs. None when the types are not related that way.
       */
     def widened[A](expr: TypedExpr[A], tpe: Type): Option[TypedExpr[A]] =
       if (same(expr.getType, tpe)) Some(asType(expr, tpe))
-      else SubtypeProof.exact(expr.getType, tpe).map { case (_, proof) =>
+      else SubtypeProof.exactInScope(expr.getType, tpe).map { proof =>
         Annotation(expr, tpe, SubtypeEvidence(proof))
       }
 

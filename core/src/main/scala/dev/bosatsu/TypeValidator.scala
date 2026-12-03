@@ -45,8 +45,9 @@ object TypeValidator {
     * Checking it with Searched finds each one again from the two types and
     * replays what it finds.
     *
-    * A pattern never records its proof, so that one is searched for either
-    * way.
+    * A pattern never records a proof. Matching the type it annotates
+    * against its annotation gives one for either kind of tree
+    * (PatternProof.matched), and only Searched looks further.
     */
   enum Evidence derives CanEqual {
     case Recorded, Searched
@@ -198,9 +199,9 @@ object TypeValidator {
     *
     * The fields of a constructor pattern quantify its type parameters as
     * existentials. A field annotation opens some of those slots. The tree
-    * does not say which: `search` finds the slots and the proof again from
-    * the field's type and the annotation, and the proof is then checked like
-    * a recorded one. The slots have names distinct from everything above
+    * does not say which: matching the field's type against the annotation
+    * gives the slots and the proof (PatternProof.matched), and the proof is
+    * then checked like a recorded one. The slots have names distinct from everything above
     * them, and `pending` maps each one still to be unpacked to the hidden
     * type it stands for.
     */
@@ -213,7 +214,7 @@ object TypeValidator {
       escaping: => Packable,
       knownSlots: => Map[Type.Var.Bound, Type.Var.Bound],
       path: TypeValidation.Path
-  )(using checker: SubtypeProof.Checker, search: ProofSearch): TypeValidation[(Map[Identifier.Bindable, Type], Map[Type.Var.Bound, Kind])] = {
+  )(using checker: SubtypeProof.Checker, search: ProofSearch, required: Evidence): TypeValidation[(Map[Identifier.Bindable, Type], Map[Type.Var.Bound, Kind])] = {
     type Bindings = Map[Identifier.Bindable, Type]
     type Matched = (Bindings, List[Unpack])
     val normalizeType = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
@@ -346,13 +347,24 @@ object TypeValidator {
           }
 
         case Pattern.Annotation(inner, annType: Type) =>
-          // The tree records no proof for a pattern. Find one again from
-          // the two types, then check it like any recorded certificate.
+          // The tree records no proof for a pattern, and needs none where
+          // matching the two types gives it: which slots the annotation
+          // names and which instances it picks. Only a tree that was not
+          // just built is searched beyond that. Either candidate is checked
+          // like a recorded certificate.
           val proof =
             if (same(expectedType, annType, checker.kindIn(kinds), env)) Right(PatternProof.Opened.empty)
-            else search.pattern(expectedType, annType, kinds) match {
-              case Some(p) => p.validate(checker, expectedType, annType, kinds, normalizeType)
-              case None    => Left("no pattern proof found")
+            else {
+              def check(p: PatternProof) = p.validate(checker, expectedType, annType, kinds, normalizeType)
+              def searched = required match {
+                case Evidence.Searched => search.pattern(expectedType, annType, kinds).map(check)
+                case Evidence.Recorded => None
+              }
+              PatternProof.matched(expectedType, annType, kinds, normalizeType).map(check) match {
+                case Some(valid @ Right(_)) => valid
+                case matched                =>
+                  searched.orElse(matched).getOrElse(Left("matching the two types gives no pattern proof"))
+              }
             }
           val opened = proof.leftMap(msg => TypeValidation.Error(at / "annotation",
             s"pattern annotation type mismatch: ${expectedType.show} to ${(annType: Type).show}: $msg")).toValidatedNec
