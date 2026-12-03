@@ -149,6 +149,94 @@ object SubtypeProof {
       })
     }
 
+  /** What a proof that one function type is a subtype of another says
+    * about a call.
+    *
+    * `proof` proves `(a1, ..., an) -> r <: (b1, ..., bn) -> s`, where `left`
+    * is the first of the two. The result is a proof of `bi <: ai` for each
+    * parameter, which is what an argument of type `bi` needs to be bound
+    * at `ai`, and a proof of `r <: s` for the result.
+    *
+    * A rewrite that puts the arguments of a call into the function's body
+    * needs these: where the function was used at a wider arrow, the proof
+    * for each argument is inside the proof of that widening.
+    *
+    * None where the proof is not built from the comparison of the two
+    * arrows part by part: one that instantiates a forall of the function,
+    * for instance.
+    */
+  def callProofs(proof: SubtypeProof, left: Type): Option[(List[SubtypeProof], SubtypeProof)] = {
+    import Derivation._
+
+    def restated(before: Type, after: Type): SubtypeProof =
+      if (before == after) Same else Rebase(after, Same)
+    def andThen(first: SubtypeProof, middle: Type, second: SubtypeProof): SubtypeProof =
+      (first, second) match {
+        case (Same, _) => second
+        case (_, Same) => first
+        case _         => Trans(middle, first, second)
+      }
+
+    // the arguments an Apply proof compares, first to last: each Apply
+    // compares one argument, and its prefix the ones before it
+    @annotation.tailrec
+    def arguments(
+        prefix: SubtypeProof,
+        acc: NonEmptyList[Argument[Type.Var.Bound]]
+    ): Option[NonEmptyList[Argument[Type.Var.Bound]]] =
+      prefix match {
+        case Apply(before, arg) => arguments(before, arg :: acc)
+        case Same               => Some(acc)
+        case _                  => None
+      }
+
+    def loop(p: SubtypeProof, left: Type): Option[(List[SubtypeProof], SubtypeProof)] =
+      left match {
+        case Type.Fun(params, result) =>
+          val arity = params.length
+          p match {
+            case Same => Some((List.fill(arity)(Same), Same))
+            case Apply(prefix, last) =>
+              arguments(prefix, NonEmptyList.one(last)).filter(_.length <= arity + 1).flatMap { found =>
+                // the last argument of an arrow is its result, and a prefix
+                // that is Same covers the parameters before the first one
+                // that is compared
+                val compared = found.init.traverse {
+                  case Argument.Contra(q)        => Some(q)
+                  case Argument.Invariant(_, rl) => Some(rl)
+                  case _                         => None
+                }
+                val res = found.last match {
+                  case Argument.Co(q)            => Some(q)
+                  case Argument.Invariant(lr, _) => Some(lr)
+                  case _                         => None
+                }
+                (compared, res).mapN { (ps, r) =>
+                  (List.fill(arity - ps.length)(Same: SubtypeProof) ::: ps, r)
+                }
+              }
+            case Trans(middle @ Type.Fun(mids, midResult), first, second) if mids.length == arity =>
+              (loop(first, left), loop(second, middle)).mapN { case ((firstPs, firstRes), (secondPs, secondRes)) =>
+                // bi <: mi <: ai, and r <: mid <: s
+                val ps = mids.toList.zip(firstPs).zip(secondPs).map { case ((mid, f), s) => andThen(s, mid, f) }
+                (ps, andThen(firstRes, midResult, secondRes))
+              }
+            case Rebase(source @ Type.Fun(sources, sourceResult), body) if sources.length == arity =>
+              // left is source in another spelling, parameter by parameter
+              loop(body, source).map { case (ps, res) =>
+                val ps1 = sources.toList.zip(params.toList).zip(ps).map { case ((s, a), q) =>
+                  andThen(q, s, restated(s, a))
+                }
+                (ps1, andThen(restated(result, sourceResult), sourceResult, res))
+              }
+            case _ => None
+          }
+        case _ => None
+      }
+
+    loop(proof, left)
+  }
+
   // Steps have only concrete, immutable fields. Syntax (including binder
   // spelling) determines the identity of a certificate.
   given structuralHash: Hash[SubtypeProof] with {
@@ -376,6 +464,83 @@ object SubtypeProof {
     }
   }
 
+  /** A proof of `left <: right` built without inference, by comparing the
+    * two types part by part.
+    *
+    * Where one is an exact instance of the other ([[exactInScope]]) that is
+    * the proof. Otherwise a forall on the right or an existential on the
+    * left is opened at new names, and two applications are compared
+    * argument by argument, each in the direction its variance gives. So
+    * this finds `Two[forall a. a -> a, Int] <: Two[Int -> Int, Int]` and
+    * `Int -> Int <: (forall a. a) -> Int`, where the instance is under a
+    * type argument, and exactInScope alone finds neither.
+    *
+    * It guesses nothing. A quantifier is instantiated only where the other
+    * type, at that place, says how: `forall a. (a, forall b. b -> b)` is not
+    * found to be a `(Int, Int -> Int)`, since no instance of the outer
+    * forall is exactly that type. So None means only that this did not find
+    * a proof. A proof it does find is a candidate, to be replayed by a
+    * Checker like any other.
+    *
+    * `scope` holds the type variables in scope and `kindIn` the kinds of
+    * types under a scope, as [[Checker.kindIn]] gives them. Both types have
+    * their aliases expanded.
+    */
+  private[bosatsu] def structural(
+      left: Type,
+      right: Type,
+      scope: Map[Type.Var.Bound, Kind],
+      kindIn: Map[Type.Var.Bound, Kind] => Type => Option[Kind]
+  ): Option[SubtypeProof] = {
+    import Derivation._
+    type Scope = Map[Type.Var.Bound, Kind]
+
+    def opened(
+        vars: NonEmptyList[(Type.Var.Bound, Kind)],
+        body: Type,
+        other: Type,
+        scope: Scope
+    ): (NonEmptyList[Type.Var.Bound], Type, Scope) = {
+      val taken = scope.keySet ++ Type.freeBoundTyVars(body :: other :: Nil) ++ Type.tyVarBinders(body :: other :: Nil)
+      val names = Iterator.from(0).map(i => Type.Var.Bound(s"$$part$i")).filterNot(taken)
+      val fresh = vars.map { case (_, k) => (names.next(), k) }
+      (fresh.map(_._1), substitute(vars, body, fresh.map { case (n, _) => Type.TyVar(n) }), scope ++ fresh.toList)
+    }
+
+    def loop(l: Type, r: Type, scope: Scope): Option[SubtypeProof] =
+      if (l.sameAs(r)) Some(Same)
+      else exactInScope(l, r).orElse {
+        (l, r) match {
+          case (_, Type.ForAll(vars, body)) =>
+            val (names, in, inner) = opened(vars, body, l, scope)
+            loop(l, in, inner).map(ForallRight(names, _))
+          case (Type.Exists(vars, body), _) =>
+            val (names, in, inner) = opened(vars, body, r, scope)
+            loop(in, r, inner).map(ExistsLeft(names, _))
+          case (Type.TyApply(lf, la), Type.TyApply(rf, ra)) =>
+            val kindOf = kindIn(scope)
+            (kindOf(lf), kindOf(rf)) match {
+              case (Some(Kind.Cons(lk, _)), Some(Kind.Cons(rk, _)))
+                  if lk.variance == rk.variance && lk.kind == rk.kind =>
+                loop(lf, rf, scope).flatMap { prefix =>
+                  val argument: Option[Argument[Type.Var.Bound]] = rk.variance match {
+                    case Variance.Covariant     => loop(la, ra, scope).map(Argument.Co(_))
+                    case Variance.Contravariant => loop(ra, la, scope).map(Argument.Contra(_))
+                    case Variance.Invariant     =>
+                      (loop(la, ra, scope), loop(ra, la, scope)).mapN(Argument.Invariant(_, _))
+                    case Variance.Phantom       => Some(Argument.Phantom)
+                  }
+                  argument.map(Apply(prefix, _))
+                }
+              case _ => None
+            }
+          case _ => None
+        }
+      }
+
+    loop(left, right, scope)
+  }
+
   /** The types that, put for `vars` in `from`, make it the same type as
     * `to`, in the order of `vars`: [[Type.instantiate]] for types in a
     * finished tree, where every other free type variable is a fixed type
@@ -507,10 +672,16 @@ object SubtypeProof {
   ): SubtypeProof = {
     val avoid = Type.freeBoundTyVars(env.values.toList).toSet
     lazy val fresh = {
-      val mentioned = witnesses(proof).flatMap { case (tpe, scope) =>
-        Type.freeBoundTyVars(tpe :: Nil).iterator ++ scope
-      }.toSet
-      freshNames(avoid ++ mentioned)
+      // A new name has to differ from every name the proof uses: the ones
+      // free in its types, and all its binders. A binder with no witness
+      // under it is in no witness's scope, and still must not be reused.
+      val inTypes = witnesses(proof).flatMap { case (tpe, _) => Type.freeBoundTyVars(tpe :: Nil) }
+      val binders = steps(proof).flatMap {
+        case Step.ForallRight(names) => names.toList
+        case Step.ExistsLeft(names)  => names.toList
+        case _                       => Nil
+      }
+      freshNames(avoid ++ inTypes ++ binders)
     }
     transform[Id, Type.Var.Bound, Type.Var.Bound, Map[Type.Var, Type]](proof, env)(
       Type.substituteVar(_, _),

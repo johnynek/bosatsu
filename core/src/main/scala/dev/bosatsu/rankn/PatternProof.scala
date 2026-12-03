@@ -169,14 +169,31 @@ object PatternProof {
   /** The proof [[derive]] finds, built without inference where the two
     * types settle it by matching alone: the annotation is an instance of the
     * scrutinee, or it names the scrutinee's existential slots (and picks
-    * instances of its universals) and is then that payload or an instance
-    * of it. `FlatMap(prev: Eval[h], fn: h -> Eval[c])` is the second kind:
+    * instances of its universals) and is then that payload, up to type
+    * aliases. `FlatMap(prev: Eval[h], fn: h -> Eval[c])` is the second kind:
     * against the field type `exists b. Eval[b]`, `Eval[h]` names b as h.
     *
+    * An annotation that names no slot can also widen the scrutinee under
+    * its type arguments: `Two[forall a. a -> a, Int]` matched at
+    * `Two[Int -> Int, Int]`. Comparing the two types part by part finds
+    * that proof (SubtypeProof.structural).
+    *
     * None says only that matching does not settle it. The result is a
-    * candidate like any other and is checked by `validate`.
+    * candidate like any other and is checked by `validate`. `kindIn` gives
+    * the kinds of types under a scope, as SubtypeProof.Checker.kindIn does.
     */
-  def matched(from: Type, to: Type, scope: Scope, expand: Type => Type): Option[PatternProof] =
+  def matched(
+      from: Type,
+      to: Type,
+      scope: Scope,
+      expand: Type => Type,
+      kindIn: Scope => Type => Option[Kind]
+  ): Option[PatternProof] =
+    matchedSlots(from, to, scope, expand).orElse {
+      SubtypeProof.structural(expand(from), expand(to), scope, kindIn).map(new PatternProof(Nil, _))
+    }
+
+  private def matchedSlots(from: Type, to: Type, scope: Scope, expand: Type => Type): Option[PatternProof] =
     SubtypeProof.exactInScope(from, to).map(new PatternProof(Nil, _)).orElse {
       val (fs, es, body) = Type.usedQuantifiers(expand(from))
       val vars = fs ::: es
@@ -189,14 +206,10 @@ object PatternProof {
           if names.distinct.size == es.size
           if !Type.freeBoundTyVars(from :: slots.take(fs.size)).exists(names.toSet)
           if es.zip(names).forall { case ((_, k), n) => scope.get(n).forall(_ == k) }
-          payload = Type.substituteVar(
-            body,
-            vars.iterator.zip(slots).map { case ((b, _), t) => (b: Type.Var) -> t }.toMap
-          )
-          residual <-
-            if (payload.sameAs(to)) Some(SubtypeProof.Derivation.Same: SubtypeProof)
-            else SubtypeProof.exactInScope(payload, to)
-        } yield new PatternProof(slots, residual)
+          // The matcher is exact: with these slots the body is `expand(to)`,
+          // up to the names of nested binders. So all that is left to prove
+          // is that `expand(to)` is `to`, and Same holds across aliases.
+        } yield new PatternProof(slots, SubtypeProof.Derivation.Same)
     }
 
   /** True when matching `pattern` changes a type the branch can see: an
@@ -315,6 +328,22 @@ object PatternProof {
       case Pattern.PositionalStruct(name, Nil) => Some(name)
       case _                                   => None
     }
+
+  /** The type a name has in a branch when two alternatives of a union
+    * pattern bind it at `left` and at `right`.
+    *
+    * The two are the same type, except that an alternative that names a
+    * nullary constructor binds the name at the constructor's scheme (see
+    * [[singleton]]): in `([] as e) | ([_] as e)` against a `List[Int]`, the
+    * first gives `e` the type `forall a. List[a]` and the second
+    * `List[Int]`. The branch can use `e` only as both allow, which is the
+    * instance. None when neither type is an instance of the other.
+    */
+  def unionBinding(left: Type, right: Type): Option[Type] =
+    if (left.sameAs(right)) Some(left)
+    else if (SubtypeProof.exactInScope(left, right).nonEmpty) Some(right)
+    else if (SubtypeProof.exactInScope(right, left).nonEmpty) Some(left)
+    else None
 
   def listItem(tpe: Type): Option[Type] = Type.liftUniversals(tpe) match {
     case (vars, Type.ListT(item)) => Some(Type.forAll(vars, item))

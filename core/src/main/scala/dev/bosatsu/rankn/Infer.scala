@@ -1773,15 +1773,14 @@ object Infer {
               compare(opened).map(TermJudgment.Unpack(names, opened, _))
             }
           case fa: Type.ForAll if forallOverExists(fa.in) && !checksPolymorphicTarget =>
-            exactSubtype(source, target, leftRegion, rightRegion) match {
-              case Some(exact) => exact.map(TermJudgment.Subtype(_))
-              case None =>
-                for {
-                  witnesses <- fa.vars.traverse { case (_, kind) => newMetaType(kind) }
-                  instance = SubtypeProof.substitute(fa.vars, fa.in, witnesses)
-                  child <- compare(instance)
-                } yield TermJudgment.Specialize(witnesses, instance, child)
-            }
+            // The exact matcher is not tried first here, as deriveSubtype
+            // does: it solves no variable that occurs under an existential
+            // (Type.instantiate), so for a forall over one it finds nothing.
+            for {
+              witnesses <- fa.vars.traverse { case (_, kind) => newMetaType(kind) }
+              instance = SubtypeProof.substitute(fa.vars, fa.in, witnesses)
+              child <- compare(instance)
+            } yield TermJudgment.Specialize(witnesses, instance, child)
           case _ => prove
         }
       }
@@ -1814,49 +1813,6 @@ object Infer {
       }
     }
 
-    /** [[lowerActual]] for a rho target, giving the term annotated at it. */
-    private def lowerActualRho[A](
-        term: TypedExpr[A],
-        target: Type.Rho,
-        termRegion: Region,
-        targetRegion: Region,
-        direction: Error.Direction
-    ): Infer[TypedExpr.Rho[A]] =
-      lowerActual(term, target, termRegion, targetRegion, direction)(
-        TypedExpr.certifyRho(_, target, _)
-      )
-
-    /** Use `term` at `target`, starting from the type the term actually has
-      * (`term.getType`) and not from a type it was expected to have.
-      *
-      * This checks `term.getType <: target` and fails with a type error at
-      * the two regions if it does not hold. Otherwise `certify` gets the
-      * operand and a proof of `operand.getType <: target`. The operand is
-      * `term` where a subtype proof alone relates the two types. Where the
-      * comparison had to open an existential value whose hidden type shows
-      * in `target`, it is `term` inside the lets and instantiations that
-      * bind it (see [[lowerTermJudgment]]).
-      */
-    private def lowerActual[A, B](
-        term: TypedExpr[A],
-        target: Type,
-        termRegion: Region,
-        targetRegion: Region,
-        direction: Error.Direction
-    )(certify: (TypedExpr[A], SubtypeProof) => B): Infer[B] = {
-      val source = term.getType
-      for {
-        judgment <- termSubtype(source, target, termRegion, targetRegion, direction)
-        closed <- closeTermJudgment(judgment, target)
-        result <- closed match {
-          case Some(proof) =>
-            annotationProof(proof, source, target).map(certify(term, _))
-          case None =>
-            lowerTermJudgment(judgment, term, target)(certify)
-        }
-      } yield result
-    }
-
     /** The coercion for a check of `source <: target` that has already
       * succeeded: a function taking a term that was checked at `source` to
       * the same term annotated at `target`. `source` is the smaller type,
@@ -1868,6 +1824,11 @@ object Infer {
       * since the caller builds the term after this check. The three cases in
       * `apply` handle that: the type is `source` itself, or the same type
       * respelled, or another type, which is compared with `target` afresh.
+      *
+      * No test or program we know of reaches the third case: every caller
+      * hands the coercion a term of the type it checked. It stays because
+      * the check of `source` says nothing about a term of another type, so
+      * using that proof for it would be unsound.
       */
     private def subsumption(dom: TypedExpr.Domain)(
         source: Type,
@@ -1904,7 +1865,8 @@ object Infer {
               val proof = if (actual.sameAs(solved)) SubtypeProof.Derivation.Same
                           else SubtypeProof.Derivation.Rebase(solved, SubtypeProof.Derivation.Same)
               applyJudgment(TypedExpr.Annotation(term, solved, TypedExpr.SubtypeEvidence(proof)))
-            } else lowerActual(term, target, sourceRegion, targetRegion, direction)(annotate)
+            } else
+              checkSubtype(dom)(actual, target, sourceRegion, targetRegion, direction).flatMap(_(term))
           }
         }
       }
@@ -2354,8 +2316,6 @@ object Infer {
     ): Infer[SubtypeProof.Draft] = {
       import SubtypeProof.Derivation._
 
-      val mismatch = Error.NotUnifiable(left, right, leftRegion, rightRegion, direction)
-
       def sub(l: Type, r: Type): Infer[SubtypeProof.Draft] =
         deriveSubtype(l, r, leftRegion, rightRegion, direction)
 
@@ -2421,7 +2381,10 @@ object Infer {
               withRigids(vars, body, existential = false)(sub(l, _))(ForallRight(_, _))
             case (Type.Exists(vars, body), _) =>
               withRigids(vars, body, existential = true)(sub(_, r))(ExistsLeft(_, _))
-            case _ =>
+            // The two cases above took a forall on the right and an
+            // existential on the left. Naming what is left lets the compiler
+            // check that the cases below are all there are.
+            case (l: (Type.ForAll | Type.Leaf | Type.TyApply), r: Type.Rho) =>
               exactSubtype(l, r, leftRegion, rightRegion) match {
                 case Some(exact) => exact
                 case None =>
@@ -2453,7 +2416,6 @@ object Infer {
                         } yield p
                       case (l: Type.Leaf, r: Type.Leaf) =>
                         unifyTau(Type.Tau(l), Type.Tau(r), leftRegion, rightRegion, direction).as(Same)
-                      case _ => fail(mismatch)
                     }
                   }
               }
@@ -2758,6 +2720,13 @@ object Infer {
           SubtypeProof.close(
             draft,
             Type.zonkMeta(_)(resolveWitness),
+            // A skolem left in a witness is one used outside the scope of
+            // the rule that introduced it. We know of no judgment that
+            // gets this far with one: deriveSubtype checks each skolem
+            // against the types in its scope as its rule closes
+            // (checkEscapeSkols), and a witness is in those types. A proof
+            // with such a witness would not replay, so it is refused here
+            // if one ever does.
             witness =>
               Type.freeTyVars(witness :: Nil).collectFirst { case sk: Type.Var.Skolem => sk } match {
                 case Some(sk) => fail(Error.SubsumptionCheckFailure(
@@ -5466,8 +5435,7 @@ object Infer {
       */
     def quantifyMetas(
         metas: List[Type.TyMeta],
-        rho: Type.Rho,
-        region: Region
+        rho: Type.Rho
     ): FunctionK[TypedExpr, [X] =>> Infer[TypedExpr[X]]] =
       NonEmptyList.fromList(metas.filter(_.toMeta.existential)) match {
         case None =>
@@ -5537,16 +5505,11 @@ object Infer {
                     val body = Type.zonkMeta[Id](shape)(varOf.get)
                     val coerce = Type.exists(binders, body)
                     val witnesses = hiddenNel.map(_._2._2)
-                    val witnessed = SubtypeProof.substitute(binders, body, witnesses)
                     // shape is the term's type with these metas in it, or a
-                    // type that is the same once they are filled in, so the
-                    // body at the witnesses is the type the term has now
-                    val proof: Infer[SubtypeProof] =
-                      if (witnessed.sameAs(te.getType)) pure(ExistsRight(witnesses, Same))
-                      else
-                        deriveSubtype(te.getType, witnessed, region, region, Error.Direction.ExpectRight)
-                          .flatMap(premise => annotationProof(ExistsRight(witnesses, premise), te.getType, coerce))
-                    proof.map(p => TypedExpr.Annotation(te, coerce, TypedExpr.SubtypeEvidence(p)))
+                    // type that is the same once they are filled in. So the
+                    // body at the witnesses is the type the term has now,
+                    // and Same is the whole premise.
+                    pure(TypedExpr.Annotation(te, coerce, TypedExpr.SubtypeEvidence(ExistsRight(witnesses, Same))))
                 }
               } yield TypedExpr.quantVars(
                 forallList = Nil,
@@ -5598,7 +5561,7 @@ object Infer {
         // Checking against the body is needed when the expected type would
         // otherwise depend on the hidden witness of this particular value.
         t match {
-          case Expr.Match(_, _, _) =>
+          case Expr.Match(_, _, _) | Expr.Let(_, _, _, _, _) =>
             tpe match {
               case rho: Type.Rho if env.existsAtRoot(rho).nonEmpty =>
                 // Each branch builds a package. Opening the expected
@@ -5715,11 +5678,11 @@ object Infer {
                   val expand = inspectForall(env)
                   Option.when(SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, expand)) {
                     import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
-                    val premise =
-                      if (body.getType.sameAs(witnessed)) Same
-                      else Rebase(witnessed, Same)
+                    // body has the foralls at its root and witnessed has
+                    // them where the target does, so the two are spelled
+                    // differently and the proof says which one it is about
                     TypedExpr.Annotation(body, target, TypedExpr.SubtypeEvidence(
-                      ExistsRight(witnesses, premise)
+                      ExistsRight(witnesses, Rebase(witnessed, Same))
                     ))
                   }
                 }
@@ -5759,7 +5722,7 @@ object Infer {
                 // quantifyMetas binds the metas, so it runs in their scope
                 qte <- packed match {
                   case Some(pack) => pure(Right(pack))
-                  case None       => quantifyMetas(metas, rho, regionT)(zte).map(Left(_))
+                  case None       => quantifyMetas(metas, rho)(zte).map(Left(_))
                 }
               } yield qte
 
@@ -5830,7 +5793,11 @@ object Infer {
             ))
           else {
             val at = region(t)
-            lowerActualRho(te, rho, at, at, Error.Direction.ExpectRight)
+            // First as any term is used at a type. We know of no term this
+            // succeeds for: what reaches here has an existential in a
+            // function result, where each call can hide another type, and
+            // that needs the rule below.
+            subsCheckRho(te.getType, rho, at, at, Error.Direction.ExpectRight).flatMap(_(te))
               .recoverWithReset { _ =>
                 // A lambda checked against ex gets the existential in its
                 // result, so each call could return another witness. One
@@ -5888,8 +5855,8 @@ object Infer {
         }
     }
 
-  private[bosatsu] def certifyTypeConnections[A: HasRegion](expr: TypedExpr[A], legacy: Boolean): Infer[TypedExpr[A]] =
-    GetEnv.flatMap(env => TypedTreeEvidence.certify(expr, env, legacy))
+  private[bosatsu] def certifyTypeConnections[A: HasRegion](expr: TypedExpr[A]): Infer[TypedExpr[A]] =
+    GetEnv.flatMap(env => TypedTreeEvidence.certify(expr, env))
 
   private def scopeExistentialLets[A: HasRegion](checked: Infer[TypedExpr[A]], recursive: Option[Bindable]): Infer[TypedExpr[A]] =
     (checked, GetEnv).tupled.flatMap { case (te, env) =>
@@ -5897,7 +5864,7 @@ object Infer {
       // reject it. An opening that finds no scope stays as inference built
       // it, for TypeValidator to report.
       val result = ExistentialLets.scope(te, env.normalizeAliasHead).getOrElse(te)
-      val certify = certifyTypeConnections(result, legacy = false)
+      val certify = certifyTypeConnections(result)
       recursive.fold(certify)(name => extendEnv(name, result.getType)(certify))
     }
 

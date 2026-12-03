@@ -939,6 +939,7 @@ class TypeTest extends munit.ScalaCheckSuite {
     // not at all, or only under a binder of the same name
     assertEquals(at(Type.IntType), Variance.phantom)
     assertEquals(at(Type.Fun(Type.exists(List(a -> Kind.Type), ta), Type.IntType)), Variance.phantom)
+    assertEquals(at(Type.Fun(Type.forAll(List(a -> Kind.Type), ta), Type.IntType)), Variance.phantom)
     // occursOnlyCovariantly is the covariant and phantom cases
     forAll(NTypeGen.genDepth03) { t =>
       val covariant = at(t) == Variance.co || at(t) == Variance.phantom

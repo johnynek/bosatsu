@@ -361,7 +361,7 @@ object TypeValidator {
                 case Evidence.Searched => search.pattern(expectedType, annType, kinds).map(check)
                 case Evidence.Recorded => None
               }
-              PatternProof.matched(expectedType, annType, kinds, normalizeType).map(check) match {
+              PatternProof.matched(expectedType, annType, kinds, normalizeType, checker.kindIn).map(check) match {
                 case Some(valid @ Right(_)) => valid
                 case matched                =>
                   searched.orElse(matched).getOrElse(Left("matching the two types gives no pattern proof"))
@@ -416,9 +416,27 @@ object TypeValidator {
                     s"union branch binders differ: expected ${expectedNames.map(_.sourceCodeRepr).toList.sorted.mkString(", ")}, got ${m.keySet.map(_.sourceCodeRepr).toList.sorted.mkString(", ")}"
                   )
             }
-            // an alternative's names are checked against the others' too,
-            // which is stricter than it has to be
-            val mergedMaps = mergeAll(at, matched.map(Validated.validNec(_)))
+            // Every alternative binds the same names, and the branch sees
+            // each at the type all of them allow (PatternProof.unionBinding).
+            val mergedMaps = matched.foldLeft(Validated.validNec(noMatches): TypeValidation[Matched]) {
+              case (acc, (bindings, unpacks)) =>
+                acc.andThen { case (seen, seenUnpacks) =>
+                  bindings.toList.sortBy(_._1.sourceCodeRepr).traverse { case (name, tpe) =>
+                    seen.get(name) match {
+                      case None => Validated.validNec(name -> tpe)
+                      case Some(existing) =>
+                        PatternProof.unionBinding(existing, tpe) match {
+                          case Some(both) => Validated.validNec(name -> both)
+                          case None =>
+                            TypeValidation.fail(
+                              at / name.sourceCodeRepr,
+                              s"pattern binding type mismatch: existing ${existing.show}, new ${tpe.show}"
+                            )
+                        }
+                    }
+                  }.map(merged => (seen ++ merged, seenUnpacks ::: unpacks))
+                }
+            }
             sameNameChecks.sequence_ *> mergedMaps
           })
       }
@@ -531,10 +549,7 @@ object TypeValidator {
         val names = vars.iterator.map(_._1).toSet
         val fresh = names.size == vars.length && !names.exists(boundKinds.contains) &&
           !Type.freeBoundTyVars(locals.valuesIterator.toList).exists(names) &&
-          !source.freeTyVars.exists {
-            case b: Type.Var.Bound => names(b)
-            case _                 => false
-          }
+          !source.freeTyVars.collect { case b: Type.Var.Bound => b }.exists(names)
         val sourceCheck = child(source, path / "package")
         val opened =
           if (fresh) rootExists(sourceType, env).flatMap(ExistentialLets.payload(_, vars))

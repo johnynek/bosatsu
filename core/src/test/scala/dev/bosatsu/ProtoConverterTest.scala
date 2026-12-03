@@ -288,12 +288,15 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
 
   private def unrecorded[A](expr: TypedExpr[A]): TypedExpr[A] = TestUtils.unrecorded(expr)
 
-  // Reading an old package leaves its trees as they were written. This
-  // brings one up to date: every widening explicit, each with its proof.
-  private def certifyLegacy(expr: TypedExpr[Region]): Either[Infer.Error, TypedExpr[Region]] =
-    Infer.certifyTypeConnections(expr, legacy = true).runFully(Map.empty, Map.empty, Type.builtInKinds, Map.empty)
+  // Reading an old package leaves its trees as they were written. The pass
+  // inference runs brings one up to date where it can: every widening
+  // explicit, each with its proof. Where it cannot it leaves the proof out.
+  private def certify(expr: TypedExpr[Region]): TypedExpr[Region] =
+    Infer.certifyTypeConnections(TestUtils.unrecorded(expr))
+      .runFully(Map.empty, Map.empty, Type.builtInKinds, Map.empty)
+      .fold(err => fail(err.toString), identity)
 
-  test("a legacy tree with bare applications is read as written and can then be certified") {
+  test("a tree with bare applications is read as written and can then be certified") {
     val base = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = base.program
     val a = Type.Var.Bound("a")
@@ -323,7 +326,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     // reading does not repair the tree
     val read = decode(encode(bare)).get
     assertEquals(read, bare)
-    val migrated = certifyLegacy(read).fold(err => fail(err.toString), identity)
+    val migrated = certify(read)
     assert(check(migrated).isValid, check(migrated).toString)
     // written again, the tree keeps its explicit widening and loses the
     // proof, which validation finds again
@@ -331,8 +334,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assertEquals(reread, unrecorded(migrated))
     assert(check(reread).isValid, check(reread).toString)
     val badArg = TypedExpr.Literal(Lit.Str("s"), Type.StrType, Region.empty)
-    assert(certifyLegacy(tree(arrow(Type.IntType), badArg)).isLeft)
-    assert(certifyLegacy(tree(Type.IntType, one)).isLeft)
+    // an ill typed tree is not rejected by the pass: validation reports it
+    assert(check(certify(tree(arrow(Type.IntType), badArg))).isInvalid)
+    assert(check(certify(tree(Type.IntType, one))).isInvalid)
   }
 
   test("an annotation read without a proof is unrecorded, and validation finds the proof or rejects it") {
@@ -365,34 +369,6 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     // F[Int] is not a String: the package still reads, and validation rejects it
     val wrong = check(decode(Type.StrType)).toString
     assert(wrong.contains("no annotation proof found"), wrong)
-  }
-
-  test("certifying a legacy tree restores universal result binders and existential packing") {
-    val pack = compilePackage("package Legacy\n\nmain = 1\n")
-    val (program, imports) = pack.program
-    val a = Type.Var.Bound("a")
-    val v = Type.Var.Bound("v")
-    def list(t: Type): Type = Type.apply1(Type.ListType, t)
-    val allLists = Type.forAll(NonEmptyList.one(a -> Kind.Type), list(Type.TyVar(a)))
-    val nil = TypedExpr.Global(PackageName.PredefName, Identifier.Constructor("EmptyList"), allLists, Region.empty)
-    val result = TypedExpr.Annotation(nil, list(Type.TyVar(v)), TypedExpr.SubtypeEvidence.same)
-    val args = NonEmptyList.one(Identifier.Name("x") -> Type.IntType)
-    val lam = TypedExpr.AnnotatedLambda(args, result, Region.empty)
-    val old = TypedExpr.Annotation(lam, Type.Fun(NonEmptyList.one(Type.IntType), allLists), TypedExpr.SubtypeEvidence.same)
-    val oldPack = TypedExpr.Generic(TypedExpr.Quantification.Exists(NonEmptyList.one(v -> Kind.Type)),
-      TypedExpr.Annotation(TypedExpr.Literal(Lit.Integer(1), Type.IntType, Region.empty), Type.TyVar(v), TypedExpr.SubtypeEvidence.same))
-    val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old),
-      (Identifier.Name("packed"), RecursionKind.NonRecursive, oldPack))
-    val source = pack.copy(program = (program.copy(lets = lets), imports))
-    val read = ProtoConverter.packageToProto(source)
-      .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil)).get._2.head.lets.map(_._3)
-    val known: Map[TypedExpr.Name[Region], Type] = Map(nil -> allLists)
-    read.foreach { expr =>
-      val upgraded = certifyLegacy(expr).fold(err => fail(err.toString), identity)
-      assert(upgraded.freeTyVars.isEmpty, upgraded.reprString)
-      val checked = TypeValidator.validateTypes(upgraded, known, TypeEnv.empty, TypeValidator.Evidence.Recorded)
-      assert(checked.isValid, checked.toString)
-    }
   }
 
   test("we can roundtrip Loop/Recur TypedExpr through proto") {

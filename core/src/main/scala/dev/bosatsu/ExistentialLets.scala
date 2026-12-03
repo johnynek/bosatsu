@@ -97,10 +97,7 @@ private[bosatsu] object ExistentialLets {
     var claimed = Set.empty[Bound]
 
     def mentions(expr: Expr, vars: Set[Bound]): Boolean =
-      vars.nonEmpty && expr.freeTyVars.exists {
-        case b: Bound => vars(b)
-        case _        => false
-      }
+      vars.nonEmpty && expr.freeTyVars.collect { case b: Bound => b }.exists(vars)
 
     // Opening only renames variables. Their first occurrences in the two
     // bodies give the correspondence; verify the substitution before use.
@@ -123,9 +120,17 @@ private[bosatsu] object ExistentialLets {
         case _ => None
       }
 
-    case class Binding(name: Identifier.Bindable, rhs: Expr, quant: Option[Quantification.Exists]) {
+    // A let moved out to where its scope begins: an opened package, which
+    // binds the names in `quant`, or a let that was on the way and has to
+    // stay in order with it.
+    case class Binding(
+        name: Identifier.Bindable,
+        rhs: Expr,
+        quant: Option[Quantification.Exists],
+        rec: RecursionKind = RecursionKind.NonRecursive
+    ) {
       def wrap(body: Expr): Expr =
-        Let(name, rhs, quant.fold(body)(Generic(_, body)), RecursionKind.NonRecursive, rhs.tag)
+        Let(name, rhs, quant.fold(body)(Generic(_, body)), rec, rhs.tag)
     }
     case class Plan[B](value: B, bindings: List[Binding]) {
       def map[C](f: B => C): Plan[C] = Plan(f(value), bindings)
@@ -196,11 +201,19 @@ private[bosatsu] object ExistentialLets {
         (visit(rhs), region(in)).mapN { (p, b) =>
           p.map(Let(x, _, Generic(q, b), RecursionKind.NonRecursive, tag))
         }
-      case Let(x, rhs, in, RecursionKind.NonRecursive, tag) =>
+      case Let(x, rhs, in, rec, tag) =>
+        // A package opened in the continuation can have its scope outside
+        // this let, so the let moves out with it, under a name that nothing
+        // on the way can capture. A recursive definition is a region of its
+        // own: it is evaluated once, where the let is.
         val name = terms.next()
-        (visit(rhs), visit(TypedExpr.substituteAll(Map(x -> name), in))).mapN { (l, r) =>
-          if (r.bindings.isEmpty) l.map(Let(name, _, r.value, RecursionKind.NonRecursive, tag))
-          else Plan(r.value, l.bindings ::: Binding(name, l.value, None) :: r.bindings)
+        val rename = Map[Identifier.Bindable, TypedExpr.Substitution[A]](x -> name)
+        val definition: F[Plan[Expr]] =
+          if (rec.isRecursive) region(TypedExpr.substituteAll(rename, rhs)).map(Plan(_, Nil))
+          else visit(rhs)
+        (definition, visit(TypedExpr.substituteAll(rename, in))).mapN { (l, r) =>
+          if (r.bindings.isEmpty) l.map(Let(name, _, r.value, rec, tag))
+          else Plan(r.value, l.bindings ::: Binding(name, l.value, None, rec) :: r.bindings)
         }
       case Generic(q, in) =>
         visit(in).flatMap { p =>
@@ -216,12 +229,12 @@ private[bosatsu] object ExistentialLets {
           (b.traverseGuardNodeExpr(region), region(b.expr)).mapN((g, in) =>
             b.copyNode(b.pattern, g, in)(using b.patternRegion))
         }).mapN((p, bs) => p.map(Match(m.matchKind, _, bs, tag)))
-      case Let(x, rhs, in, rec, tag) =>
-        (region(rhs), region(in)).mapN((r, b) => Plan(Let(x, r, b, rec, tag), Nil))
-      case Loop(args, in, tag) =>
-        (operands(args.map(_._2)), region(in)).mapN((p, b) => p.map(es => Loop(args.map(_._1).zip(es), b, tag)))
-      case Recur(args, tpe, tag) => operands(args).map(_.map(Recur(_, tpe, tag)))
-      case _ => pure(Plan(e, Nil))
+      // A name or a literal has nothing in it to scope. Inference builds no
+      // Loop or Recur (loops are lowered later), so none reaches this pass.
+      // One that did would stay as it is, and an opening inside it would be
+      // reported as unscoped.
+      case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) | Loop(_, _, _) | Recur(_, _, _) =>
+        pure(Plan(e, Nil))
     }).value))
 
     val body = TypedExpr.substituteTypeVar(generic.in, renaming)

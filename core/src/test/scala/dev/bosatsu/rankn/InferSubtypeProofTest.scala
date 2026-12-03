@@ -209,6 +209,66 @@ class InferSubtypeProofTest extends munit.FunSuite {
     check("exists a. Unit -> (a, a -> Int)", "Unit -> exists a. (a, a -> Int)")
   }
 
+  test("the bound rule has no witness for a hidden type constructor") {
+    // top and bottom are types of kind Type
+    val left = parse("Unit -> exists f: * -> *. (f[Int] -> Int)")
+    val right = parse("exists f: * -> *. Unit -> (f[Int] -> Int)")
+    assert(prove(left, right, TypeEnv.empty, Map.empty).isLeft)
+  }
+
+  test("a witness nothing constrains is filled in by its kind") {
+    import dev.bosatsu.{Par, TestUtils}
+    var found: Option[TypeEnv[Kind.Arg]] = None
+    Par.withEC {
+      TestUtils.testInferred(
+        List("""package Test
+
+export (Ph(), PhK(), PhOdd(), main)
+
+struct Ph[a: 👻*](n: Int)
+struct PhK[f: 👻(* -> *)](n: Int)
+struct PhOdd[f: 👻((* -> *) -> (* -> *) -> (* -> *) -> *)](n: Int)
+
+main = 1
+"""),
+        "Test",
+        (pm, pack) => found = Some(pm.toMap(pack).types)
+      )
+    }
+    val env = found.getOrElse(fail("no types"))
+    def con(name: String): Type.TyConst =
+      Type.TyConst(Type.Const.Defined(PackageName.parse("Test").get, TypeName(name)))
+    val v = Bound("v")
+    val b = Bound("b")
+    val g = Bound("g")
+    val idAll = Type.forAll(NonEmptyList.one(b -> Kind.Type), Type.Fun(NonEmptyList.one(Type.TyVar(b)), Type.TyVar(b)))
+    val idInt = Type.Fun(NonEmptyList.one(Type.IntType), Type.IntType)
+    // forall v. (P[v], forall b. b -> b)  <:  (P[at], Int -> Int)
+    // The phantom argument compares nothing, so nothing says what v is.
+    def judgment(phantom: String, kind: Kind, at: Type): (Type, Type) =
+      (Type.forAll(NonEmptyList.one(v -> kind), Type.Tuple(List(Type.TyApply(con(phantom), Type.TyVar(v)), idAll))),
+        Type.Tuple(List(Type.TyApply(con(phantom), at), idInt)))
+    def witness(left: Type, right: Type, scope: Map[Bound, Kind]): Either[Infer.Error, Type] =
+      prove(left, right, env, scope).map {
+        case proof @ ForallLeft(witnesses, _) =>
+          assertEquals(proof.validate(env, left, right, scope), Right(()))
+          witnesses.head
+        case proof => fail(s"expected an instantiation, got $proof")
+      }
+
+    // Int does for a type
+    val (l1, r1) = judgment("Ph", Kind.Type, Type.StrType)
+    assertEquals(witness(l1, r1, Map.empty), Right(Type.IntType))
+    // a type constructor of the kind does for one, where there is one
+    val unary = Kind(Kind.Type.in)
+    val (l2, r2) = judgment("PhK", unary, Type.ListType)
+    assert(witness(l2, r2, Map.empty).isRight)
+    // and there is no proof where there is none
+    val odd = Kind(unary.in, unary.in, unary.in)
+    val (l3, r3) = judgment("PhOdd", odd, Type.TyVar(g))
+    assert(prove(l3, r3, env, Map(g -> odd)).isLeft)
+  }
+
   test("the proof of the bound rule is the one its comment walks through") {
     import SubtypeProof.Argument.{Co, Contra}
     // This is the derivation in the comment on Infer.deriveSubtypeOrBound.

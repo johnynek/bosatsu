@@ -327,6 +327,215 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
       failure(Apply(Same, Argument.Co(Same)), Type.TyApply(Type.DictType, Type.IntType), ints).detail,
       Detail.ApplicationKinds(Some(Kind(Kind.Type.in, Kind.Type.co)), Some(Kind(Kind.Type.co)))
     )
+    // a skolem belongs to an inference run, and no proof can name one
+    val skolem: Type = Type.TyVar(Type.Var.Skolem("s", Kind.Type, existential = false, 0L))
+    assertEquals(failure(Same, skolem, Type.IntType).detail, Detail.OutOfScope(skolem))
+    // a type the proof supplies has to be in scope and have a kind
+    assertEquals(failure(Trans(intOfInt, Same, Same), Type.IntType, Type.IntType).detail, Detail.IllKinded(intOfInt))
+    assertEquals(
+      failure(Rebase(Type.TyVar(b), Same), Type.IntType, Type.IntType).detail,
+      Detail.OutOfScope(Type.TyVar(b))
+    )
+    // the proof for the constructor fails before its argument is looked at
+    assertEquals(
+      failure(Apply(ForallLeft(one, Same), Argument.Co(Same)), ints, strs),
+      Failure(Type.ListType, Type.ListType, Detail.RuleMismatch(Step.ForallLeft(one)))
+    )
+    // and the first direction of an invariant argument fails before the second
+    assertEquals(
+      failure(Apply(Same, Argument.Invariant(Same, Same)), ints, strs),
+      Failure(Type.IntType, Type.StrType, Detail.TypesDisagree)
+    )
+  }
+
+  test("substituting into a proof renames a binder that would capture") {
+    import Derivation.{ForallLeft, ForallRight, Same}
+    val env = TypeEnv.empty
+    val a = Type.Var.Bound("a")
+    val c = Type.Var.Bound("c")
+    val x = Type.Var.Bound("x")
+    def fn(from: Type, to: Type): Type = Type.Fun(NonEmptyList.one(from), to)
+    def all(v: Type.Var.Bound, t: Type): Type = Type.forAll(NonEmptyList.one(v -> Kind.Type), t)
+
+    // forall c. c  <:  forall a. a -> x, by naming a and instantiating c
+    val left = all(c, Type.TyVar(c))
+    val right = all(a, fn(Type.TyVar(a), Type.TyVar(x)))
+    val proof: SubtypeProof =
+      ForallRight(NonEmptyList.one(a), ForallLeft(NonEmptyList.one(fn(Type.TyVar(a), Type.TyVar(x))), Same))
+    assertEquals(proof.validate(env, left, right, Map(x -> Kind.Type)), Right(()))
+
+    // Now x is the a of an outer scope. The proof's own a has to give way.
+    val subst = Map[Type.Var, Type](x -> Type.TyVar(a))
+    val moved = SubtypeProof.substituteWitnesses(proof, subst)
+    val renamed = moved match {
+      case ForallRight(names, ForallLeft(witnesses, Same)) =>
+        assertNotEquals(names.head, a)
+        assertEquals(witnesses.head, fn(Type.TyVar(names.head), Type.TyVar(a)))
+        names.head
+      case other => fail(s"expected the same rules with other names: $other")
+    }
+    assertEquals(
+      moved.validate(env, left, Type.substituteVar(right, subst), Map(a -> Kind.Type)),
+      Right(())
+    )
+    // a binder that captures nothing keeps its name, and a later one avoids
+    // the names the proof already uses
+    val twice: SubtypeProof = ForallRight(NonEmptyList.one(a), ForallRight(NonEmptyList.one(renamed), Same))
+    SubtypeProof.substituteWitnesses(twice, subst) match {
+      case ForallRight(first, ForallRight(second, Same)) =>
+        assertNotEquals(first.head, a)
+        assertNotEquals(first.head, renamed)
+        assertEquals(second.head, renamed)
+      case other => fail(s"expected the same rules with other names: $other")
+    }
+    // the same for a binder that opens an existential
+    val opening: SubtypeProof =
+      ForallRight(NonEmptyList.one(a), Derivation.ExistsLeft(NonEmptyList.one(renamed), Same))
+    SubtypeProof.substituteWitnesses(opening, subst) match {
+      case ForallRight(first, Derivation.ExistsLeft(second, Same)) =>
+        assertNotEquals(first.head, a)
+        assertNotEquals(first.head, renamed)
+        assertEquals(second.head, renamed)
+      case other => fail(s"expected the same rules with other names: $other")
+    }
+  }
+
+  test("a proof between two function types gives the proof each argument of a call needs") {
+    import Derivation.{Apply, ForallLeft, Rebase, Same, Trans}
+    import Argument.{Co, Contra, Invariant}
+    val env = TypeEnv.empty
+    val a = Type.Var.Bound("a")
+    def fn(args: List[Type], res: Type): Type = Type.Fun(NonEmptyList.fromListUnsafe(args), res)
+    val bottom = Type.bottom
+    val top = Type.top
+    val toTop: SubtypeProof = Derivation.ExistsRight(NonEmptyList.one(Type.IntType), Same)
+    val fromBottom: SubtypeProof = ForallLeft(NonEmptyList.one(Type.IntType), Same)
+
+    // (Int, top) -> Int  <:  (Int, Int) -> top: the second parameter takes
+    // more than an Int, and the result is used as less than an Int
+    val left = fn(List(Type.IntType, top), Type.IntType)
+    val right = fn(List(Type.IntType, Type.IntType), top)
+    // the prefix Same covers the first parameter
+    val whole: SubtypeProof = Apply(Apply(Same, Contra(toTop)), Co(toTop))
+    assertEquals(whole.validate(env, left, right, Map.empty), Right(()))
+    assertEquals(SubtypeProof.callProofs(whole, left), Some((List(Same, toTop), toTop)))
+    assertEquals(SubtypeProof.callProofs(Same, left), Some((List[SubtypeProof](Same, Same), Same: SubtypeProof)))
+    // an invariant comparison has both directions, and each part takes its own
+    val both: SubtypeProof = Apply(Apply(Apply(Same, Invariant(Same, Same)), Invariant(fromBottom, toTop)), Invariant(toTop, fromBottom))
+    assertEquals(SubtypeProof.callProofs(both, left), Some((List(Same, toTop), toTop)))
+
+    // through a middle type the two halves compose, in the order each part needs
+    val middle = fn(List(Type.IntType, Type.IntType), Type.IntType)
+    val first: SubtypeProof = Apply(Apply(Same, Contra(toTop)), Co(Same))
+    val second: SubtypeProof = Apply(Same, Co(toTop))
+    val composed: SubtypeProof = Trans(middle, first, second)
+    assertEquals(composed.validate(env, left, right, Map.empty), Right(()))
+    assertEquals(SubtypeProof.callProofs(composed, left), Some((List(Same, toTop), toTop)))
+    val twice: SubtypeProof = Trans(fn(List(bottom, Type.IntType), Type.IntType),
+      Apply(Apply(Apply(Same, Contra(fromBottom)), Contra(toTop)), Co(Same)),
+      Apply(Apply(Apply(Same, Contra(Same)), Contra(Same)), Co(toTop)))
+    SubtypeProof.callProofs(twice, left) match {
+      case Some((firstArg :: secondArg :: Nil, result)) =>
+        // bottom <: Int, and Int <: top: each is a proof for an argument of that type
+        assertEquals(firstArg.validate(env, bottom, Type.IntType, Map.empty), Right(()))
+        assertEquals(secondArg.validate(env, Type.IntType, top, Map.empty), Right(()))
+        assertEquals(result.validate(env, Type.IntType, top, Map.empty), Right(()))
+      case other => fail(s"expected two argument proofs: $other")
+    }
+
+    // where one half says nothing about a part, the other half is its proof
+    val firstOnly: SubtypeProof = Trans(right, whole, Same)
+    val secondOnly: SubtypeProof = Trans(left, Same, whole)
+    List(firstOnly, secondOnly).foreach { p =>
+      assertEquals(p.validate(env, left, right, Map.empty), Right(()))
+      assertEquals(SubtypeProof.callProofs(p, left), Some((List(Same, toTop), toTop)))
+    }
+
+    // Int -> forall a. a -> a restated with its forall at the root
+    val inner = fn(List(Type.IntType), Type.forAll(NonEmptyList.one(a -> Kind.Type), fn(List(Type.TyVar(a)), Type.TyVar(a))))
+    val idInt = fn(List(Type.IntType), Type.IntType)
+    val hoisted = fn(List(Type.IntType), idInt)
+    val outer = Type.forAll(NonEmptyList.one(a -> Kind.Type), fn(List(Type.IntType), fn(List(Type.TyVar(a)), Type.TyVar(a))))
+    // a proof that starts by instantiating the function is not about its parts
+    assertEquals(SubtypeProof.callProofs(Rebase(outer, ForallLeft(NonEmptyList.one(Type.IntType), Same)), inner), None)
+    // one that restates a result is: the argument is unchanged, and the
+    // result is restated before it is compared
+    val respelled = fn(List(Type.IntType), Type.forAll(NonEmptyList.one(Type.Var.Bound("b") -> Kind.Type),
+      fn(List(Type.TyVar(Type.Var.Bound("b"))), Type.TyVar(Type.Var.Bound("b")))))
+    val instance: SubtypeProof = Apply(Same, Co(ForallLeft(NonEmptyList.one(Type.IntType), Same)))
+    val restated: SubtypeProof = Rebase(respelled, instance)
+    assertEquals(restated.validate(env, inner, hoisted, Map.empty), Right(()))
+    SubtypeProof.callProofs(restated, inner) match {
+      case Some((arg :: Nil, result)) =>
+        assertEquals(arg, Same)
+        assertEquals(result.validate(env, inner match { case Type.Fun(_, r) => r; case _ => fail("arrow") }, idInt, Map.empty), Right(()))
+      case other => fail(s"expected one argument proof: $other")
+    }
+
+    // not a function, not built from the parts, or with the wrong shape
+    assertEquals(SubtypeProof.callProofs(Same, Type.IntType), None)
+    assertEquals(SubtypeProof.callProofs(ForallLeft(NonEmptyList.one(Type.IntType), Same), left), None)
+    assertEquals(SubtypeProof.callProofs(Apply(Apply(Same, Co(Same)), Co(Same)), left), None)
+    assertEquals(SubtypeProof.callProofs(Apply(Apply(Same, Contra(Same)), Contra(Same)), left), None)
+    assertEquals(SubtypeProof.callProofs(Apply(Apply(Apply(Apply(Same, Co(Same)), Co(Same)), Co(Same)), Co(Same)), left), None)
+    assertEquals(SubtypeProof.callProofs(Apply(ForallLeft(NonEmptyList.one(Type.IntType), Same), Co(Same)), left), None)
+  }
+
+  test("a proof is found part by part where one type is an instance of the other under an argument") {
+    val env = dev.bosatsu.PackageMap.predefCompiled.types
+    val checker = new SubtypeProof.Checker(env)
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    def fn(from: Type, to: Type): Type = Type.Fun(NonEmptyList.one(from), to)
+    def all(v: Type.Var.Bound, t: Type): Type = Type.forAll(NonEmptyList.one(v -> Kind.Type), t)
+    def some(v: Type.Var.Bound, t: Type): Type = Type.exists(NonEmptyList.one(v -> Kind.Type), t)
+    def list(t: Type): Type = Type.TyApply(Type.ListType, t)
+    def dict(k: Type, v: Type): Type = Type.TyApply(Type.TyApply(Type.DictType, k), v)
+    val id = all(a, fn(Type.TyVar(a), Type.TyVar(a)))
+    val idInt = fn(Type.IntType, Type.IntType)
+    def found(left: Type, right: Type, scope: Map[Type.Var.Bound, Kind] = Map.empty): Option[SubtypeProof] = {
+      val proof = SubtypeProof.structural(left, right, scope, checker.kindIn)
+      proof.foreach(p => assertEquals(checker.validate(p, left, right, scope), Right(()), s"$left <: $right"))
+      proof
+    }
+
+    assertEquals(found(Type.IntType, Type.IntType), Some(Derivation.Same: SubtypeProof))
+    // an exact instance at the root
+    assert(found(id, idInt).nonEmpty)
+    // under a covariant argument, and under a contravariant one
+    assert(found(list(id), list(idInt)).nonEmpty)
+    assert(found(idInt, fn(Type.bottom, Type.IntType)).nonEmpty)
+    assert(found(fn(idInt, Type.IntType), fn(id, Type.IntType)).nonEmpty)
+    // an invariant argument is compared both ways
+    assert(found(dict(Type.IntType, id), dict(Type.IntType, idInt)).nonEmpty)
+    // exists a. List[a] and List[exists a. a] are each a subtype of the other
+    val hiddenList = some(a, list(Type.TyVar(a)))
+    assert(found(dict(hiddenList, Type.IntType), dict(list(Type.top), Type.IntType)).nonEmpty)
+    assertEquals(found(dict(id, Type.IntType), dict(idInt, Type.IntType)), None)
+    // a forall on the right, and an existential on the left, get new names
+    assert(found(list(id), all(b, list(fn(Type.TyVar(b), Type.TyVar(b))))).nonEmpty)
+    assert(found(some(a, list(Type.TyVar(a))), list(Type.top)).nonEmpty)
+    // and the names stay clear of the ones in scope
+    val part0 = Type.Var.Bound("$part0")
+    found(fn(Type.TyVar(part0), list(id)), fn(Type.TyVar(part0), all(b, list(fn(Type.TyVar(b), Type.TyVar(b))))),
+      Map(part0 -> Kind.Type)) match {
+      case Some(proof) =>
+        assert(SubtypeProof.steps(proof).collect { case Step.ForallRight(ns) => ns.toList }.flatten.forall(!_.equals(part0)))
+      case None => fail("no proof")
+    }
+    // nothing is guessed: the inner forall would have to be instantiated too
+    val nested = all(a, Type.Tuple(List(Type.TyVar(a), all(b, fn(Type.TyVar(b), Type.TyVar(b))))))
+    assertEquals(found(nested, Type.Tuple(List(Type.IntType, idInt))), None)
+    // types that are not related, constructors of other kinds, a head with no kind
+    assertEquals(found(Type.IntType, Type.StrType), None)
+    assertEquals(found(list(Type.IntType), dict(Type.IntType, Type.IntType)), None)
+    assertEquals(found(list(Type.IntType), fn(Type.IntType, Type.IntType)), None)
+    val unknown = Type.TyApply(Type.TyVar(Type.Var.Bound("f")), Type.IntType)
+    assertEquals(found(unknown, list(Type.IntType)), None)
+    // a phantom argument compares nothing
+    val ph = Type.Var.Bound("ph")
+    val phantom = Map(ph -> Kind(Kind.Type.phantom))
+    assert(found(Type.TyApply(Type.TyVar(ph), Type.IntType), Type.TyApply(Type.TyVar(ph), Type.StrType), phantom).nonEmpty)
   }
 
   test("prenexEquivalent holds for one type with its quantifiers in other places") {

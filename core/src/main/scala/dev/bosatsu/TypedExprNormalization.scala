@@ -619,10 +619,7 @@ object TypedExprNormalization {
   }
 
   private def mentions[A](code: TypedExpr[A], names: Set[Type.Var.Bound]): Boolean =
-    names.nonEmpty && code.freeTyVars.exists {
-      case b: Type.Var.Bound => names(b)
-      case _                 => false
-    }
+    names.nonEmpty && code.freeTyVars.collect { case b: Type.Var.Bound => b }.exists(names)
 
   /** True when `code` mentions a type variable that `pat` may bind. Such
     * code can neither leave the scope of the pattern nor be moved into it.
@@ -649,7 +646,7 @@ object TypedExprNormalization {
     * `actual` shows it: against `Eval[Int]`, the `h` of `Eval[h]` is Int.
     * None when the two types differ in any other way.
     */
-  private def shownTypes(
+  private[bosatsu] def shownTypes(
       annotated: Type,
       actual: Type,
       names: Set[Type.Var.Bound],
@@ -693,12 +690,19 @@ object TypedExprNormalization {
       * tree the two differ at most in weak-prenex spelling.
       */
     def asType[A](expr: TypedExpr[A], tpe: Type): TypedExpr[A] =
+      asType(expr, tpe, None)
+
+    /** asType, with the proof of `expr.getType <: tpe` where the rewrite
+      * has one: a function used at a wider arrow type takes arguments of
+      * more types than its parameters have.
+      */
+    def asType[A](expr: TypedExpr[A], tpe: Type, proof: Option[SubtypeProof]): TypedExpr[A] =
       if (tpe.sameAs(expr.getType)) expr
       else if (SubtypeProof.prenexEquivalent(expr.getType, tpe, kindOf, typeEnv.normalizeAliasHead))
         Annotation(expr, tpe, SubtypeEvidence(
           SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
         ))
-      else Annotation(expr, tpe, SubtypeEvidence.Unrecorded)
+      else Annotation(expr, tpe, proof.fold[SubtypeEvidence](SubtypeEvidence.Unrecorded)(SubtypeEvidence(_)))
 
     /** `evidence` proves `proved <: target`, and a rewrite has left a term
       * of type `actual` where the proof's operand was. The proof for
@@ -1003,11 +1007,33 @@ object TypedExprNormalization {
     else AnnotatedLambda(lam1.args, body1, lam1.tag)
   }
 
+  /** The proofs a call needs once its arguments are bound in the body of
+    * the function it calls: for each argument that it has the parameter's
+    * type, and for the body that it has the type of the call
+    * (see SubtypeProof.callProofs).
+    */
+  private type CallProofs = (List[SubtypeProof], SubtypeProof)
+
+  /** The proofs for a call of `callee`, where it is a function used at a
+    * wider arrow type: the proofs on its annotations, taken apart. None
+    * where it has no annotation, or one whose proof is not about the
+    * arrow's parts.
+    */
+  private def calleeCallProofs[A](callee: TypedExpr[A]): Option[CallProofs] =
+    callee match {
+      // The callee is normalized, so two annotations in a row have become
+      // one (see the Annotation case of normalize1), and the one here goes
+      // from the type of the definition to the type of this use.
+      case Annotation(inner, _, SubtypeEvidence.Proved(p)) => SubtypeProof.callProofs(p, inner.getType)
+      case _                                               => None
+    }
+
   private def appLambda[A](
       f1: AnnotatedLambda[A],
       args: NonEmptyList[TypedExpr[A]],
       tpe: Type,
-      tag: A
+      tag: A,
+      proofs: Option[CallProofs] = None
   )(using ctx: NormCtx): Option[TypedExpr[A]] = {
     val AnnotatedLambda(lamArgs, expr, _) =
       unshadowInlineLambda(f1, TypedExpr.freeVarsSet(args.toList))
@@ -1015,10 +1041,11 @@ object TypedExprNormalization {
     // ((y1, y2, ..., yn) -> z)(x1, x2, ..., xn) = let y1 = x1 in let y2 = x2 in ... z
     if (lamArgs.length != args.length) None
     else {
-      val lets = lamArgs.zip(args).map { case ((n, ltpe), arg) =>
-        n -> ctx.asType(arg, ltpe)
+      val argProofs = proofs.map(_._1).filter(_.lengthCompare(args.length) == 0)
+      val lets = lamArgs.zip(args).zipWithIndex.map { case (((n, ltpe), arg), idx) =>
+        n -> ctx.asType(arg, ltpe, argProofs.map(_(idx)))
       }
-      Some(TypedExpr.letAllNonRec(lets, ctx.asType(expr, tpe), tag))
+      Some(TypedExpr.letAllNonRec(lets, ctx.asType(expr, tpe, proofs.map(_._2)), tag))
     }
   }
 
@@ -1554,7 +1581,7 @@ object TypedExprNormalization {
         fnType
     }
 
-  private def prependCallArgTypes(
+  private[bosatsu] def prependCallArgTypes(
       fnType: Type,
       extraArgTypes: List[Type]
   ): Type =
@@ -1586,7 +1613,7 @@ object TypedExprNormalization {
     * compares the arrows argument by argument, and the new parameters are
     * below its innermost prefix, where the two sides are the same type.
     */
-  private def prependCallArgProof(
+  private[bosatsu] def prependCallArgProof(
       proof: SubtypeProof,
       extraArgTypes: List[Type]
   ): SubtypeProof = {
@@ -1622,13 +1649,15 @@ object TypedExprNormalization {
       case g @ Generic(q, in) =>
         val in1 = retagDirectCallRef(in, extraArgTypes)
         if (in1 eq in) g else Generic(q, in1)
-      case a @ Annotation(in, tpe, ev) =>
-        // the callee is used at an instance of its type, and the instance
-        // gets the same new parameters (see retaggable in hasEscapingFnRef)
-        val in1 = retagDirectCallRef(in, extraArgTypes)
-        val tpe1 = prependCallArgTypes(tpe, extraArgTypes)
-        if ((in1 eq in) && (tpe1 == tpe)) a
-        else Annotation(in1, tpe1, ev.mapProof(prependCallArgProof(_, extraArgTypes)))
+      case Annotation(in, tpe, ev) =>
+        // The callee is used at an instance of its type, and the instance
+        // gets the same new parameters (see retaggable in hasEscapingFnRef).
+        // A direct call is at an arrow and there is at least one new
+        // parameter, so the type always changes.
+        Annotation(
+          retagDirectCallRef(in, extraArgTypes),
+          prependCallArgTypes(tpe, extraArgTypes),
+          ev.mapProof(prependCallArgProof(_, extraArgTypes)))
       case other =>
         // This rewrite only visits a named function under its Generics and
         // Annotations.
@@ -1658,6 +1687,9 @@ object TypedExprNormalization {
             // an annotation that is not at an arrow cannot take the new
             // parameters, so such a use is not a direct call
             case Annotation(inner, tpe, _) => takesCallArgs(tpe) && retaggable(inner)
+            // No test has a callee under a Generic here: a call is at an
+            // arrow, so a reference that is generalized is annotated at an
+            // instance first. retagDirectCallRef handles one all the same.
             case Generic(_, inner) => retaggable(inner)
             case _ => true
           }
@@ -2276,9 +2308,9 @@ object TypedExprNormalization {
               scope)
           case _ =>
             Impl.ResolveToLambda.resolveCalleeCallWithBenefit(f1, args, scope) match {
-              case Some((args1, body, ftag)) =>
+              case Some((args1, body, ftag, proofs)) =>
                 val lam = AnnotatedLambda(args1, body, ftag)
-                appLambda(lam, args, tpe, tag)
+                appLambda(lam, args, tpe, tag, proofs)
                   .flatMap(normalize1(namerec, _, scope))
                   .orElse(rebuild)
               case None =>
@@ -3475,17 +3507,23 @@ object TypedExprNormalization {
           callee: TypedExpr[A],
           callArgs: NonEmptyList[TypedExpr[A]],
           scope: Scope[A]
-      )(using NormCtx): Option[(NonEmptyList[(Bindable, Type)], TypedExpr[A], A)] =
-        resolveInstantiatedCalleeWithBenefit(callee, callArgs, scope).orElse {
-          stripTypeWrappers(callee) match {
-            case Global(pack, name: Bindable, _, _) =>
-              scope.getGlobal(pack, name).flatMap(
-                resolveReferencedCallWithBenefit(_, callArgs, scope)
-              )
-            case _ =>
-              None
+      )(using NormCtx): Option[(NonEmptyList[(Bindable, Type)], TypedExpr[A], A, Option[CallProofs])] =
+        resolveInstantiatedCalleeWithBenefit(callee, callArgs, scope)
+          .map { case (args, body, tag) => (args, body, tag, Option.empty[CallProofs]) }
+          .orElse {
+            stripTypeWrappers(callee) match {
+              case Global(pack, name: Bindable, _, _) =>
+                // This looks past the annotations on the callee to the
+                // definition of the global. Where one of them widens the
+                // function, its proof is what lets each argument be bound
+                // at the type of its parameter.
+                scope.getGlobal(pack, name)
+                  .flatMap(resolveReferencedCallWithBenefit(_, callArgs, scope))
+                  .map { case (args, body, tag) => (args, body, tag, calleeCallProofs(callee)) }
+              case _ =>
+                None
+            }
           }
-        }
 
       def containsLoopOrRecur[A](te: TypedExpr[A]): Boolean =
         te match {
@@ -3668,12 +3706,12 @@ object TypedExprNormalization {
         case Generic(q, in) =>
           // Folding a match moves these fields into the caller. A field
           // that mentions a binder of this Generic must stay in its scope.
-          evaluate(in, scope, totalityCheck).filter {
-            case EvalResult.Cons(_, _, fields) =>
-              val bound = q.vars.iterator.map(_._1: Type.Var).toSet
-              !fields.exists(_.freeTyVars.exists(bound))
-            case EvalResult.Constant(_) => true
-          }
+          // (A literal has no fields. Its type has no type variable, so
+          // normalization has removed any Generic around one before this.)
+          val bound = q.vars.iterator.map(_._1: Type.Var).toSet
+          evaluate(in, scope, totalityCheck).filterNot(PartialFunction.cond(_) {
+            case EvalResult.Cons(_, _, fields) => fields.exists(_.freeTyVars.exists(bound))
+          })
         case Annotation(te0, tpe0, _) =>
           val tpe = Type.normalize(tpe0)
           if (tpe.sameAs(te0.getType)) evaluate(te0, scope, totalityCheck)

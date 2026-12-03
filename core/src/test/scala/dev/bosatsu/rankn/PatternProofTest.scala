@@ -1,7 +1,7 @@
 package dev.bosatsu.rankn
 
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Kind, PackageMap, PackageName, Pattern}
+import dev.bosatsu.{Identifier, Kind, PackageMap, PackageName, Par, Pattern, TestUtils}
 
 import Identifier.{Constructor, Name}
 
@@ -67,12 +67,15 @@ class PatternProofTest extends munit.FunSuite {
       List(bind("x", Type.IntType)))
     assert(coerces(Type.IntType, unknown))
     assert(coerces(Type.IntType, tuple(bind("x", Type.IntType), Pattern.WildCard)))
+    // a list pattern against a type that has no items
+    assertEquals(PatternProof.listItem(Type.IntType), None)
+    assert(coerces(Type.IntType, Pattern.ListPat(List(Pattern.ListPart.Item(bind("x", Type.IntType))))))
   }
 
   test("matching the two types gives the proof the search finds, where it gives one") {
     val h = Type.Var.Bound("h")
     def slots(from: Type, to: Type) = (
-      PatternProof.matched(from, to, Map.empty, expand).map(_.slots),
+      PatternProof.matched(from, to, Map.empty, expand, checker.kindIn).map(_.slots),
       search.pattern(from, to, Map.empty).map(_.slots)
     )
     val packed = exists("a", fn(v("a"), Type.IntType))
@@ -84,7 +87,7 @@ class PatternProofTest extends munit.FunSuite {
       (id, fn(Type.IntType, Type.IntType), Nil)
     ).foreach { case (from, to, expected) =>
       assertEquals(slots(from, to), (Some(expected), Some(expected)))
-      val proof = PatternProof.matched(from, to, Map.empty, expand).getOrElse(fail("no proof"))
+      val proof = PatternProof.matched(from, to, Map.empty, expand, checker.kindIn).getOrElse(fail("no proof"))
       assert(proof.validate(checker, from, to, Map.empty, expand).isRight)
     }
     // neither finds one for an annotation the scrutinee cannot be used at
@@ -126,7 +129,7 @@ class PatternProofTest extends munit.FunSuite {
     val b = Type.Var.Bound("b")
     val packed = exists("a", fn(v("a"), Type.IntType))
     val named = fn(v("h"), Type.IntType)
-    val naming = PatternProof.matched(packed, named, Map.empty, expand).getOrElse(fail("no proof"))
+    val naming = PatternProof.matched(packed, named, Map.empty, expand, checker.kindIn).getOrElse(fail("no proof"))
 
     // Int hides no type for h to name
     assertEquals(
@@ -149,17 +152,74 @@ class PatternProofTest extends munit.FunSuite {
     val poly = forall("x", exists("a", fn(v("x"), v("a"))))
     val used = fn(v("b"), v("h"))
     val scope = Map(b -> Kind.Type)
-    val instance = PatternProof.matched(poly, used, scope, expand).getOrElse(fail("no proof"))
+    val instance = PatternProof.matched(poly, used, scope, expand, checker.kindIn).getOrElse(fail("no proof"))
     assert(instance.validate(checker, poly, used, scope, expand).isRight)
     // and b is not a type where it is not in scope
     assertEquals(
       instance.validate(checker, poly, used, Map.empty, expand),
       Left(Failure.Witness(Type.TyVar(b), Kind.Type))
     )
+    // a skolem belongs to an inference run, so it is never a witness
+    val skolem: Type = Type.TyVar(Type.Var.Skolem("s", Kind.Type, existential = false, 0L))
+    val atSkolem = fn(skolem, v("h"))
+    val escaped = PatternProof.matched(poly, atSkolem, Map.empty, expand, checker.kindIn).getOrElse(fail("no proof"))
+    assertEquals(
+      escaped.validate(checker, poly, atSkolem, Map.empty, expand),
+      Left(Failure.Witness(skolem, Kind.Type))
+    )
     List(
       Failure.Binders(packed, naming.slots),
       Failure.Witness(Type.TyVar(b), Kind.Type)
     ).foreach(f => assert(f.message.nonEmpty))
+  }
+
+  test("a name bound by two alternatives of a union has the type both allow") {
+    val scheme = forall("a", Type.TyApply(Type.ListType, v("a")))
+    val ints = Type.TyApply(Type.ListType, Type.IntType)
+    assertEquals(PatternProof.unionBinding(ints, ints), Some(ints))
+    // the scheme of the empty list and the type of the list matched
+    assertEquals(PatternProof.unionBinding(scheme, ints), Some(ints))
+    assertEquals(PatternProof.unionBinding(ints, scheme), Some(ints))
+    // two types neither of which is an instance of the other
+    assertEquals(PatternProof.unionBinding(ints, Type.TyApply(Type.ListType, Type.StrType)), None)
+  }
+
+  test("matching and the search see through a type alias") {
+    var found: Option[TypeEnv[Kind.Arg]] = None
+    Par.withEC {
+      TestUtils.testInferred(
+        List("""package Test
+
+export Pair, main
+
+type Pair[a] = (a, a)
+
+main: Pair[Int] = (1, 2)
+"""),
+        "Test",
+        (pm, pack) => found = Some(pm.toMap(pack).types)
+      )
+    }
+    val aliasEnv = found.getOrElse(fail("no types"))
+    val aliasChecker = new SubtypeProof.Checker(aliasEnv)
+    val aliasExpand = Type.rewriteDeep(aliasEnv.normalizeAliasHead, preserveQuantifierOrder = true)
+    val pairOf = Type.TyConst(Type.Const.Defined(PackageName.parse("Test").get, dev.bosatsu.TypeName("Pair")))
+    def aliased(t: Type): Type = Type.TyApply(pairOf, t)
+
+    // the search runs inference with the aliases of the environment
+    val ints = pair(Type.IntType, Type.IntType)
+    val proof = new ProofSearch(aliasEnv).subtype(aliased(Type.IntType), ints, Map.empty).getOrElse(fail("no proof"))
+    assertEquals(aliasChecker.validate(proof, aliased(Type.IntType), ints, Map.empty), Right(()))
+
+    // exists b. (b, b) matched by Pair[h]: h names b once the alias is expanded,
+    // and what is left to prove is (h, h) <: Pair[h]
+    val packed = exists("b", pair(v("b"), v("b")))
+    val named = aliased(v("h"))
+    val naming = PatternProof.matched(packed, named, Map.empty, aliasExpand, aliasChecker.kindIn).getOrElse(fail("no proof"))
+    assertEquals(naming.slots, List(v("h")))
+    assert(naming.validate(aliasChecker, packed, named, Map.empty, aliasExpand).isRight)
+    // without the alias the two are not the same type
+    assert(naming.validate(checker, packed, named, Map.empty, expand).isLeft)
   }
 
   test("one owner cannot instantiate a universal at two types") {

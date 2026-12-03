@@ -13,9 +13,12 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
   ): String =
     res.fold(_.toNonEmptyList.toList.map(_.toString).mkString("\n"), _ => "")
 
-  // These fixtures describe the implicit edges emitted by older compilers.
-  // Exercise the same elaborator as the decoder, then replay its certificates.
-  private def validateLegacy(tree: TypedExpr[Unit], names: Map[TypedExpr.Name[Unit], Type], env: TypeEnv[Kind.Arg]) = {
+  // Most fixtures here leave their connections implicit, as a tree read from
+  // a package can: a name used at an instance of its type has no Annotation,
+  // and no Annotation has a proof. The pass inference runs makes each one
+  // explicit and proves it, and the result is validated. A connection it
+  // cannot prove is left without a proof, which the validator reports.
+  private def validateElaborated(tree: TypedExpr[Unit], names: Map[TypedExpr.Name[Unit], Type], env: TypeEnv[Kind.Arg]) = {
     given HasRegion[Unit] = HasRegion.instance(_ => Region.empty)
     val vars: Map[Infer.Name, Type] = names.iterator.map {
       case (TypedExpr.Local(n, _, _), t) => (None, n) -> t
@@ -23,10 +26,18 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     }.toMap
     val full = PackageMap.predefCompiled.types ++ env
     val aliases = full.allTypeAliases.iterator.map(a => a.toTypeConst -> a).toMap
-    Infer.certifyTypeConnections(tree, legacy = true).runFully(vars, full.typeConstructors, Type.builtInKinds ++ full.toKindMap, aliases) match {
-      case Right(result) => TestUtils.validateTypes(result, names, full)
-      case Left(err) =>
-        TestUtils.validateTypes(tree, names, env) *> TypeValidator.TypeValidation.fail(cats.data.Chain.empty, err.toString)
+    Infer.certifyTypeConnections(TestUtils.unrecorded(tree))
+      .runFully(vars, full.typeConstructors, Type.builtInKinds ++ full.toKindMap, aliases) match {
+      case Right(result) =>
+        val missing = TypedExpr.existsIn(result) {
+          case TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded) => true
+          case _                                                               => false
+        }
+        // where a connection has no proof, the tree as written says what
+        // does not fit
+        if (missing) TestUtils.validateTypes(tree, names, env) *> TestUtils.validateTypes(result, names, full)
+        else TestUtils.validateTypes(result, names, full)
+      case Left(err) => fail(s"the pass after inference does not fail: $err")
     }
   }
 
@@ -106,10 +117,12 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       val tree = TypedExpr.Match(value, NonEmptyList.one(TypedExpr.Branch(tuple, None, body)(using Region.empty)), tag)
       val env = PackageMap.predefCompiled.types
       given HasRegion[Unit] = HasRegion.instance(_ => Region.empty)
-      val generated = Infer.certifyTypeConnections(tree, legacy = true).runFully(
+      val generated = Infer.certifyTypeConnections(TestUtils.unrecorded(tree)).runFully(
         Map((None, value.name) -> pkg), env.typeConstructors, Type.builtInKinds ++ env.toKindMap, Map.empty
       )
-      assertEquals(generated.isRight, other.sameAs(Type.IntType))
+      // the pass rejects nothing: a pattern it cannot type leaves its
+      // branch as written, and the validator reports the conflict
+      assertEquals(generated, Right(tree))
       TestUtils.validateTypes(tree, Map(value -> pkg), env)
     }
     val accepted = check(Type.IntType)
@@ -258,6 +271,116 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(result.isValid, renderErrors(result))
   }
 
+  private val predefTypes = PackageMap.predefCompiled.types
+  private val tuple2: (PackageName, Constructor) = (PackageName.PredefName, Constructor("Tuple2"))
+  private val intOne = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
+  private val pairType = Type.Tuple(List(Type.IntType, Type.IntType))
+  private val pairLocal = TypedExpr.Local(Identifier.Name("p"), pairType, tag)
+  private def matchOn(scrutinee: TypedExpr[Unit], pattern: Pattern[(PackageName, Constructor), Type]): TypedExpr[Unit] =
+    TypedExpr.Match(scrutinee, NonEmptyList.one(TypedExpr.Branch(pattern, None, intOne)(using Region.empty)), tag)
+  private val pairNames: Map[TypedExpr.Name[Unit], Type] = Map(pairLocal -> pairType)
+
+  test("validateTypes rejects a pattern that cannot match the type of its scrutinee") {
+    def errors(tree: TypedExpr[Unit]): String =
+      renderErrors(TestUtils.validateTypes(tree, pairNames, predefTypes))
+
+    // a tuple pattern against an Int
+    val tuple = errors(matchOn(intOne, Pattern.PositionalStruct(tuple2, List(Pattern.WildCard, Pattern.WildCard))))
+    assert(tuple.contains("does not match scrutinee type"), tuple)
+    // a list pattern against an Int
+    val list = errors(matchOn(intOne, Pattern.ListPat(List(Pattern.ListPart.Item(Pattern.WildCard)))))
+    assert(list.contains("list pattern expects List scrutinee"), list)
+    // a tuple pattern with one field against a pair
+    val arity = errors(matchOn(pairLocal, Pattern.PositionalStruct(tuple2, List(Pattern.WildCard))))
+    assert(arity.contains("constructor arg arity mismatch"), arity)
+    // and the pair itself is fine
+    assertEquals(errors(matchOn(pairLocal, Pattern.PositionalStruct(tuple2, List(Pattern.WildCard, Pattern.WildCard)))), "")
+  }
+
+  test("validateTypes rejects a union whose alternatives bind a name at unrelated types") {
+    val x = Identifier.Name("x")
+    // match p: case (x, _) | (_, x): 1, for p: (Int, String)
+    val mixed = Type.Tuple(List(Type.IntType, Type.StrType))
+    val p = TypedExpr.Local(Identifier.Name("p"), mixed, tag)
+    def side(first: Boolean): Pattern[(PackageName, Constructor), Type] =
+      Pattern.PositionalStruct(tuple2,
+        if (first) List(Pattern.Var(x), Pattern.WildCard) else List(Pattern.WildCard, Pattern.Var(x)))
+    val union = Pattern.Union(side(true), NonEmptyList.one(side(false)))
+    val errors = renderErrors(TestUtils.validateTypes(matchOn(p, union), Map(p -> mixed), predefTypes))
+    assert(errors.contains("pattern binding type mismatch"), errors)
+    // (x, _) | (x, _) binds it at one type
+    val same = Pattern.Union(side(true), NonEmptyList.one(side(true)))
+    assertEquals(renderErrors(TestUtils.validateTypes(matchOn(p, same), Map(p -> mixed), predefTypes)), "")
+    // (x, y) | (x, y) binds two names, each at one type
+    val both: Pattern[(PackageName, Constructor), Type] =
+      Pattern.PositionalStruct(tuple2, List(Pattern.Var(x), Pattern.Var(Identifier.Name("y"))))
+    val twoNames = Pattern.Union(both, NonEmptyList.one(both))
+    assertEquals(renderErrors(TestUtils.validateTypes(matchOn(p, twoNames), Map(p -> mixed), predefTypes)), "")
+  }
+
+  test("validateTypes rejects a literal, a guard and a recur at the wrong type") {
+    def errors(tree: TypedExpr[Unit]): String =
+      renderErrors(TestUtils.validateTypes(tree, Map.empty, predefTypes))
+
+    val literal = errors(TypedExpr.Literal(Lit.fromInt(1), Type.StrType, tag))
+    assert(literal.contains("literal type mismatch"), literal)
+
+    // `match 1: case _ if 1: 1`
+    val guarded = TypedExpr.Match(intOne,
+      NonEmptyList.one(TypedExpr.Branch(Pattern.WildCard, Some(intOne), intOne)(using Region.empty)), tag)
+    assert(errors(guarded).contains("guard must be Bool"), errors(guarded))
+
+    // a loop whose result is a Str, with a recur that says it gives an Int
+    val n = Identifier.Name("n")
+    val str = TypedExpr.Literal(Lit.Str("s"), Type.StrType, tag)
+    val body = TypedExpr.Match(TypedExpr.Local(n, Type.IntType, tag),
+      NonEmptyList.of(
+        TypedExpr.Branch(Pattern.Literal(Lit.fromInt(0)), None, str)(using Region.empty),
+        TypedExpr.Branch(Pattern.WildCard, None,
+          TypedExpr.Recur(NonEmptyList.one(TypedExpr.Local(n, Type.IntType, tag)), Type.IntType, tag))(using Region.empty)
+      ), tag)
+    val recur = errors(TypedExpr.Loop(NonEmptyList.one((n, intOne)), body, tag))
+    assert(recur.contains("recur result type mismatch"), recur)
+  }
+
+  test("a loop whose connections are explicit validates, and a stray recur is reported") {
+    val n = Identifier.Name("n")
+    val local = TypedExpr.Local(n, Type.IntType, tag)
+    def loop(body: TypedExpr[Unit]): TypedExpr[Unit] = TypedExpr.Loop(NonEmptyList.one((n, intOne)), body, tag)
+    val counting = loop(TypedExpr.Match(local,
+      NonEmptyList.of(
+        TypedExpr.Branch(Pattern.Literal(Lit.fromInt(0)), None, local)(using Region.empty),
+        TypedExpr.Branch(Pattern.WildCard, None, TypedExpr.Recur(NonEmptyList.one(local), Type.IntType, tag))(using Region.empty)
+      ), tag))
+    val valid = validateElaborated(counting, Map.empty, TypeEnv.empty)
+    assert(valid.isValid, renderErrors(valid))
+
+    // a recur with no loop around it, or with the wrong number of arguments,
+    // is left for the validator to report
+    val bare = renderErrors(validateElaborated(TypedExpr.Recur(NonEmptyList.one(intOne), Type.IntType, tag), Map.empty, TypeEnv.empty))
+    assert(bare.contains("recur found outside loop"), bare)
+    val wide = renderErrors(validateElaborated(
+      loop(TypedExpr.Recur(NonEmptyList.of(local, local), Type.IntType, tag)), Map.empty, TypeEnv.empty))
+    assert(wide.contains("recur arity mismatch"), wide)
+  }
+
+  test("a let-bound package can be named at its packed type inside its scope") {
+    val a = Type.Var.Bound("a")
+    val h = Type.Var.Bound("h")
+    val packed = Type.exists(List(a -> Kind.Type), Type.Tuple(List(Type.TyVar(a), Type.TyVar(a))))
+    val opened = Type.Tuple(List(Type.TyVar(h), Type.TyVar(h)))
+    val source = TypedExpr.Local(Identifier.Name("source"), packed, tag)
+    val q = Identifier.Name("q")
+    // q = source; (r = (q: the package); (q: the opened pair)), hiding h
+    val tree: TypedExpr[Unit] = TypedExpr.Let(q, source,
+      TypedExpr.Generic(TypedExpr.Quantification.Exists(NonEmptyList.one(h -> Kind.Type)),
+        TypedExpr.Let(Identifier.Name("r"), TypedExpr.Local(q, packed, tag), TypedExpr.Local(q, opened, tag),
+          RecursionKind.NonRecursive, tag)),
+      RecursionKind.NonRecursive, tag)
+    val result = validateElaborated(tree, Map(source -> packed), TypeEnv.empty)
+    assert(result.isValid, renderErrors(result))
+  }
+
   test("literal patterns must match the type of the scrutinee") {
     val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
     val branch = TypedExpr.Branch(Pattern.Literal(Lit.Str("one")), None, one)(using Region.empty)
@@ -392,7 +515,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
 
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(fn -> fnType, arg -> argType)
-    validateLegacy(te, names, TypeEnv.empty)
+    validateElaborated(te, names, TypeEnv.empty)
   }
 
   test("validateTypes accepts a weak-prenex arg for a nested forall result") {
@@ -440,7 +563,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
 
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(fn -> fnType, arg -> argType)
-    validateLegacy(te, names, TypeEnv.empty)
+    validateElaborated(te, names, TypeEnv.empty)
   }
 
   private def intToIntTo(res: Type): Type =
@@ -548,7 +671,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val te = TypedExpr.App(fn, NonEmptyList.of(arg0, arg1), Type.StrType, tag)
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(fn -> fnType, arg0 -> arg0Type, arg1 -> arg1Type)
-    validateLegacy(te, names, TypeEnv.empty)
+    validateElaborated(te, names, TypeEnv.empty)
   }
 
   test("application validation requires and replays the callee's instantiation") {
@@ -585,7 +708,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val name = Identifier.Name("f")
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(TypedExpr.Local(name, boundType, tag) -> boundType)
-    validateLegacy(TypedExpr.Local(name, refType, tag), names, TypeEnv.empty)
+    validateElaborated(TypedExpr.Local(name, refType, tag), names, TypeEnv.empty)
   }
 
   test("validateTypes checks a local's binding type fits its reference") {
@@ -604,7 +727,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     val name = Identifier.Name("f")
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(TypedExpr.Global(pack, name, defType, tag) -> defType)
-    validateLegacy(
+    validateElaborated(
       TypedExpr.Global(pack, name, refType, tag),
       names,
       TypeEnv.empty
@@ -641,7 +764,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
         body0 -> branch0Type,
         body1 -> branch1Type
       )
-    validateLegacy(te, names, TypeEnv.empty)
+    validateElaborated(te, names, TypeEnv.empty)
   }
 
   test("validateTypes checks each branch's type fits the match's type") {
@@ -668,7 +791,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     )
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(seed -> polyId, step -> intToInt)
-    val res = validateLegacy(loop, names, TypeEnv.empty)
+    val res = validateElaborated(loop, names, TypeEnv.empty)
     val err = renderErrors(res)
     assert(res.isInvalid, s"expected invalid but got valid: $err")
     assert(err.contains("recur arg type mismatch"), err)
@@ -802,7 +925,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
 
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(fn -> fnType, arg -> argType)
-    val res = validateLegacy(te, names, TypeEnv.empty)
+    val res = validateElaborated(te, names, TypeEnv.empty)
     assert(res.isValid, renderErrors(res))
   }
 
@@ -826,7 +949,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       tag
     )
     val names: Map[TypedExpr.Name[Unit], Type] = Map(x -> scrutType)
-    validateLegacy(inScope(scope, m), names, TypeEnv.empty)
+    validateElaborated(inScope(scope, m), names, TypeEnv.empty)
   }
 
   private def inScope(
@@ -1055,7 +1178,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     )
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map(fnTe -> fnType, arg -> argType)
-    val res = validateLegacy(te, names, TypeEnv.empty)
+    val res = validateElaborated(te, names, TypeEnv.empty)
     assert(res.isValid, renderErrors(res))
   }
 
@@ -1249,7 +1372,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       val app = TypedExpr.App(g, NonEmptyList.one(xs), Type.IntType, tag)
       val names: Map[TypedExpr.Name[Unit], Type] =
         Map(g -> fnType, xs -> listOf(Type.IntType))
-      validateLegacy(app, names, TypeEnv.empty)
+      validateElaborated(app, names, TypeEnv.empty)
     }
 
     // List is covariant, so it can't solve a phantom `f`
@@ -1324,7 +1447,7 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
       val one = TypedExpr.Literal(Lit.Integer(1), Type.IntType, tag)
       val app = TypedExpr.App(mk, NonEmptyList.one(one), resultType, tag)
       val names: Map[TypedExpr.Name[Unit], Type] = Map(mk -> fnType)
-      validateLegacy(app, names, env)
+      validateElaborated(app, names, env)
     }
 
     // solved before the args are checked
@@ -1390,7 +1513,7 @@ x = 1
     val (fa, m) = barUnpackMatch(param, hidden, resultType, bindFn)
     val names: Map[TypedExpr.Name[Unit], Type] =
       Map[TypedExpr.Name[Unit], Type](fa -> fa.tpe) ++ locals
-    validateLegacy(inScope(scope, m), names, fooEnv)
+    validateElaborated(inScope(scope, m), names, fooEnv)
   }
 
   // `fa: Foo[param]` and the match of validateBarUnpackIn on it
@@ -1483,7 +1606,7 @@ z = 1
         tag
       )
       val names: Map[TypedExpr.Name[Unit], Type] = Map(p -> pType)
-      validateLegacy(
+      validateElaborated(
         inScope(List(a -> Kind.Type, q -> Kind.Type), m),
         names,
         pairEnv
@@ -1556,7 +1679,7 @@ z = 1
     def lambda(body: TypedExpr[Unit]): TypedExpr[Unit] =
       TypedExpr.AnnotatedLambda(NonEmptyList.one(fa.name -> fa.tpe), body, tag)
     def validate(te: TypedExpr[Unit]) =
-      validateLegacy(te, Map(fa -> fa.tpe), fooEnv)
+      validateElaborated(te, Map(fa -> fa.tpe), fooEnv)
 
     // `exists a. a`: the Generic packs the hidden type again
     val packed = validate(packA(m))
@@ -1629,7 +1752,7 @@ def use(foo: Foo[Int]) -> Int:
     val x = TypedExpr.Local(Identifier.Name("x"), depFoo, tag)
     val app = TypedExpr.App(f, NonEmptyList.one(x), Type.IntType, tag)
     val names: Map[TypedExpr.Name[Unit], Type] = Map(f -> fnType, x -> depFoo)
-    val res = validateLegacy(app, names, TypeEnv.empty)
+    val res = validateElaborated(app, names, TypeEnv.empty)
     assert(res.isInvalid)
   }
 

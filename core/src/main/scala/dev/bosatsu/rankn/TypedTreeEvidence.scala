@@ -1,6 +1,5 @@
 package dev.bosatsu.rankn
 
-import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{
   ExistentialLets,
@@ -13,11 +12,7 @@ import dev.bosatsu.{
 }
 import HasRegion.region
 
-/** Elaborate the connections in a zonked term. In legacy mode this also
-  * brings a tree written by an older compiler up to date. Reading a package
-  * never does that: it would cost a search for every annotation, so it is a
-  * step for a caller that wants to validate such a tree.
-  */
+/** Elaborate the connections in a zonked term. */
 private[rankn] object TypedTreeEvidence {
   type Scope = Map[Type.Var.Bound, Kind]
   type Pat = Pattern[(dev.bosatsu.PackageName, Identifier.Constructor), Type]
@@ -26,9 +21,8 @@ private[rankn] object TypedTreeEvidence {
     *
     * A connection is a place where a term is used at a type: a name against
     * the type it was bound at, the function of a call against the arrow of
-    * the call's argument and result types, the arguments of a recur against
-    * the parameters of its loop, and a branch against its match. Where the
-    * two types are the same type the tree is left as it is. Where they
+    * the call's argument and result types, and a branch against its match.
+    * Where the two types are the same type the tree is left as it is. Where they
     * differ, the term gets an Annotation at the type it is used at, carrying
     * a proof that its own type is a subtype of it. An Annotation already in
     * the tree without a proof gets one too.
@@ -36,15 +30,14 @@ private[rankn] object TypedTreeEvidence {
     * `expr` is zonked, and `env` gives the types of the names free in it.
     * The result is the same program: only annotations are added.
     *
-    * After inference (not `legacy`) this cannot fail: a connection it
-    * cannot prove gets an Annotation with no proof. With `legacy` it first
-    * repairs shapes an older compiler wrote (see `restore`), derives every
-    * proof again, and fails where it cannot.
+    * This runs after inference has accepted the term, so it rejects
+    * nothing: a connection it cannot prove gets an Annotation with no proof,
+    * and a branch whose pattern it cannot type is left as it is. Both are
+    * for TypeValidator to report.
     */
   def certify[A: HasRegion](
       expr: TypedExpr[A],
-      env: Infer.Env,
-      legacy: Boolean
+      env: Infer.Env
   ): Infer[TypedExpr[A]] = {
     import TypedExpr._
     import Infer.{fail, pure}
@@ -52,67 +45,6 @@ private[rankn] object TypedTreeEvidence {
     type Name = Identifier.Bindable
     type Bindings = Map[Name, Type]
     import ExistentialLets.Locals
-    type LoopSig = Option[(List[Type], Type)]
-
-    def restore(e: TypedExpr[A], scope: Scope): TypedExpr[A] = e match {
-      // In older trees an existential could bind the target of a bare
-      // annotation. Put it on the coercion so Infer can choose the witness.
-      case TypedExpr.Generic(q, ann @ TypedExpr.Annotation(term, target, _))
-          if q.existList.nonEmpty &&
-            !q.existList.exists { case (b, _) =>
-              term.freeTyVars.contains(b)
-            } =>
-        restore(
-          TypedExpr.quantVars(
-            q.forallList,
-            Nil,
-            // go derives the proof for the new target
-            ann.copy(coerce = Type.exists(q.existList, target))
-          ),
-          scope
-        )
-      // A result type could be specialized at a free name in a lambda,
-      // then quantified only in the annotation above it.
-      case ann @ TypedExpr.Annotation(term, target, _) =>
-        val source = term.getType
-        val free = Type.freeBoundTyVars(source :: Nil).toSet -- scope.keySet
-        if (free.isEmpty) ann
-        else {
-          def fromScheme(scheme: Type): List[(Type.Var.Bound, Kind)] = {
-            val (vars, body) = Type.liftUniversals(
-              Type.hoistForAllCovariantDeep(scheme, env.getKindOpt)
-            )
-            val kinds = vars.toMap
-            def align(
-                expected: Type,
-                actual: Type
-            ): List[(Type.Var.Bound, Kind)] =
-              (expected, actual) match {
-                case (
-                      Type.TyVar(a: Type.Var.Bound),
-                      Type.TyVar(b: Type.Var.Bound)
-                    ) if free(b) =>
-                  kinds.get(a).toList.map(b -> _)
-                case (Type.TyApply(f, x), Type.TyApply(g, y)) =>
-                  align(f, g) ::: align(x, y)
-                case _ => Nil
-              }
-            if (vars.isEmpty) Nil else align(body, source)
-          }
-          // A chain of specializations sometimes left an intermediate name
-          // free, e.g. Missing: Optional[b]: Optional[c]. Its first
-          // annotation instantiates the producer's universal at b.
-          val producer = term match {
-            case TypedExpr.Annotation(inner, _, _) => fromScheme(inner.getType)
-            case _                                 => Nil
-          }
-          val recovered = (fromScheme(target) ::: producer).distinct
-          if (recovered.size == free.size && recovered.toMap.size == free.size)
-            ann.copy(term = TypedExpr.quantVars(recovered, Nil, term))
-          else ann
-        }
-      case other => other
-    }
 
     def kindOf(scope: Scope)(t: Type): Option[Kind] =
       t match {
@@ -139,15 +71,13 @@ private[rankn] object TypedTreeEvidence {
     //
     // Inference has already accepted this tree, and nothing here may reject
     // a program it accepted. A connection this pass cannot prove is recorded
-    // without a proof, for TypeValidator to report. Only a legacy tree, which
-    // no inference has vouched for, is rejected.
+    // without a proof, for TypeValidator to report.
     def connect(term: Term, to: Type, scope: Scope): Infer[Term] = {
       val at = region(term.tag)
-      val proof = Infer.subtypeProof(term.getType, to, scope, at, at).map(SubtypeEvidence(_))
-      val evidence =
-        if (legacy) proof
-        else proof.recoverWithReset(_ => pure(SubtypeEvidence.Unrecorded))
-      evidence.map(Annotation(term, to, _))
+      Infer.subtypeProof(term.getType, to, scope, at, at)
+        .map(SubtypeEvidence(_))
+        .recoverWithReset(_ => pure(SubtypeEvidence.Unrecorded))
+        .map(Annotation(term, to, _))
     }
 
     // Use `term` at `to`. Nothing is added where it already has that type.
@@ -227,7 +157,17 @@ private[rankn] object TypedTreeEvidence {
         case Pattern.Union(h, t) =>
           (h :: t).toList.zipWithIndex
             .traverse { case (alt, idx) => checkAt(alt, expected, scope, pending, idx :: path, at) }
-            .map(joined)
+            .map { alts =>
+              // a name has the type every alternative allows. Where two
+              // disagree outright the later one stays, for the validator
+              // to report.
+              val locals = alts.foldLeft(Map.empty[Name, Type]) { (seen, alt) =>
+                alt.locals.foldLeft(seen) { case (acc, (name, tpe)) =>
+                  acc.updated(name, acc.get(name).flatMap(PatternProof.unionBinding(_, tpe)).getOrElse(tpe))
+                }
+              }
+              joined(alts).copy(locals = locals)
+            }
         case Pattern.PositionalStruct(n, args) =>
           env.typeCons
             .get(n)
@@ -314,25 +254,22 @@ private[rankn] object TypedTreeEvidence {
     def go(
         expr: Term,
         scope: Scope,
-        locals: Locals,
-        loop: LoopSig
+        locals: Locals
     ): Infer[Term] = pure(()).flatMap { _ =>
-      def child(t: Term) = go(t, scope, locals, loop)
-      val e = if (legacy) restore(expr, scope) else expr
+      def child(t: Term) = go(t, scope, locals)
+      val e = expr
       e match {
         case Generic(q, in) =>
-          go(in, scope ++ q.vars.iterator, locals, loop).map(Generic(q, _))
+          go(in, scope ++ q.vars.iterator, locals).map(Generic(q, _))
         case ann @ Annotation(in, to, _) =>
           child(in).flatMap { term =>
-            // Inference proves every annotation where it builds it. A
-            // legacy tree was written by a compiler that proved nothing,
-            // so every annotation in it gets a proof derived here, or the
-            // tree is rejected.
-            if (legacy || (ann.evidence == SubtypeEvidence.Unrecorded)) connect(term, to, scope)
+            // Inference proves every annotation where it builds it. One
+            // that has no proof gets it here.
+            if (ann.evidence == SubtypeEvidence.Unrecorded) connect(term, to, scope)
             else pure(ann.copy(term = term))
           }
         case AnnotatedLambda(args, res, tag) =>
-          go(res, scope, locals ++ args.toList, loop)
+          go(res, scope, locals ++ args.toList)
             .map(AnnotatedLambda(args, _, tag))
         case local @ Local(n, t, _) =>
           locals.get(n).orElse(env.vars.get((None, n))) match {
@@ -373,39 +310,19 @@ private[rankn] object TypedTreeEvidence {
             case _ => bound
           }
           (
-            go(rhs, scope, if (rec.isRecursive) bound else locals, loop),
-            go(in, scope, bodyLocals, loop)
+            go(rhs, scope, if (rec.isRecursive) bound else locals),
+            go(in, scope, bodyLocals)
           )
             .mapN(Let(n, _, _, rec, tag))
-        case Loop(args, body, tag) =>
-          val params = args.map { case (n, t) => n -> t.getType }
-          (
-            args.traverse { case (n, t) => child(t).map(n -> _) },
-            go(
-              body,
-              scope,
-              locals ++ params.toList,
-              Some((params.toList.map(_._2), body.getType))
-            )
-          )
-            .mapN(Loop(_, _, tag))
-        case Recur(args, result, tag) =>
-          loop match {
-            case Some((params, r)) if params.size == args.length =>
-              args
-                .traverse(child)
-                .flatMap(_.zip(NonEmptyList.fromListUnsafe(params)).traverse {
-                  case (a, p) => widen(a, p, scope)
-                })
-                .flatMap(as => widen(Recur(as, r, tag), result, scope))
-            case _ => pure(e)
-          }
+        // Inference builds no Loop or Recur: loops are lowered from
+        // recursive definitions afterwards, by a pass that makes its own
+        // connections. One given to this pass is left as it is.
+        case Loop(_, _, _) | Recur(_, _, _) => pure(e)
         case m @ Match(arg, branches, tag) =>
           // None for a pattern this pass cannot type: its branch stays as
           // inference built it
           def typed(p: Pat, tpe: Type, k: Scope, at: Region): Infer[Option[Checked]] = {
-            val checked = checkPattern(p, tpe, k, at).map(Option(_))
-            if (legacy) checked else checked.recoverWithReset(_ => pure(None))
+            checkPattern(p, tpe, k, at).map(Option(_)).recoverWithReset(_ => pure(None))
           }
           def branch(b: Branch[A]): Infer[Branch[A]] =
             typed(b.pattern, arg.getType, scope, b.patternRegion).flatMap {
@@ -416,14 +333,14 @@ private[rankn] object TypedTreeEvidence {
               val outer = locals ++ pat.locals
               val kinds = scope ++ pat.kinds
               def body(k: Scope, l: Locals) =
-                go(b.expr, k, l, loop).flatMap(widen(_, m.getType, k))
+                go(b.expr, k, l).flatMap(widen(_, m.getType, k))
               b.guardNode match {
                 case None =>
                   body(kinds, outer).map(
                     b.copyNode(b.pattern, None, _)(using b.patternRegion)
                   )
                 case Some(BoolGuard(g)) =>
-                  (go(g, kinds, outer, loop), body(kinds, outer)).mapN {
+                  (go(g, kinds, outer), body(kinds, outer)).mapN {
                     (guard, result) =>
                       b.copyNode(b.pattern, Some(BoolGuard(guard)), result)(using
                         b.patternRegion
@@ -437,8 +354,8 @@ private[rankn] object TypedTreeEvidence {
                       val inner = outer ++ checked.locals
                       val innerKinds = kinds ++ checked.kinds
                       (
-                        go(a, kinds, outer, loop),
-                        cond.traverse(go(_, innerKinds, inner, loop)),
+                        go(a, kinds, outer),
+                        cond.traverse(go(_, innerKinds, inner)),
                         body(innerKinds, inner)
                       )
                         .mapN { (arg, guard, result) =>
@@ -460,6 +377,6 @@ private[rankn] object TypedTreeEvidence {
         case Literal(_, _, _) => pure(e)
       }
     }
-    go(expr, Map.empty, Locals(Map.empty, Map.empty), None)
+    go(expr, Map.empty, Locals(Map.empty, Map.empty))
   }
 }
