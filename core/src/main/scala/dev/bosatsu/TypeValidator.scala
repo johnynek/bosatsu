@@ -12,7 +12,8 @@ object TypeValidator {
   object TypeValidation {
     type Path = Chain[String]
     final case class Error(path: Path, message: String) {
-      override def toString: String = s"${path.iterator.mkString("/")}: $message"
+      override def toString: String =
+        s"${path.iterator.mkString("/")}: $message"
     }
     type Result[+A] = ValidatedNec[Error, A]
 
@@ -26,7 +27,7 @@ object TypeValidator {
   type TypeValidationError = TypeValidation.Error
   type TypeValidation[+A] = TypeValidation.Result[A]
 
-  private implicit final class PathOps(private val path: TypeValidation.Path)
+  implicit final private class PathOps(private val path: TypeValidation.Path)
       extends AnyVal {
     def /(name: String): TypeValidation.Path = path ++ Chain.one(name)
   }
@@ -36,7 +37,7 @@ object TypeValidator {
 
   private case class LoopContext(argTypes: List[Type], recurType: Type)
 
-  private final class ApplicationTypeNames(names: => Set[Type.Var.Bound]) {
+  final private class ApplicationTypeNames(names: => Set[Type.Var.Bound]) {
     lazy val mentioned: Set[Type.Var.Bound] = names
   }
 
@@ -73,8 +74,10 @@ object TypeValidator {
       root match {
         case tc: Type.TyConst =>
           env.getTypeAlias(tc) match {
-            case Some(alias) if alias.typeParams.lengthCompare(args.length) <= 0 =>
-              val (appliedArgs, tailArgs) = args.splitAt(alias.typeParams.length)
+            case Some(alias)
+                if alias.typeParams.lengthCompare(args.length) <= 0 =>
+              val (appliedArgs, tailArgs) =
+                args.splitAt(alias.typeParams.length)
               val subs =
                 alias.typeParams.iterator
                   .zip(appliedArgs.iterator)
@@ -95,7 +98,8 @@ object TypeValidator {
     Type.rewriteDeep(normalizeAliasHead)
   }
 
-  /** The type parameters solved so far, threaded across an application's args. */
+  /** The type parameters solved so far, threaded across an application's args.
+    */
   private type SolvedFreeBounds = Map[Type.Var, Type]
   private case class RigidWitnesses(
       subst: Map[Type.Var, Type],
@@ -165,8 +169,8 @@ object TypeValidator {
     case IllKinded
   }
 
-  /** The solutions, thawed (see `rigidInstantiateWitnesses`), whose kinds
-    * don't fit the kinds of the variables they solve.
+  /** The solutions, thawed (see `rigidInstantiateWitnesses`), whose kinds don't
+    * fit the kinds of the variables they solve.
     *
     * `Type.instantiate` checks the kinds of only the solutions that are type
     * variables, and inference checks the rest (`Infer.validateSubs`), so the
@@ -175,11 +179,11 @@ object TypeValidator {
     * mention that `kindOf` does not know.
     *
     * A solution is ill-kinded when its kind is known and doesn't fit, or when
-    * it applies a type to an argument of the wrong kind. A solution whose
-    * kind can't be found passes: it can mention a binder of the target type,
-    * which `Type.instantiate` doesn't report with its kind, or a type
-    * constant the environment doesn't have, such as one from a dependency
-    * given only as an interface.
+    * it applies a type to an argument of the wrong kind. A solution whose kind
+    * can't be found passes: it can mention a binder of the target type, which
+    * `Type.instantiate` doesn't report with its kind, or a type constant the
+    * environment doesn't have, such as one from a dependency given only as an
+    * interface.
     */
   private def illKindedSolutions(
       solutions: Iterator[(Type.Var.Bound, (Kind, Type))],
@@ -218,7 +222,7 @@ object TypeValidator {
       kindOfSolution(tpe) match {
         case SolutionKind.Known(k) if Kind.leftSubsumesRight(kind, k) => Nil
         case SolutionKind.Unknown                                     => Nil
-        case SolutionKind.Known(_) | SolutionKind.IllKinded =>
+        case SolutionKind.Known(_) | SolutionKind.IllKinded           =>
           (v, kind, tpe) :: Nil
       }
     }.toList
@@ -242,9 +246,11 @@ object TypeValidator {
         ev.existsHidden.contains(b)
       }
       val avoid =
-        Type.freeBoundTyVars(
-          ev.targetAtSolve :: ev.existsHidden.valuesIterator.map(_._2).toList
-        ).toSet
+        Type
+          .freeBoundTyVars(
+            ev.targetAtSolve :: ev.existsHidden.valuesIterator.map(_._2).toList
+          )
+          .toSet
       // rename the binders we keep so they don't capture a witness's variables
       val (rename, kept1) =
         NonEmptyList.fromList(kept) match {
@@ -266,15 +272,15 @@ object TypeValidator {
   /** Whether a value of type `from` can be used where `to` is expected.
     *
     * `freeBoundKinds` are the type variables in scope with their kinds. They
-    * stay fixed, as in `typeFitsAndSolve`: a scrutinee of type `List[a]`
-    * with `a` in scope does not widen into `List[Int]`. `from`'s outer
-    * universals can be instantiated and its outer existentials unpacked (see
-    * `existentialUnpacks`). A free variable of `to` that is not in scope is
-    * a local var of a pattern annotation, which may be solved.
+    * stay fixed, as in `typeFitsAndSolve`: a scrutinee of type `List[a]` with
+    * `a` in scope does not widen into `List[Int]`. `from`'s outer universals
+    * can be instantiated and its outer existentials unpacked (see
+    * `existentialUnpacks`). A free variable of `to` that is not in scope is a
+    * local var of a pattern annotation, which may be solved.
     *
-    * When it widens, the result maps each outer existential of `from` that
-    * the widening unpacks, by its name in `from`, to the type variable that
-    * names its hidden type.
+    * When it widens, the result maps each outer existential of `from` that the
+    * widening unpacks, by its name in `from`, to the type variable that names
+    * its hidden type.
     */
   private def canWidenInScope(
       from: Type,
@@ -282,7 +288,10 @@ object TypeValidator {
       kindOf: Type => Option[Kind],
       normalizeType: Type => Type,
       freeBoundKinds: Map[Type.Var.Bound, Kind]
-  ): Either[List[Type.Var.Bound], Option[Map[Type.Var.Bound, Type.Var.Bound]]] = {
+  ): Either[
+    List[Type.Var.Bound],
+    Option[Map[Type.Var.Bound, Type.Var.Bound]]
+  ] = {
     val from0 = normalizeType(from)
     val to0 = normalizeType(to)
 
@@ -380,9 +389,13 @@ object TypeValidator {
                 rigidWitnesses.reverse,
                 inst
               ).filter(_ => wellKinded)
-                .map(_.iterator.map { case (e, name) =>
-                  existsInFrom.getOrElse(e, e) -> name
-                }.toMap)
+                .map(
+                  _.iterator
+                    .map { case (e, name) =>
+                      existsInFrom.getOrElse(e, e) -> name
+                    }
+                    .toMap
+                )
             )
         }
       }
@@ -391,19 +404,19 @@ object TypeValidator {
 
   /** Each outer existential of the type being widened hides a type the value
     * chose, so a widening may only unpack it: give the hidden type a name.
-    * Inference unpacks an existential scrutinee with a pattern annotation
-    * that names the hidden type with a type variable: one in scope (bound by
-    * a Generic around the match) or a local var of the annotation (one of
+    * Inference unpacks an existential scrutinee with a pattern annotation that
+    * names the hidden type with a type variable: one in scope (bound by a
+    * Generic around the match) or a local var of the annotation (one of
     * `toVars`) that is not solved to a type. So each used existential has to
     * match a type variable, two existentials can't match the same one, and
     * nothing else can be solved to a local one. Matching an existential to a
-    * type such as `Int` would choose the hidden type, and so would matching
-    * it to a type variable that `from` itself uses.
+    * type such as `Int` would choose the hidden type, and so would matching it
+    * to a type variable that `from` itself uses.
     *
     * Otherwise the in-scope variables are not told apart here: one bound to
     * name an unpacked type and one bound for another reason look the same.
-    * `patternBindingTypes` checks the names a pattern gives the hidden types
-    * of a constructor's own type parameters.
+    * `patternBindingTypes` checks the names a pattern gives the hidden types of
+    * a constructor's own type parameters.
     *
     * The result pairs each used existential with the type variable it was
     * unpacked to, or is None when the widening does more than unpack them.
@@ -468,7 +481,7 @@ object TypeValidator {
       fresh: Iterable[(Type.Var, Type)]
   ): Option[SolvedFreeBounds] =
     fresh.foldLeft(Option(solved)) {
-      case (None, _) => None
+      case (None, _)              => None
       case (Some(acc), (b, tpe0)) =>
         val tpe = Type.substituteVar(tpe0, acc)
         acc.get(b) match {
@@ -495,8 +508,8 @@ object TypeValidator {
     * The actual type's universals can be instantiated and the expected type's
     * outer existentials chosen. The expected type's universals, the actual
     * type's existentials and the type variables in scope stay fixed. `solved`
-    * holds the type parameters solved so far, and the result adds the ones
-    * this check solves, so every argument has to agree.
+    * holds the type parameters solved so far, and the result adds the ones this
+    * check solves, so every argument has to agree.
     */
   private def typeFitsAndSolve(
       actual: Type,
@@ -516,8 +529,12 @@ object TypeValidator {
       Right((true, solved))
     else {
       // as in canWidenInScope, the solve floats only universals
-      val actual1 = normalizeType(Type.hoistForAllCovariantDeep(actual0, kindOf))
-      val expected1 = normalizeType(Type.hoistForAllCovariantDeep(expected0, kindOf))
+      val actual1 = normalizeType(
+        Type.hoistForAllCovariantDeep(actual0, kindOf)
+      )
+      val expected1 = normalizeType(
+        Type.hoistForAllCovariantDeep(expected0, kindOf)
+      )
       val known = inScopeKinds ++ typeParams
       val unresolved =
         Type
@@ -533,18 +550,19 @@ object TypeValidator {
         val (actualForalls, actualExists, actualRho) = {
           val (fas, exs, rho) = Type.splitQuantifiers(actual1)
           NonEmptyList.fromList(fas ::: exs) match {
-            case None => (Nil, Nil, rho: Type)
+            case None      => (Nil, Nil, rho: Type)
             case Some(nel) =>
               val (sub, nel1) = Type.unshadow(nel, taken)
               val (fas1, exs1) = nel1.toList.splitAt(fas.length)
               (fas1, exs1, Type.substituteVar(rho, sub))
           }
         }
-        val actualBinders = (actualForalls ::: actualExists).iterator.map(_._1).toSet
+        val actualBinders =
+          (actualForalls ::: actualExists).iterator.map(_._1).toSet
         val (expectedExists, expectedBody) = {
           val (exs, body) = Type.liftExistentials(expected1)
           NonEmptyList.fromList(exs) match {
-            case None => (Nil, body)
+            case None      => (Nil, body)
             case Some(nel) =>
               val (sub, nel1) = Type.unshadow(nel, taken ++ actualBinders)
               (nel1.toList, Type.substituteVar(body, sub))
@@ -776,7 +794,8 @@ object TypeValidator {
     Either
       .catchNonFatal(assertValid(te))
       .leftMap(err =>
-        TypeValidation.Error(path, Option(err.getMessage).getOrElse(err.toString))
+        TypeValidation
+          .Error(path, Option(err.getMessage).getOrElse(err.toString))
       )
       .toValidatedNec
       .void
@@ -784,13 +803,11 @@ object TypeValidator {
   private def globalValuesFromTypeEnv(
       env: TypeEnv[Kind.Arg]
   ): Map[(PackageName, Identifier), Type] =
-    env.referencedPackages.iterator
-      .flatMap { p =>
-        env.localValuesOf(p).iterator.map { case (n, t) =>
-          ((p, n: Identifier), t)
-        }
+    env.referencedPackages.iterator.flatMap { p =>
+      env.localValuesOf(p).iterator.map { case (n, t) =>
+        ((p, n: Identifier), t)
       }
-      .toMap
+    }.toMap
 
   private def letGlobalValues[A](
       pack: PackageName,
@@ -810,7 +827,7 @@ object TypeValidator {
 
   /** A pattern annotation at `at` names `hidden` with the type variable `name`.
     */
-  private final case class Unpack(
+  final private case class Unpack(
       name: Type.Var.Bound,
       hidden: HiddenType,
       at: TypeValidation.Path
@@ -821,26 +838,25 @@ object TypeValidator {
     * A constructor's own type parameter, such as `b` in
     * `Mapped[b](prev: FreeF[b], fn: b -> a)`, hides a type the value chose.
     * Inference unpacks it to a fresh type variable and annotates each field
-    * pattern with it (`Mapped(prev: FreeF[x], fn: x -> a)`). That type
-    * leaves the match only as far as a Generic that binds `x` with `exists`
-    * and packs it again, with no function in between (Infer's
-    * checkUnpackEscape), so its name has to be fresh. No other hidden type
-    * in the pattern gets the same name. The name isn't free in the
-    * scrutinee's type or in `namesInUse`: the types of the locals in scope,
-    * and the match's type unless such a Generic binds the name (`packable`
-    * in validateTypeConnections). Otherwise the branch could use the hidden
-    * type as some other type. One hidden type may get more than one name:
-    * the branch then knows less, which is safe.
+    * pattern with it (`Mapped(prev: FreeF[x], fn: x -> a)`). That type leaves
+    * the match only as far as a Generic that binds `x` with `exists` and packs
+    * it again, with no function in between (Infer's checkUnpackEscape), so its
+    * name has to be fresh. No other hidden type in the pattern gets the same
+    * name. The name isn't free in the scrutinee's type or in `namesInUse`: the
+    * types of the locals in scope, and the match's type unless such a Generic
+    * binds the name (`packable` in validateTypeConnections). Otherwise the
+    * branch could use the hidden type as some other type. One hidden type may
+    * get more than one name: the branch then knows less, which is safe.
     *
-    * This does not check that two patterns under one such Generic give
-    * their hidden types different names, which a value combining both
-    * matches would need. Inference names each pattern's hidden types apart.
+    * This does not check that two patterns under one such Generic give their
+    * hidden types different names, which a value combining both matches would
+    * need. Inference names each pattern's hidden types apart.
     *
     * The fields of a constructor pattern quantify its type parameters as
     * existentials, so a field's annotation has to unpack them (see
-    * `existentialUnpacks`). Those existentials are named apart from
-    * everything above them, and `pending` maps each one still to be
-    * unpacked to the hidden type it stands for.
+    * `existentialUnpacks`). Those existentials are named apart from everything
+    * above them, and `pending` maps each one still to be unpacked to the hidden
+    * type it stands for.
     */
   private def patternBindingTypes(
       scrutineeType: Type,
@@ -864,21 +880,22 @@ object TypeValidator {
         left: TypeValidation[Matched],
         right: TypeValidation[Matched]
     ): TypeValidation[Matched] =
-      left.product(right).andThen { case ((lbindings, lunpacks), (rbindings, runpacks)) =>
-        val collisions = lbindings.keySet & rbindings.keySet
-        val collisionValid = collisions.toList.sortBy(_.sourceCodeRepr).traverse_ {
-          name =>
-            val leftType = lbindings(name)
-            val rightType = rbindings(name)
-            if (leftType.sameAs(rightType)) typeValidationPass
-            else
-              TypeValidation.fail(
-                at / name.sourceCodeRepr,
-                s"pattern binding type mismatch: existing ${leftType.show}, new ${rightType.show}"
-              )
-        }
+      left.product(right).andThen {
+        case ((lbindings, lunpacks), (rbindings, runpacks)) =>
+          val collisions = lbindings.keySet & rbindings.keySet
+          val collisionValid =
+            collisions.toList.sortBy(_.sourceCodeRepr).traverse_ { name =>
+              val leftType = lbindings(name)
+              val rightType = rbindings(name)
+              if (leftType.sameAs(rightType)) typeValidationPass
+              else
+                TypeValidation.fail(
+                  at / name.sourceCodeRepr,
+                  s"pattern binding type mismatch: existing ${leftType.show}, new ${rightType.show}"
+                )
+            }
 
-        collisionValid.as((lbindings ++ rbindings, lunpacks ::: runpacks))
+          collisionValid.as((lbindings ++ rbindings, lunpacks ::: runpacks))
       }
 
     def mergeAll(
@@ -942,7 +959,7 @@ object TypeValidator {
               cf.exists.map { case (b, ka) => (b, ka.kind) }
             val (consRename, consExists1) =
               NonEmptyList.fromList(consExists) match {
-                case None => (Map.empty[Type.Var, Type.TyVar], Nil)
+                case None      => (Map.empty[Type.Var, Type.TyVar], Nil)
                 case Some(nel) =>
                   val avoid: Set[Type.Var.Bound] =
                     boundKinds.keySet ++ pending.keySet ++
@@ -1064,7 +1081,8 @@ object TypeValidator {
           constructorArgTypes(at, expectedType, pack, cons, pending).andThen {
             case (inferredArgs, hidden) =>
               val arityCheck =
-                if (args.lengthCompare(inferredArgs.length) == 0) typeValidationPass
+                if (args.lengthCompare(inferredArgs.length) == 0)
+                  typeValidationPass
                 else
                   typeValidationFail(
                     at,
@@ -1090,15 +1108,15 @@ object TypeValidator {
           branchChecks.sequence.andThen { matched =>
             val expectedNames =
               matched.headOption.map(_._1.keySet).getOrElse(Set.empty)
-            val sameNameChecks = matched.zipWithIndex.drop(1).map {
-              case ((m, _), idx) =>
+            val sameNameChecks =
+              matched.zipWithIndex.drop(1).map { case ((m, _), idx) =>
                 if (m.keySet == expectedNames) typeValidationPass
                 else
                   typeValidationFail(
                     at / s"union[$idx]",
                     s"union branch binders differ: expected ${expectedNames.map(_.sourceCodeRepr).toList.sorted.mkString(", ")}, got ${m.keySet.map(_.sourceCodeRepr).toList.sorted.mkString(", ")}"
                   )
-            }
+              }
             // an alternative's names are checked against the others' too,
             // which is stricter than it has to be
             val mergedMaps = mergeAll(at, matched.map(Validated.validNec(_)))
@@ -1112,8 +1130,9 @@ object TypeValidator {
     def checkUnpacks(unpacks: List[Unpack]): TypeValidation[Unit] =
       unpacks.groupBy(_.name).toList.sortBy(_._1.name).traverse_ {
         case (name, group) =>
-          group.collectFirst { case u @ Unpack(_, HiddenType.ConstructorParam(_, _), _) =>
-            u
+          group.collectFirst {
+            case u @ Unpack(_, HiddenType.ConstructorParam(_, _), _) =>
+              u
           } match {
             case None =>
               // only existentials of the types matched, which inference can
@@ -1134,18 +1153,19 @@ object TypeValidator {
           }
       }
 
-    loop(scrutineeType, pat, path, Map.empty).andThen { case (bindings, unpacks) =>
-      checkUnpacks(unpacks).as(bindings)
+    loop(scrutineeType, pat, path, Map.empty).andThen {
+      case (bindings, unpacks) =>
+        checkUnpacks(unpacks).as(bindings)
     }
   }
 
   /** Check that the types in `te` connect.
     *
     * `packable0` are the type variables in scope that an enclosing Generic
-    * binds with `exists`, with no function between it and `te` whose type
-    * has them. A pattern can name a constructor's hidden type with one of
-    * them and let that type leave the match, since the Generic packs it
-    * again (see patternBindingTypes).
+    * binds with `exists`, with no function between it and `te` whose type has
+    * them. A pattern can name a constructor's hidden type with one of them and
+    * let that type leave the match, since the Generic packs it again (see
+    * patternBindingTypes).
     */
   private def validateTypeConnections[A](
       te: TypedExpr[A],
@@ -1158,7 +1178,14 @@ object TypeValidator {
       path: TypeValidation.Path
   )(using ApplicationTypeNames): TypeValidation[Unit] =
     validateTypeConnectionsStep(
-      te, locals, globals, env, loopStack, packable0, boundKinds, path
+      te,
+      locals,
+      globals,
+      env,
+      loopStack,
+      packable0,
+      boundKinds,
+      path
     ).value
 
   private def validateTypeConnectionsStep[A](
@@ -1344,7 +1371,7 @@ object TypeValidator {
                 fa.unshadowAvoiding(avoid, appNames.mentioned)
               case ex: Type.Exists =>
                 ex.unshadowAvoiding(avoid, appNames.mentioned)
-              case tpe             => tpe
+              case tpe => tpe
             }
             val (foralls, exists, rho) = Type.splitQuantifiers(quantUnshadowed)
             val nextKinds = accKinds ++ foralls.iterator ++ exists.iterator
@@ -1380,11 +1407,12 @@ object TypeValidator {
           }
 
         // here we check P1 (using the annotated type on `fn` first)
-        val appDecomposition0 = consumeArgs(fn.getType, args.length, Nil, Map.empty)
+        val appDecomposition0 =
+          consumeArgs(fn.getType, args.length, Nil, Map.empty)
         val appDecomposition =
           appDecomposition0 match {
             case right @ Right(_) => right
-            case Left(_) =>
+            case Left(_)          =>
               // here we check P1 fallback: prefer env/local/global fn type if needed
               fn match {
                 case TypedExpr.Local(name, _, _) =>
@@ -1422,22 +1450,30 @@ object TypeValidator {
         // as Eval walks a long application spine.
         val fnCheck = Eval.defer {
           validateTypeConnectionsStep(
-            fn, locals, globals, env, loopStack, packable,
-            inScopeKinds, path / "app" / "fn"
+            fn,
+            locals,
+            globals,
+            env,
+            loopStack,
+            packable,
+            inScopeKinds,
+            path / "app" / "fn"
           )
         }
         val childChecks = args.toList.zipWithIndex.foldLeft(fnCheck) {
           case (checks, (arg, idx)) =>
-            val argCheck = Eval.defer(validateTypeConnectionsStep(
-              arg,
-              locals,
-              globals,
-              env,
-              loopStack,
-              packable,
-              childKinds,
-              path / "app" / s"arg[$idx]"
-            ))
+            val argCheck = Eval.defer(
+              validateTypeConnectionsStep(
+                arg,
+                locals,
+                globals,
+                env,
+                loopStack,
+                packable,
+                childKinds,
+                path / "app" / s"arg[$idx]"
+              )
+            )
             (checks, argCheck).mapN(_ *> _)
         }
 
@@ -1448,7 +1484,9 @@ object TypeValidator {
             val gotArgs = args.toList
             // here we check P3 pre-solve: use result type to seed substitution S
             val solveVars =
-              appBoundKinds.filterNot { case (v, _) => inScopeKinds.contains(v) }
+              appBoundKinds.filterNot { case (v, _) =>
+                inScopeKinds.contains(v)
+              }
             val solveToVars =
               Type
                 .freeBoundTyVars(te.getType :: Nil)
@@ -1523,7 +1561,8 @@ object TypeValidator {
               }
             val expectedArgTypes =
               expectedArgTypes0.map(Type.substituteVar(_, solveSubMap))
-            val expectedResult = Type.substituteVar(expectedResult0, solveSubMap)
+            val expectedResult =
+              Type.substituteVar(expectedResult0, solveSubMap)
             val initialSolved: SolvedFreeBounds =
               solveSubMap
 
@@ -1532,9 +1571,11 @@ object TypeValidator {
               expectedArgTypes
                 .zip(gotArgs)
                 .zipWithIndex
-                .foldLeft(Validated.validNec(initialSolved): TypeValidation[
-                  SolvedFreeBounds
-                ]) { case (acc, ((expected, got), idx)) =>
+                .foldLeft(
+                  Validated.validNec(initialSolved): TypeValidation[
+                    SolvedFreeBounds
+                  ]
+                ) { case (acc, ((expected, got), idx)) =>
                   acc.andThen { solvedSoFar =>
                     typeFitsOrFail(
                       got.getType,
@@ -1716,7 +1757,11 @@ object TypeValidator {
         // type can have a packable one: inference lets a pattern's hidden type
         // leave the match as far as the Generic quantifyFree puts around it.
         lazy val namesInUse: Set[Type.Var.Bound] =
-          Type.freeBoundTyVars(te.getType :: Nil).iterator.filterNot(packable).toSet ++
+          Type
+            .freeBoundTyVars(te.getType :: Nil)
+            .iterator
+            .filterNot(packable)
+            .toSet ++
             Type.freeBoundTyVars(locals.valuesIterator.toList)
         val argCheck = validateTypeConnections(
           arg,
@@ -1729,127 +1774,39 @@ object TypeValidator {
           path / "match" / "arg"
         )
 
-        val branchChecks = branches.toList.zipWithIndex.map { case (branch, idx) =>
-          val branchPath = path / "match" / s"branch[$idx]"
-          val branchLocals = patternBindingTypes(
-            arg.getType,
-            branch.pattern,
-            env,
-            inScopeKinds,
-            namesInUse,
-            branchPath
-          )
-
-          // each branch's type has to fit the match's type
-          val branchResultTypeCheck =
-            typeFitsOrFail(
-              branch.expr.getType,
-              te.getType,
-              kindOf,
-              normalizeType,
+        val branchChecks = branches.toList.zipWithIndex.map {
+          case (branch, idx) =>
+            val branchPath = path / "match" / s"branch[$idx]"
+            val branchLocals = patternBindingTypes(
+              arg.getType,
+              branch.pattern,
+              env,
               inScopeKinds,
-              Map.empty,
-              Map.empty,
-              branchPath,
-              s"branch result type mismatch: expected ${te.getType.show}, got ${branch.expr.getType.show}"
-            ).void
+              namesInUse,
+              branchPath
+            )
 
-          branchLocals.andThen { localsFromPattern =>
-            val outerScope = locals ++ localsFromPattern
-            val branchCheck = branch.guardNode match {
-              case None =>
-                validateTypeConnections(
-                  branch.expr,
-                  outerScope,
-                  globals,
-                  env,
-                  loopStack,
-                  packable,
-                  inScopeKinds,
-                  branchPath / "body"
-                )
-              case Some(TypedExpr.BoolGuard(guard)) =>
-                val guardTypeCheck =
-                  if (guard.getType.sameAs(Type.BoolType)) typeValidationPass
-                  else
-                    typeValidationFail(
-                      branchPath / "guard",
-                      s"guard must be Bool, got ${guard.getType.show}"
-                    )
-                (
-                  guardTypeCheck ::
-                    validateTypeConnections(
-                      guard,
-                      outerScope,
-                      globals,
-                      env,
-                      loopStack,
-                      packable,
-                      inScopeKinds,
-                      branchPath / "guard"
-                    ) :: Nil
-                ).sequence_ *> validateTypeConnections(
-                  branch.expr,
-                  outerScope,
-                  globals,
-                  env,
-                  loopStack,
-                  packable,
-                  inScopeKinds,
-                  branchPath / "body"
-                )
-              case Some(TypedExpr.MatchGuard(argExpr, pattern, guardOpt)) =>
-                val guardPath = branchPath / "guard"
-                val argExprCheck = validateTypeConnections(
-                  argExpr,
-                  outerScope,
-                  globals,
-                  env,
-                  loopStack,
-                  packable,
-                  inScopeKinds,
-                  guardPath / "arg"
-                )
-                patternBindingTypes(
-                  argExpr.getType,
-                  pattern,
-                  env,
-                  inScopeKinds,
-                  namesInUse ++ Type.freeBoundTyVars(
-                    outerScope.valuesIterator.toList
-                  ),
-                  guardPath / "pattern"
-                ).andThen { localsFromGuard =>
-                  val innerScope = outerScope ++ localsFromGuard
-                  val innerGuardCheck =
-                    guardOpt.traverse_ { guard =>
-                      val guardTypeCheck =
-                        if (guard.getType.sameAs(Type.BoolType)) typeValidationPass
-                        else
-                          typeValidationFail(
-                            guardPath / "inner_guard",
-                            s"guard must be Bool, got ${guard.getType.show}"
-                          )
-                      (
-                        guardTypeCheck ::
-                          validateTypeConnections(
-                            guard,
-                            innerScope,
-                            globals,
-                            env,
-                            loopStack,
-                            packable,
-                            inScopeKinds,
-                            guardPath / "inner_guard"
-                          ) :: Nil
-                      ).sequence_
-                    }
-                  (
-                    argExprCheck ::
-                      innerGuardCheck :: Nil
-                  ).sequence_ *> validateTypeConnections(
+            // each branch's type has to fit the match's type
+            val branchResultTypeCheck =
+              typeFitsOrFail(
+                branch.expr.getType,
+                te.getType,
+                kindOf,
+                normalizeType,
+                inScopeKinds,
+                Map.empty,
+                Map.empty,
+                branchPath,
+                s"branch result type mismatch: expected ${te.getType.show}, got ${branch.expr.getType.show}"
+              ).void
+
+            branchLocals.andThen { localsFromPattern =>
+              val outerScope = locals ++ localsFromPattern
+              val branchCheck = branch.guardNode match {
+                case None =>
+                  validateTypeConnections(
                     branch.expr,
-                    innerScope,
+                    outerScope,
                     globals,
                     env,
                     loopStack,
@@ -1857,11 +1814,101 @@ object TypeValidator {
                     inScopeKinds,
                     branchPath / "body"
                   )
-                }
-            }
+                case Some(TypedExpr.BoolGuard(guard)) =>
+                  val guardTypeCheck =
+                    if (guard.getType.sameAs(Type.BoolType)) typeValidationPass
+                    else
+                      typeValidationFail(
+                        branchPath / "guard",
+                        s"guard must be Bool, got ${guard.getType.show}"
+                      )
+                  (
+                    guardTypeCheck ::
+                      validateTypeConnections(
+                        guard,
+                        outerScope,
+                        globals,
+                        env,
+                        loopStack,
+                        packable,
+                        inScopeKinds,
+                        branchPath / "guard"
+                      ) :: Nil
+                  ).sequence_ *> validateTypeConnections(
+                    branch.expr,
+                    outerScope,
+                    globals,
+                    env,
+                    loopStack,
+                    packable,
+                    inScopeKinds,
+                    branchPath / "body"
+                  )
+                case Some(TypedExpr.MatchGuard(argExpr, pattern, guardOpt)) =>
+                  val guardPath = branchPath / "guard"
+                  val argExprCheck = validateTypeConnections(
+                    argExpr,
+                    outerScope,
+                    globals,
+                    env,
+                    loopStack,
+                    packable,
+                    inScopeKinds,
+                    guardPath / "arg"
+                  )
+                  patternBindingTypes(
+                    argExpr.getType,
+                    pattern,
+                    env,
+                    inScopeKinds,
+                    namesInUse ++ Type.freeBoundTyVars(
+                      outerScope.valuesIterator.toList
+                    ),
+                    guardPath / "pattern"
+                  ).andThen { localsFromGuard =>
+                    val innerScope = outerScope ++ localsFromGuard
+                    val innerGuardCheck =
+                      guardOpt.traverse_ { guard =>
+                        val guardTypeCheck =
+                          if (guard.getType.sameAs(Type.BoolType))
+                            typeValidationPass
+                          else
+                            typeValidationFail(
+                              guardPath / "inner_guard",
+                              s"guard must be Bool, got ${guard.getType.show}"
+                            )
+                        (
+                          guardTypeCheck ::
+                            validateTypeConnections(
+                              guard,
+                              innerScope,
+                              globals,
+                              env,
+                              loopStack,
+                              packable,
+                              inScopeKinds,
+                              guardPath / "inner_guard"
+                            ) :: Nil
+                        ).sequence_
+                      }
+                    (
+                      argExprCheck ::
+                        innerGuardCheck :: Nil
+                    ).sequence_ *> validateTypeConnections(
+                      branch.expr,
+                      innerScope,
+                      globals,
+                      env,
+                      loopStack,
+                      packable,
+                      inScopeKinds,
+                      branchPath / "body"
+                    )
+                  }
+              }
 
-            (branchResultTypeCheck :: branchCheck :: Nil).sequence_
-          }
+              (branchResultTypeCheck :: branchCheck :: Nil).sequence_
+            }
         }
 
         (argCheck :: branchChecks).sequence_
@@ -1876,12 +1923,17 @@ object TypeValidator {
       globalValues: Map[(PackageName, Identifier), Type],
       stage: String
   ): TypeValidation[Unit] = {
-    val localNames = lets.iterator.map { case (n, _, te) => (n, te.getType) }.toMap
+    val localNames = lets.iterator.map { case (n, _, te) =>
+      (n, te.getType)
+    }.toMap
     lazy val bindingNames =
-      Type.freeBoundTyVars((localNames.valuesIterator ++ globalValues.valuesIterator).toList)
+      Type.freeBoundTyVars(
+        (localNames.valuesIterator ++ globalValues.valuesIterator).toList
+      )
 
     lets.map { case (name, _, te) =>
-      given ApplicationTypeNames = new ApplicationTypeNames(te.allBound.toSet ++ bindingNames)
+      given ApplicationTypeNames =
+        new ApplicationTypeNames(te.allBound.toSet ++ bindingNames)
       val path = Chain.one(stage) / pack.asString / name.sourceCodeRepr
       (
         validateTypedExprInvariants(te, path) ::
@@ -1948,7 +2000,9 @@ object TypeValidator {
 
     given ApplicationTypeNames = new ApplicationTypeNames(
       te.allBound.toSet ++ Type.freeBoundTyVars(
-        names.valuesIterator.toList ::: globalValuesFromTypeEnv(env).valuesIterator.toList
+        names.valuesIterator.toList ::: globalValuesFromTypeEnv(
+          env
+        ).valuesIterator.toList
       )
     )
     val path = Chain.one("typed-expr")
@@ -2018,10 +2072,19 @@ object TypeValidator {
       ]
   ): Program[TypeEnv[Kind.Arg], TypedExpr[Declaration], List[Statement]] = {
     val unoptGlobals =
-      globalValuesFromTypeEnv(fullTypeEnv) ++ letGlobalValues(pack, unoptimized.lets)
+      globalValuesFromTypeEnv(fullTypeEnv) ++ letGlobalValues(
+        pack,
+        unoptimized.lets
+      )
     assertTypeValidationResult(
       "unoptimized",
-      validateLetList(pack, unoptimized.lets, fullTypeEnv, unoptGlobals, "unoptimized")
+      validateLetList(
+        pack,
+        unoptimized.lets,
+        fullTypeEnv,
+        unoptGlobals,
+        "unoptimized"
+      )
     )
 
     val loweredLets = TypedExprLoopRecurLowering.lowerAll(unoptimized.lets)
@@ -2041,7 +2104,10 @@ object TypeValidator {
     val normalizedLets =
       TypedExprNormalization.normalizeAll(pack, loweredLets, fullTypeEnv)
     val normalizedGlobals =
-      globalValuesFromTypeEnv(fullTypeEnv) ++ letGlobalValues(pack, normalizedLets)
+      globalValuesFromTypeEnv(fullTypeEnv) ++ letGlobalValues(
+        pack,
+        normalizedLets
+      )
     assertTypeValidationResult(
       "typed expr normalization",
       validateLetList(
