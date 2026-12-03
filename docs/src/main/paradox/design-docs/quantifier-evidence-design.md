@@ -1,6 +1,8 @@
 # Quantifier Evidence on `TypedExpr.Annotation`
 
 ## Status
+Superseded. Inference now records a `SubtypeProof` on each `TypedExpr.Annotation`, a derivation that `TypeValidator` replays, and `QuantifierEvidence` has been removed. A proof stays in memory: a package stores only the type an annotation widens to, and `TypeValidator` finds the proof again for a tree read from one. The protobuf field remains so that older packages still parse. The rest of this document is kept as a record of the earlier design.
+
 This document records the current converged direction after exploring multiple alternatives (new `Instantiate` node, DB-index-only approaches, stricter quantifier ordering).
 
 ### Final direction in this document

@@ -639,7 +639,12 @@ object ProtoConverter {
       case Declaration.MatchKind.Loop  => proto.MatchKind.Loop
     }
 
-  def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
+  /** A package stores the type an annotation widens to and never the proof
+    * that it may. Only TypeValidator wants the proof, and it can find one
+    * again from the two types, so a tree that has been written and read has
+    * every annotation's evidence unrecorded.
+    */
+  private[bosatsu] def buildExprs(exprs: Seq[proto.TypedExpr]): DTab[Array[TypedExpr[Region]]] =
     ReaderT[Try, DecodeState, Array[TypedExpr[Region]]] { ds =>
       def expressionFromProto(
           ex: proto.TypedExpr,
@@ -661,41 +666,6 @@ object ProtoConverter {
 
         def exprRegion: Try[Region] =
           regionFromProto(ex.region)
-
-        def solvedFromProto(
-            solved: Seq[proto.QuantifierSolution]
-        ): Try[SortedMap[Type.Var.Bound, (Kind, Type)]] =
-          solved.toList
-            .traverse { qs =>
-              (str(qs.varName), kindFromProto(qs.kind), typeOf(qs.typeOf))
-                .mapN { (nm, k, tpe) =>
-                  (Type.Var.Bound(nm), (k, tpe))
-                }
-            }
-            .map(s => SortedMap.from(s))
-
-        def quantifierEvidenceFromProto(
-            qev: Option[proto.QuantifierEvidence]
-        ): Try[Option[TypedExpr.QuantifierEvidence]] =
-          qev match {
-            case None => Success(None)
-            case Some(proto.QuantifierEvidence(src, dst, fs, exs, _)) =>
-              (
-                typeOf(src),
-                typeOf(dst),
-                solvedFromProto(fs),
-                solvedFromProto(exs)
-              ).mapN { (sourceAtSolve, targetAtSolve, forallSolved, existsHidden) =>
-                Some(
-                  TypedExpr.QuantifierEvidence(
-                    sourceAtSolve = sourceAtSolve,
-                    targetAtSolve = targetAtSolve,
-                    forallSolved = forallSolved,
-                    existsHidden = existsHidden
-                  )
-                )
-              }
-          }
 
         ex.value match {
           case Value.Empty => Failure(new Exception("invalid empty TypedExpr"))
@@ -721,11 +691,8 @@ object ProtoConverter {
                 }
               }
           case Value.AnnotationExpr(ann) =>
-            (
-              exprOf(ann.expr),
-              typeOf(ann.typeOf),
-              quantifierEvidenceFromProto(ann.quantifierEvidence)
-            ).mapN(TypedExpr.Annotation(_, _, _))
+            (exprOf(ann.expr), typeOf(ann.typeOf))
+              .mapN(TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded))
           case Value.LambdaExpr(proto.LambdaExpr(varsName, varsTpe, expr, _)) =>
             (
               varsName.traverse(bindable(_)),
@@ -1189,34 +1156,6 @@ object ProtoConverter {
       proto.VarKind(id, Some(kindToProto(k)))
     }
 
-  private def quantifierSolutionToProto(
-      solved: (Type.Var.Bound, (Kind, Type))
-  ): Tab[proto.QuantifierSolution] = {
-    val (v, (k, tpe)) = solved
-    getId(v.name)
-      .product(typeToProto(tpe))
-      .map { case (varName, typeOf) =>
-        proto.QuantifierSolution(varName, Some(kindToProto(k)), typeOf)
-      }
-  }
-
-  private def quantifierEvidenceToProto(
-      qev: TypedExpr.QuantifierEvidence
-  ): Tab[proto.QuantifierEvidence] =
-    (
-      typeToProto(qev.sourceAtSolve),
-      typeToProto(qev.targetAtSolve),
-      qev.forallSolved.toList.traverse(quantifierSolutionToProto),
-      qev.existsHidden.toList.traverse(quantifierSolutionToProto)
-    ).mapN { (sourceType, targetType, forallSolved, existsHidden) =>
-      proto.QuantifierEvidence(
-        sourceType = sourceType,
-        targetType = targetType,
-        forallSolved = forallSolved,
-        existsHidden = existsHidden
-      )
-    }
-
   def typedExprToProto[A: HasRegion](te: TypedExpr[A]): Tab[Int] =
     ProtoState
       .get
@@ -1252,23 +1191,16 @@ object ProtoConverter {
               }
               (fas, exs, recurse(exprA))
                 .flatMapN { (fas, exs, exid) =>
-                  val ex = proto.GenericExpr(forAlls = fas, exists = exs, exid)
+                  val ex = proto.GenericExpr(forAlls = fas, exists = exs, expr = exid)
                   writeTypedExpr(g, proto.TypedExpr.Value.GenericExpr(ex))
                 }
-            case a @ Annotation(term, tpe, qev) =>
+            case a @ Annotation(term, tpe, _) =>
+              // the evidence is not written (see buildExprs)
               val termA: TypedExpr[A] = term
-              (
-                recurse(termA),
-                typeToProto(tpe),
-                qev.traverse(quantifierEvidenceToProto)
-              ).flatMapN { (term, tpe, qevp) =>
-                  val ex = proto.AnnotationExpr(
-                    expr = term,
-                    typeOf = tpe,
-                    quantifierEvidence = qevp
-                  )
-                  writeTypedExpr(a, proto.TypedExpr.Value.AnnotationExpr(ex))
-                }
+              (recurse(termA), typeToProto(tpe)).flatMapN { (term, tpe) =>
+                val ex = proto.AnnotationExpr(expr = term, typeOf = tpe, quantifierEvidence = None)
+                writeTypedExpr(a, proto.TypedExpr.Value.AnnotationExpr(ex))
+              }
             case al @ AnnotatedLambda(args, res, _) =>
               args.toList
                 .traverse { case (n, tpe) =>

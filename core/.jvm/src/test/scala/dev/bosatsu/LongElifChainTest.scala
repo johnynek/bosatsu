@@ -49,7 +49,10 @@ class LongElifChainTest extends FunSuite {
       // Normalization folds each elif guard into a match nested in the last
       // branch of the match before.
       program.lets match {
-        case (_, _, TypedExpr.AnnotatedLambda(args, body, _)) :: Nil =>
+        case (_, _, fn @ TypedExpr.AnnotatedLambda(args, body, _)) :: Nil =>
+          val checked = TypeValidator.validateTypes(fn, Map.empty, PackageMap.predefCompiled.types,
+            TypeValidator.Evidence.Recorded)
+          assert(checked.isValid, TypeValidator.validationFailureMessage("long-elif", checked).getOrElse(""))
           val (literals, innermost) = chain(body, Nil)
           assertEquals(literals, (0 until size).toList)
           assertEquals(intLit(innermost), -1)

@@ -647,6 +647,36 @@ class TypeTest extends munit.ScalaCheckSuite {
     )
   }
 
+  test("covariantForall finds the first nested forall and liftForall avoids capture") {
+    val kindOf = Type.kindOfOption(tc => Type.builtInKinds.get(tc.tpe.toDefined))
+    val source = parse("((forall b. b) -> a, (forall a. a, forall c. c))")
+    val path = NonEmptyList.of(1, 0)
+    assertEquals(Type.covariantForall(source, kindOf, identity), Some(path))
+    val expected = parse("forall x. ((forall b. b) -> a, (x, forall c. c))")
+    assert(Type.liftForall(source, path, kindOf, identity).exists(_.sameAs(expected)))
+  }
+
+  test("a forall path must end at a nested binder and use only covariant arguments") {
+    val kindOf = Type.kindOfOption(tc => Type.builtInKinds.get(tc.tpe.toDefined))
+    val first = NonEmptyList.one(0)
+    val blocked = List(
+      parse("forall a. a -> a"),
+      parse("(forall a. a) -> b"),
+      parse("Bosatsu/Predef::Dict[forall a. a, b]"),
+      parse("exists b. (forall a. a, b)")
+    )
+    blocked.foreach { t =>
+      assertEquals(Type.covariantForall(t, kindOf, identity), None, t.show)
+      assertEquals(Type.liftForall(t, first, kindOf, identity), None, t.show)
+    }
+    val nested = parse("(b, forall a. a)")
+    assertEquals(Type.liftForall(nested, first, kindOf, identity), None)
+    assertEquals(Type.liftForall(nested, NonEmptyList.one(2), kindOf, identity), None)
+    assertEquals(Type.liftForall(nested, NonEmptyList.of(1, 0), kindOf, identity), None)
+    assertEquals(Type.covariantForall(nested, _ => None, identity), None)
+    assertEquals(Type.liftForall(nested, NonEmptyList.one(1), _ => None, identity), None)
+  }
+
   test("hoistForAllCovariant hoists only unique covariant binders") {
     val a = Type.Var.Bound("a")
     val kindOfFn: Type => Option[Kind] = {
@@ -884,6 +914,69 @@ class TypeTest extends munit.ScalaCheckSuite {
     assert(co(Type.Fun(Type.exists(List(a -> Kind.Type), ta), Type.IntType)))
     // other variables don't matter
     assert(co(Type.Fun(Type.TyVar(b), ta)))
+  }
+
+  test("occurrenceVariance combines the variances of every occurrence") {
+    val a = Type.Var.Bound("a")
+    val kindOfFn: Type => Option[Kind] = {
+      case tc: Type.TyConst if Type.FnType.unapply(tc).exists(_._2 == 1) =>
+        Some(Kind(Kind.Type.contra, Kind.Type.co))
+      case Type.ListType => Some(Kind(Kind.Type.co))
+      case _             => None
+    }
+    def at(t: Type): Variance = Type.occurrenceVariance(a, t, kindOfFn)
+    val ta = Type.TyVar(a)
+
+    assertEquals(at(ta), Variance.co)
+    assertEquals(at(Type.apply1(Type.ListType, ta)), Variance.co)
+    assertEquals(at(Type.Fun(ta, Type.IntType)), Variance.contra)
+    // a result that takes it is still contravariant in it
+    assertEquals(at(Type.Fun(Type.IntType, Type.Fun(ta, Type.IntType))), Variance.contra)
+    assertEquals(at(Type.Fun(Type.Fun(ta, Type.IntType), Type.IntType)), Variance.co)
+    // both ways, or under a head with an unknown kind
+    assertEquals(at(Type.Fun(ta, ta)), Variance.in)
+    assertEquals(at(Type.apply1(Type.OptionType, ta)), Variance.in)
+    // not at all, or only under a binder of the same name
+    assertEquals(at(Type.IntType), Variance.phantom)
+    assertEquals(at(Type.Fun(Type.exists(List(a -> Kind.Type), ta), Type.IntType)), Variance.phantom)
+    assertEquals(at(Type.Fun(Type.forAll(List(a -> Kind.Type), ta), Type.IntType)), Variance.phantom)
+    // occursOnlyCovariantly is the covariant and phantom cases
+    forAll(NTypeGen.genDepth03) { t =>
+      val covariant = at(t) == Variance.co || at(t) == Variance.phantom
+      assertEquals(Type.occursOnlyCovariantly(a, t, kindOfFn), covariant)
+    }
+  }
+
+  test("usedQuantifiers keeps the binders the body can see") {
+    val List(a, b, c) = List("a", "b", "c").map(Type.Var.Bound(_))
+    def tv(v: Type.Var.Bound): Type = Type.TyVar(v)
+    val k: Kind = Kind.Type
+    type Binders = List[(Type.Var.Bound, Kind)]
+    def used(t: Type): (Binders, Binders, Type) = Type.usedQuantifiers(t)
+    def expect(fs: Binders, es: Binders, body: Type): (Binders, Binders, Type) = (fs, es, body)
+
+    // forall a, b. exists c. List[b]
+    val onlyB = Type.forAll(List(a -> k, b -> k), Type.exists(List(c -> k), Type.apply1(Type.ListType, tv(b))))
+    assertEquals(used(onlyB), expect(List(b -> k), Nil, Type.apply1(Type.ListType, tv(b))))
+
+    // forall a. exists a. a: the existential is the one the body means
+    val shadow = Type.forAll(List(a -> k), Type.exists(List(a -> k), tv(a)))
+    assertEquals(used(shadow), expect(Nil, List(a -> k), tv(a)))
+
+    // every used binder is kept, in order
+    val both = Type.forAll(List(a -> k, b -> k), Type.exists(List(c -> k), Type.Fun(tv(a), Type.Fun(tv(b), tv(c)))))
+    assertEquals(used(both)._1, List(a -> k, b -> k))
+    assertEquals(used(both)._2, List(c -> k))
+
+    // no quantifier, nothing to keep
+    assertEquals(used(Type.IntType), expect(Nil, Nil, Type.IntType))
+
+    forAll(NTypeGen.genDepth03) { t =>
+      val (fs, es, body) = Type.usedQuantifiers(t)
+      val free = Type.freeBoundTyVars(body :: Nil).toSet
+      assert((fs ::: es).forall { case (n, _) => free(n) }, t.toString)
+      assertEquals((body: Type), (Type.splitQuantifiers(t)._3: Type))
+    }
   }
 
   test("hoistQuantifiersCovariantDeep is idempotent") {
@@ -2740,11 +2833,11 @@ class TypeTest extends munit.ScalaCheckSuite {
       case t if t == Type.IntType => Type.StrType
       case t                      => t
     }
-    val after = Type.rewriteDeep(head)(before)
+    val after = Type.rewriteDeep(head, preserveQuantifierOrder = false)(before)
     val expected =
       Type.Exists(vars, Type.TyApply(Type.TyApply(Type.DictType, Type.TyVar(a)), Type.StrType))
     assert(after.sameAs(expected), s"$after is not $expected")
     // nothing to rewrite keeps the same instance
-    assert(Type.rewriteDeep(head)(expected) eq expected)
+    assert(Type.rewriteDeep(head, preserveQuantifierOrder = false)(expected) eq expected)
   }
 }

@@ -82,7 +82,13 @@ class TypeEnv[+A] private (
     */
   def expandAliasesDeep(t: Type): Type =
     if (typeAliases.isEmpty) t
-    else Type.rewriteDeep(expandAliasHead)(t)
+    else Type.rewriteDeep(expandAliasHead, preserveQuantifierOrder = false)(t)
+
+  @annotation.tailrec
+  final def normalizeAliasHead(t: Type): Type = {
+    val head = expandAliasHead(t)
+    if (head == t) t else normalizeAliasHead(head)
+  }
 
   // `t` itself (the same reference) unless its head is an alias with all its
   // arguments, which `rewriteDeep` relies on.

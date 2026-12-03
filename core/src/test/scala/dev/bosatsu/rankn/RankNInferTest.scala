@@ -49,9 +49,18 @@ class RankNInferTest extends munit.FunSuite with ParTest {
       .runFully(Map.empty, Map.empty, Type.builtInKinds)
   }
 
+  private def assertReplayableSubtype(left: Type, right: Type): Unit = {
+    val proof = Infer.subtypeProof(left, right, Map.empty, emptyRegion, emptyRegion)
+      .runFully(Map.empty, Map.empty, Type.builtInKinds)
+      .fold(error => fail(s"failed to derive ${left.show} <: ${right.show}: $error"), identity)
+    assertEquals(proof.validate(TypeEnv.empty, left, right, Map.empty), Right(()))
+  }
+
   def assertTypesUnify(left: String, right: String) = {
     val res = runUnify(left, right)
     assert(res.isRight, s"$left does not unify with $right\n\n$res")
+    assertReplayableSubtype(typeFrom(left), typeFrom(right))
+    assertReplayableSubtype(typeFrom(right), typeFrom(left))
   }
 
   // Test that left is strictly smaller (not equal to right)
@@ -63,6 +72,7 @@ class RankNInferTest extends munit.FunSuite with ParTest {
       .substitutionCheck(t1, t2, emptyRegion, emptyRegion)
       .runFully(Map.empty, Map.empty, Type.builtInKinds)
     assert(res1.isRight, s"$left is not :<: $right\n\n$res1")
+    assertReplayableSubtype(t1, t2)
 
     val res2 = Infer
       .substitutionCheck(t2, t1, emptyRegion, emptyRegion)
@@ -2532,6 +2542,30 @@ enum Option:
 struct Unit
 """
 
+  test("a lambda checked against an existential packs the witness of every call") {
+    // The inner lambda gets the existential in its result, where each call
+    // could hide another type. Its one witness for the checked type is the
+    // closed type that holds any of them, and inference proves that where
+    // it builds the annotation.
+    checkEnvExpr(
+      existsRootPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1))
+"""
+    ) { (env, lets) =>
+      val term = lets.last._3
+      assert(TypedExpr.existsIn(term) {
+        case TypedExpr.Annotation(
+              lam: TypedExpr.AnnotatedLambda[?],
+              target: Type.Exists,
+              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+            ) =>
+          ws.toList == List(Type.top) &&
+            proof.validate(env, lam.getType, target, Map.empty).isRight
+        case _ => false
+      }, term.reprString)
+    }
+  }
+
   test("a term checked against an existential chooses its witness") {
     // Weak prenex form stops at an existential, so a lambda body can be
     // checked against one that has a forall under it. An application there
@@ -2963,7 +2997,7 @@ def coerce(v: c) -> d:
 
   test("a hidden type under a forall can be used one instantiation at a time") {
     // a hidden type that doesn't depend on the skolem can leave its scope
-    parseProgram(
+    checkEnvExpr(
       """#
 struct Pair[a, b](fst: a, snd: b)
 hidden2: exists b. (b, b -> Int) = (1, x -> x.add(1))
@@ -2971,9 +3005,23 @@ def use(p: forall r. Pair[r -> r, (b, b -> Int)]) -> Int:
   Pair(_, (x, f)) = p
   f(x)
 main = use(Pair(x -> x, hidden2))
-""",
-      "Int"
-    )
+"""
+    ) { (env, lets) =>
+      val term = lets.last._3
+      assertEquals(term.getType, Type.IntType)
+      assert(TypedExpr.existsIn(term) {
+        case TypedExpr.Let(_, TypedExpr.Global(_, Identifier.Name("hidden2"), _, _),
+              TypedExpr.Generic(TypedExpr.Quantification.Exists(_), body), RecursionKind.NonRecursive, _) => body.getType.sameAs(Type.IntType)
+        case _ => false
+      }, term.reprString)
+      val globals = lets.iterator.map { case (name, _, expr) =>
+        val ref: TypedExpr.Name[Declaration] =
+          TypedExpr.Global(testPackage, name, expr.getType, expr.tag)
+        ref -> expr.getType
+      }.toMap
+      val validated = TestUtils.validateTypes(term, globals, env)
+      assert(validated.isValid, validated.toString)
+    }
     // a parameter that lets each r hide its own type
     parseProgram(
       isoPrelude + """
@@ -3136,6 +3184,236 @@ def g(i: Int) -> (Int, String):
 main = g(1)
 """,
       "(Int, String)"
+    )
+  }
+
+  test("inferred annotations carry nested subtype judgments") {
+    checkEnvExpr(
+      """external source: List[(exists a. a) -> Int]
+        |
+        |result: List[Int -> Int] = source
+        |""".stripMargin
+    ) { (env, lets) =>
+      lets.last._3 match {
+        case TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence.Proved(proof)) =>
+          assertEquals(proof.validate(env, term.getType, tpe, Map.empty), Right(()))
+        case other =>
+          fail(s"expected a certified annotation, got ${other.reprString}")
+      }
+    }
+  }
+
+  test("updating a generic record keeps type binders on its copied fields") {
+    parseProgram(
+      """struct Step[a](title: String, payload: Option[a] = None)
+        |base = Step { title: "base" }
+        |result = Step { title: "changed", ..base }
+        |""".stripMargin,
+      "Step[forall a. a]"
+    )
+  }
+
+  test("constructor patterns check aliases at the root and below an existential") {
+    List("(Int, Int -> Int)", "exists a. (a, a -> Int)").foreach { target =>
+      parseProgram(
+        s"""type P = $target
+           |(p: P) = (1, x -> x)
+           |main = match p:
+           |  case (v, f): f(v)
+           |""".stripMargin, "Int"
+      )
+    }
+    parseProgram(
+      """struct Box[a](v: a)
+        |struct Iso[r, b](to: r -> b, from: b -> r)
+        |def get(b: Box[a]) -> a:
+        |  match b:
+        |    case Box(v): v
+        |type G[a] = forall b. exists c. (a, a -> Int, Iso[b, c])
+        |(x: exists a. G[a]) = (41, n -> n.add(1), Iso(Box, get))
+        |main = match x:
+        |  case (n, f, _): f(n)
+        |""".stripMargin, "Int"
+    )
+  }
+
+  test("a let shares its existential witness across separate uses") {
+    val prelude = """external pair: exists a. (a, a -> Int)
+        |external def fst[a, b](p: (a, b)) -> a
+        |external def snd[a, b](p: (a, b)) -> b
+        |""".stripMargin
+    parseProgram(prelude + """result = (
+        |  p = pair
+        |  snd(p)(fst(p)))
+        |""".stripMargin, "Int")
+    parseProgram(prelude + """result = (
+        |  p = pair
+        |  p)
+        |""".stripMargin, "exists a. (a, a -> Int)")
+    parseProgram(prelude + """external def consume[t](p: (t, t -> Int)) -> Int
+        |result = consume((
+        |  p = pair
+        |  p))
+        |""".stripMargin, "Int")
+    parseProgramIllTyped(prelude + """external other: exists a. (a, a -> Int)
+        |result = (
+        |  p = pair
+        |  q = other
+        |  snd(p)(fst(q)))
+        |""".stripMargin)
+  }
+
+  test("two opened arguments scope their consumer with distinct generic and let binders") {
+    checkEnvExpr(
+      """external left: exists a. (a, a -> Int)
+        |external right: exists a. (a, a -> Int)
+        |external def use[a, b](x: (a, a -> Int), y: (b, b -> Int)) -> Int
+        |result = use(left, right)
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      val binders = List.newBuilder[Type.Var.Bound]
+      term.traverseUp[cats.Id] { node =>
+        node match {
+          case TypedExpr.Let(_, _, TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
+                RecursionKind.NonRecursive, _) =>
+            binders ++= vars.toList.map(_._1)
+          case _ => ()
+        }
+        node
+      }: Unit
+      val opened = binders.result()
+      assertEquals(opened.length, 2, term.reprString)
+      assertEquals(opened.distinct.length, 2)
+      assertEquals(term.getType, Type.IntType)
+      val validated = TestUtils.validateTypes(term, Map.empty, env)
+      assert(validated.isValid, validated.toString)
+      val normalized = TypedExprNormalization.normalize(term).getOrElse(term)
+      val checked = TestUtils.validateTypes(normalized, Map.empty, env)
+      assert(checked.isValid, checked.toString)
+    }
+  }
+
+  test("opening a later operand keeps strict computations in order") {
+    checkEnvExpr(
+      """external def first(i: Int) -> Int
+        |external def make(i: Int) -> exists a. (a, a -> Int)
+        |external def use[t](i: Int, p: (t, t -> Int)) -> Int
+        |result = use(first(1), make(2))
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      def producers(expr: TypedExpr[Declaration]): List[String] = expr match {
+        case TypedExpr.Let(_, rhs, body, RecursionKind.NonRecursive, _) =>
+          val name = List("first", "make").filter { n =>
+            TypedExpr.existsIn(rhs) {
+              case TypedExpr.Global(_, Identifier.Name(fn), _, _) => n == fn
+              case _ => false
+            }
+          }
+          name ::: producers(body)
+        case TypedExpr.Generic(_, body) => producers(body)
+        case _ => Nil
+      }
+      val normalized = TypedExprNormalization.normalize(term).getOrElse(term)
+      List(term, normalized).foreach { tree =>
+        assertEquals(producers(tree), List("first", "make"), tree.reprString)
+        val checked = TestUtils.validateTypes(tree, Map.empty, env)
+        assert(checked.isValid, checked.toString)
+      }
+    }
+  }
+
+  test("an annotation can open a quantified value and repack the witness") {
+    checkEnvExpr(
+      """external value: exists a. (a, a -> Int)
+        |external def consume(x: exists b. (b, b -> exists c. c)) -> Int
+        |
+        |result = consume(value)
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      term match {
+        case TypedExpr.App(
+              _,
+              NonEmptyList(TypedExpr.Annotation(
+                inner,
+                target,
+                TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsLeft(_, _))
+              ), Nil),
+              _,
+              _
+            ) =>
+          assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
+        case other =>
+          fail(s"expected a scoped opening proof, got ${other.reprString}")
+      }
+    }
+  }
+
+  test("a pack keeps a single witness outside a nested forall") {
+    checkEnvExpr(
+      """enum Box: Hide(value: a)
+        |
+        |packed: exists a. Box[forall b. b -> a] = Hide(_ -> 1)
+        |""".stripMargin
+    ) { (env, lets) =>
+      lets.last._3 match {
+        case TypedExpr.Annotation(
+              inner,
+              target,
+              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+            ) =>
+          assertEquals(ws, NonEmptyList.one(Type.IntType: Type))
+          assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
+        case other =>
+          fail(s"expected a uniform witness, got ${other.reprString}")
+      }
+    }
+  }
+
+  test("inferred annotations retain the subtype proofs for separate branch witnesses") {
+    checkEnvExpr(
+      """enum Flag: Yes, No
+        |
+        |def pack(flag: Flag) -> exists a. a:
+        |  match flag:
+        |    case Yes: 1
+        |    case No: "s"
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      val witnesses = List.newBuilder[Type]
+      term.traverseUp[cats.Id] { node =>
+        node match {
+          case TypedExpr.Annotation(
+                _,
+                _,
+                TypedExpr.SubtypeEvidence.Proved(SubtypeProof.Derivation.ExistsRight(ws, _))
+              ) =>
+            witnesses ++= ws.toList.filter(t => Type.freeTyVars(t :: Nil).isEmpty)
+          case _ => ()
+        }
+        node
+      }: Unit
+      assertEquals(witnesses.result().toSet, Set(Type.IntType: Type, Type.StrType: Type), term.reprString)
+      val validation = TestUtils.validateTypes(term, Map.empty, env)
+      assert(validation.isValid, validation.toString)
+    }
+  }
+
+  test("separately packed match branches preserve the result alias") {
+    parseProgram(
+      """#
+enum Flag: Yes, No
+type Hidden = exists a. a
+
+def pack(flag: Flag) -> Hidden:
+  match flag:
+    case Yes: 1
+    case No: "s"
+""",
+      "Flag -> Hidden"
     )
   }
 
@@ -5453,14 +5731,13 @@ def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
     // Checked against an existential type, the application is checked as a
     // sigma type and comes back to the quick look with the existential
     // opened, where it falls back to the general path, as without a quick
-    // look. The general path's typed tree for these fails TypeValidator, as
-    // apply_to(ef, p) did before quick looks (see #2575), so this only
-    // checks inference, which is what compiling a package does.
+    // look. Check the certificates produced by that path as well.
+    val pair = "exists c. (c -> Int, c -> Int)"
     List(
-      "main = (both(ef, (x -> x)(fp)): exists c. (c -> Int, c -> Int))",
-      "f: Unit -> exists c. (c -> Int, c -> Int) = _ -> both(ef, (x -> x)(fp))"
-    ).foreach { stmt =>
-      checkEnvExpr(prelude + stmt + "\n")((_, lets) => assert(lets.nonEmpty))
+      s"main = (both(ef, (x -> x)(fp)): $pair)" -> pair,
+      s"f: Unit -> $pair = _ -> both(ef, (x -> x)(fp))" -> s"() -> $pair"
+    ).foreach { case (stmt, result) =>
+      parseProgram(prelude + stmt + "\n", result)
     }
   }
 

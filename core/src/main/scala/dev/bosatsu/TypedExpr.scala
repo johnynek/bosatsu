@@ -1,12 +1,12 @@
 package dev.bosatsu
 
-import cats.{Applicative, Eq, Eval, Id, Monad, Order, Traverse}
+import cats.{Applicative, Eq, Eval, Hash, Id, Monad, Order, Traverse}
 import cats.arrow.FunctionK
 import cats.data.{NonEmptyList, State}
 import cats.implicits._
-import dev.bosatsu.rankn.Type
+import dev.bosatsu.rankn.{SubtypeProof, Type}
 import org.typelevel.paiges.{Doc, Document}
-import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.immutable.SortedSet
 import scala.util.hashing.MurmurHash3
 
 import Declaration.MatchKind
@@ -385,43 +385,6 @@ object TypedExpr {
       ): Boolean =
         Order[Pattern[(PackageName, Constructor), Type]].eqv(left, right)
 
-      private def eqBoundVar(
-          left: Type.Var.Bound,
-          right: Type.Var.Bound
-      ): Boolean =
-        Order[Type.Var.Bound].eqv(left, right)
-
-      private def eqKind(left: Kind, right: Kind): Boolean =
-        Eq[Kind].eqv(left, right)
-
-      private def eqSolvedMap(
-          left: SortedMap[Type.Var.Bound, (Kind, Type)],
-          right: SortedMap[Type.Var.Bound, (Kind, Type)]
-      ): Boolean =
-        (left.size == right.size) && left.iterator.zip(right.iterator).forall {
-          case ((lb, (lk, lt)), (rb, (rk, rt))) =>
-            eqBoundVar(lb, rb) && eqKind(lk, rk) && eqType(lt, rt)
-        }
-
-      private def eqQuantifierEvidence(
-          left: QuantifierEvidence,
-          right: QuantifierEvidence
-      ): Boolean =
-        eqType(left.sourceAtSolve, right.sourceAtSolve) &&
-          eqType(left.targetAtSolve, right.targetAtSolve) &&
-          eqSolvedMap(left.forallSolved, right.forallSolved) &&
-          eqSolvedMap(left.existsHidden, right.existsHidden)
-
-      private def eqQuantifierEvidenceOpt(
-          left: Option[QuantifierEvidence],
-          right: Option[QuantifierEvidence]
-      ): Boolean =
-        (left, right) match {
-          case (Some(l), Some(r)) => eqQuantifierEvidence(l, r)
-          case (None, None)       => true
-          case _                  => false
-        }
-
       private def eqNel[B](
           left: NonEmptyList[B],
           right: NonEmptyList[B]
@@ -513,7 +476,7 @@ object TypedExpr {
             eqQuant(lq, rq) && loop(li, ri)
           case (Annotation(lt, lc, le), Annotation(rt, rc, re)) =>
             eqType(lc, rc) &&
-            eqQuantifierEvidenceOpt(le, re) &&
+            Hash[SubtypeEvidence].eqv(le, re) &&
             loop(lt, rt)
           case (
                 AnnotatedLambda(largs, lexpr, ltag),
@@ -687,49 +650,55 @@ object TypedExpr {
 
   sealed abstract class Name[+A] extends TypedExpr[A] with Product
 
-  case class QuantifierEvidence(
-      sourceAtSolve: Type,
-      targetAtSolve: Type,
-      forallSolved: SortedMap[Type.Var.Bound, (Kind, Type)],
-      existsHidden: SortedMap[Type.Var.Bound, (Kind, Type)]
-  ) {
-    import QuantifierEvidence.sortedMapTraverse
+  /** What an Annotation knows about why the type of its term is a subtype
+    * of the type it widens to.
+    *
+    * Inference records the proof it found, and TypeValidator replays it. A
+    * proof stays in memory: no file stores one, so a tree that has been
+    * written and read has Unrecorded evidence. Finding the proof again takes
+    * a search, which only TypeValidator needs, so nothing else pays for it.
+    */
+  sealed abstract class SubtypeEvidence derives CanEqual {
+    def proofOption: Option[SubtypeProof] =
+      this match {
+        case SubtypeEvidence.Proved(proof) => Some(proof)
+        case SubtypeEvidence.Unrecorded    => None
+      }
 
-    private def mapSolved(
-        solved: SortedMap[Type.Var.Bound, (Kind, Type)]
-    )(fn: Type => Type): SortedMap[Type.Var.Bound, (Kind, Type)] =
-      SortedMap.from(
-        solved.iterator
-          .map { case (b, (k, t)) => (b, (k, fn(t))) }
-      )
+    def mapProof(fn: SubtypeProof => SubtypeProof): SubtypeEvidence =
+      this match {
+        case SubtypeEvidence.Proved(proof) => SubtypeEvidence.Proved(fn(proof))
+        case SubtypeEvidence.Unrecorded    => this
+      }
 
-    private def traverseSolved[F[_]: Applicative](
-        solved: SortedMap[Type.Var.Bound, (Kind, Type)]
-    )(fn: Type => F[Type]): F[SortedMap[Type.Var.Bound, (Kind, Type)]] =
-      sortedMapTraverse.traverse(solved)(fn)
-
-    def mapTypes(fn: Type => Type): QuantifierEvidence =
-      copy(
-        sourceAtSolve = fn(sourceAtSolve),
-        targetAtSolve = fn(targetAtSolve),
-        forallSolved = mapSolved(forallSolved)(fn),
-        existsHidden = mapSolved(existsHidden)(fn)
-      )
-
-    def traverseTypes[F[_]: Applicative](
-        fn: Type => F[Type]
-    ): F[QuantifierEvidence] =
-      (
-        fn(sourceAtSolve),
-        fn(targetAtSolve),
-        traverseSolved(forallSolved)(fn),
-        traverseSolved(existsHidden)(fn)
-      ).mapN(QuantifierEvidence(_, _, _, _))
+    def traverseProof[F[_]: Applicative](fn: SubtypeProof => F[SubtypeProof]): F[SubtypeEvidence] =
+      this match {
+        case SubtypeEvidence.Proved(proof) => fn(proof).map(SubtypeEvidence.Proved(_))
+        case SubtypeEvidence.Unrecorded    => Applicative[F].pure(this)
+      }
   }
-  object QuantifierEvidence {
-    private[TypedExpr] val sortedMapTraverse =
-      Traverse[[V] =>> SortedMap[Type.Var.Bound, V]]
-        .compose[[T] =>> (Kind, T)]
+  object SubtypeEvidence {
+    /** A replayable proof. Equality and hashing are structural and do not
+      * recurse on the JVM stack.
+      */
+    final case class Proved(proof: SubtypeProof) extends SubtypeEvidence {
+      override lazy val hashCode: Int = SubtypeProof.structuralHash.hash(proof)
+      override def equals(that: Any): Boolean = that match {
+        case other: Proved => SubtypeProof.structuralHash.eqv(proof, other.proof)
+        case _             => false
+      }
+    }
+    case object Unrecorded extends SubtypeEvidence
+
+    def apply(proof: SubtypeProof): SubtypeEvidence = Proved(proof)
+
+    /** The two types are the same, possibly after expanding aliases. */
+    val same: SubtypeEvidence = Proved(SubtypeProof.Derivation.Same)
+
+    given Hash[SubtypeEvidence] with {
+      def hash(ev: SubtypeEvidence): Int = ev.hashCode
+      def eqv(a: SubtypeEvidence, b: SubtypeEvidence): Boolean = a == b
+    }
   }
 
   /** This says that the resulting term is generic on a given param
@@ -745,11 +714,14 @@ object TypedExpr {
   }
   // Annotation really means "widen", the term has a type that is a subtype of coerce, so we are widening
   // to the given type. This happens on Locals/Globals also in their tpe
-  // Invariant: if quantifierEvidence is defined, evidence.targetAtSolve.sameAs(coerce).
+  // The evidence connects term.getType to coerce. A rewrite that changes
+  // either endpoint of a recorded proof has to supply the proof for the new
+  // judgment (see SubtypeProof.Derivation.Trans). TypeValidator replays a
+  // recorded proof, and searches for one where none is recorded.
   case class Annotation[T](
       term: TypedExpr[T],
       coerce: Type,
-      quantifierEvidence: Option[QuantifierEvidence]
+      evidence: SubtypeEvidence
   )
       extends TypedExpr[T] {
     def tag: T = term.tag
@@ -1428,7 +1400,7 @@ object TypedExpr {
     def Annotation[T](
         term: TypedExpr[T],
         coerce: TypeKind,
-        quantifierEvidence: Option[QuantifierEvidence]
+        evidence: SubtypeEvidence
     ): ExprKind[T]
 
     def App[T](
@@ -1450,9 +1422,9 @@ object TypedExpr {
       def Annotation[T](
           term: TypedExpr[T],
           coerce: Type,
-          quantifierEvidence: Option[QuantifierEvidence]
+          evidence: SubtypeEvidence
       ): TypedExpr[T] =
-        TypedExpr.Annotation(term, coerce, quantifierEvidence)
+        ann(term, coerce, evidence)
 
       def App[T](
           fn: TypedExpr[T],
@@ -1472,9 +1444,9 @@ object TypedExpr {
       def Annotation[T](
           term: TypedExpr[T],
           coerce: Type.Rho,
-          quantifierEvidence: Option[QuantifierEvidence]
+          evidence: SubtypeEvidence
       ): Rho[T] =
-        Rho.Annotation(term, coerce, quantifierEvidence)
+        annRho(term, coerce, evidence)
 
       def App[T](
           fn: TypedExpr[T],
@@ -1486,7 +1458,7 @@ object TypedExpr {
     }
   }
 
-  export RhoImpl.{Rho, substCoerceRho, widenCoerceRho}
+  export RhoImpl.Rho
 
   /** Rho is transparent only inside this object, so a Rho built anywhere else
     * comes from one of these constructors.
@@ -1498,12 +1470,6 @@ object TypedExpr {
       */
     opaque type Rho[+A] <: TypedExpr[A] =
       TypedExpr[A] // an expression with a Rho type (no top level forall)
-
-    // we can always consider CoerceRho as a Coerce. These widen a Rho to a
-    // TypedExpr inside F, which is only sound when F is covariant: through a
-    // contravariant F, a consumer that needs a Rho would accept any TypedExpr.
-    inline def widenCoerceRho(co: CoerceRho): Coerce = co
-    inline def substCoerceRho[F[+_]](fc: F[CoerceRho]): F[Coerce] = fc
 
     object Rho {
       def substTyExpr[A](
@@ -1530,10 +1496,10 @@ object TypedExpr {
       def Annotation[A](
           term: TypedExpr[A],
           coerce: Type.Rho,
-          quantifierEvidence: Option[QuantifierEvidence]
+          evidence: SubtypeEvidence
       ): Rho[A] =
         // the type of Annotation is coerce, which is a Rho
-        TypedExpr.Annotation(term, coerce, quantifierEvidence)
+        TypedExpr.Annotation(term, coerce, evidence)
 
       def App[A](
           fn: TypedExpr[A],
@@ -1886,7 +1852,7 @@ object TypedExpr {
     ): F[TypedExpr[B]]
     def annotation(
         coerce: Type,
-        qev: Option[QuantifierEvidence],
+        qev: SubtypeEvidence,
         ctx: C,
         termF: F[TypedExpr[B]]
     ): F[TypedExpr[B]]
@@ -1955,7 +1921,7 @@ object TypedExpr {
     ) extends Work
     case class RebuildAnnotation(
         coerce: Type,
-        qev: Option[QuantifierEvidence],
+        qev: SubtypeEvidence,
         ctx: C
     ) extends Work
     case class RebuildAnnotatedLambda(
@@ -2190,95 +2156,61 @@ object TypedExpr {
       }
 
       def visitEvidenceTypes(
-          qev: Option[QuantifierEvidence],
+          ev: SubtypeEvidence,
           shadowed: Set[Type.Var.Bound]
       ): Unit =
-        qev match {
-          case Some(ev) =>
-            visitType(ev.sourceAtSolve, shadowed)
-            visitType(ev.targetAtSolve, shadowed)
-            foreach(ev.forallSolved.valuesIterator) { case (_, t) =>
-              visitType(t, shadowed)
-            }
-            foreach(ev.existsHidden.valuesIterator) { case (_, t) =>
-              visitType(t, shadowed)
-            }
-          case None => ()
+        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) { case (tpe, scope) =>
+          visitType(tpe, shadowed ++ scope)
         }
 
-      def visitExpr(
-          te: TypedExpr[A],
-          shadowed: Set[Type.Var.Bound]
-      ): Unit =
+      // Certificates can put an Annotation between every two Apps. Use an
+      // explicit stack so mixed trees have the same bound as a plain spine.
+      type Frame = (TypedExpr[A], Set[Type.Var.Bound])
+      var todo: List[Frame] = (self, Set.empty[Type.Var.Bound]) :: Nil
+      while (todo.nonEmpty) {
+        val (te, shadowed) = todo.head
+        todo = todo.tail
+        def push(child: TypedExpr[A]): Unit = { todo = (child, shadowed) :: todo }
         te match {
           case gen @ Generic(quant, expr) =>
             val params = quant.vars
-            foreach(params.iterator) { case (b, _) =>
-              visitType(Type.TyVar(b), shadowed)
-            }
+            foreach(params.iterator) { case (b, _) => visitType(Type.TyVar(b), shadowed) }
             visitType(gen.getType, shadowed)
-            val shadowed1 = shadowed ++ params.iterator.map(_._1)
-            visitExpr(expr, shadowed1)
+            todo = (expr, shadowed ++ params.iterator.map(_._1)) :: todo
           case Annotation(of, tpe, qev) =>
-            visitExpr(of, shadowed)
             visitType(tpe, shadowed)
             visitEvidenceTypes(qev, shadowed)
+            push(of)
           case lam @ AnnotatedLambda(args, res, _) =>
-            args.iterator.foreach { case (_, t) =>
-              visitType(t, shadowed)
-            }
+            foreach(args.iterator) { case (_, t) => visitType(t, shadowed) }
             visitType(lam.getType, shadowed)
-            visitExpr(res, shadowed)
-          case Local(_, tpe, _) =>
+            push(res)
+          case Local(_, tpe, _)      => visitType(tpe, shadowed)
+          case Global(_, _, tpe, _)  => visitType(tpe, shadowed)
+          case Literal(_, tpe, _)    => visitType(tpe, shadowed)
+          case App(f, args, tpe, _) =>
             visitType(tpe, shadowed)
-          case Global(_, _, tpe, _) =>
-            visitType(tpe, shadowed)
-          case app @ App(f, args, tpe, _) =>
-            flattenApp2(app) match {
-              case Some((steps, last)) =>
-                foreach(steps.iterator) { step =>
-                  visitExpr(step.fn, shadowed)
-                  visitExpr(step.arg, shadowed)
-                }
-                visitExpr(last, shadowed)
-                foreach(steps.iterator)(step => visitType(step.result, shadowed))
-              case None =>
-                visitExpr(f, shadowed)
-                foreach(args.iterator)(visitExpr(_, shadowed))
-                visitType(tpe, shadowed)
-            }
-          case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
-            val (lets, tail) = flattenLets(let)
-            val it = lets.iterator
-            while (it.hasNext) {
-              val (_, rhs, _) = it.next()
-              visitExpr(rhs, shadowed)
-            }
-            visitExpr(tail, shadowed)
-          case Let(_, exp, in, _, _) =>
-            visitExpr(exp, shadowed)
-            visitExpr(in, shadowed)
+            foreach(args.iterator)(push)
+            push(f)
+          case Let(_, rhs, body, _, _) =>
+            push(body)
+            push(rhs)
           case Loop(args, body, _) =>
-            foreach(args.iterator) { case (_, expr) =>
-              visitExpr(expr, shadowed)
-            }
-            visitExpr(body, shadowed)
+            push(body)
+            foreach(args.iterator) { case (_, init) => push(init) }
           case Recur(args, tpe, _) =>
-            foreach(args.iterator)(visitExpr(_, shadowed))
             visitType(tpe, shadowed)
-          case Literal(_, tpe, _) =>
-            visitType(tpe, shadowed)
+            foreach(args.iterator)(push)
           case Match(expr, branches, _) =>
-            visitExpr(expr, shadowed)
             foreach(branches.iterator) { branch =>
               visitPattern(branch.pattern, shadowed)
               foreach(branch.guardPattern.iterator)(visitPattern(_, shadowed))
-              foreach(branch.guardExprIterator)(visitExpr(_, shadowed))
-              visitExpr(branch.expr, shadowed)
+              push(branch.expr)
+              foreach(branch.guardExprIterator)(push)
             }
+            push(expr)
         }
-
-      visitExpr(self, Set.empty)
+      }
     }
 
     /** Visit the types traverseType visits, though not in the same order,
@@ -2367,18 +2299,11 @@ object TypedExpr {
         loop(pat :: Nil)
       }
 
-      def addEvidenceTypes(qev: Option[QuantifierEvidence]): Unit =
-        qev match {
-          case Some(ev) =>
-            addType(ev.sourceAtSolve)
-            addType(ev.targetAtSolve)
-            foreach(ev.forallSolved.valuesIterator) { case (_, t) =>
-              addType(t)
-            }
-            foreach(ev.existsHidden.valuesIterator) { case (_, t) =>
-              addType(t)
-            }
-          case None => ()
+      def addEvidenceTypes(ev: SubtypeEvidence): Unit =
+        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) { case (tpe, scope) =>
+          foreach(scope.iterator)(bind(_))
+          addType(tpe)
+          foreach(scope.iterator)(unbind(_))
         }
 
       def loopExpr(te: TypedExpr[A]): Unit =
@@ -2515,11 +2440,13 @@ object TypedExpr {
 
           def annotation(
               coerce: Type,
-              qev: Option[QuantifierEvidence],
+              qev: SubtypeEvidence,
               ctx: Set[Type.Var.Bound],
               termF: F[TypedExpr[A]]
           ): F[TypedExpr[A]] = {
-            val qevF = qev.traverse(_.traverseTypes(t => applyFn(t, ctx)))
+            val qevF = qev.traverseProof(
+              SubtypeProof.traverseWitnesses(_)((t, scope) => applyFn(t, ctx ++ scope))
+            )
             (termF, applyFn(coerce, ctx), qevF).mapN(Annotation(_, _, _))
           }
 
@@ -2583,12 +2510,13 @@ object TypedExpr {
               guard: GuardF[F, A],
               exprF: F[TypedExpr[A]]
           ): F[Branch[A]] = {
-            val patternF = pattern.traverseType(t => applyFn(t, ctx))
+            def traversePat(p: BranchPattern) = p.traverseType[F, Type](applyFn(_, ctx))
+            val patternF = traversePat(pattern)
             val guardNodeF: F[Option[BranchGuard[A]]] =
               guard match {
                 case GuardF.Mtch(argF, guardPattern, innerF, guardRegion) =>
                   (
-                    guardPattern.traverseType(t => applyFn(t, ctx)),
+                    traversePat(guardPattern),
                     argF,
                     innerF.sequence
                   ).mapN { (guardPattern1, argExpr, inner) =>
@@ -2662,7 +2590,7 @@ object TypedExpr {
 
         def annotation(
             coerce: Type,
-            qev: Option[QuantifierEvidence],
+            qev: SubtypeEvidence,
             ctx: Unit,
             termF: F[TypedExpr[A]]
         ): F[TypedExpr[A]] =
@@ -2763,7 +2691,7 @@ object TypedExpr {
     */
   def quantify[F[_]: Monad, A](
       env: Map[(Option[PackageName], Identifier), Type],
-      rho: TypedExpr.Rho[A],
+      rho: TypedExpr[A],
       readFn: Type.Meta => F[Option[Type.Tau]],
       writeFn: (Type.Meta, Type.Tau) => F[Unit]
   ): F[TypedExpr[A]] = {
@@ -2885,30 +2813,19 @@ object TypedExpr {
     def deepQuantify(env: Set[Type], te: TypedExpr[A]): F[TypedExpr[A]] =
       quantifyFree(env, te).flatMap {
         case Generic(quant, in) =>
-          deepQuantify(env + te.getType, in).map { in1 =>
-            quantVars(quant.forallList, quant.existList, in1)
-          }
+          deepQuantify(env + te.getType, in).map(Generic(quant, _))
         case Annotation(term, coerce, qev) =>
-          // QuantifierEvidence is solver provenance attached to this annotation:
-          // it records *how* we justified a coercion (source/target-at-solve and
-          // solved binders), but it is not part of the expression's semantic
-          // outward type. The outward type is `coerce` (Annotation.getType).
-          //
-          // `env` in deepQuantify tracks only outward, semantically relevant
-          // surrounding types that must constrain quantification while recursing.
-          // Therefore we extend env with `coerce`, not with evidence types.
-          //
-          // We intentionally do not let evidence influence env because evidence
-          // can mention historical/internal solver shapes that are not part of
-          // term semantics; using it as constraints here could over-constrain
-          // quantification (e.g. block quantification for metas that appear only
-          // in evidence payload).
-          //
-          // We also don't recurse into qev separately: quantifyFree has already
-          // traversed/rewritten all types at this node (including evidence via
-          // traverseType/allTypes), so qev is already updated for this layer.
-          deepQuantify(env + coerce, term).map { t1 =>
-            ann(t1, coerce, qev)
+          // the proof is about the type the term has now, so a meta in
+          // that type can't get a binder between the term and its proof
+          deepQuantify(env + coerce + term.getType, term).map { t1 =>
+            // This is `==` and not `sameAs` on purpose. `sameAs` holds
+            // for `forall a, b. (a, b)` and `forall b, a. (a, b)`, which
+            // are one type. But a proof above this node lists its witnesses
+            // by position, in the binder order of `coerce` as written, and
+            // would give them to the wrong binders of `t1.getType`. So the
+            // annotation is dropped only where the two are written the
+            // same, and is otherwise kept for the order it restates.
+            if (t1.getType == coerce) t1 else Annotation(t1, coerce, qev)
           }
         case AnnotatedLambda(args, expr, tag) =>
           val env1 = env ++ args.iterator.map(_._2)
@@ -3096,7 +3013,7 @@ object TypedExpr {
 
           def annotation(
               coerce: Type,
-              qev: Option[QuantifierEvidence],
+              qev: SubtypeEvidence,
               ctx: Unit,
               termF: F[TypedExpr[S]]
           ): F[TypedExpr[S]] =
@@ -3378,154 +3295,37 @@ object TypedExpr {
     }
 
   type Coerce = FunctionK[TypedExpr, TypedExpr]
-  type CoerceRho = FunctionK[TypedExpr, RhoImpl.Rho]
 
-  // We know initTpe <:< instTpe, we may be able to simply
-  // fix some of the universally quantified variables
+  /** `evidence` proves `gen.getType <: instTpe`. When the proof only
+    * instantiates every universal of gen at its root, substitute the witnesses
+    * in the body, which leaves neither the Generic nor an Annotation. Any
+    * other proof stays in the tree on an Annotation of gen.
+    */
   def instantiateTo[A](
       gen: Generic[A],
       instTpe: Type.Rho,
-      kinds: Type => Option[Kind],
-      evidenceHint: Option[QuantifierEvidence]
+      evidence: SubtypeEvidence
   ): TypedExpr.Rho[A] = {
-    import Type._
+    import SubtypeProof.Derivation.{ForallLeft, Same}
 
-    val avoidQuantifierNames: Set[Type.Var.Bound] =
-      Type.freeBoundTyVars(instTpe :: Nil).toSet
-    val (quantSubst, quant1) = gen.quant.unshadow(avoidQuantifierNames)
-    val gen1 =
-      if (quantSubst.isEmpty) gen
-      else Generic(quant1, substituteTypeVar(gen.in, quantSubst))
-
-    val (freeList, exList, fromBody) = Type.splitQuantifiers(gen1.quantType)
-    val sourceAtSolve = gen1.getType
-    val fromVars: Map[Type.Var.Bound, Kind] = freeList.toMap
-    val solveSet: Set[Type.Var] =
-      fromVars.keySet.iterator.map(v => (v: Type.Var)).toSet
-    // `Type.instantiate` needs kinds for right-side bound vars already in
-    // scope. We only need free bound vars of `instTpe` here.
-    val rightEnv: Map[Type.Var.Bound, Kind] =
-      Type.freeBoundTyVars(instTpe :: Nil).iterator.map { b =>
-        b -> kinds(Type.TyVar(b)).getOrElse(Kind.Type)
-      }.toMap
-
-    def resultFromSubs(
-        subs: Map[Type.Var, Type],
-        evidence: Option[QuantifierEvidence]
-    ): TypedExpr.Rho[A] = {
-      val freeVars = solveSet -- subs.keySet
-      val subBody = substituteTypeVar(gen1.in, subs)
-      val freeExists = exList.filter { case (t, _) =>
-        freeVars(t)
-      }
-      val freeForall = freeList.filter { case (t, _) =>
-        freeVars(t)
-      }
-      val q = Type.quantify(
-        forallList = freeForall,
-        existList = freeExists,
-        subBody.getType
-      )
-      val res0 =
-        q match {
-          case _: (Type.Leaf | Type.TyApply) => subBody
-          case _                             =>
-            Quantification
-              .fromLists(freeForall, freeExists)
-              .map { quant =>
-                val newGen = Generic(quant, subBody)
-                pushGeneric(newGen) match {
-                  case badOpt @ (None | Some(Generic(_, _))) =>
-                    // just wrap
-                    ann(badOpt.getOrElse(newGen), instTpe, evidence)
-                  case Some(notGen) => notGen
-                }
-              }
-              .getOrElse(subBody)
-        }
-
-      annRho(res0, instTpe, evidence)
+    val pushed = evidence match {
+      case SubtypeEvidence.Proved(ForallLeft(ws, Same))
+          if gen.quant.existList.isEmpty && ws.length == gen.quant.forallList.length =>
+        // a witness can name a variable free in instTpe that a binder of
+        // gen shadows
+        val (rename, quant) = gen.quant.unshadow(
+          Type.freeBoundTyVars(instTpe :: ws.toList).toSet
+        )
+        val body =
+          if (rename.isEmpty) gen.in
+          else substituteTypeVar(gen.in, rename)
+        val vars = quant.forallList.iterator.map { case (b, _) => b: Type.Var }
+        val in = substituteTypeVar(body, vars.zip(ws.iterator).toMap)
+        // trusted: in's type is a Rho sameAs instTpe
+        Option.when(Rho.sameRho(in.getType, instTpe))(Rho.trustSameAs(in))
+      case _ => None
     }
-
-    def evidenceSubs(ev: QuantifierEvidence): Option[Map[Type.Var, Type]] =
-      // Intentionally strict (`!=`), not `!sameAs`:
-      // evidence `forallSolved` is keyed by concrete bound vars from the
-      // original solve snapshot. `sameAs` can hold across alpha-renaming /
-      // quantifier normalization, but we do not carry a renaming witness to
-      // remap evidence keys (and embedded vars in evidence types) onto the
-      // current solve variables. So we only reuse evidence when snapshots are
-      // exactly the same representation; otherwise we conservatively recompute.
-      if (
-        sourceAtSolve != ev.sourceAtSolve ||
-          instTpe != ev.targetAtSolve
-      ) None
-      else {
-        val fromEv: Map[Type.Var, Type] =
-          ev.forallSolved.iterator.map { case (b, (_, t)) =>
-            (b: Type.Var) -> t
-          }.toMap
-
-        val closedSolutions =
-          fromEv.valuesIterator.forall { t =>
-            Type.freeBoundTyVars(t :: Nil).isEmpty
-          }
-
-        if (closedSolutions && fromEv.keys.forall(solveSet)) Some(fromEv)
-        else None
-      }
-
-    val fromHint =
-      evidenceHint
-        .flatMap(ev => evidenceSubs(ev).map(resultFromSubs(_, Some(ev))))
-        .filter(_.getType.sameAs(instTpe))
-
-    val result =
-      fromHint.orElse {
-        val solveWithInst: Option[Type.Instantiation] =
-          Type.instantiate(
-            vars = fromVars,
-            from = fromBody,
-            toVars = Map.empty,
-            to = instTpe,
-            env = rightEnv
-          )
-
-        solveWithInst.map { instantiation =>
-          val solvedSubs: Map[Type.Var, Type] = instantiation.subs.iterator
-            .map { case (b, (_, t)) => (b: Type.Var) -> t }
-            .toMap
-          val subs: Map[Type.Var, Type] =
-            instantiation.frees.iterator.foldLeft(solvedSubs) {
-              case (acc, (from, (_, to))) =>
-                val fromV: Type.Var = from
-                if (!from.equals(to) && !acc.contains(fromV)) {
-                  acc.updated(fromV, Type.TyVar(to))
-                } else acc
-            }
-          // We only preserve evidence when it was explicitly provided and
-          // matched (`fromHint`). `Type.instantiate` does not return the same
-          // QuantifierEvidence witness shape to safely reconstruct here.
-          resultFromSubs(subs, None)
-        }
-      }
-
-    result match {
-      case None =>
-        // TODO some of these just don't look fully unified yet, for instance:
-        // could not solve instantiate:
-        //
-        // forall b: *. Bosatsu/Predef::Order[b] -> forall a: *. Bosatsu/Predef::Dict[b, a]
-        //
-        // to
-        //
-        // Bosatsu/Predef::Order[?338] -> Bosatsu/Predef::Dict[$k$303, $v$304]
-        // but those two types aren't the same. It seems like we have to later
-        // learn that ?338 == $k$303, but we don't seem to know that yet
-
-        // just add an annotation:
-        annRho(gen1, instTpe, evidenceHint)
-      case Some(resultExpr) => resultExpr
-    }
+    pushed.getOrElse(annRho(gen, instTpe, evidence))
   }
 
   private def allPatternTypes[N](p: Pattern[N, Type]): SortedSet[Type] =
@@ -3541,192 +3341,6 @@ object TypedExpr {
 
   private def patternEnvTypes[N](p: Pattern[N, Type]): Set[Type] =
     Pattern.envOf(p, Map.empty)(ident => (None, ident)).values.toSet
-
-  // Invariant, nel must have at least one item in common with quant.vars
-  private def filterQuant(
-      nel: NonEmptyList[Type.Var],
-      quant: Quantification
-  ): Quantification = {
-    val innerSet = nel.toList.toSet
-    Quantification
-      .fromLists(
-        forallList = quant.forallList.filter { case (v, _) => innerSet(v) },
-        existList = quant.existList.filter { case (v, _) => innerSet(v) }
-      )
-      // this get is safe because at least one var is present
-      .get
-  }
-
-  private def pushGeneric[A](g: Generic[A]): Option[TypedExpr[A]] =
-    g.in match {
-      case AnnotatedLambda(args, body, a) =>
-        val argFree = Type.freeBoundTyVars(args.toList.map(_._2)).toSet
-        val (outer, inner) =
-          Type.quantVars(g.quantType).partition { case (b, _) =>
-            argFree(b)
-          }
-        NonEmptyList.fromList(inner).map { inner =>
-          // we know this has at least one item
-          val inners = inner.map(_._1)
-          val innerType = filterQuant(inners, g.quant)
-          val gbody = Generic(innerType, body)
-          val pushedBody = pushGeneric(gbody).getOrElse(gbody)
-          val lam = AnnotatedLambda(args, pushedBody, a)
-          NonEmptyList.fromList(outer) match {
-            case None        => lam
-            case Some(outer) => forAll(outer, lam)
-          }
-        }
-      // we can do the same thing on Match
-      case m @ Match(arg, branches, tag) =>
-        val preTypes = branches.foldLeft(arg.allTypes) { case (ts, branch) =>
-          branch.foldGuardExpr(ts | allBranchPatternTypes(branch)) {
-            case (acc, guardExpr) => acc | guardExpr.allTypes
-          }
-        }
-        val argFree = Type.freeBoundTyVars(preTypes.toList).toSet
-        if (Type.quantVars(g.quantType).exists { case (b, _) => argFree(b) }) {
-          None
-        } else {
-          // the only the branches have generics
-          val b1 = branches.map { branch =>
-            val g1 = branch.mapGuardNodeExpr { guard =>
-              val gg = Generic(g.quant, guard)
-              pushGeneric(gg).getOrElse(gg)
-            }
-            val gb = Generic(g.quant, branch.expr)
-            val gb1 = pushGeneric(gb).getOrElse(gb)
-            branch.copyNode(branch.pattern, g1, gb1)(using branch.patternRegion)
-          }
-          Some(Match(m.matchKind, arg, b1, tag))
-        }
-      case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
-        val (lets, tail) = flattenLets(let)
-        val blocked = lets.exists { case (_, rhs, _) =>
-          val argFree = Type.freeBoundTyVars(rhs.getType :: Nil).toSet
-          Type.quantVars(g.quantType).exists { case (b, _) => argFree(b) }
-        }
-        if (blocked) None
-        else {
-          val gin = Generic(g.quant, tail)
-          val gin1 = pushGeneric(gin).getOrElse(gin)
-          Some(letAllNonRecWithTags(lets, gin1))
-        }
-      case Let(b, v, in, rec, tag) =>
-        val argFree = Type.freeBoundTyVars(v.getType :: Nil).toSet
-        if (Type.quantVars(g.quantType).exists { case (b, _) => argFree(b) }) {
-          None
-        } else {
-          val gin = Generic(g.quant, in)
-          val gin1 = pushGeneric(gin).getOrElse(gin)
-          Some(Let(b, v, gin1, rec, tag))
-        }
-      case _ => None
-    }
-
-  // This can assume that the coercion is safe, since it will
-  // only matter when type-checking succeeds. It does not need to
-  // type-check again
-  def coerceRho(tpe: Type.Rho, kinds: Type => Option[Kind]): CoerceRho =
-    tpe match {
-      case Type.Fun(args, b: Type.Rho) =>
-        val cb = coerceRho(b, kinds)
-        coerceFn1(args, b, cb, kinds)
-      case _ =>
-        new FunctionK[TypedExpr, Rho] { self =>
-          def apply[A](expr: TypedExpr[A]): Rho[A] =
-            expr match {
-              case _ if Rho.sameRho(expr.getType, tpe) =>
-                // trusted: expr's type is a Rho sameAs tpe
-                Rho.trustSameAs(expr)
-              case Annotation(t, _, _)           =>
-                // coerceRho is a widen rewrite to a new target `tpe`.
-                // Existing annotation evidence (if present) justifies that
-                // annotation's old target, and we do not currently implement
-                // evidence composition across multiple widen steps.
-                //
-                // If the old annotation already targeted `tpe`, the guard above
-                // would return `expr` unchanged (preserving evidence). Reaching
-                // this case means we need a different target, so unwrap and
-                // continue coercing the underlying term.
-                self(t)
-              case Local(_, _, _) | Global(_, _, _, _) |
-                  AnnotatedLambda(_, _, _) | Literal(_, _, _) =>
-                // All of these are widened. The lambda seems like we should be able to do
-                // better, but the type isn't a Fun(Type, Type.Rho)... this is probably unreachable for
-                // the AnnotatedLambda
-                Rho.Annotation(expr, tpe, None)
-              case gen @ Generic(_, _) =>
-                pushGeneric(gen) match {
-                  case Some(e1) => self(e1)
-                  case None     =>
-                    instantiateTo(gen, tpe, kinds, None)
-                }
-              case App(fn, aargs, _, tag) =>
-                fn match {
-                  case AnnotatedLambda(lamArgs, body, _) =>
-                    // (\xs - res)(ys) == let x1 = y1 in let x2 = y2 in ... res
-                    val binds = lamArgs.zip(aargs).map {
-                      case ((n, rho: Type.Rho), arg) =>
-                        (n, coerceRho(rho, kinds)(arg))
-                      case ((n, _), arg) => (n, arg)
-                    }
-                    Rho.letAllNonRec(binds, self(body), tag)
-                  case _ =>
-                    fn.getType match {
-                      case Type.Fun(argTs, _) =>
-                        val cArgs = aargs.zip(argTs).map {
-                          case (arg, rho: Type.Rho) =>
-                            val carg = coerceRho(rho, kinds)
-                            (carg(arg), rho, Some(widenCoerceRho(carg)))
-                          case (arg, nonRho) =>
-                            (arg, nonRho, None)
-                        }
-                        val fn1 = coerceFn1(
-                          cArgs.map(_._2),
-                          tpe,
-                          self,
-                          kinds
-                        )(fn)
-                        Rho.App(fn1, cArgs.map(_._1), tpe, tag)
-                      case _ =>
-                        // TODO, what should we do here?
-                        // It is currently certainly wrong
-                        // we have learned that the type is tpe
-                        // but that implies something for fn and arg
-                        // but we are ignoring that, which
-                        // leaves them with potentially skolems or metavars
-                        annRho(expr, tpe, None)
-                    }
-                }
-              case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
-                val (lets, tail) = flattenLets(let)
-                Rho.letAllNonRecWithTags(lets, self(tail))
-              case Let(arg, argE, in, rec, tag) =>
-                Rho.Let(arg, argE, self(in), rec, tag)
-              case Loop(args, body, tag) =>
-                Rho.Loop(args, self(body), tag)
-              case Recur(_, _, _) =>
-                annRho(expr, tpe, None)
-              case m @ Match(arg, branches, tag) =>
-                // TODO: this may be wrong. e.g. we could leaving meta in the types
-                // embedded in patterns, this does not seem to happen since we would
-                // error if metas escape typechecking
-                //
-                // every branch body is coerced to a Rho by self
-                Rho.Match(
-                  m.matchKind,
-                  arg,
-                  branches.map(branch =>
-                    branch.copyNode(branch.pattern, branch.guardNode, self(branch.expr))(using
-                      branch.patternRegion
-                    )
-                  ),
-                  tag
-                )
-            }
-        }
-    }
 
   /** Return the list of the free vars
     */
@@ -3890,47 +3504,25 @@ object TypedExpr {
   ): TypedExpr[A] =
     substituteAll(Map(ident -> ex), in)
 
-  /** Like substituteAll, but None if in contains a lambda or a loop, so the
-    * substitution never moves a replacement under one.
+  // normalize(expr) can run without the aliases in the package environment.
+  // Preserve a let whose continuation binds existential names in either mode.
+  private[bosatsu] def bindsExistential[A](e: TypedExpr[A]): Boolean = e match {
+    case Let(_, _, Generic(_: Quantification.Exists, _), RecursionKind.NonRecursive, _) => true
+    case _ => false
+  }
+
+  /** Avoid moving a strict computation into a lambda or loop, or past
+    * the evaluation of an existential package.
     */
   def substituteNoLambda[A](
       table: Map[Bindable, Substitution[A]],
       in: TypedExpr[A]
-  ): Option[TypedExpr[A]] =
-    if (containsLambdaOrLoop(in)) None
-    else Some(substituteAll(table, in))
-
-  private def containsLambdaOrLoop[A](in: TypedExpr[A]): Boolean = {
-    var stack: List[TypedExpr[A]] = in :: Nil
-    var found = false
-    while (!found && stack.nonEmpty) {
-      val head = stack.head
-      stack = stack.tail
-      head match {
-        case AnnotatedLambda(_, _, _) | Loop(_, _, _) =>
-          found = true
-        case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) =>
-          ()
-        case Generic(_, expr) =>
-          stack = expr :: stack
-        case Annotation(term, _, _) =>
-          stack = term :: stack
-        case App(fn, args, _, _) =>
-          stack = fn :: args.toList ::: stack
-        case Let(_, expr, in, _, _) =>
-          stack = expr :: in :: stack
-        case Recur(args, _, _) =>
-          stack = args.toList ::: stack
-        case m: MatchExpr[A] =>
-          stack = m.arg :: stack
-          val branches = m.branches.iterator
-          while (branches.hasNext) {
-            val branch = branches.next()
-            stack = branch.expr :: branch.foldGuardExpr(stack)((st, g) => g :: st)
-          }
-      }
+  ): Option[TypedExpr[A]] = {
+    val blocked = existsIn(in) {
+      case AnnotatedLambda(_, _, _) | Loop(_, _, _) => true
+      case e => bindsExistential(e)
     }
-    found
+    Option.unless(blocked)(substituteAll(table, in))
   }
 
   // The names free in the replacements of table, along with its keys.
@@ -4228,7 +3820,7 @@ object TypedExpr {
           Annotation(
             substituteTypeVar(of, env),
             Type.substituteVar(tpe, env),
-            qev.map(_.mapTypes(Type.substituteVar(_, env)))
+            qev.mapProof(SubtypeProof.substituteWitnesses(_, env))
           )
         case AnnotatedLambda(args, res, tag) =>
           AnnotatedLambda(
@@ -4306,9 +3898,10 @@ object TypedExpr {
           Literal(lit, Type.substituteVar(tpe, env), tag)
         case m @ Match(expr, branches, tag) =>
           val branches1 = branches.map { branch =>
-            val p1 = branch.pattern.mapType(Type.substituteVar(_, env))
+            def substPat(p: Pattern[(PackageName, Constructor), Type]) = p.traverseType[Id, Type](Type.substituteVar(_, env))
+            val p1 = substPat(branch.pattern)
             val g1 = branch.mapGuardNodeScoped(
-              _.mapType(Type.substituteVar(_, env)),
+              substPat,
               substituteTypeVar(_, env),
               substituteTypeVar(_, env)
             )
@@ -4319,224 +3912,29 @@ object TypedExpr {
           Match(m.matchKind, expr1, branches1, tag)
       }
 
-  private def replaceVarType[A](
-      te: TypedExpr[A],
-      name: Bindable,
-      tpe: Type
-  ): TypedExpr[A] = {
-    def recur(t: TypedExpr[A]) = replaceVarType(t, name, tpe)
-
-    te match {
-      case Generic(tv, in)                    => Generic(tv, recur(in))
-      case Annotation(term, tpe, qev)         => Annotation(recur(term), tpe, qev)
-      case AnnotatedLambda(args, expr, tag) =>
-        // this is a kind of let:
-        if (args.exists(_._1 == name)) {
-          // we are shadowing, so we are done:
-          te
-        } else {
-          // no shadow
-          AnnotatedLambda(args, recur(expr), tag)
-        }
-      case Local(nm, _, tag) if nm == name => Local(name, tpe, tag)
-      case n: Name[A]                      => n
-      case app @ App(fnT, args, tpe, tag) =>
-        flattenApp2(app) match {
-          case Some((steps, last)) =>
-            var acc: TypedExpr[A] = recur(last)
-            val rev = steps.toList.reverseIterator
-            while (rev.hasNext) {
-              val step = rev.next()
-              acc =
-                App(recur(step.fn), NonEmptyList.of(recur(step.arg), acc), step.result, step.tag)
-            }
-            acc
-          case None =>
-            App(recur(fnT), args.map(recur), tpe, tag)
-        }
-      case Let(b, e, in, RecursionKind.Recursive, t) =>
-        if (b == name) {
-          // in this case, b is in scope for e
-          // so it shadows the previous definition
-          te
-        } else Let(b, recur(e), recur(in), RecursionKind.Recursive, t)
-      case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
-        val (lets, tail) = flattenLets(let)
-        var visible = true
-        var changed = false
-        val rebuilt = List.newBuilder[(Bindable, TypedExpr[A], A)]
-        val it = lets.iterator
-        while (it.hasNext) {
-          val (arg, rhs, letTag) = it.next()
-          val rhs1 =
-            if (visible) recur(rhs)
-            else rhs
-          if (!(rhs1 eq rhs)) changed = true
-          rebuilt += ((arg, rhs1, letTag))
-          if (visible && (arg == name)) visible = false
-        }
-        val tail1 = if (visible) recur(tail) else tail
-        if (!(tail1 eq tail)) changed = true
-        if (!changed) let
-        else letAllNonRecWithTags(rebuilt.result(), tail1)
-      case Loop(args, body, tag) =>
-        val args1 = args.map { case (b, expr) =>
-          (b, recur(expr))
-        }
-        val body1 =
-          if (args.exists(_._1 == name)) body
-          else recur(body)
-        Loop(args1, body1, tag)
-      case Recur(args, tpe, tag) =>
-        Recur(args.map(recur), tpe, tag)
-      case lit @ Literal(_, _, _)    => lit
-      case m @ Match(arg, branches, tag) =>
-        Match(
-          m.matchKind,
-          recur(arg),
-          branches.map { branch =>
-            if (branch.pattern.names.contains(name)) branch
-            else {
-              val recurInner: TypedExpr[A] => TypedExpr[A] =
-                if (branch.guardBindings.contains(name)) identity
-                else recur
-              val g1 = branch.mapGuardNodeExprScoped(recur, recurInner)
-              val expr1 = recurInner(branch.expr)
-              if (g1.eq(branch.guardNode) && (expr1 eq branch.expr)) branch
-              else branch.copyNode(branch.pattern, g1, expr1)(using
-                branch.patternRegion
-              )
-            }
-          },
-          tag
-        )
-    }
-  }
-
   private def ann[A](
       te: TypedExpr[A],
       tpe: Type,
-      quantifierEvidence: Option[QuantifierEvidence]
+      evidence: SubtypeEvidence
   ): TypedExpr[A] =
     if (te.getType.sameAs(tpe)) te
-    else Annotation(te, tpe, quantifierEvidence)
+    else Annotation(te, tpe, evidence)
 
   private def annRho[A](
       te: TypedExpr[A],
       tpe: Type.Rho,
-      quantifierEvidence: Option[QuantifierEvidence]
+      evidence: SubtypeEvidence
   ): Rho[A] =
     // trusted: te's type is a Rho sameAs tpe
     if (Rho.sameRho(te.getType, tpe)) Rho.trustSameAs(te)
-    else Rho.Annotation(te, tpe, quantifierEvidence)
+    else Rho.Annotation(te, tpe, evidence)
 
-  /** TODO this seems pretty expensive to blindly apply: we are deoptimizing the
-    * nodes pretty heavily
-    */
-  def coerceFn(
-      args: NonEmptyList[Type],
-      result: Type.Rho,
-      cores: CoerceRho,
-      kinds: Type => Option[Kind]
-  ): CoerceRho =
-    coerceFn1(args, result, cores, kinds)
-
-  // `Infer.subsCheckFn` computes contravariant domain coercions as
-  // evidence that the function type relation is valid, but this value-level
-  // rewrite intentionally does not apply them.
-  //
-  // `coerceFn1` transforms a function expression in isolation, where there are
-  // no caller arguments to rewrite yet. Concrete argument coercions happen at
-  // application construction sites (`Infer.checkApply*` and `coerceRho` App
-  // cases). Applying domain coercions again here would duplicate that logic and
-  // can change evaluation structure by adding redundant wrappers.
-  private def coerceFn1(
-      arg: NonEmptyList[Type],
-      result: Type.Rho,
-      cores: CoerceRho,
-      kinds: Type => Option[Kind]
-  ): CoerceRho =
-    new FunctionK[TypedExpr, Rho] { self =>
-      val fntpe = Type.Fun(arg, result)
-
-      def apply[A](expr: TypedExpr[A]): Rho[A] =
-        expr match {
-          case _ if Rho.sameRho(expr.getType, fntpe) =>
-            // trusted: expr's type is a Rho sameAs the function type fntpe
-            Rho.trustSameAs(expr)
-          case Annotation(t, _, _)             =>
-            // Same rationale as coerceRho: this pass computes a new target
-            // (`fntpe`), so any existing annotation/evidence is for a prior
-            // target and is not composed here.
-            self(t)
-          case AnnotatedLambda(args0, res, tag) =>
-            // note, Var(None, name, originalType, tag)
-            // is hanging out in res, or it is unused
-            val args1 = args0.zip(arg).map { case ((n, _), t) =>
-              (n, t)
-            }
-            val res1 = args1.toList
-              .foldRight(res) { case ((name, arg), res) =>
-                replaceVarType(res, name, arg)
-              }
-            Rho.AnnotatedLambda(args1, cores(res1), tag)
-          case gen @ Generic(_, _) =>
-            pushGeneric(gen) match {
-              case Some(e1) => self(e1)
-              case None     =>
-                instantiateTo(gen, fntpe, kinds, None)
-            }
-          case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) =>
-            annRho(expr, fntpe, None)
-          case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
-            val (lets, tail) = flattenLets(let)
-            Rho.letAllNonRecWithTags(lets, self(tail))
-          case Let(arg, argE, in, rec, tag) =>
-            Rho.Let(arg, argE, self(in), rec, tag)
-          case Loop(args, body, tag) =>
-            Rho.Loop(args, self(body), tag)
-          case Recur(_, _, _) =>
-            annRho(expr, fntpe, None)
-          case m @ Match(arg, branches, tag) =>
-            // TODO: this may be wrong. e.g. we could leaving meta in the types
-            // embedded in patterns, this does not seem to happen since we would
-            // error if metas escape typechecking
-            //
-            // every branch body is coerced to a Rho by self
-            Rho.Match(
-              m.matchKind,
-              arg,
-              branches.map(branch =>
-                branch.copyNode(branch.pattern, branch.guardNode, self(branch.expr))(using
-                  branch.patternRegion
-                )
-              ),
-              tag
-            )
-          case App(AnnotatedLambda(lamArgs, body, _), aArgs, _, tag) =>
-            // (\x - res)(y) == let x = y in res
-            val arg1 = lamArgs.zip(aArgs).map {
-              case ((n, rho: Type.Rho), arg) => (n, coerceRho(rho, kinds)(arg))
-              case ((n, _), arg)             => (n, arg)
-            }
-            Rho.letAllNonRec(arg1, self(body), tag)
-          case App(_, _, _, _) =>
-            /*
-             * We avoid all vars (free and bound) in expr to reduce the risk of
-             * accidental shadowing issues when generating local lambda args.
-             * TODO: it is unclear why we are doing this... it may have just been
-             * a cute trick in the original rankn types paper, but I'm not
-             * sure what is buying us.
-             */
-            val avoid = allVarsSet(expr :: Nil)
-            val nameGen = Identifier.Bindable.freshSyntheticIterator(avoid)
-            val lamArgs = arg.map(t => (nameGen.next(), t))
-            val aArgs = lamArgs.map { case (n, t) => Local(n, t, expr.tag) }
-            // name -> (expr((name: arg)): result)
-            val result1 = cores(App(expr, aArgs, result, expr.tag))
-            Rho.AnnotatedLambda(lamArgs, result1, expr.tag)
-        }
-    }
+  private[bosatsu] def certifyRho[A](
+      term: TypedExpr[A],
+      target: Type.Rho,
+      proof: SubtypeProof
+  ): Rho[A] =
+    annRho(term, target, SubtypeEvidence(proof))
 
   def forAll[A](
       params: NonEmptyList[(Type.Var.Bound, Kind)],
@@ -4550,19 +3948,6 @@ object TypedExpr {
   ): TypedExpr[A] = {
     inline def foreach[B](iter: Iterator[B])(inline fn: B => Unit): Unit =
       while (iter.hasNext) fn(iter.next())
-
-    def hasBoundInType(q0: Quantification, tpe: Type): Boolean = {
-      val freeBounds = scala.collection.mutable.HashSet.empty[Type.Var.Bound]
-      foreach(Type.freeBoundTyVars(tpe :: Nil).iterator)(b => freeBounds.add(b): Unit)
-
-      val qIter = q0.vars.iterator
-      var has = false
-      while (qIter.hasNext && !has) {
-        val (b, _) = qIter.next()
-        has = freeBounds.contains(b)
-      }
-      has
-    }
 
     def toSubMap(
         pairs: Iterator[((Type.Var.Bound, Kind), Type.Var.Bound)]
@@ -4646,12 +4031,6 @@ object TypedExpr {
             .sameAs(term.getType) =>
         // we not uncommonly add an annotation just to make a generic wrapper to get back where
         term
-      case Annotation(term, tpe, qev)
-          if !hasBoundInType(q, expr.getType) =>
-        // the variables may be free lower, but not here
-        val genTerm = normalizeQuantVars(q, term)
-        if (genTerm.getType.sameAs(tpe)) genTerm
-        else Annotation(genTerm, tpe, qev)
       case _ =>
         quantGeneric(q, expr)
     }
@@ -4688,56 +4067,54 @@ object TypedExpr {
   def liftQuantification[A](
       args: NonEmptyList[TypedExpr[A]],
       noshadow: Set[Type.Var.Bound]
-  ): (
-      Option[Quantification],
-      NonEmptyList[TypedExpr[A]]
-  ) = {
-
-    val htype = args.head.getType
-    val (oq, rest) = NonEmptyList.fromList(args.tail) match {
-      case Some(neTail) =>
-        val (oq, rest) = liftQuantification(neTail, noshadow)
-        (oq, rest.toList)
-      case None =>
-        (None, Nil)
+  ): (Option[Quantification], NonEmptyList[TypedExpr[A]]) = {
+    val (tailQuant, tail) = NonEmptyList.fromList(args.tail) match {
+      case Some(rest) =>
+        val (quant, terms) = liftQuantification(rest, noshadow)
+        (quant, terms.toList)
+      case None => (None, Nil)
     }
 
-    htype match {
-      case t: (Type.ForAll | Type.Exists) =>
-        val (foralls, exists, rho0) = Type.splitQuantifiers(t)
-        // keep existentials inside the argument type (Exists is a Rho)
-        val rho: Type.Rho =
-          NonEmptyList.fromList(exists) match {
-            case None        => rho0
-            case Some(exNel) => Type.Exists(exNel, rho0)
-          }
-        Quantification.fromLists(foralls, Nil) match {
-          case Some(q) =>
-            oq match {
-              case Some(qtail) =>
-                // we have to unshadow with noshadow + all the vars in the tail
-                val (map, q1) =
-                  q.unshadow(noshadow ++ qtail.vars.toList.iterator.map(_._1))
-                val rho1 = Type.substituteRhoVar(rho, map)
-                (
-                  Some(q1.concat(qtail)),
-                  NonEmptyList(TypedExpr.Annotation(args.head, rho1, None), rest)
-                )
-              case None =>
-                val (map, q1) = q.unshadow(noshadow)
-                val rho1 = Type.substituteRhoVar(rho, map)
-                (
-                  Some(q1),
-                  NonEmptyList(TypedExpr.Annotation(args.head, rho1, None), rest)
-                )
-            }
-          case None =>
-            (oq, NonEmptyList(args.head, rest))
-        }
-
+    val head = args.head
+    head.getType match {
+      case forall: Type.ForAll =>
+        val avoid = tailQuant.fold(noshadow)(q => noshadow ++ q.vars.iterator.map(_._1))
+        val renamed = forall.unshadow(avoid)
+        val witnesses = renamed.vars.map { case (name, _) => Type.TyVar(name): Type }
+        val proof = SubtypeProof.Derivation.ForallLeft(witnesses, SubtypeProof.Derivation.Same)
+        val quant = Quantification.ForAll(renamed.vars)
+        val resultQuant = tailQuant.fold[Quantification](quant)(quant.concat)
+        (Some(resultQuant), NonEmptyList(certifyRho(head, renamed.in, proof), tail))
       case _ =>
-        (oq, NonEmptyList(args.head, rest))
+        (tailQuant, NonEmptyList(head, tail))
     }
+  }
+
+  private[bosatsu] def existsIn[A](te: TypedExpr[A])(
+      pred: TypedExpr[A] => Boolean
+  ): Boolean = findIn(te)(pred).nonEmpty
+
+  private[bosatsu] def findIn[A](te: TypedExpr[A])(
+      pred: TypedExpr[A] => Boolean
+  ): Option[TypedExpr[A]] = {
+    @annotation.tailrec
+    def loop(todo: List[TypedExpr[A]]): Option[TypedExpr[A]] =
+      todo match {
+        case Nil => None
+        case next :: _ if pred(next) => Some(next)
+        case Generic(_, in) :: rest => loop(in :: rest)
+        case Annotation(in, _, _) :: rest => loop(in :: rest)
+        case AnnotatedLambda(_, in, _) :: rest => loop(in :: rest)
+        case App(fn, args, _, _) :: rest => loop(fn :: args.toList ::: rest)
+        case Let(_, rhs, in, _, _) :: rest => loop(rhs :: in :: rest)
+        case Loop(args, body, _) :: rest => loop(body :: args.toList.map(_._2) ::: rest)
+        case Recur(args, _, _) :: rest => loop(args.toList ::: rest)
+        case Match(arg, branches, _) :: rest =>
+          val children = branches.toList.flatMap(b => b.expr :: b.guardExprIterator.toList)
+          loop(arg :: children ::: rest)
+        case (Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _)) :: rest => loop(rest)
+      }
+    loop(te :: Nil)
   }
 
   private def collectPatternGlobalRefs(

@@ -399,6 +399,27 @@ object Type {
     (fas, exs, rho1)
   }
 
+  /** [[splitQuantifiers]] without the binders that bind nothing: one the
+    * body does not mention, and one that a binder nearer the body hides by
+    * taking its name. An existential is nearer the body than a universal.
+    *
+    * These are the binders a use of the type has to give a type for. In
+    * `forall a, b. exists c. Foo[b]` that is only `b`.
+    */
+  def usedQuantifiers(
+      t: Type
+  ): (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], Leaf | TyApply) = {
+    val (fs, es, body) = splitQuantifiers(t)
+    val free = freeBoundTyVars(body :: Nil).toSet
+    def used(bs: List[(Var.Bound, Kind)], shadowed: Set[Var.Bound]) =
+      bs.foldRight((shadowed, List.empty[(Var.Bound, Kind)])) {
+        case (b @ (n, _), (seen, kept)) =>
+          (seen + n, if (free(n) && !seen(n)) b :: kept else kept)
+      }
+    val (hidden, exists) = used(es, Set.empty)
+    (used(fs, hidden)._2, exists, body)
+  }
+
   /** Lift all top-level universal binders from a type.
     *
     * The returned `Rho` has no outer `ForAll`.
@@ -684,28 +705,150 @@ object Type {
       v: Var.Bound,
       t: Type,
       kindOf: Type => Option[Kind]
-  ): Boolean = {
-    def loop(t: Type, variance: Variance): Boolean =
+  ): Boolean =
+    occurrenceVariance(v, t, kindOf) match {
+      case Variance.Covariant | Variance.Phantom     => true
+      case Variance.Contravariant | Variance.Invariant => false
+    }
+
+  /** How the free occurrences of v in t vary together: Covariant when each
+    * is under an even number of contravariant arguments and no invariant
+    * one, Contravariant when each is under an odd number, and Invariant when
+    * some are one and some the other or any is under an invariant argument.
+    * Phantom means v does not occur, or occurs only under phantom arguments.
+    *
+    * `kindOf` gives the variances, and an argument of a head whose kind it
+    * doesn't give counts as invariant.
+    */
+  def occurrenceVariance(
+      v: Var.Bound,
+      t: Type,
+      kindOf: Type => Option[Kind]
+  ): Variance = {
+    def loop(t: Type, variance: Variance, kindOf: Type => Option[Kind]): Variance =
       t match {
         case TyVar(b: Var.Bound) =>
-          (b =!= v) || (variance == Variance.co) ||
-          (variance == Variance.phantom)
+          if (b === v) variance else Variance.phantom
         case ForAll(vars, in) =>
-          vars.exists { case (b, _) => b === v } || loop(in, variance)
+          if (vars.exists { case (b, _) => b === v }) Variance.phantom
+          else loop(in, variance, kindUnder(vars.toList, kindOf))
         case Exists(vars, in) =>
-          vars.exists { case (b, _) => b === v } || loop(in, variance)
+          if (vars.exists { case (b, _) => b === v }) Variance.phantom
+          else loop(in, variance, kindUnder(vars.toList, kindOf))
         case ta: TyApply =>
           val (cons, args) = unapplyAll(ta)
           val argVariances =
             kindOf(cons).fold(List.empty[Variance])(_.toArgs.map(_.variance))
-          loop(cons, variance) &&
-          args.iterator.zipWithIndex.forall { case (arg, idx) =>
-            loop(arg, variance * argVariances.lift(idx).getOrElse(Variance.in))
+          args.iterator.zipWithIndex.foldLeft(loop(cons, variance, kindOf)) {
+            case (acc, (arg, idx)) =>
+              acc + loop(arg, variance * argVariances.lift(idx).getOrElse(Variance.in), kindOf)
           }
-        case TyVar(_: Var.Skolem) | TyConst(_) | TyMeta(_) => true
+        case TyVar(_: Var.Skolem) | TyConst(_) | TyMeta(_) => Variance.phantom
       }
 
-    loop(t, Variance.co)
+    loop(t, Variance.co, kindOf)
+  }
+
+  /** `kindOf` for the body of a type that binds `bound`. A variable the
+    * type binds has the kind its binder gives it, whatever a variable of the
+    * same name outside the type has: under `forall f: -* -> *`, `f` is
+    * contravariant even where a covariant `f` is in scope. Asking the outer
+    * `kindOf` there would read the wrong variance, and a variance decides
+    * which quantifiers may move.
+    */
+  private def kindUnder(
+      bound: List[(Var.Bound, Kind)],
+      kindOf: Type => Option[Kind]
+  ): Type => Option[Kind] =
+    if (bound.isEmpty) kindOf
+    else {
+      // a later binder shadows an earlier one of the same name
+      val kinds = bound.toMap
+      {
+        case TyVar(b: Var.Bound) if kinds.contains(b) => kinds.get(b)
+        case other                                    => kindOf(other)
+      }
+    }
+
+  /** Find the first nested forall by visiting covariant arguments from left
+    * to right. Each path element is a zero-based argument index in an applied
+    * type constructor. An outer forall already binds the whole type and has
+    * no path to lift. Stop at an existential because moving a forall past
+    * it would let the hidden type vary with each universal instantiation.
+    */
+  private[rankn] def covariantForall(
+      tpe: Type,
+      kindOf: Type => Option[Kind],
+      inspect: Type => Type
+  ): Option[NonEmptyList[Int]] = {
+    def loop(tpe: Type, reverse: List[Int]): Eval[Option[NonEmptyList[Int]]] =
+      Eval.defer {
+        inspect(tpe) match {
+          case _: Type.ForAll => Eval.now(NonEmptyList.fromList(reverse.reverse))
+          case ap: Type.TyApply =>
+            val (head, args) = unapplyAll(ap)
+            val children =
+              args.iterator.zip(kindOf(head).toList.flatMap(_.toArgs)).zipWithIndex
+                .collect { case ((arg, Kind.Arg(Variance.Covariant, _)), idx) => (arg, idx) }
+                .toList
+
+            def first(rest: List[(Type, Int)]): Eval[Option[NonEmptyList[Int]]] =
+              rest match {
+                case Nil => Eval.now(None)
+                case (arg, idx) :: tail =>
+                  loop(arg, idx :: reverse).flatMap {
+                    case None  => first(tail)
+                    case found => Eval.now(found)
+                  }
+              }
+
+            first(children)
+          case _ => Eval.now(None)
+        }
+      }
+
+    loop(tpe, Nil).value
+  }
+
+  /** Lift the forall at a path in the format returned by [[covariantForall]].
+    * Check every index and its variance since a path can come from a proof
+    * that a rewrite has changed. Rename the binder if lifting it would
+    * capture a free variable.
+    */
+  private[rankn] def liftForall(
+      tpe: Type,
+      path: NonEmptyList[Int],
+      kindOf: Type => Option[Kind],
+      inspect: Type => Type
+  ): Option[Type] = {
+    val avoid = freeBoundTyVars(tpe :: Nil).toSet
+
+    def loop(tpe: Type, steps: List[Int]): Eval[Option[(NonEmptyList[(Var.Bound, Kind)], Type)]] =
+      Eval.defer {
+        (inspect(tpe), steps) match {
+          case (fa: Type.ForAll, Nil) =>
+            val fresh = fa.unshadow(avoid)
+            Eval.now(Some((fresh.vars, fresh.in)))
+          case (ap: Type.TyApply, idx :: rest) =>
+            val (head, args) = unapplyAll(ap)
+            val child = for {
+              kind <- kindOf(head)
+              argKind <- kind.toArgs.lift(idx)
+              if argKind.variance == Variance.co
+              arg <- args.lift(idx)
+            } yield arg
+            child match {
+              case None => Eval.now(None)
+              case Some(arg) =>
+                loop(arg, rest).map(_.map { case (vars, body) =>
+                  (vars, applyAll(head, args.updated(idx, body)))
+                })
+            }
+          case _ => Eval.now(None)
+        }
+      }
+
+    loop(tpe, path.toList).value.map { case (vars, body) => forAll(vars, body) }
   }
 
   /** Hoist forall binders, and the exists binders whose variables occur only
@@ -727,10 +870,12 @@ object Type {
     */
   def hoistQuantifiersCovariantDeep(
       tpe: Type,
-      kindOf: Type => Option[Kind]
+      outerKindOf: Type => Option[Kind]
   ): Type = {
     val (outerForalls, outerExists, rho0) = splitQuantifiers(tpe)
     val (cons, cargs) = unapplyAll(rho0)
+    // everything below is under this type's own binders
+    val kindOf = kindUnder(outerForalls ::: outerExists, outerKindOf)
     kindOf(cons) match {
       case None =>
         tpe
@@ -766,8 +911,9 @@ object Type {
             val (fas, exs, argRho) =
               if (fas0.nonEmpty && outerExists.nonEmpty) (Nil, Nil, arg)
               else {
+                val argKindOf = kindUnder(fas0 ::: exs0, kindOf)
                 val (hoistedExs, keptExs) = exs0.partition { case (b, _) =>
-                  occursOnlyCovariantly(b, argBody, kindOf)
+                  occursOnlyCovariantly(b, argBody, argKindOf)
                 }
                 (fas0, hoistedExs, quantify(Nil, keptExs, argBody))
               }
@@ -1144,31 +1290,30 @@ object Type {
     * or an Exists, so changed nodes are rebuilt with the total smart
     * constructors, which lift quantifiers as needed.
     */
-  def rewriteDeep(head: Type => Type): Type => Type = {
-    def loop(t: Type): Type = {
+  def rewriteDeep(head: Type => Type, preserveQuantifierOrder: Boolean): Type => Type = {
+    def loop(t: Type): Eval[Type] = Eval.defer {
       val t0 = head(t)
       if (t0 ne t) loop(t0)
-      else
-        t match {
-          case fa @ ForAll(vars, in) =>
-            val in1 = loop(in)
-            if (in1 eq in) fa
-            else forAll(vars, in1)
-          case ex @ Exists(vars, in) =>
-            val in1 = loop(in)
-            if (in1 eq in) ex
-            else exists(vars, in1)
-          case ta @ TyApply(on, arg) =>
-            val on1 = loop(on)
-            val arg1 = loop(arg)
-            if ((on1 eq on) && (arg1 eq arg)) ta
-            else apply1(on1, arg1)
-          case leaf: Leaf =>
-            leaf
-        }
+      else t match {
+        case fa @ ForAll(vars, in) =>
+          loop(in).map(in1 => if (in1 eq in) fa else forAll(vars, in1))
+        case ex @ Exists(vars, in) =>
+          loop(in).map {
+            case in1 if in1 eq in => ex
+            // A forall exposed here would move outside the existential when
+            // rebuilt. Keep the alias opaque for comparisons of proof endpoints.
+            case ForAll(_, _) if preserveQuantifierOrder => ex
+            case in1 => exists(vars, in1)
+          }
+        case ta @ TyApply(on, arg) =>
+          (loop(on), loop(arg)).mapN { (on1, arg1) =>
+            if ((on1 eq on) && (arg1 eq arg)) ta else apply1(on1, arg1)
+          }
+        case leaf: Leaf => Eval.now(leaf)
+      }
     }
 
-    loop
+    t => loop(t).value
   }
 
   def packageNamesIn(t: Type): List[PackageName] =
@@ -2176,6 +2321,22 @@ object Type {
   val UnitType: Type.TyConst =
     TyConst(Const.predef(PredefName.typeName("Unit")))
 
+  /** `exists a. a`, the top of the subtype order on types of kind Type: a
+    * value of any such type packs into it, hiding its whole type.
+    */
+  val top: Type = {
+    val a = Var.Bound("a")
+    exists(NonEmptyList.one((a, Kind.Type)), TyVar(a))
+  }
+
+  /** `forall a. a`, the bottom of the subtype order on types of kind Type:
+    * it instantiates to any such type. No value has it.
+    */
+  val bottom: Type = {
+    val a = Var.Bound("a")
+    forAll(NonEmptyList.one((a, Kind.Type)), TyVar(a))
+  }
+
   def const(pn: PackageName, name: TypeName): Type.Leaf =
     TyConst(Type.Const.Defined(pn, name))
 
@@ -2222,33 +2383,11 @@ object Type {
         t match {
           case ForAll(univ, Fun(args, resT)) =>
             resT match {
-              case ForAll(univR, res) =>
-                // we need to relabel univR if it intersects univ
-                val firstSet = univ.iterator.map(_._1).toSet
-                val intersects = univR.filter { case (b, _) => firstSet(b) }
-
-                NonEmptyList.fromList(intersects) match {
-                  case None =>
-                    Some((univ ::: univR, args, res))
-                  case Some(interNel) =>
-                    val good = univR.collect {
-                      case pair @ (b, _) if !firstSet(b) => pair
-                    }
-                    val avoid = firstSet ++ good.iterator.map(_._1)
-                    val rename = alignBinders(interNel, avoid)
-                    val subMap =
-                      rename.iterator
-                        .map { case ((oldB, _), newB) =>
-                          (oldB, Type.TyVar(newB))
-                        }
-                        .toMap[Type.Var, Type.Rho]
-
-                    val bounds = univ.concat(good) ::: rename.map {
-                      case ((_, k), b) => (b, k)
-                    }
-                    val newRes = Type.substituteVar(res, subMap)
-                    Some((bounds, args, newRes))
-                }
+              case fa: ForAll =>
+                // Keep binder order for proofs that specialize the result.
+                val avoid = univ.iterator.map(_._1).toSet ++ freeBoundTyVars(args.toList)
+                val result = fa.unshadow(avoid)
+                Some((univ ::: result.vars, args, result.in))
               case res => Some((univ, args, res))
             }
           case _ => None

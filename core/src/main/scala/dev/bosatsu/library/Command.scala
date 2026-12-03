@@ -2090,7 +2090,9 @@ object Command {
                               TypeValidator.validatePackagesInEnv(
                                 pack :: Nil,
                                 ev.packagesForValidationOf(scope, pack),
-                                "show typedexpr"
+                                "show typedexpr",
+                                // these may have been read from a package
+                                TypeValidator.Evidence.Searched
                               )
                             }
                             .sequence_

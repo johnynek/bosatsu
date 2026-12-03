@@ -20,24 +20,54 @@ object TestUtils {
   def assertValid[A](te: TypedExpr[A]): Unit =
     TypeValidator.assertValid(te)
 
+  /** `te` as it is read back after being written. A package stores the type
+    * an annotation widens to and never its proof, so a round trip gives the
+    * same tree with every annotation's evidence unrecorded.
+    */
+  def unrecorded[A](te: TypedExpr[A]): TypedExpr[A] =
+    te.traverseUp[cats.Id] {
+      case TypedExpr.Annotation(term, tpe, _) =>
+        TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence.Unrecorded)
+      case other => other
+    }
+
+  def unrecordedPackage[A](pack: Package.Typed[A]): Package.Typed[A] = {
+    val (program, imports) = pack.program
+    val lets = program.lets.map { case (name, rec, te) => (name, rec, unrecorded(te)) }
+    pack.copy(program = (program.copy(lets = lets), imports))
+  }
+
   def validateTypes[A](
       te: TypedExpr[A],
       names: Map[TypedExpr.Name[A], Type],
       env: TypeEnv[Kind.Arg]
   ): ValidatedNec[TypeValidationError, Unit] =
-    TypeValidator.validateTypes(te, names, env)
+    // a tree built by hand or read from a package need not have its proofs
+    TypeValidator.validateTypes(te, names, env, TypeValidator.Evidence.Searched)
+
+  /** Like validateTypes, for a tree that inference or a rewrite has just
+    * built: every annotation has to carry its proof.
+    */
+  def validateRecorded[A](
+      te: TypedExpr[A],
+      names: Map[TypedExpr.Name[A], Type],
+      env: TypeEnv[Kind.Arg]
+  ): ValidatedNec[TypeValidationError, Unit] =
+    TypeValidator.validateTypes(te, names, env, TypeValidator.Evidence.Recorded)
 
   def validatePackageMap[A](
       pm: PackageMap.Typed[A],
       stage: String
   ): ValidatedNec[TypeValidationError, Unit] =
-    TypeValidator.validatePackageMap(pm, stage)
+    TypeValidator.validatePackageMap(pm, stage, TypeValidator.Evidence.Recorded)
 
+  // The package maps tests check were compiled in the test, so every
+  // annotation in them has to carry its proof.
   def assertPackageMapTypeConnections[A](
       pm: PackageMap.Typed[A],
       stage: String
   ): Unit =
-    TypeValidator.assertPackageMapTypeConnections(pm, stage)
+    TypeValidator.assertPackageMapTypeConnections(pm, stage, TypeValidator.Evidence.Recorded)
 
   def assertRewritePipelineTypeConnections[A: cats.Eq](
       unoptimized: PackageMap.Typed[A]
