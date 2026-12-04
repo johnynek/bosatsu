@@ -60,6 +60,13 @@ class ExistentialLetsTest extends munit.FunSuite {
       }), Right(true))
   }
 
+  test("a let opens an existential only when it binds a type the body uses") {
+    assertEquals(ExistentialLets.opening(packed, identity).map(_.sameAs(packed)), Some(true))
+    // exists a. Int hides nothing
+    assertEquals(ExistentialLets.opening(Type.exists(List(a -> k), Type.IntType), identity), None)
+    assertEquals(ExistentialLets.opening(Type.IntType, identity), None)
+  }
+
   test("an opening with no binder for its hidden type is reported") {
     val tree = opening("x", p, opened)
     assertEquals(scope(tree), Left((p, opened)))

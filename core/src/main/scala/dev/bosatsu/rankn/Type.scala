@@ -478,10 +478,6 @@ object Type {
     loop(t :: Nil)
   }
 
-  /** Every binder of the quantifier prefix of t, outermost first. */
-  def quantVars(t: Type): List[(Var.Bound, Kind)] =
-    prefix(t)._1.flatMap(_._2.toList)
-
   /** Push top-level forall binders into unique covariant arguments.
     *
     * This transform is conservative:
@@ -1314,13 +1310,8 @@ object Type {
   private def withoutBound[A](
       env: Map[Type.Var, A],
       vars: NonEmptyList[(Var.Bound, Kind)]
-  ): Map[Type.Var, A] = {
-    val boundSet = vars.iterator.map(_._1).toSet
-    env.iterator.filter {
-      case (v: Type.Var.Bound, _) => !boundSet(v)
-      case _                      => true
-    }.toMap
-  }
+  ): Map[Type.Var, A] =
+    env -- vars.iterator.map(_._1)
 
   /** Substitute leaves for variables in what an Exists binds over. A leaf at
     * the root stays a leaf, so the result is still one.
@@ -1341,6 +1332,14 @@ object Type {
       case ForAll(vars, rho)    => ForAll(vars, substituteRhoVar(rho, withoutBound(env, vars)))
     }
 
+  /** substituteRhoVar at an Exists, which stays one: what it binds over
+    * can become an Exists only by merging into this one (Type.exists). Like
+    * substituteRhoVar it renames no binder, so no type in `env` may name a
+    * binder of `ex`, as a skolem never does.
+    */
+  def substituteExistsVar(ex: Exists, env: Map[Type.Var, Type.Rho]): Exists =
+    exists(ex.vars, substituteExistsBodyVar(ex.in, withoutBound(env, ex.vars)))
+
   def substituteRhoVar(t: Type.Rho, env: Map[Type.Var, Type.Rho]): Type.Rho =
     t match {
       case TyApply(on, arg) =>
@@ -1349,8 +1348,7 @@ object Type {
         // out of the apply, renaming x, y, ... so they don't shadow arg1
         apply1Rho(substituteRhoVar(on, env), arg1)
 
-      case Exists(vars, in) =>
-        exists(vars, substituteExistsBodyVar(in, withoutBound(env, vars)))
+      case ex: Exists => substituteExistsVar(ex, env)
       case v @ TyVar(n) =>
         env.get(n) match {
           case Some(rho) => rho
@@ -1720,7 +1718,11 @@ object Type {
 
     // `paired` are the names given to the binders of a quantifier on the
     // left and one on the right at the same place (see `pairedBinders`): a
-    // rigid variable that matches only itself.
+    // rigid variable that matches only itself. A paired name is fresh, and
+    // is never in env, rightFrees, fromFixed or toFixed, the only names a
+    // solution may mention (freeVarsInScopeForFromSolve,
+    // freeVarsInScopeForToSolve and the variable cases of loop), so no
+    // solution names one and none carries one out of its binders.
     case class State(
         fromFixed: Map[Var.Bound, (Kind, BoundState)],
         toFixed: Map[Var.Bound, (Kind, BoundState)],
@@ -1821,8 +1823,9 @@ object Type {
     // Match `lin` with `rin` where a quantifier on each side binds variables
     // in the same order: give each pair one fresh name and match the bodies,
     // so `forall t1. t1 -> t0` matches `forall u. u -> b` with t0 := b. A
-    // solution that names one of the pair would carry it out of the scope
-    // of its binders, so the match fails then.
+    // solution that named one of the pair would carry it out of the scope
+    // of its binders, so a paired name is in no scope a solution may name
+    // (see State.paired), and a match that needs one fails.
     def pairedBinders(
         lvars: NonEmptyList[(Var.Bound, Kind)],
         lin: Type,
@@ -1841,19 +1844,9 @@ object Type {
           in,
           vars.iterator.map(_._1).zip(fresh.iterator).map { case (a, n) => (a: Type.Var) -> (TyVar(n): Type) }.toMap
         )
-      val names = fresh.iterator.toSet
-      loop(renamed(lvars, lin), renamed(rvars, rin), state.copy(paired = state.paired ++ names), atRoot = false)
-        .flatMap { s1 =>
-          def mentionsPaired(bs: (Kind, BoundState)): Boolean = bs._2 match {
-            case BoundState.Fixed(t) => freeBoundTyVars(t :: Nil).exists(names)
-            case BoundState.Free(r)  => names(r)
-            case BoundState.Unknown  => false
-          }
-          val escapes =
-            s1.fromFixed.valuesIterator.exists(mentionsPaired) ||
-              s1.toFixed.valuesIterator.exists(mentionsPaired)
-          if (escapes) None else Some(s1.copy(paired = state.paired))
-        }
+      // no solution names a paired binder (see State.paired)
+      loop(renamed(lvars, lin), renamed(rvars, rin), state.copy(paired = state.paired ++ fresh.iterator), atRoot = false)
+        .map(_.copy(paired = state.paired))
     }
 
     // `atRoot` holds while `to` is the whole right side: its outer binders
@@ -2012,9 +2005,12 @@ object Type {
               }
           }
         case ex: Exists =>
-          pairs(Quantifier.Existential, ex.vars, to) match {
-            case Some((rvars, rin)) => pairedBinders(ex.vars, ex.in, rvars, rin, state)
-            case None =>
+          // Two spellings of one type can list the binders of an exists in
+          // different orders, which do not pair, so failing that compare the
+          // whole types, as when the binders don't line up at all.
+          pairs(Quantifier.Existential, ex.vars, to)
+            .flatMap { case (rvars, rin) => pairedBinders(ex.vars, ex.in, rvars, rin, state) }
+            .orElse {
               // We can't use sameAt to compare Var.Bound since we know the variances
               // there.
               // Compare `from` with the left vars solved so far substituted in:
@@ -2037,7 +2033,7 @@ object Type {
               }
               if (!hasUnknown && ex1.sameAs(to)) Some(state)
               else None
-          }
+            }
         case leaf: Leaf =>
           // not a bound var (that case is above), so it has none to solve
           if (leaf.sameAs(to)) Some(state) else None

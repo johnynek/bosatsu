@@ -49,53 +49,6 @@ object PackageError {
       doc + unknownTypesDoc
   }
 
-  private def renameTypeMetas(
-      tpe: Type,
-      renameMeta: Map[Type.Meta, Type.Var.Bound]
-  ): Type = {
-    def renameLeaf(leaf: Type.Leaf): Type.Leaf =
-      leaf match {
-        case Type.TyMeta(meta) =>
-          renameMeta.get(meta) match {
-            case Some(bound) => Type.TyVar(bound)
-            case None        => leaf
-          }
-        case _ =>
-          leaf
-      }
-
-    def renameLeafApply(
-        in: Type.Leaf | Type.TyApply
-    ): Type.Leaf | Type.TyApply =
-      in match {
-        case leaf: Type.Leaf     => renameLeaf(leaf)
-        case Type.TyApply(on, a) =>
-          Type.TyApply(renameLeafApply(on), renameType(a))
-      }
-
-    def renameRho(rho: Type.Rho): Type.Rho =
-      rho match {
-        case leaf: Type.Leaf        => renameLeaf(leaf)
-        case Type.TyApply(on, a)    =>
-          Type.TyApply(renameLeafApply(on), renameType(a))
-        case Type.Exists(vars, la: (Type.Leaf | Type.TyApply)) =>
-          Type.Exists(vars, renameLeafApply(la))
-        case Type.Exists(vars, fa: Type.ForAll) =>
-          Type.Exists(vars, renameForAll(fa))
-      }
-
-    def renameForAll(fa: Type.ForAll): Type.ForAll =
-      Type.ForAll(fa.vars, renameRho(fa.in))
-
-    def renameType(in: Type): Type =
-      in match {
-        case rho: Type.Rho    => renameRho(rho)
-        case fa: Type.ForAll => renameForAll(fa)
-      }
-
-    renameType(tpe)
-  }
-
   def showTypes(
       pack: PackageName,
       tpes: List[Type],
@@ -115,9 +68,7 @@ object PackageError {
     val rendered =
       tpes.iterator
         .map { tpe =>
-          val shown =
-            if (metaSubs.isEmpty) tpe
-            else renameTypeMetas(tpe, metaSubs)
+          val shown = Type.renameMetaAndSkolemsToBounds(tpe, metaSubs, Map.empty)
           tpe -> TypeRenderer.document(shown, ctx, 80)
         }
         .toMap

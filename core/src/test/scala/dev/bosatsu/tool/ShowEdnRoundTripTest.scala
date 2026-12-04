@@ -135,6 +135,12 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(term))
   }
 
+  test("typedExpr EDN rejects a generic that binds nothing") {
+    val local = ShowEdn.typedExprCodec.render(TypedExpr.Local(Identifier.Name("x"), Type.IntType, ()), 120)
+    val parsed = ShowEdn.typedExprCodec.parse(s"(generic (quant [] []) $local)")
+    assert(parsed.left.exists(_.contains("quantification cannot be empty")), parsed)
+  }
+
   test("typedExpr codec round trips explicit BoolGuard branches") {
     val intType = Type.IntType
     val boolType = Type.BoolType

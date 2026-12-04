@@ -2073,6 +2073,35 @@ object Infer {
       fn
     }
 
+    /** Fail if solving the unbound meta `m` to `solution` would make a
+      * cycle: `m` in the solution, or a hidden type in it whose value's type
+      * mentions `m`. `solution` has its solved ordinary metas zonked, and
+      * `shown` is the type to report.
+      *
+      * Both checks look past solved existential metas, which zonk leaves in
+      * place: m behind one would make a cycle, and zonking a type through it
+      * would never end; a hidden type behind one is still in the solution.
+      * With no existential meta in the solution there is nothing to look
+      * past.
+      */
+    def checkAcyclic(m: Type.Meta, solution: Type, shown: Type, left: Region, right: Region): Infer[Unit] = {
+      val metas = Type.metaTvs(solution :: Nil)
+      val resolvedF: Infer[Type] =
+        if (metas.exists(_.existential)) Type.zonkMeta(solution)(zonkThroughAll)
+        else pure(solution)
+      resolvedF.flatMap { resolved =>
+        val occurs =
+          if (resolved eq solution) metas(m)
+          else Type.metaTvs(resolved :: Nil)(m)
+        if (occurs) fail(Error.UnexpectedMeta(m, shown, left, right))
+        else
+          hiddenTypesFrom(m, resolved).flatMap {
+            case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
+            case None         => unit
+          }
+      }
+    }
+
     /** Solve the unbound meta ty1 to ty2.
       *
       * A meta's solution never refers to a meta from a deeper scope (see
@@ -2119,17 +2148,10 @@ object Infer {
                       writeMeta(m2, tau1)
                   } else {
                     // m.existential == false && m2.existential == true
-                    // we need to point m at m2, which gives m m2's solution:
-                    // the occurs checks every other solution of m gets (see
-                    // below) apply to that one too
-                    Type.zonkMeta(ty2)(zonkThroughAll).flatMap { resolved =>
-                      if (Type.metaTvs(resolved :: Nil)(m)) fail(Error.UnexpectedMeta(m, ty2, left, right))
-                      else
-                        hiddenTypesFrom(m, resolved).flatMap {
-                          case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
-                          case None         => writeMeta(m, meta2)
-                        }
-                    }
+                    // we need to point m at m2, which gives m m2's solution,
+                    // so that solution gets the checks any other one does
+                    Type.zonkMeta(ty2)(zonkThroughAll).flatMap(checkAcyclic(m, _, ty2, left, right)) *>
+                      writeMeta(m, meta2)
                   }
                 case None =>
                   // Both m and m2 are not set. We just point one at the other:
@@ -2167,49 +2189,30 @@ object Infer {
           Type.Tau
             .zonkMeta(nonMeta)(zonkToLevel(m.level))
             .flatMap { nm2 =>
-              // Both occurs checks below look past solved existential metas,
-              // which zonk leaves in place: m behind one would make a cycle,
-              // and zonking a type through it would never end; a hidden type
-              // behind one is still in the solution. With no existential meta
-              // in nm2 there is nothing to look past.
-              val metas = Type.metaTvs(nm2 :: Nil)
-              val resolvedF: Infer[Type] =
-                if (metas.exists(_.existential)) Type.zonkMeta(nm2)(zonkThroughAll)
-                else pure(nm2)
-              resolvedF.flatMap { resolved =>
-                val occurs =
-                  if (resolved eq nm2) metas(m)
-                  else Type.metaTvs(resolved :: Nil)(m)
-                if (occurs) fail(Error.UnexpectedMeta(m, nonMeta, left, right))
-                else
-                  hiddenTypesFrom(m, resolved).flatMap {
-                    case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
-                    case None =>
-                      kindOf(nonMeta, right)
-                        .flatMap { nmk =>
-                          if (Kind.leftSubsumesRight(m.kind, nmk)) {
-                            // we have to check that the kind matches before writing to a meta
-                            // This is not symmetric unification: we are solving an
-                            // unbound meta, so its kind is an upper bound on what we
-                            // may instantiate it with. We only allow the concrete
-                            // kind to be <= the meta kind (variance can be widened
-                            // upward/forgotten, but not made more specific).
-                            writeMeta(m, nm2)
-                          } else {
-                            fail(
-                              Error.KindMismatch(
-                                ty1,
-                                m.kind,
-                                nonMeta,
-                                nmk,
-                                left,
-                                right
-                              )
-                            )
-                          }
-                        }
+              checkAcyclic(m, nm2, nonMeta, left, right) *>
+                kindOf(nonMeta, right)
+                  .flatMap { nmk =>
+                    if (Kind.leftSubsumesRight(m.kind, nmk)) {
+                      // we have to check that the kind matches before writing to a meta
+                      // This is not symmetric unification: we are solving an
+                      // unbound meta, so its kind is an upper bound on what we
+                      // may instantiate it with. We only allow the concrete
+                      // kind to be <= the meta kind (variance can be widened
+                      // upward/forgotten, but not made more specific).
+                      writeMeta(m, nm2)
+                    } else {
+                      fail(
+                        Error.KindMismatch(
+                          ty1,
+                          m.kind,
+                          nonMeta,
+                          nmk,
+                          left,
+                          right
+                        )
+                      )
+                    }
                   }
-              }
             }
       }
 
@@ -5859,10 +5862,12 @@ object Infer {
         (target, NonEmptyList.fromList(outer)) match {
           case (ex: Type.Exists, None) => Some(ex)
           case (Type.ForAll(vars, ex: Type.Exists), Some(outerNel)) if vars.length == outerNel.length =>
-            SubtypeProof.substitute(vars, ex, outerNel.map(Type.TyVar(_))) match {
-              case ex1: Type.Exists => Some(ex1)
-              case _                => None
-            }
+            // a skolem names no bound variable, so none can be captured
+            val toSkolems = vars.iterator
+              .map(_._1: Type.Var)
+              .zip(outerNel.iterator.map(Type.TyVar(_): Type.Rho))
+              .toMap
+            Some(Type.substituteExistsVar(ex, toSkolems))
           case _ => None
         }
       // A witness the check left unconstrained can be any type of its kind.
@@ -5892,11 +5897,11 @@ object Infer {
         }
       def pack(
           ex: Type.Exists,
-          exMetas: List[Type.TyMeta],
+          exMetas: NonEmptyList[Type.TyMeta],
           foralls: NonEmptyList[Type.Var.Skolem]
       ): Infer[Option[TypedExpr[A]]] =
         exMetas.traverse(witness).flatMap { solutions =>
-          solutions.sequence.flatMap(NonEmptyList.fromList) match {
+          solutions.sequence match {
             case None => pureNone
             case Some(known) =>
               val witnesses = known.widen[Type]
@@ -5929,7 +5934,7 @@ object Infer {
           val kept = ex.vars.toList.zip(metas).filter { case ((v, _), _) => used(v) }
           NonEmptyList.fromList(kept) match {
             case None          => pureNone
-            case Some(keptNel) => pack(Type.exists(keptNel.map(_._1), ex.in), keptNel.toList.map(_._2), foralls)
+            case Some(keptNel) => pack(Type.exists(keptNel.map(_._1), ex.in), keptNel.map(_._2), foralls)
           }
         case _ => pureNone
       }

@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import cats.{Applicative, Eq, Eval, Id, Monad}
+import cats.{Applicative, Eq, Eval, Id, Monad, Order}
 import cats.data.{Chain, NonEmptyList, State, Writer}
 import cats.implicits._
 import org.scalacheck.{Arbitrary, Gen}
@@ -5399,7 +5399,7 @@ x = Foo
     // te.getType is normalized for vacuous quantifiers.
     val boundsFromQuantifiedTypes: Set[Type.Var] = te
       .traverseType { (t: Type) =>
-        Writer(SortedSet[Type.Var](Type.quantVars(t).map(_._1)*), t)
+        Writer(SortedSet[Type.Var](Type.prefix(t)._1.flatMap(_._2.toList).map(_._1)*), t)
       }
       .run
       ._1
@@ -5704,6 +5704,39 @@ x = Foo
     // Generic nodes
     assertEquals(faq.concat(exq), None)
     assertEquals(exq.concat(faq), None)
+
+    // a forall comes before an exists in the order, either way round
+    val order = Order[TypedExpr.Quantification]
+    assert(order.compare(faq, exq) < 0)
+    assert(order.compare(exq, faq) > 0)
+    assert(!order.eqv(faq, exq))
+  }
+
+  test("TypedExpr.normalizeQuantVars merges into a Generic of the same quantifier only") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    def q(v: Type.Var.Bound) = NonEmptyList.one((v, Kind.Type: Kind))
+    val fn = TypedExpr.Local[Unit](Identifier.Name("f"), Type.Fun(Type.TyVar(a), Type.TyVar(b)), ())
+
+    TypedExpr.normalizeQuantVars(
+      TypedExpr.Quantification.ForAll(q(a)),
+      TypedExpr.Generic(TypedExpr.Quantification.ForAll(q(b)), fn)
+    ) match {
+      case g @ TypedExpr.Generic(TypedExpr.Quantification.ForAll(vs), TypedExpr.Local(_, _, _)) =>
+        assertEquals(vs.length, 2)
+        assert(g.getType.sameAs(Type.forAll(NonEmptyList.of((a, Kind.Type), (b, Kind.Type)), fn.getType)))
+      case other => fail(s"expected one forall Generic, got ${other.reprString}")
+    }
+
+    // an exists over a forall stays two Generic nodes
+    TypedExpr.normalizeQuantVars(
+      TypedExpr.Quantification.Exists(q(a)),
+      TypedExpr.Generic(TypedExpr.Quantification.ForAll(q(b)), fn)
+    ) match {
+      case TypedExpr.Generic(TypedExpr.Quantification.Exists(_), TypedExpr.Generic(TypedExpr.Quantification.ForAll(_), _)) =>
+        ()
+      case other => fail(s"expected an exists over a forall, got ${other.reprString}")
+    }
   }
 
   def count[A](

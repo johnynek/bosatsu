@@ -131,4 +131,52 @@ class AlternatingQuantifierTest extends munit.FunSuite {
         |""".stripMargin
     )
   }
+
+  // In forall r. exists b. forall c. T the payload is itself polymorphic,
+  // so a pattern that destructures it can't keep the outer forall over its
+  // fields, and each use instantiates c.
+  test("a constructor pattern on forall-exists-forall binds an instance of the payload") {
+    accepted(
+      """def const1(_: t) -> Int: 1
+        |def use(v: forall r. exists b. forall c. Box[(r, (b, c))]) -> Int:
+        |  match v:
+        |    case Box(y): const1(y)
+        |""".stripMargin
+    )
+  }
+
+  // A let checked against forall a. exists b. (a, b) skolemizes a only, and
+  // x has one type, the lambda's parameter type, which can't be every a.
+  test("a let checked against forall-exists can't give a skolem to an outer type") {
+    rejected(
+      """def const1(_: t) -> Int: 1
+        |def use(_: Int) -> Int:
+        |  f = x -> (
+        |    y: forall a. exists b. (a, b) = (
+        |      z = 1
+        |      (x, z))
+        |    const1(y))
+        |  f(1)
+        |""".stripMargin
+    )
+  }
+
+  test("an exists whose binder nothing uses needs no witness") {
+    accepted(
+      """def use(v: forall b. b -> b) -> exists a. forall b. b -> b:
+        |  v
+        |""".stripMargin
+    )
+  }
+
+  // Inference picks a type constructor as the witness of an existential that
+  // nothing constrains. No type has the kind -* -> -* -> *, so there is no
+  // witness, and without type lambdas there is no such type to pick.
+  test("an existential of a kind no type constructor has gets no witness") {
+    rejected(
+      """def use(v: forall g: -* -> -* -> *, a. g[a, a]) -> exists f: -* -> -* -> *. forall a. f[a, a]:
+        |  v
+        |""".stripMargin
+    )
+  }
 }

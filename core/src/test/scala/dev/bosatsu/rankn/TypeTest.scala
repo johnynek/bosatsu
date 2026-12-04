@@ -1162,6 +1162,26 @@ class TypeTest extends munit.ScalaCheckSuite {
       )
 
     assertEquals(renamed, expected)
+
+    // and an exists over a forall, which keeps its order
+    val existsOverForall =
+      Type.exists(
+        NonEmptyList.one((b, Kind.Type)),
+        Type.forAll(
+          NonEmptyList.one((a, Kind.Type)),
+          Type.TyApply(Type.TyVar(skolem), Type.TyMeta(meta))
+        )
+      )
+    assertEquals(
+      Type.renameMetaAndSkolemsToBounds(existsOverForall, Map(meta -> x), Map(skolem -> y)),
+      Type.exists(
+        NonEmptyList.one((b, Kind.Type)),
+        Type.forAll(
+          NonEmptyList.one((a, Kind.Type)),
+          Type.TyApply(Type.TyVar(y), Type.TyVar(x))
+        )
+      )
+    )
   }
 
   test("types are well ordered") {
@@ -2271,6 +2291,61 @@ class TypeTest extends munit.ScalaCheckSuite {
   ): Option[Type.Instantiation] = {
     val (fas, fromIn) = Type.liftUniversals(parse(fromStr))
     Type.instantiate(fas.toMap, fromIn, toVars, parse(toStr), env)
+  }
+
+  // An exists on both sides whose binders are listed in different orders
+  // does not pair binder by binder, but it is the same type once the left
+  // variables solved so far are put in.
+  test("instantiate matches an exists whose binders are in another order") {
+    val u = Type.Var.Bound("u")
+    def subs(i: Type.Instantiation): Map[Type.Var.Bound, Type] =
+      i.subs.iterator.map { case (v, (_, t)) => (v, t) }.toMap
+    assertEquals(
+      instantiateParsed(
+        "forall t0. (t0, T::Box[exists a, b. (a, (b, t0))])",
+        Map.empty,
+        "(Bosatsu/Predef::Int, T::Box[exists x, y. (y, (x, Bosatsu/Predef::Int))])",
+        Map.empty
+      ).map(subs),
+      Some(Map(Type.Var.Bound("t0") -> Type.IntType))
+    )
+    // t0 is u, a variable the right side solves for and leaves free
+    assertEquals(
+      instantiateParsed(
+        "forall t0. (t0, T::Box[exists a, b. (a, (b, t0))])",
+        Map(u -> Kind.Type),
+        "(u, T::Box[exists x, y. (y, (x, u))])",
+        Map.empty
+      ).map(_.frees.toMap),
+      Some(Map(Type.Var.Bound("t0") -> (Kind.Type, u)))
+    )
+    // but t0 solved to Int is not the right side's String
+    assertEquals(
+      instantiateParsed(
+        "forall t0. (t0, T::Box[exists a, b. (a, (b, t0))])",
+        Map.empty,
+        "(Bosatsu/Predef::Int, T::Box[exists x, y. (y, (x, Bosatsu/Predef::String))])",
+        Map.empty
+      ),
+      None
+    )
+  }
+
+  // A left forall whose binder has the name of a variable being solved is
+  // matched with that binder rigid, and the outer variable gets its
+  // solution back after it.
+  test("instantiate keeps a solution past a forall whose binder shadows it") {
+    def subs(i: Type.Instantiation): Map[Type.Var.Bound, Type] =
+      i.subs.iterator.map { case (v, (_, t)) => (v, t) }.toMap
+    assertEquals(
+      instantiateParsed(
+        "forall a. (a, (forall a. Bosatsu/Predef::Int) -> Bosatsu/Predef::Int)",
+        Map.empty,
+        "(Bosatsu/Predef::Int, Bosatsu/Predef::Int -> Bosatsu/Predef::Int)",
+        Map.empty
+      ).map(subs),
+      Some(Map(Type.Var.Bound("a") -> Type.IntType))
+    )
   }
 
   test("instantiate substitutes solved left vars before comparing by name") {

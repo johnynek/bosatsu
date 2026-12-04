@@ -1,12 +1,12 @@
 package dev.bosatsu
 
-import scala.concurrent.duration._
-import SubtypeJudgmentHunt.{Outcome, check, timed}
+import SubtypeJudgmentHunt.{Outcome, check}
 
 /** Programs that SubtypeJudgmentHunt found, minimized. Each is checked the
   * way the hunt checks them: inference, then TypeValidator replays the
   * proofs inference recorded. The types Box, Sink, Ref and Ph come from
-  * SubtypeJudgmentHunt.preamble.
+  * SubtypeJudgmentHunt.preamble. One that needs a time limit, which only
+  * the JVM can enforce, is in SubtypeJudgmentHuntTest.
   */
 class SubtypeHuntRegressionTest extends munit.FunSuite {
 
@@ -102,6 +102,27 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |  v
         |""".stripMargin
     ): Unit
+  }
+
+  // The hidden types of y1 and y2 were each unpacked from a type that names
+  // the hidden type of p, so checking a solution that names both reaches
+  // that one twice, and looks at it once.
+  test("a hidden type two packages were unpacked from is checked once") {
+    accepted(
+      """def wrap(x: t) -> exists b. (b, b -> t):
+        |  (x, y -> y)
+        |
+        |def use(p: exists a. (a, a -> Int)) -> Int:
+        |  match p:
+        |    case (x0, f0):
+        |      match wrap(x0):
+        |        case (y1, g1):
+        |          match wrap(x0):
+        |            case (y2, g2):
+        |              (z1, z2) = (w -> w)((y1, y2))
+        |              f0(g1(z1)).add(f0(g2(z2)))
+        |""".stripMargin
+    )
   }
 
   // A let that opens a package with binders written out of the order of
@@ -264,24 +285,6 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |    case y: y
         |""".stripMargin
     )
-  }
-
-  // Checking this never ended, on the commit this branch started from too.
-  // The occurs check missed the meta being solved behind a solved
-  // existential meta, which zonk does not look past, and the solution made
-  // a cycle that zonking then followed forever. It holds only with a
-  // polytype witness (t8 := forall x. x), so a rejection is fine; what
-  // matters is that the check ends.
-  test("solving a meta behind an existential meta does not make a cycle") {
-    val src =
-      """def use(v: Poly) -> exists t8. t8 -> Sink[exists t7. Option[t8]]:
-        |  v
-        |""".stripMargin
-    timed(60.seconds)(check(src)) match {
-      case Right(Some(_)) => ()
-      case Right(None)    => fail("type checking did not end within a minute")
-      case Left(err)      => fail(s"type checking crashed: $err")
-    }
   }
 
   // Calling a polymorphic function with simple arguments matches the
