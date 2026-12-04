@@ -5822,9 +5822,23 @@ object Infer {
             }
           case _ => None
         }
+      // A witness the check left unconstrained can be any type. Pick Unit
+      // for one of kind `*`, so the pack keeps its order: falling back to
+      // generalizing every skolem at the root would give the weaker type.
+      def witness(m: Type.TyMeta): Infer[Option[Type.Tau]] =
+        zonkThroughAll(m.toMeta).flatMap {
+          case None =>
+            m.toMeta.kind match {
+              case Kind.Type =>
+                val unit = Type.Tau(Type.UnitType)
+                writeMeta(m.toMeta, unit).as(Some(unit))
+              case _ => pureNone
+            }
+          case solved => pure(solved)
+        }
       (opened, NonEmptyList.fromList(skols)) match {
         case (Some(ex), Some(foralls)) if metas.length == ex.vars.length =>
-          metas.traverse(m => zonkThroughAll(m.toMeta)).flatMap { solutions =>
+          metas.traverse(witness).flatMap { solutions =>
             solutions.sequence.flatMap(NonEmptyList.fromList) match {
               case None => pureNone
               case Some(known) =>

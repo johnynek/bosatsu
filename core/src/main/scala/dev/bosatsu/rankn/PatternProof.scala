@@ -200,8 +200,11 @@ object PatternProof {
       if (es.isEmpty) None
       else
         for {
-          // every name but a quantified slot is a fixed type to the matcher
-          slots <- SubtypeProof.solveInScope(vars, body, expand(to))
+          // every name but a quantified slot is a fixed type to the matcher.
+          // Both are normalized, which keeps their free variables, so a
+          // binder one side has and the other dropped as unused, as
+          // `forall t1. b` for `b`, does not keep them apart.
+          slots <- SubtypeProof.solveInScope(vars, body.normalize, expand(to).normalize)
           names = slots.drop(fs.size).collect { case Type.TyVar(b: Type.Var.Bound) => b }
           if names.distinct.size == es.size
           if !Type.freeBoundTyVars(from :: slots.take(fs.size)).exists(names.toSet)

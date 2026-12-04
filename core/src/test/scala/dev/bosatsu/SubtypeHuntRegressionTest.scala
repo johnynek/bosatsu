@@ -199,6 +199,46 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     )
   }
 
+  // A witness nothing constrains: v at a bottom type fixes no b. The term
+  // is still packed in order, rather than given the weaker type with every
+  // universal at the root.
+  test("an argument packs an exists-forall parameter with an unconstrained witness") {
+    accepted(
+      """def use(take: (exists t6. forall t5. List[(t5 -> t6, String)]) -> Int, v: forall t0, t1. t0) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    accepted(
+      """def use(take: (forall t4. exists t3, t2. (t3 -> forall t0. t0, (forall t0. t0) -> t2)) -> Int, v: G[forall t0. t0]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+  }
+
+  // Naming the hidden type of a pattern matches the scrutinee's body
+  // against the annotation. A quantifier inside both is matched binder by
+  // binder, and a binder one side dropped as unused does not matter.
+  test("a pattern names a hidden type under a nested quantifier") {
+    accepted(
+      """def use(v: exists t0. Box[forall t1. t1 -> t0]) -> exists t0. Box[exists t1. t1 -> t0]:
+        |  match v:
+        |    case y: y
+        |""".stripMargin
+    )
+    accepted(
+      """def use(v: exists t0. (forall t1. t0) -> Int) -> exists t0. (forall t1. t0) -> exists t2. t2:
+        |  match v:
+        |    case y: y
+        |""".stripMargin
+    )
+    accepted(
+      """def use(v: exists t3. forall t2. Ph[t2 -> t3]) -> exists t0. Ph[Poly]:
+        |  match v:
+        |    case y: y
+        |""".stripMargin
+    )
+  }
+
   // Holds with the witness b := exists a. a, a polytype. Inference only
   // guesses monotypes for b, so it rejects this.
   test("a covariant existential packs at a polytype witness".ignore) {

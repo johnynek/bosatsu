@@ -1709,10 +1709,14 @@ object Type {
       case Free(otherName: Var.Bound)
     }
 
+    // `paired` are the names given to the binders of a quantifier on the
+    // left and one on the right at the same place (see `pairedBinders`): a
+    // rigid variable that matches only itself.
     case class State(
         fromFixed: Map[Var.Bound, (Kind, BoundState)],
         toFixed: Map[Var.Bound, (Kind, BoundState)],
-        rightFrees: Map[Var.Bound, Kind]
+        rightFrees: Map[Var.Bound, Kind],
+        paired: Set[Var.Bound]
     ) {
 
       def getFrom(b: Var.Bound): Option[(Kind, BoundState)] = fromFixed.get(b)
@@ -1784,6 +1788,61 @@ object Type {
         case None =>
           None
       }
+
+    // The binders and body of `to` when it is the same quantifier as one
+    // binding `vars` on the left, with binders of the same kinds in the same
+    // order.
+    def pairs(
+        vars: NonEmptyList[(Var.Bound, Kind)],
+        to: Type
+    ): Option[(NonEmptyList[(Var.Bound, Kind)], Type)] = {
+      def sameKinds(rvars: NonEmptyList[(Var.Bound, Kind)]) =
+        (rvars.length == vars.length) &&
+          rvars.iterator.zip(vars.iterator).forall { case ((_, rk), (_, lk)) => rk == lk }
+      to match {
+        case ForAll(rvars, rin) if sameKinds(rvars) => Some((rvars, rin))
+        case Exists(rvars, rin) if sameKinds(rvars) => Some((rvars, rin))
+        case _                                      => None
+      }
+    }
+
+    // Match `lin` with `rin` where a quantifier on each side binds variables
+    // in the same order: give each pair one fresh name and match the bodies,
+    // so `forall t1. t1 -> t0` matches `forall u. u -> b` with t0 := b. A
+    // solution that names one of the pair would carry it out of the scope
+    // of its binders, so the match fails then.
+    def pairedBinders(
+        lvars: NonEmptyList[(Var.Bound, Kind)],
+        lin: Type,
+        rvars: NonEmptyList[(Var.Bound, Kind)],
+        rin: Type,
+        state: State
+    ): Option[State] = {
+      val used: Set[Var.Bound] =
+        leftNames ++ env.keySet ++ state.fromFixed.keySet ++ state.toFixed.keySet ++
+          state.rightFrees.keySet ++ state.paired ++ freeBoundTyVars(lin :: rin :: Nil) ++
+          binderNames(lin) ++ binderNames(rin) ++
+          lvars.iterator.map(_._1) ++ rvars.iterator.map(_._1)
+      val fresh = alignBinders(lvars, used).map(_._2)
+      def renamed(vars: NonEmptyList[(Var.Bound, Kind)], in: Type): Type =
+        substituteVar(
+          in,
+          vars.iterator.map(_._1).zip(fresh.iterator).map { case (a, n) => (a: Type.Var) -> (TyVar(n): Type) }.toMap
+        )
+      val names = fresh.iterator.toSet
+      loop(renamed(lvars, lin), renamed(rvars, rin), state.copy(paired = state.paired ++ names), atRoot = false)
+        .flatMap { s1 =>
+          def mentionsPaired(bs: (Kind, BoundState)): Boolean = bs._2 match {
+            case BoundState.Fixed(t) => freeBoundTyVars(t :: Nil).exists(names)
+            case BoundState.Free(r)  => names(r)
+            case BoundState.Unknown  => false
+          }
+          val escapes =
+            s1.fromFixed.valuesIterator.exists(mentionsPaired) ||
+              s1.toFixed.valuesIterator.exists(mentionsPaired)
+          if (escapes) None else Some(s1.copy(paired = state.paired))
+        }
+    }
 
     // `atRoot` holds while `to` is the whole right side: its outer binders
     // scope over the whole match, so a solution may mention them.
@@ -1872,8 +1931,12 @@ object Type {
                   }
               }
             case None =>
-              // not a variable, we can use, but also not the same as the right
-              None
+              // not a variable we can solve: only a paired binder, which
+              // matches itself, can still match the right
+              to match {
+                case TyVar(toB: Var.Bound) if state.paired(b) && (toB === b) => Some(state)
+                case _                                                       => None
+              }
           }
         case TyApply(a, b) =>
           to match {
@@ -1922,6 +1985,10 @@ object Type {
                 }
             case _ => None
           }
+        case ForAll(shadows, from1) if pairs(shadows, to).nonEmpty =>
+          pairs(shadows, to).flatMap { case (rvars, rin) => pairedBinders(shadows, from1, rvars, rin, state) }
+        case Exists(lvars, lin) if pairs(lvars, to).nonEmpty =>
+          pairs(lvars, to).flatMap { case (rvars, rin) => pairedBinders(lvars, lin, rvars, rin, state) }
         case ForAll(shadows, from1) =>
           // These binders are local to `from1`; they are rigid and cannot be solved
           // as top-level instantiation variables. Remove any colliding entries while
@@ -1966,7 +2033,8 @@ object Type {
         vars.iterator.map { case (v, a) => (v, (a, BoundState.Unknown)) }.toMap,
       toFixed =
         toVars.iterator.map { case (v, a) => (v, (a, BoundState.Unknown)) }.toMap,
-      rightFrees = Map.empty
+      rightFrees = Map.empty,
+      paired = Set.empty
     )
 
     loop(from, to, initState, atRoot = true)
