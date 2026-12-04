@@ -1608,10 +1608,12 @@ object TypedExprNormalization {
     * prependCallArgTypes has given both arrows the same new parameters.
     *
     * Every rule applies where it did. A rule that states a type (the middle
-    * of Trans, the source of Rebase) states it with the new parameters, and
-    * a path into an arrow counts them. An Apply proof is unchanged: it
-    * compares the arrows argument by argument, and the new parameters are
-    * below its innermost prefix, where the two sides are the same type.
+    * of Trans, the source of Rebase) states it with the new parameters. A
+    * path into an arrow counts its arguments from the last (see
+    * Type.covariantForall), so the new parameters, in front, leave it
+    * unchanged. An Apply proof is unchanged too: it compares the arrows
+    * argument by argument, and the new parameters are below its innermost
+    * prefix, where the two sides are the same type.
     */
   private[bosatsu] def prependCallArgProof(
       proof: SubtypeProof,
@@ -1624,12 +1626,12 @@ object TypedExprNormalization {
     def loop(p: SubtypeProof): Eval[SubtypeProof] = Eval.defer {
       p match {
         case Same | Apply(_, _)  => Eval.now(p)
+        // the path counts from the last argument: the new ones don't move it
+        case LiftForall(path, b) => loop(b).map(LiftForall(path, _))
         case ForallLeft(ws, b)   => loop(b).map(ForallLeft(ws, _))
         case ExistsRight(ws, b)  => loop(b).map(ExistsRight(ws, _))
         case ForallRight(ns, b)  => loop(b).map(ForallRight(ns, _))
         case ExistsLeft(ns, b)   => loop(b).map(ExistsLeft(ns, _))
-        case LiftForall(path, b) =>
-          loop(b).map(LiftForall(NonEmptyList(path.head + extra, path.tail), _))
         case Rebase(source, b)   => loop(b).map(Rebase(withArgs(source), _))
         case Trans(middle, f, s) => (loop(f), loop(s)).mapN(Trans(withArgs(middle), _, _))
       }
@@ -2073,6 +2075,12 @@ object TypedExprNormalization {
         false
     }
 
+  /** Whether a binder of `quant` is free in `te`, in a type or in a proof. */
+  private def bindsFreeIn[A](quant: TypedExpr.Quantification, te: TypedExpr[A]): Boolean = {
+    val bound = quant.vars.iterator.map(_._1: Type.Var).toSet
+    te.freeTyVars.exists(bound)
+  }
+
   /** if the te is not in normal form, transform it into normal form
     */
   private def normalizeLetOpt[A: Eq](
@@ -2081,17 +2089,28 @@ object TypedExprNormalization {
       scope: Scope[A]
   )(using ctx: NormCtx): Option[TypedExpr[A]] =
     te match {
-      case g @ Generic(_, Annotation(term, _, _))
-          if g.getType.sameAs(term.getType) =>
-        normalize1(namerec, term, scope)
-      case Generic(q0, Generic(q1, in)) =>
-        val term = Generic(q0.concat(q1), in)
+      // The Generic and the annotation add nothing, unless term still names
+      // a binder of the Generic, as a proof inside it can: dropping the
+      // Generic would leave that name unbound.
+      case g @ Generic(quant, Annotation(term, _, _))
+          if g.getType.sameAs(term.getType) && !bindsFreeIn(quant, term) =>
         normalize1(namerec, term, scope)
       case Generic(quant, in) =>
-        val sin = normalize1(namerec, in, scope).get
-        val g1 = TypedExpr.normalizeQuantVars(quant, sin)
-        if (g1 === te) None
-        else Some(g1)
+        def normalizeIn: Option[TypedExpr[A]] = {
+          val sin = normalize1(namerec, in, scope).get
+          val g1 = TypedExpr.normalizeQuantVars(quant, sin)
+          if (g1 === te) None
+          else Some(g1)
+        }
+        in match {
+          case Generic(q1, in1) =>
+            // an exists over a forall keeps its two Generic nodes
+            quant.concat(q1) match {
+              case Some(q) => normalize1(namerec, Generic(q, in1), scope)
+              case None    => normalizeIn
+            }
+          case _ => normalizeIn
+        }
       case a @ Annotation(term, tpe, ev) =>
         val normalized = normalize1(namerec, term, scope).get
         if (normalized.getType.sameAs(tpe)) Some(normalized)

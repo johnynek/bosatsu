@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import cats.{Applicative, Eq, Eval, Id, Monad}
+import cats.{Applicative, Eq, Eval, Id, Monad, Order}
 import cats.data.{Chain, NonEmptyList, State, Writer}
 import cats.implicits._
 import org.scalacheck.{Arbitrary, Gen}
@@ -5399,7 +5399,7 @@ x = Foo
     // te.getType is normalized for vacuous quantifiers.
     val boundsFromQuantifiedTypes: Set[Type.Var] = te
       .traverseType { (t: Type) =>
-        Writer(SortedSet[Type.Var](Type.quantVars(t).map(_._1)*), t)
+        Writer(SortedSet[Type.Var](Type.prefix(t)._1.flatMap(_._2.toList).map(_._1)*), t)
       }
       .run
       ._1
@@ -5415,6 +5415,33 @@ x = Foo
 
     assertEquals(identMap, Map[Type.Var, Type](a -> Type.TyVar(b)))
     assertEquals(TypedExpr.substituteTypeVar(te, identMap), te)
+  }
+
+  test("substituteTypeVar renames a forall apart from an exists inside it") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val c = Type.Var.Bound("c")
+    // forall a. exists b. (a, b, c), with c := a: the forall binder has to
+    // be renamed, and if to b, the exists binder must be renamed too
+    val te: TypedExpr[Unit] = TypedExpr.quantVars(
+      List((a, Kind.Type)),
+      List((b, Kind.Type)),
+      TypedExpr.Local(
+        Identifier.Name("x"),
+        Type.Tuple(List(Type.TyVar(a), Type.TyVar(b), Type.TyVar(c))),
+        ()
+      )
+    )
+    val te1 = TypedExpr.substituteTypeVar(te, Map[Type.Var, Type](c -> Type.TyVar(a)))
+    val d = Type.Var.Bound("d")
+    val expected = Type.forAll(
+      NonEmptyList.one((d, Kind.Type)),
+      Type.exists(
+        NonEmptyList.one((b, Kind.Type)),
+        Type.Tuple(List(Type.TyVar(d), Type.TyVar(b), Type.TyVar(a)))
+      )
+    )
+    assert(te1.getType.sameAs(expected), te1.reprString)
   }
 
   test("TypedExpr.substituteTypeVar is not an identity function") {
@@ -5648,53 +5675,68 @@ x = Foo
     }
   }
 
-  test("TypedExpr.Quantification.fromLists and concat cover all constructors") {
+  test("TypedExpr.quantVars nests a forall over an exists, and concat merges one quantifier") {
     val a = (Type.Var.Bound("a"), Kind.Type)
     val b = (Type.Var.Bound("b"), Kind.Type)
     val c = (Type.Var.Bound("c"), Kind.Type)
-
-    val fa = TypedExpr.Quantification.fromLists(List(a), Nil)
-    val ex = TypedExpr.Quantification.fromLists(Nil, List(b))
-    val du = TypedExpr.Quantification.fromLists(List(a), List(b))
-
-    assertEquals(
-      fa,
-      Some(TypedExpr.Quantification.ForAll(NonEmptyList.one(a)))
-    )
-    assertEquals(
-      ex,
-      Some(TypedExpr.Quantification.Exists(NonEmptyList.one(b)))
-    )
-    assertEquals(
-      du,
-      Some(
-        TypedExpr.Quantification.Dual(
-          NonEmptyList.one(a),
-          NonEmptyList.one(b)
-        )
-      )
-    )
+    val one = TypedExpr.Literal[Unit](Lit.fromInt(1), Type.IntType, ())
 
     val faq = TypedExpr.Quantification.ForAll(NonEmptyList.one(a))
     val exq = TypedExpr.Quantification.Exists(NonEmptyList.one(b))
-    val duq =
-      TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(c))
+
+    assertEquals(TypedExpr.quantVars(List(a), Nil, one), TypedExpr.Generic(faq, one))
+    assertEquals(TypedExpr.quantVars(Nil, List(b), one), TypedExpr.Generic(exq, one))
+    assertEquals(
+      TypedExpr.quantVars(List(a), List(b), one),
+      TypedExpr.Generic(faq, TypedExpr.Generic(exq, one))
+    )
+    assertEquals(TypedExpr.quantVars(Nil, Nil, one), one)
 
     assertEquals(
-      faq.concat(exq),
-      TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(b))
+      faq.concat(TypedExpr.Quantification.ForAll(NonEmptyList.one(c))),
+      Some(TypedExpr.Quantification.ForAll(NonEmptyList.of(a, c)))
     )
     assertEquals(
-      exq.concat(faq),
-      TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(b))
+      exq.concat(TypedExpr.Quantification.Exists(NonEmptyList.one(c))),
+      Some(TypedExpr.Quantification.Exists(NonEmptyList.of(b, c)))
     )
-    assertEquals(
-      duq.concat(exq),
-      TypedExpr.Quantification.Dual(
-        NonEmptyList.one(a),
-        NonEmptyList.of(c, b)
-      )
-    )
+    // binders of different quantifiers don't commute: they stay in two
+    // Generic nodes
+    assertEquals(faq.concat(exq), None)
+    assertEquals(exq.concat(faq), None)
+
+    // a forall comes before an exists in the order, either way round
+    val order = Order[TypedExpr.Quantification]
+    assert(order.compare(faq, exq) < 0)
+    assert(order.compare(exq, faq) > 0)
+    assert(!order.eqv(faq, exq))
+  }
+
+  test("TypedExpr.normalizeQuantVars merges into a Generic of the same quantifier only") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    def q(v: Type.Var.Bound) = NonEmptyList.one((v, Kind.Type: Kind))
+    val fn = TypedExpr.Local[Unit](Identifier.Name("f"), Type.Fun(Type.TyVar(a), Type.TyVar(b)), ())
+
+    TypedExpr.normalizeQuantVars(
+      TypedExpr.Quantification.ForAll(q(a)),
+      TypedExpr.Generic(TypedExpr.Quantification.ForAll(q(b)), fn)
+    ) match {
+      case g @ TypedExpr.Generic(TypedExpr.Quantification.ForAll(vs), TypedExpr.Local(_, _, _)) =>
+        assertEquals(vs.length, 2)
+        assert(g.getType.sameAs(Type.forAll(NonEmptyList.of((a, Kind.Type), (b, Kind.Type)), fn.getType)))
+      case other => fail(s"expected one forall Generic, got ${other.reprString}")
+    }
+
+    // an exists over a forall stays two Generic nodes
+    TypedExpr.normalizeQuantVars(
+      TypedExpr.Quantification.Exists(q(a)),
+      TypedExpr.Generic(TypedExpr.Quantification.ForAll(q(b)), fn)
+    ) match {
+      case TypedExpr.Generic(TypedExpr.Quantification.Exists(_), TypedExpr.Generic(TypedExpr.Quantification.ForAll(_), _)) =>
+        ()
+      case other => fail(s"expected an exists over a forall, got ${other.reprString}")
+    }
   }
 
   def count[A](
@@ -7684,12 +7726,15 @@ def make(y: Int):
       quantified.reprString
     )
 
+    // a forall over an exists: one Generic node for each
     quantified match {
-      case TypedExpr.Generic(quant, _) =>
-        assert(quant.forallList.nonEmpty)
-        assert(quant.existList.nonEmpty)
+      case TypedExpr.Generic(
+            TypedExpr.Quantification.ForAll(_),
+            TypedExpr.Generic(TypedExpr.Quantification.Exists(_), _)
+          ) =>
+        ()
       case other =>
-        fail(s"expected quantified result, got: ${other.reprString}")
+        fail(s"expected a forall over an exists, got: ${other.reprString}")
     }
   }
 
@@ -7754,10 +7799,7 @@ def make(y: Int):
       TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
       TypedExpr.Local(Identifier.Name("x"), Type.TyVar(a), ())
     )
-    val hidden: Type.Rho = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a)) match {
-      case rho: Type.Rho => rho
-      case other         => fail(s"expected a rho, got: $other")
-    }
+    val hidden: Type.Rho = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     val evidence = TypedExpr.SubtypeEvidence.Proved(
       ForallLeft(NonEmptyList.one(Type.IntType), ExistsRight(NonEmptyList.one(Type.IntType), Same))
     )

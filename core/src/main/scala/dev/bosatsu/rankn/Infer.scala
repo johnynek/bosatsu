@@ -351,7 +351,7 @@ object Infer {
 
     final def normalizeAliasesDeep(t: Type): Type =
       if (aliases.isEmpty) t
-      else Type.rewriteDeep(normalizeAliasHead, preserveQuantifierOrder = false)(t)
+      else Type.rewriteDeep(normalizeAliasHead)(t)
 
     /** True if no forall or exists is written in t, in the body of an alias
       * it names, in the body of an alias that body names, and so on. No
@@ -669,6 +669,17 @@ object Infer {
     case class ExistentialEscape(
         escaped: NonEmptyList[Type],
         into: Type,
+        region: Region
+    ) extends TypeError
+    /** The meta `meta` would be solved to a type that names the hidden types
+      * `hidden`, each of which belongs to a value whose type mentions
+      * `meta`. With `v: forall k. exists a. T[k, a]`, using v instantiates k
+      * and gives a value of `exists a. T[?k, a]`, whose hidden type is only
+      * chosen once ?k is. So ?k can't be that hidden type (issue #2588).
+      */
+    case class HiddenTypeCycle(
+        hidden: NonEmptyList[Type],
+        meta: Type.Meta,
         region: Region
     ) extends TypeError
     case class SubsumptionCheckFailure(
@@ -1250,7 +1261,7 @@ object Infer {
         // b can move into the result of the function type t (see skolemize).
         // It can't move past a forall in the result: exists b. forall c. R is
         // not forall c. exists b. R.
-        def movesIntoResult(b: Type.Var.Bound, t: Type.Leaf | Type.TyApply) =
+        def movesIntoResult(b: Type.Var.Bound, t: Type.ExistsBody) =
           t match {
             case Type.Fun(args, res: (Type.Leaf | Type.TyApply)) =>
               !Type.freeBoundTyVars(args.toList).contains(b) &&
@@ -1262,7 +1273,7 @@ object Infer {
         // move into, as movesIntoResult decides for each function type
         def moveIntoResult(
             vars: NonEmptyList[(Type.Var.Bound, Kind)],
-            t: Type.Leaf | Type.TyApply
+            t: Type.ExistsBody
         ): Type.Rho =
           t match {
             case Type.Fun(args, res: (Type.Leaf | Type.TyApply))
@@ -1282,8 +1293,11 @@ object Infer {
             sks1 <- univ.traverse { case (b, k) =>
               newSkolemTyVar(b, k, existential = false)
             }
-            // we only substitute leaves, so ty0 is still Leaf | TyApply
-            ty0 = Type.substituteLeafApplyVar(
+            // we only substitute leaves, so ty0 is still an ExistsBody. It
+            // is a ForAll when another forall block follows the exists:
+            // loopCo skolemizes it after the exists become metas, and
+            // checkWitnessesFree keeps their witnesses from naming its skolems
+            ty0 = Type.substituteExistsBodyLeaf(
               ty,
               univ.map(_._1).iterator
                 .zip(sks1.iterator.map(Type.TyVar(_)))
@@ -1305,7 +1319,7 @@ object Infer {
                   ms <- bound.traverse { case (_, k) =>
                     newMetaAt(k, existential = true, existsLevel)
                   }
-                  ty1 = Type.substituteLeafApplyVar(
+                  ty1 = Type.substituteExistsBodyLeaf(
                     ty0,
                     bound.map(_._1).iterator.zip(ms).toMap[Type.Var, Type.Leaf]
                   )
@@ -1502,7 +1516,17 @@ object Infer {
             for {
               rho <- instantiate(fa)
               (skols, t1) <- skolemizeExists(rho)
-            } yield (skols, t1, Some(ForAllOverExists(foralls, exists, in)))
+            } yield {
+              // A field can keep the forall only when nothing under the
+              // existentials is quantified. In `forall r. exists b. forall
+              // c. T` the payload is itself polymorphic and each pattern
+              // instantiates it.
+              val underForAll = in match {
+                case la: (Type.Leaf | Type.TyApply) => Some(ForAllOverExists(foralls, exists, la))
+                case _: Type.ForAll                 => None
+              }
+              (skols, t1, underForAll)
+            }
           else
             // Patterns that only name the whole value bind it at its own
             // type, as `y = x` would, so `match x: case y: f(y)` checks
@@ -1621,15 +1645,15 @@ object Infer {
       */
     private def unpackExists(
         ex: Type.Exists
-    ): Infer[(NonEmptyList[Type.Var.Skolem], Type.Leaf | Type.TyApply)] =
+    ): Infer[(NonEmptyList[Type.Var.Skolem], Type.ExistsBody)] =
       ex.vars
         .traverse { case (b, k) => newUnpackSkolem(b, k, ex :: Nil) }
         .map { skols =>
           val env = ex.vars.iterator
             .map(_._1)
             .zip(skols.iterator.map(Type.TyVar(_)))
-            .toMap[Type.Var, Type.Leaf | Type.TyApply]
-          (skols, Type.substituteLeafApplyVar(ex.in, env))
+            .toMap[Type.Var, Type.Leaf]
+          (skols, Type.substituteExistsBodyLeaf(ex.in, env))
         }
 
     /** Instructions for using a term at a target type. Specialize instantiates
@@ -2049,6 +2073,35 @@ object Infer {
       fn
     }
 
+    /** Fail if solving the unbound meta `m` to `solution` would make a
+      * cycle: `m` in the solution, or a hidden type in it whose value's type
+      * mentions `m`. `solution` has its solved ordinary metas zonked, and
+      * `shown` is the type to report.
+      *
+      * Both checks look past solved existential metas, which zonk leaves in
+      * place: m behind one would make a cycle, and zonking a type through it
+      * would never end; a hidden type behind one is still in the solution.
+      * With no existential meta in the solution there is nothing to look
+      * past.
+      */
+    def checkAcyclic(m: Type.Meta, solution: Type, shown: Type, left: Region, right: Region): Infer[Unit] = {
+      val metas = Type.metaTvs(solution :: Nil)
+      val resolvedF: Infer[Type] =
+        if (metas.exists(_.existential)) Type.zonkMeta(solution)(zonkThroughAll)
+        else pure(solution)
+      resolvedF.flatMap { resolved =>
+        val occurs =
+          if (resolved eq solution) metas(m)
+          else Type.metaTvs(resolved :: Nil)(m)
+        if (occurs) fail(Error.UnexpectedMeta(m, shown, left, right))
+        else
+          hiddenTypesFrom(m, resolved).flatMap {
+            case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
+            case None         => unit
+          }
+      }
+    }
+
     /** Solve the unbound meta ty1 to ty2.
       *
       * A meta's solution never refers to a meta from a deeper scope (see
@@ -2095,8 +2148,10 @@ object Infer {
                       writeMeta(m2, tau1)
                   } else {
                     // m.existential == false && m2.existential == true
-                    // we need to point m at m2
-                    writeMeta(m, meta2)
+                    // we need to point m at m2, which gives m m2's solution,
+                    // so that solution gets the checks any other one does
+                    Type.zonkMeta(ty2)(zonkThroughAll).flatMap(checkAcyclic(m, _, ty2, left, right)) *>
+                      writeMeta(m, meta2)
                   }
                 case None =>
                   // Both m and m2 are not set. We just point one at the other:
@@ -2134,9 +2189,7 @@ object Infer {
           Type.Tau
             .zonkMeta(nonMeta)(zonkToLevel(m.level))
             .flatMap { nm2 =>
-              val tvs2 = Type.metaTvs(nm2 :: Nil)
-              if (tvs2(m)) fail(Error.UnexpectedMeta(m, nonMeta, left, right))
-              else {
+              checkAcyclic(m, nm2, nonMeta, left, right) *>
                 kindOf(nonMeta, right)
                   .flatMap { nmk =>
                     if (Kind.leftSubsumesRight(m.kind, nmk)) {
@@ -2160,9 +2213,89 @@ object Infer {
                       )
                     }
                   }
-              }
             }
       }
+
+    /** The hidden types in `tpe` that were unpacked from a value whose type
+      * mentions the meta `m`, through solved metas and through the types
+      * those values were unpacked from in turn (see newUnpackSkolem). Solving
+      * m to `tpe` would make m depend on itself: the hidden type exists only
+      * once the value does, and the value's type needs m first. This is an
+      * occurs check through unpacking.
+      *
+      * `tpe` must have its solved metas resolved, existential ones too
+      * (zonkThroughAll): a hidden type behind a solved existential meta is
+      * in the solution as much as one written out.
+      */
+    private def hiddenTypesFrom(
+        m: Type.Meta,
+        tpe: Type
+    ): Infer[Option[NonEmptyList[Type]]] =
+      GetEnv.flatMap { env =>
+        lift(env.unpacks.get).flatMap { unpacks =>
+          // nothing was unpacked, so no type is hidden: this skips the walk
+          // over tpe in the common case
+          if (unpacks.unpackedFrom.isEmpty) pureNone
+          else {
+            val hidden = hiddenIn(Type.freeTyVars(tpe :: Nil))
+            if (hidden.isEmpty) pureNone
+            else
+              unpackedFromReachable(unpacks, hidden).map { from =>
+                // A hidden type depends on m if a type it was unpacked from
+                // mentions m, or names a hidden type that depends on m. The
+                // dependencies can have a cycle (see unpackedFromReachable),
+                // so this works back from the hidden types unpacked from a
+                // type that mentions m, to a fixed point, instead of
+                // recursing forward from each one.
+                val preds: Map[Long, List[Long]] =
+                  from.toList
+                    .flatMap { case (id, tpes) => hiddenIn(Type.freeTyVars(tpes)).map(sk => (sk.id, id)) }
+                    .groupMap(_._1)(_._2)
+                @annotation.tailrec
+                def close(todo: List[Long], seen: Set[Long]): Set[Long] =
+                  todo match {
+                    case Nil        => seen
+                    case id :: rest =>
+                      val next = preds.getOrElse(id, Nil).filterNot(seen)
+                      close(next ::: rest, seen ++ next)
+                  }
+                val direct = from.iterator.collect { case (id, tpes) if Type.metaTvs(tpes)(m) => id }.toList
+                val depends = close(direct, direct.toSet)
+                NonEmptyList.fromList(hidden.filter(sk => depends(sk.id)).map(Type.TyVar(_): Type))
+              }
+          }
+        }
+      }
+
+    private def hiddenIn(vs: List[Type.Var]): List[Type.Var.Skolem] =
+      vs.collect { case sk @ Type.Var.Skolem(_, _, true, _) => sk }
+
+    /** The types each hidden type reachable from `hidden` was unpacked from
+      * (see newUnpackSkolem), with every solved meta filled in, existential
+      * ones too. A hidden type is reachable if it is in `hidden`, or free in a
+      * type a reachable one was unpacked from.
+      *
+      * This can have a cycle: a type a value was unpacked from can hold a
+      * meta that is solved later, to a hidden type unpacked after it. So each
+      * hidden type is visited once.
+      */
+    private def unpackedFromReachable(
+        unpacks: Unpacks,
+        hidden: List[Type.Var.Skolem]
+    ): Infer[Map[Long, List[Type]]] =
+      (hidden, Map.empty[Long, List[Type]])
+        .tailRecM[Infer, Map[Long, List[Type]]] {
+          case (Nil, from)        => pure(Right(from))
+          case (sk :: rest, from) =>
+            if (from.contains(sk.id)) pure(Left((rest, from)))
+            else
+              unpacks.unpackedFrom
+                .getOrElse(sk.id, Nil)
+                .traverse(Type.zonkMeta(_)(zonkThroughAll))
+                .map { tpes =>
+                  Left((hiddenIn(Type.freeTyVars(tpes)) ::: rest, from.updated(sk.id, tpes)))
+                }
+        }
 
     def unifyVar(
         tv: Type.TyMeta,
@@ -2864,28 +2997,15 @@ object Infer {
         // freeTyVars is a List in order of first appearance, with no repeats,
         // so the work below is done in an order no Set iteration decides
         val vs = Type.freeTyVars(zonked)
-        def hiddenIn(vs: List[Type.Var]): List[Type.Var.Skolem] =
-          vs.collect { case sk @ Type.Var.Skolem(_, _, true, _) => sk }
-
         hiddenIn(vs) match {
           // no hidden type, so nothing to follow
           case Nil    => pure(SortedSet.from(vs))
           case hidden =>
             GetEnv.flatMap { env =>
               lift(env.unpacks.get).flatMap { unpacks =>
-                val from = unpacks.unpackedFrom
-                (hidden, SortedSet.from(vs))
-                  .tailRecM[Infer, SortedSet[Type.Var]] {
-                    case (Nil, seen)        => pure(Right(seen))
-                    case (sk :: rest, seen) =>
-                      from
-                        .getOrElse(sk.id, Nil)
-                        .traverse(Type.zonkMeta(_)(zonkThroughAll))
-                        .map { tpes =>
-                          val next = Type.freeTyVars(tpes).filterNot(seen)
-                          Left((hiddenIn(next) ::: rest, seen ++ next))
-                        }
-                  }
+                unpackedFromReachable(unpacks, hidden).map { from =>
+                  SortedSet.from(vs) ++ from.valuesIterator.flatMap(Type.freeTyVars(_))
+                }
               }
             }
         }
@@ -3109,28 +3229,43 @@ object Infer {
       * could apply one call's function to another call's value. So the
       * skolem is an unpack skolem, which checkUnpackEscape keeps from leaving
       * such a function body.
+      *
+      * A witness that names a hidden type a branch unpacked, an unpack
+      * skolem made at or after `branchStart`, is local to that branch: the
+      * value it was unpacked from exists only there. So it is never m's
+      * witness even when every branch agrees on it, and m gets the fresh
+      * skolem instead.
       */
     def unifyExistential(
         m: Type.Meta,
-        values: List[(Type.Tau, Region)]
-    ): Infer[Unit] =
+        values: List[(Type.Tau, Region)],
+        branchStart: Long
+    ): Infer[Unit] = {
+      def fresh: Infer[Unit] =
+        newUnpackSkolem(
+          Type.Var.Bound(s"meta${m.id}"),
+          m.kind,
+          values.map(_._1)
+        )
+          .flatMap(sk => writeMeta(m, Type.Tau.tauVar(sk)))
+
+      val branchLocal = Type.freeTyVars(values.map(_._1)).exists {
+        case Type.Var.Skolem(_, _, true, id) => id >= branchStart
+        case _                               => false
+      }
+
       values match {
         case Nil                  => unit
+        case _ if branchLocal     => fresh
         case (h, hRegion) :: tail =>
           val agree =
             tail.traverse_ { case (t, r) =>
               unifyTau(h, t, hRegion, r, Error.Direction.ExpectRight)
             } *> writeMeta(m, h)
 
-          agree.recoverWithReset { _ =>
-            newUnpackSkolem(
-              Type.Var.Bound(s"meta${m.id}"),
-              m.kind,
-              values.map(_._1)
-            )
-              .flatMap(sk => writeMeta(m, Type.Tau.tauVar(sk)))
-          }
+          agree.recoverWithReset(_ => fresh)
       }
+    }
 
     /** Each branch of a match is checked with the existential metas in lst
       * unsolved, and records what it solved them to. This merges those
@@ -3138,14 +3273,15 @@ object Infer {
       */
     def unifyBranchExistentials(
         lst: List[Type.Meta],
-        branches: NonEmptyList[(SortedMap[Type.Meta, Type.Tau], Region)]
+        branches: NonEmptyList[(SortedMap[Type.Meta, Type.Tau], Region)],
+        branchStart: Long
     ): Infer[Unit] =
       lst.traverse_ { m =>
         val toUnify = branches.toList.mapFilter { case (s, region) =>
           s.get(m).map((_, region))
         }
 
-        unifyExistential(m, toUnify)
+        unifyExistential(m, toUnify, branchStart)
       }
 
     def maybeSimple[A: HasRegion](
@@ -4487,7 +4623,11 @@ object Infer {
                     (source, in) =>
                       expect.mapExpr(in)(TypedExpr.Rho.Let(name, source, _, RecursionKind.NonRecursive, tag))
                   }
-                case _ => inferSigma(rhs).flatMap(source => bind(source, env.existsAtRoot(source.getType)))
+                case _ =>
+                  // the binder order the let names hidden types in, which
+                  // TypeValidator reads back the same way
+                  inferSigma(rhs).flatMap(source =>
+                    bind(source, ExistentialLets.opening(source.getType, env.normalizeAliasHead)))
               }
             }
           }
@@ -4631,6 +4771,8 @@ object Infer {
                           }
                         } else {
                           for {
+                            // the ids made from here on are local to the branches
+                            branchStart <- GetEnv.flatMap(env => lift(env.uniq.get))
                             tbranches <- branches.parTraverse { branch =>
                               checkBranch(branch, check, underForAll, resT)
                                 .product(
@@ -4641,7 +4783,8 @@ object Infer {
                             }
                             _ <- unifyBranchExistentials(
                               unknownExs,
-                              tbranches.map(_._2)
+                              tbranches.map(_._2),
+                              branchStart
                             )
                           } yield tbranches.map(_._1)
                         }
@@ -5585,6 +5728,34 @@ object Infer {
                 // name packs where it is used, an application or a lambda
                 // goes to checkExistsRoot, a match checks each branch.
                 checkRho(t, WeakPrenex.existential(rho))
+              case Type.ForAll(vars, rho) if env.existsAtRoot(rho).nonEmpty =>
+                // The same under the leading foralls: skolemize only those,
+                // so each branch still builds its own package of the
+                // existential. Skolemizing the existential too would make
+                // its variable a meta, which a branch would solve to the
+                // hidden type of a package of its own, made just for that.
+                for {
+                  skols <- vars.traverse { case (b, k) =>
+                    newSkolemTyVar(b, k, existential = false)
+                  }
+                  opened = Type.substituteRhoVar(
+                    rho,
+                    vars.iterator.map(_._1).zip(skols.iterator.map(Type.TyVar(_))).toMap[Type.Var, Type.Rho]
+                  )
+                  te <- checkRho(t, WeakPrenex.existential(opened))
+                  // zonk before unskolemizing, as checkSigmaSkolemized does: a
+                  // meta in te may be solved to one of skols, which would
+                  // otherwise come back free outside the Generic binding it
+                  zte <- zonkTypedExpr(te)
+                  regionT = region(t)
+                  res <- checkEscapeSkols[TypedExpr[A]](
+                    skols.toList,
+                    tpe,
+                    envTypes,
+                    zte,
+                    Error.NotPolymorphicEnough(tpe, t, _, regionT)
+                  )((te, nel) => unskolemize(nel)(te))
+                } yield res
               case _ =>
                 check
             }
@@ -5672,41 +5843,102 @@ object Infer {
     /** Pack a uniform witness outside the universals nested in the target.
       * Generalizing after the pack would move those universals outside the
       * existential, which would forget that the witness is uniform.
+      *
+      * The target can also be `forall outer. exists ...`, skolemized to the
+      * skolems `outer`: the pack is then of the existential with `outer` for
+      * its variables, and `outer` are generalized around it, so the term has
+      * the target's own type. Generalizing every skolem at the root instead
+      * would give it the weaker `forall outer, inner. exists ...`.
       */
     private def packBeforeMovingForalls[A](
         target: Type,
+        outer: List[Type.Var.Skolem],
         metas: List[Type.TyMeta],
         skols: List[Type.Var.Skolem],
         te: TypedExpr[A]
-    ): Infer[Option[TypedExpr[A]]] =
-      (target, NonEmptyList.fromList(skols)) match {
-        case (ex: Type.Exists, Some(foralls)) if metas.length == ex.vars.length =>
-          metas.traverse(m => zonkThroughAll(m.toMeta)).flatMap { solutions =>
-            solutions.sequence.flatMap(NonEmptyList.fromList) match {
-              case None => pureNone
-              case Some(known) =>
-                val witnesses = known.widen[Type]
-                val witnessed = SubtypeProof.substitute(ex.vars, ex.in, witnesses)
-                for {
-                  env <- GetEnv
-                  zonked <- TypedExpr.zonkMeta(te)(zonkThroughAll)
-                } yield {
-                  val body = unskolemize(foralls)(zonked)
-                  val expand = inspectForall(env)
-                  Option.when(SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, expand)) {
-                    import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
-                    // body has the foralls at its root and witnessed has
-                    // them where the target does, so the two are spelled
-                    // differently and the proof says which one it is about
-                    TypedExpr.Annotation(body, target, TypedExpr.SubtypeEvidence(
-                      ExistsRight(witnesses, Rebase(witnessed, Same))
-                    ))
-                  }
-                }
+    ): Infer[Option[TypedExpr[A]]] = {
+      // the existential to pack, with the outer skolems in it
+      val opened: Option[Type.Exists] =
+        (target, NonEmptyList.fromList(outer)) match {
+          case (ex: Type.Exists, None) => Some(ex)
+          case (Type.ForAll(vars, ex: Type.Exists), Some(outerNel)) if vars.length == outerNel.length =>
+            // a skolem names no bound variable, so none can be captured
+            val toSkolems = vars.iterator
+              .map(_._1: Type.Var)
+              .zip(outerNel.iterator.map(Type.TyVar(_): Type.Rho))
+              .toMap
+            Some(Type.substituteExistsVar(ex, toSkolems))
+          case _ => None
+        }
+      // A witness the check left unconstrained can be any type of its kind.
+      // Pick Unit for one of kind `*`, and for a higher kind the least type
+      // constructor (not an alias, which is no type until applied) whose
+      // kind fits, so the pack keeps its order: falling back to generalizing
+      // every skolem at the root would give the weaker type.
+      def closedOfKind(kind: Kind): Infer[Option[Type.Tau]] =
+        kind match {
+          case Kind.Type => pure(Some(Type.Tau(Type.UnitType)))
+          case _ =>
+            GetEnv.map { env =>
+              env.variances.iterator
+                .collect { case (d, k) if !env.aliases.contains(d) && Kind.leftSubsumesRight(kind, k) => d }
+                .minByOption(d => d: Type.Const)
+                .map(d => Type.Tau(Type.TyConst(d)))
             }
+        }
+      def witness(m: Type.TyMeta): Infer[Option[Type.Tau]] =
+        zonkThroughAll(m.toMeta).flatMap {
+          case None =>
+            closedOfKind(m.toMeta.kind).flatMap {
+              case Some(tau) => writeMeta(m.toMeta, tau).as(Some(tau))
+              case None      => pureNone
+            }
+          case solved => pure(solved)
+        }
+      def pack(
+          ex: Type.Exists,
+          exMetas: NonEmptyList[Type.TyMeta],
+          foralls: NonEmptyList[Type.Var.Skolem]
+      ): Infer[Option[TypedExpr[A]]] =
+        exMetas.traverse(witness).flatMap { solutions =>
+          solutions.sequence match {
+            case None => pureNone
+            case Some(known) =>
+              val witnesses = known.widen[Type]
+              val witnessed = SubtypeProof.substitute(ex.vars, ex.in, witnesses)
+              for {
+                env <- GetEnv
+                zonked <- TypedExpr.zonkMeta(te)(zonkThroughAll)
+              } yield {
+                val body = unskolemize(foralls)(zonked)
+                val expand = inspectForall(env)
+                Option.when(SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, expand)) {
+                  import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
+                  // body has the foralls at its root and witnessed has
+                  // them where the target does, so the two are spelled
+                  // differently and the proof says which one it is about
+                  val packed = TypedExpr.Annotation(body, ex, TypedExpr.SubtypeEvidence(
+                    ExistsRight(witnesses, Rebase(witnessed, Same))
+                  ))
+                  NonEmptyList.fromList(outer).fold(packed: TypedExpr[A])(unskolemize(_)(packed))
+                }
+              }
+          }
+        }
+      (opened, NonEmptyList.fromList(skols)) match {
+        case (Some(ex), Some(foralls)) if metas.length == ex.vars.length =>
+          // A binder the body does not use needs no witness, and can have a
+          // kind no closed type has, as `f: -* -> *`. So pack at the
+          // existential without such binders, which is the same type.
+          val used = Type.freeBoundTyVars(ex.in :: Nil).toSet
+          val kept = ex.vars.toList.zip(metas).filter { case ((v, _), _) => used(v) }
+          NonEmptyList.fromList(kept) match {
+            case None          => pureNone
+            case Some(keptNel) => pack(Type.exists(keptNel.map(_._1), ex.in), keptNel.map(_._2), foralls)
           }
         case _ => pureNone
       }
+    }
 
     /** checkSigma, with a meta for each variable of an existential. */
     private def checkSigmaSkolemized[A: HasRegion](
@@ -5735,7 +5967,10 @@ object Infer {
                 // we need to zonk before we unskolemize because some of the
                 // metas could be skolems
                 zte <- zonkTypedExpr(te)
-                packed <- packBeforeMovingForalls(tpe, metas, innerSkols, zte)
+                // skols has the universals of the outer block first, then
+                // innerSkols, the universals under the existentials
+                outer = skols.filterNot(innerSkols.toSet)
+                packed <- packBeforeMovingForalls(tpe, outer, metas, innerSkols, zte)
                 // quantifyMetas binds the metas, so it runs in their scope
                 qte <- packed match {
                   case Some(pack) => pure(Right(pack))

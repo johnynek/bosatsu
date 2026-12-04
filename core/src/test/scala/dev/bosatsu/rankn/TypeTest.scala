@@ -3,7 +3,7 @@ package dev.bosatsu.rankn
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.MonadGen.genMonad
-import dev.bosatsu.{Kind, Platform, Region, TypedExpr, Variance}
+import dev.bosatsu.{Kind, PackageName, Platform, Region, TypeName, TypedExpr, Variance}
 import dev.bosatsu.hashing.{Algo, Hashable}
 import org.scalacheck.Gen
 import org.scalacheck.Prop
@@ -356,7 +356,7 @@ class TypeTest extends munit.ScalaCheckSuite {
         for {
           vars <- genExistsVars
           in <- Gen.lzy(genLeafOrApplyWithMeta(depth - 1))
-        } yield Type.existsRho(vars, in)
+        } yield Type.exists(vars, in)
 
       Gen.frequency((4, genLeafOrApplyWithMeta(depth)), (1, genExists))
     }
@@ -417,8 +417,10 @@ class TypeTest extends munit.ScalaCheckSuite {
       mfn: Type.Meta => Option[Option[Type.Tau]]
   ): Option[Type.Rho] =
     t match {
-      case Type.Exists(vars, in) =>
-        zonkLeafApplyMetaReference(in)(mfn).map(Type.Exists(vars, _))
+      case Type.Exists(vars, la: (Type.Leaf | Type.TyApply)) =>
+        zonkLeafApplyMetaReference(la)(mfn).map(Type.Exists(vars, _))
+      case Type.Exists(vars, Type.ForAll(fvars, in)) =>
+        zonkRhoMetaReference(in)(mfn).map(in1 => Type.Exists(vars, Type.ForAll(fvars, in1)))
       case la: (Type.Leaf | Type.TyApply) =>
         zonkLeafApplyMetaReference(la)(mfn)
     }
@@ -650,15 +652,47 @@ class TypeTest extends munit.ScalaCheckSuite {
   test("covariantForall finds the first nested forall and liftForall avoids capture") {
     val kindOf = Type.kindOfOption(tc => Type.builtInKinds.get(tc.tpe.toDefined))
     val source = parse("((forall b. b) -> a, (forall a. a, forall c. c))")
-    val path = NonEmptyList.of(1, 0)
+    // argument indices count from the last argument
+    val path = NonEmptyList.of(0, 1)
     assertEquals(Type.covariantForall(source, kindOf, identity), Some(path))
     val expected = parse("forall x. ((forall b. b) -> a, (x, forall c. c))")
     assert(Type.liftForall(source, path, kindOf, identity).exists(_.sameAs(expected)))
   }
 
+  test("a forall path still selects its argument once the head is solved") {
+    val builtIn = Type.kindOfOption(tc => Type.builtInKinds.get(tc.tpe.toDefined))
+    val f = Type.Var.Bound("f")
+    val fKind = Kind(Kind.Arg(Variance.contra, Kind.Type), Kind.Arg(Variance.co, Kind.Type))
+    val kindOf: Type => Option[Kind] = {
+      case Type.TyVar(b: Type.Var.Bound) if b.name == f.name => Some(fKind)
+      case other                                              => builtIn(other)
+    }
+    // f[Int, forall a. a], found while f is a variable
+    val poly = parse("forall a. a")
+    val withVar = Type.applyAll(Type.TyVar(f), List(Type.IntType, poly))
+    val path = Type.covariantForall(withVar, kindOf, identity).getOrElse(fail("no path"))
+    // then f is solved to Fn2[Bool], which puts Bool in front of the
+    // arguments: (Bool, Int) -> forall a. a
+    val solved = Type.substituteVar(withVar, Map((f: Type.Var) -> Type.TyApply(Type.FnType(2), Type.BoolType)))
+    val expected = parse("forall a. (Bosatsu/Predef::Bool, Bosatsu/Predef::Int) -> a")
+    assert(Type.liftForall(solved, path, builtIn, identity).exists(_.sameAs(expected)))
+  }
+
+  test("a forall in a phantom argument can be lifted") {
+    // a path found for g[forall a. a] with g: +* -> *, after g is solved to
+    // a phantom constructor
+    val ph = Type.TyConst(Type.Const.Defined(PackageName.parts("T"), TypeName("Ph")))
+    val kindOf: Type => Option[Kind] = {
+      case `ph` => Some(Kind(Kind.Arg(Variance.phantom, Kind.Type)))
+      case _    => None
+    }
+    val lifted = Type.liftForall(Type.TyApply(ph, parse("forall a. a")), NonEmptyList.one(0), kindOf, identity)
+    assert(lifted.exists(_.sameAs(Type.forAll(NonEmptyList.one((Type.Var.Bound("a"), Kind.Type)),
+      Type.TyApply(ph, Type.TyVar(Type.Var.Bound("a")))))))
+  }
+
   test("a forall path must end at a nested binder and use only covariant arguments") {
     val kindOf = Type.kindOfOption(tc => Type.builtInKinds.get(tc.tpe.toDefined))
-    val first = NonEmptyList.one(0)
     val blocked = List(
       parse("forall a. a -> a"),
       parse("(forall a. a) -> b"),
@@ -667,14 +701,18 @@ class TypeTest extends munit.ScalaCheckSuite {
     )
     blocked.foreach { t =>
       assertEquals(Type.covariantForall(t, kindOf, identity), None, t.show)
-      assertEquals(Type.liftForall(t, first, kindOf, identity), None, t.show)
+      List(0, 1).foreach { i =>
+        assertEquals(Type.liftForall(t, NonEmptyList.one(i), kindOf, identity), None, t.show)
+      }
     }
+    // indices count from the last argument: 0 is the forall, 1 is b
     val nested = parse("(b, forall a. a)")
-    assertEquals(Type.liftForall(nested, first, kindOf, identity), None)
+    assertEquals(Type.liftForall(nested, NonEmptyList.one(1), kindOf, identity), None)
     assertEquals(Type.liftForall(nested, NonEmptyList.one(2), kindOf, identity), None)
-    assertEquals(Type.liftForall(nested, NonEmptyList.of(1, 0), kindOf, identity), None)
+    assertEquals(Type.liftForall(nested, NonEmptyList.of(0, 0), kindOf, identity), None)
     assertEquals(Type.covariantForall(nested, _ => None, identity), None)
-    assertEquals(Type.liftForall(nested, NonEmptyList.one(1), _ => None, identity), None)
+    assertEquals(Type.liftForall(nested, NonEmptyList.one(0), _ => None, identity), None)
+    assert(Type.liftForall(nested, NonEmptyList.one(0), kindOf, identity).nonEmpty)
   }
 
   test("hoistForAllCovariant hoists only unique covariant binders") {
@@ -1102,7 +1140,7 @@ class TypeTest extends munit.ScalaCheckSuite {
     val tpe =
       Type.forAll(
         NonEmptyList.one((a, Kind.Type)),
-        Type.existsRho(
+        Type.exists(
           NonEmptyList.one((b, Kind.Type)),
           Type.TyApply(Type.TyVar(skolem), Type.TyMeta(meta))
         )
@@ -1117,13 +1155,33 @@ class TypeTest extends munit.ScalaCheckSuite {
     val expected =
       Type.forAll(
         NonEmptyList.one((a, Kind.Type)),
-        Type.existsRho(
+        Type.exists(
           NonEmptyList.one((b, Kind.Type)),
           Type.TyApply(Type.TyVar(y), Type.TyVar(x))
         )
       )
 
     assertEquals(renamed, expected)
+
+    // and an exists over a forall, which keeps its order
+    val existsOverForall =
+      Type.exists(
+        NonEmptyList.one((b, Kind.Type)),
+        Type.forAll(
+          NonEmptyList.one((a, Kind.Type)),
+          Type.TyApply(Type.TyVar(skolem), Type.TyMeta(meta))
+        )
+      )
+    assertEquals(
+      Type.renameMetaAndSkolemsToBounds(existsOverForall, Map(meta -> x), Map(skolem -> y)),
+      Type.exists(
+        NonEmptyList.one((b, Kind.Type)),
+        Type.forAll(
+          NonEmptyList.one((a, Kind.Type)),
+          Type.TyApply(Type.TyVar(y), Type.TyVar(x))
+        )
+      )
+    )
   }
 
   test("types are well ordered") {
@@ -1337,6 +1395,17 @@ class TypeTest extends munit.ScalaCheckSuite {
       val n1 = Type.normalize(t)
       val n2 = Type.normalize(n1)
       assertEquals(n2, n1)
+    }
+  }
+
+  test("prefix blocks alternate, and quantifying them again gives the same type") {
+    forAll(NTypeGen.genDepth03) { t =>
+      val (blocks, body) = Type.prefix(t)
+      blocks.iterator.zip(blocks.iterator.drop(1)).foreach { case ((q1, _), (q2, _)) =>
+        assert(q1 != q2, s"adjacent blocks of one quantifier in $t")
+      }
+      assert(Type.quantifyPrefix(blocks, body).sameAs(t))
+      assert(Type.quantifyPrefixUsed(blocks, body).sameAs(t))
     }
   }
 
@@ -2048,7 +2117,7 @@ class TypeTest extends munit.ScalaCheckSuite {
           in match {
             case ex: Type.Exists =>
               val ex1 = ex.unshadow(fas.iterator.map(_._1).toSet)
-              (ex1.vars.iterator.toMap, Type.ForAll(fas, ex1.in))
+              (ex1.vars.iterator.toMap, Type.forAll(fas, ex1.in))
             case _ =>
               fail(s"expected RHS to have top-level exists after foralls: $toT")
           }
@@ -2154,7 +2223,11 @@ class TypeTest extends munit.ScalaCheckSuite {
 
     forAll(genValidTypeAndEnv) { case (t, typeEnv) =>
       val kindOfType = kindOfInEnv(typeEnv, t).getOrElse(Kind.Type)
-      val (toVars, toT) = Type.liftExistentials(t)
+      // the existentials at the root of t are the right side's to solve
+      val (toVars, toT) = t match {
+        case Type.Exists(vars, in) => (vars.toList, in)
+        case other                 => (Nil, other)
+      }
       val sub = Type.instantiate(
         Map(a -> kindOfType),
         Type.TyVar(a),
@@ -2218,6 +2291,61 @@ class TypeTest extends munit.ScalaCheckSuite {
   ): Option[Type.Instantiation] = {
     val (fas, fromIn) = Type.liftUniversals(parse(fromStr))
     Type.instantiate(fas.toMap, fromIn, toVars, parse(toStr), env)
+  }
+
+  // An exists on both sides whose binders are listed in different orders
+  // does not pair binder by binder, but it is the same type once the left
+  // variables solved so far are put in.
+  test("instantiate matches an exists whose binders are in another order") {
+    val u = Type.Var.Bound("u")
+    def subs(i: Type.Instantiation): Map[Type.Var.Bound, Type] =
+      i.subs.iterator.map { case (v, (_, t)) => (v, t) }.toMap
+    assertEquals(
+      instantiateParsed(
+        "forall t0. (t0, T::Box[exists a, b. (a, (b, t0))])",
+        Map.empty,
+        "(Bosatsu/Predef::Int, T::Box[exists x, y. (y, (x, Bosatsu/Predef::Int))])",
+        Map.empty
+      ).map(subs),
+      Some(Map(Type.Var.Bound("t0") -> Type.IntType))
+    )
+    // t0 is u, a variable the right side solves for and leaves free
+    assertEquals(
+      instantiateParsed(
+        "forall t0. (t0, T::Box[exists a, b. (a, (b, t0))])",
+        Map(u -> Kind.Type),
+        "(u, T::Box[exists x, y. (y, (x, u))])",
+        Map.empty
+      ).map(_.frees.toMap),
+      Some(Map(Type.Var.Bound("t0") -> (Kind.Type, u)))
+    )
+    // but t0 solved to Int is not the right side's String
+    assertEquals(
+      instantiateParsed(
+        "forall t0. (t0, T::Box[exists a, b. (a, (b, t0))])",
+        Map.empty,
+        "(Bosatsu/Predef::Int, T::Box[exists x, y. (y, (x, Bosatsu/Predef::String))])",
+        Map.empty
+      ),
+      None
+    )
+  }
+
+  // A left forall whose binder has the name of a variable being solved is
+  // matched with that binder rigid, and the outer variable gets its
+  // solution back after it.
+  test("instantiate keeps a solution past a forall whose binder shadows it") {
+    def subs(i: Type.Instantiation): Map[Type.Var.Bound, Type] =
+      i.subs.iterator.map { case (v, (_, t)) => (v, t) }.toMap
+    assertEquals(
+      instantiateParsed(
+        "forall a. (a, (forall a. Bosatsu/Predef::Int) -> Bosatsu/Predef::Int)",
+        Map.empty,
+        "(Bosatsu/Predef::Int, Bosatsu/Predef::Int -> Bosatsu/Predef::Int)",
+        Map.empty
+      ).map(subs),
+      Some(Map(Type.Var.Bound("a") -> Type.IntType))
+    )
   }
 
   test("instantiate substitutes solved left vars before comparing by name") {
@@ -2408,6 +2536,61 @@ class TypeTest extends munit.ScalaCheckSuite {
     )
   }
 
+  test("instantiate matches a quantifier inside both sides binder by binder") {
+    val b = Type.Var.Bound("b")
+    def subs(i: Type.Instantiation): Map[Type.Var.Bound, Type] =
+      i.subs.iterator.map { case (v, (_, t)) => (v, t) }.toMap
+    // t1 and u are binders at the same place, so t1 -> t0 matches u -> b
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[forall t1. t1 -> t0]",
+        Map.empty,
+        "T::Box[forall u. u -> b]",
+        Map(b -> Kind.Type)
+      ).map(subs),
+      Some(Map(Type.Var.Bound("t0") -> Type.TyVar(b)))
+    )
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[exists t1. (t1, t0)]",
+        Map.empty,
+        "T::Box[exists u. (u, b)]",
+        Map(b -> Kind.Type)
+      ).map(subs),
+      Some(Map(Type.Var.Bound("t0") -> Type.TyVar(b)))
+    )
+    // a forall pairs only with a forall, and an exists with an exists:
+    // forall t1. (t1, b) is not exists u. (u, b)
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[forall t1. (t1, t0)]",
+        Map.empty,
+        "T::Box[exists u. (u, b)]",
+        Map(b -> Kind.Type)
+      ),
+      None
+    )
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[exists t1. (t1, t0)]",
+        Map.empty,
+        "T::Box[forall u. (u, b)]",
+        Map(b -> Kind.Type)
+      ),
+      None
+    )
+    // t0 would have to be the right binder u, outside its scope
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[forall t1. t1 -> t0]",
+        Map.empty,
+        "T::Box[forall u. u -> u]",
+        Map.empty
+      ),
+      None
+    )
+  }
+
   test("ForAll.unshadow is a no-op without collisions") {
     val genForAll =
       Gen.choose(1, 3).flatMap(d => NTypeGen.genForAll(d, Some(NTypeGen.genConst)))
@@ -2582,16 +2765,18 @@ class TypeTest extends munit.ScalaCheckSuite {
   test("Quantification.concat is associative") {
     forAll(NTypeGen.genQuant, NTypeGen.genQuant, NTypeGen.genQuant) {
       (a, b, c) =>
-        assertEquals(a.concat(b).concat(c), a.concat(b.concat(c)))
+        assertEquals(a.concat(b).flatMap(_.concat(c)), b.concat(c).flatMap(a.concat))
     }
   }
 
-  test("Quantification.toLists/fromList identity") {
-    forAll(NTypeGen.genQuant) { q =>
-      assertEquals(
-        TypedExpr.Quantification.fromLists(q.forallList, q.existList),
-        Some(q)
-      )
+  test("Quantification.concat merges only the same quantifier") {
+    forAll(NTypeGen.genQuant, NTypeGen.genQuant) { (a, b) =>
+      val same = (a, b) match {
+        case (TypedExpr.Quantification.ForAll(_), TypedExpr.Quantification.ForAll(_)) => true
+        case (TypedExpr.Quantification.Exists(_), TypedExpr.Quantification.Exists(_)) => true
+        case _                                                                        => false
+      }
+      assertEquals(a.concat(b).map(_.vars), Option.when(same)(a.vars ::: b.vars))
     }
   }
 
@@ -2685,43 +2870,6 @@ class TypeTest extends munit.ScalaCheckSuite {
       val (vars, rho) = Type.liftUniversals(t)
       assert(Type.forAll(vars, rho).sameAs(t))
     }
-  }
-  test("liftExistentials/exists roundtrips by sameAs") {
-    forAll(NTypeGen.genDepth03) { t =>
-      val (vars, in) = Type.liftExistentials(t)
-      assert(Type.exists(vars, in).sameAs(t))
-    }
-  }
-  test("liftExistentials/exists roundtrips with duplicate existential names") {
-    val p = Type.Var.Bound("p")
-    val ckws = Type.Var.Bound("ckwsckMlk7r")
-
-    val existsVars = NonEmptyList.of(
-      p -> Kind.Type,
-      p -> Kind(
-        Kind.Arg(Variance.Contravariant, Kind.Type)
-      )
-    )
-
-    val aqfr = Type.Const.Defined(
-      dev.bosatsu.PackageName.parts("Tw"),
-      dev.bosatsu.TypeName("Aqfr")
-    )
-    val body = Type.TyApply(
-      Type.TyVar(p),
-      Type.TyApply(Type.TyConst(aqfr), Type.TyVar(ckws))
-    )
-
-    val t = Type.Exists(existsVars, body)
-    val (vars, in) = Type.liftExistentials(t)
-    assert(Type.exists(vars, in).sameAs(t))
-  }
-  test("liftExistentials avoids forall/exists binder collisions") {
-    val t = parse("forall a. exists a. a")
-    val (vars, in) = Type.liftExistentials(t)
-    val inForalls = Type.forallList(in).iterator.map(_._1).toSet
-    assert(vars.forall { case (b, _) => !inForalls(b) })
-    assert(Type.exists(vars, in).sameAs(t))
   }
   test("exists -> unexists") {
     forAll(NTypeGen.genQuantArgs, NTypeGen.genRootType(None)) { (args, t) =>
@@ -2833,11 +2981,11 @@ class TypeTest extends munit.ScalaCheckSuite {
       case t if t == Type.IntType => Type.StrType
       case t                      => t
     }
-    val after = Type.rewriteDeep(head, preserveQuantifierOrder = false)(before)
+    val after = Type.rewriteDeep(head)(before)
     val expected =
       Type.Exists(vars, Type.TyApply(Type.TyApply(Type.DictType, Type.TyVar(a)), Type.StrType))
     assert(after.sameAs(expected), s"$after is not $expected")
     // nothing to rewrite keeps the same instance
-    assert(Type.rewriteDeep(head, preserveQuantifierOrder = false)(expected) eq expected)
+    assert(Type.rewriteDeep(head)(expected) eq expected)
   }
 }

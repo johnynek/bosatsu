@@ -589,7 +589,10 @@ object ShowEdn {
       )
     )
 
-  private def decodeQuant(edn: Edn): ErrorOr[TypedExpr.Quantification] =
+  /** `in` under the binders of `edn`: a forall over an exists if it has
+    * both, one Generic node for each.
+    */
+  private def decodeGeneric(edn: Edn, in: TypedExpr[Unit]): ErrorOr[TypedExpr[Unit]] =
     edn match {
       case EList(ESymbol("quant") :: forallEdn :: existsEdn :: Nil) =>
         for {
@@ -597,9 +600,8 @@ object ShowEdn {
           existsRaw <- asVector(existsEdn)
           foralls <- forallRaw.traverse(decodeKindBinder)
           exists <- existsRaw.traverse(decodeKindBinder)
-          quant <- TypedExpr.Quantification.fromLists(foralls, exists)
-            .toRight("quantification cannot be empty")
-        } yield quant
+          _ <- if (foralls.isEmpty && exists.isEmpty) err("quantification cannot be empty") else Right(())
+        } yield TypedExpr.quantVars(foralls, exists, in)
       case other =>
         err(s"invalid quantification: ${rendered(other)}")
     }
@@ -754,7 +756,7 @@ object ShowEdn {
   private def decodeTypedExpr(edn: Edn): ErrorOr[TypedExpr[Unit]] =
     edn match {
       case EList(ESymbol("generic") :: quantEdn :: inEdn :: Nil) =>
-        (decodeQuant(quantEdn), decodeTypedExpr(inEdn)).mapN(TypedExpr.Generic(_, _))
+        decodeTypedExpr(inEdn).flatMap(decodeGeneric(quantEdn, _))
       case EList(ESymbol("ann") :: typeEdn :: termEdn :: Nil) =>
         (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN { (coerce, term) =>
           TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded)

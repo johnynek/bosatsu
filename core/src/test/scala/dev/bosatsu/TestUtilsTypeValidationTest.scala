@@ -413,27 +413,38 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     assert(TestUtils.validateTypes(TypedExpr.Match(one, NonEmptyList.one(branch), tag), Map.empty, TypeEnv.empty).isInvalid)
   }
 
+  // A let names the hidden types in the binder order of the normal form of
+  // its package's type (ExistentialLets.opening), which is first appearance
+  // in the body. So the order the binders are written in does not matter:
+  // a rewrite that respells the type keeps the same names on the same
+  // hidden types.
   test("an existential let's slot order survives type normalization") {
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
     val s = Type.Var.Bound("s")
     val t = Type.Var.Bound("t")
     val x = Identifier.Name("x")
-    val source = Type.exists(List(b -> Kind.Type, a -> Kind.Type),
-      Type.Tuple(List(Type.TyVar(a), Type.TyVar(b))))
-    val rhs = TypedExpr.Local(Identifier.Name("source"), source, tag)
+    val body = Type.Tuple(List(Type.TyVar(a), Type.TyVar(b)))
+    val spellings = List(
+      Type.exists(List(b -> Kind.Type, a -> Kind.Type), body),
+      Type.exists(List(a -> Kind.Type, b -> Kind.Type), body)
+    )
     val binders = TypedExpr.Quantification.Exists(NonEmptyList.of(s -> Kind.Type, t -> Kind.Type))
-    def tree(first: Type.Var.Bound, second: Type.Var.Bound): TypedExpr[Unit] = {
-      val local = TypedExpr.Local(x, Type.Tuple(List(Type.TyVar(first), Type.TyVar(second))), tag)
-      TypedExpr.Let(x, rhs, TypedExpr.Generic(binders, local), RecursionKind.NonRecursive, tag)
+    spellings.foreach { source =>
+      val rhs = TypedExpr.Local(Identifier.Name("source"), source, tag)
+      def tree(first: Type.Var.Bound, second: Type.Var.Bound): TypedExpr[Unit] = {
+        val local = TypedExpr.Local(x, Type.Tuple(List(Type.TyVar(first), Type.TyVar(second))), tag)
+        TypedExpr.Let(x, rhs, TypedExpr.Generic(binders, local), RecursionKind.NonRecursive, tag)
+      }
+      val names: Map[TypedExpr.Name[Unit], Type] = Map(rhs -> source)
+      // s names a, which appears first, and t names b
+      val correct = tree(s, t)
+      List(correct, TypedExprNormalization.normalize(correct).getOrElse(correct)).foreach { expr =>
+        val res = TestUtils.validateTypes(expr, names, TypeEnv.empty)
+        assert(res.isValid, renderErrors(res))
+      }
+      assert(TestUtils.validateTypes(tree(t, s), names, TypeEnv.empty).isInvalid)
     }
-    val names: Map[TypedExpr.Name[Unit], Type] = Map(rhs -> source)
-    val correct = tree(t, s)
-    List(correct, TypedExprNormalization.normalize(correct).getOrElse(correct)).foreach { expr =>
-      val res = TestUtils.validateTypes(expr, names, TypeEnv.empty)
-      assert(res.isValid, renderErrors(res))
-    }
-    assert(TestUtils.validateTypes(tree(s, t), names, TypeEnv.empty).isInvalid)
   }
 
   test("validateTypes accepts NamedChar bindings from string patterns") {

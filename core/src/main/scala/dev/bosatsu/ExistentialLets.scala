@@ -34,7 +34,29 @@ private[bosatsu] object ExistentialLets {
       Locals(types.updated(name, tpe), packages.updated(name, PackageBinding(packed, slots)))
   }
 
-  /** Give the leading existential slots their names in the continuation. */
+  /** The existential a let of a value of type `t` opens, if it opens one.
+    * It is the normal form of `t` with the alias at its head expanded, so
+    * its binders are in a canonical order: the let's Generic names the
+    * hidden types in that order. A rewrite can respell the value's type,
+    * say from a Generic, whose type is normalized, to an Annotation of the
+    * type as written, and the two can list the same binders in different
+    * orders. Pairing names with the binders as written would then give a
+    * hidden type the name of another.
+    */
+  def opening(t: Type, expand: Type => Type): Option[Type.Exists] =
+    expand(t) match {
+      case ex: Type.Exists =>
+        ex.normalize match {
+          case norm: Type.Exists => Some(norm)
+          // every binder is unused, so there is nothing to open
+          case _ => None
+        }
+      case _ => None
+    }
+
+  /** Give the leading existential slots of `source`, an existential from
+    * [[opening]], their names in the continuation.
+    */
   def payload(source: Type.Exists, names: NonEmptyList[(Bound, Kind)]): Option[Type] = {
     val (opened, rest) = source.vars.toList.splitAt(names.length)
     Option.when(opened.map(_._2) == names.toList.map(_._2)) {
@@ -101,23 +123,21 @@ private[bosatsu] object ExistentialLets {
 
     // Opening only renames variables. Their first occurrences in the two
     // bodies give the correspondence; verify the substitution before use.
+    // The names follow the binders of `opening`, as every reader of the let
+    // pairs them: that type has no unused binder, and lists the binders in
+    // the order of their first occurrence.
     def witnesses(rhs: Expr, opened: Type): Option[Quantification.Exists] =
-      expand(rhs.getType) match {
-        case Type.Exists(bs, body) =>
-          val bound = bs.iterator.map(_._1).toSet
-          val original = Type.freeBoundTyVars(body :: Nil).filter(bound)
-          val outside = Type.freeBoundTyVars(rhs.getType :: Nil).toSet
-          val hidden = Type.freeBoundTyVars(opened :: Nil).filterNot(outside)
-          val rename = original.zip(hidden).toMap
-          val subst = rename.iterator.map { case (a, b) => (a: Type.Var) -> Type.TyVar(b) }.toMap
-          if (original.size != hidden.size || !Type.substituteVar(body, subst).sameAs(opened)) None
-          else bs.traverse { case (b, k) =>
-            rename.get(b) match {
-              case Some(v) => Option.when(available.get(v).contains(k))((v, k))
-              case None    => Some((types.next(), k)) // vacuous binder, still occupies a slot
-            }
-          }.map(Quantification.Exists(_))
-        case _ => None
+      opening(rhs.getType, expand).flatMap { case Type.Exists(bs, body) =>
+        val bound = bs.iterator.map(_._1).toSet
+        val original = Type.freeBoundTyVars(body :: Nil).filter(bound)
+        val outside = Type.freeBoundTyVars(rhs.getType :: Nil).toSet
+        val hidden = Type.freeBoundTyVars(opened :: Nil).filterNot(outside)
+        val rename = original.zip(hidden).toMap
+        val subst = rename.iterator.map { case (a, b) => (a: Type.Var) -> Type.TyVar(b) }.toMap
+        if (original.size != hidden.size || !Type.substituteVar(body, subst).sameAs(opened)) None
+        else bs.traverse { case (b, k) =>
+          rename.get(b).flatMap(v => Option.when(available.get(v).contains(k))((v, k)))
+        }.map(Quantification.Exists(_))
       }
 
     // A let moved out to where its scope begins: an opened package, which

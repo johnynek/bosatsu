@@ -60,6 +60,13 @@ class ExistentialLetsTest extends munit.FunSuite {
       }), Right(true))
   }
 
+  test("a let opens an existential only when it binds a type the body uses") {
+    assertEquals(ExistentialLets.opening(packed, identity).map(_.sameAs(packed)), Some(true))
+    // exists a. Int hides nothing
+    assertEquals(ExistentialLets.opening(Type.exists(List(a -> k), Type.IntType), identity), None)
+    assertEquals(ExistentialLets.opening(Type.IntType, identity), None)
+  }
+
   test("an opening with no binder for its hidden type is reported") {
     val tree = opening("x", p, opened)
     assertEquals(scope(tree), Left((p, opened)))
@@ -87,7 +94,10 @@ class ExistentialLetsTest extends munit.FunSuite {
     assertEquals(scope(hiding(List(h), opening("x", p, wrong))), Left((p, wrong)))
   }
 
-  test("a binder the package's body does not mention still gets a name") {
+  // A let names the binders of its package's normalized type
+  // (ExistentialLets.opening), as Infer and TypeValidator do, and that type
+  // has no binder its body does not mention.
+  test("a binder the package's body does not mention gets no name") {
     // exists a, c. List[a], whose c stands for nothing
     val list = Type.TyApply(Type.ListType, Type.TyVar(a))
     val vacuous: Type = Type.Exists(NonEmptyList.of(a -> k, c -> k), list)
@@ -95,7 +105,7 @@ class ExistentialLetsTest extends munit.FunSuite {
     val tree = hiding(List(h), opening("x", source, Type.TyApply(Type.ListType, Type.TyVar(h))))
     val scoped = scope(tree).fold(left => fail(s"unscoped: $left"), identity)
     assert(TypedExpr.existsIn(scoped) {
-      case Let(_, _, Generic(Quantification.Exists(vars), _), _, _) => vars.length == 2
+      case Let(_, _, Generic(Quantification.Exists(vars), _), _, _) => vars.length == 1
       case _                                                       => false
     }, scoped.reprString)
   }

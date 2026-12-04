@@ -82,7 +82,7 @@ class TypeEnv[+A] private (
     */
   def expandAliasesDeep(t: Type): Type =
     if (typeAliases.isEmpty) t
-    else Type.rewriteDeep(expandAliasHead, preserveQuantifierOrder = false)(t)
+    else Type.rewriteDeep(expandAliasHead)(t)
 
   @annotation.tailrec
   final def normalizeAliasHead(t: Type): Type = {

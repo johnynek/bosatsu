@@ -86,7 +86,7 @@ private[rankn] object TypedTreeEvidence {
       if (eqv(term.getType, to)) pure(term)
       else connect(term, to, scope)
 
-    val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+    val expand = Type.rewriteDeep(env.normalizeAliasHead)
 
     // What a pattern brings into scope for its branch: the types of the
     // names it binds, and the type variables its annotations give to hidden
@@ -304,8 +304,8 @@ private[rankn] object TypedTreeEvidence {
           val bound = locals.updated(n, rhs.getType)
           val bodyLocals = in match {
             case Generic(Quantification.Exists(vars), _) if !rec.isRecursive =>
-              env
-                .existsAtRoot(rhs.getType)
+              ExistentialLets
+                .opening(rhs.getType, env.normalizeAliasHead)
                 .flatMap(ExistentialLets.payload(_, vars))
                 .fold(bound)(locals.open(n, _, rhs.getType, vars.toList))
             case _ => bound

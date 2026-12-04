@@ -43,13 +43,12 @@ object Type {
 
   private final case class ExitBound(vars: List[Type.Var.Bound])
 
-  /** A type with no top level universal quantification.
-    *
-    * Existential quantification is allowed in Rho.
+  /** A type with no forall at its root. Existential quantification is
+    * allowed, and an exists may be over a forall. So normalizing a Rho can
+    * give a forall: `exists b. forall a. T` where `b` is unused is
+    * `forall a. T`.
     */
-  sealed abstract class Rho extends Type {
-    override def normalize: Rho
-  }
+  sealed abstract class Rho extends Type
 
   object Rho {
     implicit val orderRho: Order[Rho] =
@@ -75,7 +74,7 @@ object Type {
             case (TyApply(_, _), _)                 => 1
             case (Exists(v0, in0), Exists(v1, in1)) =>
               val c = Order[NonEmptyList[(Var.Bound, Kind)]].compare(v0, v1)
-              if (c == 0) compare(in0, in1) else c
+              if (c == 0) Type.typeOrder.compare(in0, in1) else c
             case (Exists(_, _), _) => 1
           }
       }
@@ -209,12 +208,7 @@ object Type {
 
   case class ForAll(vars: NonEmptyList[(Var.Bound, Kind)], in: Rho)
       extends Type {
-    lazy val normalize: Type = {
-      val (foralls, exists, in1) = splitQuantifiers(this)
-      val (normFas, normExs, normIn) =
-        Type.normalizeQuantified(foralls, exists, in1)
-      quantify(normFas, normExs, normIn)
-    }
+    lazy val normalize: Type = Type.normalizeQuantified(this)
 
     /** Alpha-rename quantified binders to avoid names already in use.
       *
@@ -247,18 +241,16 @@ object Type {
     }
   }
 
-  // exists aren't nested, so in must be a Leaf or TyApply
-  case class Exists(vars: NonEmptyList[(Var.Bound, Kind)], in: Leaf | TyApply)
+  /** `exists vars. in`. Adjacent existentials merge into one binder list
+    * (Type.exists), so `in` is not an Exists. It can be a ForAll:
+    * `exists b. forall a. T` has one witness for `b` that works for every
+    * `a`, which is a stronger type than `forall a. exists b. T`, where each
+    * `a` can have its own `b`. The two are different types, and the
+    * quantifiers keep the order they are written in.
+    */
+  case class Exists(vars: NonEmptyList[(Var.Bound, Kind)], in: ExistsBody)
       extends Rho {
-    lazy val normalize: Rho = {
-      // there are no foralls to normalize, so none come back
-      val (_, normExs, normIn) =
-        Type.normalizeQuantified(Nil, vars.toList, in)
-      NonEmptyList.fromList(normExs) match {
-        case None      => normIn
-        case Some(nel) => Exists(nel, normIn)
-      }
-    }
+    lazy val normalize: Type = Type.normalizeQuantified(this)
 
     /** Alpha-rename quantified binders to avoid names already in use.
       *
@@ -282,9 +274,12 @@ object Type {
           alsoAvoid ++ binderNames(in)
         )
       if (subst.isEmpty) this
-      else Exists(vars1, substituteLeafApplyVar(in, subst))
+      else exists(vars1, substituteExistsBodyVar(in, subst))
     }
   }
+
+  /** What an Exists binds over: anything but another Exists. */
+  type ExistsBody = Leaf | TyApply | ForAll
 
   def unshadow[V >: Type.Var.Bound](
       nel: NonEmptyList[(Type.Var.Bound, Kind)],
@@ -374,41 +369,71 @@ object Type {
       case r: Rho            => (Nil, r)
     }
 
-  private def splitExists(
-      rho: Rho
-  ): (List[(Var.Bound, Kind)], Leaf | TyApply) = {
-    @annotation.tailrec
-    def loop(
-        rho: Rho,
-        accRev: List[(Var.Bound, Kind)]
-    ): (List[(Var.Bound, Kind)], Leaf | TyApply) =
-      rho match {
-        case Exists(vars, in) =>
-          loop(in, vars.toList reverse_::: accRev)
-        case other: (Leaf | TyApply) => (accRev.reverse, other)
-      }
+  private def splitExists(rho: Rho): (List[(Var.Bound, Kind)], ExistsBody) =
+    rho match {
+      case Exists(vars, in)        => (vars.toList, in)
+      case other: (Leaf | TyApply) => (Nil, other)
+    }
 
-    loop(rho, Nil)
-  }
-
+  /** The leading forall binders of t, the exists binders after them, and
+    * the rest of t. The rest can be a ForAll: in
+    * `forall a. exists b. forall c. T` it is `forall c. T`. Use [[prefix]]
+    * for every block of the prefix.
+    */
   def splitQuantifiers(
       t: Type
-  ): (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], Leaf | TyApply) = {
+  ): (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], ExistsBody) = {
     val (fas, rho0) = splitForAll(t)
     val (exs, rho1) = splitExists(rho0)
     (fas, exs, rho1)
   }
 
+  /** The two quantifiers. A quantifier prefix alternates between blocks of
+    * one and blocks of the other.
+    */
+  enum Quantifier derives CanEqual {
+    case Universal, Existential
+  }
+
+  /** Adjacent binders of one quantifier in a prefix. */
+  type QuantifierBlock = (Quantifier, NonEmptyList[(Var.Bound, Kind)])
+
+  /** The quantifier prefix of t, outermost block first, and the body under
+    * it. Adjacent blocks have different quantifiers. The prefix is the order
+    * the quantifiers are written in: a witness for an exists can depend on
+    * the universals of the blocks before it, and on none after it.
+    */
+  def prefix(t: Type): (List[QuantifierBlock], Leaf | TyApply) = {
+    @annotation.tailrec
+    def loop(t: Type, acc: List[QuantifierBlock]): (List[QuantifierBlock], Leaf | TyApply) =
+      t match {
+        case ForAll(vars, in)        => loop(in, (Quantifier.Universal, vars) :: acc)
+        case Exists(vars, in)        => loop(in, (Quantifier.Existential, vars) :: acc)
+        case body: (Leaf | TyApply) => (acc.reverse, body)
+      }
+
+    loop(t, Nil)
+  }
+
+  /** `blocks` over `body`, outermost first. Adjacent blocks of one
+    * quantifier merge into one.
+    */
+  def quantifyPrefix(blocks: List[QuantifierBlock], body: Type): Type =
+    blocks.foldRight(body) {
+      case ((Quantifier.Universal, vars), acc)   => forAll(vars, acc)
+      case ((Quantifier.Existential, vars), acc) => exists(vars, acc)
+    }
+
   /** [[splitQuantifiers]] without the binders that bind nothing: one the
-    * body does not mention, and one that a binder nearer the body hides by
-    * taking its name. An existential is nearer the body than a universal.
+    * rest does not mention, and one that a binder nearer the rest hides by
+    * taking its name. An existential is nearer the rest than a universal.
     *
     * These are the binders a use of the type has to give a type for. In
     * `forall a, b. exists c. Foo[b]` that is only `b`.
     */
   def usedQuantifiers(
       t: Type
-  ): (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], Leaf | TyApply) = {
+  ): (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], ExistsBody) = {
     val (fs, es, body) = splitQuantifiers(t)
     val free = freeBoundTyVars(body :: Nil).toSet
     def used(bs: List[(Var.Bound, Kind)], shadowed: Set[Var.Bound]) =
@@ -427,28 +452,10 @@ object Type {
   def liftUniversals(t: Type): (List[(Var.Bound, Kind)], Rho) =
     splitForAll(t)
 
-  /** Lift all top-level existential binders from a type.
-    *
-    * Existentials are lifted from the `Rho` under any leading universals, and
-    * leading universals are preserved in the residual type.
-    */
-  def liftExistentials(t: Type): (List[(Var.Bound, Kind)], Type) = {
-    val (foralls, rho0) = splitForAll(t)
-    val (exists, rho1) = splitExists(rho0)
-    NonEmptyList.fromList(exists) match {
-      case None =>
-        (Nil, forAll(foralls, rho1))
-      case Some(existsNel) =>
-        // Callers may handle returned existentials independently from the
-        // residual type, so keep binder names disjoint from retained universals.
-        val ex1 = Exists(existsNel, rho1).unshadow(foralls.iterator.map(_._1).toSet)
-        (ex1.vars.toList, forAll(foralls, ex1.in))
-    }
-  }
-
   def forallList(t: Type): List[(Var.Bound, Kind)] =
     splitForAll(t)._1
 
+  /** The exists binders after the leading foralls of t. */
   def existList(t: Type): List[(Var.Bound, Kind)] = {
     val (_, rho) = splitForAll(t)
     splitExists(rho)._1
@@ -469,11 +476,6 @@ object Type {
       }
 
     loop(t :: Nil)
-  }
-
-  def quantVars(t: Type): List[(Var.Bound, Kind)] = {
-    val (fa, ex, _) = splitQuantifiers(t)
-    fa ::: ex
   }
 
   /** Push top-level forall binders into unique covariant arguments.
@@ -772,9 +774,13 @@ object Type {
 
   /** Find the first nested forall by visiting covariant arguments from left
     * to right. Each path element is a zero-based argument index in an applied
-    * type constructor. An outer forall already binds the whole type and has
-    * no path to lift. Stop at an existential because moving a forall past
-    * it would let the hidden type vary with each universal instantiation.
+    * type constructor, counted from its last argument. Solving a variable at
+    * the head of `f[a, b]` to a constructor applied to some arguments, as
+    * `Fn2[x]` for `f`, puts more arguments in front, and a path counted from
+    * the last one still selects the same argument. An outer forall already
+    * binds the whole type and has no path to lift. Stop at an existential
+    * because moving a forall past it would let the hidden type vary with each
+    * universal instantiation.
     */
   private[rankn] def covariantForall(
       tpe: Type,
@@ -787,9 +793,10 @@ object Type {
           case _: Type.ForAll => Eval.now(NonEmptyList.fromList(reverse.reverse))
           case ap: Type.TyApply =>
             val (head, args) = unapplyAll(ap)
+            val last = args.length - 1
             val children =
               args.iterator.zip(kindOf(head).toList.flatMap(_.toArgs)).zipWithIndex
-                .collect { case ((arg, Kind.Arg(Variance.Covariant, _)), idx) => (arg, idx) }
+                .collect { case ((arg, Kind.Arg(Variance.Covariant, _)), idx) => (arg, last - idx) }
                 .toList
 
             def first(rest: List[(Type, Int)]): Eval[Option[NonEmptyList[Int]]] =
@@ -814,6 +821,11 @@ object Type {
     * Check every index and its variance since a path can come from a proof
     * that a rewrite has changed. Rename the binder if lifting it would
     * capture a free variable.
+    *
+    * A phantom argument can be lifted from too: the path may have been found
+    * when the head was a variable of a covariant kind, later solved to a
+    * phantom constructor, as `Ph` for `f: +* -> *`. Every type is the same
+    * type in a phantom argument, so lifting it keeps the type.
     */
   private[rankn] def liftForall(
       tpe: Type,
@@ -829,12 +841,13 @@ object Type {
           case (fa: Type.ForAll, Nil) =>
             val fresh = fa.unshadow(avoid)
             Eval.now(Some((fresh.vars, fresh.in)))
-          case (ap: Type.TyApply, idx :: rest) =>
+          case (ap: Type.TyApply, fromLast :: rest) =>
             val (head, args) = unapplyAll(ap)
+            val idx = args.length - 1 - fromLast
             val child = for {
               kind <- kindOf(head)
               argKind <- kind.toArgs.lift(idx)
-              if argKind.variance == Variance.co
+              if (argKind.variance == Variance.co) || (argKind.variance == Variance.phantom)
               arg <- args.lift(idx)
             } yield arg
             child match {
@@ -958,34 +971,6 @@ object Type {
       case a :: as => applyAllLeafApply(TyApply(rho, a), as)
     }
 
-  /** When a quantified type is applied to args, its body moves under the
-    * binders together with the args. Return the free bound variables of `fn`
-    * and `args` if any of `binders` is among them, since those binders must
-    * be renamed to keep from capturing a variable of an arg.
-    */
-  private def bindersCapturing(
-      fn: Type,
-      binders: Iterator[(Var.Bound, Kind)],
-      args: List[Type]
-  ): Option[Set[Var.Bound]] = {
-    val freeBound = freeBoundTyVars(fn :: args)
-    if (freeBound.isEmpty) None
-    else {
-      val freeBoundSet: Set[Var.Bound] = freeBound.toSet
-      if (binders.exists { case (b, _) => freeBoundSet(b) }) Some(freeBoundSet)
-      else None
-    }
-  }
-
-  private def renameLeafApply(
-      renames: Iterator[((Var.Bound, Kind), Var.Bound)],
-      in: Leaf | TyApply
-  ): Leaf | TyApply =
-    substituteLeafApplyVar(
-      in,
-      renames.map { case ((b0, _), b1) => (b0, TyVar(b1)) }.toMap[Var, Leaf]
-    )
-
   def apply1Rho(fn: Rho, arg: Type): Rho =
     fn match {
       // the common case: no binders to lift, so no list to build
@@ -999,51 +984,37 @@ object Type {
       case q        => applyAll(q, arg :: Nil)
     }
 
-  /** Applying a Rho never introduces a forall, so the result is a Rho. */
+  /** Applying a Rho never introduces a forall, so the result is a Rho.
+    *
+    * The quantifiers of an applied quantified type stay outside the
+    * application, in their order, and its body moves under them together
+    * with the args: `(exists f. forall a. F[f, a])[x]` is
+    * `exists f. forall a. F[f, a][x]`. A binder that would capture a
+    * variable free in the args is renamed first.
+    */
   def applyAllRho(fn: Rho, args: List[Type]): Rho =
     fn match {
       case la: (Leaf | TyApply) => applyAllLeafApply(la, args)
-      case ex @ Exists(vars, in) =>
+      case ex: Exists =>
         if (args.isEmpty) ex
-        else
-          bindersCapturing(ex, vars.iterator, args) match {
-            case None =>
-              // we don't need to rename the vars
-              Exists(vars, applyAllLeafApply(in, args))
-            case Some(freeBoundSet) =>
-              // we have to to rename the collisions so the free set
-              // is unchanged
-              val ex1 = alignBinders(vars, freeBoundSet)
-              val in1 = renameLeafApply(ex1.iterator, in)
-              val ex2 = ex1.map { case ((_, k), b) => (b, k) }
-              Exists(ex2, applyAllLeafApply(in1, args))
+        else {
+          val Exists(vars, in) = ex.unshadow(freeBoundTyVars(args).toSet)
+          in match {
+            case la: (Leaf | TyApply) => Exists(vars, applyAllLeafApply(la, args))
+            case fa: ForAll           => Exists(vars, applyAllForAll(fa, args))
           }
+        }
     }
+
+  private def applyAllForAll(fa: ForAll, args: List[Type]): ForAll = {
+    val ForAll(vars, in) = fa.unshadow(freeBoundTyVars(args).toSet)
+    ForAll(vars, applyAllRho(in, args))
+  }
 
   def applyAll(fn: Type, args: List[Type]): Type =
     fn match {
-      case rho: Rho => applyAllRho(rho, args)
-      case fa: ForAll =>
-        if (args.isEmpty) fa
-        else {
-          val (foralls, exists, rho) = splitQuantifiers(fa)
-          bindersCapturing(fa, foralls.iterator ++ exists.iterator, args) match {
-            case None =>
-              // we don't need to rename the vars
-              quantify(foralls, exists, applyAllLeafApply(rho, args))
-            case Some(freeBoundSet) =>
-              // we have to to rename the collisions so the free set
-              // is unchanged
-              val fa1 = alignBinders(foralls, freeBoundSet)
-              val ex1 = alignBinders(exists, freeBoundSet ++ fa1.map(_._2))
-              val rho1 = renameLeafApply(fa1.iterator ++ ex1.iterator, rho)
-
-              val fa2 = fa1.map { case ((_, k), b) => (b, k) }
-              val ex2 = ex1.map { case ((_, k), b) => (b, k) }
-
-              quantify(fa2, ex2, applyAllLeafApply(rho1, args))
-          }
-        }
+      case rho: Rho   => applyAllRho(rho, args)
+      case fa: ForAll => if (args.isEmpty) fa else applyAllForAll(fa, args)
     }
 
   def unapplyAll(fn: Type): (Type, List[Type]) = {
@@ -1105,24 +1076,17 @@ object Type {
       case rho: Rho         => ForAll(vars, rho)
     }
 
-  final def existsRho(
-      vars: NonEmptyList[(Var.Bound, Kind)],
-      in: Rho
-  ): Exists =
-    in match {
-      case Exists(ne1, inner)   => Exists(vars ::: ne1, inner)
-      case la: (Leaf | TyApply) => Exists(vars, la)
-    }
-
+  /** `exists vars. in`, merged with an exists at the root of `in`. A forall
+    * at the root of `in` stays under the exists: moving it out would give
+    * the weaker type `forall ... exists vars. ...` (see Exists).
+    */
   final def exists(
       vars: NonEmptyList[(Var.Bound, Kind)],
       in: Type
-  ): Type =
+  ): Exists =
     in match {
-      case ForAll(fa, rho) =>
-        ForAll(fa, existsRho(vars, rho))
-      case rho: Rho =>
-        existsRho(vars, rho)
+      case Exists(ne1, inner)    => Exists(vars ::: ne1, inner)
+      case body: ExistsBody => Exists(vars, body)
     }
 
   final def exists(vars: List[(Var.Bound, Kind)], in: Type): Type =
@@ -1217,9 +1181,9 @@ object Type {
           case m @ TyMeta(_)                     => m
           case c @ TyConst(_)                    => c
           case t @ (ForAll(_, _) | Exists(_, _)) =>
-            val (foralls, exists, in0) = splitQuantifiers(t)
-            val boundSet =
-              (foralls.iterator ++ exists.iterator).map(_._1).toSet
+            val (blocks, in0) = prefix(t)
+            val binders = blocks.flatMap(_._2.toList)
+            val boundSet = binders.iterator.map(_._1).toSet
             val env2 = env1.iterator.filter {
               case (v: Type.Var.Bound, _) => !boundSet(v)
               case _                      => true
@@ -1241,15 +1205,12 @@ object Type {
                 freeBoundTyVars(env1.values.toList).toSet
               val envBoundKeys =
                 env1.keys.collect { case b: Type.Var.Bound => b }.toSet
-              val collisions =
-                (foralls ::: exists).collect {
-                  case pair @ (b, _) if freeInEnv(b) => pair
-                }
+              val collisions = binders.filter { case (b, _) => freeInEnv(b) }.distinctBy(_._1)
 
-              val (fa1, ex1, in1) =
+              val (blocks1, in1) =
                 NonEmptyList.fromList(collisions) match {
                   case None =>
-                    (foralls, exists, in0)
+                    (blocks, in0)
                   case Some(nel) =>
                     // we must avoid any free vars in the body or the substitution env,
                     // as well as any existing binders in this quantification.
@@ -1264,21 +1225,18 @@ object Type {
                         (b, b1)
                       }.toMap
                     val subMap =
-                      renMap.view.mapValues(TyVar(_)).toMap[Type.Var, Type.Rho]
+                      renMap.view.mapValues(TyVar(_)).toMap[Type.Var, Type.Leaf]
 
-                    val in1 = substituteRhoVar(in0, subMap)
-                    val fa1 = foralls.map { case (b, k) =>
-                      (renMap.getOrElse(b, b), k)
-                    }
-                    val ex1 = exists.map { case (b, k) =>
-                      (renMap.getOrElse(b, b), k)
+                    val in1 = substituteLeafApplyVar(in0, subMap)
+                    val blocks1 = blocks.map { case (q, vars) =>
+                      (q, vars.map { case (b, k) => (renMap.getOrElse(b, b), k) })
                     }
 
-                    (fa1, ex1, in1)
+                    (blocks1, in1)
                 }
 
               val subin = substituteVar(in1, envUsed)
-              quantify(fa1, ex1, subin)
+              quantifyPrefix(blocks1, subin)
             }
         })
     }
@@ -1287,10 +1245,12 @@ object Type {
     * `head` returns it unchanged (by reference), then rewriting its children.
     *
     * A rewrite, such as expanding a type alias, can turn a Rho into a ForAll
-    * or an Exists, so changed nodes are rebuilt with the total smart
-    * constructors, which lift quantifiers as needed.
+    * or an Exists, so changed nodes are rebuilt with the smart constructors,
+    * which merge adjacent quantifiers of one kind and keep the order of the
+    * others: an alias that hides a forall under an exists expands to an
+    * exists over that forall.
     */
-  def rewriteDeep(head: Type => Type, preserveQuantifierOrder: Boolean): Type => Type = {
+  def rewriteDeep(head: Type => Type): Type => Type = {
     def loop(t: Type): Eval[Type] = Eval.defer {
       val t0 = head(t)
       if (t0 ne t) loop(t0)
@@ -1298,13 +1258,7 @@ object Type {
         case fa @ ForAll(vars, in) =>
           loop(in).map(in1 => if (in1 eq in) fa else forAll(vars, in1))
         case ex @ Exists(vars, in) =>
-          loop(in).map {
-            case in1 if in1 eq in => ex
-            // A forall exposed here would move outside the existential when
-            // rebuilt. Keep the alias opaque for comparisons of proof endpoints.
-            case ForAll(_, _) if preserveQuantifierOrder => ex
-            case in1 => exists(vars, in1)
-          }
+          loop(in).map(in1 => if (in1 eq in) ex else exists(vars, in1))
         case ta @ TyApply(on, arg) =>
           (loop(on), loop(arg)).mapN { (on1, arg1) =>
             if ((on1 eq on) && (arg1 eq arg)) ta else apply1(on1, arg1)
@@ -1352,6 +1306,40 @@ object Type {
       case l: Leaf => l
     }
 
+  /** env without the variables `vars` binds. */
+  private def withoutBound[A](
+      env: Map[Type.Var, A],
+      vars: NonEmptyList[(Var.Bound, Kind)]
+  ): Map[Type.Var, A] =
+    env -- vars.iterator.map(_._1)
+
+  /** Substitute leaves for variables in what an Exists binds over. A leaf at
+    * the root stays a leaf, so the result is still one.
+    */
+  def substituteExistsBodyLeaf(in: ExistsBody, env: Map[Type.Var, Type.Leaf]): ExistsBody =
+    in match {
+      case la: (Leaf | TyApply) => substituteLeafApplyVar(la, env)
+      case ForAll(vars, rho)    => ForAll(vars, substituteRhoVar(rho, withoutBound(env, vars)))
+    }
+
+  /** substituteRhoVar on what an Exists binds over. A variable at the root
+    * can become an Exists, which then merges with the one binding `in`
+    * (Type.exists), so the result is a Rho or a ForAll.
+    */
+  def substituteExistsBodyVar(in: ExistsBody, env: Map[Type.Var, Type.Rho]): Type =
+    in match {
+      case la: (Leaf | TyApply) => substituteRhoVar(la, env)
+      case ForAll(vars, rho)    => ForAll(vars, substituteRhoVar(rho, withoutBound(env, vars)))
+    }
+
+  /** substituteRhoVar at an Exists, which stays one: what it binds over
+    * can become an Exists only by merging into this one (Type.exists). Like
+    * substituteRhoVar it renames no binder, so no type in `env` may name a
+    * binder of `ex`, as a skolem never does.
+    */
+  def substituteExistsVar(ex: Exists, env: Map[Type.Var, Type.Rho]): Exists =
+    exists(ex.vars, substituteExistsBodyVar(ex.in, withoutBound(env, ex.vars)))
+
   def substituteRhoVar(t: Type.Rho, env: Map[Type.Var, Type.Rho]): Type.Rho =
     t match {
       case TyApply(on, arg) =>
@@ -1360,13 +1348,7 @@ object Type {
         // out of the apply, renaming x, y, ... so they don't shadow arg1
         apply1Rho(substituteRhoVar(on, env), arg1)
 
-      case Exists(vars, in) =>
-        val boundSet = vars.iterator.map(_._1).toSet
-        val env1 = env.iterator.filter {
-          case (v: Type.Var.Bound, _) => !boundSet(v)
-          case _                      => true
-        }.toMap
-        existsRho(vars, substituteRhoVar(in, env1))
+      case ex: Exists => substituteExistsVar(ex, env)
       case v @ TyVar(n) =>
         env.get(n) match {
           case Some(rho) => rho
@@ -1411,14 +1393,19 @@ object Type {
         case leaf: Type.Leaf        => renameLeaf(leaf)
         case Type.TyApply(on, a)    =>
           Type.TyApply(renameLeafApply(on), renameType(a))
-        case Type.Exists(vars, in1) =>
-          Type.Exists(vars, renameLeafApply(in1))
+        case Type.Exists(vars, la: (Type.Leaf | Type.TyApply)) =>
+          Type.Exists(vars, renameLeafApply(la))
+        case Type.Exists(vars, fa: Type.ForAll) =>
+          Type.Exists(vars, renameForAll(fa))
       }
+
+    def renameForAll(fa: Type.ForAll): Type.ForAll =
+      Type.ForAll(fa.vars, renameRho(fa.in))
 
     def renameType(in: Type): Type =
       in match {
-        case rho: Type.Rho         => renameRho(rho)
-        case Type.ForAll(vars, in) => Type.ForAll(vars, renameRho(in))
+        case rho: Type.Rho    => renameRho(rho)
+        case fa: Type.ForAll => renameForAll(fa)
       }
 
     if (renameMeta.isEmpty && renameSkolem.isEmpty) tpe
@@ -1688,17 +1675,23 @@ object Type {
         case la: (Leaf | TyApply) => leafApply(la, ren)
         case ex @ Exists(vars, in) =>
           val (vars1, ren1) = bind(vars, ren)
-          val in1 = leafApply(in, ren1)
+          val in1: ExistsBody = in match {
+            case la: (Leaf | TyApply) => leafApply(la, ren1)
+            case fa: ForAll           => forAll(fa, ren1)
+          }
           if ((vars1 eq vars) && (in1 eq in)) ex else Exists(vars1, in1)
       }
 
+    def forAll(fa: ForAll, ren: Map[Var.Bound, Var.Bound]): ForAll = {
+      val (vars1, ren1) = bind(fa.vars, ren)
+      val in1 = rho(fa.in, ren1)
+      if ((vars1 eq fa.vars) && (in1 eq fa.in)) fa else ForAll(vars1, in1)
+    }
+
     def tpe(t: Type, ren: Map[Var.Bound, Var.Bound]): Type =
       t match {
-        case r: Rho => rho(r, ren)
-        case fa @ ForAll(vars, in) =>
-          val (vars1, ren1) = bind(vars, ren)
-          val in1 = rho(in, ren1)
-          if ((vars1 eq vars) && (in1 eq in)) fa else ForAll(vars1, in1)
+        case r: Rho     => rho(r, ren)
+        case fa: ForAll => forAll(fa, ren)
       }
 
     val t1 = tpe(t, Map.empty)
@@ -1723,10 +1716,18 @@ object Type {
       case Free(otherName: Var.Bound)
     }
 
+    // `paired` are the names given to the binders of a quantifier on the
+    // left and one on the right at the same place (see `pairedBinders`): a
+    // rigid variable that matches only itself. A paired name is fresh, and
+    // is never in env, rightFrees, fromFixed or toFixed, the only names a
+    // solution may mention (freeVarsInScopeForFromSolve,
+    // freeVarsInScopeForToSolve and the variable cases of loop), so no
+    // solution names one and none carries one out of its binders.
     case class State(
         fromFixed: Map[Var.Bound, (Kind, BoundState)],
         toFixed: Map[Var.Bound, (Kind, BoundState)],
-        rightFrees: Map[Var.Bound, Kind]
+        rightFrees: Map[Var.Bound, Kind],
+        paired: Set[Var.Bound]
     ) {
 
       def getFrom(b: Var.Bound): Option[(Kind, BoundState)] = fromFixed.get(b)
@@ -1798,6 +1799,55 @@ object Type {
         case None =>
           None
       }
+
+    // The binders and body of `to` when it is the quantifier `q` of a left
+    // quantifier binding `vars`, with binders of the same kinds in the same
+    // order. The quantifiers must be the same: `forall a. a` and
+    // `exists a. a` have the same binders and body, and are different types.
+    def pairs(
+        q: Quantifier,
+        vars: NonEmptyList[(Var.Bound, Kind)],
+        to: Type
+    ): Option[(NonEmptyList[(Var.Bound, Kind)], Type)] = {
+      val right = (q, to) match {
+        case (Quantifier.Universal, ForAll(rvars, rin))   => Some((rvars, rin))
+        case (Quantifier.Existential, Exists(rvars, rin)) => Some((rvars, rin))
+        case _                                            => None
+      }
+      right.filter { case (rvars, _) =>
+        (rvars.length == vars.length) &&
+          rvars.iterator.zip(vars.iterator).forall { case ((_, rk), (_, lk)) => rk == lk }
+      }
+    }
+
+    // Match `lin` with `rin` where a quantifier on each side binds variables
+    // in the same order: give each pair one fresh name and match the bodies,
+    // so `forall t1. t1 -> t0` matches `forall u. u -> b` with t0 := b. A
+    // solution that named one of the pair would carry it out of the scope
+    // of its binders, so a paired name is in no scope a solution may name
+    // (see State.paired), and a match that needs one fails.
+    def pairedBinders(
+        lvars: NonEmptyList[(Var.Bound, Kind)],
+        lin: Type,
+        rvars: NonEmptyList[(Var.Bound, Kind)],
+        rin: Type,
+        state: State
+    ): Option[State] = {
+      val used: Set[Var.Bound] =
+        leftNames ++ env.keySet ++ state.fromFixed.keySet ++ state.toFixed.keySet ++
+          state.rightFrees.keySet ++ state.paired ++ freeBoundTyVars(lin :: rin :: Nil) ++
+          binderNames(lin) ++ binderNames(rin) ++
+          lvars.iterator.map(_._1) ++ rvars.iterator.map(_._1)
+      val fresh = alignBinders(lvars, used).map(_._2)
+      def renamed(vars: NonEmptyList[(Var.Bound, Kind)], in: Type): Type =
+        substituteVar(
+          in,
+          vars.iterator.map(_._1).zip(fresh.iterator).map { case (a, n) => (a: Type.Var) -> (TyVar(n): Type) }.toMap
+        )
+      // no solution names a paired binder (see State.paired)
+      loop(renamed(lvars, lin), renamed(rvars, rin), state.copy(paired = state.paired ++ fresh.iterator), atRoot = false)
+        .map(_.copy(paired = state.paired))
+    }
 
     // `atRoot` holds while `to` is the whole right side: its outer binders
     // scope over the whole match, so a solution may mention them.
@@ -1886,8 +1936,12 @@ object Type {
                   }
               }
             case None =>
-              // not a variable, we can use, but also not the same as the right
-              None
+              // not a variable we can solve: only a paired binder, which
+              // matches itself, can still match the right
+              to match {
+                case TyVar(toB: Var.Bound) if state.paired(b) && (toB === b) => Some(state)
+                case _                                                       => None
+              }
           }
         case TyApply(a, b) =>
           to match {
@@ -1937,38 +1991,49 @@ object Type {
             case _ => None
           }
         case ForAll(shadows, from1) =>
-          // These binders are local to `from1`; they are rigid and cannot be solved
-          // as top-level instantiation variables. Remove any colliding entries while
-          // descending, then restore only the previous outer state on return.
-          val noShadow = state.removeFromFixed(shadows.iterator.map(_._1))
-          loop(from1, to, noShadow, atRoot).map { s1 =>
-            s1.addFromFixed(shadows.iterator.flatMap { case (v, _) =>
-              state.getFrom(v).map(v -> _)
-            })
+          pairs(Quantifier.Universal, shadows, to) match {
+            case Some((rvars, rin)) => pairedBinders(shadows, from1, rvars, rin, state)
+            case None =>
+              // These binders are local to `from1`; they are rigid and cannot be solved
+              // as top-level instantiation variables. Remove any colliding entries while
+              // descending, then restore only the previous outer state on return.
+              val noShadow = state.removeFromFixed(shadows.iterator.map(_._1))
+              loop(from1, to, noShadow, atRoot).map { s1 =>
+                s1.addFromFixed(shadows.iterator.flatMap { case (v, _) =>
+                  state.getFrom(v).map(v -> _)
+                })
+              }
           }
         case ex: Exists =>
-          // We can't use sameAt to compare Var.Bound since we know the variances
-          // there.
-          // Compare `from` with the left vars solved so far substituted in:
-          // otherwise a solved left var would match a right name that happens
-          // to be spelled the same.
-          val solved: Map[Type.Var, Type] = state.fromFixed.iterator
-            .collect {
-              case (b, (_, BoundState.Fixed(t))) => (b: Type.Var) -> t
-              case (b, (_, BoundState.Free(r)))  => (b: Type.Var) -> TyVar(r)
+          // Two spellings of one type can list the binders of an exists in
+          // different orders, which do not pair, so failing that compare the
+          // whole types, as when the binders don't line up at all.
+          pairs(Quantifier.Existential, ex.vars, to)
+            .flatMap { case (rvars, rin) => pairedBinders(ex.vars, ex.in, rvars, rin, state) }
+            .orElse {
+              // We can't use sameAt to compare Var.Bound since we know the variances
+              // there.
+              // Compare `from` with the left vars solved so far substituted in:
+              // otherwise a solved left var would match a right name that happens
+              // to be spelled the same.
+              val solved: Map[Type.Var, Type] = state.fromFixed.iterator
+                .collect {
+                  case (b, (_, BoundState.Fixed(t))) => (b: Type.Var) -> t
+                  case (b, (_, BoundState.Free(r)))  => (b: Type.Var) -> TyVar(r)
+                }
+                .toMap
+              val ex1 = substituteVar(ex, solved)
+              // If we only matched via sameAs, unresolved Unknown vars that are free
+              // in `from` would be unsound (they later round-trip as quantified frees).
+              val hasUnknown = exists(freeBoundTyVars(ex1 :: Nil)) { b =>
+                state.getFrom(b) match {
+                  case Some((_, BoundState.Unknown)) => true
+                  case _                             => false
+                }
+              }
+              if (!hasUnknown && ex1.sameAs(to)) Some(state)
+              else None
             }
-            .toMap
-          val ex1 = substituteVar(ex, solved)
-          // If we only matched via sameAs, unresolved Unknown vars that are free
-          // in `from` would be unsound (they later round-trip as quantified frees).
-          val hasUnknown = exists(freeBoundTyVars(ex1 :: Nil)) { b =>
-            state.getFrom(b) match {
-              case Some((_, BoundState.Unknown)) => true
-              case _                             => false
-            }
-          }
-          if (!hasUnknown && ex1.sameAs(to)) Some(state)
-          else None
         case leaf: Leaf =>
           // not a bound var (that case is above), so it has none to solve
           if (leaf.sameAs(to)) Some(state) else None
@@ -1980,7 +2045,8 @@ object Type {
         vars.iterator.map { case (v, a) => (v, (a, BoundState.Unknown)) }.toMap,
       toFixed =
         toVars.iterator.map { case (v, a) => (v, (a, BoundState.Unknown)) }.toMap,
-      rightFrees = Map.empty
+      rightFrees = Map.empty,
+      paired = Set.empty
     )
 
     loop(from, to, initState, atRoot = true)
@@ -2121,70 +2187,86 @@ object Type {
       case ta: TyApply => ta.normalize
     }
 
-  /** Normalize the parts of a quantified type: drop unused and duplicate
-    * binders, order them by first appearance and give them canonical names.
-    * The result is the normalized forall binders, exists binders and body.
+  /** Normalize a quantified type: drop the binders that bind nothing, then
+    * the blocks left empty, merging the blocks of one quantifier that this
+    * makes adjacent, order the binders of each block by their first
+    * appearance in the body and give them canonical names in the order of
+    * the prefix.
+    *
+    * A binder binds nothing if the body does not mention its variable, or a
+    * binder nearer the body has its name. Variables only occur in the body
+    * of a prefix, never in its kinds, so this is all a binder can be used
+    * for. Binders of one quantifier commute, so merging and ordering the
+    * binders of a block keeps the type. The order of the blocks is kept.
     */
-  private def normalizeQuantified(
-      foralls0: List[(Var.Bound, Kind)],
-      exists0: List[(Var.Bound, Kind)],
-      in0: Leaf | TyApply
-  ): (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], Leaf | TyApply) = {
-    def removeDups[A, B](lst: List[(A, B)]): List[(A, B)] = {
-      def loop(lst: List[(A, B)]): (List[(A, B)], Set[A]) =
-        lst match {
-          case (pair @ (b, _)) :: rest =>
-            val res @ (r1, back) = loop(rest)
-            if (back(b)) res
-            else {
-              val b1 = back + b
-              // if rest eq r1, then pair :: rest == lst
-              if (r1 eq rest) (lst, b1)
-              else (pair :: r1, b1)
-            }
-          case Nil => (Nil, Set.empty)
-        }
-
-      loop(lst)._1
-    }
-    val foralls = removeDups(foralls0)
-    val exists = removeDups(exists0)
-
-    val inFree = freeBoundTyVars(in0 :: Nil)
-    // sort the quantification by the order of appearance
+  private def normalizeQuantified(t: ForAll | Exists): Type = {
+    val (blocks, body0) = prefix(t)
+    val inFree = freeBoundTyVars(body0 :: Nil)
     val order = inFree.iterator.zipWithIndex.toMap
-    val inFreeSet = inFree.toSet
-    val ex1 = exists
-      .filter { case (b, _) => inFreeSet(b) }
-      .sortBy { case (b, _) => order(b) }
 
-    val inFreeFa = inFreeSet -- ex1.iterator.map(_._1)
-    val fa1 = foralls
-      .filter { case (b, _) => inFreeFa(b) }
-      .sortBy { case (b, _) => order(b) }
-
-    val frees = inFreeFa -- fa1.iterator.map(_._1)
-    val bs = alignBinders(fa1 ::: ex1, frees)
-
-    if (bs.nonEmpty) {
-      val subMap =
-        bs.iterator
-          .map { case ((bold, _), bnew) =>
-            bold -> TyVar(bnew)
-          }
-          .toMap[Type.Var, Type.Leaf]
-
-      val newVars = bs.map { case ((_, k), b) => (b, k) }
-      // subMap is nonEmpty, so this is a new type
-      val normin = normalizeLeafApply(substituteLeafApplyVar(in0, subMap))
-      val forAllSize = fa1.size
-      val (normfas, normexs) = newVars.splitAt(forAllSize)
-      (normfas, normexs, normin)
-    } else {
-      // there is nothing to substitute, so we have nothing
-      // to quantify
-      (Nil, Nil, normalizeLeafApply(in0))
+    val sorted = usedBlocks(blocks, order.contains).map { case (q, vs) =>
+      (q, vs.sortBy { case (b, _) => order(b) })
     }
+
+    val boundNames = sorted.iterator.flatMap(_._2.iterator.map(_._1)).toSet
+    val frees = inFree.iterator.filterNot(boundNames).toSet
+    val bs = alignBinders(sorted.flatMap(_._2.toList), frees)
+
+    if (bs.isEmpty) normalizeLeafApply(body0)
+    else {
+      val renamed: Map[Var.Bound, Var.Bound] =
+        bs.iterator.map { case ((bold, _), bnew) => bold -> bnew }.toMap
+      val subMap =
+        renamed.iterator
+          .map { case (bold, bnew) => (bold: Type.Var) -> (TyVar(bnew): Type.Leaf) }
+          .toMap
+      val body = normalizeLeafApply(substituteLeafApplyVar(body0, subMap))
+      val blocks1 = sorted.map { case (q, vs) => (q, vs.map { case (b, k) => (renamed(b), k) }) }
+      quantifyPrefix(blocks1, body)
+    }
+  }
+
+  /** The binders of `blocks` that a body whose free variables satisfy
+    * `free` uses, in order: a binder is unused if the body does not mention
+    * its variable or a binder nearer the body has its name. Blocks left
+    * empty are dropped, and the blocks of one quantifier this makes
+    * adjacent merge, which keeps the type since binders of one quantifier
+    * commute.
+    */
+  private def usedBlocks(
+      blocks: List[QuantifierBlock],
+      free: Var.Bound => Boolean
+  ): List[QuantifierBlock] = {
+    val (_, kept) =
+      blocks.foldRight((Set.empty[Var.Bound], List.empty[(Quantifier, List[(Var.Bound, Kind)])])) {
+        case ((q, vars), (inner, acc)) =>
+          val (inner1, used) =
+            vars.toList.foldRight((inner, List.empty[(Var.Bound, Kind)])) {
+              case (b @ (n, _), (seen, keep)) =>
+                (seen + n, if (free(n) && !seen(n)) b :: keep else keep)
+            }
+          (inner1, (q, used) :: acc)
+      }
+
+    kept.foldRight(List.empty[QuantifierBlock]) {
+      case ((q, vs), acc) =>
+        NonEmptyList.fromList(vs) match {
+          case None => acc
+          case Some(nel) =>
+            acc match {
+              case (q1, vs1) :: rest if q == q1 => (q, nel ::: vs1) :: rest
+              case _                            => (q, nel) :: acc
+            }
+        }
+    }
+  }
+
+  /** `blocks` over `body` without the binders `body` does not use (see
+    * [[usedBlocks]]). This is the same type as quantifyPrefix gives.
+    */
+  def quantifyPrefixUsed(blocks: List[QuantifierBlock], body: Type): Type = {
+    val free = freeBoundTyVars(body :: Nil).toSet
+    quantifyPrefix(usedBlocks(blocks, free), body)
   }
 
   def kindOfOption(
@@ -2745,8 +2827,10 @@ object Type {
     SortedSet.from(metas)
   }
 
-  /** Report bound variables which are used in quantify. When we infer a sigma
-    * type
+  /** Every binder written anywhere in tpes, including those nested in the
+    * body of a quantified type. A fresh name must avoid all of them: a meta
+    * solved to a name is filled in by zonking, which can't rename a binder,
+    * so a binder with that name anywhere around the meta would capture it.
     */
   def tyVarBinders(tpes: List[Type]): Set[Type.Var.Bound] = {
     @annotation.tailrec
@@ -2754,7 +2838,8 @@ object Type {
       tpes match {
         case Nil                            => acc
         case t :: rest if hasQuantifiers(t) =>
-          loop(rest, acc ++ quantVars(t).iterator.map(_._1))
+          val (blocks, body) = prefix(t)
+          loop(body :: rest, acc ++ blocks.iterator.flatMap(_._2.iterator.map(_._1)))
         case Type.TyApply(arg, res) :: rest =>
           loop(arg :: res :: rest, acc)
         case _ :: rest => loop(rest, acc)
@@ -2819,10 +2904,15 @@ object Type {
       t: Type.Rho
   )(mfn: Meta => F[Option[Type.Tau]]): F[Type.Rho] =
     t match {
-      case ex @ Exists(vars, in) =>
-        zonkLeafApplyMeta(in)(mfn).map { in1 =>
-          if (in1 eq in) ex
+      case ex @ Exists(vars, la: (Leaf | TyApply)) =>
+        zonkLeafApplyMeta(la)(mfn).map { in1 =>
+          if (in1 eq la) ex
           else Exists(vars, in1)
+        }
+      case ex @ Exists(vars, ForAll(fvars, in)) =>
+        zonkRhoMeta(in)(mfn).map { in1 =>
+          if (in1 eq in) ex
+          else Exists(vars, ForAll(fvars, in1))
         }
       case la: (Leaf | TyApply) => zonkLeafApplyMeta(la)(mfn).widen
     }

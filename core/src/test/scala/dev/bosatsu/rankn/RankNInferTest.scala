@@ -4391,6 +4391,97 @@ def pass_thru(f: Prog[exists a. a, Foo, Foo]) -> Prog[exists a. a, Foo, Foo]:
     assertEquals(res, Right(Some(intTau)))
   }
 
+  // Unifying an unsolved meta with a solved one where exactly one of them
+  // is existential points the ordinary one at the existential one, so the
+  // ordinary one's terms are seen to have the existential's type. A meta is
+  // solved and then met again within one unification under an invariant
+  // type constructor, which unifies its argument whole.
+  private def metaAt(
+      id: Long,
+      existential: Boolean,
+      solution: Option[Type.Tau]
+  ): Infer[(Type.Meta, Ref[Option[Type.Tau]])] =
+    Infer.lift(RefSpace.newRef[Option[Type.Tau]](solution)).map { ref =>
+      (Type.Meta(Kind.Type, id, existential, level = 0, ref), ref)
+    }
+
+  private val invariantBox: Type.Const.Defined =
+    Type.Const.Defined(testPackage, TypeName(Identifier.Constructor("Box")))
+  private val invariantBoxKinds = Type.builtInKinds.updated(invariantBox, Kind(Kind.Type.in))
+  // Box[(x, y)] for the invariant Box, whose kinds are the only ones the
+  // checks below see besides the built in ones
+  private def boxOfPair(x: Type, y: Type): Type =
+    Type.TyApply(Type.TyConst(invariantBox), Type.Tuple(List(x, y)))
+  private val intTau: Type.Tau = Type.Tau.tauConst(Type.Const.predef("Int"))
+
+  test("an unsolved ordinary meta points at a solved existential meta") {
+    val infer =
+      for {
+        (ex, exRef) <- metaAt(30000L, existential = true, None)
+        (ord, ordRef) <- metaAt(30001L, existential = false, None)
+        // ex is solved to Int first, then ord meets ex
+        _ <- Infer.substitutionCheck(
+          boxOfPair(Type.IntType, Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord))),
+          boxOfPair(Type.TyMeta(ex), Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ex))),
+          emptyRegion,
+          emptyRegion
+        )
+        exSolution <- Infer.lift(exRef.get)
+        ordSolution <- Infer.lift(ordRef.get)
+      } yield (ex, exSolution, ordSolution)
+    infer.runFully(Map.empty, Map.empty, invariantBoxKinds) match {
+      case Right((ex, exSolution, ordSolution)) =>
+        assertEquals(exSolution, Some(intTau))
+        assertEquals(ordSolution, Some(Type.Tau.tauMeta(ex)))
+      case Left(err) => fail(s"expected the types to unify, got $err")
+    }
+  }
+
+  // Pointing the ordinary meta at the existential one gives it the
+  // existential's solution, which here mentions the ordinary meta: a cycle
+  // that zonking would follow forever.
+  test("an ordinary meta is not pointed at an existential meta solved to a type of it") {
+    val infer =
+      for {
+        (ex, _) <- metaAt(30010L, existential = true, None)
+        (ord, _) <- metaAt(30011L, existential = false, None)
+        // ex is solved to Box[ord] first, then ord meets ex
+        _ <- Infer.substitutionCheck(
+          boxOfPair(Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord)), Type.TyMeta(ord)),
+          boxOfPair(Type.TyMeta(ex), Type.TyMeta(ex)),
+          emptyRegion,
+          emptyRegion
+        )
+      } yield ()
+    infer.runFully(Map.empty, Map.empty, invariantBoxKinds) match {
+      case Left(Infer.Error.UnexpectedMeta(_, _, _, _)) => ()
+      case other                                       => fail(s"expected UnexpectedMeta, got $other")
+    }
+  }
+
+  test("an unsolved existential meta takes a solved ordinary meta's solution") {
+    val infer =
+      for {
+        (ex, exRef) <- metaAt(30020L, existential = true, None)
+        (ord, ordRef) <- metaAt(30021L, existential = false, None)
+        // ord is solved to Int first, then ex meets ord
+        _ <- Infer.substitutionCheck(
+          boxOfPair(Type.TyMeta(ord), Type.TyMeta(ex)),
+          boxOfPair(Type.IntType, Type.TyMeta(ord)),
+          emptyRegion,
+          emptyRegion
+        )
+        exSolution <- Infer.lift(exRef.get)
+        ordSolution <- Infer.lift(ordRef.get)
+      } yield (ex, exSolution, ordSolution)
+    infer.runFully(Map.empty, Map.empty, invariantBoxKinds) match {
+      case Right((ex, exSolution, ordSolution)) =>
+        assertEquals(exSolution, Some(intTau))
+        assertEquals(ordSolution, Some(Type.Tau.tauMeta(ex)))
+      case Left(err) => fail(s"expected the types to unify, got $err")
+    }
+  }
+
   test("unifyRho guard rejects meta with non-tau rho (via invariant type)") {
     val a = Bound("a")
     val polyId: Type =

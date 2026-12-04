@@ -680,16 +680,10 @@ object ProtoConverter {
                 .mapN((n, k) => (Type.Var.Bound(n), k))
             }
 
+            // A GenericExpr with both lists, which older compilers wrote, is
+            // a forall over an exists: one Generic node for each.
             (faList, exList, exprOf(expr))
-              .mapN { (fa, ex, e) =>
-                TypedExpr.Quantification.fromLists(
-                  forallList = fa.toList,
-                  existList = ex.toList
-                ) match {
-                  case Some(q) => TypedExpr.Generic(q, e)
-                  case None    => e
-                }
-              }
+              .mapN((fa, ex, e) => TypedExpr.quantVars(fa.toList, ex.toList, e))
           case Value.AnnotationExpr(ann) =>
             (exprOf(ann.expr), typeOf(ann.typeOf))
               .mapN(TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded))

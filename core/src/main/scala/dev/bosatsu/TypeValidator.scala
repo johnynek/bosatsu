@@ -217,7 +217,7 @@ object TypeValidator {
   )(using checker: SubtypeProof.Checker, search: ProofSearch, required: Evidence): TypeValidation[(Map[Identifier.Bindable, Type], Map[Type.Var.Bound, Kind])] = {
     type Bindings = Map[Identifier.Bindable, Type]
     type Matched = (Bindings, List[Unpack])
-    val normalizeType = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+    val normalizeType = Type.rewriteDeep(env.normalizeAliasHead)
     val noMatches: Matched = (Map.empty, Nil)
 
     def binds(bindings: Bindings): TypeValidation[Matched] =
@@ -552,7 +552,7 @@ object TypeValidator {
           !source.freeTyVars.collect { case b: Type.Var.Bound => b }.exists(names)
         val sourceCheck = child(source, path / "package")
         val opened =
-          if (fresh) rootExists(sourceType, env).flatMap(ExistentialLets.payload(_, vars))
+          if (fresh) ExistentialLets.opening(sourceType, env.normalizeAliasHead).flatMap(ExistentialLets.payload(_, vars))
           else None
         val bodyCheck = opened match {
           case Some(payload) =>
@@ -820,7 +820,7 @@ object TypeValidator {
               (for {
                 packed <- bindings.packages.get(n)
                 slots <- NonEmptyList.fromList(packed.slots)
-                ex <- rootExists(t, env)
+                ex <- ExistentialLets.opening(t, env.normalizeAliasHead)
                 payload <- ExistentialLets.payload(ex, slots)
                 if bindings.get(n).exists(tp => same(tp, payload, kindOf, env))
                 if same(t, packed.tpe, kindOf, env)
