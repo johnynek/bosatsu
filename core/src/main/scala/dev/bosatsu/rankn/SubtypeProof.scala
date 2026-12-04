@@ -401,12 +401,24 @@ object SubtypeProof {
   private[bosatsu] def exact(left: Type, right: Type): Option[(Type.Instantiation, Derivation[Nothing])] = {
     import Derivation._
 
+    // A binder its body doesn't use needs no witness, and there may be no
+    // closed type of its kind to give it: the matcher solves only a binder
+    // that occurs. So match the binders that occur, and prove the judgment
+    // between the types without the others, which are the same types:
+    // Rebase from left, and Trans to right.
+    def used(binders: List[(Type.Var.Bound, Kind)], body: Type): List[(Type.Var.Bound, Kind)] = {
+      val free = Type.freeBoundTyVars(body :: Nil).toSet
+      binders.filter { case (b, _) => free(b) }
+    }
+
     def attempt(
         from: Type,
-        foralls: List[(Type.Var.Bound, Kind)],
+        allForalls: List[(Type.Var.Bound, Kind)],
         to: Type,
-        exists: List[(Type.Var.Bound, Kind)]
-    ): Option[(Type.Instantiation, Derivation[Nothing])] =
+        allExists: List[(Type.Var.Bound, Kind)]
+    ): Option[(Type.Instantiation, Derivation[Nothing])] = {
+      val foralls = used(allForalls, from)
+      val exists = used(allExists, to)
       if (foralls.isEmpty && exists.isEmpty) None
       else Type.instantiate(foralls.toMap, from, exists.toMap, to, Map.empty).flatMap { inst =>
         for {
@@ -417,9 +429,17 @@ object SubtypeProof {
         } yield {
           // Existential witnesses are chosen after forall instantiation.
           val pack = NonEmptyList.fromList(es).fold[Derivation[Nothing]](Same)(ExistsRight(_, Same))
-          (inst, NonEmptyList.fromList(ws).fold(pack)(ForallLeft(_, pack)))
+          val proof = NonEmptyList.fromList(ws).fold(pack)(ForallLeft(_, pack))
+          val toRight =
+            if (exists.length == allExists.length) proof
+            else Trans(Type.exists(exists, to), proof, Same)
+          val fromLeft =
+            if (foralls.length == allForalls.length) toRight
+            else Rebase(Type.forAll(foralls, from), toRight)
+          (inst, fromLeft)
         }
       }
+    }
 
     val (foralls, from) = Type.liftUniversals(left)
     val (exists, to) = right match {

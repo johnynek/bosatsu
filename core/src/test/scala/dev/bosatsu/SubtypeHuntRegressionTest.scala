@@ -401,4 +401,135 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |""".stripMargin
     )
   }
+
+  // Issue #2590. Opening `exists a. forall b. exists c. T` gives two lets,
+  // one for each exists, and only the inner one mentions the forall's
+  // variable. ExistentialLets closed both of them inside the forall's
+  // Generic, which put the hidden a under it, so the lets stayed as
+  // inference built them, and their proofs did not replay. Instantiating
+  // an unused forall in front of the package is one way to get there, and
+  // calling a function that returns one is another.
+  test("a package of exists-forall-exists opens with a let outside the forall") {
+    val r = "exists t5. forall t1. exists t2. (t1, t5) -> t2"
+    accepted(
+      s"""def use(f: Int -> $r) -> $r:
+         |  f(1)
+         |""".stripMargin
+    )
+    accepted(
+      s"""def use(v: forall t6. $r) -> $r:
+         |  v
+         |""".stripMargin
+    )
+    accepted(
+      s"""def use(v: $r) -> forall t6. $r:
+         |  v
+         |""".stripMargin
+    )
+    accepted(
+      """def use(v: forall t0. exists t1: -* -> *. Feed[Feed[t1], Box[t1[t0]]]) -> forall t12, t11. exists t10. forall t9. exists t8: -* -> *. Feed[Feed[t8], Box[t8[exists t4, t5. t10]]]:
+        |  x: forall t12, t11. exists t10. forall t9. exists t8: -* -> *. Feed[Feed[t8], Box[t8[exists t4, t5. t10]]] = v
+        |  x
+        |""".stripMargin
+    )
+  }
+
+  // Issue #2590. A let names the hidden types of a package in the order of
+  // its normal form, which drops the unused forall t8 and so merges
+  // `exists t9. forall t8. exists t7.` into one block. Inference opened t9
+  // alone, so the let had one hidden type where its readers looked for two.
+  test("a package opens the leading block of its normal form") {
+    accepted(
+      """def use[r0](v: forall t0. exists t1. Option[(t0, t0) -> t1]) -> exists t9, t7. Option[(r0, t9) -> t7]:
+        |  x: forall t10. exists t9. forall t8. exists t7. forall t6. Option[(r0, t9) -> t7] = v
+        |  x
+        |""".stripMargin
+    )
+  }
+
+  // Issue #2590. The two sides of opening a package without its unused
+  // binders. Where the opening becomes a proof, ExistsLeft is checked
+  // against the type as written, so the proof first says the type is
+  // respelled (Rebase): here the unused t0 is dropped from the block. And a
+  // match opens its scrutinee as written, since its patterns are matched
+  // against that type, here `exists t0` alone.
+  test("a package opened without its unused binders says it was respelled") {
+    accepted(
+      """def use(v: exists t0, t1. Box[exists t2: -* -> *. t1]) -> Box[exists t8. t8]:
+        |  v
+        |""".stripMargin
+    )
+    accepted(
+      """def use(v: exists t0. forall t1. exists t2. List[t2]) -> forall t10: -* -> *. exists t9. forall t8. t9:
+        |  match v:
+        |    case y: y
+        |""".stripMargin
+    )
+  }
+
+  // Issue #2590. Each was rejected as written and accepted with its aliases
+  // expanded. `forall t0. HideT[t0]` is a forall over an existential once
+  // HideT is expanded, and its instance has to be opened before the target
+  // is packed; `exists t0. Poly` and `forall t6. exists t5. t6 -> t6` are
+  // one type once Poly is expanded and the unused binders are dropped.
+  test("an alias at the head of a quantifier's body is part of its prefix") {
+    accepted(
+      """type HideT[x] = exists a. (a, a -> x)
+        |def use(v: List[forall t0. HideT[t0]]) -> exists t5. List[exists t4. (t4, t4 -> t5)]:
+        |  v
+        |""".stripMargin
+    )
+    accepted(
+      """def use(v: List[forall t0. Hide]) -> exists t5. List[exists t4. (t4, t4 -> t5)]:
+        |  v
+        |""".stripMargin
+    )
+    accepted(
+      """def use(v: Option[forall t6. exists t5. t6 -> t6]) -> Option[exists t0. Poly]:
+        |  v
+        |""".stripMargin
+    )
+    // the same with an alias that has no quantifier, under the forall
+    accepted(
+      """type Endo[x] = x -> x
+        |def use(v: Option[forall t6. exists t5. t6 -> t6]) -> Option[exists t0. forall a. Endo[a]]:
+        |  v
+        |""".stripMargin
+    )
+  }
+
+  // Issue #2590. checkSigma makes metas for the leading exists block and
+  // skolemizes the foralls under it, and leaves a later exists where it
+  // is. The unused u0 split `exists t7. forall t0. ...` from t8, so t7 was
+  // left and v was instantiated before t0 was skolemized. The hunt found
+  // this by adding unused binders to a judgment it accepted.
+  test("an unused binder does not split an exists block of the expected type") {
+    accepted(
+      """def use(v: forall t0. exists t1. (t0, Bool)) -> exists t8. forall u0. exists t7. forall t0. (t0, t7):
+        |  v
+        |""".stripMargin
+    )
+    accepted(
+      """def use(v: forall u0, t0. exists t1: * -> *. ((t0, Bool)) -> (t0, t0) -> Bool) -> forall u1. exists t8: -* -> +* -> *. forall u0. exists t7, t3. forall t0. exists t1: * -> *. t8[(t0, t7), (t0, t0) -> t3]:
+        |  v
+        |""".stripMargin
+    )
+  }
+
+  // Issue #2590. The witness t5 := t0[exists t1. t0[t1]] is a polytype,
+  // which only SubtypeProof.exact chooses. The matcher solves only a binder
+  // that occurs, so exact found no witness for the unused u and gave up:
+  // the judgment held without u and was rejected with it. It now matches
+  // the binders that occur, so the kind of the others doesn't matter, and
+  // a kind can have no closed type to give one.
+  test("the exact matcher needs no witness for an unused binder") {
+    val right = "forall t0: -* -> *. t0[exists t1. t0[t1]]"
+    List("", "u, ", "u: * -> *, ", "u: -* -> -* -> -* -> *, ").foreach { unused =>
+      accepted(
+        s"""def use(v: forall ${unused}t5. t5) -> $right:
+           |  v
+           |""".stripMargin
+      )
+    }
+  }
 }

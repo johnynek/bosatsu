@@ -326,6 +326,51 @@ object Infer {
             t
         }
 
+    /** The type the alias at the head of t stands for, with any alias at
+      * the head of that expanded too (normalizeAliasHead), or None if the
+      * head of t is not an alias.
+      */
+    final def expandAliasHead(t: Type): Option[Type] =
+      Type.unapplyAll(t) match {
+        case (Type.TyConst(tc @ Type.Const.Defined(_, _)), args) =>
+          aliases.get(tc).flatMap(_.expandWith(args)).map(normalizeAliasHead)
+        case _ => None
+      }
+
+    /** t with the alias at the head of each quantifier's body in its prefix
+      * expanded, or None if there is none. Such an alias continues the
+      * prefix: with `type Poly = forall a. a -> a`, `exists t0. Poly` is
+      * `exists t0. forall a. a -> a`. The alias at the root of t is not
+      * expanded: callers have done that (normalizeAliasHead).
+      */
+    final def expandPrefixAliases(t: Type): Option[Type] = {
+      @annotation.tailrec
+      def loop(t: Type, outer: List[Type.QuantifierBlock], expanded: Boolean): Option[Type] =
+        t match {
+          case quant: (Type.ForAll | Type.Exists) =>
+            val (blocks, body) = Type.prefix(quant)
+            expandAliasHead(body) match {
+              case Some(next) => loop(next, outer ::: blocks, expanded = true)
+              case None       => Option.when(expanded)(Type.quantifyPrefix(outer ::: blocks, body))
+            }
+          case rho => Option.when(expanded)(Type.quantifyPrefix(outer, rho))
+        }
+
+      if (aliases.isEmpty) None else loop(t, Nil, expanded = false)
+    }
+
+    /** True if l and r are one type once the aliases in their prefixes are
+      * expanded (expandPrefixAliases), which the proof checker accepts as
+      * Same. Normalizing drops a binder its body doesn't use, so
+      * `forall t6. exists t5. t6 -> t6` and `exists t0. Poly` are one type,
+      * but only once Poly is expanded.
+      */
+    final def sameThroughPrefixAliases(l: Type, r: Type): Boolean =
+      (expandPrefixAliases(l), expandPrefixAliases(r)) match {
+        case (None, None) => false
+        case (l1, r1)     => l1.getOrElse(l).sameAs(r1.getOrElse(r))
+      }
+
     /** The ForAll that the alias at the head of t expands to, if it is one.
       *
       * Aliases are transparent, so `type Poly = forall a. a -> a` is spelled
@@ -1656,6 +1701,23 @@ object Infer {
           (skols, Type.substituteExistsBodyLeaf(ex.in, env))
         }
 
+    /** The existential a let that opens a value of type ex opens, when it
+      * is not ex: ex without the unused binders of its prefix. None when
+      * every binder is used, or none is, so ex is opened as written.
+      *
+      * A let names the hidden types of its package in the binder order of
+      * its normal form (ExistentialLets.opening), and normalizing drops an
+      * unused binder and merges the blocks it separated:
+      * `exists a. forall u. exists b. T` with `u` unused is
+      * `exists a, b. T`. Opening only `a` would give the let one hidden type
+      * where its readers look for two. Only the prefix changes, so the
+      * payload keeps the body as written. checkExistentialLet needs none of
+      * this: it is given the existential `opening` read. A match opens its
+      * scrutinee as written: its patterns are matched against that type.
+      */
+    private def respelledExists(ex: Type.Exists): Option[Type.Exists] =
+      Type.dropUnusedPrefixBinders(ex).collect { case used: Type.Exists => used }
+
     /** Instructions for using a term at a target type. Specialize instantiates
       * its leading universals. Unpack opens one existential value (see
       * [[dev.bosatsu.ExistentialLets]]). Subtype proves the remaining type
@@ -1666,7 +1728,14 @@ object Infer {
     private enum TermJudgment {
       case Subtype(proof: SubtypeProof.Draft)
       case Specialize(witnesses: NonEmptyList[Type], instance: Type, body: TermJudgment)
-      case Unpack(names: NonEmptyList[Type.Var.Skolem], opened: Type, body: TermJudgment)
+      // `respelled` is the existential that was opened when it is not the
+      // type as written (see respelledExists)
+      case Unpack(
+          names: NonEmptyList[Type.Var.Skolem],
+          respelled: Option[Type.Exists],
+          opened: Type,
+          body: TermJudgment
+      )
     }
 
     type Subsumption[R[_]] = FunctionK[TypedExpr, [X] =>> Infer[R[X]]]
@@ -1737,7 +1806,7 @@ object Infer {
         judgment: TermJudgment,
         result: Type
     ): Infer[Option[SubtypeProof.Draft]] = {
-      import SubtypeProof.Derivation.{ExistsLeft, ForallLeft}
+      import SubtypeProof.Derivation.{ExistsLeft, ForallLeft, Rebase}
 
       def close(
           current: TermJudgment,
@@ -1748,9 +1817,14 @@ object Infer {
             case TermJudgment.Subtype(proof) => Eval.now(Some(proof))
             case TermJudgment.Specialize(witnesses, _, body) =>
               close(body, escapes).map(_.map(ForallLeft(witnesses, _)))
-            case TermJudgment.Unpack(names, _, body) =>
+            case TermJudgment.Unpack(names, respelled, _, body) =>
               if (names.exists(escapes)) Eval.now(None)
-              else close(body, escapes).map(_.map(ExistsLeft(names, _)))
+              else
+                close(body, escapes).map(_.map { child =>
+                  val open = ExistsLeft(names, child)
+                  // the checker reads ExistsLeft against the type as written
+                  respelled.fold(open)(Rebase(_, open))
+                })
           }
         }
 
@@ -1795,8 +1869,9 @@ object Infer {
         if (source.sameAs(target)) pure(TermJudgment.Subtype(SubtypeProof.Derivation.Same))
         else source match {
           case ex: Type.Exists if !checksPolymorphicTarget =>
-            unpackExists(ex).flatMap { case (names, opened) =>
-              compare(opened).map(TermJudgment.Unpack(names, opened, _))
+            val respelled = respelledExists(ex)
+            unpackExists(respelled.getOrElse(ex)).flatMap { case (names, opened) =>
+              compare(opened).map(TermJudgment.Unpack(names, respelled, opened, _))
             }
           case fa: Type.ForAll if forallOverExists(fa.in) && !checksPolymorphicTarget =>
             // The exact matcher is not tried first here, as deriveSubtype
@@ -1829,7 +1904,7 @@ object Infer {
           val proof = ForallLeft(witnesses, Same)
           val specialized = TypedExpr.Annotation(term, instance, TypedExpr.SubtypeEvidence(proof))
           lowerTermJudgment(body, specialized, target)(certify)
-        case TermJudgment.Unpack(names, opened, body) =>
+        case TermJudgment.Unpack(names, _, opened, body) =>
           val name = Identifier.synthetic(s"package${names.head.id}")
           val source = TypedExpr.Let(name, term, TypedExpr.Local(name, opened, term.tag),
             RecursionKind.NonRecursive, term.tag)
@@ -2510,7 +2585,7 @@ object Infer {
         l = if (same) l0 else env.normalizeAliasHead(l0)
         r = if (same) r0 else env.normalizeAliasHead(r0)
         proof <-
-          if (l.sameAs(r)) pure(Same)
+          if (l.sameAs(r) || env.sameThroughPrefixAliases(l, r)) pure(Same)
           else (l, r) match {
             case (_, Type.ForAll(vars, body)) =>
               withRigids(vars, body, existential = false)(sub(l, _))(ForallRight(_, _))
@@ -2529,7 +2604,9 @@ object Infer {
                   lifted match {
                     case Some((path, target)) => sub(l, target).map(LiftForall(path, _))
                     case None => (l, r) match {
-                      case (fa @ Type.ForAll(_, _: Type.Exists), ex: Type.Exists) =>
+                      // the body can be an alias of an existential, as
+                      // Hide is in `forall t. Hide`
+                      case (fa: Type.ForAll, ex: Type.Exists) if env.existsAtRoot(fa.in).nonEmpty =>
                         specialize(fa, ex)
                       case (_, ex: Type.Exists) => pack(l, ex)
                       case (fa: Type.ForAll, _) => specialize(fa, r)
@@ -5943,11 +6020,17 @@ object Infer {
     /** checkSigma, with a meta for each variable of an existential. */
     private def checkSigmaSkolemized[A: HasRegion](
         t: Expr[A],
-        tpe: Type
+        written: Type
     ): Infer[TypedExpr[A]] = {
       val regionT = region(t)
       val onErr: NonEmptyList[Type] => Error =
-        Error.NotPolymorphicEnough(tpe, t, _, regionT)
+        Error.NotPolymorphicEnough(written, t, _, regionT)
+      // skolemize turns the leading exists block into metas and skolemizes
+      // the foralls under it, and packBeforeMovingForalls packs in that
+      // shape again. A binder nothing uses can split a block, as u does in
+      // `exists a. forall u. exists b. forall c. T`, which is
+      // `exists a, b. forall c. T`, so check against the type without them.
+      val tpe = Type.dropUnusedPrefixBinders(written).getOrElse(written)
       for {
         outer <- currentLevel
         Skolemized(skols, metas, innerSkols, rho) <- WeakPrenex.skolemize(
