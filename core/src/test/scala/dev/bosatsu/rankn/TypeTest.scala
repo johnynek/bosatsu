@@ -356,7 +356,7 @@ class TypeTest extends munit.ScalaCheckSuite {
         for {
           vars <- genExistsVars
           in <- Gen.lzy(genLeafOrApplyWithMeta(depth - 1))
-        } yield Type.existsRho(vars, in)
+        } yield Type.exists(vars, in)
 
       Gen.frequency((4, genLeafOrApplyWithMeta(depth)), (1, genExists))
     }
@@ -417,8 +417,10 @@ class TypeTest extends munit.ScalaCheckSuite {
       mfn: Type.Meta => Option[Option[Type.Tau]]
   ): Option[Type.Rho] =
     t match {
-      case Type.Exists(vars, in) =>
-        zonkLeafApplyMetaReference(in)(mfn).map(Type.Exists(vars, _))
+      case Type.Exists(vars, la: (Type.Leaf | Type.TyApply)) =>
+        zonkLeafApplyMetaReference(la)(mfn).map(Type.Exists(vars, _))
+      case Type.Exists(vars, Type.ForAll(fvars, in)) =>
+        zonkRhoMetaReference(in)(mfn).map(in1 => Type.Exists(vars, Type.ForAll(fvars, in1)))
       case la: (Type.Leaf | Type.TyApply) =>
         zonkLeafApplyMetaReference(la)(mfn)
     }
@@ -1102,7 +1104,7 @@ class TypeTest extends munit.ScalaCheckSuite {
     val tpe =
       Type.forAll(
         NonEmptyList.one((a, Kind.Type)),
-        Type.existsRho(
+        Type.exists(
           NonEmptyList.one((b, Kind.Type)),
           Type.TyApply(Type.TyVar(skolem), Type.TyMeta(meta))
         )
@@ -1117,7 +1119,7 @@ class TypeTest extends munit.ScalaCheckSuite {
     val expected =
       Type.forAll(
         NonEmptyList.one((a, Kind.Type)),
-        Type.existsRho(
+        Type.exists(
           NonEmptyList.one((b, Kind.Type)),
           Type.TyApply(Type.TyVar(y), Type.TyVar(x))
         )
@@ -2048,7 +2050,7 @@ class TypeTest extends munit.ScalaCheckSuite {
           in match {
             case ex: Type.Exists =>
               val ex1 = ex.unshadow(fas.iterator.map(_._1).toSet)
-              (ex1.vars.iterator.toMap, Type.ForAll(fas, ex1.in))
+              (ex1.vars.iterator.toMap, Type.forAll(fas, ex1.in))
             case _ =>
               fail(s"expected RHS to have top-level exists after foralls: $toT")
           }
@@ -2154,7 +2156,11 @@ class TypeTest extends munit.ScalaCheckSuite {
 
     forAll(genValidTypeAndEnv) { case (t, typeEnv) =>
       val kindOfType = kindOfInEnv(typeEnv, t).getOrElse(Kind.Type)
-      val (toVars, toT) = Type.liftExistentials(t)
+      // the existentials at the root of t are the right side's to solve
+      val (toVars, toT) = t match {
+        case Type.Exists(vars, in) => (vars.toList, in)
+        case other                 => (Nil, other)
+      }
       val sub = Type.instantiate(
         Map(a -> kindOfType),
         Type.TyVar(a),
@@ -2582,7 +2588,7 @@ class TypeTest extends munit.ScalaCheckSuite {
   test("Quantification.concat is associative") {
     forAll(NTypeGen.genQuant, NTypeGen.genQuant, NTypeGen.genQuant) {
       (a, b, c) =>
-        assertEquals(a.concat(b).concat(c), a.concat(b.concat(c)))
+        assertEquals(a.concat(b).flatMap(_.concat(c)), b.concat(c).flatMap(a.concat))
     }
   }
 
@@ -2685,43 +2691,6 @@ class TypeTest extends munit.ScalaCheckSuite {
       val (vars, rho) = Type.liftUniversals(t)
       assert(Type.forAll(vars, rho).sameAs(t))
     }
-  }
-  test("liftExistentials/exists roundtrips by sameAs") {
-    forAll(NTypeGen.genDepth03) { t =>
-      val (vars, in) = Type.liftExistentials(t)
-      assert(Type.exists(vars, in).sameAs(t))
-    }
-  }
-  test("liftExistentials/exists roundtrips with duplicate existential names") {
-    val p = Type.Var.Bound("p")
-    val ckws = Type.Var.Bound("ckwsckMlk7r")
-
-    val existsVars = NonEmptyList.of(
-      p -> Kind.Type,
-      p -> Kind(
-        Kind.Arg(Variance.Contravariant, Kind.Type)
-      )
-    )
-
-    val aqfr = Type.Const.Defined(
-      dev.bosatsu.PackageName.parts("Tw"),
-      dev.bosatsu.TypeName("Aqfr")
-    )
-    val body = Type.TyApply(
-      Type.TyVar(p),
-      Type.TyApply(Type.TyConst(aqfr), Type.TyVar(ckws))
-    )
-
-    val t = Type.Exists(existsVars, body)
-    val (vars, in) = Type.liftExistentials(t)
-    assert(Type.exists(vars, in).sameAs(t))
-  }
-  test("liftExistentials avoids forall/exists binder collisions") {
-    val t = parse("forall a. exists a. a")
-    val (vars, in) = Type.liftExistentials(t)
-    val inForalls = Type.forallList(in).iterator.map(_._1).toSet
-    assert(vars.forall { case (b, _) => !inForalls(b) })
-    assert(Type.exists(vars, in).sameAs(t))
   }
   test("exists -> unexists") {
     forAll(NTypeGen.genQuantArgs, NTypeGen.genRootType(None)) { (args, t) =>
@@ -2833,11 +2802,11 @@ class TypeTest extends munit.ScalaCheckSuite {
       case t if t == Type.IntType => Type.StrType
       case t                      => t
     }
-    val after = Type.rewriteDeep(head, preserveQuantifierOrder = false)(before)
+    val after = Type.rewriteDeep(head)(before)
     val expected =
       Type.Exists(vars, Type.TyApply(Type.TyApply(Type.DictType, Type.TyVar(a)), Type.StrType))
     assert(after.sameAs(expected), s"$after is not $expected")
     // nothing to rewrite keeps the same instance
-    assert(Type.rewriteDeep(head, preserveQuantifierOrder = false)(expected) eq expected)
+    assert(Type.rewriteDeep(head)(expected) eq expected)
   }
 }

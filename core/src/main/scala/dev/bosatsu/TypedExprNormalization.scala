@@ -2084,14 +2084,22 @@ object TypedExprNormalization {
       case g @ Generic(_, Annotation(term, _, _))
           if g.getType.sameAs(term.getType) =>
         normalize1(namerec, term, scope)
-      case Generic(q0, Generic(q1, in)) =>
-        val term = Generic(q0.concat(q1), in)
-        normalize1(namerec, term, scope)
       case Generic(quant, in) =>
-        val sin = normalize1(namerec, in, scope).get
-        val g1 = TypedExpr.normalizeQuantVars(quant, sin)
-        if (g1 === te) None
-        else Some(g1)
+        def normalizeIn: Option[TypedExpr[A]] = {
+          val sin = normalize1(namerec, in, scope).get
+          val g1 = TypedExpr.normalizeQuantVars(quant, sin)
+          if (g1 === te) None
+          else Some(g1)
+        }
+        in match {
+          case Generic(q1, in1) =>
+            // an exists over a forall keeps its two Generic nodes
+            quant.concat(q1) match {
+              case Some(q) => normalize1(namerec, Generic(q, in1), scope)
+              case None    => normalizeIn
+            }
+          case _ => normalizeIn
+        }
       case a @ Annotation(term, tpe, ev) =>
         val normalized = normalize1(namerec, term, scope).get
         if (normalized.getType.sameAs(tpe)) Some(normalized)

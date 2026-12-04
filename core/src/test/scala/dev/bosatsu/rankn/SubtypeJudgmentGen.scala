@@ -27,6 +27,8 @@ import scala.util.Random
 final class SubtypeJudgmentGen(
     rnd: Random,
     constructors: Vector[SubtypeJudgmentGen.Con],
+    aliases: Vector[SubtypeJudgmentGen.Con],
+    expandHead: Type => Type,
     config: SubtypeJudgmentGen.Config
 ) {
   import SubtypeJudgmentGen._
@@ -79,6 +81,10 @@ final class SubtypeJudgmentGen(
         val con = one(appliedCons)
         val argSize = (size - 1) / con.variances.length
         Type.applyAll(con.tpe, con.variances.map(_ => genType(scope, argSize, quantified)))
+      } else if (aliases.nonEmpty && quantified && r < 0.92) {
+        // an alias, which can hide a quantifier: the rules read its expansion
+        val con = one(aliases)
+        Type.applyAll(con.tpe, con.variances.map(_ => genType(scope, (size - 1) / 2, quantified)))
       } else leaf()
     }
   }
@@ -146,11 +152,13 @@ final class SubtypeJudgmentGen(
     args.foldLeft(Derivation.Same: SubtypeProof)(Derivation.Apply(_, _))
 
   /** Some `right` with `left <: right`, and its proof. */
-  def sup(scope: Scope, left: Type, fuel: Int): (Type, SubtypeProof) =
-    if (fuel <= 0) (left, Derivation.Same)
+  def sup(scope: Scope, written: Type, fuel: Int): (Type, SubtypeProof) =
+    if (fuel <= 0) (written, Derivation.Same)
     else {
+      // SubtypeProof.Checker reads a type through the alias at its head
+      val left = expandHead(written)
       val options = Vector.newBuilder[(Int, () => (Type, SubtypeProof))]
-      options += ((1, () => (left, Derivation.Same)))
+      options += ((1, () => (written, Derivation.Same)))
       left match {
         case fa: Type.ForAll =>
           options += ((5, () => {
@@ -166,17 +174,11 @@ final class SubtypeJudgmentGen(
             NonEmptyList.fromList(names.filter(mentions(right1, _))) match {
               case None => (right1, Derivation.ExistsLeft(names, child))
               case Some(used) =>
-                // the hidden types may not escape: pack each one again
-                right1 match {
-                  case _: Type.Rho =>
-                    val ys = used.map(_ => fresh())
-                    val right = Type.exists(kinds(ys), rename(right1, used, ys))
-                    (right, Derivation.ExistsLeft(names, Derivation.ExistsRight(tyVars(used), child)))
-                  case _ =>
-                    val ys = names.map(_ => fresh())
-                    val right = Type.exists(kinds(ys), rename(opened, names, ys))
-                    (right, Derivation.ExistsLeft(names, Derivation.ExistsRight(tyVars(names), Derivation.Same)))
-                }
+                // the hidden types may not escape: pack each one again, over
+                // a forall too, which gives an exists-forall type
+                val ys = used.map(_ => fresh())
+                val right = Type.exists(kinds(ys), rename(right1, used, ys))
+                (right, Derivation.ExistsLeft(names, Derivation.ExistsRight(tyVars(used), child)))
             }
           }))
         case _ =>
@@ -190,15 +192,11 @@ final class SubtypeJudgmentGen(
       // packing: right is an existential
       options += ((2, () => {
         val (right1, child) = sup(scope, left, fuel - 1)
-        right1 match {
-          case _: Type.Rho =>
-            abstractOut(right1) match {
-              case Some((w, v, body)) =>
-                (Type.exists(NonEmptyList.one(v -> (Kind.Type: Kind)), body),
-                  Derivation.ExistsRight(NonEmptyList.one(w), child))
-              case None => (right1, child)
-            }
-          case _ => (right1, child)
+        abstractOut(right1) match {
+          case Some((w, v, body)) =>
+            (Type.exists(NonEmptyList.one(v -> (Kind.Type: Kind)), body),
+              Derivation.ExistsRight(NonEmptyList.one(w), child))
+          case None => (right1, child)
         }
       }))
       // generalization: right is a forall
@@ -217,11 +215,13 @@ final class SubtypeJudgmentGen(
     }
 
   /** Some `left` with `left <: right`, and its proof. */
-  def sub(scope: Scope, right: Type, fuel: Int): (Type, SubtypeProof) =
-    if (fuel <= 0) (right, Derivation.Same)
+  def sub(scope: Scope, written: Type, fuel: Int): (Type, SubtypeProof) =
+    if (fuel <= 0) (written, Derivation.Same)
     else {
+      // SubtypeProof.Checker reads a type through the alias at its head
+      val right = expandHead(written)
       val options = Vector.newBuilder[(Int, () => (Type, SubtypeProof))]
-      options += ((1, () => (right, Derivation.Same)))
+      options += ((1, () => (written, Derivation.Same)))
       right match {
         case fa: Type.ForAll =>
           options += ((5, () => {
@@ -266,15 +266,10 @@ final class SubtypeJudgmentGen(
         val names = NonEmptyList.one(fresh())
         val (left1, child) = sub(scope ++ names.toList, right, fuel - 1)
         // Keep the binder even when left1 does not mention the name: the
-        // premise's proof can still use it as a witness.
-        left1 match {
-          case _: Type.Rho =>
-            val ys = names.map(_ => fresh())
-            (Type.exists(kinds(ys), rename(left1, names, ys)), Derivation.ExistsLeft(names, child))
-          case _ =>
-            // an exists over a forall is not representable, so drop this step
-            sub(scope, right, fuel - 1)
-        }
+        // premise's proof can still use it as a witness. Over a forall it is
+        // an exists-forall type.
+        val ys = names.map(_ => fresh())
+        (Type.exists(kinds(ys), rename(left1, names, ys)), Derivation.ExistsLeft(names, child))
       }))
       options += ((1, () => {
         val (middle, second) = sub(scope, right, fuel / 2)
@@ -412,8 +407,8 @@ object SubtypeJudgmentGen {
           }
         case Type.Exists(vs, in) =>
           loop(in) match {
-            case la: (Type.Leaf | Type.TyApply) => Type.Exists(vs, la)
-            case other => sys.error(s"replace made an exists body that is not a leaf or apply: $other")
+            case body: Type.ExistsBody => Type.Exists(vs, body)
+            case other => sys.error(s"replace made an exists body that is an exists: $other")
           }
         case ta: Type.TyApply =>
           val (head, args) = Type.unapplyAll(ta)

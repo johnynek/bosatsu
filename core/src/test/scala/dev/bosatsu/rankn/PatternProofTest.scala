@@ -11,7 +11,7 @@ class PatternProofTest extends munit.FunSuite {
   private val env = PackageMap.predefCompiled.types
   private val checker = new SubtypeProof.Checker(env)
   private val search = new ProofSearch(env)
-  private val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+  private val expand = Type.rewriteDeep(env.normalizeAliasHead)
 
   private val tuple2: (PackageName, Constructor) = (PackageName.PredefName, Constructor("Tuple2"))
   private def v(n: String): Type = Type.TyVar(Type.Var.Bound(n))
@@ -202,7 +202,7 @@ main: Pair[Int] = (1, 2)
     }
     val aliasEnv = found.getOrElse(fail("no types"))
     val aliasChecker = new SubtypeProof.Checker(aliasEnv)
-    val aliasExpand = Type.rewriteDeep(aliasEnv.normalizeAliasHead, preserveQuantifierOrder = true)
+    val aliasExpand = Type.rewriteDeep(aliasEnv.normalizeAliasHead)
     val pairOf = Type.TyConst(Type.Const.Defined(PackageName.parse("Test").get, TypeName("Pair")))
     def aliased(t: Type): Type = Type.TyApply(pairOf, t)
 

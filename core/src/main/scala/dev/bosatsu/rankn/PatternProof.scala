@@ -228,7 +228,7 @@ object PatternProof {
       aliasHead: Type => Type
   ): Boolean = {
     type Pat = Pattern[(PackageName, Identifier.Constructor), Type]
-    lazy val expand = Type.rewriteDeep(aliasHead, preserveQuantifierOrder = true)
+    lazy val expand = Type.rewriteDeep(aliasHead)
     def same(a: Type, b: Type): Boolean =
       a.sameAs(b) || SubtypeProof.prenexEquivalent(a, b, kindOf, aliasHead)
     // nothing below a pattern like this can change a type
@@ -406,7 +406,14 @@ object PatternProof {
     }
     val (params, locals, fields, owner) = cons
     val pushed = Type.pushDownForAllCovariant(expose(expected, Set.empty).value, kindOf)
-    val (fs, es, rho) = Type.splitQuantifiers(pushed)
+    // every block of the prefix, in order: in `exists a. forall b. exists c.
+    // T` the witness for a is one for every b, and c can depend on b
+    val (blocks, rho) = Type.prefix(pushed)
+    val binders = blocks.flatMap(_._2.toList)
+    val es = blocks.flatMap {
+      case (Type.Quantifier.Existential, vs) => vs.toList
+      case (Type.Quantifier.Universal, _)    => Nil
+    }
     val (head, args) = Type.unapplyAll(rho)
     if (!head.sameAs(Type.TyConst(owner)) || args.size != params.size) None
     else {
@@ -416,7 +423,7 @@ object PatternProof {
         case Some(nel) =>
           val (r, ns) = Type.unshadow(
             nel,
-            avoid ++ (fs ::: es).iterator.map(_._1) ++ Type.freeBoundTyVars(
+            avoid ++ binders.iterator.map(_._1) ++ Type.freeBoundTyVars(
               args
             )
           )
@@ -426,10 +433,15 @@ object PatternProof {
         .zip(args)
         .map { case ((b, _), t) => (b: Type.Var) -> t }
         .toMap ++ ren
+      val freshBlock = NonEmptyList.fromList(fresh).map(Type.Quantifier.Existential -> _)
+      val fieldBlocks = blocks ::: freshBlock.toList
       val items = fields.map { t =>
         val raw = Type.substituteVar(t, subst)
         val inherited = Type.freeBoundTyVars(raw :: Nil).toSet
-        Field(Type.quantify(fs, es ::: fresh, raw), inherited)
+        // quantifying by the binders the field uses keeps it one layer
+        // deep where it can be: field `a` of `exists a. forall b. exists c.
+        // (a, Iso[b, c])` is `exists a. a`
+        Field(Type.quantifyPrefixUsed(fieldBlocks, raw), inherited)
       }
       Some(
         Fields(

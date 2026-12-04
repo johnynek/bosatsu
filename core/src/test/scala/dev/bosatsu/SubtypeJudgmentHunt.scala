@@ -25,6 +25,10 @@ object SubtypeJudgmentHunt {
       |struct Sink[a](put: a -> Int)
       |struct Ref[a](get: a, put: a -> Int)
       |struct Ph[a: 👻*](n: Int)
+      |type Poly = forall a. a -> a
+      |type G[b] = forall a. (a -> b, b -> a)
+      |type Hide = exists a. (a, a -> Int)
+      |type Twice[a] = (a, a)
       |""".stripMargin
 
   private val constructorNames =
@@ -39,6 +43,13 @@ object SubtypeJudgmentHunt {
   lazy val constructors: Vector[SubtypeJudgmentGen.Con] =
     SubtypeJudgmentGen.constructors(Type.builtInKinds ++ env.toKindMap, constructorNames)
 
+  /** Aliases the generator can write, several of which hide a quantifier. */
+  lazy val aliases: Vector[SubtypeJudgmentGen.Con] =
+    SubtypeJudgmentGen.constructors(env.toKindMap, Set("Poly", "G", "Hide", "Twice"))
+
+  def generator(rnd: Random, config: SubtypeJudgmentGen.Config): SubtypeJudgmentGen =
+    new SubtypeJudgmentGen(rnd, constructors, aliases, env.normalizeAliasHead, config)
+
   def render(t: Type): String =
     TypeRef.document
       .document(
@@ -52,7 +63,7 @@ object SubtypeJudgmentHunt {
       .render(100000)
 
   enum Context derives CanEqual {
-    case Return, Argument, Contra, Let
+    case Return, Argument, Contra, Let, Match, BoxMatch, Construct
   }
 
   /** `ts` with every bound variable renamed to a, b, c, ... in the order
@@ -86,6 +97,9 @@ object SubtypeJudgmentHunt {
       case Context.Argument => s"def use$ps(take: ($r) -> Int, v: $l) -> Int:\n  take(v)\n"
       case Context.Contra   => s"def use$ps(k: ($r) -> Int) -> (($l) -> Int):\n  k\n"
       case Context.Let      => s"def use$ps(v: $l) -> $r:\n  x: $r = v\n  x\n"
+      case Context.Match    => s"def use$ps(v: $l) -> $r:\n  match v:\n    case y: y\n"
+      case Context.BoxMatch => s"def use$ps(v: Box[$l]) -> Box[$r]:\n  match v:\n    case Box(y): Box(y)\n"
+      case Context.Construct => s"def use$ps(v: $l) -> Box[$r]:\n  Box(v)\n"
     }
   }
 
@@ -127,17 +141,14 @@ object SubtypeJudgmentHunt {
     infer(preamble + src) match {
       case Left(msg) if msg.startsWith("PARSE:") => Outcome.Crashed(msg)
       case Left(msg) => Outcome.Rejected(msg)
-      case Right((_, prog)) =>
-        val pack: Package.Typed[Declaration] =
-          Package(TestUtils.testPackage, Nil, Nil, (prog, ImportMap.empty))
-        TypeValidator.validatePackagesInEnv(
-          List(pack),
-          List(pack, PackageMap.predefInferred),
-          "hunt",
-          TypeValidator.Evidence.Recorded
-        ).toEither match {
-          case Right(())  => Outcome.Accepted
-          case Left(errs) => Outcome.Unproven(errs.iterator.map(_.toString).mkString("\n"))
+      case Right((fullEnv, prog)) =>
+        // replays the proofs of the tree inference built, and of the trees
+        // each rewrite after it builds, through normalization
+        try {
+          TypeValidator.normalizeWithRewriteValidation(TestUtils.testPackage, fullEnv, prog): Unit
+          Outcome.Accepted
+        } catch {
+          case err: AssertionError => Outcome.Unproven(String.valueOf(err.getMessage))
         }
     }
 
@@ -265,7 +276,7 @@ object SubtypeJudgmentHunt {
     while (i < count && timeouts < 5) {
       i += 1
       val genRnd = new Random(rnd.nextLong())
-      val gen = new SubtypeJudgmentGen(genRnd, constructors, config)
+      val gen = generator(genRnd, config)
       val j = gen.judgment(rnd.nextInt(3))
       checker.validate(j.proof, j.left, j.right, j.scopeKinds) match {
         case Left(err) =>
@@ -292,7 +303,7 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
     val rnd = new Random(42)
     val checker = new SubtypeProof.Checker(env)
     val failures = (1 to 500).flatMap { _ =>
-      val j = new SubtypeJudgmentGen(new Random(rnd.nextLong()), constructors, SubtypeJudgmentGen.Config.default)
+      val j = generator(new Random(rnd.nextLong()), SubtypeJudgmentGen.Config.default)
         .judgment(rnd.nextInt(3))
       checker.validate(j.proof, j.left, j.right, j.scopeKinds).left.toOption.map { err =>
         s"${render(j.left)}  <:  ${render(j.right)}: ${err.message}"

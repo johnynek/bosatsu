@@ -5682,18 +5682,18 @@ x = Foo
 
     assertEquals(
       faq.concat(exq),
-      TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(b))
+      Some(TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(b)))
     )
-    assertEquals(
-      exq.concat(faq),
-      TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(b))
-    )
+    // an exists over a forall has no single quantification: it is not the
+    // forall over the exists
+    assertEquals(exq.concat(faq), None)
+    assertEquals(duq.concat(faq), None)
     assertEquals(
       duq.concat(exq),
-      TypedExpr.Quantification.Dual(
+      Some(TypedExpr.Quantification.Dual(
         NonEmptyList.one(a),
         NonEmptyList.of(c, b)
-      )
+      ))
     )
   }
 
@@ -7754,10 +7754,7 @@ def make(y: Int):
       TypedExpr.Quantification.ForAll(NonEmptyList.one((a, Kind.Type))),
       TypedExpr.Local(Identifier.Name("x"), Type.TyVar(a), ())
     )
-    val hidden: Type.Rho = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a)) match {
-      case rho: Type.Rho => rho
-      case other         => fail(s"expected a rho, got: $other")
-    }
+    val hidden: Type.Rho = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     val evidence = TypedExpr.SubtypeEvidence.Proved(
       ForallLeft(NonEmptyList.one(Type.IntType), ExistsRight(NonEmptyList.one(Type.IntType), Same))
     )

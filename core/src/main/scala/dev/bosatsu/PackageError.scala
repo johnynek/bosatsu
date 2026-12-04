@@ -78,14 +78,19 @@ object PackageError {
         case leaf: Type.Leaf        => renameLeaf(leaf)
         case Type.TyApply(on, a)    =>
           Type.TyApply(renameLeafApply(on), renameType(a))
-        case Type.Exists(vars, in1) =>
-          Type.Exists(vars, renameLeafApply(in1))
+        case Type.Exists(vars, la: (Type.Leaf | Type.TyApply)) =>
+          Type.Exists(vars, renameLeafApply(la))
+        case Type.Exists(vars, fa: Type.ForAll) =>
+          Type.Exists(vars, renameForAll(fa))
       }
+
+    def renameForAll(fa: Type.ForAll): Type.ForAll =
+      Type.ForAll(fa.vars, renameRho(fa.in))
 
     def renameType(in: Type): Type =
       in match {
-        case rho: Type.Rho         => renameRho(rho)
-        case Type.ForAll(vars, in) => Type.ForAll(vars, renameRho(in))
+        case rho: Type.Rho    => renameRho(rho)
+        case fa: Type.ForAll => renameForAll(fa)
       }
 
     renameType(tpe)
@@ -1452,6 +1457,26 @@ object PackageError {
                 ) + tmap(into) + Doc.char('.') + Doc.hardLine +
                   Doc.text(
                     "Each of the values unpacked here, such as one per call of a function or one per item of a list, can hide a different type, so no one type outside can name it."
+                  ) + Doc.hardLine + context
+              ),
+              Some(region)
+            )
+
+          case Infer.Error.HiddenTypeCycle(hidden, meta, region) =>
+            val tymeta = Type.TyMeta(meta)
+            val tmap = showTypes(pack, tymeta :: hidden.toList, localTypeNames)
+            val context = contextDoc(region)
+            val hiddenDoc =
+              Doc.intercalate(Doc.text(", "), hidden.toList.map(tmap(_)))
+
+            (
+              tmap.withUnknownTypes(
+                Doc.text("the type ") + tmap(tymeta) +
+                  Doc.text(" would be the hidden type ") + hiddenDoc +
+                  Doc.text(" of an existential value whose own type depends on it.") +
+                  Doc.hardLine +
+                  Doc.text(
+                    "A type chosen for a forall is chosen before the value it gives hides its type, so it can't be that hidden type."
                   ) + Doc.hardLine + context
               ),
               Some(region)

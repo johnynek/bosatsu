@@ -9,7 +9,7 @@ import dev.bosatsu.{Kind, Region}
 final class ProofSearch(env: TypeEnv[Kind.Arg]) {
   private lazy val kinds = Type.builtInKinds ++ env.toKindMap
   private lazy val aliases = env.allTypeAliases.iterator.map(a => a.toTypeConst -> a).toMap
-  private val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+  private val expand = Type.rewriteDeep(env.normalizeAliasHead)
   private val nowhere = Region(0, 0)
 
   private def run[A](search: Infer[A]): Option[A] =

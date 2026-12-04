@@ -534,7 +534,13 @@ object TypedExpr {
     def vars: NonEmptyList[(Type.Var.Bound, Kind)]
     def existList: List[(Type.Var.Bound, Kind)]
     def forallList: List[(Type.Var.Bound, Kind)]
-    def concat(that: Quantification): Quantification
+
+    /** One quantification for `this` over `that`, if there is one. The
+      * quantifiers keep their order, so an exists followed by a forall has
+      * none: `exists a. forall b. T` is not `forall b. exists a. T` (see
+      * Type.Exists), and the two stay separate Generic nodes.
+      */
+    def concat(that: Quantification): Option[Quantification]
 
     // Return this quantification, where the vars avoid otherVars
     def unshadow(
@@ -570,12 +576,13 @@ object TypedExpr {
         extends Quantification {
       def existList: List[(Type.Var.Bound, Kind)] = Nil
       def forallList: List[(Type.Var.Bound, Kind)] = vars.toList
-      def concat(that: Quantification): Quantification =
-        that match {
+      // a forall followed by anything keeps its order
+      def concat(that: Quantification): Some[Quantification] =
+        Some(that match {
           case ForAll(vars1) => ForAll(vars ::: vars1)
           case Exists(evars) => Dual(vars, evars)
           case Dual(f, e)    => Dual(vars ::: f, e)
-        }
+        })
 
       def existsQuant(fn: ((Type.Var.Bound, Kind)) => Boolean): Boolean =
         vars.exists(fn)
@@ -584,11 +591,10 @@ object TypedExpr {
         extends Quantification {
       def existList: List[(Type.Var.Bound, Kind)] = vars.toList
       def forallList: List[(Type.Var.Bound, Kind)] = Nil
-      def concat(that: Quantification): Quantification =
+      def concat(that: Quantification): Option[Quantification] =
         that match {
-          case ForAll(vars1) => Dual(vars1, vars)
-          case Exists(evars) => Exists(vars ::: evars)
-          case Dual(f, e)    => Dual(f, vars ::: e)
+          case Exists(evars)            => Some(Exists(vars ::: evars))
+          case ForAll(_) | Dual(_, _) => None
         }
 
       def existsQuant(fn: ((Type.Var.Bound, Kind)) => Boolean): Boolean =
@@ -602,11 +608,10 @@ object TypedExpr {
       lazy val vars = foralls ::: exists
       def existList: List[(Type.Var.Bound, Kind)] = exists.toList
       def forallList: List[(Type.Var.Bound, Kind)] = foralls.toList
-      def concat(that: Quantification): Quantification =
+      def concat(that: Quantification): Option[Quantification] =
         that match {
-          case ForAll(vars1) => Dual(foralls ::: vars1, exists)
-          case Exists(evars) => Dual(foralls, exists ::: evars)
-          case Dual(f, e)    => Dual(foralls ::: f, exists ::: e)
+          case Exists(evars)            => Some(Dual(foralls, exists ::: evars))
+          case ForAll(_) | Dual(_, _) => None
         }
 
       def existsQuant(fn: ((Type.Var.Bound, Kind)) => Boolean): Boolean =
@@ -2780,7 +2785,10 @@ object TypedExpr {
       val te1 = NonEmptyList.fromList(teSkolBuilder.result()) match {
         case None      => te
         case Some(nel) =>
-          val names = Type.alignBinders(nel, used.contains)
+          // substituteTypeVar does not rename the binders of a Generic, so
+          // a name a binder inside te has would capture the skolem there
+          val inner = te.allBound
+          val names = Type.alignBinders(nel, b => used.contains(b) || inner(b))
           val aligned = Map.newBuilder[Type.Var, Type]
           foreach(names.iterator) { case (v, b) =>
             aligned += ((v, Type.TyVar(b)))
@@ -4024,7 +4032,10 @@ object TypedExpr {
 
     expr match {
       case Generic(oldQuant, ex0) =>
-        normalizeQuantVars(q.concat(oldQuant), ex0)
+        q.concat(oldQuant) match {
+          case Some(q1) => normalizeQuantVars(q1, ex0)
+          case None     => quantGeneric(q, expr)
+        }
       case Annotation(term, tpe, _)
           if Type
             .quantify(q.forallList, q.existList, tpe)
@@ -4083,7 +4094,7 @@ object TypedExpr {
         val witnesses = renamed.vars.map { case (name, _) => Type.TyVar(name): Type }
         val proof = SubtypeProof.Derivation.ForallLeft(witnesses, SubtypeProof.Derivation.Same)
         val quant = Quantification.ForAll(renamed.vars)
-        val resultQuant = tailQuant.fold[Quantification](quant)(quant.concat)
+        val resultQuant = tailQuant.fold[Quantification](quant)(quant.concat(_).value)
         (Some(resultQuant), NonEmptyList(certifyRho(head, renamed.in, proof), tail))
       case _ =>
         (tailQuant, NonEmptyList(head, tail))

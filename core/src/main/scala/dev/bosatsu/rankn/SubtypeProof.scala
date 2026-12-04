@@ -377,7 +377,7 @@ object SubtypeProof {
       kindOf: Type => Option[Kind],
       inspect: Type => Type
   ): Boolean = {
-    val expand = Type.rewriteDeep(inspect, preserveQuantifierOrder = true)
+    val expand = Type.rewriteDeep(inspect)
     val l = expand(left)
     val r = expand(right)
     l.sameAs(r) ||
@@ -844,7 +844,7 @@ object SubtypeProof {
 
       (proof, l, r) match {
         case (Same, _, _) =>
-          val expand = Type.rewriteDeep(env.normalizeAliasHead, preserveQuantifierOrder = true)
+          val expand = Type.rewriteDeep(env.normalizeAliasHead)
           if (l.sameAs(r) || expand(l).sameAs(expand(r))) pass
           else fail(Failure.Detail.TypesDisagree)
 
