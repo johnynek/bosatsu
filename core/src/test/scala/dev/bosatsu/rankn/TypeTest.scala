@@ -800,6 +800,34 @@ class TypeTest extends munit.ScalaCheckSuite {
     assert(Type.hoistForAllCovariantDeep(contra, kindOfFn).sameAs(contra))
   }
 
+  test("dropUnusedPrefixBinders keeps the type and drops every unused binder of its prefix") {
+    forAll(NTypeGen.genDepth03) { t =>
+      val dropped = Type.dropUnusedPrefixBinders(t).getOrElse(t)
+      assert(dropped.sameAs(t), s"${t.show} became ${dropped.show}")
+      val (blocks, body) = Type.prefix(dropped)
+      val used = Type.freeBoundTyVars(body :: Nil).toSet
+      val binders = blocks.flatMap(_._2.toList.map(_._1))
+      // a binder that a nearer one of the same name shadows is unused too
+      assert(binders.forall(used), s"${dropped.show} still has an unused binder")
+      assertEquals(binders.distinct, binders, s"${dropped.show} binds a name twice")
+    }
+  }
+
+  test("dropUnusedPrefixBinders merges the blocks an unused binder split") {
+    val (a, u, b) = (Type.Var.Bound("a"), Type.Var.Bound("u"), Type.Var.Bound("b"))
+    val split = Type.exists(
+      NonEmptyList.one((a, Kind.Type)),
+      Type.forAll(
+        NonEmptyList.one((u, Kind.Type)),
+        Type.exists(NonEmptyList.one((b, Kind.Type)), Type.Tuple(List(Type.TyVar(a), Type.TyVar(b))))
+      )
+    )
+    // the unused u split one block in two
+    assertEquals(Type.dropUnusedPrefixBinders(split).map(Type.prefix(_)._1.length), Some(1))
+    val used = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    assertEquals(Type.dropUnusedPrefixBinders(used), None)
+  }
+
   test("hoistForAllCovariantDeep is idempotent") {
     val kindOfFn: Type => Option[Kind] = {
       case tc: Type.TyConst if Type.FnType.unapply(tc).exists(_._2 == 1) =>

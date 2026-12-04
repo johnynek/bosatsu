@@ -135,6 +135,20 @@ object SubtypeJudgmentHuntRunner {
             Outcome.DiffersExpanded(s"${before.kind} as written, ${viaExpanded.kind} expanded"), tOnly)
         }
       }
+      // and with binders nothing uses added: normalizing drops them, so
+      // the type is the same. A let annotation and a parameter's type are
+      // read differently, so both programs are checked.
+      val padded = j.copy(left = withUnusedBinders(j.left), right = withUnusedBinders(j.right))
+      List(Context.Return, Context.Let).foreach { ctx =>
+        val paddedSrc = program(padded, ctx)
+        val viaPadded = checkTimed(paddedSrc)
+        val asWritten = outcomes.collectFirst { case (`ctx`, o) => o }.getOrElse(Outcome.TimedOut)
+        if (viaPadded.kind != asWritten.kind) {
+          counts((group, ctx, "differs when unused binders are added")) += 1
+          findings += Finding(kind, ctx, padded, program(j, ctx) + "# with unused binders:\n" + paddedSrc,
+            Outcome.DiffersPadded(s"${asWritten.kind} as written, ${viaPadded.kind} with unused binders"), tOnly)
+        }
+      }
     }
 
     while (i < count && timeouts < 5) {
@@ -182,16 +196,24 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
   //
   // Every generated judgment holds, and these laws need no other ground
   // truth: an accepted program's proofs replay through normalization, no
-  // check crashes or runs out of time, and renaming bound variables does
-  // not change the outcome. A rejected judgment is incompleteness, which
-  // this does not check.
-  test("a small hunt finds no unproven acceptance, crash, or dependence on names") {
+  // check crashes or runs out of time, and renaming bound variables or
+  // expanding aliases does not change the outcome. A rejected judgment is
+  // incompleteness, which this does not check.
+  //
+  // The hunt also adds binders nothing uses, which has known exceptions, so
+  // this does not check it. Those change a rejection, never a proof that
+  // replays: a judgment that needs a polytype witness, which only
+  // SubtypeProof.exact chooses (#2586), and an expected type whose prefix
+  // alternates exists, forall and exists, which an unused binder can make
+  // of one that doesn't (#2591).
+  test("a small hunt finds no unproven acceptance, crash, or dependence on spelling") {
     val report = run(seed = 2567L, count = 40, SubtypeJudgmentGen.Config.default, mutants = true, 20.seconds)
     assertEquals(report.generatorBugs, Nil)
     val bad = report.findings.filter { f =>
       f.outcome match {
-        case Outcome.Unproven(_) | Outcome.Crashed(_) | Outcome.TimedOut | Outcome.Differs(_) => true
-        case _                                                                               => false
+        case Outcome.Unproven(_) | Outcome.Crashed(_) | Outcome.TimedOut | Outcome.Differs(_) |
+            Outcome.DiffersExpanded(_) => true
+        case _ => false
       }
     }
     assert(bad.isEmpty, bad.take(3).map(f => s"${f.outcome.kind}:\n${f.source}\n${f.outcome}").mkString("\n\n"))

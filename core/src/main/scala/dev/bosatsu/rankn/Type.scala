@@ -2269,6 +2269,23 @@ object Type {
     quantifyPrefix(usedBlocks(blocks, free), body)
   }
 
+  /** t without the binders of its prefix that its body does not use, which
+    * is the same type, or None when every binder is used. Unlike normalize,
+    * this renames nothing. An unused binder can split a block in two:
+    * `exists a. forall u. exists b. T` is `exists a, b. T`.
+    */
+  def dropUnusedPrefixBinders(t: Type): Option[Type] =
+    t match {
+      case _: (ForAll | Exists) =>
+        val (blocks, body) = prefix(t)
+        val used = usedBlocks(blocks, freeBoundTyVars(body :: Nil).toSet)
+        def binders(bs: List[QuantifierBlock]) = bs.iterator.map(_._2.length).sum
+        Option.when(used.length != blocks.length || binders(used) != binders(blocks)) {
+          quantifyPrefix(used, body)
+        }
+      case _ => None
+    }
+
   def kindOfOption(
       cons: TyConst => Option[Kind]
   ): Type => Option[Kind] = {

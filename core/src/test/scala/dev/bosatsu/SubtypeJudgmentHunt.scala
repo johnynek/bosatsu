@@ -89,6 +89,33 @@ object SubtypeJudgmentHunt {
     ts.map(loop)
   }
 
+  /** `t` with binders nothing uses added to its prefix: a universal at the
+    * top, and between two binders of one block, a block of the other
+    * quantifier. Normalizing drops them again, so this is the same type,
+    * as `forall u. exists a. forall v. exists b. T` is `exists a, b. T`.
+    * Their kinds cycle through `*`, `* -> *`, and `-* -> -* -> -* -> *`,
+    * which no constructor of the hunt has, so nothing can be a witness for
+    * a binder of that kind.
+    */
+  def withUnusedBinders(t: Type): Type = {
+    val avoid = Type.tyVarBinders(t :: Nil) ++ Type.freeBoundTyVars(t :: Nil)
+    val kinds = Vector(Kind.Type, Kind(Kind.Type.in), Kind(Kind.Type.contra, Kind.Type.contra, Kind.Type.contra))
+    val fresh = Iterator.from(0).map(i => (Type.Var.Bound(s"u$i"), kinds(i % kinds.length))).filterNot(p => avoid(p._1))
+    def unused(q: Type.Quantifier): Type.QuantifierBlock = (q, NonEmptyList.one(fresh.next()))
+    def other(q: Type.Quantifier): Type.Quantifier = q match {
+      case Type.Quantifier.Universal   => Type.Quantifier.Existential
+      case Type.Quantifier.Existential => Type.Quantifier.Universal
+    }
+    val (blocks, body) = Type.prefix(t)
+    val split = blocks.flatMap { case (q, vars) =>
+      vars.tail match {
+        case Nil       => (q, vars) :: Nil
+        case h :: rest => (q, NonEmptyList.one(vars.head)) :: unused(other(q)) :: (q, NonEmptyList(h, rest)) :: Nil
+      }
+    }
+    Type.quantifyPrefix(unused(Type.Quantifier.Universal) :: split, body)
+  }
+
   def program(j: Judgment, context: Context): String = {
     val l = render(j.left)
     val r = render(j.right)
@@ -137,10 +164,12 @@ object SubtypeJudgmentHunt {
     case TimedOut
     case Differs(message: String)
     case DiffersExpanded(message: String)
+    case DiffersPadded(message: String)
 
     def kind: String = this match {
       case Differs(_)         => "differs when bound variables are renamed"
       case DiffersExpanded(_) => "differs when aliases are expanded"
+      case DiffersPadded(_)   => "differs when unused binders are added"
       case Accepted    => "accepted"
       case Rejected(_) => "rejected"
       case Unproven(_) => "accepted, proofs do not replay"

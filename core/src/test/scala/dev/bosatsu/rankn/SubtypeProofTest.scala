@@ -198,6 +198,31 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     assertEquals(SubtypeProof.exact(poly, fn(Type.IntType, b)), None)
   }
 
+  test("an instance proof gives no witness to a binder its body doesn't use") {
+    import Derivation.{ExistsRight, ForallLeft, Rebase, Same, Trans}
+    val (a, u) = (Type.Var.Bound("a"), Type.Var.Bound("u"))
+    // no constructor in an empty TypeEnv has this kind, so no closed type
+    // could stand for u
+    val noType = Kind(Kind.Type.contra, Kind.Type.contra, Kind.Type.contra)
+    val fn = Type.Fun(NonEmptyList.one(Type.TyVar(a)), Type.TyVar(a))
+    val intFn = Type.Fun(NonEmptyList.one(Type.IntType), Type.IntType)
+    def check(left: Type, right: Type, expected: SubtypeProof) = {
+      assertEquals(SubtypeProof.exactInScope(left, right), Some(expected))
+      assertEquals(expected.validate(TypeEnv.empty, left, right, Map.empty), Right(()))
+    }
+    List(Kind.Type, Kind(Kind.Type.co), noType).foreach { k =>
+      // u first in the block, where ForallLeft would read a witness for it
+      val left = Type.forAll(List(u -> k, a -> Kind.Type), fn)
+      check(left, intFn,
+        Rebase(Type.forAll(List(a -> Kind.Type), fn), ForallLeft(NonEmptyList.one(Type.IntType), Same)))
+      val right = Type.exists(List(u -> k, a -> Kind.Type), fn)
+      check(intFn, right,
+        Trans(Type.exists(List(a -> Kind.Type), fn), ExistsRight(NonEmptyList.one(Type.IntType), Same), Same))
+    }
+    // every binder unused: nothing to choose
+    assertEquals(SubtypeProof.exactInScope(Type.forAll(List(u -> noType), intFn), intFn), None)
+  }
+
   test("every type of kind Type is a subtype of Type.top") {
     import Derivation.{ExistsRight, Same}
 

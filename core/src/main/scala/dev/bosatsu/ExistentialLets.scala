@@ -251,9 +251,18 @@ private[bosatsu] object ExistentialLets {
       case Generic(q, in) =>
         visit(in).flatMap { p =>
           val bound = q.vars.iterator.map(_._1).toSet
-          if (p.bindings.exists(b => mentions(b.rhs, bound)))
-            close(p).filter(_.getType.sameAs(in.getType)).map(body => Plan(Generic(q, body), Nil))
-          else pure(p.map(Generic(q, _)))
+          // A Generic evaluates nothing, so the lets before the first one
+          // that mentions its variables move out past it. The rest close
+          // here. Closing them all would put a type that one of the earlier
+          // lets hides under this Generic, when the body uses it outside:
+          // checking `f(1)` for `f: Int -> exists a. forall b. exists c. T`
+          // opens the result, specializes its forall, and opens the inner
+          // exists, and only that last let mentions the forall's variable.
+          val (outer, inner) = p.bindings.span(b => !mentions(b.rhs, bound))
+          if (inner.isEmpty) pure(p.map(Generic(q, _)))
+          else
+            close(Plan(p.value, inner)).filter(_.getType.sameAs(in.getType))
+              .map(body => Plan(Generic(q, body), outer))
         }
       case AnnotatedLambda(args, in, tag) =>
         region(in).map(body => Plan(AnnotatedLambda(args, body, tag), Nil))
