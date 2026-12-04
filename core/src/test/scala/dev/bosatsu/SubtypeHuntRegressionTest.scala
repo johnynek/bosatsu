@@ -138,6 +138,67 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     assert(message.contains("Fake"), message)
   }
 
+  // The tests below were found once the hunt also replayed the proofs of
+  // the trees each rewrite builds, through normalization. Each one fails the
+  // same way on the commit this branch started from.
+
+  // A match whose result type is a top type under a forall: the branch's
+  // value is packed, and that pack was left without a proof.
+  test("a match packs a branch at a top type under a forall") {
+    accepted(
+      """def use(v: Int) -> forall t2. exists t1. t1:
+        |  match v:
+        |    case y: y
+        |""".stripMargin
+    )
+  }
+
+  // Normalization inlined the let and kept a proof that instantiates Poly at
+  // a variable no longer in scope.
+  test("normalizing a let of a polymorphic value keeps its proof in scope") {
+    accepted(
+      """def use(v: Poly) -> exists t4. t4:
+        |  x: exists t4. t4 = v
+        |  x
+        |""".stripMargin
+    )
+  }
+
+  // After normalization a local's type named the def's type parameter by
+  // another name than the one the tree around it uses.
+  test("normalizing an application keeps the type parameter's name") {
+    accepted(
+      """def use[r1](v: forall t0. Ph[List[(r1, t0)]]) -> Box[Ph[Ph[Ref[Int]]]]:
+        |  Box(v)
+        |""".stripMargin
+    )
+    accepted(
+      """def use[r0](v: forall t1. Ref[(r0, t1)]) -> Box[exists t0. Ref[(r0, Bool)]]:
+        |  Box(v)
+        |""".stripMargin
+    )
+  }
+
+  // Normalization replayed a ForallLeft against a type with no forall.
+  test("normalizing an opened let of a top type keeps a proof that matches") {
+    accepted(
+      """def use[r0](v: r0) -> forall t2. exists t1. t1:
+        |  x: forall t2. exists t1. t1 = v
+        |  x
+        |""".stripMargin
+    )
+  }
+
+  // An opened let whose package type has an unused binder: every reader
+  // pairs names with the binders of the normalized type, which has none.
+  test("an opened let ignores an unused binder of its package") {
+    accepted(
+      """def use(v: forall t6. exists t5, t4. t6 -> t4) -> exists t0, t1. t0:
+        |  v
+        |""".stripMargin
+    )
+  }
+
   // Holds with the witness b := exists a. a, a polytype. Inference only
   // guesses monotypes for b, so it rejects this.
   test("a covariant existential packs at a polytype witness".ignore) {

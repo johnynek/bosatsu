@@ -48,7 +48,7 @@ object SubtypeJudgmentHunt {
     SubtypeJudgmentGen.constructors(env.toKindMap, Set("Poly", "G", "Hide", "Twice"))
 
   def generator(rnd: Random, config: SubtypeJudgmentGen.Config): SubtypeJudgmentGen =
-    new SubtypeJudgmentGen(rnd, constructors, aliases, env.normalizeAliasHead, config)
+    new SubtypeJudgmentGen(rnd, constructors, aliases, env.normalizeAliasHead, env.expandAliasesDeep, config)
 
   def render(t: Type): String =
     TypeRef.document
@@ -126,9 +126,11 @@ object SubtypeJudgmentHunt {
     case Crashed(message: String)
     case TimedOut
     case Differs(message: String)
+    case DiffersExpanded(message: String)
 
     def kind: String = this match {
-      case Differs(_)  => "differs when bound variables are renamed"
+      case Differs(_)         => "differs when bound variables are renamed"
+      case DiffersExpanded(_) => "differs when aliases are expanded"
       case Accepted    => "accepted"
       case Rejected(_) => "rejected"
       case Unproven(_) => "accepted, proofs do not replay"
@@ -271,6 +273,17 @@ object SubtypeJudgmentHunt {
         findings += Finding(kind, Context.Return, renamed, program(j, Context.Return) + "# renamed:\n" + src,
           Outcome.Differs(s"${before.kind} as written, ${again.kind} renamed"), tOnly)
       }
+      // and with every alias expanded: an alias means the type it stands for
+      val expanded = j.copy(left = env.expandAliasesDeep(j.left), right = env.expandAliasesDeep(j.right))
+      if (!(expanded.left == j.left && expanded.right == j.right)) {
+        val expandedSrc = program(expanded, Context.Return)
+        val viaExpanded = checkTimed(expandedSrc)
+        if (viaExpanded.kind != before.kind) {
+          counts((group, Context.Return, "differs when expanded")) += 1
+          findings += Finding(kind, Context.Return, expanded, program(j, Context.Return) + "# expanded:\n" + expandedSrc,
+            Outcome.DiffersExpanded(s"${before.kind} as written, ${viaExpanded.kind} expanded"), tOnly)
+        }
+      }
     }
 
     while (i < count && timeouts < 5) {
@@ -378,6 +391,7 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
           case Outcome.Unproven(m) => out ++= m.linesIterator.take(12).mkString("", "\n", "\n")
           case Outcome.Crashed(m)  => out ++= m.linesIterator.take(6).mkString("", "\n", "\n")
           case Outcome.Differs(m)  => out ++= m + "\n"
+          case Outcome.DiffersExpanded(m) => out ++= m + "\n"
           case _                   => ()
         }
       }

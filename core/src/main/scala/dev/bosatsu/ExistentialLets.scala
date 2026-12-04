@@ -123,23 +123,21 @@ private[bosatsu] object ExistentialLets {
 
     // Opening only renames variables. Their first occurrences in the two
     // bodies give the correspondence; verify the substitution before use.
+    // The names follow the binders of `opening`, as every reader of the let
+    // pairs them: that type has no unused binder, and lists the binders in
+    // the order of their first occurrence.
     def witnesses(rhs: Expr, opened: Type): Option[Quantification.Exists] =
-      expand(rhs.getType) match {
-        case Type.Exists(bs, body) =>
-          val bound = bs.iterator.map(_._1).toSet
-          val original = Type.freeBoundTyVars(body :: Nil).filter(bound)
-          val outside = Type.freeBoundTyVars(rhs.getType :: Nil).toSet
-          val hidden = Type.freeBoundTyVars(opened :: Nil).filterNot(outside)
-          val rename = original.zip(hidden).toMap
-          val subst = rename.iterator.map { case (a, b) => (a: Type.Var) -> Type.TyVar(b) }.toMap
-          if (original.size != hidden.size || !Type.substituteVar(body, subst).sameAs(opened)) None
-          else bs.traverse { case (b, k) =>
-            rename.get(b) match {
-              case Some(v) => Option.when(available.get(v).contains(k))((v, k))
-              case None    => Some((types.next(), k)) // vacuous binder, still occupies a slot
-            }
-          }.map(Quantification.Exists(_))
-        case _ => None
+      opening(rhs.getType, expand).flatMap { case Type.Exists(bs, body) =>
+        val bound = bs.iterator.map(_._1).toSet
+        val original = Type.freeBoundTyVars(body :: Nil).filter(bound)
+        val outside = Type.freeBoundTyVars(rhs.getType :: Nil).toSet
+        val hidden = Type.freeBoundTyVars(opened :: Nil).filterNot(outside)
+        val rename = original.zip(hidden).toMap
+        val subst = rename.iterator.map { case (a, b) => (a: Type.Var) -> Type.TyVar(b) }.toMap
+        if (original.size != hidden.size || !Type.substituteVar(body, subst).sameAs(opened)) None
+        else bs.traverse { case (b, k) =>
+          rename.get(b).flatMap(v => Option.when(available.get(v).contains(k))((v, k)))
+        }.map(Quantification.Exists(_))
       }
 
     // A let moved out to where its scope begins: an opened package, which

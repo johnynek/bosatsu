@@ -29,6 +29,7 @@ final class SubtypeJudgmentGen(
     constructors: Vector[SubtypeJudgmentGen.Con],
     aliases: Vector[SubtypeJudgmentGen.Con],
     expandHead: Type => Type,
+    expandDeep: Type => Type,
     config: SubtypeJudgmentGen.Config
 ) {
   import SubtypeJudgmentGen._
@@ -96,7 +97,7 @@ final class SubtypeJudgmentGen(
   private def witness(scope: Scope): Type = {
     val poly = chance(config.polytypeWitnessChance)
     val t = genType(scope, rnd.nextInt(3), quantified = poly)
-    if (hasQuantifier(t)) witnessTags += "polytype-witness"
+    if (hasQuantifier(expandDeep(t))) witnessTags += "polytype-witness"
     t
   }
 
@@ -109,13 +110,13 @@ final class SubtypeJudgmentGen(
     // often as the config allows them.
     val all = abstractable(t)
     val candidates =
-      if (chance(config.polytypeWitnessChance)) all else all.filterNot(hasQuantifier)
+      if (chance(config.polytypeWitnessChance)) all else all.filterNot(c => hasQuantifier(expandDeep(c)))
     if (candidates.isEmpty) None
     else {
       // prefer variables and small types, which are what types share
       val vars = candidates.filter { case Type.TyVar(_) => true; case _ => false }
       val target = if (vars.nonEmpty && chance(0.5)) one(vars) else one(candidates)
-      if (hasQuantifier(target)) witnessTags += "polytype-witness"
+      if (hasQuantifier(expandDeep(target))) witnessTags += "polytype-witness"
       val n = countOccurrences(t, target)
       val chosen = (0 until n).filter(_ => chance(0.6)).toSet match {
         case s if s.isEmpty => Set(rnd.nextInt(n))
