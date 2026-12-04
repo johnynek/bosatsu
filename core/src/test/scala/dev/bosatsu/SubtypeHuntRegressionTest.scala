@@ -326,6 +326,69 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     )
   }
 
+  // Found by generating higher-kinded variables. A variable of kind
+  // +* -> * or -* -> * can be solved to Ph, whose parameter is phantom. The
+  // proof inference built against the variable's kind relates the
+  // arguments covariantly or contravariantly, and the checker took only a
+  // phantom proof for a phantom parameter.
+  test("a proof for a variable's variance holds for a phantom constructor") {
+    accepted(
+      """def use[r1](v: forall t3. Ph[t3]) -> forall t0. exists t1: +* -> *. t1[Ref[t1[r1]]]:
+        |  v
+        |""".stripMargin
+    )
+    accepted(
+      """def use(v: exists t5: -* -> *. forall t4. Ph[t4]) -> forall t0. exists t1: -* -> *. t1[String]:
+        |  v
+        |""".stripMargin
+    )
+  }
+
+  // t9 is solved to Fn2[Ph[(Bool, String)]], a constructor applied to one
+  // argument, which puts that argument in front of t9's own. A path to a
+  // forall, recorded while the head was t9, counted arguments from the
+  // first one, so it selected the wrong argument afterwards.
+  test("a path to a forall still selects its argument after the head is solved") {
+    accepted(
+      """def use(k: (exists t9: -* -> +* -> *. t9[exists t4: +* -> *. List[Feed[Ph, Int]], (exists t6. Int) -> forall t8. Int]) -> Int) -> ((forall t0: * -> *. exists t1: * -> *. (Ph[(Bool, String)], List[t0[Int]]) -> Int -> Int) -> Int):
+        |  k
+        |""".stripMargin
+    )
+  }
+
+  // An argument checked against exists t0: * -> *, t1. forall a. ..., where
+  // t0 is unused. Packing it in the order of the target needs a witness for
+  // every existential, and none was picked for an unconstrained one of a
+  // higher kind, so the argument got the weaker forall a. exists ... type
+  // and the call had no proof. A binder the body does not use needs no
+  // witness.
+  test("an argument packs at an exists-forall parameter with an unused higher-kinded binder") {
+    accepted(
+      """def use(take: (exists t0: * -> *, t1. G[t1]) -> Int, v: forall t7, t6. (t6 -> t7, t7 -> t6)) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    accepted(
+      """def use(take: (exists t0, t1: * -> *. forall t2: -* -> *. Feed[t2, t0]) -> Int, v: forall t2: -* -> *. Feed[t2, Int]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    // t2 is used but nothing constrains it: forall t0. t0 is below
+    // forall t0. t2[t0, t0] for any t2. Its witness is a constructor of its
+    // kind, as Unit is for one of kind `*`.
+    accepted(
+      """def use[r0: +* -> *](take: (exists t2: +* -> +* -> *, t1: +* -> *. t1[forall t0. t2[t0, t0]]) -> Int, v: r0[forall t0. t0]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    // and a value of the weaker type still can't be passed
+    rejected(
+      """def use(take: (exists t0: * -> *, t1. G[t1]) -> Int, v: forall a. exists b. (a -> b, b -> a)) -> Int:
+        |  take(v)
+        |""".stripMargin
+    ): Unit
+  }
+
   // Holds with the witness b := exists a. a, a polytype. Inference only
   // guesses monotypes for b, so it rejects this.
   test("a covariant existential packs at a polytype witness".ignore) {

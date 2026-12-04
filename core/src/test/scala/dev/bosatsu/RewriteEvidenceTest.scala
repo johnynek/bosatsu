@@ -354,8 +354,9 @@ main = use(Leaf(1), _ -> Leaf("a"))
     val judgments: List[(SubtypeProof, Type, Type)] = List(
       (ForallLeft(NonEmptyList.one(Type.IntType), Same), idAll, idInt),
       (ForallRight(NonEmptyList.one(b), ForallLeft(NonEmptyList.one(Type.TyVar(b)), Same)), idAll, idAll),
-      // the path to the result counts the new parameter
-      (LiftForall(NonEmptyList.one(1), Same), outer, inner),
+      // the path to the result counts from the last argument, so the new
+      // parameter, in front, does not move it
+      (LiftForall(NonEmptyList.one(0), Same), outer, inner),
       (Rebase(outer, Same), inner, outer),
       (Trans(idInt, ForallLeft(NonEmptyList.one(Type.IntType), Same), Same), idAll, idInt)
     )
@@ -363,7 +364,7 @@ main = use(Leaf(1), _ -> Leaf("a"))
       assertEquals(proof.validate(env, left, right, Map.empty), Right(()), s"$proof")
       assertEquals(moved(proof).validate(env, prepend(left), prepend(right), Map.empty), Right(()), s"$proof")
     }
-    assertEquals(moved(LiftForall(NonEmptyList.one(1), Same)), LiftForall(NonEmptyList.one(2), Same))
+    assertEquals(moved(LiftForall(NonEmptyList.one(0), Same)), LiftForall(NonEmptyList.one(0), Same))
     assertEquals(moved(Rebase(outer, Same)), Rebase(prepend(outer), Same))
     // An arrow is not an existential, so no proof between two arrows packs
     // or opens one at a place this visits. The two rules are passed through.

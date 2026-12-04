@@ -5865,46 +5865,71 @@ object Infer {
             }
           case _ => None
         }
-      // A witness the check left unconstrained can be any type. Pick Unit
-      // for one of kind `*`, so the pack keeps its order: falling back to
-      // generalizing every skolem at the root would give the weaker type.
+      // A witness the check left unconstrained can be any type of its kind.
+      // Pick Unit for one of kind `*`, and for a higher kind the least type
+      // constructor (not an alias, which is no type until applied) whose
+      // kind fits, so the pack keeps its order: falling back to generalizing
+      // every skolem at the root would give the weaker type.
+      def closedOfKind(kind: Kind): Infer[Option[Type.Tau]] =
+        kind match {
+          case Kind.Type => pure(Some(Type.Tau(Type.UnitType)))
+          case _ =>
+            GetEnv.map { env =>
+              env.variances.iterator
+                .collect { case (d, k) if !env.aliases.contains(d) && Kind.leftSubsumesRight(kind, k) => d }
+                .minByOption(d => d: Type.Const)
+                .map(d => Type.Tau(Type.TyConst(d)))
+            }
+        }
       def witness(m: Type.TyMeta): Infer[Option[Type.Tau]] =
         zonkThroughAll(m.toMeta).flatMap {
           case None =>
-            m.toMeta.kind match {
-              case Kind.Type =>
-                val unit = Type.Tau(Type.UnitType)
-                writeMeta(m.toMeta, unit).as(Some(unit))
-              case _ => pureNone
+            closedOfKind(m.toMeta.kind).flatMap {
+              case Some(tau) => writeMeta(m.toMeta, tau).as(Some(tau))
+              case None      => pureNone
             }
           case solved => pure(solved)
         }
+      def pack(
+          ex: Type.Exists,
+          exMetas: List[Type.TyMeta],
+          foralls: NonEmptyList[Type.Var.Skolem]
+      ): Infer[Option[TypedExpr[A]]] =
+        exMetas.traverse(witness).flatMap { solutions =>
+          solutions.sequence.flatMap(NonEmptyList.fromList) match {
+            case None => pureNone
+            case Some(known) =>
+              val witnesses = known.widen[Type]
+              val witnessed = SubtypeProof.substitute(ex.vars, ex.in, witnesses)
+              for {
+                env <- GetEnv
+                zonked <- TypedExpr.zonkMeta(te)(zonkThroughAll)
+              } yield {
+                val body = unskolemize(foralls)(zonked)
+                val expand = inspectForall(env)
+                Option.when(SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, expand)) {
+                  import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
+                  // body has the foralls at its root and witnessed has
+                  // them where the target does, so the two are spelled
+                  // differently and the proof says which one it is about
+                  val packed = TypedExpr.Annotation(body, ex, TypedExpr.SubtypeEvidence(
+                    ExistsRight(witnesses, Rebase(witnessed, Same))
+                  ))
+                  NonEmptyList.fromList(outer).fold(packed: TypedExpr[A])(unskolemize(_)(packed))
+                }
+              }
+          }
+        }
       (opened, NonEmptyList.fromList(skols)) match {
         case (Some(ex), Some(foralls)) if metas.length == ex.vars.length =>
-          metas.traverse(witness).flatMap { solutions =>
-            solutions.sequence.flatMap(NonEmptyList.fromList) match {
-              case None => pureNone
-              case Some(known) =>
-                val witnesses = known.widen[Type]
-                val witnessed = SubtypeProof.substitute(ex.vars, ex.in, witnesses)
-                for {
-                  env <- GetEnv
-                  zonked <- TypedExpr.zonkMeta(te)(zonkThroughAll)
-                } yield {
-                  val body = unskolemize(foralls)(zonked)
-                  val expand = inspectForall(env)
-                  Option.when(SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, expand)) {
-                    import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
-                    // body has the foralls at its root and witnessed has
-                    // them where the target does, so the two are spelled
-                    // differently and the proof says which one it is about
-                    val packed = TypedExpr.Annotation(body, ex, TypedExpr.SubtypeEvidence(
-                      ExistsRight(witnesses, Rebase(witnessed, Same))
-                    ))
-                    NonEmptyList.fromList(outer).fold(packed: TypedExpr[A])(unskolemize(_)(packed))
-                  }
-                }
-            }
+          // A binder the body does not use needs no witness, and can have a
+          // kind no closed type has, as `f: -* -> *`. So pack at the
+          // existential without such binders, which is the same type.
+          val used = Type.freeBoundTyVars(ex.in :: Nil).toSet
+          val kept = ex.vars.toList.zip(metas).filter { case ((v, _), _) => used(v) }
+          NonEmptyList.fromList(kept) match {
+            case None          => pureNone
+            case Some(keptNel) => pack(Type.exists(keptNel.map(_._1), ex.in), keptNel.toList.map(_._2), foralls)
           }
         case _ => pureNone
       }

@@ -5417,18 +5417,15 @@ x = Foo
     assertEquals(TypedExpr.substituteTypeVar(te, identMap), te)
   }
 
-  test("substituteTypeVar renames a Dual's forall apart from its exists") {
+  test("substituteTypeVar renames a forall apart from an exists inside it") {
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
     val c = Type.Var.Bound("c")
-    val quant = TypedExpr.Quantification.Dual(
-      NonEmptyList.one((a, Kind.Type)),
-      NonEmptyList.one((b, Kind.Type))
-    )
     // forall a. exists b. (a, b, c), with c := a: the forall binder has to
-    // be renamed, and not to b, which the exists would capture
-    val te: TypedExpr[Unit] = TypedExpr.Generic(
-      quant,
+    // be renamed, and if to b, the exists binder must be renamed too
+    val te: TypedExpr[Unit] = TypedExpr.quantVars(
+      List((a, Kind.Type)),
+      List((b, Kind.Type)),
       TypedExpr.Local(
         Identifier.Name("x"),
         Type.Tuple(List(Type.TyVar(a), Type.TyVar(b), Type.TyVar(c))),
@@ -5678,53 +5675,35 @@ x = Foo
     }
   }
 
-  test("TypedExpr.Quantification.fromLists and concat cover all constructors") {
+  test("TypedExpr.quantVars nests a forall over an exists, and concat merges one quantifier") {
     val a = (Type.Var.Bound("a"), Kind.Type)
     val b = (Type.Var.Bound("b"), Kind.Type)
     val c = (Type.Var.Bound("c"), Kind.Type)
-
-    val fa = TypedExpr.Quantification.fromLists(List(a), Nil)
-    val ex = TypedExpr.Quantification.fromLists(Nil, List(b))
-    val du = TypedExpr.Quantification.fromLists(List(a), List(b))
-
-    assertEquals(
-      fa,
-      Some(TypedExpr.Quantification.ForAll(NonEmptyList.one(a)))
-    )
-    assertEquals(
-      ex,
-      Some(TypedExpr.Quantification.Exists(NonEmptyList.one(b)))
-    )
-    assertEquals(
-      du,
-      Some(
-        TypedExpr.Quantification.Dual(
-          NonEmptyList.one(a),
-          NonEmptyList.one(b)
-        )
-      )
-    )
+    val one = TypedExpr.Literal[Unit](Lit.fromInt(1), Type.IntType, ())
 
     val faq = TypedExpr.Quantification.ForAll(NonEmptyList.one(a))
     val exq = TypedExpr.Quantification.Exists(NonEmptyList.one(b))
-    val duq =
-      TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(c))
+
+    assertEquals(TypedExpr.quantVars(List(a), Nil, one), TypedExpr.Generic(faq, one))
+    assertEquals(TypedExpr.quantVars(Nil, List(b), one), TypedExpr.Generic(exq, one))
+    assertEquals(
+      TypedExpr.quantVars(List(a), List(b), one),
+      TypedExpr.Generic(faq, TypedExpr.Generic(exq, one))
+    )
+    assertEquals(TypedExpr.quantVars(Nil, Nil, one), one)
 
     assertEquals(
-      faq.concat(exq),
-      Some(TypedExpr.Quantification.Dual(NonEmptyList.one(a), NonEmptyList.one(b)))
+      faq.concat(TypedExpr.Quantification.ForAll(NonEmptyList.one(c))),
+      Some(TypedExpr.Quantification.ForAll(NonEmptyList.of(a, c)))
     )
-    // an exists over a forall has no single quantification: it is not the
-    // forall over the exists
-    assertEquals(exq.concat(faq), None)
-    assertEquals(duq.concat(faq), None)
     assertEquals(
-      duq.concat(exq),
-      Some(TypedExpr.Quantification.Dual(
-        NonEmptyList.one(a),
-        NonEmptyList.of(c, b)
-      ))
+      exq.concat(TypedExpr.Quantification.Exists(NonEmptyList.one(c))),
+      Some(TypedExpr.Quantification.Exists(NonEmptyList.of(b, c)))
     )
+    // binders of different quantifiers don't commute: they stay in two
+    // Generic nodes
+    assertEquals(faq.concat(exq), None)
+    assertEquals(exq.concat(faq), None)
   }
 
   def count[A](
@@ -7714,12 +7693,15 @@ def make(y: Int):
       quantified.reprString
     )
 
+    // a forall over an exists: one Generic node for each
     quantified match {
-      case TypedExpr.Generic(quant, _) =>
-        assert(quant.forallList.nonEmpty)
-        assert(quant.existList.nonEmpty)
+      case TypedExpr.Generic(
+            TypedExpr.Quantification.ForAll(_),
+            TypedExpr.Generic(TypedExpr.Quantification.Exists(_), _)
+          ) =>
+        ()
       case other =>
-        fail(s"expected quantified result, got: ${other.reprString}")
+        fail(s"expected a forall over an exists, got: ${other.reprString}")
     }
   }
 

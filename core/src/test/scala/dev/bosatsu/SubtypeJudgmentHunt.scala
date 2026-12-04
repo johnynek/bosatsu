@@ -31,6 +31,9 @@ object SubtypeJudgmentHunt {
       |struct Sink[a](put: a -> Int)
       |struct Ref[a](get: a, put: a -> Int)
       |struct Ph[a: 👻*](n: Int)
+      |struct Lift[f: +* -> *, a](get: f[a])
+      |struct Hold[f: * -> *, a](get: f[a])
+      |struct Feed[f: -* -> *, a](get: f[a])
       |type Poly = forall a. a -> a
       |type G[b] = forall a. (a -> b, b -> a)
       |type Hide = exists a. (a, a -> Int)
@@ -38,7 +41,7 @@ object SubtypeJudgmentHunt {
       |""".stripMargin
 
   private val constructorNames =
-    Set("Int", "String", "Bool", "Option", "List", "Fn1", "Fn2", "Tuple2", "Box", "Sink", "Ref", "Ph")
+    Set("Int", "String", "Bool", "Option", "List", "Fn1", "Fn2", "Tuple2", "Box", "Sink", "Ref", "Ph", "Lift", "Hold", "Feed")
 
   lazy val env: TypeEnv[Kind.Arg] =
     infer(preamble) match {
@@ -96,7 +99,10 @@ object SubtypeJudgmentHunt {
     val l = render(j.left)
     val r = render(j.right)
     val used = Type.freeBoundTyVars(j.left :: j.right :: Nil).toSet
-    val params = j.scope.filter(used).map(_.name)
+    val params = j.scope.collect {
+      case (v, k) if used(v) =>
+        if (k.isType) v.name else s"${v.name}: ${Kind.toDoc(k).render(80)}"
+    }
     val ps = if (params.isEmpty) "" else params.mkString("[", ", ", "]")
     context match {
       case Context.Return   => s"def use$ps(v: $l) -> $r:\n  v\n"
@@ -400,7 +406,8 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
     val poly = sys.env.get("SUBTYPE_HUNT_POLY").map(_.toDouble).getOrElse(0.0)
     val fuel = sys.env.get("SUBTYPE_HUNT_FUEL").map(_.toInt).getOrElse(6)
     val mutants = sys.env.get("SUBTYPE_HUNT_MUTANTS").forall(_ != "0")
-    val config = SubtypeJudgmentGen.Config.default.copy(fuel = fuel, polytypeWitnessChance = poly)
+    val higher = sys.env.get("SUBTYPE_HUNT_HK").map(_.toDouble).getOrElse(SubtypeJudgmentGen.Config.default.higherKindChance)
+    val config = SubtypeJudgmentGen.Config.default.copy(fuel = fuel, polytypeWitnessChance = poly, higherKindChance = higher)
     val report = run(seed, count, config, mutants, 20.seconds)
 
     val out = new StringBuilder

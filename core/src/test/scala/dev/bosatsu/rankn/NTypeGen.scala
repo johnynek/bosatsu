@@ -248,16 +248,9 @@ object NTypeGen {
     } yield Type.exists(qs, fa)
 
   lazy val genQuant: Gen[TypedExpr.Quantification] =
-    Gen
-      .zip(genQuantArgs, genQuantArgs)
-      .flatMap { case (fa, ex0) =>
-        val faSet = fa.map(_._1).toSet
-        val ex = ex0.filterNot { case (b, _) => faSet(b) }
-        TypedExpr.Quantification.fromLists(fa, ex) match {
-          case Some(q) => Gen.const(q)
-          case None    => genQuant
-        }
-      }
+    genQuantifiers(genBound).flatMap { vars =>
+      Gen.oneOf(TypedExpr.Quantification.ForAll(vars), TypedExpr.Quantification.Exists(vars))
+    }
 
   def genTypeRho(d: Int, genC: Option[Gen[Type.Const]]): Gen[Type.Rho] = {
     val root = genRootType(genC)

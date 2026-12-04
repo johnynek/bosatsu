@@ -71,7 +71,8 @@ class InferSubtypeProofTest extends munit.FunSuite {
       case proof => fail(s"expected a lift through List, got $proof")
     }
     val contra = parse("(forall a. a) -> Int")
-    val forged = LiftForall(NonEmptyList.one(0), Same)
+    // the argument, counted from the last one: a contravariant place
+    val forged = LiftForall(NonEmptyList.one(1), Same)
     assert(forged.validate(TypeEnv.empty, contra, contra, Map.empty).isLeft)
   }
 

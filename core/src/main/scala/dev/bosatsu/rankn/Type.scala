@@ -290,7 +290,7 @@ object Type {
   /** [[unshadow]], where the new names also avoid `alsoAvoid` (which is only
     * computed when some binder is renamed).
     */
-  def unshadowAvoiding[V >: Type.Var.Bound](
+  private def unshadowAvoiding[V >: Type.Var.Bound](
       nel: NonEmptyList[(Type.Var.Bound, Kind)],
       otherVars: Set[V],
       alsoAvoid: => Set[Type.Var.Bound]
@@ -778,9 +778,13 @@ object Type {
 
   /** Find the first nested forall by visiting covariant arguments from left
     * to right. Each path element is a zero-based argument index in an applied
-    * type constructor. An outer forall already binds the whole type and has
-    * no path to lift. Stop at an existential because moving a forall past
-    * it would let the hidden type vary with each universal instantiation.
+    * type constructor, counted from its last argument. Solving a variable at
+    * the head of `f[a, b]` to a constructor applied to some arguments, as
+    * `Fn2[x]` for `f`, puts more arguments in front, and a path counted from
+    * the last one still selects the same argument. An outer forall already
+    * binds the whole type and has no path to lift. Stop at an existential
+    * because moving a forall past it would let the hidden type vary with each
+    * universal instantiation.
     */
   private[rankn] def covariantForall(
       tpe: Type,
@@ -793,9 +797,10 @@ object Type {
           case _: Type.ForAll => Eval.now(NonEmptyList.fromList(reverse.reverse))
           case ap: Type.TyApply =>
             val (head, args) = unapplyAll(ap)
+            val last = args.length - 1
             val children =
               args.iterator.zip(kindOf(head).toList.flatMap(_.toArgs)).zipWithIndex
-                .collect { case ((arg, Kind.Arg(Variance.Covariant, _)), idx) => (arg, idx) }
+                .collect { case ((arg, Kind.Arg(Variance.Covariant, _)), idx) => (arg, last - idx) }
                 .toList
 
             def first(rest: List[(Type, Int)]): Eval[Option[NonEmptyList[Int]]] =
@@ -820,6 +825,11 @@ object Type {
     * Check every index and its variance since a path can come from a proof
     * that a rewrite has changed. Rename the binder if lifting it would
     * capture a free variable.
+    *
+    * A phantom argument can be lifted from too: the path may have been found
+    * when the head was a variable of a covariant kind, later solved to a
+    * phantom constructor, as `Ph` for `f: +* -> *`. Every type is the same
+    * type in a phantom argument, so lifting it keeps the type.
     */
   private[rankn] def liftForall(
       tpe: Type,
@@ -835,12 +845,13 @@ object Type {
           case (fa: Type.ForAll, Nil) =>
             val fresh = fa.unshadow(avoid)
             Eval.now(Some((fresh.vars, fresh.in)))
-          case (ap: Type.TyApply, idx :: rest) =>
+          case (ap: Type.TyApply, fromLast :: rest) =>
             val (head, args) = unapplyAll(ap)
+            val idx = args.length - 1 - fromLast
             val child = for {
               kind <- kindOf(head)
               argKind <- kind.toArgs.lift(idx)
-              if argKind.variance == Variance.co
+              if (argKind.variance == Variance.co) || (argKind.variance == Variance.phantom)
               arg <- args.lift(idx)
             } yield arg
             child match {

@@ -1608,10 +1608,12 @@ object TypedExprNormalization {
     * prependCallArgTypes has given both arrows the same new parameters.
     *
     * Every rule applies where it did. A rule that states a type (the middle
-    * of Trans, the source of Rebase) states it with the new parameters, and
-    * a path into an arrow counts them. An Apply proof is unchanged: it
-    * compares the arrows argument by argument, and the new parameters are
-    * below its innermost prefix, where the two sides are the same type.
+    * of Trans, the source of Rebase) states it with the new parameters. A
+    * path into an arrow counts its arguments from the last (see
+    * Type.covariantForall), so the new parameters, in front, leave it
+    * unchanged. An Apply proof is unchanged too: it compares the arrows
+    * argument by argument, and the new parameters are below its innermost
+    * prefix, where the two sides are the same type.
     */
   private[bosatsu] def prependCallArgProof(
       proof: SubtypeProof,
@@ -1624,12 +1626,12 @@ object TypedExprNormalization {
     def loop(p: SubtypeProof): Eval[SubtypeProof] = Eval.defer {
       p match {
         case Same | Apply(_, _)  => Eval.now(p)
+        // the path counts from the last argument: the new ones don't move it
+        case LiftForall(path, b) => loop(b).map(LiftForall(path, _))
         case ForallLeft(ws, b)   => loop(b).map(ForallLeft(ws, _))
         case ExistsRight(ws, b)  => loop(b).map(ExistsRight(ws, _))
         case ForallRight(ns, b)  => loop(b).map(ForallRight(ns, _))
         case ExistsLeft(ns, b)   => loop(b).map(ExistsLeft(ns, _))
-        case LiftForall(path, b) =>
-          loop(b).map(LiftForall(NonEmptyList(path.head + extra, path.tail), _))
         case Rebase(source, b)   => loop(b).map(Rebase(withArgs(source), _))
         case Trans(middle, f, s) => (loop(f), loop(s)).mapN(Trans(withArgs(middle), _, _))
       }

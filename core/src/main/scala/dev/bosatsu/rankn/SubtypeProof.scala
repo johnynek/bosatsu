@@ -865,6 +865,14 @@ object SubtypeProof {
                       case failure   => Eval.now(failure)
                     }
                   case (Variance.Phantom, Argument.Phantom) => pass
+                  // The same for a phantom parameter: a variable of kind
+                  // +* -> * or -* -> * can stand for a phantom constructor,
+                  // as Ph for f in f[a]. A proof built against the
+                  // variable's kind relates the arguments, which is more
+                  // than a phantom parameter needs, so its premise is
+                  // checked and suffices.
+                  case (Variance.Phantom, Argument.Co(child))     => loop(child, la, ra, scope)
+                  case (Variance.Phantom, Argument.Contra(child)) => loop(child, ra, la, scope)
                   // l and r of the failure are the two applications
                   case _ => fail(Failure.Detail.ArgumentVariance(rk.variance, arg.variance))
                 }
