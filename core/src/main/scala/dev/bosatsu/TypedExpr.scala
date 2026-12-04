@@ -3564,8 +3564,19 @@ object TypedExpr {
           case Local(i, tpe, tag) =>
             table.get(i) match {
               case Some(name: Bindable)   => Local(name, tpe, tag)
-              case Some(te: TypedExpr[A]) => te
-              case _                      => in
+              case Some(te: TypedExpr[A]) =>
+                // The tree around the Local was checked, and its proofs
+                // built, against tpe as it is spelled. A replacement that
+                // spells the same type another way, such as without an
+                // unused binder, is restated at tpe, so those proofs still
+                // apply. A replacement of another type is a rewrite of an
+                // ill typed tree, which is left for TypeValidator to report.
+                val actual = te.getType
+                if ((actual == tpe) || !actual.sameAs(tpe)) te
+                else Annotation(te, tpe, SubtypeEvidence(
+                  SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
+                ))
+              case _ => in
             }
           case Global(_, _, _, _) | Literal(_, _, _) => in
           case Generic(a, expr)                      =>
@@ -3823,7 +3834,22 @@ object TypedExpr {
           val paramSet: Set[Type.Var] =
             quant.vars.toList.iterator.map(_._1).toSet
           val env1 = env.iterator.filter { case (k, _) => !paramSet(k) }.toMap
-          Generic(quant, substituteTypeVar(expr, env1))
+          if (env1.isEmpty) typedExpr
+          else {
+            // A binder named like a variable free in a substituted type
+            // would capture it, so rename that binder first. The new name
+            // is free in neither those types nor expr.
+            val rangeFree = Type.freeBoundTyVars(env1.values.toList).toSet
+            if (!quant.vars.exists { case (b, _) => rangeFree(b) })
+              Generic(quant, substituteTypeVar(expr, env1))
+            else {
+              val freeInExpr = expr.freeTyVars.iterator.collect {
+                case b: Type.Var.Bound if !paramSet(b) => b
+              }.toSet
+              val (renames, quant1) = quant.unshadow(rangeFree ++ freeInExpr)
+              Generic(quant1, substituteTypeVar(expr, env1 ++ renames))
+            }
+          }
         case Annotation(of, tpe, qev) =>
           Annotation(
             substituteTypeVar(of, env),

@@ -336,7 +336,12 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
       val trees =
         if (!showTrees) ""
         else infer(preamble + src + "\n") match {
-          case Right((_, prog)) => prog.lets.map { case (n, _, te) => s"${n.sourceCodeRepr} = ${te.repr.render(100)}" }.mkString("\n", "\n", "\n")
+          case Right((fullEnv, prog)) =>
+            val normalized = TypedExprNormalization.normalizeAll(
+              TestUtils.testPackage, TypedExprLoopRecurLowering.lowerAll(prog.lets), fullEnv)
+            def show(lets: List[(Identifier.Bindable, RecursionKind, TypedExpr[Declaration])]) =
+              lets.map { case (n, _, te) => s"${n.sourceCodeRepr} = ${te.repr.render(100)}" }.mkString("\n", "\n", "\n")
+            show(prog.lets) + "# normalized:" + show(normalized)
           case Left(_)          => ""
         }
       val detail = outcome match {

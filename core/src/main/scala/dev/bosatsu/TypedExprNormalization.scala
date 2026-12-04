@@ -2073,6 +2073,12 @@ object TypedExprNormalization {
         false
     }
 
+  /** Whether a binder of `quant` is free in `te`, in a type or in a proof. */
+  private def bindsFreeIn[A](quant: TypedExpr.Quantification, te: TypedExpr[A]): Boolean = {
+    val bound = quant.vars.iterator.map(_._1: Type.Var).toSet
+    te.freeTyVars.exists(bound)
+  }
+
   /** if the te is not in normal form, transform it into normal form
     */
   private def normalizeLetOpt[A: Eq](
@@ -2081,8 +2087,11 @@ object TypedExprNormalization {
       scope: Scope[A]
   )(using ctx: NormCtx): Option[TypedExpr[A]] =
     te match {
-      case g @ Generic(_, Annotation(term, _, _))
-          if g.getType.sameAs(term.getType) =>
+      // The Generic and the annotation add nothing, unless term still names
+      // a binder of the Generic, as a proof inside it can: dropping the
+      // Generic would leave that name unbound.
+      case g @ Generic(quant, Annotation(term, _, _))
+          if g.getType.sameAs(term.getType) && !bindsFreeIn(quant, term) =>
         normalize1(namerec, term, scope)
       case Generic(quant, in) =>
         def normalizeIn: Option[TypedExpr[A]] = {

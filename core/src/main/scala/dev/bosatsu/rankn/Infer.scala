@@ -3187,28 +3187,43 @@ object Infer {
       * could apply one call's function to another call's value. So the
       * skolem is an unpack skolem, which checkUnpackEscape keeps from leaving
       * such a function body.
+      *
+      * A witness that names a hidden type a branch unpacked, an unpack
+      * skolem made at or after `branchStart`, is local to that branch: the
+      * value it was unpacked from exists only there. So it is never m's
+      * witness even when every branch agrees on it, and m gets the fresh
+      * skolem instead.
       */
     def unifyExistential(
         m: Type.Meta,
-        values: List[(Type.Tau, Region)]
-    ): Infer[Unit] =
+        values: List[(Type.Tau, Region)],
+        branchStart: Long
+    ): Infer[Unit] = {
+      def fresh: Infer[Unit] =
+        newUnpackSkolem(
+          Type.Var.Bound(s"meta${m.id}"),
+          m.kind,
+          values.map(_._1)
+        )
+          .flatMap(sk => writeMeta(m, Type.Tau.tauVar(sk)))
+
+      val branchLocal = Type.freeTyVars(values.map(_._1)).exists {
+        case Type.Var.Skolem(_, _, true, id) => id >= branchStart
+        case _                               => false
+      }
+
       values match {
         case Nil                  => unit
+        case _ if branchLocal     => fresh
         case (h, hRegion) :: tail =>
           val agree =
             tail.traverse_ { case (t, r) =>
               unifyTau(h, t, hRegion, r, Error.Direction.ExpectRight)
             } *> writeMeta(m, h)
 
-          agree.recoverWithReset { _ =>
-            newUnpackSkolem(
-              Type.Var.Bound(s"meta${m.id}"),
-              m.kind,
-              values.map(_._1)
-            )
-              .flatMap(sk => writeMeta(m, Type.Tau.tauVar(sk)))
-          }
+          agree.recoverWithReset(_ => fresh)
       }
+    }
 
     /** Each branch of a match is checked with the existential metas in lst
       * unsolved, and records what it solved them to. This merges those
@@ -3216,14 +3231,15 @@ object Infer {
       */
     def unifyBranchExistentials(
         lst: List[Type.Meta],
-        branches: NonEmptyList[(SortedMap[Type.Meta, Type.Tau], Region)]
+        branches: NonEmptyList[(SortedMap[Type.Meta, Type.Tau], Region)],
+        branchStart: Long
     ): Infer[Unit] =
       lst.traverse_ { m =>
         val toUnify = branches.toList.mapFilter { case (s, region) =>
           s.get(m).map((_, region))
         }
 
-        unifyExistential(m, toUnify)
+        unifyExistential(m, toUnify, branchStart)
       }
 
     def maybeSimple[A: HasRegion](
@@ -4713,6 +4729,8 @@ object Infer {
                           }
                         } else {
                           for {
+                            // the ids made from here on are local to the branches
+                            branchStart <- GetEnv.flatMap(env => lift(env.uniq.get))
                             tbranches <- branches.parTraverse { branch =>
                               checkBranch(branch, check, underForAll, resT)
                                 .product(
@@ -4723,7 +4741,8 @@ object Infer {
                             }
                             _ <- unifyBranchExistentials(
                               unknownExs,
-                              tbranches.map(_._2)
+                              tbranches.map(_._2),
+                              branchStart
                             )
                           } yield tbranches.map(_._1)
                         }
@@ -5667,6 +5686,30 @@ object Infer {
                 // name packs where it is used, an application or a lambda
                 // goes to checkExistsRoot, a match checks each branch.
                 checkRho(t, WeakPrenex.existential(rho))
+              case Type.ForAll(vars, rho) if env.existsAtRoot(rho).nonEmpty =>
+                // The same under the leading foralls: skolemize only those,
+                // so each branch still builds its own package of the
+                // existential. Skolemizing the existential too would make
+                // its variable a meta, which a branch would solve to the
+                // hidden type of a package of its own, made just for that.
+                for {
+                  skols <- vars.traverse { case (b, k) =>
+                    newSkolemTyVar(b, k, existential = false)
+                  }
+                  opened = Type.substituteRhoVar(
+                    rho,
+                    vars.iterator.map(_._1).zip(skols.iterator.map(Type.TyVar(_))).toMap[Type.Var, Type.Rho]
+                  )
+                  te <- checkRho(t, WeakPrenex.existential(opened))
+                  regionT = region(t)
+                  res <- checkEscapeSkols[TypedExpr[A]](
+                    skols.toList,
+                    tpe,
+                    envTypes,
+                    te,
+                    Error.NotPolymorphicEnough(tpe, t, _, regionT)
+                  )((te, nel) => unskolemize(nel)(te))
+                } yield res
               case _ =>
                 check
             }
