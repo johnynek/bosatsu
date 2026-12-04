@@ -550,8 +550,13 @@ object TypedExpr {
       if (vars.exists { case (b, _) => otherVars(b) }) {
         this match {
           case Quantification.Dual(foralls, exists) =>
-            val (mfa, fa) = Type.unshadow(foralls, otherVars)
-            val (mex, ex) = Type.unshadow(exists, otherVars)
+            // A new name of one block must not be a name of the other: a
+            // forall renamed like an exists binder would be shadowed by it,
+            // and an exists renamed like a forall binder would capture it.
+            // When a forall and an exists share a name the body means the
+            // exists, so its renaming goes last in the map.
+            val (mfa, fa) = Type.unshadowAvoiding(foralls, otherVars, exists.iterator.map(_._1).toSet)
+            val (mex, ex) = Type.unshadowAvoiding(exists, otherVars, fa.iterator.map(_._1).toSet)
             (mfa ++ mex, Quantification.Dual(fa, ex))
           case Quantification.ForAll(forAll) =>
             val (m, fa) = Type.unshadow(forAll, otherVars)
@@ -2785,8 +2790,9 @@ object TypedExpr {
       val te1 = NonEmptyList.fromList(teSkolBuilder.result()) match {
         case None      => te
         case Some(nel) =>
-          // substituteTypeVar does not rename the binders of a Generic, so
-          // a name a binder inside te has would capture the skolem there
+          // A name a binder inside te has would capture the skolem there.
+          // substituteTypeVar renames such a binder, but naming the skolem
+          // apart from every binder keeps the tree's binders as they are.
           val inner = te.allBound
           val names = Type.alignBinders(nel, b => used.contains(b) || inner(b))
           val aligned = Map.newBuilder[Type.Var, Type]

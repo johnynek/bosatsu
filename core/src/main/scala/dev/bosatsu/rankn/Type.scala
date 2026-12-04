@@ -43,12 +43,10 @@ object Type {
 
   private final case class ExitBound(vars: List[Type.Var.Bound])
 
-  /** A type with no top level universal quantification.
-    *
-    * Existential quantification is allowed in Rho.
-    */
-  /** A type with no forall at its root. Normalizing one can give a forall:
-    * `exists b. forall a. T` where `b` is unused is `forall a. T`.
+  /** A type with no forall at its root. Existential quantification is
+    * allowed, and an exists may be over a forall. So normalizing a Rho can
+    * give a forall: `exists b. forall a. T` where `b` is unused is
+    * `forall a. T`.
     */
   sealed abstract class Rho extends Type
 
@@ -292,7 +290,7 @@ object Type {
   /** [[unshadow]], where the new names also avoid `alsoAvoid` (which is only
     * computed when some binder is renamed).
     */
-  private def unshadowAvoiding[V >: Type.Var.Bound](
+  def unshadowAvoiding[V >: Type.Var.Bound](
       nel: NonEmptyList[(Type.Var.Bound, Kind)],
       otherVars: Set[V],
       alsoAvoid: => Set[Type.Var.Bound]
@@ -1789,20 +1787,23 @@ object Type {
           None
       }
 
-    // The binders and body of `to` when it is the same quantifier as one
-    // binding `vars` on the left, with binders of the same kinds in the same
-    // order.
+    // The binders and body of `to` when it is the quantifier `q` of a left
+    // quantifier binding `vars`, with binders of the same kinds in the same
+    // order. The quantifiers must be the same: `forall a. a` and
+    // `exists a. a` have the same binders and body, and are different types.
     def pairs(
+        q: Quantifier,
         vars: NonEmptyList[(Var.Bound, Kind)],
         to: Type
     ): Option[(NonEmptyList[(Var.Bound, Kind)], Type)] = {
-      def sameKinds(rvars: NonEmptyList[(Var.Bound, Kind)]) =
+      val right = (q, to) match {
+        case (Quantifier.Universal, ForAll(rvars, rin))   => Some((rvars, rin))
+        case (Quantifier.Existential, Exists(rvars, rin)) => Some((rvars, rin))
+        case _                                            => None
+      }
+      right.filter { case (rvars, _) =>
         (rvars.length == vars.length) &&
           rvars.iterator.zip(vars.iterator).forall { case ((_, rk), (_, lk)) => rk == lk }
-      to match {
-        case ForAll(rvars, rin) if sameKinds(rvars) => Some((rvars, rin))
-        case Exists(rvars, rin) if sameKinds(rvars) => Some((rvars, rin))
-        case _                                      => None
       }
     }
 
@@ -1985,43 +1986,47 @@ object Type {
                 }
             case _ => None
           }
-        case ForAll(shadows, from1) if pairs(shadows, to).nonEmpty =>
-          pairs(shadows, to).flatMap { case (rvars, rin) => pairedBinders(shadows, from1, rvars, rin, state) }
-        case Exists(lvars, lin) if pairs(lvars, to).nonEmpty =>
-          pairs(lvars, to).flatMap { case (rvars, rin) => pairedBinders(lvars, lin, rvars, rin, state) }
         case ForAll(shadows, from1) =>
-          // These binders are local to `from1`; they are rigid and cannot be solved
-          // as top-level instantiation variables. Remove any colliding entries while
-          // descending, then restore only the previous outer state on return.
-          val noShadow = state.removeFromFixed(shadows.iterator.map(_._1))
-          loop(from1, to, noShadow, atRoot).map { s1 =>
-            s1.addFromFixed(shadows.iterator.flatMap { case (v, _) =>
-              state.getFrom(v).map(v -> _)
-            })
+          pairs(Quantifier.Universal, shadows, to) match {
+            case Some((rvars, rin)) => pairedBinders(shadows, from1, rvars, rin, state)
+            case None =>
+              // These binders are local to `from1`; they are rigid and cannot be solved
+              // as top-level instantiation variables. Remove any colliding entries while
+              // descending, then restore only the previous outer state on return.
+              val noShadow = state.removeFromFixed(shadows.iterator.map(_._1))
+              loop(from1, to, noShadow, atRoot).map { s1 =>
+                s1.addFromFixed(shadows.iterator.flatMap { case (v, _) =>
+                  state.getFrom(v).map(v -> _)
+                })
+              }
           }
         case ex: Exists =>
-          // We can't use sameAt to compare Var.Bound since we know the variances
-          // there.
-          // Compare `from` with the left vars solved so far substituted in:
-          // otherwise a solved left var would match a right name that happens
-          // to be spelled the same.
-          val solved: Map[Type.Var, Type] = state.fromFixed.iterator
-            .collect {
-              case (b, (_, BoundState.Fixed(t))) => (b: Type.Var) -> t
-              case (b, (_, BoundState.Free(r)))  => (b: Type.Var) -> TyVar(r)
-            }
-            .toMap
-          val ex1 = substituteVar(ex, solved)
-          // If we only matched via sameAs, unresolved Unknown vars that are free
-          // in `from` would be unsound (they later round-trip as quantified frees).
-          val hasUnknown = exists(freeBoundTyVars(ex1 :: Nil)) { b =>
-            state.getFrom(b) match {
-              case Some((_, BoundState.Unknown)) => true
-              case _                             => false
-            }
+          pairs(Quantifier.Existential, ex.vars, to) match {
+            case Some((rvars, rin)) => pairedBinders(ex.vars, ex.in, rvars, rin, state)
+            case None =>
+              // We can't use sameAt to compare Var.Bound since we know the variances
+              // there.
+              // Compare `from` with the left vars solved so far substituted in:
+              // otherwise a solved left var would match a right name that happens
+              // to be spelled the same.
+              val solved: Map[Type.Var, Type] = state.fromFixed.iterator
+                .collect {
+                  case (b, (_, BoundState.Fixed(t))) => (b: Type.Var) -> t
+                  case (b, (_, BoundState.Free(r)))  => (b: Type.Var) -> TyVar(r)
+                }
+                .toMap
+              val ex1 = substituteVar(ex, solved)
+              // If we only matched via sameAs, unresolved Unknown vars that are free
+              // in `from` would be unsound (they later round-trip as quantified frees).
+              val hasUnknown = exists(freeBoundTyVars(ex1 :: Nil)) { b =>
+                state.getFrom(b) match {
+                  case Some((_, BoundState.Unknown)) => true
+                  case _                             => false
+                }
+              }
+              if (!hasUnknown && ex1.sameAs(to)) Some(state)
+              else None
           }
-          if (!hasUnknown && ex1.sameAs(to)) Some(state)
-          else None
         case leaf: Leaf =>
           // not a bound var (that case is above), so it has none to solve
           if (leaf.sameAs(to)) Some(state) else None

@@ -29,7 +29,6 @@ import HasRegion.region
 
 import Identifier.{Bindable, Constructor}
 import scala.collection.immutable.SortedMap
-import scala.collection.mutable
 import Declaration.MatchKind
 
 /** The type inference/checking effect for Bosatsu's rank-n system.
@@ -2120,8 +2119,17 @@ object Infer {
                       writeMeta(m2, tau1)
                   } else {
                     // m.existential == false && m2.existential == true
-                    // we need to point m at m2
-                    writeMeta(m, meta2)
+                    // we need to point m at m2, which gives m m2's solution:
+                    // the occurs checks every other solution of m gets (see
+                    // below) apply to that one too
+                    Type.zonkMeta(ty2)(zonkThroughAll).flatMap { resolved =>
+                      if (Type.metaTvs(resolved :: Nil)(m)) fail(Error.UnexpectedMeta(m, ty2, left, right))
+                      else
+                        hiddenTypesFrom(m, resolved).flatMap {
+                          case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
+                          case None         => writeMeta(m, meta2)
+                        }
+                    }
                   }
                 case None =>
                   // Both m and m2 are not set. We just point one at the other:
@@ -2159,92 +2167,132 @@ object Infer {
           Type.Tau
             .zonkMeta(nonMeta)(zonkToLevel(m.level))
             .flatMap { nm2 =>
-              // The occurs check looks past solved existential metas, which
-              // zonk leaves in place: m behind one would make a cycle, and
-              // zonking a type through it would never end.
-              Type.zonkMeta(nm2)(zonkThroughAll).flatMap { resolved =>
-              if (Type.metaTvs(resolved :: Nil)(m)) fail(Error.UnexpectedMeta(m, nonMeta, left, right))
-              else hiddenTypesFrom(m, nm2).flatMap {
-                case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
-                case None =>
-                  kindOf(nonMeta, right)
-                    .flatMap { nmk =>
-                      if (Kind.leftSubsumesRight(m.kind, nmk)) {
-                        // we have to check that the kind matches before writing to a meta
-                        // This is not symmetric unification: we are solving an
-                        // unbound meta, so its kind is an upper bound on what we
-                        // may instantiate it with. We only allow the concrete
-                        // kind to be <= the meta kind (variance can be widened
-                        // upward/forgotten, but not made more specific).
-                        writeMeta(m, nm2)
-                      } else {
-                        fail(
-                          Error.KindMismatch(
-                            ty1,
-                            m.kind,
-                            nonMeta,
-                            nmk,
-                            left,
-                            right
-                          )
-                        )
-                      }
-                    }
-              }
+              // Both occurs checks below look past solved existential metas,
+              // which zonk leaves in place: m behind one would make a cycle,
+              // and zonking a type through it would never end; a hidden type
+              // behind one is still in the solution. With no existential meta
+              // in nm2 there is nothing to look past.
+              val metas = Type.metaTvs(nm2 :: Nil)
+              val resolvedF: Infer[Type] =
+                if (metas.exists(_.existential)) Type.zonkMeta(nm2)(zonkThroughAll)
+                else pure(nm2)
+              resolvedF.flatMap { resolved =>
+                val occurs =
+                  if (resolved eq nm2) metas(m)
+                  else Type.metaTvs(resolved :: Nil)(m)
+                if (occurs) fail(Error.UnexpectedMeta(m, nonMeta, left, right))
+                else
+                  hiddenTypesFrom(m, resolved).flatMap {
+                    case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
+                    case None =>
+                      kindOf(nonMeta, right)
+                        .flatMap { nmk =>
+                          if (Kind.leftSubsumesRight(m.kind, nmk)) {
+                            // we have to check that the kind matches before writing to a meta
+                            // This is not symmetric unification: we are solving an
+                            // unbound meta, so its kind is an upper bound on what we
+                            // may instantiate it with. We only allow the concrete
+                            // kind to be <= the meta kind (variance can be widened
+                            // upward/forgotten, but not made more specific).
+                            writeMeta(m, nm2)
+                          } else {
+                            fail(
+                              Error.KindMismatch(
+                                ty1,
+                                m.kind,
+                                nonMeta,
+                                nmk,
+                                left,
+                                right
+                              )
+                            )
+                          }
+                        }
+                  }
               }
             }
       }
 
-    /** The hidden types in `tau` that were unpacked from a value whose type
+    /** The hidden types in `tpe` that were unpacked from a value whose type
       * mentions the meta `m`, through solved metas and through the types
       * those values were unpacked from in turn (see newUnpackSkolem). Solving
-      * m to `tau` would make m depend on itself: the hidden type exists only
+      * m to `tpe` would make m depend on itself: the hidden type exists only
       * once the value does, and the value's type needs m first. This is an
       * occurs check through unpacking.
+      *
+      * `tpe` must have its solved metas resolved, existential ones too
+      * (zonkThroughAll): a hidden type behind a solved existential meta is
+      * in the solution as much as one written out.
       */
     private def hiddenTypesFrom(
         m: Type.Meta,
-        tau: Type.Tau
-    ): Infer[Option[NonEmptyList[Type]]] = {
-      def hiddenIn(vs: List[Type.Var]): List[Type.Var.Skolem] =
-        vs.collect { case sk @ Type.Var.Skolem(_, _, true, _) => sk }
-
-      val hidden = hiddenIn(Type.freeTyVars(tau :: Nil))
-      if (hidden.isEmpty) pureNone
-      else
-        GetEnv.flatMap { env =>
-          lift(env.unpacks.get).flatMap { unpacks =>
-            // the types each hidden type reachable from tau was unpacked
-            // from, with solved metas filled in, visiting each one once
-            (hidden, Map.empty[Long, List[Type]])
-              .tailRecM[Infer, Map[Long, List[Type]]] {
-                case (Nil, from)        => pure(Right(from))
-                case (sk :: rest, from) =>
-                  if (from.contains(sk.id)) pure(Left((rest, from)))
-                  else
-                    unpacks.unpackedFrom
-                      .getOrElse(sk.id, Nil)
-                      .traverse(Type.zonkMeta(_)(zonkThroughAll))
-                      .map { tpes =>
-                        Left((hiddenIn(Type.freeTyVars(tpes)) ::: rest, from.updated(sk.id, tpes)))
-                      }
-              }
-              .map { from =>
-                // a hidden type depends on m if a type it was unpacked from
-                // mentions m, or names a hidden type that depends on m. A
-                // value is unpacked after the types it is unpacked from
-                // exist, so the dependencies have no cycle.
-                val memo = mutable.HashMap.empty[Long, Boolean]
-                def dependsOnM(sk: Type.Var.Skolem): Boolean =
-                  memo.getOrElseUpdate(sk.id, {
-                    val tpes = from.getOrElse(sk.id, Nil)
-                    Type.metaTvs(tpes)(m) || hiddenIn(Type.freeTyVars(tpes)).exists(dependsOnM)
-                  })
-                NonEmptyList.fromList(hidden.filter(dependsOnM).map(Type.TyVar(_): Type))
+        tpe: Type
+    ): Infer[Option[NonEmptyList[Type]]] =
+      GetEnv.flatMap { env =>
+        lift(env.unpacks.get).flatMap { unpacks =>
+          // nothing was unpacked, so no type is hidden: this skips the walk
+          // over tpe in the common case
+          if (unpacks.unpackedFrom.isEmpty) pureNone
+          else {
+            val hidden = hiddenIn(Type.freeTyVars(tpe :: Nil))
+            if (hidden.isEmpty) pureNone
+            else
+              unpackedFromReachable(unpacks, hidden).map { from =>
+                // A hidden type depends on m if a type it was unpacked from
+                // mentions m, or names a hidden type that depends on m. The
+                // dependencies can have a cycle (see unpackedFromReachable),
+                // so this works back from the hidden types unpacked from a
+                // type that mentions m, to a fixed point, instead of
+                // recursing forward from each one.
+                val preds: Map[Long, List[Long]] =
+                  from.toList
+                    .flatMap { case (id, tpes) => hiddenIn(Type.freeTyVars(tpes)).map(sk => (sk.id, id)) }
+                    .groupMap(_._1)(_._2)
+                @annotation.tailrec
+                def close(todo: List[Long], seen: Set[Long]): Set[Long] =
+                  todo match {
+                    case Nil        => seen
+                    case id :: rest =>
+                      val next = preds.getOrElse(id, Nil).filterNot(seen)
+                      close(next ::: rest, seen ++ next)
+                  }
+                val direct = from.iterator.collect { case (id, tpes) if Type.metaTvs(tpes)(m) => id }.toList
+                val depends = close(direct, direct.toSet)
+                NonEmptyList.fromList(hidden.filter(sk => depends(sk.id)).map(Type.TyVar(_): Type))
               }
           }
         }
-    }
+      }
+
+    private def hiddenIn(vs: List[Type.Var]): List[Type.Var.Skolem] =
+      vs.collect { case sk @ Type.Var.Skolem(_, _, true, _) => sk }
+
+    /** The types each hidden type reachable from `hidden` was unpacked from
+      * (see newUnpackSkolem), with every solved meta filled in, existential
+      * ones too. A hidden type is reachable if it is in `hidden`, or free in a
+      * type a reachable one was unpacked from.
+      *
+      * This can have a cycle: a type a value was unpacked from can hold a
+      * meta that is solved later, to a hidden type unpacked after it. So each
+      * hidden type is visited once.
+      */
+    private def unpackedFromReachable(
+        unpacks: Unpacks,
+        hidden: List[Type.Var.Skolem]
+    ): Infer[Map[Long, List[Type]]] =
+      (hidden, Map.empty[Long, List[Type]])
+        .tailRecM[Infer, Map[Long, List[Type]]] {
+          case (Nil, from)        => pure(Right(from))
+          case (sk :: rest, from) =>
+            if (from.contains(sk.id)) pure(Left((rest, from)))
+            else
+              unpacks.unpackedFrom
+                .getOrElse(sk.id, Nil)
+                .traverse(Type.zonkMeta(_)(zonkThroughAll))
+                .map { tpes =>
+                  Left((hiddenIn(Type.freeTyVars(tpes)) ::: rest, from.updated(sk.id, tpes)))
+                }
+        }
 
     def unifyVar(
         tv: Type.TyMeta,
@@ -2946,28 +2994,15 @@ object Infer {
         // freeTyVars is a List in order of first appearance, with no repeats,
         // so the work below is done in an order no Set iteration decides
         val vs = Type.freeTyVars(zonked)
-        def hiddenIn(vs: List[Type.Var]): List[Type.Var.Skolem] =
-          vs.collect { case sk @ Type.Var.Skolem(_, _, true, _) => sk }
-
         hiddenIn(vs) match {
           // no hidden type, so nothing to follow
           case Nil    => pure(SortedSet.from(vs))
           case hidden =>
             GetEnv.flatMap { env =>
               lift(env.unpacks.get).flatMap { unpacks =>
-                val from = unpacks.unpackedFrom
-                (hidden, SortedSet.from(vs))
-                  .tailRecM[Infer, SortedSet[Type.Var]] {
-                    case (Nil, seen)        => pure(Right(seen))
-                    case (sk :: rest, seen) =>
-                      from
-                        .getOrElse(sk.id, Nil)
-                        .traverse(Type.zonkMeta(_)(zonkThroughAll))
-                        .map { tpes =>
-                          val next = Type.freeTyVars(tpes).filterNot(seen)
-                          Left((hiddenIn(next) ::: rest, seen ++ next))
-                        }
-                  }
+                unpackedFromReachable(unpacks, hidden).map { from =>
+                  SortedSet.from(vs) ++ from.valuesIterator.flatMap(Type.freeTyVars(_))
+                }
               }
             }
         }
@@ -5705,12 +5740,16 @@ object Infer {
                     vars.iterator.map(_._1).zip(skols.iterator.map(Type.TyVar(_))).toMap[Type.Var, Type.Rho]
                   )
                   te <- checkRho(t, WeakPrenex.existential(opened))
+                  // zonk before unskolemizing, as checkSigmaSkolemized does: a
+                  // meta in te may be solved to one of skols, which would
+                  // otherwise come back free outside the Generic binding it
+                  zte <- zonkTypedExpr(te)
                   regionT = region(t)
                   res <- checkEscapeSkols[TypedExpr[A]](
                     skols.toList,
                     tpe,
                     envTypes,
-                    te,
+                    zte,
                     Error.NotPolymorphicEnough(tpe, t, _, regionT)
                   )((te, nel) => unskolemize(nel)(te))
                 } yield res

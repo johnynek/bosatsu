@@ -13,9 +13,15 @@ import scala.util.Random
 /** Runs generated subtyping judgments through inference as programs.
   *
   * A judgment from SubtypeJudgmentGen holds by construction. Each one is put
-  * into a few programs that need it (a return type, a function argument, a
-  * contravariant use), and each program is type checked. An accepted program
-  * then has its recorded proofs replayed by TypeValidator.
+  * into the programs of [[Context]] that need it (a return type, a function
+  * argument, an argument to a polymorphic function, a contravariant use, an
+  * annotated let, a match, a constructor pattern and a constructor
+  * application), and each program is type checked. An accepted program then
+  * has its recorded proofs replayed by TypeValidator.
+  *
+  * Checks run on threads with a large stack, since inference recurses on the
+  * depth of a type. A check that runs past its time limit can't be stopped,
+  * so its thread keeps running; the hunt stops after five of them.
   */
 object SubtypeJudgmentHunt {
   import SubtypeJudgmentGen.Judgment
@@ -63,7 +69,7 @@ object SubtypeJudgmentHunt {
       .render(100000)
 
   enum Context derives CanEqual {
-    case Return, Argument, Contra, Let, Match, BoxMatch, Construct
+    case Return, Argument, GenericArgument, Contra, Let, Match, BoxMatch, Construct
   }
 
   /** `ts` with every bound variable renamed to a, b, c, ... in the order
@@ -95,6 +101,10 @@ object SubtypeJudgmentHunt {
     context match {
       case Context.Return   => s"def use$ps(v: $l) -> $r:\n  v\n"
       case Context.Argument => s"def use$ps(take: ($r) -> Int, v: $l) -> Int:\n  take(v)\n"
+      // a polymorphic callee given simple arguments: Infer matches the
+      // parameter types against the argument types and trusts the match
+      case Context.GenericArgument =>
+        s"def use$ps(take: forall qq. ($r, qq) -> Int, v: $l) -> Int:\n  take(v, 1)\n"
       case Context.Contra   => s"def use$ps(k: ($r) -> Int) -> (($l) -> Int):\n  k\n"
       case Context.Let      => s"def use$ps(v: $l) -> $r:\n  x: $r = v\n  x\n"
       case Context.Match    => s"def use$ps(v: $l) -> $r:\n  match v:\n    case y: y\n"

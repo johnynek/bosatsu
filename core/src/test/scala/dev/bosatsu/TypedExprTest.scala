@@ -5417,6 +5417,36 @@ x = Foo
     assertEquals(TypedExpr.substituteTypeVar(te, identMap), te)
   }
 
+  test("substituteTypeVar renames a Dual's forall apart from its exists") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val c = Type.Var.Bound("c")
+    val quant = TypedExpr.Quantification.Dual(
+      NonEmptyList.one((a, Kind.Type)),
+      NonEmptyList.one((b, Kind.Type))
+    )
+    // forall a. exists b. (a, b, c), with c := a: the forall binder has to
+    // be renamed, and not to b, which the exists would capture
+    val te: TypedExpr[Unit] = TypedExpr.Generic(
+      quant,
+      TypedExpr.Local(
+        Identifier.Name("x"),
+        Type.Tuple(List(Type.TyVar(a), Type.TyVar(b), Type.TyVar(c))),
+        ()
+      )
+    )
+    val te1 = TypedExpr.substituteTypeVar(te, Map[Type.Var, Type](c -> Type.TyVar(a)))
+    val d = Type.Var.Bound("d")
+    val expected = Type.forAll(
+      NonEmptyList.one((d, Kind.Type)),
+      Type.exists(
+        NonEmptyList.one((b, Kind.Type)),
+        Type.Tuple(List(Type.TyVar(d), Type.TyVar(b), Type.TyVar(a)))
+      )
+    )
+    assert(te1.getType.sameAs(expected), te1.reprString)
+  }
+
   test("TypedExpr.substituteTypeVar is not an identity function") {
     // if we replace all the current types with some bound types, things won't be the same
     forAll(genTypedExpr) { te =>

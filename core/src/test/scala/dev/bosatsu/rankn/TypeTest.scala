@@ -1342,6 +1342,17 @@ class TypeTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("prefix blocks alternate, and quantifying them again gives the same type") {
+    forAll(NTypeGen.genDepth03) { t =>
+      val (blocks, body) = Type.prefix(t)
+      blocks.iterator.zip(blocks.iterator.drop(1)).foreach { case ((q1, _), (q2, _)) =>
+        assert(q1 != q2, s"adjacent blocks of one quantifier in $t")
+      }
+      assert(Type.quantifyPrefix(blocks, body).sameAs(t))
+      assert(Type.quantifyPrefixUsed(blocks, body).sameAs(t))
+    }
+  }
+
   test("we can parse types") {
     def law(t: Type) = {
       val str = Type.fullyResolvedDocument.document(t).render(80)
@@ -2411,6 +2422,61 @@ class TypeTest extends munit.ScalaCheckSuite {
           Map(a -> parse("T::Box[a]"))
         )
       )
+    )
+  }
+
+  test("instantiate matches a quantifier inside both sides binder by binder") {
+    val b = Type.Var.Bound("b")
+    def subs(i: Type.Instantiation): Map[Type.Var.Bound, Type] =
+      i.subs.iterator.map { case (v, (_, t)) => (v, t) }.toMap
+    // t1 and u are binders at the same place, so t1 -> t0 matches u -> b
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[forall t1. t1 -> t0]",
+        Map.empty,
+        "T::Box[forall u. u -> b]",
+        Map(b -> Kind.Type)
+      ).map(subs),
+      Some(Map(Type.Var.Bound("t0") -> Type.TyVar(b)))
+    )
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[exists t1. (t1, t0)]",
+        Map.empty,
+        "T::Box[exists u. (u, b)]",
+        Map(b -> Kind.Type)
+      ).map(subs),
+      Some(Map(Type.Var.Bound("t0") -> Type.TyVar(b)))
+    )
+    // a forall pairs only with a forall, and an exists with an exists:
+    // forall t1. (t1, b) is not exists u. (u, b)
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[forall t1. (t1, t0)]",
+        Map.empty,
+        "T::Box[exists u. (u, b)]",
+        Map(b -> Kind.Type)
+      ),
+      None
+    )
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[exists t1. (t1, t0)]",
+        Map.empty,
+        "T::Box[forall u. (u, b)]",
+        Map(b -> Kind.Type)
+      ),
+      None
+    )
+    // t0 would have to be the right binder u, outside its scope
+    assertEquals(
+      instantiateParsed(
+        "forall t0. T::Box[forall t1. t1 -> t0]",
+        Map.empty,
+        "T::Box[forall u. u -> u]",
+        Map.empty
+      ),
+      None
     )
   }
 

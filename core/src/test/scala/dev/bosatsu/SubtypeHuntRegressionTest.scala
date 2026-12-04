@@ -78,6 +78,32 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     )
   }
 
+  // The same judgments with List[b] for b. Solving b to the hidden a first
+  // left a solved existential meta in k's solution List[?b], and the check
+  // above looked only at the solution as zonk leaves it, so it missed a.
+  test("an instantiation does not name a hidden type behind a solved existential meta") {
+    rejected(
+      """def use(v: forall k. exists a. (a -> k, k -> a)) -> exists b. (b -> List[b], List[b] -> b):
+        |  v
+        |""".stripMargin
+    ): Unit
+    rejected(
+      """def mk(f: m -> m) -> exists a. (a, m -> a):
+        |  (f, x -> (_ -> x))
+        |
+        |main = (mk(x -> x): exists b. (b, List[b] -> b))
+        |""".stripMargin
+    ): Unit
+    // Here a type the hidden a was unpacked from came to name a itself,
+    // through k := List[a], and walking those dependencies never ended
+    // (a stack overflow).
+    rejected(
+      """def use(v: forall k. exists a. (a, k, a)) -> exists b, c. (b, List[b], c):
+        |  v
+        |""".stripMargin
+    ): Unit
+  }
+
   // A let that opens a package with binders written out of the order of
   // their first use: the hidden types went to the wrong binders.
   test("a let opens its package in the binder order of its type") {
@@ -256,6 +282,48 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
       case Right(None)    => fail("type checking did not end within a minute")
       case Left(err)      => fail(s"type checking crashed: $err")
     }
+  }
+
+  // Calling a polymorphic function with simple arguments matches the
+  // parameter types against the argument types (Type.instantiate) and
+  // trusts the match. A quantifier nested on both sides was paired binder by
+  // binder without checking that both were the same quantifier, so a
+  // forall matched an exists. Both programs type checked, and evaluating
+  // the first used a String as an Int.
+  test("an exact match does not pair a forall with an exists") {
+    val first = rejected(
+      """def call_with_str(f: (exists a. a) -> Int, _: t) -> Int:
+        |  f("hello")
+        |
+        |def use_int(g: forall a. a) -> Int:
+        |  g
+        |
+        |main = call_with_str(use_int, 1).add(1)
+        |""".stripMargin
+    )
+    assert(first.contains("main"), first)
+    val second = rejected(
+      """def take_list(xs: List[forall a. a], _: t) -> Int:
+        |  match xs:
+        |    case [h, *_]: h
+        |    case []: 0
+        |
+        |def use(xs: List[exists a. a]) -> Int:
+        |  take_list(xs, 1)
+        |""".stripMargin
+    )
+    assert(second.contains("take_list(xs, 1)"), second)
+    // the same quantifier on both sides still matches
+    accepted(
+      """def take_list(xs: List[exists a. a], _: t) -> Int:
+        |  match xs:
+        |    case [_, *_]: 1
+        |    case []: 0
+        |
+        |def use(xs: List[exists a. a]) -> Int:
+        |  take_list(xs, 1)
+        |""".stripMargin
+    )
   }
 
   // Holds with the witness b := exists a. a, a polytype. Inference only
