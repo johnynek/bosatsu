@@ -359,6 +359,19 @@ object Infer {
       if (aliases.isEmpty) None else loop(t, Nil, expanded = false)
     }
 
+    /** True if the prefix of t, with its aliases expanded, has a forall
+      * under its leading exists, as `exists a. forall b. T` does. A term of
+      * type `forall c. exists e. S` can then be checked against t in two
+      * orders, and neither proves all the other does (see deriveSubtype).
+      */
+    final def forallUnderExists(t: Type): Boolean = {
+      val head = normalizeAliasHead(t)
+      Type.prefix(expandPrefixAliases(head).getOrElse(head))._1 match {
+        case (Type.Quantifier.Existential, _) :: rest => rest.exists(_._1 == Type.Quantifier.Universal)
+        case _                                        => false
+      }
+    }
+
     /** True if l and r are one type once the aliases in their prefixes are
       * expanded (expandPrefixAliases), which the proof checker accepts as
       * Same. Normalizing drops a binder its body doesn't use, so
@@ -603,6 +616,13 @@ object Infer {
 
   def fail(err: Error): Infer[Nothing] =
     Lift(RefSpace.pure(Left(err)))
+
+  /** first, or if it fails, second from the state first started in. If both
+    * fail, first's error: trying another way never changes what a rejected
+    * program is told.
+    */
+  def orElseFirstError[A](first: Infer[A], second: => Infer[A]): Infer[A] =
+    first.recoverWithReset(err => second.recoverWithReset(_ => fail(err)))
 
   def pure[A](a: A): Infer[A] =
     Lift(RefSpace.pure(Right(a)))
@@ -1877,11 +1897,15 @@ object Infer {
             // The exact matcher is not tried first here, as deriveSubtype
             // does: it solves no variable that occurs under an existential
             // (Type.instantiate), so for a forall over one it finds nothing.
-            for {
+            val specialized = for {
               witnesses <- fa.vars.traverse { case (_, kind) => newMetaType(kind) }
               instance = SubtypeProof.substitute(fa.vars, fa.in, witnesses)
               child <- compare(instance)
             } yield TermJudgment.Specialize(witnesses, instance, child)
+            // Specializing first is wrong for a target with a forall under
+            // its leading exists when the instance names that forall's
+            // skolem, so then deriveSubtype tries the other order too.
+            if (env.forallUnderExists(target)) orElseFirstError(specialized, prove) else specialized
           case _ => prove
         }
       }
@@ -2606,8 +2630,20 @@ object Infer {
                     case None => (l, r) match {
                       // the body can be an alias of an existential, as
                       // Hide is in `forall t. Hide`
+                      // Instantiating fa first lets a witness for ex name
+                      // what fa hides, as c := b needs in
+                      //   forall a. exists b. (b, forall e. e -> e, List[a])
+                      //     <: exists c. forall d. (c, d -> d, List[Int])
+                      // But a forall under ex has to be skolemized before
+                      // fa is instantiated when the instance names its
+                      // skolem, and ex packed before that, as a := t1 needs
+                      // in (#2591)
+                      //   forall a. exists b. (a, h, b)
+                      //     <: exists t5. forall t1. exists t2. (t1, t5, t2)
+                      // So with a forall under ex both orders are tried.
                       case (fa: Type.ForAll, ex: Type.Exists) if env.existsAtRoot(fa.in).nonEmpty =>
-                        specialize(fa, ex)
+                        if (env.forallUnderExists(ex)) orElseFirstError(specialize(fa, ex), pack(l, ex))
+                        else specialize(fa, ex)
                       case (_, ex: Type.Exists) => pack(l, ex)
                       case (fa: Type.ForAll, _) => specialize(fa, r)
                       case (meta: Type.TyMeta, Type.Tau(tau)) if env.isTauThroughAliases(tau) =>

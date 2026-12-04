@@ -532,4 +532,69 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
       )
     }
   }
+
+  // Issue #2591. A let's body is checked against an existential as it is,
+  // and a let-bound name of type `forall t1. exists t2. (t1, h, t2)` was
+  // instantiated before the forall under the target's exists t5 was
+  // skolemized, so t1 couldn't be that skolem. Returning v directly
+  // skolemizes the target first, which is why only lets failed.
+  test("a forall under the target's leading exists is skolemized before a let-bound name is instantiated") {
+    val r = "exists t5. forall t1. exists t2. (t1, t5, t2)"
+    val fn = "exists t5. forall t1. exists t2. (t1, t5) -> t2"
+    accepted(
+      s"""def use(v: $r) -> $r:
+         |  x = v
+         |  x
+         |""".stripMargin
+    )
+    accepted(
+      s"""def use(v: $r) -> $r:
+         |  x: $r = v
+         |  x
+         |""".stripMargin
+    )
+    accepted(
+      s"""def use(v: forall t1. (t1, Int) -> Int) -> $fn:
+         |  x: $fn = v
+         |  x
+         |""".stripMargin
+    )
+    accepted(
+      s"""def use[h](v: forall a. exists b. (a, h, b)) -> $r:
+         |  x = v
+         |  x
+         |""".stripMargin
+    )
+    accepted(
+      s"""def use(v: $r, c: Bool) -> $r:
+         |  x = v
+         |  if c: x
+         |  else: x
+         |""".stripMargin
+    )
+    // The same judgment inside a type argument, where the target's forall is
+    // behind the alias G[b] = forall a. (a -> b, b -> a): Sink is
+    // contravariant, so this needs forall t6, t4. exists t3. (...) to be
+    // a subtype of exists t0. G[t0].
+    accepted(
+      """def use(v: Sink[exists t0. G[t0]]) -> Sink[forall t6, t4. exists t3. (t4 -> t6, t6 -> t4)]:
+        |  v
+        |""".stripMargin
+    )
+    // The order tried first still comes first: c := b needs b opened before
+    // c is packed, and d is not what a is instantiated to.
+    accepted(
+      """def use(v: forall a. exists b. (b, forall e. e -> e, List[a])) -> exists c. forall d. (c, d -> d, List[Int]):
+        |  x = v
+        |  x
+        |""".stripMargin
+    )
+    // and this does not hold, in either order: each a can hide its own b
+    rejected(
+      """def use(v: forall a. exists b. (b, a -> a)) -> exists c. forall d. (c, d -> d):
+        |  x = v
+        |  x
+        |""".stripMargin
+    ): Unit
+  }
 }

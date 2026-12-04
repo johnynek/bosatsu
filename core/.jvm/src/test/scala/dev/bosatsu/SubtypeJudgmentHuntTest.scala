@@ -201,11 +201,9 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
   // incompleteness, which this does not check.
   //
   // The hunt also adds binders nothing uses, which has known exceptions, so
-  // this does not check it. Those change a rejection, never a proof that
-  // replays: a judgment that needs a polytype witness, which only
-  // SubtypeProof.exact chooses (#2586), and an expected type whose prefix
-  // alternates exists, forall and exists, which an unused binder can make
-  // of one that doesn't (#2591).
+  // this does not check it. Each changes a rejection, never a proof that
+  // replays, and needs a polytype witness, which only SubtypeProof.exact
+  // chooses (#2586).
   test("a small hunt finds no unproven acceptance, crash, or dependence on spelling") {
     val report = run(seed = 2567L, count = 40, SubtypeJudgmentGen.Config.default, mutants = true, 20.seconds)
     assertEquals(report.generatorBugs, Nil)
