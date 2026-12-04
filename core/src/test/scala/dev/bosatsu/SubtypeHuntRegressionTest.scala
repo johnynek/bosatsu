@@ -1,6 +1,7 @@
 package dev.bosatsu
 
-import SubtypeJudgmentHunt.{Outcome, check}
+import scala.concurrent.duration._
+import SubtypeJudgmentHunt.{Outcome, check, timed}
 
 /** Programs that SubtypeJudgmentHunt found, minimized. Each is checked the
   * way the hunt checks them: inference, then TypeValidator replays the
@@ -237,6 +238,24 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |    case y: y
         |""".stripMargin
     )
+  }
+
+  // Checking this never ended, on the commit this branch started from too.
+  // The occurs check missed the meta being solved behind a solved
+  // existential meta, which zonk does not look past, and the solution made
+  // a cycle that zonking then followed forever. It holds only with a
+  // polytype witness (t8 := forall x. x), so a rejection is fine; what
+  // matters is that the check ends.
+  test("solving a meta behind an existential meta does not make a cycle") {
+    val src =
+      """def use(v: Poly) -> exists t8. t8 -> Sink[exists t7. Option[t8]]:
+        |  v
+        |""".stripMargin
+    timed(60.seconds)(check(src)) match {
+      case Right(Some(_)) => ()
+      case Right(None)    => fail("type checking did not end within a minute")
+      case Left(err)      => fail(s"type checking crashed: $err")
+    }
   }
 
   // Holds with the witness b := exists a. a, a polytype. Inference only

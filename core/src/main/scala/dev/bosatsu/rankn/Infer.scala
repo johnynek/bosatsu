@@ -2159,8 +2159,11 @@ object Infer {
           Type.Tau
             .zonkMeta(nonMeta)(zonkToLevel(m.level))
             .flatMap { nm2 =>
-              val tvs2 = Type.metaTvs(nm2 :: Nil)
-              if (tvs2(m)) fail(Error.UnexpectedMeta(m, nonMeta, left, right))
+              // The occurs check looks past solved existential metas, which
+              // zonk leaves in place: m behind one would make a cycle, and
+              // zonking a type through it would never end.
+              Type.zonkMeta(nm2)(zonkThroughAll).flatMap { resolved =>
+              if (Type.metaTvs(resolved :: Nil)(m)) fail(Error.UnexpectedMeta(m, nonMeta, left, right))
               else hiddenTypesFrom(m, nm2).flatMap {
                 case Some(hidden) => fail(Error.HiddenTypeCycle(hidden, m, right))
                 case None =>
@@ -2187,6 +2190,7 @@ object Infer {
                         )
                       }
                     }
+              }
               }
             }
       }

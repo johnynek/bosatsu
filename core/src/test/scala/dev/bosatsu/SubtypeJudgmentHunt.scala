@@ -3,7 +3,7 @@ package dev.bosatsu
 import cats.Id
 import cats.data.{Ior, NonEmptyList, Validated}
 import dev.bosatsu.rankn.{ProofSearch, SubtypeJudgmentGen, SubtypeProof, Type, TypeEnv}
-import java.nio.file.{Files, Paths}
+import java.nio.file.{Files, Paths, StandardOpenOption}
 import java.util.concurrent.{Executors, ThreadFactory, TimeoutException}
 import scala.collection.mutable
 import scala.concurrent.{Await, ExecutionContext, Future}
@@ -241,12 +241,17 @@ object SubtypeJudgmentHunt {
     var timeouts = 0
     var i = 0
 
-    def checkTimed(src: String): Outcome =
+    // SUBTYPE_HUNT_LOG names a file each program is appended to before it
+    // is checked, to find one that hangs or uses up memory
+    val log = sys.env.get("SUBTYPE_HUNT_LOG").map(Paths.get(_))
+    def checkTimed(src: String): Outcome = {
+      log.foreach(path => Files.writeString(path, src + "---\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND): Unit)
       timed(limit)(check(src)) match {
         case Right(Some(o)) => o
         case Right(None)    => timeouts += 1; Outcome.TimedOut
         case Left(t)        => Outcome.Crashed(s"${t.getClass.getName}: ${t.getMessage}")
       }
+    }
 
     def runContexts(kind: String, j: Judgment): Unit = {
       lazy val tOnly = typeOnly(j)
@@ -323,6 +328,26 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
       }
     }
     assert(failures.isEmpty, failures.take(10).mkString("\n"))
+  }
+
+  // The laws the hunt checks, on a small fixed sample, so every test run
+  // checks them. A larger hunt (SUBTYPE_HUNT_COUNT) explores further.
+  //
+  // Every generated judgment holds, and these laws need no other ground
+  // truth: an accepted program's proofs replay through normalization, no
+  // check crashes or runs out of time, and renaming bound variables does
+  // not change the outcome. A rejected judgment is incompleteness, which
+  // this does not check.
+  test("a small hunt finds no unproven acceptance, crash, or dependence on names") {
+    val report = run(seed = 2567L, count = 40, SubtypeJudgmentGen.Config.default, mutants = true, 20.seconds)
+    assertEquals(report.generatorBugs, Nil)
+    val bad = report.findings.filter { f =>
+      f.outcome match {
+        case Outcome.Unproven(_) | Outcome.Crashed(_) | Outcome.TimedOut | Outcome.Differs(_) => true
+        case _                                                                               => false
+      }
+    }
+    assert(bad.isEmpty, bad.take(3).map(f => s"${f.outcome.kind}:\n${f.source}\n${f.outcome}").mkString("\n\n"))
   }
 
   test("check the programs in SUBTYPE_HUNT_PROGRAMS") {
