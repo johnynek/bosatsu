@@ -169,14 +169,129 @@ class AlternatingQuantifierTest extends munit.FunSuite {
     )
   }
 
-  // Inference picks a type constructor as the witness of an existential that
-  // nothing constrains. No type has the kind -* -> -* -> *, so there is no
-  // witness, and without type lambdas there is no such type to pick.
-  test("an existential of a kind no type constructor has gets no witness") {
-    rejected(
+  // A witness nothing constrains stays abstract: inference binds it with
+  // `exists` and never looks for a type of its kind in scope. Every kind has
+  // a type, since a struct can be declared with any parameters, and
+  // declaring one changes nothing at run time. So whether such a type is in
+  // scope can't change what checks: each program is checked as it is, and
+  // again with types of the higher kinds declared beside it. Without them
+  // no type in scope has the kind `-* -> -* -> *` or `(* -> *) -> *`, and
+  // the first program was rejected for that.
+  test("an existential nothing constrains needs no type of its kind in scope") {
+    val ofTheKinds =
+      """struct K2[a: -*, b: -*](n: Int)
+        |struct HK[f: * -> *](n: Int)
+        |""".stripMargin
+    val programs = List(
+      // checked directly, where the witness is packed outside the forall
       """def use(v: forall g: -* -> -* -> *, a. g[a, a]) -> exists f: -* -> -* -> *. forall a. f[a, a]:
         |  v
+        |""".stripMargin,
+      // a name of a package type, which is proved a subtype of the target
+      """def use(v: exists x. (x, forall g: -* -> -* -> *, a. g[a, a])) -> exists y, f: -* -> -* -> *. (y, forall a. f[a, a]):
+        |  v
+        |""".stripMargin,
+      """def use(v: exists x. (x, forall g: -* -> -* -> *, a. g[a, a])) -> exists y, f: -* -> -* -> *. (y, forall a. f[a, a]):
+        |  x = v
+        |  x
+        |""".stripMargin,
+      // an annotated let inside a def: the pack is in the let's value
+      """def const1(_: t) -> Int: 1
+        |def use(v: forall g: -* -> -* -> *, a. g[a, a]) -> Int:
+        |  x: exists f: -* -> -* -> *. forall a. f[a, a] = v
+        |  const1(x)
+        |""".stripMargin,
+      // values, with and without a forall under the exists
+      """empty: exists f: (* -> *) -> *. Option[f[Option]] = None
+        |""".stripMargin,
+      """empty: exists f: -* -> -* -> *. forall a. List[f[a, a]] = []
+        |""".stripMargin,
+      // kind * is no special case
+      """def use(v: forall a, b. (a, b)) -> exists c. forall a. (a, c):
+        |  v
         |""".stripMargin
+    )
+    programs.foreach { src =>
+      accepted(src)
+      accepted(ofTheKinds + src)
+    }
+  }
+
+  /** The kinds of the variables of the first `exists` that is directly
+    * around a pack (an Annotation with a proof) in the def `use` of src, or
+    * None if there is no such exists. Fails if an exists is around the whole
+    * def.
+    */
+  private def abstractWitnesses(src: String)(using munit.Location): Option[List[Kind]] =
+    SubtypeJudgmentHunt.infer(SubtypeJudgmentHunt.preamble + src) match {
+      case Left(err) => fail(err)
+      case Right((_, prog)) =>
+        val use = prog.lets
+          .collectFirst { case (Identifier.Name("use"), _, te) => te }
+          .getOrElse(fail("use is not in the program"))
+        use match {
+          case TypedExpr.Generic(quant, _) if quant.existList.nonEmpty =>
+            fail(s"an exists is around the whole def: ${use.reprString}")
+          case _ => ()
+        }
+        TypedExpr
+          .findIn(use) {
+            case TypedExpr.Generic(quant, TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Proved(_))) =>
+              quant.forallList.isEmpty && quant.existList.nonEmpty
+            case _ => false
+          }
+          .collect { case TypedExpr.Generic(quant, _) => quant.existList.map(_._2) }
+    }
+
+  // The witness is bound where it is packed, under the lambda, and not by
+  // the generalization of the whole def: no existential meta of the pack is
+  // left in the term, so nothing checked after the pack can solve one.
+  test("an abstract witness is bound by an exists around its pack") {
+    val k2 = Kind(Kind.Type.contra, Kind.Type.contra)
+    val k1 = Kind(Kind.Type.in)
+    assertEquals(
+      abstractWitnesses(
+        """def use(v: forall g: -* -> -* -> *, a. g[a, a]) -> exists f: -* -> -* -> *. forall a. f[a, a]:
+          |  v
+          |""".stripMargin
+      ),
+      Some(List(k2))
+    )
+    // under the foralls before the exists, which are generalized around it
+    assertEquals(
+      abstractWitnesses(
+        """def use(v: forall b, g: -* -> -* -> *, a. (b, g[a, a])) -> forall b. exists f: -* -> -* -> *. forall a. (b, f[a, a]):
+          |  v
+          |""".stripMargin
+      ),
+      Some(List(k2))
+    )
+    // f is solved to List, and only c stays abstract
+    assertEquals(
+      abstractWitnesses(
+        """def use(v: forall a, b. (List[a], b)) -> exists f: * -> *, c. forall a. (f[a], c):
+          |  v
+          |""".stripMargin
+      ),
+      Some(List(Kind.Type))
+    )
+    // f and g are the one unconstrained h, so one variable is both witnesses
+    assertEquals(
+      abstractWitnesses(
+        """def use(v: forall h: * -> *, a. (h[a], h[a])) -> exists f: * -> *, g: * -> *. forall a. (f[a], g[a]):
+          |  v
+          |""".stripMargin
+      ),
+      Some(List(k1))
+    )
+    // every witness is solved: no exists is added
+    assertEquals(
+      abstractWitnesses(
+        """def use(v: forall a. List[a]) -> exists f: * -> *. forall a. f[a]:
+          |  v
+          |""".stripMargin
+      ),
+      None
     )
   }
 }
