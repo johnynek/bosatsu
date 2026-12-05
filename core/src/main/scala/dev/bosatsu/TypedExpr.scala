@@ -2655,6 +2655,11 @@ object TypedExpr {
   /** quantify every meta variable that is not escaped into the outer
     * environment.
     *
+    * An unsolved existential meta becomes a binder of an existential, which
+    * stands for some type of the meta's kind: the term checks whatever type
+    * it is. `existentialMeta` runs on each such meta first, so a caller can
+    * fail where no type has its kind.
+    *
     * TODO: This can probably be optimized. I think it is currently quadradic in
     * depth of the TypedExpr
     */
@@ -2662,7 +2667,8 @@ object TypedExpr {
       env: Map[(Option[PackageName], Identifier), Type],
       rho: TypedExpr[A],
       readFn: Type.Meta => F[Option[Type.Tau]],
-      writeFn: (Type.Meta, Type.Tau) => F[Unit]
+      writeFn: (Type.Meta, Type.Tau) => F[Unit],
+      existentialMeta: Type.Meta => F[Unit]
   ): F[TypedExpr[A]] = {
 
     val zFn = Type.zonk(SortedSet.empty, readFn, writeFn)
@@ -2683,9 +2689,11 @@ object TypedExpr {
         case Some(metas) =>
           val used: Set[Type.Var.Bound] = rho.allBound
           val aligned = Type.alignBinders(metas, used)
-          val bound = aligned.traverse { case (m, n) =>
-            writeFn(m, Type.Tau.tauVar(n)).as(((n, m.kind), m.existential))
-          }
+          val bound =
+            metas.toList.filter(_.existential).traverse_(existentialMeta) *>
+              aligned.traverse { case (m, n) =>
+                writeFn(m, Type.Tau.tauVar(n)).as(((n, m.kind), m.existential))
+              }
           // we only need to zonk after doing a write:
           // it isnot clear that zonkMeta correctly here because the existentials
           // here have been realized to Type.Var now, and and meta pointing at them should

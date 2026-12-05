@@ -7326,7 +7326,8 @@ def make(y: Int):
                   Map.empty,
                   TypedExpr.Rho.assertRho(expr),
                   (_: Type.Meta) => None,
-                  (_: Type.Meta, _: Type.Tau) => ()
+                  (_: Type.Meta, _: Type.Tau) => (),
+                  (_: Type.Meta) => ()
                 )
               assertEquals(quantified.size, expr.size)
             } catch {
@@ -7592,7 +7593,8 @@ def make(y: Int):
           Map.empty,
           rho,
           readFn,
-          writeFn
+          writeFn,
+          (_: Type.Meta) => State.pure[Map[Type.Meta, Type.Tau], Unit](())
         )
         .runA(Map.empty)
         .value
@@ -7662,7 +7664,8 @@ def make(y: Int):
           Map.empty,
           rho,
           readFn,
-          writeFn
+          writeFn,
+          (_: Type.Meta) => State.pure[Map[Type.Meta, Type.Tau], Unit](())
         )
         .runA(Map.empty)
         .value
@@ -7715,7 +7718,8 @@ def make(y: Int):
           Map.empty,
           rho,
           readFn,
-          writeFn
+          writeFn,
+          (_: Type.Meta) => State.pure[Map[Type.Meta, Type.Tau], Unit](())
         )
         .runA(Map.empty)
         .value

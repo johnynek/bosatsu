@@ -23,6 +23,12 @@ class AlternatingQuantifierTest extends munit.FunSuite {
       case other               => fail(s"expected a type error, got ${other.kind}:\n$other")
     }
 
+  private def rejectedWith(src: String, message: String)(using munit.Location): Unit =
+    check(src) match {
+      case Outcome.Rejected(m) => assert(m.contains(message), m)
+      case other               => fail(s"expected a type error, got ${other.kind}:\n$other")
+    }
+
   private val a = Type.Var.Bound("a")
   private val b = Type.Var.Bound("b")
   private def one(v: Type.Var.Bound) = NonEmptyList.one((v, Kind.Type))
@@ -173,10 +179,50 @@ class AlternatingQuantifierTest extends munit.FunSuite {
   // nothing constrains. No type has the kind -* -> -* -> *, so there is no
   // witness, and without type lambdas there is no such type to pick.
   test("an existential of a kind no type constructor has gets no witness") {
-    rejected(
+    val noType = "no type has the kind -* -> -* -> *"
+    rejectedWith(
       """def use(v: forall g: -* -> -* -> *, a. g[a, a]) -> exists f: -* -> -* -> *. forall a. f[a, a]:
         |  v
+        |""".stripMargin,
+      noType
+    )
+    // A name of a package type is proved a subtype of the target, and the
+    // proof left f's witness unsolved. Generalizing the definition then bound
+    // it as `exists b: -* -> -* -> *` around the whole def, which no type
+    // can be, and TypeValidator took b for a type in scope.
+    rejectedWith(
+      """def use(v: exists x. (x, forall g: -* -> -* -> *, a. g[a, a])) -> exists y, f: -* -> -* -> *. (y, forall a. f[a, a]):
+        |  v
+        |""".stripMargin,
+      noType
+    )
+    rejectedWith(
+      """def use(v: exists x. (x, forall g: -* -> -* -> *, a. g[a, a])) -> exists y, f: -* -> -* -> *. (y, forall a. f[a, a]):
+        |  x = v
+        |  x
+        |""".stripMargin,
+      noType
+    )
+    // A hidden type of such a kind that a value has needs no other witness:
+    // the pattern opens f, and generalizing binds it with an exists around
+    // the def, whether or not it leaves the match.
+    val hasHidden =
+      """enum E:
+        |  Mk[f: -* -> -* -> *](get: f[Int, Int], put: f[Int, Int] -> Int)
         |""".stripMargin
+    accepted(
+      hasHidden +
+        """def use(e: E) -> Int:
+          |  match e:
+          |    case Mk(a, b): b(a)
+          |""".stripMargin
+    )
+    accepted(
+      hasHidden +
+        """def use(e: E) -> exists g: -* -> -* -> *. (g[Int, Int], g[Int, Int] -> Int):
+          |  match e:
+          |    case Mk(a, b): (a, b)
+          |""".stripMargin
     )
   }
 }

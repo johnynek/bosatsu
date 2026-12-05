@@ -41,6 +41,27 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     }
   }
 
+  // `exists b: k. T` hides some type of kind k, which no part of the tree
+  // names, so one has to exist. Nothing is a type of a kind no constructor
+  // has, and Bosatsu has no type lambdas to make one.
+  test("an existential binder needs a kind some type has") {
+    val b = Type.Var.Bound("b")
+    def hiding(kind: Kind): TypedExpr[Unit] =
+      TypedExpr.Generic(
+        TypedExpr.Quantification.Exists(NonEmptyList.one(b -> kind)),
+        TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
+      )
+    // Unit is of kind Type, and List of +* -> *
+    List(Kind.Type, Kind(Kind.Type.co)).foreach { kind =>
+      val res = TestUtils.validateTypes(hiding(kind), Map.empty, TypeEnv.empty)
+      assert(res.isValid, renderErrors(res))
+    }
+    val noType = Kind(Kind.Type.contra, Kind.Type.contra)
+    val res = TestUtils.validateTypes(hiding(noType), Map.empty, TypeEnv.empty)
+    assert(res.isInvalid, "an existential binder of a kind no type has was accepted")
+    assert(renderErrors(res).contains("no type has the kind"), renderErrors(res))
+  }
+
   test("two packages cannot use the same opened witness") {
     val x = Identifier.Name("x")
     val y = Identifier.Name("y")

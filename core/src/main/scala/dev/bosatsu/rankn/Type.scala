@@ -2269,6 +2269,24 @@ object Type {
     quantifyPrefix(usedBlocks(blocks, free), body)
   }
 
+  /** A closed type of kind `kind` made from the type constructors
+    * `constructors`, which should not include aliases (an alias is no type
+    * until it is applied): Unit for kind Type, and otherwise the least
+    * constructor whose kind fits (Kind.leftSubsumesRight). None when no
+    * constructor fits. This doesn't apply a constructor to some of its
+    * arguments, so it can miss a type of the kind; callers that need one
+    * then reject what they could have accepted, which is safe.
+    */
+  def closedOfKind(kind: Kind, constructors: Iterator[(Const.Defined, Kind)]): Option[Tau] =
+    kind match {
+      case Kind.Type => Some(Tau(UnitType))
+      case _ =>
+        constructors
+          .collect { case (d, k) if Kind.leftSubsumesRight(kind, k) => d }
+          .minByOption(d => d: Const)
+          .map(d => Tau(TyConst(d)))
+    }
+
   /** t without the binders of its prefix that its body does not use, which
     * is the same type, or None when every binder is used. Unlike normalize,
     * this renames nothing. An unused binder can split a block in two:

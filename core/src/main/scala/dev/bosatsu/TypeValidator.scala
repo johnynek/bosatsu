@@ -173,9 +173,26 @@ object TypeValidator {
       at: TypeValidation.Path
   )
 
+  /** A type variable an enclosing Generic binds with `exists`. `used` once a
+    * match supplies it the hidden type that leaves the match, which only one
+    * match on a path can do. `witnessed` once a pattern names a hidden type
+    * with it, whether or not that type leaves the match: the binder then
+    * stands for the hidden type of a value.
+    */
   private final class PackingSlot {
     var used = false
+    var witnessed = false
   }
+
+  /** True if some closed type has kind `kind` (Type.closedOfKind), from the
+    * type constructors of `env`, as Infer requires of an existential binder
+    * no value witnesses.
+    */
+  private def hasTypeOfKind(kind: Kind, env: TypeEnv[Kind.Arg]): Boolean =
+    // most binders have kind Type, which Unit has, so don't list the
+    // constructors for them
+    kind == Kind.Type ||
+      Type.closedOfKind(kind, (Type.builtInKinds ++ DefinedType.toKindMap(env.allDefinedTypes)).iterator).nonEmpty
   private type Packable = Map[Type.Var.Bound, PackingSlot]
 
   /** The types of the names `pat` binds when it matches a `scrutineeType`.
@@ -212,6 +229,7 @@ object TypeValidator {
       boundKinds: Map[Type.Var.Bound, Kind],
       namesInUse: => Set[Type.Var.Bound],
       escaping: => Packable,
+      slots: => Packable,
       knownSlots: => Map[Type.Var.Bound, Type.Var.Bound],
       path: TypeValidation.Path
   )(using checker: SubtypeProof.Checker, search: ProofSearch, required: Evidence): TypeValidation[(Map[Identifier.Bindable, Type], Map[Type.Var.Bound, Kind])] = {
@@ -473,13 +491,16 @@ object TypeValidator {
           }) typeValidationPass
           else if (namesTaken(name))
             typeValidationFail(u.at, s"pattern names a hidden type with ${name.name}, which already names a type here")
-          else escaping.get(name) match {
-            case Some(slot) if slot.used =>
-              typeValidationFail(u.at, s"another match already supplied the hidden type ${name.name}")
-            case Some(slot) =>
-              slot.used = true
-              typeValidationPass
-            case None => typeValidationPass
+          else {
+            slots.get(name).foreach(_.witnessed = true)
+            escaping.get(name) match {
+              case Some(slot) if slot.used =>
+                typeValidationFail(u.at, s"another match already supplied the hidden type ${name.name}")
+              case Some(slot) =>
+                slot.used = true
+                typeValidationPass
+              case None => typeValidationPass
+            }
           }
       }
 
@@ -575,6 +596,7 @@ object TypeValidator {
             (TypedExpr.substituteTypeVar(in, rename), fresh)
           } else (in, quant.vars)
         val (foralls, existentials) = vars.toList.splitAt(quant.forallList.size)
+        val slots = existentials.map { case (b, k) => (b, k, new PackingSlot) }
         val expected =
           Type.quantify(quant.forallList, quant.existList, in.getType)
         val quantCheck =
@@ -584,6 +606,19 @@ object TypeValidator {
               path,
               s"generic quantification type mismatch: expected ${expected.show}, got ${te.getType.show}"
             )
+        // An existential binder that no pattern in the body names a hidden
+        // type with is witnessed by no value: the body checks whatever type
+        // it is, as for an unsolved meta inference generalized. So some
+        // closed type of its kind has to exist.
+        def witnessed: TypeValidation[Unit] =
+          slots.traverse_ { case (b, kind, slot) =>
+            if (slot.witnessed || hasTypeOfKind(kind, env)) typeValidationPass
+            else
+              typeValidationFail(
+                path,
+                s"no type has the kind ${Kind.toDoc(kind).render(80)}, so nothing can be the type ${b.name} that this existential hides"
+              )
+          }
         validateTypeConnectionsStep(
           body,
           locals,
@@ -591,10 +626,10 @@ object TypeValidator {
           env,
           loopStack,
           packable -- foralls.iterator.map(_._1) ++
-            existentials.iterator.map { case (b, _) => b -> new PackingSlot },
+            slots.iterator.map { case (b, _, slot) => b -> slot },
           boundKinds ++ vars.iterator,
           path / "generic"
-        ).map(quantCheck *> _)
+        ).map(res => quantCheck *> res *> witnessed)
 
       case TypedExpr.Annotation(term, tpe, evidence) =>
         // A recorded proof is replayed as it is. Where none is recorded and
@@ -843,7 +878,7 @@ object TypeValidator {
               branch.pattern,
               env,
               boundKinds,
-              namesInUse, escaping, subjectSlots,
+              namesInUse, escaping, branchSlots, subjectSlots,
               branchPath
             )
 
@@ -875,7 +910,7 @@ object TypeValidator {
                     val matched = patternBindingTypes(
                       subject.getType, pattern, env, branchKinds,
                       namesInUse ++ Type.freeBoundTyVars(outerScope.valuesIterator.toList),
-                      escaping, knownSlots(subject, outerScope), at / "pattern"
+                      escaping, branchSlots, knownSlots(subject, outerScope), at / "pattern"
                     )
                     whenValid(matched) { case (guardBindings, guardKinds) =>
                       val inner = outerScope ++ guardBindings
@@ -888,7 +923,10 @@ object TypeValidator {
               branchCheck.map(branchResultTypeCheck *> _)
             }
             checked.map { result =>
-              available.foreach { b => if (branchSlots(b).used) packable(b).used = true }
+              available.foreach { b =>
+                if (branchSlots(b).used) packable(b).used = true
+                if (branchSlots(b).witnessed) packable(b).witnessed = true
+              }
               result
             }
           }

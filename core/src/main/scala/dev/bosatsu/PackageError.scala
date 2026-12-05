@@ -1504,6 +1504,16 @@ object PackageError {
               Some(region)
             )
 
+          case Infer.Error.NoTypeOfKind(kind, region) =>
+            val context = contextDoc(region)
+
+            (
+              Doc.text("no type has the kind ") + Kind.toDoc(kind) +
+                Doc.text(", so nothing can be the hidden type of the existential checked here.") +
+                Doc.hardLine + context,
+              Some(region)
+            )
+
           case Infer.Error.UnexpectedBound(bound, _, reg, _) =>
             val tyvar = Type.TyVar(bound)
             val tmap = showTypes(pack, tyvar :: Nil, localTypeNames)

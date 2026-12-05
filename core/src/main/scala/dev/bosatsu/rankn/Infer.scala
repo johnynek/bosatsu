@@ -774,6 +774,12 @@ object Infer {
     case class ArityTooLarge(arity: Int, maxArity: Int, region: Region)
         extends TypeError
 
+    /** An existential's hidden type that the term left unconstrained would be
+      * generalized to a binder standing for some type of `kind`, but no type
+      * has that kind, so the existential has no witness.
+      */
+    case class NoTypeOfKind(kind: Kind, region: Region) extends TypeError
+
     case class ContextualTypeError(
         site: MismatchSite,
         direction: Direction,
@@ -5687,15 +5693,42 @@ object Infer {
       } yield q
     }
 
-    def quantify[A](
+    def quantify[A: HasRegion](
         env: Infer[Map[Name, Type]],
         term: TypedExpr[A]
     ): Infer[TypedExpr[A]] =
       for {
         e <- env
         zonked <- zonkTypedExpr(term)
-        q <- TypedExpr.quantify(e, zonked, readMeta, writeMeta)
+        q <- TypedExpr.quantify(e, zonked, readMeta, writeMeta,
+          m => requireTypeOfKind(m :: Nil, HasRegion.region(zonked)))
       } yield q
+
+    /** Fail unless each of these existential metas is solved or has a kind
+      * some type has. Generalizing leaves an unsolved existential meta as an
+      * existential binder: the term checks whatever type it is, so it stands
+      * for some type of its kind, and with no type of that kind there is no
+      * witness for it. packBeforeMovingForalls picks one where it can.
+      */
+    private def requireTypeOfKind(metas: List[Type.Meta], region: Region): Infer[Unit] =
+      metas.traverse_ { m =>
+        readMeta(m).flatMap {
+          case Some(_) => unit
+          case None =>
+            closedOfKind(m.kind).flatMap {
+              case Some(_) => unit
+              case None    => fail(Error.NoTypeOfKind(m.kind, region))
+            }
+        }
+      }
+
+    /** A closed type of kind `kind` (Type.closedOfKind), from the type
+      * constructors in scope.
+      */
+    private def closedOfKind(kind: Kind): Infer[Option[Type.Tau]] =
+      GetEnv.map { env =>
+        Type.closedOfKind(kind, env.variances.iterator.filterNot { case (d, _) => env.aliases.contains(d) })
+      }
 
     // allocate this once and reuse. Callers only look for metas and free type
     // variables in these types, so closed types are left out (see Env.openVars).
@@ -6032,17 +6065,6 @@ object Infer {
       // constructor (not an alias, which is no type until applied) whose
       // kind fits, so the pack keeps its order: falling back to generalizing
       // every skolem at the root would give the weaker type.
-      def closedOfKind(kind: Kind): Infer[Option[Type.Tau]] =
-        kind match {
-          case Kind.Type => pure(Some(Type.Tau(Type.UnitType)))
-          case _ =>
-            GetEnv.map { env =>
-              env.variances.iterator
-                .collect { case (d, k) if !env.aliases.contains(d) && Kind.leftSubsumesRight(kind, k) => d }
-                .minByOption(d => d: Type.Const)
-                .map(d => Type.Tau(Type.TyConst(d)))
-            }
-        }
       def witness(m: Type.TyMeta): Infer[Option[Type.Tau]] =
         zonkThroughAll(m.toMeta).flatMap {
           case None =>
@@ -6137,7 +6159,9 @@ object Infer {
                 // quantifyMetas binds the metas, so it runs in their scope
                 qte <- packed match {
                   case Some(pack) => pure(Right(pack))
-                  case None       => quantifyMetas(metas, rho)(zte).map(Left(_))
+                  case None =>
+                    requireTypeOfKind(metas.map(_.toMeta).filter(_.existential), regionT) *>
+                      quantifyMetas(metas, rho)(zte).map(Left(_))
                 }
               } yield qte
 
