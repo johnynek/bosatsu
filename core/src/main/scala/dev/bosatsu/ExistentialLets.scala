@@ -7,13 +7,12 @@ import dev.bosatsu.rankn.Type
 
 /** A value of type `exists a. P[a]` is called an existential package. It
   * contains a value of `P[a]` for some hidden choice of `a`. Opening the
-  * package means giving that choice a fresh rigid name `s` and using the
-  * value at type `P[s]` within a scope. Two uses of one let-bound value
-  * share its `s`. Two values of the same existential type can hide different
-  * types.
+  * package means giving that choice a fresh rigid name `s` and using the value
+  * at type `P[s]` within a scope. Two uses of one let-bound value share its
+  * `s`. Two values of the same existential type can hide different types.
   *
-  * Place the scopes needed by Infer in the typed tree. A nonrecursive Let
-  * binds the value once and a Generic in its body binds the hidden names.
+  * Place the scopes needed by Infer in the typed tree. A nonrecursive Let binds
+  * the value once and a Generic in its body binds the hidden names.
   */
 private[bosatsu] object ExistentialLets {
   import TypedExpr._
@@ -30,18 +29,25 @@ private[bosatsu] object ExistentialLets {
       Locals(types.updated(name, tpe), packages - name)
     def ++(bindings: Iterable[(Identifier.Bindable, Type)]): Locals =
       Locals(types ++ bindings, packages -- bindings.iterator.map(_._1))
-    def open(name: Identifier.Bindable, tpe: Type, packed: Type, slots: List[(Bound, Kind)]): Locals =
-      Locals(types.updated(name, tpe), packages.updated(name, PackageBinding(packed, slots)))
+    def open(
+        name: Identifier.Bindable,
+        tpe: Type,
+        packed: Type,
+        slots: List[(Bound, Kind)]
+    ): Locals =
+      Locals(
+        types.updated(name, tpe),
+        packages.updated(name, PackageBinding(packed, slots))
+      )
   }
 
-  /** The existential a let of a value of type `t` opens, if it opens one.
-    * It is the normal form of `t` with the alias at its head expanded, so
-    * its binders are in a canonical order: the let's Generic names the
-    * hidden types in that order. A rewrite can respell the value's type,
-    * say from a Generic, whose type is normalized, to an Annotation of the
-    * type as written, and the two can list the same binders in different
-    * orders. Pairing names with the binders as written would then give a
-    * hidden type the name of another.
+  /** The existential a let of a value of type `t` opens, if it opens one. It is
+    * the normal form of `t` with the alias at its head expanded, so its binders
+    * are in a canonical order: the let's Generic names the hidden types in that
+    * order. A rewrite can respell the value's type, say from a Generic, whose
+    * type is normalized, to an Annotation of the type as written, and the two
+    * can list the same binders in different orders. Pairing names with the
+    * binders as written would then give a hidden type the name of another.
     */
   def opening(t: Type, expand: Type => Type): Option[Type.Exists] =
     expand(t) match {
@@ -57,12 +63,18 @@ private[bosatsu] object ExistentialLets {
   /** Give the leading existential slots of `source`, an existential from
     * [[opening]], their names in the continuation.
     */
-  def payload(source: Type.Exists, names: NonEmptyList[(Bound, Kind)]): Option[Type] = {
+  def payload(
+      source: Type.Exists,
+      names: NonEmptyList[(Bound, Kind)]
+  ): Option[Type] = {
     val (opened, rest) = source.vars.toList.splitAt(names.length)
     Option.when(opened.map(_._2) == names.toList.map(_._2)) {
-      val subst = opened.iterator.zip(names.iterator).map {
-        case ((old, _), (fresh, _)) => (old: Type.Var) -> Type.TyVar(fresh)
-      }.toMap
+      val subst = opened.iterator
+        .zip(names.iterator)
+        .map { case ((old, _), (fresh, _)) =>
+          (old: Type.Var) -> Type.TyVar(fresh)
+        }
+        .toMap
       Type.substituteVar(Type.exists(rest, source.in), subst)
     }
   }
@@ -70,14 +82,19 @@ private[bosatsu] object ExistentialLets {
   // A value coercion can build its own let before its consumer is known.
   // The reference has the payload type that was checked by Infer.
   private object Payload {
-    def unapply[A](expr: TypedExpr[A]): Option[(TypedExpr[A], Type)] = expr match {
-      case Let(x, rhs, Local(y, tpe, _), RecursionKind.NonRecursive, _)
-          if x == y && !rhs.getType.sameAs(tpe) => Some((rhs, tpe))
-      case _ => None
-    }
+    def unapply[A](expr: TypedExpr[A]): Option[(TypedExpr[A], Type)] =
+      expr match {
+        case Let(x, rhs, Local(y, tpe, _), RecursionKind.NonRecursive, _)
+            if x == y && !rhs.getType.sameAs(tpe) =>
+          Some((rhs, tpe))
+        case _ => None
+      }
   }
 
-  def scope[A](expr: TypedExpr[A], expand: Type => Type): Either[(TypedExpr[A], Type), TypedExpr[A]] = {
+  def scope[A](
+      expr: TypedExpr[A],
+      expand: Type => Type
+  ): Either[(TypedExpr[A], Type), TypedExpr[A]] = {
     def unscoped(e: TypedExpr[A]): Boolean =
       Payload.unapply(e).exists { case (rhs, _) =>
         expand(rhs.getType) match {
@@ -88,11 +105,15 @@ private[bosatsu] object ExistentialLets {
 
     if (!TypedExpr.existsIn(expr)(unscoped)) Right(expr)
     else {
-      val terms = Identifier.Bindable.freshSyntheticIterator(TypedExpr.allVarsSet(expr :: Nil))
+      val terms = Identifier.Bindable.freshSyntheticIterator(
+        TypedExpr.allVarsSet(expr :: Nil)
+      )
       val avoid = expr.allBound
-      val types = Iterator.from(0).map(i => Bound(s"$$opened$i")).filterNot(avoid)
+      val types =
+        Iterator.from(0).map(i => Bound(s"$$opened$i")).filterNot(avoid)
       val result = expr.traverseUp[Id] {
-        case g @ Generic(q, in) if q.existList.nonEmpty && TypedExpr.existsIn(in)(unscoped) =>
+        case g @ Generic(q, in)
+            if q.existList.nonEmpty && TypedExpr.existsIn(in)(unscoped) =>
           scopeGeneric(g, expand, terms, types).getOrElse(g)
         case other => other
       }
@@ -113,13 +134,19 @@ private[bosatsu] object ExistentialLets {
 
     // Move each binder from the generalization site to the let that owns it.
     // Freshen once before moving, so a let can safely nest under other Generics.
-    val names = generic.quant.existList.map { case (old, k) => (old, types.next(), k) }
-    val renaming = names.iterator.map { case (a, b, _) => (a: Type.Var) -> Type.TyVar(b) }.toMap
+    val names = generic.quant.existList.map { case (old, k) =>
+      (old, types.next(), k)
+    }
+    val renaming = names.iterator.map { case (a, b, _) =>
+      (a: Type.Var) -> Type.TyVar(b)
+    }.toMap
     val available = names.iterator.map { case (_, b, k) => b -> k }.toMap
     var claimed = Set.empty[Bound]
 
     def mentions(expr: Expr, vars: Set[Bound]): Boolean =
-      vars.nonEmpty && expr.freeTyVars.collect { case b: Bound => b }.exists(vars)
+      vars.nonEmpty && expr.freeTyVars
+        .collect { case b: Bound => b }
+        .exists(vars)
 
     // Opening only renames variables. Their first occurrences in the two
     // bodies give the correspondence; verify the substitution before use.
@@ -133,11 +160,20 @@ private[bosatsu] object ExistentialLets {
         val outside = Type.freeBoundTyVars(rhs.getType :: Nil).toSet
         val hidden = Type.freeBoundTyVars(opened :: Nil).filterNot(outside)
         val rename = original.zip(hidden).toMap
-        val subst = rename.iterator.map { case (a, b) => (a: Type.Var) -> Type.TyVar(b) }.toMap
-        if (original.size != hidden.size || !Type.substituteVar(body, subst).sameAs(opened)) None
-        else bs.traverse { case (b, k) =>
-          rename.get(b).flatMap(v => Option.when(available.get(v).contains(k))((v, k)))
-        }.map(Quantification.Exists(_))
+        val subst = rename.iterator.map { case (a, b) =>
+          (a: Type.Var) -> Type.TyVar(b)
+        }.toMap
+        if (
+          original.size != hidden.size || !Type
+            .substituteVar(body, subst)
+            .sameAs(opened)
+        ) None
+        else
+          bs.traverse { case (b, k) =>
+            rename
+              .get(b)
+              .flatMap(v => Option.when(available.get(v).contains(k))((v, k)))
+          }.map(Quantification.Exists(_))
       }
 
     // A let moved out to where its scope begins: an opened package, which
@@ -157,7 +193,9 @@ private[bosatsu] object ExistentialLets {
     }
 
     def introduced(bindings: List[Binding]): Set[Bound] =
-      bindings.iterator.flatMap(_.quant.iterator.flatMap(_.vars.iterator.map(_._1))).toSet
+      bindings.iterator
+        .flatMap(_.quant.iterator.flatMap(_.vars.iterator.map(_._1)))
+        .toSet
 
     def close(p: Plan[Expr]): F[Expr] = {
       // A package cannot depend on itself or a package evaluated later.
@@ -181,18 +219,30 @@ private[bosatsu] object ExistentialLets {
         save(inner, later).map(_.map(Annotation(_, target, ev)))
       case _ if !mentions(e, later) =>
         val name = terms.next()
-        pure(Plan(Local(name, e.getType, e.tag), Binding(name, e, None, RecursionKind.NonRecursive) :: Nil))
+        pure(
+          Plan(
+            Local(name, e.getType, e.tag),
+            Binding(name, e, None, RecursionKind.NonRecursive) :: Nil
+          )
+        )
       case _ => accept(None)
     }
 
     def operands(es: NonEmptyList[Expr]): F[Plan[NonEmptyList[Expr]]] =
       es.traverse(visit).flatMap { evaluated =>
-        evaluated.toList.reverse.foldM(Plan(List.empty[Expr], Nil)) { (tail, head) =>
-          val stored =
-            if (tail.bindings.isEmpty) pure(Plan(head.value, Nil))
-            else save(head.value, introduced(tail.bindings))
-          stored.map(p => Plan(p.value :: tail.value, head.bindings ::: p.bindings ::: tail.bindings))
-        }.map(_.map(NonEmptyList.fromListUnsafe))
+        evaluated.toList.reverse
+          .foldM(Plan(List.empty[Expr], Nil)) { (tail, head) =>
+            val stored =
+              if (tail.bindings.isEmpty) pure(Plan(head.value, Nil))
+              else save(head.value, introduced(tail.bindings))
+            stored.map(p =>
+              Plan(
+                p.value :: tail.value,
+                head.bindings ::: p.bindings ::: tail.bindings
+              )
+            )
+          }
+          .map(_.map(NonEmptyList.fromListUnsafe))
       }
 
     def visit(e: Expr): F[Plan[Expr]] = OptionT(Eval.defer((e match {
@@ -205,17 +255,27 @@ private[bosatsu] object ExistentialLets {
               claimed ++= bs
               visit(source).map { p =>
                 val name = terms.next()
-                Plan(Local(name, opened, e.tag), p.bindings :+ Binding(name, p.value, Some(q), RecursionKind.NonRecursive))
+                Plan(
+                  Local(name, opened, e.tag),
+                  p.bindings :+ Binding(
+                    name,
+                    p.value,
+                    Some(q),
+                    RecursionKind.NonRecursive
+                  )
+                )
               }
             }
           case None => pure(Plan(e, Nil))
         }
-      case Annotation(of, tpe, ev) => visit(of).map(_.map(Annotation(_, tpe, ev)))
+      case Annotation(of, tpe, ev) =>
+        visit(of).map(_.map(Annotation(_, tpe, ev)))
       case App(fn, args, tpe, tag) =>
         operands(NonEmptyList(fn, args.toList)).map(_.map { all =>
           App(all.head, NonEmptyList.fromListUnsafe(all.tail), tpe, tag)
         })
-      case let @ Let(x, rhs, Generic(q, in), RecursionKind.NonRecursive, tag) if bindsExistential(let) =>
+      case let @ Let(x, rhs, Generic(q, in), RecursionKind.NonRecursive, tag)
+          if bindsExistential(let) =>
         // The Generic is the continuation of this package. Keep the pair
         // together when the source let contains another implicit unpack.
         (visit(rhs), region(in)).mapN { (p, b) =>
@@ -241,11 +301,23 @@ private[bosatsu] object ExistentialLets {
             // (ShadowedBindingTypeCheck), and it would not be reported for
             // a let that had only a compiler's name.
             val name = terms.next()
-            val rename = Map[Identifier.Bindable, TypedExpr.Substitution[A]](x -> name)
-            val moved = r.bindings.map(b => b.copy(rhs = TypedExpr.substituteAll(rename, b.rhs)))
+            val rename =
+              Map[Identifier.Bindable, TypedExpr.Substitution[A]](x -> name)
+            val moved = r.bindings.map(b =>
+              b.copy(rhs = TypedExpr.substituteAll(rename, b.rhs))
+            )
             val defined = TypedExpr.substituteAll(rename, l.value)
-            val here = Let(x, Local(name, defined.getType, tag), r.value, RecursionKind.NonRecursive, tag)
-            Plan(here, l.bindings ::: Binding(name, defined, None, rec) :: moved)
+            val here = Let(
+              x,
+              Local(name, defined.getType, tag),
+              r.value,
+              RecursionKind.NonRecursive,
+              tag
+            )
+            Plan(
+              here,
+              l.bindings ::: Binding(name, defined, None, rec) :: moved
+            )
           }
         }
       case Generic(q, in) =>
@@ -261,29 +333,39 @@ private[bosatsu] object ExistentialLets {
           val (outer, inner) = p.bindings.span(b => !mentions(b.rhs, bound))
           if (inner.isEmpty) pure(p.map(Generic(q, _)))
           else
-            close(Plan(p.value, inner)).filter(_.getType.sameAs(in.getType))
+            close(Plan(p.value, inner))
+              .filter(_.getType.sameAs(in.getType))
               .map(body => Plan(Generic(q, body), outer))
         }
       case AnnotatedLambda(args, in, tag) =>
         region(in).map(body => Plan(AnnotatedLambda(args, body, tag), Nil))
       case m @ Match(arg, branches, tag) =>
-        (visit(arg), branches.traverse { b =>
-          (b.traverseGuardNodeExpr(region), region(b.expr)).mapN((g, in) =>
-            b.copyNode(b.pattern, g, in)(using b.patternRegion))
-        }).mapN((p, bs) => p.map(Match(m.matchKind, _, bs, tag)))
+        (
+          visit(arg),
+          branches.traverse { b =>
+            (b.traverseGuardNodeExpr(region), region(b.expr)).mapN((g, in) =>
+              b.copyNode(b.pattern, g, in)(using b.patternRegion)
+            )
+          }
+        ).mapN((p, bs) => p.map(Match(m.matchKind, _, bs, tag)))
       // A name or a literal has nothing in it to scope. Inference builds no
       // Loop or Recur (loops are lowered later), so none reaches this pass.
       // One that did would stay as it is, and an opening inside it would be
       // reported as unscoped.
-      case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) | Loop(_, _, _) | Recur(_, _, _) =>
+      case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) |
+          Loop(_, _, _) | Recur(_, _, _) =>
         pure(Plan(e, Nil))
     }).value))
 
     val body = TypedExpr.substituteTypeVar(generic.in, renaming)
     visit(body).flatMap(close).value.value.flatMap { scoped =>
       val remaining = names.collect { case (_, b, k) if !claimed(b) => (b, k) }
-      val result = TypedExpr.quantVars(generic.quant.forallList, remaining, scoped)
-      Option.when(claimed.nonEmpty && !mentions(scoped, claimed) && result.getType.sameAs(generic.getType))(result)
+      val result =
+        TypedExpr.quantVars(generic.quant.forallList, remaining, scoped)
+      Option.when(
+        claimed.nonEmpty && !mentions(scoped, claimed) && result.getType
+          .sameAs(generic.getType)
+      )(result)
     }
   }
 }

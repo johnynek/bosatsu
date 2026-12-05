@@ -1,15 +1,23 @@
 package dev.bosatsu.rankn
 
 import cats.Id
-import dev.bosatsu.{Kind, Parser, Platform, SubtypeJudgmentHunt, TestUtils, TypeRef, TypeRefConverter, Variance}
+import dev.bosatsu.{
+  Kind,
+  Parser,
+  Platform,
+  SubtypeJudgmentHunt,
+  TestUtils,
+  TypeRef,
+  TypeRefConverter,
+  Variance
+}
 import org.scalacheck.Prop.forAllNoShrink
 import org.scalacheck.Test
 import scala.concurrent.duration.{Duration, DurationInt}
 import scala.util.Random
 
-/** FullTypeGen makes well-kinded types, the structs it declares have the
-  * kinds it says, and the shapes SubtypeJudgmentGen.genType cannot make do
-  * occur.
+/** FullTypeGen makes well-kinded types, the structs it declares have the kinds
+  * it says, and the shapes SubtypeJudgmentGen.genType cannot make do occur.
   */
 class FullTypeGenTest extends munit.ScalaCheckSuite {
   import FullTypeGenTest._
@@ -19,7 +27,9 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
   // gives it (see SubtypeJudgmentHunt.genSeed). Scala.js runs these many
   // times slower.
   override def scalaCheckTestParameters: Test.Parameters =
-    super.scalaCheckTestParameters.withMinSuccessfulTests(if (Platform.isScalaJvm) 4 else 1)
+    super.scalaCheckTestParameters.withMinSuccessfulTests(
+      if (Platform.isScalaJvm) 4 else 1
+    )
 
   override val munitTimeout: Duration = 5.minutes
 
@@ -32,7 +42,15 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
 
   private def generator(seed: Long): (Random, FullTypeGen) = {
     val rnd = new Random(seed)
-    (rnd, new FullTypeGen(rnd, SubtypeJudgmentHunt.constructors, TestUtils.testPackage, FullTypeGen.Config.default))
+    (
+      rnd,
+      new FullTypeGen(
+        rnd,
+        SubtypeJudgmentHunt.constructors,
+        TestUtils.testPackage,
+        FullTypeGen.Config.default
+      )
+    )
   }
 
   /** One sample: a scope, a kind, and a type of that kind over the scope. */
@@ -56,8 +74,14 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
         val k = gen.genKind()
         val sub = gen.genSubKind(k)
         val sup = gen.genSuperKind(k)
-        assert(Kind.leftSubsumesRight(k, sub), s"${show(sub)} does not fit where ${show(k)} is expected")
-        assert(Kind.leftSubsumesRight(sup, k), s"${show(k)} does not fit where ${show(sup)} is expected")
+        assert(
+          Kind.leftSubsumesRight(k, sub),
+          s"${show(sub)} does not fit where ${show(k)} is expected"
+        )
+        assert(
+          Kind.leftSubsumesRight(sup, k),
+          s"${show(k)} does not fit where ${show(sup)} is expected"
+        )
       }
     }
   }
@@ -71,15 +95,26 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
         // type with (Type.kindOf, Infer.Env.getKindOpt)
         kindOf(cons, s.scope.toMap)(s.tpe) match {
           case Right(k) =>
-            assert(Kind.leftSubsumesRight(s.kind, k), s"seed $seed: ${show(s.tpe)} has kind ${show(k)}, not ${show(s.kind)}")
+            assert(
+              Kind.leftSubsumesRight(s.kind, k),
+              s"seed $seed: ${show(s.tpe)} has kind ${show(k)}, not ${show(s.kind)}"
+            )
             if (s.kind.isType) assertEquals(k, Kind.Type, show(s.tpe))
-          case Left(err) => fail(s"seed $seed: ${show(s.tpe)} is not well kinded: $err")
+          case Left(err) =>
+            fail(s"seed $seed: ${show(s.tpe)} is not well kinded: $err")
         }
         // foldKinds takes the kind of a quantifier from its body, so check
         // here that the body has kind `*`, and that no name is bound twice
         val binders = checkQuantifiers(s.tpe, cons, s.scope.toMap)
-        assertEquals(binders.distinct.length, binders.length, s"a name is bound twice in ${show(s.tpe)}")
-        assert(!binders.exists(s.scope.toMap.contains), s"a binder shadows the scope in ${show(s.tpe)}")
+        assertEquals(
+          binders.distinct.length,
+          binders.length,
+          s"a name is bound twice in ${show(s.tpe)}"
+        )
+        assert(
+          !binders.exists(s.scope.toMap.contains),
+          s"a binder shadows the scope in ${show(s.tpe)}"
+        )
       }
     }
   }
@@ -88,8 +123,11 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
     forAllNoShrink(genSeed) { seed =>
       val (gen, _) = samples(seed)
       assert(gen.declared.nonEmpty)
-      SubtypeJudgmentHunt.infer(SubtypeJudgmentHunt.preamble + gen.preamble) match {
-        case Left(err) => fail(s"seed $seed: the declared structs do not type check: $err")
+      SubtypeJudgmentHunt.infer(
+        SubtypeJudgmentHunt.preamble + gen.preamble
+      ) match {
+        case Left(err) =>
+          fail(s"seed $seed: the declared structs do not type check: $err")
         case Right((env, _)) =>
           val kinds = env.toKindMap
           gen.declared.foreach { d =>
@@ -103,15 +141,25 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
   property("a generated type is printed and parsed back as the same type") {
     forAllNoShrink(genSeed) { seed =>
       val (gen, all) = samples(seed)
-      val byName = gen.constructors.iterator.map(c => (c.tpe.tpe.toDefined.name.asString, c.tpe.tpe)).toMap
+      val byName = gen.constructors.iterator
+        .map(c => (c.tpe.tpe.toDefined.name.asString, c.tpe.tpe))
+        .toMap
       all.foreach { s =>
         val printed = SubtypeJudgmentHunt.render(s.tpe)
         val parsed = Parser.parse(TypeRef.parser, printed).toOption match {
           case Some((_, ref)) =>
-            TypeRefConverter[Id](ref)(c => byName.getOrElse(c.asString, fail(s"unknown type name ${c.asString} in $printed")))
+            TypeRefConverter[Id](ref)(c =>
+              byName.getOrElse(
+                c.asString,
+                fail(s"unknown type name ${c.asString} in $printed")
+              )
+            )
           case None => fail(s"seed $seed: does not parse: $printed")
         }
-        assert(parsed.sameAs(s.tpe), s"seed $seed: $printed parsed as ${show(parsed)}")
+        assert(
+          parsed.sameAs(s.tpe),
+          s"seed $seed: $printed parsed as ${show(parsed)}"
+        )
       }
     }
   }
@@ -127,13 +175,24 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
       val defs = batch.iterator.zipWithIndex.map { case (s, i) =>
         val annotated =
           if (s.kind.isType) s.tpe
-          else Type.TyApply(gen.declare(Kind.Cons(s.kind.withVar(Variance.in), Kind.Type)).tpe, s.tpe)
+          else
+            Type.TyApply(
+              gen
+                .declare(Kind.Cons(s.kind.withVar(Variance.in), Kind.Type))
+                .tpe,
+              s.tpe
+            )
         val used = Type.freeBoundTyVars(annotated :: Nil).toSet
-        val ps = s.scope.collect { case (v, k) if used(v) => if (k.isType) v.name else s"${v.name}: ${show(k)}" }
+        val ps = s.scope.collect {
+          case (v, k) if used(v) =>
+            if (k.isType) v.name else s"${v.name}: ${show(k)}"
+        }
         val typeParams = if (ps.isEmpty) "" else ps.mkString("[", ", ", "]")
         s"def use$i$typeParams(_: ${SubtypeJudgmentHunt.render(annotated)}) -> Int: $i\n"
       }.mkString
-      SubtypeJudgmentHunt.infer(SubtypeJudgmentHunt.preamble + gen.preamble + defs) match {
+      SubtypeJudgmentHunt.infer(
+        SubtypeJudgmentHunt.preamble + gen.preamble + defs
+      ) match {
         case Left(err) => fail(s"seed $seed: $err")
         case Right(_)  => ()
       }
@@ -149,12 +208,18 @@ class FullTypeGenTest extends munit.ScalaCheckSuite {
       val declared = gen.declared.iterator.map(_.con.tpe).toSet
       all.foreach(s => shapes.visit(s.tpe, cons, declared, s.scope.toMap))
     }
-    shapes.counts.foreach { case (name, n) => assert(n > 0, s"no sample has $name: ${shapes.counts}") }
+    shapes.counts.foreach { case (name, n) =>
+      assert(n > 0, s"no sample has $name: ${shapes.counts}")
+    }
   }
 }
 
 object FullTypeGenTest {
-  final case class Sample(scope: Vector[(Type.Var.Bound, Kind)], kind: Kind, tpe: Type)
+  final case class Sample(
+      scope: Vector[(Type.Var.Bound, Kind)],
+      kind: Kind,
+      tpe: Type
+  )
 
   def show(k: Kind): String = Kind.toDoc(k).render(100000)
 
@@ -163,45 +228,62 @@ object FullTypeGenTest {
   def conKinds(gen: FullTypeGen): Map[Type.TyConst, Kind] =
     gen.constructors.iterator.map(c => (c.tpe, c.kind)).toMap
 
-  /** The kind of `t`, by the fold and the application rule that inference
-    * uses, with `scope` for the kinds of the variables free in `t`.
+  /** The kind of `t`, by the fold and the application rule that inference uses,
+    * with `scope` for the kinds of the variables free in `t`.
     */
-  def kindOf(cons: Map[Type.TyConst, Kind], scope: Map[Type.Var.Bound, Kind]): Type => Either[String, Kind] =
+  def kindOf(
+      cons: Map[Type.TyConst, Kind],
+      scope: Map[Type.Var.Bound, Kind]
+  ): Type => Either[String, Kind] =
     Type.foldKinds[Either[String, Kind]](
       Right(_),
       b => scope.get(b).toRight(s"${b.name} is not in scope"),
-      tc => cons.get(tc).toRight(s"no constructor ${tc.tpe.toDefined.name.asString}")
+      tc =>
+        cons
+          .get(tc)
+          .toRight(s"no constructor ${tc.tpe.toDefined.name.asString}")
     ) { (ap, left, right) =>
       for {
         fn <- left
         arg <- right
-        res <- Kind.validApply[String](fn, arg, s"${show(ap)} applies a type of kind *") { c =>
+        res <- Kind.validApply[String](
+          fn,
+          arg,
+          s"${show(ap)} applies a type of kind *"
+        ) { c =>
           s"in ${show(ap)} the argument has kind ${show(arg)}, and the head takes ${show(c.arg.kind)}"
         }
       } yield res
     }
 
-  /** Fail unless the body of every quantifier in `t` has kind `*`. Returns
-    * the names the quantifiers of `t` bind, one for each binder.
+  /** Fail unless the body of every quantifier in `t` has kind `*`. Returns the
+    * names the quantifiers of `t` bind, one for each binder.
     */
   def checkQuantifiers(
       t: Type,
       cons: Map[Type.TyConst, Kind],
       scope: Map[Type.Var.Bound, Kind]
   ): List[Type.Var.Bound] = {
-    def body(vs: List[(Type.Var.Bound, Kind)], in: Type): List[Type.Var.Bound] = {
+    def body(
+        vs: List[(Type.Var.Bound, Kind)],
+        in: Type
+    ): List[Type.Var.Bound] = {
       val inner = scope ++ vs
       kindOf(cons, inner)(in) match {
         case Right(Kind.Type) => ()
-        case other            => throw new AssertionError(s"the quantifier body ${show(in)} has kind $other")
+        case other            =>
+          throw new AssertionError(
+            s"the quantifier body ${show(in)} has kind $other"
+          )
       }
       vs.map(_._1) ::: checkQuantifiers(in, cons, inner)
     }
     t match {
       case Type.ForAll(vs, in)   => body(vs.toList, in)
       case Type.Exists(vs, in)   => body(vs.toList, in)
-      case Type.TyApply(on, arg) => checkQuantifiers(on, cons, scope) ::: checkQuantifiers(arg, cons, scope)
-      case _                     => Nil
+      case Type.TyApply(on, arg) =>
+        checkQuantifiers(on, cons, scope) ::: checkQuantifiers(arg, cons, scope)
+      case _ => Nil
     }
   }
 
@@ -211,8 +293,8 @@ object FullTypeGenTest {
       case _                              => false
     }
 
-  /** Counts, over the types visited, of the shapes FullTypeGen is meant to
-    * add to what SubtypeJudgmentGen.genType makes.
+  /** Counts, over the types visited, of the shapes FullTypeGen is meant to add
+    * to what SubtypeJudgmentGen.genType makes.
     */
   final class Shapes {
     private var phantomBinder = 0
@@ -254,8 +336,13 @@ object FullTypeGenTest {
 
     private def alternates(t: Type): Boolean =
       Type.prefix(t)._1.map(_._1).sliding(3).exists {
-        case List(Type.Quantifier.Universal, Type.Quantifier.Existential, Type.Quantifier.Universal) => true
-        case _                                                                                       => false
+        case List(
+              Type.Quantifier.Universal,
+              Type.Quantifier.Existential,
+              Type.Quantifier.Universal
+            ) =>
+          true
+        case _ => false
       }
 
     def visit(
@@ -283,7 +370,8 @@ object FullTypeGenTest {
               scope.get(b)
             case _ => None
           }
-          val ps = headKind.fold(List.empty[Kind.Arg])(SubtypeJudgmentGen.params)
+          val ps =
+            headKind.fold(List.empty[Kind.Arg])(SubtypeJudgmentGen.params)
           if (args.length == 2 && ps.length > 2) twoSupplied += 1
           args.zip(ps).foreach { case (arg, p) =>
             if (isQuantifier(arg)) p.variance match {

@@ -1,6 +1,13 @@
 package dev.bosatsu
 
-import dev.bosatsu.rankn.{CounterModel, KnownPairs, KnownPairsTest, ProofSearch, SubtypeJudgmentGen, SubtypeProof}
+import dev.bosatsu.rankn.{
+  CounterModel,
+  KnownPairs,
+  KnownPairsTest,
+  ProofSearch,
+  SubtypeJudgmentGen,
+  SubtypeProof
+}
 import java.nio.file.{Files, Paths}
 import org.scalacheck.Prop.forAllNoShrink
 import org.scalacheck.Test
@@ -9,14 +16,12 @@ import scala.concurrent.duration._
 import scala.util.Random
 
 /** Type checks programs about pairs of types whose relation is known
-  * (KnownPairs): JVM only, since each check runs on a thread with a time
-  * limit.
+  * (KnownPairs): JVM only, since each check runs on a thread with a time limit.
   *
-  * A pair that holds by construction may be rejected, which is
-  * incompleteness and is only counted. A pair a counter-model refutes must
-  * be rejected by every program and must have no proof: anything else is a
-  * finding, as is a crash, a timeout, or an accepted program whose proofs do
-  * not replay.
+  * A pair that holds by construction may be rejected, which is incompleteness
+  * and is only counted. A pair a counter-model refutes must be rejected by
+  * every program and must have no proof: anything else is a finding, as is a
+  * crash, a timeout, or an accepted program whose proofs do not replay.
   */
 object KnownPairHunt {
   import KnownPairs.{Pair, Relation}
@@ -27,13 +32,24 @@ object KnownPairHunt {
 
   final case class Report(counts: Map[String, Int], findings: List[Finding]) {
     def render: String = {
-      val cs = counts.toList.sortBy(_._1).map { case (k, n) => s"  $k: $n" }.mkString("\n")
-      val fs = findings.groupBy(_.kind).toList.sortBy(_._1).map { case (kind, group) =>
-        s"## $kind (${group.length})\n" + group.take(20).map { f =>
-          s"${f.pair.how}: ${KnownPairsTest.show(f.pair.left)}  <:  ${KnownPairsTest.show(f.pair.right)}\n" +
-            s"  scope ${KnownPairsTest.showScope(f.pair)}\n${f.detail}"
-        }.mkString("\n\n")
-      }.mkString("\n\n")
+      val cs = counts.toList
+        .sortBy(_._1)
+        .map { case (k, n) => s"  $k: $n" }
+        .mkString("\n")
+      val fs = findings
+        .groupBy(_.kind)
+        .toList
+        .sortBy(_._1)
+        .map { case (kind, group) =>
+          s"## $kind (${group.length})\n" + group
+            .take(20)
+            .map { f =>
+              s"${f.pair.how}: ${KnownPairsTest.show(f.pair.left)}  <:  ${KnownPairsTest.show(f.pair.right)}\n" +
+                s"  scope ${KnownPairsTest.showScope(f.pair)}\n${f.detail}"
+            }
+            .mkString("\n\n")
+        }
+        .mkString("\n\n")
       s"counts:\n$cs\n\n$fs\n"
     }
   }
@@ -43,18 +59,28 @@ object KnownPairHunt {
     */
   private val escalation = 100
 
-  val issue2587: String = "known (issue 2587): a pattern annotation after normalization has no proof"
+  val issue2587: String =
+    "known (issue 2587): a pattern annotation after normalization has no proof"
 
-  val noRecordedProof: String = "an annotation has no recorded proof (issue 2599 is a known cause)"
+  val noRecordedProof: String =
+    "an annotation has no recorded proof (issue 2599 is a known cause)"
 
-  /** What a run of the tests does not fail for: the two known ways an
-    * accepted program's proofs do not replay, and a check that ran out of
-    * time, which a loaded machine can cause.
+  /** What a run of the tests does not fail for: the two known ways an accepted
+    * program's proofs do not replay, and a check that ran out of time, which a
+    * loaded machine can cause.
     */
   def tolerated(f: Finding): Boolean =
-    f.kind == issue2587 || f.kind == noRecordedProof || f.kind.contains("timed out")
+    f.kind == issue2587 || f.kind == noRecordedProof || f.kind.contains(
+      "timed out"
+    )
 
-  def run(seed: Long, batches: Int, perBatch: Int, trials: Int, limit: FiniteDuration): Report = {
+  def run(
+      seed: Long,
+      batches: Int,
+      perBatch: Int,
+      trials: Int,
+      limit: FiniteDuration
+  ): Report = {
     val rnd = new Random(seed)
     val counts = mutable.Map.empty[String, Int].withDefaultValue(0)
     val findings = List.newBuilder[Finding]
@@ -70,7 +96,13 @@ object KnownPairHunt {
       val search = new ProofSearch(batch.env)
 
       def judgment(p: Pair) =
-        SubtypeJudgmentGen.Judgment(p.scope, p.left, p.right, SubtypeProof.Derivation.Same, Set.empty)
+        SubtypeJudgmentGen.Judgment(
+          p.scope,
+          p.left,
+          p.right,
+          SubtypeProof.Derivation.Same,
+          Set.empty
+        )
 
       // the outcome of each program about p, and of the proof search
       def outcomes(group: String, p: Pair): List[(String, String, Outcome)] = {
@@ -80,7 +112,8 @@ object KnownPairHunt {
           val outcome = timed(limit)(check(src)) match {
             case Right(Some(o)) => o
             case Right(None)    => Outcome.TimedOut
-            case Left(t)        => Outcome.Crashed(s"${t.getClass.getName}: ${t.getMessage}")
+            case Left(t)        =>
+              Outcome.Crashed(s"${t.getClass.getName}: ${t.getMessage}")
           }
           counts(s"$group, $ctx, ${outcome.kind}") += 1
           (ctx.toString, src, outcome)
@@ -88,12 +121,21 @@ object KnownPairHunt {
       }
 
       def searched(group: String, p: Pair): Option[Either[String, Boolean]] = {
-        val res = timed(limit)(search.subtype(p.left, p.right, p.scope.toMap)) match {
-          case Right(Some(None))        => None
-          case Right(Some(Some(proof))) => Some(Right(proof.validate(batch.env, p.left, p.right, p.scope.toMap).isRight))
-          case Right(None)              => Some(Left("timed out"))
-          case Left(t)                  => Some(Left(s"${t.getClass.getName}: ${t.getMessage}"))
-        }
+        val res =
+          timed(limit)(search.subtype(p.left, p.right, p.scope.toMap)) match {
+            case Right(Some(None))        => None
+            case Right(Some(Some(proof))) =>
+              Some(
+                Right(
+                  proof
+                    .validate(batch.env, p.left, p.right, p.scope.toMap)
+                    .isRight
+                )
+              )
+            case Right(None) => Some(Left("timed out"))
+            case Left(t)     =>
+              Some(Left(s"${t.getClass.getName}: ${t.getMessage}"))
+          }
         val name = res match {
           case None               => "no proof"
           case Some(Right(true))  => "proved"
@@ -104,19 +146,30 @@ object KnownPairHunt {
         res
       }
 
-      def broken(group: String, p: Pair, results: List[(String, String, Outcome)]): Unit =
+      def broken(
+          group: String,
+          p: Pair,
+          results: List[(String, String, Outcome)]
+      ): Unit =
         results.foreach {
           // Issue 2587: a rewrite of the normalizer leaves a pattern
           // annotation that matching the two types can't explain. It is
           // listed apart from the rest, which are not known.
           case (ctx, src, o @ Outcome.Unproven(message))
-              if message.contains("typed expr normalization") && message.contains("pattern annotation type mismatch") =>
+              if message.contains("typed expr normalization") && message
+                .contains("pattern annotation type mismatch") =>
             findings += Finding(issue2587, p, s"  in $ctx: $o\n$src")
           // Issue 2599 is one known cause: a witness nothing constrains,
           // of a kind no type in scope has.
-          case (ctx, src, o @ Outcome.Unproven(message)) if message.contains("annotation has no recorded proof") =>
+          case (ctx, src, o @ Outcome.Unproven(message))
+              if message.contains("annotation has no recorded proof") =>
             findings += Finding(noRecordedProof, p, s"  in $ctx: $o\n$src")
-          case (ctx, src, o @ (Outcome.Unproven(_) | Outcome.Crashed(_) | Outcome.TimedOut)) =>
+          case (
+                ctx,
+                src,
+                o @ (Outcome.Unproven(_) | Outcome.Crashed(_) |
+                Outcome.TimedOut)
+              ) =>
             findings += Finding(s"$group: ${o.kind}", p, s"  in $ctx: $o\n$src")
           case _ => ()
         }
@@ -125,19 +178,26 @@ object KnownPairHunt {
         val group = if (p.relation == Relation.Equal) "equal" else "subtype"
         broken(group, p, outcomes(group, p))
         searched(group, p) match {
-          case Some(Right(false)) => findings += Finding(s"$group: proof does not replay", p, "")
-          case Some(Left(err))    => findings += Finding(s"$group: search $err", p, "")
-          case _                  => ()
+          case Some(Right(false)) =>
+            findings += Finding(s"$group: proof does not replay", p, "")
+          case Some(Left(err)) =>
+            findings += Finding(s"$group: search $err", p, "")
+          case _ => ()
         }
       }
 
       // A failure of the model is reported as a finding and the pair is
       // left as not evaluated, so one bad pair does not end the hunt.
       def refute(p: Pair, tries: Int): CounterModel.Verdict =
-        try batch.models.refute(p.left, p.right, p.scope.toList, modelRnd, tries)
+        try
+          batch.models.refute(p.left, p.right, p.scope.toList, modelRnd, tries)
         catch {
           case err: RuntimeException =>
-            findings += Finding("the counter-model failed", p, s"  ${err.getMessage}")
+            findings += Finding(
+              "the counter-model failed",
+              p,
+              s"  ${err.getMessage}"
+            )
             CounterModel.Verdict.Unknown
         }
 
@@ -148,23 +208,35 @@ object KnownPairHunt {
             broken("refuted", p, results)
             results.foreach {
               case (ctx, src, Outcome.Accepted) =>
-                findings += Finding("refuted: a program was accepted", p, s"  $verdict\n  in $ctx:\n$src")
+                findings += Finding(
+                  "refuted: a program was accepted",
+                  p,
+                  s"  $verdict\n  in $ctx:\n$src"
+                )
               case _ => ()
             }
             searched("refuted", p) match {
               case Some(Right(replays)) =>
-                findings += Finding("refuted: the search proved it", p, s"  $verdict\n  the proof replays: $replays")
-              case Some(Left(err)) => findings += Finding(s"refuted: search $err", p, "")
-              case None            => ()
+                findings += Finding(
+                  "refuted: the search proved it",
+                  p,
+                  s"  $verdict\n  the proof replays: $replays"
+                )
+              case Some(Left(err)) =>
+                findings += Finding(s"refuted: search $err", p, "")
+              case None => ()
             }
-          case CounterModel.Verdict.Unknown    => counts("candidate, not evaluated") += 1
+          case CounterModel.Verdict.Unknown =>
+            counts("candidate, not evaluated") += 1
           case CounterModel.Verdict.NotRefuted =>
             // Not refuted is not known to hold. Where inference accepts
             // the pair, a far longer search for a counter-model is worth
             // its time: a model found now is a false judgment accepted.
             val results = outcomes("not refuted", p)
             broken("not refuted", p, results)
-            val accepted = results.collect { case (ctx, _, Outcome.Accepted) => ctx }
+            val accepted = results.collect { case (ctx, _, Outcome.Accepted) =>
+              ctx
+            }
             val proved = searched("not refuted", p) match {
               case Some(Right(_)) => true
               case _              => false
@@ -205,7 +277,13 @@ class KnownPairHuntTest extends munit.ScalaCheckSuite {
   // KNOWN_PAIR_TRIALS=40 runs the same pairs again.
   property("inference accepts no refuted pair in a small hunt") {
     forAllNoShrink(SubtypeJudgmentHunt.genSeed) { seed =>
-      val report = KnownPairHunt.run(seed, batches = 1, perBatch = 15, trials = 40, 60.seconds)
+      val report = KnownPairHunt.run(
+        seed,
+        batches = 1,
+        perBatch = 15,
+        trials = 40,
+        60.seconds
+      )
       val unknown = report.findings.filterNot(KnownPairHunt.tolerated)
       assert(unknown.isEmpty, s"seed $seed\n" + report.render)
     }
@@ -214,8 +292,16 @@ class KnownPairHuntTest extends munit.ScalaCheckSuite {
   // The property says nothing if no candidate is refuted, which is a
   // matter of the sample, so it is checked on a fixed one.
   test("a small hunt refutes some candidates") {
-    val report = KnownPairHunt.run(seed = 2596L, batches = 2, perBatch = 15, trials = 40, 60.seconds)
-    val refuted = report.counts.iterator.collect { case (k, n) if k.startsWith("refuted, search") => n }.sum
+    val report = KnownPairHunt.run(
+      seed = 2596L,
+      batches = 2,
+      perBatch = 15,
+      trials = 40,
+      60.seconds
+    )
+    val refuted = report.counts.iterator.collect {
+      case (k, n) if k.startsWith("refuted, search") => n
+    }.sum
     assert(refuted > 5, report.render)
   }
 
@@ -228,7 +314,8 @@ class KnownPairHuntTest extends munit.ScalaCheckSuite {
     val seed = sys.env.get("KNOWN_PAIR_SEED").map(_.toLong).getOrElse(1L)
     val trials = sys.env.get("KNOWN_PAIR_TRIALS").map(_.toInt).getOrElse(100)
     val report = KnownPairHunt.run(seed, batches, perBatch, trials, 20.seconds)
-    val text = s"seed=$seed batches=$batches perBatch=$perBatch trials=$trials\n" + report.render
+    val text =
+      s"seed=$seed batches=$batches perBatch=$perBatch trials=$trials\n" + report.render
     sys.env.get("KNOWN_PAIR_OUT") match {
       case Some(out) => Files.writeString(Paths.get(out), text): Unit
       case None      => println(text)
