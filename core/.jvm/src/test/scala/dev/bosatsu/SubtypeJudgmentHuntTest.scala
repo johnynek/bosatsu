@@ -201,11 +201,9 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
   // incompleteness, which this does not check.
   //
   // The hunt also adds binders nothing uses, which has known exceptions, so
-  // this does not check it. Those change a rejection, never a proof that
-  // replays: a judgment that needs a polytype witness, which only
-  // SubtypeProof.exact chooses (#2586), and an expected type whose prefix
-  // alternates exists, forall and exists, which an unused binder can make
-  // of one that doesn't (#2591).
+  // this does not check it. Each one found so far changes a rejection, never
+  // a proof that replays, and needs a polytype witness, which only
+  // SubtypeProof.exact chooses (#2586).
   test("a small hunt finds no unproven acceptance, crash, or dependence on spelling") {
     val report = run(seed = 2567L, count = 40, SubtypeJudgmentGen.Config.default, mutants = true, 20.seconds)
     assertEquals(report.generatorBugs, Nil)
@@ -234,6 +232,28 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
       case Right(Some(_)) => ()
       case Right(None)    => fail("type checking did not end within a minute")
       case Left(err)      => fail(s"type checking crashed: $err")
+    }
+  }
+
+  // Each level of this nest checks a forall over an exists against an exists
+  // over a forall, and it fails only at the bottom. Trying both orders of
+  // quantifiers at every level took time that doubled with each level; the
+  // second order is tried only outside a retry (Infer.RetryScope), so the
+  // time is at most quadratic in the depth.
+  test("a nest of checks that fail in both orders of quantifiers ends quickly") {
+    def nest(depth: Int, source: Boolean): String =
+      if (depth == 0) (if (source) "Int" else "String")
+      else {
+        val inner = nest(depth - 1, source)
+        if (source) s"forall a$depth. exists b$depth. Box[($inner, b$depth, a$depth -> a$depth)]"
+        else s"exists c$depth. forall d$depth. Box[($inner, c$depth, d$depth -> d$depth)]"
+      }
+    val src = s"def use(v: ${nest(24, source = true)}) -> ${nest(24, source = false)}:\n  x = v\n  x\n"
+    timed(60.seconds)(check(src)) match {
+      case Right(Some(Outcome.Rejected(_))) => ()
+      case Right(Some(other))               => fail(s"expected a type error, got ${other.kind}")
+      case Right(None)                      => fail("type checking did not end within a minute")
+      case Left(err)                        => fail(s"type checking crashed: $err")
     }
   }
 
