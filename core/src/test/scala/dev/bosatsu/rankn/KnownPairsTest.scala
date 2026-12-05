@@ -1,6 +1,10 @@
 package dev.bosatsu.rankn
 
 import dev.bosatsu.{Kind, Platform, SubtypeJudgmentHunt, TestUtils}
+import dev.bosatsu.SubtypeJudgmentHunt.genSeed
+import org.scalacheck.Prop.forAllNoShrink
+import org.scalacheck.Test
+import scala.concurrent.duration.{Duration, DurationInt}
 import scala.util.Random
 import CounterModel.Verdict
 import KnownPairs.{Pair, Relation}
@@ -9,21 +13,28 @@ import KnownPairs.{Pair, Relation}
   * it may fail to prove a pair that holds, and it must never prove one that
   * a counter-model refutes.
   */
-class KnownPairsTest extends munit.FunSuite {
+class KnownPairsTest extends munit.ScalaCheckSuite {
   import KnownPairsTest._
 
-  private val spaces = new CounterModel.Spaces
-  // Scala.js runs these many times slower
-  private lazy val batches: List[Batch] =
-    (if (Platform.isScalaJvm) List(1L, 2L, 3L, 4L) else List(1L)).map(batch(_, 40, spaces))
+  // A property makes a batch of pairs from each seed ScalaCheck gives it
+  // (SubtypeJudgmentHunt.genSeed), so each run checks other pairs. Scala.js
+  // runs these many times slower.
+  override def scalaCheckTestParameters: Test.Parameters =
+    super.scalaCheckTestParameters.withMinSuccessfulTests(if (Platform.isScalaJvm) 4 else 1)
 
-  test("every type of a pair is well kinded") {
-    batches.foreach { b =>
+  override val munitTimeout: Duration = 5.minutes
+
+  private val spaces = new CounterModel.Spaces
+  private val batchSize = 40
+
+  property("every type of a pair is well kinded") {
+    forAllNoShrink(genSeed) { seed =>
+      val b = batch(seed, batchSize, spaces)
       val checker = new SubtypeProof.Checker(b.env)
       (b.known ::: b.candidates).foreach { p =>
         val kindOf = checker.kindIn(p.scope.toMap)
         (p.left :: p.right :: Nil).foreach { t =>
-          assertEquals(kindOf(t), Some(Kind.Type: Kind), s"${p.how}: ${show(t)}")
+          assertEquals(kindOf(t), Some(Kind.Type: Kind), s"seed $seed, ${p.how}: ${show(t)}")
           // the kind fold takes a quantifier's kind from its body, so check
           // that each body has kind `*`
           FullTypeGenTest.checkQuantifiers(t, b.kinds, p.scope.toMap): Unit
@@ -32,52 +43,62 @@ class KnownPairsTest extends munit.FunSuite {
     }
   }
 
-  // A pair KnownPairs builds holds by the rules of the checker, and every
-  // rule holds in every model, so no model can refute one.
-  test("no pair that holds by construction is refuted") {
-    val rnd = new Random(31L)
-    val verdicts = for {
-      b <- batches
+  // each side of a pair that holds, with what the models say of it
+  private def knownVerdicts(b: Batch, rnd: Random): List[(Pair, Type, Type, Verdict)] =
+    for {
       p <- b.known
       (l, r) <- (p.left, p.right) :: (if (p.relation == Relation.Equal) (p.right, p.left) :: Nil else Nil)
     } yield (p, l, r, b.models.refute(l, r, p.scope.toList, rnd, 40))
-    val refuted = verdicts.collect { case (p, l, r, verdict: Verdict.Refuted) =>
-      s"${p.how} (${p.relation}): ${show(l)}  <:  ${show(r)}\n  scope ${showScope(p)}\n  $verdict"
+
+  // each candidate with what the models say of it
+  private def candidateVerdicts(b: Batch, rnd: Random): List[(Pair, Verdict)] =
+    b.candidates.map(p => (p, b.models.refute(p.left, p.right, p.scope.toList, rnd, 40)))
+
+  // A pair KnownPairs builds holds by the rules of the checker, and every
+  // rule holds in every model, so no model can refute one.
+  property("no pair that holds by construction is refuted") {
+    forAllNoShrink(genSeed) { seed =>
+      val rnd = new Random(seed)
+      val b = batch(rnd.nextLong(), batchSize, spaces)
+      val refuted = knownVerdicts(b, rnd).collect { case (p, l, r, verdict: Verdict.Refuted) =>
+        s"${p.how} (${p.relation}): ${show(l)}  <:  ${show(r)}\n  scope ${showScope(p)}\n  $verdict"
+      }
+      assert(refuted.isEmpty, s"seed $seed, ${refuted.length} refuted:\n" + refuted.take(5).mkString("\n\n"))
     }
-    assert(refuted.isEmpty, s"${refuted.length} refuted:\n" + refuted.take(5).mkString("\n\n"))
-    // most are evaluated in some model, so the check above is not empty: a
-    // pair with a binder of a kind too large to list is not
-    val evaluated = verdicts.count(_._4 == Verdict.NotRefuted)
-    assert(evaluated * 2 > verdicts.length, s"$evaluated of ${verdicts.length} were evaluated")
   }
 
-  test("the proof search proves no pair a counter-model refutes") {
-    val rnd = new Random(37L)
-    var refutedCount = 0
-    var unknownCount = 0
-    var total = 0
-    val proved = List.newBuilder[String]
-    batches.foreach { b =>
+  property("the proof search proves no pair a counter-model refutes") {
+    forAllNoShrink(genSeed) { seed =>
+      val rnd = new Random(seed)
+      val b = batch(rnd.nextLong(), batchSize, spaces)
       val search = new ProofSearch(b.env)
-      b.candidates.foreach { p =>
-        total += 1
-        b.models.refute(p.left, p.right, p.scope.toList, rnd, 40) match {
-          case verdict: Verdict.Refuted =>
-            refutedCount += 1
-            search.subtype(p.left, p.right, p.scope.toMap).foreach { proof =>
-              val replays = proof.validate(b.env, p.left, p.right, p.scope.toMap).isRight
-              proved += s"${p.how}: ${show(p.left)}  <:  ${show(p.right)}\n  scope ${showScope(p)}\n  $verdict\n" +
-                s"  proof (replays: $replays): $proof"
-            }
-          case Verdict.Unknown    => unknownCount += 1
-          case Verdict.NotRefuted => ()
-        }
+      val proved = candidateVerdicts(b, rnd).flatMap {
+        case (p, verdict: Verdict.Refuted) =>
+          search.subtype(p.left, p.right, p.scope.toMap).map { proof =>
+            val replays = proof.validate(b.env, p.left, p.right, p.scope.toMap).isRight
+            s"${p.how}: ${show(p.left)}  <:  ${show(p.right)}\n  scope ${showScope(p)}\n  $verdict\n" +
+              s"  proof (replays: $replays): $proof"
+          }
+        case _ => None
       }
+      assert(proved.isEmpty, s"seed $seed, ${proved.length} refuted pairs were proved:\n" + proved.take(5).mkString("\n\n"))
     }
-    val found = proved.result()
-    assert(found.isEmpty, s"${found.length} refuted pairs were proved:\n" + found.take(5).mkString("\n\n"))
-    // enough candidates are refuted that the check above is not empty
-    assert(refutedCount * 4 > total, s"$refutedCount of $total candidates were refuted, $unknownCount unknown")
+  }
+
+  // The properties above say nothing if no pair is evaluated and no
+  // candidate is refuted. How many are is a matter of the sample, so it is
+  // checked on fixed ones. A pair with a binder of a kind too large to list
+  // is not evaluated.
+  test("most pairs are evaluated and many candidates are refuted") {
+    val seeds = if (Platform.isScalaJvm) List(1L, 2L, 3L, 4L) else List(1L)
+    val rnd = new Random(31L)
+    val batches = seeds.map(batch(_, batchSize, spaces))
+    val known = batches.flatMap(knownVerdicts(_, rnd))
+    val evaluated = known.count(_._4 == Verdict.NotRefuted)
+    assert(evaluated * 2 > known.length, s"$evaluated of ${known.length} were evaluated")
+    val candidates = batches.flatMap(candidateVerdicts(_, rnd))
+    val refuted = candidates.count(_._2.isRefuted)
+    assert(refuted * 4 > candidates.length, s"$refuted of ${candidates.length} candidates were refuted")
   }
 }
 

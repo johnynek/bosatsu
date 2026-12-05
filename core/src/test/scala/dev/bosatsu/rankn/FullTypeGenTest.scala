@@ -2,18 +2,32 @@ package dev.bosatsu.rankn
 
 import cats.Id
 import dev.bosatsu.{Kind, Parser, Platform, SubtypeJudgmentHunt, TestUtils, TypeRef, TypeRefConverter, Variance}
+import org.scalacheck.Prop.forAllNoShrink
+import org.scalacheck.Test
+import scala.concurrent.duration.{Duration, DurationInt}
 import scala.util.Random
 
 /** FullTypeGen makes well-kinded types, the structs it declares have the
   * kinds it says, and the shapes SubtypeJudgmentGen.genType cannot make do
   * occur.
   */
-class FullTypeGenTest extends munit.FunSuite {
+class FullTypeGenTest extends munit.ScalaCheckSuite {
   import FullTypeGenTest._
+  import SubtypeJudgmentHunt.genSeed
 
+  // Each property makes `samplesPerSeed` types from each seed ScalaCheck
+  // gives it (see SubtypeJudgmentHunt.genSeed). Scala.js runs these many
+  // times slower.
+  override def scalaCheckTestParameters: Test.Parameters =
+    super.scalaCheckTestParameters.withMinSuccessfulTests(if (Platform.isScalaJvm) 4 else 1)
+
+  override val munitTimeout: Duration = 5.minutes
+
+  // The seeds of the one test that counts how often each shape occurs,
+  // which is about the generator and has to say the same thing every run.
+  // The smaller sample of Scala.js still has every shape: the rarest is in
+  // about one type of 36.
   private val seeds: List[Long] = List(1L, 2L, 3L, 4L)
-  // Scala.js runs these many times slower. The smaller sample still has
-  // every shape that has to occur: the rarest is in about one type of 36.
   private val samplesPerSeed = if (Platform.isScalaJvm) 1000 else 150
 
   private def generator(seed: Long): (Random, FullTypeGen) = {
@@ -35,19 +49,21 @@ class FullTypeGenTest extends munit.FunSuite {
     (gen, all)
   }
 
-  test("genSubKind and genSuperKind give kinds that fit") {
-    val (_, gen) = generator(7L)
-    (0 until 5000).foreach { _ =>
-      val k = gen.genKind()
-      val sub = gen.genSubKind(k)
-      val sup = gen.genSuperKind(k)
-      assert(Kind.leftSubsumesRight(k, sub), s"${show(sub)} does not fit where ${show(k)} is expected")
-      assert(Kind.leftSubsumesRight(sup, k), s"${show(k)} does not fit where ${show(sup)} is expected")
+  property("genSubKind and genSuperKind give kinds that fit") {
+    forAllNoShrink(genSeed) { seed =>
+      val (_, gen) = generator(seed)
+      (0 until samplesPerSeed).foreach { _ =>
+        val k = gen.genKind()
+        val sub = gen.genSubKind(k)
+        val sup = gen.genSuperKind(k)
+        assert(Kind.leftSubsumesRight(k, sub), s"${show(sub)} does not fit where ${show(k)} is expected")
+        assert(Kind.leftSubsumesRight(sup, k), s"${show(k)} does not fit where ${show(sup)} is expected")
+      }
     }
   }
 
-  test("every generated type has the kind asked for") {
-    seeds.foreach { seed =>
+  property("every generated type has the kind asked for") {
+    forAllNoShrink(genSeed) { seed =>
       val (gen, all) = samples(seed)
       val cons = conKinds(gen)
       all.foreach { s =>
@@ -68,8 +84,8 @@ class FullTypeGenTest extends munit.FunSuite {
     }
   }
 
-  test("a declared struct gets the kind the generator recorded") {
-    seeds.foreach { seed =>
+  property("a declared struct gets the kind the generator recorded") {
+    forAllNoShrink(genSeed) { seed =>
       val (gen, _) = samples(seed)
       assert(gen.declared.nonEmpty)
       SubtypeJudgmentHunt.infer(SubtypeJudgmentHunt.preamble + gen.preamble) match {
@@ -84,8 +100,8 @@ class FullTypeGenTest extends munit.FunSuite {
     }
   }
 
-  test("a generated type is printed and parsed back as the same type") {
-    seeds.foreach { seed =>
+  property("a generated type is printed and parsed back as the same type") {
+    forAllNoShrink(genSeed) { seed =>
       val (gen, all) = samples(seed)
       val byName = gen.constructors.iterator.map(c => (c.tpe.tpe.toDefined.name.asString, c.tpe.tpe)).toMap
       all.foreach { s =>
@@ -104,8 +120,8 @@ class FullTypeGenTest extends munit.FunSuite {
   // type it accepts there is well kinded by more than the fold above. A type
   // of a higher kind k is the argument of a struct declared to take one
   // parameter of kind k, which inference only accepts if the type fits.
-  test("inference accepts a generated type as an annotation") {
-    seeds.foreach { seed =>
+  property("inference accepts a generated type as an annotation") {
+    forAllNoShrink(genSeed) { seed =>
       val (rnd, gen) = generator(seed)
       val batch = Vector.fill(250)(sample(rnd, gen))
       val defs = batch.iterator.zipWithIndex.map { case (s, i) =>

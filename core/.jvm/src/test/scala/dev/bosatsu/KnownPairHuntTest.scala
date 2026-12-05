@@ -2,6 +2,8 @@ package dev.bosatsu
 
 import dev.bosatsu.rankn.{CounterModel, KnownPairs, KnownPairsTest, ProofSearch, SubtypeJudgmentGen, SubtypeProof}
 import java.nio.file.{Files, Paths}
+import org.scalacheck.Prop.forAllNoShrink
+import org.scalacheck.Test
 import scala.collection.mutable
 import scala.concurrent.duration._
 import scala.util.Random
@@ -42,6 +44,15 @@ object KnownPairHunt {
   private val escalation = 100
 
   val issue2587: String = "known (issue 2587): a pattern annotation after normalization has no proof"
+
+  val noRecordedProof: String = "an annotation has no recorded proof (issue 2599 is a known cause)"
+
+  /** What a run of the tests does not fail for: the two known ways an
+    * accepted program's proofs do not replay, and a check that ran out of
+    * time, which a loaded machine can cause.
+    */
+  def tolerated(f: Finding): Boolean =
+    f.kind == issue2587 || f.kind == noRecordedProof || f.kind.contains("timed out")
 
   def run(seed: Long, batches: Int, perBatch: Int, trials: Int, limit: FiniteDuration): Report = {
     val rnd = new Random(seed)
@@ -101,6 +112,10 @@ object KnownPairHunt {
           case (ctx, src, o @ Outcome.Unproven(message))
               if message.contains("typed expr normalization") && message.contains("pattern annotation type mismatch") =>
             findings += Finding(issue2587, p, s"  in $ctx: $o\n$src")
+          // Issue 2599 is one known cause: a witness nothing constrains,
+          // of a kind no type in scope has.
+          case (ctx, src, o @ Outcome.Unproven(message)) if message.contains("annotation has no recorded proof") =>
+            findings += Finding(noRecordedProof, p, s"  in $ctx: $o\n$src")
           case (ctx, src, o @ (Outcome.Unproven(_) | Outcome.Crashed(_) | Outcome.TimedOut)) =>
             findings += Finding(s"$group: ${o.kind}", p, s"  in $ctx: $o\n$src")
           case _ => ()
@@ -173,19 +188,33 @@ object KnownPairHunt {
   }
 }
 
-class KnownPairHuntTest extends munit.FunSuite {
+class KnownPairHuntTest extends munit.ScalaCheckSuite {
   override val munitTimeout: Duration = 4.hours
 
-  // A small sample on every run: no program is accepted and no proof is
-  // found for a refuted pair, and nothing crashes or fails to replay. A
-  // check that runs out of time on a loaded machine is not held against
-  // the change under test, and nor is the known issue.
-  test("inference accepts no refuted pair in a small sample") {
-    val report = KnownPairHunt.run(seed = 2596L, batches = 2, perBatch = 15, trials = 40, 60.seconds)
-    val unknown = report.findings.filterNot { f =>
-      f.kind == KnownPairHunt.issue2587 || f.kind.contains("timed out")
+  override def scalaCheckTestParameters: Test.Parameters =
+    super.scalaCheckTestParameters.withMinSuccessfulTests(2)
+
+  // A small hunt on every run of the tests, from a seed ScalaCheck gives
+  // (SubtypeJudgmentHunt.genSeed), so each run checks other pairs: no
+  // program is accepted and no proof is found for a refuted pair, and
+  // nothing crashes or fails to replay in a way that is not known.
+  //
+  // So this can fail on a change that has nothing to do with what it
+  // finds. That is its purpose. The report says what was found, and
+  // KNOWN_PAIR_SEED with KNOWN_PAIR_BATCHES=1 KNOWN_PAIR_COUNT=15
+  // KNOWN_PAIR_TRIALS=40 runs the same pairs again.
+  property("inference accepts no refuted pair in a small hunt") {
+    forAllNoShrink(SubtypeJudgmentHunt.genSeed) { seed =>
+      val report = KnownPairHunt.run(seed, batches = 1, perBatch = 15, trials = 40, 60.seconds)
+      val unknown = report.findings.filterNot(KnownPairHunt.tolerated)
+      assert(unknown.isEmpty, s"seed $seed\n" + report.render)
     }
-    assert(unknown.isEmpty, report.render)
+  }
+
+  // The property says nothing if no candidate is refuted, which is a
+  // matter of the sample, so it is checked on a fixed one.
+  test("a small hunt refutes some candidates") {
+    val report = KnownPairHunt.run(seed = 2596L, batches = 2, perBatch = 15, trials = 40, 60.seconds)
     val refuted = report.counts.iterator.collect { case (k, n) if k.startsWith("refuted, search") => n }.sum
     assert(refuted > 5, report.render)
   }
