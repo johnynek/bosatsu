@@ -169,14 +169,49 @@ class AlternatingQuantifierTest extends munit.FunSuite {
     )
   }
 
-  // Inference picks a type constructor as the witness of an existential that
-  // nothing constrains. No type has the kind -* -> -* -> *, so there is no
-  // witness, and without type lambdas there is no such type to pick.
-  test("an existential of a kind no type constructor has gets no witness") {
-    rejected(
+  // A witness nothing constrains stays abstract: inference binds it with
+  // `exists` and never looks for a type of its kind in scope. Every kind has
+  // a type, since a struct can be declared with any parameters, and
+  // declaring one changes nothing at run time. So whether such a type is in
+  // scope can't change what checks: each program here checks alone, where no
+  // type has the kind, and with a type of the kind declared beside it.
+  test("an existential nothing constrains needs no type of its kind in scope") {
+    val ofTheKinds =
+      """struct K2[a: -*, b: -*](n: Int)
+        |struct HK[f: * -> *](n: Int)
+        |""".stripMargin
+    val programs = List(
+      // checked directly, where the witness is packed outside the forall
       """def use(v: forall g: -* -> -* -> *, a. g[a, a]) -> exists f: -* -> -* -> *. forall a. f[a, a]:
+        |  v
+        |""".stripMargin,
+      // a name of a package type, which is proved a subtype of the target
+      """def use(v: exists x. (x, forall g: -* -> -* -> *, a. g[a, a])) -> exists y, f: -* -> -* -> *. (y, forall a. f[a, a]):
+        |  v
+        |""".stripMargin,
+      """def use(v: exists x. (x, forall g: -* -> -* -> *, a. g[a, a])) -> exists y, f: -* -> -* -> *. (y, forall a. f[a, a]):
+        |  x = v
+        |  x
+        |""".stripMargin,
+      // an annotated let inside a def: the def's generalization binds it
+      """def const1(_: t) -> Int: 1
+        |def use(v: forall g: -* -> -* -> *, a. g[a, a]) -> Int:
+        |  x: exists f: -* -> -* -> *. forall a. f[a, a] = v
+        |  const1(x)
+        |""".stripMargin,
+      // values, with and without a forall under the exists
+      """empty: exists f: (* -> *) -> *. Option[f[Option]] = None
+        |""".stripMargin,
+      """empty: exists f: -* -> -* -> *. forall a. List[f[a, a]] = []
+        |""".stripMargin,
+      // kind * is no special case
+      """def use(v: forall a, b. (a, b)) -> exists c. forall a. (a, c):
         |  v
         |""".stripMargin
     )
+    programs.foreach { src =>
+      accepted(src)
+      accepted(ofTheKinds + src)
+    }
   }
 }

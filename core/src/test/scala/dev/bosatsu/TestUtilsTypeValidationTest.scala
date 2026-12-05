@@ -41,6 +41,28 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
     }
   }
 
+  // `exists b: k. T` hides some type of kind k. Every kind has a type (a
+  // struct can be declared with any parameters), though it need not be in
+  // scope, so the validator asks for none: what validates can't depend on
+  // the types the environment happens to have.
+  test("an existential binder needs no type of its kind in the environment") {
+    val b = Type.Var.Bound("b")
+    def hiding(kind: Kind): TypedExpr[Unit] =
+      TypedExpr.Generic(
+        TypedExpr.Quantification.Exists(NonEmptyList.one(b -> kind)),
+        TypedExpr.Literal(Lit.fromInt(1), Type.IntType, tag)
+      )
+    List(
+      Kind.Type,
+      Kind(Kind.Type.co),
+      Kind(Kind.Type.contra, Kind.Type.contra),
+      Kind(Kind(Kind.Type.in).in)
+    ).foreach { kind =>
+      val res = TestUtils.validateTypes(hiding(kind), Map.empty, TypeEnv.empty)
+      assert(res.isValid, s"${Kind.toDoc(kind).render(80)}: ${renderErrors(res)}")
+    }
+  }
+
   test("two packages cannot use the same opened witness") {
     val x = Identifier.Name("x")
     val y = Identifier.Name("y")
