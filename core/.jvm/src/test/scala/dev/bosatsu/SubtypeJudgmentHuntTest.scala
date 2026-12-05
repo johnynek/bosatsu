@@ -3,6 +3,8 @@ package dev.bosatsu
 import dev.bosatsu.rankn.{SubtypeJudgmentGen, SubtypeProof}
 import java.nio.file.{Files, Paths, StandardOpenOption}
 import java.util.concurrent.{Executors, ThreadFactory, TimeoutException}
+import org.scalacheck.Prop.forAllNoShrink
+import org.scalacheck.Test
 import scala.collection.mutable
 import scala.concurrent.{Await, ExecutionContext, Future}
 import scala.concurrent.duration._
@@ -172,23 +174,30 @@ object SubtypeJudgmentHuntRunner {
   }
 }
 
-class SubtypeJudgmentHuntTest extends munit.FunSuite {
+class SubtypeJudgmentHuntTest extends munit.ScalaCheckSuite {
   import SubtypeJudgmentHunt._
   import SubtypeJudgmentHuntRunner._
 
   override val munitTimeout: Duration = 2.hours
 
-  test("generated judgments replay with SubtypeProof.Checker") {
-    val rnd = new Random(42)
-    val checker = new SubtypeProof.Checker(env)
-    val failures = (1 to 500).flatMap { _ =>
-      val j = generator(new Random(rnd.nextLong()), SubtypeJudgmentGen.Config.default)
-        .judgment(rnd.nextInt(3))
-      checker.validate(j.proof, j.left, j.right, j.scopeKinds).left.toOption.map { err =>
-        s"${render(j.left)}  <:  ${render(j.right)}: ${err.message}"
+  // The two properties below take a seed from ScalaCheck (genSeed), so each
+  // run of the tests checks other judgments than the last.
+  override def scalaCheckTestParameters: Test.Parameters =
+    super.scalaCheckTestParameters.withMinSuccessfulTests(2)
+
+  property("generated judgments replay with SubtypeProof.Checker") {
+    forAllNoShrink(genSeed) { seed =>
+      val rnd = new Random(seed)
+      val checker = new SubtypeProof.Checker(env)
+      val failures = (1 to 250).flatMap { _ =>
+        val j = generator(new Random(rnd.nextLong()), SubtypeJudgmentGen.Config.default)
+          .judgment(rnd.nextInt(3))
+        checker.validate(j.proof, j.left, j.right, j.scopeKinds).left.toOption.map { err =>
+          s"${render(j.left)}  <:  ${render(j.right)}: ${err.message}"
+        }
       }
+      assert(failures.isEmpty, s"seed $seed:\n" + failures.take(10).mkString("\n"))
     }
-    assert(failures.isEmpty, failures.take(10).mkString("\n"))
   }
 
   // The laws the hunt checks, on a small fixed sample, so every test run
@@ -204,17 +213,26 @@ class SubtypeJudgmentHuntTest extends munit.FunSuite {
   // this does not check it. Each one found so far changes a rejection, never
   // a proof that replays, and needs a polytype witness, which only
   // SubtypeProof.exact chooses (#2586).
-  test("a small hunt finds no unproven acceptance, crash, or dependence on spelling") {
-    val report = run(seed = 2567L, count = 40, SubtypeJudgmentGen.Config.default, mutants = true, 20.seconds)
-    assertEquals(report.generatorBugs, Nil)
-    val bad = report.findings.filter { f =>
-      f.outcome match {
-        case Outcome.Unproven(_) | Outcome.Crashed(_) | Outcome.TimedOut | Outcome.Differs(_) |
-            Outcome.DiffersExpanded(_) => true
-        case _ => false
+  //
+  // The seed is ScalaCheck's, so this can fail on a change that has nothing
+  // to do with what it finds. SUBTYPE_HUNT_SEED with SUBTYPE_HUNT_COUNT=20
+  // runs the same judgments again.
+  property("a small hunt finds no unproven acceptance, crash, or dependence on spelling") {
+    forAllNoShrink(genSeed) { seed =>
+      val report = run(seed, count = 20, SubtypeJudgmentGen.Config.default, mutants = true, 20.seconds)
+      assertEquals(report.generatorBugs, Nil, s"seed $seed")
+      val bad = report.findings.filter { f =>
+        f.outcome match {
+          case Outcome.Unproven(_) | Outcome.Crashed(_) | Outcome.TimedOut | Outcome.Differs(_) |
+              Outcome.DiffersExpanded(_) => true
+          case _ => false
+        }
       }
+      assert(
+        bad.isEmpty,
+        s"seed $seed:\n" + bad.take(3).map(f => s"${f.outcome.kind}:\n${f.source}\n${f.outcome}").mkString("\n\n")
+      )
     }
-    assert(bad.isEmpty, bad.take(3).map(f => s"${f.outcome.kind}:\n${f.source}\n${f.outcome}").mkString("\n\n"))
   }
 
   // Checking this never ended, on the commit this branch started from too.

@@ -3,6 +3,7 @@ package dev.bosatsu
 import cats.Id
 import cats.data.{Ior, NonEmptyList, Validated}
 import dev.bosatsu.rankn.{ProofSearch, SubtypeJudgmentGen, Type, TypeEnv}
+import org.scalacheck.Gen
 import scala.util.Random
 
 /** Runs generated subtyping judgments through inference as programs.
@@ -19,6 +20,19 @@ import scala.util.Random
   */
 object SubtypeJudgmentHunt {
   import SubtypeJudgmentGen.Judgment
+
+  /** A seed for one of the generators of types and judgments.
+    *
+    * Those generators keep state as they go (the names they have used, the
+    * structs they have declared), so they are driven by a scala.util.Random
+    * and are not ScalaCheck generators. A test takes its seed from this with
+    * `forAllNoShrink`: each run of the tests then checks other values than
+    * the last, so every run is another chance to find a bug. When one
+    * fails, ScalaCheck prints the seed as the argument that failed, and its
+    * own seed (scalaCheckInitialSeed) makes the same one again. A smaller
+    * seed is no simpler a case, so there is nothing to shrink.
+    */
+  val genSeed: Gen[Long] = Gen.choose(Long.MinValue, Long.MaxValue)
 
   val preamble: String =
     """struct Box[a](get: a)
