@@ -217,6 +217,51 @@ class InferSubtypeProofTest extends munit.FunSuite {
     assert(prove(left, right, TypeEnv.empty, Map.empty).isLeft)
   }
 
+  // No type in the environment has the kind `-* -> 👻* -> *`, so a proof
+  // could not name a witness for a binder of that kind. A binder nothing
+  // uses needs none: the proof goes through the type without it.
+  test("an unused binder needs no witness, whatever its kind") {
+    // a forall on the left: Rebase restates it without the binder
+    check("forall t3: -* -> 👻* -> *. (exists x. x) -> Int", "Int -> Int") match {
+      case Rebase(source, _) => assertEquals(source, parse("(exists x. x) -> Int"))
+      case proof             => fail(s"expected the left restated, got $proof")
+    }
+    // with a binder that is used, and has to be instantiated
+    check("forall t3: -* -> 👻* -> *, a. (a, exists x. x) -> a", "(Int, Int) -> Int") match {
+      case Rebase(source, ForallLeft(witnesses, _)) =>
+        assertEquals(source, parse("forall a. (a, exists x. x) -> a"))
+        assertEquals(witnesses.toList, List(Type.IntType: Type))
+      case proof => fail(s"expected the left restated and then instantiated, got $proof")
+    }
+    // an exists on the right: the proof ends at the type without the binder
+    check("forall a. List[(String, a) -> Int]", "exists t3: -* -> 👻* -> *. List[forall t1. (String, t1) -> Int]") match {
+      case Trans(middle, _, Same) => assertEquals(middle, parse("List[forall t1. (String, t1) -> Int]"))
+      case proof                  => fail(s"expected a proof through the type without the binder, got $proof")
+    }
+    // only the unused binder of a block is dropped: a still gets a witness
+    check("List[forall t1. (String, t1) -> Int]", "exists t3: -* -> 👻* -> *, a. List[forall t1. (a, t1) -> Int]") match {
+      case Trans(middle, ExistsRight(witnesses, _), Same) =>
+        assertEquals(middle, parse("exists a. List[forall t1. (a, t1) -> Int]"))
+        assertEquals(witnesses.toList, List(Type.StrType: Type))
+      case proof => fail(s"expected a witness for a alone, got $proof")
+    }
+    // an unused binder between two blocks: dropping it merges them
+    check(
+      "List[forall t1. (String, (Int, t1)) -> Int]",
+      "exists a. forall u: -* -> 👻* -> *. exists b. List[forall t1. (a, (b, t1)) -> Int]"
+    ) match {
+      case Trans(middle, ExistsRight(witnesses, _), Same) =>
+        assertEquals(middle, parse("exists a, b. List[forall t1. (a, (b, t1)) -> Int]"))
+        assertEquals(witnesses.toList, List(Type.StrType: Type, Type.IntType: Type))
+      case proof => fail(s"expected witnesses for a and b, got $proof")
+    }
+    // both sides at once
+    check(
+      "forall u: -* -> 👻* -> *, a. List[(String, a) -> Int]",
+      "exists t3: -* -> 👻* -> *. List[forall t1. (String, t1) -> Int]"
+    ): Unit
+  }
+
   test("a witness nothing constrains is filled in by its kind") {
     var found: Option[TypeEnv[Kind.Arg]] = None
     Par.withEC {

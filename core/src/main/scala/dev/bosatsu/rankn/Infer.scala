@@ -2653,6 +2653,46 @@ object Infer {
         }
       }
 
+      // The judgment without the unused binders that would need a witness:
+      // those of a forall on the left, which is instantiated, and of an
+      // existential on the right, which is packed, each with a type for
+      // every binder. Nothing constrains the type for a binder the body does
+      // not use, and a proof has to name one. No type in scope need have the
+      // binder's kind (every kind has a type, but not always one in scope):
+      // closeSubtype then has nothing to put for it and fails, and the
+      // annotation the proof was for is left without one.
+      //
+      // Dropping the unused binders of the whole prefix gives the same type
+      // (Type.dropUnusedPrefixBinders, by the same rule normalizing uses,
+      // Type.usedBlocks), so the proof goes through that type instead:
+      // Rebase restates the left as `l1`, and for the right `r1 <: r` is
+      // Same. None when neither side has such a binder, and the rules below
+      // then apply to the two types as written.
+      //
+      // A binder that is used only under phantom arguments is not dropped,
+      // and nothing constrains its witness either. closeSubtype still looks
+      // in scope for a type of its kind, and has no proof where none is
+      // there (InferSubtypeProofTest, "a witness nothing constrains is
+      // filled in by its kind").
+      def withoutUnusedBinders(l: Type, r: Type): Option[Infer[SubtypeProof.Draft]] = {
+        val l1 = l match {
+          case _: Type.ForAll => Type.dropUnusedPrefixBinders(l)
+          case _              => None
+        }
+        val r1 = r match {
+          case _: Type.Exists => Type.dropUnusedPrefixBinders(r)
+          case _              => None
+        }
+        (l1, r1) match {
+          case (None, None) => None
+          case _            =>
+            Some(sub(l1.getOrElse(l), r1.getOrElse(r)).map { proof =>
+              val toRight = r1.fold(proof)(Trans(_, proof, Same))
+              l1.fold(toRight)(Rebase(_, toRight))
+            })
+        }
+      }
+
       for {
         env <- GetEnv
         l0 <- zonkHead(left)
@@ -2662,7 +2702,9 @@ object Infer {
         r = if (same) r0 else env.normalizeAliasHead(r0)
         proof <-
           if (l.sameAs(r) || env.sameThroughPrefixAliases(l, r)) pure(Same)
-          else (l, r) match {
+          else withoutUnusedBinders(l, r) match {
+            case Some(restated) => restated
+            case None => (l, r) match {
             case (_, Type.ForAll(vars, body)) =>
               withRigids(vars, body, existential = false)(sub(l, _))(ForallRight(_, _))
             case (Type.Exists(vars, body), _) =>
@@ -2711,6 +2753,7 @@ object Infer {
                     }
                   }
               }
+            }
           }
       } yield proof
     }
