@@ -6006,6 +6006,28 @@ object Infer {
       * its variables, and `outer` are generalized around it, so the term has
       * the target's own type. Generalizing every skolem at the root instead
       * would give it the weaker `forall outer, inner. exists ...`.
+      *
+      * The arguments are what checkSigmaSkolemized has once it has
+      * skolemized `target` (WeakPrenex.skolemize) and checked the term
+      * against the rho that left. With target `exists vs. B` or
+      * `forall os. exists vs. B`:
+      *   - `outer` are the skolems for os, and there are none for the first
+      *     form.
+      *   - `metas` are the existential metas for vs, in the order of vs.
+      *     skolemize makes one for each variable, except for one it moves
+      *     into the result of a function type: that one is still an exists
+      *     there and has no meta.
+      *   - `skols` are the skolems for the foralls on covariant paths of B
+      *     (Skolemized.innerSkols). No witness mentions one
+      *     (checkWitnessesFree, which the caller has run).
+      *   - `te` is the term. Its type is the rho: B with `metas` for vs, and
+      *     with those foralls no longer written and `skols` for their
+      *     variables. It is zonked, which leaves existential metas in place.
+      *
+      * None when the target does not have this shape or the pack does not
+      * fit (see pack). No meta has been written then, and the caller binds
+      * the metas with quantifyMetas and generalizes every skolem at the
+      * root.
       */
     private def packBeforeMovingForalls[A](
         target: Type,
@@ -6027,44 +6049,116 @@ object Infer {
             Some(Type.substituteExistsVar(ex, toSkolems))
           case _ => None
         }
-      // A witness the check left unconstrained can be any type of its kind,
-      // and every kind has a type: `struct W[a: -*, b: -*](n: Int)` is one of
-      // kind `-* -> -* -> *`, and a struct can be declared with any
-      // parameters. That type need not be in scope, or be declared at all:
-      // declaring it changes nothing about how the program runs, so a
-      // program that checks with it in scope is sound without it. So the
-      // meta stays unsolved and is its own witness, and the generalization
-      // around this term (TypedExpr.quantify) binds it with `exists`, as it
-      // binds one that deriveSubtype leaves unsolved. Picking a type in
-      // scope instead would make what checks depend on the imports.
-      def witness(m: Type.TyMeta): Infer[Type.Tau] =
-        zonkThroughAll(m.toMeta).map(_.getOrElse(Type.Tau(m)))
+
+      /** Pack te at `exists vars. in`. Each variable comes with the meta
+        * skolemize made for it, so there is exactly one meta for each binder
+        * of the existential that is packed. `foralls` are the skolems for the
+        * foralls under it.
+        *
+        * Why the result has the type `exists vars. in`. Write ws for the
+        * witnesses of the variables and R for te's type:
+        *
+        *   1. No witness is chosen here. A witness is what checking te
+        *      solved the variable's meta to, so R is `in` at ws, with the
+        *      foralls of `in` not written and `foralls` for their variables.
+        *      For a meta that checking left unsolved, see 5.
+        *   2. `foralls` can be generalized: te was checked with them rigid,
+        *      no witness mentions one (checkWitnessesFree), and the caller
+        *      fails if one is free in the environment (checkEscapeSkols).
+        *      So `body` has the type `forall as. R`.
+        *   3. `forall as. R` is `in` at ws (`witnessed`) with its foralls
+        *      written at the root. skolemize takes a forall only from a
+        *      covariant position, which it can move out of, so the two are
+        *      one type (SubtypeProof.prenexEquivalent), and the proof says so
+        *      with Rebase. Both have the same ws in the same places, so the
+        *      test does not depend on what the witnesses are, and it can't
+        *      fail because a witness is the wrong one. It compares the way
+        *      checkRho wrote te's type with the way the target is written.
+        *      It is a guard: no test and no judgment of the subtype hunt
+        *      makes it fail. The proof below would not replay if the two
+        *      were not one type, so then there is no pack, and the caller's
+        *      fallback gives the weaker type.
+        *   4. `in` at ws is below `exists vars. in` (ExistsRight) when each
+        *      witness has the kind of its variable and is in scope here. A
+        *      meta is only solved to a type its kind accepts
+        *      (unifyUnboundVar). A witness can name a skolem of `outer`,
+        *      which is generalized around the pack, and none of `foralls`
+        *      (2).
+        *   5. Checking te put no constraint on a meta it left unsolved, and
+        *      no type outside the meta's scope refers to it (see Type.Meta),
+        *      so every use of it is in te. The derivation of te's type then
+        *      holds with any type of the meta's kind in its place, and so
+        *      with a new variable t: that is generalization, as
+        *      quantifyMetas does for an unsolved meta. The pack with t as
+        *      the witness is wrapped in `exists t: k`, which says that some
+        *      type of kind k gives the term the target's type. Every kind
+        *      has a type: `struct W[a: -*, b: -*](n: Int)` is one of kind
+        *      `-* -> -* -> *`, and a struct can be declared with any
+        *      parameters. Such a type need not be in scope, or be declared
+        *      at all: declaring it changes nothing about how the program
+        *      runs, so a program that checks with it in scope is sound
+        *      without it. So no type in scope is looked for, which would
+        *      make what checks depend on the imports.
+        *
+        * TypeValidator replays this without inference: t is a type of kind
+        * k in scope under its binder, and the proof is checked with t as the
+        * witness.
+        */
       def pack(
-          ex: Type.Exists,
-          exMetas: NonEmptyList[Type.TyMeta],
+          vars: NonEmptyList[((Type.Var.Bound, Kind), Type.TyMeta)],
+          in: Type.ExistsBody,
           foralls: NonEmptyList[Type.Var.Skolem]
-      ): Infer[Option[TypedExpr[A]]] =
+      ): Infer[Option[TypedExpr[A]]] = {
+        val ex = Type.exists(vars.map(_._1), in)
         for {
-          known <- exMetas.traverse(witness)
-          witnesses = known.widen[Type]
-          witnessed = SubtypeProof.substitute(ex.vars, ex.in, witnesses)
+          solutions <- vars.traverse { case (_, m) => zonkThroughAll(m.toMeta).map((m, _)) }
           env <- GetEnv
           zonked <- TypedExpr.zonkMeta(te)(zonkThroughAll)
-        } yield {
-          val body = unskolemize(foralls)(zonked)
-          val expand = inspectForall(env)
-          Option.when(SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, expand)) {
-            import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
-            // body has the foralls at its root and witnessed has
-            // them where the target does, so the two are spelled
-            // differently and the proof says which one it is about
-            val packed = TypedExpr.Annotation(body, ex, TypedExpr.SubtypeEvidence(
-              ExistsRight(witnesses, Rebase(witnessed, Same))
-            ))
-            NonEmptyList.fromList(outer).fold(packed: TypedExpr[A])(unskolemize(_)(packed))
-          }
-        }
+          // An unsolved meta stands for its own witness until the pack is
+          // known to fit: with no pack, the caller has to find it unsolved.
+          witnesses = solutions.map { case (m, sol) => sol.getOrElse(Type.Tau(m)) }.widen[Type]
+          witnessed = SubtypeProof.substitute(ex.vars, in, witnesses)
+          body = unskolemize(foralls)(zonked)
+          res <-
+            if (SubtypeProof.prenexEquivalent(body.getType, witnessed, env.getKindOpt, inspectForall(env))) {
+              import SubtypeProof.Derivation.{ExistsRight, Rebase, Same}
+              // body has the foralls at its root and witnessed has
+              // them where the target does, so the two are spelled
+              // differently and the proof says which one it is about
+              val packed: TypedExpr[A] = TypedExpr.Annotation(body, ex, TypedExpr.SubtypeEvidence(
+                ExistsRight(witnesses, Rebase(witnessed, Same))
+              ))
+              val unsolved = solutions.toList.collect { case (m, None) => m }
+              val bound =
+                if (unsolved.isEmpty) pure(packed)
+                else {
+                  // The new variables (5) have names nothing in the term
+                  // uses or binds, so their binder captures nothing. A
+                  // binder put around this term later is named apart from
+                  // every name in it (unskolemize, TypedExpr.quantify).
+                  val named = Type.alignBinders(unsolved, packed.allBound)
+                  named.traverse_ { case (m, n) => writeMeta(m.toMeta, Type.Tau.tauVar(n)) } *>
+                    // the metas are in the types of body and in the proof
+                    TypedExpr.zonkMeta(packed)(zonkThroughAll).map(
+                      TypedExpr.quantVars(
+                        forallList = Nil,
+                        existList = named.map { case (m, n) => (n, m.toMeta.kind) },
+                        _
+                      )
+                    )
+                }
+              bound.map(b => Some(NonEmptyList.fromList(outer).fold(b)(unskolemize(_)(b))))
+            } else pureNone
+        } yield res
+      }
+
       (opened, NonEmptyList.fromList(skols)) match {
+        // With no forall under the existential there is nothing to keep the
+        // pack inside of, and quantifyMetas packs at the root. With fewer
+        // metas than variables, skolemize moved a variable into a function
+        // result, and there is no meta to read its witness from. Otherwise
+        // the metas are in the order of the variables, so zip gives each
+        // variable its own.
         case (Some(ex), Some(foralls)) if metas.length == ex.vars.length =>
           // A binder the body does not use needs no witness. So pack at
           // the existential without such binders, which is the same type.
@@ -6072,7 +6166,7 @@ object Infer {
           val kept = ex.vars.toList.zip(metas).filter { case ((v, _), _) => used(v) }
           NonEmptyList.fromList(kept) match {
             case None          => pureNone
-            case Some(keptNel) => pack(Type.exists(keptNel.map(_._1), ex.in), keptNel.map(_._2), foralls)
+            case Some(keptNel) => pack(keptNel, ex.in, foralls)
           }
         case _ => pureNone
       }

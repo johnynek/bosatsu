@@ -44,7 +44,9 @@ class TestUtilsTypeValidationTest extends munit.FunSuite {
   // `exists b: k. T` hides some type of kind k. Every kind has a type (a
   // struct can be declared with any parameters), though it need not be in
   // scope, so the validator asks for none: what validates can't depend on
-  // the types the environment happens to have.
+  // the types the environment happens to have. This pins only that the
+  // binder is accepted; AlternatingQuantifierTest replays proofs that use
+  // such a binder as a witness.
   test("an existential binder needs no type of its kind in the environment") {
     val b = Type.Var.Bound("b")
     def hiding(kind: Kind): TypedExpr[Unit] =

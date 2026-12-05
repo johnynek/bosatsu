@@ -377,8 +377,8 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |""".stripMargin
     )
     // t2 is used but nothing constrains it: forall t0. t0 is below
-    // forall t0. t2[t0, t0] for any t2. Its witness is a constructor of its
-    // kind, as Unit is for one of kind `*`.
+    // forall t0. t2[t0, t0] for any t2. Its witness stays abstract, a
+    // variable bound by an exists around the pack.
     accepted(
       """def use[r0: +* -> *](take: (exists t2: +* -> +* -> *, t1: +* -> *. t1[forall t0. t2[t0, t0]]) -> Int, v: r0[forall t0. t0]) -> Int:
         |  take(v)
