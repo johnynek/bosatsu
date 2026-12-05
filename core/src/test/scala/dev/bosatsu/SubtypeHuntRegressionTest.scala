@@ -596,5 +596,13 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |  x
         |""".stripMargin
     ): Unit
+    // A nest that fails at its bottom: inside the retry of the outer check,
+    // each inner check tries only the first order.
+    rejected(
+      """def use(v: forall a4. exists b4. Box[(forall a3. exists b3. Box[(forall a2. exists b2. Box[(forall a1. exists b1. Box[(Int, b1, a1 -> a1)], b2, a2 -> a2)], b3, a3 -> a3)], b4, a4 -> a4)]) -> exists c4. forall d4. Box[(exists c3. forall d3. Box[(exists c2. forall d2. Box[(exists c1. forall d1. Box[(String, c1, d1 -> d1)], c2, d2 -> d2)], c3, d3 -> d3)], c4, d4 -> d4)]:
+        |  x = v
+        |  x
+        |""".stripMargin
+    ): Unit
   }
 }

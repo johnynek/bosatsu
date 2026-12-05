@@ -183,9 +183,10 @@ object Infer {
   enum RetryScope derives CanEqual {
 
     /** In no retry. A quick look whose check fails falls back to the
-      * general path (see Impl.quickLookOrElse), and a match branch whose
-      * check fails is inferred again to explain the error
-      * (Impl.checkBranch).
+      * general path (see Impl.quickLookOrElse), a match branch whose check
+      * fails is inferred again to explain the error (Impl.checkBranch), and
+      * a subtype check that fails with its quantifiers in one order is tried
+      * in the other (Impl.orElseOtherOrder).
       */
     case Outside
 
@@ -200,6 +201,13 @@ object Infer {
       * fallback could change is whether that type is found.
       */
     case BranchErrorExplanation
+
+    /** In the second order of quantifiers tried for a term of type
+      * `forall a. exists b. S` checked against `exists c. forall d. T`
+      * (Impl.orElseOtherOrder). No retry happens in here, so a nest of such
+      * checks that fail takes time at most quadratic in its depth.
+      */
+    case QuantifierOrder
   }
 
   class Env private (
@@ -359,18 +367,14 @@ object Infer {
       if (aliases.isEmpty) None else loop(t, Nil, expanded = false)
     }
 
-    /** True if the prefix of t, with its aliases expanded, has a forall
-      * under its leading exists, as `exists a. forall b. T` does. A term of
-      * type `forall c. exists e. S` can then be checked against t in two
-      * orders, and neither proves all the other does (see deriveSubtype).
+    /** True if the prefix of ex, with its aliases expanded, has a forall,
+      * which is under its leading exists, as in `exists a. forall b. T`. A
+      * term of type `forall c. exists e. S` can then be checked against ex
+      * in two orders, and neither proves all the other does (see
+      * Impl.orElseOtherOrder).
       */
-    final def forallUnderExists(t: Type): Boolean = {
-      val head = normalizeAliasHead(t)
-      Type.prefix(expandPrefixAliases(head).getOrElse(head))._1 match {
-        case (Type.Quantifier.Existential, _) :: rest => rest.exists(_._1 == Type.Quantifier.Universal)
-        case _                                        => false
-      }
-    }
+    final def forallUnderExists(ex: Type.Exists): Boolean =
+      Type.prefix(expandPrefixAliases(ex).getOrElse(ex))._1.exists(_._1 == Type.Quantifier.Universal)
 
     /** True if l and r are one type once the aliases in their prefixes are
       * expanded (expandPrefixAliases), which the proof checker accepts as
@@ -616,13 +620,6 @@ object Infer {
 
   def fail(err: Error): Infer[Nothing] =
     Lift(RefSpace.pure(Left(err)))
-
-  /** first, or if it fails, second from the state first started in. If both
-    * fail, first's error: trying another way never changes what a rejected
-    * program is told.
-    */
-  def orElseFirstError[A](first: Infer[A], second: => Infer[A]): Infer[A] =
-    first.recoverWithReset(err => second.recoverWithReset(_ => fail(err)))
 
   def pure[A](a: A): Infer[A] =
     Lift(RefSpace.pure(Right(a)))
@@ -1902,10 +1899,19 @@ object Infer {
               instance = SubtypeProof.substitute(fa.vars, fa.in, witnesses)
               child <- compare(instance)
             } yield TermJudgment.Specialize(witnesses, instance, child)
-            // Specializing first is wrong for a target with a forall under
-            // its leading exists when the instance names that forall's
-            // skolem, so then deriveSubtype tries the other order too.
-            if (env.forallUnderExists(target)) orElseFirstError(specialized, prove) else specialized
+            // With a forall under the target's leading exists, the instance
+            // may have to name that forall's skolem, which needs the target
+            // packed first (see orElseOtherOrder). Opened in a proof, the
+            // hidden types can't be what the target's witnesses name, so
+            // this order needs no let to scope them.
+            target match {
+              case ex: Type.Exists if env.forallUnderExists(ex) =>
+                orElseOtherOrder(
+                  specialized,
+                  derivePack(left, ex, leftRegion, rightRegion, direction).map(TermJudgment.Subtype(_))
+                )
+              case _ => specialized
+            }
           case _ => prove
         }
       }
@@ -2538,6 +2544,55 @@ object Infer {
         case _ => pure(tpe)
       }
 
+    /** Prove `left <: ex` by choosing a witness for each variable of ex
+      * (ExistsRight), in a new existential scope.
+      */
+    private def derivePack(
+        left: Type,
+        ex: Type.Exists,
+        leftRegion: Region,
+        rightRegion: Region,
+        direction: Error.Direction
+    ): Infer[SubtypeProof.Draft] =
+      Deeper(for {
+        witnesses <- ex.vars.traverse { case (_, kind) => newExistential(kind) }
+        child <- deriveSubtype(left, SubtypeProof.substitute(ex.vars, ex.in, witnesses), leftRegion, rightRegion, direction)
+      } yield SubtypeProof.Derivation.ExistsRight(witnesses, child))
+
+    /** A term of type `forall a. exists b. S` can be checked against
+      * `exists c. forall d. T` in two orders, and neither proves all the
+      * other does:
+      *
+      *   - instantiate a and open b, then pack c: a witness for c can name
+      *     what b hides, as c := b needs in
+      *     `forall a. exists b. (b, forall e. e -> e, List[a])`
+      *     `<: exists c. forall d. (c, d -> d, List[Int])`
+      *   - pack c and skolemize d, then instantiate a: a can be d's skolem,
+      *     as a := t1 needs in (#2591)
+      *     `forall a. exists b. (a, h, b)`
+      *     `<: exists t5. forall t1. exists t2. (t1, t5, t2)`
+      *
+      * first is the first order and second the other. second runs when first
+      * fails, from the state first started in, and if both fail first's
+      * error is reported, so a rejected program is told what it was told
+      * before.
+      *
+      * Trying both orders at each level of a nest of such checks that fail
+      * would double the time with each level. So second runs only outside
+      * any retry, and in RetryScope.QuantifierOrder, where no check falls
+      * back again, as quickLookOrElse does: the time is at most quadratic in
+      * the depth of the nest. The cost is that inside a retry only the first
+      * order is tried.
+      */
+    private def orElseOtherOrder[A](first: Infer[A], second: => Infer[A]): Infer[A] =
+      GetEnv.flatMap { env =>
+        if (env.retryScope == RetryScope.Outside)
+          first.recoverWithReset { err =>
+            InRetry(RetryScope.QuantifierOrder, second).recoverWithReset(_ => fail(err))
+          }
+        else first
+      }
+
     /** Solve only a type judgment. Rigid variables introduced here belong to
       * proof binders, so they cannot become hidden types of terms.
       */
@@ -2583,10 +2638,7 @@ object Infer {
         } yield ForallLeft(witnesses, child)
 
       def pack(source: Type, ex: Type.Exists): Infer[SubtypeProof.Draft] =
-        Deeper(for {
-          witnesses <- ex.vars.traverse { case (_, kind) => newExistential(kind) }
-          child <- sub(source, SubtypeProof.substitute(ex.vars, ex.in, witnesses))
-        } yield ExistsRight(witnesses, child))
+        derivePack(source, ex, leftRegion, rightRegion, direction)
 
       def application(
           lf: Type,
@@ -2628,21 +2680,13 @@ object Infer {
                   lifted match {
                     case Some((path, target)) => sub(l, target).map(LiftForall(path, _))
                     case None => (l, r) match {
-                      // the body can be an alias of an existential, as
-                      // Hide is in `forall t. Hide`
-                      // Instantiating fa first lets a witness for ex name
-                      // what fa hides, as c := b needs in
-                      //   forall a. exists b. (b, forall e. e -> e, List[a])
-                      //     <: exists c. forall d. (c, d -> d, List[Int])
-                      // But a forall under ex has to be skolemized before
-                      // fa is instantiated when the instance names its
-                      // skolem, and ex packed before that, as a := t1 needs
-                      // in (#2591)
-                      //   forall a. exists b. (a, h, b)
-                      //     <: exists t5. forall t1. exists t2. (t1, t5, t2)
-                      // So with a forall under ex both orders are tried.
+                      // fa's body can be an alias of an existential, as
+                      // Hide is in `forall t. Hide`. Instantiating fa first
+                      // lets a witness for ex name what fa hides. With a
+                      // forall under ex the other order is tried too (see
+                      // orElseOtherOrder).
                       case (fa: Type.ForAll, ex: Type.Exists) if env.existsAtRoot(fa.in).nonEmpty =>
-                        if (env.forallUnderExists(ex)) orElseFirstError(specialize(fa, ex), pack(l, ex))
+                        if (env.forallUnderExists(ex)) orElseOtherOrder(specialize(fa, ex), pack(l, ex))
                         else specialize(fa, ex)
                       case (_, ex: Type.Exists) => pack(l, ex)
                       case (fa: Type.ForAll, _) => specialize(fa, r)
