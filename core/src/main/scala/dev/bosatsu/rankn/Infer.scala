@@ -2653,6 +2653,59 @@ object Infer {
         }
       }
 
+      // The judgment without the unused binders that would need a witness:
+      // those of a forall at the root of the left, which is instantiated,
+      // and of an existential at the root of the right, which is packed,
+      // each with a type for every binder of that block. Nothing constrains
+      // the type for a binder the body does not use, and a proof has to
+      // name one. No type in scope need have the binder's kind (every kind
+      // has a type, but not always one in scope): closeSubtype then has
+      // nothing to put for it and fails, and the annotation the proof was
+      // for is left without one.
+      //
+      // The type without those binders is the same type, so the proof goes
+      // through it instead: Rebase restates the left as `l1`, and for the
+      // right `r1 <: r` is Same. None when neither root block has an unused
+      // binder, and the rules below then apply to the two types as written.
+      //
+      // Only the root block is looked at. A binder of a later block gets
+      // its witness, if it needs one, when the proof reaches that block,
+      // and dropping it here would change which rule applies now:
+      // `forall a. exists u. T` with `u` unused is a forall over an
+      // existential, which is instantiated before the right is packed, and
+      // `forall a. T` is not. A judgment the first order proves is not
+      // always proved the other way (SubtypeHuntRegressionTest has one).
+      //
+      // A binder that is used only under phantom arguments is not dropped,
+      // and nothing constrains its witness either. closeSubtype still looks
+      // in scope for a type of its kind, and has no proof where none is
+      // there (InferSubtypeProofTest, "a witness nothing constrains is
+      // filled in by its kind").
+      def withoutUnusedBinders(l: Type, r: Type): Option[Infer[SubtypeProof.Draft]] = {
+        // the binders of the block that `in` uses, when it does not use all
+        def used(vars: NonEmptyList[(Type.Var.Bound, Kind)], in: Type): Option[List[(Type.Var.Bound, Kind)]] = {
+          val free = Type.freeBoundTyVars(in :: Nil).toSet
+          val kept = vars.toList.filter { case (b, _) => free(b) }
+          Option.when(kept.length < vars.length)(kept)
+        }
+        val l1 = l match {
+          case Type.ForAll(vars, in) => used(vars, in).map(Type.forAll(_, in))
+          case _                     => None
+        }
+        val r1 = r match {
+          case Type.Exists(vars, in) => used(vars, in).map(Type.exists(_, in))
+          case _                     => None
+        }
+        (l1, r1) match {
+          case (None, None) => None
+          case _            =>
+            Some(sub(l1.getOrElse(l), r1.getOrElse(r)).map { proof =>
+              val toRight = r1.fold(proof)(Trans(_, proof, Same))
+              l1.fold(toRight)(Rebase(_, toRight))
+            })
+        }
+      }
+
       for {
         env <- GetEnv
         l0 <- zonkHead(left)
@@ -2662,7 +2715,9 @@ object Infer {
         r = if (same) r0 else env.normalizeAliasHead(r0)
         proof <-
           if (l.sameAs(r) || env.sameThroughPrefixAliases(l, r)) pure(Same)
-          else (l, r) match {
+          else withoutUnusedBinders(l, r) match {
+            case Some(restated) => restated
+            case None => (l, r) match {
             case (_, Type.ForAll(vars, body)) =>
               withRigids(vars, body, existential = false)(sub(l, _))(ForallRight(_, _))
             case (Type.Exists(vars, body), _) =>
@@ -2711,6 +2766,7 @@ object Infer {
                     }
                   }
               }
+            }
           }
       } yield proof
     }

@@ -605,4 +605,57 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |""".stripMargin
     ): Unit
   }
+
+  // Found by the hunt over pairs of known relation (KnownPairHuntTest). The
+  // parameter type has a binder nothing uses, of a kind no type in scope
+  // has, and the callee is used at a parameter type with its forall written
+  // elsewhere. Proving that packed the existential with a witness for every
+  // binder, and there was no type to name for the unused one, so the
+  // annotation on the callee had no proof. Now the proof goes through the
+  // existential without the binder, which is the same type.
+  test("an unused binder of a packed existential needs no witness") {
+    accepted(
+      """def use(take: (exists t3: -* -> 👻* -> *. List[forall t1. (String, t1) -> Int]) -> Int, v: List[forall t1. (String, t1) -> Int]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    // with a second unused binder, and an unused forall under them
+    accepted(
+      """def use(take: (exists t2, t3: -* -> 👻* -> *. List[forall t0, t1. (String, t1) -> Int]) -> Int, v: List[forall t0, t1. (String, t1) -> Int]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    // the binder is unused because the exists was written around the whole
+    // type, and the forall that needs moving is under another constructor
+    accepted(
+      """struct K2[p0: +*](n: Int)
+        |struct K3[p0: *, p1: +*](n: Int)
+        |struct K6(n: Int)
+        |def use(take: (exists t29: +* -> -* -> 👻* -> *. K3[forall t27. K2[Bool], forall t28, t30: * -> *. t30[K6]]) -> Int, v: K3[forall t27. K2[Bool], exists t29: +* -> -* -> 👻* -> *. forall t28, t30: * -> *. t30[K6]]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    // the type under the unused binder is an alias of a quantified type
+    accepted(
+      """def use(take: (exists t3: -* -> 👻* -> *. List[Poly]) -> Int, v: forall a. List[a -> a]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    )
+    // Only the root block's unused binders are dropped. Here t6 is unused
+    // in a later block of the left: dropping it would leave a plain forall,
+    // which the exact matcher takes first, and that gives t1 the witness Box
+    // from under the phantom argument, of the wrong kind. As a forall over
+    // an existential it is instantiated first and the judgment is proved.
+    accepted(
+      """def use(k: (forall t0. exists t1: -* -> *. Ph[t1[Ph[t0]]]) -> Int) -> ((forall t7. exists t6. Ph[G[t7]]) -> Int):
+        |  k
+        |""".stripMargin
+    )
+    // a binder that is used still needs its witness, and a wrong one fails
+    rejected(
+      """def use(take: (exists t3: * -> *. List[forall t1. t3[t1] -> Int]) -> Int, v: List[forall t1. (String, t1) -> Int]) -> Int:
+        |  take(v)
+        |""".stripMargin
+    ): Unit
+  }
 }
