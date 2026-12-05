@@ -1595,7 +1595,16 @@ object Infer {
             // whenever `f(x)` does. Nothing is unpacked.
             pure((Nil, fa, None))
         case other =>
-          skolemizeExists(other).map { case (skols, t1) => (skols, t1, None) }
+          // A pattern that looks inside the value reads through an alias
+          // of an existential (instDataCon), which would open it once for
+          // each branch, and each branch would then name the one hidden
+          // type of the scrutinee differently. So such an alias is opened
+          // here, as the existential it stands for is. A pattern that only
+          // names the whole value keeps the type as it is written.
+          val opened =
+            if (destructures) GetEnv.map(_.existsAtRoot(other).getOrElse(other))
+            else pure(other)
+          opened.flatMap(skolemizeExists(_)).map { case (skols, t1) => (skols, t1, None) }
       }
 
     /** The quantifiers of a scrutinee of type `forall foralls. exists
@@ -4957,11 +4966,40 @@ object Infer {
                   // A solved meta can refer to a skolem from the scrutinee.
                   // Expose those solutions first, then give each scrutinee
                   // skolem still free in the match an existential binder.
-                  def closeMatch(bs: NonEmptyList[TypedExpr.Branch[A]]): Infer[TypedExpr.Rho[A]] = {
+                  //
+                  // `leaving` are the scrutinee skolems in the type the
+                  // match was checked against. Such a hidden type is in the
+                  // match's own type, so a binder at the match would not
+                  // bind what the term around it reads: checking
+                  // `Box(match h: case (x, f): (_ -> x, f))` against
+                  // `exists c. Box[(Int -> c, c -> Int)]` solves the meta for
+                  // `c` to the skolem, and the pack outside the match names
+                  // it as the witness. It stays free here, as the hidden
+                  // type of a constructor's own type parameter does, and
+                  // TypedExpr.quantify binds it where the term that reads it
+                  // is generalized. It cannot leave a function body
+                  // (checkUnpackEscape), and it cannot be the witness of an
+                  // existential over a forall it may depend on
+                  // (checkWitnessesFree).
+                  def closeMatch(
+                      bs: NonEmptyList[TypedExpr.Branch[A]],
+                      leaving: Set[Type.Var]
+                  ): Infer[TypedExpr.Rho[A]] = {
                     val term = TypedExpr.Rho.Match(matchKind, tsigma, bs, tag)
-                    if (exSkols.isEmpty) pure(term)
-                    else TypedExpr.Rho.zonkMeta(term)(zonk).map(unskolemizeExists(exSkols).apply(_))
+                    val staying = exSkols.filterNot(leaving)
+                    if (staying.isEmpty) pure(term)
+                    else TypedExpr.Rho.zonkMeta(term)(zonk).map(unskolemizeExists(staying).apply(_))
                   }
+
+                  // The scrutinee skolems in resT, with every solved meta
+                  // resolved, existential ones too: the witness of an
+                  // enclosing existential is behind one.
+                  def leavingIn(resT: Type): Infer[Set[Type.Var]] =
+                    if (exSkols.isEmpty) pure(Set.empty)
+                    else
+                      Type.zonkMeta(resT)(zonkThroughAll).map { solved =>
+                        Type.freeTyVars(solved :: Nil).toSet
+                      }
 
                   def inferMatch: Infer[Expected.Inferred[A]] =
                     for {
@@ -4969,7 +5007,9 @@ object Infer {
                         inferBranch(branch, check, underForAll)
                       }
                       (rho, resBranches) <- widenBranches(tbranches)
-                      term <- closeMatch(resBranches)
+                      // An inferred match is the package of its scrutinee's
+                      // hidden types: its type gets their binder.
+                      term <- closeMatch(resBranches, Set.empty)
                     } yield (term, rho)
 
                   expect.fold(inferMatch) { (resT, _) =>
@@ -5001,7 +5041,8 @@ object Infer {
                             )
                           } yield tbranches.map(_._1)
                         }
-                      term <- closeMatch(tbranches)
+                      leaving <- leavingIn(resT)
+                      term <- closeMatch(tbranches, leaving)
                     } yield term
                   }
               }
