@@ -51,6 +51,11 @@ object KnownPairHunt {
 
     (0 until batches).foreach { _ =>
       val batch = KnownPairsTest.batch(rnd.nextLong(), perBatch, spaces)
+      // The models draw from a generator of their own. How many numbers a
+      // search for a model uses depends on what inference did with the
+      // pairs before, and the pairs of the next batch must not: a run with
+      // a changed compiler has to check the same pairs.
+      val modelRnd = new Random(rnd.nextLong())
       val search = new ProofSearch(batch.env)
 
       def judgment(p: Pair) =
@@ -114,7 +119,7 @@ object KnownPairHunt {
       // A failure of the model is reported as a finding and the pair is
       // left as not evaluated, so one bad pair does not end the hunt.
       def refute(p: Pair, tries: Int): CounterModel.Verdict =
-        try batch.models.refute(p.left, p.right, p.scope.toList, rnd, tries)
+        try batch.models.refute(p.left, p.right, p.scope.toList, modelRnd, tries)
         catch {
           case err: RuntimeException =>
             findings += Finding("the counter-model failed", p, s"  ${err.getMessage}")
