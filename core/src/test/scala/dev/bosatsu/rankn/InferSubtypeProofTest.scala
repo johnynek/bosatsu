@@ -2,14 +2,27 @@ package dev.bosatsu.rankn
 
 import cats.Id
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Kind, PackageName, Par, Parser, Region, TestUtils, TypeName, TypeRef, TypeRefConverter}
+import dev.bosatsu.{
+  Identifier,
+  Kind,
+  PackageName,
+  Par,
+  Parser,
+  Region,
+  TestUtils,
+  TypeName,
+  TypeRef,
+  TypeRefConverter
+}
 import Type.Var.Bound
 
 class InferSubtypeProofTest extends munit.FunSuite {
   import SubtypeProof.Derivation._
 
   private def parse(input: String): Type =
-    TypeRefConverter[Id](Parser.unsafeParse(TypeRef.parser, input))(n => Type.Const.predef(n.asString))
+    TypeRefConverter[Id](Parser.unsafeParse(TypeRef.parser, input))(n =>
+      Type.Const.predef(n.asString)
+    )
 
   private def prove(
       left: Type,
@@ -17,18 +30,27 @@ class InferSubtypeProofTest extends munit.FunSuite {
       env: TypeEnv[Kind.Arg],
       scope: Map[Bound, Kind]
   ): Either[Infer.Error, SubtypeProof] =
-    Infer.subtypeProof(left, right, scope, Region.empty, Region.empty).runFully(
-      Map.empty,
-      Map.empty,
-      Type.builtInKinds ++ env.toKindMap,
-      env.allTypeAliases.iterator.map(alias => alias.toTypeConst -> alias).toMap
-    )
+    Infer
+      .subtypeProof(left, right, scope, Region.empty, Region.empty)
+      .runFully(
+        Map.empty,
+        Map.empty,
+        Type.builtInKinds ++ env.toKindMap,
+        env.allTypeAliases.iterator
+          .map(alias => alias.toTypeConst -> alias)
+          .toMap
+      )
 
   private def check(left: String, right: String): SubtypeProof = {
     val l = parse(left)
     val r = parse(right)
-    val proof = prove(l, r, TypeEnv.empty, Map.empty).fold(err => fail(err.toString), identity)
-    assertEquals(proof.validate(TypeEnv.empty, l, r, Map.empty), Right(()), s"$left <: $right")
+    val proof = prove(l, r, TypeEnv.empty, Map.empty)
+      .fold(err => fail(err.toString), identity)
+    assertEquals(
+      proof.validate(TypeEnv.empty, l, r, Map.empty),
+      Right(()),
+      s"$left <: $right"
+    )
     proof
   }
 
@@ -58,15 +80,26 @@ class InferSubtypeProofTest extends munit.FunSuite {
   test("rebasing across a prenex rewrite requires the same witness scope") {
     val actual = parse("forall a. Int -> a -> a")
     val declared = parse("Int -> (forall a. a -> a)")
-    assertEquals(Rebase(declared, Same).validate(TypeEnv.empty, actual, declared, Map.empty), Right(()))
+    assertEquals(
+      Rebase(declared, Same)
+        .validate(TypeEnv.empty, actual, declared, Map.empty),
+      Right(())
+    )
 
     val perCall = parse("Int -> (exists a. (a, a -> Int))")
     val shared = parse("exists a. Int -> (a, a -> Int)")
-    assert(Rebase(shared, Same).validate(TypeEnv.empty, perCall, shared, Map.empty).isLeft)
+    assert(
+      Rebase(shared, Same)
+        .validate(TypeEnv.empty, perCall, shared, Map.empty)
+        .isLeft
+    )
   }
 
   test("deep skolemization records its covariant path") {
-    check("forall a. List[a -> Int]", "List[forall b. b -> exists c. c]") match {
+    check(
+      "forall a. List[a -> Int]",
+      "List[forall b. b -> exists c. c]"
+    ) match {
       case LiftForall(path, _) => assertEquals(path, NonEmptyList.one(0))
       case proof => fail(s"expected a lift through List, got $proof")
     }
@@ -78,50 +111,77 @@ class InferSubtypeProofTest extends munit.FunSuite {
 
   test("a covariant alias exposes its forall before source specialization") {
     val alias = TypeAlias(
-      PackageName.parts("ProofTest"), TypeName(Identifier.Constructor("Poly")),
-      Nil, parse("forall a. a -> a")
+      PackageName.parts("ProofTest"),
+      TypeName(Identifier.Constructor("Poly")),
+      Nil,
+      parse("forall a. a -> a")
     )
     val env = TypeEnv.empty.addTypeAlias(alias)
     val l = parse("forall a. List[a -> a]")
     val r = Type.apply1(Type.ListType, alias.toTypeTyConst)
-    val proof = prove(l, r, env, Map.empty).fold(err => fail(err.toString), identity)
+    val proof =
+      prove(l, r, env, Map.empty).fold(err => fail(err.toString), identity)
     assertEquals(proof.validate(env, l, r, Map.empty), Right(()))
   }
 
-  test("invariant arguments preserve both judgments behind quantified aliases") {
+  test(
+    "invariant arguments preserve both judgments behind quantified aliases"
+  ) {
     val pack = PackageName.parts("ProofTest")
     def alias(name: String, body: String) =
       TypeAlias(pack, TypeName(Identifier.Constructor(name)), Nil, parse(body))
     val lifted = alias("Lifted", "forall a. Int -> a")
     val nested = alias("Nested", "Int -> (forall a. a)")
     val box = DefinedType(
-      pack, TypeName(Identifier.Constructor("Box")), List(Bound("a") -> Kind.Type.in), Nil
+      pack,
+      TypeName(Identifier.Constructor("Box")),
+      List(Bound("a") -> Kind.Type.in),
+      Nil
     )
-    val env = TypeEnv.empty.addDefinedType(box).addTypeAlias(lifted).addTypeAlias(nested)
+    val env = TypeEnv.empty
+      .addDefinedType(box)
+      .addTypeAlias(lifted)
+      .addTypeAlias(nested)
     def boxed(tpe: Type): Type =
       Type.apply1(box.toTypeTyConst, Type.apply1(Type.ListType, tpe))
 
     val l = boxed(lifted.toTypeTyConst)
     val r = boxed(nested.toTypeTyConst)
-    val proof = prove(l, r, env, Map.empty).fold(err => fail(err.toString), identity)
+    val proof =
+      prove(l, r, env, Map.empty).fold(err => fail(err.toString), identity)
     assertEquals(proof.validate(env, l, r, Map.empty), Right(()))
   }
 
   test("negative argument compares in the reverse direction") {
     val proof = check("(exists a. a) -> Int", "Int -> Int")
-    assert(SubtypeProof.steps(proof).contains(SubtypeProof.Step.ExistsRight(NonEmptyList.one(Type.IntType))))
+    assert(
+      SubtypeProof
+        .steps(proof)
+        .contains(SubtypeProof.Step.ExistsRight(NonEmptyList.one(Type.IntType)))
+    )
     check("List[(exists a. a) -> Int]", "List[Int -> Int]")
   }
 
-  test("higher-kinded witnesses can have more specific variance than their binder") {
+  test(
+    "higher-kinded witnesses can have more specific variance than their binder"
+  ) {
     val witness = NonEmptyList.one[Type](Type.ListType)
-    assertEquals(check("forall f: * -> *. f", "List"), ForallLeft(witness, Same))
-    assertEquals(check("List", "exists f: * -> *. f"), ExistsRight(witness, Same))
+    assertEquals(
+      check("forall f: * -> *. f", "List"),
+      ForallLeft(witness, Same)
+    )
+    assertEquals(
+      check("List", "exists f: * -> *. f"),
+      ExistsRight(witness, Same)
+    )
 
     val poly = parse("forall f: * -> *. f")
     assert(prove(poly, Type.IntType, TypeEnv.empty, Map.empty).isLeft)
-    assert(ForallLeft(NonEmptyList.one(Type.IntType), Same)
-      .validate(TypeEnv.empty, poly, Type.IntType, Map.empty).isLeft)
+    assert(
+      ForallLeft(NonEmptyList.one(Type.IntType), Same)
+        .validate(TypeEnv.empty, poly, Type.IntType, Map.empty)
+        .isLeft
+    )
   }
 
   test("even reflexive subtype judgments require well-kinded endpoints") {
@@ -135,7 +195,8 @@ class InferSubtypeProofTest extends munit.FunSuite {
     val b = Bound("b")
     val r = Type.TyVar(b)
     val scope = Map(b -> Kind.Type)
-    val proof = prove(l, r, TypeEnv.empty, scope).fold(err => fail(err.toString), identity)
+    val proof = prove(l, r, TypeEnv.empty, scope)
+      .fold(err => fail(err.toString), identity)
     assertEquals(proof, ForallLeft(NonEmptyList.one(r), Same))
     assertEquals(proof.validate(TypeEnv.empty, l, r, scope), Right(()))
     assert(proof.validate(TypeEnv.empty, l, r, Map.empty).isLeft)
@@ -151,21 +212,30 @@ class InferSubtypeProofTest extends munit.FunSuite {
   test("expanding an alias cannot move a universal outside an existential") {
     val a = Bound("a")
     val alias = TypeAlias(
-      PackageName.parts("ProofTest"), TypeName(Identifier.Constructor("G")),
-      List(a -> Kind.Type.in), parse("forall b. (b -> a, a -> b)")
+      PackageName.parts("ProofTest"),
+      TypeName(Identifier.Constructor("G")),
+      List(a -> Kind.Type.in),
+      parse("forall b. (b -> a, a -> b)")
     )
     val env = TypeEnv.empty.addTypeAlias(alias)
     val perType = parse("forall b. exists a. (b -> a, a -> b)")
-    val uniform = Type.exists(NonEmptyList.one(a -> Kind.Type), Type.apply1(alias.toTypeTyConst, Type.TyVar(a)))
+    val uniform = Type.exists(
+      NonEmptyList.one(a -> Kind.Type),
+      Type.apply1(alias.toTypeTyConst, Type.TyVar(a))
+    )
     assert(Same.validate(env, perType, uniform, Map.empty).isLeft)
-    assert(Rebase(uniform, Same).validate(env, perType, uniform, Map.empty).isLeft)
+    assert(
+      Rebase(uniform, Same).validate(env, perType, uniform, Map.empty).isLeft
+    )
     assert(prove(perType, uniform, env, Map.empty).isLeft)
   }
 
   test("applying a higher-kinded witness can expose an alias") {
     val alias = TypeAlias(
-      PackageName.parts("ProofTest"), TypeName(Identifier.Constructor("Box")),
-      List(Bound("a") -> Kind.Type.co), parse("List[a]")
+      PackageName.parts("ProofTest"),
+      TypeName(Identifier.Constructor("Box")),
+      List(Bound("a") -> Kind.Type.co),
+      parse("List[a]")
     )
     val env = TypeEnv.empty.addTypeAlias(alias)
     val left = parse("forall f: +* -> *. f[Int]")
@@ -176,13 +246,16 @@ class InferSubtypeProofTest extends munit.FunSuite {
 
   test("replay checks witness kinds after alias expansion") {
     val alias = TypeAlias(
-      PackageName.parts("ProofTest"), TypeName(Identifier.Constructor("Hidden")),
-      Nil, parse("exists a. a")
+      PackageName.parts("ProofTest"),
+      TypeName(Identifier.Constructor("Hidden")),
+      Nil,
+      parse("exists a. a")
     )
     val env = TypeEnv.empty.addTypeAlias(alias)
     val left = Type.IntType
     val right = alias.toTypeTyConst
-    val proof = prove(left, right, env, Map.empty).fold(err => fail(err.toString), identity)
+    val proof = prove(left, right, env, Map.empty)
+      .fold(err => fail(err.toString), identity)
     assertEquals(proof.validate(env, left, right, Map.empty), Right(()))
     val illKinded = ExistsRight(NonEmptyList.one(Type.ListType), Same)
     assert(illKinded.validate(env, left, right, Map.empty).isLeft)
@@ -190,17 +263,22 @@ class InferSubtypeProofTest extends munit.FunSuite {
 
   test("an existential packs at the bound its variance allows") {
     // each call hides its own type, and every one of them takes forall a. a
-    check("Unit -> exists a. (a -> Int)", "exists a. Unit -> (a -> Int)") match {
-      case ExistsRight(types, _) => assertEquals(types.toList, List(Type.bottom))
-      case proof                 => fail(s"expected a pack at the bottom type, got $proof")
+    check(
+      "Unit -> exists a. (a -> Int)",
+      "exists a. Unit -> (a -> Int)"
+    ) match {
+      case ExistsRight(types, _) =>
+        assertEquals(types.toList, List(Type.bottom))
+      case proof => fail(s"expected a pack at the bottom type, got $proof")
     }
     // one variable at each bound
     check(
       "Unit -> exists a, b. (a -> Int, List[b])",
       "exists a, b. Unit -> (a -> Int, List[b])"
     ) match {
-      case ExistsRight(types, _) => assertEquals(types.toList, List(Type.bottom, Type.top))
-      case proof                 => fail(s"expected a pack at both bounds, got $proof")
+      case ExistsRight(types, _) =>
+        assertEquals(types.toList, List(Type.bottom, Type.top))
+      case proof => fail(s"expected a pack at both bounds, got $proof")
     }
     // a variable that occurs both ways has no bound
     val left = parse("Unit -> exists a. (a, a -> Int)")
@@ -222,24 +300,42 @@ class InferSubtypeProofTest extends munit.FunSuite {
   // uses needs none: the proof goes through the type without it.
   test("an unused binder needs no witness, whatever its kind") {
     // a forall on the left: Rebase restates it without the binder
-    check("forall t3: -* -> 👻* -> *. (exists x. x) -> Int", "Int -> Int") match {
-      case Rebase(source, _) => assertEquals(source, parse("(exists x. x) -> Int"))
-      case proof             => fail(s"expected the left restated, got $proof")
+    check(
+      "forall t3: -* -> 👻* -> *. (exists x. x) -> Int",
+      "Int -> Int"
+    ) match {
+      case Rebase(source, _) =>
+        assertEquals(source, parse("(exists x. x) -> Int"))
+      case proof => fail(s"expected the left restated, got $proof")
     }
     // with a binder that is used, and has to be instantiated
-    check("forall t3: -* -> 👻* -> *, a. (a, exists x. x) -> a", "(Int, Int) -> Int") match {
+    check(
+      "forall t3: -* -> 👻* -> *, a. (a, exists x. x) -> a",
+      "(Int, Int) -> Int"
+    ) match {
       case Rebase(source, ForallLeft(witnesses, _)) =>
         assertEquals(source, parse("forall a. (a, exists x. x) -> a"))
         assertEquals(witnesses.toList, List(Type.IntType: Type))
-      case proof => fail(s"expected the left restated and then instantiated, got $proof")
+      case proof =>
+        fail(s"expected the left restated and then instantiated, got $proof")
     }
     // an exists on the right: the proof ends at the type without the binder
-    check("forall a. List[(String, a) -> Int]", "exists t3: -* -> 👻* -> *. List[forall t1. (String, t1) -> Int]") match {
-      case Trans(middle, _, Same) => assertEquals(middle, parse("List[forall t1. (String, t1) -> Int]"))
-      case proof                  => fail(s"expected a proof through the type without the binder, got $proof")
+    check(
+      "forall a. List[(String, a) -> Int]",
+      "exists t3: -* -> 👻* -> *. List[forall t1. (String, t1) -> Int]"
+    ) match {
+      case Trans(middle, _, Same) =>
+        assertEquals(middle, parse("List[forall t1. (String, t1) -> Int]"))
+      case proof =>
+        fail(
+          s"expected a proof through the type without the binder, got $proof"
+        )
     }
     // only the unused binder of a block is dropped: a still gets a witness
-    check("List[forall t1. (String, t1) -> Int]", "exists t3: -* -> 👻* -> *, a. List[forall t1. (a, t1) -> Int]") match {
+    check(
+      "List[forall t1. (String, t1) -> Int]",
+      "exists t3: -* -> 👻* -> *, a. List[forall t1. (a, t1) -> Int]"
+    ) match {
       case Trans(middle, ExistsRight(witnesses, _), Same) =>
         assertEquals(middle, parse("exists a. List[forall t1. (a, t1) -> Int]"))
         assertEquals(witnesses.toList, List(Type.StrType: Type))
@@ -251,8 +347,9 @@ class InferSubtypeProofTest extends munit.FunSuite {
       "List[forall t1. (String, (Int, t1)) -> Int]",
       "exists a. forall u: -* -> 👻* -> *. exists b. List[forall t1. (a, (b, t1)) -> Int]"
     ) match {
-      case ExistsRight(witnesses, _) => assertEquals(witnesses.toList, List(Type.StrType: Type))
-      case proof                     => fail(s"expected a witness for a first, got $proof")
+      case ExistsRight(witnesses, _) =>
+        assertEquals(witnesses.toList, List(Type.StrType: Type))
+      case proof => fail(s"expected a witness for a first, got $proof")
     }
     // both sides at once
     check(
@@ -281,18 +378,32 @@ main = 1
     }
     val env = found.getOrElse(fail("no types"))
     def con(name: String): Type.TyConst =
-      Type.TyConst(Type.Const.Defined(PackageName.parse("Test").get, TypeName(name)))
+      Type.TyConst(
+        Type.Const.Defined(PackageName.parse("Test").get, TypeName(name))
+      )
     val v = Bound("v")
     val b = Bound("b")
     val g = Bound("g")
-    val idAll = Type.forAll(NonEmptyList.one(b -> Kind.Type), Type.Fun(NonEmptyList.one(Type.TyVar(b)), Type.TyVar(b)))
+    val idAll = Type.forAll(
+      NonEmptyList.one(b -> Kind.Type),
+      Type.Fun(NonEmptyList.one(Type.TyVar(b)), Type.TyVar(b))
+    )
     val idInt = Type.Fun(NonEmptyList.one(Type.IntType), Type.IntType)
     // forall v. (P[v], forall b. b -> b)  <:  (P[at], Int -> Int)
     // The phantom argument compares nothing, so nothing says what v is.
     def judgment(phantom: String, kind: Kind, at: Type): (Type, Type) =
-      (Type.forAll(NonEmptyList.one(v -> kind), Type.Tuple(List(Type.TyApply(con(phantom), Type.TyVar(v)), idAll))),
-        Type.Tuple(List(Type.TyApply(con(phantom), at), idInt)))
-    def witness(left: Type, right: Type, scope: Map[Bound, Kind]): Either[Infer.Error, Type] =
+      (
+        Type.forAll(
+          NonEmptyList.one(v -> kind),
+          Type.Tuple(List(Type.TyApply(con(phantom), Type.TyVar(v)), idAll))
+        ),
+        Type.Tuple(List(Type.TyApply(con(phantom), at), idInt))
+      )
+    def witness(
+        left: Type,
+        right: Type,
+        scope: Map[Bound, Kind]
+    ): Either[Infer.Error, Type] =
       prove(left, right, env, scope).map {
         case proof @ ForallLeft(witnesses, _) =>
           assertEquals(proof.validate(env, left, right, scope), Right(()))
@@ -320,7 +431,10 @@ main = 1
     //
     // Each call hides its own type `s`. A function that takes `s` is also
     // one that takes the bottom type, which instantiates to `s`.
-    check("Bool -> exists a. (a -> Int)", "exists a. Bool -> (a -> Int)") match {
+    check(
+      "Bool -> exists a. (a -> Int)",
+      "exists a. Bool -> (a -> Int)"
+    ) match {
       case ExistsRight(witnesses, inFunction) =>
         assertEquals(witnesses.toList, List(Type.bottom))
         inFunction match {
@@ -328,7 +442,10 @@ main = 1
             val s: Type = Type.TyVar(hidden.head)
             assertEquals(
               inResult,
-              Apply(Apply(Same, Contra(ForallLeft(NonEmptyList.one(s), Same))), Co(Same))
+              Apply(
+                Apply(Same, Contra(ForallLeft(NonEmptyList.one(s), Same))),
+                Co(Same)
+              )
             )
           case proof => fail(s"expected an opening in the result, got $proof")
         }

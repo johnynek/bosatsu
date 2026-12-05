@@ -28,14 +28,14 @@ sealed abstract class TypedExpr[+T] { self: Product =>
     */
   lazy val getType: Type =
     this match {
-      case g @ Generic(_, _)  => Type.normalize(g.quantType)
+      case g @ Generic(_, _)     => Type.normalize(g.quantType)
       case Annotation(_, tpe, _) =>
         tpe
       case AnnotatedLambda(args, res, _) =>
         Type.Fun(args.map(_._2), res.getType)
-      case Local(_, tpe, _)     => tpe
-      case Global(_, _, tpe, _) => tpe
-      case App(_, _, tpe, _)    => tpe
+      case Local(_, tpe, _)                                  => tpe
+      case Global(_, _, tpe, _)                              => tpe
+      case App(_, _, tpe, _)                                 => tpe
       case let @ Let(_, _, _, RecursionKind.NonRecursive, _) =>
         val (_, tail) = TypedExpr.flattenLets(let)
         tail.getType
@@ -59,7 +59,7 @@ sealed abstract class TypedExpr[+T] { self: Product =>
       case AnnotatedLambda(_, res, _) =>
         res.size
       case Local(_, _, _) | Literal(_, _, _) | Global(_, _, _, _) => 1
-      case app @ App(fn, args, _, _) =>
+      case app @ App(fn, args, _, _)                              =>
         TypedExpr.flattenApp2(app) match {
           case Some((steps, last)) =>
             var acc = last.size
@@ -91,7 +91,9 @@ sealed abstract class TypedExpr[+T] { self: Product =>
           val branches = level.branches
           // a MatchGuard counts both its argument and its inner guard
           val lastGuards =
-            branches.last.foldGuardExpr(0)((acc, guardExpr) => acc + guardExpr.size)
+            branches.last.foldGuardExpr(0)((acc, guardExpr) =>
+              acc + guardExpr.size
+            )
           val others = branches.init.foldMap { branch =>
             branch.foldGuardExpr(branch.expr.size) { (acc, guardExpr) =>
               acc + guardExpr.size
@@ -340,7 +342,8 @@ sealed abstract class TypedExpr[+T] { self: Product =>
             case Some(BoolGuard(guardExpr)) =>
               branch.pattern.names ::: (guardExpr.allVarsDup ::: branch.expr.allVarsDup)
             case Some(MatchGuard(argExpr, pattern, guardOpt)) =>
-              val innerGuardVars = guardOpt.fold(Nil: List[Bindable])(_.allVarsDup)
+              val innerGuardVars =
+                guardOpt.fold(Nil: List[Bindable])(_.allVarsDup)
               branch.pattern.names ::: (
                 argExpr.allVarsDup ::: (
                   pattern.names ::: (innerGuardVars ::: branch.expr.allVarsDup)
@@ -430,7 +433,7 @@ object TypedExpr {
               right: Option[BranchGuard[A]]
           ): Boolean =
             (left, right) match {
-              case (None, None) => true
+              case (None, None)                               => true
               case (Some(BoolGuard(lg)), Some(BoolGuard(rg))) =>
                 loop(lg, rg)
               case (
@@ -457,13 +460,19 @@ object TypedExpr {
       // Compare the common spine directly so unequal lengths never require
       // flattening the same suffix multiple times.
       @annotation.tailrec
-      private def eqBinarySpine(left: TypedExpr[A], right: TypedExpr[A]): Boolean =
+      private def eqBinarySpine(
+          left: TypedExpr[A],
+          right: TypedExpr[A]
+      ): Boolean =
         (left, right) match {
           case (
                 App(lf, NonEmptyList(la, lt :: Nil), lr, ltag),
                 App(rf, NonEmptyList(ra, rt :: Nil), rr, rtag)
               ) =>
-            if (eqType(lr, rr) && eqA.eqv(ltag, rtag) && loop(lf, rf) && loop(la, ra))
+            if (
+              eqType(lr, rr) && eqA
+                .eqv(ltag, rtag) && loop(lf, rf) && loop(la, ra)
+            )
               eqBinarySpine(lt, rt)
             else false
           case _ =>
@@ -518,7 +527,10 @@ object TypedExpr {
             Eq[Lit].eqv(llit, rlit) &&
             eqType(lt, rt) &&
             eqA.eqv(ltag, rtag)
-          case (lm @ Match(larg, lbranches, ltag), rm @ Match(rarg, rbranches, rtag)) =>
+          case (
+                lm @ Match(larg, lbranches, ltag),
+                rm @ Match(rarg, rbranches, rtag)
+              ) =>
             (lm.matchKind == rm.matchKind) &&
             loop(larg, rarg) &&
             eqBranches(lbranches, rbranches) &&
@@ -619,13 +631,13 @@ object TypedExpr {
 
   sealed abstract class Name[+A] extends TypedExpr[A] with Product
 
-  /** What an Annotation knows about why the type of its term is a subtype
-    * of the type it widens to.
+  /** What an Annotation knows about why the type of its term is a subtype of
+    * the type it widens to.
     *
     * Inference records the proof it found, and TypeValidator replays it. A
-    * proof stays in memory: no file stores one, so a tree that has been
-    * written and read has Unrecorded evidence. Finding the proof again takes
-    * a search, which only TypeValidator needs, so nothing else pays for it.
+    * proof stays in memory: no file stores one, so a tree that has been written
+    * and read has Unrecorded evidence. Finding the proof again takes a search,
+    * which only TypeValidator needs, so nothing else pays for it.
     */
   sealed abstract class SubtypeEvidence derives CanEqual {
     def proofOption: Option[SubtypeProof] =
@@ -640,21 +652,26 @@ object TypedExpr {
         case SubtypeEvidence.Unrecorded    => this
       }
 
-    def traverseProof[F[_]: Applicative](fn: SubtypeProof => F[SubtypeProof]): F[SubtypeEvidence] =
+    def traverseProof[F[_]: Applicative](
+        fn: SubtypeProof => F[SubtypeProof]
+    ): F[SubtypeEvidence] =
       this match {
-        case SubtypeEvidence.Proved(proof) => fn(proof).map(SubtypeEvidence.Proved(_))
-        case SubtypeEvidence.Unrecorded    => Applicative[F].pure(this)
+        case SubtypeEvidence.Proved(proof) =>
+          fn(proof).map(SubtypeEvidence.Proved(_))
+        case SubtypeEvidence.Unrecorded => Applicative[F].pure(this)
       }
   }
   object SubtypeEvidence {
+
     /** A replayable proof. Equality and hashing are structural and do not
       * recurse on the JVM stack.
       */
     final case class Proved(proof: SubtypeProof) extends SubtypeEvidence {
       override lazy val hashCode: Int = SubtypeProof.structuralHash.hash(proof)
       override def equals(that: Any): Boolean = that match {
-        case other: Proved => SubtypeProof.structuralHash.eqv(proof, other.proof)
-        case _             => false
+        case other: Proved =>
+          SubtypeProof.structuralHash.eqv(proof, other.proof)
+        case _ => false
       }
     }
     case object Unrecorded extends SubtypeEvidence
@@ -691,8 +708,7 @@ object TypedExpr {
       term: TypedExpr[T],
       coerce: Type,
       evidence: SubtypeEvidence
-  )
-      extends TypedExpr[T] {
+  ) extends TypedExpr[T] {
     def tag: T = term.tag
   }
   case class AnnotatedLambda[+T](
@@ -909,7 +925,7 @@ object TypedExpr {
   object BranchGuard {
     def kind[T](guard: BranchGuard[T]): BranchGuardKind =
       guard match {
-        case BoolGuard(_) => BranchGuardKind.Bool
+        case BoolGuard(_)        => BranchGuardKind.Bool
         case MatchGuard(_, _, _) => BranchGuardKind.Match
       }
 
@@ -946,7 +962,7 @@ object TypedExpr {
 
     def iterator[T](guard: BranchGuard[T]): Iterator[TypedExpr[T]] =
       guard match {
-        case BoolGuard(expr) => Iterator.single(expr)
+        case BoolGuard(expr)              => Iterator.single(expr)
         case MatchGuard(arg, _, guardOpt) =>
           Iterator.single(arg) ++ guardOpt.iterator
       }
@@ -998,13 +1014,13 @@ object TypedExpr {
 
     def bindNames[T](guard: BranchGuard[T]): List[Bindable] =
       guard match {
-        case BoolGuard(_) => Nil
+        case BoolGuard(_)              => Nil
         case MatchGuard(_, pattern, _) => pattern.names
       }
 
     def isEffectivelyUnguarded[T](guard: BranchGuard[T]): Boolean =
       guard match {
-        case BoolGuard(_) => false
+        case BoolGuard(_)                     => false
         case MatchGuard(_, pattern, guardOpt) =>
           pattern.definitelyTotal && guardOpt.isEmpty
       }
@@ -1031,8 +1047,12 @@ object TypedExpr {
           Match(
             arg,
             NonEmptyList.of(
-              Branch(pattern, guardOpt, trueExpr)(using matchGuard.patternRegion),
-              Branch(Pattern.WildCard, None, falseExpr)(using matchGuard.patternRegion)
+              Branch(pattern, guardOpt, trueExpr)(using
+                matchGuard.patternRegion
+              ),
+              Branch(Pattern.WildCard, None, falseExpr)(using
+                matchGuard.patternRegion
+              )
             ),
             arg.tag
           )
@@ -1077,7 +1097,8 @@ object TypedExpr {
     ): A =
       guardNode match {
         case None        => init
-        case Some(guard) => BranchGuard.foldScopedExpr(guard, init)(outerFn, innerFn)
+        case Some(guard) =>
+          BranchGuard.foldScopedExpr(guard, init)(outerFn, innerFn)
       }
 
     inline def mapGuardNodeExpr[T1 >: T](
@@ -1097,7 +1118,7 @@ object TypedExpr {
         inline innerFn: TypedExpr[T] => TypedExpr[T1]
     ): Option[BranchGuard[T1]] =
       guardNode match {
-        case None                       =>
+        case None =>
           None
         case Some(BoolGuard(guardExpr)) =>
           val guardExpr1 = outerFn(guardExpr)
@@ -1114,14 +1135,16 @@ object TypedExpr {
                 val innerGuard1 = innerFn(innerGuard)
                 if (innerGuard1 eq innerGuard) (guardExpr, true)
                 else (Some(innerGuard1), false)
-              case None             =>
+              case None =>
                 (None, true)
             }
           if (argSame && patternSame && innerGuardSame)
             guardNode
           else
             Some(
-              MatchGuard(argExpr1, pattern1, guardExpr1)(using guard.patternRegion)
+              MatchGuard(argExpr1, pattern1, guardExpr1)(using
+                guard.patternRegion
+              )
             )
       }
 
@@ -1152,7 +1175,9 @@ object TypedExpr {
             outerFn(argExpr),
             guardExpr.traverse(innerFn)
           ).mapN { (pattern1, argExpr1, guardExpr1) =>
-            MatchGuard(argExpr1, pattern1, guardExpr1)(using guard.patternRegion)
+            MatchGuard(argExpr1, pattern1, guardExpr1)(using
+              guard.patternRegion
+            )
           }
       }
 
@@ -1285,7 +1310,8 @@ object TypedExpr {
 
     while (collecting) {
       cursor match {
-        case App(fn, NonEmptyList(arg, rhs :: Nil), result, tag) if acceptFn(fn) =>
+        case App(fn, NonEmptyList(arg, rhs :: Nil), result, tag)
+            if acceptFn(fn) =>
           steps += App2Step(fn, arg, result, tag)
           cursor = rhs
         case _ =>
@@ -1312,14 +1338,17 @@ object TypedExpr {
   private[bosatsu] def mapApp2[T](
       root: App[? <: T],
       acceptFn: TypedExpr[T] => Boolean
-  )(mapExpr: TypedExpr[T] => TypedExpr[T], mapType: Type => Type)
-      : Option[TypedExpr[T]] =
+  )(
+      mapExpr: TypedExpr[T] => TypedExpr[T],
+      mapType: Type => Type
+  ): Option[TypedExpr[T]] =
     flattenApp2(root, acceptFn).map { case (steps, last) =>
       val mappedSteps = ListUtil.mapConserveNel(steps) { step =>
         val fn = mapExpr(step.fn)
         val arg = mapExpr(step.arg)
         val result = mapType(step.result)
-        if ((fn eq step.fn) && (arg eq step.arg) && (result == step.result)) step
+        if ((fn eq step.fn) && (arg eq step.arg) && (result == step.result))
+          step
         else step.copy(fn = fn, arg = arg, result = result)
       }
       val mappedLast = mapExpr(last)
@@ -1533,18 +1562,18 @@ object TypedExpr {
       // sameAs another (see sameRho). This is trusted, not checked.
       private[TypedExpr] def trustSameAs[A](expr: TypedExpr[A]): Rho[A] = expr
 
-      /** Whether t is a Type.Rho that is sameAs rho. sameAs compares
-        * normalized types, and normalizing drops unused binders, so
-        * `forall a. Int` is sameAs `Int`, but it is not a Rho: an expression
-        * of that type can't be trusted as a Rho.
+      /** Whether t is a Type.Rho that is sameAs rho. sameAs compares normalized
+        * types, and normalizing drops unused binders, so `forall a. Int` is
+        * sameAs `Int`, but it is not a Rho: an expression of that type can't be
+        * trusted as a Rho.
         *
-        * A Generic's getType is normalized, so a Generic whose binders its
-        * type does not use already has a Rho type and is trusted. Only a
-        * node that keeps a type it was given, such as a Local or Global of a
-        * binding annotated `forall a. Int`, or an Annotation to that type,
-        * can fail this while sameAs holds, and its coercion then annotates
-        * it, as for any instantiation of a Local. TypedExprNormalization
-        * drops an annotation whose term's type is sameAs its target.
+        * A Generic's getType is normalized, so a Generic whose binders its type
+        * does not use already has a Rho type and is trusted. Only a node that
+        * keeps a type it was given, such as a Local or Global of a binding
+        * annotated `forall a. Int`, or an Annotation to that type, can fail
+        * this while sameAs holds, and its coercion then annotates it, as for
+        * any instantiation of a Local. TypedExprNormalization drops an
+        * annotation whose term's type is sameAs its target.
         */
       private[TypedExpr] def sameRho(t: Type, rho: Type.Rho): Boolean =
         t match {
@@ -1570,10 +1599,10 @@ object TypedExpr {
         TypedExpr.zonkMeta(rho)(fn)
 
       extension [A](rho: Rho[A])
-        /** The type of rho, which is a Type.Rho: the constructors above
-          * build nodes of Rho types, and trustSameAs is only used where the
-          * type is a Rho (sameRho). getType returns a Type, so this match
-          * only recovers what they established.
+        /** The type of rho, which is a Type.Rho: the constructors above build
+          * nodes of Rho types, and trustSameAs is only used where the type is a
+          * Rho (sameRho). getType returns a Type, so this match only recovers
+          * what they established.
           */
         def getRhoType: Type.Rho =
           rho.getType match {
@@ -1692,16 +1721,23 @@ object TypedExpr {
               // deal with this case
               None
             } else {
-              Some((n, branch.copyNode(branch.pattern, branch.guardNode, b1)(using
-                branch.patternRegion
-              )))
+              Some(
+                (
+                  n,
+                  branch.copyNode(branch.pattern, branch.guardNode, b1)(using
+                    branch.patternRegion
+                  )
+                )
+              )
             }
           }
         }
 
         argSetO.flatMap { argSet =>
           if (argSet.map(_._1).toList.toSet.size == 1) {
-            Some((argSet.head._1, Match(m.matchKind, arg, argSet.map(_._2), tag)))
+            Some(
+              (argSet.head._1, Match(m.matchKind, arg, argSet.map(_._2), tag))
+            )
           } else {
             None
           }
@@ -1775,8 +1811,8 @@ object TypedExpr {
           exprF.map(Branch.fromGuardNode(pattern, None, _)(using patternRegion))
         case Bool(guardF) =>
           (guardF, exprF).mapN { (guardExpr, expr) =>
-            Branch.fromGuardNode(pattern, Some(BoolGuard(guardExpr)), expr)(using
-              patternRegion
+            Branch.fromGuardNode(pattern, Some(BoolGuard(guardExpr)), expr)(
+              using patternRegion
             )
           }
         case Mtch(argF, guardPattern, innerF, guardRegion) =>
@@ -1951,19 +1987,21 @@ object TypedExpr {
           expr match {
             case gen @ Generic(quant, in) =>
               val childCtx = handler.childContextForGeneric(quant, ctx)
-              work =
-                Visit(in, childCtx) :: RebuildGeneric(quant, gen.getType, ctx) :: work
+              work = Visit(in, childCtx) :: RebuildGeneric(
+                quant,
+                gen.getType,
+                ctx
+              ) :: work
             case Annotation(term, coerce, qev) =>
               work =
                 Visit(term, ctx) :: RebuildAnnotation(coerce, qev, ctx) :: work
             case lam @ AnnotatedLambda(args, res, tag) =>
-              work =
-                Visit(res, ctx) :: RebuildAnnotatedLambda(
-                  args,
-                  tag,
-                  lam.getType,
-                  ctx
-                ) :: work
+              work = Visit(res, ctx) :: RebuildAnnotatedLambda(
+                args,
+                tag,
+                lam.getType,
+                ctx
+              ) :: work
             case Local(v, tpe, tag) =>
               pushBuilt(handler.local(v, tpe, tag, ctx))
             case Global(pack, v, tpe, tag) =>
@@ -2073,9 +2111,11 @@ object TypedExpr {
           }
           val argF = popBuilt()
           val branchesF =
-            branchFsRev.result().reverse.sequence.map(bs =>
-              NonEmptyList.fromListUnsafe(bs)
-            )
+            branchFsRev
+              .result()
+              .reverse
+              .sequence
+              .map(bs => NonEmptyList.fromListUnsafe(bs))
           pushBuilt(handler.mtch(tag, matchKind, ctx, argF, branchesF))
       }
     }
@@ -2084,7 +2124,9 @@ object TypedExpr {
   }
 
   implicit class InvariantTypedExpr[A](val self: TypedExpr[A]) extends AnyVal {
-    private inline def foreach[X](iter: Iterator[X])(inline fn: X => Unit): Unit =
+    private inline def foreach[X](iter: Iterator[X])(
+        inline fn: X => Unit
+    ): Unit =
       while (iter.hasNext) fn(iter.next())
 
     // Iterate exactly the same type occurrences as traverseType would, while
@@ -2093,7 +2135,7 @@ object TypedExpr {
       def visitType(t: Type, shadowed: Set[Type.Var.Bound]): Unit =
         t match {
           case Type.TyVar(v: Type.Var.Bound) if shadowed(v) => ()
-          case other                                         => fn(other)
+          case other                                        => fn(other)
         }
 
       def visitPattern[N](
@@ -2128,8 +2170,9 @@ object TypedExpr {
           ev: SubtypeEvidence,
           shadowed: Set[Type.Var.Bound]
       ): Unit =
-        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) { case (tpe, scope) =>
-          visitType(tpe, shadowed ++ scope)
+        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) {
+          case (tpe, scope) =>
+            visitType(tpe, shadowed ++ scope)
         }
 
       // Certificates can put an Annotation between every two Apps. Use an
@@ -2139,11 +2182,13 @@ object TypedExpr {
       while (todo.nonEmpty) {
         val (te, shadowed) = todo.head
         todo = todo.tail
-        def push(child: TypedExpr[A]): Unit = { todo = (child, shadowed) :: todo }
+        def push(child: TypedExpr[A]): Unit = todo = (child, shadowed) :: todo
         te match {
           case gen @ Generic(quant, expr) =>
             val params = quant.vars
-            foreach(params.iterator) { case (b, _) => visitType(Type.TyVar(b), shadowed) }
+            foreach(params.iterator) { case (b, _) =>
+              visitType(Type.TyVar(b), shadowed)
+            }
             visitType(gen.getType, shadowed)
             todo = (expr, shadowed ++ params.iterator.map(_._1)) :: todo
           case Annotation(of, tpe, qev) =>
@@ -2154,9 +2199,9 @@ object TypedExpr {
             foreach(args.iterator) { case (_, t) => visitType(t, shadowed) }
             visitType(lam.getType, shadowed)
             push(res)
-          case Local(_, tpe, _)      => visitType(tpe, shadowed)
-          case Global(_, _, tpe, _)  => visitType(tpe, shadowed)
-          case Literal(_, tpe, _)    => visitType(tpe, shadowed)
+          case Local(_, tpe, _)     => visitType(tpe, shadowed)
+          case Global(_, _, tpe, _) => visitType(tpe, shadowed)
+          case Literal(_, tpe, _)   => visitType(tpe, shadowed)
           case App(f, args, tpe, _) =>
             visitType(tpe, shadowed)
             foreach(args.iterator)(push)
@@ -2208,7 +2253,8 @@ object TypedExpr {
 
     def freeTyVars: List[Type.Var] = {
       val acc = scala.collection.mutable.HashSet.empty[Type.Var]
-      val boundCount = scala.collection.mutable.HashMap.empty[Type.Var.Bound, Int]
+      val boundCount =
+        scala.collection.mutable.HashMap.empty[Type.Var.Bound, Int]
 
       inline def isBound(v: Type.Var.Bound): Boolean =
         boundCount.get(v) match {
@@ -2269,10 +2315,11 @@ object TypedExpr {
       }
 
       def addEvidenceTypes(ev: SubtypeEvidence): Unit =
-        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) { case (tpe, scope) =>
-          foreach(scope.iterator)(bind(_))
-          addType(tpe)
-          foreach(scope.iterator)(unbind(_))
+        foreach(ev.proofOption.iterator.flatMap(SubtypeProof.witnesses(_))) {
+          case (tpe, scope) =>
+            foreach(scope.iterator)(bind(_))
+            addType(tpe)
+            foreach(scope.iterator)(unbind(_))
         }
 
       def loopExpr(te: TypedExpr[A]): Unit =
@@ -2352,7 +2399,9 @@ object TypedExpr {
 
     /** Traverse all the *non-shadowed* types inside the TypedExpr
       */
-    def traverseType[F[_]: Applicative](fn: Type => F[Type]): F[TypedExpr[A]] = {
+    def traverseType[F[_]: Applicative](
+        fn: Type => F[Type]
+    ): F[TypedExpr[A]] = {
       val app = Applicative[F]
 
       def applyFn(t: Type, shadowed: Set[Type.Var.Bound]): F[Type] =
@@ -2414,7 +2463,9 @@ object TypedExpr {
               termF: F[TypedExpr[A]]
           ): F[TypedExpr[A]] = {
             val qevF = qev.traverseProof(
-              SubtypeProof.traverseWitnesses(_)((t, scope) => applyFn(t, ctx ++ scope))
+              SubtypeProof.traverseWitnesses(_)((t, scope) =>
+                applyFn(t, ctx ++ scope)
+              )
             )
             (termF, applyFn(coerce, ctx), qevF).mapN(Annotation(_, _, _))
           }
@@ -2479,7 +2530,8 @@ object TypedExpr {
               guard: GuardF[F, A],
               exprF: F[TypedExpr[A]]
           ): F[Branch[A]] = {
-            def traversePat(p: BranchPattern) = p.traverseType[F, Type](applyFn(_, ctx))
+            def traversePat(p: BranchPattern) =
+              p.traverseType[F, Type](applyFn(_, ctx))
             val patternF = traversePat(pattern)
             val guardNodeF: F[Option[BranchGuard[A]]] =
               guard match {
@@ -2489,7 +2541,11 @@ object TypedExpr {
                     argF,
                     innerF.sequence
                   ).mapN { (guardPattern1, argExpr, inner) =>
-                    Some(MatchGuard(argExpr, guardPattern1, inner)(using guardRegion))
+                    Some(
+                      MatchGuard(argExpr, guardPattern1, inner)(using
+                        guardRegion
+                      )
+                    )
                   }
                 case GuardF.Bool(guardF) =>
                   guardF.map(guardExpr => Some(BoolGuard(guardExpr)))
@@ -2581,7 +2637,9 @@ object TypedExpr {
             fnF: F[TypedExpr[A]],
             argsF: F[NonEmptyList[TypedExpr[A]]]
         ): F[TypedExpr[A]] =
-          mon.map2(fnF, argsF)((fn1, args1) => App(fn1, args1, result, tag)).flatMap(fn)
+          mon
+            .map2(fnF, argsF)((fn1, args1) => App(fn1, args1, result, tag))
+            .flatMap(fn)
 
         def let(
             arg: Bindable,
@@ -2591,7 +2649,9 @@ object TypedExpr {
             rhsF: F[TypedExpr[A]],
             inF: F[TypedExpr[A]]
         ): F[TypedExpr[A]] =
-          mon.map2(rhsF, inF)((rhs1, in1) => Let(arg, rhs1, in1, rec, tag)).flatMap(fn)
+          mon
+            .map2(rhsF, inF)((rhs1, in1) => Let(arg, rhs1, in1, rec, tag))
+            .flatMap(fn)
 
         def loop(
             args: NonEmptyList[Bindable],
@@ -2601,8 +2661,9 @@ object TypedExpr {
             bodyF: F[TypedExpr[A]]
         ): F[TypedExpr[A]] =
           mon
-            .map2(argsF.map(argExprs => args.zip(argExprs)), bodyF) { (args1, body1) =>
-              Loop(args1, body1, tag)
+            .map2(argsF.map(argExprs => args.zip(argExprs)), bodyF) {
+              (args1, body1) =>
+                Loop(args1, body1, tag)
             }
             .flatMap(fn)
 
@@ -2642,9 +2703,8 @@ object TypedExpr {
 
     /** Here are all the global names inside this expression
       */
-    def globals: Set[(PackageName, Identifier)] = {
+    def globals: Set[(PackageName, Identifier)] =
       TypedExpr.collectGlobalRefs(self)
-    }
   }
 
   def zonkMeta[F[_]: Applicative, A](te: TypedExpr[A])(
@@ -2828,7 +2888,9 @@ object TypedExpr {
                 val argF = deepQuantify(env1, step.arg)
                 acc = mon.map2(
                   fnF,
-                  mon.map2(argF, acc)((arg1, rhs1) => NonEmptyList.of(arg1, rhs1))
+                  mon.map2(argF, acc)((arg1, rhs1) =>
+                    NonEmptyList.of(arg1, rhs1)
+                  )
                 )((fn1, args1) => App(fn1, args1, step.result, step.tag))
               }
               acc
@@ -2903,14 +2965,20 @@ object TypedExpr {
           val noArg = for {
             br1 <- branches.traverse(handleBranch(_))
             ms <- allMatchMetas
-            quant <- quantifyMetas(env1.toList, ms, Match(m.matchKind, arg, br1, tag))
+            quant <- quantifyMetas(
+              env1.toList,
+              ms,
+              Match(m.matchKind, arg, br1, tag)
+            )
           } yield quant
 
           def finish(te: TypedExpr[A]): F[TypedExpr[A]] =
             te match {
               case m1 @ Match(arg, branches, tag) =>
                 // we still need to recurse on arg
-                deepQuantify(env1, arg).map(Match(m1.matchKind, _, branches, tag))
+                deepQuantify(env1, arg).map(
+                  Match(m1.matchKind, _, branches, tag)
+                )
               case Generic(quants, expr) =>
                 finish(expr).map(
                   quantVars(quants.forallList, quants.existList, _)
@@ -2949,7 +3017,8 @@ object TypedExpr {
           typedExprT: TypedExpr[T]
       )(fn: T => F[S]): F[TypedExpr[S]] = {
         val handler = new StackTraverseHandler[F, T, S, Unit] {
-          def childContextForGeneric(quant: Quantification, ctx: Unit): Unit = ()
+          def childContextForGeneric(quant: Quantification, ctx: Unit): Unit =
+            ()
 
           def local(
               name: Bindable,
@@ -2999,7 +3068,9 @@ object TypedExpr {
               ctx: Unit,
               resF: F[TypedExpr[S]]
           ): F[TypedExpr[S]] =
-            (resF, fn(tag)).mapN((res, tag1) => AnnotatedLambda(args, res, tag1))
+            (resF, fn(tag)).mapN((res, tag1) =>
+              AnnotatedLambda(args, res, tag1)
+            )
 
           def app(
               result: Type,
@@ -3195,9 +3266,11 @@ object TypedExpr {
                   case Some((steps, last)) =>
                     // f0(x0, f1(x1, ... last))
                     val stepList = steps.toList
-                    val fnArgs = stepList.map(step => (down(step.fn), down(step.arg)))
+                    val fnArgs =
+                      stepList.map(step => (down(step.fn), down(step.arg)))
                     var acc = down(last)
-                    val rev = stepList.reverseIterator.zip(fnArgs.reverseIterator)
+                    val rev =
+                      stepList.reverseIterator.zip(fnArgs.reverseIterator)
                     while (rev.hasNext) {
                       val (step, (fn1, arg1)) = rev.next()
                       acc = App(
@@ -3227,7 +3300,12 @@ object TypedExpr {
                     val spineIter = spine.iterator
                     while (spineIter.hasNext) {
                       val inner = spineIter.next()
-                      acc = App(acc, inner.args.map(down), inner.result, fn(inner.tag))
+                      acc = App(
+                        acc,
+                        inner.args.map(down),
+                        inner.result,
+                        fn(inner.tag)
+                      )
                     }
                     acc
                 }
@@ -3238,7 +3316,8 @@ object TypedExpr {
                 val rev = lets.reverseIterator.zip(rhss.reverseIterator)
                 while (rev.hasNext) {
                   val ((name, _, tag), rhs1) = rev.next()
-                  acc = Let(name, rhs1, acc, RecursionKind.NonRecursive, fn(tag))
+                  acc =
+                    Let(name, rhs1, acc, RecursionKind.NonRecursive, fn(tag))
                 }
                 acc
               case Let(arg, rhs, in, rec, tag) =>
@@ -3254,8 +3333,13 @@ object TypedExpr {
               case m @ Match(arg, branches, tag) =>
                 val arg1 = down(arg)
                 val branches1 = branches.map { branch =>
-                  val guard1 = branch.guardNode.map(BranchGuard.mapExpr(_)(down))
-                  Branch.fromGuardNode(branch.pattern, guard1, down(branch.expr))(using
+                  val guard1 =
+                    branch.guardNode.map(BranchGuard.mapExpr(_)(down))
+                  Branch.fromGuardNode(
+                    branch.pattern,
+                    guard1,
+                    down(branch.expr)
+                  )(using
                     branch.patternRegion
                   )
                 }
@@ -3271,8 +3355,8 @@ object TypedExpr {
 
   /** `evidence` proves `gen.getType <: instTpe`. When the proof only
     * instantiates every universal of gen at its root, substitute the witnesses
-    * in the body, which leaves neither the Generic nor an Annotation. Any
-    * other proof stays in the tree on an Annotation of gen.
+    * in the body, which leaves neither the Generic nor an Annotation. Any other
+    * proof stays in the tree on an Annotation of gen.
     */
   def instantiateTo[A](
       gen: Generic[A],
@@ -3308,7 +3392,7 @@ object TypedExpr {
     branch.guardPattern match {
       case Some(pattern) =>
         allPatternTypes(branch.pattern) | allPatternTypes(pattern)
-      case None          =>
+      case None =>
         allPatternTypes(branch.pattern)
     }
 
@@ -3328,10 +3412,12 @@ object TypedExpr {
 
   /** m, then the match that is the body of its last branch, and so on, ending
     * with the first match whose last branch body is not a match. An if/elif
-    * chain normalizes to this shape, nested as deep as it has branches, so
-    * code that would recurse through it walks this list instead.
+    * chain normalizes to this shape, nested as deep as it has branches, so code
+    * that would recurse through it walks this list instead.
     */
-  private[bosatsu] def lastBranchMatches[A](m: Match[A]): NonEmptyList[Match[A]] = {
+  private[bosatsu] def lastBranchMatches[A](
+      m: Match[A]
+  ): NonEmptyList[Match[A]] = {
     @annotation.tailrec
     def loop(m: Match[A], acc: List[Match[A]]): NonEmptyList[Match[A]] =
       m.branches.last.expr match {
@@ -3400,11 +3486,11 @@ object TypedExpr {
 
   /** The freeVarsDup of a match. For matches nested in last branches (see
     * lastBranchMatches), building each one's list would take time and space
-    * quadratic in their number, since each lists the names of all those
-    * inside it, and recursing would take a stack frame for each. Instead,
-    * this counts the names of the inner matches from the innermost out, and
-    * gives the outermost's last branch a body list with those counts, which
-    * by maxBranchFreeVarsDup gives the same result.
+    * quadratic in their number, since each lists the names of all those inside
+    * it, and recursing would take a stack frame for each. Instead, this counts
+    * the names of the inner matches from the innermost out, and gives the
+    * outermost's last branch a body list with those counts, which by
+    * maxBranchFreeVarsDup gives the same result.
     */
   private def matchFreeVarsDup[A](m: Match[A]): List[Bindable] = {
     def otherBranchFrees(level: Match[A]): List[List[Bindable]] =
@@ -3458,8 +3544,8 @@ object TypedExpr {
   private def allVarsDup[A](ts: List[TypedExpr[A]]): List[Bindable] =
     ts.flatMap(_.allVarsDup)
 
-  /** What `substituteAll` puts in place of a name: a new name, keeping the
-    * type and tag of each `Local` it replaces, or a fixed expression.
+  /** What `substituteAll` puts in place of a name: a new name, keeping the type
+    * and tag of each `Local` it replaces, or a fixed expression.
     */
   type Substitution[A] = Bindable | TypedExpr[A]
 
@@ -3480,12 +3566,19 @@ object TypedExpr {
   // normalize(expr) can run without the aliases in the package environment.
   // Preserve a let whose continuation binds existential names in either mode.
   private[bosatsu] def bindsExistential[A](e: TypedExpr[A]): Boolean = e match {
-    case Let(_, _, Generic(_: Quantification.Exists, _), RecursionKind.NonRecursive, _) => true
+    case Let(
+          _,
+          _,
+          Generic(_: Quantification.Exists, _),
+          RecursionKind.NonRecursive,
+          _
+        ) =>
+      true
     case _ => false
   }
 
-  /** Avoid moving a strict computation into a lambda or loop, or past
-    * the evaluation of an existential package.
+  /** Avoid moving a strict computation into a lambda or loop, or past the
+    * evaluation of an existential package.
     */
   def substituteNoLambda[A](
       table: Map[Bindable, Substitution[A]],
@@ -3493,7 +3586,7 @@ object TypedExpr {
   ): Option[TypedExpr[A]] = {
     val blocked = existsIn(in) {
       case AnnotatedLambda(_, _, _) | Loop(_, _, _) => true
-      case e => bindsExistential(e)
+      case e                                        => bindsExistential(e)
     }
     Option.unless(blocked)(substituteAll(table, in))
   }
@@ -3511,8 +3604,8 @@ object TypedExpr {
 
   /** Replace each name in table throughout in.
     *
-    * Binders in in that would capture a free name of a replacement are
-    * renamed first.
+    * Binders in in that would capture a free name of a replacement are renamed
+    * first.
     */
   def substituteAll[A](
       table: Map[Bindable, Substitution[A]],
@@ -3538,9 +3631,15 @@ object TypedExpr {
                 // ill typed tree, which is left for TypeValidator to report.
                 val actual = te.getType
                 if ((actual == tpe) || !actual.sameAs(tpe)) te
-                else Annotation(te, tpe, SubtypeEvidence(
-                  SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
-                ))
+                else
+                  Annotation(
+                    te,
+                    tpe,
+                    SubtypeEvidence(
+                      SubtypeProof.Derivation
+                        .Rebase(tpe, SubtypeProof.Derivation.Same)
+                    )
+                  )
               case _ => in
             }
           case Global(_, _, _, _) | Literal(_, _, _) => in
@@ -3670,8 +3769,8 @@ object TypedExpr {
     * A guard pattern that rebinds one of those names hides it in the inner
     * guard and the body, so those keep reading the guard pattern's name; only
     * the outer guard (a `BoolGuard`, or a `MatchGuard`'s argument) is renamed
-    * throughout. The caller must pick new names that the guard pattern does
-    * not bind, or the guard pattern would capture them.
+    * throughout. The caller must pick new names that the guard pattern does not
+    * bind, or the guard pattern would capture them.
     */
   private[bosatsu] def renameBranchPatternNames[A](
       branch: Branch[A],
@@ -3765,7 +3864,9 @@ object TypedExpr {
                 val avoids =
                   innerFreeSet |
                     branch0.pattern.names.toSet |
-                    freeVarsSet(branch0.expr :: branch0.guardExprIterator.toList)
+                    freeVarsSet(
+                      branch0.expr :: branch0.guardExprIterator.toList
+                    )
                 val newArgs = alloc(args, avoids, clashes)
                 val resSub = args.iterator.zip(newArgs.iterator).toMap
 
@@ -3773,14 +3874,16 @@ object TypedExpr {
                 val guardOpt1 = guardOpt.map(substituteAll(resSub, _))
                 val pattern1 = pattern.substitute(resSub)
                 val guard1 =
-                  MatchGuard(argExpr, pattern1, guardOpt1)(using guard.patternRegion)
+                  MatchGuard(argExpr, pattern1, guardOpt1)(using
+                    guard.patternRegion
+                  )
 
                 branch0.copyNode(branch0.pattern, Some(guard1), body1)(using
                   branch0.patternRegion
                 )
               }
           }
-        case _                                     =>
+        case _ =>
           branch0
       }
 
@@ -3897,7 +4000,8 @@ object TypedExpr {
           Literal(lit, Type.substituteVar(tpe, env), tag)
         case m @ Match(expr, branches, tag) =>
           val branches1 = branches.map { branch =>
-            def substPat(p: Pattern[(PackageName, Constructor), Type]) = p.traverseType[Id, Type](Type.substituteVar(_, env))
+            def substPat(p: Pattern[(PackageName, Constructor), Type]) =
+              p.traverseType[Id, Type](Type.substituteVar(_, env))
             val p1 = substPat(branch.pattern)
             val g1 = branch.mapGuardNodeScoped(
               substPat,
@@ -3980,7 +4084,7 @@ object TypedExpr {
       }
 
       q0.filter(frees.contains) match {
-        case None => ex
+        case None     => ex
         case Some(q1) =>
           val avoid = scala.collection.mutable.HashSet.empty[Type.Var.Bound]
           foreach(ex.allBound.iterator)(b => avoid.add(b): Unit)
@@ -4032,8 +4136,12 @@ object TypedExpr {
       existList: List[(Type.Var.Bound, Kind)],
       expr: TypedExpr[A]
   ): TypedExpr[A] = {
-    val inner = NonEmptyList.fromList(existList).fold(expr)(ex => Generic(Quantification.Exists(ex), expr))
-    NonEmptyList.fromList(forallList).fold(inner)(fa => Generic(Quantification.ForAll(fa), inner))
+    val inner = NonEmptyList
+      .fromList(existList)
+      .fold(expr)(ex => Generic(Quantification.Exists(ex), expr))
+    NonEmptyList
+      .fromList(forallList)
+      .fold(inner)(fa => Generic(Quantification.ForAll(fa), inner))
   }
 
   private def lambda[A](
@@ -4065,12 +4173,23 @@ object TypedExpr {
     val head = args.head
     head.getType match {
       case forall: Type.ForAll =>
-        val avoid = tailQuant.fold(noshadow)(q => noshadow ++ q.vars.iterator.map(_._1))
+        val avoid =
+          tailQuant.fold(noshadow)(q => noshadow ++ q.vars.iterator.map(_._1))
         val renamed = forall.unshadow(avoid)
-        val witnesses = renamed.vars.map { case (name, _) => Type.TyVar(name): Type }
-        val proof = SubtypeProof.Derivation.ForallLeft(witnesses, SubtypeProof.Derivation.Same)
-        val resultQuant = Quantification.ForAll(tailQuant.fold(renamed.vars)(renamed.vars ::: _.vars))
-        (Some(resultQuant), NonEmptyList(certifyRho(head, renamed.in, proof), tail))
+        val witnesses = renamed.vars.map { case (name, _) =>
+          Type.TyVar(name): Type
+        }
+        val proof = SubtypeProof.Derivation.ForallLeft(
+          witnesses,
+          SubtypeProof.Derivation.Same
+        )
+        val resultQuant = Quantification.ForAll(
+          tailQuant.fold(renamed.vars)(renamed.vars ::: _.vars)
+        )
+        (
+          Some(resultQuant),
+          NonEmptyList(certifyRho(head, renamed.in, proof), tail)
+        )
       case _ =>
         (tailQuant, NonEmptyList(head, tail))
     }
@@ -4086,19 +4205,22 @@ object TypedExpr {
     @annotation.tailrec
     def loop(todo: List[TypedExpr[A]]): Option[TypedExpr[A]] =
       todo match {
-        case Nil => None
-        case next :: _ if pred(next) => Some(next)
-        case Generic(_, in) :: rest => loop(in :: rest)
-        case Annotation(in, _, _) :: rest => loop(in :: rest)
+        case Nil                               => None
+        case next :: _ if pred(next)           => Some(next)
+        case Generic(_, in) :: rest            => loop(in :: rest)
+        case Annotation(in, _, _) :: rest      => loop(in :: rest)
         case AnnotatedLambda(_, in, _) :: rest => loop(in :: rest)
-        case App(fn, args, _, _) :: rest => loop(fn :: args.toList ::: rest)
+        case App(fn, args, _, _) :: rest   => loop(fn :: args.toList ::: rest)
         case Let(_, rhs, in, _, _) :: rest => loop(rhs :: in :: rest)
-        case Loop(args, body, _) :: rest => loop(body :: args.toList.map(_._2) ::: rest)
-        case Recur(args, _, _) :: rest => loop(args.toList ::: rest)
+        case Loop(args, body, _) :: rest   =>
+          loop(body :: args.toList.map(_._2) ::: rest)
+        case Recur(args, _, _) :: rest       => loop(args.toList ::: rest)
         case Match(arg, branches, _) :: rest =>
-          val children = branches.toList.flatMap(b => b.expr :: b.guardExprIterator.toList)
+          val children =
+            branches.toList.flatMap(b => b.expr :: b.guardExprIterator.toList)
           loop(arg :: children ::: rest)
-        case (Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _)) :: rest => loop(rest)
+        case (Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _)) :: rest =>
+          loop(rest)
       }
     loop(te :: Nil)
   }
@@ -4110,9 +4232,8 @@ object TypedExpr {
     pattern
       .traverseStruct[GlobalsWriter, (PackageName, Identifier.Constructor)] {
         (name, parts) =>
-          Writer.tell(Set((name._1, name._2: Identifier))) *> parts.map(inner =>
-            Pattern.PositionalStruct(name, inner)
-          )
+          Writer.tell(Set((name._1, name._2: Identifier))) *> parts
+            .map(inner => Pattern.PositionalStruct(name, inner))
       }
       .written
   }
@@ -4141,6 +4262,7 @@ object TypedExpr {
   def usedGlobals[A](
       te: TypedExpr[A]
   ): State[Set[(PackageName, Identifier)], TypedExpr[A]] =
-    State.modify[Set[(PackageName, Identifier)]](_ ++ collectGlobalRefs(te))
+    State
+      .modify[Set[(PackageName, Identifier)]](_ ++ collectGlobalRefs(te))
       .as(te)
 }

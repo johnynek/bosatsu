@@ -4,7 +4,15 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.Eq
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, Infer, SubtypeProof, Type, TypeEnv}
+import dev.bosatsu.rankn.{
+  ConstructorFn,
+  ConstructorParam,
+  DefinedType,
+  Infer,
+  SubtypeProof,
+  Type,
+  TypeEnv
+}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import scala.util.{Failure, Success, Try}
@@ -20,9 +28,13 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
   // is exact up to the evidence on its annotations. The trees are immutable
   // and use structural equals.
   private given Eq[TypedExpr[Region]] =
-    Eq.instance((a, b) => TestUtils.unrecorded(a).equals(TestUtils.unrecorded(b)))
+    Eq.instance((a, b) =>
+      TestUtils.unrecorded(a).equals(TestUtils.unrecorded(b))
+    )
   private given Eq[Package.Compiled] =
-    Eq.instance((a, b) => TestUtils.unrecordedPackage(a).equals(TestUtils.unrecordedPackage(b)))
+    Eq.instance((a, b) =>
+      TestUtils.unrecordedPackage(a).equals(TestUtils.unrecordedPackage(b))
+    )
   override def scalaCheckTestParameters =
     super.scalaCheckTestParameters.withMinSuccessfulTests(
       if (Platform.isScalaJvm) 100 else 5
@@ -65,8 +77,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       for {
         someValue <- genSmallInt
         noneValue <- genSmallInt
-      } yield
-        s"""package Proto/RoundTrip
+      } yield s"""package Proto/RoundTrip
            |
            |export main
            |
@@ -216,7 +227,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     testFn(expr)
   }
 
-  test("protobuf round trips an existential let, and validation finds its proof again") {
+  test(
+    "protobuf round trips an existential let, and validation finds its proof again"
+  ) {
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
     val name = Identifier.Name("value")
@@ -226,32 +239,54 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       TypedExpr.Literal(Lit.fromInt(1), Type.IntType, region),
       target,
       TypedExpr.SubtypeEvidence(
-        SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
+        SubtypeProof.Derivation.ExistsRight(
+          NonEmptyList.one(Type.IntType),
+          SubtypeProof.Derivation.Same
+        )
       )
     )
     val q = TypedExpr.Quantification.Exists(NonEmptyList.one(b -> Kind.Type))
     val x = TypedExpr.Local(name, Type.TyVar(b), region)
-    val term = TypedExpr.Let(name, pack, TypedExpr.Generic(q, x), RecursionKind.NonRecursive, region)
+    val term = TypedExpr.Let(
+      name,
+      pack,
+      TypedExpr.Generic(q, x),
+      RecursionKind.NonRecursive,
+      region
+    )
 
-    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
-    val expressions = state.expressions.inOrder.map(e => proto.TypedExpr.parseFrom(e.toByteArray))
+    val (state, root) =
+      ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
+    val expressions = state.expressions.inOrder.map(e =>
+      proto.TypedExpr.parseFrom(e.toByteArray)
+    )
     val read = for {
       tps <- ProtoConverter.buildTypes(state.types.inOrder)
-      result <- ProtoConverter.buildExprs(expressions)
-        .map(_(root - 1)).local[ProtoConverter.DecodeState](_.withTypes(tps))
+      result <- ProtoConverter
+        .buildExprs(expressions)
+        .map(_(root - 1))
+        .local[ProtoConverter.DecodeState](_.withTypes(tps))
     } yield result
-    val decoded = read.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
+    val decoded =
+      read.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
     assertEquals(decoded, unrecorded(term: TypedExpr[Region]))
     assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
   }
 
-  test("annotation protobuf stores no proof and ignores obsolete quantifier evidence") {
+  test(
+    "annotation protobuf stores no proof and ignores obsolete quantifier evidence"
+  ) {
     val a = Type.Var.Bound("a")
     val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
-    val proof = SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
-    val expr = TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence(proof))
-    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).get
+    val proof = SubtypeProof.Derivation.ExistsRight(
+      NonEmptyList.one(Type.IntType),
+      SubtypeProof.Derivation.Same
+    )
+    val expr =
+      TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence(proof))
+    val (state, root) =
+      ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).get
     val raw = state.expressions.inOrder(root - 1)
     val annotation = raw.value match {
       case proto.TypedExpr.Value.AnnotationExpr(value) => value
@@ -262,11 +297,15 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assertEquals(annotation.unknownFields.asMap, Map.empty)
 
     def read(value: proto.AnnotationExpr): TypedExpr[Region] = {
-      val bytes = raw.copy(value = proto.TypedExpr.Value.AnnotationExpr(value)).toByteArray
-      val expressions = state.expressions.inOrder.updated(root - 1, proto.TypedExpr.parseFrom(bytes))
+      val bytes = raw
+        .copy(value = proto.TypedExpr.Value.AnnotationExpr(value))
+        .toByteArray
+      val expressions = state.expressions.inOrder
+        .updated(root - 1, proto.TypedExpr.parseFrom(bytes))
       val decoded = for {
         types <- ProtoConverter.buildTypes(state.types.inOrder)
-        expression <- ProtoConverter.buildExprs(expressions)
+        expression <- ProtoConverter
+          .buildExprs(expressions)
           .map(_(root - 1))
           .local[ProtoConverter.DecodeState](_.withTypes(types))
       } yield expression
@@ -275,28 +314,37 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
 
     // with or without the evidence an older compiler wrote, the annotation
     // is read with none, and validation finds the proof again
-    val expected = TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.Unrecorded)
-    List(annotation, annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence()))).foreach { written =>
+    val expected =
+      TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.Unrecorded)
+    List(
+      annotation,
+      annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence()))
+    ).foreach { written =>
       val decoded = read(written)
       assertEquals(decoded, expected)
       assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
       // only a tree that was just built has to carry its proofs
-      val strict = TestUtils.validateRecorded(decoded, Map.empty, TypeEnv.empty).toString
+      val strict =
+        TestUtils.validateRecorded(decoded, Map.empty, TypeEnv.empty).toString
       assert(strict.contains("annotation has no recorded proof"), strict)
     }
   }
 
-  private def unrecorded[A](expr: TypedExpr[A]): TypedExpr[A] = TestUtils.unrecorded(expr)
+  private def unrecorded[A](expr: TypedExpr[A]): TypedExpr[A] =
+    TestUtils.unrecorded(expr)
 
   // Reading an old package leaves its trees as they were written. The pass
   // inference runs brings one up to date where it can: every widening
   // explicit, each with its proof. Where it cannot it leaves the proof out.
   private def certify(expr: TypedExpr[Region]): TypedExpr[Region] =
-    Infer.certifyTypeConnections(TestUtils.unrecorded(expr))
+    Infer
+      .certifyTypeConnections(TestUtils.unrecorded(expr))
       .runFully(Map.empty, Map.empty, Type.builtInKinds, Map.empty)
       .fold(err => fail(err.toString), identity)
 
-  test("a tree with bare applications is read as written and can then be certified") {
+  test(
+    "a tree with bare applications is read as written and can then be certified"
+  ) {
     val base = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = base.program
     val a = Type.Var.Bound("a")
@@ -305,19 +353,30 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val f = TypedExpr.Local(Identifier.Name("f"), scheme, Region.empty)
     val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
     def tree(ann: Type, arg: TypedExpr[Region]) = {
-      val call = TypedExpr.App(f, NonEmptyList.one(arg), Type.IntType, Region.empty)
+      val call =
+        TypedExpr.App(f, NonEmptyList.one(arg), Type.IntType, Region.empty)
       val pat = Pattern.Annotation(Pattern.WildCard, ann)
       val branch = TypedExpr.Branch(pat, None, call)(using Region.empty)
-      TypedExpr.AnnotatedLambda(NonEmptyList.one(f.name -> scheme),
-        TypedExpr.Match(f, NonEmptyList.one(branch), Region.empty), Region.empty)
+      TypedExpr.AnnotatedLambda(
+        NonEmptyList.one(f.name -> scheme),
+        TypedExpr.Match(f, NonEmptyList.one(branch), Region.empty),
+        Region.empty
+      )
     }
     def encode(expr: TypedExpr[Region]) = {
-      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, expr))
-      ProtoConverter.packageToProto(base.copy(program = (program.copy(lets = lets), imports))).get
+      val lets =
+        List((Identifier.Name("main"), RecursionKind.NonRecursive, expr))
+      ProtoConverter
+        .packageToProto(
+          base.copy(program = (program.copy(lets = lets), imports))
+        )
+        .get
     }
-    def decode(p: proto.Package) = ProtoConverter.packagesFromProto(Nil, proto.Package.parseFrom(p.toByteArray) :: Nil)
+    def decode(p: proto.Package) = ProtoConverter
+      .packagesFromProto(Nil, proto.Package.parseFrom(p.toByteArray) :: Nil)
       .map(_._2.head.lets.head._3)
-    def check(e: TypedExpr[Region]) = TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
+    def check(e: TypedExpr[Region]) =
+      TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
     val bare = tree(arrow(Type.IntType), one)
     // the pattern needs no stored proof, but the call needs a widening
     val rawErrors = check(bare).toString
@@ -339,30 +398,47 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assert(check(certify(tree(Type.IntType, one))).isInvalid)
   }
 
-  test("an annotation read without a proof is unrecorded, and validation finds the proof or rejects it") {
+  test(
+    "an annotation read without a proof is unrecorded, and validation finds the proof or rejects it"
+  ) {
     val pack = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = pack.program
     val a = Type.Var.Bound("a")
     val f = Type.Var.Bound("f")
     val x = Identifier.Name("x")
     val arg = Type.apply1(Type.TyVar(f), Type.IntType)
-    val target = Type.exists(List(a -> Kind.Type), Type.apply1(Type.TyVar(f), Type.TyVar(a)))
+    val target = Type.exists(
+      List(a -> Kind.Type),
+      Type.apply1(Type.TyVar(f), Type.TyVar(a))
+    )
     val local = TypedExpr.Local(x, arg, Region.empty)
     val scope = NonEmptyList.one(f -> Kind.Cons(Kind.Type.co, Kind.Type))
     def decode(tpe: Type) = {
-      val old = TypedExpr.Generic(TypedExpr.Quantification.ForAll(scope),
-        TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> arg),
-          TypedExpr.Annotation(local, tpe, TypedExpr.SubtypeEvidence.same), Region.empty))
-      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
+      val old = TypedExpr.Generic(
+        TypedExpr.Quantification.ForAll(scope),
+        TypedExpr.AnnotatedLambda(
+          NonEmptyList.one(x -> arg),
+          TypedExpr.Annotation(local, tpe, TypedExpr.SubtypeEvidence.same),
+          Region.empty
+        )
+      )
+      val lets =
+        List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
       val source = pack.copy(program = (program.copy(lets = lets), imports))
-      ProtoConverter.packageToProto(source)
-        .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil)).get._2.head
+      ProtoConverter
+        .packageToProto(source)
+        .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil))
+        .get
+        ._2
+        .head
     }
-    def check(p: Package.Typed[Region]) = TestUtils.validateTypes(p.lets.head._3, Map.empty, TypeEnv.empty)
+    def check(p: Package.Typed[Region]) =
+      TestUtils.validateTypes(p.lets.head._3, Map.empty, TypeEnv.empty)
 
     val read = decode(target)
     assert(TypedExpr.existsIn(read.lets.head._3) {
-      case TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded) => true
+      case TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded) =>
+        true
       case _ => false
     })
     assert(check(read).isValid, check(read).toString)
@@ -376,7 +452,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val x = Identifier.Name("x")
     val xExpr = TypedExpr.Local(x, intType, Region(1, 2))
     val loopExpr = TypedExpr.Loop(
-      NonEmptyList.one((x, TypedExpr.Literal(Lit.fromInt(1), intType, Region(2, 3)))),
+      NonEmptyList.one(
+        (x, TypedExpr.Literal(Lit.fromInt(1), intType, Region(2, 3)))
+      ),
       TypedExpr.Match(
         xExpr,
         NonEmptyList.of(
@@ -436,7 +514,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
           tps <- ProtoConverter.buildTypes(ss.types.inOrder)
           pats = ProtoConverter.buildPatterns(ss.patterns.inOrder)
           patTab <- pats.local[ProtoConverter.DecodeState](_.withTypes(tps))
-          decoded = ProtoConverter.buildExprs(ss.expressions.inOrder).map(_(idx - 1))
+          decoded = ProtoConverter
+            .buildExprs(ss.expressions.inOrder)
+            .map(_(idx - 1))
           res <- decoded.local[ProtoConverter.DecodeState](
             _.withTypes(tps).withPatterns(patTab)
           )
@@ -528,11 +608,13 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       Region(7, 8)
     )
 
-    val encoded = ProtoConverter.runTab(
-      ProtoConverter.typedExprToProto(guardedMatch)
-    ).map { case (ss, idx) =>
-      ss.expressions.inOrder(idx - 1)
-    }
+    val encoded = ProtoConverter
+      .runTab(
+        ProtoConverter.typedExprToProto(guardedMatch)
+      )
+      .map { case (ss, idx) =>
+        ss.expressions.inOrder(idx - 1)
+      }
 
     encoded match {
       case Success(rootExprProto) =>
@@ -685,7 +767,11 @@ bar = 1
         |""".stripMargin
     )
     val iface = Package.interfaceOf(compiled)
-    law(iface, ProtoConverter.interfaceToProto, ProtoConverter.interfaceFromProto)
+    law(
+      iface,
+      ProtoConverter.interfaceToProto,
+      ProtoConverter.interfaceFromProto
+    )
   }
 
   test("compiled package roundtrip preserves local type aliases") {
@@ -722,7 +808,8 @@ bar = 1
         .strictToValidated
         .fold(
           errs => fail(errs.toList.mkString("typecheck failed: ", "\n", "")),
-          _.toMap.getOrElse(parsed.name, fail(s"missing package ${parsed.name}"))
+          _.toMap
+            .getOrElse(parsed.name, fail(s"missing package ${parsed.name}"))
         )
     }
   }
@@ -739,7 +826,7 @@ bar = 1
 
   private def roundTrip(pack: Package.Compiled): Package.Compiled =
     ProtoConverter.packageToProto(pack) match {
-      case Failure(err) => fail(s"failed to encode package: $err")
+      case Failure(err)       => fail(s"failed to encode package: $err")
       case Success(protoPack) =>
         ProtoConverter.packagesFromProto(Nil, protoPack :: Nil) match {
           case Failure(err) =>
@@ -747,7 +834,9 @@ bar = 1
           case Success((_, decoded :: Nil)) =>
             decoded
           case Success((_, other)) =>
-            fail(s"expected one package after roundtrip, got ${other.map(_.name)}")
+            fail(
+              s"expected one package after roundtrip, got ${other.map(_.name)}"
+            )
         }
     }
 
@@ -789,10 +878,14 @@ bar = 1
     val compiled = compilePackage(source)
     val roundTripped = roundTrip(compiled)
 
-    def branchesOf(pack: Package.Compiled): NonEmptyList[TypedExpr.Branch[Region]] = {
-      val selectExpr = pack.lets.collectFirst {
-        case (Identifier.Name("select"), _, te) => te
-      }.getOrElse(fail(s"missing select in ${pack.name}"))
+    def branchesOf(
+        pack: Package.Compiled
+    ): NonEmptyList[TypedExpr.Branch[Region]] = {
+      val selectExpr = pack.lets
+        .collectFirst { case (Identifier.Name("select"), _, te) =>
+          te
+        }
+        .getOrElse(fail(s"missing select in ${pack.name}"))
 
       stripWrappers(selectExpr) match {
         case TypedExpr.AnnotatedLambda(_, body, _) =>
@@ -810,7 +903,10 @@ bar = 1
     val decodedBranches = branchesOf(roundTripped)
 
     assert(originalBranches.exists(b => !b.patternRegion.eqv(Region.empty)))
-    assertEquals(decodedBranches.map(_.patternRegion), originalBranches.map(_.patternRegion))
+    assertEquals(
+      decodedBranches.map(_.patternRegion),
+      originalBranches.map(_.patternRegion)
+    )
   }
 
   test("TypedExpr proto roundtrip preserves MatchGuard branches") {
@@ -849,8 +945,8 @@ bar = 1
         TypedExpr.Branch.fromGuardNode(
           Pattern.WildCard,
           Some(
-            TypedExpr.MatchGuard(valueExpr, guardPattern, Some(innerGuardExpr))(using
-              Region(6, 7)
+            TypedExpr.MatchGuard(valueExpr, guardPattern, Some(innerGuardExpr))(
+              using Region(6, 7)
             )
           ),
           TypedExpr.Local(even, intType, Region(7, 8))
@@ -882,7 +978,9 @@ bar = 1
     testFn(expr)
   }
 
-  test("TypedExpr proto decode rejects branches with both guard encodings set") {
+  test(
+    "TypedExpr proto decode rejects branches with both guard encodings set"
+  ) {
     val intType = rankn.Type.IntType
     val value = Identifier.Name("value")
     val expr = TypedExpr.Match(
@@ -897,51 +995,56 @@ bar = 1
       Region(4, 5)
     )
 
-    val decoded = ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).flatMap {
-      case (ss, idx) =>
-        val decodedExpr = for {
-          rootExprProto <- ss.expressions.inOrder.lift(idx - 1) match {
-            case Some(exprProto) => Success(exprProto)
-            case None =>
-              Failure(new Exception(s"missing root expression at index $idx"))
-          }
-          matchProto <- rootExprProto.value match {
-            case proto.TypedExpr.Value.MatchExpr(m) => Success(m)
-            case other =>
-              Failure(new Exception(s"expected encoded match expr, got $other"))
-          }
-          mutatedRoot = rootExprProto.copy(
-            value = proto.TypedExpr.Value.MatchExpr(
-              matchProto.copy(
-                branches = matchProto.branches.updated(
-                  0,
-                  matchProto.branches.head.copy(
-                    guardExpr = 1,
-                    matchGuard = Some(proto.MatchGuard())
+    val decoded =
+      ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).flatMap {
+        case (ss, idx) =>
+          val decodedExpr = for {
+            rootExprProto <- ss.expressions.inOrder.lift(idx - 1) match {
+              case Some(exprProto) => Success(exprProto)
+              case None            =>
+                Failure(new Exception(s"missing root expression at index $idx"))
+            }
+            matchProto <- rootExprProto.value match {
+              case proto.TypedExpr.Value.MatchExpr(m) => Success(m)
+              case other                              =>
+                Failure(
+                  new Exception(s"expected encoded match expr, got $other")
+                )
+            }
+            mutatedRoot = rootExprProto.copy(
+              value = proto.TypedExpr.Value.MatchExpr(
+                matchProto.copy(
+                  branches = matchProto.branches.updated(
+                    0,
+                    matchProto.branches.head.copy(
+                      guardExpr = 1,
+                      matchGuard = Some(proto.MatchGuard())
+                    )
                   )
                 )
               )
             )
-          )
-          mutatedExprs = ss.expressions.inOrder.updated(idx - 1, mutatedRoot)
-          ds = ProtoConverter.DecodeState.init(ss.strings.inOrder)
-          res <- {
-            for {
-              tps <- ProtoConverter.buildTypes(ss.types.inOrder)
-              pats = ProtoConverter.buildPatterns(ss.patterns.inOrder)
-              patTab <- pats.local[ProtoConverter.DecodeState](_.withTypes(tps))
-              res <- ProtoConverter
-                .buildExprs(mutatedExprs)
-                .map(_(idx - 1))
-                .local[ProtoConverter.DecodeState](
-                  _.withTypes(tps).withPatterns(patTab)
+            mutatedExprs = ss.expressions.inOrder.updated(idx - 1, mutatedRoot)
+            ds = ProtoConverter.DecodeState.init(ss.strings.inOrder)
+            res <- {
+              for {
+                tps <- ProtoConverter.buildTypes(ss.types.inOrder)
+                pats = ProtoConverter.buildPatterns(ss.patterns.inOrder)
+                patTab <- pats.local[ProtoConverter.DecodeState](
+                  _.withTypes(tps)
                 )
-            } yield res
-          }.run(ds)
-        } yield res
+                res <- ProtoConverter
+                  .buildExprs(mutatedExprs)
+                  .map(_(idx - 1))
+                  .local[ProtoConverter.DecodeState](
+                    _.withTypes(tps).withPatterns(patTab)
+                  )
+              } yield res
+            }.run(ds)
+          } yield res
 
-        decodedExpr
-    }
+          decodedExpr
+      }
 
     decoded match {
       case Failure(err) =>
@@ -1088,7 +1191,8 @@ main = dep_value
   }
 
   test("interface proto decodes missing constructor default field as None") {
-    val iface = interfaceWithConstructorDefault(Some(Identifier.Name("default")))
+    val iface =
+      interfaceWithConstructorDefault(Some(Identifier.Name("default")))
     val protoIface = ProtoConverter.interfaceToProto(iface) match {
       case Success(p)   => p
       case Failure(err) => fail(s"failed to encode interface: $err")
@@ -1129,7 +1233,10 @@ main = dep_value
 
     val encodedDefaultTypeIdx =
       protoIface.definedTypes.head.constructors.head.params.head.defaultTypeOf
-    assert(encodedDefaultTypeIdx > 0, s"expected non-zero proto default type index")
+    assert(
+      encodedDefaultTypeIdx > 0,
+      s"expected non-zero proto default type index"
+    )
 
     val decoded = ProtoConverter.interfaceFromProto(protoIface) match {
       case Success(i)   => i
@@ -1138,7 +1245,9 @@ main = dep_value
     assertEquals(firstConstructorDefaultType(decoded), expectedType)
   }
 
-  test("interface proto decodes missing constructor default type field as None") {
+  test(
+    "interface proto decodes missing constructor default type field as None"
+  ) {
     val iface = interfaceWithConstructorDefault(
       Some(Identifier.Name("default")),
       Some(Type.IntType)

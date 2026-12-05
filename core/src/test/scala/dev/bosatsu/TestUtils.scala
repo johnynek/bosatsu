@@ -20,9 +20,9 @@ object TestUtils {
   def assertValid[A](te: TypedExpr[A]): Unit =
     TypeValidator.assertValid(te)
 
-  /** `te` as it is read back after being written. A package stores the type
-    * an annotation widens to and never its proof, so a round trip gives the
-    * same tree with every annotation's evidence unrecorded.
+  /** `te` as it is read back after being written. A package stores the type an
+    * annotation widens to and never its proof, so a round trip gives the same
+    * tree with every annotation's evidence unrecorded.
     */
   def unrecorded[A](te: TypedExpr[A]): TypedExpr[A] =
     te.traverseUp[cats.Id] {
@@ -33,7 +33,9 @@ object TestUtils {
 
   def unrecordedPackage[A](pack: Package.Typed[A]): Package.Typed[A] = {
     val (program, imports) = pack.program
-    val lets = program.lets.map { case (name, rec, te) => (name, rec, unrecorded(te)) }
+    val lets = program.lets.map { case (name, rec, te) =>
+      (name, rec, unrecorded(te))
+    }
     pack.copy(program = (program.copy(lets = lets), imports))
   }
 
@@ -45,8 +47,8 @@ object TestUtils {
     // a tree built by hand or read from a package need not have its proofs
     TypeValidator.validateTypes(te, names, env, TypeValidator.Evidence.Searched)
 
-  /** Like validateTypes, for a tree that inference or a rewrite has just
-    * built: every annotation has to carry its proof.
+  /** Like validateTypes, for a tree that inference or a rewrite has just built:
+    * every annotation has to carry its proof.
     */
   def validateRecorded[A](
       te: TypedExpr[A],
@@ -67,7 +69,11 @@ object TestUtils {
       pm: PackageMap.Typed[A],
       stage: String
   ): Unit =
-    TypeValidator.assertPackageMapTypeConnections(pm, stage, TypeValidator.Evidence.Recorded)
+    TypeValidator.assertPackageMapTypeConnections(
+      pm,
+      stage,
+      TypeValidator.Evidence.Recorded
+    )
 
   def assertRewritePipelineTypeConnections[A: cats.Eq](
       unoptimized: PackageMap.Typed[A]
@@ -158,7 +164,6 @@ object TestUtils {
   def statementsOf(str: String): List[Statement] =
     Parser.unsafeParse(Statement.parser, str)
 
-
   val testPackage: PackageName = PackageName.parts("Test")
 
   // Type check one package of statements against Predef, as Package.inferBody
@@ -205,7 +210,11 @@ object TestUtils {
   ): A = {
     val stmts = Parser.unsafeParse(Statement.parser, statement)
     val sourceConverted =
-      SourceConverter.toProgram(testPackage, predefSourceImport :: Nil, stmts) match {
+      SourceConverter.toProgram(
+        testPackage,
+        predefSourceImport :: Nil,
+        stmts
+      ) match {
         case Ior.Right(prog)   => prog
         case Ior.Both(_, prog) => prog
         case Ior.Left(errs)    =>
@@ -215,11 +224,11 @@ object TestUtils {
     val Program((importedTypeEnv, parsedTypeEnv0), lets, _, _) = sourceConverted
     val parsedTypeEnv =
       KindFormula.solveShapesAndKinds(importedTypeEnv, parsedTypeEnv0) match {
-        case Ior.Right(inferred)   =>
+        case Ior.Right(inferred) =>
           inferred
         case Ior.Both(_, inferred) =>
           inferred
-        case Ior.Left(errs)        =>
+        case Ior.Left(errs) =>
           fail(s"kind inference failed: ${errs.toList.mkString(", ")}")
       }
 
@@ -229,8 +238,7 @@ object TestUtils {
       fullTypeEnv.localValuesOf(p).iterator.map { case (n, t) =>
         ((Option(p), n), t)
       }
-    }
-      .toMap
+    }.toMap
 
     val extDefRegions: Map[Identifier.Bindable, Region] =
       stmts.iterator.collect { case ed: Statement.ExternalDef =>
@@ -250,7 +258,9 @@ object TestUtils {
           withFqn,
           importedTypeEnv.typeConstructors ++ typeEnv.typeConstructors,
           fullTypeEnv.toKindMap,
-          fullTypeEnv.allTypeAliases.iterator.map(ta => ta.toTypeConst -> ta).toMap
+          fullTypeEnv.allTypeAliases.iterator
+            .map(ta => ta.toTypeConst -> ta)
+            .toMap
         )
     val typedLets =
       typedLetsEither.fold(
@@ -290,7 +300,11 @@ object TestUtils {
       Par.withEC {
         given Order[Unit] = Order.fromOrdering
         val comp =
-          MatchlessFromTypedExpr.compile((), pm, Matchless.LocalPassOptions.Default)
+          MatchlessFromTypedExpr.compile(
+            (),
+            pm,
+            Matchless.LocalPassOptions.Default
+          )
         fn(comp)
       }
     }
@@ -372,16 +386,18 @@ object TestUtils {
         )
       )
 
-    Par.await(
-      PackageMap.typeCheckParsed[F, A](
-        packs,
-        ifs,
-        predefKey,
-        compileOptions,
-        InferCache.noop[F, CompileCache.GenerateKeyInput, Package.Compiled],
-        capturePhases
+    Par
+      .await(
+        PackageMap.typeCheckParsed[F, A](
+          packs,
+          ifs,
+          predefKey,
+          compileOptions,
+          InferCache.noop[F, CompileCache.GenerateKeyInput, Package.Compiled],
+          capturePhases
+        )
       )
-    ).map(toInferredMap)
+      .map(toInferredMap)
   }
 
   def makeInputArgs(files: List[(Chain[String], Any)]): List[String] =
@@ -426,8 +442,8 @@ object TestUtils {
   }
 
   /** Evaluate `main` in a single package (no package line) from its lets as
-    * type checking leaves them, without loop lowering or normalization. This
-    * is the program the recursion check reasons about.
+    * type checking leaves them, without loop lowering or normalization. This is
+    * the program the recursion check reasons about.
     */
   def evalUnnormalizedMain(source: String): Value = {
     val (_, program) = inferUnoptimized(source)

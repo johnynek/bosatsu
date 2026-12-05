@@ -2,15 +2,15 @@ package dev.bosatsu
 
 import dev.bosatsu.Identifier.{Bindable, Constructor, Name}
 
-/** The reserved packages besides Predef that the compiler names, one
-  * definition each. Their sources are in test_workspace.
+/** The reserved packages besides Predef that the compiler names, one definition
+  * each. Their sources are in test_workspace.
   *
   * Unlike Predef's names (see [[PredefName]]), these are not checked when the
   * compiler is compiled: reading these sources then would make every edit to
   * them recompile all of core. `ReservedNamesTest` checks them instead. It
-  * checks each package name against its source's `package` line. It also
-  * checks each name passed to `external`, `value` or `typeName`, and each
-  * registered external, against what the source declares.
+  * checks each package name against its source's `package` line. It also checks
+  * each name passed to `external`, `value` or `typeName`, and each registered
+  * external, against what the source declares.
   *
   * The test finds those names by scanning the compiler's sources, so use only
   * the shapes it reads, and it fails on any other:
@@ -28,7 +28,10 @@ object ReservedPackage {
     case Int64
         extends Reserved("test_workspace/Int64.bosatsu", "Bosatsu/Num/Int64")
     case Float64
-        extends Reserved("test_workspace/Float64.bosatsu", "Bosatsu/Num/Float64")
+        extends Reserved(
+          "test_workspace/Float64.bosatsu",
+          "Bosatsu/Num/Float64"
+        )
     case Lazy
         extends Reserved("test_workspace/Bosatsu/Lazy.bosatsu", "Bosatsu/Lazy")
     case Eval
@@ -65,7 +68,17 @@ object ReservedPackage {
     def typeName(n: String): TypeName = TypeName(Constructor(n))
   }
 
-  export Reserved.{Prog, Int64, Float64, Lazy, Eval, IoCore, IoBytes, Array, Json}
+  export Reserved.{
+    Prog,
+    Int64,
+    Float64,
+    Lazy,
+    Eval,
+    IoCore,
+    IoBytes,
+    Array,
+    Json
+  }
 
   /** Every reserved package above */
   val all: List[Reserved] = Reserved.values.toList
