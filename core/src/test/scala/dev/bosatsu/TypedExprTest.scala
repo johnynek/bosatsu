@@ -180,6 +180,63 @@ x = match B(100):
 
   }
 
+  test("evaluatesNothing holds for names, literals and lambdas, through annotations and generics") {
+    val tag = ()
+    val x = Identifier.Name("x")
+    val intT = Type.IntType
+    val one: TypedExpr[Unit] = TypedExpr.Literal(Lit.fromInt(1), intT, tag)
+    val local: TypedExpr[Unit] = TypedExpr.Local(x, intT, tag)
+    val global: TypedExpr[Unit] =
+      TypedExpr.Global(PackageName.PredefName, Identifier.Name("add"), intT, tag)
+    val fn: TypedExpr[Unit] =
+      TypedExpr.Local(
+        Identifier.Name("f"),
+        Type.Fun(NonEmptyList.one(intT), intT),
+        tag
+      )
+    val call: TypedExpr[Unit] =
+      TypedExpr.App(fn, NonEmptyList.one(one), intT, tag)
+    // the body of a lambda is a call, which runs only when the lambda does
+    val lambda: TypedExpr[Unit] =
+      TypedExpr.AnnotatedLambda(NonEmptyList.one((x, intT)), call, tag)
+    val let: TypedExpr[Unit] =
+      TypedExpr.Let(x, one, local, RecursionKind.NonRecursive, tag)
+    val pat: Pattern[(PackageName, Constructor), Type] = Pattern.Var(x)
+    val matched: TypedExpr[Unit] =
+      TypedExpr.Match(
+        one,
+        NonEmptyList.one(TypedExpr.Branch(pat, None, local)),
+        tag
+      )
+    val loop: TypedExpr[Unit] =
+      TypedExpr.Loop(NonEmptyList.one((x, one)), local, tag)
+    val recur: TypedExpr[Unit] =
+      TypedExpr.Recur(NonEmptyList.one(one), intT, tag)
+
+    def annotated(e: TypedExpr[Unit]): TypedExpr[Unit] =
+      TypedExpr.Annotation(e, e.getType, TypedExpr.SubtypeEvidence.Unrecorded)
+    def generic(e: TypedExpr[Unit]): TypedExpr[Unit] =
+      TypedExpr.Generic(
+        TypedExpr.Quantification.ForAll(
+          NonEmptyList.one((Type.Var.Bound("a"), Kind.Type))
+        ),
+        e
+      )
+
+    val values = List(one, local, global, lambda)
+    val runs = List(call, let, matched, loop, recur)
+    values.foreach { v =>
+      assert(v.evaluatesNothing, v.reprString)
+      assert(annotated(v).evaluatesNothing, v.reprString)
+      assert(generic(annotated(v)).evaluatesNothing, v.reprString)
+    }
+    runs.foreach { r =>
+      assert(!r.evaluatesNothing, r.reprString)
+      assert(!annotated(r).evaluatesNothing, r.reprString)
+      assert(!generic(annotated(r)).evaluatesNothing, r.reprString)
+    }
+  }
+
   test("TypedExpr.flattenLets peels and rebuilds leading non-recursive lets") {
     val tag = ()
     val intT = Type.IntType
