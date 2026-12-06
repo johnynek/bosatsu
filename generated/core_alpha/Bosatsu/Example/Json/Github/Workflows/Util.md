@@ -18,6 +18,7 @@ public dependencies: [`Bosatsu/Json`](../../../../Json.html)
 [`OnPush`](#type-onpush), [`OnPushBranches`](#type-onpushbranches), [`Step`](#type-step),
 [`StepEnv`](#type-stepenv)
 - Values: [`action_cache`](#value-action-cache), [`action_cache_v4`](#value-action-cache-v4),
+[`action_check_typed_ast`](#value-action-check-typed-ast),
 [`action_checkout_v2`](#value-action-checkout-v2),
 [`action_checkout_v4`](#value-action-checkout-v4), [`action_codecov`](#value-action-codecov),
 [`action_setup_java`](#value-action-setup-java),
@@ -82,6 +83,7 @@ type FetchJavaWith
 
 - FetchJavaWith(
       `fetch-depth`: Bosatsu/Json::Optional[Int],
+      `persist-credentials`: Bosatsu/Json::Optional[Bool],
       distribution: Bosatsu/Json::Optional[String],
       `java-version`: Bosatsu/Json::Optional[String],
       `python-version`: Bosatsu/Json::Optional[String],
@@ -227,6 +229,16 @@ references: [`String`](../../../../Predef.html#type-string)
 
 ```bosatsu
 action_cache_v4: String
+```
+
+<a id="value-action-check-typed-ast"></a>
+
+### `action_check_typed_ast`
+
+references: [`String`](../../../../Predef.html#type-string)
+
+```bosatsu
+action_check_typed_ast: String
 ```
 
 <a id="value-action-checkout-v2"></a>
