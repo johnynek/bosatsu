@@ -3278,6 +3278,62 @@ tests = TestSuite("hidden types inside a pack", [
     )
   }
 
+  // Follow-up to issue #2597: the branches of these matches each pack a
+  // witness of their own, and the match is opened as a package. This runs
+  // those trees through the stages after type checking.
+  test("a match whose branches pack their own witnesses evaluates") {
+    runBosatsuTest(
+      List("""
+package Foo
+
+struct Box[a](get: a)
+enum Foo: Bar[b](x: b, f: b -> Int), Baz
+
+def pick(b: Bool) -> exists c. Box[(c, c -> Int)]:
+  Box(
+    match b:
+      case True: (1, (x: Int) -> x.add(41))
+      case False: ("a", (_: String) -> 2))
+
+def run(b: Bool) -> Int:
+  Box((x, f)) = pick(b)
+  f(x)
+
+def unbar(foo: Foo) -> exists c. Box[(c, c -> Int)]:
+  Box(
+    match foo:
+      case Bar(x, f): (x, f)
+      case Baz: (1, (x: Int) -> x))
+
+def bar(foo: Foo) -> Int:
+  Box((x, f)) = unbar(foo)
+  f(x)
+
+def items(b: Option[Bool]) -> exists c. Box[List[c]]:
+  Box(
+    match b:
+      case None: []
+      case Some(True): [1]
+      case Some(False): ["a", "b"])
+
+def size(b: Option[Bool]) -> Int:
+  Box(xs) = items(b)
+  xs.foldl_List(0, (n, _) -> n.add(1))
+
+tests = TestSuite("matches that are packages", [
+  Assertion(run(True) matches 42, "the first branch"),
+  Assertion(run(False) matches 2, "the second branch"),
+  Assertion(bar(Bar("abc", _ -> 7)) matches 7, "a hidden type a pattern binds"),
+  Assertion(bar(Baz) matches 1, "beside one that binds none"),
+  Assertion(size(None) matches 0, "a branch with no witness"),
+  Assertion(size(Some(False)) matches 2, "beside ones with witnesses"),
+])
+"""),
+      "Foo",
+      6
+    )
+  }
+
   test("existential quantification in enum branch type params") {
     runBosatsuTest(
       List("""

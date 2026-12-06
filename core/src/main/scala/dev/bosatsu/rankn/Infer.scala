@@ -3790,19 +3790,24 @@ object Infer {
       * value it was unpacked from exists only there. So it is never m's
       * witness even when every branch agrees on it, and m gets the fresh
       * skolem instead.
+      *
+      * The result is whether m got the fresh skolem. No branch then has the
+      * type the match was checked against, and the match's tree has to
+      * pack each one (packBranches).
       */
     def unifyExistential(
         m: Type.Meta,
         values: List[(Type.Tau, Region)],
         branchStart: Long
-    ): Infer[Unit] = {
-      def fresh: Infer[Unit] =
+    ): Infer[Boolean] = {
+      def fresh: Infer[Boolean] =
         newUnpackSkolem(
           Type.Var.Bound(s"meta${m.id}"),
           m.kind,
           values.map(_._1)
         )
           .flatMap(sk => writeMeta(m, Type.Tau.tauVar(sk)))
+          .as(true)
 
       val branchLocal = Type.freeTyVars(values.map(_._1)).exists {
         case Type.Var.Skolem(_, _, true, id) => id >= branchStart
@@ -3810,13 +3815,13 @@ object Infer {
       }
 
       values match {
-        case Nil                  => unit
+        case Nil                  => pure(false)
         case _ if branchLocal     => fresh
         case (h, hRegion) :: tail =>
           val agree =
             tail.traverse_ { case (t, r) =>
               unifyTau(h, t, hRegion, r, Error.Direction.ExpectRight)
-            } *> writeMeta(m, h)
+            } *> writeMeta(m, h).as(false)
 
           agree.recoverWithReset(_ => fresh)
       }
@@ -3824,20 +3829,240 @@ object Infer {
 
     /** Each branch of a match is checked with the existential metas in lst
       * unsolved, and records what it solved them to. This merges those
-      * witnesses for each meta (unifyExistential).
+      * witnesses for each meta (unifyExistential), and gives the metas that
+      * got a new skolem: the ones no one witness was found for.
       */
     def unifyBranchExistentials(
         lst: List[Type.Meta],
         branches: NonEmptyList[(SortedMap[Type.Meta, Type.Tau], Region)],
         branchStart: Long
-    ): Infer[Unit] =
-      lst.traverse_ { m =>
+    ): Infer[List[Type.Meta]] =
+      lst.traverseFilter { m =>
         val toUnify = branches.toList.mapFilter { case (s, region) =>
           s.get(m).map((_, region))
         }
 
-        unifyExistential(m, toUnify, branchStart)
+        unifyExistential(m, toUnify, branchStart).map(Option.when(_)(m))
       }
+
+    /** A match checked against resT, when no one witness was found for the
+      * existential metas `merged` (unifyExistential): each of them is now a
+      * new skolem `sk`, which stands for the witness of whichever branch
+      * ran. `branches` are the checked branches, each with the witnesses it
+      * found.
+      *
+      * A branch was checked at its own witnesses, so no branch has the type
+      * resT at `sk`. Each has resT at its witnesses `ws`, and packs it:
+      * `exists ns. resT[ns]` with `ExistsRight(ws, Same)`, where `ns` are
+      * binders for the metas of `merged` in resT. The match is then a
+      * package of that type, and it is opened where it stands at
+      * `resT[sk]`, with the let that ExistentialLets gives a scope:
+      *
+      * {{{
+      * Box(match b:
+      *   case True: (1, (x: Int) -> x)
+      *   case False: ("a", (_: String) -> 2))
+      * }}}
+      *
+      * checked against `exists c. Box[(c, c -> Int)]` is
+      *
+      * {{{
+      * p = match b:
+      *   case True: ((1, x -> x): exists n. (n, n -> Int))      # n := Int
+      *   case False: (("a", _ -> 2): exists n. (n, n -> Int))   # n := String
+      * (Box(p: (sk, sk -> Int)): exists c. Box[(c, c -> Int)])  # c := sk
+      * }}}
+      *
+      * with `sk` bound in the scope of `p`. This changes only the tree:
+      * what type checks was decided when the witnesses were merged.
+      *
+      * The types of a branch's body are read with its own witnesses in
+      * place of `merged` (zonkAt), not written: the metas hold `sk` for
+      * everything outside the match. A branch that left one of `merged`
+      * unsolved put no constraint on it, so its body has the type for any
+      * witness, and it packs a new variable bound around the pack, as
+      * packBeforeMovingForalls does for a meta nothing solved.
+      *
+      * A forall under the pack. Checking against
+      * `exists c. Box[forall a. a -> (c, a)]` skolemizes `a`, so the match
+      * is checked against `a -> (c, a)`. The term is generalized over `a`
+      * inside the pack that names `sk`, and the let that binds `sk` has to
+      * be outside that pack, so the match it holds can't have `a` in its
+      * type. Such a skolem is one in resT that was made after the oldest
+      * of the metas (`under`): ids come from one counter, the pack is
+      * around the term its meta was made for, and a skolem is generalized
+      * around the term it was made for. So each branch generalizes those
+      * before it packs, the package is `exists ns. forall as. resT`, and it
+      * is opened at `forall as. resT[sk]` and instantiated at the skolems
+      * again. A branch can be generalized when no type it can see has one
+      * of them: `inScope` are the types of the environment and of the
+      * scrutinee, which the types of the pattern's names are made from.
+      *
+      * `build` makes the match from its branches, and `tag` is the match's.
+      *
+      * None, so that the match is built as any other, in three cases. A
+      * tree built that way does not validate, so each has to be one where
+      * the program is rejected anyway. We know of no accepted program that
+      * reaches one, and the tests pin a rejected program for the first
+      * two:
+      *   - resT has none of `merged`: the meta is in a type of the
+      *     environment. Merging it there would be unsound, since one
+      *     value would be an Int to one branch and a String to another.
+      *     Only the parameter of a lambda inside the meta's scope has
+      *     such a type (see Type.Meta), the match is in that lambda's
+      *     body, and `sk` in the lambda's type fails its
+      *     checkUnpackEscape.
+      *   - a branch can't be generalized over `under`. Either a type in
+      *     scope has one of them, which is again a lambda's parameter
+      *     with the match in its body, where `sk` fails the same check.
+      *     Or a witness has one, so it is not chosen once for every
+      *     instance of the forall, and checkWitnessesFree fails, which
+      *     looks through the witnesses `sk` was made from.
+      *   - a branch's body does not have the type resT at its witnesses.
+      *     This is a guard: checkRho gives a term the type it was checked
+      *     against, and no test and no judgment of the subtype hunt makes
+      *     it fail.
+      */
+    private def packBranches[A](
+        resT: Type.Rho,
+        merged: NonEmptyList[Type.Meta],
+        inScope: List[Type],
+        branches: NonEmptyList[(TypedExpr.Branch[A], SortedMap[Type.Meta, Type.Tau])],
+        build: NonEmptyList[TypedExpr.Branch[A]] => Infer[TypedExpr.Rho[A]],
+        tag: A
+    ): Infer[Option[TypedExpr.Rho[A]]] = {
+      import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same}
+      val mergedSet = merged.iterator.to(SortedSet)
+
+      // one branch: its body with its witnesses read in, generalized over
+      // `under`, and packed at packedT
+      def packBranch(
+          binders: NonEmptyList[(Type.Meta, Type.Var.Bound)],
+          under: List[Type.Var.Skolem],
+          packedT: Type.Rho,
+          branch: TypedExpr.Branch[A],
+          solutions: SortedMap[Type.Meta, Type.Tau]
+      ): Infer[Option[TypedExpr.Branch[A]]] = {
+        val read = zonkAt(mergedSet, solutions)
+        (
+          TypedExpr.zonkMeta(branch.expr)(read),
+          Type.zonkRhoMeta(resT)(read),
+          binders.traverse { case (m, _) => Type.zonkMeta(Type.TyMeta(m))(read) }
+        ).mapN { (solved, expected, found) =>
+          // the metas this branch left unsolved get a variable of their own
+          val named = Type.alignBinders(
+            merged.filterNot(solutions.contains),
+            solved.allBound ++ Type.freeBoundTyVars(packedT :: Nil) ++ Type.tyVarBinders(packedT :: Nil)
+          )
+          val names = named.iterator.map { case (m, b) => (m, Type.Tau.tauVar(b)) }.to(SortedMap)
+          def name(t: Type): Type = if (names.isEmpty) t else Type.zonkMeta[Id](t)(names.get)
+          val body = if (names.isEmpty) solved else TypedExpr.zonkMeta[Id, A](solved)(names.get)
+          // a witness is named outside the forall, so it can't have its variable
+          val witnessesFree = under.isEmpty || !Type.freeTyVars(found.toList).exists(under.toSet)
+          Option.when(witnessesFree && body.getType.sameAs(name(expected))) {
+            val general = NonEmptyList.fromList(under).fold(body)(unskolemize(_)(body))
+            val packed = TypedExpr.Annotation(general, packedT, TypedExpr.SubtypeEvidence(ExistsRight(found.map(name), Same)))
+            // packedT has none of the new variables, so their binder leaves
+            // the branch at that type
+            val bound = TypedExpr.quantVars(Nil, named.map { case (m, b) => (b, m.kind) }, packed)
+            branch.copyNode(branch.pattern, branch.guardNode, bound)(using branch.patternRegion)
+          }
+        }
+      }
+
+      // resT with `merged` left in it, which no solution is read for
+      Type.zonkRhoMeta(resT)(zonkAt(mergedSet, SortedMap.empty)).flatMap { shape =>
+        val inShape = Type.metaTvs(shape :: Nil)
+        NonEmptyList.fromList(merged.filter(inShape)) match {
+          case None       => pureNone
+          case Some(used) =>
+            val oldest = used.map(_.id).minimum
+            val under = Type.freeTyVars(shape :: Nil).collect {
+              case sk @ Type.Var.Skolem(_, _, false, id) if id > oldest => sk
+            }
+            val canGeneralize =
+              if (under.isEmpty) pure(true)
+              else
+                inScope.traverse(Type.zonkMeta(_)(zonkThroughAll)).map { ts =>
+                  !Type.freeTyVars(ts).exists(under.toSet)
+                }
+
+            val inShapeNames = Type.freeBoundTyVars(shape :: Nil).toSet ++ Type.tyVarBinders(shape :: Nil)
+            val binders = Type.alignBinders(used, inShapeNames)
+            val foralls = Type.alignBinders(under, inShapeNames ++ binders.iterator.map(_._2))
+            // t under a forall for `under`, if there are any
+            def generalize(t: Type): Type =
+              Type.forAll(
+                foralls.map { case (sk, b) => (b, sk.kind) },
+                Type.substituteVar(t, foralls.iterator.map { case (sk, b) => (sk: Type.Var) -> Type.TyVar(b) }.toMap)
+              )
+            val toBinder = binders.iterator.map { case (m, b) => (m, Type.Tau.tauVar(b)) }.to(SortedMap)
+            val packedT = Type.exists(
+              binders.map { case (m, b) => (b, m.kind) },
+              generalize(Type.zonkRhoMeta[Id](shape)(toBinder.get))
+            )
+            val name = Identifier.synthetic(s"package${used.head.id}")
+            // the package at the type `opened`
+            def open(pack: TypedExpr[A], opened: Type): TypedExpr[A] =
+              TypedExpr.Let(name, pack, TypedExpr.Local(name, opened, tag), RecursionKind.NonRecursive, tag)
+            def opened(pack: TypedExpr.Rho[A]): Infer[TypedExpr.Rho[A]] =
+              (NonEmptyList.fromList(under), resT) match {
+                case (Some(skols), _) =>
+                  pure(TypedExpr.Rho.Annotation(
+                    open(pack, generalize(shape)),
+                    resT,
+                    TypedExpr.SubtypeEvidence(ForallLeft(skols.map(Type.TyVar(_)), Same))
+                  ))
+                case (None, ex: Type.Exists) =>
+                  // packedT is then one block of binders, those of
+                  // `merged` and then resT's own, and a let opens the
+                  // whole block (ExistentialLets.opening). So resT's own
+                  // are opened with it and packed again.
+                  unpackExists(ex).map { case (skols, body) =>
+                    TypedExpr.Rho.Annotation(
+                      open(pack, body),
+                      resT,
+                      TypedExpr.SubtypeEvidence(ExistsRight(skols.map(Type.TyVar(_)), Same))
+                    )
+                  }
+                case (None, _) =>
+                  // the let has the type resT, so nothing is annotated
+                  pure(TypedExpr.certifyRho(open(pack, resT), resT, Same))
+              }
+
+            canGeneralize.flatMap {
+              case false => pureNone
+              case true  =>
+                branches.traverse { case (b, found) => packBranch(binders, under, packedT, b, found) }
+                  .map(_.sequence)
+                  .flatMap(_.traverse(build(_).flatMap(opened)))
+            }
+        }
+      }
+    }
+
+    /** Resolve every solved meta, existential ones too, without writing
+      * anything back, as zonkThroughAll does, but with the metas of `held`
+      * read from `at` and not from their refs. One that `at` has no type
+      * for is left in place.
+      *
+      * Nothing is written because what `at` gives a meta is not its
+      * solution: zonk shortens a chain of metas by writing, which would
+      * record a type that holds only where `at` is read.
+      */
+    private def zonkAt(
+        held: SortedSet[Type.Meta],
+        at: SortedMap[Type.Meta, Type.Tau]
+    ): Type.Meta => Infer[Option[Type.Tau]] = {
+      lazy val fn: Type.Meta => Infer[Option[Type.Tau]] = { m =>
+        val found = if (held(m)) pure(at.get(m)) else readMeta(m)
+        found.flatMap {
+          case None      => pureNone
+          case Some(sol) => Type.Tau.zonkMeta(sol)(fn).map(Some(_))
+        }
+      }
+      fn
+    }
 
     def maybeSimple[A: HasRegion](
         term: Expr[A]
@@ -5482,36 +5707,41 @@ object Infer {
                     } yield (term, rho)
 
                   expect.fold(inferMatch) { (resT, _) =>
+                    def close(bs: NonEmptyList[TypedExpr.Branch[A]]): Infer[TypedExpr.Rho[A]] =
+                      leavingIn(resT).flatMap(closeMatch(bs, _))
+
                     for {
                       rest <- envTypes
                       unknownExs <- unsolvedExistentials(resT :: rest)
-                      tbranches <-
+                      term <-
                         if (unknownExs.isEmpty) {
                           // in the common case there are no existentials save effort
                           branches.parTraverse { branch =>
                             checkBranch(branch, check, underForAll, resT)
-                          }
+                          }.flatMap(close)
                         } else {
                           for {
                             // the ids made from here on are local to the branches
                             branchStart <- GetEnv.flatMap(env => lift(env.uniq.get))
                             tbranches <- branches.parTraverse { branch =>
                               checkBranch(branch, check, underForAll, resT)
-                                .product(
-                                  solvedExistentitals(unknownExs).map(
-                                    (_, region(branch.expr))
-                                  )
-                                )
+                                .product(solvedExistentitals(unknownExs))
                             }
-                            _ <- unifyBranchExistentials(
+                            merged <- unifyBranchExistentials(
                               unknownExs,
-                              tbranches.map(_._2),
+                              tbranches.zipWith(branches) { case ((_, found), branch) =>
+                                (found, region(branch.expr))
+                              },
                               branchStart
                             )
-                          } yield tbranches.map(_._1)
+                            // Where the branches found no one witness, the
+                            // match is the package of whichever ran
+                            packed <- NonEmptyList.fromList(merged).flatTraverse(
+                              packBranches(resT, _, check._1 :: rest, tbranches, close, tag)
+                            )
+                            term <- packed.fold(close(tbranches.map(_._1)))(pure(_))
+                          } yield term
                         }
-                      leaving <- leavingIn(resT)
-                      term <- closeMatch(tbranches, leaving)
                     } yield term
                   }
               }
