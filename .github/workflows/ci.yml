@@ -1,4 +1,15 @@
 jobs:
+  typedAstCompatibility:
+    name: TypedAst protobuf compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-typed-ast
   test:
     runs-on: ubuntu-latest
     steps:
