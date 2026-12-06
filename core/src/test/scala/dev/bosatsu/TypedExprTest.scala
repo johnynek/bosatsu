@@ -180,7 +180,7 @@ x = match B(100):
 
   }
 
-  test("evaluatesNothing holds for names, literals and lambdas, through annotations and generics") {
+  test("evaluatesNothing holds for names, literals and lambdas, through annotations, generics and lets") {
     val tag = ()
     val x = Identifier.Name("x")
     val intT = Type.IntType
@@ -223,8 +223,30 @@ x = match B(100):
         e
       )
 
-    val values = List(one, local, global, lambda)
-    val runs = List(call, let, matched, loop, recur)
+    // a let of a value in front of a value runs nothing, and one with a
+    // call in its definition or in its body does
+    val callFirst: TypedExpr[Unit] =
+      TypedExpr.Let(x, call, local, RecursionKind.NonRecursive, tag)
+    val callLast: TypedExpr[Unit] =
+      TypedExpr.Let(x, one, call, RecursionKind.NonRecursive, tag)
+    val nested: TypedExpr[Unit] =
+      TypedExpr.Let(x, let, let, RecursionKind.NonRecursive, tag)
+    val nestedCall: TypedExpr[Unit] =
+      TypedExpr.Let(x, callLast, local, RecursionKind.NonRecursive, tag)
+    // a chain of lets long enough to overflow a recursive walk
+    val chain: TypedExpr[Unit] =
+      (0 until 100000).foldLeft(local) { (in, _) =>
+        TypedExpr.Let(x, one, in, RecursionKind.NonRecursive, tag)
+      }
+    val deep: TypedExpr[Unit] =
+      (0 until 100000).foldLeft(local) { (rhs, _) =>
+        TypedExpr.Let(x, rhs, local, RecursionKind.NonRecursive, tag)
+      }
+    assert(chain.evaluatesNothing)
+    assert(deep.evaluatesNothing)
+
+    val values = List(one, local, global, lambda, let, nested)
+    val runs = List(call, callFirst, callLast, nestedCall, matched, loop, recur)
     values.foreach { v =>
       assert(v.evaluatesNothing, v.reprString)
       assert(annotated(v).evaluatesNothing, v.reprString)
