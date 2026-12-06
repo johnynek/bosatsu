@@ -210,6 +210,55 @@ class InferSubtypeProofTest extends munit.FunSuite {
     check("exists a. Unit -> (a, a -> Int)", "Unit -> exists a. (a, a -> Int)")
   }
 
+  // Issue 2586. No one type is what every argument, or every item, hides,
+  // so a meta can't be the instance. The least instance of the forall is.
+  test("a forall is instantiated at a bound where the other side hides a type in each of many places") {
+    def witnesses(left: String, right: String): List[Type] =
+      check(left, right) match {
+        case ForallLeft(ws, _) => ws.toList
+        case proof             => fail(s"expected an instantiation, got $proof")
+      }
+    // a is contravariant in the function's type, so the least instance has
+    // the greatest a
+    assertEquals(witnesses("forall a. List[a] -> Int", "(exists a. List[a]) -> Int"), List(Type.top))
+    assertEquals(
+      witnesses("forall a. (List[a], List[a]) -> Int", "(exists a. List[a], exists a. List[a]) -> Int"),
+      List(Type.top)
+    )
+    assertEquals(witnesses("forall a. List[List[a]] -> Int", "List[exists a. List[a]] -> Int"), List(Type.top))
+    // and covariant here, so it has the least
+    assertEquals(witnesses("forall a. (a -> Int) -> Int", "(exists a. (a -> Int)) -> Int"), List(Type.bottom))
+    // both ways: there is no least instance, and one of the bounds works
+    assertEquals(
+      witnesses("forall a. List[a] -> List[a]", "(exists a. List[a]) -> exists a. List[a]"),
+      List(Type.top)
+    )
+    // b is solved for, as it was, and a is at its bound
+    assertEquals(
+      witnesses("forall a, b. (List[a], b) -> b", "(exists a. List[a], Int) -> Int"),
+      List(Type.top, Type.IntType: Type)
+    )
+    // under a constructor
+    check("List[forall a. List[a] -> Int]", "List[(exists a. List[a]) -> Int]"): Unit
+  }
+
+  test("an existential under a constructor packs at its bound") {
+    check("List[Unit -> exists a. (a -> Int)]", "List[exists a. Unit -> (a -> Int)]"): Unit
+  }
+
+  test("a bound does not prove a judgment that does not hold, or one that fails over no hidden type") {
+    def unproved(left: String, right: String): Unit =
+      assert(prove(parse(left), parse(right), TypeEnv.empty, Map.empty).isLeft, s"$left <: $right")
+    // the variable is both ways in what each call hides
+    unproved("Unit -> exists a. (a, a -> Int)", "exists a. Unit -> (a, a -> Int)")
+    // a := exists x. x for the argument, and then the result is too big
+    unproved("forall a. List[a] -> List[a]", "(exists b. List[b]) -> List[Int]")
+    unproved("forall a. (List[a], a) -> a", "(exists b. List[b], Int) -> Int")
+    // This one holds, with a := exists x. x. But Int and String differ for
+    // no hidden type, and that is what a type error is for.
+    unproved("forall a. (a, a) -> Int", "(Int, String) -> Int")
+  }
+
   test("the bound rule has no witness for a hidden type constructor") {
     // top and bottom are types of kind Type
     val left = parse("Unit -> exists f: * -> *. (f[Int] -> Int)")
