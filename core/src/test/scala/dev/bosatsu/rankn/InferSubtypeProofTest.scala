@@ -246,6 +246,17 @@ class InferSubtypeProofTest extends munit.FunSuite {
     check("List[Unit -> exists a. (a -> Int)]", "List[exists a. Unit -> (a -> Int)]"): Unit
   }
 
+  test("packing at a bound still infers higher-kinded witnesses") {
+    check(
+      "Unit -> exists a. (a -> Int, List[Int])",
+      "exists a, f: +* -> *. Unit -> (a -> Int, f[Int])"
+    ) match {
+      case ExistsRight(witnesses, _) =>
+        assertEquals(witnesses.toList, List(Type.bottom, Type.ListType: Type))
+      case proof => fail(s"expected a pack at the bound with List as the other witness, got $proof")
+    }
+  }
+
   test("a bound does not prove a judgment that does not hold, or one that fails over no hidden type") {
     def unproved(left: String, right: String): Unit =
       assert(prove(parse(left), parse(right), TypeEnv.empty, Map.empty).isLeft, s"$left <: $right")
