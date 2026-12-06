@@ -136,21 +136,21 @@ case class LibraryEvaluation[K] private (
       envCache.getOrElse[Map[Identifier, Eval[Value]] | Null](key, null)
     )
     cached.fold {
-      envCache.getOrElseUpdate(key, {
-        val pack = packageInScope(scope, packName).getOrElse {
-          // $COVERAGE-OFF$
-          sys.error(
-            s"missing package $packName in scope ${renderScope(scope)}"
-          )
-          // $COVERAGE-ON$
-        }
-        val lets =
-          compiled
-            .get(scope)
-            .flatMap(_.get(packName))
-            .getOrElse(Nil)
-        externalEnv(pack) ++ evalLets(scope, packName, lets)
-      })
+      val pack = packageInScope(scope, packName).getOrElse {
+        // $COVERAGE-OFF$
+        sys.error(
+          s"missing package $packName in scope ${renderScope(scope)}"
+        )
+        // $COVERAGE-ON$
+      }
+      val lets =
+        compiled
+          .get(scope)
+          .flatMap(_.get(packName))
+          .getOrElse(Nil)
+      val environment = externalEnv(pack) ++ evalLets(scope, packName, lets)
+      envCache.update(key, environment)
+      environment
     }(identity)
   }
 

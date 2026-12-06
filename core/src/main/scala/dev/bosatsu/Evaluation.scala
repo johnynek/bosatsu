@@ -68,15 +68,14 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
   }
 
   private def evaluate(packName: PackageName): Map[Identifier, Eval[Value]] = {
-    // Build the getOrElseUpdate callback only when the lookup misses.
     val cached = Nullable[Map[Identifier, Eval[Value]]](
       envCache.getOrElse[Map[Identifier, Eval[Value]] | Null](packName, null)
     )
     cached.fold {
-      envCache.getOrElseUpdate(packName, {
-        val pack = pm.toMap(packName)
-        externalEnv(pack) ++ evalLets(packName, pack.lets)
-      })
+      val pack = pm.toMap(packName)
+      val environment = externalEnv(pack) ++ evalLets(packName, pack.lets)
+      envCache.update(packName, environment)
+      environment
     }(identity)
   }
 
