@@ -71,6 +71,15 @@ class ExistentialBoundsTest extends munit.FunSuite {
       case other               => fail(s"expected a type error, got ${other.kind}:\n$src\n$other")
     }
 
+  private def reports(src: String, errors: List[String])(using munit.Location): Unit =
+    check(prelude + src + "\n") match {
+      case Outcome.Rejected(message) =>
+        errors.foreach { error =>
+          assert(message.contains(error), s"expected the error `$error` in:\n$message")
+        }
+      case other => fail(s"expected a type error, got ${other.kind}")
+    }
+
   // `exists a. Bool -> (a -> Int)` promises one hidden type for every call,
   // and each call of pick hides its own. It still has that type, with
   // `a := forall x. x`: whoever opens it can only pass the result a value
@@ -175,6 +184,25 @@ class ExistentialBoundsTest extends munit.FunSuite {
     accepted("main = ps.foldl_List(0, (n, p) -> n.add(len(p)))")
   }
 
+  test("a term cannot specialize at a bound that would change its result type") {
+    reports(
+      """def main(v: forall a. exists b. (List[a] -> List[a], b)) -> exists c. ((exists d. List[d]) -> List[Int], c):
+        |  v""".stripMargin,
+      List("would escape into the type")
+    )
+  }
+
+  test("an alias can erase a hidden type moved into a function result") {
+    // pick forces the per-call retry, where checking local moves the
+    // existential into the result before expanding Ignore.
+    accepted(
+      """type Ignore[a: -*] = exists x. List[x]
+        |main: exists a. Bool -> (a -> Int) = b -> (
+        |  local: exists a. Bool -> Ignore[a] = pkgs
+        |  pick(eq_Int(len(local(b)), 0)))""".stripMargin
+    )
+  }
+
   // Here no annotation names the instance: the function's own type
   // parameter is put at the bound, where it is not in the result type.
   test("a polymorphic function is applied to packages that hide different types") {
@@ -229,14 +257,6 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // check learned where there is nothing to try: the first argument here
   // makes `a` an Int, which is what makes the second one wrong as well.
   test("an application that fails still reports each argument that is wrong") {
-    def reports(src: String, errors: List[String])(using munit.Location): Unit =
-      check(prelude + src + "\n") match {
-        case Outcome.Rejected(message) =>
-          errors.foreach { error =>
-            assert(message.contains(error), s"expected the error `$error` in:\n$message")
-          }
-        case other => fail(s"expected a type error, got ${other.kind}")
-      }
     reports(
       "main = f3((1, \"x\"), \"s\")",
       List("type mismatch in call to f3, argument 1 of 2", "type mismatch in call to f3, argument 2 of 2")

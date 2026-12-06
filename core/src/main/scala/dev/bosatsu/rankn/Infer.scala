@@ -1212,10 +1212,10 @@ object Infer {
       *
       * `hiddenPerCall` is true when a contravariant variable of the top
       * level existential was moved into a function result, which only
-      * happens when skolemize is asked to (`perCall`). The rho is then the
-      * same type as the one skolemized but not one that compares equal to
-      * it, and the term checked against it has to be proved to have the
-      * type as written (see atDeclared).
+      * happens when skolemize is asked to (`perCall`). The rho can compare
+      * unequal to the declared type. When that happens, the term checked
+      * against it needs a proof that it has the type as written
+      * (see atDeclared).
       */
     final case class Skolemized(
         skols: List[Type.Var.Skolem],
@@ -3315,7 +3315,7 @@ object Infer {
       * reached where that check can't see it, such as a forall under the
       * existential.) atDeclared uses it for a term that was checked with a
       * contravariant variable moved the same way (checkSigmaSkolemized),
-      * whose two spellings never compare equal.
+      * where the two spellings may need a proof to relate them.
       *
       * deriveSubtype tries bounds of its own (orAtBounds), at any depth of a
       * judgment and for a forall on the left as well, and termSubtype does
@@ -4684,7 +4684,7 @@ object Infer {
       * once more with its type parameters at their bounds (applyAtBounds).
       * That recovery is around general as well, so it is only set up where
       * the function has a type parameter that can be put at a bound
-      * (canApplyAtBounds): not for a constructor, whose type parameters
+      * (boundableApplication): not for a constructor, whose type parameters
       * are all in its result, and so not for a list literal. It is set up
       * for a function like `map_List` or `foldl_List`, which has a type
       * parameter that is not in its result, so a nest of those keeps a
@@ -4727,35 +4727,46 @@ object Infer {
           case Some(res) => pure(res)
           case None      => general
         }
-        if (env.retryScope.allowsBounds && canApplyAtBounds(env, fn, args))
-          checked.retryWithReset(applyAtBounds(env, fn, args, tag, coerce, _))
-        else checked
+        if (env.retryScope.allowsBounds) {
+          boundableApplication(env, fn, args) match {
+            case Some(application) =>
+              checked.retryWithReset(applyAtBounds(env, application, tag, coerce, _))
+            case None => checked
+          }
+        } else checked
       }
 
-    /** The type parameters, parameter types and result type of `fn`, when
-      * it is a function of `args.length` parameters with some type
-      * parameter that applyAtBounds can put at a bound: one of kind `*`
-      * that is not in the result (see applyAtBounds for why not). Its
-      * second item is the type parameters that are in the result.
+    /** A simple function application with a type parameter of kind `*`
+      * that does not appear in the result. Keep the information found by
+      * the cheap check so the retry can use it directly.
       */
-    private def boundableParams[A](
+    private final case class BoundableApplication[A](
+        fn: Expr[A],
+        args: NonEmptyList[Expr[A]],
+        inferFn: Infer[TypedExpr[A]],
+        params: NonEmptyList[(Type.Var.Bound, Kind)],
+        argTypes: NonEmptyList[Type],
+        result: Type,
+        inResult: Set[Type.Var.Bound]
+    )
+
+    private def boundableApplication[A: HasRegion](
         env: Env,
         fn: Expr[A],
         args: NonEmptyList[Expr[A]]
-    ): Option[(NonEmptyList[(Type.Var.Bound, Kind)], Set[Type.Var.Bound], NonEmptyList[Type], Type)] =
+    ): Option[BoundableApplication[A]] =
+      // A depth-zero lookup reads the expression or the immutable environment.
+      // Build the inference computation only once we know a retry can use it.
       quickLookType(env, fn, 0) match {
-        case Some(Type.Fun.SimpleUniversal(us, argTypes, result)) if argTypes.length == args.length =>
+        case Some(Type.Fun.SimpleUniversal(params, argTypes, result)) if argTypes.length == args.length =>
           val inResult = Type.freeBoundTyVars(result :: Nil).toSet
-          Option.when(us.exists { case (b, kind) => kind.isType && !inResult(b) })((us, inResult, argTypes, result))
+          if (params.exists { case (b, kind) => kind.isType && !inResult(b) })
+            maybeSimple(fn).map { inferFn =>
+              BoundableApplication(fn, args, inferFn, params, argTypes, result, inResult)
+            }
+          else None
         case _ => None
       }
-
-    /** Whether applyAtBounds can have anything to try for `fn` applied to
-      * `args`. This is cheap, and decides whether quickLookOrElse keeps the
-      * state it would need to undo a failed application.
-      */
-    private def canApplyAtBounds[A: HasRegion](env: Env, fn: Expr[A], args: NonEmptyList[Expr[A]]): Boolean =
-      maybeSimple(fn).nonEmpty && boundableParams(env, fn, args).nonEmpty
 
     /** The application of `fn` to `args` with the type parameters of `fn` at
       * their bounds, to try when the application has failed every other way
@@ -4803,43 +4814,40 @@ object Infer {
       */
     private def applyAtBounds[A: HasRegion, B](
         env: Env,
-        fn: Expr[A],
-        args: NonEmptyList[Expr[A]],
+        application: BoundableApplication[A],
         tag: A,
         coerce: TypedExpr[A] => Infer[B],
         err: Error
     ): Option[Infer[B]] = {
+      val BoundableApplication(fn, args, inferFn, params, argTypes, result, inResult) = application
       val plans: List[QuickLookPlan] =
         if (!aboutHiddenTypes(err)) Nil
-        else
-          boundableParams(env, fn, args) match {
-            case Some((us, inResult, argTypes, result)) =>
-              val solved = boundChoices(us, Type.Fun(argTypes, result), env, least = true)
-                .map { choice =>
-                  us.toList.iterator.zip(choice.iterator).collect {
-                    case ((b, kind), Some(w)) if !inResult(b) => (b, (kind, w))
-                  }.toList
-                }
-                .filter(_.nonEmpty)
-              // leaving out the parameters of the result can make two
-              // tries the same one
-              val distinct = solved.foldLeft(List.empty[List[(Type.Var.Bound, (Kind, Type))]]) { (acc, next) =>
-                val seen = acc.exists { prev =>
-                  prev.corresponds(next) { case ((b1, (_, w1)), (b2, (_, w2))) => (b1 === b2) && w1.sameAs(w2) }
-                }
-                if (seen) acc else next :: acc
-              }.reverse
-              distinct.map { bounds =>
-                QuickLookPlan(
-                  us.toList,
-                  argTypes,
-                  result,
-                  SortedMap.from(bounds)(using Type.Var.Bound.orderBound.toOrdering)
-                )
-              }
-            case None => Nil
+        else {
+          val solved = boundChoices(params, Type.Fun(argTypes, result), env, least = true)
+            .map { choice =>
+              params.iterator.zip(choice.iterator).collect {
+                case ((b, kind), Some(w)) if !inResult(b) => (b, (kind, w))
+              }.toList
+            }
+            .filter(_.nonEmpty)
+          // leaving out the parameters of the result can make two
+          // tries the same one
+          val distinct = solved.foldLeft(List.empty[List[(Type.Var.Bound, (Kind, Type))]]) { (acc, next) =>
+            val seen = acc.exists { prev =>
+              prev.corresponds(next) { case ((b1, (_, w1)), (b2, (_, w2))) => (b1 === b2) && w1.sameAs(w2) }
+            }
+            if (seen) acc else next :: acc
+          }.reverse
+          distinct.map { bounds =>
+            QuickLookPlan(
+              params.toList,
+              argTypes,
+              result,
+              SortedMap.from(bounds)(using Type.Var.Bound.orderBound.toOrdering)
+            )
           }
-      maybeSimple(fn).filter(_ => plans.nonEmpty).map { inferFn =>
+        }
+      Option.when(plans.nonEmpty) {
         def loop(todo: List[QuickLookPlan]): Infer[B] =
           todo match {
             case Nil          => fail(err)
@@ -6753,17 +6761,17 @@ object Infer {
       * types differ, and skolemize does not move it.
       *
       * So `te` has the type `tpe` stands for, written with the existential
-      * in the result. With a covariant variable the two spellings are one
-      * type to everything that compares types (prenexEquivalent). With a
-      * contravariant one they are not, and what uses `te` next would compare
-      * its type with `tpe` by the ordinary rules, which look for one type
-      * that every call hides and find none. So `te` is annotated at `tpe`
-      * here, with the proof deriveSubtypeOrBound finds: it packs with the
-      * witness above. (deriveSubtype finds that proof too where its own
-      * failure is over hidden types, which is every case the tests have.
-      * This judgment is between two types that are both given, so the
-      * witness is tried whatever the failure was.) `t` is the term `te` was
-      * made from, for the region an error is reported at.
+      * in the result. The spellings can compare equal after alias expansion
+      * (prenexEquivalent), for example when the alias drops the moved
+      * variable.
+      *
+      * When it stays contravariant, the spellings differ. What uses `te`
+      * next would compare its type with `tpe` by the ordinary rules, which
+      * look for one type that every call hides. In this case `te` is
+      * annotated at `tpe` with the proof deriveSubtypeOrBound finds,
+      * whose fallback can use the witness above when the declared type
+      * has a root existential and all its binders admit bounds.
+      * `t` is the term `te` was made from and gives the error region.
       */
     private def atDeclared[A: HasRegion](t: Expr[A], tpe: Type, te: TypedExpr[A]): Infer[TypedExpr[A]] =
       GetEnv.flatMap { env =>
