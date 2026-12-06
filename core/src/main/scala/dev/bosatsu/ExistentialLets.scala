@@ -159,6 +159,17 @@ private[bosatsu] object ExistentialLets {
     def introduced(bindings: List[Binding]): Set[Bound] =
       bindings.iterator.flatMap(_.quant.iterator.flatMap(_.vars.iterator.map(_._1))).toSet
 
+    // A name or a literal is a value already and a lambda defers its body,
+    // so none of them runs anything where it stands. An annotation or a
+    // Generic around one only changes its type.
+    @annotation.tailrec
+    def evaluatesNothing(e: Expr): Boolean = e match {
+      case AnnotatedLambda(_, _, _) | Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) => true
+      case Annotation(in, _, _) => evaluatesNothing(in)
+      case Generic(_, in)       => evaluatesNothing(in)
+      case _                    => false
+    }
+
     def close(p: Plan[Expr]): F[Expr] = {
       // A package cannot depend on itself or a package evaluated later.
       var later = introduced(p.bindings)
@@ -176,7 +187,7 @@ private[bosatsu] object ExistentialLets {
     // Store earlier strict operands before evaluating a later package. Type
     // applications can stay with the consumer, and lambdas defer their bodies.
     def save(e: Expr, later: Set[Bound]): F[Plan[Expr]] = e match {
-      case _: AnnotatedLambda[A] | _: Local[A] => pure(Plan(e, Nil))
+      case _ if evaluatesNothing(e) => pure(Plan(e, Nil))
       case Annotation(inner, target, ev) if mentions(e, later) =>
         save(inner, later).map(_.map(Annotation(_, target, ev)))
       case _ if !mentions(e, later) =>
@@ -188,8 +199,20 @@ private[bosatsu] object ExistentialLets {
     def operands(es: NonEmptyList[Expr]): F[Plan[NonEmptyList[Expr]]] =
       es.traverse(visit).flatMap { evaluated =>
         evaluated.toList.reverse.foldM(Plan(List.empty[Expr], Nil)) { (tail, head) =>
+          // An operand is stored so that it still runs before the lets a
+          // later operand moves out in front of the application. When none
+          // of those lets runs anything, as when each opens a package a name
+          // already holds, the order is the same with the operand left
+          // where it is.
+          //
+          // Leaving it there matters under a Generic: a stored operand whose
+          // type has the Generic's variable has to stay inside it, and then
+          // so does every let after it. In `([], h)` checked against
+          // `exists c. forall a. (List[a], c)`, storing `[]: List[a]` would
+          // keep the let that opens `h` under `forall a`, inside the pack
+          // that names its hidden type.
           val stored =
-            if (tail.bindings.isEmpty) pure(Plan(head.value, Nil))
+            if (tail.bindings.forall(b => evaluatesNothing(b.rhs))) pure(Plan(head.value, Nil))
             else save(head.value, introduced(tail.bindings))
           stored.map(p => Plan(p.value :: tail.value, head.bindings ::: p.bindings ::: tail.bindings))
         }.map(_.map(NonEmptyList.fromListUnsafe))

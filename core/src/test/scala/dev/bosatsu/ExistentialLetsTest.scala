@@ -111,20 +111,67 @@ class ExistentialLetsTest extends munit.FunSuite {
   }
 
   test("an operand evaluated before a package cannot be a call at its hidden type") {
-    // f(g(1), opening): g(1) has the type (h, h), and h is named only once
-    // the package after it is opened. A name or a lambda there is fine,
-    // since it can wait. A call cannot be stored before the opening at a
-    // type that does not exist yet.
+    // f(g(1), opening), where the package that is opened is the call mk(1):
+    // g(1) has the type (h, h), and h is named only once the package after
+    // it is opened. A name or a lambda there is fine, since it can wait. A
+    // call cannot be stored before the opening at a type that does not
+    // exist yet.
+    val one: TypedExpr[Unit] = Literal(Lit.fromInt(1), Type.IntType, ())
+    val g: TypedExpr[Unit] = Local(Name("g"), Type.Fun(NonEmptyList.one(Type.IntType), opened), ())
+    val f: TypedExpr[Unit] = Local(Name("f"), Type.Fun(NonEmptyList.of(opened, opened), Type.IntType), ())
+    val mk: TypedExpr[Unit] = Local(Name("mk"), Type.Fun(NonEmptyList.one(Type.IntType), packed), ())
+    val made = App(mk, NonEmptyList.one(one), packed, ())
+    val early = App(g, NonEmptyList.one(one), opened, ())
+    val tree = hiding(List(h), App(f, NonEmptyList.of(early, opening("x", made, opened)), Type.IntType, ()))
+    assert(scope(tree).isLeft)
+    // a name in that place is left where it is
+    val named: TypedExpr[Unit] = Local(Name("y"), opened, ())
+    val fine = hiding(List(h), App(f, NonEmptyList.of(named, opening("x", made, opened)), Type.IntType, ()))
+    assert(scope(fine).isRight)
+  }
+
+  test("an operand in front of a package a name holds stays where it is") {
+    // f(g(1), opening), where the package that is opened is the name p.
+    // Opening it runs nothing, so g(1) still runs first when the let for p
+    // is in front of the application, and it is not stored: the call is
+    // still an operand of f, at its type (h, h), under the binder of h.
     val one: TypedExpr[Unit] = Literal(Lit.fromInt(1), Type.IntType, ())
     val g: TypedExpr[Unit] = Local(Name("g"), Type.Fun(NonEmptyList.one(Type.IntType), opened), ())
     val f: TypedExpr[Unit] = Local(Name("f"), Type.Fun(NonEmptyList.of(opened, opened), Type.IntType), ())
     val early = App(g, NonEmptyList.one(one), opened, ())
     val tree = hiding(List(h), App(f, NonEmptyList.of(early, opening("x", p, opened)), Type.IntType, ()))
-    assert(scope(tree).isLeft)
-    // a name in that place is left where it is
-    val named: TypedExpr[Unit] = Local(Name("y"), opened, ())
-    val fine = hiding(List(h), App(f, NonEmptyList.of(named, opening("x", p, opened)), Type.IntType, ()))
-    assert(scope(fine).isRight)
+    val scoped = scope(tree).fold(left => fail(s"unscoped: $left"), identity)
+    assert(scoped.getType.sameAs(tree.getType), scoped.reprString)
+    val pName = Name("p")
+    val gName = Name("g")
+    scoped match {
+      case Let(_, Local(`pName`, _, _), Generic(Quantification.Exists(_), App(_, args, _, _)), _, _) =>
+        args.head match {
+          case App(Local(`gName`, _, _), _, _, _) => ()
+          case other => fail(s"expected the call of g as the first operand: ${other.reprString}")
+        }
+      case other => fail(s"expected the let of p around the application: ${other.reprString}")
+    }
+    // The same under a Generic whose variable is in the operand's type: a
+    // let for the operand would have to stay under it, and the opening
+    // after it too, inside a term that names the hidden type from outside.
+    val listC = Type.TyApply(Type.ListType, Type.TyVar(c))
+    val nil: TypedExpr[Unit] = Local(Name("nil"), Type.Fun(NonEmptyList.one(Type.IntType), listC), ())
+    // the result has the hidden type, so its binder cannot be under the forall
+    val take: TypedExpr[Unit] = Local(Name("take"), Type.Fun(NonEmptyList.of(listC, opened), opened), ())
+    val under = Generic(Quantification.ForAll(NonEmptyList.one(c -> k)),
+      App(take, NonEmptyList.of(App(nil, NonEmptyList.one(one), listC, ()), opening("x", p, opened)), opened, ()))
+    scope(hiding(List(h), under)).fold(left => fail(s"unscoped: $left"), identity) match {
+      case Let(_, Local(`pName`, _, _), Generic(Quantification.Exists(_), Generic(Quantification.ForAll(_), _)), _, _) => ()
+      case other => fail(s"expected the let of p outside the forall: ${other.reprString}")
+    }
+    // a package that is a call keeps the operand before it in a let, which
+    // has to be under the forall, so this one finds no scope
+    val mk: TypedExpr[Unit] = Local(Name("mk"), Type.Fun(NonEmptyList.one(Type.IntType), packed), ())
+    val made = App(mk, NonEmptyList.one(one), packed, ())
+    val strict = Generic(Quantification.ForAll(NonEmptyList.one(c -> k)),
+      App(take, NonEmptyList.of(App(nil, NonEmptyList.one(one), listC, ()), opening("x", made, opened)), opened, ()))
+    assert(scope(hiding(List(h), strict)).isLeft)
   }
 
   test("two openings cannot share one hidden name") {
