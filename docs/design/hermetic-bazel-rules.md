@@ -428,7 +428,8 @@ selects its provider and can refer to a current-batch source member.
 Every consumer resolves its closure from its own roots, not from the binding
 list. Compilation starts from each source's imports and `exposes`. Graph
 validation starts from the declared `dependencies` and checks that they
-cover the root group's `exposes`. Scoped decoding starts from
+cover the root group's `exposes`. It also rejects cycles among source members
+and their selected signature roots. Scoped decoding starts from
 each encoded member's imports and public exports. The resolver follows each
 selected provider's public exposures only. Library providers use the
 authenticated public index, local signatures use their recorded exposures, and

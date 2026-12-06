@@ -3,6 +3,7 @@ package dev.bosatsu.tool
 import cats.{Eq, Order, Show}
 import cats.syntax.all._
 import dev.bosatsu.{Json, PackageName, PlatformIO}
+import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.library.{LibraryIdentity, Name, Version, libraryIdentityOrdering}
 import java.nio.charset.StandardCharsets
@@ -233,7 +234,7 @@ private[bosatsu] object PackageBindings {
       key: BindingKey,
       owner: PackageOwner,
       interface: Option[InterfaceSource[Path]],
-      witnessPath: List[Scope]
+      witnessPath: Vector[Scope]
   )
 
   private val bindingOwnerOrdering: Ordering[(BindingKey, PackageOwner)] =
@@ -320,20 +321,23 @@ private[bosatsu] object PackageBindings {
   final case class MemberClosure[Path](
       bindings: SortedMap[BindingKey, CheckedBinding[Path]],
       owners: SortedMap[PackageName, PackageOwner],
-      routes: SortedMap[PackageOwner, List[Scope]]
+      routes: SortedMap[PackageOwner, Vector[Scope]]
   )
 
-  private def appendRoute(prefix: List[Scope], suffix: List[Scope]): List[Scope] =
-    (prefix.lastOption, suffix.headOption) match {
-      case (Some(last), Some(first)) if summon[Eq[Scope]].eqv(last, first) =>
-        prefix ::: suffix.tail
-      case _ => prefix ::: suffix
+  // Extending a route shares its prefix, including the routes retained in
+  // member closures. Only the edge witness is traversed on append.
+  private def appendRoute(prefix: Vector[Scope], suffix: Vector[Scope]): Vector[Scope] = {
+    val skip = (prefix.lastOption, suffix.headOption) match {
+      case (Some(last), Some(first)) if summon[Eq[Scope]].eqv(last, first) => 1
+      case _ => 0
     }
+    suffix.iterator.drop(skip).foldLeft(prefix)(_ :+ _)
+  }
 
-  private def routeText(route: List[Scope]): String =
-    route.map(_.show).mkString(" -> ")
+  private def routeText(route: Vector[Scope]): String =
+    route.iterator.map(_.show).mkString(" -> ")
 
-  private def compareRoutes(left: List[Scope], right: List[Scope]): Int = {
+  private def compareRoutes(left: Vector[Scope], right: Vector[Scope]): Int = {
     val common = left.iterator.zip(right.iterator).map { case (a, b) =>
       scopeOrdering.compare(a, b)
     }.find(_ != 0)
@@ -355,8 +359,8 @@ private[bosatsu] object PackageBindings {
       localPackages: Set[PackageName],
       requiredExposures: Map[PackageName, List[PackageName]]
   ): Either[String, SortedMap[PackageName, MemberClosure[Path]]] = {
-    final case class Need(key: BindingKey, routeToReferrer: List[Scope])
-    final case class Visible(owner: PackageOwner, route: List[Scope])
+    final case class Need(key: BindingKey, routeToReferrer: Vector[Scope])
+    final case class Visible(owner: PackageOwner, route: Vector[Scope])
 
     val localExposures = localExposureIndex(checked.localInterfaces)
     val orderedRequirements = requirements.sortBy(_._1).iterator
@@ -370,7 +374,7 @@ private[bosatsu] object PackageBindings {
       val (member, roots) = orderedRequirements.next()
       val memberScope = Scope.Member(member)
       val todo = mutable.ArrayDeque.from(
-        roots.distinct.sorted.map(name => Need(BindingKey(memberScope, name), List(memberScope)))
+        roots.distinct.sorted.map(name => Need(BindingKey(memberScope, name), Vector(memberScope)))
       )
       val publicExposures = mutable.ArrayDeque.from(
         requiredExposures.getOrElse(member, Nil).distinct.sorted
@@ -390,14 +394,14 @@ private[bosatsu] object PackageBindings {
       def describe(visible: Visible): String =
         s"${packageOwnerShow.show(visible.owner)} via ${routeText(visible.route)}"
 
-      def addVisible(owner: PackageOwner, route: List[Scope]): Unit = {
+      def addVisible(owner: PackageOwner, route: Vector[Scope]): Unit = {
         val visible = Visible(owner, route)
         owner.scope match {
           case Scope.Library(_) if localPackages(owner.packageName) =>
             error = Some(
               s"imported provider ${packageOwnerShow.show(owner)} via ${routeText(route)} " +
                 s"also claims local package ${owner.packageName.asString} via " +
-                routeText(List(Scope.Member(owner.packageName)))
+                routeText(Vector(Scope.Member(owner.packageName)))
             )
           case _ => ()
         }
@@ -437,7 +441,7 @@ private[bosatsu] object PackageBindings {
           val exposed = publicExposures.removeHead()
           val key = BindingKey(memberScope, exposed)
           if (!owners.contains(exposed) || checked.bindings.contains(key))
-            todo.append(Need(key, List(memberScope)))
+            todo.append(Need(key, Vector(memberScope)))
         } else {
           val need = todo.removeHead()
           val key = need.key
@@ -521,6 +525,38 @@ private[bosatsu] object PackageBindings {
       }
     }
     failure.toLeft(resolved)
+  }
+
+  /** Check the scheduling graph of the source members and selected signature
+    * roots. A source needs all its declared dependencies before inference.
+    * A signature needs only the providers named by its public exposures.
+    */
+  def validateDependencyCycles[Path](
+      requirements: List[(PackageName, List[PackageName])],
+      checked: CheckedScopeMap[Path],
+      closures: SortedMap[PackageName, MemberClosure[Path]]
+  ): Either[String, Unit] = {
+    val memberRequirements = requirements.toMap
+    val localExposures = localExposureIndex(checked.localInterfaces)
+    val sourceOwners = memberRequirements.keysIterator.map(name =>
+      PackageOwner(Scope.Member(name), name)
+    )
+    val selectedOwners = closures.valuesIterator.flatMap(_.owners.valuesIterator)
+    val owners = SortedSet.from(sourceOwners ++ selectedOwners)(using packageOwnerOrdering)
+    val schedule = Toposort.sort(owners) { owner =>
+      val required = owner.scope match {
+        case Scope.Member(name) => memberRequirements.getOrElse(name, Nil)
+        case Scope.Local(name) => localExposures.getOrElse(name, Nil)
+        case Scope.Library(_) => checked.publicIndex.packages(owner).exposures.keysIterator.toList
+        case Scope.Predef => Nil
+      }
+      required.iterator
+        .filterNot(_.isPredef)
+        .flatMap(name => checked.bindings.get(BindingKey(owner.scope, name)).map(_.owner))
+        .toList
+    }(using packageOwnerOrdering)
+    Either.cond(schedule.isSuccess, (),
+      s"circular package dependency involving ${schedule.loopNodes.map(packageOwnerShow.show).mkString(", ")}")
   }
 
   /** Each declared local signature root's public exposures, sorted and
@@ -791,10 +827,8 @@ private[bosatsu] object PackageBindings {
     }
   }
 
-  /** The public provider graph seen by binding validation. It is indexed
-    * once per validation, and each referrer's reachable owners are computed
-    * once and shared by all of that referrer's bindings. A walk records the
-    * first breadth-first route to each owner.
+  /** Find the requested owners in one breadth-first walk per referrer.
+    * The first route to each owner is retained for diagnostics.
     */
   private final class ProviderGraph[Path](
       dependencies: List[ScopeDependency],
@@ -803,7 +837,7 @@ private[bosatsu] object PackageBindings {
       localInterfaces: List[LocalInterface[Path]],
       requestedBindings: SortedMap[BindingKey, BindingRequest[Path]]
   ) {
-    private type Reach = SortedMap[PackageName, SortedMap[PackageOwner, List[Scope]]]
+    private type Candidates = SortedMap[PackageOwner, Vector[Scope]]
 
     private val localExposures = localExposureIndex(localInterfaces)
 
@@ -818,12 +852,22 @@ private[bosatsu] object PackageBindings {
     private val libraryPackagesByScope: SortedMap[Scope, List[PackageOwner]] =
       SortedMap.from(publicIndex.packages.keysIterator.toList.groupBy(_.scope))(using scopeOrdering)
 
-    private val reached = mutable.TreeMap.empty[Scope, Reach](using scopeOrdering)
+    // Every owner the walk can emit comes from one of these sets. Include
+    // declared edges even when their target has no signature root, so early
+    // termination preserves the diagnostics for inconsistent declarations.
+    private val possibleOwnerCounts = SortedSet.from(
+      publicIndex.packages.keysIterator ++
+        memberExposures.keysIterator.map(name => PackageOwner(Scope.Member(name), name)) ++
+        localExposures.keysIterator.map(name => PackageOwner(Scope.Local(name), name)) ++
+        dependencies.iterator.map(edge => PackageOwner(edge.to, edge.packageName)) ++
+        requestedBindings.valuesIterator.map(req => PackageOwner(req.provider, req.key.requiredPackage)) ++
+        Iterator.single(PackageOwner(Scope.Predef, PackageName.PredefName))
+    )(using packageOwnerOrdering).groupMapReduce(_.packageName)(_ => 1)(_ + _)
 
     private def externalCandidates(
         packageName: PackageName,
-        path: List[Scope]
-    ): List[(PackageOwner, List[Scope])] = {
+        path: Vector[Scope]
+    ): List[(PackageOwner, Vector[Scope])] = {
       val source = Option.when(memberExposures.contains(packageName))(
         PackageOwner(Scope.Member(packageName), packageName)
       )
@@ -835,33 +879,33 @@ private[bosatsu] object PackageBindings {
         PackageOwner(Scope.Predef, packageName)
       )
       (source.toList ::: local.toList ::: libraries ::: predef.toList).map { owner =>
-        owner -> appendRoute(path, List(owner.scope))
+        owner -> appendRoute(path, Vector(owner.scope))
       }
     }
 
-    private def initial(referrer: Scope): List[(PackageOwner, List[Scope])] = referrer match {
+    private def initial(referrer: Scope): List[(PackageOwner, Vector[Scope])] = referrer match {
       case Scope.Member(_) =>
         edgesFrom.getOrElse(referrer, Nil).map { edge =>
-          PackageOwner(edge.to, edge.packageName) -> List(referrer, edge.to)
+          PackageOwner(edge.to, edge.packageName) -> Vector(referrer, edge.to)
         } ::: List(
-          PackageOwner(Scope.Predef, PackageName.PredefName) -> List(referrer, Scope.Predef)
+          PackageOwner(Scope.Predef, PackageName.PredefName) -> Vector(referrer, Scope.Predef)
         )
       case Scope.Local(name) =>
-        localExposures.getOrElse(name, Nil).flatMap(externalCandidates(_, List(referrer)))
+        localExposures.getOrElse(name, Nil).flatMap(externalCandidates(_, Vector(referrer)))
       case Scope.Library(_) =>
-        libraryPackagesByScope.getOrElse(referrer, Nil).map(_ -> List(referrer))
+        libraryPackagesByScope.getOrElse(referrer, Nil).map(_ -> Vector(referrer))
       case Scope.Predef =>
-        List(PackageOwner(Scope.Predef, PackageName.PredefName) -> List(Scope.Predef))
+        List(PackageOwner(Scope.Predef, PackageName.PredefName) -> Vector(Scope.Predef))
     }
 
-    private def children(owner: PackageOwner, path: List[Scope]): List[(PackageOwner, List[Scope])] =
+    private def children(owner: PackageOwner, path: Vector[Scope]): List[(PackageOwner, Vector[Scope])] =
       owner.scope match {
         case Scope.Member(name) =>
           val edges = edgesFrom.getOrElse(owner.scope, Nil)
           memberExposures.get(name).flatten.toList.flatten.flatMap { exposed =>
             edges.collect {
               case edge if summon[Order[PackageName]].eqv(edge.packageName, exposed) =>
-                PackageOwner(edge.to, exposed) -> appendRoute(path, List(owner.scope, edge.to))
+                PackageOwner(edge.to, exposed) -> appendRoute(path, Vector(owner.scope, edge.to))
             }
           }
         case Scope.Local(name) =>
@@ -872,54 +916,52 @@ private[bosatsu] object PackageBindings {
           localExposures.getOrElse(name, Nil).flatMap { exposed =>
             requestedBindings.get(BindingKey(owner.scope, exposed)).map { binding =>
               val target = PackageOwner(binding.provider, exposed)
-              target -> appendRoute(path, List(target.scope))
+              target -> appendRoute(path, Vector(target.scope))
             }
           }
         case Scope.Library(_) =>
           publicIndex.packages.get(owner).toList.flatMap { pkg =>
             pkg.exposures.toList.flatMap {
               case (packageName, PublicProvider.CompilerPredef) =>
-                List(PackageOwner(Scope.Predef, packageName) -> appendRoute(path, List(Scope.Predef)))
+                List(PackageOwner(Scope.Predef, packageName) -> appendRoute(path, Vector(Scope.Predef)))
               case (packageName, PublicProvider.Library(identity, witness)) =>
                 val nextOwner = PackageOwner(Scope.Library(identity), packageName)
                 if (publicIndex.owns(nextOwner))
-                  List(nextOwner -> appendRoute(path, witness.map(Scope.Library(_))))
+                  List(nextOwner -> appendRoute(path, witness.iterator.map(Scope.Library(_)).toVector))
                 else Nil
             }
           }
         case Scope.Predef => Nil
       }
 
-    private def reach(referrer: Scope): Reach =
-      reached.getOrElseUpdate(referrer, {
-        val queue = mutable.ArrayDeque.from(initial(referrer))
-        val seen = mutable.TreeSet.empty[PackageOwner](using packageOwnerOrdering)
-        val found = mutable.TreeMap.empty[PackageName, SortedMap[PackageOwner, List[Scope]]](
-          using summon[Ordering[PackageName]]
-        )
-        while (queue.nonEmpty) {
-          val (owner, path) = queue.removeHead()
-          if (seen.add(owner)) {
-            val previous = found.getOrElse(
-              owner.packageName,
-              SortedMap.empty[PackageOwner, List[Scope]](using packageOwnerOrdering)
-            )
-            found.update(owner.packageName, previous.updated(owner, path))
-            queue.appendAll(children(owner, path))
-          }
-        }
-        SortedMap.from(found)(using summon[Ordering[PackageName]])
-      })
-
-    /** Owners of `requiredPackage` publicly reachable from `referrer`. */
     def candidates(
         referrer: Scope,
-        requiredPackage: PackageName
-    ): SortedMap[PackageOwner, List[Scope]] =
-      reach(referrer).getOrElse(
-        requiredPackage,
-        SortedMap.empty[PackageOwner, List[Scope]](using packageOwnerOrdering)
-      )
+        requiredPackages: List[PackageName]
+    ): Map[PackageName, Candidates] = {
+      val remaining = mutable.Map.from(requiredPackages.iterator.flatMap(name =>
+        possibleOwnerCounts.get(name).map(count => name -> count)
+      ))
+      val found = mutable.Map.empty[PackageName, Candidates]
+      val queue = mutable.ArrayDeque.from(initial(referrer))
+      val seen = mutable.TreeSet.empty[PackageOwner](using packageOwnerOrdering)
+      while (remaining.nonEmpty && queue.nonEmpty) {
+        val (owner, path) = queue.removeHead()
+        if (seen.add(owner)) {
+          val name = owner.packageName
+          remaining.get(name).foreach { count =>
+            val previous = found.getOrElse(name, SortedMap.empty(using packageOwnerOrdering))
+            found.update(name, previous.updated(owner, path))
+            if (count == 1) {
+              val _ = remaining.remove(name)
+            } else remaining.update(name, count - 1)
+          }
+          // Stop after finding every possible candidate for the requested keys.
+          // A unique direct owner needs no traversal of its transitive closure.
+          if (remaining.nonEmpty) queue.appendAll(children(owner, path))
+        }
+      }
+      found.toMap
+    }
   }
 
   private def validateRawScopeMap[Path](
@@ -1081,6 +1123,78 @@ private[bosatsu] object PackageBindings {
     val localScopes = scopeMap.bindings.iterator.flatMap { case (key, request) =>
       List(key.referrer, request.provider).collect { case Scope.Local(name) => name }
     }.toList.distinct
+
+    def checkBinding(
+        request: BindingRequest[Path],
+        candidates: SortedMap[PackageOwner, Vector[Scope]]
+    ): Either[String, (BindingKey, CheckedBinding[Path])] = {
+      val key = request.key
+      val provider = request.provider
+      val owner = PackageOwner(provider, key.requiredPackage)
+      val candidateCount = candidates.size
+      // A local signature records only the names of the packages it
+      // exposes, so every declared owner of such a name is a candidate.
+      // Its binding picks one, and the closure resolver checks that pick.
+      val ambiguityAllowed = key.referrer match {
+        case Scope.Local(_) => true
+        case _              => false
+      }
+      val localPathMatches = provider match {
+        case Scope.Local(name) =>
+          val roots = localByName.getOrElse(name, Nil)
+          request.interface.exists { source =>
+            roots match {
+              case local :: Nil =>
+                scopeMap.directInterfaces.ordering.compare(source.path, local.source.path) == 0
+              case _ => false
+            }
+          }
+        case _ => true
+      }
+      val knownProvider = provider match {
+        case Scope.Member(name) => scopeMap.members.contains(name)
+        case Scope.Local(name) => localByName.contains(name)
+        case Scope.Library(identity) => scopeMap.imports.contains(identity)
+        case Scope.Predef => true
+      }
+      val knownReferrer = key.referrer match {
+        case Scope.Member(name) => scopeMap.members.contains(name)
+        case Scope.Local(name) => localByName.contains(name)
+        case Scope.Library(identity) => scopeMap.imports.contains(identity)
+        case Scope.Predef => false
+      }
+      for {
+        _ <- Either.cond(knownReferrer, (), s"unknown binding referrer ${key.referrer.show}")
+        _ <- Either.cond(knownProvider, (), s"unknown binding provider ${provider.show}")
+        _ <- Either.cond(localPathMatches, (),
+          s"binding interface path does not match the unique local signature for ${key.requiredPackage.asString}")
+        _ <- Either.cond(
+          provider match {
+            case Scope.Library(_) => inspectedIndex.owns(owner)
+            case Scope.Local(name) => summon[Order[PackageName]].eqv(name, key.requiredPackage)
+            case _                => true
+          },
+          (),
+          s"${provider.show} does not own package ${key.requiredPackage.asString} in inspected index"
+        )
+        _ <- Either.cond(candidateCount > 0, (),
+          s"no public dependency path from ${key.referrer.show} to ${packageOwnerShow.show(owner)}")
+        _ <- Either.cond(candidateCount == 1 || ambiguityAllowed, (),
+          s"ambiguous providers for ${key.requiredPackage.asString} from ${key.referrer.show}: " +
+            candidates.iterator.map { case (candidate, route) =>
+              s"${packageOwnerShow.show(candidate)} via ${routeText(route)}"
+            }.mkString(", "))
+        _ <- Either.cond(candidates.contains(owner), (),
+          s"binding selects ${packageOwnerShow.show(owner)}, but the public dependency path selects " +
+            candidates.iterator.map { case (candidate, route) =>
+              s"${packageOwnerShow.show(candidate)} via ${routeText(route)}"
+            }.mkString(", "))
+      } yield key -> CheckedBinding(key, owner, request.interface, candidates(owner))
+    }
+
+    val requestsByReferrer = scopeMap.bindings.valuesIterator.toList.groupBy(_.key.referrer)
+      .toList.sortBy(_._1)(using scopeOrdering)
+
     for {
       _ <- Either.cond(samePublicIndex(scopeMap.publicIndex, inspectedIndex), (),
         "scope-map public index does not match the inspected library index")
@@ -1104,72 +1218,15 @@ private[bosatsu] object PackageBindings {
             s"ambiguous local signature ${name.asString} in ${candidates.size} declared interface roots")
         } yield ()
       }
-      bindings <- scopeMap.bindings.iterator.toList.foldM(
-        SortedMap.empty[BindingKey, CheckedBinding[Path]](using bindingKeyOrdering)
-      ) { case (checked, (key, request)) =>
-        val provider = request.provider
-        val owner = PackageOwner(provider, key.requiredPackage)
-        val candidates = providers.candidates(key.referrer, key.requiredPackage)
-        val candidateCount = candidates.size
-        // A local signature records only the names of the packages it
-        // exposes, so every declared owner of such a name is a candidate.
-        // Its binding picks one, and the closure resolver checks that pick.
-        val ambiguityAllowed = key.referrer match {
-          case Scope.Local(_) => true
-          case _              => false
+      bindings <- requestsByReferrer.traverse { case (referrer, requests) =>
+        val reachable = providers.candidates(referrer, requests.map(_.key.requiredPackage))
+        requests.traverse { request =>
+          checkBinding(request, reachable.getOrElse(
+            request.key.requiredPackage,
+            SortedMap.empty(using packageOwnerOrdering)
+          ))
         }
-        val localPathMatches = provider match {
-          case Scope.Local(name) =>
-            val roots = localByName.getOrElse(name, Nil)
-            request.interface.exists { source =>
-              roots match {
-                case local :: Nil =>
-                  scopeMap.directInterfaces.ordering.compare(source.path, local.source.path) == 0
-                case _ => false
-              }
-            }
-          case _ => true
-        }
-        val knownProvider = provider match {
-          case Scope.Member(name) => scopeMap.members.contains(name)
-          case Scope.Local(name) => localByName.contains(name)
-          case Scope.Library(identity) => scopeMap.imports.contains(identity)
-          case Scope.Predef => true
-        }
-        val knownReferrer = key.referrer match {
-          case Scope.Member(name) => scopeMap.members.contains(name)
-          case Scope.Local(name) => localByName.contains(name)
-          case Scope.Library(identity) => scopeMap.imports.contains(identity)
-          case Scope.Predef => false
-        }
-        for {
-          _ <- Either.cond(knownReferrer, (), s"unknown binding referrer ${key.referrer.show}")
-          _ <- Either.cond(knownProvider, (), s"unknown binding provider ${provider.show}")
-          _ <- Either.cond(localPathMatches, (),
-            s"binding interface path does not match the unique local signature for ${key.requiredPackage.asString}")
-          _ <- Either.cond(
-            provider match {
-              case Scope.Library(_) => inspectedIndex.owns(owner)
-              case Scope.Local(name) => summon[Order[PackageName]].eqv(name, key.requiredPackage)
-              case _                => true
-            },
-            (),
-            s"${provider.show} does not own package ${key.requiredPackage.asString} in inspected index"
-          )
-          _ <- Either.cond(candidateCount > 0, (),
-            s"no public dependency path from ${key.referrer.show} to ${packageOwnerShow.show(owner)}")
-          _ <- Either.cond(candidateCount == 1 || ambiguityAllowed, (),
-            s"ambiguous providers for ${key.requiredPackage.asString} from ${key.referrer.show}: " +
-              candidates.iterator.map { case (candidate, route) =>
-                s"${packageOwnerShow.show(candidate)} via ${routeText(route)}"
-              }.mkString(", "))
-          _ <- Either.cond(candidates.contains(owner), (),
-            s"binding selects ${packageOwnerShow.show(owner)}, but the public dependency path selects " +
-              candidates.iterator.map { case (candidate, route) =>
-                s"${packageOwnerShow.show(candidate)} via ${routeText(route)}"
-              }.mkString(", "))
-        } yield checked.updated(key, CheckedBinding(key, owner, request.interface, candidates(owner)))
-      }
+      }.map(results => SortedMap.from(results.iterator.flatten)(using bindingKeyOrdering))
     } yield CheckedScopeMap(scopeMap, inspectedIndex, bindings, localInterfaces)
   }
 

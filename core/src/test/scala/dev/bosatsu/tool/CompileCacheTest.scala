@@ -110,7 +110,7 @@ class CompileCacheTest extends FunSuite {
       key,
       PackageBindings.PackageOwner(owner, requiredPackage),
       Some(PackageBindings.InterfaceSource(path, label)),
-      witnessPath
+      witnessPath.toVector
     )
   }
 

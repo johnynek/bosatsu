@@ -225,6 +225,7 @@ private[bosatsu] object GroupGraph {
     val localPackages = localGroups.iterator.flatMap(
       _.node.members.iterator.map(_.packageName)
     ).toSet
+    val closureRequirements = requirements.map { case (member, names) => member -> names.toList }
     for {
       _ <- requirements.traverse_ { case (member, declared) =>
         val exposures = memberExposures.get(member).flatten.getOrElse(Nil)
@@ -234,14 +235,15 @@ private[bosatsu] object GroupGraph {
           case None => Right(())
         }
       }
-      _ <- PackageBindings.resolveMemberClosures(
-        requirements.map { case (member, names) => member -> names.toList },
+      closures <- PackageBindings.resolveMemberClosures(
+        closureRequirements,
         checked,
         memberExposures,
         builtinPredef = true,
         localPackages = localPackages,
         requiredExposures = Map.empty
       )
+      _ <- PackageBindings.validateDependencyCycles(closureRequirements, checked, closures)
     } yield ()
   }
 

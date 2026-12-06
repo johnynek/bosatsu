@@ -70,9 +70,11 @@ STRICT_APP_BOTH_SOURCE = (
 STRICT_APP_LEFT_SOURCE = "package App\nfrom Left import value\nmain = [value]\n"
 
 
-def invoke(java: str, jar: Path, cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+def invoke(
+    java: str, jar: Path, cwd: Path, *args: str, jvm_args: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [java, "-jar", str(jar), *args],
+        [java, *jvm_args, "-jar", str(jar), *args],
         cwd=cwd,
         capture_output=True,
         check=False,
@@ -2441,6 +2443,149 @@ def assert_diagnostic(response: dict[str, object], name: str, *expected: str) ->
     return diagnostic
 
 
+def test_scoped_signature_chain(java: str, jar: Path, work: Path) -> None:
+    cwd = work / "deep local signatures"
+    cwd.mkdir()
+    context, toolchain, scope = "context.json", "toolchain.json", "scope.json"
+    (cwd / context).write_text('{"schema_version":1,"libraries":[]}', encoding="utf-8")
+    write_empty_toolchain_manifest(cwd, toolchain)
+
+    # Use actual compiler output. Each package only exposes the next one's
+    # Token, so the input size grows with the number of signature roots.
+    names = [f"Local/Node{i:05d}" for i in range(800)]
+    sources = [f"Node{i:05d}.bosatsu" for i in range(len(names))]
+    for name, source, dependency in zip(names, sources, [*names[1:], None]):
+        if dependency is None:
+            body = "export Token()\nstruct Token(value: Int)\n"
+        else:
+            body = (
+                f"from {dependency} import Token as Next\nexport Token(), next\n"
+                f"exposes {dependency}\nstruct Token(value: Int)\nnext = Next(1)\n"
+            )
+        (cwd / source).write_text(f"package {name}\n{body}", encoding="utf-8")
+    strict_prepare(java, jar, cwd, "deep local signature bundle", "chain", sources, [])
+    signature = "chain.sig"
+
+    client, source = "Demo/Client", "Client.bosatsu"
+    (cwd / source).write_text(
+        f"package {client}\nfrom {names[0]} import Token\nexport main\n"
+        "main = match Token(1):\n  case Token(value): value\n",
+        encoding="utf-8",
+    )
+    write_scoped_inputs(
+        cwd, scope, STRICT_LABELS, {},
+        [(client, names[0], LocalSignatureProvider(names[0], signature))],
+        extra_labels=[(signature, "//local:chain")],
+    )
+    scope_file = cwd / scope
+    scope_map = json.loads(scope_file.read_text(encoding="utf-8"))
+    scope_map["bindings"].extend(
+        {
+            "referrer": local_signature_scope(name),
+            "package": dependency,
+            "provider": local_signature_scope(dependency),
+            "interface_path": signature,
+        }
+        for name, dependency in zip(names, names[1:])
+    )
+    scope_file.write_text(json.dumps(scope_map), encoding="utf-8")
+
+    node, stamp = "root.node.json", "validated.stamp"
+    write_group_node(cwd, node, "//demo:client", [(client, source, [])])
+    validate = scoped_validate_command(node, scope, context, toolchain, [signature], stamp)
+    compile_client = scoped_compile_command(
+        "client", [source], [signature], scope, context, toolchain, STRICT_LABELS,
+    ) + ["--error-unused-interfaces"]
+    for label, command in (("validate", validate), ("compile", compile_client)):
+        # With copied paths and a full walk for each referrer, even a 1 GiB
+        # heap was insufficient. A smaller heap makes this regression portable.
+        result = invoke(java, jar, cwd, "tool", *command, jvm_args=("-Xmx384m",))
+        if result.returncode != 0:
+            raise AssertionError(
+                f"could not {label} the deep signature chain:\n"
+                f"{result.stderr.decode('utf-8', errors='replace')}"
+            )
+    output_bytes(cwd, [stamp, "client.pkg", "client.sig"])
+
+
+def test_scoped_signature_cycle(java: str, jar: Path, work: Path) -> None:
+    cwd = work / "local signature cycle"
+    cwd.mkdir()
+    context, toolchain, scope = "context.json", "toolchain.json", "scope.json"
+    (cwd / context).write_text('{"schema_version":1,"libraries":[]}', encoding="utf-8")
+    write_empty_toolchain_manifest(cwd, toolchain)
+    api, facade, client = "Demo/Api", "Local/Facade", "Demo/Client"
+    api_source, facade_source, client_source = "Api.bosatsu", "Facade.bosatsu", "Client.bosatsu"
+    (cwd / api_source).write_text(
+        f"package {api}\nexport Token()\nstruct Token(value: Int)\n", encoding="utf-8"
+    )
+    (cwd / facade_source).write_text(
+        f"package {facade}\nfrom {api} import Token\nexport token\n"
+        f"exposes {api}\ntoken = Token(7)\n",
+        encoding="utf-8",
+    )
+    strict_prepare(java, jar, cwd, "seed API", "api", [api_source], [])
+    strict_prepare(java, jar, cwd, "facade signature", "facade", [facade_source], ["api.sig"])
+    signature = "facade.sig"
+    node, stamp = "root.node.json", "validated.stamp"
+    facade_provider = LocalSignatureProvider(facade, signature)
+
+    def write_scope(edges: list[tuple[str, str, ScopedProvider]]) -> None:
+        write_scoped_inputs(
+            cwd, scope, STRICT_LABELS, {}, edges, extra_labels=[(signature, "//local:facade")],
+        )
+        scope_file = cwd / scope
+        scope_map = json.loads(scope_file.read_text(encoding="utf-8"))
+        scope_map["bindings"].append({
+            "referrer": local_signature_scope(facade),
+            "package": api,
+            "provider": member_scope(api),
+            "interface_path": None,
+        })
+        scope_file.write_text(json.dumps(scope_map), encoding="utf-8")
+
+    # Binding an older signature to a different current member is valid
+    # when that member can be compiled before the consumer.
+    (cwd / client_source).write_text(
+        f"package {client}\nfrom {facade} import token\nfrom {api} import Token\n"
+        "export main\nmain = match token:\n  case Token(value): value\n",
+        encoding="utf-8",
+    )
+    write_scope([(client, facade, facade_provider), (client, api, MemberProvider(api))])
+    write_group_node(cwd, node, "//demo:batch", [(client, client_source, []), (api, api_source, [])])
+    validate = scoped_validate_command(node, scope, context, toolchain, [signature], stamp)
+    with PersistentWorker(java, jar, cwd) as persistent:
+        compare_command(
+            java, jar, cwd, persistent, "validate-acyclic-source-and-signature",
+            validate, [stamp], request_fields={"requestId": 741},
+        )
+        compile_client = scoped_compile_command(
+            "client", [client_source, api_source], [signature], scope, context, toolchain, STRICT_LABELS,
+        )
+        compare_command(
+            java, jar, cwd, persistent, "compile-acyclic-source-and-signature",
+            compile_client, ["client.pkg", "client.sig"], request_fields={"requestId": 742},
+        )
+
+        # Changing the source to depend on the facade introduces a cycle
+        # across the source/signature boundary.
+        (cwd / api_source).write_text(
+            f"package {api}\nfrom {facade} import token\nexport Token(), main\n"
+            "struct Token(value: Int)\nmain = match token:\n  case Token(value): value\n",
+            encoding="utf-8",
+        )
+        write_scope([(api, facade, facade_provider)])
+        write_group_node(cwd, node, "//demo:batch", [(api, api_source, [])])
+        previous = output_bytes(cwd, [stamp])
+        failed = compare_command(
+            java, jar, cwd, persistent, "reject-source-and-signature-cycle",
+            validate, [stamp], expect_success=False, request_fields={"requestId": 743},
+        )
+        assert_diagnostic(failed, "source/signature cycle", "circular package dependency", api, facade)
+        if output_bytes(cwd, [stamp]) != previous:
+            raise AssertionError("cyclic validation changed the previous stamp")
+
+
 def test_scoped_closure_worker(
     java: str, candidate_jar: Path, work: Path, prepared: Path
 ) -> None:
@@ -4200,6 +4345,8 @@ def main() -> None:
         test_library_inspection(java, jar, work, inspection_fixtures)
         test_scoped_worker(java, jar, work, inspection_fixtures)
         test_scoped_closure_worker(java, jar, work, inspection_fixtures)
+        test_scoped_signature_chain(java, jar, work)
+        test_scoped_signature_cycle(java, jar, work)
     print("candidate jar Bazel worker and library inspection acceptance passed")
 
 

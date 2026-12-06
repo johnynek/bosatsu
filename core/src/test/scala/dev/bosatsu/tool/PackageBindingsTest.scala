@@ -174,7 +174,7 @@ class PackageBindingsTest extends munit.FunSuite {
     assertEquals(checked.bindings(importedTypesKey).owner.scope, typesScope)
     assertEquals(
       checked.bindings(typesKey).witnessPath,
-      List(app, apiScope, typesScope)
+      Vector(app, apiScope, typesScope)
     )
     assertNotEquals(parsed.imports(libApi).signature.path, parsed.imports(libOne).signature.path)
 

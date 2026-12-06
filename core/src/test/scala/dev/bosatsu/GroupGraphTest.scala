@@ -250,7 +250,7 @@ class GroupGraphTest extends munit.FunSuite {
     ): (PackageBindings.BindingKey, PackageBindings.CheckedBinding[String]) = {
       val key = PackageBindings.BindingKey(referrer, packageName)
       key -> PackageBindings.CheckedBinding(
-        key, PackageOwner(provider, packageName), None, witness
+        key, PackageOwner(provider, packageName), None, witness.toVector
       )
     }
     val checkedBindings = List(

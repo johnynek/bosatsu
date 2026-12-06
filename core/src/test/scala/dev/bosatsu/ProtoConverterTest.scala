@@ -1063,7 +1063,7 @@ main = dep_value
           key,
           binding.owner,
           None,
-          List(binding.referrer, binding.owner.scope)
+          Vector(binding.referrer, binding.owner.scope)
         )
       }
     )(using PackageBindings.bindingKeyOrdering)
