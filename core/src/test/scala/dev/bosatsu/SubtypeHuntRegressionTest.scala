@@ -658,4 +658,197 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |""".stripMargin
     ): Unit
   }
+
+  // Issue #2597. The witness for `c` is the hidden type of `h`, which the
+  // let for a name of a package type opens. That let has to be around the
+  // pack, and so outside the `forall a` under it. An operand in front of the
+  // name, here `[]` at `List[a]`, was stored in a let of its own so it would
+  // still run first, and that let has to stay under `forall a`, which kept
+  // the opening under it too. Opening a package a name already holds runs
+  // nothing, so the operand is left where it is.
+  test("a name of a package type opens outside the forall under the pack of its hidden type") {
+    accepted(
+      """def use(h: exists a. a) -> exists c. forall a. (List[a], c):
+        |  ([], h)
+        |""".stripMargin
+    )
+    accepted(
+      """def use(h: exists a. a) -> exists c. forall a. Box[(List[a], c)]:
+        |  Box(([], h))
+        |""".stripMargin
+    )
+    // the operand in front is a call, at an instance of its forall
+    accepted(
+      """def use(h: exists a. a, g: Int -> forall a. List[a]) -> exists c. forall a. (List[a], c):
+        |  (g(1), h)
+        |""".stripMargin
+    )
+    // and a call at the forall's variable, which a let outside it could not hold
+    accepted(
+      """def use(h: exists a. a, g: forall a. List[a] -> List[a]) -> exists c. forall a. (List[a], c):
+        |  (g([]), h)
+        |""".stripMargin
+    )
+    // the package is a top level value
+    accepted(
+      """top: exists a. a = 1
+        |use: exists c. forall a. (List[a], c) = ([], top)
+        |""".stripMargin
+    )
+    // these each give `c` two types
+    rejected(
+      """def use(h: exists a. a, k: exists a. (a -> Int)) -> exists c. forall a. Box[(List[a], (c, c -> Int))]:
+        |  Box(([], (h, k)))
+        |""".stripMargin
+    ): Unit
+    rejected(
+      """def use(h: exists a. a) -> exists c. forall a. Box[(List[a], (c, c -> Int))]:
+        |  Box(([], (h, (y: Int) -> y.add(1))))
+        |""".stripMargin
+    ): Unit
+  }
+
+  // Issue #2597. The witness for `c` is the hidden type of `h`, which the
+  // match opens inside the term that is packed. The tree had two variables
+  // for that one type, and an annotation from one to the other that no
+  // proof supports. For `h: Hide` the pattern opened the alias once in each
+  // branch, so the witness was a hidden type of the branch, and the match
+  // made a new variable for it. For `h: exists a. (a, a -> Int)` the match
+  // opened it, then bound the hidden type at the match, under the pack that
+  // names it. Now the match opens an alias as it opens the existential, and
+  // a hidden type that is in the match's own type is bound where the term
+  // around the match is generalized.
+  test("a match inside a pack names the hidden type of its scrutinee once") {
+    accepted(
+      """def use(h: Hide) -> exists c. Box[(Int -> c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case (x, f): (_ -> x, f))
+        |""".stripMargin
+    )
+    accepted(
+      """def use(h: exists a. (a, a -> Int)) -> exists c. Box[(Int -> c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case (x, f): (_ -> x, f))
+        |""".stripMargin
+    )
+    // with a forall under the exists, so the pack is inside the forall's Generic
+    accepted(
+      """def use(h: Hide) -> exists c. forall a. Box[(a -> c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case (x, f): (_ -> x, f))
+        |""".stripMargin
+    )
+    // a function in place of the constructor
+    accepted(
+      """def idb[a](x: a) -> a: x
+        |def use(h: Hide) -> exists c. (Int -> c, c -> Int):
+        |  idb(
+        |    match h:
+        |      case (x, f): (_ -> x, f))
+        |""".stripMargin
+    )
+    // two branches name the one hidden type
+    accepted(
+      """def use(h: Hide) -> exists c. Box[(Int -> c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case (x, f) if f(x) matches 0: (_ -> x, f)
+        |      case (x, f): (_ -> x, f))
+        |""".stripMargin
+    )
+    // these each give `c` two types
+    rejected(
+      """def use(h: exists a. a) -> exists c. Box[(Int -> c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case x: (_ -> x, (y: Int) -> y.add(1)))
+        |""".stripMargin
+    ): Unit
+    rejected(
+      """def use(h: exists a. a, k: exists a. (a -> Int)) -> exists c. Box[(Int -> c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case x:
+        |        match k:
+        |          case f: (_ -> x, f))
+        |""".stripMargin
+    ): Unit
+    rejected(
+      """def use(h: Hide, k: Hide) -> exists c. Box[(Int -> c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case (x, _):
+        |        match k:
+        |          case (_, f): (_ -> x, f))
+        |""".stripMargin
+    ): Unit
+  }
+
+  // Issue #2597. A pattern that takes apart a scrutinee whose type is an
+  // alias of an existential opened the alias itself, once in each branch, so
+  // two branches had two hidden types for the one value: the first program
+  // was a type error, and the others type checked into trees that did not
+  // validate. The match now opens the alias once, as it opens an existential
+  // that is written out. A pattern that only names the whole value does not
+  // open it, and the name keeps the type as written.
+  test("the branches of a match on an alias of an existential share its hidden type") {
+    accepted(
+      """def use(h: Hide, b: Bool) -> Int:
+        |  p = match h:
+        |    case (x, f) if b: (x, f)
+        |    case (x, f): (x, f)
+        |  (y, g) = p
+        |  g(y)
+        |""".stripMargin
+    )
+    // a guard uses the hidden type, and the branch returns the scrutinee
+    accepted(
+      """def use(h: Hide) -> Hide:
+        |  match h:
+        |    case (x, f) if f(x) matches 0: h
+        |    case whole: whole
+        |""".stripMargin
+    )
+    // a name for the whole value is still at the alias, beside a branch that opens it
+    accepted(
+      """def take(h: Hide) -> Int:
+        |  _ = h
+        |  0
+        |def use(h: Hide) -> Int:
+        |  match h:
+        |    case (x, f) if f(x) matches 0: 1
+        |    case whole: take(whole)
+        |""".stripMargin
+    )
+    // the hidden type is in the type of the match, which is an argument
+    accepted(
+      """def ignore[a](x: a) -> Int:
+        |  _ = x
+        |  0
+        |def use(h: exists a. (a, a -> Int)) -> Int:
+        |  ignore(
+        |    match h:
+        |      case (x, _): x)
+        |""".stripMargin
+    )
+    // the hidden type of a package opened in a function body does not leave it
+    rejected(
+      """def use(h: Hide) -> exists c. Int -> Box[(c, c -> Int)]:
+        |  _ -> Box(
+        |    match h:
+        |      case (x, f): (x, f))
+        |""".stripMargin
+    ): Unit
+    // nor can it stand for a type under a forall it may depend on
+    rejected(
+      """def use(h: forall r. exists b. (b, b -> r, r -> b)) -> exists c. forall a. Box[(c, c -> a)]:
+        |  Box(
+        |    match h:
+        |      case (x, f, _): (x, f))
+        |""".stripMargin
+    ): Unit
+  }
 }
