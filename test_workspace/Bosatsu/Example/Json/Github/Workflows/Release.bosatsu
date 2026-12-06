@@ -4,6 +4,7 @@ from Bosatsu/Json import Optional, Missing, Set
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
   action_cache_v4,
+  action_check_typed_ast,
   action_checkout_v4,
   action_setup_java,
   action_upload_artifact,
@@ -96,8 +97,11 @@ struct WorkflowJobsReleaseStepsItemWith(
   files: Optional[String] = Missing,
 )
 
+struct WorkflowJobsReleaseConcurrency(group: String, queue: String)
+
 struct WorkflowJobsRelease(
   `runs-on`: String,
+  concurrency: WorkflowJobsReleaseConcurrency,
   needs: List[String],
   steps: List[Step[WorkflowJobsReleaseStepsItemWith]],
 )
@@ -223,11 +227,15 @@ native_macos_bootstrap_steps = [
   setup_sbt_title_step,
 ]
 
-release_job_checkout_cache_steps = [
+release_job_bootstrap_steps = [
   Step {
     uses: Set(action_checkout_v4),
     name: Set("Check out code"),
     with: Set(WorkflowJobsReleaseStepsItemWith { `fetch-depth`: Set(0) }),
+  },
+  Step {
+    uses: Set(action_check_typed_ast),
+    name: Set("Check TypedAst protobuf compatibility"),
   },
   Step {
     name: Set("Cache sbt directories"),
@@ -505,9 +513,10 @@ workflow =
       ),
       WorkflowJobsRelease(
         runner_ubuntu_latest,
+        WorkflowJobsReleaseConcurrency("bosatsu-release-publish", "max"),
         [ needs_prepare, "build_cli", "native_linux", "native_macos" ],
         [
-          *release_job_checkout_cache_steps,
+          *release_job_bootstrap_steps,
           Step {
             uses: Set("actions/download-artifact@v4"),
             name: Set("Download artifacts"),
