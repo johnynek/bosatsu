@@ -851,4 +851,504 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |""".stripMargin
     ): Unit
   }
+
+  // The hunt's PackedBranches programs found these. Checking against
+  // `exists c. forall a. exists d. T` makes the meta for `d` after the
+  // skolem for `a`, and the witness a branch has for `d` can be a type
+  // hidden by a value that exists only for that `a`. Every merged
+  // variable was packed outside the forall, where that witness is not in
+  // scope, so the tree did not validate. The package now has the
+  // quantifiers in the order of the type: `d` is packed inside the forall.
+  test("a branch inside a pack packs a variable under a forall inside that forall") {
+    // found by the hunt, reduced
+    accepted(
+      """def use(b: Bool, v: forall t0. exists t1. (Int, t1, t0 -> Int), k: exists t2. forall t0. exists t1. (t2, t1, t0 -> Int)) -> exists t2. forall t0. exists t1. Box[(t2, t1, t0 -> Int)]:
+        |  Box(
+        |    match b:
+        |      case True: v
+        |      case False: k)
+        |""".stripMargin
+    )
+    // the inner witness is opened in the branch from a value made for the forall's variable
+    accepted(
+      """def use(b: Bool, h: forall a. exists d. (d, a -> d)) -> exists c. forall a. exists d. Box[(c, d, a -> d)]:
+        |  Box(
+        |    match b:
+        |      case True:
+        |        (d, f) = h
+        |        (1, d, f)
+        |      case False: ("a", 2, _ -> 3))
+        |""".stripMargin
+    )
+    // the inner witness of one branch is the forall's own variable, which
+    // is in scope inside the forall
+    accepted(
+      """def use(b: Bool, h: exists a. a) -> exists c. forall a. exists d. Box[(c, a -> d)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, x -> x)
+        |      case False: (h, _ -> 2))
+        |""".stripMargin
+    )
+    // a branch that leaves the inner variable open
+    accepted(
+      """def use(b: Bool, h: exists a. a) -> exists c. forall a. exists d. Box[(c, d, a -> a)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, [], x -> x)
+        |      case False: (h, [h], x -> x))
+        |""".stripMargin
+    )
+    // three packs with a forall between each two
+    accepted(
+      """def use(b: Bool, h: exists a. a) -> exists c. forall a. exists d. forall e. exists f. Box[(c, d, f, a -> e -> a)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, "x", h, x -> _ -> x)
+        |      case False: (h, 2, 3, x -> _ -> x))
+        |""".stripMargin
+    )
+    // and the match's own type is an existential
+    accepted(
+      """def use(b: Bool, h: exists a. a) -> exists c. forall a. exists d. Box[exists g. (c, d, g, a -> a)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, "x", h, x -> x)
+        |      case False: (h, 2, 3, x -> x))
+        |""".stripMargin
+    )
+    // a witness chosen for each `a` can't be the one chosen before `a`
+    rejected(
+      """def use(b: Bool, v: forall t0. exists t1. (t1, t0 -> t1)) -> exists t2. forall t0. Box[(t2, t0 -> t2)]:
+        |  Box(
+        |    match b:
+        |      case True: v
+        |      case False: v)
+        |""".stripMargin
+    ): Unit
+  }
+
+  // If a branch's pack can't be built, inference fails with
+  // Infer.Error.BranchNotAtCheckedType, whose message says to name the
+  // match at a type that hides the type itself. Checked against
+  // `exists c. T`, each branch packs on its own and nothing is merged, so
+  // this is a way around that error. No program is known to need it.
+  test("a match named at an exists type packs each branch on its own") {
+    accepted(
+      """def use(b: Bool) -> exists c. Box[(c, c -> Int)]:
+        |  p: exists c. (c, c -> Int) = match b:
+        |    case True: (1, (x: Int) -> x)
+        |    case False: ("a", (_: String) -> 2)
+        |  Box(p)
+        |""".stripMargin
+    )
+    accepted(
+      """def use(b: Bool, h: exists a. a) -> exists c. Box[(c, Int)]:
+        |  p: exists c. (c, Int) = match b:
+        |    case True: (h, 1)
+        |    case False: (2, 2)
+        |  Box(p)
+        |""".stripMargin
+    )
+  }
+
+  // Follow-up to issue #2597. A match inside a pack is checked against a
+  // type with the pack's variable in it, and each branch gives that variable
+  // a witness. Where the branches disagree, or a witness is a hidden type
+  // that exists only in its branch, the variable becomes a new hidden type
+  // that stands for whichever branch ran. The tree gave every branch that
+  // one type, which none of them has: these type checked into trees that
+  // did not validate. Each branch now packs its own witness, the match is
+  // the package, and it is opened where it stands.
+  test("the branches of a match inside a pack each pack their own witness") {
+    // the branches disagree
+    accepted(
+      """def use(b: Bool) -> exists c. Box[(c, c -> Int)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, (x: Int) -> x)
+        |      case False: ("a", (_: String) -> 2))
+        |""".stripMargin
+    )
+    // each witness is a hidden type opened in its branch
+    accepted(
+      """def use(b: Bool, h: exists a. a, k: exists a. a) -> exists c. Box[c]:
+        |  Box(
+        |    match b:
+        |      case True: h
+        |      case False: k)
+        |""".stripMargin
+    )
+    // one of them is
+    accepted(
+      """def use(b: Bool, h: exists a. a) -> exists c. Box[(c, Int)]:
+        |  Box(
+        |    match b:
+        |      case True: (h, 1)
+        |      case False: (2, 2))
+        |""".stripMargin
+    )
+    // the witness is the scrutinee's hidden type in one branch only
+    accepted(
+      """def use(b: Bool, h: Hide) -> exists c. Box[(c, c -> Int)]:
+        |  Box(
+        |    match h:
+        |      case (x, f) if b: (x, f)
+        |      case _: (1, (x: Int) -> x))
+        |""".stripMargin
+    )
+    // the package is used
+    accepted(
+      """def use(b: Bool, h: Hide, k: Hide) -> Int:
+        |  p: exists c. Box[(c, c -> Int)] = Box(
+        |    match b:
+        |      case True: h
+        |      case False: k)
+        |  Box((x, f)) = p
+        |  f(x)
+        |""".stripMargin
+    )
+    // two packs, each with a match of its own
+    accepted(
+      """def pick(b: Bool) -> exists c. Box[(c, c -> Int)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, (x: Int) -> x)
+        |      case False: ("a", (_: String) -> 2))
+        |
+        |def use(b: Bool) -> Int:
+        |  Box((x, f)) = pick(b)
+        |  y = (Box(
+        |    match b:
+        |      case True: (1, (x: Int) -> x)
+        |      case False: ("a", (_: String) -> 2)): exists c. Box[(c, c -> Int)])
+        |  Box((x1, f1)) = y
+        |  f(x).add(f1(x1))
+        |""".stripMargin
+    )
+    // a match in a branch of the match
+    accepted(
+      """def use(b: Bool, c: Bool) -> exists c. Box[(c, c -> Int)]:
+        |  Box(
+        |    match b:
+        |      case True:
+        |        y = 1
+        |        match c:
+        |          case True: (y, (x: Int) -> x)
+        |          case False: ("a", (_: String) -> 2)
+        |      case False: ("a", (_: String) -> 2))
+        |""".stripMargin
+    )
+    // the pack is two constructors out
+    accepted(
+      """def use(b: Bool) -> exists c. Box[Box[(c, c -> Int)]]:
+        |  Box(Box(
+        |    match b:
+        |      case True: (1, (x: Int) -> x)
+        |      case False: ("a", (_: String) -> 2)))
+        |""".stripMargin
+    )
+    // the branches agree on one of two variables
+    accepted(
+      """def use(b: Bool) -> exists c, d. Box[(c, d)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, 1)
+        |      case False: ("a", 1))
+        |""".stripMargin
+    )
+    // under a forall that is outside the pack
+    accepted(
+      """def use[a](b: Bool, x: a) -> exists c. Box[(c, a)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, x)
+        |      case False: ("a", x))
+        |""".stripMargin
+    )
+    accepted(
+      """def use(b: Bool) -> forall a. a -> (exists c. Box[(c, a)]):
+        |  x -> Box(
+        |    match b:
+        |      case True: (1, x)
+        |      case False: ("a", x))
+        |""".stripMargin
+    )
+    // an if is a match
+    accepted(
+      """def use(b: Bool) -> exists c. Box[(c, c -> Int)]:
+        |  Box(if b: (1, (x: Int) -> x)
+        |  else: ("a", (_: String) -> 2))
+        |""".stripMargin
+    )
+  }
+
+  // The witness can be the hidden type of a constructor's own type
+  // parameter, which a pattern binds in its branch.
+  test("a branch inside a pack packs the hidden type its pattern binds") {
+    accepted(
+      """enum Foo: Bar[b](x: b, f: b -> Int), Baz
+        |def use(foo: Foo) -> exists c. Box[(c, c -> Int)]:
+        |  Box(
+        |    match foo:
+        |      case Bar(x, f): (x, f)
+        |      case Baz: (1, (x: Int) -> x))
+        |""".stripMargin
+    )
+    accepted(
+      """enum Foo: Bar[b](x: b, f: b -> Int)
+        |def use(foo: Foo) -> exists c. Box[(c, c -> Int)]:
+        |  Box(
+        |    match foo:
+        |      case Bar(x, f): (x, f))
+        |""".stripMargin
+    )
+    // the inner match is a package inside a branch of the outer one
+    accepted(
+      """enum Foo: Bar[b](x: b, f: b -> Int), Baz
+        |def use(foo: Foo, g: Foo) -> exists c. Box[(c, c -> Int)]:
+        |  Box(
+        |    match foo:
+        |      case Bar(x, f):
+        |        match g:
+        |          case Bar(x1, f1): (x1, f1)
+        |          case Baz: (x, f)
+        |      case Baz: (1, (x: Int) -> x))
+        |""".stripMargin
+    )
+  }
+
+  // A branch that puts no constraint on the variable has the type for any
+  // witness, so it packs a variable of its own.
+  test("a branch inside a pack that leaves the witness open packs a new variable") {
+    accepted(
+      """def use(b: Option[Bool]) -> exists c. Box[List[c]]:
+        |  Box(
+        |    match b:
+        |      case Some(True): [1]
+        |      case Some(False): ["a"]
+        |      case None: [])
+        |""".stripMargin
+    )
+    // the type of a match is the type of its first branch
+    accepted(
+      """def use(b: Option[Bool]) -> exists c. Box[List[c]]:
+        |  Box(
+        |    match b:
+        |      case None: []
+        |      case Some(True): [1]
+        |      case Some(False): ["a"])
+        |""".stripMargin
+    )
+    accepted(
+      """def use(b: Option[Bool]) -> exists c. Box[Option[(c, c -> Int)]]:
+        |  Box(
+        |    match b:
+        |      case None: None
+        |      case Some(True): Some((1, (x: Int) -> x))
+        |      case Some(False): Some(("a", (_: String) -> 2)))
+        |""".stripMargin
+    )
+  }
+
+  // Packing the branches changes the tree and not what type checks: the
+  // new hidden type is still that of one run of the match.
+  test("a match inside a pack is still rejected where its hidden type would escape") {
+    // each call runs the match again
+    rejected(
+      """def use(b: Bool) -> exists c. Bool -> Box[c]:
+        |  y -> Box(
+        |    match y:
+        |      case True: 1
+        |      case False: "a")
+        |""".stripMargin
+    ): Unit
+    rejected(
+      """def use(b: Bool) -> exists c. forall a. a -> Box[(c, a)]:
+        |  x -> Box(
+        |    match b:
+        |      case True: (1, x)
+        |      case False: ("a", x))
+        |""".stripMargin
+    ): Unit
+    // the argument would be an Int in one branch and a String in the other
+    rejected(
+      """def use(b: Bool) -> exists c. c -> Int:
+        |  x -> match b:
+        |    case True: x.add(1)
+        |    case False: (match x:
+        |      case "a": 1
+        |      case _: 2)
+        |""".stripMargin
+    ): Unit
+    // two matches can't share the hidden type of one of them
+    rejected(
+      """def use(b: Bool) -> exists c. (Box[c], Box[c -> Int]):
+        |  (Box(
+        |    match b:
+        |      case True: 1
+        |      case False: "a"), Box((x: Int) -> x))
+        |""".stripMargin
+    ): Unit
+    rejected(
+      """def use(b: Bool) -> exists c. List[(c, c -> Int)]:
+        |  [
+        |    (match b:
+        |      case True: (1, (x: Int) -> x)
+        |      case False: ("a", (_: String) -> 2)),
+        |    (match b:
+        |      case True: (1, (x: Int) -> x)
+        |      case False: ("a", (_: String) -> 2))]
+        |""".stripMargin
+    ): Unit
+  }
+
+  // With a forall under the pack, the type the match is checked against has
+  // that forall's variable in it. The let that opens the match is outside
+  // the pack, and so outside the forall, so each branch generalizes the
+  // variable before it packs, and the opened package is instantiated at it.
+  test("a branch inside a pack generalizes a forall that is under the pack") {
+    accepted(
+      """def use(b: Bool) -> exists c. Box[forall a. a -> (c, a)]:
+        |  Box(
+        |    match b:
+        |      case True: x -> (1, x)
+        |      case False: x -> ("a", x))
+        |""".stripMargin
+    )
+    accepted(
+      """def use(b: Bool) -> exists c. Box[(c, forall a. a -> a)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, x -> x)
+        |      case False: ("a", x -> x))
+        |""".stripMargin
+    )
+    accepted(
+      """def use(b: Bool) -> exists c. forall a. Box[(c, a -> a)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, x -> x)
+        |      case False: ("a", x -> x))
+        |""".stripMargin
+    )
+    // the forall is behind an alias
+    accepted(
+      """def use(b: Bool) -> exists c. Box[(c, Poly)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, x -> x)
+        |      case False: ("a", x -> x))
+        |""".stripMargin
+    )
+    // a branch with no witness, and a match in a branch
+    accepted(
+      """def use(b: Option[Bool]) -> exists c. Box[(List[c], forall a. a -> a)]:
+        |  Box(
+        |    match b:
+        |      case None: ([], x -> x)
+        |      case Some(True): ([1], x -> x)
+        |      case Some(False): (["a"], x -> x))
+        |""".stripMargin
+    )
+    accepted(
+      """def use(b: Bool, c: Bool) -> exists c. Box[(c, forall a. a -> a)]:
+        |  Box(
+        |    match b:
+        |      case True:
+        |        match c:
+        |          case True: (1, x -> x)
+        |          case False: ("b", x -> x)
+        |      case False: ("a", x -> x))
+        |""".stripMargin
+    )
+    // an exists under the forall stays there
+    accepted(
+      """def use(b: Bool) -> exists c. Box[forall a. exists d. (c, d, a -> a)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, 1, x -> x)
+        |      case False: ("a", "b", x -> x))
+        |""".stripMargin
+    )
+    // the types written out
+    accepted(
+      """def use(b: Bool) -> exists c. Box[forall a. a -> (c, a)]:
+        |  Box((match b:
+        |      case True: x -> (1, x)
+        |      case False: x -> ("a", x)): exists n. forall a. a -> (n, a))
+        |""".stripMargin
+    )
+    // A witness is chosen once for every instance of the forall, so it
+    // can't be its variable.
+    rejected(
+      """def use(b: Bool) -> exists c. Box[forall a. a -> (c, a)]:
+        |  Box(
+        |    match b:
+        |      case True: x -> (x, x)
+        |      case False: x -> ("a", x))
+        |""".stripMargin
+    ): Unit
+    // A branch that can see a value of the variable's type can't be
+    // generalized over it. The match is then in the body of the function
+    // that binds that value, which its hidden type can't leave.
+    rejected(
+      """def use(b: Bool) -> exists c. Box[forall a. a -> (c, a)]:
+        |  Box(x -> (
+        |    match b:
+        |      case True: (1, x)
+        |      case False: ("a", x)))
+        |""".stripMargin
+    ): Unit
+  }
+
+  // The type the match is checked against can have an exists of its own at
+  // its root. Its binders and the package's are then one block, which a let
+  // opens whole, so they are opened together and the inner ones packed again.
+  test("a match inside a pack whose own type is an existential opens both") {
+    accepted(
+      """def use(b: Bool) -> exists c. Box[exists a. (a, c)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, 1)
+        |      case False: ("a", "b"))
+        |""".stripMargin
+    )
+    accepted(
+      """def use(b: Bool) -> exists c. Box[exists a. (a, a -> c)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, (x: Int) -> x)
+        |      case False: ("a", (x: String) -> x))
+        |""".stripMargin
+    )
+    // a forall under that exists
+    accepted(
+      """def use(b: Bool) -> exists c. Box[exists a. forall d. (a, c, d -> d)]:
+        |  Box(
+        |    match b:
+        |      case True: (1, 1, x -> x)
+        |      case False: ("a", "b", x -> x))
+        |""".stripMargin
+    )
+    // an alias of an existential is not opened: its binder is not in the block
+    accepted(
+      """type Pair[c] = exists a. (a, c)
+        |def use(b: Bool) -> exists c. Box[Pair[c]]:
+        |  Box(
+        |    match b:
+        |      case True: (1, 1)
+        |      case False: ("a", "b"))
+        |""".stripMargin
+    )
+    // the witness is a type constructor
+    accepted(
+      """def use(b: Bool) -> exists f: * -> *. Box[f[Int]]:
+        |  Box(
+        |    match b:
+        |      case True: [1]
+        |      case False: Some(1))
+        |""".stripMargin
+    )
+  }
 }
