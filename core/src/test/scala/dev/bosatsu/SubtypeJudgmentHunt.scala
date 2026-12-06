@@ -11,9 +11,10 @@ import scala.util.Random
   * A judgment from SubtypeJudgmentGen holds by construction. Each one is put
   * into the programs of [[Context]] that need it (a return type, a function
   * argument, an argument to a polymorphic function, a contravariant use, an
-  * annotated let, a match, a constructor pattern and a constructor
-  * application), and each program is type checked. An accepted program then
-  * has its recorded proofs replayed by TypeValidator.
+  * annotated let, a match, a constructor pattern, a constructor application
+  * and a match of two branches inside a pack), and each program is type
+  * checked. An
+  * accepted program then has its recorded proofs replayed by TypeValidator.
   *
   * This part runs on every platform. The hunt itself, which times each
   * check out on a thread of its own, is JVM only (SubtypeJudgmentHuntRunner).
@@ -79,8 +80,11 @@ object SubtypeJudgmentHunt {
       )
       .render(100000)
 
+  private val boxType: Type =
+    Type.TyConst(Type.Const.Defined(TestUtils.testPackage, TypeName(Identifier.Constructor("Box"))))
+
   enum Context derives CanEqual {
-    case Return, Argument, GenericArgument, Contra, Let, Match, BoxMatch, Construct
+    case Return, Argument, GenericArgument, Contra, Let, Match, BoxMatch, Construct, PackedBranches
   }
 
   /** `ts` with every bound variable renamed to a, b, c, ... in the order
@@ -151,6 +155,18 @@ object SubtypeJudgmentHunt {
       case Context.Match    => s"def use$ps(v: $l) -> $r:\n  match v:\n    case y: y\n"
       case Context.BoxMatch => s"def use$ps(v: Box[$l]) -> Box[$r]:\n  match v:\n    case Box(y): Box(y)\n"
       case Context.Construct => s"def use$ps(v: $l) -> Box[$r]:\n  Box(v)\n"
+      // A match of two branches inside a pack. The quantifiers of the
+      // right type are moved outside a Box, so `exists c. T` is
+      // `exists c. Box[T]`, and the Box is built around the match: the
+      // match is checked against T with `c` not yet known. One branch has
+      // the type by the judgment, which gives `c` a witness, and the other
+      // is already at the type, which gives `c` the type `k` hides. The
+      // match then has to merge the two (Infer.packBranches). It type
+      // checks only if the judgment holds, since Box is covariant.
+      case Context.PackedBranches =>
+        val (blocks, body) = Type.prefix(j.right)
+        val packed = render(Type.quantifyPrefix(blocks, Type.applyAll(boxType, body :: Nil)))
+        s"def use$ps(b: Bool, v: $l, k: $r) -> $packed:\n  Box(\n    match b:\n      case True: v\n      case False: k)\n"
     }
   }
 

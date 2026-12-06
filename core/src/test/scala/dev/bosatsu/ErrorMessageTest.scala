@@ -4513,4 +4513,45 @@ main = S {}
     assert(!msg.contains("exposes ()"), msg)
   }
 
+
+  // No program is known to make inference fail this way: it is the guard
+  // on a branch in Infer's packBranches. So the error is made by hand here.
+  // The program it is about may be fine, so the message has to say where
+  // the branch is and how the match can be written to avoid it.
+  test("a branch whose pack can't be built says where it is and how to rewrite it") {
+    val pack = PackageName.parts("A")
+    val src = """package A
+
+struct Box[a](get: a)
+
+def use(b: Bool) -> exists c. Box[(c, c -> Int)]:
+  Box(
+    match b:
+      case True: (1, (x: Int) -> x)
+      case False: ("a", (_: String) -> 2))
+"""
+    val branch = "(1, (x: Int) -> x)"
+    val start = src.indexOf(branch)
+    val err = PackageError.TypeErrorIn(
+      rankn.Infer.Error.BranchNotAtCheckedType(
+        rankn.Type.IntType,
+        rankn.Type.StrType,
+        Region(start, start + branch.length)
+      ),
+      pack,
+      Nil,
+      Map.empty,
+      Map.empty,
+      Set.empty
+    )
+    val msg = err.message(Map(pack -> (LocationMap(src), "A.bosatsu")), Colorize.None)
+    // the file, line and column of the branch, and the branch itself
+    assert(msg.contains("in file: A.bosatsu:8:18, package A"), msg)
+    assert(msg.contains("case True: (1, (x: Int) -> x)"), msg)
+    assert(msg.contains("compiler bug: this branch of a match has the type"), msg)
+    assert(msg.contains("Please report this."), msg)
+    assert(msg.contains("Rewriting the code may avoid it"), msg)
+    assert(msg.contains("x: exists a. ... = match ..."), msg)
+  }
+
 }
