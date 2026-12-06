@@ -14,6 +14,7 @@ import dev.bosatsu.{
   MatchlessGlobalInlining,
   MatchlessFromTypedExpr,
   MatchlessToValue,
+  Nullable,
   Package,
   PackageMap,
   PackageName,
@@ -129,24 +130,29 @@ case class LibraryEvaluation[K] private (
   private def evaluate(
       scope: K,
       packName: PackageName
-  ): Map[Identifier, Eval[Value]] =
-    envCache.getOrElseUpdate(
-      (scope, packName), {
-        val pack = packageInScope(scope, packName).getOrElse {
-          // $COVERAGE-OFF$
-          sys.error(
-            s"missing package $packName in scope ${renderScope(scope)}"
-          )
-          // $COVERAGE-ON$
-        }
-        val lets =
-          compiled
-            .get(scope)
-            .flatMap(_.get(packName))
-            .getOrElse(Nil)
-        externalEnv(pack) ++ evalLets(scope, packName, lets)
-      }
+  ): Map[Identifier, Eval[Value]] = {
+    val key = (scope, packName)
+    val cached = Nullable[Map[Identifier, Eval[Value]]](
+      envCache.getOrElse[Map[Identifier, Eval[Value]] | Null](key, null)
     )
+    cached.fold {
+      val pack = packageInScope(scope, packName).getOrElse {
+        // $COVERAGE-OFF$
+        sys.error(
+          s"missing package $packName in scope ${renderScope(scope)}"
+        )
+        // $COVERAGE-ON$
+      }
+      val lets =
+        compiled
+          .get(scope)
+          .flatMap(_.get(packName))
+          .getOrElse(Nil)
+      val environment = externalEnv(pack) ++ evalLets(scope, packName, lets)
+      envCache.update(key, environment)
+      environment
+    }(identity)
+  }
 
   private lazy val packageCandidates
       : Map[PackageName, List[(K, Package.Typed[Any])]] =

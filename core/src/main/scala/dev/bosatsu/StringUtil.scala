@@ -98,54 +98,50 @@ abstract class GenericStringUtil {
     P.select(first)(second)
   }
 
+  private class CodePointAppender extends Appender[Int, String] {
+    private val builder = new java.lang.StringBuilder
+
+    def append(item: Int): this.type = {
+      builder.appendCodePoint(item): Unit
+      this
+    }
+    final def finish(): String = builder.toString
+  }
+
   val codePointAccumulator: Accumulator[Int, String] =
     new Accumulator[Int, String] {
       def newAppender(first: Int): Appender[Int, String] =
-        new Appender[Int, String] {
-          val strbuilder = new java.lang.StringBuilder
-          strbuilder.appendCodePoint(first)
-
-          def append(item: Int) = {
-            strbuilder.appendCodePoint(item)
-            this
-          }
-          def finish(): String = strbuilder.toString
-        }
+        new CodePointAppender().append(first)
     }
 
-  private val codePointOptionAccumulator: Accumulator[Option[Int], String] =
-    new Accumulator[Option[Int], String] {
-      def newAppender(first: Option[Int]): Appender[Option[Int], String] =
-        new Appender[Option[Int], String] {
-          val strbuilder = new java.lang.StringBuilder
-          if (first.isDefined) {
-            strbuilder.appendCodePoint(first.get): Unit
-          }
+  // A continuation produces no character. Use a value outside the range of
+  // Unicode scalar values so no parsed character can be mistaken for one.
+  private val lineContinuation = -1
 
-          def append(item: Option[Int]) = {
-            // Performance: this avoids Option.foreach closure allocation/indirection.
-            if (item.isDefined) {
-              strbuilder.appendCodePoint(item.get): Unit
-            }
-            this
-          }
-          def finish(): String = strbuilder.toString
+  private val continuedCodePointAccumulator: Accumulator[Int, String] =
+    new Accumulator[Int, String] {
+      def newAppender(first: Int): Appender[Int, String] = {
+        val appender = new CodePointAppender {
+          override def append(item: Int): this.type =
+            if (item == lineContinuation) this else super.append(item)
         }
+        appender.append(first)
+      }
     }
 
   /** String content without the delimiter
     */
   def undelimitedString1(endP: P[Unit]): P[String] = {
-    val continuation =
-      (P.char('\\').soft ~ P.char('\n')).as(None)
     val escapedOrLiteral =
-      escapedToken
-        .map(Some(_))
-        .orElse((!endP).with1 *> utf16Codepoint.map(Some(_)))
+      escapedToken.orElse((!endP).with1 *> utf16Codepoint)
 
-    (if (allowEscapedNewlineContinuation) continuation.orElse(escapedOrLiteral)
-     else escapedOrLiteral)
-      .repAs(using codePointOptionAccumulator)
+    if (allowEscapedNewlineContinuation) {
+      val continuation =
+        (P.char('\\').soft ~ P.char('\n')).as(lineContinuation)
+      continuation
+        .orElse(escapedOrLiteral)
+        .repAs(using continuedCodePointAccumulator)
+    } else escapedOrLiteral.repAs(using codePointAccumulator)
   }
 
   def codepoint(startP: P[Any], endP: P[Any]): P[Int] =

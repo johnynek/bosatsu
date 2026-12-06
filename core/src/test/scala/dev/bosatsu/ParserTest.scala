@@ -226,6 +226,8 @@ class ParserTest extends ParserTestBase {
     parseTestAll(Parser.escapedString('\''), "'foo\\tbar'", "foo\tbar")
     parseTestAll(Parser.escapedString('\''), "'foo\tbar'", "foo\tbar")
     parseTestAll(Parser.escapedString('\''), "'foo\\\nbar'", "foobar")
+    parseTestAll(Parser.escapedString('\''), "'\\\nfoo'", "foo")
+    parseTestAll(Parser.escapedString('\''), "'\\\n'", "")
     parseTestAll(Parser.escapedString('"'), "\"foo\\\nbar\"", "foobar")
     parseTestAll(Parser.escapedString('\''), "'foo\\\n  bar'", "foo  bar")
 
@@ -239,6 +241,11 @@ class ParserTest extends ParserTestBase {
     val grin = new String(Character.toChars(0x1f600))
     parseTestAll(Parser.escapedString('"'), "\"\\U0001F600\"", grin)
     parseTestAll(Parser.escapedString('"'), "\"\\U0010FFFF\"", new String(Character.toChars(0x10ffff)))
+    parseTestAll(
+      Parser.escapedString('"'),
+      "\"\\\n\\u0000\\U0010FFFF\\\n\"",
+      "\u0000" + new String(Character.toChars(0x10ffff))
+    )
     parseTestAll(Parser.escapedString('"'), "\"\\uD7FF\\uE000\"", "\uD7FF\uE000")
     parseTestAll(Parser.escapedString('"'), "\"" + grin + "\"", grin)
 
