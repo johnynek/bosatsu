@@ -3,6 +3,7 @@ package dev.bosatsu.cache
 import dev.bosatsu.{
   CompileOptions,
   Package,
+  Referant,
   TypedExprLoopRecurLowering,
   TypedExprNormalization
 }
@@ -45,11 +46,15 @@ object InferPhases {
         val normalized =
           if (compileOptions.enables(CompileOptions.TypedPass.Normalize)) {
             val loweredProgram = lowered.program._1
+            // A pattern can match an imported constructor, and the
+            // normalizer reads that constructor's field types.
+            val fullTypeEnv =
+              Referant.importedTypeEnv(lowered.imports)(_.name) ++ loweredProgram.types
             lowered.copy(program =
               (
                 TypedExprNormalization.normalizeProgram(
                   lowered.name,
-                  loweredProgram.types,
+                  fullTypeEnv,
                   loweredProgram
                 ),
                 lowered.program._2

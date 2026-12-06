@@ -447,7 +447,7 @@ def deep_total(x: Result[Value, Value]) -> Value:
       var expr = expr0
       var idx = 0
       while (idx < depth) {
-        expr = TypedExpr.Annotation(expr, tpe, None)
+        expr = TypedExpr.Annotation(expr, tpe, TypedExpr.SubtypeEvidence.same)
         idx += 1
       }
 
@@ -456,5 +456,115 @@ def deep_total(x: Result[Value, Value]) -> Value:
         case Validated.Invalid(errs) => fail(errs.toList.mkString(", "))
       }
     }
+  }
+
+  // Typed expressions keep aliases as written, and Inhabitedness took an
+  // alias's TyConst for a different type than the pattern's, so it called
+  // the missing branches uninhabited and the match total.
+  test("a match on an alias of Option needs its None branch") {
+    assertNonTotal(
+      """#
+type MaybeInt = Option[Int]
+
+def f(x: MaybeInt) -> Int:
+  match x:
+    case Some(y): y.add(1)
+""",
+      "f"
+    )
+  }
+
+  test("a match on an alias of String needs its other strings") {
+    assertNonTotal(
+      """#
+type Str = String
+
+def f(x: Str) -> Char:
+  match x:
+    case "$.{c}": c
+""",
+      "f"
+    )
+  }
+
+  test("a match on an alias of Int needs its other ints") {
+    assertNonTotal(
+      """#
+type I = Int
+
+def f(x: I) -> Int:
+  match x:
+    case 1: 1
+""",
+      "f"
+    )
+  }
+
+  test("a match on an alias of a list needs its empty list") {
+    assertNonTotal(
+      """#
+type Ints = List[Int]
+
+def f(x: Ints) -> Int:
+  match x:
+    case [h, *_]: h
+""",
+      "f"
+    )
+  }
+
+  test("an alias nested in a type argument or a field still needs its branches") {
+    assertNonTotal(
+      """#
+type MaybeInt = Option[Int]
+
+def f(x: Option[MaybeInt]) -> Int:
+  match x:
+    case Some(Some(y)): y
+    case None: 0
+""",
+      "f"
+    )
+    assertNonTotal(
+      """#
+type MaybeInt = Option[Int]
+struct W(m: MaybeInt)
+
+def f(x: W) -> Int:
+  match x:
+    case W(Some(y)): y
+""",
+      "f"
+    )
+  }
+
+  test("a complete match on an alias is total") {
+    assertTotal(
+      """#
+type MaybeInt = Option[Int]
+type Box[a] = Option[a]
+enum E: A(b: Box[MaybeInt]), B
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(Some(y))): y
+    case A(Some(None)): 1
+    case A(None): 0
+    case B: -1
+""",
+      "f"
+    )
+    assertNonTotal(
+      """#
+type Box[a] = Option[a]
+enum E: A(b: Box[Int]), B
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(_)): 1
+    case B: 3
+""",
+      "f"
+    )
   }
 }

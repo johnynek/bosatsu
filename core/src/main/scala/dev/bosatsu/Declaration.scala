@@ -1121,7 +1121,10 @@ object Declaration {
     */
   case class ListDecl(list: ListLang[SpliceOrItem, NonBinding, Pattern.Parsed])(
       implicit val region: Region
-  ) extends NonBinding
+  ) extends NonBinding {
+    // Every application generated for a literal uses this declaration as its tag.
+    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
+  }
 
   /** Here are dict constructors and comprehensions
     */

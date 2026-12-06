@@ -157,13 +157,10 @@ object MatchlessToValue {
       def debugString: String =
         s"local keys: ${locals.keySet}, anon keys: ${anon.keySet}, anonMut keys: ${muts.keySet}\nextra=$extra"
 
-      def updateMut(mutIdx: Long, v: Value): Unit = {
-        if (!muts.contains(mutIdx)) {
+      def updateMut(mutIdx: Long, v: Value): Unit =
+        Nullable[Cell](muts.getOrElse[Cell | Null](mutIdx, null)).fold {
           sys.error(s"updateMut($mutIdx, _) but $mutIdx is empty: $debugString")
-        }
-        muts(mutIdx).set(v)
-        ()
-      }
+        }(_.set(v))
 
     }
 
@@ -406,6 +403,41 @@ object MatchlessToValue {
             }
         }
 
+      private def compileAppSpine(app: Expr[F]): Scoped[Value] = {
+        @annotation.tailrec
+        def evaluateStaticTail(
+            stepsRev: List[(Scoped[Value], Scoped[Value])],
+            tail: Scoped[Value]
+        ): Scoped[Value] =
+          (stepsRev, tail) match {
+            case (Nil, _) =>
+              tail
+            case ((Static(fn), Static(arg)) :: rest, Static(right)) =>
+              evaluateStaticTail(
+                rest,
+                Static(fn.applyAll(NonEmptyList.of(arg, right)))
+              )
+            case _ =>
+              val steps = stepsRev.reverse
+              Dynamic { scope =>
+                // Evaluate function and left argument before descending into
+                // the right argument. Apply the functions on the way back out.
+                val valuesRev = steps.foldLeft(List.empty[(Value, Value)]) {
+                  case (acc, (fn, arg)) => (fn(scope), arg(scope)) :: acc
+                }
+                valuesRev.foldLeft(tail(scope)) { case (right, (fn, arg)) =>
+                  fn.applyAll(NonEmptyList.of(arg, right))
+                }
+              }
+          }
+
+        val (stepsRev, tail) =
+          foldApp2(app, List.empty[(Scoped[Value], Scoped[Value])]) { (acc, fn, arg) =>
+            (loop(fn), loop(arg)) :: acc
+          }
+        evaluateStaticTail(stepsRev, loop(tail))
+      }
+
       def loop(me: Expr[F]): Scoped[Value] =
         me match {
           case Lambda(Nil, None, args, res) =>
@@ -478,12 +510,13 @@ object MatchlessToValue {
           case LocalAnon(a)    => Dynamic(_.anon(a))
           case LocalAnonMut(m) =>
             Dynamic { s =>
-              s.muts.get(m) match {
-                case Some(v) => v.get()
-                case None => sys.error(s"could not get: $m. ${s.debugString}")
-              }
+              Nullable[Cell](s.muts.getOrElse[Cell | Null](m, null)).fold {
+                sys.error(s"could not get: $m. ${s.debugString}")
+              }(_.get())
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
+          case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
+            compileAppSpine(app)
           case App(expr, args)  =>
             // TODO: App(lambda(while
             // can be optimized into a while

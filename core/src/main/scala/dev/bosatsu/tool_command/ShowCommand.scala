@@ -316,7 +316,9 @@ object ShowCommand {
                       TypeValidator.validatePackagesInEnv(
                         packs,
                         packs0,
-                        "show typedexpr"
+                        "show typedexpr",
+                        // these may have been read from a package
+                        TypeValidator.Evidence.Searched
                       )
                     )
                     .toLeft(())

@@ -49,9 +49,18 @@ class RankNInferTest extends munit.FunSuite with ParTest {
       .runFully(Map.empty, Map.empty, Type.builtInKinds)
   }
 
+  private def assertReplayableSubtype(left: Type, right: Type): Unit = {
+    val proof = Infer.subtypeProof(left, right, Map.empty, emptyRegion, emptyRegion)
+      .runFully(Map.empty, Map.empty, Type.builtInKinds)
+      .fold(error => fail(s"failed to derive ${left.show} <: ${right.show}: $error"), identity)
+    assertEquals(proof.validate(TypeEnv.empty, left, right, Map.empty), Right(()))
+  }
+
   def assertTypesUnify(left: String, right: String) = {
     val res = runUnify(left, right)
     assert(res.isRight, s"$left does not unify with $right\n\n$res")
+    assertReplayableSubtype(typeFrom(left), typeFrom(right))
+    assertReplayableSubtype(typeFrom(right), typeFrom(left))
   }
 
   // Test that left is strictly smaller (not equal to right)
@@ -63,6 +72,7 @@ class RankNInferTest extends munit.FunSuite with ParTest {
       .substitutionCheck(t1, t2, emptyRegion, emptyRegion)
       .runFully(Map.empty, Map.empty, Type.builtInKinds)
     assert(res1.isRight, s"$left is not :<: $right\n\n$res1")
+    assertReplayableSubtype(t1, t2)
 
     val res2 = Infer
       .substitutionCheck(t2, t1, emptyRegion, emptyRegion)
@@ -1515,9 +1525,9 @@ main: exists b. Tup[b, Arg] = pairWithArg(Arg)
     )
   }
 
-  test("applyViaInst can solve rhs existential args when fully determined") {
-    parseProgram(
-      """#
+  test("an application does not choose an argument's existential") {
+    // x hides the type of its first field, so it might not be Out
+    parseProgramIllTyped("""#
 struct Out
 struct Pair(a, b)
 
@@ -1527,8 +1537,256 @@ def consume[a](p: Pair[Out, a]) -> Out:
 
 x: exists e. Pair[e, Out] = Pair(Out, Out)
 main = consume(x)
+""")
+
+    parseProgramIllTyped("""#
+def use_int(i: Int, _: b) -> Int: i
+x: exists a. a = "s"
+main = use_int(x, 1)
+""")
+
+    // accepting this would give coerce: forall a, b. a -> b
+    parseProgramIllTyped("""#
+def fst2(y: b, _: c) -> b: y
+def coerce_with(g: forall c. (b, c) -> b, v: a) -> b:
+  x: exists z. z = v
+  g(x, 1)
+def coerce(v: a) -> b: coerce_with(fst2, v)
+""")
+  }
+
+  test("an application accepts args whose existentials it leaves hidden") {
+    parseProgram(
+      """#
+def use_int(i: Int, _: b) -> Int: i
+main = use_int(1, 1)
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+def use_int(i: Int, _: b) -> Int: i
+x: exists a. a = "s"
+main = use_int(1, x)
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+struct Out
+struct Pair(a, b)
+
+def consume[a](p: Pair[Out, a]) -> Out:
+  Pair(out, _) = p
+  out
+
+x: exists e. Pair[Out, e] = Pair(Out, Out)
+main = consume(x)
 """,
       "Out"
+    )
+
+    parseProgram(
+      """#
+def fst2(y: b, _: c) -> b: y
+def keep(g: forall c. (b, c) -> b, v: b) -> b:
+  x: exists z. z = v
+  g(v, x)
+main = keep(fst2, 1)
+""",
+      "Int"
+    )
+  }
+
+  test("an application checks the kinds of the type parameters it solves") {
+    // List is covariant, so it can't be the phantom f
+    parseProgramIllTyped("""#
+def ph[f: 👻* -> *](x: f[String]) -> f[Int]: x
+xs = ["s"]
+main = ph(xs)
+""")
+
+    // Con[b] is contravariant, so it can't be the covariant f; accepting this
+    // would give coerce: forall a, b. a -> b
+    parseProgramIllTyped("""#
+struct Con[r, a](f: a -> r)
+def widen[f: +* -> *, b](x: f[b]) -> f[exists z. z]: x
+def coerce(v: a) -> b:
+  c: Con[b, b] = Con(y -> y)
+  Con(g) = widen(c)
+  g(v)
+""")
+
+    parseProgram(
+      """#
+struct Ph[a]
+def ph[f: 👻* -> *](x: f[String]) -> f[Int]: x
+p: Ph[String] = Ph
+main = ph(p)
+""",
+      "Ph[Int]"
+    )
+
+    parseProgram(
+      """#
+def widen[f: +* -> *, b](x: f[b]) -> f[exists z. z]: x
+main = widen(["s"])
+""",
+      "List[exists z. z]"
+    )
+  }
+
+  test("a pattern annotation's binders don't capture the scrutinee's variables") {
+    // the annotation's `a` is its own forall binder, not f's `a` solved
+    // to String
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall a. String -> Box[exists b. (a, b)]):
+    match g("s"):
+      case Box((n, _)): n
+""")
+
+    // accepting this would give coerce: forall c, d. c -> d
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+def coerce(v: c) -> d:
+  match f:
+    case (g: forall a. c -> Box[exists b. (a, b)]):
+      Box((n, _)) = g(v)
+      n
+""")
+
+    // the same with the binders renamed was already rejected
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall q. String -> Box[exists r. (q, r)]):
+    match g("s"):
+      case Box((n, _)): n
+""")
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall a. a -> Box[exists b. (a, b)]):
+    match g(1):
+      case Box((n, _)): n
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: forall q. q -> Box[exists r. (q, r)]):
+    match g(1):
+      case Box((n, _)): n
+""",
+      "Int"
+    )
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+def f(x: a) -> Box[exists b. (a, b)]: Box((x, 1))
+main = match f:
+  case (g: Int -> Box[exists b. (Int, b)]):
+    match g(1):
+      case Box((n, _)): n
+""",
+      "Int"
+    )
+  }
+
+  test("an inner forall in an annotation shadows its outer existential") {
+    // `forall x. Box[x]` is a Box that has every type, not Box[String]
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+p = Box(Box("s"))
+main = match p:
+  case (Box(Box(n)): exists x. Box[forall x. Box[x]]): n
+""")
+
+    // accepting this would give coerce: forall a, b. a -> b
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def idf(a): a
+def coerce(v: a) -> b:
+  bb = Box(Box(v))
+  Box(inner) = (idf(bb): exists x. Box[forall x. Box[x]])
+  Box(w) = inner
+  w
+""")
+
+    parseProgram(
+      """#
+struct Box[a](v: a)
+p = Box(Box("s"))
+main = match p:
+  case (Box(Box(_)): exists x. Box[Box[x]]): 1
+""",
+      "Int"
+    )
+  }
+
+  test("a solution can't carry a nested forall binder out of its scope") {
+    // f's `b` would match the first `forall r`, then be read as the second
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(k: Box[b] -> Int) -> ((exists q. (b, q)) -> Int):
+  p -> match p:
+    case (y, _): k(Box(y))
+main = match f:
+  case (ff: ((forall r. Box[r]) -> Int) -> (forall r. (exists q. (r, q)) -> Int)): ff
+""")
+
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+def f(k: Box[b] -> Int) -> (b -> Int): y -> k(Box(y))
+main = match f:
+  case (ff: ((forall r. Box[r]) -> Int) -> (forall r. r -> Int)): ff
+""")
+
+    // matching b to the nested `forall r` would leave r unbound in the
+    // solution: the general path checks this instead
+    parseProgram(
+      """#
+def snd_of(p: (List[b], Int)) -> Int:
+  (_, i) = p
+  i
+def go(x: (forall r. List[List[r]], Int)) -> Int: snd_of(x)
+main = go(([], 1))
+""",
+      "Int"
+    )
+  }
+
+  test("an application doesn't match a nested forall of the parameter by name") {
+    // p needs a function that takes a polymorphic value, but g takes the
+    // value at each type, and only gets a String
+    parseProgramIllTyped("""#
+def g(h: forall a. (exists b. (a, b)) -> Int) -> Int: h(("s", 1))
+def f(p: ((forall a. exists b. (a, b)) -> Int) -> Int, _: z) -> Int: p(_ -> 1)
+main = f(g, 1)
+""")
+
+    parseProgram(
+      """#
+def g(_: (forall a. exists b. (a, b)) -> Int) -> Int: 1
+def f(p: ((forall a. exists b. (a, b)) -> Int) -> Int, _: z) -> Int: p(_ -> 1)
+main = f(g, 1)
+""",
+      "Int"
     )
   }
 
@@ -2050,10 +2308,10 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
 """)
   }
 
-  /** Check that a program fails to type with an ExistentialEscape, and no
-    * other kind of error.
+  /** The inference errors of a program that fails to type, which must have
+    * no other kind of error.
     */
-  def assertExistentialEscape(statements: String): Unit = {
+  def inferErrorsIn(statements: String): List[Infer.Error.Single] = {
     val stmts = Parser.unsafeParse(Statement.parser, statements)
     val errs =
       Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
@@ -2061,7 +2319,7 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
         case Ior.Both(errs, _) => errs.toList
         case Ior.Right(_)      => fail(s"expected a type error in: $statements")
       }
-    val inferErrors = errs.flatMap {
+    errs.flatMap {
       case te: PackageError.TypeErrorIn =>
         te.tpeErr match {
           case combined: Infer.Error.Combine => combined.flatten.toList
@@ -2069,12 +2327,33 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
         }
       case other => fail(s"expected only inference errors, found: $other")
     }
+  }
+
+  /** Check that a program fails to type with an ExistentialEscape, and no
+    * other kind of error.
+    */
+  def assertExistentialEscape(statements: String): Unit = {
+    val inferErrors = inferErrorsIn(statements)
     assert(
       inferErrors.exists {
         case _: Infer.Error.ExistentialEscape => true
         case _                                => false
       },
       s"expected an ExistentialEscape, found: $inferErrors"
+    )
+  }
+
+  /** Check that a program fails to type with a NotPolymorphicEnough, and no
+    * other kind of error.
+    */
+  def assertNotPolymorphicEnough(statements: String): Unit = {
+    val inferErrors = inferErrorsIn(statements)
+    assert(
+      inferErrors.exists {
+        case _: Infer.Error.NotPolymorphicEnough => true
+        case _                                   => false
+      },
+      s"expected a NotPolymorphicEnough, found: $inferErrors"
     )
   }
 
@@ -2212,6 +2491,930 @@ def bad3(z: exists a. Option[forall b. (b -> a, a -> b)]) -> Int:
     case _: 0
 main = bad3(y)
 """)
+    // Checking a Wrap's field against forall r. Iso[r, ?e] solved the
+    // existential meta ?e of the annotation to the skolem for r, which the
+    // escape check didn't look past. The let makes the field be checked
+    // against ?e itself rather than against an ordinary meta.
+    assertNotPolymorphicEnough("""#
+struct Iso[r, b](to: r -> b, from: b -> r)
+struct Wrap[b](p: forall r. Iso[r, b])
+w: exists b. Wrap[b] = (
+  f = y -> y
+  Wrap(Iso(f, f)))
+""")
+    // the same through the exists on the right of a subsumption
+    parseProgramIllTyped("""#
+struct Box[a](v: a)
+struct Iso[r, b](to: r -> b, from: b -> r)
+bx: Box[forall r. Iso[r, r]] = Box(Iso(x -> x, x -> x))
+mk: Int -> exists b. Box[forall r. Iso[r, b]] = _ -> bx
+""")
+  }
+
+  /** Check that a program fails to type because a skolem escaped, into the
+    * witness of an existential or out of its scope, and with no other kind
+    * of error. Checking a term against the type gives NotPolymorphicEnough,
+    * and comparing a type with it gives a SubsumptionCheckFailure, which the
+    * site of the mismatch can wrap.
+    */
+  def assertSkolemEscapes(statements: String): Unit = {
+    val inferErrors = inferErrorsIn(statements)
+    assert(
+      inferErrors.exists {
+        case _: Infer.Error.NotPolymorphicEnough    => true
+        case _: Infer.Error.SubsumptionCheckFailure => true
+        case Infer.Error.ContextualTypeError(_, _, cause) =>
+          cause match {
+            case _: Infer.Error.SubsumptionCheckFailure => true
+            case _                                      => false
+          }
+        case _ => false
+      },
+      s"expected a skolem to escape, found: $inferErrors"
+    )
+  }
+
+  // Option and Unit are local, so the types the tests expect can name them
+  val existsRootPrelude = """#
+enum Option:
+  None
+  Some(a)
+struct Unit
+"""
+
+  test("a lambda checked against an existential packs the witness of every call") {
+    // The inner lambda gets the existential in its result, where each call
+    // could hide another type. Its one witness for the checked type is the
+    // closed type that holds any of them, and inference proves that where
+    // it builds the annotation.
+    checkEnvExpr(
+      existsRootPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1))
+"""
+    ) { (env, lets) =>
+      val term = lets.last._3
+      assert(TypedExpr.existsIn(term) {
+        case TypedExpr.Annotation(
+              lam: TypedExpr.AnnotatedLambda[?],
+              target: Type.Exists,
+              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+            ) =>
+          ws.toList == List(Type.top) &&
+            proof.validate(env, lam.getType, target, Map.empty).isRight
+        case _ => false
+      }, term.reprString)
+    }
+  }
+
+  test("a term checked against an existential chooses its witness") {
+    // Weak prenex form stops at an existential, so a lambda body can be
+    // checked against one that has a forall under it. An application there
+    // checked its arguments before a witness was chosen, and a lambda
+    // unpacked the existential instead of choosing one.
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> Some(_ -> 1)
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+g: exists a. Option[forall b. b -> a] = Some(_ -> 1)
+""",
+      "exists a. Option[forall b. b -> a]"
+    )
+    // a polymorphic argument, which applyViaInst instantiates
+    parseProgram(
+      existsRootPrelude + """
+k: forall b. b -> Int = _ -> 1
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> Some(k)
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> Some((_ -> 1): forall b. b -> Int)
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+k: forall b. b -> Int = _ -> 1
+g = (Some(k): exists a. Option[forall b. b -> a])
+""",
+      "exists a. Option[forall b. b -> a]"
+    )
+    // the annotation is read as Unit -> forall b. exists a. b -> a (#2567)
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. (forall b. b -> a) = _ -> (_ -> 1)
+""",
+      "Unit -> exists a. (forall b. b -> a)"
+    )
+    // a lambda checked against an existential, which moves into its result
+    parseProgram(
+      existsRootPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1))
+""",
+      "Unit -> exists a. (Unit -> Option[forall b. b -> a])"
+    )
+    // and one that doesn't, whose witness is left for any type
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. (a -> a) = _ -> (x -> x)
+""",
+      "Unit -> exists a. (a -> a)"
+    )
+    // a value whose type has a forall at its root
+    parseProgram(
+      existsRootPrelude + """
+x: forall b. Option[b -> Int] = Some(_ -> 1)
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> x
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+x: forall b. Option[b -> Int] = Some(_ -> 1)
+g: exists a. Option[forall b. b -> a] = x
+""",
+      "exists a. Option[forall b. b -> a]"
+    )
+    // through an alias, a list, and an annotation on the body
+    parseProgram(
+      existsRootPrelude + """
+type E = exists a. Option[forall b. b -> a]
+f: Unit -> E = _ -> Some(_ -> 1)
+""",
+      "Unit -> E"
+    )
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. List[forall b. b -> a] = _ -> [_ -> 1, _ -> 2]
+""",
+      "Unit -> exists a. List[forall b. b -> a]"
+    )
+    parseProgram(
+      existsRootPrelude + """
+f: Unit -> exists a. Option[forall b. b -> a] = _ -> (Some(_ -> 1): exists a. Option[forall b. b -> a])
+""",
+      "Unit -> exists a. Option[forall b. b -> a]"
+    )
+    // each branch of a match chooses its own witness
+    parseProgram(
+      existsRootPrelude + """
+f: Int -> exists a. Option[forall b. b -> a] = x -> match x:
+  case 0: Some(_ -> 1)
+  case _: Some(_ -> "s")
+""",
+      "Int -> exists a. Option[forall b. b -> a]"
+    )
+    // opening a leaves P[?a], an alias of an existential, which is opened
+    // in turn
+    parseProgram(
+      existsRootPrelude + """
+type P[a] = exists c. Option[(a, c)]
+f: Unit -> exists a. P[a] = _ -> Some((1, "s"))
+""",
+      "Unit -> exists a. P[a]"
+    )
+    // the inner lambda's calls share a's witness, which can be a type
+    // unpacked once, outside them
+    parseProgram(
+      existsRootPrelude + """
+def inc(x: Int) -> Int: x.add(1)
+def mk(_: Int) -> exists c. (c, c -> Int): (1, inc)
+h: Unit -> exists a. (Int -> (a, a -> Int)) = _ -> (
+  (v, g) = mk(0)
+  _ -> (v, g))
+""",
+      "Unit -> exists a. (Int -> (a, a -> Int))"
+    )
+  }
+
+  // idpair's two functions have one type for each c
+  val idpairPrelude = existsRootPrelude + """
+idpair: forall c. (c -> c, c -> c) = (x -> x, x -> x)
+op: Option[forall c. (c -> c, c -> c)] = Some(idpair)
+"""
+
+  test("a witness chosen in check mode can't depend on a forall under it") {
+    // a's one witness would be b, so bad would turn "hello" into an Int
+    assertSkolemEscapes(idpairPrelude + """
+def inc(x: Int) -> Int: x.add(1)
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> op
+def bad(z: exists a. Option[forall b. (b -> a, a -> b)]) -> Int:
+  match z:
+    case Some(q):
+      (to_a, _) = q
+      (_, from_a) = q
+      inc(from_a(to_a("hello")))
+    case None: 0
+main = bad(f(Unit))
+""")
+    // an application, in a lambda body and not
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> Some(idpair)
+""")
+    assertSkolemEscapes(idpairPrelude + """
+g: exists a. Option[forall b. (b -> a, a -> b)] = Some(idpair)
+""")
+    assertSkolemEscapes(idpairPrelude + """
+g = (Some(idpair): exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    // a List
+    assertSkolemEscapes(idpairPrelude + """
+ol: List[forall c. (c -> c, c -> c)] = [idpair]
+f: Unit -> exists a. List[forall b. (b -> a, a -> b)] = _ -> ol
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. List[forall b. (b -> a, a -> b)] = _ -> [idpair]
+""")
+    // the annotation on the body
+    assertSkolemEscapes(idpairPrelude + """
+f = _ -> (op: exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> (op: exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> (Some(idpair): exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    // a function that returns op
+    assertSkolemEscapes(idpairPrelude + """
+def konst(x: t) -> (Int -> t): _ -> x
+f = (konst(op): Int -> exists a. Option[forall b. (b -> a, a -> b)])
+""")
+    // a value whose type has a forall at its root
+    assertSkolemEscapes(idpairPrelude + """
+x: forall c. Option[(c -> c, c -> c)] = Some((y -> y, y -> y))
+f: Unit -> exists a. Option[forall b. (b -> a, a -> b)] = _ -> x
+""")
+    assertSkolemEscapes(idpairPrelude + """
+x: forall c. Option[(c -> c, c -> c)] = Some((y -> y, y -> y))
+g: exists a. Option[forall b. (b -> a, a -> b)] = x
+""")
+    // through an alias, a nested lambda, and a match branch
+    assertSkolemEscapes(idpairPrelude + """
+type E = exists a. Option[forall b. (b -> a, a -> b)]
+f: Unit -> E = _ -> Some(idpair)
+""")
+    assertSkolemEscapes(idpairPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. (b -> a, a -> b)]) = _ -> (_ -> Some(idpair))
+""")
+    assertSkolemEscapes(idpairPrelude + """
+f: Int -> exists a. Option[forall b. (b -> a, a -> b)] = x -> match x:
+  case 0: Some(idpair)
+  case _: op
+""")
+    // the inner lambda's calls share a's witness, so it can't be the hidden
+    // type of a value each call unpacks: a caller could apply one call's
+    // function to another call's value
+    assertExistentialEscape(existsRootPrelude + """
+def inc(x: Int) -> Int: x.add(1)
+def len(_: String) -> Int: 0
+def mk(i: Int) -> exists c. (c, c -> Int):
+  (1, inc) if i.eq_Int(0) else ("s", len)
+h: Unit -> exists a. (Int -> (a, a -> Int)) = _ -> (i -> mk(i))
+""")
+  }
+
+  // hidden's witness for b is Box[r], so each r has its own hidden type
+  val isoPrelude = """#
+struct Box[a](v: a)
+struct Iso[r, b](to: r -> b, from: b -> r)
+def get(b: Box[a]) -> a:
+  match b:
+    case Box(v): v
+hidden: forall r. exists b. Iso[r, b] = Iso(Box, get)
+"""
+  // use2 needs one b for every r, so it can go from any c to any d
+  val use2Prelude = isoPrelude + """
+def use2(p: forall r. Iso[r, b], v: c) -> d:
+  Iso(m, _) = (p: Iso[c, b])
+  Iso(_, g) = (p: Iso[d, b])
+  g(m(v))
+"""
+
+  test("a hidden type under a forall is one per instantiation") {
+    // Each of these was accepted as coerce: forall c, d. c -> d, and
+    // coerce("s").add(1) failed at runtime with "expected integer". Checking
+    // hidden against forall r. Iso[r, ?b] unpacks hidden at the skolem for
+    // r, and ?b can't be that hidden type, which depends on the skolem.
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v: c) -> d: use2(hidden, v)
+""")
+    // the same without a function around it
+    assertNotPolymorphicEnough(use2Prelude + """
+main = use2(hidden, "s").add(1)
+""")
+    // with the type parameters given, or none of the types
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce[c, d](v: c) -> d: use2(hidden, v)
+""")
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v): use2(hidden, v)
+""")
+    // through a local name for hidden
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v: c) -> d:
+  h = hidden
+  use2(h, v)
+""")
+    // the annotation exists b. forall r. ... is read as
+    // forall r. exists b. ..., which this value's witness r has
+    assertNotPolymorphicEnough(use2Prelude + """
+hidden2: exists b. forall r. Iso[r, b] = Iso(x -> x, x -> x)
+main = use2(hidden2, "s").add(1)
+""")
+    // with the type of hidden spelled with an alias
+    assertNotPolymorphicEnough(use2Prelude + """
+type Hidden[r] = exists b. Iso[r, b]
+hiddenA: forall r. Hidden[r] = Iso(Box, get)
+main = use2(hiddenA, "s").add(1)
+""")
+    assertNotPolymorphicEnough(use2Prelude + """
+type HiddenAll = forall r. exists b. Iso[r, b]
+hiddenA: HiddenAll = Iso(Box, get)
+main = use2(hiddenA, "s").add(1)
+""")
+    // into a struct field that needs one b for every r
+    assertNotPolymorphicEnough(isoPrelude + """
+struct Wrap[b](p: forall r. Iso[r, b])
+w: exists b. Wrap[b] = Wrap(hidden)
+""")
+    // the same with the field checked against the existential meta itself
+    assertNotPolymorphicEnough(isoPrelude + """
+struct Wrap[b](p: forall r. Iso[r, b])
+w: exists b. Wrap[b] = (
+  h = hidden
+  Wrap(h))
+""")
+    // the witness of an exists over a forall can't be a hidden type of
+    // one instantiation of that forall
+    assertNotPolymorphicEnough(isoPrelude + """
+y: exists b. Box[forall r. Iso[r, b]] = (
+  h = hidden
+  Box(h))
+""")
+    // a constructor's own type parameter, from a value made at the skolem
+    assertNotPolymorphicEnough(use2Prelude + """
+enum Ex[r]:
+  Ex1[b](to: r -> b, from: b -> r)
+hiddenE: forall r. Ex[r] = Ex1(Box, get)
+def coerce(v: c) -> d:
+  use2(match hiddenE:
+    case Ex1(t, f): Iso(t, f), v)
+""")
+    // a pattern that only names the scrutinee binds it at hidden's own
+    // type, as `p = hidden` would, so each destructuring of p unpacks its
+    // own instantiation
+    parseProgramIllTyped(isoPrelude + """
+def coerce(v: c) -> d:
+  match hidden:
+    case p:
+      Iso(m, _) = p
+      Iso(_, g) = p
+      g(m(v))
+""")
+    // a constructor pattern can't move the forall into the field that has
+    // r once the hidden type is unpacked: p would be one Iso for every r
+    parseProgramIllTyped(isoPrelude + """
+x: forall r. exists b. (b -> Int, Iso[r, b]) = (_ -> 0, Iso(Box, get))
+def coerce(v: c) -> d:
+  match x:
+    case (_, p):
+      Iso(m, _) = p
+      Iso(_, g) = p
+      g(m(v))
+""")
+    parseProgramIllTyped(isoPrelude + """
+type HiddenAll = forall r. exists b. Iso[r, b]
+hiddenA: HiddenAll = Iso(Box, get)
+def coerce(v: c) -> d:
+  match hiddenA:
+    case p:
+      Iso(m, _) = p
+      Iso(_, g) = p
+      g(m(v))
+""")
+    parseProgramIllTyped(isoPrelude + """
+def coerce(v: c) -> d:
+  match hidden:
+    case _ if hidden matches q:
+      Iso(m, _) = q
+      Iso(_, g) = q
+      g(m(v))
+""")
+    // A field keeps the scrutinee's forall only if it mentions none of the
+    // hidden types, so each of these Isos takes the match's one
+    // instantiation, and use2 needs one for every r.
+    // through a data type parameter whose argument mentions b
+    assertNotPolymorphicEnough(use2Prelude + """
+struct W2[p, q](k: p -> Int, iso: q)
+x: forall r. exists b. W2[b, Iso[r, b]] = W2(_ -> 0, Iso(Box, get))
+def coerce(v: c) -> d:
+  match x:
+    case W2(_, p): use2(p, v)
+""")
+    // with r and b in two fields of one struct
+    assertNotPolymorphicEnough(use2Prelude + """
+struct S[b, r](to: r -> b, from: b -> r)
+x: forall r. exists b. S[b, r] = S(Box, get)
+def coerce(v: c) -> d:
+  match x:
+    case S(t, f): use2(Iso(t, f), v)
+""")
+    // through a constructor's own type parameter
+    assertNotPolymorphicEnough(use2Prelude + """
+enum E2[r, b]:
+  E21[c](iso: Iso[r, c], k: b)
+x: forall r. exists b. E2[r, b] = E21(Iso(Box, get), 1)
+def coerce(v: c) -> d:
+  match x:
+    case E21(p, _): use2(p, v)
+""")
+    // a field with no b, whose own existential depends on r
+    assertNotPolymorphicEnough(use2Prelude + """
+x: forall r. exists b. (b, exists c. Iso[r, c]) = (1, Iso(Box, get))
+def coerce(v: c) -> d:
+  match x:
+    case (_, Iso(t, f)): use2(Iso(t, f), v)
+""")
+    // the alternatives of a union pattern
+    assertNotPolymorphicEnough(use2Prelude + """
+enum U[b, r]:
+  UA(k: b -> Int, iso: Iso[r, b])
+  UB(k: b -> Int, iso: Iso[r, b])
+x: forall r. exists b. U[b, r] = UA(_ -> 0, Iso(Box, get))
+def coerce(v: c) -> d:
+  match x:
+    case UA(_, p) | UB(_, p): use2(p, v)
+""")
+    // a field of a field that mentions b
+    assertNotPolymorphicEnough(use2Prelude + """
+x: forall r. exists b. (b -> Int, (Int, Iso[r, b])) = (_ -> 0, (1, Iso(Box, get)))
+def coerce(v: c) -> d:
+  match x:
+    case (_, (_, p)): use2(p, v)
+""")
+    // a name for the whole scrutinee next to a branch that destructures it
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v: c, dflt: d) -> d:
+  match hidden:
+    case Iso(_, _) if False: dflt
+    case p: use2(p, v)
+""")
+    // a let that destructures is a match
+    assertNotPolymorphicEnough(use2Prelude + """
+x: forall r. exists b. (b -> Int, Iso[r, b]) = (_ -> 0, Iso(Box, get))
+def coerce(v: c) -> d:
+  (_, p) = x
+  use2(p, v)
+""")
+    // a name for the whole value has the scrutinee's own type, so matching
+    // it again unpacks a new instantiation
+    assertNotPolymorphicEnough(use2Prelude + """
+x: forall r. exists b. (b -> Int, Iso[r, b]) = (_ -> 0, Iso(Box, get))
+def coerce(v: c) -> d:
+  match x:
+    case (_, _) as whole:
+      match whole:
+        case (_, q): use2(q, v)
+""")
+    // a name for a value that only names its scrutinee has hidden's type
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v: c) -> d:
+  match hidden:
+    case p as q: use2(p, use2(q, v))
+""")
+    assertNotPolymorphicEnough(use2Prelude + """
+def coerce(v: c) -> d:
+  match hidden:
+    case Iso(_, _) as q: use2(q, v)
+""")
+  }
+
+  test("a hidden type under a forall can be used one instantiation at a time") {
+    // a hidden type that doesn't depend on the skolem can leave its scope
+    checkEnvExpr(
+      """#
+struct Pair[a, b](fst: a, snd: b)
+hidden2: exists b. (b, b -> Int) = (1, x -> x.add(1))
+def use(p: forall r. Pair[r -> r, (b, b -> Int)]) -> Int:
+  Pair(_, (x, f)) = p
+  f(x)
+main = use(Pair(x -> x, hidden2))
+"""
+    ) { (env, lets) =>
+      val term = lets.last._3
+      assertEquals(term.getType, Type.IntType)
+      assert(TypedExpr.existsIn(term) {
+        case TypedExpr.Let(_, TypedExpr.Global(_, Identifier.Name("hidden2"), _, _),
+              TypedExpr.Generic(TypedExpr.Quantification.Exists(_), body), RecursionKind.NonRecursive, _) => body.getType.sameAs(Type.IntType)
+        case _ => false
+      }, term.reprString)
+      val globals = lets.iterator.map { case (name, _, expr) =>
+        val ref: TypedExpr.Name[Declaration] =
+          TypedExpr.Global(testPackage, name, expr.getType, expr.tag)
+        ref -> expr.getType
+      }.toMap
+      val validated = TestUtils.validateTypes(term, globals, env)
+      assert(validated.isValid, validated.toString)
+    }
+    // a parameter that lets each r hide its own type
+    parseProgram(
+      isoPrelude + """
+def use3(p: forall r. exists b. Iso[r, b], v: c) -> c:
+  match (p: exists b. Iso[c, b]):
+    case Iso(m, g): g(m(v))
+def round(v: c) -> c: use3(hidden, v)
+""",
+      "forall c. c -> c"
+    )
+    // one instantiation at a time
+    parseProgram(
+      isoPrelude + """
+def use_int(p: Iso[Int, b], v: Int) -> Int:
+  match p:
+    case Iso(m, g): g(m(v))
+main = use_int(hidden, 2)
+""",
+      "Int"
+    )
+    parseProgram(
+      isoPrelude + """
+def poly(x: r) -> r:
+  match hidden:
+    case Iso(m, g): g(m(x))
+""",
+      "forall r. r -> r"
+    )
+    parseProgram(
+      isoPrelude + """
+def poly(x: r) -> r:
+  match hidden:
+    case p:
+      Iso(m, g) = p
+      g(m(x))
+""",
+      "forall r. r -> r"
+    )
+    // ordinary unpacking inside a polymorphic function
+    parseProgram(
+      """#
+def f(x: exists b. (b, b -> a)) -> a:
+  match x:
+    case (v, g): g(v)
+""",
+      "forall a. (exists b. (b, b -> a)) -> a"
+    )
+  }
+
+  // use3 takes a value that lets each r hide its own type
+  val use3Prelude = isoPrelude + """
+def use3(p: forall r. exists b. Iso[r, b], v: c) -> c:
+  match (p: exists b. Iso[c, b]):
+    case Iso(m, g): g(m(v))
+"""
+
+  test("a match that only names its scrutinee binds it at its own type") {
+    // also when another branch destructures it
+    parseProgram(
+      use3Prelude + """
+def f(i: Int) -> Int:
+  match hidden:
+    case Iso(_, _) if i.eq_Int(0): 0
+    case p: use3(p, 1)
+main = f(1)
+""",
+      "Int"
+    )
+    // like `p = hidden`, so this checks as use3(hidden, 1) does
+    parseProgram(
+      use3Prelude + """
+main = match hidden:
+  case p: use3(p, 1)
+""",
+      "Int"
+    )
+    parseProgram(
+      use3Prelude + """
+main = match hidden:
+  case (p: forall r. exists b. Iso[r, b]): use3(p, 1)
+""",
+      "Int"
+    )
+    parseProgram(
+      use3Prelude + """
+main = match hidden:
+  case p as q: (use3(p, 1), use3(q, "s"))
+""",
+      "(Int, String)"
+    )
+    // a union of such patterns
+    parseProgram(
+      use3Prelude + """
+main = match hidden:
+  case p | p: use3(p, 1)
+""",
+      "Int"
+    )
+    parseProgram(
+      use3Prelude + """
+def f(i: Int) -> Int:
+  match i:
+    case 1 if hidden matches q: use3(q, 2)
+    case _: 0
+main = f(1)
+""",
+      "Int"
+    )
+  }
+
+  test("a field that mentions no hidden type keeps the scrutinee's forall") {
+    // v and f share the one instantiation, id is the same value at every r
+    parseProgram(
+      """#
+x: forall r. exists b. (b, b -> Int, r -> r) = (41, n -> n.add(1), z -> z)
+main = match x:
+  case (v, f, id): (id(f(v)), id("s"))
+""",
+      "(Int, String)"
+    )
+    // through a struct's own type arguments, and with r in two fields
+    parseProgram(
+      """#
+struct T[b, r](v: b, f: b -> Int, id: r -> r, rs: List[r])
+x: forall r. exists b. T[b, r] = T(41, n -> n.add(1), z -> z, [])
+main = match x:
+  case T(v, f, id, rs): (id(f(v)), id("s"), (rs: List[Int]), (rs: List[String]))
+""",
+      "(Int, String, List[Int], List[String])"
+    )
+    // a name for the whole value gets the scrutinee's own type
+    parseProgram(
+      """#
+x: forall r. exists b. (b, b -> Int, r -> r) = (41, n -> n.add(1), z -> z)
+def run(t: exists b. (b, b -> Int, Int -> Int)) -> Int:
+  match t:
+    case (w, g, _): g(w)
+main = match x:
+  case (v, f, id) as whole: (id(f(v)), id("s"), run(whole))
+""",
+      "(Int, String, Int)"
+    )
+    // a field of a field
+    parseProgram(
+      """#
+x: forall r. exists b. (b, (b -> Int, r -> r)) = (41, (n -> n.add(1), z -> z))
+main = match x:
+  case (v, (f, id)): (id(f(v)), id("s"))
+""",
+      "(Int, String)"
+    )
+    // in a guard
+    parseProgram(
+      """#
+x: forall r. exists b. (b, b -> Int, r -> r) = (41, n -> n.add(1), z -> z)
+def g(i: Int) -> (Int, String):
+  match i:
+    case 1 if x matches (v, f, id): (id(f(v)), id("s"))
+    case _: (0, "")
+main = g(1)
+""",
+      "(Int, String)"
+    )
+  }
+
+  test("inferred annotations carry nested subtype judgments") {
+    checkEnvExpr(
+      """external source: List[(exists a. a) -> Int]
+        |
+        |result: List[Int -> Int] = source
+        |""".stripMargin
+    ) { (env, lets) =>
+      lets.last._3 match {
+        case TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence.Proved(proof)) =>
+          assertEquals(proof.validate(env, term.getType, tpe, Map.empty), Right(()))
+        case other =>
+          fail(s"expected a certified annotation, got ${other.reprString}")
+      }
+    }
+  }
+
+  test("updating a generic record keeps type binders on its copied fields") {
+    parseProgram(
+      """struct Step[a](title: String, payload: Option[a] = None)
+        |base = Step { title: "base" }
+        |result = Step { title: "changed", ..base }
+        |""".stripMargin,
+      "Step[forall a. a]"
+    )
+  }
+
+  test("constructor patterns check aliases at the root and below an existential") {
+    List("(Int, Int -> Int)", "exists a. (a, a -> Int)").foreach { target =>
+      parseProgram(
+        s"""type P = $target
+           |(p: P) = (1, x -> x)
+           |main = match p:
+           |  case (v, f): f(v)
+           |""".stripMargin, "Int"
+      )
+    }
+    parseProgram(
+      """struct Box[a](v: a)
+        |struct Iso[r, b](to: r -> b, from: b -> r)
+        |def get(b: Box[a]) -> a:
+        |  match b:
+        |    case Box(v): v
+        |type G[a] = forall b. exists c. (a, a -> Int, Iso[b, c])
+        |(x: exists a. G[a]) = (41, n -> n.add(1), Iso(Box, get))
+        |main = match x:
+        |  case (n, f, _): f(n)
+        |""".stripMargin, "Int"
+    )
+  }
+
+  test("a let shares its existential witness across separate uses") {
+    val prelude = """external pair: exists a. (a, a -> Int)
+        |external def fst[a, b](p: (a, b)) -> a
+        |external def snd[a, b](p: (a, b)) -> b
+        |""".stripMargin
+    parseProgram(prelude + """result = (
+        |  p = pair
+        |  snd(p)(fst(p)))
+        |""".stripMargin, "Int")
+    parseProgram(prelude + """result = (
+        |  p = pair
+        |  p)
+        |""".stripMargin, "exists a. (a, a -> Int)")
+    parseProgram(prelude + """external def consume[t](p: (t, t -> Int)) -> Int
+        |result = consume((
+        |  p = pair
+        |  p))
+        |""".stripMargin, "Int")
+    parseProgramIllTyped(prelude + """external other: exists a. (a, a -> Int)
+        |result = (
+        |  p = pair
+        |  q = other
+        |  snd(p)(fst(q)))
+        |""".stripMargin)
+  }
+
+  test("two opened arguments scope their consumer with distinct generic and let binders") {
+    checkEnvExpr(
+      """external left: exists a. (a, a -> Int)
+        |external right: exists a. (a, a -> Int)
+        |external def use[a, b](x: (a, a -> Int), y: (b, b -> Int)) -> Int
+        |result = use(left, right)
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      val binders = List.newBuilder[Type.Var.Bound]
+      term.traverseUp[cats.Id] { node =>
+        node match {
+          case TypedExpr.Let(_, _, TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
+                RecursionKind.NonRecursive, _) =>
+            binders ++= vars.toList.map(_._1)
+          case _ => ()
+        }
+        node
+      }: Unit
+      val opened = binders.result()
+      assertEquals(opened.length, 2, term.reprString)
+      assertEquals(opened.distinct.length, 2)
+      assertEquals(term.getType, Type.IntType)
+      val validated = TestUtils.validateTypes(term, Map.empty, env)
+      assert(validated.isValid, validated.toString)
+      val normalized = TypedExprNormalization.normalize(term).getOrElse(term)
+      val checked = TestUtils.validateTypes(normalized, Map.empty, env)
+      assert(checked.isValid, checked.toString)
+    }
+  }
+
+  test("opening a later operand keeps strict computations in order") {
+    checkEnvExpr(
+      """external def first(i: Int) -> Int
+        |external def make(i: Int) -> exists a. (a, a -> Int)
+        |external def use[t](i: Int, p: (t, t -> Int)) -> Int
+        |result = use(first(1), make(2))
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      def producers(expr: TypedExpr[Declaration]): List[String] = expr match {
+        case TypedExpr.Let(_, rhs, body, RecursionKind.NonRecursive, _) =>
+          val name = List("first", "make").filter { n =>
+            TypedExpr.existsIn(rhs) {
+              case TypedExpr.Global(_, Identifier.Name(fn), _, _) => n == fn
+              case _ => false
+            }
+          }
+          name ::: producers(body)
+        case TypedExpr.Generic(_, body) => producers(body)
+        case _ => Nil
+      }
+      val normalized = TypedExprNormalization.normalize(term).getOrElse(term)
+      List(term, normalized).foreach { tree =>
+        assertEquals(producers(tree), List("first", "make"), tree.reprString)
+        val checked = TestUtils.validateTypes(tree, Map.empty, env)
+        assert(checked.isValid, checked.toString)
+      }
+    }
+  }
+
+  test("an annotation can open a quantified value and repack the witness") {
+    checkEnvExpr(
+      """external value: exists a. (a, a -> Int)
+        |external def consume(x: exists b. (b, b -> exists c. c)) -> Int
+        |
+        |result = consume(value)
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      term match {
+        case TypedExpr.App(
+              _,
+              NonEmptyList(TypedExpr.Annotation(
+                inner,
+                target,
+                TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsLeft(_, _))
+              ), Nil),
+              _,
+              _
+            ) =>
+          assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
+        case other =>
+          fail(s"expected a scoped opening proof, got ${other.reprString}")
+      }
+    }
+  }
+
+  test("a pack keeps a single witness outside a nested forall") {
+    checkEnvExpr(
+      """enum Box: Hide(value: a)
+        |
+        |packed: exists a. Box[forall b. b -> a] = Hide(_ -> 1)
+        |""".stripMargin
+    ) { (env, lets) =>
+      lets.last._3 match {
+        case TypedExpr.Annotation(
+              inner,
+              target,
+              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+            ) =>
+          assertEquals(ws, NonEmptyList.one(Type.IntType: Type))
+          assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
+        case other =>
+          fail(s"expected a uniform witness, got ${other.reprString}")
+      }
+    }
+  }
+
+  test("inferred annotations retain the subtype proofs for separate branch witnesses") {
+    checkEnvExpr(
+      """enum Flag: Yes, No
+        |
+        |def pack(flag: Flag) -> exists a. a:
+        |  match flag:
+        |    case Yes: 1
+        |    case No: "s"
+        |""".stripMargin
+    ) { (env, lets) =>
+      val term = lets.last._3
+      val witnesses = List.newBuilder[Type]
+      term.traverseUp[cats.Id] { node =>
+        node match {
+          case TypedExpr.Annotation(
+                _,
+                _,
+                TypedExpr.SubtypeEvidence.Proved(SubtypeProof.Derivation.ExistsRight(ws, _))
+              ) =>
+            witnesses ++= ws.toList.filter(t => Type.freeTyVars(t :: Nil).isEmpty)
+          case _ => ()
+        }
+        node
+      }: Unit
+      assertEquals(witnesses.result().toSet, Set(Type.IntType: Type, Type.StrType: Type), term.reprString)
+      val validation = TestUtils.validateTypes(term, Map.empty, env)
+      assert(validation.isValid, validation.toString)
+    }
+  }
+
+  test("separately packed match branches preserve the result alias") {
+    parseProgram(
+      """#
+enum Flag: Yes, No
+type Hidden = exists a. a
+
+def pack(flag: Flag) -> Hidden:
+  match flag:
+    case Yes: 1
+    case No: "s"
+""",
+      "Flag -> Hidden"
+    )
   }
 
   test("match branches can each pack their own witness") {
@@ -2549,8 +3752,8 @@ x: Inv[exists a. a] = Inv(any)
       """#
 struct Inv[a: *](item: a)
 
-def f(x):
-  inv = Inv(x)
+def f(x: exists a. a):
+  (inv: Inv[exists a. a]) = Inv(x)
   (invE1: Inv[exists a. a]) = inv
   (invE2: Inv[exists b. b]) = inv
   _ = invE1
@@ -2560,6 +3763,71 @@ def f(x):
 main = f
 """,
       "(exists a. a) -> Int"
+    )
+  }
+
+  test("an unannotated parameter is never inferred to have an existential type") {
+    // inv: Inv[t] for the type t of x, and Inv is invariant, so checking inv
+    // against Inv[exists a. a] would have to solve t to exists a. a. A meta
+    // is only solved to a tau, which has no quantifier, so this is rejected,
+    // as it is with a forall in place of the exists.
+    assertTypeErrorsOnly(
+      """#
+struct Inv[a: *](item: a)
+
+def f(x):
+  inv = Inv(x)
+  (invE: Inv[exists a. a]) = inv
+  _ = invE
+  0
+
+main = f
+"""
+    )
+    assertTypeErrorsOnly(
+      """#
+struct Inv[a: *](item: a)
+
+def f(x):
+  inv = Inv(x)
+  (invE: Inv[forall a. a -> a]) = inv
+  _ = invE
+  0
+
+main = f
+"""
+    )
+
+    // The binds of a union pattern are unified, so x: b in L and
+    // x: exists a. a in R would have to solve b to exists a. a.
+    assertTypeErrorsOnly(
+      """#
+enum E[b]: L(x: b), R(x: exists a. a)
+def f(v):
+  match v:
+    case L(x) | R(x): x
+main = f
+"""
+    )
+    assertTypeErrorsOnly(
+      """#
+enum E[b]: L(x: b), R(x: forall a. a -> a)
+def f(v):
+  match v:
+    case L(x) | R(x): x
+main = f
+"""
+    )
+    // with the parameter's type written out, the binds agree
+    parseProgram(
+      """#
+enum E[b]: L(x: b), R(x: exists a. a)
+def f(v: E[exists a. a]) -> exists a. a:
+  match v:
+    case L(x) | R(x): x
+main = f
+""",
+      "E[exists a. a] -> exists a. a"
     )
   }
 
@@ -3121,6 +4389,97 @@ def pass_thru(f: Prog[exists a. a, Foo, Foo]) -> Prog[exists a. a, Foo, Foo]:
     val res = infer.runFully(Map.empty, Map.empty, Type.builtInKinds)
     val intTau: Type.Tau = Type.Tau.tauConst(Type.Const.predef("Int"))
     assertEquals(res, Right(Some(intTau)))
+  }
+
+  // Unifying an unsolved meta with a solved one where exactly one of them
+  // is existential points the ordinary one at the existential one, so the
+  // ordinary one's terms are seen to have the existential's type. A meta is
+  // solved and then met again within one unification under an invariant
+  // type constructor, which unifies its argument whole.
+  private def metaAt(
+      id: Long,
+      existential: Boolean,
+      solution: Option[Type.Tau]
+  ): Infer[(Type.Meta, Ref[Option[Type.Tau]])] =
+    Infer.lift(RefSpace.newRef[Option[Type.Tau]](solution)).map { ref =>
+      (Type.Meta(Kind.Type, id, existential, level = 0, ref), ref)
+    }
+
+  private val invariantBox: Type.Const.Defined =
+    Type.Const.Defined(testPackage, TypeName(Identifier.Constructor("Box")))
+  private val invariantBoxKinds = Type.builtInKinds.updated(invariantBox, Kind(Kind.Type.in))
+  // Box[(x, y)] for the invariant Box, whose kinds are the only ones the
+  // checks below see besides the built in ones
+  private def boxOfPair(x: Type, y: Type): Type =
+    Type.TyApply(Type.TyConst(invariantBox), Type.Tuple(List(x, y)))
+  private val intTau: Type.Tau = Type.Tau.tauConst(Type.Const.predef("Int"))
+
+  test("an unsolved ordinary meta points at a solved existential meta") {
+    val infer =
+      for {
+        (ex, exRef) <- metaAt(30000L, existential = true, None)
+        (ord, ordRef) <- metaAt(30001L, existential = false, None)
+        // ex is solved to Int first, then ord meets ex
+        _ <- Infer.substitutionCheck(
+          boxOfPair(Type.IntType, Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord))),
+          boxOfPair(Type.TyMeta(ex), Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ex))),
+          emptyRegion,
+          emptyRegion
+        )
+        exSolution <- Infer.lift(exRef.get)
+        ordSolution <- Infer.lift(ordRef.get)
+      } yield (ex, exSolution, ordSolution)
+    infer.runFully(Map.empty, Map.empty, invariantBoxKinds) match {
+      case Right((ex, exSolution, ordSolution)) =>
+        assertEquals(exSolution, Some(intTau))
+        assertEquals(ordSolution, Some(Type.Tau.tauMeta(ex)))
+      case Left(err) => fail(s"expected the types to unify, got $err")
+    }
+  }
+
+  // Pointing the ordinary meta at the existential one gives it the
+  // existential's solution, which here mentions the ordinary meta: a cycle
+  // that zonking would follow forever.
+  test("an ordinary meta is not pointed at an existential meta solved to a type of it") {
+    val infer =
+      for {
+        (ex, _) <- metaAt(30010L, existential = true, None)
+        (ord, _) <- metaAt(30011L, existential = false, None)
+        // ex is solved to Box[ord] first, then ord meets ex
+        _ <- Infer.substitutionCheck(
+          boxOfPair(Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord)), Type.TyMeta(ord)),
+          boxOfPair(Type.TyMeta(ex), Type.TyMeta(ex)),
+          emptyRegion,
+          emptyRegion
+        )
+      } yield ()
+    infer.runFully(Map.empty, Map.empty, invariantBoxKinds) match {
+      case Left(Infer.Error.UnexpectedMeta(_, _, _, _)) => ()
+      case other                                       => fail(s"expected UnexpectedMeta, got $other")
+    }
+  }
+
+  test("an unsolved existential meta takes a solved ordinary meta's solution") {
+    val infer =
+      for {
+        (ex, exRef) <- metaAt(30020L, existential = true, None)
+        (ord, ordRef) <- metaAt(30021L, existential = false, None)
+        // ord is solved to Int first, then ex meets ord
+        _ <- Infer.substitutionCheck(
+          boxOfPair(Type.TyMeta(ord), Type.TyMeta(ex)),
+          boxOfPair(Type.IntType, Type.TyMeta(ord)),
+          emptyRegion,
+          emptyRegion
+        )
+        exSolution <- Infer.lift(exRef.get)
+        ordSolution <- Infer.lift(ordRef.get)
+      } yield (ex, exSolution, ordSolution)
+    infer.runFully(Map.empty, Map.empty, invariantBoxKinds) match {
+      case Right((ex, exSolution, ordSolution)) =>
+        assertEquals(exSolution, Some(intTau))
+        assertEquals(ordSolution, Some(Type.Tau.tauMeta(ex)))
+      case Left(err) => fail(s"expected the types to unify, got $err")
+    }
   }
 
   test("unifyRho guard rejects meta with non-tau rho (via invariant type)") {
@@ -3757,6 +5116,465 @@ main = [p]
     )
   }
 
+  test(
+    "a meta is never solved to a type that names an alias of a quantified type"
+  ) {
+    // Inv's parameter is invariant, so checking ip against Inv[t] unifies t
+    // with Int -> Poly. That is a tau as written, but Poly is an alias of a
+    // forall, so a meta can't hold it, as it can't hold
+    // Int -> (forall a. a -> a) (see Infer.Env.isTauThroughAliases). An alias
+    // of an exists is the same. get_same(1) is not a name, so no quick look
+    // guesses t, and each application is rejected whichever way its type is
+    // spelled. Before #2571, the alias spellings solved t to Int -> Poly and
+    // Int -> Hidden.
+    val prelude = """#
+type Poly = forall a. a -> a
+type Hidden = exists a. (a, a -> Int)
+type F = Int -> Int
+type Const[a] = Int
+struct Inv[a](get: a, put: a -> Int)
+def use(i: Inv[t], g: t) -> t:
+  match i:
+    case Inv(_, _): g
+def same(i: Inv[t], _: Inv[t]) -> t:
+  match i:
+    case Inv(g, _): g
+def get_same(_: Int) -> ((Inv[t], Inv[t]) -> t): same
+def pack(i: Inv[a]) -> exists b. Inv[b]: i
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ipw: Inv[Int -> (forall a. a -> a)]) = Inv(p2, _ -> 0)
+(ih: Inv[Int -> Hidden]) = Inv(_ -> (1, x -> x), _ -> 0)
+(ihw: Inv[Int -> (exists a. (a, a -> Int))]) = Inv(_ -> (1, x -> x), _ -> 0)
+(iF: Inv[List[F]]) = Inv([x -> x], _ -> 0)
+(ic: Inv[List[Const[Poly]]]) = Inv([1], _ -> 0)
+(icw: Inv[List[Const[forall a. a -> a]]]) = Inv([1], _ -> 0)
+(icc: Inv[Const[Poly]]) = Inv(1, _ -> 0)
+(ich: Inv[Const[Hidden]]) = Inv(1, _ -> 0)
+def three(_: Inv[t], _: Int -> Int) -> Inv[List[t]]: Inv([], _ -> 0)
+def apply_it(f: Int -> r) -> r: f(0)
+"""
+    // Const[Poly] is Int, since Const drops its argument, but the check
+    // looks at every argument and expands no alias, so it is rejected, as
+    // Const[forall a. a -> a] is. Before #2571, Const[Poly] was a meta's
+    // solution.
+    //
+    // Annotating get_same(1) with its type lets each of these read t off the
+    // arguments' types, as for a name (see Infer.applyViaInst and
+    // Infer.quickLookApply), and no meta holds it.
+    val annotatedHead = "(get_same(1): forall t. (Inv[t], Inv[t]) -> t)"
+    List(
+      "ip" -> "Int -> Poly",
+      "ipw" -> "Int -> (forall a. a -> a)",
+      "ih" -> "Int -> Hidden",
+      "ihw" -> "Int -> (exists a. (a, a -> Int))",
+      "ic" -> "List[Const[Poly]]",
+      "icw" -> "List[Const[forall a. a -> a]]"
+    ).foreach { case (i, tpe) =>
+      assertTypeErrorsOnly(prelude + s"main = get_same(1)($i, $i)\n")
+      parseProgram(prelude + s"main = $annotatedHead($i, $i)\n", tpe)
+    }
+
+    // An alias of a tau can be a meta's solution, which keeps the alias's
+    // spelling.
+    parseProgram(prelude + "main = get_same(1)(iF, iF)\n", "List[F]")
+
+    // A quick look guesses t := Int -> Poly from ip, as it does for the type
+    // written out, and checks each argument against the guess, which
+    // skolemizes Poly. With ic, the arguments' types match the parameter
+    // types exactly, so applyViaInst gives t := List[Const[Poly]].
+    parseProgram(prelude + "main = same(ip, ip)\n", "Int -> Poly")
+    parseProgram(prelude + "main = same(ic, ic)\n", "List[Const[Poly]]")
+    parseProgram(prelude + "main = use(ip, p2)\n", "Int -> Poly")
+    parseProgram(prelude + "main = use(ip, _ -> y -> y)\n", "Int -> Poly")
+
+    // A quick look commits to a guess no meta can hold, and Const[Poly]
+    // names Poly though it is Int (see Infer.Env.metaCanHold). So
+    // ic guesses t := List[Const[Poly]], and [1] checks against it.
+    // applyViaInst can't take this, since a list literal is not simple.
+    // With icc, the alias at the guess's head expands to Int, which a meta
+    // can hold, so the general path solves t := Int, as before.
+    parseProgram(prelude + "main = use(ic, [1])\n", "List[Const[Poly]]")
+    parseProgram(prelude + "main = use(icc, (x -> x)(1))\n", "Int")
+
+    // Const[Hidden] names an exists only in the argument Const drops, so it
+    // is Int too, which has none, and it is left to the general path, as
+    // before. Committing t := Const[Hidden] would make x an
+    // Inv[List[Const[Hidden]]], which no meta can hold, so apply_it would
+    // reject the lambda.
+    parseProgram(
+      prelude + "x = three(ich, z -> z)\nmain = apply_it(_ -> x)\n",
+      "Inv[List[Int]]"
+    )
+
+    // too monomorphic for Int -> Poly, so these are type errors
+    assertTypeErrorsOnly(
+      prelude + "(h: Int -> Int -> Int) = _ -> y -> y\nmain = use(ip, h)\n"
+    )
+    assertTypeErrorsOnly(prelude + "main = use(ip, _ -> y -> y.add(1))\n")
+
+    // A list literal's quick look guesses its item type from ip, and packing
+    // into an existential reads its witness off ip's type, as for the type
+    // written out (see "an item of a list literal can give it a polytype"
+    // and "a term packs into an existential whose witness no meta can
+    // hold"). Before #2571, the types written out were rejected.
+    List("ip" -> "Int -> Poly", "ipw" -> "Int -> (forall a. a -> a)").foreach {
+      case (i, tpe) =>
+        parseProgram(prelude + s"main = [$i]\n", s"List[Inv[$tpe]]")
+        parseProgram(
+          prelude + s"(main: List[Inv[Int -> Poly]]) = [$i]\n",
+          "List[Inv[Int -> Poly]]"
+        )
+        parseProgram(
+          prelude + s"(main: exists a. Inv[a]) = $i\n",
+          "exists a. Inv[a]"
+        )
+        parseProgram(
+          prelude + s"(main: exists a. Inv[a]) = pack($i)\n",
+          "exists a. Inv[a]"
+        )
+    }
+  }
+
+  test("a term packs into an existential whose witness no meta can hold") {
+    // Checking a term against an existential makes a meta for each of its
+    // variables, and the term's type solves them to its witnesses. A meta
+    // can't hold Int -> Poly, so a witness no meta can hold is read off the
+    // term's type first (see Infer.quickLookWitnesses).
+    val prelude = """#
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+struct BoxE(i: exists a. Inv[a])
+def cons(h: t, tl: List[t]) -> List[t]: [h, *tl]
+def pack(i: Inv[a]) -> exists b. Inv[b]: i
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ies: List[exists x. Inv[x]]) = []
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+"""
+    List(
+      "(main: exists a. Inv[a]) = ip" -> "exists a. Inv[a]",
+      "(main: exists a. a) = ip" -> "exists a. a",
+      "main = BoxE(ip)" -> "BoxE",
+      // a quick look guesses t := exists x. Inv[x] from ies, and checks ip
+      // against it
+      "main = cons(ip, ies)" -> "List[exists x. Inv[x]]",
+      // the witness can come from the type a quick look gives an
+      // application, here a list literal
+      "(main: exists a. List[Inv[a]]) = [ip]" -> "exists a. List[Inv[a]]",
+      // or an annotation, where a quick look can't type a tuple of p2,
+      // which gives no guess, and ip
+      "(main: exists a. (a, Inv[a])) = ((p2, ip): (Int -> Poly, Inv[Int -> Poly]))" ->
+        "exists a. (a, Inv[a])",
+      // pack reads its type parameter off ie's type
+      "(main: exists a. Inv[a]) = pack(ie)" -> "exists a. Inv[a]"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(prelude + stmt + "\n", tpe)
+    }
+
+    List(
+      // the term is checked against the witness: ip is no Inv of a pair
+      "(main: exists a. Inv[(a, a)]) = ip",
+      // see the annotated tuple above
+      "(main: exists a. (a, Inv[a])) = (p2, ip)",
+      // A witness with an exists is left to the metas, which can't hold
+      // one, since a guess with one can be too big. pack, above, packs ie.
+      "(main: exists a. Inv[a]) = ie"
+    ).foreach { stmt =>
+      assertTypeErrorsOnly(prelude + stmt + "\n")
+    }
+  }
+
+  test("an item of a list literal can give it a polytype") {
+    // A list literal is a nest of NonEmptyList applications, whose item
+    // parameter is a bare type parameter. The general path solves it as a
+    // meta. ip's type has Int -> Poly under Inv's invariant type argument,
+    // so no type a meta can hold is a supertype of it, and the general path
+    // fails. A quick look guesses the item type from it instead (see
+    // Infer.quickLookPlan). Before #2571, [ip] was a List[Inv[Int -> Poly]]
+    // and [ipw] was rejected.
+    val prelude = """#
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+struct Tag[a](item: a, f: Int -> Int)
+def head_or(xs: List[t], d: t) -> t:
+  match xs:
+    case [h, *_]: h
+    case []: d
+def g(f: t -> Int, x: t) -> Inv[t]: Inv(x, f)
+def h(f: Poly -> Int) -> Int: f(x -> x)
+def y(f: Int -> Int) -> Int: f(0)
+(p2: Int -> Poly) = _ -> x -> x
+(ip: Inv[Int -> Poly]) = Inv(p2, _ -> 0)
+(ipw: Inv[Int -> (forall a. a -> a)]) = Inv(p2, _ -> 0)
+(ips: List[Inv[Int -> Poly]]) = [ip]
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+(x: (Inv[Int -> Poly], Poly)) = (ip, z -> z)
+(pi: forall b. Inv[b -> Poly]) = Inv(_ -> z -> z, _ -> 0)
+"""
+    val ipT = "Inv[Int -> Poly]"
+    val ieT = "Inv[exists a. (a, a -> Int)]"
+    List(
+      "[ip]" -> s"List[$ipT]",
+      "[ip, ip]" -> s"List[$ipT]",
+      // The guesses agree up to aliases. The one from the tail comes first,
+      // since the tail's parameter type, List[a], is not a bare type
+      // parameter, so the last item's spelling is the list's.
+      "[ip, ipw]" -> "List[Inv[Int -> (forall a. a -> a)]]",
+      "[ipw, ip]" -> s"List[$ipT]",
+      "[*ips, ip]" -> s"List[$ipT]",
+      // any bare type parameter, as a struct's or a tuple's, where an
+      // argument is a lambda, so applyViaInst can't take it
+      "Tag(ip, x -> x)" -> s"Tag[$ipT]",
+      "(ip, x -> x)" -> s"forall a. ($ipT, a -> a)",
+      // nor does the general path unpack an exists under an invariant type
+      // argument
+      "[ie]" -> s"List[$ieT]",
+      // a lower bound from a place under a type constructor is a guess for
+      // the same reason: Inv(p2, _ -> 0) is not simple, so applyViaInst
+      // can't take this
+      "head_or(ips, Inv(p2, _ -> 0))" -> ipT,
+      // Int -> Poly is a polytype only at a covariant place, which the
+      // general path instantiates, so there is no guess
+      "[p2]" -> "forall a. List[Int -> a -> a]",
+      // An application's type is not a guess: the type a quick look gives
+      // g(h, y) is Inv[Poly -> Int], with t := Poly -> Int from h, but the
+      // general path finds Inv[(Int -> Int) -> Int], as it did before bare
+      // type parameters gave guesses.
+      "[g(h, y)]" -> "List[Inv[(Int -> Int) -> Int]]",
+      // so an application of a polytype needs an annotation
+      s"[([ip]: List[$ipT])]" -> s"List[List[$ipT]]",
+      // as does an item with a quantifier outside an invariant place, which
+      // the check of each item would skolemize again (see
+      // Infer.Env.polytypeOnlyAtInvariantPlaces)
+      s"([x]: List[($ipT, Poly)])" -> s"List[($ipT, Poly)]",
+      "([pi]: List[forall b. Inv[b -> Poly]])" ->
+        "List[forall b. Inv[b -> Poly]]"
+    ).foreach { case (main, tpe) =>
+      parseProgram(prelude + s"main = $main\n", tpe)
+    }
+
+    // Annotated, it checks too. The general path's typed tree for this
+    // fails TypeValidator, as it did before bare type parameters gave
+    // guesses, so this only checks inference.
+    checkEnvExpr(
+      prelude + "(main: List[Inv[(Int -> Int) -> Int]]) = [g(h, y)]\n"
+    )((_, lets) => assert(lets.nonEmpty))
+
+    List(
+      // p2 is checked against the guess, Inv[Int -> Poly]
+      "[ip, p2]",
+      // see the annotated lists above
+      "[[ip]]",
+      "[x]",
+      "[pi]"
+    ).foreach { main =>
+      assertTypeErrorsOnly(prelude + s"main = $main\n")
+    }
+
+    // The check of each item's application fails at "s". Below the first,
+    // each is left to checkApplyDom, which makes the quick look's guess, so
+    // none falls back and checks the items after it again (see
+    // Infer.quickLookOrElse, and LongListLiteralTest for 10,000 items).
+    val items = List.fill(200)("ip").mkString(", ")
+    assertTypeErrorsOnly(prelude + s"main = [$items, \"s\"]\n")
+  }
+
+  test(
+    "a meta of a higher kind is never solved to a quantified type lambda"
+  ) {
+    // Wrap, given no argument, has kind * -> * and is the type lambda
+    // λa. forall b. b -> a, so a meta of that kind can't hold it (see
+    // Infer.Env.isTauThroughAliases). K[Poly0] is λb. b, but it names
+    // Poly0, so it can't either, as for Const[Poly] at kind *.
+    val prelude = """#
+type Wrap[a] = forall b. b -> a
+type K[a, b] = b
+type Const[a] = Int
+type Poly0 = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+struct InvF[f: * -> *](get: f[Int], put: f[Int] -> Int)
+struct CoF[f](get: f[Int])
+def sameF[f: * -> *](i: InvF[f], _: InvF[f]) -> f[Int]:
+  match i:
+    case InvF(g, _): g
+def get_sameF[f: * -> *](_: Int) -> ((InvF[f], InvF[f]) -> f[Int]): sameF
+def useF[f: * -> *](i: InvF[f], g: f[Int]) -> f[Int]:
+  match i:
+    case InvF(_, _): g
+external def mk[g: * -> *](i: InvF[g], f: Int -> Int) -> Inv[g[Poly0]]
+(iw: InvF[Wrap]) = InvF(_ -> 1, _ -> 0)
+(ik: InvF[K[Poly0]]) = InvF(1, _ -> 0)
+(ic: InvF[Const]) = InvF(1, _ -> 0)
+(cw: CoF[Wrap]) = CoF(_ -> 1)
+"""
+    // Through unifyRho, where an invariant type argument is unified. As at
+    // kind *, naming sameF, or annotating get_sameF(1) with its type, lets
+    // applyViaInst read f off the arguments' types instead.
+    val annotatedHead =
+      "(get_sameF(1): forall f: * -> *. (InvF[f], InvF[f]) -> f[Int])"
+    List("iw" -> "forall a. a -> Int", "ik" -> "K[Poly0, Int]").foreach {
+      case (i, tpe) =>
+        assertTypeErrorsOnly(prelude + s"main = get_sameF(1)($i, $i)\n")
+        parseProgram(prelude + s"main = sameF($i, $i)\n", tpe)
+        parseProgram(prelude + s"main = $annotatedHead($i, $i)\n", tpe)
+    }
+
+    // A lambda is not simple, so applyViaInst can't take this, and a quick
+    // look reads f := Wrap off iw's type. No meta can hold Wrap, so the
+    // quick look commits to it and checks the lambda against Wrap[Int].
+    parseProgram(prelude + "main = useF(iw, _ -> 1)\n", "forall a. a -> Int")
+
+    // mk(ic, x -> x) is an Inv[?g[Poly0]], with ?g solved to Const from ic.
+    // ?g[Poly0] names Poly0, so it is no meta's solution, though it is Int.
+    // Before #2571, the list was a List[Inv[Const[Poly0]]], and annotated
+    // with that type, it checks.
+    assertTypeErrorsOnly(prelude + "main = [mk(ic, x -> x)]\n")
+    parseProgram(
+      prelude + "(main: List[Inv[Const[Poly0]]]) = [mk(ic, x -> x)]\n",
+      "List[Inv[Const[Poly0]]]"
+    )
+
+    // through unifyTau: CoF's kind is inferred as +(* -> *) -> *, so CoF is
+    // covariant in f, and subsCheckRho2 compares Wrap, a leaf, with the
+    // list's element meta there. (CoF[f: +* -> *] would be invariant in f,
+    // a constructor of covariant kind, and go through unifyRho instead.)
+    assertTypeErrorsOnly(prelude + "main = [cw]\n")
+    parseProgram(
+      prelude + "(main: List[CoF[Wrap]]) = [cw]\n",
+      "List[CoF[Wrap]]"
+    )
+  }
+
+  test("a meta's solution is checked without expanding its aliases") {
+    // Each alias squares the size of the one before, so P64[Int] has 2^32
+    // leaves once every alias in it is expanded. Checking t's solution looks
+    // at each alias's body once (see Infer.Env.isTauThroughAliases), so this
+    // is as quick as it was before #2571. t is solved to P64[Int] with only
+    // the alias at its root expanded. This only infers the program:
+    // parseProgram also validates its types, which expands every alias.
+    val program = """#
+type P2[a] = (a, a)
+type P4[a] = P2[P2[a]]
+type P8[a] = P4[P4[a]]
+type P16[a] = P8[P8[a]]
+type P32[a] = P16[P16[a]]
+type P64[a] = P32[P32[a]]
+struct Inv[a](get: a, put: a -> Int)
+def one(i: Inv[t]) -> t:
+  match i:
+    case Inv(g, _): g
+def get_one(_: Int) -> (Inv[t] -> t): one
+external def inv64(i: Int) -> Inv[P64[Int]]
+main = get_one(1)(inv64(1))
+"""
+    val stmts = Parser.unsafeParse(Statement.parser, program)
+    Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+      case Ior.Right(prog) =>
+        val tpe = prog.lets.last._3.getType
+        val half = "P2[P4[P8[P16[P32[Int]]]]]"
+        assert(tpe.sameAs(typeFrom(s"($half, $half)")), tpe.toString)
+      case other =>
+        fail(s"expected a well-typed program, found: $other")
+    }
+  }
+
+  test("a quick look's guesses are checked without expanding their aliases") {
+    // As above, P64[Int] has 2^32 leaves once every alias in it is
+    // expanded. A quick look commits to a guess for a type parameter, or to
+    // a witness, without expanding one: one(inv64(1)) guesses
+    // t := P64[Int], which a meta can hold, so it is left to the general
+    // path, and (Poly, P64[Int]), which none can hold, is the item type of
+    // [xp] and the witness for invp64(1). Checking invp64(1) against an
+    // annotation walks no place of its type without a type parameter (see
+    // Infer.quickLookGuesses). This only infers each program, as above.
+    val prelude = """#
+type P2[a] = (a, a)
+type P4[a] = P2[P2[a]]
+type P8[a] = P4[P4[a]]
+type P16[a] = P8[P8[a]]
+type P32[a] = P16[P16[a]]
+type P64[a] = P32[P32[a]]
+type Poly = forall a. a -> a
+struct Inv[a](get: a, put: a -> Int)
+def one(i: Inv[t]) -> t:
+  match i:
+    case Inv(g, _): g
+external def inv64(i: Int) -> Inv[P64[Int]]
+external def invp64(i: Int) -> Inv[(Poly, P64[Int])]
+"""
+    List(
+      "main = one(inv64(1))",
+      "(xp: Inv[(Poly, P64[Int])]) = invp64(1)\nmain = [xp]",
+      "(main: exists a. Inv[a]) = invp64(1)"
+    ).foreach { stmt =>
+      val stmts = Parser.unsafeParse(Statement.parser, prelude + stmt + "\n")
+      Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+        case Ior.Right(_) => ()
+        case other        =>
+          fail(s"expected $stmt to be well-typed, found: $other")
+      }
+    }
+  }
+
+  test("a meta is never solved to an existential type") {
+    // Inv's parameter is invariant, so checking ie against Inv[t] would solve
+    // t to exists a. (a, a -> Int) if a tau could have an exists. Packing
+    // makes p's type a subtype of that type but not the reverse, so whether
+    // use accepted p would then depend on whether ie or p were checked first.
+    // A tau has no quantifier, so t is never solved to an existential.
+    // Instead a quick look reads t := exists a. (a, a -> Int) off ie's type
+    // before it checks either argument, so both orders check, and p is
+    // packed, as for an Inv of a forall type.
+    val prelude = """#
+struct Inv[a](get: a, put: a -> Int)
+def use(i: Inv[t], g: t) -> t:
+  match i:
+    case Inv(_, _): g
+def use2(g: t, i: Inv[t]) -> t:
+  match i:
+    case Inv(_, _): g
+def useE(i: Inv[exists a. (a, a -> Int)], g: exists a. (a, a -> Int)) -> exists a. (a, a -> Int):
+  match i:
+    case Inv(_, _): g
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+(p: (Int, Int -> Int)) = (1, x -> x)
+(e: exists a. (a, a -> Int)) = p
+"""
+    // with the type written out, p and e are each packed
+    parseProgram(prelude + "main = useE(ie, p)\n", "exists a. (a, a -> Int)")
+    parseProgram(prelude + "main = useE(ie, e)\n", "exists a. (a, a -> Int)")
+
+    List("use(ie, p)", "use(ie, e)", "use2(p, ie)", "use2(e, ie)").foreach {
+      main =>
+        parseProgram(prelude + s"main = $main\n", "exists a. (a, a -> Int)")
+    }
+
+    // When the exists hides only a phantom type, Inv still forces t to it,
+    // and Ph(2) packs into it.
+    val phantom = prelude + """struct Ph[a](i: Int)
+(iph: Inv[exists a. Ph[a]]) = Inv(Ph(1), _ -> 0)
+"""
+    parseProgram(phantom + "main = use(iph, Ph(2))\n", "exists a. Ph[a]")
+    // Without a quick look, which can't see the type of a lambda's
+    // argument, t is solved to a tau that each way of comparing it with the
+    // exists accepts: unpacking gives a skolem that is never compared, so it
+    // does not escape into t.
+    parseProgram(
+      phantom + "main = (i -> use(i, Ph(2)))(iph)\n",
+      "forall a. Ph[a]"
+    )
+
+    // the same holds for a forall in the type argument
+    val withForAll = prelude + """(id: forall a. a -> a) = x -> x
+(ifa: Inv[Int -> (forall a. a -> a)]) = Inv(_ -> id, _ -> 0)
+"""
+    parseProgram(
+      withForAll + "main = use(ifa, _ -> id)\n",
+      "Int -> (forall a. a -> a)"
+    )
+  }
+
   test("ill-typed uses of an alias of a forall type are type errors") {
     assertTypeErrorsOnly(
       """#
@@ -3784,5 +5602,304 @@ type Q = Int -> Poly
 (g: Q) = x -> _ -> x
 """
     )
+  }
+
+  // The definitions the quick look tests share (see Infer.quickLookApply).
+  private val quickLookPrelude = """#
+enum Option:
+  None
+  Some(a)
+struct Inv[a](get: a, put: a -> Int)
+def use(i: Inv[t], g: t) -> t:
+  match i:
+    case Inv(_, _): g
+def use2(g: t, i: Inv[t]) -> t:
+  match i:
+    case Inv(_, _): g
+def head_or(xs: List[t], d: t) -> t:
+  match xs:
+    case [h, *_]: h
+    case []: d
+def cons(h: t, tl: List[t]) -> List[t]: [h, *tl]
+def single(x: t) -> List[t]: [x]
+def first(xs: List[t]) -> Option[t]:
+  match xs:
+    case [h, *_]: Some(h)
+    case []: None
+def apply_to(f: t -> Int, x: t) -> Int: f(x)
+(id: forall a. a -> a) = x -> x
+(ids: List[forall a. a -> a]) = []
+(ie: Inv[exists a. (a, a -> Int)]) = Inv((1, x -> x), _ -> 0)
+(p: (Int, Int -> Int)) = (1, x -> x)
+(e: exists a. (a, a -> Int)) = p
+(es: List[exists a. (a, a -> Int)]) = [p]
+(ef: (exists a. (a, a -> Int)) -> Int) = _ -> 0
+(idf: Int -> (forall a. a -> a)) = _ -> id
+(ifa: Inv[Int -> (forall a. a -> a)]) = Inv(idf, _ -> 0)
+(inc: Int -> Int) = x -> x.add(1)
+type Hidden = exists a. (a, a -> Int)
+(ih: Inv[Hidden]) = Inv((1, x -> x), _ -> 0)
+(eh: Hidden) = p
+"""
+
+  private val existsE = "exists a. (a, a -> Int)"
+
+  // each main, with the type it should get
+  private def assertQuickLookTypes(rows: (String, String)*): Unit =
+    rows.foreach { case (main, tpe) =>
+      parseProgram(quickLookPrelude + s"main = $main\n", tpe)
+    }
+
+  test("an application guesses a type parameter from an argument's type") {
+    // the existential is the type argument of List, Inv or a function
+    // type, so it is the type parameter, and the other argument has it
+    assertQuickLookTypes(
+      "use(ie, e)" -> existsE,
+      "use2(e, ie)" -> existsE,
+      "cons(e, es)" -> s"List[$existsE]",
+      "[e, *es]" -> s"List[$existsE]",
+      "head_or(es, e)" -> existsE,
+      "apply_to(ef, e)" -> "Int"
+    )
+  }
+
+  test("an application packs an argument into the existential it guesses") {
+    // the order of the arguments does not matter
+    assertQuickLookTypes(
+      "use(ie, p)" -> existsE,
+      "use2(p, ie)" -> existsE,
+      "cons(p, es)" -> s"List[$existsE]",
+      "cons((1, x -> x), es)" -> s"List[$existsE]",
+      "[p, *es]" -> s"List[$existsE]",
+      "head_or(es, p)" -> existsE,
+      "head_or(es, (1, x -> x))" -> existsE,
+      "apply_to(ef, p)" -> "Int"
+    )
+
+    // a guess can come from the type a nested application is guessed to
+    // have, as a list literal is one
+    assertQuickLookTypes(
+      "cons(p, cons(e, es))" -> s"List[$existsE]",
+      "cons(p, cons(p, es))" -> s"List[$existsE]",
+      "[p, e, p, *es]" -> s"List[$existsE]"
+    )
+
+    // or have, when the function has no type parameters
+    parseProgram(
+      quickLookPrelude + s"""def mk_es(_: Int) -> List[$existsE]: es
+main = cons(p, mk_es(1))
+""",
+      s"List[$existsE]"
+    )
+
+    // or from the type an annotation gives
+    assertQuickLookTypes(
+      s"cons(p, ([p]: List[$existsE]))" -> s"List[$existsE]"
+    )
+  }
+
+  test("a place under a phantom type argument is not a guess") {
+    // Ph[Int] says nothing about t, so it does not disagree with es
+    parseProgram(
+      quickLookPrelude + """struct Ph[a](i: Int)
+def pick(_: Ph[t], xs: List[t]) -> List[t]: xs
+(pi: Ph[Int]) = Ph(1)
+main = pick(pi, es)
+""",
+      s"List[$existsE]"
+    )
+  }
+
+  test("an application guesses a forall type under an invariant type argument") {
+    val idfT = "Int -> (forall a. a -> a)"
+    assertQuickLookTypes(
+      "use(ifa, idf)" -> idfT,
+      "use(ifa, _ -> id)" -> idfT,
+      "use2(_ -> id, ifa)" -> idfT
+    )
+  }
+
+  test("an application's guess sees through an alias of an existential") {
+    assertQuickLookTypes(
+      "use(ih, eh)" -> "Hidden",
+      "use(ih, e)" -> "Hidden",
+      "use(ie, eh)" -> existsE,
+      "use(ih, p)" -> "Hidden",
+      // a bare type parameter unpacks the argument and packs the result,
+      // whichever way the argument's type is spelled
+      "single(eh)" -> "exists a. List[(a, a -> Int)]",
+      "Some(eh)" -> "exists a. Option[(a, a -> Int)]"
+    )
+  }
+
+  test("an application's guess uses the type it is checked against") {
+    assertQuickLookTypes(
+      s"(cons(p, es): List[$existsE])" -> s"List[$existsE]",
+      s"(use2(p, ie): $existsE)" -> existsE,
+      s"(head_or(es, p): $existsE)" -> existsE,
+      s"(Some(p): Option[$existsE])" -> s"Option[$existsE]"
+    )
+
+    // checked against a type with an existential at its root, the
+    // application is checked as a sigma type, and the quick look happens
+    // once the existential is opened
+    List(
+      s"f: Int -> $existsE = _ -> use(ie, p)" -> s"Int -> $existsE",
+      s"f: Int -> $existsE = _ -> head_or(es, p)" -> s"Int -> $existsE",
+      "f: Int -> Hidden = _ -> use(ie, p)" -> "Int -> Hidden",
+      s"main = (use(ie, p): $existsE)" -> existsE,
+      "main = (use(ie, p): Hidden)" -> "Hidden"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(quickLookPrelude + stmt + "\n", tpe)
+    }
+
+    // an annotation that solves no type parameter: the quick look still
+    // reads t off the arguments, as it does without the annotation
+    val consume = quickLookPrelude + "def consume(_: Inv[t], _: t) -> Int: 0\n"
+    List(
+      "consume(ifa, idf)",
+      "(consume(ifa, idf): Int)",
+      "consume(ie, p)",
+      "(consume(ie, p): Int)"
+    ).foreach { main =>
+      parseProgram(consume + s"main = $main\n", "Int")
+    }
+  }
+
+  test("an application keeps the types it had without a quick look") {
+    assertQuickLookTypes(
+      // a bare type parameter gets the tighter type the general path gives
+      "single(e)" -> "exists a. List[(a, a -> Int)]",
+      "Some(e)" -> "exists a. Option[(a, a -> Int)]",
+      "(e, e)" -> "exists a, b. ((a, a -> Int), (b, b -> Int))",
+      // applyViaInst matches these exactly
+      "first(es)" -> s"Option[$existsE]",
+      "first(ids)" -> "Option[forall a. a -> a]",
+      // a forall that only bounds t from below is not a guess
+      "cons(id, ids)" -> "forall a. List[a -> a]",
+      "cons(x -> x, ids)" -> "forall a. List[a -> a]",
+      "single(id)" -> "forall a. List[a -> a]",
+      "cons(inc, ids)" -> "List[Int -> Int]",
+      "[inc, *ids]" -> "List[Int -> Int]",
+      "head_or(ids, inc)" -> "Int -> Int"
+    )
+  }
+
+  test("an application's guess does not accept an ill-typed argument") {
+    // the check fails, and so does the general path it falls back to
+    List(
+      "use(ie, \"s\")",
+      "use2(_ -> 1, ie)",
+      "use(ifa, inc)",
+      "cons(\"s\", es)",
+      "head_or(es, 1)",
+      "cons(p, cons(\"s\", es))",
+      "apply_to(ef, \"s\")",
+      // a literal's type gives no guess for List[t]
+      "head_or(1, p)",
+      // concat's two List[t] give guesses for t that disagree, so there is
+      // no quick look
+      "[*es, *ids]"
+    ).foreach { main =>
+      assertTypeErrorsOnly(quickLookPrelude + s"main = $main\n")
+    }
+  }
+
+  test("an application falls back to the general path when its guess fails") {
+    // ef's type guesses t := exists a. (a, a -> Int), an upper bound, but
+    // the second argument needs t := (Int, Int -> Int), which the general
+    // path finds from it. The quick look can't see the type of an
+    // application of a lambda.
+    val prelude = quickLookPrelude + """
+def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
+(fp: ((Int, Int -> Int)) -> Int) = _ -> 1
+"""
+    val fpT = "((Int, Int -> Int)) -> Int"
+    List("both(ef, (x -> x)(fp))", "both((x -> x)(fp), ef)").foreach { main =>
+      parseProgram(prelude + s"main = $main\n", s"($fpT, $fpT)")
+    }
+
+    // Checked against an existential type, the application is checked as a
+    // sigma type and comes back to the quick look with the existential
+    // opened, where it falls back to the general path, as without a quick
+    // look. Check the certificates produced by that path as well.
+    val pair = "exists c. (c -> Int, c -> Int)"
+    List(
+      s"main = (both(ef, (x -> x)(fp)): $pair)" -> pair,
+      s"f: Unit -> $pair = _ -> both(ef, (x -> x)(fp))" -> s"() -> $pair"
+    ).foreach { case (stmt, result) =>
+      parseProgram(prelude + stmt + "\n", result)
+    }
+  }
+
+  test("a quick look reads the type of a lambda whose parameters are annotated") {
+    assertQuickLookTypes(
+      // t := exists a. (a, a -> Int), which p packs into
+      s"apply_to((y: $existsE) -> ef(y), p)" -> "Int",
+      // t := forall a. a -> a, which a meta can't hold
+      "apply_to((g: forall a. a -> a) -> g(1).add(1), id)" -> "Int"
+    )
+  }
+
+  test("nested applications whose quick looks fail take polynomial time") {
+    // Each head_or guesses t := exists a. (a, a -> Int) from es. With a
+    // fallback at each level the time would double with each level, so
+    // this would not finish.
+    def nest(leaf: String): String =
+      (1 to 30).foldLeft(leaf)((acc, _) => s"head_or(es, $acc)")
+    assertTypeErrorsOnly(quickLookPrelude + s"main = ${nest("\"s\"")}\n")
+    parseProgram(quickLookPrelude + s"main = ${nest("p")}\n", existsE)
+  }
+
+  test("an application checkApplyDom would guess the same way goes to it") {
+    // Each NonEmptyList application of a list literal checked against a
+    // list type, the outermost one, or those below the first item of an
+    // unannotated literal, is checked against the list's type. The quick
+    // look guesses the item type from it, and checkApplyDom gets the same
+    // type by matching the result type with it, and makes the same checks.
+    // So the application goes to checkApplyDom, which has no fallback that
+    // checks the rest of the list again (see Infer.quickLookOrElse). The
+    // types and typed trees stay valid. LongListLiteralTest checks that
+    // such lists with 10,000 items and a bad last one fail quickly.
+    val ifaT = "Inv[Int -> (forall a. a -> a)]"
+    List(
+      s"(main: List[$ifaT]) = [ifa, ifa, ifa]" -> s"List[$ifaT]",
+      "main = [ifa, ifa, ifa]" -> s"List[$ifaT]",
+      s"(main: List[$existsE]) = [p, p, p]" -> s"List[$existsE]",
+      s"(main: List[$existsE]) = [p, e, *es]" -> s"List[$existsE]",
+      // cons's guesses, from es and the annotation, are the same too
+      s"(main: List[$existsE]) = cons(p, es)" -> s"List[$existsE]"
+    ).foreach { case (stmt, tpe) =>
+      parseProgram(quickLookPrelude + stmt + "\n", tpe)
+    }
+
+    List(
+      s"(main: List[$ifaT]) = [ifa, ifa, \"s\"]",
+      "main = [ifa, ifa, \"s\"]",
+      s"(main: List[$existsE]) = [p, p, \"s\"]",
+      s"(main: List[$existsE]) = cons(\"s\", es)"
+    ).foreach { stmt =>
+      assertTypeErrorsOnly(quickLookPrelude + stmt + "\n")
+    }
+  }
+
+  test("nested annotated arguments are checked once") {
+    // applyViaInst leaves each use to the quick look before it checks the
+    // annotated argument. Checking it there too would make this take time
+    // exponential in its depth: about 2.4 times longer for each level, so
+    // more than munit's 30 second timeout here.
+    val nest = (1 to 16).foldLeft("p")((acc, _) => s"use(ie, ($acc: $existsE))")
+    parseProgram(quickLookPrelude + s"main = $nest\n", existsE)
+  }
+
+  test("nested match branches whose checks fail take polynomial time") {
+    // Each branch's check fails and is retried to explain the error, around
+    // a quick look that fails and falls back. Retries don't nest (see
+    // Infer.RetryScope). If they did, each level would take about twice as
+    // long, so this would take more than munit's 30 second timeout.
+    val nest = (1 to 18).foldLeft("head_or(es, \"s\")") { (acc, _) =>
+      s"(head_or(es, $acc) if True else p)"
+    }
+    assertTypeErrorsOnly(quickLookPrelude + s"main = $nest\n")
   }
 }

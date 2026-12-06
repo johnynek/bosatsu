@@ -1149,10 +1149,13 @@ object TypedExprRecursionCheck {
           nestedBindingLints(syntax, currentPackage, in)
         case TypedExpr.AnnotatedLambda(_, body, _) =>
           nestedBindingLints(syntax, currentPackage, body)
-        case TypedExpr.App(fn, args, _, _)  =>
-          nestedBindingLints(syntax, currentPackage, fn) ::: args.toList.flatMap(
-            nestedBindingLints(syntax, currentPackage, _)
-          )
+        case app @ TypedExpr.App(_, _, _, _) =>
+          val lints = List.newBuilder[RecursionCheck.Lint]
+          TypedExpr.foldAppChildren(app, ()) { (_, child) =>
+            lints ++= nestedBindingLints(syntax, currentPackage, child)
+            ()
+          }
+          lints.result()
         case TypedExpr.Let(arg, rhs, in, rec, _) =>
           val nestedDefLints =
             if (syntax.isDefLike(rec, rhs))
@@ -1190,10 +1193,11 @@ object TypedExprRecursionCheck {
           findRecursiveHeader(syntax, currentPackage, in)
         case TypedExpr.AnnotatedLambda(_, body, _) =>
           findRecursiveHeader(syntax, currentPackage, body)
-        case TypedExpr.App(fn, args, _, _)  =>
-          findRecursiveHeader(syntax, currentPackage, fn).orElse(
-            args.toList.collectFirstSome(findRecursiveHeader(syntax, currentPackage, _))
-          )
+        case app @ TypedExpr.App(_, _, _, _) =>
+          TypedExpr.foldAppChildren(app, Option.empty[LintHeader[A]]) {
+            (found, child) =>
+              found.orElse(findRecursiveHeader(syntax, currentPackage, child))
+          }
         case TypedExpr.Let(_, rhs, in, rec, _) =>
           val rhsHeader =
             if (syntax.isDefLike(rec, rhs)) None
@@ -1266,16 +1270,25 @@ object TypedExprRecursionCheck {
             body,
             blocked ++ args.iterator.map(_._1)
           )
-        case TypedExpr.App(fn, args, _, _)  =>
-          val fnCalls = calledNamesInExpr(currentPackage, fn, blocked)
-          val argCalls = args.foldLeft(Map.empty[Bindable, Int]) { (acc, arg) =>
-            acc |+| calledNamesInExpr(currentPackage, arg, blocked)
-          }
-          val headCall =
+        case app @ TypedExpr.App(fn, args, _, _) =>
+          def headCall(fn: TypedExpr[A]): Map[Bindable, Int] =
             localOrLocalPackageGlobalNameOf(currentPackage, fn)
               .filterNot(blocked)
               .fold(Map.empty[Bindable, Int])(nm => Map(nm -> 1))
-          fnCalls |+| argCalls |+| headCall
+
+          def calls(child: TypedExpr[A]): Map[Bindable, Int] =
+            calledNamesInExpr(currentPackage, child, blocked)
+
+          TypedExpr.flattenApp2(app) match {
+            case Some((steps, last)) =>
+              steps.foldLeft(Map.empty[Bindable, Int]) { (acc, step) =>
+                acc |+| headCall(step.fn) |+| calls(step.fn) |+| calls(step.arg)
+              } |+| calls(last)
+            case None =>
+              args.foldLeft(headCall(fn) |+| calls(fn)) { (acc, arg) =>
+                acc |+| calls(arg)
+              }
+          }
         case TypedExpr.Let(arg, rhs, in, rec, _) =>
           val rhsBlocked =
             if (rec.isRecursive) blocked + arg

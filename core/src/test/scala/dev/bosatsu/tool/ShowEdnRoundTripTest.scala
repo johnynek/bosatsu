@@ -17,7 +17,7 @@ import dev.bosatsu.{
   Parser,
   Platform
 }
-import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, Type, TypeEnv}
+import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, SubtypeProof, Type, TypeEnv}
 import dev.bosatsu.{
   ExportedName,
   Identifier,
@@ -27,6 +27,7 @@ import dev.bosatsu.{
   RecursionKind,
   Referant,
   Region,
+  TestUtils,
   TypeName,
   TypedExpr
 }
@@ -87,6 +88,58 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
       case Right(value) => value
       case Left(err)    => fail(err)
     }
+
+  test("typedExpr EDN writes an annotation without its proof and reads the older forms") {
+    import SubtypeProof.Derivation.{ExistsRight, ForallLeft, Same, Trans}
+
+    val a = Type.Var.Bound("a")
+    val poly = Type.forAll(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val hidden = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val ints = NonEmptyList.one(Type.IntType: Type)
+    val term = TypedExpr.Local(Identifier.Name("x"), poly, ())
+    val proof: SubtypeProof = Trans(Type.IntType, ForallLeft(ints, Same), ExistsRight(ints, Same))
+    assertEquals(proof.validate(TypeEnv.empty, poly, hidden, Map.empty), Right(()))
+    val proved: TypedExpr[Unit] = TypedExpr.Annotation(term, hidden, TypedExpr.SubtypeEvidence(proof))
+    val unrecorded: TypedExpr[Unit] = TypedExpr.Annotation(term, hidden, TypedExpr.SubtypeEvidence.Unrecorded)
+
+    // a proof stays in memory: the rendered tree has the two types only
+    val local = ShowEdn.typedExprCodec.render(term, 120)
+    val tpe = ShowEdn.typeCodec.render(hidden, 120)
+    List(proved, unrecorded).foreach { expr =>
+      assertEquals(ShowEdn.typedExprCodec.render(expr, 120), s"(ann $tpe $local)")
+    }
+    List(s"(ann $tpe $local)", s"(instantiate $tpe (qe) $local)").foreach { written =>
+      assertEquals(ShowEdn.typedExprCodec.parse(written), Right(unrecorded), written)
+    }
+  }
+
+  test("pattern EDN round trips an annotation that names an existential slot") {
+    val a = Type.Var.Bound("a")
+    val hidden = Type.TyVar(Type.Var.Bound("hidden"))
+    val source = Type.exists(List(a -> Kind.Type), Type.TyVar(a))
+    val subject = TypedExpr.Local(Identifier.Name("x"), source, ())
+    val pattern = Pattern.Annotation(Pattern.WildCard, hidden)
+    val branch = TypedExpr.Branch(pattern, None, TypedExpr.Literal(Lit.fromInt(1), Type.IntType, ()))(using Region.empty)
+    val expr = TypedExpr.Match(subject, NonEmptyList.one(branch), ())
+    assertEquals(ShowEdn.typedExprCodec.parse(ShowEdn.typedExprCodec.render(expr, 120)), Right(expr))
+  }
+
+  test("typedExpr EDN round trips an existential let") {
+    val a = Type.Var.Bound("a")
+    val q = TypedExpr.Quantification.Exists(NonEmptyList.one(a -> Kind.Type))
+    val x = Identifier.Name("x")
+    val rhs = TypedExpr.Local(Identifier.Name("pkg"), Type.exists(q.vars, Type.TyVar(a)), ())
+    val body = TypedExpr.Local(x, Type.TyVar(a), ())
+    val term = TypedExpr.Let(x, rhs, TypedExpr.Generic(q, body), RecursionKind.NonRecursive, ())
+    val rendered = ShowEdn.typedExprCodec.render(term, 120)
+    assertEquals(ShowEdn.typedExprCodec.parse(rendered), Right(term))
+  }
+
+  test("typedExpr EDN rejects a generic that binds nothing") {
+    val local = ShowEdn.typedExprCodec.render(TypedExpr.Local(Identifier.Name("x"), Type.IntType, ()), 120)
+    val parsed = ShowEdn.typedExprCodec.parse(s"(generic (quant [] []) $local)")
+    assert(parsed.left.exists(_.contains("quantification cannot be empty")), parsed)
+  }
 
   test("typedExpr codec round trips explicit BoolGuard branches") {
     val intType = Type.IntType
@@ -398,7 +451,8 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
           case Left(err)    =>
             fail(s"failed to parse encoded package ${pack.name.asString}: $err")
         }
-        assertEquals(parsed, pack)
+        // the rendered package has no proofs
+        assertEquals(parsed, TestUtils.unrecordedPackage(pack))
       }
     }
   }

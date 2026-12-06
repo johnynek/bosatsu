@@ -24,15 +24,22 @@ def drop_ws(s: String) -> String:
 enum ParseStep:
   ParseDone(result: Option[String])
 
-def parse_value(input: String) -> ParseStep:
-  rest = drop_ws(input)
-  match rest:
-    case "null${_}":
-      ParseDone(Some("ok"))
-    case "\"${_}":
-      ParseDone(None)
-    case _:
-      ParseDone(None)
+# The lambda must capture a value for this repro. Sharing used to bind the
+# repeated ParseDone(None) outside the lambda, but sharing never moves work
+# out of a lambda body now, so the captured value is written out here.
+parse_value = (
+  not_null = ParseDone(None)
+  (input: String) -> (
+    rest = drop_ws(input)
+    match rest:
+      case "null${_}":
+        ParseDone(Some("ok"))
+      case "\"${_}":
+        not_null
+      case _:
+        not_null
+  )
+)
 
 tests = TestSuite("ReproMin8 tests", [
   Assertion(parse_value("null") matches ParseDone(Some("ok")), "no ws"),

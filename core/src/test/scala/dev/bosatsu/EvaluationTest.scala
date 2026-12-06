@@ -91,6 +91,71 @@ test = TestSuite("three trivial tests", [ Assertion(True, "t0"),
     )
   }
 
+  test("sharing repeated values keeps recursive calls inside their def") {
+    // shareImmutableValues bound the repeated f(0) outside f, where f is not
+    // defined: evaluation failed with a missing local binding
+    evalTest(
+      List("""
+package H3
+
+def f(n: Int) -> Int:
+  recur n:
+    case 2: f(0).add(1)
+    case 1: f(0).add(2)
+    case _: 7
+
+main = f(2).mul(100).add(f(1))
+"""),
+      "H3",
+      VInt(809)
+    )
+
+    // with the same call twice in one branch, and in both recursive branches
+    evalTest(
+      List("""
+package H3b
+
+def f(n: Int) -> Int:
+  recur n:
+    case 2: f(0).add(f(0))
+    case 1: f(0).add(f(0)).add(1)
+    case _: 1
+
+main = f(2).mul(10).add(f(1))
+"""),
+      "H3b",
+      VInt(23)
+    )
+  }
+
+  test("sharing repeated values never runs an untaken branch") {
+    // deep(n) twice in the True branch was bound above the if, so f(False)
+    // ran it. deep is not tail recursive, so running it overflows the stack
+    // at once instead of looping for a long time.
+    evalTest(
+      List("""
+package H6
+
+def deep(n: Int) -> Int:
+  recur n:
+    case _ if cmp_Int(n, 0) matches GT: deep(n.sub(1)).add(1)
+    case _: 0
+
+def f(b: Bool) -> Int:
+  if b: deep(100000000).add(deep(100000000))
+  else: 0
+
+def g(b: Bool) -> Int:
+  if b: deep(3).add(deep(3))
+  else: 1
+
+main = f(False).add(g(True)).add(g(False).mul(10))
+"""),
+      "H6",
+      VInt(16)
+    )
+  }
+
   test("test if/else") {
     evalTest(
       List("""
@@ -3175,6 +3240,44 @@ test = Assertion(res matches Some(((1, _), Empty)), "one")
     )
   }
 
+  // Issue #2597: these typed trees name a hidden type from inside the pack
+  // of an enclosing existential. This runs them through the stages after
+  // type checking.
+  test("a hidden type opened inside the pack that names it evaluates") {
+    runBosatsuTest(
+      List("""
+package Foo
+
+struct Box[a](get: a)
+type Hide = exists a. (a, a -> Int)
+
+def keep(h: Hide) -> exists c. Box[(Int -> c, c -> Int)]:
+  Box(
+    match h:
+      case (x, f): (_ -> x, f))
+
+def beside(h: exists a. a) -> exists c. forall a. (List[a], c):
+  ([], h)
+
+h: Hide = (41, x -> x.add(1))
+
+res = match keep(h):
+  case Box((mk, f)): f(mk(0))
+
+size = match beside(3):
+  case ([], _): 0
+  case _: 1
+
+tests = TestSuite("hidden types inside a pack", [
+  Assertion(res matches 42, "a match inside the pack"),
+  Assertion(size matches 0, "a name beside an operand under a forall"),
+])
+"""),
+      "Foo",
+      2
+    )
+  }
+
   test("existential quantification in enum branch type params") {
     runBosatsuTest(
       List("""
@@ -4987,6 +5090,290 @@ main = match Box(q(0)):
   case Box(f): (both(f), f(3), q(1)(4))
 """,
       Tuple(Tuple(VInt(1), Str("s")), VInt(3), VInt(4))
+    )
+  }
+
+  test("a match on an exported type alias still needs all its branches") {
+    // Inhabitedness saw the alias's TyConst unexpanded and called the
+    // missing None branch uninhabited
+    evalFail(List("""
+package Hunt/Lib
+export MaybeInt
+type MaybeInt = Option[Int]
+""", """
+package Hunt/Use
+from Hunt/Lib import MaybeInt
+
+def f(x: MaybeInt) -> Int:
+  match x:
+    case Some(y): y
+
+main = f(None)
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+  }
+
+  test("a match on an alias from a package this one doesn't import needs all its branches") {
+    // the totality check had only the aliases this package imports, so it
+    // couldn't expand B, from Rev/L1, and dropped the missing branch
+    val lib = """
+package Rev/L1
+export B
+type B = Option[Int]
+"""
+    evalFail(List(lib, """
+package Rev/L2
+from Rev/L1 import B
+export A
+exposes Rev/L1
+type A = B
+""", """
+package Rev/Use
+from Rev/L2 import A
+
+def f(x: A) -> Int:
+  match x:
+    case Some(y): y
+
+main = f(None)
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+    evalFail(List(lib, """
+package Rev/M2
+from Rev/L1 import B
+export E()
+exposes Rev/L1
+enum E: A(b: B), C
+""", """
+package Rev/UseM
+from Rev/M2 import E, A, C
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(i)): i
+    case C: 0
+
+main = f(A(None))
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+  }
+
+  test("a parametric alias in an enum field matches its expansion's constructors") {
+    evalBothPipelines(
+      """
+type Box[a] = Option[a]
+enum E: A(b: Box[Int]), B
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(i)): i
+    case A(None): 0
+    case B: -1
+
+main = (f(A(Some(3))), f(A(None)), f(B))
+""",
+      Tuple(VInt(3), VInt(0), VInt(-1))
+    )
+  }
+
+  test("a failed guard keeps every glob of a string search going") {
+    evalBothPipelines(
+      """
+def b(x: Bool) -> String: "T" if x else "F"
+
+def leading(s: String) -> Bool:
+  s matches "${a}-${_}=${_}" if eq_String(a, "k")
+
+def one_segment(s: String) -> Bool:
+  s matches "${_}-${y}" if eq_String(y, "c")
+
+def one_char(s: String) -> Bool:
+  s matches "${_}$.{c}${_}" if eq_Char(c, .'b')
+
+def left_biased(s: String) -> String:
+  match s:
+    case "${a}-${_}=${z}" if eq_String(z, "2"): a
+    case _: "none"
+
+main = (
+  b(leading("k-v=1")),
+  b(one_segment("a-b-c")),
+  b(one_char("abc")),
+  left_biased("k-v=1-w=2"),
+  b(leading("x-v=1")),
+)
+""",
+      Tuple(Str("T"), Str("T"), Str("T"), Str("k"), Str("F"))
+    )
+  }
+
+  test("a failed guard keeps every glob of a list search going") {
+    evalBothPipelines(
+      """
+def b(x: Bool) -> String: "T" if x else "F"
+
+def after_head(xs: List[Int]) -> Bool:
+  xs matches [_, *_, y, *_] if y.eq_Int(1)
+
+def after_item(xs: List[Int]) -> Bool:
+  xs matches [*_, 5, *_, y, *_] if y.eq_Int(1)
+
+def in_tuple(xs: List[Int]) -> Bool:
+  (0, xs) matches (_, [*_, x, *_]) if x.eq_Int(2)
+
+def in_as(xs: List[Int]) -> Bool:
+  xs matches ([*_, x, *_] as ys) if ys.length_List().eq_Int(x.add(1))
+
+def in_some(xs: List[Int]) -> Bool:
+  Some(xs) matches Some([*_, x, *_]) if x.eq_Int(2)
+
+def inner_matches(p: (Int, List[Int])) -> Int:
+  match p:
+    case (_, xs) if xs matches [*_, x, *_] if x.eq_Int(3): 1
+    case _: 0
+
+main = (
+  b(after_head([2, 3, 1])),
+  b(after_item([5, 3, 1])),
+  b(in_tuple([1, 2, 3])),
+  b(in_as([1, 2, 3])),
+  b(in_some([1, 2, 3])),
+  inner_matches((0, [1, 2, 3])),
+  b(after_item([1, 5, 3])),
+)
+""",
+      Tuple(Str("T"), Str("T"), Str("T"), Str("T"), Str("T"), VInt(1), Str("F"))
+    )
+  }
+
+  test("a list search tries each position before a union's arms") {
+    evalBothPipelines(
+      """
+def before(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*pre, (2 | 1), *_]: pre
+    case _: [99]
+
+def before_named(xs: List[Int]) -> (List[Int], Int):
+  match xs:
+    case [*pre, ((2 as x) | (1 as x)), *_, 3]: (pre, x)
+    case _: ([99], 0)
+
+main = (before([1, 2]), before_named([1, 2, 3]))
+""",
+      Tuple(VList.VNil, Tuple(VList.VNil, VInt(1)))
+    )
+  }
+
+  test("a guard that fails on a union's first arm tries the later arms") {
+    // a union is tried arm by arm, and a failed guard moves on to the next
+    // arm that matches, in every shape of the match around it
+    evalBothPipelines(
+      """
+def wild(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case _: "none"
+
+def middle(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case (None, None): "nn"
+    case _: "none"
+
+def named_fallback(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case q: "nn" if q matches (None, None) else "none"
+
+def total_arm(v: (Int, Int)) -> String:
+  match v:
+    case ((x, _) | (_, x)) if x.eq_Int(2): "U"
+    case _: "none"
+
+def nested(v: ((Option[Int], Option[Int]), Int)) -> String:
+  match v:
+    case (((Some(x), _) | (_, Some(x))), _) if x.eq_Int(2): "U"
+    case _: "none"
+
+v = (Some(1), Some(2))
+
+main = (wild(v), middle(v), named_fallback(v), total_arm((1, 2)), nested((v, 0)), wild((Some(1), None)))
+""",
+      Tuple(Str("U"), Str("U"), Str("U"), Str("U"), Str("U"), Str("none"))
+    )
+  }
+
+  test("a guard over two unions sees their arms in one order whatever branches follow") {
+    // the earlier union's arms vary slowest, so (1, 3) is rejected and y
+    // moves on to 4. The matrix compiler split each union when it chose its
+    // column, so later branches could change which match was tried first.
+    evalBothPipelines(
+      """
+def ok(x: Int, y: Int) -> Bool:
+  match (x, y):
+    case (1, 3): False
+    case _: True
+
+def wild(v: (Option[(Int, Int)], Option[(Int, Int)])) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), Some(((y, _) | (_, y)))) if ok(x, y): (x, y)
+    case _: (0, 0)
+
+def more(v: (Option[(Int, Int)], Option[(Int, Int)])) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), Some(((y, _) | (_, y)))) if ok(x, y): (x, y)
+    case (_, None): (-1, -1)
+    case (_, Some(_)): (-2, -2)
+
+def shallow(v: (Option[(Int, Int)], (Int, Int))) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), ((y, _) | (_, y))) if ok(x, y): (x, y)
+    case _: (0, 0)
+
+def shallow3(v: (Option[(Int, Int)], (Int, Int))) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), ((y, _) | (_, y))) if ok(x, y): (x, y)
+    case (None, _): (-1, -1)
+    case _: (0, 0)
+
+v = (Some((1, 2)), Some((3, 4)))
+w = (Some((1, 2)), (3, 4))
+
+main = (wild(v), more(v), shallow(w), shallow3(w))
+""",
+      Tuple(
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4))
+      )
+    )
+  }
+
+  test("evaluating a guarded match on a known value tries every match") {
+    // the scrutinees are literals, so normalization can pick the branch
+    evalBothPipelines(
+      """
+d1 = match "a-b-c":
+  case "${_}-${y}" if y matches "c": 1
+  case "zz": 2
+  case _: 3
+
+d2 = match "ab":
+  case ("${x}b" | "a${x}") if x matches "b": 1
+  case "zz": 2
+  case _: 0
+
+d3 = match ((Some(1), Some(2)), 0):
+  case (((Some(x), _) | (_, Some(x))), _) if x matches 2: 1
+  case _: 0
+
+d4 = match [1, 2, 3]:
+  case [*_, x, *_] if x matches 3: 1
+  case [5]: 2
+  case _: 0
+
+main = (d1, d2, d3, d4)
+""",
+      Tuple(VInt(1), VInt(1), VInt(1), VInt(1))
     )
   }
 }

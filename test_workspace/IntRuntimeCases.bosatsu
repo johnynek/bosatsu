@@ -18,6 +18,15 @@ big_decimal = 123456789012345678901234567890123456789012345678901234567890123456
 big_decimal_neg = sub(0, big_decimal)
 
 def eq_Int_runtime(left, right): cmp_Int(left, right) matches EQ
+
+# s, but the compiler does not run loops, so it cannot know the value
+# ahead of time and the code that runs is the general case
+def runtime_String(s: String) -> String: foldl_List([s], "", (_, x) -> x)
+
+def runtime_Int(s: String) -> Int:
+  match string_to_Int(runtime_String(s)):
+    case Some(v): v
+    case None: 0
 def eq_String_runtime(left, right): cmp_String(left, right) matches EQ
 def eq_Opt_Int_runtime(opt, expected):
   if opt matches Some(v):
@@ -66,5 +75,42 @@ tests = TestSuite("int runtime special cases", [
   Assertion(eq_Opt_Int_runtime(string_to_Int("-12345678901234567890123456789012345678901234567890123456789012345678901234567"), big_decimal_neg), "negative big string to int"),
   Assertion(string_to_Int("") matches None, "empty string parse failure"),
   Assertion(string_to_Int("-") matches None, "dash parse failure"),
-  Assertion(string_to_Int("12x3") matches None, "junk parse failure")
+  Assertion(string_to_Int("12x3") matches None, "junk parse failure"),
+  # string_to_Int takes only an optional "-" then ASCII digits
+  Assertion(string_to_Int("007") matches Some(7), "leading zeros parse"),
+  Assertion(string_to_Int("-0") matches Some(0), "negative zero parses"),
+  Assertion(string_to_Int("+1") matches None, "plus sign parse failure"),
+  Assertion(string_to_Int(" 1") matches None, "leading space parse failure"),
+  Assertion(string_to_Int("1_000") matches None, "underscore parse failure"),
+  Assertion(string_to_Int("\uff11") matches None, "fullwidth digit parse failure"),
+  Assertion(string_to_Int("\u0661\u0662") matches None, "Arabic-Indic digits parse failure"),
+  Assertion(string_to_Int("-\u0661") matches None, "negative Arabic-Indic digit parse failure"),
+  Assertion(string_to_Int("\u00b2") matches None, "superscript digit parse failure"),
+  Assertion(string_to_Int(runtime_String("+1")) matches None, "runtime plus sign parse failure"),
+  Assertion(string_to_Int(runtime_String("\uff11")) matches None, "runtime fullwidth digit parse failure"),
+  Assertion(string_to_Int(runtime_String("-\u0661\u0662")) matches None, "runtime Arabic-Indic digits parse failure"),
+  Assertion(string_to_Int(runtime_String("\u00b2")) matches None, "runtime superscript digit parse failure"),
+  Assertion(string_to_Int(runtime_String("-007")) matches Some(-7), "runtime -007 parses"),
+  # a negative shift count shifts the other way, and is never truncated
+  Assertion(shift_left_Int(5, -1) matches 2, "5 << -1 == 2"),
+  Assertion(shift_left_Int(-5, -1) matches -3, "-5 << -1 == -3"),
+  Assertion(shift_right_Int(5, -2) matches 20, "5 >> -2 == 20"),
+  Assertion(shift_left_Int(5, -4294967295) matches 0, "5 << -(2^32 - 1) == 0"),
+  Assertion(shift_left_Int(-5, -4294967295) matches -1, "-5 << -(2^32 - 1) == -1"),
+  Assertion(shift_right_Int(1, 4294967296) matches 0, "1 >> 2^32 == 0"),
+  Assertion(shift_right_Int(-1, 1099511627776) matches -1, "-1 >> 2^40 == -1"),
+  Assertion(shift_right_Int(-7, 1180591620717411303424) matches -1, "-7 >> 2^70 == -1"),
+  Assertion(shift_left_Int(7, -1180591620717411303424) matches 0, "7 << -2^70 == 0"),
+  Assertion(shift_left_Int(0, 1099511627776) matches 0, "0 << 2^40 == 0"),
+  Assertion(shift_left_Int(0, 1180591620717411303424) matches 0, "0 << 2^70 == 0"),
+  # the same with counts known only when the code runs
+  Assertion(shift_left_Int(5, runtime_Int("-1")) matches 2, "5 << runtime -1 == 2"),
+  Assertion(shift_right_Int(5, runtime_Int("-2")) matches 20, "5 >> runtime -2 == 20"),
+  Assertion(shift_left_Int(runtime_Int("-5"), runtime_Int("-4294967295")) matches -1,
+    "runtime -5 << -(2^32 - 1) == -1"),
+  Assertion(shift_right_Int(runtime_Int("-1"), runtime_Int("1099511627776")) matches -1,
+    "runtime -1 >> 2^40 == -1"),
+  Assertion(shift_left_Int(runtime_Int("0"), runtime_Int("1180591620717411303424")) matches 0,
+    "runtime 0 << 2^70 == 0"),
+  Assertion(shift_right_Int(runtime_Int("3"), runtime_Int("0")) matches 3, "runtime 3 >> 0 == 3"),
 ])

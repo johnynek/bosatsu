@@ -877,38 +877,86 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           case _ => None
         }
 
-      def innerApp[K1 <: K](app: App[K1]): T[Code.ValueLike] =
-        app match {
-          case App(Global(k, pack, fnName), args) =>
-            optimizeInt64LiteralCall(pack, fnName, args).getOrElse {
-              directFn(k, pack, fnName).flatMap {
-                case Some((ident, _)) =>
-                  // directly invoke instead of by treating them like lambdas
-                  args.traverse(innerToValue(_)).flatMap { argsVL =>
-                    Code.ValueLike.applyArgs(ident, argsVL)(newLocalName)
-                  }
-                case None =>
-                  // the ref be holding the result of another function call
-                  (globalIdent(k, pack, fnName), args.traverse(innerToValue(_)))
-                    .flatMapN { (fnVL, argsVL) =>
-                      // we need to invoke call_fn<idx>(fn, arg0, arg1, ....)
-                      // but since these are ValueLike, we need to handle more carefully
-                      val fnValue = fnVL.onExpr(e => pv(e()))(newLocalName);
-                      fnValue.flatMap { fnValue =>
-                        val fnSize = argsVL.length
-                        val callFn = Code.Ident(s"call_fn$fnSize")
-                        Code.ValueLike.applyArgs(callFn, fnValue :: argsVL)(
-                          newLocalName
-                        )
-                      }
-                    }
-              }
+      def bindValue(nameHint: String, value: Code.ValueLike): T[Code.ValueLike] =
+        for {
+          name <- newLocalName(nameHint)
+          assign <- Code.ValueLike.declareVar(Code.TypeIdent.BValue, name, value)(
+            newLocalName
+          )
+        } yield assign +: name
+
+      case class CallArgument(value: Code.ValueLike, canDelay: Boolean)
+
+      def lowerArgument(arg: Expr[K]): T[CallArgument] = {
+        val canDelay = arg match {
+          case Literal(_) | LitInt64(_) | Local(_) | LocalAnon(_) |
+              ClosureSlot(_) | MakeEnum(_, 0, _) | MakeStruct(0) | ZeroNat =>
+            true
+          case _ => false
+        }
+        innerToValue(arg).map(CallArgument(_, canDelay))
+      }
+
+      def hasSetup(value: Code.ValueLike): Boolean =
+        value match {
+          case _: Code.Expression => false
+          case _                  => true
+        }
+
+      def applyExpr(
+          fn: Expr[K],
+          arguments: T[NonEmptyList[CallArgument]],
+          ordered: Boolean
+      ): T[Code.ValueLike] = {
+        val args: T[NonEmptyList[Code.ValueLike]] = arguments.flatMap { values =>
+          // A spill can also come from a nested call in an argument. Its
+          // setup must run after the earlier operands have been evaluated.
+          val before =
+            if (ordered) values.length - 1
+            else values.toList.lastIndexWhere(arg => hasSetup(arg.value))
+          if (before <= 0) monadImpl.pure(values.map(_.value))
+          else
+            values.zipWithIndex.traverse { case (arg, index) =>
+              if (index < before && !arg.canDelay) bindValue("app_arg", arg.value)
+              else pv(arg.value)
             }
-          case App(Local(fnName), args) =>
+        }
+
+        def applyIndirect(
+            fnValue: Code.ValueLike,
+            argsVL: NonEmptyList[Code.ValueLike]
+        ): T[Code.ValueLike] = {
+          val callee =
+            if (ordered || argsVL.exists(hasSetup)) bindValue("app_fn", fnValue)
+            else pv(fnValue)
+          val callFn = Code.Ident(s"call_fn${argsVL.length}")
+          callee.flatMap(value =>
+            Code.ValueLike.applyArgs(callFn, value :: argsVL)(newLocalName)
+          )
+        }
+
+        fn match {
+          case Global(k, pack, fnName) =>
+            directFn(k, pack, fnName).flatMap {
+              case Some((ident, _)) =>
+                // directly invoke instead of by treating them like lambdas
+                args.flatMap { argsVL =>
+                  Code.ValueLike.applyArgs(ident, argsVL)(newLocalName)
+                }
+              case None =>
+                // the ref be holding the result of another function call
+                (globalIdent(k, pack, fnName), args)
+                  .flatMapN { (fnVL, argsVL) =>
+                    fnVL.onExpr(e => pv(e()))(newLocalName).flatMap { fnValue =>
+                      applyIndirect(fnValue, argsVL)
+                    }
+                  }
+            }
+          case Local(fnName) =>
             directFn(fnName).flatMap {
               case Some((ident, isClosure, _)) =>
                 // this can be an recursive call
-                args.traverse(innerToValue(_)).flatMap { argsVL =>
+                args.flatMap { argsVL =>
                   // if we don't have a closure, which is lifted to top level
                   // directly invoke instead of by treating them like lambdas
                   val withSlot =
@@ -918,54 +966,68 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 }
               case None =>
                 // the ref be holding the result of another function call
-                (getBinding(fnName), args.traverse(innerToValue(_))).flatMapN {
-                  (fnVL, argsVL) =>
-                    // we need to invoke call_fn<idx>(fn, arg0, arg1, ....)
-                    // but since these are ValueLike, we need to handle more carefully
-                    val fnSize = argsVL.length
-                    val callFn = Code.Ident(s"call_fn$fnSize")
-                    Code.ValueLike.applyArgs(callFn, fnVL :: argsVL)(
-                      newLocalName
-                    )
-                }
+                (getBinding(fnName), args).flatMapN(applyIndirect)
             }
-          case App(MakeEnum(variant, arity, _), args) =>
+          case MakeEnum(variant, arity, _) =>
             // to type check, we know that the arity must have the same length as args
-            args.traverse(innerToValue).flatMap { argsVL =>
+            args.flatMap { argsVL =>
               val tag = Code.IntLiteral(variant)
               Code.ValueLike.applyArgs(
                 Code.Ident(s"alloc_enum$arity"),
                 tag :: argsVL
               )(newLocalName)
             }
-          case App(MakeStruct(arity), args) =>
+          case MakeStruct(arity) =>
             if (arity == 1) {
               // this is a new-type, just return the arg
-              innerToValue(args.head)
+              args.map(_.head)
             } else {
               // to type check, we know that the arity must have the same length as args
-              args.traverse(innerToValue).flatMap { argsVL =>
+              args.flatMap { argsVL =>
                 Code.ValueLike.applyArgs(
                   Code.Ident(s"alloc_struct$arity"),
                   argsVL
                 )(newLocalName)
               }
             }
-          case App(SuccNat, args) =>
-            innerToValue(args.head).flatMap { arg =>
+          case SuccNat =>
+            args.flatMap { argsVL =>
               Code.ValueLike.applyArgs(
                 RuntimeIdent("BSTS_NAT_SUCC"),
-                NonEmptyList.one(arg)
+                argsVL
               )(newLocalName)
             }
+          case _ =>
+            (innerToValue(fn), args).flatMapN(applyIndirect)
+        }
+      }
+
+      def innerApp[K1 <: K](app: App[K1]): T[Code.ValueLike] =
+        app match {
+          case App(fn @ Global(_, pack, fnName), args @ NonEmptyList(_, Nil)) =>
+            optimizeInt64LiteralCall(pack, fnName, args)
+              .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
           case App(fn, args) =>
-            (innerToValue(fn), args.traverse(innerToValue(_))).flatMapN {
-              (fnVL, argsVL) =>
-                // we need to invoke call_fn<idx>(fn, arg0, arg1, ....)
-                // but since these are ValueLike, we need to handle more carefully
-                val fnSize = argsVL.length
-                val callFn = Code.Ident(s"call_fn$fnSize")
-                Code.ValueLike.applyArgs(callFn, fnVL :: argsVL)(newLocalName)
+            Matchless.flattenApp2(app) match {
+              case Some((steps, last)) =>
+                // Keep both the generated expression and the C parser's
+                // nesting depth bounded across long chains of calls.
+                val maxDepth = 32
+                val spills = steps.tail.lengthCompare(maxDepth) >= 0
+                steps.toList.foldRight((0, innerToValue(last))) {
+                  case ((callee, arg), (depth, tail)) =>
+                    val tail1 =
+                      if (depth < maxDepth) tail
+                      else tail.flatMap(bindValue("app_tail", _))
+                    val args1 =
+                      (lowerArgument(arg), tail1).mapN { (left, right) =>
+                        NonEmptyList.of(left, CallArgument(right, canDelay = false))
+                      }
+                    val depth1 = if (depth < maxDepth) depth + 1 else 1
+                    (depth1, applyExpr(callee, args1, ordered = spills))
+                }._2
+              case None =>
+                applyExpr(fn, args.traverse(lowerArgument), ordered = false)
             }
         }
 

@@ -4,8 +4,17 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.Eq
 import cats.data.{Ior, NonEmptyList}
 import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.rankn.{ConstructorFn, ConstructorParam, DefinedType, Type, TypeAlias}
 import dev.bosatsu.library.{LibraryIdentity, Name as LibraryName, Version}
+import dev.bosatsu.rankn.{
+  ConstructorFn,
+  ConstructorParam,
+  DefinedType,
+  Infer,
+  SubtypeProof,
+  Type,
+  TypeAlias,
+  TypeEnv
+}
 import dev.bosatsu.tool.PackageBindings
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -19,12 +28,13 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
   private given Eq[Package.Interface] =
     // Safe: Package.Interface is immutable and uses structural equals.
     Eq.fromUniversalEquals
+  // A written tree has no proofs (see TestUtils.unrecorded), so a round trip
+  // is exact up to the evidence on its annotations. The trees are immutable
+  // and use structural equals.
   private given Eq[TypedExpr[Region]] =
-    // Safe: TypedExpr[Region] is immutable and uses structural equals.
-    Eq.fromUniversalEquals
+    Eq.instance((a, b) => TestUtils.unrecorded(a).equals(TestUtils.unrecorded(b)))
   private given Eq[Package.Compiled] =
-    // Safe: Package.Compiled is immutable and uses structural equals.
-    Eq.fromUniversalEquals
+    Eq.instance((a, b) => TestUtils.unrecordedPackage(a).equals(TestUtils.unrecordedPackage(b)))
   override def scalaCheckTestParameters =
     super.scalaCheckTestParameters.withMinSuccessfulTests(
       if (Platform.isScalaJvm) 100 else 5
@@ -216,6 +226,161 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     }
 
     testFn(expr)
+  }
+
+  test("protobuf round trips an existential let, and validation finds its proof again") {
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val name = Identifier.Name("value")
+    val region = Region.empty
+    val target = Type.exists(NonEmptyList.one(a -> Kind.Type), Type.TyVar(a))
+    val pack = TypedExpr.Annotation(
+      TypedExpr.Literal(Lit.fromInt(1), Type.IntType, region),
+      target,
+      TypedExpr.SubtypeEvidence(
+        SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
+      )
+    )
+    val q = TypedExpr.Quantification.Exists(NonEmptyList.one(b -> Kind.Type))
+    val x = TypedExpr.Local(name, Type.TyVar(b), region)
+    val term = TypedExpr.Let(name, pack, TypedExpr.Generic(q, x), RecursionKind.NonRecursive, region)
+
+    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
+    val expressions = state.expressions.inOrder.map(e => proto.TypedExpr.parseFrom(e.toByteArray))
+    val read = for {
+      tps <- ProtoConverter.buildTypes(state.types.inOrder)
+      result <- ProtoConverter.buildExprs(expressions)
+        .map(_(root - 1)).local[ProtoConverter.DecodeState](_.withTypes(tps))
+    } yield result
+    val decoded = read.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
+    assertEquals(decoded, unrecorded(term: TypedExpr[Region]))
+    assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
+  }
+
+  test("annotation protobuf stores no proof and ignores obsolete quantifier evidence") {
+    val a = Type.Var.Bound("a")
+    val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
+    val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
+    val proof = SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
+    val expr = TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence(proof))
+    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).get
+    val raw = state.expressions.inOrder(root - 1)
+    val annotation = raw.value match {
+      case proto.TypedExpr.Value.AnnotationExpr(value) => value
+      case other => fail(s"expected an annotation, got $other")
+    }
+    // the two types are all that is written
+    assertEquals(annotation.quantifierEvidence, None)
+    assertEquals(annotation.unknownFields.asMap, Map.empty)
+
+    def read(value: proto.AnnotationExpr): TypedExpr[Region] = {
+      val bytes = raw.copy(value = proto.TypedExpr.Value.AnnotationExpr(value)).toByteArray
+      val expressions = state.expressions.inOrder.updated(root - 1, proto.TypedExpr.parseFrom(bytes))
+      val decoded = for {
+        types <- ProtoConverter.buildTypes(state.types.inOrder)
+        expression <- ProtoConverter.buildExprs(expressions)
+          .map(_(root - 1))
+          .local[ProtoConverter.DecodeState](_.withTypes(types))
+      } yield expression
+      decoded.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
+    }
+
+    // with or without the evidence an older compiler wrote, the annotation
+    // is read with none, and validation finds the proof again
+    val expected = TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.Unrecorded)
+    List(annotation, annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence()))).foreach { written =>
+      val decoded = read(written)
+      assertEquals(decoded, expected)
+      assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
+      // only a tree that was just built has to carry its proofs
+      val strict = TestUtils.validateRecorded(decoded, Map.empty, TypeEnv.empty).toString
+      assert(strict.contains("annotation has no recorded proof"), strict)
+    }
+  }
+
+  private def unrecorded[A](expr: TypedExpr[A]): TypedExpr[A] = TestUtils.unrecorded(expr)
+
+  // Reading an old package leaves its trees as they were written. The pass
+  // inference runs brings one up to date where it can: every widening
+  // explicit, each with its proof. Where it cannot it leaves the proof out.
+  private def certify(expr: TypedExpr[Region]): TypedExpr[Region] =
+    Infer.certifyTypeConnections(TestUtils.unrecorded(expr))
+      .runFully(Map.empty, Map.empty, Type.builtInKinds, Map.empty)
+      .fold(err => fail(err.toString), identity)
+
+  test("a tree with bare applications is read as written and can then be certified") {
+    val base = compilePackage("package Legacy\n\nmain = 1\n")
+    val (program, imports) = base.program
+    val a = Type.Var.Bound("a")
+    def arrow(t: Type): Type = Type.Fun(NonEmptyList.one(t), t)
+    val scheme = Type.forAll(List(a -> Kind.Type), arrow(Type.TyVar(a)))
+    val f = TypedExpr.Local(Identifier.Name("f"), scheme, Region.empty)
+    val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
+    def tree(ann: Type, arg: TypedExpr[Region]) = {
+      val call = TypedExpr.App(f, NonEmptyList.one(arg), Type.IntType, Region.empty)
+      val pat = Pattern.Annotation(Pattern.WildCard, ann)
+      val branch = TypedExpr.Branch(pat, None, call)(using Region.empty)
+      TypedExpr.AnnotatedLambda(NonEmptyList.one(f.name -> scheme),
+        TypedExpr.Match(f, NonEmptyList.one(branch), Region.empty), Region.empty)
+    }
+    def encode(expr: TypedExpr[Region]) = {
+      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, expr))
+      ProtoConverter.packageToProto(base.copy(program = (program.copy(lets = lets), imports))).get
+    }
+    def decode(p: proto.Package) = ProtoConverter.packagesFromProto(Nil, proto.Package.parseFrom(p.toByteArray) :: Nil)
+      .map(_._2.head.lets.head._3)
+    def check(e: TypedExpr[Region]) = TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
+    val bare = tree(arrow(Type.IntType), one)
+    // the pattern needs no stored proof, but the call needs a widening
+    val rawErrors = check(bare).toString
+    assert(rawErrors.contains("application type mismatch"), rawErrors)
+    assert(!rawErrors.contains("pattern"), rawErrors)
+    // reading does not repair the tree
+    val read = decode(encode(bare)).get
+    assertEquals(read, bare)
+    val migrated = certify(read)
+    assert(check(migrated).isValid, check(migrated).toString)
+    // written again, the tree keeps its explicit widening and loses the
+    // proof, which validation finds again
+    val reread = decode(encode(migrated)).get
+    assertEquals(reread, unrecorded(migrated))
+    assert(check(reread).isValid, check(reread).toString)
+    val badArg = TypedExpr.Literal(Lit.Str("s"), Type.StrType, Region.empty)
+    // an ill typed tree is not rejected by the pass: validation reports it
+    assert(check(certify(tree(arrow(Type.IntType), badArg))).isInvalid)
+    assert(check(certify(tree(Type.IntType, one))).isInvalid)
+  }
+
+  test("an annotation read without a proof is unrecorded, and validation finds the proof or rejects it") {
+    val pack = compilePackage("package Legacy\n\nmain = 1\n")
+    val (program, imports) = pack.program
+    val a = Type.Var.Bound("a")
+    val f = Type.Var.Bound("f")
+    val x = Identifier.Name("x")
+    val arg = Type.apply1(Type.TyVar(f), Type.IntType)
+    val target = Type.exists(List(a -> Kind.Type), Type.apply1(Type.TyVar(f), Type.TyVar(a)))
+    val local = TypedExpr.Local(x, arg, Region.empty)
+    val scope = NonEmptyList.one(f -> Kind.Cons(Kind.Type.co, Kind.Type))
+    def decode(tpe: Type) = {
+      val old = TypedExpr.Generic(TypedExpr.Quantification.ForAll(scope),
+        TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> arg),
+          TypedExpr.Annotation(local, tpe, TypedExpr.SubtypeEvidence.same), Region.empty))
+      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
+      val source = pack.copy(program = (program.copy(lets = lets), imports))
+      ProtoConverter.packageToProto(source)
+        .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil)).get._2.head
+    }
+    def check(p: Package.Typed[Region]) = TestUtils.validateTypes(p.lets.head._3, Map.empty, TypeEnv.empty)
+
+    val read = decode(target)
+    assert(TypedExpr.existsIn(read.lets.head._3) {
+      case TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded) => true
+      case _ => false
+    })
+    assert(check(read).isValid, check(read).toString)
+    // F[Int] is not a String: the package still reads, and validation rejects it
+    val wrong = check(decode(Type.StrType)).toString
+    assert(wrong.contains("no annotation proof found"), wrong)
   }
 
   test("we can roundtrip Loop/Recur TypedExpr through proto") {
@@ -555,7 +720,7 @@ bar = 1
         |""".stripMargin
     )
 
-    assertEquals(roundTrip(compiled), compiled)
+    assertEquals(roundTrip(compiled), TestUtils.unrecordedPackage(compiled))
   }
 
   private def compilePackage(source: String): Package.Compiled = {
@@ -601,7 +766,7 @@ bar = 1
   property("compiled package roundtrip law holds for generated sources") {
     forAll(genCompiledPackageSource) { source =>
       val compiled = compilePackage(source)
-      assertEquals(roundTrip(compiled), compiled)
+      assertEquals(roundTrip(compiled), TestUtils.unrecordedPackage(compiled))
     }
   }
 
@@ -618,7 +783,7 @@ bar = 1
         |""".stripMargin
 
     val compiled = compilePackage(source)
-    assertEquals(roundTrip(compiled), compiled)
+    assertEquals(roundTrip(compiled), TestUtils.unrecordedPackage(compiled))
   }
 
   test("compiled package roundtrip preserves branch pattern regions") {

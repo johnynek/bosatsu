@@ -129,7 +129,8 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
           _ <- IOPlatformIO.writePackages(packList, path)
           packList1 <- IOPlatformIO.readPackages(path :: Nil)
           psort = packList1.sortBy(_.name)
-          _ = assertEquals(psort, packList)
+          // a written package has no proofs
+          _ = assertEquals(psort, packList.map(TestUtils.unrecordedPackage(_)))
         } yield ()
       }
     }

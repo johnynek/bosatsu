@@ -209,6 +209,7 @@ message GenericExpr {
 message AnnotationExpr {
   int32 expr = 1;
   int32 typeOf = 2;
+  // No longer written or read: an annotation's evidence stays in memory.
   QuantifierEvidence quantifierEvidence = 3;
 }
 

@@ -108,7 +108,9 @@ class CodeTest extends munit.ScalaCheckSuite {
           }
         ),
         (1, genApp),
-        (1, genTern)
+        (1, genTern),
+        // a select on any receiver, so the parse test covers receiver parens
+        (1, Gen.zip(rec, genIdent).map { case (a, n) => a.dot(n) })
       )
     }
   }
@@ -170,7 +172,9 @@ class CodeTest extends munit.ScalaCheckSuite {
           body <- recStmt
         } yield Code.ClassDef(nm, ex, body)
 
-      val genBlock = genNel(5, recStmt).map(Code.Block(_))
+      val genBlock = genNel(5, recStmt).map { stmts =>
+        Code.blockFromList(stmts.toList)
+      }
       val genRet = recVL.map(Code.toReturn(_))
       val genAlways = recVL.map(Code.always(_))
       val genAssign =
@@ -190,12 +194,18 @@ class CodeTest extends munit.ScalaCheckSuite {
           body <- recStmt
         } yield Code.Def(name, args, body)
 
+      val genTry =
+        Gen.zip(recStmt, genNel(3, genIdent), recStmt).map {
+          case (body, excs, handler) => Code.TryExcept(body, excs, handler)
+        }
+
       Gen.frequency(
         (20, genZero),
         (5, genWhile),
         (5, genAssign),
         (10, genRet),
         (1, genDef),
+        (1, genTry),
         (1, genBlock),
         (1, genIf),
         (1, genCall),
@@ -473,14 +483,14 @@ else:
       def passCount(s: Statement): Int =
         s match {
           case Pass     => 1
-          case Block(s) => s.toList.map(passCount).sum
+          case Block(s) => s.iterator.map(passCount).sum
           case _        => 0
         }
 
       def notPassCount(s: Statement): Int =
         s match {
           case Pass     => 0
-          case Block(s) => s.toList.map(notPassCount).sum
+          case Block(s) => s.iterator.map(notPassCount).sum
           case _        => 1
         }
 
@@ -492,6 +502,19 @@ else:
         }
         assertEquals(notPassCount(h), 0)
       }
+    }
+  }
+
+  test("combining blocks keeps their immediate statements flat and ordered") {
+    import Code.*
+
+    val statements = (1 to 6).toList.map(index => Assign(Ident("x"), fromInt(index)))
+    val (first, last) = statements.splitAt(3)
+    val lhs = blockFromList(Pass :: first)
+    val rhs = blockFromList(last :+ Pass)
+    List(lhs :+ rhs, lhs +: rhs, block(lhs, Pass, rhs)).foreach {
+      case Block(items) => assertEquals(items.toChain.toList, statements)
+      case other        => fail(s"expected a block, got $other")
     }
   }
 
@@ -665,5 +688,133 @@ else:
     forAll(genExpr(4)) { x =>
       assert(Code.freeIdents(x.simplify).subsetOf(Code.freeIdents(x)))
     }
+  }
+
+  test("postfix receivers are parenthesized unless atomic") {
+    import Code.*
+    def render(e: Expression): String = {
+      val str = toDoc(e).renderTrim(80)
+      assertParse(str)
+      str
+    }
+    val x = Ident("x")
+    val f = Ident("f")
+
+    // int_to_String(div(x, y)) used to render as `x // y if y else 0.__str__()`
+    assertEquals(
+      render(Ternary(x, Ident("c"), fromInt(0)).dot(f)()),
+      "(x if c else 0).f()"
+    )
+    assertEquals(render(Op(x, Const.Plus, Ident("y")).get(0)), "(x + y)[0]")
+    assertEquals(render(Not(x).dot(f)), "(not x).f")
+    assertEquals(render(Lambda(x :: Nil, x)(Ident("y"))), "(lambda x: x)(y)")
+    assertEquals(render(fromInt(1).dot(f)()), "(1).f()")
+    assertEquals(render(x.get(0).dot(f)(x)), "x[0].f(x)")
+    assertEquals(render(PyString("a").dot(f)()), "u\"a\".f()")
+  }
+
+  test("float division renders as true division") {
+    import Code.*
+    val div = Op(PyFloat(7.0), Const.FloatDiv, PyFloat(2.0))
+    assertEquals(div.simplify, div)
+    assertEquals(toDoc(div).renderTrim(80), "7.0 / 2.0")
+  }
+
+  test("int literals past Python's 4300-digit limit render in hex") {
+    import Code.*
+    val big = BigInteger.ONE.shiftLeft(20000)
+    val pos = toDoc(PyInt(big)).renderTrim(80)
+    val neg = toDoc(PyInt(big.negate)).renderTrim(80)
+    assert(pos.startsWith("0x1"), pos.take(10))
+    assertEquals(new BigInteger(pos.drop(2), 16), big)
+    assertEquals(new BigInteger(neg.drop(3), 16).negate, big.negate)
+    assert(neg.startsWith("-0x"), neg.take(10))
+    assertEquals(toDoc(PyInt(BigInteger.valueOf(-12))).renderTrim(80), "-12")
+  }
+
+  test("try/except renders") {
+    import Code.*
+    val stmt = TryExcept(
+      Return(Ident("f")(Ident("x"))),
+      NonEmptyList.of(Ident("ValueError"), Ident("OverflowError")),
+      Return(fromInt(0))
+    )
+    val str = toDoc(stmt).renderTrim(80)
+    assertEquals(
+      str,
+      "try:\n    return f(x)\nexcept (ValueError, OverflowError):\n    return 0"
+    )
+    assertParse(str)
+    assertEquals(
+      toDoc(TryExcept(Pass, NonEmptyList.one(Ident("E")), Pass)).renderTrim(80),
+      "try:\n    pass\nexcept E:\n    pass"
+    )
+  }
+
+  private def whileCond(stmts: List[Code.Statement]): Code.Expression =
+    stmts
+      .flatMap(Code.flatten)
+      .collectFirst { case Code.While(cond, _) => cond }
+      .getOrElse(fail(s"no while in $stmts"))
+
+  test("copy propagation keeps list items out of a loop condition") {
+    import Code.*
+    // sort_Array's insertion loop: the body writes items[j + 1], which can
+    // be items[i], so `curr` can't be replaced by `items[i]` in the condition
+    val items = Ident("items")
+    val i = Ident("i")
+    val j = Ident("j")
+    val curr = Ident("curr")
+    val stmts = List(
+      Assign(curr, SelectItem(items, i)),
+      While(
+        Op(Ident("cmp")(SelectItem(items, j), curr), Const.Eq, fromInt(2)),
+        block(
+          Assign(SelectItem(items, Op(j, Const.Plus, Const.One)), SelectItem(items, j)),
+          Assign(j, Op(j, Const.Minus, Const.One))
+        )
+      ),
+      Return(curr)
+    )
+    val opt = optimizeStatements(stmts, Set(items, i, j))
+    assert(freeIdents(whileCond(opt)).contains(curr), opt.toString)
+  }
+
+  test("copy propagation doesn't move a value into a loop that changes it") {
+    import Code.*
+    // x = i + 1 is fixed before the loop; i changes inside it
+    val i = Ident("i")
+    val n = Ident("n")
+    val x = Ident("x")
+    val stmts = List(
+      Assign(x, Op(i, Const.Plus, Const.One)),
+      While(
+        Op(x, Const.Lt, n),
+        Assign(i, Op(i, Const.Plus, Const.One))
+      ),
+      Return(i)
+    )
+    val opt = optimizeStatements(stmts, Set(i, n))
+    assert(freeIdents(whileCond(opt)).contains(x), opt.toString)
+  }
+
+  test("a deep expression stays bound rather than inlined into a return") {
+    import Code.*
+    val nil = MakeTuple(fromInt(0) :: Nil)
+    // a 100-item list literal: (1, 100, (1, 99, ... (0,)))
+    val deep = (1 to 100).foldLeft(nil: Expression) { (tail, i) =>
+      MakeTuple(fromInt(1) :: fromInt(i) :: tail :: Nil)
+    }
+    assertEquals(nestingDepth(nil, MaxNesting), 1)
+    assertEquals(nestingDepth(deep, MaxNesting), MaxNesting)
+
+    val t = Ident("t")
+    val cons = MakeTuple(fromInt(1) :: fromInt(0) :: t :: Nil)
+    val kept = toDoc(toReturn(Assign(t, deep).withValue(cons))).renderTrim(80)
+    assert(kept.startsWith("t = (1,"), kept.take(40))
+
+    // a shallow one is still inlined
+    val inlined = toReturn(Assign(t, nil).withValue(cons))
+    assertEquals(toDoc(inlined).renderTrim(80), "return (1, 0, (0,))")
   }
 }

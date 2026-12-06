@@ -451,6 +451,7 @@ tests = TestSuite("Array tests", [
   Assertion(to_List_Array(reverse_Array(a5)) matches [4, 3, 2, 1, 0], "reverse"),
   Assertion(to_List_Array(flatten_Array(from_List_Array([range_Array(2), range_from_Array(10, 2), empty_Array]))) matches [0, 1, 10, 11], "flatten"),
   Assertion(to_List_Array(a_sorted) matches [(0, "z"), (1, "a"), (1, "b"), (1, "c")], "stable sort"),
+  Assertion(to_List_Array(sort_Array(from_List_Array([2, 3, 1]), cmp_Int)) matches [1, 2, 3], "sort moves an item past several"),
   Assertion(get_map_Array(a5, i64(3), _ -> 100, x -> x.add(7)) matches 10, "get_map some"),
   Assertion(get_map_Array(a5, i64(30), _ -> 100, x -> x.add(7)) matches 100, "get_map none"),
   Assertion(index_in_range_Array(a5, i64(0)), "index in range 0"),

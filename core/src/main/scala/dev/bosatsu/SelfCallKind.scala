@@ -76,15 +76,25 @@ object SelfCallKind {
       case TypedExpr.Local(vn, _, _)    =>
         if (vn != n) SelfCallKind.NoCall
         else SelfCallKind.NonTailCall
-      case TypedExpr.App(fn, args, _, _) =>
-        val argsCall = args
-          .map(applyWithMode(n, _, loweredLoopRecur, loopDepth).callNotTail)
-          .reduce(using SelfCallKind.ifNoCallSemigroup)
+      case app @ TypedExpr.App(fn, args, _, _) =>
+        def hasCall(child: TypedExpr[A]): Boolean =
+          applyWithMode(n, child, loweredLoopRecur, loopDepth) != NoCall
 
-        argsCall.ifNoCallThen(
-          if (isFn(n, fn)) SelfCallKind.TailCall
-          else applyWithMode(n, fn, loweredLoopRecur, loopDepth).callNotTail
-        )
+        val hasArgCall =
+          TypedExpr.flattenApp2(app) match {
+            case Some((steps, last)) =>
+              // Only the outermost application can be a tail call. The rest
+              // of the spine is evaluated inside its right argument.
+              hasCall(steps.head.arg) ||
+              steps.tail.exists(step => hasCall(step.arg) || hasCall(step.fn)) ||
+              hasCall(last)
+            case None =>
+              args.exists(hasCall)
+          }
+
+        if (hasArgCall) NonTailCall
+        else if (isFn(n, fn)) TailCall
+        else applyWithMode(n, fn, loweredLoopRecur, loopDepth).callNotTail
       case TypedExpr.Let(arg, ex, in, rec, _) =>
         if (arg == n) {
           // shadow

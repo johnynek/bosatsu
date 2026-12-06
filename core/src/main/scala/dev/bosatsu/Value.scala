@@ -315,13 +315,23 @@ object Value {
       go(items.reverse, VNil)
     }
 
-    def unapply(v: Value): Option[List[Value]] =
-      v match {
-        case VNil             => Some(Nil)
-        case Cons(head, rest) =>
-          unapply(rest).map(head :: _)
-        case _ => None
-      }
+    def unapply(v: Value): Option[List[Value]] = {
+      val items = List.newBuilder[Value]
+
+      @annotation.tailrec
+      def loop(rest: Value): Option[List[Value]] =
+        rest match {
+          case VNil =>
+            Some(items.result())
+          case Cons(head, tail) =>
+            items += head
+            loop(tail)
+          case _ =>
+            None
+        }
+
+      loop(v)
+    }
   }
 
   object VDict {
