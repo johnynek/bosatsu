@@ -157,13 +157,10 @@ object MatchlessToValue {
       def debugString: String =
         s"local keys: ${locals.keySet}, anon keys: ${anon.keySet}, anonMut keys: ${muts.keySet}\nextra=$extra"
 
-      def updateMut(mutIdx: Long, v: Value): Unit = {
-        if (!muts.contains(mutIdx)) {
+      def updateMut(mutIdx: Long, v: Value): Unit =
+        Nullable[Cell](muts.getOrElse[Cell | Null](mutIdx, null)).fold {
           sys.error(s"updateMut($mutIdx, _) but $mutIdx is empty: $debugString")
-        }
-        muts(mutIdx).set(v)
-        ()
-      }
+        }(_.set(v))
 
     }
 
@@ -513,10 +510,9 @@ object MatchlessToValue {
           case LocalAnon(a)    => Dynamic(_.anon(a))
           case LocalAnonMut(m) =>
             Dynamic { s =>
-              s.muts.get(m) match {
-                case Some(v) => v.get()
-                case None => sys.error(s"could not get: $m. ${s.debugString}")
-              }
+              Nullable[Cell](s.muts.getOrElse[Cell | Null](m, null)).fold {
+                sys.error(s"could not get: $m. ${s.debugString}")
+              }(_.get())
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
           case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
