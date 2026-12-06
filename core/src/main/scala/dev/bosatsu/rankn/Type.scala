@@ -758,7 +758,7 @@ object Type {
     * `kindOf` there would read the wrong variance, and a variance decides
     * which quantifiers may move.
     */
-  private def kindUnder(
+  private[rankn] def kindUnder(
       bound: List[(Var.Bound, Kind)],
       kindOf: Type => Option[Kind]
   ): Type => Option[Kind] =

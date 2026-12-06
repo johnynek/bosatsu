@@ -275,6 +275,72 @@ class SubtypeJudgmentHuntTest extends munit.ScalaCheckSuite {
     }
   }
 
+  // Issue 2586. Each level of these nests fails over hidden types and is
+  // tried again: a function whose calls each hide a type, checked against
+  // one hidden type for every call, is checked with what each call hides
+  // moved into the result, and its judgment is derived with the witness at
+  // a bound. An application to values that each hide a type is checked
+  // with its type parameter at a bound. A retry at every level inside the
+  // retry of the level above would double the time with each level, and
+  // none of these would end. No retry happens inside one
+  // (Infer.RetryScope), so the number of checks grows with a power of the
+  // depth instead.
+  test("a nest of checks that are tried again at their bounds ends") {
+    // each call hides a type, at every level
+    def perCall(depth: Int, invariant: Boolean): String =
+      if (depth == 0) "Int"
+      else {
+        val hidden = if (invariant) s"(a$depth, a$depth -> Int)" else s"(a$depth -> Int)"
+        s"Bool -> exists a$depth. ($hidden, ${perCall(depth - 1, invariant)})"
+      }
+    // one type is hidden for every call, at every level
+    def once(depth: Int, invariant: Boolean): String =
+      if (depth == 0) "Int"
+      else {
+        val hidden = if (invariant) s"(a$depth, a$depth -> Int)" else s"(a$depth -> Int)"
+        s"exists a$depth. Bool -> ($hidden, ${once(depth - 1, invariant)})"
+      }
+    def ends(src: String): Outcome =
+      timed(60.seconds)(check(src)) match {
+        case Right(Some(outcome)) => outcome
+        case Right(None)          => fail("type checking did not end within a minute")
+        case Left(err)            => fail(s"type checking crashed: $err")
+      }
+    val depth = 24
+    // a name, an annotated let, and an argument
+    def programs(source: String, target: String): List[String] =
+      List(
+        s"def use(v: $source) -> $target:\n  v\n",
+        s"def use(v: $source) -> $target:\n  x: $target = v\n  x\n",
+        s"def use(take: ($target) -> Int, v: $source) -> Int:\n  take(v)\n"
+      )
+    // With the hidden type both ways no level has a witness, so every level
+    // fails over a hidden type, every retry does too, and nothing proves
+    // the judgment.
+    programs(perCall(depth, invariant = true), once(depth, invariant = true)).foreach { src =>
+      ends(src) match {
+        case Outcome.Rejected(_) => ()
+        case other               => fail(s"expected a type error, got ${other.kind}")
+      }
+    }
+    // With it contravariant, a bound is the witness at each level. These
+    // only have to end: a level that needs a bound inside another that
+    // does is not proved, so they are rejected for now, and accepting them
+    // would be right.
+    programs(perCall(depth, invariant = false), once(depth, invariant = false)).foreach(ends(_): Unit)
+    // an application that needs a bound in an argument of another that does
+    val calls = (1 to depth).foldLeft("0")((inner, _) => s"total(ps, $inner)")
+    ends(
+      s"""def pkgs(b: Bool) -> exists a. List[a]:
+         |  if b: [1]
+         |  else: ["a"]
+         |ps: List[exists a. List[a]] = [pkgs(True), pkgs(False)]
+         |def total(_: List[List[a]], _: Int) -> Int: 0
+         |main = $calls
+         |""".stripMargin
+    ): Unit
+  }
+
   test("check the programs in SUBTYPE_HUNT_PROGRAMS") {
     val path = sys.env.get("SUBTYPE_HUNT_PROGRAMS")
     assume(path.nonEmpty, "set SUBTYPE_HUNT_PROGRAMS to a file of programs separated by lines of ---")
