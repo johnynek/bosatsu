@@ -3240,6 +3240,44 @@ test = Assertion(res matches Some(((1, _), Empty)), "one")
     )
   }
 
+  // Issue #2597: these typed trees name a hidden type from inside the pack
+  // of an enclosing existential. This runs them through the stages after
+  // type checking.
+  test("a hidden type opened inside the pack that names it evaluates") {
+    runBosatsuTest(
+      List("""
+package Foo
+
+struct Box[a](get: a)
+type Hide = exists a. (a, a -> Int)
+
+def keep(h: Hide) -> exists c. Box[(Int -> c, c -> Int)]:
+  Box(
+    match h:
+      case (x, f): (_ -> x, f))
+
+def beside(h: exists a. a) -> exists c. forall a. (List[a], c):
+  ([], h)
+
+h: Hide = (41, x -> x.add(1))
+
+res = match keep(h):
+  case Box((mk, f)): f(mk(0))
+
+size = match beside(3):
+  case ([], _): 0
+  case _: 1
+
+tests = TestSuite("hidden types inside a pack", [
+  Assertion(res matches 42, "a match inside the pack"),
+  Assertion(size matches 0, "a name beside an operand under a forall"),
+])
+"""),
+      "Foo",
+      2
+    )
+  }
+
   test("existential quantification in enum branch type params") {
     runBosatsuTest(
       List("""

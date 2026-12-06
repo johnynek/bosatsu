@@ -101,6 +101,26 @@ sealed abstract class TypedExpr[+T] { self: Product =>
         }
     }
 
+  /** True when evaluating this expression runs nothing where it stands: a
+    * name or a literal is a value already, and a lambda defers its body. An
+    * Annotation or a Generic around one of those only changes its type.
+    *
+    * Such an expression can move across the evaluation of another without
+    * changing the order anything runs in.
+    */
+  @annotation.tailrec
+  final def evaluatesNothing: Boolean =
+    this match {
+      case AnnotatedLambda(_, _, _) | Local(_, _, _) | Global(_, _, _, _) |
+          Literal(_, _, _) =>
+        true
+      case Annotation(in, _, _) => in.evaluatesNothing
+      case Generic(_, in)       => in.evaluatesNothing
+      case App(_, _, _, _) | Let(_, _, _, _, _) | Loop(_, _, _) |
+          Recur(_, _, _) | Match(_, _, _) =>
+        false
+    }
+
   // TODO: we need to make sure this parsable and maybe have a mode that has the compiler
   // emit these
   def repr: Doc = {
