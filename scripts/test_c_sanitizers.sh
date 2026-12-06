@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export ASAN_OPTIONS='detect_leaks=0:halt_on_error=1:abort_on_error=1:check_initialization_order=1'
+# detect_stack_use_after_return=0: with it on, which is the default on Linux,
+# ASan keeps address-taken locals in a "fake stack" it allocates itself. The
+# collector (bdwgc) scans the real stack only, so a value whose last reference
+# is in such a local is freed while it is live. Generated code keeps a
+# closure's captures in a local array until alloc_closure copies them, and a
+# collection during that allocation frees them: the closure then reads a
+# cleared object.
+export ASAN_OPTIONS='detect_leaks=0:halt_on_error=1:abort_on_error=1:check_initialization_order=1:detect_stack_use_after_return=0'
 export UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1'
 
 SANITIZER_CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined'
