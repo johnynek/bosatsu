@@ -141,7 +141,8 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
       packages = List(proto.Package(strings = List("Demo"), packageName = 1)),
       buildRequirements = Some(proto.BuildRequirements(
         scopedVersion = 1,
-        members = List(proto.MemberBuildRequirements(memberName = "Demo"))
+        members = List(proto.MemberBuildRequirements(memberName = 1)),
+        strings = List("Demo")
       ))
     )
     val imported = proto.Packages(
@@ -153,16 +154,17 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
       buildRequirements = Some(proto.BuildRequirements(
         scopedVersion = 1,
         members = List(proto.MemberBuildRequirements(
-          memberName = "Client",
+          memberName = 1,
           bindings = List(proto.ScopedBindingRequirement(
-            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member("Client"))),
-            packageName = "External",
+            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
+            packageName = 2,
             owner = Some(proto.BuildScope(
-              proto.BuildScope.Value.Library(proto.LibIdentity("shared", Some(proto.Version(major = 1))))
+              proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(proto.Version(major = 1))))
             ))
           )),
-          interfaces = List(proto.InterfaceRequirement("External", "0" * 64))
-        ))
+          interfaces = List(proto.InterfaceRequirement(2, 4))
+        )),
+        strings = List("Client", "External", "shared", "0" * 64)
       ))
     )
 

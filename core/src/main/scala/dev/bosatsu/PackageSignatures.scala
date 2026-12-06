@@ -3,6 +3,7 @@ package dev.bosatsu
 import _root_.bosatsu.{TypedAst => proto}
 import cats.{Eq, Show}
 import cats.syntax.all._
+import dev.bosatsu.ProtoConverter.{DecodeState, Tab, getId, lookup, runTab}
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.library.{Name, Version}
@@ -66,15 +67,10 @@ object PackageSignatures {
   def encode(interfaces: List[Package.Interface]): Try[proto.Interfaces] =
     interfaces.sortBy(_.name).traverse(encodeRoot).map(proto.Interfaces(_))
 
-  private def interfaceDigest(iface: Package.Interface): Try[InterfaceDigest] =
+  private[bosatsu] def interfaceDigest(iface: Package.Interface): Try[InterfaceDigest] =
     encodeRoot(iface).map { entry =>
       InterfaceDigest(iface.name, Algo.hashBytes[Algo.Blake3](entry.toByteArray).hex)
     }
-
-  private[bosatsu] def requirement(iface: Package.Interface): Try[proto.InterfaceRequirement] =
-    interfaceDigest(iface).map(digest =>
-      proto.InterfaceRequirement(digest.packageName.asString, digest.blake3)
-    )
 
   private[bosatsu] final case class InterfaceDigest(
       packageName: PackageName,
@@ -102,45 +98,60 @@ object PackageSignatures {
     final case class Scoped(members: List[MemberRequirements]) extends ParsedBuildRequirements
   }
 
-  private def scopeToProto(scope: Scope): proto.BuildScope = proto.BuildScope(scope match {
-    case Scope.Member(name) => proto.BuildScope.Value.Member(name.asString)
-    case Scope.Local(name) => proto.BuildScope.Value.LocalSignature(name.asString)
-    case Scope.Library((name, version)) =>
-      proto.BuildScope.Value.Library(proto.LibIdentity(name.name, Some(version.toProto)))
-    case Scope.Predef => proto.BuildScope.Value.Predef(proto.PredefScope())
-  })
+  private def scopeToProto(scope: Scope): Tab[proto.BuildScope] = {
+    import proto.BuildScope.Value
+
+    val value: Tab[Value] = scope match {
+      case Scope.Member(name) => getId(name.asString).map(Value.Member(_))
+      case Scope.Local(name)   => getId(name.asString).map(Value.LocalSignature(_))
+      case Scope.Library((name, version)) =>
+        getId(name.name).map(id => Value.Library(proto.LibIdentity(id, Some(version.toProto))))
+      case Scope.Predef => (Value.Predef(proto.PredefScope()): Value).pure[Tab]
+    }
+    value.map(proto.BuildScope(_))
+  }
+
+  private def digestToProto(digest: InterfaceDigest): Tab[proto.InterfaceRequirement] =
+    (getId(digest.packageName.asString), getId(digest.blake3))
+      .mapN(proto.InterfaceRequirement(_, _))
+
+  private def encodeRequirements(
+      requirements: Tab[proto.BuildRequirements]
+  ): Try[proto.BuildRequirements] =
+    runTab(requirements).map { case (state, result) => result.withStrings(state.strings.inOrder) }
 
   /** The one encoder for scoped requirements. A binding's owner provides the
     * binding's package, so the wire record stores that package name once.
     */
   private[bosatsu] def scopedRequirementsToProto(
       members: List[MemberRequirements]
-  ): proto.BuildRequirements =
-    proto.BuildRequirements(
-      scopedVersion = 1,
-      members = members.map { member =>
-        proto.MemberBuildRequirements(
-          memberName = member.member.asString,
-          bindings = member.bindings.map { binding =>
-            proto.ScopedBindingRequirement(
-              referrer = Some(scopeToProto(binding.referrer)),
-              packageName = binding.packageName.asString,
-              owner = Some(scopeToProto(binding.ownerScope))
-            )
-          },
-          interfaces = member.interfaces.map(digest =>
-            proto.InterfaceRequirement(digest.packageName.asString, digest.blake3)
-          )
-        )
+  ): Try[proto.BuildRequirements] = {
+    val encoded = members.traverse { member =>
+      val bindings = member.bindings.traverse { binding =>
+        (
+          scopeToProto(binding.referrer),
+          getId(binding.packageName.asString),
+          scopeToProto(binding.ownerScope)
+        ).mapN { (referrer, packageName, owner) =>
+          proto.ScopedBindingRequirement(Some(referrer), packageName, Some(owner))
+        }
       }
-    )
+      (getId(member.member.asString), bindings, member.interfaces.traverse(digestToProto))
+        .mapN(proto.MemberBuildRequirements(_, _, _))
+    }
+    encodeRequirements(encoded.map(encodedMembers =>
+      proto.BuildRequirements(scopedVersion = 1, members = encodedMembers)
+    ))
+  }
 
   /** Serialize the exact checked owners retained by scoped compilation. */
   private[bosatsu] def buildRequirements[Path](
       group: CompilerApi.CompiledGroup[Path]
   ): Try[proto.BuildRequirements] = group.context match {
     case CompilerApi.CompilationContext.Legacy(dependencies) =>
-      dependencies.traverse(requirement).map(proto.BuildRequirements(_))
+      dependencies.traverse(interfaceDigest).flatMap { digests =>
+        encodeRequirements(digests.traverse(digestToProto).map(proto.BuildRequirements(_)))
+      }
     case CompilerApi.CompilationContext.Scoped(members) =>
       members.toList.sortBy(_._1).traverse { case (member, compiled) =>
         val bindings = compiled.bindings.sortBy(_.key)(using PackageBindings.bindingKeyOrdering)
@@ -176,23 +187,37 @@ object PackageSignatures {
           }
           MemberRequirements(member, records, interfaces)
         }
-      }.map(scopedRequirementsToProto)
+      }.flatMap(scopedRequirementsToProto)
   }
 
   /** Decode legacy and scoped metadata without erasing the format distinction. */
   private[bosatsu] def parseBuildRequirements(
       requirements: proto.BuildRequirements
   ): Try[ParsedBuildRequirements] = Try {
-    def parsePackage(raw: String, what: String): PackageName =
-      PackageName.parse(raw).getOrElse(throw CliException.Basic(s"invalid $what '$raw'"))
+    val decodeState = DecodeState.init(requirements.strings)
+    val packagesById = mutable.Map.empty[Int, PackageName]
+    val digestsById = mutable.Map.empty[Int, String]
+
+    def readString(id: Int, what: String): String =
+      lookup(id, what).run(decodeState).get
+
+    def parsePackage(id: Int, what: String): PackageName =
+      packagesById.getOrElseUpdate(id, {
+        val raw = readString(id, what)
+        PackageName.parse(raw).getOrElse(throw CliException.Basic(s"invalid $what '$raw'"))
+      })
 
     def parseDigest(raw: proto.InterfaceRequirement): InterfaceDigest = {
       val name = parsePackage(raw.packageName, "interface requirement package")
       if (name.isPredef)
         throw CliException.Basic("Predef cannot have an interface requirement")
-      if (Algo.parseHashHex(Algo.blake3Algo).parseAll(raw.interfaceBlake3).isLeft)
-        throw CliException.Basic(s"invalid BLAKE3 interface requirement for $name")
-      InterfaceDigest(name, raw.interfaceBlake3)
+      val digest = digestsById.getOrElseUpdate(raw.interfaceBlake3, {
+        val hex = readString(raw.interfaceBlake3, s"BLAKE3 interface requirement for $name")
+        if (Algo.parseHashHex(Algo.blake3Algo).parseAll(hex).isLeft)
+          throw CliException.Basic(s"invalid BLAKE3 interface requirement for $name")
+        hex
+      })
+      InterfaceDigest(name, digest)
     }
 
     def parseDigests(records: Seq[proto.InterfaceRequirement]): List[InterfaceDigest] = {
@@ -209,12 +234,13 @@ object PackageSignatures {
       case proto.BuildScope.Value.LocalSignature(name) =>
         Scope.Local(parsePackage(name, "scope local signature"))
       case proto.BuildScope.Value.Library(identity) =>
-        if (identity.name.isEmpty)
+        val name = readString(identity.name, "library name in build requirements")
+        if (name.isEmpty)
           throw CliException.Basic("missing library name in build requirements")
         val version = identity.version.flatMap(Version.fromProtoChecked).getOrElse(
           throw CliException.Basic("invalid library version in build requirements")
         )
-        Scope.Library(Name(identity.name) -> version)
+        Scope.Library(Name(name) -> version)
       case proto.BuildScope.Value.Predef(_) => Scope.Predef
       case proto.BuildScope.Value.Empty =>
         throw CliException.Basic("missing requirement scope")

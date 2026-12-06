@@ -1111,20 +1111,20 @@ main = dep_value
       List(apiTwo)
     )
     def makeMemberRequirements(member: PackageName, owner: PackageOwner, iface: Package.Interface) = {
-      val encoded = PackageSignatures.requirement(iface).get
+      val digest = PackageSignatures.interfaceDigest(iface).get
       PackageSignatures.MemberRequirements(
         member,
         List(PackageSignatures.RequirementBinding(
           Scope.Member(member), apiName, owner.scope
         )),
-        List(PackageSignatures.InterfaceDigest(apiName, encoded.interfaceBlake3))
+        List(digest)
       )
     }
     val memberRequirements = List(
       makeMemberRequirements(oneName, ownerOne, apiOne),
       makeMemberRequirements(twoName, ownerTwo, apiTwo)
     )
-    val buildRequirements = PackageSignatures.scopedRequirementsToProto(memberRequirements)
+    val buildRequirements = PackageSignatures.scopedRequirementsToProto(memberRequirements).get
     val bundle = proto.Packages(
       packages = List(ProtoConverter.packageToProto(one).get, ProtoConverter.packageToProto(two).get),
       buildRequirements = Some(buildRequirements)
@@ -1167,17 +1167,17 @@ main = dep_value
     val rebound = ProtoConverter.packagesFromProtoScoped(bundle, switched, equalSignatureContexts)
     assert(rebound.failed.get.getMessage.contains("provider changed"))
 
-    val stale = buildRequirements.copy(members = buildRequirements.members.map { record =>
-      if (record.memberName == oneName.asString)
-        record.copy(interfaces = record.interfaces.map(_.copy(interfaceBlake3 = "0" * 64)))
+    val stale = PackageSignatures.scopedRequirementsToProto(memberRequirements.map { record =>
+      if (record.member == oneName)
+        record.copy(interfaces = record.interfaces.map(_.copy(blake3 = "0" * 64)))
       else record
-    })
+    }).get
     assert(ProtoConverter.packagesFromProtoScoped(
       bundle.copy(buildRequirements = Some(stale)), checked, supplied
     ).failed.get.getMessage.contains("stale public interface"))
 
     val missingRecord = buildRequirements.copy(members = buildRequirements.members.filterNot(
-      _.memberName == twoName.asString
+      record => buildRequirements.strings(record.memberName - 1) == twoName.asString
     ))
     assert(ProtoConverter.packagesFromProtoScoped(
       bundle.copy(buildRequirements = Some(missingRecord)), checked, supplied
@@ -1217,7 +1217,7 @@ main = dep_value
     val lookalikeOwner = PackageOwner(Scope.Library(libraryIdentity), providerName)
     val sourceBundle = proto.Packages(
       packages = List(ProtoConverter.packageToProto(client).get, ProtoConverter.packageToProto(provider).get),
-      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(sourceRequirements))
+      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(sourceRequirements).get)
     )
     val sourceDecoded = ProtoConverter.packagesFromProtoScoped(
       sourceBundle,
@@ -1268,10 +1268,8 @@ main = dep_value
         PackageSignatures.RequirementBinding(Scope.Library(libraryIdentity), leafName, leafOwner.scope)
       ),
       List(
-        PackageSignatures.InterfaceDigest(facadeName,
-          PackageSignatures.requirement(facadeIface).get.interfaceBlake3),
-        PackageSignatures.InterfaceDigest(leafName,
-          PackageSignatures.requirement(leafIface).get.interfaceBlake3)
+        PackageSignatures.interfaceDigest(facadeIface).get,
+        PackageSignatures.interfaceDigest(leafIface).get
       )
     )
     val exposureChecked = checkedScopedBindings(List(fullRequirements), List(
@@ -1283,7 +1281,7 @@ main = dep_value
     val exposureProviders = Map(facadeOwner -> facadeIface, leafOwner -> leafIface)
     val exposureBundle = proto.Packages(
       List(ProtoConverter.packageToProto(exposureClient).get),
-      Some(PackageSignatures.scopedRequirementsToProto(List(fullRequirements)))
+      Some(PackageSignatures.scopedRequirementsToProto(List(fullRequirements)).get)
     )
     val decodedExposure = ProtoConverter.packagesFromProtoScoped(
       exposureBundle, exposureChecked, exposureProviders
@@ -1295,7 +1293,7 @@ main = dep_value
       interfaces = fullRequirements.interfaces.filterNot(_.packageName == leafName)
     )
     val omittedBundle = exposureBundle.copy(
-      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(List(omittedLeaf)))
+      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(List(omittedLeaf)).get)
     )
     assert(ProtoConverter.packagesFromProtoScoped(
       omittedBundle, exposureChecked, exposureProviders

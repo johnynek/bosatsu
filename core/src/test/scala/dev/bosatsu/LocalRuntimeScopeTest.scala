@@ -83,7 +83,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       packages = List(wire("Demo")),
       buildRequirements = Some(proto.BuildRequirements(
         scopedVersion = 1,
-        members = List(proto.MemberBuildRequirements(memberName = "Demo"))
+        members = List(proto.MemberBuildRequirements(memberName = 1)),
+        strings = List("Demo")
       ))
     )
     val imported = proto.Packages(
@@ -94,16 +95,17 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       buildRequirements = Some(proto.BuildRequirements(
         scopedVersion = 1,
         members = List(proto.MemberBuildRequirements(
-          memberName = "Client",
+          memberName = 1,
           bindings = List(proto.ScopedBindingRequirement(
-            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member("Client"))),
-            packageName = "External",
+            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
+            packageName = 2,
             owner = Some(proto.BuildScope(
-              proto.BuildScope.Value.Library(proto.LibIdentity("shared", Some(proto.Version(major = 1))))
+              proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(proto.Version(major = 1))))
             ))
           )),
-          interfaces = List(proto.InterfaceRequirement("External", "0" * 64))
-        ))
+          interfaces = List(proto.InterfaceRequirement(2, 4))
+        )),
+        strings = List("Client", "External", "shared", "0" * 64)
       ))
     )
     val localSignature = proto.Packages(
@@ -114,14 +116,15 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       buildRequirements = Some(proto.BuildRequirements(
         scopedVersion = 1,
         members = List(proto.MemberBuildRequirements(
-          memberName = "Client",
+          memberName = 1,
           bindings = List(proto.ScopedBindingRequirement(
-            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member("Client"))),
-            packageName = "External",
-            owner = Some(proto.BuildScope(proto.BuildScope.Value.LocalSignature("External")))
+            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
+            packageName = 2,
+            owner = Some(proto.BuildScope(proto.BuildScope.Value.LocalSignature(2)))
           )),
-          interfaces = List(proto.InterfaceRequirement("External", "0" * 64))
-        ))
+          interfaces = List(proto.InterfaceRequirement(2, 3))
+        )),
+        strings = List("Client", "External", "0" * 64)
       ))
     )
 
@@ -183,19 +186,20 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       List(externalInterface)
     )
     val owner = proto.BuildScope(
-      proto.BuildScope.Value.Library(proto.LibIdentity("shared", Some(proto.Version(major = 1))))
+      proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(proto.Version(major = 1))))
     )
     val scopedRequirements = proto.BuildRequirements(
       scopedVersion = 1,
       members = List(proto.MemberBuildRequirements(
-        memberName = clientName.asString,
+        memberName = 1,
         bindings = List(proto.ScopedBindingRequirement(
-          referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(clientName.asString))),
-          packageName = externalName.asString,
+          referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
+          packageName = 2,
           owner = Some(owner)
         )),
-        interfaces = List(proto.InterfaceRequirement(externalName.asString, "0" * 64))
-      ))
+        interfaces = List(proto.InterfaceRequirement(2, 4))
+      )),
+      strings = List(clientName.asString, externalName.asString, "shared", "0" * 64)
     )
     val clientBundle = (requirements: proto.BuildRequirements) =>
       MemoryMain.FileContent.Bytes(Bytes.fromMessage(
@@ -216,7 +220,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val member = PackageName.parts("Local")
     val requirements = proto.BuildRequirements(
       scopedVersion = 1,
-      members = List(proto.MemberBuildRequirements(memberName = member.asString))
+      members = List(proto.MemberBuildRequirements(memberName = 1)),
+      strings = List(member.asString)
     )
     val contents = MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
       List(wire(member.asString)), buildRequirements = Some(requirements)

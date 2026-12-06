@@ -226,7 +226,7 @@ object ProtoConverter {
   private def tabPure[S, A](a: A): Tab[A] =
     Monad[Tab].pure(a)
 
-  private def getId(s: String): Tab[Int] =
+  private[bosatsu] def getId(s: String): Tab[Int] =
     ProtoState { ss =>
       Eval.now {
         ss.stringId(s) match {
@@ -368,7 +368,7 @@ object ProtoConverter {
 
   type DTab[A] = ReaderT[Try, DecodeState, A]
 
-  private inline def lookup(
+  private[bosatsu] inline def lookup(
       idx: Int,
       inline context: => String
   ): DTab[String] =
@@ -2713,7 +2713,7 @@ object ProtoConverter {
           )
         val actualDigest = ownerDigests.getOrElseUpdate(
           exactOwner,
-          PackageSignatures.requirement(iface).get.interfaceBlake3
+          PackageSignatures.interfaceDigest(iface).get.blake3
         )
         if (actualDigest != requirement.blake3)
           throw CliException.Basic(

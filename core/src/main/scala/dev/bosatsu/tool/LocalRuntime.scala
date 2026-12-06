@@ -185,7 +185,7 @@ private[bosatsu] object LocalRuntime {
         val pack = packages.toMap.getOrElse(pn,
           throw CliException.Basic(show"missing implementation of $pn required by $file"))
         val iface = Package.interfaceOf(pack)
-        (PackageSignatures.requirement(iface).get.interfaceBlake3, iface.exposedDepPackages)
+        (PackageSignatures.interfaceDigest(iface).get.blake3, iface.exposedDepPackages)
       })
       if (digest != req.blake3)
         throw CliException.Basic(show"stale interface for $pn in $file: expected ${req.blake3}, found $digest")

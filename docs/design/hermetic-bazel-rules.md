@@ -406,9 +406,11 @@ unknown fields, as do group manifests.
 
 A `local-signature` scope is a package compiled separately from the current
 batch, such as an earlier `compile-packages` output. Its binding names the one
-`--direct-interface` file whose root is that package. The package cannot also
-be a current member. A package found in no declared file, or in more than one,
-is an error (`no directly declared interface contains local package P` or
+`--direct-interface` file containing the package. That file is an `Interfaces`
+protobuf, as written by `compile-packages --sig-out`. Each `Interface` entry
+identifies its package through a 1-based index into its own string table.
+The package cannot also be a current member. A package found in no declared
+file, or in more than one, is an error (`no directly declared interface contains local package P` or
 `ambiguous local signature P`). Wide signature files still contribute only the
 selected root. A local signature adds only that root's recorded `exposes` to
 the closure. Those exposures need bindings with the `local-signature` scope
@@ -493,11 +495,15 @@ identities, never paths to read. Old group and group-members files without
 Scoped compilation writes `Packages.buildRequirements` with
 `scopedVersion = 1`, one record per member, each selected caller/package
 binding and owner scope, and a BLAKE3 requirement for each selected imported
-interface, including exposure-only owners. A binding stores its package name
-once, because its owner always provides that package. A `BuildScope` is a
-protobuf `oneof` (`member`, `localSignature`, `library` with a `LibIdentity`,
+interface, including exposure-only owners. `BuildRequirements.strings` is shared
+by all records in the message, including version-0 interface requirements.
+Package names, library names, and lowercase hex interface digests are 1-based
+indices into this table. The digest covers the canonical public `Interface`
+message bytes. A binding always refers to the package its owner provides. A
+`BuildScope` is a protobuf `oneof` (`member`, `localSignature`, `library` with a `LibIdentity`,
 or an empty `predef`), so a record cannot carry fields for two kinds of
-scope. Full implementation hashes remain
+scope. `localSignature` identifies a package by name in the separately supplied
+`Interfaces` file. Full implementation hashes remain
 in artifact verification and composition, outside ordinary consumer signature
 inputs. A provider identity change therefore remains visible to decoding even
 when the new provider has identical signature bytes. Selected local signature

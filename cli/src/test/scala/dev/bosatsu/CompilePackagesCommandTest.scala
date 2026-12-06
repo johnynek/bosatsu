@@ -232,7 +232,8 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         metadata = bundle.buildRequirements.get
         _ = assertEquals(metadata.scopedVersion, 1)
         _ = assertEquals(metadata.interfaces, Seq.empty)
-        _ = assertEquals(metadata.members.map(_.memberName), Seq("Client", "Provider"))
+        _ = assertEquals(metadata.strings, Seq("Client", "Provider"))
+        _ = assertEquals(metadata.members.map(_.memberName), Seq(1, 2))
         parsed <- IO.fromTry(PackageSignatures.parseBuildRequirements(metadata))
         _ = parsed match {
           case PackageSignatures.ParsedBuildRequirements.Scoped(members) =>
@@ -380,7 +381,7 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         metadata = bundle.buildRequirements.get
         parsed <- IO.fromTry(PackageSignatures.parseBuildRequirements(metadata))
         sharedInterfaces <- IOPlatformIO.readInterfaces(List(root.resolve("shared.sig")))
-        expected <- IO.fromTry(PackageSignatures.requirement(
+        expected <- IO.fromTry(PackageSignatures.interfaceDigest(
           sharedInterfaces.find(_.name == packageName).get
         ))
         _ = parsed match {
@@ -393,9 +394,7 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
                 assertEquals(selectedVersion.render, version)
               case other => fail(s"expected library owner, found $other")
             }
-            assertEquals(requirement.interfaces, List(
-              PackageSignatures.InterfaceDigest(packageName, expected.interfaceBlake3)
-            ))
+            assertEquals(requirement.interfaces, List(expected))
           case other => fail(s"expected one scoped member, found $other")
         }
       } yield ()
@@ -665,12 +664,13 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         )
         _ = assert(switchedSignature.failed.get.getMessage.contains("stale public interface"))
         originalRequirements = bundle.buildRequirements.get
+        typesId = originalRequirements.strings.indexOf(types.asString) + 1
         exposedBindingOmitted = originalRequirements.copy(members =
           originalRequirements.members.map { member =>
-            if (member.memberName == client.asString)
+            if (originalRequirements.strings(member.memberName - 1) == client.asString)
               member.copy(
-                bindings = member.bindings.filterNot(_.packageName == types.asString),
-                interfaces = member.interfaces.filterNot(_.packageName == types.asString)
+                bindings = member.bindings.filterNot(_.packageName == typesId),
+                interfaces = member.interfaces.filterNot(_.packageName == typesId)
               )
             else member
           }

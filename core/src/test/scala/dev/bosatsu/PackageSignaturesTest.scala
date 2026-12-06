@@ -828,19 +828,24 @@ class PackageSignaturesTest extends munit.FunSuite {
   }
 
   test("build requirements preserve legacy and scoped forms and reject contradictions") {
+    import PackageBindings.Scope
+    import PackageSignatures.{InterfaceDigest, MemberRequirements, RequirementBinding}
+
     val digest = "a" * 64
-    val legacy = proto.BuildRequirements(interfaces = Seq(
-      proto.InterfaceRequirement("Owner", digest)
-    ))
+    val legacy = proto.BuildRequirements(
+      interfaces = Seq(proto.InterfaceRequirement(1, 2)),
+      strings = Seq("Owner", digest)
+    )
     success(PackageSignatures.parseBuildRequirements(legacy)) match {
       case PackageSignatures.ParsedBuildRequirements.Legacy(interfaces) =>
-        assertEquals(interfaces, List(PackageSignatures.InterfaceDigest(owner, digest)))
+        assertEquals(interfaces, List(InterfaceDigest(owner, digest)))
       case other => fail(s"expected legacy requirements, found $other")
     }
 
     val emptyScoped = proto.BuildRequirements(
       scopedVersion = 1,
-      members = Seq(proto.MemberBuildRequirements(memberName = "Client"))
+      members = Seq(proto.MemberBuildRequirements(memberName = 1)),
+      strings = Seq("Client")
     )
     success(PackageSignatures.parseBuildRequirements(emptyScoped)) match {
       case PackageSignatures.ParsedBuildRequirements.Scoped(members) =>
@@ -851,22 +856,19 @@ class PackageSignaturesTest extends munit.FunSuite {
     }
 
     val sharedApi = PackageName.parts("Shared/Api")
-    def scopedMember(name: String, version: Long): proto.MemberBuildRequirements =
-      proto.MemberBuildRequirements(
-        memberName = name,
-        bindings = Seq(proto.ScopedBindingRequirement(
-          referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(name))),
-          packageName = sharedApi.asString,
-          owner = Some(proto.BuildScope(
-            proto.BuildScope.Value.Library(proto.LibIdentity("shared", Some(proto.Version(major = version))))
-          ))
+    def scopedMember(name: PackageName, version: Long): MemberRequirements =
+      MemberRequirements(
+        name,
+        List(RequirementBinding(
+          Scope.Member(name), sharedApi, Scope.Library(LibraryName("shared") -> Version(version, 0, 0))
         )),
-        interfaces = Seq(proto.InterfaceRequirement(sharedApi.asString, digest))
+        List(InterfaceDigest(sharedApi, digest))
       )
-    val disjointOwners = proto.BuildRequirements(
-      scopedVersion = 1,
-      members = Seq(scopedMember("Left", 1), scopedMember("Right", 2))
-    )
+    val disjointOwners = success(PackageSignatures.scopedRequirementsToProto(List(
+      scopedMember(PackageName.parts("Left"), 1), scopedMember(PackageName.parts("Right"), 2)
+    )))
+    assertEquals(disjointOwners.strings, Seq("Left", "Shared/Api", "shared", digest, "Right"))
+    assertEquals(disjointOwners.members.map(_.interfaces.head), Seq.fill(2)(proto.InterfaceRequirement(2, 4)))
     success(PackageSignatures.parseBuildRequirements(disjointOwners)) match {
       case PackageSignatures.ParsedBuildRequirements.Scoped(members) =>
         assertEquals(members.map(_.member), List(PackageName.parts("Left"), PackageName.parts("Right")))
@@ -877,48 +879,49 @@ class PackageSignaturesTest extends munit.FunSuite {
       case other => fail(s"expected scoped requirements, found $other")
     }
 
-    val duplicateMember = emptyScoped.copy(members = Seq(
-      proto.MemberBuildRequirements(memberName = "Client"),
-      proto.MemberBuildRequirements(memberName = "Client")
-    ))
+    val duplicateMember = emptyScoped.withMembers(Seq.fill(2)(emptyScoped.members.head))
     assert(PackageSignatures.parseBuildRequirements(duplicateMember).failed.get.getMessage
       .contains("duplicate member"))
-    val contradictoryOwners = emptyScoped.copy(members = Seq(
-      scopedMember("Client", 1).copy(bindings = Seq(
-        scopedMember("Client", 1).bindings.head,
-        scopedMember("Client", 2).bindings.head.copy(
-          referrer = Some(proto.BuildScope(
-            proto.BuildScope.Value.Library(proto.LibIdentity("facade", Some(proto.Version(major = 1))))
-          ))
-        )
-      ))
-    ))
+    val clientRequirements = scopedMember(client, 1)
+    val alternateBinding = scopedMember(client, 2).bindings.head.copy(
+      referrer = Scope.Library(libraryIdentity("facade", "1.0.0"))
+    )
+    val contradictoryOwners = success(PackageSignatures.scopedRequirementsToProto(List(
+      clientRequirements.copy(bindings = clientRequirements.bindings :+ alternateBinding)
+    )))
     assert(PackageSignatures.parseBuildRequirements(contradictoryOwners).failed.get.getMessage
       .contains("contradictory owners"))
     val unsupportedVersion = emptyScoped.copy(scopedVersion = 2)
     assert(PackageSignatures.parseBuildRequirements(unsupportedVersion).failed.get.getMessage
       .contains("unsupported scoped"))
-    val mixedLegacyAndScoped = emptyScoped.copy(interfaces = Seq(
-      proto.InterfaceRequirement("Owner", digest)
-    ))
+    val mixedLegacyAndScoped = emptyScoped.withInterfaces(legacy.interfaces)
     assert(PackageSignatures.parseBuildRequirements(mixedLegacyAndScoped).failed.get.getMessage
       .contains("cannot contain legacy"))
-    val invalidHash = legacy.copy(interfaces = Seq(proto.InterfaceRequirement("Owner", "not-a-hash")))
+    val invalidHash = legacy.withStrings(Seq("Owner", "not-a-hash"))
     assert(PackageSignatures.parseBuildRequirements(invalidHash).failed.get.getMessage
       .contains("invalid BLAKE3"))
+    List(0, -1, legacy.strings.size + 1).foreach { invalidId =>
+      val invalidName = legacy.withInterfaces(Seq(proto.InterfaceRequirement(invalidId, 2)))
+      val invalidDigest = legacy.withInterfaces(Seq(proto.InterfaceRequirement(1, invalidId)))
+      assert(PackageSignatures.parseBuildRequirements(invalidName).failed.get.getMessage
+        .contains(s"invalid index: $invalidId in interface requirement package"))
+      assert(PackageSignatures.parseBuildRequirements(invalidDigest).failed.get.getMessage
+        .contains(s"invalid index: $invalidId in BLAKE3 interface requirement"))
+    }
     val invalidLibraryVersion = proto.BuildRequirements(
       scopedVersion = 1,
       members = Seq(proto.MemberBuildRequirements(
-        memberName = "Client",
+        memberName = 1,
         bindings = Seq(proto.ScopedBindingRequirement(
-          referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member("Client"))),
-          packageName = "Owner",
+          referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
+          packageName = 2,
           owner = Some(proto.BuildScope(
-            proto.BuildScope.Value.Library(proto.LibIdentity("owner", Some(proto.Version(major = -1))))
+            proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(proto.Version(major = -1))))
           ))
         )),
-        interfaces = Seq(proto.InterfaceRequirement("Owner", digest))
-      ))
+        interfaces = Seq(proto.InterfaceRequirement(2, 4))
+      )),
+      strings = Seq("Client", "Owner", "owner", digest)
     )
     assert(PackageSignatures.parseBuildRequirements(invalidLibraryVersion).failed.get.getMessage
       .contains("invalid library version"))
@@ -928,8 +931,8 @@ class PackageSignaturesTest extends munit.FunSuite {
         member.copy(bindings = member.bindings.map(_.copy(owner = Some(owner))))
       ))
     val unnamedLibrary = withOwner(proto.BuildScope(
-      proto.BuildScope.Value.Library(proto.LibIdentity("", Some(proto.Version(major = 1))))
-    ))
+      proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(proto.Version(major = 1))))
+    )).withStrings(invalidLibraryVersion.strings.updated(2, ""))
     assert(PackageSignatures.parseBuildRequirements(unnamedLibrary).failed.get.getMessage
       .contains("missing library name"))
     val emptyScope = withOwner(proto.BuildScope())
@@ -954,15 +957,16 @@ class PackageSignaturesTest extends munit.FunSuite {
         PackageSignatures.InterfaceDigest(types, "d" * 64)
       )
     ))
-    val encoded = PackageSignatures.scopedRequirementsToProto(requirements)
+    val encoded = success(PackageSignatures.scopedRequirementsToProto(requirements))
+    assertEquals(encoded.strings, Seq("Client", "Facade", "shared", "Local/Types", "c" * 64, "d" * 64))
     assertEquals(
       encoded.members.flatMap(_.bindings).map(_.owner.map(_.value)),
       Seq(
-        Some(proto.BuildScope.Value.Library(proto.LibIdentity("shared", Some(Version(1, 2, 3).toProto)))),
-        Some(proto.BuildScope.Value.LocalSignature("Local/Types"))
+        Some(proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(Version(1, 2, 3).toProto)))),
+        Some(proto.BuildScope.Value.LocalSignature(4))
       )
     )
-    PackageSignatures.parseBuildRequirements(encoded).get match {
+    PackageSignatures.parseBuildRequirements(proto.BuildRequirements.parseFrom(encoded.toByteArray)).get match {
       case PackageSignatures.ParsedBuildRequirements.Scoped(decoded) =>
         assertEquals(decoded, requirements)
       case other => fail(s"expected scoped requirements, found $other")
@@ -970,82 +974,75 @@ class PackageSignaturesTest extends munit.FunSuite {
   }
 
   test("build requirements reject records that cannot be one member's resolved closure") {
+    import PackageBindings.Scope
+    import PackageSignatures.{InterfaceDigest, MemberRequirements, RequirementBinding}
+
     val digest = "b" * 64
-    def memberScope(name: String) = proto.BuildScope(proto.BuildScope.Value.Member(name))
-    def libraryScope(name: String, major: Long) = proto.BuildScope(
-      proto.BuildScope.Value.Library(proto.LibIdentity(name, Some(proto.Version(major = major))))
-    )
-    def binding(referrer: proto.BuildScope, pkg: String, owner: proto.BuildScope) =
-      proto.ScopedBindingRequirement(
-        referrer = Some(referrer),
-        packageName = pkg,
-        owner = Some(owner)
+    def memberScope(name: String): Scope = Scope.Member(PackageName.parts(name))
+    def libraryScope(name: String, major: Long): Scope =
+      Scope.Library(LibraryName(name) -> Version(major, 0, 0))
+    def binding(referrer: Scope, pkg: String, owner: Scope): RequirementBinding =
+      RequirementBinding(referrer, PackageName.parts(pkg), owner)
+    def member(
+        name: String, bindings: List[RequirementBinding], interfaces: List[String]
+    ): MemberRequirements =
+      MemberRequirements(
+        PackageName.parts(name),
+        bindings,
+        interfaces.map(name => InterfaceDigest(PackageName.parts(name), digest))
       )
-    def scoped(members: proto.MemberBuildRequirements*) =
-      proto.BuildRequirements(scopedVersion = 1, members = members)
+    def scoped(members: MemberRequirements*): proto.BuildRequirements =
+      success(PackageSignatures.scopedRequirementsToProto(members.toList))
     def failure(requirements: proto.BuildRequirements): String =
       PackageSignatures.parseBuildRequirements(requirements).failed.get.getMessage
 
     // Different package names cannot hide two releases of one library.
-    val twoReleases = scoped(proto.MemberBuildRequirements(
-      memberName = "Client",
-      bindings = Seq(
+    val twoReleases = scoped(member(
+      "Client",
+      List(
         binding(memberScope("Client"), "Shared/One", libraryScope("shared", 1)),
         binding(memberScope("Client"), "Shared/Two", libraryScope("shared", 2))
       ),
-      interfaces = Seq(
-        proto.InterfaceRequirement("Shared/One", digest),
-        proto.InterfaceRequirement("Shared/Two", digest)
-      )
+      List("Shared/One", "Shared/Two")
     ))
     assert(failure(twoReleases).contains("conflicting visible releases for shared in Client"),
       failure(twoReleases))
 
     // A bundle member's package cannot also be owned by a library.
     val libraryClaimsMember = scoped(
-      proto.MemberBuildRequirements(
-        memberName = "Client",
-        bindings = Seq(binding(memberScope("Client"), "Owner", libraryScope("owner", 1))),
-        interfaces = Seq(proto.InterfaceRequirement("Owner", digest))
+      member(
+        "Client",
+        List(binding(memberScope("Client"), "Owner", libraryScope("owner", 1))),
+        List("Owner")
       ),
-      proto.MemberBuildRequirements(memberName = "Owner")
+      member("Owner", Nil, Nil)
     )
     assert(failure(libraryClaimsMember).contains("library owner of Owner conflicts with bundle member"),
       failure(libraryClaimsMember))
 
     // A library referrer must be a scope this member's closure selected.
     val facadeExposure = binding(libraryScope("facade", 1), "Shared/Api", libraryScope("shared", 1))
-    val unjustified = scoped(proto.MemberBuildRequirements(
-      memberName = "Client",
-      bindings = Seq(facadeExposure),
-      interfaces = Seq(proto.InterfaceRequirement("Shared/Api", digest))
-    ))
+    val unjustified = scoped(member("Client", List(facadeExposure), List("Shared/Api")))
     assert(failure(unjustified).contains("unjustified binding referrer library facade@1.0.0 in Client"),
       failure(unjustified))
-    val justified = scoped(proto.MemberBuildRequirements(
-      memberName = "Client",
-      bindings = Seq(
+    val justified = scoped(member(
+      "Client",
+      List(
         binding(memberScope("Client"), "Facade", libraryScope("facade", 1)),
         facadeExposure
       ),
-      interfaces = Seq(
-        proto.InterfaceRequirement("Facade", digest),
-        proto.InterfaceRequirement("Shared/Api", digest)
-      )
+      List("Facade", "Shared/Api")
     ))
     assert(PackageSignatures.parseBuildRequirements(justified).isSuccess)
 
     // Bindings that only justify each other are not reachable from the member.
-    val cyclic = scoped(proto.MemberBuildRequirements(
-      memberName = "Client",
-      bindings = Seq(
+    val cyclic = scoped(member(
+      "Client",
+      List(
         binding(libraryScope("facade", 1), "Facade/One", libraryScope("facade", 1)),
         binding(libraryScope("facade", 1), "Facade/Two", libraryScope("facade", 1))
       ),
-      interfaces = Seq(
-        proto.InterfaceRequirement("Facade/One", digest),
-        proto.InterfaceRequirement("Facade/Two", digest)
-      )
+      List("Facade/One", "Facade/Two")
     ))
     assert(failure(cyclic).contains("unjustified binding referrer library facade@1.0.0 in Client"),
       failure(cyclic))
@@ -1053,22 +1050,18 @@ class PackageSignaturesTest extends munit.FunSuite {
     // Another member may refer only through a source owner it selected.
     val wrapperExposure = binding(memberScope("Wrapper"), "Shared/Api", libraryScope("shared", 1))
     val unjustifiedMember = scoped(
-      proto.MemberBuildRequirements(
-        memberName = "Client",
-        bindings = Seq(wrapperExposure),
-        interfaces = Seq(proto.InterfaceRequirement("Shared/Api", digest))
-      ),
-      proto.MemberBuildRequirements(memberName = "Wrapper")
+      member("Client", List(wrapperExposure), List("Shared/Api")),
+      member("Wrapper", Nil, Nil)
     )
     assert(failure(unjustifiedMember).contains("unjustified binding referrer member Wrapper in Client"),
       failure(unjustifiedMember))
     val justifiedMember = scoped(
-      proto.MemberBuildRequirements(
-        memberName = "Client",
-        bindings = Seq(binding(memberScope("Client"), "Wrapper", memberScope("Wrapper")), wrapperExposure),
-        interfaces = Seq(proto.InterfaceRequirement("Shared/Api", digest))
+      member(
+        "Client",
+        List(binding(memberScope("Client"), "Wrapper", memberScope("Wrapper")), wrapperExposure),
+        List("Shared/Api")
       ),
-      proto.MemberBuildRequirements(memberName = "Wrapper")
+      member("Wrapper", Nil, Nil)
     )
     assert(PackageSignatures.parseBuildRequirements(justifiedMember).isSuccess)
   }

@@ -426,16 +426,19 @@ message BuildRequirements {
   // caller-relative requirements, including when every member has no imports.
   int32 scopedVersion = 2;
   repeated MemberBuildRequirements members = 3;
+  // The int32 name and digest fields in the requirement records refer to
+  // this table by 1-based index. Zero is invalid for a string reference.
+  repeated string strings = 4;
 }
 
 message InterfaceRequirement {
-  string packageName = 1;
-  // Lowercase hex BLAKE3 of this package's canonical public Interface proto.
-  string interfaceBlake3 = 2;
+  int32 packageName = 1;
+  // Index of the lowercase hex BLAKE3 of the canonical public Interface proto.
+  int32 interfaceBlake3 = 2;
 }
 
 message MemberBuildRequirements {
-  string memberName = 1;
+  int32 memberName = 1;
   repeated ScopedBindingRequirement bindings = 2;
   // One entry per selected imported package, including exposure-only owners.
   repeated InterfaceRequirement interfaces = 3;
@@ -444,7 +447,7 @@ message MemberBuildRequirements {
 // The referrer needs packageName, and owner provides that same package.
 message ScopedBindingRequirement {
   BuildScope referrer = 1;
-  string packageName = 2;
+  int32 packageName = 2;
   BuildScope owner = 3;
 }
 
@@ -452,9 +455,11 @@ message ScopedBindingRequirement {
 message BuildScope {
   oneof value {
     // A source package compiled into this bundle.
-    string member = 1;
-    // A separately compiled local package signature.
-    string localSignature = 2;
+    int32 member = 1;
+    // Index of a package name (for example, "Local/Util") in
+    // BuildRequirements.strings. It identifies an Interface entry by package
+    // name in a separately supplied Interfaces file, such as a --sig-out file.
+    int32 localSignature = 2;
     // An imported library at its exact semantic version.
     LibIdentity library = 3;
     // The compiler's built-in Predef.
@@ -463,7 +468,7 @@ message BuildScope {
 }
 
 message LibIdentity {
-  string name = 1;
+  int32 name = 1;
   Version version = 2;
 }
 

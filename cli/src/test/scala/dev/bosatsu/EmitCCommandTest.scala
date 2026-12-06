@@ -163,16 +163,17 @@ class EmitCCommandTest extends FileCommandFixtures {
       val localRequirements = proto.BuildRequirements(
         scopedVersion = 1,
         members = List(
-          proto.MemberBuildRequirements(memberName = "Demo/Helper"),
+          proto.MemberBuildRequirements(memberName = 1),
           proto.MemberBuildRequirements(
-            memberName = "Demo/Suite",
+            memberName = 2,
             bindings = List(proto.ScopedBindingRequirement(
-              referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member("Demo/Suite"))),
-              packageName = "Demo/Helper",
-              owner = Some(proto.BuildScope(proto.BuildScope.Value.Member("Demo/Helper")))
+              referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(2))),
+              packageName = 1,
+              owner = Some(proto.BuildScope(proto.BuildScope.Value.Member(1)))
             ))
           )
-        )
+        ),
+        strings = List("Demo/Helper", "Demo/Suite")
       )
       val malformedRequirements = proto.BuildRequirements(scopedVersion = 2)
       for {
@@ -825,18 +826,18 @@ class EmitCCommandTest extends FileCommandFixtures {
         path = root.resolve("suite.pkg")
         bundle = proto.Packages.parseFrom(Files.readAllBytes(path))
         reqs = bundle.getBuildRequirements
-        _ = assertEquals(reqs.interfaces.map(_.packageName).toList, List("Demo/Helper"))
+        _ = assertEquals(reqs.interfaces.map(req => reqs.strings(req.packageName - 1)).toList, List("Demo/Helper"))
         req = reqs.interfaces.head
         variants = List(
-          Nil -> "missing interface requirements",
-          List(req, req) -> "duplicate interface requirement",
-          List(req.withInterfaceBlake3("0" * 64)) -> "stale interface",
-          List(req.withPackageName("Unknown")) -> "missing implementation"
+          reqs.withInterfaces(Nil) -> "missing interface requirements",
+          reqs.withInterfaces(List(req, req)) -> "duplicate interface requirement",
+          reqs.withStrings(reqs.strings.updated(req.interfaceBlake3 - 1, "0" * 64)) -> "stale interface",
+          reqs.withStrings(reqs.strings.updated(req.packageName - 1, "Unknown")) -> "missing implementation"
         )
         _ <- write(root, "out.c", "last successful output")
         _ <- variants.traverse_ { case (changed, message) =>
           for {
-            _ <- IO.blocking(Files.write(path, bundle.withBuildRequirements(reqs.withInterfaces(changed)).toByteArray))
+            _ <- IO.blocking(Files.write(path, bundle.withBuildRequirements(changed).toByteArray))
             result <- emit(runner, root, "suite.pkg", "out.c")
             _ = failure(result)
             _ = assert(result.stderr.contains(message), result.stderr)
