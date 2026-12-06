@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
+import cats.data.{NonEmptyList, Writer}
 import dev.bosatsu.rankn.Type
 import Identifier.Name
 import Type.Var.Bound
@@ -172,6 +172,98 @@ class ExistentialLetsTest extends munit.FunSuite {
     val strict = Generic(Quantification.ForAll(NonEmptyList.one(c -> k)),
       App(take, NonEmptyList.of(App(nil, NonEmptyList.one(one), listC, ()), opening("x", made, opened)), opened, ()))
     assert(scope(hiding(List(h), strict)).isLeft)
+  }
+
+  test("a package opens around the smallest term whose type hides what it names") {
+    val one: TypedExpr[Unit] = Literal(Lit.fromInt(1), Type.IntType, ())
+    val g: TypedExpr[Unit] = Local(Name("g"), Type.Fun(NonEmptyList.one(Type.IntType), Type.IntType), ())
+    val mk: TypedExpr[Unit] = Local(Name("mk"), Type.Fun(NonEmptyList.one(Type.IntType), packed), ())
+    val take: TypedExpr[Unit] = Local(Name("take"), Type.Fun(NonEmptyList.one(opened), Type.IntType), ())
+    val add: TypedExpr[Unit] = Local(Name("add"), Type.Fun(NonEmptyList.of(Type.IntType, Type.IntType), Type.IntType), ())
+    val early = App(g, NonEmptyList.one(one), Type.IntType, ())
+    val gName = Name("g")
+    val mkName = Name("mk")
+    val takeName = Name("take")
+    def opensAroundTake(e: TypedExpr[Unit]): Boolean = e match {
+      case Let(_, App(Local(`mkName`, _, _), _, _, _), Generic(Quantification.Exists(_), App(Local(`takeName`, _, _), _, _, _)), _, _) => true
+      case _ => false
+    }
+
+    // add(g(1), take(mk(1))): the call of take has the type Int, so the
+    // package mk(1) opens around that call. It runs after g(1) where it
+    // stands, and g(1) is not stored.
+    val made = App(mk, NonEmptyList.one(one), packed, ())
+    val used = App(take, NonEmptyList.one(opening("x", made, opened)), Type.IntType, ())
+    val tree = hiding(List(h), App(add, NonEmptyList.of(early, used), Type.IntType, ()))
+    scope(tree).fold(left => fail(s"unscoped: $left"), identity) match {
+      case App(_, args, _, _) =>
+        args.head match {
+          case App(Local(`gName`, _, _), _, _, _) => ()
+          case other => fail(s"expected the call of g as the first operand: ${other.reprString}")
+        }
+        assert(opensAroundTake(args.last), args.last.reprString)
+      case other => fail(s"expected the application with no let around it: ${other.reprString}")
+    }
+
+    // y = g(1); take(mk(y)): the let of y stays as it is written, and the
+    // package, which reads y, opens in its body.
+    val y = Name("y")
+    val madeOfY = App(mk, NonEmptyList.one(Local(y, Type.IntType, ())), packed, ())
+    val usedOfY = App(take, NonEmptyList.one(opening("x", madeOfY, opened)), Type.IntType, ())
+    val inLet = hiding(List(h), Let(y, early, usedOfY, RecursionKind.NonRecursive, ()))
+    scope(inLet).fold(left => fail(s"unscoped: $left"), identity) match {
+      case Let(`y`, App(Local(`gName`, _, _), _, _, _), in, _, _) =>
+        assert(opensAroundTake(in), in.reprString)
+      case other => fail(s"expected the let of y as it was written: ${other.reprString}")
+    }
+
+    // f(g(1), mk(1)) at the type (h, h): the type of the application names
+    // the hidden type, so the package opens around it, and g(1) is stored to
+    // run first.
+    val pairOf: TypedExpr[Unit] = Local(Name("f"), Type.Fun(NonEmptyList.of(Type.IntType, opened), opened), ())
+    val leaves = hiding(List(h), App(pairOf, NonEmptyList.of(early, opening("x", made, opened)), opened, ()))
+    scope(leaves).fold(left => fail(s"unscoped: $left"), identity) match {
+      case Let(_, App(Local(`gName`, _, _), _, _, _), Let(_, App(Local(`mkName`, _, _), _, _, _), Generic(Quantification.Exists(_), _), _, _), _, _) => ()
+      case other => fail(s"expected g(1) stored in front of the package: ${other.reprString}")
+    }
+  }
+
+  test("type checking adds no let for a let or an operand in front of a package") {
+    val apply =
+      """def apply[a](p: (a, a -> Int)) -> Int:
+        |  (x, f) = p
+        |  f(x)
+        |""".stripMargin
+    // the name of every let in the tree
+    type Names[X] = Writer[List[Identifier.Bindable], X]
+    def lets(te: TypedExpr[Declaration]): List[Identifier.Bindable] =
+      te.traverseUp[Names] {
+        case let @ Let(n, _, _, _, _) => Writer(n :: Nil, let)
+        case other                    => Writer(Nil, other)
+      }.written
+    // y, and the let that opens the package
+    TestUtils.checkLastUnoptimized(
+      apply +
+        """def use(mk: Int -> exists a. (a, a -> Int), g: Int -> Int) -> Int:
+          |  y = g(2)
+          |  apply(mk(y)).add(y)
+          |""".stripMargin
+    ) { te =>
+      val names = lets(te)
+      assertEquals(names.count(_ == Name("y")), 1, te.reprString)
+      assertEquals(names.length, 2, te.reprString)
+      assert(TypedExpr.existsIn(te) {
+        case Let(n, App(_, _, _, _), _, _, _) => n == Name("y")
+        case _                               => false
+      }, te.reprString)
+    }
+    // only the let that opens the package: g(1) is an operand as written
+    TestUtils.checkLastUnoptimized(
+      apply +
+        """def use(mk: Int -> exists a. (a, a -> Int), g: Int -> Int) -> Int:
+          |  g(1).add(apply(mk(2)))
+          |""".stripMargin
+    )(te => assertEquals(lets(te).length, 1, te.reprString))
   }
 
   test("two openings cannot share one hidden name") {

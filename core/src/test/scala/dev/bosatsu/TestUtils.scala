@@ -195,6 +195,16 @@ object TestUtils {
     fn(normalized.lets.last._3)
   }
 
+  /** The last let of the statements as type checking leaves it, before
+    * normalization.
+    */
+  def checkLastUnoptimized[A](
+      statement: String
+  )(fn: TypedExpr[Declaration] => A): A = {
+    val (_, program) = inferUnoptimized(statement)
+    fn(program.lets.last._3)
+  }
+
   def checkEnvExpr[A](
       statement: String
   )(

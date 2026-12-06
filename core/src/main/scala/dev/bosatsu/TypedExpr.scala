@@ -103,23 +103,35 @@ sealed abstract class TypedExpr[+T] { self: Product =>
 
   /** True when evaluating this expression runs nothing where it stands: a
     * name or a literal is a value already, and a lambda defers its body. An
-    * Annotation or a Generic around one of those only changes its type.
+    * Annotation or a Generic around one of those only changes its type, and
+    * a Let of one of those in front of another only names it.
     *
     * Such an expression can move across the evaluation of another without
     * changing the order anything runs in.
     */
-  @annotation.tailrec
-  final def evaluatesNothing: Boolean =
-    this match {
-      case AnnotatedLambda(_, _, _) | Local(_, _, _) | Global(_, _, _, _) |
-          Literal(_, _, _) =>
-        true
-      case Annotation(in, _, _) => in.evaluatesNothing
-      case Generic(_, in)       => in.evaluatesNothing
-      case App(_, _, _, _) | Let(_, _, _, _, _) | Loop(_, _, _) |
-          Recur(_, _, _) | Match(_, _, _) =>
-        false
-    }
+  final def evaluatesNothing: Boolean = {
+    // todo holds the bodies of the lets whose definitions are being
+    // checked, so a long chain of lets, or a deep nest of them in
+    // definitions, uses no stack
+    @annotation.tailrec
+    def loop(e: TypedExpr[T], todo: List[TypedExpr[T]]): Boolean =
+      e match {
+        case AnnotatedLambda(_, _, _) | Local(_, _, _) | Global(_, _, _, _) |
+            Literal(_, _, _) =>
+          todo match {
+            case Nil          => true
+            case next :: rest => loop(next, rest)
+          }
+        case Annotation(in, _, _)  => loop(in, todo)
+        case Generic(_, in)        => loop(in, todo)
+        case Let(_, rhs, in, _, _) => loop(rhs, in :: todo)
+        case App(_, _, _, _) | Loop(_, _, _) | Recur(_, _, _) |
+            Match(_, _, _) =>
+          false
+      }
+
+    loop(this, Nil)
+  }
 
   // TODO: we need to make sure this parsable and maybe have a mode that has the compiler
   // emit these
