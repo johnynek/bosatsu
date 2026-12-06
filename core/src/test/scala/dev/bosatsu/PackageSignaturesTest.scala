@@ -973,6 +973,30 @@ class PackageSignaturesTest extends munit.FunSuite {
     }
   }
 
+  test("build requirements validate a deep chain of local signature scopes") {
+    import PackageBindings.Scope
+    import PackageSignatures.{InterfaceDigest, MemberRequirements, RequirementBinding}
+
+    val client = PackageName.parts("Client")
+    val names = List.tabulate(10000)(i => PackageName.parts("Local", f"Node$i%05d"))
+    val bindings = RequirementBinding(Scope.Member(client), names.head, Scope.Local(names.head)) ::
+      names.zip(names.tail).map { case (from, to) =>
+        RequirementBinding(Scope.Local(from), to, Scope.Local(to))
+      }
+    val interfaces = names.map(InterfaceDigest(_, "b" * 64))
+    val complete = MemberRequirements(client, bindings, interfaces)
+    val encoded = success(PackageSignatures.scopedRequirementsToProto(List(complete)))
+    val decoded = success(PackageSignatures.parseBuildRequirements(encoded))
+    assertEquals(decoded, PackageSignatures.ParsedBuildRequirements.Scoped(List(complete)))
+
+    val orphan = PackageName.parts("Local", "Orphan")
+    val detached = complete.copy(bindings = bindings.init :+
+      bindings.last.copy(referrer = Scope.Local(orphan)))
+    val broken = success(PackageSignatures.scopedRequirementsToProto(List(detached)))
+    val error = PackageSignatures.parseBuildRequirements(broken).failed.get.getMessage
+    assert(error.contains("unjustified binding referrer local signature Local/Orphan in Client"), error)
+  }
+
   test("build requirements reject records that cannot be one member's resolved closure") {
     import PackageBindings.Scope
     import PackageSignatures.{InterfaceDigest, MemberRequirements, RequirementBinding}

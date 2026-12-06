@@ -22,7 +22,7 @@ import dev.bosatsu.tool.PackageBindings.{
   PublicPackage,
   PublicProvider
 }
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
 import scala.util.Try
 
 /** Caller-declared files available to a full library inspection. The same
@@ -437,10 +437,11 @@ private[bosatsu] object LibraryInspection {
       dependencyContext: DependencyContext[Path],
       toolchain: ToolchainManifest
   )(using CanPromise[F]): F[ImportedInputs[Path]] = {
-    import platform.{moduleIOMonad, showPath}
+    import platform.{moduleIOMonad, pathOrdering, showPath}
 
-    val importedIdentities = scopeMap.imports.keysIterator.toList
-    val roots = importedIdentities.traverse { identity =>
+    val importedScopes = scopeMap.imports.valuesIterator.toList
+    val roots = importedScopes.traverse { imported =>
+      val identity = imported.identity
       val declared = dependencyContext.libraries.filter(library =>
         summon[Ordering[LibraryIdentity]].equiv((library.name, library.version), identity)
       )
@@ -474,16 +475,24 @@ private[bosatsu] object LibraryInspection {
         val nonEmptyRoots = NonEmptyList(first, rest)
         for {
           graph <- VerifiedLibraryGraph.verifyRoots(platform, nonEmptyRoots, dependencyContext)
+          _ <- moduleIOMonad.fromEither(
+            ToolchainManifest.validateCoreReferences(graph, toolchain.core)
+              .leftMap(CliException.Basic(_))
+          )
           (_, decoded) <- DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries(graph)
           publicIndex <- moduleIOMonad.fromEither(
             LibraryInspection.publicIndex(graph, decoded, platform.pathToString)
               .leftMap(CliException.Basic(_))
           )
-          _ <- moduleIOMonad.fromEither(
-            ToolchainManifest.validateCoreReferences(graph, toolchain.core)
-              .leftMap(CliException.Basic(_))
-          )
-          signatureBundles <- scopeMap.imports.valuesIterator.toList.traverse { imported =>
+          // A signature file may represent several library identities. Read it
+          // once so every identity is checked against the same snapshot.
+          signaturesByPath <- SortedSet.from(importedScopes.map(_.signature.path)).toList
+            .traverse { path =>
+              platform.readInterfaceBundle(path).adaptError { case error =>
+                CliException.Basic(show"cannot read imported interface $path: ${error.getMessage}")
+              }.map(path -> _)
+            }.map(SortedMap.from(_))
+          signatureBundles <- importedScopes.traverse { imported =>
             decoded.get(imported.identity) match {
               case None =>
                 moduleIOMonad.raiseError[(LibraryIdentity, proto.Interfaces)](CliException.Basic(
@@ -492,20 +501,13 @@ private[bosatsu] object LibraryInspection {
                 ))
               case Some(library) =>
                 moduleIOMonad.fromTry(LibraryInspection.signatureProjection(library)).flatMap { expected =>
-                  platform.readBytes(imported.signature.path).adaptError { case error =>
-                    CliException.Basic(
-                      show"cannot read imported interface ${imported.signature.path}: ${error.getMessage}"
-                    )
-                  }.flatMap { bytes =>
-                    moduleIOMonad.fromTry(Try(proto.Interfaces.parseFrom(bytes.unsafeReadOnlyView))).flatMap { actual =>
-                      if (Bytes.fromMessage(actual).sameBytes(Bytes.fromMessage(expected)))
-                        moduleIOMonad.pure(imported.identity -> actual)
-                      else moduleIOMonad.raiseError(CliException.Basic(
-                        show"imported interface ${imported.signature.path} does not match " +
-                          s"${imported.identity._1.name} ${imported.identity._2.render}"
-                      ))
-                    }
-                  }
+                  val actual = signaturesByPath(imported.signature.path)
+                  if (Bytes.fromMessage(actual).sameBytes(Bytes.fromMessage(expected)))
+                    moduleIOMonad.pure(imported.identity -> actual)
+                  else moduleIOMonad.raiseError(CliException.Basic(
+                    show"imported interface ${imported.signature.path} does not match " +
+                      s"${imported.identity._1.name} ${imported.identity._2.render}"
+                  ))
                 }
             }
           }

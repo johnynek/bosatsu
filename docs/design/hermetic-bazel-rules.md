@@ -409,12 +409,12 @@ batch, such as an earlier `compile-packages` output. Its binding names the one
 `--direct-interface` file containing the package. That file is an `Interfaces`
 protobuf, as written by `compile-packages --sig-out`. Each `Interface` entry
 identifies its package through a 1-based index into its own string table.
-The package cannot also be a current member. A package found in no declared
-file, or in more than one, is an error (`no directly declared interface contains local package P` or
-`ambiguous local signature P`). Wide signature files still contribute only the
-selected root. A local signature adds only that root's recorded `exposes` to
-the closure. Those exposures need bindings with the `local-signature` scope
-as referrer, and may lead back to a current-batch source owner:
+A selected local-signature package must appear in exactly one declared file
+and must be compiled outside the current batch. The file can contain unused
+entries, including old signatures for current source members. Only the
+selected package and its recorded `exposes` enter the closure. Each exposure
+requires a binding with the `local-signature` scope as referrer. The binding
+selects its provider and can refer to a current-batch source member.
 
 ```json
 {
@@ -427,7 +427,8 @@ as referrer, and may lead back to a current-batch source owner:
 
 Every consumer resolves its closure from its own roots, not from the binding
 list. Compilation starts from each source's imports and `exposes`. Graph
-validation starts from the declared `dependencies`. Scoped decoding starts from
+validation starts from the declared `dependencies` and checks that they
+cover the root group's `exposes`. Scoped decoding starts from
 each encoded member's imports and public exports. The resolver follows each
 selected provider's public exposures only. Library providers use the
 authenticated public index, local signatures use their recorded exposures, and
@@ -446,7 +447,9 @@ still authenticated and composed but do not make unrelated packages visible.
 For each member, at most one release per library name may appear in that
 closure. The rule applies even when signatures are byte-identical or the
 releases export different package names. Members in one batch may select
-different private releases when their closures are disjoint. `--error-unused-interfaces`
+different private releases when their closures are disjoint. Scopes can share
+a signature path if the file matches each scope's authenticated projection.
+`--error-unused-interfaces`
 checks the union of files selected by all members, including local signature
 files.
 
@@ -467,8 +470,9 @@ owner diagnostics use the same `owner via route` form.
 
 `validate-graph` keeps local group membership checks and authenticates all
 imported descriptor edges, including private and legacy edges. It also checks
-every reachable reference to the toolchain core against the selected manifest's
-exact identity and SHA-256, with the dependency path in a mismatch diagnostic.
+each reachable reference to a recognized core library or the manifest's named
+core against the manifest's exact identity and SHA-256. A mismatch diagnostic
+includes the dependency path.
 Repeated identical core references coalesce. This composition check is
 independent of which imported packages are exposed to a source member.
 

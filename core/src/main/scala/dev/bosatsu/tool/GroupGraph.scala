@@ -210,33 +210,39 @@ private[bosatsu] object GroupGraph {
       checked: PackageBindings.CheckedScopeMap[P],
       memberExposures: Map[PackageName, Option[List[PackageName]]]
   ): Either[String, Unit] = {
-    // Declared dependencies are the roots: graph validation has no source
-    // headers, and the binding list cannot be evidence of its own completeness.
     val requiredByMember = checked.scopeMap.dependencies.foldLeft(
-      Map.empty[PackageName, List[PackageName]]
+      Map.empty[PackageName, Set[PackageName]]
     ) { (acc, dependency) =>
       dependency.from match {
         case BindingScope.Member(member) =>
-          acc.updated(member, dependency.packageName :: acc.getOrElse(member, Nil))
+          acc.updated(member, acc.getOrElse(member, Set.empty) + dependency.packageName)
         case _ => acc
       }
     }
     val requirements = checked.scopeMap.members.toList.map { member =>
-      member -> requiredByMember.getOrElse(member, Nil).reverse
+      member -> requiredByMember.getOrElse(member, Set.empty)
     }
     val localPackages = localGroups.iterator.flatMap(
       _.node.members.iterator.map(_.packageName)
     ).toSet
-    PackageBindings.resolveMemberClosures(
-      requirements,
-      checked,
-      memberExposures,
-      builtinPredef = true,
-      localPackages = localPackages,
-      // Header exposures are declared dependencies here, so there are no
-      // separate exposure roots.
-      requiredExposures = Map.empty
-    ).void
+    for {
+      _ <- requirements.traverse_ { case (member, declared) =>
+        val exposures = memberExposures.get(member).flatten.getOrElse(Nil)
+        exposures.find(name => !name.isPredef && !declared(name)) match {
+          case Some(name) =>
+            Left(s"missing scope dependency for exposed package ${name.asString}: member ${member.asString}")
+          case None => Right(())
+        }
+      }
+      _ <- PackageBindings.resolveMemberClosures(
+        requirements.map { case (member, names) => member -> names.toList },
+        checked,
+        memberExposures,
+        builtinPredef = true,
+        localPackages = localPackages,
+        requiredExposures = Map.empty
+      )
+    } yield ()
   }
 
   /** Validate a local topology together with the authenticated imported

@@ -30,6 +30,7 @@ import dev.bosatsu.{
 import dev.bosatsu.LocationMap.Colorize
 import dev.bosatsu.rankn.Infer
 import org.typelevel.paiges.Doc
+import scala.collection.immutable.SortedMap
 import scala.util.Try
 
 import cats.syntax.all._
@@ -840,8 +841,13 @@ object CompilerApi {
     val localInterfaces = PackageSignatures.localInterfaces(directBundles)
 
     val signatureInputs = authenticatedBundles.flatMap { libraryBundles =>
-      val all = directBundles ::: libraryBundles
       val order = summon[Ordering[Path]]
+      // Authentication checks each library identity against the same parsed
+      // signature when multiple identities share one declared file.
+      val libraryFiles = SortedMap.from(libraryBundles.iterator.map { pair =>
+        pair._1.path -> pair
+      })(using order)
+      val all = directBundles ::: libraryFiles.valuesIterator.toList
       val loadedPaths = all.iterator.map(_._1.path).toList.sorted(using order)
       val declaredPaths = scopeMap.directInterfaces.toList
       val hasDuplicates = loadedPaths.zip(loadedPaths.drop(1)).exists { case (left, right) =>

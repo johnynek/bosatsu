@@ -5,7 +5,7 @@ import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{Bytes, Json, PackageName, PlatformIO}
 import dev.bosatsu.hashing.{Algo, HashValue}
-import dev.bosatsu.library.{Library, LibraryIdentity, Name, VerifiedLibraryGraph, Version}
+import dev.bosatsu.library.{LibConfig, Library, LibraryIdentity, Name, VerifiedLibraryGraph, Version}
 import scala.util.Try
 
 /** The selected detached manifest must be authenticated by its caller, along
@@ -170,14 +170,16 @@ private[bosatsu] object ToolchainManifest {
     def routeText(identity: LibraryIdentity): String =
       graph.witnessPath(identity).getOrElse(List(identity)).map(identityText).mkString(" -> ")
 
-    graph.identities.filter(identity =>
-      summon[Ordering[Name]].equiv(identity._1, selectedCore.libraryName)
-    ).traverse_ { identity =>
+    val nameOrder = summon[Ordering[Name]]
+    graph.identities.filter { case (name, _) =>
+      LibConfig.mayDefineReservedPackages(name) || nameOrder.equiv(name, selectedCore.libraryName)
+    }.traverse_ { identity =>
       graph.snapshot(identity).toRight(
         s"missing authenticated snapshot for core reference ${identityText(identity)}"
       ).flatMap { snapshot =>
         val route = routeText(identity)
-        if (!sameVersionIdentity(identity._2, selectedCore.version))
+        if (!nameOrder.equiv(identity._1, selectedCore.libraryName) ||
+            !sameVersionIdentity(identity._2, selectedCore.version))
           Left(
             s"toolchain core identity mismatch: expected ${selectedCore.libraryName.name} " +
               s"${selectedCore.version.render}, found ${identityText(identity)} via $route"

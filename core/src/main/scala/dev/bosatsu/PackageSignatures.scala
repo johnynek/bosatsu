@@ -1,7 +1,7 @@
 package dev.bosatsu
 
 import _root_.bosatsu.{TypedAst => proto}
-import cats.{Eq, Show}
+import cats.{Order, Show}
 import cats.syntax.all._
 import dev.bosatsu.ProtoConverter.{DecodeState, Tab, getId, lookup, runTab}
 import dev.bosatsu.hashing.Algo
@@ -313,18 +313,21 @@ object PackageSignatures {
           // A record is one member's resolved closure. Every binding must be
           // reachable from the member through owners selected by earlier
           // bindings, and at most one release of each library may be visible.
-          @annotation.tailrec
-          def unreached(
-              scopes: List[Scope],
-              pending: List[RequirementBinding]
-          ): List[RequirementBinding] = {
-            val (next, rest) = pending.partition { binding =>
-              scopes.exists(scope => Eq[Scope].eqv(scope, binding.referrer))
-            }
-            if (next.isEmpty) rest
-            else unreached(next.map(_.owner.scope), rest)
+          val scopeOrder = Order[Scope].toOrdering
+          val outgoing = mutable.TreeMap.empty[Scope, List[Scope]](using scopeOrder)
+          bindings.foreach { binding =>
+            val from = binding.referrer
+            outgoing.update(from, binding.ownerScope :: outgoing.getOrElse(from, Nil))
           }
-          unreached(List(Scope.Member(member)), bindings).headOption.foreach { binding =>
+          val root = Scope.Member(member)
+          val pending = mutable.ArrayDeque[Scope](root)
+          val reached = mutable.TreeSet[Scope](root)(using scopeOrder)
+          while (pending.nonEmpty) {
+            outgoing.getOrElse(pending.removeHead(), Nil).foreach { target =>
+              if (reached.add(target)) pending.append(target)
+            }
+          }
+          bindings.find(binding => !reached(binding.referrer)).foreach { binding =>
             throw CliException.Basic(
               show"unjustified binding referrer ${binding.referrer} in ${member.asString}"
             )

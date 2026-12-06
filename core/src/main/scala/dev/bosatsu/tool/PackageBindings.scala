@@ -800,7 +800,8 @@ private[bosatsu] object PackageBindings {
       dependencies: List[ScopeDependency],
       publicIndex: PublicIndex,
       memberExposures: Map[PackageName, Option[List[PackageName]]],
-      localInterfaces: List[LocalInterface[Path]]
+      localInterfaces: List[LocalInterface[Path]],
+      requestedBindings: SortedMap[BindingKey, BindingRequest[Path]]
   ) {
     private type Reach = SortedMap[PackageName, SortedMap[PackageOwner, List[Scope]]]
 
@@ -864,7 +865,16 @@ private[bosatsu] object PackageBindings {
             }
           }
         case Scope.Local(name) =>
-          localExposures.getOrElse(name, Nil).flatMap(externalCandidates(_, path))
+          // A signature names exposed packages. Once a caller goes through
+          // that signature, only its selected bindings become visible.
+          // Each of those requests is checked separately against the owners
+          // offered by initial(Scope.Local(name)).
+          localExposures.getOrElse(name, Nil).flatMap { exposed =>
+            requestedBindings.get(BindingKey(owner.scope, exposed)).map { binding =>
+              val target = PackageOwner(binding.provider, exposed)
+              target -> appendRoute(path, List(target.scope))
+            }
+          }
         case Scope.Library(_) =>
           publicIndex.packages.get(owner).toList.flatMap { pkg =>
             pkg.exposures.toList.flatMap {
@@ -1065,7 +1075,9 @@ private[bosatsu] object PackageBindings {
       localInterfaces: List[LocalInterface[Path]]
   ): Either[String, CheckedScopeMap[Path]] = {
     val localByName = localInterfaces.groupBy(_.packageName)
-    val providers = ProviderGraph(actualDependencies, inspectedIndex, memberExposures, localInterfaces)
+    val providers = ProviderGraph(
+      actualDependencies, inspectedIndex, memberExposures, localInterfaces, scopeMap.bindings
+    )
     val localScopes = scopeMap.bindings.iterator.flatMap { case (key, request) =>
       List(key.referrer, request.provider).collect { case Scope.Local(name) => name }
     }.toList.distinct
@@ -1081,16 +1093,16 @@ private[bosatsu] object PackageBindings {
         Either.cond(scopeMap.directInterfaces.contains(local.source.path), (),
           s"local signature ${local.packageName.asString} is not in --direct-interface")
       }
-      _ <- localInterfaces.traverse_ { local =>
-        Either.cond(!scopeMap.members.contains(local.packageName), (),
-          s"local signature ${local.packageName.asString} conflicts with a current source member")
-      }
       _ <- localScopes.traverse_ { name =>
         val candidates = localByName.getOrElse(name, Nil)
-        Either.cond(candidates.nonEmpty, (),
-          s"no directly declared interface contains local package ${name.asString}")
-          .flatMap(_ => Either.cond(candidates.size == 1, (),
-            s"ambiguous local signature ${name.asString} in ${candidates.size} declared interface roots"))
+        for {
+          _ <- Either.cond(!scopeMap.members.contains(name), (),
+            s"local signature ${name.asString} conflicts with a current source member")
+          _ <- Either.cond(candidates.nonEmpty, (),
+            s"no directly declared interface contains local package ${name.asString}")
+          _ <- Either.cond(candidates.size == 1, (),
+            s"ambiguous local signature ${name.asString} in ${candidates.size} declared interface roots")
+        } yield ()
       }
       bindings <- scopeMap.bindings.iterator.toList.foldM(
         SortedMap.empty[BindingKey, CheckedBinding[Path]](using bindingKeyOrdering)
