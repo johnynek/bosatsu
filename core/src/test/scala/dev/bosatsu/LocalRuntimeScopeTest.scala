@@ -3,7 +3,14 @@ package dev.bosatsu
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.{Chain, Ior, NonEmptyList}
 import cats.implicits._
-import dev.bosatsu.tool.{LocalRuntime, LocalRuntimeManifest, PackageBindings}
+import dev.bosatsu.codegen.CompilationSource
+import dev.bosatsu.tool.{
+  LocalRuntime,
+  LocalRuntimeManifest,
+  MixedCompilationSource,
+  MixedScopeKey,
+  PackageBindings
+}
 import dev.bosatsu.library.{
   DecodedLibraryWithDeps,
   Library,
@@ -488,6 +495,35 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
         binding.owner.scope == PackageBindings.Scope.Library(identity)))
     }
     assertEquals(runtime.mixed.get.decodedLibraries.keysIterator.toList, selected.map(_._5))
+
+    Par.withEC {
+      import MixedCompilationSource.compilationSource
+      val namespace = CompilationSource.namespace(runtime.mixed.get)
+      val firstMember = packages.head._1
+      val secondMember = packages(1)._1
+      val firstIdentity = packages.head._2
+      val secondIdentity = packages(1)._2
+      val firstKey = MixedScopeKey.Library(firstIdentity)
+      val secondKey = MixedScopeKey.Library(secondIdentity)
+      val firstLooseKey = MixedScopeKey.LooseMember(firstMember)
+      val secondLooseKey = MixedScopeKey.LooseMember(secondMember)
+      assertEquals(namespace.depFor(namespace.rootKey, firstMember), firstLooseKey)
+      assertEquals(namespace.depFor(namespace.rootKey, secondMember), secondLooseKey)
+      assertEquals(namespace.depFor(firstLooseKey, PackageName.parts("Shared/Api")), firstKey)
+      assertEquals(namespace.depFor(secondLooseKey, PackageName.parts("Shared/Api")), secondKey)
+
+      val selectedMember = namespace.treeShake(Set(
+        firstMember -> (Identifier.Name("result"): Identifier)
+      ))
+      val compiled = selectedMember.compiledWithMatchlessOptions(
+        Matchless.LocalPassOptions.None,
+        enableGlobalInlining = false
+      )
+      val pick = Identifier.Name("pick")
+      val sharedApi = PackageName.parts("Shared/Api")
+      assert(compiled(firstKey)(sharedApi).exists(_._1 == pick))
+      assert(!compiled(secondKey)(sharedApi).exists(_._1 == pick))
+    }
 
     val inputFiles = libraryFiles ::: scopeFiles ::: List(
       "deps.json" -> MemoryMain.FileContent.Str(contextJson),

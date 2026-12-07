@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `4`
-- Completed steps: `3`
+- Pending steps: `3`
+- Completed steps: `4`
 - Total steps: `7`
 
 ## Summary
@@ -144,7 +144,7 @@ For matched-source selections, compare the selected bundle member's `ProtoConver
 
 Implemented mixed runtime loading with authenticated library roots, checked scoped and legacy decoding, bundle membership, and matched-source origins. Added mixed-path regressions for independent library scopes, ordering, local provider interface stability, reserved namespaces, Int64 validation, selected-core conflicts, and invalid bindings or exposures. Verified with `sbt "coreJVM/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, `sbt "coreJS/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, and `git diff --check`.
 
-4. [ ] `step_3` Preserve mixed identities through the existing lowering backend
+4. [x] `step_3` Preserve mixed identities through the existing lowering backend
 
 Add a CompilationSource instance for the checked runtime from step_2. Use an ordered scope-key ADT distinguishing the loose root dispatcher, loose member contexts, authenticated library name/version contexts and compiler Predef. Define Order and Show explicitly. The loose root dispatches a unique local package name to that member's context; it is not a fallback implementation scope.
 
@@ -173,6 +173,10 @@ Implement CompilationNamespace root discovery, exported values, main values and 
 - Cover main/test root dispatch to different loose member contexts, self-references and cross-bundle local references.
 - Verify both incompatible Shared/Api implementations survive when reachable and unused implementations disappear.
 - Reject a missing scoped dependency before rendering and retain existing package-map/library backend tests, including Int64 literal folding.
+
+#### Completion Notes
+
+Added a checked mixed CompilationSource with ordered scope keys, per-member lowering, explicit dependency resolution, root and test discovery, and scope-aware tree shaking that preserves runtime metadata and resolution. Added regressions for incompatible same-name library layouts, member ownership, root dispatch, test discovery, and tree-shake selection. The focused JVM suites and Scala.js mixed-runtime test passed.
 
 5. [ ] `step_4` Resolve native externals by verified implementation and ABI
 
