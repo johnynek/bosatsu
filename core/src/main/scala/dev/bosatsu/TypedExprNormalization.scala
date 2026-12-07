@@ -3900,7 +3900,8 @@ object TypedExprNormalization {
               case Pattern.Literal(litj) =>
                 evaluated match {
                   case EvalResult.Constant(li) =>
-                    if (li === litj) Some(Some(pat))
+                    // -0.0 matches the pattern 0.0, so this is not ===
+                    if (Lit.semanticEquals(li, litj)) Some(Some(pat))
                     else Some(None)
                   case EvalResult.Cons(_, _, _) =>
                     Some(None)
@@ -4155,7 +4156,8 @@ object TypedExprNormalization {
                 Some((v, li) :: Nil)
               case Pattern.Annotation(p, _) => makeLet(p)
               case Pattern.Literal(litj)    =>
-                if (li === litj) Some(Nil)
+                // -0.0 matches the pattern 0.0, so this is not ===
+                if (Lit.semanticEquals(li, litj)) Some(Nil)
                 else None
               case Pattern.Union(h, t) =>
                 (h :: t).toList.iterator.map(makeLet).reduce(_.orElse(_))

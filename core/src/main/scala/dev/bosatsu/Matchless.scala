@@ -8099,7 +8099,9 @@ object Matchless {
           case Pattern.WildCard     => Some(row.patchPats(colIdx, wilds))
           case Pattern.Literal(lit) =>
             sig match {
-              case LitSig(l) if l === lit =>
+              // a row matches by runtime equality: under the test x == 0.0
+              // a -0.0 row matches too, so this is not ===
+              case LitSig(l) if Lit.semanticEquals(l, lit) =>
                 Some(row.patchPats(colIdx, Nil))
               case _ => None
             }

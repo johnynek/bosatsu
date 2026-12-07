@@ -1142,7 +1142,17 @@ object PredefImpl {
   def log_Float64(a: Value): Value = vf(java.lang.Math.log(d(a)))
   def log10_Float64(a: Value): Value = vf(java.lang.Math.log10(d(a)))
   def pow_Float64(a: Value, b: Value): Value =
-    vf(java.lang.Math.pow(d(a), d(b)))
+    vf(powFloat64(d(a), d(b)))
+
+  /** pow as C99 defines it (Annex F.9.4.4), which the Python and C backends
+    * call. java.lang.Math.pow (and JavaScript's Math.pow on Scala.js) gives
+    * NaN for pow(1.0, y) when y is NaN or ±∞, and for pow(-1.0, ±∞), where
+    * C99 gives 1.0. Their other special cases, for zero, infinite and NaN
+    * arguments, already agree.
+    */
+  def powFloat64(x: Double, y: Double): Double =
+    if ((x == 1.0d) || ((x == -1.0d) && java.lang.Double.isInfinite(y))) 1.0d
+    else java.lang.Math.pow(x, y)
   def sin_Float64(a: Value): Value = vf(java.lang.Math.sin(d(a)))
   def sinh_Float64(a: Value): Value = vf(java.lang.Math.sinh(d(a)))
   def sqrt_Float64(a: Value): Value = vf(java.lang.Math.sqrt(d(a)))

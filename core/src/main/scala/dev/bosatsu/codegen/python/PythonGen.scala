@@ -1031,7 +1031,7 @@ object PythonGen {
       // for a negative number to a non-integer power, and OverflowError when
       // the result is too large. Overflow can't be told apart from a
       // finite result without computing it, so this helper catches both
-      // and returns what C99 pow (and java.lang.Math.pow) gives.
+      // and returns what C99 pow (and PredefImpl.powFloat64) gives.
       private val powFn: List[ValueLike] => Env[ValueLike] = { input =>
         mathModule.flatMap { math =>
           Env

@@ -823,7 +823,9 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
           case (Annotation(p, _), t)    => intersection(p, t)
           case (t, Annotation(p, _))    => intersection(t, p)
           case (Literal(a), Literal(b)) =>
-            if (a === b) left :: Nil
+            // a pattern matches by runtime equality: 0.0 and -0.0 match the
+            // same values, and so do any two NaNs
+            if (Lit.semanticEquals(a, b)) left :: Nil
             else Nil
           case (Literal(Lit.Str(s)), p @ StrPat(_)) =>
             if (p.matches(s)) left :: Nil
@@ -1037,6 +1039,11 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
                   if (!sp.matches(s)) Rel.Disjoint
                   else Rel.Sub
               }
+            case (Literal(la), Literal(lb)) =>
+              // == above compares bits, but 0.0 and -0.0 match the same
+              // values, and so do any two NaNs
+              if (Lit.semanticEquals(la, lb)) Rel.Same
+              else Rel.Disjoint
             case (Literal(_), _) =>
               if (isTop(b)) Rel.Sub
               else Rel.Disjoint

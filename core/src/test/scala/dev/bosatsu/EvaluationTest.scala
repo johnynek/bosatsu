@@ -578,6 +578,73 @@ test = TestSuite("float64_to_String", [
     )
   }
 
+  test("Float64 values that eq_Float64 calls equal keep their bits") {
+    val float64Pack = Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
+    runBosatsuTest(
+      List(
+        float64Pack,
+        """
+package Foo
+
+from Bosatsu/Num/Float64 import (
+  float64_bits_to_Int,
+  pow,
+)
+
+def eqf(a, b): eq_Float64(a, b)
+
+# eq_Float64 says each pair's literals are equal, but the values differ, so
+# normalization must not bind one value for both.
+quotients = (divf(1.0, 0.0), divf(1.0, -0.0))
+poles = (pow(0.0, -1.0), pow(-0.0, -1.0))
+zeros = (mulf(0.0, 1.0), mulf(-0.0, 1.0))
+
+# A literal pattern matches by eq_Float64: -0.0 matches the pattern 0.0
+# when normalization folds the match, on a literal or on a field of a known
+# constructor ...
+folded = (
+  match -0.0:
+    case 0.0: 1
+    case _: 2
+)
+
+def folded_field(x: Int) -> Int:
+  match (-0.0, x):
+    case (0.0, _): 1
+    case _: 2
+
+# ... and in a decision tree: under the test for -0.0, the 0.0 row matches
+# both zeros too.
+def guarded(x, take_first):
+  match (x, take_first):
+    case (-0.0, True): 0
+    case (0.0, _): 1
+    case _: 2
+
+test = TestSuite("Float64 identity", [
+  Assertion(quotients matches (∞, -∞), "1/0 and 1/-0"),
+  Assertion(poles matches (∞, -∞), "pow(0, -1) and pow(-0, -1)"),
+  Assertion(
+    (
+      (z, nz) = zeros
+      (float64_bits_to_Int(z), float64_bits_to_Int(nz)) matches (0, 0x8000_0000_0000_0000)
+    ),
+    "0.0 * 1.0 and -0.0 * 1.0 keep their signs"),
+  Assertion(folded matches 1, "-0.0 matches 0.0 when folded"),
+  Assertion(folded_field(0) matches 1, "a -0.0 field matches 0.0 when folded"),
+  Assertion(guarded(0.0, True) matches 0, "0.0 matches -0.0"),
+  Assertion(guarded(0.0, False) matches 1, "0.0 falls to the 0.0 row"),
+  Assertion(guarded(-0.0, False) matches 1, "-0.0 falls to the 0.0 row"),
+  Assertion(guarded(1.0, True) matches 2, "1.0 matches neither zero"),
+  Assertion(eqf(divf(1.0, -0.0), -∞), "1/-0 alone"),
+])
+"""
+      ),
+      "Foo",
+      10
+    )
+  }
+
   test("test Int64 functions and Rand outputs") {
     val float64Pack = Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
     val int64Pack = Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
