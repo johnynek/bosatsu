@@ -392,9 +392,10 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     ): Unit
   }
 
-  // Holds with the witness b := exists a. a, a polytype. Inference only
-  // guesses monotypes for b, so it rejects this.
-  test("a covariant existential packs at a polytype witness".ignore) {
+  // Holds with the witness b := exists a. a, a polytype. Solving for b
+  // with a meta finds only monotypes, and the bound is tried after that
+  // fails over the hidden type (issue 2586).
+  test("a covariant existential packs at a polytype witness") {
     accepted(
       """def use(v: Option[exists a. a]) -> exists b. Option[b]:
         |  v
@@ -1163,14 +1164,19 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |      case False: "a")
         |""".stripMargin
     ): Unit
-    rejected(
+    // Here each call runs the match again too, and its hidden type can't
+    // be the one `c` of every call. But `c` only occurs covariantly, so
+    // `exists x. x` is a type for it that every run packs into, and the
+    // term is checked again with `c` there (issue 2586,
+    // Infer.Impl.checkAtBounds).
+    accepted(
       """def use(b: Bool) -> exists c. forall a. a -> Box[(c, a)]:
         |  x -> Box(
         |    match b:
         |      case True: (1, x)
         |      case False: ("a", x))
         |""".stripMargin
-    ): Unit
+    )
     // the argument would be an Int in one branch and a String in the other
     rejected(
       """def use(b: Bool) -> exists c. c -> Int:
@@ -1291,13 +1297,25 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     ): Unit
     // A branch that can see a value of the variable's type can't be
     // generalized over it. The match is then in the body of the function
-    // that binds that value, which its hidden type can't leave.
-    rejected(
+    // that binds that value, which its hidden type can't leave. So `c`
+    // can't be that hidden type, but it only occurs covariantly, and the
+    // term is checked again with `c := exists x. x`, which every run of
+    // the match packs into (issue 2586, Infer.Impl.checkAtBounds).
+    accepted(
       """def use(b: Bool) -> exists c. Box[forall a. a -> (c, a)]:
         |  Box(x -> (
         |    match b:
         |      case True: (1, x)
         |      case False: ("a", x)))
+        |""".stripMargin
+    )
+    // With `c` both ways there is no such type, and it is still rejected.
+    rejected(
+      """def use(b: Bool) -> exists c. Box[forall a. a -> (c, c -> Int, a)]:
+        |  Box(x -> (
+        |    match b:
+        |      case True: (1, (n: Int) -> n, x)
+        |      case False: ("a", (_: String) -> 0, x)))
         |""".stripMargin
     ): Unit
   }
@@ -1350,5 +1368,38 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |      case False: Some(1))
         |""".stripMargin
     )
+  }
+
+  // A lambda's own type has each parameter annotation as the type of that
+  // parameter. Checked against a function type that passes a strict subtype
+  // of one, the lambda was returned with its own type and no proof that it
+  // has the one it was checked against. A match takes each branch to have
+  // the type of the match, which it reads off the first branch, so the
+  // second branch here had no proof to be an `Int -> Int`, and there is
+  // none.
+  test("a lambda checked against a parameter type below its annotation has the type it was checked against") {
+    accepted(
+      """main: Bool -> ((forall x. x) -> Int) = b -> (
+        |  if b: (x: Int) -> x
+        |  else: (_: String) -> 0)
+        |""".stripMargin
+    )
+    accepted(
+      """main: Bool -> ((forall a. a -> a) -> Int) = b -> (
+        |  if b: (f: Int -> Int) -> f(1)
+        |  else: (_: String -> String) -> 0)
+        |""".stripMargin
+    )
+    accepted(
+      """main: List[(forall a. a -> a) -> Int] = [(f: Int -> Int) -> f(1), (_: String -> String) -> 0]
+        |""".stripMargin
+    )
+    // an annotation that is not above the parameter type is still an error
+    rejected(
+      """main: Bool -> (Int -> Int) = b -> (
+        |  if b: (x: Int) -> x
+        |  else: (_: String) -> 0)
+        |""".stripMargin
+    ): Unit
   }
 }

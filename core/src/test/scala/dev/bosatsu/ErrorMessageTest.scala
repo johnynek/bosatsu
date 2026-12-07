@@ -3928,6 +3928,7 @@ x = 1.0 + 2.0
     val inferEnv = new rankn.Infer.Env(
       rankn.RefSpace.constRef(0L),
       rankn.RefSpace.constRef(rankn.Infer.Unpacks.empty),
+      rankn.RefSpace.constRef(scala.collection.immutable.SortedMap.empty[rankn.Infer.RetrySite, rankn.Infer.RetryOutcome]),
       Map.empty,
       Map(
         (pack, known) -> (
@@ -3962,6 +3963,7 @@ x = 1.0 + 2.0
     val inferEnv = new rankn.Infer.Env(
       rankn.RefSpace.constRef(0L),
       rankn.RefSpace.constRef(rankn.Infer.Unpacks.empty),
+      rankn.RefSpace.constRef(scala.collection.immutable.SortedMap.empty[rankn.Infer.RetrySite, rankn.Infer.RetryOutcome]),
       Map.empty,
       Map(
         (pack, known) -> (

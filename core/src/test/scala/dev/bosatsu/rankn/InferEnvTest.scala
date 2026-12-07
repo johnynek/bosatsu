@@ -46,6 +46,7 @@ class InferEnvTest extends munit.ScalaCheckSuite {
         new Infer.Env(
           RefSpace.constRef(0L),
           RefSpace.constRef(Infer.Unpacks.empty),
+          RefSpace.constRef(scala.collection.immutable.SortedMap.empty[Infer.RetrySite, Infer.RetryOutcome]),
           init,
           Map.empty,
           Map.empty,
@@ -86,6 +87,7 @@ class InferEnvTest extends munit.ScalaCheckSuite {
       new Infer.Env(
         RefSpace.constRef(0L),
         RefSpace.constRef(Infer.Unpacks.empty),
+        RefSpace.constRef(scala.collection.immutable.SortedMap.empty[Infer.RetrySite, Infer.RetryOutcome]),
         Map.empty,
         Map.empty,
         Map.empty,

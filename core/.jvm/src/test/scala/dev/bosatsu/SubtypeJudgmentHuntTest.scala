@@ -276,15 +276,17 @@ class SubtypeJudgmentHuntTest extends munit.ScalaCheckSuite {
   }
 
   // Issue 2586. Each level of these nests fails over hidden types and is
-  // tried again: a function whose calls each hide a type, checked against
-  // one hidden type for every call, is checked with what each call hides
-  // moved into the result, and its judgment is derived with the witness at
-  // a bound. An application to values that each hide a type is checked
-  // with its type parameter at a bound. A retry at every level inside the
+  // tried again: a function whose calls each hide a type, used at one
+  // hidden type for every call, has its judgment derived with the witness
+  // at a bound. An application to values that each hide a type is checked
+  // with its type parameter at a bound, and a constructor applied to such
+  // values is checked against an existential with its variable at one. A
+  // retry at every level inside the
   // retry of the level above would double the time with each level, and
-  // none of these would end. No retry happens inside one
-  // (Infer.RetryScope), so the number of checks grows with a power of the
-  // depth instead.
+  // none of these would end. A term has its own retries once however many
+  // retries are made around it, and nothing is tried twice inside the retry
+  // of a judgment (Infer.RetryScope), so the number of checks grows with a
+  // power of the depth instead.
   test("a nest of checks that are tried again at their bounds ends") {
     // each call hides a type, at every level
     def perCall(depth: Int, invariant: Boolean): String =
@@ -323,22 +325,53 @@ class SubtypeJudgmentHuntTest extends munit.ScalaCheckSuite {
         case other               => fail(s"expected a type error, got ${other.kind}")
       }
     }
-    // With it contravariant, a bound is the witness at each level. These
-    // only have to end: a level that needs a bound inside another that
-    // does is not proved, so they are rejected for now, and accepting them
-    // would be right.
-    programs(perCall(depth, invariant = false), once(depth, invariant = false)).foreach(ends(_): Unit)
+    def accepts(src: String): Unit =
+      ends(src) match {
+        case Outcome.Accepted => ()
+        case other            => fail(s"expected the program to type check, got ${other.kind}:\n$other")
+      }
+    // With it contravariant, a bound is the witness at each level, and each
+    // level needs its bound inside the retry of the level above.
+    programs(perCall(depth, invariant = false), once(depth, invariant = false)).foreach(accepts)
+    val values =
+      """def pkgs(b: Bool) -> exists a. List[a]:
+        |  if b: [1]
+        |  else: ["a"]
+        |def pick(b: Bool) -> exists a. (a -> Int):
+        |  if b: (x: Int) -> x
+        |  else: (_: String) -> 0
+        |def hide(b: Bool) -> exists a. a:
+        |  if b: 1
+        |  else: "a"
+        |ps: List[exists a. List[a]] = [pkgs(True), pkgs(False)]
+        |def total(_: List[List[a]], _: Int) -> Int: 0
+        |""".stripMargin
     // an application that needs a bound in an argument of another that does
     val calls = (1 to depth).foldLeft("0")((inner, _) => s"total(ps, $inner)")
-    ends(
-      s"""def pkgs(b: Bool) -> exists a. List[a]:
-         |  if b: [1]
-         |  else: ["a"]
-         |ps: List[exists a. List[a]] = [pkgs(True), pkgs(False)]
-         |def total(_: List[List[a]], _: Int) -> Int: 0
-         |main = $calls
-         |""".stripMargin
-    ): Unit
+    accepts(s"${values}main = $calls\n")
+    // and one that fails at every bound, at every level: `a` is both ways
+    val failing = (1 to depth).foldLeft("0")((inner, _) => s"inv3(hide(True), pick(False), $inner)")
+    ends(s"${values}def inv3(_: a, _: a -> Int, _: Int) -> Int: 0\nmain = $failing\n") match {
+      case Outcome.Rejected(_) => ()
+      case other               => fail(s"expected a type error, got ${other.kind}")
+    }
+    // a term checked against an existential inside another: with the
+    // hidden type one way each level has its bound, and with it both ways
+    // none has, and each level fails over hidden types
+    def pairs(level: Int, invariant: Boolean): (String, String) =
+      if (level == 0) ("Int", "0")
+      else {
+        val (tpe, term) = pairs(level - 1, invariant)
+        if (invariant) (s"exists a$level. (a$level -> Int, a$level, $tpe)", s"(pick(True), hide(False), $term)")
+        else (s"exists a$level. (a$level -> Int, a$level -> Int, $tpe)", s"(pick(True), pick(False), $term)")
+      }
+    val (oneWay, oneWayTerm) = pairs(depth, invariant = false)
+    accepts(s"${values}main: $oneWay = $oneWayTerm\n")
+    val (bothWays, bothWaysTerm) = pairs(depth, invariant = true)
+    ends(s"${values}main: $bothWays = $bothWaysTerm\n") match {
+      case Outcome.Rejected(_) => ()
+      case other               => fail(s"expected a type error, got ${other.kind}")
+    }
   }
 
   test("check the programs in SUBTYPE_HUNT_PROGRAMS") {
