@@ -25,16 +25,22 @@ private[bosatsu] object LocalRuntime {
   def load[F[_], P](platform: PlatformIO[F, P], manifest: LocalRuntimeManifest[P]): F[LocalRuntime[P]] = {
     import platform.{moduleIOMonad, showPath}
     given Order[P] = Order.fromOrdering(using platform.pathOrdering)
-    for {
-      bundles <- manifest.packages.traverse { path =>
-        platform.readPackageBundle(path)
-          .map(path -> _)
-          .adaptError { case err =>
-            CliException.Basic(show"cannot read implementation bundle $path: ${err.getMessage}")
+    manifest.mixed match {
+      case Some(_) => moduleIOMonad.raiseError[LocalRuntime[P]](
+        CliException.Basic("mixed runtime manifests require checked scoped loading")
+      )
+      case None =>
+        for {
+          bundles <- manifest.packages.traverse { path =>
+            platform.readPackageBundle(path)
+              .map(path -> _)
+              .adaptError { case err =>
+                CliException.Basic(show"cannot read implementation bundle $path: ${err.getMessage}")
+              }
           }
-      }
-      scope <- platform.canPromiseF.compute(decode(bundles, manifest.externals)).flatMap(moduleIOMonad.fromTry)
-    } yield scope
+          scope <- platform.canPromiseF.compute(decode(bundles, manifest.externals)).flatMap(moduleIOMonad.fromTry)
+        } yield scope
+    }
   }
 
   private def decode[P: Show: Order](
