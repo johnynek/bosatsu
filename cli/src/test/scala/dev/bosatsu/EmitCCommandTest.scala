@@ -138,7 +138,7 @@ class EmitCCommandTest extends FileCommandFixtures {
     )).render
   }
 
-  private def mixedManifest(root: Path): IO[Unit] = {
+  private def mixedManifest(root: Path, includeNativeProvider: Boolean = true): IO[Unit] = {
     val provider = "/* test provider */\n"
     val providerHash = Algo.hashBytes[Algo.Sha256](
       provider.getBytes(StandardCharsets.UTF_8)
@@ -179,7 +179,9 @@ class EmitCCommandTest extends FileCommandFixtures {
       "dependency_context" -> Json.JString("dependencies.json"),
       "toolchain_manifest" -> Json.JString("toolchain.json"),
       "externals" -> Json.JArray(Vector(external)),
-      "native_providers" -> Json.JArray(Vector(providerRecord))
+      "native_providers" -> Json.JArray(
+        if (includeNativeProvider) Vector(providerRecord) else Vector.empty
+      )
     )).render
 
     write(root, "native.c", provider) *>
@@ -247,13 +249,18 @@ class EmitCCommandTest extends FileCommandFixtures {
   }
 
   private def replaceBundleRequirements(
-      root: Path,
-      requirements: proto.BuildRequirements
+    root: Path,
+    requirements: proto.BuildRequirements,
+    bundleName: String = "suite.pkg"
   ): IO[Unit] = IO.blocking {
-    val path = root.resolve("suite.pkg")
+    val path = root.resolve(bundleName)
     val bundle = proto.Packages.parseFrom(Files.readAllBytes(path))
     Files.write(path, bundle.copy(buildRequirements = Some(requirements)).toByteArray)
     ()
+  }
+
+  private def bytes(root: Path, relative: String): IO[List[Byte]] = IO.blocking {
+    Files.readAllBytes(root.resolve(relative)).toList
   }
 
   private def emit(
@@ -400,6 +407,124 @@ class EmitCCommandTest extends FileCommandFixtures {
         tests <- read(root, "mixed-tests.c")
         _ = assert(tests.contains("mixed scoped test"), tests)
         _ = assert(!tests.contains("Demo/MixedProgram"), tests)
+      } yield ()
+    }
+  }
+
+  test("mixed selectors stay within their selected bundle and recover after checked failures") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- mixedGraph(root, runner)
+        wrongMainBundle <- emitProgram(
+          runner, root, "suite.pkg", "Demo/MixedProgram", "program.c"
+        )
+        _ = failure(wrongMainBundle)
+        _ = assert(wrongMainBundle.stderr.contains("not a member of the selected program bundle"),
+          wrongMainBundle.stderr)
+        emptyProgramTests <- emit(runner, root, "program.pkg", "tests.c")
+        _ = failure(emptyProgramTests)
+        _ = assert(emptyProgramTests.stderr.contains("no tests found in program.pkg"),
+          emptyProgramTests.stderr)
+
+        _ <- write(root, "out/program.c", "previous C")
+        _ <- write(root, "headers/prog_impl.h", "previous header")
+        _ <- mixedManifest(root, includeNativeProvider = false)
+        missingNative <- emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", "out/program.c", "headers/prog_impl.h"
+        )
+        _ = failure(missingNative)
+        _ = assert(missingNative.stderr.contains("missing native binding for Bosatsu/Prog::pure"),
+          missingNative.stderr)
+        preservedAfterNativeFailure <- read(root, "out/program.c")
+        preservedHeaderAfterNativeFailure <- read(root, "headers/prog_impl.h")
+        _ = assertEquals(preservedAfterNativeFailure, "previous C")
+        _ = assertEquals(preservedHeaderAfterNativeFailure, "previous header")
+        _ <- mixedManifest(root)
+        recoveredProgram <- emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", "out/program.c", "headers/prog_impl.h"
+        )
+        _ = success(recoveredProgram)
+        emittedProgram <- read(root, "out/program.c")
+        emittedHeader <- read(root, "headers/prog_impl.h")
+        _ = assert(emittedProgram.contains("Demo_l_MixedProgram_l_main"), emittedProgram)
+        _ = assert(emittedHeader.contains("mixed_pure("), emittedHeader)
+
+        _ <- write(root, "out/tests.c", "previous tests")
+        originalSuite <- bytes(root, "suite.pkg")
+        suiteBundle = proto.Packages.parseFrom(originalSuite.toArray)
+        suiteRequirements = suiteBundle.getBuildRequirements
+        suiteMember = suiteRequirements.members.head
+        staleSuiteRequirements = suiteRequirements.withStrings(
+          suiteRequirements.strings.updated(suiteMember.memberName - 1, "Demo/StaleSuite")
+        )
+        _ <- replaceBundleRequirements(root, staleSuiteRequirements)
+        staleTests <- emit(runner, root, "suite.pkg", "out/tests.c")
+        _ = failure(staleTests)
+        _ = assert(staleTests.stderr.contains("member requirements do not match packages in scoped bundle"),
+          staleTests.stderr)
+        preservedTests <- read(root, "out/tests.c")
+        _ = assertEquals(preservedTests, "previous tests")
+        _ <- IO.blocking(Files.write(root.resolve("suite.pkg"), originalSuite.toArray))
+        recoveredTests <- emit(runner, root, "suite.pkg", "out/tests.c")
+        _ = success(recoveredTests)
+        emittedTests <- read(root, "out/tests.c")
+        _ = assert(emittedTests.contains("mixed scoped test"), emittedTests)
+      } yield ()
+    }
+  }
+
+  test("mixed program outputs cannot alias declared runtime inputs or filesystem aliases") {
+    withRunner { (root, runner) =>
+      val declaredInputs = List(
+        "runtime.json",
+        "program.pkg",
+        "suite.pkg",
+        "program.scope.json",
+        "suite.scope.json",
+        "dependencies.json",
+        "toolchain.json",
+        "native.c"
+      )
+      for {
+        _ <- mixedGraph(root, runner)
+        before <- declaredInputs.traverse(path => bytes(root, path))
+        _ <- declaredInputs.zipWithIndex.traverse_ { case (path, index) =>
+          for {
+            result <- emitProgram(
+              runner, root, "program.pkg", "Demo/MixedProgram", path, s"headers/unused-$index.h"
+            )
+            _ = failure(result)
+            _ = assert(result.stderr.contains("also a runtime input"), result.stderr)
+            after <- bytes(root, path)
+            _ = assertEquals(after, before(index))
+          } yield ()
+        }
+        headerAlias <- emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", "alias.c", "native.c"
+        )
+        _ = failure(headerAlias)
+        _ = assert(headerAlias.stderr.contains("also a runtime input"), headerAlias.stderr)
+
+        _ <- IO.blocking {
+          Files.createSymbolicLink(root.resolve("provider-link.c"), Path.of("native.c"))
+          Files.createLink(root.resolve("manifest-hardlink.json"), root.resolve("runtime.json"))
+        }
+        providerBefore <- bytes(root, "native.c")
+        manifestBefore <- bytes(root, "runtime.json")
+        symlinkAlias <- emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", "provider-link.c"
+        )
+        _ = failure(symlinkAlias)
+        _ = assert(symlinkAlias.stderr.contains("runtime input"), symlinkAlias.stderr)
+        hardlinkAlias <- emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", "manifest-hardlink.json"
+        )
+        _ = failure(hardlinkAlias)
+        _ = assert(hardlinkAlias.stderr.contains("runtime input"), hardlinkAlias.stderr)
+        providerAfter <- bytes(root, "native.c")
+        manifestAfter <- bytes(root, "runtime.json")
+        _ = assertEquals(providerAfter, providerBefore)
+        _ = assertEquals(manifestAfter, manifestBefore)
       } yield ()
     }
   }

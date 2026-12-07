@@ -183,6 +183,10 @@ private[bosatsu] object LocalRuntime {
         case PackageSignatures.ParsedBuildRequirements.Scoped(members) => Some(members)
         case PackageSignatures.ParsedBuildRequirements.Legacy(_)       => None
       }
+      scoped.foreach { memberRequirements =>
+        if (memberRequirements.map(_.member).sorted != names.sorted)
+          throw CliException.Basic("member requirements do not match packages in scoped bundle")
+      }
       Bundle(file, bundle, NonEmptyList.fromList(names.sorted).get, scoped)
     }
     val requiredAssociations = SortedSet.from(indexed.iterator.collect {
