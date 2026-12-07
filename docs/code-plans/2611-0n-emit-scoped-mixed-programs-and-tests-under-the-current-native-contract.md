@@ -7,9 +7,9 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `1`
-- Completed steps: `10`
-- Total steps: `11`
+- Pending steps: `4`
+- Completed steps: `11`
+- Total steps: `15`
 
 ## Summary
 
@@ -344,7 +344,7 @@ Continuation of `step_5_mixed_imported_scope_contract` in the mixed emission com
 
 Extended `EmitCCommandTest` with imported-scope program roots and private tests across incompatible releases, invalid test ordering, incompatible Main and ProgTest layouts, missing native bindings, stale imported interface requirements, Int64 and reserved-package rejection through both selectors, and aliases to imported artifacts and signatures. Verified stable C and header bytes across native-provider ordering changes; failure cases preserve outputs and recover through the same FileCommandRunner. `sbt "cli/testOnly dev.bosatsu.EmitCCommandTest"` and `git diff --check` passed.
 
-11. [ ] `step_6` Qualify pinned mixed executables and transport parity
+11. [x] `step_6` Qualify pinned mixed executables and transport parity
 
 Extend scripts/test_emit_c.py and the existing serialized fixture preparation under test_workspace/inspect_library. Commit any new serialized libraries, source/native fixture files and their regeneration/pinning instructions in that directory; these fixtures remain in the PR and are consumed by the native and worker harnesses. Reuse ClangGenLibraryDepsTest's incompatible Shared/Api signatures and the prerequisite scope-map fixtures rather than introducing another graph format.
 
@@ -377,3 +377,87 @@ Finish the versioned schema/examples and native qualification limits in docs/des
 - Reject a member-visible version conflict with both routes, stale scoped requirements, incompatible core and inseparable native bindings before native linking.
 - Retain all-source exit 7, deliberate suite failures and exclusion of dependency assertions.
 - Run the mixed native fixtures with ASan/UBSan and Valgrind using their existing failure policies, plus the named candidate-jar and Linux regression checks.
+
+#### Completion Notes
+
+Extended `scripts/test_emit_c.py` with pinned `shared` 1.0.0/2.0.0 library inputs, a same-group scope map, and a SHA-256-pinned `Bosatsu/Prog::pure` provider. The mixed program and private `Test`/`ProgTest` emitted, linked, and ran successfully in forward and reversed source/interface/scope-map order; both program runs exited 42, both test suites passed, and compiled bundle plus emitted C bytes matched across orders. The existing exit-7 and passing/failing suite regressions also passed. Verified `sbt "cli/assembly"`, Linux vendored runtime installation, `scripts/test_emit_c.py`, Python syntax, and `git diff --check`. Library-scoped native provider identity combinations, worker transport parity/recovery, instrumentation wiring, and schema documentation remain pending.
+
+12. [ ] `step_6_native_identity` Exercise scoped native implementation identity
+
+Continuation of parent `step_6` in the same mixed executable qualification family. The completed slice runs two incompatible pinned `Shared/Api` releases in one executable and pins the existing `Bosatsu/Prog::pure` provider, but it does not test library-scoped native providers across releases. Add minimal pinned library/provider fixtures under `test_workspace/inspect_library`, including their regeneration and hash-pinning instructions, and extend `scripts/test_emit_c.py` through the existing mixed runtime manifest and native resolver. The issue requires: “Share an unversioned symbol only when releases select the same verified native implementation with a compatible ABI. Distinct native implementations need distinct symbols; reject bindings that cannot be separated before linking, even if signatures match.” Emit and separately link/run fixtures for a shared verified provider and for distinct verified providers with separated symbols; assert both intended results. A same-symbol, distinct-implementation conflict must fail during emission before native linking. Use existing mixed-path checks for representative scoped requirement and core failures where needed. These fixtures qualify only their exact pinned inputs and runtime, not arbitrary native semantics.
+
+#### Invariants
+
+- Provider bytes are checked against their declared SHA-256 before C emission.
+- Same-symbol providers are accepted only for the same verified implementation and compatible ABI; distinct implementations remain separable.
+- Emission stays file-only and never invokes the host compiler.
+
+#### Property Tests
+
+- Across provider fixture order permutations, emitted C and headers remain byte-stable when the scope bindings are unchanged.
+
+#### Assertion Tests
+
+- A mixed executable using one shared provider for both releases links and returns both expected results.
+- Distinct providers use distinct C symbols and the executable observes both expected results.
+- Two distinct implementations assigned an inseparable shared symbol fail before native compilation or linking.
+
+13. [ ] `step_6_worker_transport_parity` Qualify mixed emission across worker transports
+
+Continuation of parent `step_6` in the mixed executable and transport parity family. Extend the existing `scripts/test_bazel_worker.py` harness to consume the committed mixed fixtures and provider pins from `test_workspace/inspect_library`. Compare direct invocation, `@params`, and cold, warm, and restarted persistent-worker requests for mixed program and private test success plus representative scope/layout, core, and native failures. Compare exit status, stable diagnostics, and every declared output byte. Exercise good/bad/good requests and replace bundle, library, and native-provider bytes at reused paths with omitted or empty worker digests; verify fresh results or rejection, preservation of previous outputs on failure, and success after failure. Fixture preparation may use the existing pinned-core preparation step, but command execution must remain offline.
+
+#### Invariants
+
+- All compared requests use the same declared inputs and selected outputs across transports.
+- Failed requests preserve previously published outputs and release state so a later valid request can succeed.
+- Worker command execution reads only declared fixture files and performs no network acquisition.
+
+#### Property Tests
+
+- For the same declared mixed inputs, direct, parameter-file, and persistent worker modes produce matching status, stable diagnostics, and output bytes.
+- In a persistent process, good/bad/good and same-path replacement sequences agree with fresh direct invocations.
+
+#### Assertion Tests
+
+- A mixed program and private Test/ProgTest succeed through each transport mode.
+- Representative scope/layout, core, and native failures match across modes and preserve old outputs.
+- Replacing a pinned input at the same path with omitted or empty worker digests produces a fresh result or rejection, followed by successful recovery.
+
+14. [ ] `step_6_instrumentation` Run mixed native fixtures under sanitizers and Valgrind
+
+Continuation of parent `step_6` in the pinned mixed executable qualification family. Wire the emitted mixed program and test fixtures, including the separately supplied native providers from `step_6_native_identity`, into the existing `scripts/test_c_sanitizers.sh` and `scripts/test_c_valgrind.sh` flows. The issue authorizes this harness work: “Add only the harness controls needed to run these emitted fixtures with the sanitizer runtime and under the existing Valgrind options.” Reuse the scripts’ current runtime build flags and Valgrind options; add only the runner control needed to execute the emitted binaries under those options. Expected program/test exits must be checked without masking sanitizer or Valgrind failures. Complete when both scripts exercise the generated C and native providers with their existing instrumentation and preserve their failure policies.
+
+#### Invariants
+
+- Generated C and separately supplied native providers run under the same requested instrumentation.
+- Expected Bosatsu program and test exits are distinguished from sanitizer or Valgrind errors.
+- The existing C runtime script flags and error handling remain intact.
+
+#### Property Tests
+
+- Instrumented fixture order does not change the expected program and test results.
+
+#### Assertion Tests
+
+- The mixed program exits with its expected value and the private test suite passes under ASan/UBSan.
+- The same mixed fixtures and provider sources pass under the existing Valgrind options.
+- An instrumentation failure produces a failing script result rather than being mistaken for an expected fixture exit.
+
+15. [ ] `step_6_schema_docs_closeout` Document the mixed contract and complete Linux qualification
+
+Final continuation of parent `step_6`. Update `docs/design/hermetic-bazel-rules.md` to describe the runtime manifest schemas actually implemented: retain the version-1 local form and document the version-2 mixed fields with representative examples, pinned native-provider behavior, and the limits of core-source/runtime qualification. State that native execution qualifies only the exact pinned fixtures and runtime; declarations and finite fixtures do not prove arbitrary provider semantics. Run the issue’s candidate checks: `sbt "coreJVM/test; cli/test; coreJS/test; cliJSJS/test; cli/assembly"`, the extended `scripts/test_emit_c.py`, prepared-fixture `scripts/test_bazel_worker.py`, `./scripts/test_c_sanitizers.sh`, and `./scripts/test_c_valgrind.sh`; also run `./test_cli.sh` and the applicable Linux backend, coverage, and protobuf checks from `coding_style.md` and `.github/workflows/ci.yml`. macOS remains PR CI’s responsibility, and MergeXO owns the configured `scripts/test_basic.sh` gate. Once the documented behavior and worker checks pass, use the repository’s `gh` CLI to update issue #2611’s tracker 0n as implemented and identify the committed executable fixtures as the downstream handoff. No default-branch merge or future release is required.
+
+#### Invariants
+
+- Documentation matches behavior exercised on the candidate and does not claim that arbitrary native implementations are authenticated semantically.
+- The issue’s Linux qualification checks run before tracker 0n is reported implemented.
+- No acceptance condition depends on this execution’s changes first reaching the default branch.
+
+#### Property Tests
+
+- Documented versioned runtime examples parse and align with the implemented fields and checked fixtures.
+
+#### Assertion Tests
+
+- The named Scala, native fixture, worker, sanitizer, Valgrind, CLI, and applicable CI checks complete successfully.
+- Issue #2611 records tracker 0n as implemented and names the committed executable fixtures.

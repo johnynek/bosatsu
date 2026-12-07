@@ -1,0 +1,6 @@
+package Mixed/ProgTest
+from Bosatsu/Predef import (add as operator +, eq_Int as operator ==)
+from Bosatsu/Prog import ProgTest, pure
+from Mixed/Left import left_answer
+from Mixed/Right import right_answer
+checks = ProgTest(_ -> pure(Assertion(left_answer + right_answer == 42, "both pinned releases")))

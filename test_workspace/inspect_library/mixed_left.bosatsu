@@ -1,0 +1,4 @@
+package Mixed/Left
+from Shared/Api import pick
+export left_answer
+left_answer = pick(40)
