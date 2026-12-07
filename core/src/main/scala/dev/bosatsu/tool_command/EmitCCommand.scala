@@ -195,14 +195,15 @@ object EmitCCommand {
                   CliException.Basic(show"program bundle $selected is absent from runtime manifest $file")
               }
             )
-            inputs = SortedSet.from(manifest.packages.toList) + file
             outputs = out :: headerPaths
             _ <- moduleIOMonad.raiseWhen(SortedSet.from(outputs).size != outputs.size)(
               CliException.Basic("emit-c requires distinct C and header output paths"))
-            _ <- outputs.find(inputs).traverse_(p =>
-              moduleIOMonad.raiseError[Unit](CliException.Basic(show"output $p is also a runtime input")))
             headers = headerPaths.map(path => OutputPathChecks.fileName(platform, path) -> path)
             scope <- LocalRuntime.load(platform, manifest)
+            inputs = SortedSet.from(manifest.packages.toList :+ file) ++
+              scope.mixed.fold(SortedSet.empty[P](using pathOrdering))(_.declaredInputs)
+            _ <- outputs.find(inputs).traverse_(p =>
+              moduleIOMonad.raiseError[Unit](CliException.Basic(show"output $p is also a runtime input")))
             _ <- OutputPathChecks.checkOutputFiles(platform, inputs.toList, outputs)
             rendered = mode match {
               case Left(selectedBundle) =>

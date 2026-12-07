@@ -21,7 +21,7 @@ import dev.bosatsu.library.{
   VerifiedLibraryGraph
 }
 import dev.bosatsu.tool.LibraryInspection
-import dev.bosatsu.hashing.Algo
+import dev.bosatsu.hashing.{Algo, HashValue}
 import scala.collection.immutable.SortedMap
 
 /** Exercise the same file decoder on the JVM and Scala.js. The in-memory
@@ -135,7 +135,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
 
   private def mixedGraph(
       scopeMaps: Vector[Json] = Vector(scopeAssociation("gen/main.bosatsu_package")),
-      extraFields: List[(String, Json)] = Nil
+      extraFields: List[(String, Json)] = Nil,
+      nativeProviders: Vector[Json] = Vector.empty
   ): String =
     Json.JObject(List(
       "schema_version" -> Json.JNumberStr("2"),
@@ -147,6 +148,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       "scope_maps" -> Json.JArray(scopeMaps),
       "dependency_context" -> Json.JString("gen/dependencies.json"),
       "toolchain_manifest" -> Json.JString("gen/toolchain.json"),
+      "native_providers" -> Json.JArray(nativeProviders),
       "externals" -> Json.JArray(Vector(Json.JObject(List(
         "scope" -> Json.JObject(List(
           "kind" -> Json.JString("member"),
@@ -163,6 +165,27 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       "runtime_archive" -> Json.JString("c_runtime/libbosatsu.a"),
       "advertised_runtime_hash" -> Json.JString("sha256:" + ("0" * 64))
     ) ++ extraFields).render
+
+  private def nativeProvider(
+      implementation: String,
+      sha256: String,
+      header: String = "native.h",
+      cSymbol: Option[String] = None,
+      symbolName: String = "run_main"
+  ): Json = Json.JObject(List(
+    "scope" -> Json.JObject(List(
+      "kind" -> Json.JString("member"),
+      "package" -> Json.JString("Bosatsu/Prog")
+    )),
+    "package" -> Json.JString("Bosatsu/Prog"),
+    "implementation" -> Json.JString(implementation),
+    "sha256" -> Json.JString(sha256),
+    "header" -> Json.JString(header),
+    "symbols" -> Json.JArray(Vector(Json.JObject(
+      List("name" -> Json.JString(symbolName)) :::
+        cSymbol.toList.map(value => "c_symbol" -> Json.JString(value))
+    )))
+  ))
 
   private def state(json: String, files: Seq[(String, MemoryMain.FileContent)]): MemoryMain.State = {
     val initial = MemoryMain.State.empty.withFile(manifestPath, MemoryMain.FileContent.Str(json)).get
@@ -198,7 +221,9 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   }
 
   private def rejects[A](result: Result[A], expected: String*): Unit = {
-    val msg = result.swap.toOption.getOrElse(fail("accepted an invalid runtime scope")).getMessage
+    val msg = result.swap.toOption.getOrElse(
+      fail(s"accepted an invalid runtime scope; expected ${expected.mkString(", ")}")
+    ).getMessage
     expected.foreach(s => assert(msg.contains(s), msg))
   }
 
@@ -219,7 +244,11 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   }
 
   test("mixed manifests retain declared scopes, matched sources, components and scoped externals") {
-    val manifest = checked(readManifest(mixedGraph()))
+    val implementation = Bytes.fromUTF8String("native run_main implementation")
+    val implementationHash = Algo.hash[Algo.Sha256](implementation).hex
+    val manifest = checked(readManifest(mixedGraph(nativeProviders = Vector(
+      nativeProvider("native/run_main.c", implementationHash, cSymbol = Some("native_run_main"))
+    ))))
     val mixed = manifest.mixed.get
     assertEquals(manifest.packages.toList, List(file("gen/main.bosatsu_package"), file("gen/prog.bosatsu_package")))
     assertEquals(mixed.scopeMaps(file("gen/main.bosatsu_package")).scopeMap, file("gen/member.scope-map.json"))
@@ -231,6 +260,11 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       PackageName.parts("Bosatsu/Prog")
     )
     assertEquals(mixed.externals(owner).map(_.sourceCodeRepr).toList, List("run_main"))
+    val provider = mixed.nativeProviders(owner)
+    assertEquals(provider.implementation, file("native/run_main.c"))
+    assertEquals(provider.sha256.hex, implementationHash)
+    assertEquals(provider.header, "native.h")
+    assertEquals(provider.symbols(Identifier.Name("run_main")), Some("native_run_main"))
     assertEquals(mixed.matchedSources, List(LocalRuntimeManifest.MatchedSource(
       file("gen/prog.bosatsu_package"),
       PackageName.parts("Bosatsu/Prog"),
@@ -238,6 +272,62 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     )))
     assertEquals(mixed.runtimeArchive, Some(file("c_runtime/libbosatsu.a")))
     assertEquals(mixed.advertisedRuntimeHash, Some("sha256:" + ("0" * 64)))
+  }
+
+  test("native implementation pins are checked against the bytes read by the mixed loader") {
+    val bytes = Bytes.fromUTF8String("native provider bytes")
+    val hash = Algo.hash[Algo.Sha256](bytes)
+    val parsed = checked(readManifest(mixedGraph(nativeProviders = Vector(
+      nativeProvider("native/provider.c", hash.hex)
+    ))))
+    val providers = parsed.mixed.get.nativeProviders
+    val input = "native/provider.c" -> MemoryMain.FileContent.Bytes(bytes)
+    val verified = LocalRuntime.verifyNativeProviders(platform, providers)
+      .runA(state("{}", List(input)))
+    val checkedProviders = checked(verified)
+    assertEquals(
+      checkedProviders.iterator.map { case (owner, provider) => owner -> provider.identity }.toMap,
+      providers.iterator.map { case (owner, provider) => owner -> provider.sha256 }.toMap
+    )
+    assertEquals(checkedProviders.head._2.header, providers.head._2.header)
+    assertEquals(checkedProviders.head._2.symbols, providers.head._2.symbols)
+
+    val secondOwner = PackageBindings.PackageOwner(
+      PackageBindings.Scope.Member(PackageName.parts("Demo/Native")),
+      PackageName.parts("Demo/Native")
+    )
+    val sharedPath = providers.updated(secondOwner, providers.head._2)
+    val checkedShared = checked(
+      LocalRuntime.verifyNativeProviders(platform, sharedPath).runA(state("{}", List(input)))
+    )
+    assertEquals(checkedShared.keysIterator.toList, sharedPath.keysIterator.toList)
+    assert(checkedShared.valuesIterator.forall(_.identity.hex == hash.hex))
+
+    val owner = providers.head._1
+    val wrongPin = providers.updated(owner, providers(owner).copy(sha256 = HashValue("0" * 64)))
+    rejects(LocalRuntime.verifyNativeProviders(platform, wrongPin).runA(state("{}", List(input))),
+      "native implementation SHA-256 mismatch", "native/provider.c")
+    rejects(LocalRuntime.verifyNativeProviders(platform, providers).runA(state("{}", Nil)),
+      "cannot read native implementation", "native/provider.c")
+  }
+
+  test("mixed native provider records reject invalid headers, C names, and duplicate owners") {
+    val hash = "a" * 64
+    rejects(readManifest(mixedGraph(nativeProviders = Vector(
+      nativeProvider("native.c", hash, header = "../native.h")
+    ))), "header basename")
+    rejects(readManifest(mixedGraph(nativeProviders = Vector(
+      nativeProvider("native.c", hash, cSymbol = Some("bad-name"))
+    ))), "valid C identifier")
+    rejects(readManifest(mixedGraph(nativeProviders = Vector(
+      nativeProvider("native.c", "x" * 64)
+    ))), "string parser error")
+    rejects(readManifest(mixedGraph(nativeProviders = Vector(
+      nativeProvider("first.c", hash), nativeProvider("second.c", hash)
+    ))), "duplicate native provider")
+    rejects(readManifest(mixedGraph(nativeProviders = Vector(
+      nativeProvider("native.c", hash, symbolName = "not_declared")
+    ))), "maps undeclared external symbols", "not_declared")
   }
 
   test("mixed loader authenticates roots and keeps each member's checked library context") {

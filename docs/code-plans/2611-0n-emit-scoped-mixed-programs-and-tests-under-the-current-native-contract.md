@@ -8,8 +8,8 @@
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
 - Pending steps: `3`
-- Completed steps: `4`
-- Total steps: `7`
+- Completed steps: `5`
+- Total steps: `8`
 
 ## Summary
 
@@ -178,7 +178,7 @@ Implement CompilationNamespace root discovery, exported values, main values and 
 
 Added a checked mixed CompilationSource with ordered scope keys, per-member lowering, explicit dependency resolution, root and test discovery, and scope-aware tree shaking that preserves runtime metadata and resolution. Added regressions for incompatible same-name library layouts, member ownership, root dispatch, test discovery, and tree-shake selection. The focused JVM suites and Scala.js mixed-runtime test passed.
 
-5. [ ] `step_4` Resolve native externals by verified implementation and ABI
+5. [x] `step_4` Resolve native externals by verified implementation and ABI
 
 Extend the existing ClangGen.ExternalResolver integration with checked scoped native bindings. For the version-2 manifest, identify each binding by owning member/library scope, Bosatsu package and external name. Each provider record names a declared native implementation file with SHA-256, a header basename and symbol mappings. Permit the existing standard C name as the default; allow an explicit valid C identifier when implementations require separation. Parse these records with the existing manifest helpers and validate actual bytes with the shared digest utilities. Implicit Predef remains tied to its existing runtime contract; selected standard runtime providers use the component-qualified origin from step_2.
 
@@ -206,37 +206,63 @@ The new identity fields and resolver behavior are authorized by the issue's sent
 - Reject changed native bytes at a reused path, incorrect pins, missing provider files, invalid C identifiers, undeclared Bosatsu externals and incompatible ABI sharing.
 - Retain standard unversioned external naming, dead-external elimination, first-class external references and Int64 intrinsic regressions.
 
-6. [ ] `step_5` Connect both emit-c modes to checked mixed runtimes
+#### Completion Notes
 
-Update EmitCCommand to select the version-1 local or version-2 mixed checked loader and render through their CompilationSource namespace. Remove temporary compatibility adapters introduced while building the mixed loader. Keep the existing mutually exclusive --test-packages and --main-packages/--main-package Opts structure and exact selected-bundle membership checks.
+Added version-2 `native_providers` records keyed by scoped package owner, validated header basenames and optional C identifiers, and checked each distinct implementation file against its SHA-256 pin before exposing identity-bearing providers in `CheckedMixed`. Provider files now enter the declared-input inventory used for output-alias checks. Documented the schema and added parsing, pin-verification, and failure tests. The focused JVM suites and `coreJS/Test/compile` passed with `sbt "coreJVM/testOnly dev.bosatsu.LocalRuntimeScopeTest; coreJVM/testOnly dev.bosatsu.codegen.clang.ClangGenLibraryDepsTest; cli/testOnly dev.bosatsu.EmitCCommandTest; coreJS/Test/compile"`.
 
-Discover private Test/ProgTest entries from the selected bundle before tree shaking, preserving Package.testEntry ordering and diagnostics. Select the existing last valid Main in the selected package. Check Main/ProgTest native wrapper layouts against the Bosatsu/Prog implementation resolved from each selected member's context, rather than consulting a flattened package map. Pass the checked native resolver to both rendering modes and include scope/provider provenance in missing-binding diagnostics.
+6. [ ] `step_4_scoped_native_resolver` Resolve scoped native bindings by identity and ABI
 
-Use the runtime loader's complete declared input inventory for OutputPathChecks: runtime manifest, bundles, scope maps, direct signatures, public-index files, dependency context and all declared library/native/component files. Protect these from C/header destinations, including filesystem aliases. Keep header basename validation and return all documents in one Output.TranspileOut through FileCommandRunner/StagedOutputs. No intermediate files may publish on load, qualification, rendering or header failure. Preserve ordinary-failure cleanup and next-request progress.
+Continuation of parent step `step_4` in the scoped native binding identity and ABI family. The parent now parses native provider records and verifies their implementation bytes into `LocalRuntime.CheckedMixed.nativeProviders`. Complete the remaining behavior by extending the existing `ClangGen.ExternalResolver` and its caller to resolve each external by its `PackageOwner` scope and symbol, using only verified provider identities and scoped declaration facts. Use an explicit `c_symbol` mapping when present and the existing C symbol name otherwise. Sharing a C symbol requires the same verified implementation identity and compatible function arity, types, and relevant resolved type/layout definitions; distinct identities require distinct symbols even when signatures match. Reject conflicting or inseparable mappings before file emission, without invoking a linker. Validate providers against the actual scoped external declarations, aggregate header declarations by header and C symbol with compatible deduplication, and reject contradictory contributions instead of overwriting them. Preserve ClangGen naming and include conventions, first-class external function handling, and the existing behavior where reachable unresolved calls fail after optimization while removed calls need no provider. Keep Predef on its existing runtime contract and qualify selected standard runtime providers using the component origin established by step 2. A pinned fixture establishes identity for those bytes, not arbitrary provider semantics.
 
-Add command-level tests in EmitCCommandTest for the entire mixed entry path. These tests must use real compiled/serialized inputs and the existing runner, rather than bypassing the loader with an independently constructed namespace.
+This continuation is authorized by the issue sentences “Native external bindings need scoped implementation identity as well as ABI” and “Distinct native implementations need distinct symbols; reject bindings that cannot be separated before linking, even if signatures match.”
 
 #### Invariants
 
-- Only the selected bundle supplies main/test roots; dependency tests cannot satisfy an empty selection.
+- Every external resolver lookup retains its implementation scope, including first-class uses and calls affected by inlining.
+- A shared C symbol has one verified implementation identity and compatible scoped ABI and layout facts; matching signatures alone cannot merge distinct implementations.
+- Header contributions cannot silently overwrite a declaration from another scope; compatible declarations appear once and incompatible declarations fail before emission.
+- Emission verifies files and generates C and headers only; it does not compile or link native providers.
+
+#### Property Tests
+
+- Extend `ExternalNamespaceTest` with permutations of scoped declarations: compatible sharing produces stable output, distinct mappings remain distinct, and collisions reject independently of input order.
+- Vary provider bytes and same-named scoped type layouts independently to verify that both implementation identity and ABI participate in sharing decisions.
+
+#### Assertion Tests
+
+- Verify shared implementation bytes and compatible declarations can use one C symbol, while distinct bytes with equal signatures require separate symbols and reject a shared symbol before output.
+- Reject incompatible ABI or resolved layouts for a shared symbol and reject a provider mapping without a matching external declaration in its actual scope.
+- Retain regressions for reachable unresolved calls, dead external elimination, first-class external references, standard runtime naming, and Int64 intrinsic lowering.
+
+7. [ ] `step_5_connect_mixed_emit` Connect both emit-c modes to checked mixed runtimes
+
+Replacement for pending step `step_5`, following its parent work after native provider identities and the scoped resolver are available. Finish wiring both `EmitCCommand` selectors through the existing `LocalRuntime` loader and `CompilationSource`/`CompilationNamespace` path, removing temporary compatibility adapters introduced during mixed-loader work. Preserve mutually exclusive selector behavior and exact selected-bundle membership. Discover private `Test`/`ProgTest` roots from the selected bundle before tree shaking, preserve test-entry order and diagnostics, select the existing last valid `Main`, and validate `Main`/`ProgTest` wrapper layouts against each selected member's resolved `Bosatsu/Prog` implementation before generation. Pass the checked scoped native resolver to both emission modes.
+
+`EmitCCommand` now uses `CheckedMixed.declaredInputs` alongside the manifest and bundle paths for output-alias protection; step `step_4` adds native provider files to that inventory. Complete command-level coverage for library, scope-map, signature, native implementation, and qualification inputs, including filesystem aliases. Keep C and header documents in one existing `Output.TranspileOut` through `FileCommandRunner`/`StagedOutputs`, preserving prior output bytes on failure and allowing the next request to succeed.
+
+Add tests in `EmitCCommandTest` using real compiled and serialized inputs through the existing runner, not a separately constructed namespace. Cover both mixed selectors, separately bound members in one group, dependency-only mains, dependency-test exclusion, empty suites, invalid test ordering, incompatible wrappers, missing reachable externals, stale scoped layouts, and the command-level alias and staged-publication cases. Exercise invalid Int64 packages/interfaces and reserved-package rejection through both mixed modes while retaining loose-source literal-folding success.
+
+#### Invariants
+
+- Only the selected bundle supplies main and test roots; dependency tests cannot satisfy an empty selection.
 - Main and ProgTest wrapper validation uses each root's resolved provider and precedes native runner generation.
-- All runtime inputs are protected from output aliases and all requested outputs publish atomically through the existing transaction.
+- All runtime inputs, including native provider files, are protected from output aliases and requested outputs publish atomically through the existing transaction.
 - Failure preserves prior output bytes and releases request resources; a subsequent valid request succeeds.
 - Local-only manifest behavior and selector compatibility remain intact.
 
 #### Property Tests
 
-- For valid mixed inputs, permuting bundle/scope/provider enumeration leaves C and requested header bytes unchanged.
-- Inject failures at mixed loading, qualification, scoped requirements, external resolution and publication; existing outputs remain unchanged and retrying valid inputs reproduces the original outputs.
+- For valid mixed inputs, permuting bundle, scope, and provider enumeration leaves C and requested header bytes unchanged.
+- Inject failures at mixed loading, qualification, scoped requirements, external resolution, and publication; existing outputs remain unchanged and retrying valid inputs reproduces the original outputs.
 
 #### Assertion Tests
 
-- Emit a mixed program and private plain Test/ProgTest through FileCommandRunner, including separately bound members in one group.
-- Cover dependency-only mains, dependency-test exclusion, empty suites, invalid test ordering, scoped incompatible wrappers, missing reachable externals and stale scoped layouts.
-- Extend alias cases to library, scope-map, signature, native implementation and qualification inputs; cover a later header publication failure preserving the C/header siblings.
+- Emit a mixed program and private plain `Test`/`ProgTest` through `FileCommandRunner`, including separately bound members in one group.
+- Cover dependency-only mains, dependency-test exclusion, empty suites, invalid test ordering, scoped incompatible wrappers, missing reachable externals, and stale scoped layouts.
+- Cover aliases to library, scope-map, signature, native implementation, and qualification inputs; verify a later header-publication failure preserves C/header siblings.
 - Exercise invalid Int64 packages/interfaces and root/private/transitive reserved-package rejection through both mixed emission modes, retaining the loose-source literal-folding success.
 
-7. [ ] `step_6` Qualify pinned mixed executables and transport parity
+8. [ ] `step_6` Qualify pinned mixed executables and transport parity
 
 Extend scripts/test_emit_c.py and the existing serialized fixture preparation under test_workspace/inspect_library. Commit any new serialized libraries, source/native fixture files and their regeneration/pinning instructions in that directory; these fixtures remain in the PR and are consumed by the native and worker harnesses. Reuse ClangGenLibraryDepsTest's incompatible Shared/Api signatures and the prerequisite scope-map fixtures rather than introducing another graph format.
 
