@@ -1497,7 +1497,12 @@ class LocalSignatureProvider:
     interface_path: str
 
 
-ScopedProvider = tuple[str, str] | MemberProvider | LocalSignatureProvider
+@dataclass(frozen=True)
+class PredefProvider:
+    """The compiler-provided Predef package."""
+
+
+ScopedProvider = tuple[str, str] | MemberProvider | LocalSignatureProvider | PredefProvider
 
 
 def inspect_fixture_roots(
@@ -1622,6 +1627,9 @@ def write_scoped_inputs(
         interface_path: object
         if isinstance(target, MemberProvider):
             provider = member_scope(target.member)
+            interface_path = None
+        elif isinstance(target, PredefProvider):
+            provider = {"kind": "predef"}
             interface_path = None
         elif isinstance(target, LocalSignatureProvider):
             provider = local_signature_scope(target.package)
@@ -2383,6 +2391,447 @@ def test_scoped_worker(
         raise AssertionError(f"private-path core mismatch was not rejected: {core_failure!r}")
     if "private_core_conflict 1.0.0 -> bosatsu 2.0.0" not in str(core_failure["output"]):
         raise AssertionError(f"private-path core diagnostic omitted its witness: {core_failure!r}")
+
+
+def test_mixed_emit_worker(
+    java: str, candidate_jar: Path, work: Path, prepared: Path
+) -> None:
+    """Compare mixed emit-c output and recovery through every worker transport."""
+    cwd = work / "mixed emission worker workspace"
+    cwd.mkdir()
+    copy_inspection_fixtures(prepared, cwd)
+
+    mixed_dir = "mixed inputs 雪"
+    output_dir = "mixed outputs 雪"
+    (cwd / mixed_dir).mkdir()
+    (cwd / output_dir).mkdir()
+
+    context_source = "test_workspace/inspect_library/native-context.json"
+    context = json.loads((cwd / context_source).read_text(encoding="utf-8"))
+    entries = sorted(
+        context["libraries"],
+        key=lambda item: (item["name"], item["version"]),
+    )
+    identities = {library_identity(entry) for entry in entries}
+    expected_identities = {("native_api", "1.0.0"), ("native_api", "2.0.0")}
+    if identities != expected_identities:
+        raise AssertionError(f"unexpected native fixture identities: {identities!r}")
+
+    dependencies = f"{mixed_dir}/dependencies.json"
+    (cwd / dependencies).write_text(
+        json.dumps({"schema_version": 1, "libraries": entries}, sort_keys=True),
+        encoding="utf-8",
+    )
+    imported = inspect_fixture_roots(
+        java,
+        candidate_jar,
+        cwd,
+        dependencies,
+        f"{mixed_dir}/inspection outputs",
+        selected=expected_identities,
+    )
+    native_v1 = ("native_api", "1.0.0")
+    native_v2 = ("native_api", "2.0.0")
+    native_left = "Mixed/NativeLeft"
+    native_right = "Mixed/NativeRight"
+    native_main = "Mixed/NativeMain"
+    native_test = "Mixed/NativeProgTest"
+    prog = "Bosatsu/Prog"
+    predef = PredefProvider()
+    scope_path = f"{mixed_dir}/scope-map.json"
+    interfaces = write_scoped_inputs(
+        cwd,
+        scope_path,
+        STRICT_LABELS,
+        imported,
+        [
+            (native_left, "Native/Api", native_v1),
+            (native_right, "Native/Api", native_v2),
+            (native_main, "Bosatsu/Predef", predef),
+            (native_main, prog, MemberProvider(prog)),
+            (native_main, native_left, MemberProvider(native_left)),
+            (native_main, native_right, MemberProvider(native_right)),
+            (native_test, prog, MemberProvider(prog)),
+            (native_test, native_left, MemberProvider(native_left)),
+            (native_test, native_right, MemberProvider(native_right)),
+        ],
+    )
+
+    prog_source = "test_workspace/Prog.bosatsu"
+    prog_source_path = cwd / prog_source
+    prog_source_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / prog_source, prog_source_path)
+    toolchain_path = f"{mixed_dir}/toolchain.json"
+    toolchain = {
+        "schema_version": 1,
+        "compiler": {
+            "uri": "candidate-assembly",
+            "sha256": sha256(candidate_jar.read_bytes()),
+        },
+        "core": {
+            "library_name": "core_alpha",
+            "version": "9.0.1",
+            "uri": "pinned-source-fixture",
+            "sha256": "0" * 64,
+        },
+        "c_runtime": {
+            "uri": "testC-vendored-runtime",
+            "sha256": "0" * 64,
+        },
+        "core_sources": {"Bosatsu/Prog": sha256(prog_source_path.read_bytes())},
+    }
+    toolchain_file = cwd / toolchain_path
+    toolchain_file.write_text(json.dumps(toolchain, sort_keys=True), encoding="utf-8")
+
+    native_directory = cwd / mixed_dir / "native"
+    native_directory.mkdir()
+    prog_provider_path = f"{mixed_dir}/native/Prog.c"
+    shutil.copyfile(
+        ROOT / "c_runtime/bosatsu_ext_Bosatsu_l_Prog.c",
+        cwd / prog_provider_path,
+    )
+    prog_provider_sha256 = sha256((cwd / prog_provider_path).read_bytes())
+    provider_pins = json.loads(
+        (cwd / "test_workspace/inspect_library/native-provider-pins.json")
+        .read_text(encoding="utf-8")
+    )
+    shared_pin = next(
+        item for item in provider_pins["providers"]
+        if item["path"] == "mixed_native_shared.c"
+    )
+    shared_provider_source = (
+        ROOT / "test_workspace/inspect_library" / str(shared_pin["path"])
+    )
+    shared_provider_sha256 = sha256(shared_provider_source.read_bytes())
+    if shared_provider_sha256 != shared_pin["sha256"]:
+        raise AssertionError(
+            "native provider pin mismatch for mixed_native_shared.c: "
+            f"expected {shared_pin['sha256']}, found {shared_provider_sha256}"
+        )
+    native_api_provider_path = f"{mixed_dir}/native/mixed_native_shared.c"
+    shutil.copyfile(shared_provider_source, cwd / native_api_provider_path)
+
+    sources = [
+        prog_source,
+        *(
+            f"test_workspace/inspect_library/{name}"
+            for name in (
+                "mixed_native_left.bosatsu",
+                "mixed_native_right.bosatsu",
+                "mixed_native_main.bosatsu",
+                "mixed_native_prog_test.bosatsu",
+            )
+        ),
+    ]
+    bundle = f"{mixed_dir}/mixed-native.pkg"
+    compile_command = scoped_compile_command(
+        f"{mixed_dir}/mixed-native",
+        sources,
+        interfaces,
+        scope_path,
+        dependencies,
+        toolchain_path,
+        STRICT_LABELS,
+    )
+    compile_command.append("--error-unused-interfaces")
+    compiled = invoke(java, candidate_jar, cwd, "tool", *compile_command)
+    if compiled.returncode != 0:
+        raise AssertionError(
+            "candidate jar could not prepare the mixed native bundle:\n"
+            f"{compiled.stderr.decode('utf-8', errors='replace')}"
+        )
+    output_bytes(cwd, [bundle, f"{mixed_dir}/mixed-native.sig"])
+
+    native_external = [
+        {
+            "scope": library_scope(identity),
+            "package": "Native/Api",
+            "symbols": ["native_value"],
+        }
+        for identity in (native_v1, native_v2)
+    ]
+    native_providers = [
+        {
+            "scope": library_scope(identity),
+            "package": "Native/Api",
+            "implementation": native_api_provider_path,
+            "sha256": shared_provider_sha256,
+            "header": "native_api.h",
+            "symbols": [{
+                "name": "native_value",
+                "c_symbol": "mixed_native_shared",
+            }],
+        }
+        for identity in (native_v1, native_v2)
+    ]
+    prog_external = {
+        "scope": member_scope(prog),
+        "package": prog,
+        "symbols": ["pure"],
+    }
+    prog_provider = {
+        "scope": member_scope(prog),
+        "package": prog,
+        "implementation": prog_provider_path,
+        "sha256": prog_provider_sha256,
+        "header": "bosatsu_ext_Bosatsu_l_Prog.h",
+        "symbols": [{
+            "name": "pure",
+            "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+        }],
+    }
+    runtime_path = f"{mixed_dir}/runtime.json"
+    runtime = {
+        "schema_version": 2,
+        "kind": "mixed",
+        "packages": [bundle],
+        "scope_maps": [{
+            "bundle": bundle,
+            "scope_map": scope_path,
+            "direct_interfaces": interfaces,
+        }],
+        "dependency_context": dependencies,
+        "toolchain_manifest": toolchain_path,
+        "externals": native_external + [prog_external],
+        "native_providers": native_providers + [prog_provider],
+        "matched_sources": [{
+            "bundle": bundle,
+            "package": prog,
+            "source": prog_source,
+        }],
+    }
+    (cwd / runtime_path).write_text(
+        json.dumps(runtime, sort_keys=True), encoding="utf-8"
+    )
+
+    program = f"{output_dir}/program.c"
+    program_prog_header = (
+        f"{output_dir}/program include/bosatsu_ext_Bosatsu_l_Prog.h"
+    )
+    program_api_header = f"{output_dir}/program include/native_api.h"
+    tests = f"{output_dir}/tests.c"
+    tests_prog_header = f"{output_dir}/tests include/bosatsu_ext_Bosatsu_l_Prog.h"
+    tests_api_header = f"{output_dir}/tests include/native_api.h"
+    program_outputs = [program, program_prog_header, program_api_header]
+    test_outputs = [tests, tests_prog_header, tests_api_header]
+    for output in program_outputs + test_outputs:
+        (cwd / output).parent.mkdir(parents=True, exist_ok=True)
+
+    program_command = [
+        "emit-c",
+        "--main-packages",
+        bundle,
+        "--main-package",
+        native_main,
+        "--runtime-manifest",
+        runtime_path,
+        "--out",
+        program,
+        "--extern-header-out",
+        program_prog_header,
+        "--extern-header-out",
+        program_api_header,
+    ]
+    test_command = [
+        "emit-c",
+        "--test-packages",
+        bundle,
+        "--runtime-manifest",
+        runtime_path,
+        "--out",
+        tests,
+        "--extern-header-out",
+        tests_prog_header,
+        "--extern-header-out",
+        tests_api_header,
+    ]
+    library_paths = [str(entry["path"]) for entry in entries]
+    declared_inputs = [
+        bundle,
+        runtime_path,
+        scope_path,
+        dependencies,
+        toolchain_path,
+        *interfaces,
+        *library_paths,
+        prog_source,
+        prog_provider_path,
+        native_api_provider_path,
+    ]
+
+    def compare_emit(
+        persistent: PersistentWorker,
+        name: str,
+        command: list[str],
+        outputs: list[str],
+        request_id: int,
+        *,
+        expect_success: bool = True,
+        empty_digest_paths: set[str] | None = None,
+    ) -> dict[str, object]:
+        empty = empty_digest_paths or set()
+        inputs: list[dict[str, str]] = []
+        for path in dict.fromkeys(declared_inputs):
+            item = {"path": path}
+            if path in empty:
+                item["digest"] = ""
+            inputs.append(item)
+        return compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            name,
+            command,
+            outputs,
+            expect_success=expect_success,
+            request_fields={"requestId": request_id, "inputs": inputs},
+        )
+
+    def require_diagnostic(
+        response: dict[str, object], label: str, *expected: str
+    ) -> None:
+        output = str(response["output"])
+        missing = [item for item in expected if item not in output]
+        if missing:
+            raise AssertionError(
+                f"{label} did not report its expected witness {missing!r}: {output}"
+            )
+
+    library_path = str(next(
+        entry["path"] for entry in entries if entry["version"] == "1.0.0"
+    ))
+    library_file = cwd / library_path
+    bundle_file = cwd / bundle
+    scope_file = cwd / scope_path
+
+    with PersistentWorker(java, candidate_jar, cwd) as persistent:
+        compare_emit(
+            persistent, "mixed-program-cold-worker", program_command,
+            program_outputs, 701,
+        )
+        compare_emit(
+            persistent, "mixed-private-tests-warm-worker", test_command,
+            test_outputs, 702,
+        )
+
+        # Rebinding a compiled member to another private release must be
+        # rejected before lowering, even when the exported signatures match.
+        scope_original = scope_file.read_bytes()
+        stale_scope = json.loads(scope_original)
+        for collection, source_key, target_key in (
+            ("dependencies", "from", "to"),
+            ("bindings", "referrer", "provider"),
+        ):
+            matches = [
+                item for item in stale_scope[collection]
+                if (
+                    item.get(source_key) == member_scope(native_left)
+                    and item.get("package") == "Native/Api"
+                )
+            ]
+            if len(matches) != 1:
+                raise AssertionError(
+                    f"expected one {collection} record for {native_left}: {matches!r}"
+                )
+            matches[0][target_key] = library_scope(native_v2)
+            if collection == "bindings":
+                matches[0]["interface_path"] = imported[native_v2]["signature_path"]
+        scope_file.write_text(json.dumps(stale_scope, sort_keys=True), encoding="utf-8")
+        scope_failure = compare_emit(
+            persistent, "mixed-stale-scope-layout", program_command,
+            program_outputs, 703, expect_success=False,
+        )
+        require_diagnostic(scope_failure, "stale mixed scope", "Mixed/NativeLeft", "Native/Api")
+        scope_file.write_bytes(scope_original)
+        compare_emit(
+            persistent, "mixed-scope-recovers", program_command,
+            program_outputs, 704,
+        )
+
+        toolchain_original = toolchain_file.read_bytes()
+        bad_toolchain = json.loads(toolchain_original)
+        bad_toolchain["core_sources"]["Bosatsu/Prog"] = "0" * 64
+        toolchain_file.write_text(
+            json.dumps(bad_toolchain, sort_keys=True), encoding="utf-8"
+        )
+        core_failure = compare_emit(
+            persistent, "mixed-core-source-mismatch", program_command,
+            program_outputs, 705, expect_success=False,
+        )
+        require_diagnostic(
+            core_failure, "mixed core mismatch", "core source SHA-256 mismatch"
+        )
+        toolchain_file.write_bytes(toolchain_original)
+        compare_emit(
+            persistent, "mixed-core-recovers", program_command,
+            program_outputs, 706,
+        )
+
+        bundle_original = bundle_file.read_bytes()
+        bundle_file.write_bytes(b"changed compiled bundle bytes")
+        bundle_failure = compare_emit(
+            persistent, "mixed-replaced-bundle-without-digest", program_command,
+            program_outputs, 707, expect_success=False,
+        )
+        require_diagnostic(bundle_failure, "changed mixed bundle", "mixed-native.pkg")
+        bundle_file.write_bytes(bundle_original)
+        compare_emit(
+            persistent, "mixed-bundle-recovers", program_command,
+            program_outputs, 708,
+        )
+
+        library_original = library_file.read_bytes()
+        library_file.write_bytes(library_original + b" changed")
+        library_failure = compare_emit(
+            persistent, "mixed-replaced-library-with-empty-digest", program_command,
+            program_outputs, 709, expect_success=False,
+            empty_digest_paths={library_path},
+        )
+        require_diagnostic(
+            library_failure,
+            "changed mixed library",
+            "pin mismatch",
+            "native_api-v1.0.0.bosatsu_lib",
+        )
+        library_file.write_bytes(library_original)
+        compare_emit(
+            persistent, "mixed-library-recovers", program_command,
+            program_outputs, 710,
+        )
+
+    with PersistentWorker(java, candidate_jar, cwd) as restarted:
+        compare_emit(
+            restarted, "mixed-program-restarted-worker", program_command,
+            program_outputs, 711,
+        )
+        compare_emit(
+            restarted, "mixed-private-tests-restarted-worker", test_command,
+            test_outputs, 712,
+        )
+        provider_file = cwd / native_api_provider_path
+        provider_original = provider_file.read_bytes()
+        provider_file.write_bytes(provider_original + b" changed")
+        provider_failure = compare_emit(
+            restarted, "mixed-replaced-native-provider-with-empty-digest",
+            program_command, program_outputs, 713, expect_success=False,
+            empty_digest_paths={native_api_provider_path},
+        )
+        require_diagnostic(
+            provider_failure,
+            "changed native provider",
+            "native implementation SHA-256 mismatch",
+            "mixed_native_shared.c",
+        )
+        provider_file.write_bytes(provider_original)
+        compare_emit(
+            restarted, "mixed-native-provider-recovers", program_command,
+            program_outputs, 714,
+        )
+        compare_emit(
+            restarted, "mixed-native-tests-recover-after-provider-failure",
+            test_command, test_outputs, 715,
+        )
 
 
 def write_group_node(
@@ -4356,6 +4805,7 @@ def main() -> None:
         test_bosatsuj(java, jar, work)
         test_library_inspection(java, jar, work, inspection_fixtures)
         test_scoped_worker(java, jar, work, inspection_fixtures)
+        test_mixed_emit_worker(java, jar, work, inspection_fixtures)
         test_scoped_closure_worker(java, jar, work, inspection_fixtures)
         test_scoped_signature_chain(java, jar, work)
         test_scoped_signature_cycle(java, jar, work)
