@@ -14,6 +14,7 @@ import cats.data.Validated.Invalid
 import cats.data.Validated.Valid
 import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.{Algo, Hashed, HashValue}
+import dev.bosatsu.tool.PackageBindings
 
 trait PlatformIO[F[_], Path] {
   implicit def moduleIOMonad: MonadError[F, Throwable]
@@ -68,10 +69,32 @@ trait PlatformIO[F[_], Path] {
     }
 
   def readPackages(paths: List[Path]): F[List[Package.Compiled]]
+  /** Decode the full set together so ownership checks include sibling files.
+    * The flag carries the implicit compiler implementation to runtime callers.
+    */
+  private[bosatsu] def readStandalonePackages(paths: List[Path]): F[(List[Package.Compiled], Boolean)] =
+    paths.parTraverse(readPackageBundle).flatMap { bundles =>
+      canPromiseF.compute(ProtoConverter.packagesFromProtoBundles(bundles, Nil)).flatMap(moduleIOMonad.fromTry)
+        .map { case (_, packages) => (packages, bundles.exists(ProtoConverter.usesCompilerPredef)) }
+    }
+
   def readPackageBundle(path: Path): F[proto.Packages] =
     readBytes(path).flatMap(bytes =>
       canPromiseF.compute(proto.Packages.parseFrom(bytes.unsafeReadOnlyView))
     )
+
+  /** Read a whole scoped compile bundle when the caller has authenticated the
+    * exact providers it names. Keeping this boundary on the bundle prevents a
+    * reader from dropping requirements before scoped decoding.
+    */
+  private[bosatsu] final def readPackagesScoped(
+      path: Path,
+      checked: PackageBindings.CheckedScopeMap[Path],
+      ownerInterfaces: Map[PackageBindings.PackageOwner, Package.Interface]
+  ): F[List[ProtoConverter.ScopedDecodedMember[Path]]] =
+    readPackageBundle(path).flatMap { bundle =>
+      moduleIOMonad.fromTry(ProtoConverter.packagesFromProtoScoped(bundle, checked, ownerInterfaces))
+    }
 
   def writePackageBundle(bundle: proto.Packages, path: Path): F[Unit] =
     writeBytes(path, Bytes.fromMessage(bundle))
@@ -158,6 +181,8 @@ trait PlatformIO[F[_], Path] {
   def writeDocAtomic(p: Path, d: Doc): F[Unit]
   /** Publish a complete set of already serialized files as one operation. */
   def writeFileSetAtomic(files: List[(Path, Bytes)]): F[Unit]
+  /** Package rebuilds can update previously published outputs. */
+  def writePackageOutputs(files: List[(Path, Bytes)]): F[Unit] = writeFileSetAtomic(files)
   def writeStdout(doc: Doc): F[Unit]
   def writeError(doc: Doc): F[Unit]
   def readStdinBytes: F[Bytes]

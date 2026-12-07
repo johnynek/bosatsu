@@ -36,6 +36,116 @@ private object DocumentChmod extends js.Function2[String, Int, js.Promise[Unit]]
 }
 
 class Fs2PlatformIOTest extends FunSuite {
+  test("Scala.js package readers keep scoped requirements at the bundle boundary") {
+    val local = proto.Packages(
+      packages = List(proto.Package(strings = List("Demo"), packageName = 1)),
+      buildRequirements = Some(proto.BuildRequirements(
+        scopedVersion = 1,
+        members = List(proto.MemberBuildRequirements(memberName = 1)),
+        strings = List("Demo")
+      ))
+    )
+    val imported = proto.Packages(
+      packages = List(proto.Package(
+        strings = List("Client", "External"),
+        packageName = 1,
+        imports = List(proto.Imports(packageName = 2))
+      )),
+      buildRequirements = Some(proto.BuildRequirements(
+        scopedVersion = 1,
+        members = List(proto.MemberBuildRequirements(
+          memberName = 1,
+          bindings = List(proto.ScopedBindingRequirement(
+            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
+            packageName = 2,
+            owner = Some(proto.BuildScope(
+              proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(proto.Version(major = 1))))
+            ))
+          )),
+          interfaces = List(proto.InterfaceRequirement(2, 4))
+        )),
+        strings = List("Client", "External", "shared", "0" * 64)
+      ))
+    )
+
+    val fs = Files.forIO
+    fs.tempDirectory.use { dir =>
+      val path = dir / "packages.bundle"
+      for {
+        _ <- Fs2PlatformIO.writePackageBundle(local, path)
+        packages <- Fs2PlatformIO.readPackages(List(path))
+        _ = assertEquals(packages.map(_.name.asString), List("Demo"))
+        _ <- Fs2PlatformIO.writePackageBundle(imported, path)
+        rejected <- Fs2PlatformIO.readPackages(List(path)).attempt
+        msg = rejected.swap.toOption.getOrElse(fail("accepted an imported scoped bundle")).getMessage
+        _ = assert(msg.contains("unavailable imported provider context"), msg)
+      } yield ()
+    }.unsafeToFuture()
+  }
+
+  test("compile-packages rebuilds changed artifacts in place and restores them on a later install failure") {
+    val fs = Files.forIO
+    val module = new MainModule(Fs2PlatformIO)
+    fs.tempDirectory.use { dir =>
+      val source = dir / "App.bosatsu"
+      val pkg = dir / "app.pkg"
+      val sig = dir / "app.sig"
+      val absent = dir / "new.sig"
+      def compile = IO.fromEither(module.run(List("tool", "compile-packages", "--src", source.toString,
+        "--packages-out", pkg.toString, "--sig-out", sig.toString)).leftMap(h => new IOException(h.toString)))
+        .flatten.flatMap(_.report(Fs2PlatformIO))
+      def stat(path: Path) = IO.fromPromise(IO(DocumentStat(path.toString))).map(s => (s.mode, s.uid, s.gid, s.ino))
+      val outputs = List(pkg, sig)
+      val normal = Fs2PlatformIO.documentWriteOps
+      // Remove the later stage so its exclusive link fails after the existing
+      // first file has been rewritten.
+      val broken = Fs2PlatformIO.withDocumentWriteOps(normal.copy(
+        writeStaged = (stage, bytes) => normal.writeStaged(stage, bytes) *> fs.delete(stage)))
+      for {
+        _ <- Fs2PlatformIO.writeDoc(source, Doc.text("package App\nexport first\nfirst = 1\n"))
+        first <- compile
+        _ = assertEquals(first, ExitCode.Success)
+        before <- outputs.traverse(Fs2PlatformIO.readBytes)
+        _ <- outputs.traverse_(p => IO.fromPromise(IO(DocumentChmod(p.toString, 0x180))))
+        originalStats <- outputs.traverse(stat)
+        _ <- Fs2PlatformIO.writeDoc(source, Doc.text("package App\nexport next\nnext = 2\n"))
+        rebuilt <- compile
+        _ = assertEquals(rebuilt, ExitCode.Success)
+        after <- outputs.traverse(Fs2PlatformIO.readBytes)
+        _ = assert(before.zip(after).forall { case (a, b) => !a.sameBytes(b) })
+        failed <- broken.writePackageOutputs(List(pkg -> Bytes.fromUTF8String("short"),
+          absent -> Bytes.fromUTF8String("later"))).attempt
+        _ = assert(failed.isLeft)
+        restored <- outputs.traverse(Fs2PlatformIO.readBytes)
+        _ = assert(restored.zip(after).forall { case (a, b) => a.sameBytes(b) })
+        finalStats <- outputs.traverse(stat)
+        _ = assertEquals(finalStats, originalStats)
+        paths <- fs.walk(dir).compile.toList
+        _ = assertEquals(paths.toSet, Set(dir, source, pkg, sig))
+      } yield ()
+    }.unsafeToFuture()
+  }
+
+  test("changed hard-linked package outputs preserve both names and roll back earlier outputs") {
+    val fs = Files.forIO
+    fs.tempDirectory.use { dir =>
+      val pkg = dir / "app.pkg"
+      val previous = dir / "previous.pkg"
+      val sig = dir / "app.sig"
+      val old = Bytes.fromUTF8String("original")
+      val next = Bytes.fromUTF8String("new")
+      for {
+        _ <- Fs2PlatformIO.writePackageOutputs(List(sig -> old, pkg -> old))
+        _ <- fs.createLink(previous, pkg)
+        _ <- Fs2PlatformIO.writePackageOutputs(List(pkg -> old))
+        failed <- Fs2PlatformIO.writePackageOutputs(List(sig -> next, pkg -> next)).attempt
+        _ = assert(failed.swap.toOption.exists(_.getMessage.contains("hard-linked")))
+        contents <- List(sig, pkg, previous).traverse(Fs2PlatformIO.readBytes)
+        _ = assert(contents.forall(_.sameBytes(old)))
+      } yield ()
+    }.unsafeToFuture()
+  }
+
   test("deps rewrites changed output while retaining document permissions and inode") {
     val fs = Files.forIO
     val module = new MainModule(Fs2PlatformIO)

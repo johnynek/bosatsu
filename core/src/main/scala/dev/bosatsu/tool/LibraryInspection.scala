@@ -1,19 +1,29 @@
 package dev.bosatsu.tool
 
 import _root_.bosatsu.{TypedAst => proto}
+import cats.data.NonEmptyList
 import cats.syntax.all._
-import dev.bosatsu.{Json, Kind, PackageName, PackageSignatures, PlatformIO}
+import dev.bosatsu.{Bytes, Json, Kind, PackageName, PackageSignatures, PlatformIO}
+import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.library.{
   DecodedLibrary,
+  DecodedLibraryWithDeps,
   LibraryDependencyVisibility,
   LibraryIdentity,
   Name,
   VerifiedLibraryGraph,
   VerifiedLibrarySnapshot,
-  Version
+  Version,
+  libraryIdentityOrdering
 }
-import scala.collection.immutable.SortedMap
+import dev.bosatsu.tool.PackageBindings.{
+  PublicIndex,
+  PublicPackage,
+  PublicProvider
+}
+import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.mutable
 import scala.util.Try
 
 /** Caller-declared files available to a full library inspection. The same
@@ -30,6 +40,16 @@ private[bosatsu] object LibraryInspection {
 
   final case class DependencyContext[Path](libraries: List[DeclaredLibraryFile[Path]])
 
+  /** Authenticated imported inputs shared by graph validation and compilation.
+    * Signature bundles are the exact parsed bytes checked against the
+    * authenticated public projections, keyed by their declared library.
+    */
+  final case class ImportedInputs[Path](
+      graph: Option[VerifiedLibraryGraph[Path]],
+      publicIndex: PublicIndex,
+      signatureBundles: SortedMap[LibraryIdentity, proto.Interfaces]
+  )
+
   private final case class RawLibraryFile(
       name: Name,
       version: Version,
@@ -39,12 +59,8 @@ private[bosatsu] object LibraryInspection {
 
   private final case class RawDependencyContext(libraries: List[RawLibraryFile])
 
-  private type Result[A] = BuildManifest.Result[A]
 
-  private given Ordering[LibraryIdentity] = Ordering.Tuple2(using
-    summon[Ordering[Name]],
-    summon[Ordering[Version]]
-  )
+  private given Ordering[LibraryIdentity] = libraryIdentityOrdering
 
   private final case class DescriptorEntry(
       visibility: LibraryDependencyVisibility,
@@ -189,67 +205,63 @@ private[bosatsu] object LibraryInspection {
   ): Try[proto.Interfaces] =
     PackageSignatures.encode(library.interfaces)
 
+  /** Search public dependency edges once for all the packages exposed by a
+    * library. Breadth-first discovery preserves the first shortest witness.
+    * Reversed paths share tails until we retain a witness for an actual owner.
+    */
   private def providerPaths[Path](
       graph: VerifiedLibraryGraph[Path],
-      decoded: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
       referring: LibraryIdentity,
-      packageName: PackageName
-  ): List[(LibraryIdentity, List[LibraryIdentity])] = {
-    @annotation.tailrec
-    def loop(
-        pending: List[(LibraryIdentity, List[LibraryIdentity])],
-        seen: Set[LibraryIdentity],
-        providers: SortedMap[LibraryIdentity, List[LibraryIdentity]]
-    ): SortedMap[LibraryIdentity, List[LibraryIdentity]] =
-      pending match {
-        case Nil => providers
-        case (current, _) :: rest if seen(current) =>
-          loop(rest, seen, providers)
-        case (current, witness) :: rest =>
-          val nextProviders =
-            if (decoded.get(current).exists(_.interfaces.exists(_.name == packageName)))
-              providers.updated(current, witness)
-            else providers
-          val next = graph.dependencyEdges(current).iterator
-            .filter(_.visibility != LibraryDependencyVisibility.Private)
-            .map(edge => edge.targetIdentity -> (witness :+ edge.targetIdentity))
-            .toList
-          loop(rest ::: next, seen + current, nextProviders)
-      }
-
-    loop(List(referring -> List(referring)), Set.empty, SortedMap.empty).toList
+      candidates: Set[LibraryIdentity]
+  ): Map[LibraryIdentity, List[LibraryIdentity]] = {
+    val pending = mutable.ArrayDeque(List(referring))
+    val seen = mutable.Set(referring)
+    val paths = mutable.Map.empty[LibraryIdentity, List[LibraryIdentity]]
+    while (pending.nonEmpty && paths.size < candidates.size) {
+      val path = pending.removeHead()
+      val current = path.head
+      if (candidates(current)) paths.update(current, path.reverse)
+      if (paths.size < candidates.size)
+        graph.dependencyEdges(current).foreach { edge =>
+          if (edge.visibility != LibraryDependencyVisibility.Private && seen.add(edge.targetIdentity))
+            pending.append(edge.targetIdentity :: path)
+        }
+    }
+    paths.toMap
   }
 
-  /** Compute typed exposure ownership in each decoded scope. Public and
+  /** Compute typed public package ownership in each decoded scope. Public and
     * legacy unused-transitive-public edges are followed; private implementation
     * edges remain present only in the implementation projection.
     */
-  def exposureProjection[Path](
+  def publicIndex[Path](
       graph: VerifiedLibraryGraph[Path],
       decoded: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
       pathText: Path => String
-  ): Either[String, Json] = {
-    def oneLibrary(identity: LibraryIdentity): Either[String, List[Json]] =
+  ): Either[String, PublicIndex] = {
+    val ownersByPackage = decoded.iterator.flatMap { case (id, library) =>
+      library.publicPackageNames.iterator.map(_ -> id)
+    }.toList.groupMap(_._1)(_._2)
+
+    def oneLibrary(identity: LibraryIdentity): Either[String, List[PublicPackage]] =
       decoded.get(identity).toRight(
         s"missing decoded library ${identity._1.name} ${identity._2.render}"
       ).flatMap { library =>
-        library.interfaces.sortBy(_.name.asString).traverse { iface =>
-          val exposed = iface.visibleDepPackages[Kind.Arg]
-            .filterNot(_ == iface.name)
-            .distinct
-            .sorted
+        val interfaces = library.interfaces.sortBy(_.name.asString).map { iface =>
+          iface -> iface.visibleDepPackages[Kind.Arg].filterNot(_ == iface.name).distinct.sorted
+        }
+        val required = interfaces.iterator.flatMap(_._2).filterNot(_.isPredef).toSet
+        val candidateOwners = required.iterator.flatMap(ownersByPackage.getOrElse(_, Nil)).toSet
+        val paths = providerPaths(graph, identity, candidateOwners)
+        val providersByPackage = required.iterator.map { name =>
+          name -> ownersByPackage.getOrElse(name, Nil).flatMap(owner => paths.get(owner).map(owner -> _))
+        }.toMap
+        interfaces.traverse { case (iface, exposed) =>
           exposed.traverse { packageName =>
             if (packageName == PackageName.PredefName) {
-              Right(Json.JObject(List(
-                "package" -> Json.JString(packageName.asString),
-                "provider" -> Json.JObject(List(
-                  "kind" -> Json.JString("compiler"),
-                  "name" -> Json.JString("Predef")
-                )),
-                "witness_path" -> Json.JArray(Vector.empty)
-              )))
+              Right(packageName -> PublicProvider.CompilerPredef)
             } else {
-              val providers = providerPaths(graph, decoded, identity, packageName)
+              val providers = providersByPackage(packageName)
               val sourcePath = graph.snapshot(identity).fold(identity._1.name) { snapshot =>
                 pathText(snapshot.path)
               }
@@ -258,11 +270,8 @@ private[bosatsu] object LibraryInspection {
                   s"missing provider for exposed package ${packageName.asString} " +
                     s"from ${identity._1.name} ${identity._2.render} at $sourcePath"
                 )
-                case (provider, witness) :: Nil => Right(Json.JObject(List(
-                  "package" -> Json.JString(packageName.asString),
-                  "provider" -> identityJson(provider),
-                  "witness_path" -> identitiesJson(witness)
-                )))
+                case (provider, witness) :: Nil =>
+                  Right(packageName -> PublicProvider.Library(provider, witness))
                 case many =>
                   val details = many.map { case (provider, witness) =>
                     val path = witness.map(id => s"${id._1.name} ${id._2.render}").mkString(" -> ")
@@ -275,23 +284,29 @@ private[bosatsu] object LibraryInspection {
               }
             }
           }.map { edges =>
-            Json.JObject(List(
-              "library" -> identityJson(identity),
-              "package" -> Json.JString(iface.name.asString),
-              "owner" -> identityJson(identity),
-              "exposes" -> Json.JArray(edges.toVector)
-            ))
+            PublicPackage(
+              identity,
+              iface.name,
+              SortedMap.from(edges)(using summon[Ordering[PackageName]])
+            )
           }
         }
       }
 
     graph.identities.traverse(oneLibrary).map { entries =>
-      Json.JObject(List(
-        "schema_version" -> Json.JNumberStr("1"),
-        "packages" -> Json.JArray(entries.flatten.toVector)
-      ))
+      PackageBindings.indexFromPackages(entries.flatten, graph.identities)
     }
   }
+
+  /** Preserve the established version-1 exposure projection while exposing
+    * its typed records to scoped binding validation.
+    */
+  def exposureProjection[Path](
+      graph: VerifiedLibraryGraph[Path],
+      decoded: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
+      pathText: Path => String
+  ): Either[String, Json] =
+    publicIndex(graph, decoded, pathText).map(_.toJson)
 
   /** List package membership independently from both public signatures and
     * full artifact references.
@@ -356,12 +371,6 @@ private[bosatsu] object LibraryInspection {
     ))
   }
 
-  private val libraryNameReader: Json.Reader[Name] = new Json.Reader[Name] {
-    val describe = "nonempty library name"
-    def read(path: Json.Path, value: Json): Result[Name] =
-      BuildManifest.nonEmpty.read(path, value).map(Name(_))
-  }
-
   private val rawLibraryFileReader: Json.Reader[RawLibraryFile] =
     BuildManifest.obj("declared library file") { from =>
       for {
@@ -370,7 +379,7 @@ private[bosatsu] object LibraryInspection {
           "declared library file",
           Set("name", "version", "path", "hashes")
         )
-        name <- from.field[Name]("name")(using libraryNameReader)
+        name <- from.field[Name]("name")(using BuildManifest.libraryName)
         version <- from.field[Version]("version")
         path <- from.field[String]("path")(using BuildManifest.nonEmpty)
         hashes <- from.field[List[String]]("hashes")(
@@ -418,6 +427,68 @@ private[bosatsu] object LibraryInspection {
           }
         )
       }.map(DependencyContext(_))
+    }
+  }
+
+  /** Authenticate all imported scopes and retain the signature bundles that
+    * were checked against their authenticated projections. Consumers must use
+    * these parsed bundles rather than reopening the signature paths after
+    * verification.
+    */
+  def loadImportedInputs[F[_], Path](
+      platform: PlatformIO[F, Path],
+      scopeMap: PackageBindings.ScopeMap[Path],
+      dependencyContext: DependencyContext[Path],
+      toolchain: ToolchainManifest
+  )(using CanPromise[F]): F[ImportedInputs[Path]] = {
+    import platform.{moduleIOMonad, pathOrdering, showPath}
+
+    val importedScopes = scopeMap.imports.valuesIterator.toList
+    NonEmptyList.fromList(importedScopes.map(_.identity)) match {
+      case None =>
+        val empty = PackageBindings.indexFromPackages(Nil, Nil)
+        moduleIOMonad.pure(ImportedInputs(
+          None,
+          empty,
+          SortedMap.empty[LibraryIdentity, proto.Interfaces]
+        ))
+      case Some(roots) =>
+        for {
+          graph <- VerifiedLibraryGraph.verifyDeclaredRoots(platform, roots, dependencyContext)
+          _ <- moduleIOMonad.fromEither(
+            ToolchainManifest.validateCoreReferences(graph, toolchain.core)
+              .leftMap(CliException.Basic(_))
+          )
+          (_, decoded) <- DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries(graph)
+          publicIndex <- moduleIOMonad.fromEither(
+            LibraryInspection.publicIndex(graph, decoded, platform.pathToString)
+              .leftMap(CliException.Basic(_))
+          )
+          // A signature file may represent several library identities. Read it
+          // once so every identity is checked against the same snapshot.
+          signaturesByPath <- SortedSet.from(importedScopes.map(_.signature.path)).toList
+            .traverse { path =>
+              platform.readInterfaceBundle(path).adaptError { case error =>
+                CliException.Basic(show"cannot read imported interface $path: ${error.getMessage}")
+              }.map(path -> _)
+            }.map(SortedMap.from(_))
+          signatureBundles <- importedScopes.traverse { imported =>
+            // Graph decoding includes every root passed to verifyDeclaredRoots.
+            moduleIOMonad.fromTry(signatureProjection(decoded(imported.identity))).flatMap { expected =>
+              val actual = signaturesByPath(imported.signature.path)
+              if (Bytes.fromMessage(actual).sameBytes(Bytes.fromMessage(expected)))
+                moduleIOMonad.pure(imported.identity -> actual)
+              else moduleIOMonad.raiseError(CliException.Basic(
+                show"imported interface ${imported.signature.path} does not match " +
+                  s"${imported.identity._1.name} ${imported.identity._2.render}"
+              ))
+            }
+          }
+        } yield ImportedInputs(
+          Some(graph),
+          publicIndex,
+          SortedMap.from(signatureBundles)
+        )
     }
   }
 }

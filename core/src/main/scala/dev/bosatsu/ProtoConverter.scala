@@ -5,12 +5,12 @@ import cats.{Eval, Foldable, Monad, MonadError}
 import cats.data.{NonEmptyList, ReaderT}
 import cats.parse.{Parser => P}
 //import cats.effect.IO
-import dev.bosatsu.graph.Memoize
+import dev.bosatsu.graph.{Memoize, Toposort}
 import dev.bosatsu.rankn.{ConstructorParam, DefinedType, Type, TypeAlias, TypeEnv}
-import dev.bosatsu.tool.CliException
+import dev.bosatsu.tool.{CliException, PackageBindings}
 import scala.util.{Failure, Success, Try}
 import scala.reflect.ClassTag
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
 import scala.collection.mutable
 import scala.annotation.unused
 
@@ -226,7 +226,7 @@ object ProtoConverter {
   private def tabPure[S, A](a: A): Tab[A] =
     Monad[Tab].pure(a)
 
-  private def getId(s: String): Tab[Int] =
+  private[bosatsu] def getId(s: String): Tab[Int] =
     ProtoState { ss =>
       Eval.now {
         ss.stringId(s) match {
@@ -368,7 +368,7 @@ object ProtoConverter {
 
   type DTab[A] = ReaderT[Try, DecodeState, A]
 
-  private inline def lookup(
+  private[bosatsu] inline def lookup(
       idx: Int,
       inline context: => String
   ): DTab[String] =
@@ -2514,6 +2514,302 @@ object ProtoConverter {
           }
         }
       }
+    }
+  }
+
+  /** Decode package bundles that carry no external scoped-provider context.
+    * Inspect the whole bundle before extracting package records so a scoped
+    * compile result cannot be silently rebound through the name-indexed codec.
+    */
+  private[bosatsu] def packagesFromProtoBundles(
+      bundles: Iterable[proto.Packages],
+      ifaces: Iterable[proto.Interface]
+  ): Try[(List[Package.Interface], List[Package.Compiled])] = {
+    val bundleList = bundles.toList
+    validateStandalonePackageBundles(bundleList).flatMap { _ =>
+      val packages = bundleList.flatMap(_.packages)
+      val scoped = bundleList.exists(usesCompilerPredef)
+      val predef = PackageName.PredefName.asString
+      if (scoped && (packages.exists(pname(_) == predef) || ifaces.exists(iname(_) == predef)))
+        Failure(CliException.Basic("scoped package bundle requires compiler Predef; explicit Bosatsu/Predef supplied"))
+      else packagesFromProto(ifaces, packages)
+    }
+  }
+
+  private[bosatsu] def usesCompilerPredef(bundle: proto.Packages): Boolean =
+    bundle.buildRequirements.exists(_.scopedVersion == 1)
+
+  /** The bundle's packages by name. A scoped bundle has one record per name. */
+  private def scopedBundlePackages(bundle: proto.Packages): List[(PackageName, proto.Package)] = {
+    val packages = bundle.packages.toList.map { pack =>
+      val rawName = pname(pack)
+      PackageName.parse(rawName).getOrElse(
+        throw CliException.Basic(s"invalid package name '$rawName' in scoped bundle")
+      ) -> pack
+    }
+    val names = packages.map(_._1)
+    if (names.distinct.size != names.size)
+      throw CliException.Basic("duplicate package member in scoped bundle")
+    packages
+  }
+
+  /** The package names a wire package imports, in declaration order. */
+  private def wireImportNames(pack: proto.Package, member: PackageName): List[PackageName] =
+    pack.imports.iterator.map { imported =>
+      pack.strings.lift(imported.packageName - 1).flatMap(PackageName.parse).getOrElse(
+        throw CliException.Basic(s"invalid import package name in ${member.asString}")
+      )
+    }.toList
+
+  private def scopedRequirements(raw: proto.BuildRequirements): Try[List[PackageSignatures.MemberRequirements]] =
+    PackageSignatures.parseBuildRequirements(raw).flatMap {
+      case PackageSignatures.ParsedBuildRequirements.Scoped(members) => Success(members)
+      case PackageSignatures.ParsedBuildRequirements.Legacy(_) =>
+        Failure(CliException.Basic("scoped package decoding requires scoped build requirements"))
+    }
+
+  /** Validate metadata before a reader without a checked scope map uses the
+    * legacy package-name decoder. Local member bindings are safe because the
+    * entire owning bundle is present; library owners need the scoped decoder.
+    */
+  private[bosatsu] def validateStandalonePackageBundles(
+      bundles: Iterable[proto.Packages]
+  ): Try[Unit] = Try {
+    import PackageBindings.Scope
+
+    bundles.foreach { bundle =>
+      // Legacy requirements keep their existing reader-specific diagnostics
+      // and checks. This guard owns the new scoped format that raw readers
+      // could otherwise erase before a provider-context check.
+      bundle.buildRequirements.filter(r => r.scopedVersion != 0 || r.members.nonEmpty).foreach { rawRequirements =>
+        val members = scopedRequirements(rawRequirements).get
+        val packagePairs = scopedBundlePackages(bundle)
+        val packageSet = packagePairs.iterator.map(_._1).toSet
+        val requirementSet = members.iterator.map(_.member).toSet
+        if (packageSet != requirementSet)
+          throw CliException.Basic("member requirements do not match packages in scoped bundle")
+
+        val packageByName = packagePairs.toMap
+        members.foreach { member =>
+          member.bindings.foreach { binding =>
+            binding.owner.scope match {
+              case Scope.Library(_) =>
+                throw CliException.Basic(
+                  s"scoped package bundle requires unavailable imported provider context for ${binding.packageName.asString}"
+                )
+              case Scope.Local(_) =>
+                throw CliException.Basic(
+                  s"scoped package bundle requires unavailable local signature context for ${binding.packageName.asString}"
+                )
+              case _ => ()
+            }
+          }
+
+          val direct = member.bindings.iterator.collect {
+            case binding if binding.referrer == Scope.Member(member.member) => binding.packageName
+          }.toSet
+          wireImportNames(packageByName(member.member), member.member).foreach { importedName =>
+            if (!importedName.isPredef && !direct(importedName))
+              throw CliException.Basic(
+                s"missing scoped import binding for ${importedName.asString} in ${member.member.asString}"
+              )
+          }
+        }
+      }
+    }
+  }
+
+  /** A compiled member decoded with the exact checked owners recorded for it.
+    * Its context remains attached so consumers cannot accidentally merge
+    * members whose same-named imports came from different providers.
+    */
+  private[bosatsu] final case class ScopedDecodedMember[Path](
+      pack: Package.Compiled,
+      context: List[PackageBindings.CheckedBinding[Path]]
+  )
+
+  /** Decode a scoped compile-packages bundle one source member at a time.
+    * The legacy decoder remains name-indexed; using it once per member lets it
+    * keep its established validation while ensuring each invocation sees only
+    * that member's checked interfaces and already-decoded source providers.
+    */
+  private[bosatsu] def packagesFromProtoScoped[Path](
+      bundle: proto.Packages,
+      checked: PackageBindings.CheckedScopeMap[Path],
+      ownerInterfaces: Map[PackageBindings.PackageOwner, Package.Interface]
+  ): Try[List[ScopedDecodedMember[Path]]] = Try {
+    import PackageBindings.{BindingKey, Scope}
+
+    val requirements = bundle.buildRequirements.getOrElse(
+      throw CliException.Basic("scoped package decoding requires build requirements")
+    )
+    val memberRequirements = scopedRequirements(requirements).get
+
+    val requirementNames = memberRequirements.map(_.member)
+    if (requirementNames.exists(_.isPredef))
+      throw CliException.Basic("scoped package bundle requires compiler Predef; explicit Bosatsu/Predef supplied")
+    val requirementSet = requirementNames.toSet
+    if (checked.scopeMap.members.toSet != requirementSet)
+      throw CliException.Basic("checked scope-map members do not match bundle member requirements")
+
+    val packages = scopedBundlePackages(bundle)
+    val packageNames = packages.map(_._1)
+    if (packageNames.toSet != requirementSet) {
+      val missing = requirementSet.diff(packageNames.toSet).toList.sorted
+      val extra = packageNames.toSet.diff(requirementSet).toList.sorted
+      throw CliException.Basic(
+        s"bundle member requirements do not match packages (missing: ${missing.map(_.asString).mkString(", ")}; " +
+          s"unrecorded: ${extra.map(_.asString).mkString(", ")})"
+      )
+    }
+
+    val requirementByMember = memberRequirements.iterator.map(r => r.member -> r).toMap
+    val packageByMember = packages.toMap
+    val importsByMember = packages.iterator.map { case (member, wire) =>
+      member -> wireImportNames(wire, member)
+    }.toMap
+    // The artifact carries a snapshot of the checked choices. Compare owner
+    // identities as well as interface bytes so identical signatures cannot
+    // make a provider switch invisible. Each owner's digest is computed once.
+    val ownerDigests = mutable.TreeMap.empty[PackageBindings.PackageOwner, String](
+      using PackageBindings.packageOwnerOrdering
+    )
+    memberRequirements.foreach { requirements =>
+      requirements.bindings.foreach { recorded =>
+        val key = BindingKey(recorded.referrer, recorded.packageName)
+        val actual = checked.bindings.getOrElse(key,
+          throw CliException.Basic(
+            s"missing checked context for ${recorded.packageName.asString} in ${requirements.member.asString}"
+          )
+        )
+        if (!PackageBindings.samePackageOwner(actual.owner, recorded.owner))
+          throw CliException.Basic(
+            s"provider changed for ${recorded.packageName.asString} in ${requirements.member.asString}"
+          )
+      }
+
+      // parseBuildRequirements guarantees one owner per package and one
+      // digest for each library or local signature owner.
+      val externalOwners = requirements.bindings.iterator.map(_.owner).filter { owner =>
+        owner.scope match {
+          case Scope.Library(_) | Scope.Local(_) => true
+          case _                                 => false
+        }
+      }.map(owner => owner.packageName -> owner).toMap
+      requirements.interfaces.foreach { requirement =>
+        val exactOwner = externalOwners(requirement.packageName)
+        val iface = ownerInterfaces.getOrElse(exactOwner,
+          throw CliException.Basic(
+            s"missing interface context for ${exactOwner.scope.show}:${exactOwner.packageName.asString}"
+          )
+        )
+        if (iface.name != exactOwner.packageName)
+          throw CliException.Basic(
+            s"interface context for ${exactOwner.packageName.asString} contains ${iface.name.asString}"
+          )
+        val actualDigest = ownerDigests.getOrElseUpdate(
+          exactOwner,
+          PackageSignatures.interfaceDigest(iface).get.blake3
+        )
+        if (actualDigest != requirement.blake3)
+          throw CliException.Basic(
+            s"stale public interface for ${exactOwner.packageName.asString}: " +
+              s"expected ${requirement.blake3}, found $actualDigest"
+          )
+      }
+    }
+
+    val dependencies = memberRequirements.iterator.map { requirements =>
+      val sources = requirements.bindings.iterator.map(_.owner.scope)
+        .collect { case Scope.Member(source) => source }.toList.distinct.sorted
+      requirements.member -> sources
+    }.toMap
+    val sourceOrder = Toposort.sort(requirementNames)(dependencies)
+    val orderedMembers = sourceOrder.toSuccess.getOrElse {
+      throw CliException.Basic(
+        s"circular source bindings in scoped bundle: ${sourceOrder.loopNodes.map(_.asString).mkString(", ")}"
+      )
+    }.iterator.flatMap(_.toList).toList
+
+    // Topological order and parseBuildRequirements guarantee that every
+    // source owner is a bundle member decoded before its consumers.
+    val decoded = mutable.Map.empty[PackageName, (Package.Compiled, Package.Interface)]
+    orderedMembers.foreach { member =>
+      val selected = requirementByMember(member)
+      val directBindings = selected.bindings.filter(_.referrer == Scope.Member(member))
+      val directNames = directBindings.map(_.packageName).toSet
+      val wire = packageByMember(member)
+      val missingImports = importsByMember(member)
+        .filterNot(name => name.isPredef || directNames(name)).distinct.sorted
+      if (missingImports.nonEmpty)
+        throw CliException.Basic(
+          s"missing member bindings in ${member.asString}: ${missingImports.map(_.asString).mkString(", ")}"
+        )
+
+      val dependencyInterfaces = selected.bindings.map { binding =>
+        val owner = binding.owner
+        owner.scope match {
+          case Scope.Member(source) => decoded(source)._2
+          // The digest check above has already authenticated every external owner.
+          case Scope.Library(_) | Scope.Local(_) => ownerInterfaces(owner)
+          case Scope.Predef => PackageSignatures.predef
+        }
+      }.distinctBy(_.name)
+      val decodedMember = packagesFromProto(Nil, List(wire), dependencyInterfaces).get._2 match {
+        case pack :: Nil => pack
+        case packs =>
+          throw CliException.Basic(
+            s"expected one decoded package for ${member.asString}, found ${packs.size}"
+          )
+      }
+      decoded.update(member, decodedMember -> Package.interfaceOf(decodedMember))
+    }
+
+    // Derive closure roots from the decoded member itself. The serialized
+    // binding records are checked against the result, but never define which
+    // imports and public exposures must be present.
+    val memberExposures = orderedMembers.iterator.map { member =>
+      member -> Some(decoded(member)._2.exposedDepPackages)
+    }.toMap
+    val closureRequirements = memberRequirements.map { requirements =>
+      requirements.member -> importsByMember(requirements.member).distinct
+    }
+    val closures = PackageBindings.resolveMemberClosures(
+      closureRequirements,
+      checked,
+      memberExposures,
+      builtinPredef = true,
+      localPackages = requirementSet,
+      requiredExposures = memberExposures.iterator.map { case (member, exposures) =>
+        member -> exposures.getOrElse(Nil)
+      }.toMap
+    ).fold(message => throw CliException.Basic(message), identity)
+
+    memberRequirements.foreach { requirements =>
+      val member = requirements.member
+      // Each recorded key was already compared to the exact owner in checked.
+      // Closure resolution reads that same map and only adds witness routes.
+      val expected = SortedSet.from(requirements.bindings.map(b => BindingKey(b.referrer, b.packageName)))(
+        using PackageBindings.bindingKeyOrdering
+      )
+      val resolved = closures(member).bindings
+      resolved.keysIterator.find(key => !expected(key)).foreach { key =>
+        throw CliException.Basic(
+          s"missing selected exposure binding for ${key.requiredPackage.asString} in ${member.asString}"
+        )
+      }
+      val extra = expected.iterator.filterNot(resolved.contains).toList
+      if (extra.nonEmpty)
+        throw CliException.Basic(
+          s"unreachable scoped bindings in ${member.asString}: ${extra.map { key =>
+            s"${key.referrer.show} -> ${key.requiredPackage.asString}"
+          }.mkString(", ")}"
+        )
+    }
+
+    memberRequirements.map { requirements =>
+      val context = closures(requirements.member).bindings.valuesIterator.toList
+      ScopedDecodedMember(decoded(requirements.member)._1, context)
     }
   }
 }

@@ -231,7 +231,18 @@ workflow =
             env: Set(sbt_remote_cache_env),
             run: Set(cat_lines([
               "sbt \"intdecideJVM/test; coreJVM/test; cli/test; doc; paradox\"",
-              "./test_cli.sh",
+              "",
+            ])),
+          },
+          Step {
+            name: Set("run CLI acceptance tests"),
+            env: Set(sbt_remote_cache_env),
+            run: Set("./test_cli.sh"),
+          },
+          Step {
+            name: Set("check generated protobuf bindings"),
+            env: Set(sbt_remote_cache_env),
+            run: Set(cat_lines([
               "if ! command -v protoc >/dev/null 2>&1; then",
               "  sudo apt-get update",
               "  sudo apt-get install -y protobuf-compiler",
@@ -255,7 +266,7 @@ workflow =
           },
         ],
         java_strategy_17,
-        timeout_minutes_default,
+        60,
       ),
       WorkflowJobsTestJS(
         needs_test,

@@ -2,7 +2,8 @@ package dev.bosatsu.graph
 
 import cats.{Eval, Functor}
 import cats.data.NonEmptyList
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.mutable
 
 object Toposort {
 
@@ -41,9 +42,9 @@ object Toposort {
           fa match {
             case Success(layers) =>
               Success(Functor[Vector].compose[NonEmptyList].map(layers)(f))
-            case Failure(loopNodes, layers) =>
+            case Failure(blocked, layers) =>
               Failure(
-                loopNodes.map(f),
+                blocked.map(f),
                 Functor[Vector].compose[NonEmptyList].map(layers)(f)
               )
           }
@@ -57,9 +58,28 @@ object Toposort {
   }
 
   final case class Failure[A](
-      loopNodes: List[A],
+      blocked: NonEmptyList[A],
       layers: Vector[NonEmptyList[A]]
-  ) extends Result[A]
+  ) extends Result[A] {
+    def loopNodes: List[A] = blocked.toList
+
+    /** For a closed scheduling graph, every blocked node depends on another
+      * blocked node. Following one such edge until it repeats yields an actual
+      * cycle without enumerating paths or including dependents in the error.
+      */
+    def cycleWitness(deps: A => List[A])(using Ordering[A]): NonEmptyList[A] = {
+      val blockedSet = SortedSet.from(blocked.toList)
+      val positions = mutable.TreeMap.empty[A, Int]
+      val path = mutable.ArrayBuffer.empty[A]
+      var node = blocked.head
+      while (!positions.contains(node)) {
+        positions.update(node, path.size)
+        path += node
+        node = deps(node).find(blockedSet.contains).get
+      }
+      NonEmptyList(node, path.iterator.drop(positions(node) + 1).toList)
+    }
+  }
 
   /** Build a deterministic topological sort of a graph. The items in the
     * position i depend only on things at position i-1 or less.
@@ -103,31 +123,18 @@ object Toposort {
           }
         }
 
-      // we use a var to avoid traversing twice in the common case of good
-      // dags
-      var bad = false
-      val goodRes = {
-        val goodIt = res.iterator.collect { case Right((d, _)) => d }
-        if (!goodIt.hasNext) {
-          // we have to be bad if we aren't good
-          bad = true
-          Vector.empty
-        } else {
-          val len = goodIt.max + 1
-          val ary = Array.fill(len)(List.newBuilder[A])
-          res.foreach {
-            case Right((idx, a)) => ary(idx) += a
-            case Left(_)         => bad = true
-          }
-
-          // the items are already sorted since we added them in sorted order
-          ary.iterator.map { bldr =>
-            // We know each layer must have at least 1 item
-            NonEmptyList.fromListUnsafe(bldr.result())
-          }.toVector
-        }
+      val layerCount = res.iterator.collect { case Right((depth, _)) => depth + 1 }.maxOption.getOrElse(0)
+      val layers = Array.fill(layerCount)(List.newBuilder[A])
+      val blocked = List.newBuilder[A]
+      res.foreach {
+        case Right((idx, node)) => layers(idx) += node
+        case Left(node)         => blocked += node
       }
-      if (bad) Failure(res.collect { case Left(n) => n }, goodRes)
-      else Success(goodRes)
+      // Each layer and the blocked list retain the sorted input order.
+      val good = layers.iterator.map(b => NonEmptyList.fromListUnsafe(b.result())).toVector
+      NonEmptyList.fromList(blocked.result()) match {
+        case Some(nodes) => Failure(nodes, good)
+        case None        => Success(good)
+      }
     }
 }

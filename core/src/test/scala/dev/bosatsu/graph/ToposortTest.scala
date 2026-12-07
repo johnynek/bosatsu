@@ -13,6 +13,12 @@ class ToposortTest extends munit.ScalaCheckSuite {
     // PropertyCheckConfiguration(minSuccessful = 5000)
     super.scalaCheckTestParameters.withMinSuccessfulTests(1000)
 
+  test("mapping a failed sort preserves its blocked nodes and completed layers") {
+    val failure: Toposort.Result[Int] = Toposort.Failure(NonEmptyList.of(2, 3), Vector(NonEmptyList.one(1)))
+    assertEquals(failure.map(_.toString),
+      Toposort.Failure(NonEmptyList.of("2", "3"), Vector(NonEmptyList.one("1"))): Toposort.Result[String])
+  }
+
   test("toposort can recover full sort") {
     def law[A: Order](items: Iterable[A]) = {
       def neighbor(a: A): List[A] =
@@ -122,11 +128,22 @@ class ToposortTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("a single blocked node supplies a non-empty cycle witness") {
+    def self(node: Int): List[Int] = List(node)
+    Toposort.sort(List(1))(self) match {
+      case failure @ Toposort.Failure(blocked, layers) =>
+        assertEquals(blocked, NonEmptyList.one(1))
+        assertEquals(layers, Vector.empty[NonEmptyList[Int]])
+        assertEquals(failure.cycleWitness(self), blocked)
+      case Toposort.Success(_) => fail("sorted a self-cycle")
+    }
+  }
+
   test("we return the least node with a loop") {
     assertEquals(
       Toposort.sort(List(1, 2))(Function.const(List(1, 2))),
       Toposort.Failure(
-        List(1, 2),
+        NonEmptyList.of(1, 2),
         Vector.empty
       )
     )
@@ -134,7 +151,7 @@ class ToposortTest extends munit.ScalaCheckSuite {
       Toposort.sort(List("bb", "aa"))(
         Function.const(List("aa", "bb"))
       ),
-      Toposort.Failure(List("aa", "bb"), Vector.empty)
+      Toposort.Failure(NonEmptyList.of("aa", "bb"), Vector.empty)
     )
   }
 }
