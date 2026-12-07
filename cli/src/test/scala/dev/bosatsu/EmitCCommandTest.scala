@@ -3,6 +3,8 @@ package dev.bosatsu
 import _root_.bosatsu.{TypedAst => proto}
 import cats.effect.IO
 import cats.syntax.all._
+import dev.bosatsu.hashing.Algo
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.nio.file.attribute.FileTime
 
@@ -58,6 +60,162 @@ class EmitCCommandTest extends FileCommandFixtures {
       |main = Main(run)
       |marker = 1
       |""".stripMargin
+  private val mixedProgApi =
+    """package Bosatsu/Prog
+      |export Prog, Main(), pure
+      |external type Prog[err: +*, res: +*]
+      |external def pure[err, res](value: res) -> Prog[err, res]
+      |struct Main(run: List[String] -> forall err. Prog[err, Int])
+      |""".stripMargin
+  private val mixedProgramMain =
+    """package Demo/MixedProgram
+      |from Bosatsu/Prog import Main, Prog, pure
+      |export main
+      |exposes Bosatsu/Prog
+      |def run(args: List[String]) -> forall err. Prog[err, Int]:
+      |  _ = args
+      |  pure(7)
+      |main = Main(run)
+      |""".stripMargin
+  private val mixedSuite =
+    """package Demo/MixedSuite
+      |checks = Assertion(True, "mixed scoped test")
+      |""".stripMargin
+
+  private def scope(kind: String, packageName: String): Json = Json.JObject(List(
+    "kind" -> Json.JString(kind),
+    "package" -> Json.JString(packageName)
+  ))
+
+  private def localScopeMap(
+      members: List[String],
+      dependencies: List[(String, String)]
+  ): String = {
+    val dependencyJson = dependencies.map { case (from, packageName) =>
+      Json.JObject(List(
+        "from" -> scope("member", from),
+        "package" -> Json.JString(packageName),
+        "to" -> scope("member", packageName)
+      ))
+    }
+    val bindingJson = dependencies.map { case (from, packageName) =>
+      Json.JObject(List(
+        "referrer" -> scope("member", from),
+        "package" -> Json.JString(packageName),
+        "provider" -> scope("member", packageName)
+      ))
+    }
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "members" -> Json.JArray(members.map(Json.JString(_)).toVector),
+      "dependencies" -> Json.JArray(dependencyJson.toVector),
+      "imports" -> Json.JArray(Vector.empty),
+      "bindings" -> Json.JArray(bindingJson.toVector)
+    )).render
+  }
+
+  private def emptyDependencyContext: String = Json.JObject(List(
+    "schema_version" -> Json.JNumberStr("1"),
+    "libraries" -> Json.JArray(Vector.empty)
+  )).render
+
+  private def emptyToolchain: String = {
+    val digest = Algo.hashBytes[Algo.Sha256](Array.emptyByteArray).hex
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "compiler" -> Json.JObject(List(
+        "uri" -> Json.JString("unused"), "sha256" -> Json.JString(digest)
+      )),
+      "core" -> Json.JObject(List(
+        "library_name" -> Json.JString("bosatsu"),
+        "version" -> Json.JString("1.2.3"),
+        "uri" -> Json.JString("unused"), "sha256" -> Json.JString(digest)
+      )),
+      "c_runtime" -> Json.JObject(List(
+        "uri" -> Json.JString("unused"), "sha256" -> Json.JString(digest)
+      )),
+      "core_sources" -> Json.JNull
+    )).render
+  }
+
+  private def mixedManifest(root: Path): IO[Unit] = {
+    val provider = "/* test provider */\n"
+    val providerHash = Algo.hashBytes[Algo.Sha256](
+      provider.getBytes(StandardCharsets.UTF_8)
+    ).hex
+    val owner = scope("member", "Bosatsu/Prog")
+    val providerRecord = Json.JObject(List(
+      "scope" -> owner,
+      "package" -> Json.JString("Bosatsu/Prog"),
+      "implementation" -> Json.JString("native.c"),
+      "sha256" -> Json.JString(providerHash),
+      "header" -> Json.JString("prog_impl.h"),
+      "symbols" -> Json.JArray(Vector(Json.JObject(List(
+        "name" -> Json.JString("pure"),
+        "c_symbol" -> Json.JString("mixed_pure")
+      ))))
+    ))
+    val external = Json.JObject(List(
+      "scope" -> owner,
+      "package" -> Json.JString("Bosatsu/Prog"),
+      "symbols" -> Json.JArray(Vector(Json.JString("pure")))
+    ))
+    val manifest = Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("2"),
+      "kind" -> Json.JString("mixed"),
+      "packages" -> Json.JArray(Vector(Json.JString("program.pkg"), Json.JString("suite.pkg"))),
+      "scope_maps" -> Json.JArray(Vector(
+        Json.JObject(List(
+          "bundle" -> Json.JString("program.pkg"),
+          "scope_map" -> Json.JString("program.scope.json"),
+          "direct_interfaces" -> Json.JArray(Vector.empty)
+        )),
+        Json.JObject(List(
+          "bundle" -> Json.JString("suite.pkg"),
+          "scope_map" -> Json.JString("suite.scope.json"),
+          "direct_interfaces" -> Json.JArray(Vector.empty)
+        ))
+      )),
+      "dependency_context" -> Json.JString("dependencies.json"),
+      "toolchain_manifest" -> Json.JString("toolchain.json"),
+      "externals" -> Json.JArray(Vector(external)),
+      "native_providers" -> Json.JArray(Vector(providerRecord))
+    )).render
+
+    write(root, "native.c", provider) *>
+      write(root, "dependencies.json", emptyDependencyContext) *>
+      write(root, "toolchain.json", emptyToolchain) *>
+      write(root, "runtime.json", manifest)
+  }
+
+  private def mixedGraph(root: Path, runner: FileCommandRunner): IO[Unit] = {
+    val programScope = localScopeMap(
+      List("Bosatsu/Prog", "Demo/MixedProgram"),
+      List("Demo/MixedProgram" -> "Bosatsu/Prog")
+    )
+    for {
+      _ <- write(root, "MixedProg.bosatsu", mixedProgApi)
+      _ <- write(root, "MixedProgram.bosatsu", mixedProgramMain)
+      _ <- write(root, "MixedSuite.bosatsu", mixedSuite)
+      _ <- write(root, "program.scope.json", programScope)
+      _ <- write(root, "suite.scope.json", localScopeMap(List("Demo/MixedSuite"), Nil))
+      _ <- mixedManifest(root)
+      program <- runner.run(root, List(
+        "compile-packages", "--src", "MixedProg.bosatsu", "--src", "MixedProgram.bosatsu",
+        "--packages-out", "program.pkg", "--sig-out", "program.sig",
+        "--scope-map", "program.scope.json", "--dependency-context", "dependencies.json",
+        "--toolchain-manifest", "toolchain.json"
+      ))
+      _ = success(program)
+      suite <- runner.run(root, List(
+        "compile-packages", "--src", "MixedSuite.bosatsu",
+        "--packages-out", "suite.pkg", "--sig-out", "suite.sig",
+        "--scope-map", "suite.scope.json", "--dependency-context", "dependencies.json",
+        "--toolchain-manifest", "toolchain.json"
+      ))
+      _ = success(suite)
+    } yield ()
+  }
 
   private def compile(
       runner: FileCommandRunner,
@@ -220,6 +378,28 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = success(again)
         stable <- read(root, "program.c")
         _ = assertEquals(stable, c)
+      } yield ()
+    }
+  }
+
+  test("mixed program and test emission use the checked scoped backend") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- mixedGraph(root, runner)
+        program <- emitProgram(runner, root, "program.pkg", "Demo/MixedProgram", "mixed-program.c",
+          "headers/prog_impl.h")
+        _ = success(program)
+        c <- read(root, "mixed-program.c")
+        header <- read(root, "headers/prog_impl.h")
+        _ = assert(c.contains("int main("), c)
+        _ = assert(c.contains("___bsts_g_Demo_l_MixedProgram_l_main"), c)
+        _ = assert(c.contains("prog_impl.h") && c.contains("mixed_pure"), c)
+        _ = assert(header.contains("mixed_pure("), header)
+        suite <- emit(runner, root, "suite.pkg", "mixed-tests.c")
+        _ = success(suite)
+        tests <- read(root, "mixed-tests.c")
+        _ = assert(tests.contains("mixed scoped test"), tests)
+        _ = assert(!tests.contains("Demo/MixedProgram"), tests)
       } yield ()
     }
   }

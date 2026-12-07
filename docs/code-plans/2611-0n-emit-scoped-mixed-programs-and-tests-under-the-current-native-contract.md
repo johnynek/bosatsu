@@ -8,8 +8,8 @@
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
 - Pending steps: `2`
-- Completed steps: `6`
-- Total steps: `8`
+- Completed steps: `7`
+- Total steps: `9`
 
 ## Summary
 
@@ -238,7 +238,7 @@ This continuation is authorized by the issue sentences “Native external bindin
 
 Extended the existing ClangGen external resolver with scoped native bindings keyed by namespace, package, and symbol. It checks provider mappings against scoped declarations, rejects C symbol reuse across different verified SHA-256 identities or incompatible types and resolved type owners, preserves default naming and Predef resolution, and deduplicates compatible header declarations. `ExternalNamespaceTest`, `coreJS/Test/compile`, and `git diff --check` passed.
 
-7. [ ] `step_5_connect_mixed_emit` Connect both emit-c modes to checked mixed runtimes
+7. [x] `step_5_connect_mixed_emit` Connect both emit-c modes to checked mixed runtimes
 
 Replacement for pending step `step_5`, following its parent work after native provider identities and the scoped resolver are available. Finish wiring both `EmitCCommand` selectors through the existing `LocalRuntime` loader and `CompilationSource`/`CompilationNamespace` path, removing temporary compatibility adapters introduced during mixed-loader work. Preserve mutually exclusive selector behavior and exact selected-bundle membership. Discover private `Test`/`ProgTest` roots from the selected bundle before tree shaking, preserve test-entry order and diagnostics, select the existing last valid `Main`, and validate `Main`/`ProgTest` wrapper layouts against each selected member's resolved `Bosatsu/Prog` implementation before generation. Pass the checked scoped native resolver to both emission modes.
 
@@ -266,7 +266,33 @@ Add tests in `EmitCCommandTest` using real compiled and serialized inputs throug
 - Cover aliases to library, scope-map, signature, native implementation, and qualification inputs; verify a later header-publication failure preserves C/header siblings.
 - Exercise invalid Int64 packages/interfaces and root/private/transitive reserved-package rejection through both mixed emission modes, retaining the loose-source literal-folding success.
 
-8. [ ] `step_6` Qualify pinned mixed executables and transport parity
+#### Completion Notes
+
+Connected both emit-c selectors to the checked mixed compilation namespace and SHA-256-verified native resolver. Main and ProgTest layout checks now use each selected member's resolved Bosatsu/Prog type environment. Added a FileCommandRunner regression that compiles scoped program and test bundles, pins a native provider, and verifies generated C and header output. Verified `sbt "cli/testOnly dev.bosatsu.EmitCCommandTest"` (35 tests), `sbt "coreJVM/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, `sbt "coreJVM/testOnly dev.bosatsu.codegen.clang.ExternalNamespaceTest"`, `sbt "coreJS/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, test compilation, and `git diff --check`. Remaining command-level acceptance coverage is captured in `step_5_mixed_command_contract`.
+
+8. [ ] `step_5_mixed_command_contract` Complete mixed command contract regressions
+
+Continuation of `step_5_connect_mixed_emit` in the mixed emission command family. That step connected both selectors to `MixedCompilationSource` and added a basic scoped CLI regression; Tracker 0n still requires the remaining command-level guarantees. Extend `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` with real compiled bundles and serialized mixed-runtime inputs passed through `FileCommandRunner`. Cover imported library scopes and separately bound members in one bundle; selected-bundle-only main and test discovery; empty suites, invalid test ordering, incompatible member-specific `Main`/`ProgTest` layouts, missing reachable native externals, and stale scoped requirements. Exercise invalid Int64 and reserved-package rejection through both mixed modes while retaining loose-source literal-folding coverage. Test output aliases for library, scope-map, signature, native implementation, and qualification inputs, including filesystem aliases, and verify staged C/header rollback and retry. Keep native executable and transport qualification in `step_6`. Complete this step when focused command regressions pass and both emission modes preserve checked ownership, alias protection, and staged publication.
+
+#### Invariants
+
+- Main and test roots come only from the selected bundle and use each member's checked provider context.
+- Mixed native bindings use hash-verified provider identities and compatible scoped ABIs.
+- Every declared runtime input remains protected from output aliases; C and headers publish through one staged transaction.
+- Version-1 local manifests retain their existing behavior.
+
+#### Property Tests
+
+- Permuting mixed bundle, scope-map, and provider enumeration preserves generated C/header bytes and diagnostics for equivalent inputs.
+- Failures during mixed loading, scoped validation, native resolution, or publication preserve prior output bytes; a subsequent valid request succeeds.
+
+#### Assertion Tests
+
+- Through FileCommandRunner, emit programs and tests from imported-library scopes and separately bound members in one bundle; reject dependency-only mains, dependency tests, empty suites, invalid test order, incompatible wrappers, missing externals, and stale scoped requirements.
+- Reject invalid Int64 packages/interfaces and root, private, and transitive reserved-package violations through both mixed selectors; keep the loose matched-source literal-folding case passing.
+- Reject output aliases to mixed library, scope-map, signature, native implementation, and qualification inputs, and preserve C/header siblings after publication failure before a successful retry.
+
+9. [ ] `step_6` Qualify pinned mixed executables and transport parity
 
 Extend scripts/test_emit_c.py and the existing serialized fixture preparation under test_workspace/inspect_library. Commit any new serialized libraries, source/native fixture files and their regeneration/pinning instructions in that directory; these fixtures remain in the PR and are consumed by the native and worker harnesses. Reuse ClangGenLibraryDepsTest's incompatible Shared/Api signatures and the prerequisite scope-map fixtures rather than introducing another graph format.
 
