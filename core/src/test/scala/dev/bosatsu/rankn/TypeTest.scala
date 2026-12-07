@@ -268,6 +268,14 @@ class TypeTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("foreachFreeTyVar visits the same variables as freeTyVars") {
+    forAll(genTypeWithMeta(3)) { t =>
+      val visited = List.newBuilder[Type.Var]
+      Type.foreachFreeTyVar(t)(v => visited += v: Unit)
+      assertEquals(visited.result(), Type.freeTyVars(t :: Nil))
+    }
+  }
+
   test("hashCode is stable across parse round-trip equality") {
     forAll(NTypeGen.genDepth03) { t =>
       val rendered = Type.fullyResolvedDocument.document(t).render(80)
@@ -314,6 +322,16 @@ class TypeTest extends munit.ScalaCheckSuite {
 
       assertEquals(Type.zonkMeta[Option](t)(mfn), zonkMetaReference(t)(mfn))
     }
+  }
+
+  test("zonking skips a deep type with no metavariables") {
+    val vars = NonEmptyList.one((Type.Var.Bound("a"), Kind.Type: Kind))
+    val deep = (0 until 10000).foldLeft[Type.Rho](Type.IntType) { (in, _) =>
+      Type.Exists(vars, Type.ForAll(vars, Type.TyApply(Type.ListType, in)))
+    }
+
+    val zonked = Type.zonkMeta[Option](deep)(_ => fail("unexpected metavariable"))
+    assert(zonked.exists(_ eq deep))
   }
 
   private val genTau: Gen[Type] =
