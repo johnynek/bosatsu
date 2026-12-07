@@ -23,6 +23,7 @@ import dev.bosatsu.tool.PackageBindings.{
   PublicProvider
 }
 import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.mutable
 import scala.util.Try
 
 /** Caller-declared files available to a full library inspection. The same
@@ -204,35 +205,29 @@ private[bosatsu] object LibraryInspection {
   ): Try[proto.Interfaces] =
     PackageSignatures.encode(library.interfaces)
 
+  /** Search public dependency edges once for all the packages exposed by a
+    * library. Breadth-first discovery preserves the first shortest witness.
+    * Reversed paths share tails until we retain a witness for an actual owner.
+    */
   private def providerPaths[Path](
       graph: VerifiedLibraryGraph[Path],
-      decoded: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
       referring: LibraryIdentity,
-      packageName: PackageName
-  ): List[(LibraryIdentity, List[LibraryIdentity])] = {
-    @annotation.tailrec
-    def loop(
-        pending: List[(LibraryIdentity, List[LibraryIdentity])],
-        seen: Set[LibraryIdentity],
-        providers: SortedMap[LibraryIdentity, List[LibraryIdentity]]
-    ): SortedMap[LibraryIdentity, List[LibraryIdentity]] =
-      pending match {
-        case Nil => providers
-        case (current, _) :: rest if seen(current) =>
-          loop(rest, seen, providers)
-        case (current, witness) :: rest =>
-          val nextProviders =
-            if (decoded.get(current).exists(_.interfaces.exists(_.name == packageName)))
-              providers.updated(current, witness)
-            else providers
-          val next = graph.dependencyEdges(current).iterator
-            .filter(_.visibility != LibraryDependencyVisibility.Private)
-            .map(edge => edge.targetIdentity -> (witness :+ edge.targetIdentity))
-            .toList
-          loop(rest ::: next, seen + current, nextProviders)
-      }
-
-    loop(List(referring -> List(referring)), Set.empty, SortedMap.empty).toList
+      candidates: Set[LibraryIdentity]
+  ): Map[LibraryIdentity, List[LibraryIdentity]] = {
+    val pending = mutable.ArrayDeque(List(referring))
+    val seen = mutable.Set(referring)
+    val paths = mutable.Map.empty[LibraryIdentity, List[LibraryIdentity]]
+    while (pending.nonEmpty && paths.size < candidates.size) {
+      val path = pending.removeHead()
+      val current = path.head
+      if (candidates(current)) paths.update(current, path.reverse)
+      if (paths.size < candidates.size)
+        graph.dependencyEdges(current).foreach { edge =>
+          if (edge.visibility != LibraryDependencyVisibility.Private && seen.add(edge.targetIdentity))
+            pending.append(edge.targetIdentity :: path)
+        }
+    }
+    paths.toMap
   }
 
   /** Compute typed public package ownership in each decoded scope. Public and
@@ -244,20 +239,29 @@ private[bosatsu] object LibraryInspection {
       decoded: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
       pathText: Path => String
   ): Either[String, PublicIndex] = {
+    val ownersByPackage = decoded.iterator.flatMap { case (id, library) =>
+      library.publicPackageNames.iterator.map(_ -> id)
+    }.toList.groupMap(_._1)(_._2)
+
     def oneLibrary(identity: LibraryIdentity): Either[String, List[PublicPackage]] =
       decoded.get(identity).toRight(
         s"missing decoded library ${identity._1.name} ${identity._2.render}"
       ).flatMap { library =>
-        library.interfaces.sortBy(_.name.asString).traverse { iface =>
-          val exposed = iface.visibleDepPackages[Kind.Arg]
-            .filterNot(_ == iface.name)
-            .distinct
-            .sorted
+        val interfaces = library.interfaces.sortBy(_.name.asString).map { iface =>
+          iface -> iface.visibleDepPackages[Kind.Arg].filterNot(_ == iface.name).distinct.sorted
+        }
+        val required = interfaces.iterator.flatMap(_._2).filterNot(_.isPredef).toSet
+        val candidateOwners = required.iterator.flatMap(ownersByPackage.getOrElse(_, Nil)).toSet
+        val paths = providerPaths(graph, identity, candidateOwners)
+        val providersByPackage = required.iterator.map { name =>
+          name -> ownersByPackage.getOrElse(name, Nil).flatMap(owner => paths.get(owner).map(owner -> _))
+        }.toMap
+        interfaces.traverse { case (iface, exposed) =>
           exposed.traverse { packageName =>
             if (packageName == PackageName.PredefName) {
               Right(packageName -> PublicProvider.CompilerPredef)
             } else {
-              val providers = providerPaths(graph, decoded, identity, packageName)
+              val providers = providersByPackage(packageName)
               val sourcePath = graph.snapshot(identity).fold(identity._1.name) { snapshot =>
                 pathText(snapshot.path)
               }
@@ -440,11 +444,10 @@ private[bosatsu] object LibraryInspection {
     import platform.{moduleIOMonad, pathOrdering, showPath}
 
     val importedScopes = scopeMap.imports.valuesIterator.toList
+    val declarations = dependencyContext.libraries.groupBy(library => (library.name, library.version))
     val roots = importedScopes.traverse { imported =>
       val identity = imported.identity
-      val declared = dependencyContext.libraries.filter(library =>
-        summon[Ordering[LibraryIdentity]].equiv((library.name, library.version), identity)
-      )
+      val declared = declarations.getOrElse(identity, Nil)
       if (declared.isEmpty)
         moduleIOMonad.raiseError[List[VerifiedLibrarySnapshot[Path]]](
           CliException.Basic(

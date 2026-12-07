@@ -378,16 +378,18 @@ class CompilerApiScopedTest extends munit.FunSuite with ParTest {
   test("scoped source exposure cycles are diagnosed before recursive inference") {
     import Par.F
 
-    val first = parsed("package Cycle/First\nvalue = 1")
-    val second = parsed("package Cycle/Second\nvalue = 2")
+    val members = NonEmptyList.fromListUnsafe((1 to 5).toList.map { i =>
+      parsed(s"package Cycle/Node$i\nvalue = $i")
+    })
+    val names = members.toList.map(_.name)
     val inference = PackageMap.ScopedInference[F](
-      Map(first.name -> Map.empty, second.name -> Map.empty),
-      Map(first.name -> List(second.name), second.name -> List(first.name)),
+      names.map(_ -> Map.empty).toMap,
+      names.map(name => name -> names.filterNot(_ == name)).toMap,
       Map.empty,
       (_, _) => fail("cyclic source contexts must be rejected before interface binding"),
       builtinPredef = true
     )
-    val sources = NonEmptyList.of(first, second).map(source =>
+    val sources = members.map(source =>
       PackageMap.SourceUnit.fromParsed[F, String](source.name.asString, LocationMap(""), source)
     )
     val result = Par.await(PackageMap.typeCheckSourcesScoped[F, String](
@@ -399,14 +401,17 @@ class CompilerApiScopedTest extends munit.FunSuite with ParTest {
       InferPhases.default
     ))
 
-    val hasCycle = result match {
-      case Ior.Left(errors) => errors.toList.exists {
-        case _: PackageError.CircularDependency[?, ?, ?] => true
-        case _ => false
-      }
-      case _ => false
+    result match {
+      case Ior.Left(errors) =>
+        assertEquals(errors.toList.length, 1)
+        errors.head match {
+          case PackageError.CircularDependency(from, path) =>
+            assertEquals(from, names.head)
+            assertEquals(path.toList, List(names(1), names.head))
+          case other => fail(s"expected a source cycle, got $other")
+        }
+      case _ => fail("accepted cyclic source dependencies")
     }
-    assert(hasCycle, "cycle is reported before recursive inference")
   }
 
   test("scoped source DAG in MemoryMain is independent of input order") {

@@ -11,7 +11,7 @@ import dev.bosatsu.rankn.{Type, TypeEnv}
 import dev.bosatsu.tool.{CliException, CompilerApi, PackageBindings}
 import dev.bosatsu.tool.PackageBindings.{CheckedBinding, CheckedScopeMap, PackageOwner, Scope}
 import scala.annotation.unused
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
 import scala.collection.mutable
 import scala.util.{Failure, Success, Try}
 
@@ -660,8 +660,8 @@ object PackageSignatures {
       members: Map[PackageName, MemberSelection[P]]
   ) {
     def checkUsed(declared: List[Input[P]])(using Show[P], Ordering[P]): Try[Unit] = {
-      val used = members.valuesIterator.flatMap(_.interfaces.iterator.map(_.input.path)).toList
-      val extra = declared.filterNot(input => used.exists(path => summon[Ordering[P]].compare(path, input.path) == 0))
+      val used = SortedSet.from(members.valuesIterator.flatMap(_.interfaces.iterator.map(_.input.path)))
+      val extra = declared.filterNot(input => used.contains(input.path))
         .map(_.display).sorted
       if (extra.isEmpty) Success(())
       else Failure(CliException.Basic(s"unused direct interfaces: ${extra.mkString(", ")}"))
@@ -754,6 +754,9 @@ object PackageSignatures {
       // here, because an encoded package has no header to bind.
       requiredExposures = Map.empty
     ).fold(message => throw CliException.Basic(message), identity)
+
+    PackageBindings.validateDependencyCycles(requirements, checked, closures)
+      .fold(message => throw CliException.Basic(message), identity)
 
     val members = sources.map { source =>
       val closure = closures(source.member)

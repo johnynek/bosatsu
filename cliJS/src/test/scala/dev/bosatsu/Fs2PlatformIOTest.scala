@@ -83,6 +83,49 @@ class Fs2PlatformIOTest extends FunSuite {
     }.unsafeToFuture()
   }
 
+  test("compile-packages rebuilds changed artifacts in place and restores them on a later install failure") {
+    val fs = Files.forIO
+    val module = new MainModule(Fs2PlatformIO)
+    fs.tempDirectory.use { dir =>
+      val source = dir / "App.bosatsu"
+      val pkg = dir / "app.pkg"
+      val sig = dir / "app.sig"
+      val absent = dir / "new.sig"
+      def compile = IO.fromEither(module.run(List("tool", "compile-packages", "--src", source.toString,
+        "--packages-out", pkg.toString, "--sig-out", sig.toString)).leftMap(h => new IOException(h.toString)))
+        .flatten.flatMap(_.report(Fs2PlatformIO))
+      def stat(path: Path) = IO.fromPromise(IO(DocumentStat(path.toString))).map(s => (s.mode, s.uid, s.gid, s.ino))
+      val outputs = List(pkg, sig)
+      val normal = Fs2PlatformIO.documentWriteOps
+      // Remove the later stage so its exclusive link fails after the existing
+      // first file has been rewritten.
+      val broken = Fs2PlatformIO.withDocumentWriteOps(normal.copy(
+        writeStaged = (stage, bytes) => normal.writeStaged(stage, bytes) *> fs.delete(stage)))
+      for {
+        _ <- Fs2PlatformIO.writeDoc(source, Doc.text("package App\nexport first\nfirst = 1\n"))
+        first <- compile
+        _ = assertEquals(first, ExitCode.Success)
+        before <- outputs.traverse(Fs2PlatformIO.readBytes)
+        _ <- outputs.traverse_(p => IO.fromPromise(IO(DocumentChmod(p.toString, 0x180))))
+        originalStats <- outputs.traverse(stat)
+        _ <- Fs2PlatformIO.writeDoc(source, Doc.text("package App\nexport next\nnext = 2\n"))
+        rebuilt <- compile
+        _ = assertEquals(rebuilt, ExitCode.Success)
+        after <- outputs.traverse(Fs2PlatformIO.readBytes)
+        _ = assert(before.zip(after).forall { case (a, b) => !a.sameBytes(b) })
+        failed <- broken.writePackageOutputs(List(pkg -> Bytes.fromUTF8String("short"),
+          absent -> Bytes.fromUTF8String("later"))).attempt
+        _ = assert(failed.isLeft)
+        restored <- outputs.traverse(Fs2PlatformIO.readBytes)
+        _ = assert(restored.zip(after).forall { case (a, b) => a.sameBytes(b) })
+        finalStats <- outputs.traverse(stat)
+        _ = assertEquals(finalStats, originalStats)
+        paths <- fs.walk(dir).compile.toList
+        _ = assertEquals(paths.toSet, Set(dir, source, pkg, sig))
+      } yield ()
+    }.unsafeToFuture()
+  }
+
   test("deps rewrites changed output while retaining document permissions and inode") {
     val fs = Files.forIO
     val module = new MainModule(Fs2PlatformIO)

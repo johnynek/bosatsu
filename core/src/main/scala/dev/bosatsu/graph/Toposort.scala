@@ -2,7 +2,8 @@ package dev.bosatsu.graph
 
 import cats.{Eval, Functor}
 import cats.data.NonEmptyList
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.mutable
 
 object Toposort {
 
@@ -59,7 +60,24 @@ object Toposort {
   final case class Failure[A](
       loopNodes: List[A],
       layers: Vector[NonEmptyList[A]]
-  ) extends Result[A]
+  ) extends Result[A] {
+    /** For a closed scheduling graph, every blocked node depends on another
+      * blocked node. Following one such edge until it repeats yields an actual
+      * cycle without enumerating paths or including dependents in the error.
+      */
+    def cycleWitness(deps: A => List[A])(using Ordering[A]): NonEmptyList[A] = {
+      val blocked = SortedSet.from(loopNodes)
+      val positions = mutable.TreeMap.empty[A, Int]
+      val path = mutable.ArrayBuffer.empty[A]
+      var node = loopNodes.head
+      while (!positions.contains(node)) {
+        positions.update(node, path.size)
+        path += node
+        node = deps(node).find(blocked.contains).get
+      }
+      NonEmptyList(node, path.iterator.drop(positions(node) + 1).toList)
+    }
+  }
 
   /** Build a deterministic topological sort of a graph. The items in the
     * position i depend only on things at position i-1 or less.

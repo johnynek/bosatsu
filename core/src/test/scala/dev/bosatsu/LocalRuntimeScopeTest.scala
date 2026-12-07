@@ -135,8 +135,38 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     }
 
     assertEquals(checked(read(local)).map(_.name.asString), List("Demo"))
+    rejects(read(local.withBuildRequirements(local.getBuildRequirements.copy(scopedVersion = 0))),
+      "legacy build requirements cannot contain member records")
+    val explicit = proto.Packages(List(wire("Bosatsu/Predef")))
+    List(List(local, explicit), List(explicit, local)).foreach { bundles =>
+      rejects(ProtoConverter.packagesFromProtoBundles(bundles, Nil).toEither, "explicit Bosatsu/Predef")
+      val files = bundles.zipWithIndex.map { case (value, i) =>
+        s"$i.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(value))
+      }
+      rejects(memory.readPackages(files.map(row => file(row._1))).runA(state(graph(), files)),
+        "explicit Bosatsu/Predef")
+    }
+    val iface = proto.Interface(strings = List("Bosatsu/Predef"), packageName = 1)
+    rejects(ProtoConverter.packagesFromProtoBundles(List(local), List(iface)).toEither, "explicit Bosatsu/Predef")
     rejects(read(imported), "unavailable imported provider context")
     rejects(read(localSignature), "unavailable local signature context")
+  }
+
+  test("standalone scoped evaluation supplies the compiler implementation of Predef") {
+    val app = compilePackage("package Demo/App\nfrom Bosatsu/Predef import not as invert\n" +
+      "export main\nmain = invert(True)\n", Nil)
+    val entry = ProtoConverter.packageToProto(app).get
+    val requirements = proto.BuildRequirements(scopedVersion = 1,
+      strings = List("Demo/App"), members = List(proto.MemberBuildRequirements(memberName = 1)))
+    val content = MemoryMain.FileContent.Bytes(Bytes.fromMessage(
+      proto.Packages(List(entry), buildRequirements = Some(requirements))))
+    val command = new MainModule(memory).run(List("tool", "eval", "--include", "app.pkg",
+      "--main", "Demo/App::main")).fold(help => fail(help.toString), identity)
+    checked(command.runA(state(graph(), List("app.pkg" -> content)))) match {
+      case dev.bosatsu.tool.Output.EvaluationResult(_, _, doc) =>
+        assertEquals(doc.value.render(80), "False")
+      case other => fail(s"expected evaluation, got $other")
+    }
   }
 
   test("reject an explicit Predef even when no other group claims it") {

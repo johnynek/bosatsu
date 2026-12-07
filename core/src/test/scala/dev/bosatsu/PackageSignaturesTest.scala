@@ -1089,4 +1089,22 @@ class PackageSignaturesTest extends munit.FunSuite {
     )
     assert(PackageSignatures.parseBuildRequirements(justifiedMember).isSuccess)
   }
+  test("count path comparisons when checking a wide strict graph") {
+    val n = 512
+    val names = (0 until n).toList.map(i => PackageName.parts("Local", "P" + i.toString))
+    val sel = names.zipWithIndex.map { case (name, i) =>
+      val owner = PackageBindings.PackageOwner(PackageBindings.Scope.Local(name), name)
+      val entry = _root_.bosatsu.TypedAst.Interface(strings = List(name.asString), packageName = 1)
+      val input = PackageSignatures.Input(i, None)
+      PackageSignatures.SelectedInterface(owner, input, entry, new PackageSignatures.Root(name, i.toString, entry))
+    }
+    var comparisons = 0
+    given Ordering[Int] with {
+      def compare(a: Int, b: Int): Int = { comparisons += 1; Integer.compare(a, b) }
+    }
+    val app = PackageName.parts("App")
+    val member = PackageSignatures.MemberSelection(app, sel, Nil, Nil)
+    PackageSignatures.ScopedResolution(Map(app -> member)).checkUsed(sel.map(_.input)).get
+    assert(comparisons < n * 30, "Path comparisons for 512 used files = " + comparisons.toString)
+  }
 }

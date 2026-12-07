@@ -15,7 +15,7 @@ import dev.bosatsu.tool.{
   PackageResolver,
   ToolchainManifest
 }
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
 
 object CompilePackagesCommand {
   private def scopedCompilation[F[_], Path](
@@ -49,10 +49,8 @@ object CompilePackagesCommand {
       imported <- LibraryInspection.loadImportedInputs(
         platform, scopeMap, dependencyContext, toolchain
       )
-      importedPaths = scopeMap.imports.valuesIterator.map(_.signature.path).toList
-      directPaths = directInterfaces.filterNot(path =>
-        importedPaths.exists(imported => pathOrdering.compare(path, imported) == 0)
-      )
+      importedPaths = SortedSet.from(scopeMap.imports.valuesIterator.map(_.signature.path))
+      directPaths = directInterfaces.filterNot(importedPaths.contains)
       directBundles <- directPaths.traverse { path =>
         platform.readInterfaceBundle(path).adaptError { case error =>
           CliException.Basic(showPath.show(path) + s": cannot read signature: ${error.getMessage}")
@@ -92,9 +90,9 @@ object CompilePackagesCommand {
         .mapN { (srcs, deps, labelsPath, errorUnused, packagesPath, signaturePath, scoped) =>
           platform.withEC {
             val color = LocationMap.Colorize.None
-            val sourcePaths = srcs.distinctBy(platform.pathToString).sortBy(platform.pathToString)
+            val sourcePaths = NonEmptyList.fromListUnsafe(SortedSet.from(srcs.toList).toList)
             val sourcePathList = sourcePaths.toList
-            val paths = deps.distinct.sortBy(platform.pathToString)
+            val paths = SortedSet.from(deps).toList
             for {
               loaded <- CompilerApi.loadSources(
                 platform, sourcePaths, PackageResolver.ExplicitOnly(), color

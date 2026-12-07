@@ -103,7 +103,7 @@ sealed abstract class Output[+Path] {
               compiled.withBuildRequirements(requirements)
             )
           )
-          _ <- writeFileSetAtomic(files)
+          _ <- writePackageOutputs(files)
         } yield ExitCode.Success
 
       case Output.CompileOut(packList, ifout, output) =>

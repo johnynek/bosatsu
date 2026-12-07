@@ -292,6 +292,27 @@ class LibraryInspectionProjectionTest extends munit.FunSuite {
     )
   }
 
+  test("many interfaces exposing the same dependency retain the canonical public witness") {
+    val current = state()
+    val context = readContext(current).toOption.get
+    val verified = graph(rootFixture, context, current).toOption.get
+    val decoded = DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries[MemoryMain.StateF[ErrorOr]](verified)
+      .runA(current).toOption.get._2
+    val (id, child) = decoded.find(_._1._1.name == "public_child").get
+    val iface = child.interfaces.find(_.name.asString == "Public/Child").get
+    val aliases = (1 to 128).toList.map(i => iface.copy(name = dev.bosatsu.PackageName.parts("Alias", s"P$i")))
+    val index = LibraryInspection.publicIndex(verified,
+      decoded.updated(id, child.copy(interfaces = iface :: aliases)), platform.pathToString)
+      .fold(error => fail(error), identity)
+    val common = dev.bosatsu.PackageName.parts("Common", "Util")
+    val commonId = decoded.keysIterator.find(_._1.name == "common").get
+    aliases.foreach { alias =>
+      val owner = PackageBindings.PackageOwner(PackageBindings.Scope.Library(id), alias.name)
+      assertEquals(index.packages(owner).exposures(common),
+        PackageBindings.PublicProvider.Library(commonId, List(id, commonId)))
+    }
+  }
+
   test("reordered declarations yield byte-identical canonical projections") {
     val current = state()
     val context = readContext(current).toOption.get

@@ -358,6 +358,14 @@ object PackageMap {
   ): ValidatedNel[PackageError, MapF3[A, B, C]] =
     resolvePackagesWithOwners(map, ifs, None)
 
+  private def sourceCycleError(
+      failure: Toposort.Failure[PackageName],
+      deps: PackageName => List[PackageName]
+  ): PackageError = {
+    val cycle = failure.cycleWitness(deps)
+    PackageError.CircularDependency(cycle.head, NonEmptyList.ofInitLast(cycle.tail, cycle.head))
+  }
+
   /** Resolve imports against the owner already selected for each member.
     * Unlike the legacy path, this path does not let a same-named local source
     * or another member's interface override that selection.
@@ -368,8 +376,18 @@ object PackageMap {
         PackageName,
         Either[Package.Interface, PackageName]
       ]]
-  ): ValidatedNel[PackageError, MapF3[A, B, C]] =
-    resolvePackagesWithOwners(map, Nil, Some(selectedImports))
+  ): ValidatedNel[PackageError, MapF3[A, B, C]] = {
+    // Check selected source edges once, before the legacy import resolver can
+    // enumerate elementary cycles for each blocked source.
+    def dependencies(name: PackageName): List[PackageName] =
+      map.toMap(name).imports.iterator.map(_.pack).filter { dep =>
+        map.toMap.contains(dep) && selectedImports.get(name).flatMap(_.get(dep)).contains(Right(dep))
+      }.toList.sorted
+    Toposort.sort(map.toMap.keys)(dependencies) match {
+      case failure: Toposort.Failure[PackageName] => sourceCycleError(failure, dependencies).invalidNel
+      case _: Toposort.Success[PackageName] => resolvePackagesWithOwners(map, Nil, Some(selectedImports))
+    }
+  }
 
   private def resolvePackagesWithOwners[A, B, C](
       map: PackageMap[PackageName, A, B, C],
@@ -715,11 +733,7 @@ object PackageMap {
     val cycleErrors = sourceOrder match {
       case _: Toposort.Success[PackageName] => None
       case failure: Toposort.Failure[PackageName] =>
-        Some(loopDependencyErrors(
-          failure.loopNodes,
-          internalDeps,
-          failure.loopNodes.headOption.getOrElse(resolvedByName.keys.head)
-        ))
+        Some(NonEmptyList.one(sourceCycleError(failure, internalDeps)))
     }
 
     lazy val externalByName: Map[PackageName, InterfaceNode] =

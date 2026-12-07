@@ -464,31 +464,19 @@ object MemoryMain {
       }
 
       def readPackages(paths: List[Path]): F[List[Package.Compiled]] =
-        StateT
-          .get[G, MemoryMain.State]
-          .flatMap { files =>
-            paths
-              .traverse { path =>
-                files.get(path) match {
-                  case Some(Right(MemoryMain.FileContent.Packages(res))) =>
-                    moduleIOMonad.pure(res)
-                  case Some(Right(MemoryMain.FileContent.Bytes(bytes))) =>
-                    for {
-                      ppack <- moduleIOMonad.fromTry(
-                        Try(proto.Packages.parseFrom(bytes.unsafeReadOnlyView))
-                      )
-                      packs <- moduleIOMonad.fromTry(
-                        ProtoConverter.packagesFromProtoBundles(List(ppack), Nil)
-                      )
-                    } yield packs._2
-                  case other =>
-                    moduleIOMonad.raiseError[List[Package.Compiled]](
-                      new Exception(s"expect Packages content, found: $other")
-                    )
-                }
-              }
-              .map(_.flatten)
+        readStandalonePackages(paths).map(_._1)
+
+      override private[bosatsu] def readStandalonePackages(
+          paths: List[Path]
+      ): F[(List[Package.Compiled], Boolean)] =
+        StateT.get[G, MemoryMain.State].flatMap { files =>
+          paths.traverse(path => files.get(path).collect {
+            case Right(FileContent.Packages(packages)) => packages
+          }) match {
+            case Some(groups) => moduleIOMonad.pure((groups.flatten, false))
+            case None => super.readStandalonePackages(paths)
           }
+        }
 
       override def readInterfaces(paths: List[Path]): F[List[Package.Interface]] =
         StateT.get[G, MemoryMain.State].flatMap { files =>

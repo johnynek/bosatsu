@@ -383,6 +383,9 @@ private[bosatsu] object PackageBindings {
       val bindings = mutable.TreeMap.empty[BindingKey, CheckedBinding[Path]](
         using bindingKeyOrdering
       )
+      // Binding keys retain caller-relative provenance. An owner's outgoing
+      // exposures are the same through every incoming binding in this closure.
+      val expanded = mutable.TreeSet.empty[PackageOwner](using packageOwnerOrdering)
       val owners = mutable.TreeMap.empty[PackageName, Visible](
         using summon[Ordering[PackageName]]
       )
@@ -465,7 +468,7 @@ private[bosatsu] object PackageBindings {
                 bindings.update(key, selected.copy(witnessPath = route))
                 addVisible(selected.owner, route)
 
-                if (error.isEmpty) selected.owner.scope match {
+                if (error.isEmpty && expanded.add(selected.owner)) selected.owner.scope match {
                   case Scope.Predef =>
                     if (!selected.owner.packageName.isPredef)
                       error = Some("compiler Predef can only provide Bosatsu/Predef")
@@ -543,7 +546,7 @@ private[bosatsu] object PackageBindings {
     )
     val selectedOwners = closures.valuesIterator.flatMap(_.owners.valuesIterator)
     val owners = SortedSet.from(sourceOwners ++ selectedOwners)(using packageOwnerOrdering)
-    val schedule = Toposort.sort(owners) { owner =>
+    def dependencies(owner: PackageOwner): List[PackageOwner] = {
       val required = owner.scope match {
         case Scope.Member(name) => memberRequirements.getOrElse(name, Nil)
         case Scope.Local(name) => localExposures.getOrElse(name, Nil)
@@ -554,9 +557,14 @@ private[bosatsu] object PackageBindings {
         .filterNot(_.isPredef)
         .flatMap(name => checked.bindings.get(BindingKey(owner.scope, name)).map(_.owner))
         .toList
-    }(using packageOwnerOrdering)
-    Either.cond(schedule.isSuccess, (),
-      s"circular package dependency involving ${schedule.loopNodes.map(packageOwnerShow.show).mkString(", ")}")
+    }
+    Toposort.sort(owners)(dependencies)(using packageOwnerOrdering) match {
+      case _: Toposort.Success[PackageOwner] => Right(())
+      case failure: Toposort.Failure[PackageOwner] =>
+        val cycle = failure.cycleWitness(dependencies)(using packageOwnerOrdering)
+        Left("circular package dependency: " +
+          (cycle.toList :+ cycle.head).map(packageOwnerShow.show).mkString(" -> "))
+    }
   }
 
   /** Each declared local signature root's public exposures, sorted and
@@ -844,6 +852,8 @@ private[bosatsu] object PackageBindings {
     private val edgesFrom: SortedMap[Scope, List[ScopeDependency]] =
       SortedMap.from(dependencies.groupBy(_.from))(using scopeOrdering)
 
+    private val edgesByKey = dependencies.groupBy(edge => BindingKey(edge.from, edge.packageName))
+
     private val libraryOwnersByPackage: SortedMap[PackageName, List[PackageOwner]] =
       SortedMap.from(publicIndex.packages.keysIterator.toList.groupBy(_.packageName))(
         using summon[Ordering[PackageName]]
@@ -901,11 +911,9 @@ private[bosatsu] object PackageBindings {
     private def children(owner: PackageOwner, path: Vector[Scope]): List[(PackageOwner, Vector[Scope])] =
       owner.scope match {
         case Scope.Member(name) =>
-          val edges = edgesFrom.getOrElse(owner.scope, Nil)
           memberExposures.get(name).flatten.toList.flatten.flatMap { exposed =>
-            edges.collect {
-              case edge if summon[Order[PackageName]].eqv(edge.packageName, exposed) =>
-                PackageOwner(edge.to, exposed) -> appendRoute(path, Vector(owner.scope, edge.to))
+            edgesByKey.getOrElse(BindingKey(owner.scope, exposed), Nil).map { edge =>
+              PackageOwner(edge.to, exposed) -> appendRoute(path, Vector(owner.scope, edge.to))
             }
           }
         case Scope.Local(name) =>

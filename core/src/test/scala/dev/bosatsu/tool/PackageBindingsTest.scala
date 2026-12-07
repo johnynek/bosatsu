@@ -317,6 +317,39 @@ class PackageBindingsTest extends munit.FunSuite {
     assert(closure.left.toOption.get.contains("missing interface binding for Api"))
   }
 
+  test("wide shared local signatures retain all incoming bindings and expand the shared owner once") {
+    import PackageBindings._
+    import scala.collection.immutable.SortedSet
+    import dev.bosatsu.library.libraryIdentityOrdering
+
+    val width = 1300
+    val member = packageName("Client")
+    val hub = packageName("Local/Hub")
+    val arms = (0 until width).toList.map(i => packageName(s"Local/Arm$i"))
+    val leaves = (0 until width).toList.map(i => packageName(s"Local/Leaf$i"))
+    val file = InterfaceSource("fan.sig", None)
+    val index = indexFromPackages(Nil, Nil)
+    val scope = ScopeMap[String](SortedSet(member), Nil, SortedMap.empty(using libraryIdentityOrdering),
+      index, SortedSet(file.path), SortedMap.empty(using bindingKeyOrdering))
+    def binding(referrer: Scope, name: PackageName) = {
+      val key = BindingKey(referrer, name)
+      val owner = PackageOwner(Scope.Local(name), name)
+      key -> CheckedBinding(key, owner, Some(file), Vector(referrer, owner.scope))
+    }
+    val bindings = arms.map(binding(Scope.Member(member), _)) :::
+      arms.map(arm => binding(Scope.Local(arm), hub)) ::: leaves.map(binding(Scope.Local(hub), _))
+    val roots = LocalInterface(hub, file, leaves) :: arms.map(LocalInterface(_, file, List(hub)))
+    val checked = CheckedScopeMap(scope, index, SortedMap.from(bindings)(using bindingKeyOrdering), roots)
+    val closure = resolveMemberClosures(List(member -> arms), checked, Map(member -> Some(Nil)),
+      true, Set(member), Map.empty).fold(error => fail(error), identity)(member)
+    assertEquals(closure.bindings.size, 3 * width)
+    assertEquals(closure.owners.size, 2 * width + 1)
+    assertEquals(closure.bindings(BindingKey(Scope.Local(arms.last), hub)).witnessPath,
+      Vector[Scope](Scope.Member(member), Scope.Local(arms.last), Scope.Local(hub)))
+    assertEquals(closure.routes(PackageOwner(Scope.Local(leaves.head), leaves.head)),
+      Vector[Scope](Scope.Member(member), Scope.Local(arms.head), Scope.Local(hub), Scope.Local(leaves.head)))
+  }
+
   test("duplicate keys, unknown scopes, and undeclared interfaces are rejected") {
     val index = apiIndex
     val duplicate = scopeMapJson(

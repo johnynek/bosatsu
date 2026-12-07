@@ -2527,9 +2527,17 @@ object ProtoConverter {
   ): Try[(List[Package.Interface], List[Package.Compiled])] = {
     val bundleList = bundles.toList
     validateStandalonePackageBundles(bundleList).flatMap { _ =>
-      packagesFromProto(ifaces, bundleList.flatMap(_.packages))
+      val packages = bundleList.flatMap(_.packages)
+      val scoped = bundleList.exists(usesCompilerPredef)
+      val predef = PackageName.PredefName.asString
+      if (scoped && (packages.exists(pname(_) == predef) || ifaces.exists(iname(_) == predef)))
+        Failure(CliException.Basic("scoped package bundle requires compiler Predef; explicit Bosatsu/Predef supplied"))
+      else packagesFromProto(ifaces, packages)
     }
   }
+
+  private[bosatsu] def usesCompilerPredef(bundle: proto.Packages): Boolean =
+    bundle.buildRequirements.exists(_.scopedVersion == 1)
 
   /** The bundle's packages by name. A scoped bundle has one record per name. */
   private def scopedBundlePackages(bundle: proto.Packages): List[(PackageName, proto.Package)] = {
@@ -2566,7 +2574,7 @@ object ProtoConverter {
       // Legacy requirements keep their existing reader-specific diagnostics
       // and checks. This guard owns the new scoped format that raw readers
       // could otherwise erase before a provider-context check.
-      bundle.buildRequirements.filter(_.scopedVersion != 0).foreach { rawRequirements =>
+      bundle.buildRequirements.filter(r => r.scopedVersion != 0 || r.members.nonEmpty).foreach { rawRequirements =>
         PackageSignatures.parseBuildRequirements(rawRequirements).get match {
           case PackageSignatures.ParsedBuildRequirements.Legacy(_) => ()
           case PackageSignatures.ParsedBuildRequirements.Scoped(members) =>
@@ -2596,10 +2604,11 @@ object ProtoConverter {
                 }
               }
 
+              val direct = member.bindings.iterator.collect {
+                case binding if binding.referrer == Scope.Member(member.member) => binding.packageName
+              }.toSet
               wireImportNames(packageByName(member.member), member.member).foreach { importedName =>
-                if (!importedName.isPredef && !member.bindings.exists { binding =>
-                    binding.referrer == Scope.Member(member.member) && binding.packageName == importedName
-                  })
+                if (!importedName.isPredef && !direct(importedName))
                   throw CliException.Basic(
                     s"missing scoped import binding for ${importedName.asString} in ${member.member.asString}"
                   )
@@ -2643,6 +2652,8 @@ object ProtoConverter {
     }
 
     val requirementNames = memberRequirements.map(_.member)
+    if (requirementNames.exists(_.isPredef))
+      throw CliException.Basic("scoped package bundle requires compiler Predef; explicit Bosatsu/Predef supplied")
     val requirementSet = requirementNames.toSet
     if (checked.scopeMap.members.toSet != requirementSet)
       throw CliException.Basic("checked scope-map members do not match bundle member requirements")

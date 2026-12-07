@@ -5,6 +5,7 @@ import cats.syntax.all._
 import dev.bosatsu.{PackageName, PlatformIO}
 import dev.bosatsu.Json
 import dev.bosatsu.tool.PackageBindings.{ScopeMap, Scope as BindingScope}
+import scala.collection.immutable.SortedSet
 import scala.collection.mutable
 
 /** Structural manifests describe local groups in the loose implementation
@@ -106,19 +107,19 @@ private[bosatsu] object GroupGraph {
     * A local action opens the root and its immediate dependencies. A full
     * action opens each reachable manifest once even if many paths lead to it.
     */
-  private def validateLocalGraph[F[_], P](
+  private def validateLocalGraph[F[_], P: Ordering](
       root: P,
-      declared: Set[P],
+      declared: Iterable[P],
       scope: Scope,
       showFile: P => String
   )(read: (P, View) => F[Node[P]])(using F: MonadThrow[F]): F[List[LocalGroup[P]]] =
     read(root, View.Topology).flatMap { rootNode =>
       // All mutable state belongs to this execution of the effect. Routes
       // share tails: only render the two full paths when reporting a conflict.
-      val allowed = declared + root
-      val files = mutable.Map.empty[P, String]
+      val allowed = SortedSet.from(declared) + root
+      val files = mutable.TreeMap.empty[P, String]
       val labels = mutable.Map.empty[String, (P, Route)]
-      val active = mutable.Set.empty[P]
+      val active = mutable.TreeSet.empty[P]
       val sources = mutable.Map.empty[String, Claim]
       val packages = mutable.Map.empty[PackageName, Claim]
       val localGroups = mutable.ListBuffer.empty[LocalGroup[P]]
@@ -197,9 +198,9 @@ private[bosatsu] object GroupGraph {
   /** Check a local graph without exposing its collected topology to legacy
     * callers. Membership-only checks retain their existing bounded reads.
     */
-  def validate[F[_], P](
+  def validate[F[_], P: Ordering](
       root: P,
-      declared: Set[P],
+      declared: Iterable[P],
       scope: Scope,
       showFile: P => String
   )(read: (P, View) => F[Node[P]])(using F: MonadThrow[F]): F[Unit] =
@@ -252,9 +253,9 @@ private[bosatsu] object GroupGraph {
     * authenticated by LibraryInspection but do not become type-visible
     * without a public exposure.
     */
-  def validateMixed[F[_], P](
+  def validateMixed[F[_], P: Ordering](
       root: P,
-      declared: Set[P],
+      declared: Iterable[P],
       scope: Scope,
       scopeMap: ScopeMap[P],
       inspectedIndex: PackageBindings.PublicIndex,

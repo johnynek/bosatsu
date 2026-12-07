@@ -13,6 +13,7 @@ import dev.bosatsu.tool.{
   ToolchainManifest
 }
 import org.typelevel.paiges.Doc
+import scala.collection.immutable.SortedSet
 
 object ValidateGraphCommand {
   private final case class MixedInputs[Path](
@@ -28,7 +29,7 @@ object ValidateGraphCommand {
       inputs: MixedInputs[Path],
       output: Path
   ): F[Output[Path]] = {
-    import platform.{moduleIOMonad, showPath}
+    import platform.{moduleIOMonad, pathOrdering, showPath}
     platform.withEC {
       given CanPromise[F] = platform.canPromiseF
       for {
@@ -47,19 +48,15 @@ object ValidateGraphCommand {
           dependencyContext,
           toolchain
         )
-        importedSignaturePaths = scopeMap.imports.valuesIterator.map(_.signature.path).toList
-        localSignaturePaths = inputs.directInterfaces.filterNot(path =>
-          importedSignaturePaths.exists(imported =>
-            platform.pathOrdering.compare(path, imported) == 0
-          )
-        )
+        importedSignaturePaths = SortedSet.from(scopeMap.imports.valuesIterator.map(_.signature.path))
+        localSignaturePaths = inputs.directInterfaces.filterNot(importedSignaturePaths.contains)
         localSignatureBundles <- localSignaturePaths.traverse { path =>
           platform.readInterfaceBundle(path).map(bundle => PackageSignatures.Input(path, None) -> bundle)
         }
         localInterfaces <- moduleIOMonad.fromTry(PackageSignatures.localInterfaces(localSignatureBundles))
         _ <- GroupGraph.validateMixed(
           root,
-          nodes.toSet,
+          nodes,
           scope,
           scopeMap,
           importedInputs.publicIndex,
@@ -71,7 +68,7 @@ object ValidateGraphCommand {
   }
 
   def opts[F[_], P](platform: PlatformIO[F, P]): Opts[F[Output[P]]] = {
-    import platform.{moduleIOMonad, pathArg}
+    import platform.{moduleIOMonad, pathArg, pathOrdering}
     Opts.subcommand("validate-graph", "check local package groups and imported library scopes") {
       val root = Opts.option[P]("root", "root group manifest")
       val nodes = Opts.options[P]("node", "declared dependency manifest (repeatable)").orEmpty
@@ -92,7 +89,7 @@ object ValidateGraphCommand {
         mixed match {
           case Some(inputs) => runMixed(platform, rootPath, nodePaths, scope, inputs, outputPath)
           case None =>
-            GroupGraph.validate(rootPath, nodePaths.toSet, scope, platform.pathToString)(
+            GroupGraph.validate(rootPath, nodePaths, scope, platform.pathToString)(
               GroupGraph.readNode(platform, _, _)
             ).as(Output.Basic(Doc.text("ok"), Some(outputPath)): Output[P])
         }

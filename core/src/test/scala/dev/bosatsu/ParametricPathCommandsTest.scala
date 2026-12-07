@@ -96,6 +96,25 @@ class ParametricPathCommandsTest extends munit.FunSuite {
       case Right(_) => fail("accepted invalid emission paths")
     }
 
+  test("mixed graph validation compares independently parsed paths using the platform ordering") {
+    import dev.bosatsu.tool.{GroupGraph, PackageBindings}
+    import dev.bosatsu.library.libraryIdentityOrdering
+    import scala.collection.immutable.{SortedMap, SortedSet}
+
+    given Ordering[Path] = platform.pathOrdering
+    val app = PackageName.parts("Demo", "App")
+    val index = PackageBindings.indexFromPackages(Nil, Nil)
+    val scope = PackageBindings.ScopeMap[Path](SortedSet(app), Nil,
+      SortedMap.empty(using libraryIdentityOrdering), index, SortedSet.empty,
+      SortedMap.empty(using PackageBindings.bindingKeyOrdering))
+    val node = GroupGraph.Node[Path]("//demo", List(GroupGraph.Member("App.bosatsu", app, Some(Nil))), Nil)
+    val result = GroupGraph.validateMixed[Result, Path](
+      path("root.json"), List(path("root.json")), GroupGraph.Scope.Transitive,
+      scope, index, platform.pathToString, Nil
+    )((_, _) => Right(node))
+    checked(result)
+  }
+
   test("runtime membership uses path ordering for independently parsed values") {
     val scope = checked(LocalRuntimeManifest.read(platform, path("runtime.json"))
       .flatMap(LocalRuntime.load(platform, _)).runA(fixture))

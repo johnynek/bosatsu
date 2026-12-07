@@ -2584,6 +2584,18 @@ def test_scoped_signature_cycle(java: str, jar: Path, work: Path) -> None:
         assert_diagnostic(failed, "source/signature cycle", "circular package dependency", api, facade)
         if output_bytes(cwd, [stamp]) != previous:
             raise AssertionError("cyclic validation changed the previous stamp")
+        artifacts = ["client.pkg", "client.sig"]
+        previous = output_bytes(cwd, artifacts)
+        cycle_compile = scoped_compile_command(
+            "client", [api_source], [signature], scope, context, toolchain, STRICT_LABELS,
+        )
+        failed = compare_command(
+            java, jar, cwd, persistent, "reject-cyclic-compilation",
+            cycle_compile, artifacts, expect_success=False, request_fields={"requestId": 744},
+        )
+        diagnostic = assert_diagnostic(failed, "cyclic compilation", "circular package dependency", api, facade)
+        if diagnostic.count("circular package dependency") != 1 or output_bytes(cwd, artifacts) != previous:
+            raise AssertionError("cyclic compilation must report one witness and preserve prior outputs")
 
 
 def test_scoped_closure_worker(
