@@ -1,0 +1,11 @@
+package Mixed/NativeMain
+from Bosatsu/Predef import add as operator +, mul as operator *
+from Bosatsu/Prog import Main, Prog, pure
+from Mixed/NativeLeft import native_left
+from Mixed/NativeRight import native_right
+export main
+exposes Bosatsu/Prog
+def run(args: List[String]) -> forall err. Prog[err, Int]:
+  _ = args
+  pure(native_left * 2 + native_right)
+main = Main(run)

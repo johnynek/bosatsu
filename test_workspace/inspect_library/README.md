@@ -63,12 +63,28 @@ serialized library or graph format; their imported artifacts and signature
 projections are declared in the temporary runtime manifest built by the
 harness.
 
+The `native_api-v1.0.0` and `native_api-v2.0.0` fixtures declare the same
+`Native/Api::native_value(Int) -> Int` external under two releases. The
+`mixed_native_*.bosatsu` callers bind each member to one release; both the
+program and private `ProgTest` exercise those bindings. Their native providers
+cover one implementation shared by both releases, distinct implementations
+with separate C names, and rejection when distinct implementations are
+assigned the same C name. `native-provider-pins.json` pins the exact provider C
+bytes; the harness verifies each pin before creating the runtime manifest and
+uses the generated `native_api.h` to compile each provider.
+
 Regenerate the serialized artifacts and both pin files from the typed fixture
 builder with:
 
 ```sh
 sbt "coreJVM/Test/runMain dev.bosatsu.library.LibraryInspectionFixtures --write"
 ```
+
+If a provider C fixture changes, recompute its pin with
+`sha256sum test_workspace/inspect_library/mixed_native_*.c` and update the
+corresponding `sha256` value in `native-provider-pins.json`. Do not derive the
+expected pin from the file while running the test: the harness compares the
+checked-in pin with the file bytes before using it.
 
 The candidate-jar worker acceptance suite also checks the real released
 `core_alpha` 9.0.1 artifact. Prepare a local offline input directory before
