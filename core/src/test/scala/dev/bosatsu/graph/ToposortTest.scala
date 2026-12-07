@@ -122,11 +122,22 @@ class ToposortTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("a single blocked node supplies a non-empty cycle witness") {
+    def self(node: Int): List[Int] = List(node)
+    Toposort.sort(List(1))(self) match {
+      case failure @ Toposort.Failure(blocked, layers) =>
+        assertEquals(blocked, NonEmptyList.one(1))
+        assertEquals(layers, Vector.empty[NonEmptyList[Int]])
+        assertEquals(failure.cycleWitness(self), blocked)
+      case Toposort.Success(_) => fail("sorted a self-cycle")
+    }
+  }
+
   test("we return the least node with a loop") {
     assertEquals(
       Toposort.sort(List(1, 2))(Function.const(List(1, 2))),
       Toposort.Failure(
-        List(1, 2),
+        NonEmptyList.of(1, 2),
         Vector.empty
       )
     )
@@ -134,7 +145,7 @@ class ToposortTest extends munit.ScalaCheckSuite {
       Toposort.sort(List("bb", "aa"))(
         Function.const(List("aa", "bb"))
       ),
-      Toposort.Failure(List("aa", "bb"), Vector.empty)
+      Toposort.Failure(NonEmptyList.of("aa", "bb"), Vector.empty)
     )
   }
 }
