@@ -1081,7 +1081,7 @@ main = dep_value
         using PackageBindings.bindingKeyOrdering
       )
     )
-    PackageBindings.CheckedScopeMap(scopeMap, index, checkedBindings, localInterfaces = Nil)
+    PackageBindings.CheckedScopeMap(scopeMap, index, checkedBindings, localExposures = Map.empty)
   }
 
   test("scoped bundle decoding keeps incompatible same-named providers per member") {
@@ -1134,6 +1134,27 @@ main = dep_value
       PackageBindings.PublicPackage(libraryTwo, apiName, SortedMap.empty)
     ))
     val supplied = Map(ownerOne -> apiOne, ownerTwo -> apiTwo)
+
+    def checkError(wire: proto.Packages, expected: String): Unit = {
+      val error = ProtoConverter.packagesFromProtoScoped(wire, checked, supplied).failed.get.getMessage
+      assert(error.contains(expected), error)
+    }
+    checkError(bundle.clearBuildRequirements, "requires build requirements")
+    checkError(bundle.withBuildRequirements(proto.BuildRequirements()), "requires scoped build requirements")
+    checkError(bundle.withPackages(bundle.packages.tail), "member requirements do not match packages")
+    checkError(bundle.addPackages(bundle.packages.head), "duplicate package member")
+    checkError(bundle.withPackages(bundle.packages.head.copy(packageName = 0) :: bundle.packages.tail.toList),
+      "invalid package name")
+    val wireOne = bundle.packages.head
+    checkError(bundle.withPackages(wireOne.withImports(List(proto.Imports(packageName = 0))) ::
+      bundle.packages.tail.toList), "invalid import package name")
+    val firstKey = BindingKey(Scope.Member(oneName), apiName)
+    val absent = ProtoConverter.packagesFromProtoScoped(bundle,
+      checked.copy(bindings = checked.bindings - firstKey), supplied)
+    assert(absent.failed.get.getMessage.contains("missing checked context"))
+    val wrongPackage = supplied.updated(ownerOne, apiOne.copy(name = oneName))
+    assert(ProtoConverter.packagesFromProtoScoped(bundle, checked, wrongPackage)
+      .failed.get.getMessage.contains("contains Decoder/One"))
 
     val decoded = ProtoConverter.packagesFromProtoScoped(bundle, checked, supplied).get
     assertEquals(decoded.map(_.pack.name), List(oneName, twoName))

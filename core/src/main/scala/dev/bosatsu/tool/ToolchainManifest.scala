@@ -171,26 +171,22 @@ private[bosatsu] object ToolchainManifest {
       graph.witnessPath(identity).getOrElse(List(identity)).map(identityText).mkString(" -> ")
 
     val nameOrder = summon[Ordering[Name]]
-    graph.identities.filter { case (name, _) =>
-      LibConfig.mayDefineReservedPackages(name) || nameOrder.equiv(name, selectedCore.libraryName)
-    }.traverse_ { identity =>
-      graph.snapshot(identity).toRight(
-        s"missing authenticated snapshot for core reference ${identityText(identity)}"
-      ).flatMap { snapshot =>
-        val route = routeText(identity)
-        if (!nameOrder.equiv(identity._1, selectedCore.libraryName) ||
-            !sameVersionIdentity(identity._2, selectedCore.version))
-          Left(
-            s"toolchain core identity mismatch: expected ${selectedCore.libraryName.name} " +
-              s"${selectedCore.version.render}, found ${identityText(identity)} via $route"
-          )
-        else if (snapshot.sha256.hex != selectedCore.sha256.hex)
-          Left(
-            s"toolchain core SHA-256 mismatch for ${identityText(identity)}: expected " +
-              s"${selectedCore.sha256.hex}, found ${snapshot.sha256.hex} via $route"
-          )
-        else Right(())
-      }
+    graph.snapshots.collect { case (identity @ (name, _), snapshot)
+        if LibConfig.mayDefineReservedPackages(name) || nameOrder.equiv(name, selectedCore.libraryName) =>
+      identity -> snapshot
+    }.toList.traverse_ { case (identity, snapshot) =>
+      if (!nameOrder.equiv(identity._1, selectedCore.libraryName) ||
+          !sameVersionIdentity(identity._2, selectedCore.version))
+        Left(
+          s"toolchain core identity mismatch: expected ${selectedCore.libraryName.name} " +
+            s"${selectedCore.version.render}, found ${identityText(identity)} via ${routeText(identity)}"
+        )
+      else if (snapshot.sha256.hex != selectedCore.sha256.hex)
+        Left(
+          s"toolchain core SHA-256 mismatch for ${identityText(identity)}: expected " +
+            s"${selectedCore.sha256.hex}, found ${snapshot.sha256.hex} via ${routeText(identity)}"
+        )
+      else Right(())
     }
   }
 

@@ -679,6 +679,20 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
           bundle.copy(buildRequirements = Some(exposedBindingOmitted)), checked, ownerInterfaces
         )
         _ = assert(incomplete.failed.get.getMessage.contains("missing selected exposure binding"))
+        // Only selected package roots in a direct signature are decoded.
+        badLegacy = proto.Interface(strings = List("Spare", "value"), packageName = 1,
+          exports = List(proto.ExportedName(proto.ExportKind.Binding, 2, Some(proto.Referant().withValue(999)))))
+        _ <- IOPlatformIO.writeInterfaceBundle(
+          facadeBundle.addInterfaces(badLegacy), root.resolve("facade.sig")
+        )
+        withSibling <- runner.run(root, args)
+        _ = success(withSibling)
+        badSelected = badLegacy.copy(strings = List(facade.asString, "value"))
+        _ <- IOPlatformIO.writeInterfaceBundle(proto.Interfaces(List(badSelected)), root.resolve("facade.sig"))
+        bad <- runner.run(root, args)
+        _ = failure(bad)
+        _ = assert(bad.stderr.contains("cannot read signature Local/Facade"), bad.stderr)
+        _ <- IOPlatformIO.writeInterfaceBundle(facadeBundle, root.resolve("facade.sig"))
         _ <- IOPlatformIO.writeInterfaceBundle(proto.Interfaces(Nil), root.resolve("unused.sig"))
         unused <- runner.run(root, args ::: List("--direct-interface", "unused.sig"))
         _ = failure(unused)

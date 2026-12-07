@@ -126,6 +126,26 @@ class Fs2PlatformIOTest extends FunSuite {
     }.unsafeToFuture()
   }
 
+  test("changed hard-linked package outputs preserve both names and roll back earlier outputs") {
+    val fs = Files.forIO
+    fs.tempDirectory.use { dir =>
+      val pkg = dir / "app.pkg"
+      val previous = dir / "previous.pkg"
+      val sig = dir / "app.sig"
+      val old = Bytes.fromUTF8String("original")
+      val next = Bytes.fromUTF8String("new")
+      for {
+        _ <- Fs2PlatformIO.writePackageOutputs(List(sig -> old, pkg -> old))
+        _ <- fs.createLink(previous, pkg)
+        _ <- Fs2PlatformIO.writePackageOutputs(List(pkg -> old))
+        failed <- Fs2PlatformIO.writePackageOutputs(List(sig -> next, pkg -> next)).attempt
+        _ = assert(failed.swap.toOption.exists(_.getMessage.contains("hard-linked")))
+        contents <- List(sig, pkg, previous).traverse(Fs2PlatformIO.readBytes)
+        _ = assert(contents.forall(_.sameBytes(old)))
+      } yield ()
+    }.unsafeToFuture()
+  }
+
   test("deps rewrites changed output while retaining document permissions and inode") {
     val fs = Files.forIO
     val module = new MainModule(Fs2PlatformIO)

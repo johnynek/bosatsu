@@ -444,40 +444,17 @@ private[bosatsu] object LibraryInspection {
     import platform.{moduleIOMonad, pathOrdering, showPath}
 
     val importedScopes = scopeMap.imports.valuesIterator.toList
-    val declarations = dependencyContext.libraries.groupBy(library => (library.name, library.version))
-    val roots = importedScopes.traverse { imported =>
-      val identity = imported.identity
-      val declared = declarations.getOrElse(identity, Nil)
-      if (declared.isEmpty)
-        moduleIOMonad.raiseError[List[VerifiedLibrarySnapshot[Path]]](
-          CliException.Basic(
-            s"missing declared library artifact for ${identity._1.name} ${identity._2.render}"
-          )
-        )
-      else
-        declared.traverse { library =>
-          VerifiedLibrarySnapshot.verify(
-            platform,
-            library.path,
-            library.name,
-            library.version,
-            library.hashes
-          )
-        }
-    }.map(_.flatten)
-
-    roots.flatMap {
-      case Nil =>
+    NonEmptyList.fromList(importedScopes.map(_.identity)) match {
+      case None =>
         val empty = PackageBindings.indexFromPackages(Nil, Nil)
         moduleIOMonad.pure(ImportedInputs(
           None,
           empty,
           SortedMap.empty[LibraryIdentity, proto.Interfaces]
         ))
-      case first :: rest =>
-        val nonEmptyRoots = NonEmptyList(first, rest)
+      case Some(roots) =>
         for {
-          graph <- VerifiedLibraryGraph.verifyRoots(platform, nonEmptyRoots, dependencyContext)
+          graph <- VerifiedLibraryGraph.verifyDeclaredRoots(platform, roots, dependencyContext)
           _ <- moduleIOMonad.fromEither(
             ToolchainManifest.validateCoreReferences(graph, toolchain.core)
               .leftMap(CliException.Basic(_))
@@ -496,22 +473,15 @@ private[bosatsu] object LibraryInspection {
               }.map(path -> _)
             }.map(SortedMap.from(_))
           signatureBundles <- importedScopes.traverse { imported =>
-            decoded.get(imported.identity) match {
-              case None =>
-                moduleIOMonad.raiseError[(LibraryIdentity, proto.Interfaces)](CliException.Basic(
-                  s"imported scope ${imported.identity._1.name} ${imported.identity._2.render} " +
-                    "is absent from the authenticated graph"
-                ))
-              case Some(library) =>
-                moduleIOMonad.fromTry(LibraryInspection.signatureProjection(library)).flatMap { expected =>
-                  val actual = signaturesByPath(imported.signature.path)
-                  if (Bytes.fromMessage(actual).sameBytes(Bytes.fromMessage(expected)))
-                    moduleIOMonad.pure(imported.identity -> actual)
-                  else moduleIOMonad.raiseError(CliException.Basic(
-                    show"imported interface ${imported.signature.path} does not match " +
-                      s"${imported.identity._1.name} ${imported.identity._2.render}"
-                  ))
-                }
+            // Graph decoding includes every root passed to verifyDeclaredRoots.
+            moduleIOMonad.fromTry(signatureProjection(decoded(imported.identity))).flatMap { expected =>
+              val actual = signaturesByPath(imported.signature.path)
+              if (Bytes.fromMessage(actual).sameBytes(Bytes.fromMessage(expected)))
+                moduleIOMonad.pure(imported.identity -> actual)
+              else moduleIOMonad.raiseError(CliException.Basic(
+                show"imported interface ${imported.signature.path} does not match " +
+                  s"${imported.identity._1.name} ${imported.identity._2.render}"
+              ))
             }
           }
         } yield ImportedInputs(

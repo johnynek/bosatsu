@@ -338,7 +338,7 @@ class PackageBindingsTest extends munit.FunSuite {
     }
     val bindings = arms.map(binding(Scope.Member(member), _)) :::
       arms.map(arm => binding(Scope.Local(arm), hub)) ::: leaves.map(binding(Scope.Local(hub), _))
-    val roots = LocalInterface(hub, file, leaves) :: arms.map(LocalInterface(_, file, List(hub)))
+    val roots = arms.map(_ -> List(hub)).toMap.updated(hub, leaves)
     val checked = CheckedScopeMap(scope, index, SortedMap.from(bindings)(using bindingKeyOrdering), roots)
     val closure = resolveMemberClosures(List(member -> arms), checked, Map(member -> Some(Nil)),
       true, Set(member), Map.empty).fold(error => fail(error), identity)(member)
@@ -346,8 +346,67 @@ class PackageBindingsTest extends munit.FunSuite {
     assertEquals(closure.owners.size, 2 * width + 1)
     assertEquals(closure.bindings(BindingKey(Scope.Local(arms.last), hub)).witnessPath,
       Vector[Scope](Scope.Member(member), Scope.Local(arms.last), Scope.Local(hub)))
-    assertEquals(closure.routes(PackageOwner(Scope.Local(leaves.head), leaves.head)),
+    assertEquals(closure.bindings(BindingKey(Scope.Local(hub), leaves.head)).witnessPath,
       Vector[Scope](Scope.Member(member), Scope.Local(arms.head), Scope.Local(hub), Scope.Local(leaves.head)))
+  }
+
+  test("successive local diamonds retain the first breadth-first witness at each join") {
+    import PackageBindings._
+    import scala.collection.immutable.SortedSet
+    val depth = 256
+    val client = packageName("Client")
+    val sets = Vector.tabulate(depth)(i =>
+      (packageName(s"A$i"), packageName(s"Z$i"), packageName(s"Join$i")))
+    val first = List(sets.head._1, sets.head._2)
+    val exposures = sets.zipWithIndex.flatMap { case ((left, right, join), i) =>
+      val next = sets.lift(i + 1).toList.flatMap { case (a, z, _) => List(z, a) }
+      List(left -> List(join), right -> List(join), join -> next)
+    }.toMap
+    val file = InterfaceSource("all.sig", None)
+    val index = indexFromPackages(Nil, Nil)
+    val scope = ScopeMap[String](SortedSet(client), Nil,
+      SortedMap.empty(using dev.bosatsu.library.libraryIdentityOrdering),
+      index, SortedSet(file.path), SortedMap.empty(using bindingKeyOrdering))
+    def edges(from: Scope, names: List[PackageName]) = names.map { name =>
+      val key = BindingKey(from, name)
+      val to = Scope.Local(name)
+      key -> CheckedBinding(key, PackageOwner(to, name), Some(file), Vector(from, to))
+    }
+    val member = Scope.Member(client)
+    // The direct path to the last join wins even though a longer path starts
+    // with a lexicographically earlier scope.
+    val direct = first :+ sets.last._3
+    val all = edges(member, direct) ::: exposures.toList.flatMap { case (from, names) =>
+      edges(Scope.Local(from), names)
+    }
+    val checked = CheckedScopeMap(scope, index, SortedMap.from(all)(using bindingKeyOrdering),
+      exposures.view.mapValues(_.sorted).toMap)
+    def resolve(roots: List[PackageName]) = resolveMemberClosures(List(client -> roots), checked,
+      Map.empty, true, Set(client), Map.empty).fold(fail(_), identity)(client)
+    val closure = resolve(direct.reverse)
+    val end = sets.last._3
+    assertEquals(closure.bindings(BindingKey(member, end)).witnessPath, Vector[Scope](member, Scope.Local(end)))
+    val expected = Vector[Scope](member) ++ sets.init.flatMap { case (left, _, join) =>
+      Vector(Scope.Local(left), Scope.Local(join))
+    }
+    val penultimate = sets(depth - 2)._3
+    assertEquals(closure.bindings(BindingKey(Scope.Local(sets(depth - 2)._1), penultimate)).witnessPath, expected)
+    assertEquals(resolve(direct).bindings.valuesIterator.map(_.witnessPath).toList,
+      closure.bindings.valuesIterator.map(_.witnessPath).toList)
+
+    // Force a conflict after both routes to the last join have been visited.
+    val trap = packageName("Trap")
+    val other = Scope.Library(libApi)
+    val lastArm = sets.last._1
+    val collision = BindingKey(Scope.Local(trap), end)
+    val withCollision = checked.copy(
+      bindings = checked.bindings ++ edges(Scope.Local(lastArm), List(trap)) +
+        (collision -> CheckedBinding(collision, PackageOwner(other, end), Some(file), Vector(collision.referrer, other))),
+      localExposures = checked.localExposures.updated(lastArm, List(end, trap)).updated(trap, List(end))
+    )
+    val conflict = resolveMemberClosures(List(client -> direct), withCollision, Map.empty,
+      true, Set(client), Map.empty).swap.toOption.get
+    assert(conflict.contains(s"via member Client -> local signature ${end.asString} and "), conflict)
   }
 
   test("duplicate keys, unknown scopes, and undeclared interfaces are rejected") {
@@ -394,6 +453,115 @@ class PackageBindingsTest extends munit.FunSuite {
     val undeclared = read(apiScopeMap(importOrder = List(0, 1), bindingOrder = List(0, 1, 2)), index, List("api.sig")).left.toOption
       .map(_.getMessage).getOrElse("")
     assert(undeclared.contains("not in --direct-interface"), undeclared)
+  }
+
+  test("scope maps bind each provider kind to its declared package and interface path") {
+    import PackageBindings.Scope
+    val predef = PackageName.PredefName.asString
+    val local = Scope.Local(packageName("Api"))
+    val imports = List(importJson(libApi, "api.sig"), importJson(libOne, "types.sig"))
+    def check(bindings: List[Json], deps: List[Json] = Nil, members: List[String] = List("App")) =
+      read(scopeMapJson(members, deps, imports, bindings), apiIndex, List("api.sig", "types.sig"))
+    val invalid = List(
+      bindingJson(app, "Api", apiScope, None) -> "requires interface_path",
+      bindingJson(app, "Api", apiScope, Some("types.sig")) -> "does not match provider",
+      bindingJson(app, "Other", apiScope, Some("api.sig")) -> "does not own package Other",
+      bindingJson(app, "Other", app, None) -> "does not own Other",
+      bindingJson(app, "Api", local, None) -> "requires interface_path",
+      bindingJson(app, "Other", local, Some("api.sig")) -> "does not own Other",
+      bindingJson(app, "Api", local, Some("other.sig")) -> "not in --direct-interface",
+      bindingJson(app, "Other", Scope.Predef, None) -> "Predef can only provide",
+      bindingJson(Scope.Predef, predef, Scope.Predef, None) -> "Predef cannot be a binding referrer"
+    )
+    invalid.foreach { case (binding, message) =>
+      val error = check(List(binding)).swap.toOption.get.getMessage
+      assert(error.contains(message), error)
+    }
+    val predefEdge = dependencyJson(app, predef, Scope.Predef)
+    val parsed = check(List(bindingJson(app, predef, Scope.Predef, None)), List(predefEdge)).toOption.get
+    val checked = PackageBindings.validateAgainstInspection(parsed, apiIndex, parsed.dependencies,
+      Map(packageName("App") -> Some(Nil)), Nil).fold(fail(_), identity)
+    val requirements = List(packageName("App") -> List(PackageName.PredefName))
+    def close(builtin: Boolean) = PackageBindings.resolveMemberClosures(requirements, checked,
+      Map.empty, builtin, Set.empty, Map.empty)
+    assert(close(false).swap.toOption.get.contains("requires builtin Predef"))
+    val closures = close(true).fold(fail(_), identity)
+    assert(PackageBindings.validateDependencyCycles(requirements, checked, closures).isRight)
+    val badDeps = List(
+      List(dependencyJson(local, "Api", apiScope)) -> "invalid scope dependency",
+      List(dependencyJson(app, "Other", Scope.Predef)) -> "invalid scope dependency",
+      List(predefEdge, predefEdge) -> "duplicate scope dependency edge"
+    )
+    badDeps.foreach { case (deps, message) =>
+      assert(check(Nil, deps).swap.toOption.get.getMessage.contains(message))
+    }
+    assert(check(Nil, Nil, List("App", "App")).swap.toOption.get.getMessage.contains("duplicate local member"))
+  }
+
+  test("public index reader validates provider identities, exposure paths and duplicates") {
+    def exposure(provider: Json, witness: LibraryIdentity*) = Json.JObject(List(
+      "package" -> Json.JString("Types"), "provider" -> provider,
+      "witness_path" -> Json.JArray(witness.map(identityJson).toVector)
+    ))
+    def pkg(owner: LibraryIdentity, exposures: Json*) = Json.JObject(List(
+      "library" -> identityJson(libApi), "package" -> Json.JString("Api"),
+      "owner" -> identityJson(owner), "exposes" -> Json.JArray(exposures.toVector)
+    ))
+    def indexError(packages: List[Json]): String = {
+      val index = Json.JObject(List("schema_version" -> Json.JNumberStr("1"),
+        "packages" -> Json.JArray(packages.toVector)))
+      val scope = scopeMapJson(List("App"), Nil, List(importJson(libApi, "api.sig")), Nil)
+      val data = state(scope, apiIndex).withFile(path("public-index.json"),
+        MemoryMain.FileContent.Bytes(Bytes.fromUTF8String(index.render))).get
+      PackageBindings.read(platform, path("scope-map.json"), List(path("api.sig")))
+        .runA(data).swap.toOption.get.getMessage
+    }
+    val provider = identityJson(libOne)
+    val valid = exposure(provider, libApi, libOne)
+    val invalidProviders = List(
+      Json.JNull -> "expected public provider object",
+      Json.JObject(List("kind" -> Json.JNumberStr("1"))) -> "expected public provider kind string",
+      Json.JObject(List("kind" -> Json.JString("other"))) -> "unknown public provider kind",
+      Json.JObject(List("kind" -> Json.JString("compiler"), "name" -> Json.JString("Other"))) ->
+        "invalid compiler provider"
+    )
+    invalidProviders.foreach { case (value, message) =>
+      val error = indexError(List(pkg(libApi, exposure(value))))
+      assert(error.contains(message), error)
+    }
+    List(
+      List(pkg(libApi, exposure(provider, libOne))) -> "invalid witness path",
+      List(pkg(libApi, exposure(provider, libApi))) -> "invalid witness path",
+      List(pkg(libApi, valid, valid)) -> "duplicate exposure",
+      List(pkg(libOne)) -> "public package owner does not match",
+      List(pkg(libApi), pkg(libApi)) -> "duplicate public package",
+      List(pkg(libApi, valid)) -> "points to missing provider"
+    ).foreach { case (packages, message) =>
+      val error = indexError(packages)
+      assert(error.contains(message), error)
+    }
+  }
+
+  test("overlapping public index files coalesce agreeing owners and reject conflicting records") {
+    val secondImport = Json.JObject(List(
+      "identity" -> identityJson(libOne),
+      "signature_path" -> Json.JString("types.sig"),
+      "exposures_path" -> Json.JString("other-index.json")
+    ))
+    val scope = scopeMapJson(List("App"), Nil, List(importJson(libApi, "api.sig"), secondImport), Nil)
+    def load(second: PackageBindings.PublicIndex) = {
+      val data = state(scope, apiIndex).withFile(path("other-index.json"),
+        MemoryMain.FileContent.Bytes(Bytes.fromUTF8String(second.toJson.render))).get
+      PackageBindings.read(platform, path("scope-map.json"), List(path("api.sig"), path("types.sig")))
+        .runA(data)
+    }
+    assertEquals(load(apiIndex).toOption.get.publicIndex.packages.keys.toList,
+      apiIndex.packages.keys.toList)
+    val different = publicIndex(List((libApi, "Api", Nil)))
+    assert(load(different).swap.toOption.get.getMessage.contains("conflicting public index records"))
+    val duplicate = scopeMapJson(List("App"), Nil, List(secondImport, secondImport), Nil)
+    assert(read(duplicate, apiIndex, List("types.sig")).swap.toOption.get.getMessage
+      .contains("duplicate imported scope"))
   }
 
   test("invalid exact library versions are rejected while reading scope maps") {

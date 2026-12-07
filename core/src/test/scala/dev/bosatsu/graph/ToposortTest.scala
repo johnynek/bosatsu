@@ -13,6 +13,12 @@ class ToposortTest extends munit.ScalaCheckSuite {
     // PropertyCheckConfiguration(minSuccessful = 5000)
     super.scalaCheckTestParameters.withMinSuccessfulTests(1000)
 
+  test("mapping a failed sort preserves its blocked nodes and completed layers") {
+    val failure: Toposort.Result[Int] = Toposort.Failure(NonEmptyList.of(2, 3), Vector(NonEmptyList.one(1)))
+    assertEquals(failure.map(_.toString),
+      Toposort.Failure(NonEmptyList.of("2", "3"), Vector(NonEmptyList.one("1"))): Toposort.Result[String])
+  }
+
   test("toposort can recover full sort") {
     def law[A: Order](items: Iterable[A]) = {
       def neighbor(a: A): List[A] =

@@ -153,41 +153,44 @@ object PackageSignatures {
         encodeRequirements(digests.traverse(digestToProto).map(proto.BuildRequirements(_)))
       }
     case CompilerApi.CompilationContext.Scoped(members) =>
-      members.toList.sortBy(_._1).traverse { case (member, compiled) =>
-        val bindings = compiled.bindings.sortBy(_.key)(using PackageBindings.bindingKeyOrdering)
-        val externalOwners = bindings.iterator.filter { binding =>
-          binding.owner.scope match {
-            case Scope.Library(_) | Scope.Local(_) => true
-            case _ => false
-          }
-        }.map(_.owner).toList
-        val ownersByName = externalOwners.foldM(
-          SortedMap.empty[PackageName, PackageOwner]
-        ) { (owners, owner) =>
-          owners.get(owner.packageName) match {
-            case Some(existing) if !PackageBindings.samePackageOwner(existing, owner) =>
-              Failure(CliException.Basic(
-                s"conflicting serialized owners for ${owner.packageName.asString} in ${member.asString}"
-              ))
-            case _ => Success(owners.updated(owner.packageName, owner))
-          }
+      scopedBuildRequirements(members, interfaceDigest)
+  }
+
+  private[bosatsu] def scopedBuildRequirements[Path](
+      members: Map[PackageName, CompilerApi.ScopedCompiledMember[Path]],
+      digest: Package.Interface => Try[InterfaceDigest]
+  ): Try[proto.BuildRequirements] = {
+    // An exact owner's outgoing bindings and signature are fixed for the
+    // group, including the providers of any re-exports.
+    val digests = mutable.TreeMap.empty[PackageOwner, Try[InterfaceDigest]](
+      using PackageBindings.packageOwnerOrdering
+    )
+    members.toList.sortBy(_._1).traverse { case (member, compiled) =>
+      val bindings = compiled.bindings.sortBy(_.key)(using PackageBindings.bindingKeyOrdering)
+      val externalOwners = bindings.iterator.filter { binding =>
+        binding.owner.scope match {
+          case Scope.Library(_) | Scope.Local(_) => true
+          case _ => false
         }
-        val dependencies = compiled.publicDependencies.iterator.map(iface => iface.name -> iface).toMap
-        val interfaceRecords = ownersByName.flatMap(_.valuesIterator.toList.traverse { owner =>
-          dependencies.get(owner.packageName).fold[Try[InterfaceDigest]](
-            Failure(CliException.Basic(
-              s"missing selected public interface ${owner.packageName.asString} for ${member.asString}"
-            ))
-          )(interfaceDigest)
-        })
-        interfaceRecords.map { interfaces =>
-          // A checked binding's owner always provides the binding's package.
-          val records = bindings.map { binding =>
-            RequirementBinding(binding.key.referrer, binding.key.requiredPackage, binding.owner.scope)
-          }
-          MemberRequirements(member, records, interfaces)
+      }.map(_.owner).toList
+      // Closure validation rejects competing owners of the same visible name.
+      val ownersByName = SortedMap.from(externalOwners.map(owner => owner.packageName -> owner))
+      val dependencies = compiled.publicDependencies.iterator.map(iface => iface.name -> iface).toMap
+      val interfaceRecords = ownersByName.valuesIterator.toList.traverse { owner =>
+        dependencies.get(owner.packageName).fold[Try[InterfaceDigest]](
+          Failure(CliException.Basic(
+            s"missing selected public interface ${owner.packageName.asString} for ${member.asString}"
+          ))
+        )(iface => digests.getOrElseUpdate(owner, digest(iface)))
+      }
+      interfaceRecords.map { interfaces =>
+        // A checked binding's owner always provides the binding's package.
+        val records = bindings.map { binding =>
+          RequirementBinding(binding.key.referrer, binding.key.requiredPackage, binding.owner.scope)
         }
-      }.flatMap(scopedRequirementsToProto)
+        MemberRequirements(member, records, interfaces)
+      }
+    }.flatMap(scopedRequirementsToProto)
   }
 
   /** Decode legacy and scoped metadata without erasing the format distinction. */
@@ -592,15 +595,14 @@ object PackageSignatures {
         if (name.isPredef)
           throw CliException.Basic("Predef cannot be provided by a local signature")
         val root = Root(name, display, entry)
-        val exposures = root.dependencies.map { raw =>
-          PackageName.parse(raw).getOrElse(
-            throw CliException.Basic(s"invalid exposed package '$raw' in ${name.asString}")
-          )
-        }
         PackageBindings.LocalInterface(
           name,
           PackageBindings.InterfaceSource(input.path, input.label),
-          exposures
+          () => Try(root.dependencies.map { raw =>
+            PackageName.parse(raw).getOrElse(
+              throw CliException.Basic(s"invalid exposed package '$raw' in ${name.asString}")
+            )
+          }).toEither.leftMap(e => s"cannot read signature ${name.asString} in $display: ${e.getMessage}")
         )
       }
     }
@@ -733,9 +735,8 @@ object PackageSignatures {
       SortedMap.empty[(P, PackageName), List[(Input[P], Root)]](using rootOrdering)
     ) { case (index, pair @ (input, root)) =>
       val key = (input.path, root.name)
-      index.updated(key, index.getOrElse(key, Nil) :+ pair)
+      index.updated(key, pair :: index.getOrElse(key, Nil))
     }
-    val sourceByName = sources.iterator.map(source => source.member -> source).toMap
     val requirements = sources.map { source =>
       source.member -> (source.imports ::: source.exposes).distinct
     }
@@ -758,97 +759,56 @@ object PackageSignatures {
     PackageBindings.validateDependencyCycles(requirements, checked, closures)
       .fold(message => throw CliException.Basic(message), identity)
 
+    val selectionOrder = Ordering.Tuple2(using summon[Ordering[P]], PackageBindings.packageOwnerOrdering)
+    val verified = mutable.TreeMap.empty[(P, PackageOwner), SelectedInterface[P]](using selectionOrder)
+
+    def external(binding: CheckedBinding[P], local: Boolean): SelectedInterface[P] = {
+      val owner = binding.owner
+      val name = owner.packageName
+      val file = binding.interface.getOrElse(
+        throw CliException.Basic(s"missing interface path for ${name.asString}")
+      )
+      verified.getOrElseUpdate((file.path, owner), {
+        val (input, root) = rootsByPathAndName.getOrElse((file.path, name), Nil) match {
+          case one :: Nil => one
+          case Nil =>
+            val kind = if (local) "local signature" else "package"
+            throw CliException.Basic(s"unknown $kind ${name.asString}, missing interface: " +
+              binding.witnessPath.map(_.show).mkString(" -> "))
+          case many =>
+            val kind = if (local) "local signature" else "interface"
+            throw CliException.Basic(s"ambiguous $kind ${name.asString} in " +
+              many.map(_._1.display).sorted.mkString(", "))
+        }
+        if (!local) {
+          // The checked closure already established this owner's public entry.
+          // Compiler-provided Predef is implicit in the serialized signature.
+          val exposures = checked.publicIndex.packages(owner).exposures.keysIterator
+            .filterNot(_.isPredef).map(_.asString).toList.sorted
+          if (root.dependencies.distinct.sorted != exposures)
+            throw CliException.Basic(
+              s"signature exposure index disagrees for ${name.asString} in ${input.display}"
+            )
+        }
+        SelectedInterface(owner, input, root.selectedEntry, root)
+      })
+    }
+
     val members = sources.map { source =>
       val closure = closures(source.member)
       val selected = mutable.Map.empty[PackageName, SelectedInterface[P]]
       val sourceDependencies = mutable.Set.empty[PackageName]
 
+      // The checked map establishes one signature path per owner and the
+      // closure rejects competing owners for a visible package.
       closure.bindings.valuesIterator.foreach { binding =>
         binding.owner.scope match {
-          case Scope.Member(provider) =>
-            if (!sourceByName.contains(provider))
-              throw CliException.Basic(s"unknown source member ${provider.asString}")
-            sourceDependencies += provider
-          case Scope.Local(provider) =>
-            val packageName = binding.key.requiredPackage
-            val interfaceSource = binding.interface.getOrElse(
-              throw CliException.Basic(s"missing interface path for ${packageName.asString}")
-            )
-            val candidates = rootsByPathAndName.getOrElse(
-              (interfaceSource.path, packageName), Nil
-            )
-            val (input, root) = candidates match {
-              case one :: Nil => one
-              case Nil => throw CliException.Basic(
-                s"unknown local signature ${packageName.asString}, missing interface: " +
-                  binding.witnessPath.map(_.show).mkString(" -> ")
-              )
-              case many => throw CliException.Basic(
-                s"ambiguous local signature ${packageName.asString} in " +
-                  many.map(_._1.display).sorted.mkString(", ")
-              )
-            }
-            val owner = PackageOwner(Scope.Local(provider), packageName)
-            selected.get(packageName) match {
-              case Some(existing) if !PackageBindings.samePackageOwner(existing.owner, owner) ||
-                    summon[Ordering[P]].compare(existing.input.path, input.path) != 0 =>
-                throw CliException.Basic(
-                  s"conflicting local signature owners for ${packageName.asString}: " +
-                    s"${existing.input.display} and ${input.display}"
-                )
-              case _ =>
-                selected.update(packageName, SelectedInterface(
-                  owner, input, root.selectedEntry, root
-                ))
-            }
+          case Scope.Member(provider) => sourceDependencies += provider
           case Scope.Predef => ()
-          case Scope.Library(identity) =>
-            val packageName = binding.key.requiredPackage
-            val interfaceSource = binding.interface.getOrElse(
-              throw CliException.Basic(s"missing interface path for ${packageName.asString}")
-            )
-            val candidates = rootsByPathAndName.getOrElse(
-              (interfaceSource.path, packageName), Nil
-            )
-            val (input, root) = candidates match {
-              case one :: Nil => one
-              case Nil => throw CliException.Basic(
-                s"unknown package ${packageName.asString}, missing interface: " +
-                  binding.witnessPath.map(_.show).mkString(" -> ")
-              )
-              case many => throw CliException.Basic(
-                s"ambiguous interface ${packageName.asString} in " +
-                  many.map(_._1.display).sorted.mkString(", ")
-              )
-            }
-            val owner = PackageOwner(Scope.Library(identity), packageName)
-            val publicPackage = checked.publicIndex.packages.getOrElse(owner,
-              throw CliException.Basic(s"missing inspected public package ${packageName.asString}"))
-            val declaredExposures = root.dependencies.distinct.sorted
-            // Inspection retains the implicit Predef provider so its
-            // ownership is authenticated, while serialized signature
-            // dependencies deliberately omit compiler-provided Predef.
-            val indexedExposures = publicPackage.exposures.keysIterator
-              .filterNot(_.isPredef).map(_.asString).toList.sorted
-            if (declaredExposures != indexedExposures)
-              throw CliException.Basic(
-                s"signature exposure index disagrees for ${packageName.asString} in ${input.display}"
-              )
-            selected.get(packageName) match {
-              case Some(existing) if !PackageBindings.samePackageOwner(existing.owner, owner) ||
-                    summon[Ordering[P]].compare(existing.input.path, input.path) != 0 =>
-                throw CliException.Basic(
-                  s"conflicting visible owners for ${packageName.asString}: " +
-                    s"${existing.owner.scope.show}:${packageName.asString} via " +
-                    s"${closure.routes(PackageOwner(existing.owner.scope, packageName)).map(_.show).mkString(" -> ")} and " +
-                    s"${owner.scope.show}:${packageName.asString} via " +
-                    binding.witnessPath.map(_.show).mkString(" -> ")
-                )
-              case _ =>
-                selected.update(packageName, SelectedInterface(
-                  owner, input, root.selectedEntry, root
-                ))
-            }
+          case Scope.Local(_) =>
+            val _ = selected.getOrElseUpdate(binding.owner.packageName, external(binding, local = true))
+          case Scope.Library(_) =>
+            val _ = selected.getOrElseUpdate(binding.owner.packageName, external(binding, local = false))
         }
       }
       source.member -> MemberSelection(

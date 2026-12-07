@@ -968,28 +968,20 @@ object CompilerApi {
   )(using Par.EC): F[CompiledGroup[Path]] = {
     import platform.moduleIOMonad
 
-    def scopedImports: Try[Map[PackageName, Map[
+    // Member selection records one visible owner per package across source
+    // and external providers. Both lists come from that checked closure.
+    def scopedImports: Map[PackageName, Map[
       PackageName,
       Either[Package.Interface, PackageName]
-    ]]] = Try {
-      plan.selection.members.iterator.map { case (member, selected) =>
+    ]] =
+      plan.selection.members.map { case (member, selected) =>
         val external = selected.interfaces.map { iface =>
           val stub: Package.Interface = Package(iface.owner.packageName, Nil, Nil, ())
           iface.owner.packageName -> Left(stub)
         }
         val local = selected.sourceDependencies.map(name => name -> Right(name))
-        val entries = external ::: local
-        val duplicates = entries.groupBy(_._1).collect {
-          case (name, values) if values.size > 1 => name
-        }
-        if (duplicates.nonEmpty)
-          throw CliException.Basic(
-            s"inconsistent scoped owner bindings for ${member.asString}: " +
-              duplicates.toList.sorted.map(_.asString).mkString(", ")
-          )
-        member -> entries.toMap
-      }.toMap
-    }
+        member -> (external ::: local).toMap
+      }
 
     val sourceBindings = plan.selection.members.iterator.map { case (member, selected) =>
       member -> selected.sourceDependencies
@@ -1004,7 +996,7 @@ object CompilerApi {
           plan.selection.checkUsed(plan.signatureInputs.map(_._1))
         ).flatMap(moduleIOMonad.fromTry)
       )
-      selectedImports <- platform.canPromiseF.compute(scopedImports).flatMap(moduleIOMonad.fromTry)
+      selectedImports <- platform.canPromiseF.compute(scopedImports)
       context = PackageMap.ScopedInference(
         selectedImports,
         sourceBindings,

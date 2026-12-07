@@ -267,7 +267,7 @@ class GroupGraphTest extends munit.FunSuite {
       scopeMap,
       publicIndex,
       SortedMap.from(checkedBindings)(using PackageBindings.bindingKeyOrdering),
-      localInterfaces = Nil
+      localExposures = Map.empty
     )
 
     val conflict = PackageBindings.resolveMemberClosures(
@@ -324,7 +324,7 @@ class GroupGraphTest extends munit.FunSuite {
       sourceScopeMap,
       sourceIndex,
       SortedMap.from(sourceBindings)(using PackageBindings.bindingKeyOrdering),
-      localInterfaces = Nil
+      localExposures = Map.empty
     )
     val sourceConflict = PackageBindings.resolveMemberClosures(
       List(app -> List(wrapper, facade)),

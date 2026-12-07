@@ -212,6 +212,18 @@ class PackageSignaturesTest extends munit.FunSuite {
       "unused direct interfaces: unused.sig (//:unused)"
     )
 
+    def rejected(file: proto.Interfaces, expected: String): Unit = {
+      val changed = (bundles.head._1 -> file) :: bundles.tail
+      val error = PackageSignatures.planScoped(changed, sources, scopeMap, builtinPredef = true)
+        .failed.get.getMessage
+      assert(error.contains(expected), error)
+    }
+    val entry = sameSignature.interfaces.head
+    rejected(proto.Interfaces(Nil), "unknown package Shared/Api")
+    rejected(proto.Interfaces(List(entry, entry)), "ambiguous interface Shared/Api")
+    rejected(proto.Interfaces(List(entry.withSignatureDependencies(
+      proto.InterfaceDependencies(List("Unexpected"))))), "signature exposure index disagrees")
+
     val reversed = success(PackageSignatures.planScoped(
       bundles.reverse,
       sources.reverse,
@@ -307,6 +319,59 @@ class PackageSignaturesTest extends munit.FunSuite {
       path("facade.sig"), path("shared.sig")
     ))
     assertEquals(success(selected.checkUsed(bundles.map(_._1))), ())
+  }
+
+  test("scoped planning checks a shared imported hub's signature once") {
+    import PackageBindings._
+    import scala.collection.immutable.SortedSet
+    val width = 64
+    val arms = List.tabulate(width)(i => PackageName.parts(s"Arm$i"))
+    val leaves = List.tabulate(width)(i => PackageName.parts(s"Leaf$i"))
+    val hub = PackageName.parts("Hub")
+    val vendor = libraryIdentity("vendor", "1.0.0")
+    val libScope = Scope.Library(vendor)
+    val local = InterfaceSource("arms.sig", None)
+    val imported = InterfaceSource("vendor.sig", None)
+    val hubEdges = SortedMap.from(leaves.map(_ -> PublicProvider.Library(vendor, List(vendor))))
+    var keyVisits = 0
+    // The closure walks (name, provider) entries. Cycle checking and signature
+    // verification enumerate keys, so count their work on this shared hub.
+    val counted = new SortedMap[PackageName, PublicProvider] {
+      def ordering = hubEdges.ordering
+      def get(k: PackageName) = hubEdges.get(k)
+      def iterator = hubEdges.iterator
+      def iteratorFrom(k: PackageName) = hubEdges.iteratorFrom(k)
+      def keysIteratorFrom(k: PackageName) = hubEdges.keysIteratorFrom(k)
+      override def keysIterator = hubEdges.keysIterator.map { k => keyVisits += 1; k }
+      def rangeImpl(from: Option[PackageName], until: Option[PackageName]) = hubEdges.rangeImpl(from, until)
+      def removed(k: PackageName) = hubEdges.removed(k)
+      def updated[V >: PublicProvider](k: PackageName, v: V) = hubEdges.updated(k, v)
+    }
+    val index = indexFromPackages(PublicPackage(vendor, hub, counted) ::
+      leaves.map(PublicPackage(vendor, _, SortedMap.empty)), List(vendor))
+    val scope = ScopeMap[String](SortedSet(client), Nil,
+      SortedMap(vendor -> ImportedScope(vendor, imported, "vendor.index"))(using dev.bosatsu.library.libraryIdentityOrdering),
+      index, SortedSet(local.path, imported.path), SortedMap.empty(using bindingKeyOrdering))
+    def binding(referrer: Scope, provider: Scope, name: PackageName, file: InterfaceSource[String]) = {
+      val key = BindingKey(referrer, name)
+      key -> CheckedBinding(key, PackageOwner(provider, name), Some(file), Vector(referrer, provider))
+    }
+    val edges = arms.map(a => binding(Scope.Member(client), Scope.Local(a), a, local)) :::
+      arms.map(a => binding(Scope.Local(a), libScope, hub, imported)) :::
+      leaves.map(l => binding(libScope, libScope, l, imported))
+    val checked = CheckedScopeMap(scope, index, SortedMap.from(edges)(using bindingKeyOrdering),
+      arms.map(_ -> List(hub)).toMap)
+    def entry(name: PackageName, exposed: List[PackageName]) = proto.Interface(
+      strings = List(name.asString), packageName = 1,
+      signatureDependencies = Some(proto.InterfaceDependencies(exposed.map(_.asString))))
+    val bundles = List(
+      PackageSignatures.Input(local.path, None) -> proto.Interfaces(arms.map(entry(_, List(hub)))),
+      PackageSignatures.Input(imported.path, None) -> proto.Interfaces(entry(hub, leaves) :: leaves.map(entry(_, Nil)))
+    )
+    val resolution = success(PackageSignatures.planScoped(bundles,
+      List(PackageSignatures.SourceRequirements(client, arms, Nil)), checked, builtinPredef = true))
+    assertEquals(resolution.members(client).interfaces.size, 2 * width + 1)
+    assert(keyVisits <= 4 * width, s"checked $keyVisits hub keys for $width incoming bindings")
   }
 
   test("scoped selection carries external local signature roots through their exposures") {
@@ -970,6 +1035,74 @@ class PackageSignaturesTest extends munit.FunSuite {
       case PackageSignatures.ParsedBuildRequirements.Scoped(decoded) =>
         assertEquals(decoded, requirements)
       case other => fail(s"expected scoped requirements, found $other")
+    }
+  }
+
+  test("wire requirement bindings must name complete and consistent scopes") {
+    import PackageBindings.Scope
+    import PackageSignatures.{InterfaceDigest, MemberRequirements, RequirementBinding}
+    val source = Scope.Member(client)
+    val predef = PackageName.PredefName
+    val base = MemberRequirements(client, List(RequirementBinding(source, predef, Scope.Predef)), Nil)
+    def encode(record: MemberRequirements) = success(PackageSignatures.scopedRequirementsToProto(List(record)))
+    def error(wire: proto.BuildRequirements, expected: String): Unit = {
+      val actual = PackageSignatures.parseBuildRequirements(wire).failed.get.getMessage
+      assert(actual.contains(expected), actual)
+    }
+    val valid = encode(base)
+    assertEquals(success(PackageSignatures.parseBuildRequirements(valid)),
+      PackageSignatures.ParsedBuildRequirements.Scoped(List(base)))
+    val member = valid.members.head
+    val binding = member.bindings.head
+    error(valid.withMembers(List(member.withBindings(List(binding.clearReferrer)))), "missing binding referrer")
+    error(valid.withMembers(List(member.withBindings(List(binding.clearOwner)))), "missing binding owner")
+    error(valid.withMembers(List(member.withBindings(List(binding, binding)))), "duplicate binding record")
+    val digest = InterfaceDigest(owner, "a" * 64)
+    val invalid = List(
+      (RequirementBinding(Scope.Predef, predef, Scope.Predef), Nil, "Predef cannot be a binding referrer"),
+      (RequirementBinding(source, owner, Scope.Predef), Nil, "Predef binding owner must be"),
+      (RequirementBinding(source, owner, Scope.Member(facade)), Nil, "source binding owner and package disagree"),
+      (RequirementBinding(source, owner, Scope.Member(owner)), Nil, "unknown binding owner member"),
+      (RequirementBinding(source, owner, Scope.Local(facade)), List(digest), "local signature binding owner and package disagree"),
+      (RequirementBinding(source, owner, Scope.Local(owner)), Nil, "interface requirements do not match"),
+      (RequirementBinding(source, client, Scope.Local(client)), List(digest.copy(packageName = client)), "conflicts with bundle member")
+    )
+    invalid.foreach { case (bad, digests, expected) =>
+      error(encode(base.copy(bindings = List(bad), interfaces = digests)), expected)
+    }
+  }
+
+  test("the requirements writer hashes each exact owner once across members") {
+    import PackageBindings._
+    import dev.bosatsu.tool.CompilerApi.ScopedCompiledMember
+    val members = (0 until 64).toList.map(i => PackageName.parts(s"Member$i"))
+    val first = Scope.Library(libraryIdentity("shared", "1.0.0"))
+    val second = Scope.Library(libraryIdentity("shared", "2.0.0"))
+    val otherIface = interface(owner, Nil)
+    val compiled = members.zipWithIndex.map { case (member, i) =>
+      val (scope, iface) = if (i % 2 == 0) (first, ownerIface) else (second, otherIface)
+      val ref = Scope.Member(member)
+      val key = BindingKey(ref, owner)
+      val binding = CheckedBinding(key, PackageOwner(scope, owner), Some(InterfaceSource("api.sig", None)),
+        Vector(ref, scope))
+      member -> ScopedCompiledMember(List(binding), List(iface))
+    }.toMap
+    var calls = 0
+    val wire = success(PackageSignatures.scopedBuildRequirements(compiled, iface => {
+      calls += 1
+      PackageSignatures.interfaceDigest(iface)
+    }))
+    assertEquals(calls, 2)
+    val expected = Map(first -> success(PackageSignatures.interfaceDigest(ownerIface)),
+      second -> success(PackageSignatures.interfaceDigest(otherIface)))
+    assertEquals(expected.values.toSet.size, 2)
+    success(PackageSignatures.parseBuildRequirements(wire)) match {
+      case PackageSignatures.ParsedBuildRequirements.Scoped(records) =>
+        assertEquals(records.size, members.size)
+        records.foreach { record =>
+          assertEquals(record.interfaces, List(expected(record.bindings.head.ownerScope)))
+        }
+      case other => fail(s"expected per-member requirements, got $other")
     }
   }
 

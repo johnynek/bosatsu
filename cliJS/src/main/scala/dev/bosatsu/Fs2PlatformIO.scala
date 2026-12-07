@@ -44,8 +44,14 @@ private trait NodeWriteResult extends js.Object {
 }
 
 @js.native
+private trait OutputStats extends js.Object {
+  val nlink: Double = js.native
+}
+
+@js.native
 private trait NodeOutputHandle extends js.Object {
   def write(bytes: Uint8Array, offset: Int, length: Int, position: Int): js.Promise[NodeWriteResult] = js.native
+  def stat(): js.Promise[OutputStats] = js.native
   def truncate(size: Int): js.Promise[Unit] = js.native
   def close(): js.Promise[Unit] = js.native
 }
@@ -504,7 +510,15 @@ class Fs2PlatformIO private[dev] (
                   writeAt(0)
                 }
                 val restore = overwrite(before)
-                Install(overwrite(bytes).onError { case error => rollback(error, restore) }, restore)
+                val publish = IO.fromPromise(IO(handle.stat())).flatMap { stat =>
+                  // Check the open inode, since another directory entry can
+                  // refer to it even if none of the named outputs do.
+                  if (stat.nlink != 1) IO.raiseError(new IOException(
+                    s"cannot overwrite a hard-linked package output: $target"
+                  ))
+                  else overwrite(bytes).onError { case error => rollback(error, restore) }
+                }
+                Install(publish, restore)
               }
             }
         }

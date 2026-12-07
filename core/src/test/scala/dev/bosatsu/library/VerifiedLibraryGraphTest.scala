@@ -252,6 +252,64 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     assertEquals(edgeRoutes(reordered), edgeRoutes(graph))
   }
 
+  test("duplicate declarations read one snapshot and each declaration must authenticate it") {
+    val common = fixtures.find(_._2.name == "common").get
+    val declaration = context(List(common)).libraries.head
+    val roots = NonEmptyList.one(declaration.name -> declaration.version)
+    def run(extraPins: List[String]): ErrorOr[VerifiedLibraryGraph[Path]] = {
+      val reads = mutable.Map.empty[String, Int]
+      val declarations = List.fill(8)(declaration) :+ declaration.copy(hashes = extraPins)
+      val result = VerifiedLibraryGraph.verifyDeclaredRoots(
+        countingPlatform(reads), roots, LibraryInspection.DependencyContext(declarations)
+      ).runA(state())
+      assertEquals(reads.values.toList, List(1))
+      result
+    }
+    assert(run(declaration.hashes).isRight)
+    assert(message(run(Nil)).contains("no expected hashes"))
+    assert(message(run(List("other:123"))).contains("no supported expected hashes"))
+    assert(message(run(List("sha256:" + "0" * 64))).contains("pin mismatch"))
+  }
+
+  test("preauthenticated roots at one path must agree on the snapshot") {
+    val original = fixtures.find(_._2.name == "common").get
+    val changed = replaceLibrary(original, original._2.copy(vcsIndent = "other commit"))
+    def snapshot(f: Fixture) = VerifiedLibrarySnapshot.verify(platform, path(f._1),
+      Name(f._2.name), Library.getVersion(f._2).get, f._4)
+      .runA(state(List(f._1 -> f._3))).toOption.get
+    val root = snapshot(original)
+    val counted = mutable.Map.empty[String, Int]
+    val same = VerifiedLibraryGraph.verifyRoots(countingPlatform(counted),
+      NonEmptyList.of(root, root), context(List(original))).runA(state())
+    assert(same.isRight)
+    assert(counted.isEmpty, counted)
+    val conflict = VerifiedLibraryGraph.verifyRoots(platform, NonEmptyList.of(root, snapshot(changed)),
+      context(Nil)).runA(state())
+    assert(message(conflict).contains("conflicting roots use"))
+  }
+
+  test("deep pinned library chains yield forward witnesses on demand") {
+    val version = Version(1, 0, 0)
+    val depth = 2048
+    val files = (0 until depth).reverseIterator.foldLeft(List.empty[Fixture]) { (children, i) =>
+      val name = s"lib$i"
+      val deps = children.headOption.toList.map { case (_, child, _, hashes) =>
+        proto.LibDependency(child.name, child.descriptor.map(_.withHashes(hashes)))
+      }
+      val lib = proto.Library(name = name, descriptor = Some(proto.LibDescriptor(
+        version = Some(version.toProto))), publicDependencies = deps)
+      val bytes = lib.toByteArray
+      (name, lib, bytes, pins(bytes)) :: children
+    }
+    val graph = verify(files.head, files.tail, state(files.map(f => f._1 -> f._3))).toOption.get
+    val names = files.map(_._2.name)
+    val last = Name(names.last) -> version
+    assertEquals(graph.decodeOrder.map(_._1.name), names.reverse)
+    assertEquals(graph.witnessPath(last).get.map(_._1.name), names)
+    val incoming = graph.dependencyEdges(Name(s"lib${depth - 2}") -> version).head
+    assertEquals(incoming.witnessPath.map(_._1.name), names)
+  }
+
   test("selected core identity and full digest are checked on private routes") {
     val left = fixtures.find(_._2.name == "left").get
     val shared = fixtures.find(fixture =>
