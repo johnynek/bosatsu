@@ -1240,6 +1240,27 @@ main = dep_value
       packages = List(ProtoConverter.packageToProto(client).get, ProtoConverter.packageToProto(provider).get),
       buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(sourceRequirements).get)
     )
+    def modified(records: List[PackageSignatures.MemberRequirements]) =
+      sourceBundle.withBuildRequirements(PackageSignatures.scopedRequirementsToProto(records).get)
+    val missingImport = sourceRequirements.map(_.copy(bindings = Nil))
+    val missingBundle = modified(missingImport)
+    assert(ProtoConverter.validateStandalonePackageBundles(List(missingBundle))
+      .failed.get.getMessage.contains("missing scoped import binding"))
+    assert(ProtoConverter.packagesFromProtoScoped(missingBundle,
+      checkedScopedBindings(missingImport, Nil), Map.empty).failed.get.getMessage.contains("missing member bindings"))
+    val backEdge = PackageSignatures.RequirementBinding(Scope.Member(providerName), clientName, Scope.Member(clientName))
+    val cycle = sourceRequirements.map { r =>
+      if (r.member == providerName) r.copy(bindings = List(backEdge)) else r
+    }
+    assert(ProtoConverter.packagesFromProtoScoped(modified(cycle), checkedScopedBindings(cycle, Nil), Map.empty)
+      .failed.get.getMessage.contains("circular source bindings"))
+    val predefBinding = PackageSignatures.RequirementBinding(
+      Scope.Member(providerName), PackageName.PredefName, Scope.Predef)
+    val withPredef = sourceRequirements.map { r =>
+      if (r.member == providerName) r.copy(bindings = List(predefBinding)) else r
+    }
+    assert(ProtoConverter.packagesFromProtoScoped(modified(withPredef),
+      checkedScopedBindings(withPredef, Nil), Map.empty).isSuccess)
     val sourceDecoded = ProtoConverter.packagesFromProtoScoped(
       sourceBundle,
       sourceChecked,

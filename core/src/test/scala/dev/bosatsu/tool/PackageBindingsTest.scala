@@ -477,6 +477,13 @@ class PackageBindingsTest extends munit.FunSuite {
       val error = check(List(binding)).swap.toOption.get.getMessage
       assert(error.contains(message), error)
     }
+    List(Json.JNull -> "expected scope identity object",
+      Json.JObject(List("kind" -> Json.JString("unknown"))) -> "unknown scope kind").foreach {
+      case (raw, message) =>
+        val binding = Json.JObject(List("referrer" -> raw, "provider" -> scopeJson(app),
+          "package" -> Json.JString("App")))
+        assert(check(List(binding)).swap.toOption.get.getMessage.contains(message))
+    }
     val predefEdge = dependencyJson(app, predef, Scope.Predef)
     val parsed = check(List(bindingJson(app, predef, Scope.Predef, None)), List(predefEdge)).toOption.get
     val checked = PackageBindings.validateAgainstInspection(parsed, apiIndex, parsed.dependencies,
@@ -540,6 +547,54 @@ class PackageBindingsTest extends munit.FunSuite {
       val error = indexError(packages)
       assert(error.contains(message), error)
     }
+  }
+
+  test("a source wrapper exposes only providers reachable through its public dependencies") {
+    import PackageBindings.{BindingKey, Scope, resolveMemberClosures, validateAgainstInspection}
+    val wrapperName = packageName("Wrapper")
+    val wrapper = Scope.Member(wrapperName)
+    val api = packageName("Api")
+    val first = Scope.Library(libOne)
+    val other = Scope.Library(libTwo)
+    val index = publicIndex(List((libOne, "Api", Nil), (libTwo, "Api", Nil)))
+    val imports = List(importJson(libOne, "one.sig"), importJson(libTwo, "two.sig"))
+    val deps = List(dependencyJson(app, "Wrapper", wrapper), dependencyJson(wrapper, "Api", first))
+    val exposures = Map(wrapperName -> Some(List(api)))
+    def resolve(provider: Scope, file: String, visible: Map[PackageName, Option[List[PackageName]]]) = {
+      val bindings = List(bindingJson(app, "Wrapper", wrapper, None),
+        bindingJson(wrapper, "Api", first, Some("one.sig")), bindingJson(app, "Api", provider, Some(file)))
+      val parsed = read(scopeMapJson(List("App", "Wrapper"), deps, imports, bindings), index,
+        List("one.sig", "two.sig")).toOption.get
+      validateAgainstInspection(parsed, index, parsed.dependencies, visible, Nil)
+    }
+    val checked = resolve(first, "one.sig", exposures).fold(fail(_), identity)
+    assertEquals(checked.bindings(BindingKey(app, api)).witnessPath, Vector(app, wrapper, first))
+    val hidden = resolve(first, "one.sig", Map(wrapperName -> Some(Nil))).swap.toOption.get
+    assert(hidden.contains("no public dependency path"), hidden)
+    val wrong = resolve(other, "two.sig", exposures).swap.toOption.get
+    assert(wrong.contains("but the public dependency path selects"), wrong)
+    val collision = resolveMemberClosures(List(packageName("App") -> List(wrapperName)), checked,
+      exposures, true, Set(api), Map.empty).swap.toOption.get
+    assert(collision.contains("also claims local package Api"), collision)
+  }
+
+  test("closed source cycles report a real caller-relative cycle") {
+    import PackageBindings.{Scope, indexFromPackages, resolveMemberClosures, validateAgainstInspection, validateDependencyCycles}
+    val a = packageName("A")
+    val b = packageName("B")
+    val sa = Scope.Member(a)
+    val sb = Scope.Member(b)
+    val index = indexFromPackages(Nil, Nil)
+    val raw = scopeMapJson(List("A", "B"), List(dependencyJson(sa, "B", sb),
+      dependencyJson(sb, "A", sa)), Nil, List(bindingJson(sa, "B", sb, None), bindingJson(sb, "A", sa, None)))
+    val parsed = read(raw, index, Nil).toOption.get
+    val exposed = Map(a -> Some(Nil), b -> Some(Nil))
+    val checked = validateAgainstInspection(parsed, index, parsed.dependencies, exposed, Nil).fold(fail(_), identity)
+    val requirements = List(a -> List(b), b -> List(a))
+    val closures = resolveMemberClosures(requirements, checked, exposed, true, Set(a, b), Map.empty)
+      .fold(fail(_), identity)
+    val error = validateDependencyCycles(requirements, checked, closures).swap.toOption.get
+    assertEquals(error, "circular package dependency: member A:A -> member B:B -> member A:A")
   }
 
   test("overlapping public index files coalesce agreeing owners and reject conflicting records") {
