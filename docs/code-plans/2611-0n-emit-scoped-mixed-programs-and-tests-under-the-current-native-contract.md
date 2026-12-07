@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `2`
-- Completed steps: `9`
+- Pending steps: `1`
+- Completed steps: `10`
 - Total steps: `11`
 
 ## Summary
@@ -320,7 +320,7 @@ Continuation of `step_5_mixed_command_contract` in the mixed emission command fa
 
 Added a FileCommandRunner regression that compiles two bundle members against pinned `shared` 1.0.0 and 2.0.0 releases, confirms both member-specific tests emit while a test from another declared bundle stays excluded, and checks identical output bytes after reversing manifest, scope-map, and dependency-record order. Verified all 38 tests in `sbt "cli/testOnly dev.bosatsu.EmitCCommandTest"` passed; `git diff --check` passed.
 
-10. [ ] `step_5_mixed_imported_scope_remaining` Finish imported-scope command regressions
+10. [x] `step_5_mixed_imported_scope_remaining` Finish imported-scope command regressions
 
 Continuation of `step_5_mixed_imported_scope_contract` in the mixed emission command family. The parent step now covers test emission from two members pinned to incompatible `shared` releases, selected-bundle-only test discovery, and byte stability under reversed manifest, scope-map, and dependency-record ordering. Complete the remaining imported-scope command regressions in `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala`: exercise imported bindings through the program selector and private test roots; invalid test ordering; incompatible member-specific `Main` and `ProgTest` layouts; missing test-mode native bindings; stale scoped requirements; Int64 and reserved-package rejection through both selectors; output aliases to imported library artifacts and signature inputs; and native-provider ordering with stable C/header bytes. Use pinned fixtures and real serialized bundles through `FileCommandRunner` and the existing `LocalRuntime`, ClangGen, and staged-output paths. For failures, verify previous C/header outputs remain intact and a corrected request succeeds on the same runner. This closes the remaining command-level criteria from issue #2611; native executable and transport qualification remains in `step_6`.
 
@@ -339,6 +339,10 @@ Continuation of `step_5_mixed_imported_scope_contract` in the mixed emission com
 
 - Through both emit selectors, cover imported member bindings, invalid test ordering, incompatible Main/ProgTest layouts, missing test-mode native externals, stale scoped requirements, invalid Int64, and reserved-package rejection.
 - Reject aliases to imported library artifacts and interface-signature inputs; compare generated C and header bytes across equivalent native-provider orderings; verify preserved outputs and retry success.
+
+#### Completion Notes
+
+Extended `EmitCCommandTest` with imported-scope program roots and private tests across incompatible releases, invalid test ordering, incompatible Main and ProgTest layouts, missing native bindings, stale imported interface requirements, Int64 and reserved-package rejection through both selectors, and aliases to imported artifacts and signatures. Verified stable C and header bytes across native-provider ordering changes; failure cases preserve outputs and recover through the same FileCommandRunner. `sbt "cli/testOnly dev.bosatsu.EmitCCommandTest"` and `git diff --check` passed.
 
 11. [ ] `step_6` Qualify pinned mixed executables and transport parity
 
