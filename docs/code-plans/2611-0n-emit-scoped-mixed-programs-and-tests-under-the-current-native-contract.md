@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `3`
-- Completed steps: `5`
+- Pending steps: `2`
+- Completed steps: `6`
 - Total steps: `8`
 
 ## Summary
@@ -210,7 +210,7 @@ The new identity fields and resolver behavior are authorized by the issue's sent
 
 Added version-2 `native_providers` records keyed by scoped package owner, validated header basenames and optional C identifiers, and checked each distinct implementation file against its SHA-256 pin before exposing identity-bearing providers in `CheckedMixed`. Provider files now enter the declared-input inventory used for output-alias checks. Documented the schema and added parsing, pin-verification, and failure tests. The focused JVM suites and `coreJS/Test/compile` passed with `sbt "coreJVM/testOnly dev.bosatsu.LocalRuntimeScopeTest; coreJVM/testOnly dev.bosatsu.codegen.clang.ClangGenLibraryDepsTest; cli/testOnly dev.bosatsu.EmitCCommandTest; coreJS/Test/compile"`.
 
-6. [ ] `step_4_scoped_native_resolver` Resolve scoped native bindings by identity and ABI
+6. [x] `step_4_scoped_native_resolver` Resolve scoped native bindings by identity and ABI
 
 Continuation of parent step `step_4` in the scoped native binding identity and ABI family. The parent now parses native provider records and verifies their implementation bytes into `LocalRuntime.CheckedMixed.nativeProviders`. Complete the remaining behavior by extending the existing `ClangGen.ExternalResolver` and its caller to resolve each external by its `PackageOwner` scope and symbol, using only verified provider identities and scoped declaration facts. Use an explicit `c_symbol` mapping when present and the existing C symbol name otherwise. Sharing a C symbol requires the same verified implementation identity and compatible function arity, types, and relevant resolved type/layout definitions; distinct identities require distinct symbols even when signatures match. Reject conflicting or inseparable mappings before file emission, without invoking a linker. Validate providers against the actual scoped external declarations, aggregate header declarations by header and C symbol with compatible deduplication, and reject contradictory contributions instead of overwriting them. Preserve ClangGen naming and include conventions, first-class external function handling, and the existing behavior where reachable unresolved calls fail after optimization while removed calls need no provider. Keep Predef on its existing runtime contract and qualify selected standard runtime providers using the component origin established by step 2. A pinned fixture establishes identity for those bytes, not arbitrary provider semantics.
 
@@ -233,6 +233,10 @@ This continuation is authorized by the issue sentences “Native external bindin
 - Verify shared implementation bytes and compatible declarations can use one C symbol, while distinct bytes with equal signatures require separate symbols and reject a shared symbol before output.
 - Reject incompatible ABI or resolved layouts for a shared symbol and reject a provider mapping without a matching external declaration in its actual scope.
 - Retain regressions for reachable unresolved calls, dead external elimination, first-class external references, standard runtime naming, and Int64 intrinsic lowering.
+
+#### Completion Notes
+
+Extended the existing ClangGen external resolver with scoped native bindings keyed by namespace, package, and symbol. It checks provider mappings against scoped declarations, rejects C symbol reuse across different verified SHA-256 identities or incompatible types and resolved type owners, preserves default naming and Predef resolution, and deduplicates compatible header declarations. `ExternalNamespaceTest`, `coreJS/Test/compile`, and `git diff --check` passed.
 
 7. [ ] `step_5_connect_mixed_emit` Connect both emit-c modes to checked mixed runtimes
 
