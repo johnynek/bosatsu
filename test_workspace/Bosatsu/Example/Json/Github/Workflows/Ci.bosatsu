@@ -3,11 +3,13 @@ package Bosatsu/Example/Json/Github/Workflows/Ci
 from Bosatsu/Json import Set
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
+  action_check_typed_ast,
   action_codecov,
   action_setup_python,
   cat_lines,
   checkout_v2_fetch_depth_0_step,
   checkout_v2_step,
+  checkout_v4_step,
   codecov_token_secret,
   Step,
   FetchJavaWith,
@@ -54,6 +56,16 @@ emit_c_suite_step = Step {
   name: Set("link and run tests emitted from compiled package bundles"),
   run: Set('python3 scripts/test_emit_c.py --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'),
 }
+
+struct WorkflowJobsTypedAstCompatibilityPermissions(contents: String)
+
+struct WorkflowJobsTypedAstCompatibility(
+  name: String,
+  `runs-on`: String,
+  `timeout-minutes`: Int,
+  permissions: WorkflowJobsTypedAstCompatibilityPermissions,
+  steps: List[Step[FetchJavaWith]],
+)
 
 struct WorkflowJobsTest(
   `runs-on`: String,
@@ -120,6 +132,7 @@ struct WorkflowJobsLibPublishDryRun(
 )
 
 struct WorkflowJobs(
+  typedAstCompatibility: WorkflowJobsTypedAstCompatibility,
   test: WorkflowJobsTest,
   treeSitter: WorkflowJobsTestJS,
   proofChecks: WorkflowJobsNeedsRunStepsTimeout,
@@ -196,6 +209,19 @@ run_bosatsu_node_tests_step =
 workflow =
   Workflow(
     WorkflowJobs(
+      WorkflowJobsTypedAstCompatibility(
+        "TypedAst protobuf compatibility",
+        runner_ubuntu_latest,
+        5,
+        WorkflowJobsTypedAstCompatibilityPermissions("read"),
+        [
+          Step {
+            with: Set(FetchJavaWith { `persist-credentials`: Set(False) }),
+            ..checkout_v4_step,
+          },
+          Step { uses: Set(action_check_typed_ast) },
+        ],
+      ),
       WorkflowJobsTest(
         runner_ubuntu_latest,
         [

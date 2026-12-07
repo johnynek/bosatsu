@@ -5,6 +5,7 @@ from Bosatsu/Json import Optional, Missing, Set
 export (
   action_cache,
   action_cache_v4,
+  action_check_typed_ast,
   action_codecov,
   action_checkout_v2,
   action_checkout_v4,
@@ -122,6 +123,7 @@ struct JavaWith(distribution: String, `java-version`: String)
 
 struct FetchJavaWith(
   `fetch-depth`: Optional[Int] = Missing,
+  `persist-credentials`: Optional[Bool] = Missing,
   distribution: Optional[String] = Missing,
   `java-version`: Optional[String] = Missing,
   `python-version`: Optional[String] = Missing,
@@ -146,6 +148,7 @@ action_checkout_v2 = "actions/checkout@v2.1.0"
 action_checkout_v4 = "actions/checkout@v4"
 action_cache = "coursier/cache-action@v6"
 action_cache_v4 = "actions/cache@v4"
+action_check_typed_ast = "./.github/actions/check-typed-ast"
 action_codecov = "codecov/codecov-action@v5"
 action_setup_java = "actions/setup-java@v5"
 action_setup_sbt = "sbt/setup-sbt@v1"

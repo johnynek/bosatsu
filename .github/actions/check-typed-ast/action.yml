@@ -1,0 +1,32 @@
+name: Check TypedAst protobuf compatibility
+description: Compare TypedAst.proto with the schema published in the latest Bosatsu release.
+
+runs:
+  using: composite
+  steps:
+    - name: Compare with the published schema
+      shell: bash
+      run: |
+        set -euo pipefail
+        baseline_dir="$(mktemp -d)"
+        trap 'rm -rf "$baseline_dir"' EXIT
+
+        # Match the schema's path relative to the protobuf root for Buf's FILE checks.
+        released_proto="$baseline_dir/bosatsu/TypedAst.proto"
+        mkdir -p "$(dirname "$released_proto")"
+        curl --fail --silent --show-error --location --retry 3 --max-time 30 \
+          --output "$released_proto" \
+          https://github.com/johnynek/bosatsu/releases/latest/download/TypedAst.proto
+        if [[ ! -s "$released_proto" ]]; then
+          echo "The latest Bosatsu release has an empty TypedAst.proto asset." >&2
+          exit 1
+        fi
+
+        npx --yes --package=@bufbuild/buf@1.76.0 -- buf breaking . \
+          --against "$baseline_dir" \
+          --config '{
+            "version": "v2",
+            "modules": [{"path": "proto/src/main/protobuf"}],
+            "breaking": {"use": ["FILE"]}
+          }' \
+          --error-format github-actions

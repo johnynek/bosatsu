@@ -259,6 +259,10 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
+    # Keep the compatibility check and publication serialized across release tags.
+    concurrency:
+      group: bosatsu-release-publish
+      queue: max
     needs:
       - prepare
       - build_cli
@@ -269,6 +273,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check TypedAst protobuf compatibility
+        uses: ./.github/actions/check-typed-ast
       - name: Cache sbt directories
         uses: actions/cache@v4
         with:
