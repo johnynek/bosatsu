@@ -122,7 +122,8 @@ class CompilerApiScopedTest extends munit.FunSuite with ParTest {
     LibraryInspection.ImportedInputs(
       None,
       PackageBindings.indexFromPackages(Nil, identities = Nil),
-      SortedMap.empty[LibraryIdentity, proto.Interfaces]
+      SortedMap.empty[LibraryIdentity, proto.Interfaces],
+      SortedMap.empty(using libraryIdentityOrdering)
     )
 
   private def sourceBinding(
