@@ -8,8 +8,8 @@
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
 - Pending steps: `5`
-- Completed steps: `1`
-- Total steps: `6`
+- Completed steps: `2`
+- Total steps: `7`
 
 ## Summary
 
@@ -72,7 +72,7 @@ This persisted field is authorized by the issue's sentence, “For selected stan
 
 Added optional SHA-256 source-origin records to implementation bundles, hashing the same Bytes snapshot used for parsing and carrying origins through both legacy and scoped compilation into package output. Records serialize in package order; the checked reader accepts absent historical origins and rejects duplicate, malformed, and nonmember records. Core and CLI test compilation passed; ProtoConverterTest, CompilerApiScopedTest, and CompilePackagesCommandTest passed, including source-order stability and private-body edits that preserve signatures.
 
-2. [ ] `step_2` Load authenticated mixed runtimes with checked member contexts
+2. [x] `step_2` Load authenticated mixed runtimes with checked member contexts
 
 Extend LocalRuntimeManifest and LocalRuntime with a versioned mixed form and an immutable checked runtime representation. Keep the version-1 local reader and behavior intact. Define schema_version 2 with kind mixed, the existing packages list, one scope-map association per context-bearing bundle, each association's declared direct-interface paths, a dependency-context path, a toolchain-manifest path, and scoped external declarations. Include optional requested component qualification inputs and explicit package selections for matched-source qualification. Reject unknown fields, duplicate associations and associations for absent bundles. Document these fields and a complete example in docs/design/hermetic-bazel-rules.md as they are implemented. Keep the checked mixed loader internal until step_5 connects it to the command.
 
@@ -105,7 +105,42 @@ Every library, including root, private and transitive nodes, must pass the exist
 - Reuse ReservedNamespaceTest and Int64IntrinsicsTest fixtures through mixed loading: reject non-core Bosatsu/ packages at root and private/transitive positions and invalid Int64 implementations/interfaces; preserve qualified loose-source success.
 - Cover incompatible selected core, coalesced identical core references, absent/mismatched source origins, component substitutions and version-1 local-only regressions.
 
-3. [ ] `step_3` Preserve mixed identities through the existing lowering backend
+#### Completion Notes
+
+Added strict schema-version-2 mixed-manifest parsing to the existing LocalRuntimeManifest reader while preserving version-1 local manifests. The v2 model retains bundle-to-scope-map and direct-interface paths, dependency-context and toolchain-manifest paths, scoped external owners, optional component selections, and matched-source package selections. It rejects unknown fields, duplicate or absent-bundle associations, duplicate scoped symbols or package selections, and conflicting qualification inputs. LocalRuntime.load rejects v2 rather than flattening it through the legacy decoder. Documented the schema and example in docs/design/hermetic-bazel-rules.md. Verified `sbt "coreJVM/Test/compile"`, `sbt "coreJVM/testOnly dev.bosatsu.LocalRuntimeScopeTest; coreJS/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, and `git diff --check`.
+
+3. [ ] `step_2_checked_mixed_runtime` Authenticate mixed runtime graphs and decode members in checked contexts
+
+Continue parent step `step_2` in the mixed-runtime loader family. The parent delivered the version-2 manifest model and strict reader; `LocalRuntime.load` currently rejects version 2 so it cannot pass through the version-1 flat decoder. Complete the checked mixed loader in `core/src/main/scala/dev/bosatsu/tool/LocalRuntime.scala`, changing `LibraryInspection` only where needed to reuse its existing verified-input boundary across multiple bundle scope maps.
+
+Read every declared bundle, inventory unique loose package names before decoding, and retain exact bundle membership. Require one association for every context-bearing bundle and reject associations for bundles that do not carry scoped requirements. Read each scope map with `PackageBindings.read` and its declared direct-interface paths; read the dependency context and toolchain manifest from their declared paths. Authenticate the union of imported roots once through `VerifiedLibraryGraph.verifyDeclaredRoots`, validate selected-core references with `ToolchainManifest.validateCoreReferences`, decode the authenticated graph with `DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries`, and use the existing authenticated signature and public-index comparisons. Retain resolution-only graph nodes.
+
+Decode local dependencies in dependency order. For each context-bearing bundle, check the recorded bindings against its encoded imports and typed exposure facts. Assemble owner interfaces from authenticated libraries and the actual unique loose providers, then decode with `ProtoConverter.packagesFromProtoScoped`. A local-signature owner must match the declared signature and its uniquely owned loose implementation before rebinding. Preserve each member's checked context. Keep the existing legacy decode and requirement checks for unscoped local bundles; do not infer providers for them.
+
+For matched-source selections, compare the selected bundle member's `ProtoConverter.sourceOriginsFromProto` record to the declared source bytes and the selected `ToolchainManifest.coreSources` entry. Reuse ToolchainManifest's existing component and source checks rather than adding another verifier. Carry the qualified origin with its owning implementation; missing qualification must not imply standard implementation identity. Every imported library root, private node, and transitive node must retain reserved-package validation, every typed member/interface must retain decoded Int64 validation, and the checked runtime must establish one effective compiler Predef. Return an immutable internal runtime containing scoped implementations, complete resolution information, bundle membership, origins, and declared inputs. Keep it internal until step_5 connects it to emit-c.
+
+#### Invariants
+
+- Mixed decoding requires an authenticated graph and checked bindings; projection files and owner claims alone cannot bypass these inputs.
+- A member's visible closure has at most one release per library name; separate private closures and separately bound members remain valid.
+- Recorded owners and canonical interface/layout requirements are checked before rebinding to implementations.
+- Loose package names remain unique, every library retains reserved-package checks, typed members retain decoded Int64 validation, and there is one effective compiler Predef.
+- Version-1 local manifests retain their supported inputs and rejection behavior.
+
+#### Property Tests
+
+- Extend LocalRuntimeScopeTest with permutations of bundle, root, dependency-context, and scope-map order; valid graphs retain identical ownership and deterministic results.
+- Generate bounded member/provider graphs: independent private selections succeed, while a second visible release or removed required closure edge fails.
+- For a fixed checked graph, private implementation edits preserving public interfaces remain valid; changing a selected owner or required layout invalidates the old bundle.
+
+#### Assertion Tests
+
+- Cover incompatible Shared/Api releases, separately bound members in one bundle, and a separately compiled local signature whose provider has private library dependencies.
+- Reject missing or ambiguous implementations, byte-identical-signature provider switches, omitted or excess scoped bindings, stale exposure requirements, cycles, and unauthenticated repeated edges.
+- Reuse reserved-namespace and Int64 fixtures through mixed loading: reject non-core Bosatsu/ packages at root and private/transitive positions and invalid Int64 implementations/interfaces; preserve loose matched-source success.
+- Cover incompatible selected core, coalesced identical core references, absent or mismatched source origins, component substitutions, and version-1 local-only regressions.
+
+4. [ ] `step_3` Preserve mixed identities through the existing lowering backend
 
 Add a CompilationSource instance for the checked runtime from step_2. Use an ordered scope-key ADT distinguishing the loose root dispatcher, loose member contexts, authenticated library name/version contexts and compiler Predef. Define Order and Show explicitly. The loose root dispatches a unique local package name to that member's context; it is not a fallback implementation scope.
 
@@ -135,7 +170,7 @@ Implement CompilationNamespace root discovery, exported values, main values and 
 - Verify both incompatible Shared/Api implementations survive when reachable and unused implementations disappear.
 - Reject a missing scoped dependency before rendering and retain existing package-map/library backend tests, including Int64 literal folding.
 
-4. [ ] `step_4` Resolve native externals by verified implementation and ABI
+5. [ ] `step_4` Resolve native externals by verified implementation and ABI
 
 Extend the existing ClangGen.ExternalResolver integration with checked scoped native bindings. For the version-2 manifest, identify each binding by owning member/library scope, Bosatsu package and external name. Each provider record names a declared native implementation file with SHA-256, a header basename and symbol mappings. Permit the existing standard C name as the default; allow an explicit valid C identifier when implementations require separation. Parse these records with the existing manifest helpers and validate actual bytes with the shared digest utilities. Implicit Predef remains tied to its existing runtime contract; selected standard runtime providers use the component-qualified origin from step_2.
 
@@ -163,7 +198,7 @@ The new identity fields and resolver behavior are authorized by the issue's sent
 - Reject changed native bytes at a reused path, incorrect pins, missing provider files, invalid C identifiers, undeclared Bosatsu externals and incompatible ABI sharing.
 - Retain standard unversioned external naming, dead-external elimination, first-class external references and Int64 intrinsic regressions.
 
-5. [ ] `step_5` Connect both emit-c modes to checked mixed runtimes
+6. [ ] `step_5` Connect both emit-c modes to checked mixed runtimes
 
 Update EmitCCommand to select the version-1 local or version-2 mixed checked loader and render through their CompilationSource namespace. Remove temporary compatibility adapters introduced while building the mixed loader. Keep the existing mutually exclusive --test-packages and --main-packages/--main-package Opts structure and exact selected-bundle membership checks.
 
@@ -193,7 +228,7 @@ Add command-level tests in EmitCCommandTest for the entire mixed entry path. The
 - Extend alias cases to library, scope-map, signature, native implementation and qualification inputs; cover a later header publication failure preserving the C/header siblings.
 - Exercise invalid Int64 packages/interfaces and root/private/transitive reserved-package rejection through both mixed emission modes, retaining the loose-source literal-folding success.
 
-6. [ ] `step_6` Qualify pinned mixed executables and transport parity
+7. [ ] `step_6` Qualify pinned mixed executables and transport parity
 
 Extend scripts/test_emit_c.py and the existing serialized fixture preparation under test_workspace/inspect_library. Commit any new serialized libraries, source/native fixture files and their regeneration/pinning instructions in that directory; these fixtures remain in the PR and are consumed by the native and worker harnesses. Reuse ClangGenLibraryDepsTest's incompatible Shared/Api signatures and the prerequisite scope-map fixtures rather than introducing another graph format.
 

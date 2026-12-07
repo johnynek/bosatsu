@@ -861,7 +861,66 @@ bosatsu tool emit-c --runtime-manifest gen/runtime.json \
 - **Program main.** The package named by `--main-package` must belong to the bundle named by `--main-packages`; a valid main found only in a dependency is rejected. In that package, selection follows the existing `CompilationNamespace.mainValues` behavior and chooses the last binding whose type is `Bosatsu/Prog::Main`. Before rendering the native runner, emission checks the supplied `Bosatsu/Prog` definitions for the one-field `Main` wrapper, its `List[String] -> forall err. Prog[err, Int]` callback, and the external, opaque two-parameter `Prog` representation required by `c_runtime/bosatsu_ext_Bosatsu_l_Prog.c`.
 - **Native bindings.** For both modes, a provider lists the Bosatsu package and external binding names it supplies under the existing C naming and calling convention. The compiler checks that each symbol has an external declaration in the actual bundle. A reference which still needs an external C symbol after tree shaking and optimization requires a binding. Predef uses the runtime paired with the jar. Other packages, including a source-built `Bosatsu/Prog`, declare the symbols they supply. The `Bosatsu/` namespace is reserved for the compiler and the core library, and the compiler gives some of its bindings built-in meaning by name. Matchless lowering and C generation always apply the `Bosatsu/Num/Int64` intrinsics: `eq_Int64` and `cmp_Int64` become the builtin compare, and `int_to_Int64` and `int_low_bits_to_Int64` applied to a literal become constants. Those calls never reach a native binding, but other uses of the same externals do. So a provider that binds `Bosatsu/Num/Int64` symbols must keep the core runtime's representation and semantics. Every `Bosatsu/Num/Int64` entering a compilation, whether type-checked from source or decoded from a bundle, must declare `external type Int64` and give each intrinsic it defines the core library's external declaration and type. Compilation and emission reject one that does not. They check these declarations, not the native code behind them. Library builds go further and reject every `Bosatsu/` package outside the core library. The release compatibility and core-source identity checks belong to toolchain qualification.
 - **Headers and link inputs.** Repeat `--extern-header-out` to generate particular declaration headers. Their basenames must match the C backend’s package header names. The C and header destinations must name distinct files on the action filesystem, including when symlinks or case folding give two paths the same destination. They must also be distinct from the runtime inputs. A provider can supply its own matching header. The emitter reads the symbol list. Both modes return C and requested headers through the existing staged publication transaction, preserving previous outputs if publication fails. Bazel passes the corresponding headers, C objects, runtime, GC and libuv to its target compile and link actions. A manifest declaration by itself supplies no native implementation. The emitter invokes no host C compiler and installs no runtime.
-- **Action keys.** Declare the runtime manifest, compiler and every listed implementation bundle as C emission inputs. Sort the manifest contents in the producing rule. Equivalent bundle enumeration orders generate identical C. An implementation-only edit can change C with a byte-identical group signature. Host compiler flags, installation paths and archive locations belong to the native compile/link actions. A sandboxed Bazel fixture ran zero actions on a no-op. A helper body edit reran its package compile and C emission while the consuming test group hit its compile cache. A private test edit reran the test group compile and C emission. Local emission accepts only the local scope schema. Steps 0l–0n add verified imported scopes and caller-relative binding resolution.
+- **Action keys.** Declare the runtime manifest, compiler and every listed implementation bundle as C emission inputs. Sort the manifest contents in the producing rule. Equivalent bundle enumeration orders generate identical C. An implementation-only edit can change C with a byte-identical group signature. Host compiler flags, installation paths and archive locations belong to the native compile/link actions. A sandboxed Bazel fixture ran zero actions on a no-op. A helper body edit reran its package compile and C emission while the consuming test group hit its compile cache. A private test edit reran the test group compile and C emission. Local emission accepts the version-1 local schema and the version-2 mixed schema below.
+
+### Mixed runtime manifest (version 2)
+
+The mixed form extends the existing runtime-manifest reader. It lists the loose
+implementation bundles and associates each bundle with its own scope map and
+the direct-interface files named by that map. The dependency context and
+toolchain manifest are declared inputs; their paths never trigger discovery or
+fetching. Context-bearing bundles have exactly one association, and every
+association names a bundle in `packages`.
+
+```json
+{
+  "schema_version": 2,
+  "kind": "mixed",
+  "packages": ["gen/main.bosatsu_package", "gen/prog.bosatsu_package"],
+  "scope_maps": [
+    {
+      "bundle": "gen/main.bosatsu_package",
+      "scope_map": "gen/main.scope-map.json",
+      "direct_interfaces": ["gen/api.bosatsig"]
+    },
+    {
+      "bundle": "gen/prog.bosatsu_package",
+      "scope_map": "gen/prog.scope-map.json",
+      "direct_interfaces": []
+    }
+  ],
+  "dependency_context": "gen/dependencies.json",
+  "toolchain_manifest": "gen/toolchain.json",
+  "externals": [
+    {
+      "scope": {"kind": "member", "package": "Bosatsu/Prog"},
+      "package": "Bosatsu/Prog",
+      "symbols": ["run_main"]
+    }
+  ],
+  "matched_sources": [
+    {
+      "bundle": "gen/prog.bosatsu_package",
+      "package": "Bosatsu/Prog",
+      "source": "test_workspace/Prog.bosatsu"
+    }
+  ],
+  "runtime_archive": "c_runtime/libbosatsu.a",
+  "advertised_runtime_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+}
+```
+
+Each scoped external names the implementation owner scope, package, and
+declared external symbols. `core_library` optionally selects a pinned binary
+core library. `matched_sources` instead selects exact package/source pairs
+from loose bundles; those source bytes are checked against the recorded bundle
+origin and the selected toolchain manifest's `core_sources` entry. The two core
+qualification modes are mutually exclusive. `runtime_archive` optionally
+selects the declared C runtime bytes, and `advertised_runtime_hash` is valid
+only with that selection. These component selections are optional for
+compiler-only emission. Unknown fields and duplicate scope-map associations
+are errors. The version-1 local schema remains available without library
+files.
 
 The native integration fixture compiles `Bosatsu/Prog`, `Demo/Types`, `Demo/Api` and `Demo/Main` in separate compiler invocations, with Api exposing Types and Main depending on Api. It gives local emission only the implementation bundles and manifest in a fresh directory with an empty PATH, then compiles and links the emitted program separately with the CI runtime and verifies exit 7. It also retains the private plain `Test` and `ProgTest` cases, passing and failing assertions, and a dependency group with a deliberately failing suite that must not run. [Native fixture](../../scripts/test_emit_c.py) · [CLI tests](../../cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala)
 

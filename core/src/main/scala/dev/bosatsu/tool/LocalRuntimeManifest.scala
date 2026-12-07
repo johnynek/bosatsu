@@ -1,19 +1,54 @@
 package dev.bosatsu.tool
 
 import cats.data.NonEmptyList
-import cats.Order
 import cats.syntax.all._
 import dev.bosatsu.{Identifier, Json, PackageName, PlatformIO}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 private[bosatsu] final case class LocalRuntimeManifest[P](
     packages: NonEmptyList[P],
-    externals: SortedMap[PackageName, SortedSet[Identifier.Bindable]]
+    externals: SortedMap[PackageName, SortedSet[Identifier.Bindable]],
+    mixed: Option[LocalRuntimeManifest.Mixed[P]]
 )
 
 private[bosatsu] object LocalRuntimeManifest {
+  final case class ScopeMapInput[P](bundle: P, scopeMap: P, directInterfaces: List[P])
+  final case class MatchedSource[P](bundle: P, packageName: PackageName, source: P)
+  final case class Mixed[P](
+      scopeMaps: SortedMap[P, ScopeMapInput[P]],
+      dependencyContext: P,
+      toolchainManifest: P,
+      externals: SortedMap[PackageBindings.PackageOwner, SortedSet[Identifier.Bindable]],
+      coreLibrary: Option[P],
+      matchedSources: List[MatchedSource[P]],
+      runtimeArchive: Option[P],
+      advertisedRuntimeHash: Option[String]
+  )
+
   private final case class Binding(pack: PackageName, symbols: List[Identifier.Bindable])
-  private final case class Manifest(packages: NonEmptyList[String], bindings: List[Binding])
+  private final case class RawScopeMap(bundle: String, scopeMap: String, directInterfaces: List[String])
+  private final case class RawExternal(
+      scope: PackageBindings.Scope,
+      pack: PackageName,
+      symbols: List[Identifier.Bindable]
+  )
+  private final case class RawMatchedSource(bundle: String, pack: PackageName, source: String)
+
+  private sealed trait RawManifest
+  private object RawManifest {
+    final case class Local(packages: NonEmptyList[String], bindings: List[Binding]) extends RawManifest
+    final case class Mixed(
+        packages: NonEmptyList[String],
+        scopeMaps: List[RawScopeMap],
+        dependencyContext: String,
+        toolchainManifest: String,
+        externals: List[RawExternal],
+        coreLibrary: Option[String],
+        matchedSources: List[RawMatchedSource],
+        runtimeArchive: Option[String],
+        advertisedRuntimeHash: Option[String]
+    ) extends RawManifest
+  }
 
   private given Json.Reader[Identifier.Bindable] =
     Json.Reader.fromParser("Bosatsu binding name", Identifier.bindableParser)
@@ -28,42 +63,216 @@ private[bosatsu] object LocalRuntimeManifest {
     } yield Binding(pack, symbols)
   }
 
-  private val reader = BuildManifest.obj("local runtime manifest") { from =>
+  private given Json.Reader[RawScopeMap] = BuildManifest.obj("bundle scope map") { from =>
     for {
-      _ <- BuildManifest.version1(from)
+      _ <- BuildManifest.onlyFields(from, "bundle scope map", Set("bundle", "scope_map", "direct_interfaces"))
+      bundle <- from.field[String]("bundle")(using BuildManifest.nonEmpty)
+      scopeMap <- from.field[String]("scope_map")(using BuildManifest.nonEmpty)
+      directInterfaces <- from.field[List[String]]("direct_interfaces")(
+        using Json.Reader.listReader(using BuildManifest.nonEmpty)
+      )
+    } yield RawScopeMap(bundle, scopeMap, directInterfaces)
+  }
+
+  private given Json.Reader[RawExternal] = BuildManifest.obj("scoped native binding provider") { from =>
+    for {
+      _ <- BuildManifest.onlyFields(from, "scoped native binding", Set("scope", "package", "symbols"))
+      scope <- from.field[PackageBindings.Scope]("scope")(using PackageBindings.scopeJsonReader)
+      pack <- from.field[PackageName]("package")
+      symbols <- from.field[List[Identifier.Bindable]]("symbols")
+      _ <- Either.cond(symbols.nonEmpty, (),
+        ("expected at least one external symbol", from.j, from.path.key("symbols")))
+    } yield RawExternal(scope, pack, symbols)
+  }
+
+  private given Json.Reader[RawMatchedSource] = BuildManifest.obj("matched core source") { from =>
+    for {
+      _ <- BuildManifest.onlyFields(from, "matched core source", Set("bundle", "package", "source"))
+      bundle <- from.field[String]("bundle")(using BuildManifest.nonEmpty)
+      pack <- from.field[PackageName]("package")
+      source <- from.field[String]("source")(using BuildManifest.nonEmpty)
+    } yield RawMatchedSource(bundle, pack, source)
+  }
+
+  private def readPackages(from: Json.Reader.FromObj): BuildManifest.Result[NonEmptyList[String]] =
+    for {
+      files <- from.field[List[String]]("packages")(
+        using Json.Reader.listReader(using BuildManifest.nonEmpty)
+      )
+      packages <- NonEmptyList.fromList(files).toRight(
+        ("expected at least one implementation bundle", from.j, from.path.key("packages")))
+    } yield packages
+
+  private def readLocal(from: Json.Reader.FromObj): BuildManifest.Result[RawManifest] =
+    for {
       kind <- from.field[String]("kind")
       _ <- Either.cond(kind == "local", (),
         (s"unsupported runtime scope '$kind'", from.j, from.path.key("kind")))
-      // Do not silently flatten an imported scope or ignore its bindings.
+      _ <- BuildManifest.onlyFields(
+        from, "local runtime", Set("schema_version", "kind", "packages", "externals")
+      )
+      packages <- readPackages(from)
+      bindings <- from.field[List[Binding]]("externals")
+    } yield RawManifest.Local(packages, bindings)
+
+  private def readMixed(from: Json.Reader.FromObj): BuildManifest.Result[RawManifest] =
+    for {
+      kind <- from.field[String]("kind")
+      _ <- Either.cond(kind == "mixed", (),
+        (s"unsupported runtime scope '$kind' for schema version 2", from.j, from.path.key("kind")))
       _ <- BuildManifest.onlyFields(
         from,
-        "local runtime",
-        Set("schema_version", "kind", "packages", "externals")
+        "mixed runtime",
+        Set(
+          "schema_version", "kind", "packages", "scope_maps", "dependency_context",
+          "toolchain_manifest", "externals", "core_library", "matched_sources",
+          "runtime_archive", "advertised_runtime_hash"
+        )
       )
-      files <- from.field[List[String]]("packages")(using Json.Reader.listReader(using BuildManifest.nonEmpty))
-      packages <- NonEmptyList.fromList(files).toRight(
-        ("expected at least one implementation bundle", from.j, from.path.key("packages")))
-      bindings <- from.field[List[Binding]]("externals")
-    } yield Manifest(packages, bindings)
+      packages <- readPackages(from)
+      scopeMaps <- from.field[List[RawScopeMap]]("scope_maps")
+      _ <- Either.cond(scopeMaps.nonEmpty, (),
+        ("expected at least one bundle scope map", from.j, from.path.key("scope_maps")))
+      dependencyContext <- from.field[String]("dependency_context")(using BuildManifest.nonEmpty)
+      toolchainManifest <- from.field[String]("toolchain_manifest")(using BuildManifest.nonEmpty)
+      externals <- from.field[List[RawExternal]]("externals")
+      coreLibrary <- from.optional[String]("core_library")(using BuildManifest.nonEmpty)
+      matchedSources <- from.optional[List[RawMatchedSource]]("matched_sources")(
+        using Json.Reader.listReader(using summon[Json.Reader[RawMatchedSource]])
+      ).map(_.getOrElse(Nil))
+      runtimeArchive <- from.optional[String]("runtime_archive")(using BuildManifest.nonEmpty)
+      advertisedRuntimeHash <- from.optional[String]("advertised_runtime_hash")(using BuildManifest.nonEmpty)
+    } yield RawManifest.Mixed(
+      packages, scopeMaps, dependencyContext, toolchainManifest, externals,
+      coreLibrary, matchedSources, runtimeArchive, advertisedRuntimeHash
+    )
+
+  private val reader: Json.Reader[RawManifest] = BuildManifest.obj("runtime manifest") { from =>
+    from.field[Int]("schema_version").flatMap {
+      case 1 => readLocal(from)
+      case 2 =>
+        from.field[String]("kind").flatMap {
+          case "mixed" => readMixed(from)
+          case kind => Left((
+            s"unsupported schema version 2 for runtime scope '$kind'",
+            from.j,
+            from.path.key("schema_version")
+          ))
+        }
+      case version => Left((
+        s"unsupported schema version $version, expected 1 or 2", from.j, from.path.key("schema_version")
+      ))
+    }
   }
+
+  private def resolvePath[F[_], P](
+      platform: PlatformIO[F, P],
+      name: String,
+      field: String
+  ): Either[String, P] =
+    platform.path(name).toEither.leftMap(errors => s"invalid $field '$name': ${errors.toList.mkString(", ")}")
+
+  private def localBindings(
+      bindings: List[Binding]
+  ): Either[String, SortedMap[PackageName, SortedSet[Identifier.Bindable]]] =
+    bindings.foldM(SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]]) {
+      case (prev, Binding(pack, names)) =>
+        names.foldM(prev.getOrElse(pack, SortedSet.empty[Identifier.Bindable])) { (symbols, name) =>
+          Either.cond(!symbols(name), symbols + name,
+            show"duplicate native binding for $pack::${name.sourceCodeRepr}")
+        }.map(prev.updated(pack, _))
+    }
+
+  private def mixedBindings(
+      bindings: List[RawExternal]
+  ): Either[String, SortedMap[PackageBindings.PackageOwner, SortedSet[Identifier.Bindable]]] =
+    bindings.foldM(SortedMap.empty[PackageBindings.PackageOwner, SortedSet[Identifier.Bindable]](
+      using PackageBindings.packageOwnerOrdering
+    )) { case (prev, RawExternal(scope, pack, names)) =>
+      val owner = PackageBindings.PackageOwner(scope, pack)
+      names.foldM(prev.getOrElse(owner, SortedSet.empty[Identifier.Bindable])) { (symbols, name) =>
+        Either.cond(!symbols(name), symbols + name,
+          show"duplicate native binding for $scope:$pack::${name.sourceCodeRepr}")
+      }.map(prev.updated(owner, _))
+    }
 
   def read[F[_], P](platform: PlatformIO[F, P], file: P): F[LocalRuntimeManifest[P]] = {
     import platform.{moduleIOMonad, showPath}
-    given Order[P] = Order.fromOrdering(using platform.pathOrdering)
+    def uniquePaths(paths: List[P]): List[P] = SortedSet.from(paths)(using platform.pathOrdering).toList
+
     BuildManifest.read(platform, file, reader).flatMap { raw =>
-      val result = for {
-        packages <- raw.packages.traverse { name =>
-          platform.path(name).toEither.leftMap(errs => s"invalid package path '$name': ${errs.toList.mkString(", ")}")
-        }
-        bindings <- raw.bindings.foldM(SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]]) {
-          case (prev, Binding(pack, names)) =>
-            names.foldM(prev.getOrElse(pack, SortedSet.empty[Identifier.Bindable])) { (symbols, name) =>
-              Either.cond(!symbols(name), symbols + name,
-                show"duplicate native binding for $pack::${name.sourceCodeRepr}")
-            }.map(prev.updated(pack, _))
-        }
-      } yield LocalRuntimeManifest(packages.distinct.sorted, bindings)
-      moduleIOMonad.fromEither(result.leftMap(reason => CliException.Basic(show"invalid runtime manifest $file: $reason")))
+      def path(name: String, field: String): Either[String, P] = resolvePath(platform, name, field)
+      val result: Either[String, LocalRuntimeManifest[P]] = raw match {
+        case RawManifest.Local(rawPackages, rawBindings) =>
+          for {
+            packagePaths <- rawPackages.traverse(path(_, "package path"))
+            bindings <- localBindings(rawBindings)
+            packages <- NonEmptyList.fromList(uniquePaths(packagePaths.toList)).toRight(
+              "expected at least one implementation bundle")
+          } yield LocalRuntimeManifest(packages, bindings, None)
+        case RawManifest.Mixed(
+              rawPackages, rawScopeMaps, dependencyContext, toolchainManifest,
+              rawExternals, rawCoreLibrary, rawMatchedSources, runtimeArchive, advertisedRuntimeHash
+            ) =>
+          for {
+            packagePaths <- rawPackages.traverse(path(_, "package path"))
+            packages <- NonEmptyList.fromList(uniquePaths(packagePaths.toList)).toRight(
+              "expected at least one implementation bundle")
+            packageSet = SortedSet.from(packages.toList)(using platform.pathOrdering)
+            scopeMaps <- rawScopeMaps.foldM(
+              SortedMap.empty[P, ScopeMapInput[P]](using platform.pathOrdering)
+            ) { (resolved, rawScope) =>
+              for {
+                bundle <- path(rawScope.bundle, "scope-map bundle path")
+                scopeMap <- path(rawScope.scopeMap, "scope-map path")
+                directInterfaces <- rawScope.directInterfaces.traverse(path(_, "direct interface path"))
+                _ <- Either.cond(packageSet(bundle), (),
+                  s"scope map is associated with absent bundle $bundle")
+                _ <- Either.cond(!resolved.contains(bundle), (),
+                  s"duplicate scope-map association for bundle $bundle")
+              } yield resolved.updated(bundle, ScopeMapInput(bundle, scopeMap, directInterfaces))
+            }
+            contextPath <- path(dependencyContext, "dependency context path")
+            toolchainPath <- path(toolchainManifest, "toolchain manifest path")
+            externalBindings <- mixedBindings(rawExternals)
+            corePath <- rawCoreLibrary.traverse(path(_, "core library path"))
+            matchedSources <- rawMatchedSources.traverse { matched =>
+              for {
+                bundle <- path(matched.bundle, "matched-source bundle path")
+                source <- path(matched.source, "matched core source path")
+                _ <- Either.cond(packageSet(bundle), (),
+                  s"matched source is associated with absent bundle $bundle")
+              } yield MatchedSource(bundle, matched.pack, source)
+            }
+            _ <- Either.cond(
+              !corePath.nonEmpty || matchedSources.isEmpty,
+              (),
+              "core_library and matched_sources cannot both qualify the selected core"
+            )
+            selectedPackages = matchedSources.map(_.packageName)
+            _ <- Either.cond(
+              selectedPackages.distinct.size == selectedPackages.size,
+              (),
+              "duplicate package selection in matched_sources"
+            )
+            runtimePath <- runtimeArchive.traverse(path(_, "runtime archive path"))
+            _ <- Either.cond(
+              advertisedRuntimeHash.isEmpty || runtimePath.nonEmpty,
+              (),
+              "advertised_runtime_hash requires runtime_archive"
+            )
+          } yield LocalRuntimeManifest(
+            packages,
+            SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]],
+            Some(Mixed(
+              scopeMaps, contextPath, toolchainPath, externalBindings, corePath,
+              matchedSources, runtimePath, advertisedRuntimeHash
+            ))
+          )
+      }
+      moduleIOMonad.fromEither(result.leftMap(reason => CliException.Basic(
+        show"invalid runtime manifest $file: $reason"
+      )))
     }
   }
 }

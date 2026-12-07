@@ -3,7 +3,7 @@ package dev.bosatsu
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.{Chain, Ior, NonEmptyList}
 import cats.implicits._
-import dev.bosatsu.tool.{LocalRuntime, LocalRuntimeManifest}
+import dev.bosatsu.tool.{LocalRuntime, LocalRuntimeManifest, PackageBindings}
 
 /** Exercise the same file decoder on the JVM and Scala.js. The in-memory
   * filesystem contains only the listed bytes: it cannot discover other inputs.
@@ -14,7 +14,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   private val memory = MemoryMain.memoryPlatformIO[Result]
   private val platform = memory
   private val manifestPath = Chain.one("runtime.json")
-  private def file(name: String): Path = Chain.one(name)
+  private def file(name: String): Path = Chain.fromSeq(name.split("/", -1).toIndexedSeq)
   private def wire(name: String): proto.Package =
     proto.Package(strings = List(name), packageName = 1)
   private def bundle(packs: proto.Package*): MemoryMain.FileContent =
@@ -27,6 +27,43 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       "externals" -> Json.JArray(Vector.empty)
     )).render
 
+  private def scopeAssociation(bundle: String): Json = Json.JObject(List(
+    "bundle" -> Json.JString(bundle),
+    "scope_map" -> Json.JString("gen/member.scope-map.json"),
+    "direct_interfaces" -> Json.JArray(Vector(Json.JString("gen/api.bosatsig")))
+  ))
+
+  private def mixedGraph(
+      scopeMaps: Vector[Json] = Vector(scopeAssociation("gen/main.bosatsu_package")),
+      extraFields: List[(String, Json)] = Nil
+  ): String =
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("2"),
+      "kind" -> Json.JString("mixed"),
+      "packages" -> Json.JArray(Vector(
+        Json.JString("gen/main.bosatsu_package"),
+        Json.JString("gen/prog.bosatsu_package")
+      )),
+      "scope_maps" -> Json.JArray(scopeMaps),
+      "dependency_context" -> Json.JString("gen/dependencies.json"),
+      "toolchain_manifest" -> Json.JString("gen/toolchain.json"),
+      "externals" -> Json.JArray(Vector(Json.JObject(List(
+        "scope" -> Json.JObject(List(
+          "kind" -> Json.JString("member"),
+          "package" -> Json.JString("Bosatsu/Prog")
+        )),
+        "package" -> Json.JString("Bosatsu/Prog"),
+        "symbols" -> Json.JArray(Vector(Json.JString("run_main")))
+      )))),
+      "matched_sources" -> Json.JArray(Vector(Json.JObject(List(
+        "bundle" -> Json.JString("gen/prog.bosatsu_package"),
+        "package" -> Json.JString("Bosatsu/Prog"),
+        "source" -> Json.JString("test_workspace/Prog.bosatsu")
+      )))),
+      "runtime_archive" -> Json.JString("c_runtime/libbosatsu.a"),
+      "advertised_runtime_hash" -> Json.JString("sha256:" + ("0" * 64))
+    ) ++ extraFields).render
+
   private def state(json: String, files: Seq[(String, MemoryMain.FileContent)]): MemoryMain.State = {
     val initial = MemoryMain.State.empty.withFile(manifestPath, MemoryMain.FileContent.Str(json)).get
     files.foldLeft(initial) { case (acc, (name, contents)) => acc.withFile(file(name), contents).get }
@@ -36,6 +73,9 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     LocalRuntimeManifest.read(platform, manifestPath)
       .flatMap(LocalRuntime.load(platform, _))
       .runA(state(json, files))
+
+  private def readManifest(json: String): Result[LocalRuntimeManifest[Path]] =
+    LocalRuntimeManifest.read(platform, manifestPath).runA(state(json, Nil))
 
   private def checked[A](result: Result[A]): A = result.fold(err => fail(err.getMessage), identity)
 
@@ -76,6 +116,71 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     assert(!scope.hasBinding(PackageName.parts("Dep"), Identifier.Name("add")))
     val reordered = checked(load(graph(first, second), input.reverse*))
     assertEquals(reordered.members, scope.members)
+  }
+
+  test("mixed manifests retain declared scopes, matched sources, components and scoped externals") {
+    val manifest = checked(readManifest(mixedGraph()))
+    val mixed = manifest.mixed.get
+    assertEquals(manifest.packages.toList, List(file("gen/main.bosatsu_package"), file("gen/prog.bosatsu_package")))
+    assertEquals(mixed.scopeMaps(file("gen/main.bosatsu_package")).scopeMap, file("gen/member.scope-map.json"))
+    assertEquals(mixed.scopeMaps(file("gen/main.bosatsu_package")).directInterfaces, List(file("gen/api.bosatsig")))
+    assertEquals(mixed.dependencyContext, file("gen/dependencies.json"))
+    assertEquals(mixed.toolchainManifest, file("gen/toolchain.json"))
+    val owner = PackageBindings.PackageOwner(
+      PackageBindings.Scope.Member(PackageName.parts("Bosatsu/Prog")),
+      PackageName.parts("Bosatsu/Prog")
+    )
+    assertEquals(mixed.externals(owner).map(_.sourceCodeRepr).toList, List("run_main"))
+    assertEquals(mixed.matchedSources, List(LocalRuntimeManifest.MatchedSource(
+      file("gen/prog.bosatsu_package"),
+      PackageName.parts("Bosatsu/Prog"),
+      file("test_workspace/Prog.bosatsu")
+    )))
+    assertEquals(mixed.runtimeArchive, Some(file("c_runtime/libbosatsu.a")))
+    assertEquals(mixed.advertisedRuntimeHash, Some("sha256:" + ("0" * 64)))
+
+    // The version-1 loader must never flatten a version-2 graph while the checked
+    // scoped loader has not yet been connected.
+    val error = LocalRuntimeManifest.read(platform, manifestPath)
+      .flatMap(LocalRuntime.load(platform, _))
+      .runA(state(mixedGraph(), Nil))
+      .swap.toOption.get
+    assert(error.getMessage.contains("mixed runtime manifests require checked scoped loading"))
+  }
+
+  test("mixed manifests reject duplicate or absent bundle scope-map associations") {
+    rejects(readManifest(mixedGraph(Vector(
+      scopeAssociation("gen/main.bosatsu_package"),
+      scopeAssociation("gen/main.bosatsu_package")
+    ))), "duplicate scope-map association")
+    rejects(readManifest(mixedGraph(Vector(scopeAssociation("gen/missing.bosatsu_package")))),
+      "associated with absent bundle")
+  }
+
+  test("mixed manifests reject unknown fields and conflicting core qualification") {
+    rejects(readManifest(mixedGraph(extraFields = List("surprise" -> Json.JNull))), "unknown mixed runtime fields", "surprise")
+    rejects(readManifest(mixedGraph(extraFields = List(
+      "core_library" -> Json.JString("gen/core.bosatsu_lib")
+    ))), "cannot both qualify the selected core")
+  }
+
+  test("mixed manifests reject duplicate scoped external names and unmatched runtime hashes") {
+    val duplicateExternal = Json.JObject(List(
+      "scope" -> Json.JObject(List("kind" -> Json.JString("member"), "package" -> Json.JString("Bosatsu/Prog"))),
+      "package" -> Json.JString("Bosatsu/Prog"),
+      "symbols" -> Json.JArray(Vector(Json.JString("run_main"), Json.JString("run_main")))
+    ))
+    val base = mixedGraph()
+    val parsed = Json.parserFile.parseAll(base).toOption.get.asInstanceOf[Json.JObject]
+    val fields = parsed.items.map {
+      case ("externals", _) => "externals" -> Json.JArray(Vector(duplicateExternal))
+      case pair => pair
+    }
+    rejects(readManifest(Json.JObject(fields).render), "duplicate native binding")
+
+    val withoutRuntime = Json.JObject(parsed.items.filterNot(_._1 == "runtime_archive"))
+      .render
+    rejects(readManifest(withoutRuntime), "advertised_runtime_hash requires runtime_archive")
   }
 
   test("in-memory package readers validate scoped metadata before decoding packages") {

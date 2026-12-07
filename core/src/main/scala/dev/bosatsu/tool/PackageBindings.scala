@@ -584,7 +584,7 @@ private[bosatsu] object PackageBindings {
       } yield name -> version
     }
 
-  private val scopeReader: Json.Reader[Scope] = new Json.Reader[Scope] {
+  private[bosatsu] val scopeJsonReader: Json.Reader[Scope] = new Json.Reader[Scope] {
     val describe = "scope identity"
     def read(path: Json.Path, value: Json): Result[Scope] = value match {
       case obj: Json.JObject =>
@@ -755,9 +755,9 @@ private[bosatsu] object PackageBindings {
     BuildManifest.obj("scope dependency") { from =>
       for {
         _ <- BuildManifest.onlyFields(from, "scope dependency", Set("from", "package", "to"))
-        source <- from.field[Scope]("from")(using scopeReader)
+        source <- from.field[Scope]("from")(using scopeJsonReader)
         packageName <- from.field[PackageName]("package")
-        target <- from.field[Scope]("to")(using scopeReader)
+        target <- from.field[Scope]("to")(using scopeJsonReader)
       } yield ScopeDependency(source, packageName, target)
     }
 
@@ -767,9 +767,9 @@ private[bosatsu] object PackageBindings {
         _ <- BuildManifest.onlyFields(
           from, "package binding", Set("referrer", "package", "provider", "interface_path")
         )
-        referrer <- from.field[Scope]("referrer")(using scopeReader)
+        referrer <- from.field[Scope]("referrer")(using scopeJsonReader)
         packageName <- from.field[PackageName]("package")
-        provider <- from.field[Scope]("provider")(using scopeReader)
+        provider <- from.field[Scope]("provider")(using scopeJsonReader)
         interfacePath <- from.optional[String]("interface_path")(using BuildManifest.nonEmpty)
       } yield RawBinding(BindingKey(referrer, packageName), provider, interfacePath)
     }
