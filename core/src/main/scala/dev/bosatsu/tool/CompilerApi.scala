@@ -4,6 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.Show
 import cats.data.{Ior, NonEmptyList, Validated, ValidatedNel}
 import dev.bosatsu.cache.{CompileCache, InferCache, InferPhases}
+import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.{
   CollectionUtils,
   CompileOptions,
@@ -790,7 +791,8 @@ object CompilerApi {
 
   private[bosatsu] final case class CompiledGroup[Path](
       members: List[Package.Compiled],
-      context: CompilationContext[Path]
+      context: CompilationContext[Path],
+      sourceOrigins: SortedMap[PackageName, HashValue[Algo.Sha256]]
   )
 
   private[bosatsu] final case class ScopedCompilationPlan[Path](
@@ -947,10 +949,15 @@ object CompilerApi {
             }
           } yield (next, compiled ::: members)
       }
-    } yield CompiledGroup(result._2.sortBy(_.name),
+    } yield CompiledGroup(
+      result._2.sortBy(_.name),
       CompilationContext.Legacy[Path](
         resolution.origins.keys.toList.sorted.map(name => result._1(name).iface)
+      ),
+      SortedMap.from(sources.toList.map(source =>
+        source.packageName -> source.sourceSha256
       ))
+    )
   }
 
   /** Compile all members in one memoized source-DAG traversal while resolving
@@ -1031,7 +1038,10 @@ object CompilerApi {
       }
     } yield CompiledGroup(
       compiledMembers.sortBy(_.name),
-      CompilationContext.Scoped(members)
+      CompilationContext.Scoped(members),
+      SortedMap.from(sources.toList.map(source =>
+        source.packageName -> source.sourceSha256
+      ))
     )
   }
 

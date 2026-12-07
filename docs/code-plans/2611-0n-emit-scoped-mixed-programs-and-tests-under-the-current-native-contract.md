@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `6`
-- Completed steps: `0`
+- Pending steps: `5`
+- Completed steps: `1`
 - Total steps: `6`
 
 ## Summary
@@ -43,7 +43,7 @@ Follow-up proposal: remove the existing library-only CompilationNamespace.depFor
 
 ## Steps
 
-1. [ ] `step_1` Retain source origins needed for matched-core qualification
+1. [x] `step_1` Retain source origins needed for matched-core qualification
 
 Extend the existing compile-packages output pipeline to retain optional per-member source origins in implementation bundles. In PackageResolver.SourceFile, calculate SHA-256 from the same immutable Bytes snapshot already used for header parsing, the existing BLAKE3 source hash and deferred full parsing. Carry the package-to-SHA-256 map through both CompilerApi.compileWithSignatures and compileScopedWithSignatures into CompiledGroup and Output.PackageGroup. Do not reopen source paths to calculate provenance.
 
@@ -67,6 +67,10 @@ This persisted field is authorized by the issue's sentence, “For selected stan
 - Cover absent origins, duplicate package records, invalid digest syntax and an origin naming a package outside its bundle.
 - Test that both legacy and scoped compilation write the digest of their original source snapshot, without changing existing source decoding behavior.
 - Run focused compiler/output/codec suites and the repository's TypedAst compatibility and generated-binding checks.
+
+#### Completion Notes
+
+Added optional SHA-256 source-origin records to implementation bundles, hashing the same Bytes snapshot used for parsing and carrying origins through both legacy and scoped compilation into package output. Records serialize in package order; the checked reader accepts absent historical origins and rejects duplicate, malformed, and nonmember records. Core and CLI test compilation passed; ProtoConverterTest, CompilerApiScopedTest, and CompilePackagesCommandTest passed, including source-order stability and private-body edits that preserve signatures.
 
 2. [ ] `step_2` Load authenticated mixed runtimes with checked member contexts
 
