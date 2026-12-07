@@ -97,10 +97,13 @@ sealed abstract class Output[+Path] {
           ))
           requirements <- moduleIOMonad.fromTry(PackageSignatures.buildRequirements(group))
           compiled <- moduleIOMonad.fromTry(ProtoConverter.packagesToProto(group.members))
+          sourceOrigins <- moduleIOMonad.fromTry(ProtoConverter.sourceOriginsToProto(
+            group.members.map(_.name), group.sourceOrigins
+          ))
           files = List(
             signature -> Bytes.fromMessage(bundle),
             implementation -> Bytes.fromMessage(
-              compiled.withBuildRequirements(requirements)
+              compiled.withBuildRequirements(requirements).withSourceOrigins(sourceOrigins)
             )
           )
           _ <- writePackageOutputs(files)

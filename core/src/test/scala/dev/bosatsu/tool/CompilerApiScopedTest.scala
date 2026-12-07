@@ -93,6 +93,7 @@ class CompilerApiScopedTest extends munit.FunSuite with ParTest {
       source.exports,
       source.exposes,
       CompileCache.sourceExprHash(source),
+      Algo.hashBytes[Algo.Sha256](Array.emptyByteArray),
       Validated.validNel[PathParseError[Path], Package.Parsed](source)
     )
 
