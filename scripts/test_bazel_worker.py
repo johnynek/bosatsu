@@ -2516,10 +2516,10 @@ def test_mixed_emit_worker(
         *(
             f"test_workspace/inspect_library/{name}"
             for name in (
-                "mixed_native_left.bosatsu",
-                "mixed_native_right.bosatsu",
-                "mixed_native_main.bosatsu",
-                "mixed_native_prog_test.bosatsu",
+                "mixed_native_left.bosatsu.fixture",
+                "mixed_native_right.bosatsu.fixture",
+                "mixed_native_main.bosatsu.fixture",
+                "mixed_native_prog_test.bosatsu.fixture",
             )
         ),
     ]

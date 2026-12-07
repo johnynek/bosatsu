@@ -53,8 +53,10 @@ along with the public and private child packages. `Parser` also contains an
 unexported `private_helper` value used to check that implementation edits change
 artifact metadata without changing its exported signature bytes.
 
-The `mixed_*.bosatsu` files are loose source fixtures compiled by
-`scripts/test_emit_c.py` against the pinned `shared` releases. One compiled
+The `mixed_*.bosatsu.fixture` files contain loose Bosatsu source for
+`scripts/test_emit_c.py` to compile against the pinned `shared` releases. The
+`.fixture` suffix keeps these scoped inputs out of the ordinary all-source
+`bosatsuj test` scan, which has no dependency manifest for them. One compiled
 group contains members bound to both incompatible `Shared/Api` interfaces, a
 `Bosatsu/Prog` root, and private `Test` and `ProgTest` packages. The harness
 emits and links the program and test suite separately, then checks that the
@@ -65,7 +67,7 @@ harness.
 
 The `native_api-v1.0.0` and `native_api-v2.0.0` fixtures declare the same
 `Native/Api::native_value(Int) -> Int` external under two releases. The
-`mixed_native_*.bosatsu` callers bind each member to one release; both the
+`mixed_native_*.bosatsu.fixture` callers bind each member to one release; both the
 program and private `ProgTest` exercise those bindings. Their native providers
 cover one implementation shared by both releases, distinct implementations
 with separate C names, and rejection when distinct implementations are

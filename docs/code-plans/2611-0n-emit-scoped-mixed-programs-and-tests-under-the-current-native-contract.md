@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `2`
-- Completed steps: `13`
+- Pending steps: `1`
+- Completed steps: `14`
 - Total steps: `15`
 
 ## Summary
@@ -431,7 +431,7 @@ Continuation of parent `step_6` in the mixed executable and transport parity fam
 
 Extended `scripts/test_bazel_worker.py` to compare mixed program and private-test C/header outputs across direct, `@params`, and cold, warm, and restarted persistent-worker requests. Added scope, core-source, bundle, library, and native-provider failure cases that check diagnostics, output preservation, and recovery, including same-path replacements with omitted or empty request digests. The focused mixed test and full candidate-jar worker/library-inspection acceptance script passed; `python3 -m py_compile scripts/test_bazel_worker.py` and `git diff --check` passed.
 
-14. [ ] `step_6_instrumentation` Run mixed native fixtures under sanitizers and Valgrind
+14. [x] `step_6_instrumentation` Run mixed native fixtures under sanitizers and Valgrind
 
 Continuation of parent `step_6` in the pinned mixed executable qualification family. Wire the emitted mixed program and test fixtures, including the separately supplied native providers from `step_6_native_identity`, into the existing `scripts/test_c_sanitizers.sh` and `scripts/test_c_valgrind.sh` flows. The issue authorizes this harness work: “Add only the harness controls needed to run these emitted fixtures with the sanitizer runtime and under the existing Valgrind options.” Reuse the scripts’ current runtime build flags and Valgrind options; add only the runner control needed to execute the emitted binaries under those options. Expected program/test exits must be checked without masking sanitizer or Valgrind failures. Complete when both scripts exercise the generated C and native providers with their existing instrumentation and preserve their failure policies.
 
@@ -450,6 +450,10 @@ Continuation of parent `step_6` in the pinned mixed executable qualification fam
 - The mixed program exits with its expected value and the private test suite passes under ASan/UBSan.
 - The same mixed fixtures and provider sources pass under the existing Valgrind options.
 - An instrumentation failure produces a failing script result rather than being mistaken for an expected fixture exit.
+
+#### Completion Notes
+
+Extended the existing sanitizer and Valgrind scripts to run the mixed native fixture harness; Valgrind receives the scripts’ existing options and error exit code. Renamed the scoped source fixtures to `.bosatsu.fixture` so general all-source tests skip them, and updated the harness and worker paths. Both `./scripts/test_c_sanitizers.sh` and `./scripts/test_c_valgrind.sh` exited 0. Mixed forward and reversed program/test cases, shared and distinct native providers, and symbol-conflict rejection passed; Memcheck reported zero errors.
 
 15. [ ] `step_6_schema_docs_closeout` Document the mixed contract and complete Linux qualification
 

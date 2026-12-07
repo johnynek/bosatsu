@@ -16,7 +16,7 @@ PROG_HEADER = "bosatsu_ext_Bosatsu_l_Prog.h"
 PROVIDER_HEADER = "bosatsu_ext_Demo_l_NativeProgram.h"
 
 
-def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
+def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> None:
     # Only the separate native compile/link operation receives cc_conf.
     cc = json.loads(cc_conf.read_text())
     java = shutil.which("java")
@@ -29,6 +29,11 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
     for directory in (producer, action, empty_path):
         directory.mkdir()
     java_env = dict(os.environ, PATH=str(empty_path))
+
+    def run_mixed_executable(executable: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*run_prefix, executable], cwd=work, capture_output=True, text=True, timeout=60
+        )
 
     def tool(cwd: Path, *args: str) -> None:
         subprocess.run([java, "-jar", str(jar), "tool", *args], cwd=cwd,
@@ -243,10 +248,11 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
     fixture_root = producer / "test_workspace/inspect_library"
     fixture_root.mkdir(parents=True)
     for name in (
-        "mixed_left.bosatsu", "mixed_right.bosatsu", "mixed_main.bosatsu",
-        "mixed_plain_test.bosatsu", "mixed_prog_test.bosatsu",
-        "mixed_native_left.bosatsu", "mixed_native_right.bosatsu",
-        "mixed_native_main.bosatsu", "mixed_native_prog_test.bosatsu",
+        "mixed_left.bosatsu.fixture", "mixed_right.bosatsu.fixture",
+        "mixed_main.bosatsu.fixture", "mixed_plain_test.bosatsu.fixture",
+        "mixed_prog_test.bosatsu.fixture", "mixed_native_left.bosatsu.fixture",
+        "mixed_native_right.bosatsu.fixture", "mixed_native_main.bosatsu.fixture",
+        "mixed_native_prog_test.bosatsu.fixture",
     ):
         shutil.copyfile(ROOT / "test_workspace/inspect_library" / name, fixture_root / name)
     shutil.copyfile(ROOT / "test_workspace/Prog.bosatsu", producer / "test_workspace/Prog.bosatsu")
@@ -499,8 +505,9 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
     mixed_sources = [
         "test_workspace/Prog.bosatsu",
         *(f"test_workspace/inspect_library/{name}" for name in (
-            "mixed_left.bosatsu", "mixed_right.bosatsu", "mixed_main.bosatsu",
-            "mixed_plain_test.bosatsu", "mixed_prog_test.bosatsu",
+            "mixed_left.bosatsu.fixture", "mixed_right.bosatsu.fixture",
+            "mixed_main.bosatsu.fixture", "mixed_plain_test.bosatsu.fixture",
+            "mixed_prog_test.bosatsu.fixture",
         )),
     ]
     compile_mixed_group("mixed", mixed_sources)
@@ -511,8 +518,8 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
     mixed_native_sources = [
         "test_workspace/Prog.bosatsu",
         *(f"test_workspace/inspect_library/{name}" for name in (
-            "mixed_native_left.bosatsu", "mixed_native_right.bosatsu",
-            "mixed_native_main.bosatsu", "mixed_native_prog_test.bosatsu",
+            "mixed_native_left.bosatsu.fixture", "mixed_native_right.bosatsu.fixture",
+            "mixed_native_main.bosatsu.fixture", "mixed_native_prog_test.bosatsu.fixture",
         )),
     ]
     native_interfaces = ["mixed_inputs/native-v1.sig", "mixed_inputs/native-v2.sig"]
@@ -613,9 +620,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
 
         program_exe = work / f"mixed-program-{suffix}"
         compile_mixed(program_c, f"mixed_inputs/program-{suffix}-include", program_exe)
-        program_result = subprocess.run(
-            [program_exe], cwd=work, capture_output=True, text=True, timeout=60
-        )
+        program_result = run_mixed_executable(program_exe)
         if program_result.returncode != 42:
             raise AssertionError(
                 f"expected mixed program exit 42, got {program_result.returncode}\n"
@@ -624,9 +629,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
 
         test_exe = work / f"mixed-tests-{suffix}"
         compile_mixed(test_c, f"mixed_inputs/tests-{suffix}-include", test_exe)
-        test_result = subprocess.run(
-            [test_exe], cwd=work, capture_output=True, text=True, timeout=60
-        )
+        test_result = run_mixed_executable(test_exe)
         report = test_result.stdout + test_result.stderr
         if test_result.returncode != 0:
             raise AssertionError(f"expected mixed tests to pass, got {test_result.returncode}\n{report}")
@@ -801,9 +804,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
         )
         executable = work / f"mixed-native-{mode}"
         compile_mixed(forward_c, forward_include, executable, provider_sources)
-        result = subprocess.run(
-            [executable], cwd=work, capture_output=True, text=True, timeout=60
-        )
+        result = run_mixed_executable(executable)
         expected = 30 if mode == "shared" else 44
         if result.returncode != expected:
             raise AssertionError(
@@ -814,9 +815,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
 
         test_executable = work / f"mixed-native-tests-{mode}"
         compile_mixed(forward_test, forward_test_include, test_executable, provider_sources)
-        test_result = subprocess.run(
-            [test_executable], cwd=work, capture_output=True, text=True, timeout=60
-        )
+        test_result = run_mixed_executable(test_executable)
         report = test_result.stdout + test_result.stderr
         if test_result.returncode != 0 or native_prog_test not in report:
             raise AssertionError(
@@ -895,6 +894,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, required=True)
     parser.add_argument("--cc-conf", type=Path, required=True)
+    parser.add_argument(
+        "--run-prefix", nargs=argparse.REMAINDER, default=[],
+        help="command and arguments prepended when executing mixed native fixtures",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bosatsu-emit-c-") as tmp:
-        exercise(args.jar.resolve(), args.cc_conf.resolve(), Path(tmp))
+        exercise(args.jar.resolve(), args.cc_conf.resolve(), Path(tmp), args.run_prefix)
