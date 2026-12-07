@@ -194,7 +194,7 @@ object Infer {
   /** Which retry of a failed check inference is in, if any. A retry checks a
     * term again, so with a retry at each level of a nest of terms that fail,
     * the time would double with each level. So the retries inside one are
-    * limited, and the scope only gets deeper.
+    * limited.
     */
   enum RetryScope derives CanEqual {
 
@@ -202,11 +202,9 @@ object Infer {
       * general path (see Impl.quickLookOrElse), a match branch whose check
       * fails is inferred again to explain the error (Impl.checkBranch), a
       * subtype check that fails with its quantifiers in one order is tried
-      * in the other (Impl.orElseOtherOrder), a judgment or an application
-      * that fails over hidden types is tried with its variables at their
-      * bounds (AtBounds), and a term that fails that way against an
-      * existential over a function type is checked with the hidden type
-      * moved into the function's result (PerCall).
+      * in the other (Impl.orElseOtherOrder), and a check that fails over
+      * hidden types is tried with the variables of a quantifier at their
+      * bounds: a term (Impl.retryTerm) or a judgment (Impl.retryJudgment).
       */
     case Outside
 
@@ -229,31 +227,195 @@ object Infer {
       */
     case QuantifierOrder
 
-    /** In the retry of a subtype judgment with the variables of a forall or
-      * an exists at their bounds (orAtBounds in Impl.deriveSubtype, and
-      * Impl.termSubtype), or of an application with its type parameters at
-      * theirs (Impl.applyAtBounds).
-      * Of the retries of Outside, only the explanation of a failed match
-      * branch happens in here, for the same reason.
-      */
-    case AtBounds
-
     /** In the second check of a term against an existential over a function
       * type, with what each call hides moved into the function's result
       * (Impl.checkSigmaSkolemized). A term in here is checked that way at
-      * once, and a judgment or an application in here can still be tried at
-      * its bounds, which retries nothing itself. Of the other retries of
-      * Outside, only the explanation of a failed match branch happens in
-      * here.
+      * once. Otherwise it is as AtBounds.
       */
     case PerCall
 
-    /** Whether a failure in this scope can be tried again at bounds. */
-    def allowsBounds: Boolean =
+    /** In the retry of a term that failed over hidden types
+      * (Impl.retryTerm): an application with the type parameters of its
+      * function at their bounds (Impl.applyAtBounds), or a term checked
+      * against an existential with the variables of that at theirs
+      * (Impl.checkAtBounds).
+      *
+      * The terms inside one are checked again in here, and one of them can
+      * need a retry of its own. Each has it, once: what it came to is
+      * recorded (Env.retries), and a term checked again after that is
+      * checked one way (Impl.retryTerm says which). A judgment in here is
+      * derived as it is outside any retry, since no term is checked inside
+      * a judgment, so its own retries do not nest with these.
+      */
+    case AtBounds
+
+    /** In the retry of a subtype judgment with the variables of a forall or
+      * an exists at their bounds (Impl.retryJudgment: orAtBounds in
+      * Impl.deriveSubtype, and Impl.termSubtype). No retry happens in here.
+      */
+    case JudgmentAtBounds
+
+    /** In the last retry of such a judgment, made when the one in
+      * JudgmentAtBounds failed over hidden types as well: a judgment inside
+      * it needs a bound of its own. Nothing in here is tried twice. A
+      * judgment that could be tried at its bounds outside any retry is
+      * instead derived at them at once, where how its variables occur
+      * decides which bounds (Impl.directBounds) and each variable faces
+      * only hidden types of the other side (Impl.facesHidden;
+      * Impl.orAtBounds says why only then). So every judgment is still
+      * derived once, and a nest of judgments that each need a bound is
+      * derived in one pass.
+      */
+    case JudgmentAllAtBounds
+
+    /** Whether a term in this scope can be checked again after it fails
+      * (Impl.retryTerm, and the second try of a quick look in
+      * Impl.quickLookOrElse).
+      */
+    def retriesTerms: Boolean =
       this match {
-        case Outside | PerCall                                         => true
-        case QuickLookFallback | BranchErrorExplanation | QuantifierOrder | AtBounds => false
+        case Outside | PerCall | AtBounds => true
+        case QuickLookFallback | BranchErrorExplanation | QuantifierOrder | JudgmentAtBounds |
+            JudgmentAllAtBounds =>
+          false
       }
+
+    /** Whether a term checked again in this scope is checked one way,
+      * where the scope has seen it before (Env.retries). False outside any
+      * retry, where each term is checked for the first time.
+      */
+    def remembersTerms: Boolean =
+      this match {
+        case PerCall | AtBounds => true
+        case Outside | QuickLookFallback | BranchErrorExplanation | QuantifierOrder | JudgmentAtBounds |
+            JudgmentAllAtBounds =>
+          false
+      }
+
+    /** Whether a judgment in this scope can be derived again after it
+      * fails: at its bounds (Impl.retryJudgment), or with its quantifiers
+      * in the other order (Impl.orElseOtherOrder). These are the scopes a
+      * term can be checked again in: no term is checked inside a judgment,
+      * so the retries of a judgment do not nest with those of a term.
+      */
+    def retriesJudgments: Boolean = retriesTerms
+
+    /** Whether a judgment in this scope is derived at its bounds at once. */
+    def startsAtBounds: Boolean =
+      this match {
+        case JudgmentAllAtBounds => true
+        case Outside | QuickLookFallback | BranchErrorExplanation | QuantifierOrder | PerCall | AtBounds |
+            JudgmentAtBounds =>
+          false
+      }
+  }
+
+  /** One of the other ways a term is checked after its first check has
+    * failed (Impl.retryTerm). It names the way, so that what is recorded
+    * for a term means the same wherever it is read: the list of ways a
+    * term can be checked is not the same in every scope.
+    */
+  enum RetryAttempt derives CanEqual {
+
+    /** Against an existential over a function type, with what each call
+      * hides moved into the function's result (Impl.checkSigmaSkolemized).
+      */
+    case PerCall
+
+    /** With the variables of a quantifier at their bounds, as `choice`
+      * puts them there: the type parameters of an applied function
+      * (Impl.applyAtBounds), or the variables of an existential the term
+      * is checked against (Impl.checkAtBounds).
+      */
+    case AtBounds(choice: BoundChoice)
+  }
+
+  object RetryAttempt {
+    given cats.Eq[RetryAttempt] = cats.Eq.fromUniversalEquals
+  }
+
+  /** One of the ways to put the variables of a quantifier at their bounds
+    * (Impl.boundChoices), named by what it does with a variable that
+    * occurs both ways. A variable that occurs one way has the bound that
+    * way gives it in all three.
+    */
+  enum BoundChoice derives CanEqual {
+
+    /** A variable that occurs both ways is solved for. */
+    case SolveBothWays
+
+    /** A variable that occurs both ways is `exists x. x`. */
+    case BothWaysAtTop
+
+    /** A variable that occurs both ways is `forall x. x`. */
+    case BothWaysAtBottom
+  }
+
+  /** A check of a term that can be made a second way after it fails, for
+    * Env.retries.
+    *
+    * `kind` is which check it is, and `region` the region of the term,
+    * which is what names a term from one check of it to the next, where
+    * its type and the state around it are not the same.
+    *
+    * One term is checked against an existential more than once: a term
+    * checked against `exists a. P[a]`, where P is an alias of another
+    * existential, is checked against that one inside the first check, and
+    * a term checked against a type at its bounds is checked against what
+    * is left of the existential (Impl.checkAtBounds). Those are different
+    * checks, which need different retries. `within` tells them apart: how
+    * each check of this term that is around this one was being made,
+    * outermost first, None for its first, ordinary way.
+    */
+  final case class RetrySite(kind: RetrySite.Kind, region: Region, within: List[Option[RetryAttempt]])
+
+  object RetrySite {
+    enum Kind derives CanEqual {
+
+      /** An application whose quick look can fall back to the general path
+        * (Impl.quickLookOrElse).
+        */
+      case QuickLook
+
+      /** An application that can be checked with the type parameters of its
+        * function at their bounds (Impl.applyAtBounds).
+        */
+      case Application
+
+      /** A term checked against an existential, which can be checked with
+        * what each call hides moved into a function's result, or with the
+        * variables of the existential at their bounds
+        * (Impl.checkSigmaSkolemized).
+        */
+      case Existential
+    }
+
+    // an order on the ways a check is made, for the one on sites
+    private def code(how: Option[RetryAttempt]): Int =
+      how match {
+        case None                                 => -2
+        case Some(RetryAttempt.PerCall)           => -1
+        case Some(RetryAttempt.AtBounds(choice)) => choice.ordinal
+      }
+
+    given cats.Order[RetrySite] =
+      cats.Order.by(site => (site.kind.ordinal, site.region, site.within.map(code)))
+    given Ordering[RetrySite] = cats.Order[RetrySite].toOrdering
+  }
+
+  /** What the retries of a term came to (Env.retries). */
+  enum RetryOutcome derives CanEqual {
+
+    /** The term checked by `attempt`. `inRetry` says whether that was
+      * inside a retry of something around it, or outside any, where the
+      * types around the term can still be other than a retry gives them.
+      */
+    case Checked(attempt: RetryAttempt, inRetry: Boolean)
+
+    /** Inside a retry, no attempt checked, or the one that had checked
+      * before did not when it was made again.
+      */
+    case Failed
   }
 
   class Env private (
@@ -262,6 +424,34 @@ object Infer {
         * newUnpackSkolem and Infer.Unpacks).
         */
       val unpacks: Ref[Unpacks],
+      /** What the retries of each term came to, for a term that failed its
+        * first check inside a retry or was retried outside one (see
+        * RetrySite and RetryOutcome).
+        *
+        * A retry checks again every term inside the one it retries. A term
+        * in here is then checked one way, by what is recorded for it, so
+        * that each term has its own retries once however many retries are
+        * made around it (Impl.retryTerm says why that is enough to keep the
+        * time a polynomial in the depth of a nest). This only says what to
+        * try: a term is given a type by a check like any other.
+        *
+        * Two terms can have one region, as the terms a piece of syntax is
+        * expanded to can. They then share what is recorded. The cost is
+        * that inside a retry one of them can be checked the way the other
+        * needed, and where that fails it is checked the ordinary way, or
+        * as if nothing were recorded where the record was made outside
+        * any retry (Impl.retryTerm).
+        *
+        * Undoing a failed check keeps what it added here
+        * (Impl.RecoverWithReset, Impl.RetryWithReset): the checks made
+        * after it are the ones that read it.
+        */
+      val retries: Ref[SortedMap[RetrySite, RetryOutcome]],
+      /** The innermost check of a term against an existential that
+        * inference is inside, with how that check is being made as the last
+        * item of its `within` (see RetrySite). None outside any.
+        */
+      val checking: Option[RetrySite],
       val vars: Map[Name, Type],
       /** The entries of `vars` whose types are open: they contain a meta
         * variable or a free type variable (including skolems).
@@ -283,12 +473,20 @@ object Infer {
       val level: Int,
       /** Which retry of a failed check this is in (see RetryScope).
         */
-      val retryScope: RetryScope
+      val retryScope: RetryScope,
+      /** Whether this is inside the retry of a term at bounds
+        * (RetryScope.AtBounds), at any depth: `retryScope` only names the
+        * innermost retry. In there a variable can have the type
+        * `forall x. x` or `exists x. x` that nobody wrote (see
+        * Impl.instDataCon for what that rules out).
+        */
+      val underBounds: Boolean
   ) {
 
     def this(
         uniq: Ref[Long],
         unpacks: Ref[Unpacks],
+        retries: Ref[SortedMap[RetrySite, RetryOutcome]],
         vars: Map[Name, Type],
         typeCons: Map[(PackageName, Constructor), Cons],
         variances: Map[Type.Const.Defined, Kind],
@@ -297,13 +495,16 @@ object Infer {
       this(
         uniq,
         unpacks,
+        retries,
+        checking = None,
         vars,
         vars.filter { case (_, t) => Env.isOpen(t) },
         typeCons,
         variances,
         aliases,
         level = 0,
-        retryScope = RetryScope.Outside
+        retryScope = RetryScope.Outside,
+        underBounds = false
       )
 
     override def toString() =
@@ -317,13 +518,16 @@ object Infer {
       new Env(
         uniq,
         unpacks,
+        retries,
+        checking,
         vars = (vars + vt.head) ++ vt.tail,
         open,
         typeCons,
         variances,
         aliases,
         level,
-        retryScope
+        retryScope,
+        underBounds
       )
     }
 
@@ -332,13 +536,16 @@ object Infer {
       new Env(
         uniq,
         unpacks,
+        retries,
+        checking,
         vars,
         openVars,
         typeCons,
         variances,
         aliases,
         level + 1,
-        retryScope
+        retryScope,
+        underBounds
       )
 
     /** This environment inside a retry of a failed check (see RetryScope).
@@ -347,14 +554,42 @@ object Infer {
       new Env(
         uniq,
         unpacks,
+        retries,
+        checking,
         vars,
         openVars,
         typeCons,
         variances,
         aliases,
         level,
-        scope
+        scope,
+        underBounds || (scope == RetryScope.AtBounds)
       )
+
+    /** This environment inside the check that `site` names, which is of a
+      * term against an existential (see `checking`).
+      */
+    def inSite(site: RetrySite): Env =
+      new Env(
+        uniq,
+        unpacks,
+        retries,
+        Some(site),
+        vars,
+        openVars,
+        typeCons,
+        variances,
+        aliases,
+        level,
+        retryScope,
+        underBounds
+      )
+
+    /** The site of a check of kind `kind` of the term at `region`: inside
+      * the checks of that same term that inference is in now.
+      */
+    def siteOf(kind: RetrySite.Kind, region: Region): RetrySite =
+      RetrySite(kind, region, checking.filter(_.region === region).fold(List.empty[Option[RetryAttempt]])(_.within))
 
     @annotation.tailrec
     final def normalizeAliasHead(t: Type): Type =
@@ -638,7 +873,8 @@ object Infer {
       for {
         uniq <- RefSpace.newRef(0L)
         unpacks <- RefSpace.newRef(Unpacks.empty)
-      } yield new Env(uniq, unpacks, vars, tpes, kinds, aliases)
+        retries <- RefSpace.newRef(SortedMap.empty[RetrySite, RetryOutcome])
+      } yield new Env(uniq, unpacks, retries, vars, tpes, kinds, aliases)
 
     private def hasMeta(t: Type): Boolean =
       t match {
@@ -1108,28 +1344,42 @@ object Infer {
     case class RecoverWithReset[A, B >: A](fa: Infer[A], fn: Error => Infer[B])
         extends Infer[B] {
       def run(env: Env) =
-        fa.run(env).resetOnLeft(identity).flatMap {
-          case Left(err)        => fn(err).run(env)
-          case right @ Right(_) => RefSpace.pure(right)
+        withRetries(env, fa.run(env)).resetOnLeft(identity).flatMap {
+          case Left((err, retries)) => env.retries.set(retries).flatMap(_ => fn(err).run(env))
+          case Right(a)             => RefSpace.pure(Right(a))
         }
     }
+
+    /** `res`, and with a failure, what Env.retries holds then: that is
+      * read before the state is reset, and written back after, so what
+      * the failed check added is still there for the checks after it.
+      */
+    private def withRetries[A](
+        env: Env,
+        res: RefSpace[Either[Error, A]]
+    ): RefSpace[Either[(Error, SortedMap[RetrySite, RetryOutcome]), A]] =
+      res.flatMap {
+        case Left(err) => env.retries.get.map(retries => Left((err, retries)))
+        case Right(a)  => RefSpace.pure(Right(a))
+      }
 
     case class RetryWithReset[A, B >: A](fa: Infer[A], retry: Error => Option[Infer[B]])
         extends Infer[B] {
       def run(env: Env) =
-        fa.run(env)
-          // Left is what resets: an error together with what to run instead
-          .resetOnLeft[Infer[B], Either[Error, B]] {
-            case Left(err) =>
+        withRetries(env, fa.run(env))
+          // Left is what resets: what to run instead, together with what
+          // to keep of the state that is undone
+          .resetOnLeft[(Infer[B], SortedMap[RetrySite, RetryOutcome]), Either[Error, B]] {
+            case Left((err, retries)) =>
               retry(err) match {
-                case Some(next) => Left(next)
+                case Some(next) => Left((next, retries))
                 case None       => Right(Left(err))
               }
             case Right(a) => Right(Right(a))
           }
           .flatMap {
-            case Left(next)  => next.run(env)
-            case Right(done) => RefSpace.pure(done)
+            case Left((next, retries)) => env.retries.set(retries).flatMap(_ => next.run(env))
+            case Right(done)           => RefSpace.pure(done)
           }
     }
 
@@ -1175,6 +1425,10 @@ object Infer {
 
     case class InRetry[A](scope: RetryScope, in: Infer[A]) extends Infer[A] {
       def run(env: Env) = in.run(env.inRetry(scope))
+    }
+
+    case class InSite[A](site: RetrySite, in: Infer[A]) extends Infer[A] {
+      def run(env: Env) = in.run(env.inSite(site))
     }
 
     val currentLevel: Infer[Int] = GetEnv.map(_.level)
@@ -2067,17 +2321,18 @@ object Infer {
             // deriveSubtype, which says why these witnesses, and why only
             // then). Any witness of the right kind is an instance of fa,
             // and the rest of the judgment is derived as for any other.
-            if (env.retryScope.allowsBounds && fa.vars.exists(_._2.isType))
-              inOrder.retryWithReset { err =>
-                val attempts =
-                  if (aboutHiddenTypes(err)) boundChoices(fa.vars, fa.in, env, least = true).map(specializedAt)
-                  else Nil
-                def loop(todo: List[Infer[TermJudgment]]): Infer[TermJudgment] =
-                  todo match {
-                    case Nil          => fail(err)
-                    case next :: rest => InRetry(RetryScope.AtBounds, next).recoverWithReset(_ => loop(rest))
-                  }
-                Option.when(attempts.nonEmpty)(loop(attempts))
+            // In the last retry of a judgment the forall goes to its bounds
+            // at once, where each variable that gets one faces only
+            // hidden types of the target (see orAtBounds).
+            if (env.retryScope.startsAtBounds)
+              directBounds(fa.vars, fa.in, env.getKindOpt, least = true)
+                .filter(boundsFaceHidden(env, fa.vars, _, fa.in, right))
+                .fold(inOrder)(specializedAt)
+            else if (env.retryScope.retriesJudgments && fa.vars.exists(_._2.isType))
+              retryJudgment(inOrder) {
+                boundChoices(fa.vars, fa.in, env.getKindOpt, least = true).map { case (_, choice) =>
+                  specializedAt(choice)
+                }
               }
             else inOrder
           case _ => prove
@@ -2716,8 +2971,9 @@ object Infer {
       * would escape the value it was unpacked from, or two of them that were
       * compared and are not the same one.
       *
-      * This is when a bound is worth trying for a witness (orAtBounds,
-      * applyAtBounds, checkSigmaSkolemized). A hidden type has no name outside the value that
+      * This is when a bound is worth trying for a witness (retryTerm,
+      * retryJudgment).
+      * A hidden type has no name outside the value that
       * hides it, so a witness that has to be the hidden type of each of
       * several values can't be any one type, and `exists x. x` or
       * `forall x. x` can stand for them all. Any other failure is two types
@@ -2747,15 +3003,17 @@ object Infer {
     }
 
     /** The witnesses to try for the binders `vars` of the body `in`, where
-      * solving for them has failed: each item is one try, with a closed
-      * type for each binder in order, or None to solve for it again.
+      * solving for them has failed: each item is one try, named by which
+      * it is, with a closed type for each binder in order, or None to
+      * solve for it again.
       *
       * `least` says which way the bounds go. True is for the binders of a
       * forall that is to be instantiated, or the type parameters of a
       * function that is to be applied: the tries make `in` as small as an
       * instance of it can be. False is for the binders of an existential
-      * that is to be packed, and makes `in` as large. `env` is for the
-      * variances of the type constructors in `in`.
+      * that is to be packed, and makes `in` as large. `kindOf` gives the
+      * variances of the type constructors in `in`, and the kinds of the
+      * variables bound around `vars` that `in` applies (Type.kindUnder).
       *
       * See orAtBounds in deriveSubtype for why these tries. There is none
       * unless some binder of kind `*` occurs in `in` outside a phantom
@@ -2765,29 +3023,365 @@ object Infer {
     private def boundChoices(
         vars: NonEmptyList[(Type.Var.Bound, Kind)],
         in: Type,
-        env: Env,
+        kindOf: Type => Option[Kind],
         least: Boolean
-    ): List[NonEmptyList[Option[Type]]] = {
-      // the instance below every other, and the one above every other
-      val (covariant, contravariant) = if (least) (Type.bottom, Type.top) else (Type.top, Type.bottom)
-      val variances = vars.map { case (b, kind) =>
-        Option.when(kind.isType)(Type.occurrenceVariance(b, in, env.getKindOpt))
-      }
-      def choice(bothWays: Option[Type]): NonEmptyList[Option[Type]] =
-        variances.map {
-          case None                                        => None
-          case Some(Variance.Covariant | Variance.Phantom) => Some(covariant)
-          case Some(Variance.Contravariant)                => Some(contravariant)
-          case Some(Variance.Invariant)                    => bothWays
-        }
-      val first = choice(None)
-      val determined =
-        if (variances.exists(v => v.contains(Variance.Covariant) || v.contains(Variance.Contravariant))) first :: Nil
-        else Nil
+    ): List[(BoundChoice, NonEmptyList[Option[Type]])] = {
+      val variances = boundVariances(vars, in, kindOf)
+      val determined = directChoice(variances, least).toList.map((BoundChoice.SolveBothWays, _))
       if (variances.exists(_.contains(Variance.Invariant)))
-        determined ::: choice(Some(Type.top)) :: choice(Some(Type.bottom)) :: Nil
+        determined :::
+          (BoundChoice.BothWaysAtTop, choiceAt(variances, least, Some(Type.top))) ::
+          (BoundChoice.BothWaysAtBottom, choiceAt(variances, least, Some(Type.bottom))) :: Nil
       else determined
     }
+
+    /** The first try of boundChoices, when how the binders occur decides
+      * it: some binder of kind `*` occurs in `in` only covariantly or only
+      * contravariantly, and gets the bound that makes `in` the least of its
+      * instances, or the greatest (see boundChoices for `least` and
+      * `kindOf`). A binder that occurs both ways is solved for in this try.
+      *
+      * Where any instance is below the other side of a judgment, this one
+      * is: it is below every other instance of a forall, and above every
+      * other instance of an exists. That is about the subtype order, and
+      * the rules can still fail to derive it. So it is what a judgment
+      * that is not to be tried twice is derived with
+      * (RetryScope.JudgmentAllAtBounds), after the ordinary rules have
+      * failed for the judgment around it.
+      */
+    private def directBounds(
+        vars: NonEmptyList[(Type.Var.Bound, Kind)],
+        in: Type,
+        kindOf: Type => Option[Kind],
+        least: Boolean
+    ): Option[NonEmptyList[Option[Type]]] =
+      directChoice(boundVariances(vars, in, kindOf), least)
+
+    /** directBounds, from how each binder occurs (boundVariances). */
+    private def directChoice(
+        variances: NonEmptyList[Option[Variance]],
+        least: Boolean
+    ): Option[NonEmptyList[Option[Type]]] =
+      Option.when(variances.exists(v => v.contains(Variance.Covariant) || v.contains(Variance.Contravariant)))(
+        choiceAt(variances, least, None)
+      )
+
+    /** How each of `vars` occurs in `in`, for those of kind `*`: only they
+      * can have a bound, which is a type of kind `*`. None for the others.
+      */
+    private def boundVariances(
+        vars: NonEmptyList[(Type.Var.Bound, Kind)],
+        in: Type,
+        kindOf: Type => Option[Kind]
+    ): NonEmptyList[Option[Variance]] =
+      vars.map { case (b, kind) => Option.when(kind.isType)(Type.occurrenceVariance(b, in, kindOf)) }
+
+    /** The witness for each binder, from how it occurs (boundVariances):
+      * the bound its variance asks for, `bothWays` for one that occurs both
+      * ways, and None for one that has no bound. See boundChoices for
+      * `least`.
+      */
+    private def choiceAt(
+        variances: NonEmptyList[Option[Variance]],
+        least: Boolean,
+        bothWays: Option[Type]
+    ): NonEmptyList[Option[Type]] = {
+      // the instance below every other, and the one above every other
+      val (covariant, contravariant) = if (least) (Type.bottom, Type.top) else (Type.top, Type.bottom)
+      variances.map {
+        case None                                        => None
+        case Some(Variance.Covariant | Variance.Phantom) => Some(covariant)
+        case Some(Variance.Contravariant)                => Some(contravariant)
+        case Some(Variance.Invariant)                    => bothWays
+      }
+    }
+
+    /** `ordinary`, the check of a term, and where it fails over hidden
+      * types (aboutHiddenTypes), each of `attempts` in turn until one
+      * checks. An attempt is the same term checked another way: with the
+      * variables of one quantifier at their bounds (boundChoices), or
+      * against an existential with what each call hides moved into a
+      * function's result (checkSigmaSkolemized). The caller puts each
+      * attempt in the scope of its retry (InRetry). When none checks the
+      * error is that of `ordinary`, so a rejected program is told what it
+      * was told before there were attempts. With no attempt to make, the
+      * failure of `ordinary` stands as it is, state and all
+      * (retryWithReset). `site` names the term (RetrySite).
+      *
+      * The caller decides whether to call this at all: the state is kept
+      * so `ordinary` can be undone, and a check inside many of those pays
+      * for each (RefSpace.State.Fork). So a caller first sees that the
+      * scope allows a retry (RetryScope.retriesTerms) and that there is
+      * something to try, which has to be cheap to see.
+      *
+      * ==A retry inside a retry==
+      *
+      * A retry checks again every term inside the one it retries, and one
+      * of those can need a retry of its own: with
+      * `total: forall a. List[List[a]] -> Int`,
+      * `total3: forall a. (List[List[a]], Int) -> Int` and
+      * `ps: List[exists b. List[b]]`, both applications in
+      * `total3(ps, total(ps))` need `a := exists x. x`, and the inner one
+      * is checked again in the retry of the outer one. If each term had
+      * all its retries each time it is checked, a nest of them would take
+      * time that doubles with each level.
+      *
+      * So what the retries of a term came to is recorded (Env.retries),
+      * and a term checked again inside a retry (RetryScope.remembersTerms)
+      * is checked by what is recorded for it:
+      *
+      *   - nothing: the term failed no check over hidden types before, or
+      *     was not reached. It is checked as outside any retry, and what
+      *     its attempts come to is recorded.
+      *   - one of its attempts checked: that attempt, at once. If it does
+      *     not check this time and it was recorded outside any retry, the
+      *     term is checked as if nothing were recorded: the types around
+      *     it can be other than they were. If it was recorded inside a
+      *     retry, the term is checked the ordinary way.
+      *   - none did, inside a retry: the ordinary way.
+      *
+      * A failure of every attempt outside any retry is not recorded: the
+      * retry of a term around this one can give it types that an attempt
+      * checks with. With `feed2: forall b, c. (b -> Int, b, b,
+      * List[List[c]]) -> Int`, the application in
+      * `k -> feed2(k, hide(True), hide(False), ps)` checked against
+      * `exists a. (a -> Int) -> Int` fails every way while `a` is a type
+      * to solve for, and checks with `b := exists x. x` once the lambda is
+      * retried with `a` there.
+      *
+      * So over all the retries around it, a term has all its attempts at
+      * most once, an attempt that had checked before fails at most twice,
+      * and every other check of it is one pass. Outside any retry it has
+      * all its attempts each time it is checked, which is once for a term
+      * in a nest, unless the nest is inside something that checks a term
+      * twice outside any retry (a quick look that falls back, or a let
+      * whose value hides a type that its body lets escape, see
+      * checkExistentialLet). So a nest of terms that each need a retry,
+      * or that each fail every retry, is checked a number of times that
+      * grows as a power of its depth, and not one that doubles with each
+      * level.
+      *
+      * ==What the record costs==
+      *
+      * What is recorded is read without regard to the types around the
+      * term, which is what keeps the time down, and it has two costs.
+      *
+      * A term whose attempts all failed inside one retry has none in any
+      * retry after it: not in a later attempt of the same term around it,
+      * and not in the retry of a term further out, where they could
+      * check. With feed2 as above, `k -> total3([[1]], feed2(k, ...))` is
+      * rejected: the application of total3 is retried first, feed2 fails
+      * every way inside that retry, and has no attempt left when the
+      * lambda is retried. Binding the inner application to a name first
+      * is the way around it.
+      *
+      * And a term that checked by an attempt is checked by it again
+      * without its ordinary check being made, though the types around it
+      * may now be ones the ordinary check would fail on for another
+      * reason. With `g: forall c, b. (c, c, b, b) -> Int`,
+      * `g(x, 1, hide(True), hide(False))` fails over the hidden types of
+      * `b` while the type of `x` is not known, and checks with `c` and
+      * `b` at `exists x. x`. Checked again once `x` has a hidden type, it
+      * is checked that way at once, where its ordinary check would fail
+      * over that hidden type and an Int. This is still a type the
+      * application has.
+      *
+      * ==What is put at a bound==
+      *
+      * An attempt is only ever made for a term whose own ordinary check
+      * failed over hidden types, in this check of it or an earlier one,
+      * with the second cost above. A retry around a term does not put
+      * that term at a bound: with `same: forall a. (a, a) -> Bool`,
+      * `same(1, "x")` inside a term that is retried fails as it does
+      * anywhere.
+      *
+      * What a retry does change is the types the terms inside it are
+      * checked with. `k -> (n = k(hide(True)).add(k(hide(False)));
+      * k(1).add(k("x")))` against `exists a. (a -> Int) -> Int` fails
+      * over the hidden types of `n`, which is where its first check
+      * stops, and checks whole with `a := exists x. x`: `k(1)` and
+      * `k("x")` are both right at that type, where `k -> k(1).add(k("x"))`
+      * alone fails over an Int and a String and is not retried.
+      */
+    private def retryTerm[A](site: RetrySite, ordinary: Infer[A])(
+        attempts: => List[(RetryAttempt, Infer[A])]
+    ): Infer[A] = {
+      def record(outcome: RetryOutcome): Infer[Unit] =
+        GetEnv.flatMap(env => lift(env.retries.update(seen => (seen.updated(site, outcome), ()))))
+
+      // the ordinary way, then each attempt
+      def all(inRetry: Boolean): Infer[A] =
+        ordinary.retryWithReset { err =>
+          val todo = if (aboutHiddenTypes(err)) attempts else Nil
+          def loop(todo: List[(RetryAttempt, Infer[A])]): Infer[A] =
+            todo match {
+              // the state of the last attempt is undone by now, so this is
+              // written where the checks after this one find it
+              case Nil                      => (if (inRetry) record(RetryOutcome.Failed) else unit) *> fail(err)
+              case (attempt, check) :: rest =>
+                check.flatMap(res => record(RetryOutcome.Checked(attempt, inRetry)).as(res))
+                  .recoverWithReset(_ => loop(rest))
+            }
+          Option.when(todo.nonEmpty)(loop(todo))
+        }
+
+      GetEnv.flatMap { env =>
+        if (!env.retryScope.remembersTerms) all(inRetry = false)
+        else
+          lift(env.retries.get).flatMap { seen =>
+            seen.get(site) match {
+              case None                                         => all(inRetry = true)
+              case Some(RetryOutcome.Failed)                    => ordinary
+              case Some(RetryOutcome.Checked(attempt, inRetry)) =>
+                attempts.collectFirst { case (a, check) if a === attempt => check } match {
+                  case Some(check) =>
+                    // Failed is written first either way, so that this
+                    // attempt is not made again if nothing else checks
+                    check.recoverWithReset { _ =>
+                      record(RetryOutcome.Failed) *> (if (inRetry) ordinary else all(inRetry = true))
+                    }
+                  // The scope has no such attempt: in RetryScope.PerCall
+                  // the ordinary check is the one per call.
+                  case None => ordinary
+                }
+            }
+          }
+      }
+    }
+
+    /** `ordinary`, the derivation of a judgment, and where it fails over
+      * hidden types (aboutHiddenTypes), each of `attempts` in turn until
+      * one succeeds: the same judgment with the variables of one
+      * quantifier at their bounds (boundChoices). When none succeeds the
+      * error is that of `ordinary`, and with no attempt to make its
+      * failure stands as it is (retryWithReset).
+      *
+      * The caller decides whether to call this at all, as for retryTerm:
+      * it sees that the scope allows a retry
+      * (RetryScope.retriesJudgments) and that there is a variable of kind
+      * `*` to put at a bound.
+      *
+      * An attempt is made in RetryScope.JudgmentAtBounds, where no
+      * judgment is tried again: trying again at each level of a nest of
+      * judgments that fail would double the time with each level. That
+      * alone would not prove a judgment that needs a bound inside another
+      * that does:
+      * `forall a. List[a] -> Option[forall c. List[c] -> Int]` is below
+      * `(exists b. List[b]) -> Option[(exists d. List[d]) -> Int]` with
+      * `exists x. x` for both `a` and `c`, and `c` is instantiated in the
+      * attempt made for `a`. So an attempt that fails over hidden types as
+      * well is made once more in RetryScope.JudgmentAllAtBounds, where a
+      * judgment goes to its bounds at once (see orAtBounds in
+      * deriveSubtype). Nothing is tried twice in there either, so it is
+      * one more pass over the two types.
+      *
+      * So a judgment that fails over hidden types is derived at most twice
+      * for each of its attempts, and a nest of them that all fail a number
+      * of times that grows with the square of its depth. No term is
+      * checked inside a judgment, so these retries are inside those of a
+      * term (retryTerm) without the two multiplying beyond that.
+      *
+      * In JudgmentAllAtBounds a judgment is derived one way only. Where
+      * the variables of a quantifier inside the attempt occur both ways,
+      * they are solved for and not put at a bound, so two such quantifiers
+      * that each need `exists x. x`, one inside the other, are not found.
+      */
+    private def retryJudgment[A](ordinary: Infer[A])(attempts: => List[Infer[A]]): Infer[A] =
+      ordinary.retryWithReset { err =>
+        val todo = if (aboutHiddenTypes(err)) attempts else Nil
+        def loop(todo: List[Infer[A]]): Infer[A] =
+          todo match {
+            case Nil          => fail(err)
+            case next :: rest =>
+              InRetry(RetryScope.JudgmentAtBounds, next).recoverWithReset { inner =>
+                // a judgment inside the attempt may need a bound of its own
+                if (aboutHiddenTypes(inner))
+                  InRetry(RetryScope.JudgmentAllAtBounds, next).recoverWithReset(_ => loop(rest))
+                else loop(rest)
+              }
+          }
+        Option.when(todo.nonEmpty)(loop(todo))
+      }
+
+    /** True when every free occurrence of `v` in `in` faces a hidden type
+      * of `other`, reading the two types side by side: through a type
+      * constructor applied to as many arguments on both sides, argument
+      * by argument, and under the quantifiers of either. A hidden type of
+      * `other` is a variable bound by an exists of `other` above that
+      * place, or one that was unpacked from a value, which is an
+      * existential skolem: the variable itself, and not a type that has
+      * one in it. Where the two sides can't be read side by side down to
+      * an occurrence of `v`, this is false.
+      *
+      * This is what stands in, in RetryScope.JudgmentAllAtBounds, for the
+      * ordinary rules having failed over hidden types, which is the test
+      * that a bound is tried for `v` at all (aboutHiddenTypes). A witness
+      * for `v` is compared with what `other` has at each of these places
+      * and with nothing else. Where each is a hidden type, solving for
+      * `v` either succeeds, or fails because two of them differ or one
+      * would escape, which is failing over hidden types. So a bound for
+      * `v` there can only make a comparison between hidden types go
+      * through, and what the rest of the two types have is compared as it
+      * always is.
+      *
+      * A type that only has a hidden type in it is not enough.
+      * `forall e. (e, e) -> Int` against
+      * `((exists g. g) -> Int, (exists h. h) -> String) -> Int` has `e`
+      * facing two function types that differ in their results, and the
+      * ordinary rules fail on the Int and the String. The cost is that a
+      * variable facing a whole package inside another judgment that is
+      * retried, as `c` in `c -> Int` against `(exists d. List[d]) -> Int`,
+      * is solved for, and that judgment is not proved.
+      */
+    private def facesHidden(env: Env, v: Type.Var.Bound, in: Type, other: Type): Boolean = {
+      def occurs(t: Type): Boolean = Type.freeBoundTyVars(t :: Nil).exists(_ === v)
+      // `hidden` are the variables bound by an exists of `other` above
+      // here. A type is as deep as it is written, so this is not a
+      // recursion that needs to be stack safe.
+      def loop(in: Type, other: Type, hidden: Set[Type.Var.Bound]): Boolean =
+        !occurs(in) || (env.normalizeAliasHead(other) match {
+          case Type.Exists(vars, o) => loop(in, o, hidden ++ vars.iterator.map(_._1))
+          case Type.ForAll(vars, o) => loop(in, o, hidden -- vars.iterator.map(_._1))
+          case o                    =>
+            env.normalizeAliasHead(in) match {
+              // v is free in `in`, so a variable here is v
+              case Type.TyVar(_) =>
+                o match {
+                  case Type.TyVar(Type.Var.Skolem(_, _, existential, _)) => existential
+                  case Type.TyVar(b: Type.Var.Bound)                     => hidden(b)
+                  case _                                                 => false
+                }
+              case Type.ForAll(_, i)     => loop(i, o, hidden)
+              case Type.Exists(_, i)     => loop(i, o, hidden)
+              case inApply: Type.TyApply =>
+                o match {
+                  case otherApply: Type.TyApply =>
+                    val (inHead, inArgs) = Type.unapplyAll(inApply)
+                    val (otherHead, otherArgs) = Type.unapplyAll(otherApply)
+                    (inArgs.length == otherArgs.length) && loop(inHead, otherHead, hidden) &&
+                    inArgs.iterator.zip(otherArgs.iterator).forall { case (i, o) => loop(i, o, hidden) }
+                  case _ => false
+                }
+              case Type.TyConst(_) | Type.TyMeta(_) => false
+            }
+        })
+      loop(in, other, Set.empty)
+    }
+
+    /** facesHidden for each binder of `vars` that `choice` has a witness
+      * for (see boundChoices), where `in` is the body of their quantifier.
+      */
+    private def boundsFaceHidden(
+        env: Env,
+        vars: NonEmptyList[(Type.Var.Bound, Kind)],
+        choice: NonEmptyList[Option[Type]],
+        in: Type,
+        other: Type
+    ): Boolean =
+      vars.toList.iterator.zip(choice.toList.iterator).forall {
+        case ((b, _), Some(_)) => facesHidden(env, b, in, other)
+        case (_, None)         => true
+      }
 
     /** Prove `left <: ex` by choosing a witness for each variable of ex
       * (ExistsRight), in a new existential scope.
@@ -2828,10 +3422,14 @@ object Infer {
       * back again, as quickLookOrElse does: the time is at most quadratic in
       * the depth of the nest. The cost is that inside a retry only the first
       * order is tried.
+      *
+      * The retry of a term is no such retry (RetryScope.retriesJudgments):
+      * a judgment in one is derived as it is outside, since no term is
+      * checked inside a judgment.
       */
     private def orElseOtherOrder[A](first: Infer[A], second: => Infer[A]): Infer[A] =
       GetEnv.flatMap { env =>
-        if (env.retryScope == RetryScope.Outside)
+        if (env.retryScope.retriesJudgments)
           first.recoverWithReset { err =>
             InRetry(RetryScope.QuantifierOrder, second).recoverWithReset(_ => fail(err))
           }
@@ -2978,16 +3576,34 @@ object Infer {
         * is only as deep as its types, so these don't nest the way the
         * checks of a long list literal do.
         *
-        * Where they fail over a hidden type, the bounds are tried only
-        * where the scope allows (RetryScope.allowsBounds), and nothing in a
-        * try retries (RetryScope.AtBounds). So such a judgment is derived a
-        * few more times, and a nest of them that all fail is derived a
-        * number of times that grows with the square of its depth, as for
-        * orElseOtherOrder, and not one that doubles with each level. (The
-        * time grows faster than that square: each derivation also pays for
-        * the depth of the state kept around it.) The cost is that a
-        * judgment that needs a bound inside another that does is not
-        * proved.
+        * Where they fail over a hidden type, the bounds are tried as
+        * retryJudgment says, which also says what a nest of such judgments
+        * costs, and why the last attempt is made in
+        * RetryScope.JudgmentAllAtBounds. In there a quantifier goes to its
+        * bounds at once, without the ordinary rules having failed for it,
+        * so the two limits above have to be kept another way:
+        *
+        *   - only where how its variables occur decides the bounds
+        *     (directBounds), since nothing is tried twice there;
+        *   - only where each variable that gets a bound faces nothing but
+        *     hidden types of the other side (facesHidden), so that a
+        *     bound stands in for hidden types and nothing else.
+        *     `forall a. (a, a) -> Bool` against `(Int, String) -> Bool`
+        *     is derived the ordinary way in there too, and fails as it
+        *     does anywhere, whatever else the two types have in them.
+        *
+        * Where both `fa` and `ex` are given that is the forall, as in
+        * `ordinary`, and the judgment that leaves has `ex` on its right to
+        * go the same way. It is `ex` where only its variables are decided:
+        * a bound names nothing `fa` hides, so packing first loses nothing.
+        *
+        * Going to a bound at once always leaves a judgment between smaller
+        * types to derive, so this ends. The one instance that is the
+        * quantified type again is that of a body that is its own variable,
+        * `forall x. x` at `x := forall x. x`, and a judgment with that on
+        * its left, or `exists x. x` on its right, is proved by the exact
+        * matcher before this is reached: any type is that variable's
+        * witness.
         */
       def orAtBounds(
           fa: Option[Type.ForAll],
@@ -2995,29 +3611,36 @@ object Infer {
           target: Type,
           ex: Option[Type.Exists],
           env: Env
-      )(ordinary: Infer[SubtypeProof.Draft]): Infer[SubtypeProof.Draft] =
+      )(ordinary: Infer[SubtypeProof.Draft]): Infer[SubtypeProof.Draft] = {
         // `env` is the environment the judgment is derived in: for the
         // scope, and the variances of the type constructors
-        if (
-          !env.retryScope.allowsBounds ||
+        val kindOf: Type => Option[Kind] = env.getKindOpt(_)
+        if (env.retryScope.startsAtBounds)
+          fa.flatMap { f =>
+            directBounds(f.vars, f.in, kindOf, least = true)
+              .filter(boundsFaceHidden(env, f.vars, _, f.in, target))
+              .map(specializeAt(f, target, _))
+          }.orElse {
+            ex.flatMap { e =>
+              directBounds(e.vars, e.in, kindOf, least = false)
+                .filter(boundsFaceHidden(env, e.vars, _, e.in, source))
+                .map(packAt(source, e, _))
+            }
+          }.getOrElse(ordinary)
+        else if (
+          !env.retryScope.retriesJudgments ||
           !(fa.exists(_.vars.exists(_._2.isType)) || ex.exists(_.vars.exists(_._2.isType)))
         ) ordinary
         else
-          ordinary.retryWithReset { err =>
-            val attempts: List[Infer[SubtypeProof.Draft]] =
-              if (!aboutHiddenTypes(err)) Nil
-              else
-                fa.toList.flatMap(f => boundChoices(f.vars, f.in, env, least = true).map(specializeAt(f, target, _))) :::
-                  ex.toList.flatMap(e => boundChoices(e.vars, e.in, env, least = false).map(packAt(source, e, _)))
-            def loop(todo: List[Infer[SubtypeProof.Draft]]): Infer[SubtypeProof.Draft] =
-              todo match {
-                case Nil          => fail(err)
-                case next :: rest => InRetry(RetryScope.AtBounds, next).recoverWithReset(_ => loop(rest))
+          retryJudgment(ordinary) {
+            fa.toList.flatMap { f =>
+              boundChoices(f.vars, f.in, kindOf, least = true).map { case (_, choice) => specializeAt(f, target, choice) }
+            } :::
+              ex.toList.flatMap { e =>
+                boundChoices(e.vars, e.in, kindOf, least = false).map { case (_, choice) => packAt(source, e, choice) }
               }
-            // with nothing to try, the failure stands as it is, state and
-            // all (retryWithReset)
-            Option.when(attempts.nonEmpty)(loop(attempts))
           }
+      }
 
       // The judgment without the unused binders that would need a witness:
       // those of a forall at the root of the left, which is instantiated,
@@ -5013,14 +5636,24 @@ object Infer {
       * fall back outside any retry (see RetryScope), which makes the time at
       * most quadratic in the depth of the nest. The cost is that in a retry,
       * an application whose guess is wrong where the general path's would be
-      * right is rejected.
+      * right is rejected. The one exception is the retry of a term
+      * (RetryScope.remembersTerms), which checks again every application
+      * inside that term: one of them falls back there too, unless it has
+      * done so in such a retry before and the general path failed
+      * (Env.retries). That second try is in a scope where no quick look
+      * falls back, so it is one more pass over the arguments. Where the
+      * general path fails it is made once over all the retries around
+      * the application, and where it succeeds the application is checked
+      * twice in each of them and no more: a nest of applications that
+      * each need the general path fails inside the first one's.
       *
       * Only a quick look that committed can fail: when there is nothing to
       * commit to, quickLookApply gives None and general runs once, outside
       * that recovery.
       *
       * An application that fails all of that over a hidden type is tried
-      * once more with its type parameters at their bounds (applyAtBounds).
+      * again with its type parameters at their bounds (applyAtBounds,
+      * retryTerm).
       * That recovery is around general as well, so it is only set up where
       * the function has a type parameter that can be put at a bound
       * (boundableApplication): not for a constructor, whose type parameters
@@ -5054,22 +5687,39 @@ object Infer {
       GetEnv.flatMap { env =>
         val viaQuickLook: Infer[Option[B]] =
           quickLookApply(fn, args, tag, expected).flatMap(_.traverse(coerce))
-        val outside = env.retryScope == RetryScope.Outside
+        // built only where a quick look has failed
+        def viaGeneral: Infer[Option[B]] =
+          InRetry(RetryScope.QuickLookFallback, general).map(Some(_))
         val orFallBack: Infer[Option[B]] =
-          if (outside)
-            viaQuickLook.recoverWithReset { _ =>
-              InRetry(RetryScope.QuickLookFallback, general).map(Some(_))
+          if (env.retryScope == RetryScope.Outside) viaQuickLook.recoverWithReset(_ => viaGeneral)
+          else if (env.retryScope.remembersTerms) {
+            val site = env.siteOf(RetrySite.Kind.QuickLook, region(tag))
+            lift(env.retries.get).flatMap { seen =>
+              if (seen.contains(site)) viaQuickLook
+              else
+                viaQuickLook.recoverWithReset { _ =>
+                  viaGeneral.recoverWithReset { err =>
+                    // undone first, so this is written where the checks
+                    // after this one find it
+                    lift(env.retries.update(s => (s.updated(site, RetryOutcome.Failed), ()))) *> fail(err)
+                  }
+                }
             }
+          }
           else viaQuickLook
 
         val checked = orFallBack.flatMap {
           case Some(res) => pure(res)
           case None      => general
         }
-        if (env.retryScope.allowsBounds) {
+        if (env.retryScope.retriesTerms) {
           boundableApplication(env, fn, args) match {
             case Some(application) =>
-              checked.retryWithReset(applyAtBounds(env, application, tag, coerce, _))
+              retryTerm(env.siteOf(RetrySite.Kind.Application, region(tag)), checked) {
+                applyAtBounds(env, application, tag, coerce).map { case (which, check) =>
+                  (RetryAttempt.AtBounds(which), InRetry(RetryScope.AtBounds, check))
+                }
+              }
             case None => checked
           }
         } else checked
@@ -5108,12 +5758,11 @@ object Infer {
       }
 
     /** The application of `fn` to `args` with the type parameters of `fn` at
-      * their bounds, to try when the application has failed every other way
-      * with the error `err`. It fails with `err` if no try checks, and is
-      * None when there is nothing to try, so that the failure stands as it
-      * is (retryWithReset). `tag` is the tag of the application, and
-      * `coerce` what is done with the typed application, as for
-      * quickLookOrElse.
+      * their bounds, once for each way to put them there: what to try when
+      * the application has failed every other way over hidden types
+      * (retryTerm). There is none when no type parameter can be put at a
+      * bound. `tag` is the tag of the application, and `coerce` what is
+      * done with the typed application, as for quickLookOrElse.
       *
       * The other ways solve for a type parameter with a meta, which holds
       * one type with no quantifier, or guess it from a part of an argument's
@@ -5134,69 +5783,50 @@ object Infer {
       *
       * Two limits keep this from accepting what should be an error. It is
       * tried only where the application failed over hidden types
-      * (aboutHiddenTypes), so `same(1, "x")` is still a mismatch. And a
+      * (retryTerm), so `same(1, "x")` is still a mismatch. And a
       * type parameter that occurs in the result is never put at a bound,
       * so no application is given a type nobody wrote: with
       * `cons: forall a. (a, List[a]) -> List[a]` and two values `p` and
       * `q` that each hide a type, `cons(p, [q])` would check as a
       * `List[exists x. x]`, and is rejected as it was.
       *
-      * It runs only where the scope allows (RetryScope.allowsBounds) and
-      * nothing in it retries (RetryScope.AtBounds), so an application that
-      * fails this way checks its arguments a few more times, and a nest of
-      * them that all fail checks an argument a number of times that grows
-      * as a power of the nest's depth (its square, for a nest of
-      * applications alone), not one that doubles with each level. The cost
-      * is the same as for orAtBounds: an application that
-      * needs a bound, in an argument of another that does, is not accepted
-      * (bind the inner one to a name first).
+      * retryTerm says what a nest of applications that fail this way
+      * costs, and how one that needs a bound is accepted in an argument of
+      * another that does.
       */
     private def applyAtBounds[A: HasRegion, B](
         env: Env,
         application: BoundableApplication[A],
         tag: A,
-        coerce: TypedExpr[A] => Infer[B],
-        err: Error
-    ): Option[Infer[B]] = {
+        coerce: TypedExpr[A] => Infer[B]
+    ): List[(BoundChoice, Infer[B])] = {
       val BoundableApplication(fn, args, inferFn, params, argTypes, result, inResult) = application
-      val plans: List[QuickLookPlan] =
-        if (!aboutHiddenTypes(err)) Nil
-        else {
-          val solved = boundChoices(params, Type.Fun(argTypes, result), env, least = true)
-            .map { choice =>
-              params.iterator.zip(choice.iterator).collect {
-                case ((b, kind), Some(w)) if !inResult(b) => (b, (kind, w))
-              }.toList
-            }
-            .filter(_.nonEmpty)
-          // leaving out the parameters of the result can make two
-          // tries the same one
-          val distinct = solved.foldLeft(List.empty[List[(Type.Var.Bound, (Kind, Type))]]) { (acc, next) =>
-            val seen = acc.exists { prev =>
-              prev.corresponds(next) { case ((b1, (_, w1)), (b2, (_, w2))) => (b1 === b2) && w1.sameAs(w2) }
-            }
-            if (seen) acc else next :: acc
-          }.reverse
-          distinct.map { bounds =>
-            QuickLookPlan(
-              params.toList,
-              argTypes,
-              result,
-              SortedMap.from(bounds)(using Type.Var.Bound.orderBound.toOrdering)
-            )
+      val kindOf: Type => Option[Kind] = env.getKindOpt(_)
+      type Bounds = List[(Type.Var.Bound, (Kind, Type))]
+      val solved: List[(BoundChoice, Bounds)] =
+        boundChoices(params, Type.Fun(argTypes, result), kindOf, least = true)
+          .map { case (which, choice) =>
+            (which, params.iterator.zip(choice.iterator).collect {
+              case ((b, kind), Some(w)) if !inResult(b) => (b, (kind, w))
+            }.toList)
           }
+          .filter { case (_, bounds) => bounds.nonEmpty }
+      // leaving out the parameters of the result can make two tries the
+      // same one, which then keeps the name of the first
+      val distinct = solved.foldLeft(List.empty[(BoundChoice, Bounds)]) { (acc, next) =>
+        val seen = acc.exists { case (_, prev) =>
+          prev.corresponds(next._2) { case ((b1, (_, w1)), (b2, (_, w2))) => (b1 === b2) && w1.sameAs(w2) }
         }
-      Option.when(plans.nonEmpty) {
-        def loop(todo: List[QuickLookPlan]): Infer[B] =
-          todo match {
-            case Nil          => fail(err)
-            case plan :: rest =>
-              InRetry(
-                RetryScope.AtBounds,
-                inferFn.flatMap(checkQuickLook(_, fn, args, tag, plan)).flatMap(coerce)
-              ).recoverWithReset(_ => loop(rest))
-          }
-        loop(plans)
+        if (seen) acc else next :: acc
+      }.reverse
+      distinct.map { case (which, bounds) =>
+        val plan = QuickLookPlan(
+          params.toList,
+          argTypes,
+          result,
+          SortedMap.from(bounds)(using Type.Var.Bound.orderBound.toOrdering)
+        )
+        (which, inferFn.flatMap(checkQuickLook(_, fn, args, tag, plan)).flatMap(coerce))
       }
     }
 
@@ -5575,11 +6205,42 @@ object Infer {
                 } &>
                   checkRho(result, bodyT)
               }
-            } yield TypedExpr.Rho.AnnotatedLambda(
-              namesVarsT,
-              typedBody,
-              tag
-            ))
+              lambda = TypedExpr.Rho.AnnotatedLambda(namesVarsT, typedBody, tag)
+              // The lambda's own type has each annotation as the type of
+              // its parameter, and expTy can pass a strict subtype of one:
+              // `(x: Int) -> x` checked against `(forall a. a) -> Int`.
+              // What uses this term takes it to have the type it was
+              // checked against, and a match takes each branch to have the
+              // type of the match, so the lambda is given expTy with the
+              // proof, which the check above has shown there is.
+              lambdaEnv <- GetEnv
+              // An annotation that is the parameter type written another
+              // way, through an alias, needs nothing.
+              widened <- zipped.toList.traverse {
+                case ((_, Some(tpe)), varT) =>
+                  zonkType(varT).map { t =>
+                    !(t.sameAs(tpe) ||
+                      lambdaEnv.normalizeAliasesDeep(t).sameAs(lambdaEnv.normalizeAliasesDeep(tpe)))
+                  }
+                case ((_, None), _) => pure(false)
+              }
+              typed <-
+                if (widened.exists(identity))
+                  subsCheckRho(lambda.getType, expTy, region(term), rr, Error.Direction.ExpectRight)
+                    .flatMap(_(lambda))
+                    // Both parts of this judgment have been checked by
+                    // now: each parameter type against its annotation
+                    // above, and the body against the result type. So the
+                    // term is accepted, and this only has to find the
+                    // proof again as one judgment. We know of no lambda
+                    // it fails for. If there is one, the choice is between
+                    // rejecting a term that was accepted before this step
+                    // existed and leaving it as it was then, for
+                    // TypeValidator to report the connection with no
+                    // proof, and the second loses nothing.
+                    .recoverWithReset(_ => pure(lambda: TypedExpr.Rho[A]))
+                else pure(lambda: TypedExpr.Rho[A])
+            } yield typed)
 
           expect.fold(inferLambda) { (expTy, rr) =>
             GetEnv.flatMap { env =>
@@ -6489,7 +7150,27 @@ object Infer {
                   // we have to instantiate a rho type
                   instantiate(t)
                     .flatMap { faRho =>
-                      loop(revArgs, leftKind, faRho)
+                      // A forall with one of its own variables at the head
+                      // of its body, as `forall a. a` has, leaves a meta
+                      // there, which the constructor's type then solves.
+                      // The value is of every type and so of this one, but
+                      // the match that comes of it has the pattern on a
+                      // scrutinee of type `forall a. a`, with nothing that
+                      // says at which instance, and TypeValidator does not
+                      // accept that tree. Outside any retry that is as it
+                      // was. Inside the retry of a term at bounds, where a
+                      // parameter can get the type `forall x. x` that
+                      // nobody wrote, the pattern is refused: the retry
+                      // fails, and the program is rejected as it was
+                      // before there were retries, and not accepted with a
+                      // tree that does not replay.
+                      val headless = Type.unapplyAll(aliasEnv.normalizeAliasHead(faRho))._1 match {
+                        case Type.TyMeta(_) => true
+                        case _              => false
+                      }
+                      if (headless && aliasEnv.underBounds)
+                        fail(Error.NotUnifiable(thisTpe, t, reg, sigmaRegion, Error.Direction.ExpectRight))
+                      else loop(revArgs, leftKind, faRho)
                     }
                 case ((v0, k) :: rest, _) =>
                   // (k -> leftKind)(k)
@@ -6809,28 +7490,9 @@ object Infer {
                 // existential. Skolemizing the existential too would make
                 // its variable a meta, which a branch would solve to the
                 // hidden type of a package of its own, made just for that.
-                for {
-                  skols <- vars.traverse { case (b, k) =>
-                    newSkolemTyVar(b, k, existential = false)
-                  }
-                  opened = Type.substituteRhoVar(
-                    rho,
-                    vars.iterator.map(_._1).zip(skols.iterator.map(Type.TyVar(_))).toMap[Type.Var, Type.Rho]
-                  )
-                  te <- checkRho(t, WeakPrenex.existential(opened))
-                  // zonk before unskolemizing, as checkSigmaSkolemized does: a
-                  // meta in te may be solved to one of skols, which would
-                  // otherwise come back free outside the Generic binding it
-                  zte <- zonkTypedExpr(te)
-                  regionT = region(t)
-                  res <- checkEscapeSkols[TypedExpr[A]](
-                    skols.toList,
-                    tpe,
-                    envTypes,
-                    zte,
-                    Error.NotPolymorphicEnough(tpe, t, _, regionT)
-                  )((te, nel) => unskolemize(nel)(te))
-                } yield res
+                checkUnderForalls(t, tpe, vars) { skols =>
+                  checkRho(t, WeakPrenex.existential(Type.substituteRhoVar(rho, skols))).widen
+                }
               case _ =>
                 check
             }
@@ -7134,11 +7796,9 @@ object Infer {
     /** checkSigma, with a meta for each variable of an existential.
       *
       * The term is checked with each such variable as one type that the
-      * whole term hides (checkSkolemized). Where that fails over a hidden
-      * type, and the type is an existential over a function type whose
-      * result has one of its variables contravariantly, the term is checked
-      * again with that variable hidden by each call of the function instead
-      * (issue 2586):
+      * whole term hides (checkSkolemized). A meta holds one type with no
+      * quantifier, and that is not enough where the term hides a type of
+      * its own in each of several places (issue 2586):
       *
       * {{{
       * def pick(b: Bool) -> exists a. (a -> Int):
@@ -7146,34 +7806,49 @@ object Infer {
       *   else: (_: String) -> 0
       *
       * main: exists a. Bool -> (a -> Int) = pick
+      * pair: exists a. (a -> Int, a -> Int) = (pick(True), pick(False))
       * }}}
       *
-      * No one type is what both calls of pick hide, so the first check
-      * fails. The second checks pick against `Bool -> exists a. (a -> Int)`,
-      * and then proves that a term of that type has the declared one
-      * (atDeclared).
+      * No one type is what both calls of pick hide. So where the first
+      * check fails over hidden types, the term is checked again, in two
+      * ways (retryTerm, which says when, and what a nest of these costs):
       *
-      * The first check is always the one tried first, so a term it accepts
-      * is typed exactly as it was before the second existed. The second
-      * runs only outside any retry and is not tried again inside itself
-      * (RetryScope.PerCall): a term in there is checked the second way at
-      * once. So a term that fails this way is checked twice, and a nest of
-      * them, each inside the last, a number of times that grows with the
-      * depth of the nest and does not double with it.
+      *   - First, where the type is an existential over a function type
+      *     whose result has one of its variables contravariantly, with
+      *     that variable hidden by each call of the function instead
+      *     (canHidePerCall): `main` is checked against
+      *     `Bool -> exists a. (a -> Int)`, and then proved to have the
+      *     declared type (atDeclared). The body of the function is then
+      *     checked with a type of its own for `a`, as it is for any other
+      *     existential, which is the most a term can be given to go on.
+      *   - Then against the type with the variables of the existential at
+      *     their bounds (checkAtBounds): `forall x. x` is below whatever a
+      *     call of pick hides, so each part of `pair` is a
+      *     `(forall x. x) -> Int`. This is the one that does not need the
+      *     hidden type to be in a function's result, and reads how the
+      *     variable occurs in the whole type, whatever it is written as:
+      *     under an alias, or with another existential in the result.
       *
-      * The second check is in a retry, so what only happens outside one
-      * does not happen in it: a quick look there does not fall back, and a
-      * judgment is tried with its quantifiers in one order only (see
-      * RetryScope). A term that needs one of those under such an
-      * existential is rejected, with the error of the first check.
+      * Outside any retry the first check is always the one tried first, so
+      * a term it accepts is typed exactly as it was before there were
+      * others. Inside a retry, a term that needed one of the other two
+      * before is checked that way at once (retryTerm).
+      *
+      * In the retry that moves what each call hides (RetryScope.PerCall),
+      * every term is checked that way at once: the first check of a term
+      * in there is against the type as that retry reads it.
       *
       * Being ready to check again has a cost of its own: the state has to
       * be kept so the first check can be undone, and a check inside many of
       * those pays for each (RefSpace.State.Fork). A list literal of n items
       * is a nest n deep, and has to stay linear. So the state is kept only
-      * where the second check can differ from the first, which the type
-      * alone decides (canHidePerCall). For any other type this is the first
-      * check and nothing else.
+      * for a type with an existential at its root that has a variable of
+      * kind `*` (rootExistential). A term checked against such a type has
+      * its parts checked against the type under the existential, so these
+      * nest as deep as terms with such types are written inside each
+      * other, and not as deep as a list is long: the items of a list of
+      * packages are each checked against the existential, one after the
+      * other.
       */
     private def checkSigmaSkolemized[A: HasRegion](
         t: Expr[A],
@@ -7186,18 +7861,34 @@ object Infer {
         // `exists a. forall u. exists b. forall c. T`, which is
         // `exists a, b. forall c. T`, so check against the type without them.
         val tpe = Type.dropUnusedPrefixBinders(written).getOrElse(written)
-        env.retryScope match {
-          case RetryScope.PerCall => checkSkolemized(t, written, tpe, perCall = true)
-          case RetryScope.Outside if canHidePerCall(tpe, env) =>
-            checkSkolemized(t, written, tpe, perCall = false).retryWithReset { err =>
-              Option.when(aboutHiddenTypes(err)) {
-                InRetry(RetryScope.PerCall, checkSkolemized(t, written, tpe, perCall = true))
-                  .recoverWithReset(_ => fail(err))
+        val scope = env.retryScope
+        val perCallScope = scope == RetryScope.PerCall
+        val ordinary = checkSkolemized(t, written, tpe, perCall = perCallScope)
+        rootExistential(tpe) match {
+          case Some(root) if scope.retriesTerms =>
+            val site = env.siteOf(RetrySite.Kind.Existential, region(t))
+            // `check`, which is this check of `t` made the way `how`: a
+            // check of `t` against another existential inside it is a
+            // site of its own (see RetrySite)
+            def made(how: Option[RetryAttempt], check: Infer[TypedExpr[A]]): Infer[TypedExpr[A]] =
+              InSite(site.copy(within = site.within :+ how), check)
+            def attempt(how: RetryAttempt, scope: RetryScope, check: Infer[TypedExpr[A]]) =
+              (how, made(Some(how), InRetry(scope, check)))
+
+            retryTerm(site, made(None, ordinary)) {
+              val perCall =
+                if (!perCallScope && canHidePerCall(root, env))
+                  attempt(
+                    RetryAttempt.PerCall,
+                    RetryScope.PerCall,
+                    checkSkolemized(t, written, tpe, perCall = true)
+                  ) :: Nil
+                else Nil
+              perCall ::: checkAtBounds(t, tpe, root, env).map { case (which, check) =>
+                attempt(RetryAttempt.AtBounds(which), RetryScope.AtBounds, check)
               }
             }
-          case RetryScope.Outside | RetryScope.QuickLookFallback | RetryScope.BranchErrorExplanation |
-              RetryScope.QuantifierOrder | RetryScope.AtBounds =>
-            checkSkolemized(t, written, tpe, perCall = false)
+          case _ => ordinary
         }
       }
 
@@ -7213,21 +7904,189 @@ object Infer {
       * their binders: under `forall f: -* -> *`, the `a` of `f[a] -> Int`
       * is covariant.
       *
-      * `tpe` has to be without unused binders, as checkSigmaSkolemized
-      * makes it (Type.dropUnusedPrefixBinders). Then no variable of the
-      * existential has the name of a universal: that universal would be
-      * shadowed in the body, and so unused.
+      * `root` is the parts of the type (rootExistential), which has to be
+      * without unused binders, as checkSigmaSkolemized makes it
+      * (Type.dropUnusedPrefixBinders). Then no variable of the existential
+      * has the name of a universal: that universal would be shadowed in
+      * the body, and so unused.
       */
-    private def canHidePerCall(tpe: Type, env: Env): Boolean =
+    private def canHidePerCall(root: RootExistential, env: Env): Boolean = {
+      val kindOf = Type.kindUnder(root.univ, env.getKindOpt)
+      root.exists.exists { case (b, k) => WeakPrenex.hidesPerCall(b, k, root.body, kindOf) }
+    }
+
+    /** The existential at the root of a type, under the foralls at its
+      * root: for `forall us. exists vs. body`, `univ` is us (and can be
+      * empty), `exists` is vs and `body` is body.
+      */
+    private case class RootExistential(
+        univ: List[(Type.Var.Bound, Kind)],
+        exists: NonEmptyList[(Type.Var.Bound, Kind)],
+        body: Type
+    )
+
+    /** `tpe` as a RootExistential, when it is one with a variable of kind
+      * `*`, which is the only kind of variable that has a bound or that
+      * each call of a function can hide for itself (canHidePerCall). This
+      * is cheap, and decides whether checkSigmaSkolemized keeps the state
+      * it would need to check a term again.
+      */
+    private def rootExistential(tpe: Type): Option[RootExistential] =
       tpe match {
         case _: (Type.ForAll | Type.Exists) =>
           val (univ, exists, body) = Type.splitQuantifiers(tpe)
-          exists.nonEmpty && {
-            val kindOf = Type.kindUnder(univ, env.getKindOpt)
-            exists.exists { case (b, k) => WeakPrenex.hidesPerCall(b, k, body, kindOf) }
-          }
-        case _ => false
+          NonEmptyList.fromList(exists)
+            .filter(_.exists(_._2.isType))
+            .map(RootExistential(univ, _, body))
+        case _ => None
       }
+
+    /** Check `t` against `tpe`, which is `forall vars. body`, with a skolem
+      * for each of `vars`: `check` checks it against `body` with them,
+      * given the substitution of each skolem for its variable. The skolems
+      * are generalized again, so the term has the type `tpe`, and it is an
+      * error for one to be free in the environment by then.
+      */
+    private def checkUnderForalls[A: HasRegion](
+        t: Expr[A],
+        tpe: Type,
+        vars: NonEmptyList[(Type.Var.Bound, Kind)]
+    )(check: Map[Type.Var, Type.Rho] => Infer[TypedExpr[A]]): Infer[TypedExpr[A]] =
+      for {
+        skols <- vars.traverse { case (b, k) => newSkolemTyVar(b, k, existential = false) }
+        // a skolem names no bound variable, so none can be captured
+        te <- check(vars.iterator.map(_._1).zip(skols.iterator.map(Type.TyVar(_))).toMap[Type.Var, Type.Rho])
+        // zonk before unskolemizing, as checkSkolemized does: a meta in te
+        // may be solved to one of skols, which would otherwise come back
+        // free outside the Generic binding it
+        zte <- zonkTypedExpr(te)
+        regionT = region(t)
+        res <- checkEscapeSkols[TypedExpr[A]](
+          skols.toList,
+          tpe,
+          envTypes,
+          zte,
+          Error.NotPolymorphicEnough(tpe, t, _, regionT)
+        )((te, nel) => unskolemize(nel)(te))
+      } yield res
+
+    /** The check of `t` against `tpe` with the variables of `root`, the
+      * existential at the root of `tpe`, at their bounds: once for each way
+      * to put them there (boundChoices). `env` is the environment of the
+      * check.
+      *
+      * Take `tpe` to be `exists vs. body` first, and a choice of witnesses
+      * ws for some of vs. Write `at` for `body` with ws in place of their
+      * variables, under an exists of the variables that are still solved
+      * for. The term is checked against `at` as against any type
+      * (checkSigma), and a term of type `at` has the type `tpe`: `at` is
+      * `body` at ws, which packs into `tpe` (ExistsRight). That is sound
+      * for any witnesses of the variables' kinds, and a bound has kind
+      * `*`, as its variable does. The typed term is annotated at `tpe`
+      * with that proof (boundsProof), since `at` is not a spelling of
+      * `tpe` that the rest of inference takes for it.
+      *
+      * Under foralls, `forall us. exists vs. body`, the same is done with
+      * a skolem for each of us, which are then generalized again, as
+      * checkSigma does for a match against such a type. `tpe` is without
+      * unused binders (see checkSigmaSkolemized), so none of vs has the
+      * name of one of us: that one would be shadowed in body, and unused.
+      *
+      * A choice that changes nothing is left out: `exists a. a` at
+      * `a := exists x. x` is itself. So `at` always has fewer existential
+      * variables of kind `*` in its quantifier prefix than `tpe` has,
+      * which is why checking `t` against `at` can come back here and
+      * still end.
+      */
+    private def checkAtBounds[A: HasRegion](
+        t: Expr[A],
+        tpe: Type,
+        root: RootExistential,
+        env: Env
+    ): List[(BoundChoice, Infer[TypedExpr[A]])] = {
+      // the variances under the foralls of the root, whose kinds `env`
+      // knows nothing of: under `forall f: -* -> *`, the `a` of
+      // `f[a] -> Int` is covariant
+      val kindOf = Type.kindUnder(root.univ, env.getKindOpt)
+      boundChoices(root.exists, root.body, kindOf, least = false).flatMap { case (which, choice) =>
+        val chosen = root.exists.toList.zip(choice.toList)
+        val witnesses = chosen.collect { case ((b, _), Some(w)) => (b: Type.Var, w) }.toMap
+        val solvedFor = chosen.collect { case (bk, None) => bk }
+        // `body` at the witnesses. A witness is a closed type, so no
+        // binder of body captures anything in it.
+        def atBounds(body: Type): Type =
+          Type.exists(solvedFor, Type.substituteVar(body, witnesses))
+        // `t` at `exists vs. body`, checked against body at the witnesses
+        def packed(body: Type): Infer[TypedExpr[A]] = {
+          val at = atBounds(body)
+          val target = Type.exists(root.exists, body)
+          for {
+            te <- checkSigma(t, at)
+            draft <- boundsProof(te.getType, at, root.exists, choice, region(t))
+            proof <- annotationProof(draft, te.getType, target)
+          } yield TypedExpr.Annotation(te, target, TypedExpr.SubtypeEvidence(proof))
+        }
+        // every choice has a witness for some variable, so the two are the
+        // same type only where that witness is its variable's whole body
+        if (atBounds(root.body).sameAs(Type.exists(root.exists, root.body))) Nil
+        else
+          (which, NonEmptyList.fromList(root.univ) match {
+            case None       => packed(root.body)
+            case Some(univ) =>
+              checkUnderForalls(t, tpe, univ)(skols => packed(Type.substituteVar(root.body, skols.widen[Type])))
+          }) :: Nil
+      }
+    }
+
+    /** The proof that `actual` is below `exists vs. body`, where `exists`
+      * is vs. `at` is `body` with the witnesses of `choice` for the
+      * variables it has one for, in the order of vs, under an exists of
+      * the others, and `actual` is the type of a term that was checked
+      * against `at`. `region` is where an error is reported.
+      *
+      * `at` is below the existential by rules that only say which
+      * witness goes where, so that part is written down and not searched
+      * for: ExistsLeft names the variables `at` still hides, and
+      * ExistsRight packs with each variable's witness from `choice`, or
+      * its name from the step before, which gives the body of `at`
+      * exactly (Same).
+      *
+      * `actual` is `at`, or `at` with its quantifiers written in other
+      * places (checkSkolemized packs a term in the shape it skolemized),
+      * which Rebase states. Anything else is derived. We know of no term
+      * that comes back from checkSigma with such a type: the derivation is
+      * there so that one that did would be rejected or given a proof that
+      * replays, and not one that does not.
+      */
+    private def boundsProof(
+        actual: Type,
+        at: Type,
+        exists: NonEmptyList[(Type.Var.Bound, Kind)],
+        choice: NonEmptyList[Option[Type]],
+        region: Region
+    ): Infer[SubtypeProof.Draft] = {
+      import SubtypeProof.Derivation.{ExistsLeft, ExistsRight, Rebase, Same, Trans}
+      for {
+        env <- GetEnv
+        // each variable with its witness: the one `choice` has for it, or
+        // a name for what `at` still hides of it
+        witnessed <- exists.zipWith(choice)((_, _)).traverse {
+          case (_, Some(w))      => pure(Right(w): Either[Type.Var.Skolem, Type])
+          case ((b, k), None) => newSkolemTyVar(b, k, existential = true).map(Left(_): Either[Type.Var.Skolem, Type])
+        }
+        toWritten = {
+          val pack: SubtypeProof.Draft = ExistsRight(witnessed.map(_.leftMap(Type.TyVar(_): Type).merge), Same)
+          NonEmptyList.fromList(witnessed.toList.collect { case Left(name) => name }).fold(pack)(ExistsLeft(_, pack))
+        }
+        proof <-
+          if (actual.sameAs(at)) pure(toWritten)
+          else if (SubtypeProof.prenexEquivalent(actual, at, env.getKindOpt, inspectForall(env)))
+            pure(Rebase(at, toWritten): SubtypeProof.Draft)
+          else
+            deriveSubtype(actual, at, region, region, Error.Direction.ExpectRight)
+              .map(Trans(at, _, toWritten): SubtypeProof.Draft)
+      } yield proof
+    }
 
     /** Check `t` against `tpe`, which is `written` without the binders it
       * does not use, and give it that type.
