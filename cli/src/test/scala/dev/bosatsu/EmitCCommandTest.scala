@@ -67,6 +67,33 @@ class EmitCCommandTest extends FileCommandFixtures {
       |external def pure[err, res](value: res) -> Prog[err, res]
       |struct Main(run: List[String] -> forall err. Prog[err, Int])
       |""".stripMargin
+  private val importedProgApi =
+    """package Bosatsu/Prog
+      |export Prog, Main(), ProgTest(), pure
+      |external type Prog[err: +*, res: +*]
+      |external def pure[err, res](value: res) -> Prog[err, res]
+      |struct Main(run: List[String] -> forall err. Prog[err, Int])
+      |struct ProgTest(check: List[String] -> forall err. Prog[err, Test])
+      |""".stripMargin
+  private val importedProgramMain =
+    """package Client/Program
+      |from Bosatsu/Prog import Main, Prog, pure
+      |from Demo/Native import active
+      |from Shared/Api import pick
+      |export main
+      |exposes Bosatsu/Prog
+      |def run(args: List[String]) -> forall err. Prog[err, Int]:
+      |  _ = args
+      |  pure(active(pick(1)))
+      |main = Main(run)
+      |""".stripMargin
+  private val mixedFakeInt64 =
+    "package Fake/Num/Int64\nexport int_low_bits_to_Int64\n" +
+      "external def int_low_bits_to_Int64(x: Int) -> Int\n"
+  private val mixedFakeReserved =
+    "package Fake/Reserved\nexport value\nvalue = 1\n"
+  private val importedProgProvider = "/* imported prog provider */\n"
+  private val importedAppProvider = "/* imported app provider */\n"
   private val mixedProgramMain =
     """package Demo/MixedProgram
       |from Bosatsu/Prog import Main, Prog, pure
@@ -256,13 +283,33 @@ class EmitCCommandTest extends FileCommandFixtures {
   private def importedScopeMap(reverse: Boolean): String = {
     val one = PackageName.parts("Client/One")
     val two = PackageName.parts("Client/Two")
+    val program = PackageName.parts("Client/Program")
+    val prog = PackageName.parts("Bosatsu/Prog")
+    val native = PackageName.parts("Demo/Native")
     val api = PackageName.parts("Shared/Api")
-    val selections = List(one -> "1.0.0", two -> "2.0.0")
+    val selections = List(one -> "1.0.0", two -> "2.0.0", program -> "1.0.0")
     def dependency(member: PackageName, version: String): Json = Json.JObject(List(
       "from" -> scope("member", member.asString),
       "package" -> Json.JString(api.asString),
       "to" -> libraryScope("shared", version)
     ))
+    val localDependencyPairs = List(
+      one -> native,
+      program -> prog,
+      program -> native
+    )
+    val localDependencies = localDependencyPairs.map { case (member, packageName) =>
+      Json.JObject(List(
+        "from" -> scope("member", member.asString),
+        "package" -> Json.JString(packageName.asString),
+        "to" -> scope("member", packageName.asString)
+      ))
+    }
+    val localBindings = localDependencyPairs.map { case (member, packageName) => Json.JObject(List(
+      "referrer" -> scope("member", member.asString),
+      "package" -> Json.JString(packageName.asString),
+      "provider" -> scope("member", packageName.asString)
+    )) }
     def imported(version: String, prefix: String): Json = Json.JObject(List(
       "identity" -> Json.JObject(List(
         "name" -> Json.JString("shared"), "version" -> Json.JString(version)
@@ -277,21 +324,25 @@ class EmitCCommandTest extends FileCommandFixtures {
       "interface_path" -> Json.JString(s"$prefix.sig")
     ))
     val orderedSelections = if (reverse) selections.reverse else selections
-    val dependencies = orderedSelections.map { case (member, version) => dependency(member, version) }
-    val imports = orderedSelections.map { case (_, version) =>
+    val importedDependencies = orderedSelections.map { case (member, version) => dependency(member, version) }
+    val importedVersions = orderedSelections.map(_._2).distinct
+    val imports = importedVersions.map { version =>
       imported(version, if (version == "1.0.0") "shared-v1" else "shared-v2")
     }
     val bindings = orderedSelections.map { case (member, version) =>
       binding(member, version, if (version == "1.0.0") "shared-v1" else "shared-v2")
     }
+    val dependencies = importedDependencies ::: (if (reverse) localDependencies.reverse else localDependencies)
+    val members = List(
+      one, two, program, prog, native, PackageName.parts("Fake/Num/Int64")
+    )
     Json.JObject(List(
       "schema_version" -> Json.JNumberStr("1"),
-      "members" -> Json.JArray(selections.map { case (member, _) =>
-        Json.JString(member.asString)
-      }.toVector),
+      "members" -> Json.JArray((if (reverse) members.reverse else members)
+        .map(member => Json.JString(member.asString)).toVector),
       "dependencies" -> Json.JArray(dependencies.toVector),
       "imports" -> Json.JArray(imports.toVector),
-      "bindings" -> Json.JArray(bindings.toVector)
+      "bindings" -> Json.JArray((bindings ::: localBindings).toVector)
     )).render
   }
 
@@ -314,7 +365,10 @@ class EmitCCommandTest extends FileCommandFixtures {
       )).render
     }
 
-  private def importedMixedManifest(reverse: Boolean): String = {
+  private def importedMixedManifest(reverse: Boolean): String =
+    importedMixedManifest(reverse, includeDemoNativeProvider = true)
+
+  private def importedMixedManifest(reverse: Boolean, includeDemoNativeProvider: Boolean): String = {
     val packages = List("scoped.pkg", "other.pkg")
     val associations = List(
       Json.JObject(List(
@@ -330,6 +384,61 @@ class EmitCCommandTest extends FileCommandFixtures {
         "direct_interfaces" -> Json.JArray(Vector.empty)
       ))
     )
+    val progScope = scope("member", "Bosatsu/Prog")
+    val nativeScope = scope("member", "Demo/Native")
+    val providers = List(
+      "Bosatsu/Prog" -> Json.JObject(List(
+        "scope" -> progScope,
+        "package" -> Json.JString("Bosatsu/Prog"),
+        "implementation" -> Json.JString("native.c"),
+        "sha256" -> Json.JString(Algo.hashBytes[Algo.Sha256](
+          importedProgProvider.getBytes(StandardCharsets.UTF_8)
+        ).hex),
+        "header" -> Json.JString("prog_impl.h"),
+        "symbols" -> Json.JArray(Vector(Json.JObject(List(
+          "name" -> Json.JString("pure"),
+          "c_symbol" -> Json.JString("mixed_pure")
+        ))))
+      )),
+      "Demo/Native" -> Json.JObject(List(
+        "scope" -> nativeScope,
+        "package" -> Json.JString("Demo/Native"),
+        "implementation" -> Json.JString("native-app.c"),
+        "sha256" -> Json.JString(Algo.hashBytes[Algo.Sha256](
+          importedAppProvider.getBytes(StandardCharsets.UTF_8)
+        ).hex),
+        "header" -> Json.JString("native_impl.h"),
+        "symbols" -> Json.JArray(Vector(
+          Json.JObject(List(
+            "name" -> Json.JString("active"),
+            "c_symbol" -> Json.JString("imported_active")
+          )),
+          Json.JObject(List(
+            "name" -> Json.JString("test_active"),
+            "c_symbol" -> Json.JString("imported_test_active")
+          ))
+        ))
+      ))
+    )
+    val externals = List(
+      Json.JObject(List(
+        "scope" -> progScope,
+        "package" -> Json.JString("Bosatsu/Prog"),
+        "symbols" -> Json.JArray(Vector(Json.JString("pure")))
+      )),
+      Json.JObject(List(
+        "scope" -> nativeScope,
+        "package" -> Json.JString("Demo/Native"),
+        "symbols" -> Json.JArray(Vector(
+          Json.JString("active"), Json.JString("test_active")
+        ))
+      ))
+    )
+    val orderedProviders = if (reverse) providers.reverse else providers
+    val selectedProviders = orderedProviders.filter { case (name, _) =>
+      includeDemoNativeProvider || name != "Demo/Native"
+    }.map(_._2)
+    val orderedExternals = if (reverse) externals.reverse else externals
     Json.JObject(List(
       "schema_version" -> Json.JNumberStr("2"),
       "kind" -> Json.JString("mixed"),
@@ -337,17 +446,30 @@ class EmitCCommandTest extends FileCommandFixtures {
       "scope_maps" -> Json.JArray((if (reverse) associations.reverse else associations).toVector),
       "dependency_context" -> Json.JString("dependencies.json"),
       "toolchain_manifest" -> Json.JString("toolchain.json"),
-      "externals" -> Json.JArray(Vector.empty)
+      "externals" -> Json.JArray(orderedExternals.toVector),
+      "native_providers" -> Json.JArray(selectedProviders.toVector)
     )).render
   }
 
-  private def importedMixedGraph(root: Path, runner: FileCommandRunner): IO[Unit] = {
+  private def importedMixedGraph(root: Path, runner: FileCommandRunner): IO[Unit] =
+    importedMixedGraph(root, runner, importedProgApi, importedProgramMain)
+
+  private def importedMixedGraph(
+      root: Path,
+      runner: FileCommandRunner,
+      progApi: String,
+      programMain: String
+  ): IO[Unit] = {
     val one =
-      "package Client/One\nfrom Shared/Api import pick\n" +
-        "checks = Assertion(pick(1) matches 1, \"shared release one\")\n"
+      "package Client/One\nfrom Shared/Api import pick\nfrom Demo/Native import test_active\n" +
+        "checks = Assertion(test_active(pick(1)) matches 1, \"shared release one\")\n"
     val two =
       "package Client/Two\nfrom Shared/Api import pick\n" +
         "checks = Assertion(pick(True) matches 2, \"shared release two\")\n"
+    val native =
+      "package Demo/Native\nexport active, test_active\n" +
+        "external def active(x: Int) -> Int\nexternal def test_active(x: Int) -> Int\n"
+    val fakeInt64 = mixedFakeInt64
     val other = "package Demo/Unselected\nchecks = Assertion(True, \"unselected bundle test\")\n"
     for {
       _ <- inspectMixedShared(root, runner, "1.0.0", "shared-v1")
@@ -356,10 +478,18 @@ class EmitCCommandTest extends FileCommandFixtures {
       _ <- write(root, "dependencies.json", dependencies)
       _ <- write(root, "toolchain.json", emptyToolchain)
       _ <- write(root, "imported.scope.json", importedScopeMap(reverse = false))
+      _ <- write(root, "native.c", importedProgProvider)
+      _ <- write(root, "native-app.c", importedAppProvider)
+      _ <- write(root, "Prog.bosatsu", progApi)
+      _ <- write(root, "Program.bosatsu", programMain)
+      _ <- write(root, "Native.bosatsu", native)
       _ <- write(root, "Client-One.bosatsu", one)
       _ <- write(root, "Client-Two.bosatsu", two)
+      _ <- write(root, "Fake-Int64.bosatsu", fakeInt64)
       imported <- runner.run(root, List(
-        "compile-packages", "--src", "Client-One.bosatsu", "--src", "Client-Two.bosatsu",
+        "compile-packages", "--src", "Prog.bosatsu", "--src", "Program.bosatsu",
+        "--src", "Native.bosatsu", "--src", "Client-One.bosatsu", "--src", "Client-Two.bosatsu",
+        "--src", "Fake-Int64.bosatsu",
         "--direct-interface", "shared-v1.sig", "--direct-interface", "shared-v2.sig",
         "--scope-map", "imported.scope.json", "--dependency-context", "dependencies.json",
         "--toolchain-manifest", "toolchain.json", "--packages-out", "scoped.pkg",
@@ -376,6 +506,111 @@ class EmitCCommandTest extends FileCommandFixtures {
       _ = success(unselected)
       _ <- write(root, "runtime.json", importedMixedManifest(reverse = false))
     } yield ()
+  }
+
+  private def importedInvalidScopeMap: String = {
+    val member = PackageName.parts("Client/Invalid")
+    val prog = PackageName.parts("Bosatsu/Prog")
+    val api = PackageName.parts("Shared/Api")
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "members" -> Json.JArray(Vector(Json.JString(prog.asString), Json.JString(member.asString))),
+      "dependencies" -> Json.JArray(Vector(
+        Json.JObject(List(
+          "from" -> scope("member", member.asString),
+          "package" -> Json.JString(prog.asString),
+          "to" -> scope("member", prog.asString)
+        )),
+        Json.JObject(List(
+          "from" -> scope("member", member.asString),
+          "package" -> Json.JString(api.asString),
+          "to" -> libraryScope("shared", "1.0.0")
+        ))
+      )),
+      "imports" -> Json.JArray(Vector(Json.JObject(List(
+        "identity" -> Json.JObject(List(
+          "name" -> Json.JString("shared"),
+          "version" -> Json.JString("1.0.0")
+        )),
+        "signature_path" -> Json.JString("shared-v1.sig"),
+        "exposures_path" -> Json.JString("shared-v1-index.json")
+      )))),
+      "bindings" -> Json.JArray(Vector(
+        Json.JObject(List(
+          "referrer" -> scope("member", member.asString),
+          "package" -> Json.JString(prog.asString),
+          "provider" -> scope("member", prog.asString)
+        )),
+        Json.JObject(List(
+          "referrer" -> scope("member", member.asString),
+          "package" -> Json.JString(api.asString),
+          "provider" -> libraryScope("shared", "1.0.0"),
+          "interface_path" -> Json.JString("shared-v1.sig")
+        ))
+      ))
+    )).render
+  }
+
+  private def importedInvalidGraph(root: Path, runner: FileCommandRunner): IO[Unit] = {
+    val invalid =
+      "package Client/Invalid\nfrom Bosatsu/Prog import ProgTest, pure\n" +
+        "from Shared/Api import pick\nexport late\n" +
+        "first = ProgTest(_ -> pure(Assertion(pick(1) matches 1, \"first\")))\n" +
+        "late = Assertion(False, \"late\")\n"
+    for {
+      _ <- inspectMixedShared(root, runner, "1.0.0", "shared-v1")
+      _ <- inspectMixedShared(root, runner, "2.0.0", "shared-v2")
+      dependencies <- importedDependencyContext(root, reverse = false)
+      _ <- write(root, "dependencies.json", dependencies)
+      _ <- write(root, "toolchain.json", emptyToolchain)
+      _ <- write(root, "native.c", importedProgProvider)
+      _ <- write(root, "Prog.bosatsu", importedProgApi)
+      _ <- write(root, "Invalid.bosatsu", invalid)
+      _ <- write(root, "invalid.scope.json", importedInvalidScopeMap)
+      compiled <- runner.run(root, List(
+        "compile-packages", "--src", "Prog.bosatsu", "--src", "Invalid.bosatsu",
+        "--direct-interface", "shared-v1.sig",
+        "--scope-map", "invalid.scope.json", "--dependency-context", "dependencies.json",
+        "--toolchain-manifest", "toolchain.json", "--packages-out", "invalid.pkg",
+        "--sig-out", "invalid.sig"
+      ))
+      _ = success(compiled)
+      _ <- write(root, "runtime.json", importedInvalidManifest)
+    } yield ()
+  }
+
+  private def importedInvalidManifest: String = {
+    val provider = Json.JObject(List(
+      "scope" -> scope("member", "Bosatsu/Prog"),
+      "package" -> Json.JString("Bosatsu/Prog"),
+      "implementation" -> Json.JString("native.c"),
+      "sha256" -> Json.JString(Algo.hashBytes[Algo.Sha256](
+        importedProgProvider.getBytes(StandardCharsets.UTF_8)
+      ).hex),
+      "header" -> Json.JString("prog_impl.h"),
+      "symbols" -> Json.JArray(Vector(Json.JObject(List(
+        "name" -> Json.JString("pure"),
+        "c_symbol" -> Json.JString("mixed_pure")
+      ))))
+    ))
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("2"),
+      "kind" -> Json.JString("mixed"),
+      "packages" -> Json.JArray(Vector(Json.JString("invalid.pkg"))),
+      "scope_maps" -> Json.JArray(Vector(Json.JObject(List(
+        "bundle" -> Json.JString("invalid.pkg"),
+        "scope_map" -> Json.JString("invalid.scope.json"),
+        "direct_interfaces" -> Json.JArray(Vector(Json.JString("shared-v1.sig")))
+      )))),
+      "dependency_context" -> Json.JString("dependencies.json"),
+      "toolchain_manifest" -> Json.JString("toolchain.json"),
+      "externals" -> Json.JArray(Vector(Json.JObject(List(
+        "scope" -> scope("member", "Bosatsu/Prog"),
+        "package" -> Json.JString("Bosatsu/Prog"),
+        "symbols" -> Json.JArray(Vector(Json.JString("pure")))
+      )))),
+      "native_providers" -> Json.JArray(Vector(provider))
+    )).render
   }
 
   private def compile(
@@ -417,6 +652,60 @@ class EmitCCommandTest extends FileCommandFixtures {
     Files.write(path, bundle.copy(buildRequirements = Some(requirements)).toByteArray)
     ()
   }
+
+  private def renameBundlePackage(
+      root: Path,
+      bundleName: String,
+      from: String,
+      to: String
+  ): IO[Unit] = IO.blocking {
+    val path = root.resolve(bundleName)
+    val bundle = proto.Packages.parseFrom(Files.readAllBytes(path))
+    val packages = bundle.packages.map { pack =>
+      pack.withStrings(pack.strings.map(name => if (name == from) to else name))
+    }
+    val requirements = bundle.buildRequirements.map { value =>
+      value.withStrings(value.strings.map(name => if (name == from) to else name))
+    }
+    Files.write(path, bundle.copy(packages = packages, buildRequirements = requirements).toByteArray)
+    ()
+  }
+
+  private def renameScopePackage(
+      root: Path,
+      scopeMap: String,
+      from: String,
+      to: String
+  ): IO[Unit] = IO.blocking {
+    val path = root.resolve(scopeMap)
+    val before = Files.readString(path, StandardCharsets.UTF_8)
+    val after = before.replace(s"\"$from\"", s"\"$to\"")
+    Files.write(path, after.getBytes(StandardCharsets.UTF_8))
+    ()
+  }
+
+  private def addReservedPackageToSharedLibrary(
+      root: Path,
+      runner: FileCommandRunner
+  ): IO[Unit] =
+    for {
+      _ <- compile(runner, root, "reserved", List("Reserved.bosatsu" -> mixedFakeReserved), Nil)
+      _ <- IO.blocking {
+        val libraryPath = root.resolve("shared-v1.lib")
+        val library = proto.Library.parseFrom(Files.readAllBytes(libraryPath))
+        val packageBundle = proto.Packages.parseFrom(Files.readAllBytes(root.resolve("reserved.pkg")))
+        val reserved = packageBundle.packages.head.withStrings(
+          packageBundle.packages.head.strings.map {
+            case "Fake/Reserved" => "Bosatsu/Illegal"
+            case name            => name
+          }
+        )
+        val corrupted = library.copy(internalPackages = library.internalPackages :+ reserved)
+        Files.write(libraryPath, corrupted.toByteArray)
+      }
+      dependencies <- importedDependencyContext(root, reverse = false)
+      _ <- write(root, "dependencies.json", dependencies)
+    } yield ()
 
   private def bytes(root: Path, relative: String): IO[List[Byte]] = IO.blocking {
     Files.readAllBytes(root.resolve(relative)).toList
@@ -581,6 +870,39 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = assert(first.contains("shared release one"), first)
         _ = assert(first.contains("shared release two"), first)
         _ = assert(!first.contains("unselected bundle test"), first)
+        program <- emitProgram(
+          runner, root, "scoped.pkg", "Client/Program", "imported-program.c",
+          "headers/prog_impl.h", "headers/native_impl.h"
+        )
+        _ = success(program)
+        programCode <- read(root, "imported-program.c")
+        programBytes <- bytes(root, "imported-program.c")
+        progHeader <- read(root, "headers/prog_impl.h")
+        progHeaderBytes <- bytes(root, "headers/prog_impl.h")
+        appHeader <- read(root, "headers/native_impl.h")
+        nativeHeaderBytes <- bytes(root, "headers/native_impl.h")
+        _ = assert(programCode.contains("___bsts_g___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick"), programCode)
+        _ = assert(programCode.contains("___bsts_g_Client_l_Program_l_main"), programCode)
+        _ = assert(programCode.contains("prog_impl.h") && programCode.contains("native_impl.h"), programCode)
+        _ = assert(progHeader.contains("mixed_pure("), progHeader)
+        _ = assert(appHeader.contains("imported_active("), appHeader)
+
+        libraryBefore <- bytes(root, "shared-v1.lib")
+        libraryAlias <- emitProgram(
+          runner, root, "scoped.pkg", "Client/Program", "shared-v1.lib"
+        )
+        _ = failure(libraryAlias)
+        _ = assert(libraryAlias.stderr.contains("also a runtime input"), libraryAlias.stderr)
+        libraryAfter <- bytes(root, "shared-v1.lib")
+        _ = assertEquals(libraryAfter, libraryBefore)
+        signatureBefore <- bytes(root, "shared-v2.sig")
+        signatureAlias <- emitProgram(
+          runner, root, "scoped.pkg", "Client/Program", "alias.c", "shared-v2.sig"
+        )
+        _ = failure(signatureAlias)
+        _ = assert(signatureAlias.stderr.contains("also a runtime input"), signatureAlias.stderr)
+        signatureAfter <- bytes(root, "shared-v2.sig")
+        _ = assertEquals(signatureAfter, signatureBefore)
 
         dependencies <- importedDependencyContext(root, reverse = true)
         _ <- write(root, "dependencies.json", dependencies)
@@ -590,6 +912,192 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = success(reordered)
         reorderedBytes <- bytes(root, "imported-tests-reordered.c")
         _ = assertEquals(reorderedBytes, firstBytes)
+        reorderedProgram <- emitProgram(
+          runner, root, "scoped.pkg", "Client/Program", "imported-program-reordered.c",
+          "headers/reordered/prog_impl.h", "headers/reordered/native_impl.h"
+        )
+        _ = success(reorderedProgram)
+        reorderedProgramBytes <- bytes(root, "imported-program-reordered.c")
+        reorderedProgHeader <- bytes(root, "headers/reordered/prog_impl.h")
+        reorderedNativeHeader <- bytes(root, "headers/reordered/native_impl.h")
+        _ = assertEquals(reorderedProgramBytes, programBytes)
+        _ = assertEquals(reorderedProgHeader, progHeaderBytes)
+        _ = assertEquals(reorderedNativeHeader, nativeHeaderBytes)
+      } yield ()
+    }
+  }
+
+  test("mixed imported selections preserve outputs on missing bindings and stale requirements") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- importedMixedGraph(root, runner)
+        _ <- write(root, "out/imported-tests.c", "previous tests")
+        _ <- write(root, "out/imported-program.c", "previous program")
+        _ <- write(root, "runtime.json", importedMixedManifest(
+          reverse = false, includeDemoNativeProvider = false
+        ))
+        missing <- emit(runner, root, "scoped.pkg", "out/imported-tests.c")
+        _ = failure(missing)
+        _ = assert(missing.stderr.contains("missing native binding for Demo/Native::test_active"), missing.stderr)
+        testsAfterMissing <- read(root, "out/imported-tests.c")
+        _ = assertEquals(testsAfterMissing, "previous tests")
+
+        _ <- write(root, "runtime.json", importedMixedManifest(reverse = false))
+        originalBundle <- IO.blocking(Files.readAllBytes(root.resolve("scoped.pkg")))
+        requirements = proto.Packages.parseFrom(originalBundle).getBuildRequirements
+        memberIndex = requirements.members.indexWhere { member =>
+          requirements.strings(member.memberName - 1) == "Client/One"
+        }
+        _ = assert(memberIndex >= 0, requirements.toString)
+        interfaceIndex = requirements.members(memberIndex).interfaces.head.interfaceBlake3 - 1
+        staleRequirements = requirements.withStrings(
+          requirements.strings.updated(interfaceIndex, "0" * 64)
+        )
+        _ <- replaceBundleRequirements(root, staleRequirements, "scoped.pkg")
+        staleTests <- emit(runner, root, "scoped.pkg", "out/imported-tests.c")
+        _ = failure(staleTests)
+        _ = assert(staleTests.stderr.contains("stale public interface for Shared/Api"), staleTests.stderr)
+        testsAfterStale <- read(root, "out/imported-tests.c")
+        _ = assertEquals(testsAfterStale, "previous tests")
+        staleProgram <- emitProgram(
+          runner, root, "scoped.pkg", "Client/Program", "out/imported-program.c"
+        )
+        _ = failure(staleProgram)
+        _ = assert(staleProgram.stderr.contains("stale public interface for Shared/Api"),
+          staleProgram.stderr)
+        programAfterStale <- read(root, "out/imported-program.c")
+        _ = assertEquals(programAfterStale, "previous program")
+
+        _ <- IO.blocking(Files.write(root.resolve("scoped.pkg"), originalBundle))
+        retriedTests <- emit(runner, root, "scoped.pkg", "out/imported-tests.c")
+        _ = success(retriedTests)
+        retriedProgram <- emitProgram(
+          runner, root, "scoped.pkg", "Client/Program", "out/imported-program.c"
+        )
+        _ = success(retriedProgram)
+      } yield ()
+    }
+  }
+
+  test("mixed imported Main and ProgTest layouts fail before publication and recover") {
+    withRunner { (root, runner) =>
+      val badMainApi = importedProgApi.replace(
+        "struct Main(run: List[String] -> forall err. Prog[err, Int])",
+        "struct Main(run: Int)"
+      )
+      val badMain =
+        "package Client/Program\nfrom Bosatsu/Prog import Main\n" +
+          "from Demo/Native import active\nfrom Shared/Api import pick\n" +
+          "export main, marker\nexposes Bosatsu/Prog\nmain = Main(1)\nmarker = active(pick(1))\n"
+      val badProgTestApi = importedProgApi.replace(
+        "struct ProgTest(check: List[String] -> forall err. Prog[err, Test])",
+        "struct ProgTest(check: Test)"
+      )
+      val badProgTestProgram = importedProgramMain
+        .replace("from Bosatsu/Prog import Main, Prog, pure",
+          "from Bosatsu/Prog import Main, Prog, ProgTest, pure")
+        .replace("main = Main(run)", "main = Main(run)\nchecks = ProgTest(Assertion(True, \"bad layout\"))")
+      for {
+        _ <- importedMixedGraph(root, runner, badMainApi, badMain)
+        _ <- write(root, "out/program.c", "previous main")
+        badMainResult <- emitProgram(
+          runner, root, "scoped.pkg", "Client/Program", "out/program.c"
+        )
+        _ = failure(badMainResult)
+        _ = assert(badMainResult.stderr.contains("incompatible Bosatsu/Prog::Main"), badMainResult.stderr)
+        oldMain <- read(root, "out/program.c")
+        _ = assertEquals(oldMain, "previous main")
+        _ <- importedMixedGraph(root, runner)
+        goodMain <- emitProgram(runner, root, "scoped.pkg", "Client/Program", "out/program.c")
+        _ = success(goodMain)
+
+        _ <- importedMixedGraph(root, runner, badProgTestApi, badProgTestProgram)
+        _ <- write(root, "out/tests.c", "previous tests")
+        badProgTest <- emit(runner, root, "scoped.pkg", "out/tests.c")
+        _ = failure(badProgTest)
+        _ = assert(badProgTest.stderr.contains("incompatible Bosatsu/Prog::ProgTest"), badProgTest.stderr)
+        oldTests <- read(root, "out/tests.c")
+        _ = assertEquals(oldTests, "previous tests")
+        _ <- importedMixedGraph(root, runner)
+        goodTests <- emit(runner, root, "scoped.pkg", "out/tests.c")
+        _ = success(goodTests)
+      } yield ()
+    }
+  }
+
+  test("mixed imported test ordering is checked for selected private roots") {
+    withRunner { (root, runner) =>
+      val fixed =
+        "package Client/Invalid\nfrom Bosatsu/Prog import ProgTest, pure\n" +
+          "from Shared/Api import pick\nexport late\n" +
+          "late = Assertion(True, \"late\")\n" +
+          "first = ProgTest(_ -> pure(Assertion(pick(1) matches 1, \"first\")))\n"
+      for {
+        _ <- importedInvalidGraph(root, runner)
+        _ <- write(root, "out/invalid-tests.c", "previous tests")
+        invalid <- emit(runner, root, "invalid.pkg", "out/invalid-tests.c")
+        _ = failure(invalid)
+        _ = assert(invalid.stderr.contains("Client/Invalid") && invalid.stderr.contains("first") &&
+          invalid.stderr.contains("late"), invalid.stderr)
+        old <- read(root, "out/invalid-tests.c")
+        _ = assertEquals(old, "previous tests")
+        _ <- write(root, "Invalid.bosatsu", fixed)
+        corrected <- runner.run(root, List(
+          "compile-packages", "--src", "Prog.bosatsu", "--src", "Invalid.bosatsu",
+          "--direct-interface", "shared-v1.sig",
+          "--scope-map", "invalid.scope.json", "--dependency-context", "dependencies.json",
+          "--toolchain-manifest", "toolchain.json", "--packages-out", "invalid.pkg",
+          "--sig-out", "invalid.sig"
+        ))
+        _ = success(corrected)
+        retried <- emit(runner, root, "invalid.pkg", "out/invalid-tests.c")
+        _ = success(retried)
+        output <- read(root, "out/invalid-tests.c")
+        _ = assert(output.contains("first") && !output.contains("late"), output)
+      } yield ()
+    }
+  }
+
+  test("mixed imported Int64 and reserved library failures protect both emit selectors") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- importedMixedGraph(root, runner)
+        originalBundle <- IO.blocking(Files.readAllBytes(root.resolve("scoped.pkg")))
+        originalScope <- IO.blocking(Files.readAllBytes(root.resolve("imported.scope.json")))
+        _ <- write(root, "out/tests.c", "previous tests")
+        _ <- write(root, "out/program.c", "previous program")
+        _ <- renameBundlePackage(root, "scoped.pkg", "Fake/Num/Int64", "Bosatsu/Num/Int64")
+        _ <- renameScopePackage(root, "imported.scope.json", "Fake/Num/Int64", "Bosatsu/Num/Int64")
+        badInt64Tests <- emit(runner, root, "scoped.pkg", "out/tests.c")
+        _ = failure(badInt64Tests)
+        _ = assert(badInt64Tests.stderr.contains("Bosatsu/Num/Int64"), badInt64Tests.stderr)
+        badInt64Program <- emitProgram(runner, root, "scoped.pkg", "Client/Program", "out/program.c")
+        _ = failure(badInt64Program)
+        testsAfterInt64 <- read(root, "out/tests.c")
+        programAfterInt64 <- read(root, "out/program.c")
+        _ = assertEquals(testsAfterInt64, "previous tests")
+        _ = assertEquals(programAfterInt64, "previous program")
+        _ <- IO.blocking(Files.write(root.resolve("scoped.pkg"), originalBundle))
+        _ <- IO.blocking(Files.write(root.resolve("imported.scope.json"), originalScope))
+
+        libraryBytes <- IO.blocking(Files.readAllBytes(root.resolve("shared-v1.lib")))
+        _ <- addReservedPackageToSharedLibrary(root, runner)
+        badReservedTests <- emit(runner, root, "scoped.pkg", "out/tests.c")
+        _ = failure(badReservedTests)
+        _ = assert(badReservedTests.stderr.contains("Bosatsu/Illegal"), badReservedTests.stderr)
+        badReservedProgram <- emitProgram(runner, root, "scoped.pkg", "Client/Program", "out/program.c")
+        _ = failure(badReservedProgram)
+        testsAfterReserved <- read(root, "out/tests.c")
+        programAfterReserved <- read(root, "out/program.c")
+        _ = assertEquals(testsAfterReserved, "previous tests")
+        _ = assertEquals(programAfterReserved, "previous program")
+        _ <- IO.blocking(Files.write(root.resolve("shared-v1.lib"), libraryBytes))
+        dependencies <- importedDependencyContext(root, reverse = false)
+        _ <- write(root, "dependencies.json", dependencies)
+        retriedTests <- emit(runner, root, "scoped.pkg", "out/tests.c")
+        _ = success(retriedTests)
+        retriedProgram <- emitProgram(runner, root, "scoped.pkg", "Client/Program", "out/program.c")
+        _ = success(retriedProgram)
       } yield ()
     }
   }
