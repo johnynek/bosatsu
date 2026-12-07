@@ -21,14 +21,34 @@ sealed abstract class Lit {
   def unboxToAny: Any
 }
 object Lit {
+  // Two literals are equal when they are the same value, so either can
+  // replace the other in any expression. For Float64 that means the same
+  // bits: -0.0 and 0.0 differ, since divf(1.0, -0.0) is -∞, and so do NaNs
+  // with different payloads, which float64_bits_to_Int can see. Passes that
+  // share or merge expressions rely on this, through this instance, ==,
+  // hashCode or litOrdering, which all agree; pattern matching uses
+  // semanticEquals instead.
   implicit val eqLit: Eq[Lit] =
     Eq.instance {
       case (Integer(a), Integer(b)) => a == b
       case (Str(a), Str(b))         => a == b
       case (Chr(a), Chr(b))         => a == b
-      case (a: Float64, b: Float64) => Float64.semanticEquals(a, b)
+      case (a: Float64, b: Float64) => a.toRawLongBits == b.toRawLongBits
       case _                        => false
     }
+
+  /** Bosatsu's runtime equality on literals: whether a value equal to `a`
+    * matches the literal pattern `b`. It agrees with eqLit except on Float64,
+    * where -0.0 equals 0.0 and every NaN equals every NaN, as in eq_Float64.
+    * Use it to decide pattern matches and pattern overlap, never to decide
+    * that two expressions are interchangeable.
+    */
+  def semanticEquals(a: Lit, b: Lit): Boolean =
+    (a, b) match {
+      case (fa: Float64, fb: Float64) => Float64.semanticEquals(fa, fb)
+      case _                          => eqLit.eqv(a, b)
+    }
+
   case class Integer(toBigInteger: BigInteger) extends Lit {
     def unboxToAny: Any = toBigInteger
   }
@@ -68,35 +88,19 @@ object Lit {
     def toCodePoint: Int = asStr.codePointAt(0)
     def unboxToAny: Any = asStr
   }
+  // equals and hashCode are the case class's, on the raw bits (see eqLit)
   final case class Float64 private (toRawLongBits: Long) extends Lit {
     def toDouble: Double = java.lang.Double.longBitsToDouble(toRawLongBits)
     def unboxToAny: Any = java.lang.Double.valueOf(toDouble)
-
-    override def equals(that: Any): Boolean =
-      that match {
-        case f: Float64 => Float64.semanticEquals(this, f)
-        case _          => false
-      }
-
-    override val hashCode: Int =
-      Float64.semanticHash(this)
   }
   object Float64 {
-    private def canonicalDoubleForEq(d: Double): Double =
-      if (java.lang.Double.isNaN(d)) java.lang.Double.NaN
-      else if (d == 0.0d) 0.0d
-      else d
-
     def semanticEquals(a: Float64, b: Float64): Boolean = {
       val ad = a.toDouble
       val bd = b.toDouble
-      // Float literal equality follows runtime Float64 equality:
-      // -0.0 == 0.0 and NaN == NaN.
+      // runtime Float64 equality, as eq_Float64 and literal patterns use
+      // it: -0.0 == 0.0 and NaN == NaN (see Lit.semanticEquals)
       (ad == bd) || (java.lang.Double.isNaN(ad) && java.lang.Double.isNaN(bd))
     }
-
-    def semanticHash(f: Float64): Int =
-      java.lang.Double.hashCode(canonicalDoubleForEq(f.toDouble))
 
     private val NegZeroBits: Long =
       java.lang.Double.doubleToRawLongBits(-0.0d)
@@ -224,24 +228,25 @@ object Lit {
       StringUtil.codepoint(P.string(".'"), P.char('\'')))
       .map(Chr.fromCodePoint(_))
 
+  // Agrees with ==, so sorted collections of expressions don't merge
+  // distinct Float64 values (see eqLit).
   implicit val litOrdering: Ordering[Lit] =
     new Ordering[Lit] {
+      // NaNs first, ordered by bits, then the other values in numeric order
+      // with -0.0 before 0.0. Double.compare is 0 on two non-NaN values only
+      // when they have the same bits.
       private def compareFloat64(a: Float64, b: Float64): Int = {
         val ad = a.toDouble
         val bd = b.toDouble
         val aNaN = java.lang.Double.isNaN(ad)
         val bNaN = java.lang.Double.isNaN(bd)
         if (aNaN) {
-          if (bNaN) 0
+          if (bNaN) java.lang.Long.compare(a.toRawLongBits, b.toRawLongBits)
           else -1
         } else if (bNaN) {
           1
-        } else if (ad < bd) {
-          -1
-        } else if (ad > bd) {
-          1
         } else {
-          0
+          java.lang.Double.compare(ad, bd)
         }
       }
 

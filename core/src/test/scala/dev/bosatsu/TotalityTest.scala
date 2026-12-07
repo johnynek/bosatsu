@@ -868,6 +868,29 @@ enum Either: Left(l), Right(r)
     forAll(genPattern, genPattern)(law(_, _))
   }
 
+  test("Float64 literal patterns relate by eq_Float64, not by bits") {
+    def lit(f: Lit.Float64): Pat = Pattern.Literal(f)
+    val zero = lit(Lit.Float64.fromDouble(0.0))
+    val samePairs = List(
+      (zero, lit(Lit.Float64.fromDouble(-0.0))),
+      (
+        lit(Lit.Float64.fromDouble(Double.NaN)),
+        lit(Lit.Float64.fromRawLongBits(0x7ff0000000000001L))
+      )
+    )
+    samePairs.foreach { case (a, b) =>
+      assertNotEquals(a, b)
+      assertEquals(setOps.relate(a, b), Rel.Same)
+      assertEquals(setOps.relate(b, a), Rel.Same)
+      assertEquals(setOps.difference(a, b), Nil)
+      assertEquals(setOps.intersection(a, b), a :: Nil)
+    }
+
+    val one = lit(Lit.Float64.fromDouble(1.0))
+    assertEquals(setOps.relate(zero, one), Rel.Disjoint)
+    assertEquals(setOps.intersection(zero, one), Nil)
+  }
+
   test("x - y where isTop(y) regressions") {
     val regressions =
       (pair("""["foo", ([] | [_, *_])]"""), true) ::

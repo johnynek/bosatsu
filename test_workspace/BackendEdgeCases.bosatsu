@@ -63,6 +63,19 @@ def parses_to(s: String, expected: Option[Int]) -> Bool:
     case (None, None): True
     case _: False
 
+# eq_Float64 says the two divisors are equal, but the quotients differ, so
+# no backend may compute one value, or one function, for both.
+signed_quotients = (divf(1.0, 0.0), divf(1.0, -0.0))
+signed_reciprocals = [x -> divf(x, 0.0), x -> divf(x, -0.0)].map_List(f -> f(1.0))
+
+# A literal pattern matches by eq_Float64: under the test for -0.0, the 0.0
+# row matches both zeros too.
+def zero_row(x: Float64, take_first: Bool) -> Int:
+  match (x, take_first):
+    case (-0.0, True): 0
+    case (0.0, _): 1
+    case _: 2
+
 test_float = TestSuite("Float64 edge cases", [
   Assertion(eqf(divf(7.0, 2.0), 3.5), "divf is true division"),
   Assertion(eqf(log(0.0), -∞), "log(0) is -inf"),
@@ -97,6 +110,18 @@ test_float = TestSuite("Float64 edge cases", [
   Assertion(eqf(pow(1e308, 2.0), ∞), "pow overflows to inf"),
   Assertion(eqf(pow(-1e308, 3.0), -∞), "pow overflows to -inf for an odd power"),
   Assertion(eqf(pow(-1e308, 2.0), ∞), "pow overflows to inf for an even power"),
+  Assertion(eqf(pow(1.0, .NaN), 1.0), "pow(1, NaN) is 1"),
+  Assertion(eqf(pow(1.0, ∞), 1.0), "pow(1, inf) is 1"),
+  Assertion(eqf(pow(1.0, -∞), 1.0), "pow(1, -inf) is 1"),
+  Assertion(eqf(pow(-1.0, ∞), 1.0), "pow(-1, inf) is 1"),
+  Assertion(eqf(pow(-1.0, -∞), 1.0), "pow(-1, -inf) is 1"),
+  Assertion(eqf(pow(.NaN, 0.0), 1.0), "pow(NaN, 0) is 1"),
+  Assertion(is_nan(pow(-1.0, .NaN)), "pow(-1, NaN) is NaN"),
+  Assertion(signed_quotients matches (∞, -∞), "1/0 and 1/-0 differ"),
+  Assertion(signed_reciprocals matches [∞, -∞], "x -> x/0 and x -> x/-0 differ"),
+  Assertion(zero_row(0.0, True) matches 0, "0.0 matches the -0.0 row"),
+  Assertion(zero_row(-0.0, False) matches 1, "-0.0 falls to the 0.0 row"),
+  Assertion(zero_row(1.0, True) matches 2, "1.0 matches neither zero row"),
   Assertion(float64_to_float32_bits(1e308) matches 2139095040, "float32 bits of a too-large value is inf"),
   Assertion(float64_to_float32_bits(-1e308) matches 4286578688, "float32 bits of a too-small value is -inf"),
   Assertion(float64_to_float32_bits(3.4028235677973366e38) matches 2139095040, "halfway above the largest float32 rounds to inf"),

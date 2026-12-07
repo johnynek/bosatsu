@@ -159,6 +159,32 @@ def has_unreachable(y: Result[Value, Value]) -> Value:
     }
   }
 
+  test("a -0.0 pattern after a 0.0 pattern is unreachable") {
+    // literal patterns match by eq_Float64, so 0.0 already matches -0.0,
+    // even though the two literals have different bits
+    checkEnvExpr("""#
+def zeros(x: Float64) -> Int:
+  match x:
+    case 0.0: 0
+    case -0.0: 1
+    case _: 2
+""") { (env, lets) =>
+      val expr = findLetExpr(lets, "zeros")
+      val negZero = Pattern.Literal(Lit.Float64.fromDouble(-0.0))
+      TotalityCheck(env).checkExpr(expr) match {
+        case Validated.Invalid(errs) =>
+          val hasUnreachableNegZero = errs.exists {
+            case TotalityCheck.UnreachableBranches(_, pats) =>
+              pats.toList.contains(negZero)
+            case _ => false
+          }
+          assert(hasUnreachableNegZero, errs.toList.mkString(", "))
+        case Validated.Valid(()) =>
+          fail("expected unreachable branch error")
+      }
+    }
+  }
+
   test("definitively uninhabited scrutinee is vacuously total") {
     assertTotal(
       """#

@@ -2830,6 +2830,30 @@ def g(x: Int, y: Int, z: Int) -> Int: z * ((y - z) + x)
     }
   }
 
+  test("normalization does not share values whose Float64 literals differ in bits") {
+    // eq_Float64 says 0.0 equals -0.0 and that any two NaNs are equal, but
+    // divf(1.0, -0.0) is -∞ and float64_bits_to_Int sees a NaN's payload,
+    // so f(0.0) can't stand in for f(-0.0)
+    val f = varTE("f", Type.Fun(NonEmptyList.one(Type.Float64Type), intTpe))
+    def callF(lit: Lit.Float64): TypedExpr[Unit] =
+      app(f, TypedExpr.Literal(lit, Type.Float64Type, ()), intTpe)
+
+    val pairs = List(
+      (Lit.Float64.fromDouble(0.0), Lit.Float64.fromDouble(-0.0)),
+      (
+        Lit.Float64.fromDouble(Double.NaN),
+        Lit.Float64.fromRawLongBits(0x7ff0000000000001L)
+      )
+    )
+    pairs.foreach { case (left, right) =>
+      val expr = useTwice(callF(left), callF(right))
+      val norm = TypedExprNormalization.normalize(expr).getOrElse(expr)
+      assertEquals(countLet(norm), 0, norm.reprString)
+      assertEquals(countExpr(norm, callF(left)), 1, norm.reprString)
+      assertEquals(countExpr(norm, callF(right)), 1, norm.reprString)
+    }
+  }
+
   test("normalization shares a value inside the one branch that uses it") {
     val opaque = app(varTE("f", Type.Fun(NonEmptyList.one(intTpe), intTpe)), int(1), intTpe)
     val expr = TypedExpr.Match(

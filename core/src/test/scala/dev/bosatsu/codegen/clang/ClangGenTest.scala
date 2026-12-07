@@ -454,6 +454,37 @@ main = set_in_range_ok
     }
   }
 
+  test("lambdas that differ only in the sign of a zero stay two C functions") {
+    // C caches lifted lambdas by their Matchless expression, so the cache
+    // key has to tell 0.0 from -0.0
+    TestUtils.checkPackageMap("""
+fns = [x -> divf(x, 0.0), x -> divf(x, -0.0)]
+
+def use(_):
+  fns.map_List(f -> f(1.0))
+
+main = use
+""") { pm =>
+      val renderedE = Par.withEC {
+        ClangGen(pm).renderMain(
+          TestUtils.testPackage,
+          Identifier.Name("use"),
+          Code.Ident("run_main")
+        )
+      }
+
+      renderedE match {
+        case Left(err) =>
+          fail(err.toString)
+        case Right(doc) =>
+          val rendered = doc.render(100)
+          // the bits of 0.0 and of -0.0
+          assert(rendered.contains("UINT64_C(0)"), rendered)
+          assert(rendered.contains("UINT64_C(9223372036854775808)"), rendered)
+      }
+    }
+  }
+
   test("top-level captured lambda stays a cached closure value in C") {
     TestUtils.checkPackageMap("""
 def choose(eq):

@@ -2649,6 +2649,33 @@ main = (cmp_guard, enum_guard)
   }
 
   test(
+    "Matchless.reuseConstructors keeps constructor apps whose Float64 literals differ in bits"
+  ) {
+    // eq_Float64 says 0.0 equals -0.0 and that any two NaNs are equal, but
+    // the boxes hold different values, so neither can replace the other
+    def boxed(lit: Lit.Float64): Matchless.Expr[Unit] =
+      Matchless.App(
+        Matchless.MakeStruct(1),
+        NonEmptyList.one(Matchless.Literal(lit))
+      )
+    val pairs = List(
+      (Lit.Float64.fromDouble(0.0), Lit.Float64.fromDouble(-0.0)),
+      (
+        Lit.Float64.fromDouble(Double.NaN),
+        Lit.Float64.fromRawLongBits(0x7ff0000000000001L)
+      )
+    )
+    pairs.foreach { case (left, right) =>
+      val input: Matchless.Expr[Unit] =
+        Matchless.App(
+          Matchless.MakeStruct(2),
+          NonEmptyList(boxed(left), boxed(right) :: Nil)
+        )
+      assertEquals(Matchless.reuseConstructors(input), input)
+    }
+  }
+
+  test(
     "Matchless.reuseConstructors skips the search in large expressions"
   ) {
     val shared = Matchless.App(
