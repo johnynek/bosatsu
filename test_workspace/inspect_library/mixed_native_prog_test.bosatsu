@@ -1,0 +1,12 @@
+package Mixed/NativeProgTest
+from Bosatsu/Prog import ProgTest, pure
+from Mixed/NativeLeft import native_left
+from Mixed/NativeRight import native_right
+def expected_provider_pair(left: Int, right: Int) -> Bool:
+  match (left, right):
+    case (10, 10): True
+    case (11, 22): True
+    case _: False
+checks = ProgTest(_ -> pure(Assertion(
+  expected_provider_pair(native_left, native_right), "scoped native provider identities"
+)))

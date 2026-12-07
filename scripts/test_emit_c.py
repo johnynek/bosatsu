@@ -45,19 +45,27 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
         shutil.copyfile(producer / (out + ".pkg"), action / (out + ".pkg"))
 
     def compile_mixed_group(
-        out: str, sources: list[str], *, reverse_inputs: bool = False,
+        out: str,
+        sources: list[str],
+        *,
+        reverse_inputs: bool = False,
+        scope_map_path: str | None = None,
+        dependency_context_path: str = "mixed_inputs/dependencies.json",
+        interface_paths: list[str] | None = None,
     ) -> None:
-        scope_map_path = (
+        scope_map_path = scope_map_path or (
             "mixed_inputs/scope-map-reversed.json" if reverse_inputs
             else "mixed_inputs/scope-map.json"
         )
-        interfaces = ["mixed_inputs/shared-v1.sig", "mixed_inputs/shared-v2.sig"]
+        interfaces = interface_paths or [
+            "mixed_inputs/shared-v1.sig", "mixed_inputs/shared-v2.sig",
+        ]
         if reverse_inputs:
             interfaces.reverse()
         args = [
             "compile-packages", "--packages-out", out + ".pkg", "--sig-out", out + ".sig",
             "--scope-map", scope_map_path,
-            "--dependency-context", "mixed_inputs/dependencies.json",
+            "--dependency-context", dependency_context_path,
             "--toolchain-manifest", "mixed_inputs/toolchain.json",
             "--error-unused-interfaces",
         ]
@@ -237,6 +245,8 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
     for name in (
         "mixed_left.bosatsu", "mixed_right.bosatsu", "mixed_main.bosatsu",
         "mixed_plain_test.bosatsu", "mixed_prog_test.bosatsu",
+        "mixed_native_left.bosatsu", "mixed_native_right.bosatsu",
+        "mixed_native_main.bosatsu", "mixed_native_prog_test.bosatsu",
     ):
         shutil.copyfile(ROOT / "test_workspace/inspect_library" / name, fixture_root / name)
     shutil.copyfile(ROOT / "test_workspace/Prog.bosatsu", producer / "test_workspace/Prog.bosatsu")
@@ -281,14 +291,53 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
             "--exposures-out", f"mixed_inputs/shared-v{version}-index.json",
         )
 
+    native_context = json.loads(
+        (ROOT / "test_workspace/inspect_library/native-context.json").read_text()
+    )
+    native_pins = sorted(
+        native_context["libraries"], key=lambda entry: entry["version"]
+    )
+    if [(entry["name"], entry["version"]) for entry in native_pins] != [
+        ("native_api", "1.0.0"), ("native_api", "2.0.0"),
+    ]:
+        raise AssertionError("the pinned native_api library fixture set changed")
+    native_dependencies = {
+        "schema_version": 1,
+        "libraries": [
+            {
+                "name": entry["name"],
+                "version": entry["version"],
+                "path": f"mixed_inputs/native_api-v{entry['version'].split('.')[0]}.0.0.bosatsu_lib",
+                "hashes": entry["hashes"],
+            }
+            for entry in native_pins
+        ],
+    }
+    (mixed_inputs / "native-dependencies.json").write_text(
+        json.dumps(native_dependencies, sort_keys=True)
+    )
+    for entry in native_pins:
+        version = entry["version"].split(".")[0]
+        library_name = f"native_api-v{version}.0.0.bosatsu_lib"
+        shutil.copyfile(ROOT / entry["path"], mixed_inputs / library_name)
+        tool(
+            producer, "inspect-library",
+            "--input", f"mixed_inputs/{library_name}",
+            "--expected-name", entry["name"], "--expected-version", entry["version"],
+            *sum(( ["--expected-hash", digest] for digest in entry["hashes"] ), []),
+            "--dependency-context", "mixed_inputs/native-dependencies.json",
+            "--sig-out", f"mixed_inputs/native-v{version}.sig",
+            "--exposures-out", f"mixed_inputs/native-v{version}-index.json",
+        )
+
     def member(name: str) -> dict[str, str]:
         return {"kind": "member", "package": name}
 
     def predef() -> dict[str, str]:
         return {"kind": "predef"}
 
-    def library(version: str) -> dict[str, object]:
-        return {"kind": "library", "identity": {"name": "shared", "version": version}}
+    def library(version: str, name: str = "shared") -> dict[str, object]:
+        return {"kind": "library", "identity": {"name": name, "version": version}}
 
     def edge(referrer: str, package: str, provider: dict[str, object]) -> dict[str, object]:
         return {"from": member(referrer), "package": package, "to": provider}
@@ -358,11 +407,80 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
         json.dumps(reversed_scope_map, ensure_ascii=False, sort_keys=True)
     )
 
+    native_api_v1 = library("1.0.0", "native_api")
+    native_api_v2 = library("2.0.0", "native_api")
+    native_left = "Mixed/NativeLeft"
+    native_right = "Mixed/NativeRight"
+    native_main = "Mixed/NativeMain"
+    native_prog_test = "Mixed/NativeProgTest"
+    native_local_dependencies = [
+        edge(native_main, "Bosatsu/Predef", predef()),
+        edge(native_left, "Native/Api", native_api_v1),
+        edge(native_right, "Native/Api", native_api_v2),
+        edge(native_main, prog, member(prog)),
+        edge(native_main, native_left, member(native_left)),
+        edge(native_main, native_right, member(native_right)),
+        edge(native_prog_test, prog, member(prog)),
+        edge(native_prog_test, native_left, member(native_left)),
+        edge(native_prog_test, native_right, member(native_right)),
+    ]
+    native_scope_map = {
+        "schema_version": 1,
+        "members": [prog, native_left, native_right, native_main, native_prog_test],
+        "dependencies": native_local_dependencies,
+        "imports": [
+            {
+                "identity": {"name": "native_api", "version": entry["version"]},
+                "signature_path": f"mixed_inputs/native-v{entry['version'].split('.')[0]}.sig",
+                "exposures_path": f"mixed_inputs/native-v{entry['version'].split('.')[0]}-index.json",
+            }
+            for entry in native_pins
+        ],
+        "bindings": [
+            binding(native_main, "Bosatsu/Predef", predef()),
+            binding(native_left, "Native/Api", native_api_v1, "mixed_inputs/native-v1.sig"),
+            binding(native_right, "Native/Api", native_api_v2, "mixed_inputs/native-v2.sig"),
+            binding(native_main, prog, member(prog)),
+            binding(native_main, native_left, member(native_left)),
+            binding(native_main, native_right, member(native_right)),
+            binding(native_prog_test, prog, member(prog)),
+            binding(native_prog_test, native_left, member(native_left)),
+            binding(native_prog_test, native_right, member(native_right)),
+        ],
+    }
+    (mixed_inputs / "native-scope-map.json").write_text(
+        json.dumps(native_scope_map, ensure_ascii=False, sort_keys=True)
+    )
+    reversed_native_scope_map = {
+        **native_scope_map,
+        "members": list(reversed(native_scope_map["members"])),
+        "dependencies": list(reversed(native_scope_map["dependencies"])),
+        "imports": list(reversed(native_scope_map["imports"])),
+        "bindings": list(reversed(native_scope_map["bindings"])),
+    }
+    (mixed_inputs / "native-scope-map-reversed.json").write_text(
+        json.dumps(reversed_native_scope_map, ensure_ascii=False, sort_keys=True)
+    )
+
     prog_source = ROOT / "test_workspace/Prog.bosatsu"
     runtime_prog_provider = ROOT / "c_runtime/bosatsu_ext_Bosatsu_l_Prog.c"
     mixed_native = mixed_inputs / "native"
     mixed_native.mkdir()
     shutil.copyfile(runtime_prog_provider, mixed_native / "Prog.c")
+    provider_pins = json.loads(
+        (ROOT / "test_workspace/inspect_library/native-provider-pins.json").read_text()
+    )
+    native_provider_hashes: dict[str, str] = {}
+    for provider in provider_pins["providers"]:
+        source = ROOT / "test_workspace/inspect_library" / provider["path"]
+        actual_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        if actual_hash != provider["sha256"]:
+            raise AssertionError(
+                f"native provider pin mismatch for {provider['path']}: "
+                f"expected {provider['sha256']}, found {actual_hash}"
+            )
+        shutil.copyfile(source, mixed_native / provider["path"])
+        native_provider_hashes[provider["path"]] = actual_hash
     prog_sha256 = hashlib.sha256(prog_source.read_bytes()).hexdigest()
     jar_sha256 = hashlib.sha256(jar.read_bytes()).hexdigest()
     native_prog_sha256 = hashlib.sha256(runtime_prog_provider.read_bytes()).hexdigest()
@@ -390,9 +508,32 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
     if (producer / "mixed.pkg").read_bytes() != (producer / "mixed-reversed.pkg").read_bytes():
         raise AssertionError("reversed mixed source enumeration changed the compiled bundle")
 
+    mixed_native_sources = [
+        "test_workspace/Prog.bosatsu",
+        *(f"test_workspace/inspect_library/{name}" for name in (
+            "mixed_native_left.bosatsu", "mixed_native_right.bosatsu",
+            "mixed_native_main.bosatsu", "mixed_native_prog_test.bosatsu",
+        )),
+    ]
+    native_interfaces = ["mixed_inputs/native-v1.sig", "mixed_inputs/native-v2.sig"]
+    compile_mixed_group(
+        "mixed-native", mixed_native_sources,
+        scope_map_path="mixed_inputs/native-scope-map.json",
+        dependency_context_path="mixed_inputs/native-dependencies.json",
+        interface_paths=native_interfaces.copy(),
+    )
+    compile_mixed_group(
+        "mixed-native-reversed", list(reversed(mixed_native_sources)), reverse_inputs=True,
+        scope_map_path="mixed_inputs/native-scope-map-reversed.json",
+        dependency_context_path="mixed_inputs/native-dependencies.json",
+        interface_paths=native_interfaces.copy(),
+    )
+    if (producer / "mixed-native.pkg").read_bytes() != (producer / "mixed-native-reversed.pkg").read_bytes():
+        raise AssertionError("reversed native scope inputs changed the compiled bundle")
+
     mixed_action = action / "mixed_inputs"
     shutil.copytree(mixed_inputs, mixed_action, dirs_exist_ok=True)
-    for bundle in ("mixed.pkg", "mixed-reversed.pkg"):
+    for bundle in ("mixed.pkg", "mixed-reversed.pkg", "mixed-native.pkg", "mixed-native-reversed.pkg"):
         shutil.copyfile(producer / bundle, action / "mixed_inputs" / bundle)
     action_prog_source = action / "test_workspace/Prog.bosatsu"
     action_prog_source.parent.mkdir(parents=True, exist_ok=True)
@@ -457,11 +598,16 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
             "--extern-header-out", test_header,
         )
 
-        def compile_mixed(c_source: str, include_dir: str, executable: Path) -> None:
+        def compile_mixed(
+            c_source: str,
+            include_dir: str,
+            executable: Path,
+            extra_sources: list[Path] | None = None,
+        ) -> None:
             subprocess.run(
                 [cc["cc_path"], *cc["flags"], "-Werror=implicit-function-declaration",
                  "-I", action / include_dir, *cc["iflags"], action / c_source,
-                 *cc["libs"], "-o", executable],
+                 *(extra_sources or []), *cc["libs"], "-o", executable],
                 check=True,
             )
 
@@ -495,6 +641,192 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
         if forward.read_bytes() != reversed_order.read_bytes():
             raise AssertionError(f"reversed mixed input order changed emitted {output} C")
 
+    native_api_v1_scope = library("1.0.0", "native_api")
+    native_api_v2_scope = library("2.0.0", "native_api")
+
+    def native_provider(
+        version: str, implementation: str, c_symbol: str,
+    ) -> dict[str, object]:
+        provider_file = f"mixed_native_{implementation}.c"
+        return {
+            "scope": library(version, "native_api"),
+            "package": "Native/Api",
+            "implementation": f"mixed_inputs/native/{provider_file}",
+            "sha256": native_provider_hashes[provider_file],
+            "header": "native_api.h",
+            "symbols": [{"name": "native_value", "c_symbol": c_symbol}],
+        }
+
+    prog_provider = {
+        "scope": member(prog),
+        "package": prog,
+        "implementation": "mixed_inputs/native/Prog.c",
+        "sha256": native_prog_sha256,
+        "header": "bosatsu_ext_Bosatsu_l_Prog.h",
+        "symbols": [{
+            "name": "pure", "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+        }],
+    }
+
+    def native_runtime(mode: str, reverse_provider_order: bool) -> str:
+        if mode == "shared":
+            api_providers = [
+                native_provider(version, "shared", "mixed_native_shared")
+                for version in ("1.0.0", "2.0.0")
+            ]
+        elif mode == "distinct":
+            api_providers = [
+                native_provider("1.0.0", "v1", "mixed_native_v1"),
+                native_provider("2.0.0", "v2", "mixed_native_v2"),
+            ]
+        elif mode == "conflict":
+            api_providers = [
+                native_provider("1.0.0", "v1", "mixed_native_conflict"),
+                native_provider("2.0.0", "v2", "mixed_native_conflict"),
+            ]
+        else:
+            raise AssertionError(f"unknown native provider mode {mode}")
+
+        providers = api_providers + [prog_provider]
+        externals = [
+            {
+                "scope": native_api_v1_scope, "package": "Native/Api",
+                "symbols": ["native_value"],
+            },
+            {
+                "scope": native_api_v2_scope, "package": "Native/Api",
+                "symbols": ["native_value"],
+            },
+            {"scope": member(prog), "package": prog, "symbols": ["pure"]},
+        ]
+        direct_interfaces = ["mixed_inputs/native-v1.sig", "mixed_inputs/native-v2.sig"]
+        if reverse_provider_order:
+            providers.reverse()
+            externals.reverse()
+            direct_interfaces.reverse()
+        manifest = {
+            "schema_version": 2,
+            "kind": "mixed",
+            "packages": ["mixed_inputs/mixed-native.pkg"],
+            "scope_maps": [{
+                "bundle": "mixed_inputs/mixed-native.pkg",
+                "scope_map": "mixed_inputs/native-scope-map.json",
+                "direct_interfaces": direct_interfaces,
+            }],
+            "dependency_context": "mixed_inputs/native-dependencies.json",
+            "toolchain_manifest": "mixed_inputs/toolchain.json",
+            "externals": externals,
+            "native_providers": providers,
+            "matched_sources": [{
+                "bundle": "mixed_inputs/mixed-native.pkg",
+                "package": prog,
+                "source": "test_workspace/Prog.bosatsu",
+            }],
+        }
+        name = f"runtime-native-{mode}-{'reversed' if reverse_provider_order else 'forward'}.json"
+        (mixed_action / name).write_text(json.dumps(manifest, sort_keys=True))
+        return f"mixed_inputs/{name}"
+
+    def emit_native(
+        mode: str, reverse_provider_order: bool,
+    ) -> tuple[str, str, str, str, str]:
+        order = "reversed" if reverse_provider_order else "forward"
+        runtime = native_runtime(mode, reverse_provider_order)
+        c_source = f"mixed_inputs/native-{mode}-{order}.c"
+        include_dir = f"mixed_inputs/native-{mode}-{order}-include"
+        command = [
+            "emit-c", "--main-packages", "mixed_inputs/mixed-native.pkg",
+            "--main-package", "Mixed/NativeMain", "--runtime-manifest", runtime,
+            "--out", c_source,
+            "--extern-header-out", f"{include_dir}/bosatsu_ext_Bosatsu_l_Prog.h",
+            "--extern-header-out", f"{include_dir}/native_api.h",
+        ]
+        if mode == "conflict":
+            result = subprocess.run(
+                [java, "-jar", str(jar), "tool", *command],
+                cwd=action, env=java_env, capture_output=True, text=True,
+            )
+            error = result.stdout + result.stderr
+            if result.returncode == 0:
+                raise AssertionError("distinct providers sharing one C symbol emitted successfully")
+            if "distinct verified native implementations" not in error:
+                raise AssertionError(f"unexpected native-provider conflict diagnostic:\n{error}")
+            if (action / c_source).exists():
+                raise AssertionError("native-provider conflict left emitted C behind")
+            print("distinct scoped providers sharing a C symbol were rejected during emission")
+            return c_source, include_dir, "", "", runtime
+
+        tool(action, *command)
+        test_source = f"mixed_inputs/native-{mode}-{order}-tests.c"
+        test_include_dir = f"mixed_inputs/native-{mode}-{order}-tests-include"
+        tool(
+            action, "emit-c", "--test-packages", "mixed_inputs/mixed-native.pkg",
+            "--runtime-manifest", runtime, "--out", test_source,
+            "--extern-header-out",
+            f"{test_include_dir}/bosatsu_ext_Bosatsu_l_Prog.h",
+            "--extern-header-out", f"{test_include_dir}/native_api.h",
+        )
+        return c_source, include_dir, test_source, test_include_dir, runtime
+
+    native_outputs: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}
+    for mode in ("shared", "distinct"):
+        for reversed_order in (False, True):
+            order = "reversed" if reversed_order else "forward"
+            native_outputs[(mode, order)] = emit_native(mode, reversed_order)
+        forward_c, forward_include, forward_test, forward_test_include, _ = native_outputs[
+            (mode, "forward")
+        ]
+        reversed_c, reversed_include, reversed_test, reversed_test_include, _ = native_outputs[
+            (mode, "reversed")
+        ]
+        if (action / forward_c).read_bytes() != (action / reversed_c).read_bytes():
+            raise AssertionError(f"provider record order changed emitted {mode} C")
+        if (action / forward_test).read_bytes() != (action / reversed_test).read_bytes():
+            raise AssertionError(f"provider record order changed emitted {mode} test C")
+        for header in ("bosatsu_ext_Bosatsu_l_Prog.h", "native_api.h"):
+            if (action / forward_include / header).read_bytes() != (
+                action / reversed_include / header
+            ).read_bytes():
+                raise AssertionError(f"provider record order changed {mode} header {header}")
+            if (action / forward_test_include / header).read_bytes() != (
+                action / reversed_test_include / header
+            ).read_bytes():
+                raise AssertionError(f"provider record order changed {mode} test header {header}")
+
+        provider_sources = (
+            [mixed_action / "native/mixed_native_shared.c"] if mode == "shared" else [
+                mixed_action / "native/mixed_native_v1.c",
+                mixed_action / "native/mixed_native_v2.c",
+            ]
+        )
+        executable = work / f"mixed-native-{mode}"
+        compile_mixed(forward_c, forward_include, executable, provider_sources)
+        result = subprocess.run(
+            [executable], cwd=work, capture_output=True, text=True, timeout=60
+        )
+        expected = 30 if mode == "shared" else 44
+        if result.returncode != expected:
+            raise AssertionError(
+                f"expected native {mode} provider result {expected}, got {result.returncode}\n"
+                f"{result.stdout}{result.stderr}"
+            )
+        print(f"mixed executable passed with {mode} scoped native providers: {expected}")
+
+        test_executable = work / f"mixed-native-tests-{mode}"
+        compile_mixed(forward_test, forward_test_include, test_executable, provider_sources)
+        test_result = subprocess.run(
+            [test_executable], cwd=work, capture_output=True, text=True, timeout=60
+        )
+        report = test_result.stdout + test_result.stderr
+        if test_result.returncode != 0 or native_prog_test not in report:
+            raise AssertionError(
+                f"native {mode} scoped-provider test failed with exit "
+                f"{test_result.returncode}\n{report}"
+            )
+        print(f"mixed private ProgTest passed with {mode} scoped native providers")
+
+    emit_native("conflict", False)
+
     expected_action_files = {
         "runtime.json", "api.pkg", "dep.pkg", "main.pkg", "main_external.pkg",
         "native.pkg", "prog.pkg", "provider.pkg", "suite.pkg", "types.pkg",
@@ -509,13 +841,42 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
             "shared-v1.0.0.bosatsu_lib", "shared-v2.0.0.bosatsu_lib",
             "shared-v1.sig", "shared-v2.sig", "shared-v1-index.json",
             "shared-v2-index.json", "mixed.pkg", "mixed-reversed.pkg",
-            "native/Prog.c",
+            "native-dependencies.json", "native-scope-map.json",
+            "native-scope-map-reversed.json",
+            "native_api-v1.0.0.bosatsu_lib", "native_api-v2.0.0.bosatsu_lib",
+            "native-v1.sig", "native-v2.sig", "native-v1-index.json", "native-v2-index.json",
+            "mixed-native.pkg", "mixed-native-reversed.pkg",
+            "native/Prog.c", "native/mixed_native_shared.c",
+            "native/mixed_native_v1.c", "native/mixed_native_v2.c",
             "runtime-forward.json", "runtime-reversed.json",
+            "runtime-native-shared-forward.json", "runtime-native-shared-reversed.json",
+            "runtime-native-distinct-forward.json", "runtime-native-distinct-reversed.json",
+            "runtime-native-conflict-forward.json",
             "program-forward.c", "program-reversed.c", "tests-forward.c", "tests-reversed.c",
             "program-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
             "program-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
             "tests-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
             "tests-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-shared-forward.c", "native-shared-reversed.c",
+            "native-distinct-forward.c", "native-distinct-reversed.c",
+            "native-shared-forward-tests.c", "native-shared-reversed-tests.c",
+            "native-distinct-forward-tests.c", "native-distinct-reversed-tests.c",
+            "native-shared-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-shared-forward-include/native_api.h",
+            "native-shared-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-shared-reversed-include/native_api.h",
+            "native-distinct-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-distinct-forward-include/native_api.h",
+            "native-distinct-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-distinct-reversed-include/native_api.h",
+            "native-shared-forward-tests-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-shared-forward-tests-include/native_api.h",
+            "native-shared-reversed-tests-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-shared-reversed-tests-include/native_api.h",
+            "native-distinct-forward-tests-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-distinct-forward-tests-include/native_api.h",
+            "native-distinct-reversed-tests-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "native-distinct-reversed-tests-include/native_api.h",
         )
     )
     actual_action_files = {

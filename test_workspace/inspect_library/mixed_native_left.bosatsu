@@ -1,0 +1,4 @@
+package Mixed/NativeLeft
+from Native/Api import native_value
+export native_left
+native_left = native_value(0)

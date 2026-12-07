@@ -145,6 +145,24 @@ private[bosatsu] object LibraryInspectionFixtures {
       |""".stripMargin
   )
 
+  private lazy val nativeApiV1 = build(
+    "native_api",
+    version1,
+    """package Native/Api
+      |export native_value
+      |external def native_value(value: Int) -> Int
+      |""".stripMargin
+  )
+
+  private lazy val nativeApiV2 = build(
+    "native_api",
+    version2,
+    """package Native/Api
+      |export native_value
+      |external def native_value(value: Int) -> Int
+      |""".stripMargin
+  )
+
   private lazy val left = build(
     "left",
     version1,
@@ -332,8 +350,10 @@ private[bosatsu] object LibraryInspectionFixtures {
     privateCoreConflict
   )
 
+  private val nativeLibraries: List[Built] = List(nativeApiV1, nativeApiV2)
+
   private lazy val libraries: List[Built] =
-    parserLibraries ::: scopedLibraries ::: coreConflictLibraries
+    parserLibraries ::: scopedLibraries ::: coreConflictLibraries ::: nativeLibraries
 
   private def pinJson(library: Built): String =
     s"""{"name":"${library.name.name}","version":"${library.version.render}","path":"${library.path}","hashes":["blake3:${library.blake3}","sha256:${library.sha256}"]}"""
@@ -360,6 +380,10 @@ private[bosatsu] object LibraryInspectionFixtures {
       File(
         "test_workspace/inspect_library/private-core-context.json",
         contextJson(coreConflictLibraries).getBytes(StandardCharsets.UTF_8)
+      ),
+      File(
+        "test_workspace/inspect_library/native-context.json",
+        contextJson(nativeLibraries).getBytes(StandardCharsets.UTF_8)
       )
     )
   }

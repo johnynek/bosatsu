@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `4`
-- Completed steps: `11`
+- Pending steps: `3`
+- Completed steps: `12`
 - Total steps: `15`
 
 ## Summary
@@ -382,7 +382,7 @@ Finish the versioned schema/examples and native qualification limits in docs/des
 
 Extended `scripts/test_emit_c.py` with pinned `shared` 1.0.0/2.0.0 library inputs, a same-group scope map, and a SHA-256-pinned `Bosatsu/Prog::pure` provider. The mixed program and private `Test`/`ProgTest` emitted, linked, and ran successfully in forward and reversed source/interface/scope-map order; both program runs exited 42, both test suites passed, and compiled bundle plus emitted C bytes matched across orders. The existing exit-7 and passing/failing suite regressions also passed. Verified `sbt "cli/assembly"`, Linux vendored runtime installation, `scripts/test_emit_c.py`, Python syntax, and `git diff --check`. Library-scoped native provider identity combinations, worker transport parity/recovery, instrumentation wiring, and schema documentation remain pending.
 
-12. [ ] `step_6_native_identity` Exercise scoped native implementation identity
+12. [x] `step_6_native_identity` Exercise scoped native implementation identity
 
 Continuation of parent `step_6` in the same mixed executable qualification family. The completed slice runs two incompatible pinned `Shared/Api` releases in one executable and pins the existing `Bosatsu/Prog::pure` provider, but it does not test library-scoped native providers across releases. Add minimal pinned library/provider fixtures under `test_workspace/inspect_library`, including their regeneration and hash-pinning instructions, and extend `scripts/test_emit_c.py` through the existing mixed runtime manifest and native resolver. The issue requires: “Share an unversioned symbol only when releases select the same verified native implementation with a compatible ABI. Distinct native implementations need distinct symbols; reject bindings that cannot be separated before linking, even if signatures match.” Emit and separately link/run fixtures for a shared verified provider and for distinct verified providers with separated symbols; assert both intended results. A same-symbol, distinct-implementation conflict must fail during emission before native linking. Use existing mixed-path checks for representative scoped requirement and core failures where needed. These fixtures qualify only their exact pinned inputs and runtime, not arbitrary native semantics.
 
@@ -401,6 +401,10 @@ Continuation of parent `step_6` in the same mixed executable qualification famil
 - A mixed executable using one shared provider for both releases links and returns both expected results.
 - Distinct providers use distinct C symbols and the executable observes both expected results.
 - Two distinct implementations assigned an inseparable shared symbol fail before native compilation or linking.
+
+#### Completion Notes
+
+Added pinned native_api 1.0.0/2.0.0 fixtures and extended the harness to qualify both emit modes. Shared providers produced result 30; distinct providers produced ordered result 44, with the private ProgTest confirming both bindings. Distinct providers mapped to one C symbol were rejected during emission, and reversed provider order preserved C and header bytes. Verified fixture generation, LibraryInspectionFixturesTest, cli/assembly, the extended test_emit_c.py harness, and git diff --check.
 
 13. [ ] `step_6_worker_transport_parity` Qualify mixed emission across worker transports
 
