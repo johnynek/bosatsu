@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `3`
-- Completed steps: `12`
+- Pending steps: `2`
+- Completed steps: `13`
 - Total steps: `15`
 
 ## Summary
@@ -406,7 +406,7 @@ Continuation of parent `step_6` in the same mixed executable qualification famil
 
 Added pinned native_api 1.0.0/2.0.0 fixtures and extended the harness to qualify both emit modes. Shared providers produced result 30; distinct providers produced ordered result 44, with the private ProgTest confirming both bindings. Distinct providers mapped to one C symbol were rejected during emission, and reversed provider order preserved C and header bytes. Verified fixture generation, LibraryInspectionFixturesTest, cli/assembly, the extended test_emit_c.py harness, and git diff --check.
 
-13. [ ] `step_6_worker_transport_parity` Qualify mixed emission across worker transports
+13. [x] `step_6_worker_transport_parity` Qualify mixed emission across worker transports
 
 Continuation of parent `step_6` in the mixed executable and transport parity family. Extend the existing `scripts/test_bazel_worker.py` harness to consume the committed mixed fixtures and provider pins from `test_workspace/inspect_library`. Compare direct invocation, `@params`, and cold, warm, and restarted persistent-worker requests for mixed program and private test success plus representative scope/layout, core, and native failures. Compare exit status, stable diagnostics, and every declared output byte. Exercise good/bad/good requests and replace bundle, library, and native-provider bytes at reused paths with omitted or empty worker digests; verify fresh results or rejection, preservation of previous outputs on failure, and success after failure. Fixture preparation may use the existing pinned-core preparation step, but command execution must remain offline.
 
@@ -426,6 +426,10 @@ Continuation of parent `step_6` in the mixed executable and transport parity fam
 - A mixed program and private Test/ProgTest succeed through each transport mode.
 - Representative scope/layout, core, and native failures match across modes and preserve old outputs.
 - Replacing a pinned input at the same path with omitted or empty worker digests produces a fresh result or rejection, followed by successful recovery.
+
+#### Completion Notes
+
+Extended `scripts/test_bazel_worker.py` to compare mixed program and private-test C/header outputs across direct, `@params`, and cold, warm, and restarted persistent-worker requests. Added scope, core-source, bundle, library, and native-provider failure cases that check diagnostics, output preservation, and recovery, including same-path replacements with omitted or empty request digests. The focused mixed test and full candidate-jar worker/library-inspection acceptance script passed; `python3 -m py_compile scripts/test_bazel_worker.py` and `git diff --check` passed.
 
 14. [ ] `step_6_instrumentation` Run mixed native fixtures under sanitizers and Valgrind
 
