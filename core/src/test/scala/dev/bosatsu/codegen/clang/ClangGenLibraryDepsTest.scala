@@ -8,13 +8,16 @@ import dev.bosatsu.library.{
   DecodedLibrary,
   DecodedLibraryWithDeps,
   Name,
-  Version
+  Version,
+  libraryIdentityOrdering
 }
 import dev.bosatsu.codegen.CompilationSource
+import dev.bosatsu.rankn.Type
 import dev.bosatsu.{
   CompileOptions,
   Identifier,
   LocationMap,
+  Matchless,
   Package,
   PackageMap,
   PackageName,
@@ -24,7 +27,14 @@ import dev.bosatsu.{
   Predef,
   ProtoConverter
 }
-import scala.collection.immutable.SortedMap
+import dev.bosatsu.tool.{
+  CliException,
+  LocalRuntime,
+  MixedCompilationSource,
+  MixedScopeKey,
+  PackageBindings
+}
+import scala.collection.immutable.{SortedMap, SortedSet}
 
 class ClangGenLibraryDepsTest extends munit.FunSuite {
   private def extractCFunction(code: String, mangledNameFragment: String): String = {
@@ -142,7 +152,13 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
   test("two private releases of one library resolve and emit distinct C globals") {
     type Library = DecodedLibraryWithDeps[Algo.Blake3]
     val predef = Package.interfaceOf(PackageMap.predefCompiled)
-    def library(name: String, version: Version, pack: PackageName, source: String, deps: List[Library]): Library = {
+    def library(
+        name: String,
+        version: Version,
+        pack: PackageName,
+        source: String,
+        deps: List[Library]
+    ): Library = {
       val ifaces = predef :: deps.flatMap(_.lib.interfaces)
       val compiled = typeCheck(source, ifaces).toMap(pack)
       val descriptor = proto.LibDescriptor(version = Some(version.toProto))
@@ -174,13 +190,19 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val second = library("shared", v2, common,
       "package Shared/Api\nexport pick\ndef pick(flag: Bool) -> Int: 2 if flag else 0\n", Nil)
     def wrapper(name: String, arg: String, dep: Library): Library =
-      library(name, v1, PackageName.parts(name),
-        s"package $name\nfrom Shared/Api import pick\nexport answer\nanswer = pick($arg)\n", List(dep))
+      library(
+        name,
+        v1,
+        PackageName.parts(name),
+        s"package $name\nfrom Shared/Api import pick\nexport answer\nanswer = pick($arg)\n",
+        List(dep)
+      )
     val left = wrapper("Left", "1", first)
     val right = wrapper("Right", "True", second)
     val rootName = PackageName.parts("App")
     val root = library("app", v1, rootName,
-      "package App\nfrom Left import answer as one\nfrom Right import answer as two\nmain = (one, two)\n",
+      "package App\nfrom Left import answer as one\n" +
+        "from Right import answer as two\nmain = (one, two)\n",
       List(left, right))
 
     // Compile the five library scopes on a single worker, so any task that
@@ -200,6 +222,189 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         .fold(e => fail(e.display.render(80)), _.render(120))
       assert(rendered.contains(oldSymbol), oldSymbol)
       assert(rendered.contains(newSymbol), newSymbol)
+    }
+  }
+
+  test("mixed compilation dispatches roots and preserves each loose member's library scope") {
+    type Library = DecodedLibraryWithDeps[Algo.Blake3]
+    val predef = Package.interfaceOf(PackageMap.predefCompiled)
+
+    def library(name: String, version: Version, source: String): Library = {
+      val packageMap = typeCheck(source, predef :: Nil)
+      val packageName = packageMap.toMap.keysIterator.next()
+      val pack = packageMap.toMap(packageName)
+      val iface = Package.interfaceOf(pack)
+      val raw = proto.Library(
+        name = name,
+        descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
+        exportedIfaces = List(ProtoConverter.interfaceToProto(iface).get),
+        internalPackages = List(ProtoConverter.packageToProto(pack).get)
+      )
+      val bytes = raw.toByteArray
+      val decoded = DecodedLibrary[Algo.Blake3](
+        Name(name),
+        version,
+        Algo.hashBytes[Algo.Blake3](bytes),
+        proto.Library.parseFrom(bytes),
+        List(iface),
+        PackageMap.fromIterable(List(pack))
+      )
+      DecodedLibraryWithDeps(decoded, SortedMap.empty)
+    }
+
+    val api = PackageName.parts("Shared", "Api")
+    val firstVersion = Version(1, 0, 0)
+    val secondVersion = Version(2, 0, 0)
+    val first = library(
+      "shared",
+      firstVersion,
+      "package Shared/Api\nexport pick, Shape()\n" +
+        "enum Shape: Tag(value: Int)\ndef pick(i: Int) -> Int: i\n"
+    )
+    val second = library(
+      "shared",
+      secondVersion,
+      "package Shared/Api\nexport pick, Shape()\n" +
+        "enum Shape: Tag(flag: Bool, value: Int)\n" +
+        "def pick(flag: Bool) -> Int: 2 if flag else 0\n"
+    )
+    val firstIface = first.lib.interfaces.find(_.name == api).get
+    val secondIface = second.lib.interfaces.find(_.name == api).get
+
+    val one = PackageName.parts("Demo/One")
+    val two = PackageName.parts("Demo/Two")
+    val cross = PackageName.parts("Demo/Cross")
+    val onePack = typeCheck(
+      "package Demo/One\nfrom Shared/Api import Shape, Tag, pick\nexport result, main\n" +
+        "result = match Tag(1):\n  case Tag(value): pick(value)\n" +
+        "main = result\ntests = TestSuite(\"one\", [Assertion(result.eq_Int(1), \"ok\")])\n",
+      predef :: firstIface :: Nil
+    ).toMap(one)
+    val twoPack = typeCheck(
+      "package Demo/Two\nfrom Shared/Api import Shape, Tag, pick\nexport result, main\n" +
+        "result = match Tag(True, 2):\n  case Tag(flag, _): pick(flag)\n" +
+        "main = result\ntests = TestSuite(\"two\", [Assertion(result.eq_Int(2), \"ok\")])\n",
+      predef :: secondIface :: Nil
+    ).toMap(two)
+    val crossPack = typeCheck(
+      "package Demo/Cross\nfrom Demo/One import result\nexport main\nmain = result\n",
+      predef :: Package.interfaceOf(onePack) :: Nil
+    ).toMap(cross)
+
+    def binding(member: PackageName, name: PackageName, owner: PackageBindings.Scope) =
+      PackageBindings.CheckedBinding[Unit](
+        PackageBindings.BindingKey(PackageBindings.Scope.Member(member), name),
+        PackageBindings.PackageOwner(owner, name),
+        None,
+        Vector(PackageBindings.Scope.Member(member), owner)
+      )
+
+    val localImplementations = SortedMap.from(
+      List(onePack, twoPack, crossPack).map(pack => pack.name -> pack)
+    )
+    val memberContexts = SortedMap.from(List(
+      one -> List(binding(one, api, PackageBindings.Scope.Library(first.nameVersion))),
+      two -> List(binding(two, api, PackageBindings.Scope.Library(second.nameVersion))),
+      cross -> List(binding(cross, one, PackageBindings.Scope.Member(one)))
+    ))
+    val libraries = SortedMap.from(List(first, second).map(lib => lib.nameVersion -> lib.lib))(
+      using libraryIdentityOrdering
+    )
+    val mixed = LocalRuntime.CheckedMixed[Unit](
+      localImplementations,
+      memberContexts,
+      SortedMap.empty,
+      None,
+      libraries,
+      SortedMap.empty,
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedSet.empty[Unit](using Ordering.Unit)
+    )
+
+    Par.withEC {
+      import MixedCompilationSource.compilationSource
+      val ns = CompilationSource.namespace(mixed)
+      val oneKey = MixedScopeKey.LooseMember(one)
+      val twoKey = MixedScopeKey.LooseMember(two)
+      val crossKey = MixedScopeKey.LooseMember(cross)
+      val firstKey = MixedScopeKey.Library(first.nameVersion)
+      val secondKey = MixedScopeKey.Library(second.nameVersion)
+      val main = Identifier.Name("main")
+      val pick = Identifier.Name("pick")
+
+      assertEquals(ns.depFor(ns.rootKey, one), oneKey)
+      assertEquals(ns.depFor(ns.rootKey, two), twoKey)
+      assertEquals(ns.depFor(ns.rootKey, cross), crossKey)
+      assertEquals(ns.depFor(oneKey, one), oneKey)
+      assertEquals(ns.depFor(oneKey, api), firstKey)
+      assertEquals(ns.depFor(twoKey, api), secondKey)
+      assertEquals(ns.depFor(crossKey, one), oneKey)
+      assertEquals(ns.mainValues(_.sameAs(Type.IntType)).keySet, Set(one, two, cross))
+      assertEquals(ns.testEntries.keySet, Set(one, two))
+      assertEquals(ns.rootPackages.toList, List(one, two, cross).sorted)
+      assertNotEquals(ns.identOf(firstKey, api), ns.identOf(secondKey, api))
+      assertEquals(ns.identOf(oneKey, one), one.parts)
+
+      val noInlining = ns.compiledWithMatchlessOptions(
+        Matchless.LocalPassOptions.Default,
+        enableGlobalInlining = false
+      )
+      assert(noInlining(firstKey)(api).exists(_._1 == pick))
+      assert(noInlining(secondKey)(api).exists(_._1 == pick))
+
+      val noLocalPasses = ns.compiledWithMatchlessOptions(
+        Matchless.LocalPassOptions.None,
+        enableGlobalInlining = false
+      )
+      assert(noLocalPasses(firstKey)(api).exists(_._1 == pick))
+      assert(noLocalPasses(secondKey)(api).exists(_._1 == pick))
+
+      val reordered = mixed.copy(
+        localImplementations = SortedMap.from(localImplementations.toList.reverse),
+        memberContexts = SortedMap.from(memberContexts.toList.reverse),
+        decodedLibraries = SortedMap.from(libraries.toList.reverse)(using libraryIdentityOrdering)
+      )
+      val reorderedNamespace = CompilationSource.namespace(reordered)
+      assertEquals(reorderedNamespace.depFor(oneKey, api), firstKey)
+      assertEquals(reorderedNamespace.depFor(twoKey, api), secondKey)
+      assertEquals(
+        reorderedNamespace.compiledWithMatchlessOptions(
+          Matchless.LocalPassOptions.None,
+          enableGlobalInlining = false
+        ).iterator.map { case (key, packages) => key -> packages.keySet }
+          .toMap,
+        noLocalPasses.iterator.map { case (key, packages) => key -> packages.keySet }.toMap
+      )
+
+      val crossOnly = ns.treeShake(Set(cross -> (main: Identifier)))
+      val shaken = crossOnly.compiledWithMatchlessOptions(
+        Matchless.LocalPassOptions.Default,
+        enableGlobalInlining = false
+      )
+      assert(shaken(oneKey)(one).exists(_._1 == Identifier.Name("result")))
+      assert(shaken(firstKey)(api).exists(_._1 == pick))
+      assert(!shaken(secondKey)(api).exists(_._1 == pick))
+
+      val bothRoots = ns.treeShake(Set(one -> (main: Identifier), two -> (main: Identifier)))
+      val both = bothRoots.compiledWithMatchlessOptions(
+        Matchless.LocalPassOptions.Default,
+        enableGlobalInlining = true
+      )
+      assert(both(firstKey)(api).nonEmpty)
+      assert(both(secondKey)(api).nonEmpty)
+
+      val gen = new ClangGen(ns)
+      assertNotEquals(
+        gen.generatedName(firstKey, api, pick),
+        gen.generatedName(secondKey, api, pick)
+      )
+
+      val missingLibrary = mixed.copy(
+        decodedLibraries = SortedMap.empty(using libraryIdentityOrdering)
+      )
+      intercept[CliException.Basic] {
+        CompilationSource.namespace(missingLibrary)
+      }
     }
   }
 
