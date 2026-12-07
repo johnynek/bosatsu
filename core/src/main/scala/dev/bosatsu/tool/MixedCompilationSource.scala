@@ -9,6 +9,7 @@ import dev.bosatsu.library.{LibraryIdentity, libraryIdentityOrdering}
 import dev.bosatsu.{
   ExportedName,
   Identifier,
+  Kind,
   Matchless,
   MatchlessFromTypedExpr,
   MatchlessGlobalInlining,
@@ -18,7 +19,7 @@ import dev.bosatsu.{
   Par,
   Referant
 }
-import dev.bosatsu.rankn.Type
+import dev.bosatsu.rankn.{Type, TypeEnv}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 /** Runtime lowering scopes. Loose packages keep their ordinary generated
@@ -204,6 +205,31 @@ private[bosatsu] object MixedCompilationSource {
             show"ambiguous checked dependency $packageName for loose member $member"
           )
       }
+    }
+  }
+
+  /** Find a member's exact checked implementation for a package reference.
+    * Runner layout checks use this before lowering, so same-named private
+    * providers are inspected in the same context as the member itself.
+    */
+  def typeEnvForMember[P](
+      mixed: LocalRuntime.CheckedMixed[P],
+      member: PackageName,
+      packageName: PackageName
+  ): Option[TypeEnv[Kind.Arg]] = {
+    val key =
+      if (packageName.isPredef) PredefKey
+      else if (mixed.memberContexts.contains(member)) checkedOwner(mixed, member, packageName)
+      else if (mixed.localImplementations.contains(packageName)) LooseMember(packageName)
+      else return None
+
+    key match {
+      case LooseMember(name) => mixed.localImplementations.get(name).map(_.types)
+      case LibraryKey(identity) =>
+        mixed.decodedLibraries.get(identity)
+          .flatMap(_.implementations.toMap.get(packageName)).map(_.types)
+      case PredefKey => Some(PackageMap.predefCompiled.types)
+      case LooseRoot => None
     }
   }
 
