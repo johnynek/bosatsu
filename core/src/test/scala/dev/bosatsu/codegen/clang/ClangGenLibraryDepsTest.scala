@@ -318,6 +318,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       libraries,
       SortedMap.empty,
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedSet.empty[Unit](using Ordering.Unit)
     )
 

@@ -28,6 +28,13 @@ private[bosatsu] final class LocalRuntime[P] private (
 }
 
 private[bosatsu] object LocalRuntime {
+  final case class VerifiedNativeProvider[P](
+      implementation: P,
+      identity: HashValue[Algo.Sha256],
+      header: String,
+      symbols: SortedMap[Identifier.Bindable, Option[String]]
+  )
+
   final case class CheckedMixed[P](
       localImplementations: SortedMap[PackageName, Package.Compiled],
       memberContexts: SortedMap[PackageName, List[PackageBindings.CheckedBinding[P]]],
@@ -36,6 +43,7 @@ private[bosatsu] object LocalRuntime {
       decodedLibraries: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
       sourceOrigins: SortedMap[PackageName, HashValue[Algo.Sha256]],
       externals: SortedMap[PackageOwner, SortedSet[Identifier.Bindable]],
+      nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
       declaredInputs: SortedSet[P]
   )
 
@@ -87,6 +95,7 @@ private[bosatsu] object LocalRuntime {
       )))
       dependencyContext <- LibraryInspection.readDependencyContext(platform, mixed.dependencyContext)
       toolchain <- ToolchainManifest.read(platform, mixed.toolchainManifest)
+      nativeProviders <- verifyNativeProviders(platform, mixed.nativeProviders)
       coreIdentity = mixed.coreLibrary.map(_ => toolchain.core.libraryName -> toolchain.core.version)
       verifiedContext = coreIdentity.fold(dependencyContext) { _ =>
         dependencyContext.copy(libraries = dependencyContext.libraries :+
@@ -132,6 +141,7 @@ private[bosatsu] object LocalRuntime {
         imported,
         localSignatures,
         sourceOrigins,
+        nativeProviders,
         verifiedContext.libraries.map(_.path) ::: mixed.coreLibrary.toList :::
           mixed.runtimeArchive.toList ::: mixed.matchedSources.map(_.source),
         mixed.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
@@ -270,6 +280,7 @@ private[bosatsu] object LocalRuntime {
       imported: LibraryInspection.ImportedInputs[P],
       localSignatures: SortedMap[P, proto.Interfaces],
       origins: SortedMap[PackageName, HashValue[Algo.Sha256]],
+      nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
       declaredLibraryPaths: List[P],
       otherDeclaredInputs: List[P],
       pathText: P => String
@@ -504,6 +515,7 @@ private[bosatsu] object LocalRuntime {
     val declared = SortedSet.from(
       bundles.map(_.path) ::: declaredLibraryPaths ::: otherDeclaredInputs :::
         manifest.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
+        nativeProviders.valuesIterator.map(_.implementation).toList :::
         checkedMaps.valuesIterator.flatMap(_.scopeMap.imports.valuesIterator.map(_.exposuresPath)).toList
     )
     val checkedMixed = CheckedMixed(
@@ -514,6 +526,7 @@ private[bosatsu] object LocalRuntime {
       imported.decodedLibraries,
       origins,
       manifest.externals,
+      nativeProviders,
       declared
     )
     new LocalRuntime(
@@ -531,6 +544,40 @@ private[bosatsu] object LocalRuntime {
       PackageName.parse(raw).getOrElse(
         throw CliException.Basic(s"invalid import package name '$raw' in ${member.asString}"))
     }.toList
+
+  /** Resolve every declared implementation pin against the exact bytes the
+    * emitter will consume. A symbol or header declaration is not a provider.
+    */
+  private[bosatsu] def verifyNativeProviders[F[_], P](
+      platform: PlatformIO[F, P],
+      providers: SortedMap[PackageOwner, LocalRuntimeManifest.NativeProvider[P]]
+  ): F[SortedMap[PackageOwner, VerifiedNativeProvider[P]]] = {
+    import platform.{moduleIOMonad, pathOrdering, showPath}
+    val paths = SortedSet.from(providers.valuesIterator.map(_.implementation))(using pathOrdering)
+    paths.toList.traverse { path =>
+      platform.readBytes(path).adaptError { case err =>
+        CliException.Basic(show"cannot read native implementation $path: ${err.getMessage}")
+      }.map(bytes => path -> Algo.hash[Algo.Sha256](bytes))
+    }.flatMap { hashes =>
+      val actualByPath = SortedMap.from(hashes)(using pathOrdering)
+      providers.toList.traverse { case (owner, provider) =>
+        val actual = actualByPath(provider.implementation)
+        if (actual.hex == provider.sha256.hex)
+          moduleIOMonad.pure(owner -> VerifiedNativeProvider(
+            provider.implementation,
+            actual,
+            provider.header,
+            provider.symbols
+          ))
+        else
+          moduleIOMonad.raiseError[(PackageOwner, VerifiedNativeProvider[P])](CliException.Basic(
+            show"native implementation SHA-256 mismatch for ${provider.implementation} " +
+              s"used by ${owner.scope}:${owner.packageName}: expected ${provider.sha256.hex}, " +
+              s"found ${actual.hex}"
+          ))
+      }.map(values => SortedMap.from(values)(using PackageBindings.packageOwnerOrdering))
+    }
+  }
 
   private def decode[P: Show: Order](
       bundles: NonEmptyList[(P, proto.Packages)],

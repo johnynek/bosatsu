@@ -3,6 +3,7 @@ package dev.bosatsu.tool
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{Identifier, Json, PackageName, PlatformIO}
+import dev.bosatsu.hashing.{Algo, HashValue}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 private[bosatsu] final case class LocalRuntimeManifest[P](
@@ -19,10 +20,22 @@ private[bosatsu] object LocalRuntimeManifest {
       dependencyContext: P,
       toolchainManifest: P,
       externals: SortedMap[PackageBindings.PackageOwner, SortedSet[Identifier.Bindable]],
+      nativeProviders: SortedMap[PackageBindings.PackageOwner, NativeProvider[P]],
       coreLibrary: Option[P],
       matchedSources: List[MatchedSource[P]],
       runtimeArchive: Option[P],
       advertisedRuntimeHash: Option[String]
+  )
+
+  /** A declared C implementation and the Bosatsu externals it provides.
+    * `sha256` becomes an implementation identity only after LocalRuntime has
+    * checked the bytes at `implementation`.
+    */
+  final case class NativeProvider[P](
+      implementation: P,
+      sha256: HashValue[Algo.Sha256],
+      header: String,
+      symbols: SortedMap[Identifier.Bindable, Option[String]]
   )
 
   private final case class Binding(pack: PackageName, symbols: List[Identifier.Bindable])
@@ -31,6 +44,15 @@ private[bosatsu] object LocalRuntimeManifest {
       scope: PackageBindings.Scope,
       pack: PackageName,
       symbols: List[Identifier.Bindable]
+  )
+  private final case class RawNativeSymbol(name: Identifier.Bindable, cSymbol: Option[String])
+  private final case class RawNativeProvider(
+      scope: PackageBindings.Scope,
+      pack: PackageName,
+      implementation: String,
+      sha256: HashValue[Algo.Sha256],
+      header: String,
+      symbols: List[RawNativeSymbol]
   )
   private final case class RawMatchedSource(bundle: String, pack: PackageName, source: String)
 
@@ -43,6 +65,7 @@ private[bosatsu] object LocalRuntimeManifest {
         dependencyContext: String,
         toolchainManifest: String,
         externals: List[RawExternal],
+        nativeProviders: List[RawNativeProvider],
         coreLibrary: Option[String],
         matchedSources: List[RawMatchedSource],
         runtimeArchive: Option[String],
@@ -52,6 +75,9 @@ private[bosatsu] object LocalRuntimeManifest {
 
   private given Json.Reader[Identifier.Bindable] =
     Json.Reader.fromParser("Bosatsu binding name", Identifier.bindableParser)
+
+  private val sha256Reader: Json.Reader[HashValue[Algo.Sha256]] =
+    Json.Reader.fromParser("SHA-256 hash", Algo.parseHashHex(Algo.sha256Algo))
 
   private given Json.Reader[Binding] = BuildManifest.obj("native binding provider") { from =>
     for {
@@ -83,6 +109,47 @@ private[bosatsu] object LocalRuntimeManifest {
       _ <- Either.cond(symbols.nonEmpty, (),
         ("expected at least one external symbol", from.j, from.path.key("symbols")))
     } yield RawExternal(scope, pack, symbols)
+  }
+
+  private given Json.Reader[RawNativeSymbol] = BuildManifest.obj("native symbol mapping") { from =>
+    for {
+      _ <- BuildManifest.onlyFields(from, "native symbol mapping", Set("name", "c_symbol"))
+      name <- from.field[Identifier.Bindable]("name")
+      cSymbol <- from.optional[String]("c_symbol")(using BuildManifest.nonEmpty)
+      _ <- Either.cond(cSymbol.forall(isCIdentifier), (),
+        ("expected a valid C identifier", from.j, from.path.key("c_symbol")))
+    } yield RawNativeSymbol(name, cSymbol)
+  }
+
+  private def isCIdentifier(value: String): Boolean =
+    value.nonEmpty &&
+      (value.head == '_' || (value.head >= 'A' && value.head <= 'Z') ||
+        (value.head >= 'a' && value.head <= 'z')) &&
+      value.tail.forall(char => char == '_' || (char >= 'A' && char <= 'Z') ||
+        (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9'))
+
+  private def isHeaderBasename(value: String): Boolean =
+    value.nonEmpty && value != "." && value != ".." &&
+      value.forall(char => (char >= 'A' && char <= 'Z') || (char >= 'a' && char <= 'z') ||
+        (char >= '0' && char <= '9') || char == '_' || char == '-' || char == '.')
+
+  private given Json.Reader[RawNativeProvider] = BuildManifest.obj("native provider") { from =>
+    for {
+      _ <- BuildManifest.onlyFields(
+        from, "native provider",
+        Set("scope", "package", "implementation", "sha256", "header", "symbols")
+      )
+      scope <- from.field[PackageBindings.Scope]("scope")(using PackageBindings.scopeJsonReader)
+      pack <- from.field[PackageName]("package")
+      implementation <- from.field[String]("implementation")(using BuildManifest.nonEmpty)
+      sha256 <- from.field[HashValue[Algo.Sha256]]("sha256")(using sha256Reader)
+      header <- from.field[String]("header")(using BuildManifest.nonEmpty)
+      _ <- Either.cond(isHeaderBasename(header), (),
+        ("expected a header basename", from.j, from.path.key("header")))
+      symbols <- from.field[List[RawNativeSymbol]]("symbols")
+      _ <- Either.cond(symbols.nonEmpty, (),
+        ("expected at least one native symbol mapping", from.j, from.path.key("symbols")))
+    } yield RawNativeProvider(scope, pack, implementation, sha256, header, symbols)
   }
 
   private given Json.Reader[RawMatchedSource] = BuildManifest.obj("matched core source") { from =>
@@ -125,7 +192,7 @@ private[bosatsu] object LocalRuntimeManifest {
         "mixed runtime",
         Set(
           "schema_version", "kind", "packages", "scope_maps", "dependency_context",
-          "toolchain_manifest", "externals", "core_library", "matched_sources",
+          "toolchain_manifest", "externals", "native_providers", "core_library", "matched_sources",
           "runtime_archive", "advertised_runtime_hash"
         )
       )
@@ -136,6 +203,9 @@ private[bosatsu] object LocalRuntimeManifest {
       dependencyContext <- from.field[String]("dependency_context")(using BuildManifest.nonEmpty)
       toolchainManifest <- from.field[String]("toolchain_manifest")(using BuildManifest.nonEmpty)
       externals <- from.field[List[RawExternal]]("externals")
+      nativeProviders <- from.optional[List[RawNativeProvider]]("native_providers")(
+        using Json.Reader.listReader(using summon[Json.Reader[RawNativeProvider]])
+      ).map(_.getOrElse(Nil))
       coreLibrary <- from.optional[String]("core_library")(using BuildManifest.nonEmpty)
       matchedSources <- from.optional[List[RawMatchedSource]]("matched_sources")(
         using Json.Reader.listReader(using summon[Json.Reader[RawMatchedSource]])
@@ -144,7 +214,7 @@ private[bosatsu] object LocalRuntimeManifest {
       advertisedRuntimeHash <- from.optional[String]("advertised_runtime_hash")(using BuildManifest.nonEmpty)
     } yield RawManifest.Mixed(
       packages, scopeMaps, dependencyContext, toolchainManifest, externals,
-      coreLibrary, matchedSources, runtimeArchive, advertisedRuntimeHash
+      nativeProviders, coreLibrary, matchedSources, runtimeArchive, advertisedRuntimeHash
     )
 
   private val reader: Json.Reader[RawManifest] = BuildManifest.obj("runtime manifest") { from =>
@@ -196,6 +266,49 @@ private[bosatsu] object LocalRuntimeManifest {
       }.map(prev.updated(owner, _))
     }
 
+  private def mixedNativeProviders[F[_], P](
+      platform: PlatformIO[F, P],
+      providers: List[RawNativeProvider]
+  ): Either[String, SortedMap[PackageBindings.PackageOwner, NativeProvider[P]]] = {
+    providers.foldM(SortedMap.empty[PackageBindings.PackageOwner, NativeProvider[P]](
+      using PackageBindings.packageOwnerOrdering
+    )) { case (prev, RawNativeProvider(scope, pack, rawPath, sha256, header, rawSymbols)) =>
+      val owner = PackageBindings.PackageOwner(scope, pack)
+      if (prev.contains(owner)) Left(show"duplicate native provider for $scope:$pack")
+      else
+        for {
+          path <- resolvePath(platform, rawPath, "native implementation path")
+          symbols <- rawSymbols.foldM(
+            SortedMap.empty[Identifier.Bindable, Option[String]]
+          ) { case (resolved, RawNativeSymbol(name, cSymbol)) =>
+            Either.cond(!resolved.contains(name), resolved.updated(name, cSymbol),
+              show"duplicate native symbol mapping for $scope:$pack::${name.sourceCodeRepr}")
+          }
+        } yield prev.updated(owner, NativeProvider(path, sha256, header, symbols))
+    }
+  }
+
+  private def validateNativeProviders[P](
+      externals: SortedMap[PackageBindings.PackageOwner, SortedSet[Identifier.Bindable]],
+      providers: SortedMap[PackageBindings.PackageOwner, NativeProvider[P]]
+  ): Either[String, Unit] =
+    providers.toList.traverse_ { case (owner, provider) =>
+      val declared = externals.get(owner)
+      val names = provider.symbols.keySet
+      owner.scope match {
+        case PackageBindings.Scope.Predef =>
+          Left("Predef native providers are supplied by the existing runtime contract")
+        case _ if declared.isEmpty =>
+          Left(show"native provider ${owner.scope}:${owner.packageName} has no scoped external declaration")
+        case _ =>
+          val externalNames = declared.getOrElse(SortedSet.empty[Identifier.Bindable])
+          val missing = names.filterNot(externalNames.contains)
+          Either.cond(missing.isEmpty, (),
+            show"native provider ${owner.scope}:${owner.packageName} maps undeclared external symbols: " +
+              missing.iterator.map(_.sourceCodeRepr).mkString(", "))
+      }
+    }
+
   def read[F[_], P](platform: PlatformIO[F, P], file: P): F[LocalRuntimeManifest[P]] = {
     import platform.{moduleIOMonad, showPath}
     def uniquePaths(paths: List[P]): List[P] = SortedSet.from(paths)(using platform.pathOrdering).toList
@@ -212,7 +325,8 @@ private[bosatsu] object LocalRuntimeManifest {
           } yield LocalRuntimeManifest(packages, bindings, None)
         case RawManifest.Mixed(
               rawPackages, rawScopeMaps, dependencyContext, toolchainManifest,
-              rawExternals, rawCoreLibrary, rawMatchedSources, runtimeArchive, advertisedRuntimeHash
+              rawExternals, rawNativeProviders, rawCoreLibrary, rawMatchedSources,
+              runtimeArchive, advertisedRuntimeHash
             ) =>
           for {
             packagePaths <- rawPackages.traverse(path(_, "package path"))
@@ -235,6 +349,8 @@ private[bosatsu] object LocalRuntimeManifest {
             contextPath <- path(dependencyContext, "dependency context path")
             toolchainPath <- path(toolchainManifest, "toolchain manifest path")
             externalBindings <- mixedBindings(rawExternals)
+            nativeProviders <- mixedNativeProviders(platform, rawNativeProviders)
+            _ <- validateNativeProviders(externalBindings, nativeProviders)
             corePath <- rawCoreLibrary.traverse(path(_, "core library path"))
             matchedSources <- rawMatchedSources.traverse { matched =>
               for {
@@ -265,7 +381,7 @@ private[bosatsu] object LocalRuntimeManifest {
             packages,
             SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]],
             Some(Mixed(
-              scopeMaps, contextPath, toolchainPath, externalBindings, corePath,
+              scopeMaps, contextPath, toolchainPath, externalBindings, nativeProviders, corePath,
               matchedSources, runtimePath, advertisedRuntimeHash
             ))
           )

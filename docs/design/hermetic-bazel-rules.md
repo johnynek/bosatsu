@@ -896,6 +896,21 @@ association names a bundle in `packages`.
       "scope": {"kind": "member", "package": "Bosatsu/Prog"},
       "package": "Bosatsu/Prog",
       "symbols": ["run_main"]
+    },
+    {
+      "scope": {"kind": "member", "package": "Demo/Native"},
+      "package": "Demo/Native",
+      "symbols": ["native_id"]
+    }
+  ],
+  "native_providers": [
+    {
+      "scope": {"kind": "member", "package": "Demo/Native"},
+      "package": "Demo/Native",
+      "implementation": "native/native.c",
+      "sha256": "<sha256 of native/native.c>",
+      "header": "native.h",
+      "symbols": [{"name": "native_id", "c_symbol": "native_id_impl"}]
     }
   ],
   "matched_sources": [
@@ -921,6 +936,15 @@ only with that selection. These component selections are optional for
 compiler-only emission. Unknown fields and duplicate scope-map associations
 are errors. The version-1 local schema remains available without library
 files.
+
+`native_providers` pins explicit native implementation files by SHA-256 and
+maps each provided Bosatsu external to a header basename. Omit `c_symbol` to
+use the existing standard C symbol name; otherwise it must be a valid C
+identifier. Provider files are declared inputs and their current bytes must
+match the pin before emission. A symbol declaration or generated header does
+not supply object code, and emission never compiles or links the provider.
+Predef remains tied to the compiler's existing runtime contract; standard
+runtime providers are qualified by the selected toolchain runtime component.
 
 The native integration fixture compiles `Bosatsu/Prog`, `Demo/Types`, `Demo/Api` and `Demo/Main` in separate compiler invocations, with Api exposing Types and Main depending on Api. It gives local emission only the implementation bundles and manifest in a fresh directory with an empty PATH, then compiles and links the emitted program separately with the CI runtime and verifies exit 7. It also retains the private plain `Test` and `ProgTest` cases, passing and failing assertions, and a dependency group with a deliberately failing suite that must not run. [Native fixture](../../scripts/test_emit_c.py) · [CLI tests](../../cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala)
 
