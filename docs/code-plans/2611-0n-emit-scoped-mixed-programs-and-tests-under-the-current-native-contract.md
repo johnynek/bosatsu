@@ -8,8 +8,8 @@
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
 - Pending steps: `2`
-- Completed steps: `8`
-- Total steps: `10`
+- Completed steps: `9`
+- Total steps: `11`
 
 ## Summary
 
@@ -296,7 +296,7 @@ Continuation of `step_5_connect_mixed_emit` in the mixed emission command family
 
 Added FileCommandRunner regressions for selected-bundle behavior, stale scoped member requirements, missing native-provider recovery with prior C/header outputs preserved, and output aliases to declared local inputs, including symlink and hardlink aliases. Added an early bundle-membership check so malformed scoped requirements return a CLI diagnostic before member lookup. `sbt "cli/testOnly dev.bosatsu.EmitCCommandTest"` and `git diff --check` passed.
 
-9. [ ] `step_5_mixed_imported_scope_contract` Complete mixed imported-scope command regressions
+9. [x] `step_5_mixed_imported_scope_contract` Complete mixed imported-scope command regressions
 
 Continuation of `step_5_mixed_command_contract` in the mixed emission command family. That step added command regressions for local mixed bundle selection, stale member requirements, missing-provider recovery, and aliases to currently declared local inputs. Tracker 0n still requires command-level verification of imported library scopes and separately bound members. Extend `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` with serialized mixed-runtime inputs and real compiled bundles using the pinned imported-library fixtures and helpers already used by the CLI tests. Cover members selecting incompatible releases, selected-bundle-only test discovery, invalid test ordering, incompatible member-specific `Main` and `ProgTest` layouts, and missing test-mode native externals. Exercise invalid Int64 and reserved-package rejection through both selectors. Verify aliases to imported library artifacts and signature inputs, and permute bundle, scope-map, and provider ordering while comparing generated C and headers. Keep coverage through `FileCommandRunner` and the existing `LocalRuntime`, ClangGen, and staged-output paths. Complete when the focused CLI suite passes and failures preserve prior outputs with a successful retry; native executable and transport qualification remain in `step_6`.
 
@@ -316,7 +316,31 @@ Continuation of `step_5_mixed_command_contract` in the mixed emission command fa
 - Through both emit selectors, exercise imported scopes, separately bound members, invalid test order, incompatible Main/ProgTest layouts, missing native externals, stale scope requirements, invalid Int64, and reserved-package violations.
 - Assert imported library and interface-signature aliases are rejected, and generated C/header bytes remain stable across equivalent input ordering.
 
-10. [ ] `step_6` Qualify pinned mixed executables and transport parity
+#### Completion Notes
+
+Added a FileCommandRunner regression that compiles two bundle members against pinned `shared` 1.0.0 and 2.0.0 releases, confirms both member-specific tests emit while a test from another declared bundle stays excluded, and checks identical output bytes after reversing manifest, scope-map, and dependency-record order. Verified all 38 tests in `sbt "cli/testOnly dev.bosatsu.EmitCCommandTest"` passed; `git diff --check` passed.
+
+10. [ ] `step_5_mixed_imported_scope_remaining` Finish imported-scope command regressions
+
+Continuation of `step_5_mixed_imported_scope_contract` in the mixed emission command family. The parent step now covers test emission from two members pinned to incompatible `shared` releases, selected-bundle-only test discovery, and byte stability under reversed manifest, scope-map, and dependency-record ordering. Complete the remaining imported-scope command regressions in `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala`: exercise imported bindings through the program selector and private test roots; invalid test ordering; incompatible member-specific `Main` and `ProgTest` layouts; missing test-mode native bindings; stale scoped requirements; Int64 and reserved-package rejection through both selectors; output aliases to imported library artifacts and signature inputs; and native-provider ordering with stable C/header bytes. Use pinned fixtures and real serialized bundles through `FileCommandRunner` and the existing `LocalRuntime`, ClangGen, and staged-output paths. For failures, verify previous C/header outputs remain intact and a corrected request succeeds on the same runner. This closes the remaining command-level criteria from issue #2611; native executable and transport qualification remains in `step_6`.
+
+#### Invariants
+
+- Each selected member resolves imported packages through its recorded library release.
+- Only the selected bundle supplies program and test roots.
+- Validation and native-resolution failures preserve prior outputs; valid retries publish through the existing staged path.
+
+#### Property Tests
+
+- Equivalent imported inputs with permuted scope, dependency, and native-provider records produce identical C and header bytes.
+- Validation or native-resolution failures preserve existing outputs, and corrected requests succeed through the same FileCommandRunner.
+
+#### Assertion Tests
+
+- Through both emit selectors, cover imported member bindings, invalid test ordering, incompatible Main/ProgTest layouts, missing test-mode native externals, stale scoped requirements, invalid Int64, and reserved-package rejection.
+- Reject aliases to imported library artifacts and interface-signature inputs; compare generated C and header bytes across equivalent native-provider orderings; verify preserved outputs and retry success.
+
+11. [ ] `step_6` Qualify pinned mixed executables and transport parity
 
 Extend scripts/test_emit_c.py and the existing serialized fixture preparation under test_workspace/inspect_library. Commit any new serialized libraries, source/native fixture files and their regeneration/pinning instructions in that directory; these fixtures remain in the PR and are consumed by the native and worker harnesses. Reuse ClangGenLibraryDepsTest's incompatible Shared/Api signatures and the prerequisite scope-map fixtures rather than introducing another graph format.
 
