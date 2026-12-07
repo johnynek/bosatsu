@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `5`
-- Completed steps: `2`
+- Pending steps: `4`
+- Completed steps: `3`
 - Total steps: `7`
 
 ## Summary
@@ -109,7 +109,7 @@ Every library, including root, private and transitive nodes, must pass the exist
 
 Added strict schema-version-2 mixed-manifest parsing to the existing LocalRuntimeManifest reader while preserving version-1 local manifests. The v2 model retains bundle-to-scope-map and direct-interface paths, dependency-context and toolchain-manifest paths, scoped external owners, optional component selections, and matched-source package selections. It rejects unknown fields, duplicate or absent-bundle associations, duplicate scoped symbols or package selections, and conflicting qualification inputs. LocalRuntime.load rejects v2 rather than flattening it through the legacy decoder. Documented the schema and example in docs/design/hermetic-bazel-rules.md. Verified `sbt "coreJVM/Test/compile"`, `sbt "coreJVM/testOnly dev.bosatsu.LocalRuntimeScopeTest; coreJS/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, and `git diff --check`.
 
-3. [ ] `step_2_checked_mixed_runtime` Authenticate mixed runtime graphs and decode members in checked contexts
+3. [x] `step_2_checked_mixed_runtime` Authenticate mixed runtime graphs and decode members in checked contexts
 
 Continue parent step `step_2` in the mixed-runtime loader family. The parent delivered the version-2 manifest model and strict reader; `LocalRuntime.load` currently rejects version 2 so it cannot pass through the version-1 flat decoder. Complete the checked mixed loader in `core/src/main/scala/dev/bosatsu/tool/LocalRuntime.scala`, changing `LibraryInspection` only where needed to reuse its existing verified-input boundary across multiple bundle scope maps.
 
@@ -139,6 +139,10 @@ For matched-source selections, compare the selected bundle member's `ProtoConver
 - Reject missing or ambiguous implementations, byte-identical-signature provider switches, omitted or excess scoped bindings, stale exposure requirements, cycles, and unauthenticated repeated edges.
 - Reuse reserved-namespace and Int64 fixtures through mixed loading: reject non-core Bosatsu/ packages at root and private/transitive positions and invalid Int64 implementations/interfaces; preserve loose matched-source success.
 - Cover incompatible selected core, coalesced identical core references, absent or mismatched source origins, component substitutions, and version-1 local-only regressions.
+
+#### Completion Notes
+
+Implemented mixed runtime loading with authenticated library roots, checked scoped and legacy decoding, bundle membership, and matched-source origins. Added mixed-path regressions for independent library scopes, ordering, local provider interface stability, reserved namespaces, Int64 validation, selected-core conflicts, and invalid bindings or exposures. Verified with `sbt "coreJVM/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, `sbt "coreJS/testOnly dev.bosatsu.LocalRuntimeScopeTest"`, and `git diff --check`.
 
 4. [ ] `step_3` Preserve mixed identities through the existing lowering backend
 

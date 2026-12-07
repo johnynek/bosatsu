@@ -4,6 +4,18 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.data.{Chain, Ior, NonEmptyList}
 import cats.implicits._
 import dev.bosatsu.tool.{LocalRuntime, LocalRuntimeManifest, PackageBindings}
+import dev.bosatsu.library.{
+  DecodedLibraryWithDeps,
+  Library,
+  LibraryIdentity,
+  LibraryInspectionFixtures,
+  Name,
+  Version,
+  VerifiedLibraryGraph
+}
+import dev.bosatsu.tool.LibraryInspection
+import dev.bosatsu.hashing.Algo
+import scala.collection.immutable.SortedMap
 
 /** Exercise the same file decoder on the JVM and Scala.js. The in-memory
   * filesystem contains only the listed bytes: it cannot discover other inputs.
@@ -13,6 +25,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   private type Path = Chain[String]
   private val memory = MemoryMain.memoryPlatformIO[Result]
   private val platform = memory
+  import platform.canPromiseF
   private val manifestPath = Chain.one("runtime.json")
   private def file(name: String): Path = Chain.fromSeq(name.split("/", -1).toIndexedSeq)
   private def wire(name: String): proto.Package =
@@ -31,6 +44,86 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     "bundle" -> Json.JString(bundle),
     "scope_map" -> Json.JString("gen/member.scope-map.json"),
     "direct_interfaces" -> Json.JArray(Vector(Json.JString("gen/api.bosatsig")))
+  ))
+
+  private def mixedAssociation(bundle: String, scopeMap: String, directInterfaces: List[String]): Json =
+    Json.JObject(List(
+      "bundle" -> Json.JString(bundle),
+      "scope_map" -> Json.JString(scopeMap),
+      "direct_interfaces" -> Json.JArray(directInterfaces.map(Json.JString(_)).toVector)
+    ))
+
+  private def mixedRuntimeJson(
+      packages: List[String],
+      associations: List[Json],
+      dependencyContext: String = "deps.json"
+  ): String = Json.JObject(List(
+    "schema_version" -> Json.JNumberStr("2"),
+    "kind" -> Json.JString("mixed"),
+    "packages" -> Json.JArray(packages.map(Json.JString(_)).toVector),
+    "scope_maps" -> Json.JArray(associations.toVector),
+    "dependency_context" -> Json.JString(dependencyContext),
+    "toolchain_manifest" -> Json.JString("toolchain.json"),
+    "externals" -> Json.JArray(Vector.empty)
+  )).render
+
+  private val minimalToolchain =
+    s"""{"schema_version":1,"compiler":{"uri":"unused","sha256":"${"0" * 64}"},"core":{"library_name":"core_alpha","version":"1.0.0","uri":"unused","sha256":"${"0" * 64}"},"c_runtime":{"uri":"unused","sha256":"${"0" * 64}"}}"""
+
+  private def scopeMapJson(
+      members: List[String],
+      dependencies: List[Json],
+      imports: List[Json],
+      bindings: List[Json]
+  ): String = Json.JObject(List(
+    "schema_version" -> Json.JNumberStr("1"),
+    "members" -> Json.JArray(members.map(Json.JString(_)).toVector),
+    "dependencies" -> Json.JArray(dependencies.toVector),
+    "imports" -> Json.JArray(imports.toVector),
+    "bindings" -> Json.JArray(bindings.toVector)
+  )).render
+
+  private def scopeJson(scope: PackageBindings.Scope): Json = scope match {
+    case PackageBindings.Scope.Member(member) => Json.JObject(List(
+      "kind" -> Json.JString("member"), "package" -> Json.JString(member.asString)
+    ))
+    case PackageBindings.Scope.Local(name) => Json.JObject(List(
+      "kind" -> Json.JString("local-signature"), "package" -> Json.JString(name.asString)
+    ))
+    case PackageBindings.Scope.Library((name, version)) => Json.JObject(List(
+      "kind" -> Json.JString("library"),
+      "identity" -> Json.JObject(List(
+        "name" -> Json.JString(name.name), "version" -> Json.JString(version.render)
+      ))
+    ))
+    case PackageBindings.Scope.Predef => Json.JObject(List("kind" -> Json.JString("predef")))
+  }
+
+  private def dependencyJson(
+      from: PackageBindings.Scope,
+      packageName: String,
+      to: PackageBindings.Scope
+  ): Json = Json.JObject(List(
+    "from" -> scopeJson(from),
+    "package" -> Json.JString(packageName),
+    "to" -> scopeJson(to)
+  ))
+
+  private def bindingJson(
+      referrer: PackageBindings.Scope,
+      packageName: String,
+      provider: PackageBindings.Scope,
+      signaturePath: String
+  ): Json = Json.JObject(List(
+    "referrer" -> scopeJson(referrer),
+    "package" -> Json.JString(packageName),
+    "provider" -> scopeJson(provider),
+    "interface_path" -> Json.JString(signaturePath)
+  ))
+
+  private def libraryIdentityJson(identity: LibraryIdentity): Json = Json.JObject(List(
+    "name" -> Json.JString(identity._1.name),
+    "version" -> Json.JString(identity._2.render)
   ))
 
   private def mixedGraph(
@@ -138,14 +231,869 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     )))
     assertEquals(mixed.runtimeArchive, Some(file("c_runtime/libbosatsu.a")))
     assertEquals(mixed.advertisedRuntimeHash, Some("sha256:" + ("0" * 64)))
+  }
 
-    // The version-1 loader must never flatten a version-2 graph while the checked
-    // scoped loader has not yet been connected.
-    val error = LocalRuntimeManifest.read(platform, manifestPath)
-      .flatMap(LocalRuntime.load(platform, _))
-      .runA(state(mixedGraph(), Nil))
-      .swap.toOption.get
-    assert(error.getMessage.contains("mixed runtime manifests require checked scoped loading"))
+  test("mixed loader authenticates roots and keeps each member's checked library context") {
+    val selected = List(
+      LibraryInspectionFixtures.parsedLibraries.find(_._2.name == "common").get,
+      LibraryInspectionFixtures.parsedLibraries.find(_._2.name == "legacy").get
+    ).map { case (path, library, bytes, hashes) =>
+      (path, library, bytes, hashes, Name(library.name) -> Library.getVersion(library).get)
+    }
+    val context = LibraryInspection.DependencyContext(selected.map {
+      case (path, _, _, hashes, identity) =>
+        LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(path), hashes)
+    })
+    val contextJson = Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "libraries" -> Json.JArray(selected.map { case (path, _, _, hashes, identity) =>
+        Json.JObject(List(
+          "name" -> Json.JString(identity._1.name),
+          "version" -> Json.JString(identity._2.render),
+          "path" -> Json.JString(path),
+          "hashes" -> Json.JArray(hashes.map(Json.JString(_)).toVector)
+        ))
+      }.toVector)
+    )).render
+    val libraryFiles = selected.map { case (path, _, bytes, _, _) =>
+      path -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(bytes))
+    }
+    val graphState = state("{}", libraryFiles :+ ("deps.json" -> MemoryMain.FileContent.Str(contextJson)))
+    val roots = NonEmptyList.fromList(selected.map(_._5)).get
+    val graph = checked(VerifiedLibraryGraph.verifyDeclaredRoots(platform, roots, context).runA(graphState))
+    val decoded = checked(DecodedLibraryWithDeps
+      .decodeVerifiedGraphWithLibraries[MemoryMain.StateF[Result]](graph)
+      .runA(graphState))._2
+    val pathText: Path => String = path => platform.pathToString(path)
+
+    val members = List(
+      ("Demo/CommonClient", "common.pkg", "common_value"),
+      ("Demo/LegacyClient", "legacy.pkg", "legacy_value")
+    )
+    val scopedInputs = members.zip(selected).map {
+      case ((memberText, bundlePath, importedName), (_, library, _, _, identity)) =>
+        val member = PackageName.parts(memberText)
+        val iface = ProtoConverter.interfacesFromProto(proto.Interfaces(library.exportedIfaces)).get.head
+        val digest = PackageSignatures.interfaceDigest(iface).get
+        val compiled = compilePackage(
+          s"package ${member.asString}\nfrom ${iface.name.asString} import $importedName\n" +
+            s"export result\nresult = $importedName\n",
+          List(iface)
+        )
+        val requirement = PackageSignatures.MemberRequirements(
+          member,
+          List(PackageSignatures.RequirementBinding(
+            PackageBindings.Scope.Member(member),
+            iface.name,
+            PackageBindings.Scope.Library(identity)
+          )),
+          List(digest)
+        )
+        val wireBundle = proto.Packages(
+          List(ProtoConverter.packageToProto(compiled).get),
+          buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(List(requirement)).get)
+        )
+        val prefix = if (bundlePath == "common.pkg") "common" else "legacy"
+        val signaturePath = s"$prefix.sig"
+        val exposurePath = s"$prefix.index.json"
+        val scopeMapPath = s"$prefix.scope.json"
+        val publicIndex = LibraryInspection.publicIndex(graph, decoded, List(identity), pathText)
+          .fold(error => fail(error), value => value)
+        val signature = LibraryInspection.signatureProjection(decoded(identity)).get
+        val libraryScope = PackageBindings.Scope.Library(identity)
+        val scopeMap = scopeMapJson(
+          List(member.asString),
+          List(dependencyJson(PackageBindings.Scope.Member(member), iface.name.asString, libraryScope)),
+          List(Json.JObject(List(
+            "identity" -> libraryIdentityJson(identity),
+            "signature_path" -> Json.JString(signaturePath),
+            "exposures_path" -> Json.JString(exposurePath)
+          ))),
+          List(bindingJson(PackageBindings.Scope.Member(member), iface.name.asString, libraryScope, signaturePath))
+        )
+        val association = mixedAssociation(bundlePath, scopeMapPath, List(signaturePath))
+        val files = List(
+          bundlePath -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(wireBundle)),
+          scopeMapPath -> MemoryMain.FileContent.Str(scopeMap),
+          signaturePath -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(signature)),
+          exposurePath -> MemoryMain.FileContent.Str(publicIndex.toJson.render)
+        )
+        (member, identity, association, files)
+    }
+    val plainName = PackageName.parts("Demo/Plain")
+    val plainBundle = MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(List(wire(plainName.asString)))))
+    val packages = List("common.pkg", "legacy.pkg", "plain.pkg")
+    val files = libraryFiles ::: List(
+      "deps.json" -> MemoryMain.FileContent.Str(contextJson),
+      "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+      "plain.pkg" -> plainBundle
+    ) ::: scopedInputs.flatMap(_._4)
+    val runtime = checked(load(
+      mixedRuntimeJson(packages, scopedInputs.map(_._3)),
+      files*
+    ))
+
+    assertEquals(runtime.members(file("common.pkg")).toList, List(PackageName.parts(members.head._1)))
+    assertEquals(runtime.members(file("legacy.pkg")).toList, List(PackageName.parts(members(1)._1)))
+    assertEquals(runtime.members(file("plain.pkg")).toList, List(plainName))
+    val checkedMixed = runtime.mixed.get
+    scopedInputs.foreach { case (member, identity, _, _) =>
+      assert(checkedMixed.memberContexts(member).exists(binding =>
+        binding.owner.scope == PackageBindings.Scope.Library(identity)))
+      assert(checkedMixed.decodedLibraries.contains(identity))
+    }
+    assertEquals(checkedMixed.graph.get.identities, selected.map(_._5))
+    assertEquals(runtime.packages.toMap.keysIterator.map(_.asString).toList,
+      List("Bosatsu/Predef", members.head._1, members(1)._1, plainName.asString))
+
+    val reversedContext = Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "libraries" -> Json.JArray(selected.reverse.map { case (path, _, _, hashes, identity) =>
+        Json.JObject(List(
+          "name" -> Json.JString(identity._1.name),
+          "version" -> Json.JString(identity._2.render),
+          "path" -> Json.JString(path),
+          "hashes" -> Json.JArray(hashes.map(Json.JString(_)).toVector)
+        ))
+      }.toVector)
+    )).render
+    val reorderedFiles = files.filterNot(_._1 == "deps.json") :+
+      ("deps.json" -> MemoryMain.FileContent.Str(reversedContext))
+    val reordered = checked(load(
+      mixedRuntimeJson(packages.reverse, scopedInputs.reverse.map(_._3)),
+      reorderedFiles*
+    ))
+    assertEquals(reordered.members, runtime.members)
+    assertEquals(reordered.packages.toMap.keysIterator.toList, runtime.packages.toMap.keysIterator.toList)
+    assertEquals(
+      reordered.mixed.get.memberContexts.map { case (name, bindings) => name -> bindings.map(_.owner) },
+      checkedMixed.memberContexts.map { case (name, bindings) => name -> bindings.map(_.owner) }
+    )
+  }
+
+  test("members in one mixed bundle retain incompatible same-named library releases") {
+    val shared = LibraryInspectionFixtures.parsedLibraries
+      .filter(_._2.name == "shared")
+      .sortBy(row => Library.getVersion(row._2).get.major)
+    val selected = List(shared.head, shared.last).map { case (path, library, bytes, hashes) =>
+      (path, library, bytes, hashes, Name(library.name) -> Library.getVersion(library).get)
+    }
+    val context = LibraryInspection.DependencyContext(selected.map {
+      case (path, _, _, hashes, identity) =>
+        LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(path), hashes)
+    })
+    val contextJson = Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "libraries" -> Json.JArray(selected.map { case (path, _, _, hashes, identity) =>
+        Json.JObject(List(
+          "name" -> Json.JString(identity._1.name),
+          "version" -> Json.JString(identity._2.render),
+          "path" -> Json.JString(path),
+          "hashes" -> Json.JArray(hashes.map(Json.JString(_)).toVector)
+        ))
+      }.toVector)
+    )).render
+    val libraryFiles = selected.map { case (path, _, bytes, _, _) =>
+      path -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(bytes))
+    }
+    val graphState = state("{}", libraryFiles :+ ("deps.json" -> MemoryMain.FileContent.Str(contextJson)))
+    val graph = checked(VerifiedLibraryGraph.verifyDeclaredRoots(
+      platform,
+      NonEmptyList.fromList(selected.map(_._5)).get,
+      context
+    ).runA(graphState))
+    val decoded = checked(DecodedLibraryWithDeps
+      .decodeVerifiedGraphWithLibraries[MemoryMain.StateF[Result]](graph)
+      .runA(graphState))._2
+    val pathText: Path => String = path => platform.pathToString(path)
+
+    val members = List(
+      (PackageName.parts("Demo/SharedOne"), selected.head._5, "1", "pick(1)"),
+      (PackageName.parts("Demo/SharedTwo"), selected(1)._5, "2", "pick(True)")
+    )
+    val packages = members.map { case (member, identity, _, expression) =>
+      val iface = decoded(identity).interfaces.find(_.name == PackageName.parts("Shared/Api")).get
+      val compiled = compilePackage(
+        s"package ${member.asString}\nfrom Shared/Api import pick\nexport result\nresult = $expression\n",
+        List(iface)
+      )
+      (member, identity, iface, compiled)
+    }
+    val requirements = packages.map { case (member, identity, iface, _) =>
+      PackageSignatures.MemberRequirements(
+        member,
+        List(PackageSignatures.RequirementBinding(
+          PackageBindings.Scope.Member(member),
+          iface.name,
+          PackageBindings.Scope.Library(identity)
+        )),
+        List(PackageSignatures.interfaceDigest(iface).get)
+      )
+    }
+    val implementation = proto.Packages(
+      packages.map { case (_, _, _, compiled) => ProtoConverter.packageToProto(compiled).get },
+      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(requirements).get)
+    )
+    val importedScopes = selected.zipWithIndex.map { case ((_, _, _, _, identity), index) =>
+      val signaturePath = s"shared-$index.sig"
+      val exposurePath = s"shared-$index.index.json"
+      val publicIndex = LibraryInspection.publicIndex(graph, decoded, List(identity), pathText)
+        .fold(error => fail(error), value => value)
+      val signature = LibraryInspection.signatureProjection(decoded(identity)).get
+      val imported = Json.JObject(List(
+        "identity" -> libraryIdentityJson(identity),
+        "signature_path" -> Json.JString(signaturePath),
+        "exposures_path" -> Json.JString(exposurePath)
+      ))
+      (identity, signaturePath, exposurePath, publicIndex, signature, imported)
+    }
+    val memberScopes = packages.map { case (member, identity, iface, _) =>
+      val owner = PackageBindings.Scope.Library(identity)
+      (
+        dependencyJson(PackageBindings.Scope.Member(member), iface.name.asString, owner),
+        bindingJson(PackageBindings.Scope.Member(member), iface.name.asString, owner,
+          importedScopes.find(row => PackageBindings.sameLibraryIdentity(row._1, identity)).get._2)
+      )
+    }
+    val scopeMap = scopeMapJson(
+      packages.map(_._1.asString),
+      memberScopes.map(_._1),
+      importedScopes.map(_._6),
+      memberScopes.map(_._2)
+    )
+    val scopeFiles = importedScopes.flatMap { case (_, signaturePath, exposurePath, index, signature, _) =>
+      List(
+        signaturePath -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(signature)),
+        exposurePath -> MemoryMain.FileContent.Str(index.toJson.render)
+      )
+    }
+    val association = mixedAssociation(
+      "shared.pkg",
+      "shared.scope.json",
+      importedScopes.map(_._2)
+    )
+    val runtime = checked(load(
+      mixedRuntimeJson(List("shared.pkg"), List(association)),
+      (libraryFiles ::: scopeFiles ::: List(
+        "deps.json" -> MemoryMain.FileContent.Str(contextJson),
+        "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+        "shared.scope.json" -> MemoryMain.FileContent.Str(scopeMap),
+        "shared.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(implementation))
+      ))*
+    ))
+
+    assertEquals(runtime.members(file("shared.pkg")).toList, packages.map(_._1))
+    packages.foreach { case (member, identity, _, _) =>
+      assert(runtime.mixed.get.memberContexts(member).exists(binding =>
+        binding.owner.scope == PackageBindings.Scope.Library(identity)))
+    }
+    assertEquals(runtime.mixed.get.decodedLibraries.keysIterator.toList, selected.map(_._5))
+
+    val inputFiles = libraryFiles ::: scopeFiles ::: List(
+      "deps.json" -> MemoryMain.FileContent.Str(contextJson),
+      "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+      "shared.scope.json" -> MemoryMain.FileContent.Str(scopeMap),
+      "shared.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(implementation))
+    )
+    val missingBindingMap = scopeMapJson(
+      packages.map(_._1.asString),
+      memberScopes.map(_._1),
+      importedScopes.map(_._6),
+      memberScopes.tail.map(_._2)
+    )
+    rejects(load(mixedRuntimeJson(List("shared.pkg"), List(association)),
+      (inputFiles.filterNot(_._1 == "shared.scope.json") :+
+        ("shared.scope.json" -> MemoryMain.FileContent.Str(missingBindingMap)))*),
+      "missing checked context", "Shared/Api")
+
+    val staleExposurePath = importedScopes.head._3
+    val staleExposureFiles = scopeFiles.filterNot(_._1 == staleExposurePath) :+
+      (staleExposurePath -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"packages\":[]}"))
+    rejects(load(mixedRuntimeJson(List("shared.pkg"), List(association)),
+      (libraryFiles ::: staleExposureFiles ::: List(
+        "deps.json" -> MemoryMain.FileContent.Str(contextJson),
+        "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+        "shared.scope.json" -> MemoryMain.FileContent.Str(scopeMap),
+        "shared.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(implementation))
+      ))*),
+      "invalid scope map", "scope dependency")
+
+    val first = packages.head
+    val conflictMember = first._1
+    val conflictScope = scopeMapJson(
+      List(conflictMember.asString),
+      List(
+        dependencyJson(PackageBindings.Scope.Member(conflictMember), first._3.name.asString,
+          PackageBindings.Scope.Library(selected.head._5)),
+        dependencyJson(PackageBindings.Scope.Member(conflictMember), first._3.name.asString,
+          PackageBindings.Scope.Library(selected(1)._5))
+      ),
+      importedScopes.map(_._6),
+      List(memberScopes.head._2)
+    )
+    val conflictBundle = proto.Packages(
+      List(ProtoConverter.packageToProto(first._4).get),
+      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(List(requirements.head)).get)
+    )
+    val conflictAssociation = mixedAssociation(
+      "conflict.pkg", "conflict.scope.json", importedScopes.map(_._2)
+    )
+    rejects(load(mixedRuntimeJson(List("conflict.pkg"), List(conflictAssociation)),
+      (libraryFiles ::: scopeFiles ::: List(
+        "deps.json" -> MemoryMain.FileContent.Str(contextJson),
+        "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+        "conflict.scope.json" -> MemoryMain.FileContent.Str(conflictScope),
+        "conflict.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(conflictBundle))
+      ))*), "ambiguous providers")
+  }
+
+  test("mixed local-signature owners bind to the actual loose provider") {
+    val fixture = LibraryInspectionFixtures.parsedLibraries.find(_._2.name == "common").get
+    val (libraryPath, library, libraryBytes, hashes) = fixture
+    val identity = Name(library.name) -> Library.getVersion(library).get
+    val context = LibraryInspection.DependencyContext(List(
+      LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(libraryPath), hashes)
+    ))
+    val contextJson = Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "libraries" -> Json.JArray(Vector(Json.JObject(List(
+        "name" -> Json.JString(identity._1.name),
+        "version" -> Json.JString(identity._2.render),
+        "path" -> Json.JString(libraryPath),
+        "hashes" -> Json.JArray(hashes.map(Json.JString(_)).toVector)
+      ))))
+    )).render
+    val files = List(
+      libraryPath -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(libraryBytes)),
+      "deps.json" -> MemoryMain.FileContent.Str(contextJson)
+    )
+    val graphState = state("{}", files)
+    val verified = checked(VerifiedLibraryGraph.verifyDeclaredRoots(
+      platform, NonEmptyList.one(identity), context
+    ).runA(graphState))
+    val decoded = checked(DecodedLibraryWithDeps
+      .decodeVerifiedGraphWithLibraries[MemoryMain.StateF[Result]](verified)
+      .runA(graphState))._2
+    val libraryInterface = decoded(identity).interfaces.find(
+      _.name == PackageName.parts("Common/Util")
+    ).get
+    val publicIndex = LibraryInspection.publicIndex(
+      verified, decoded, List(identity), path => platform.pathToString(path)
+    ).fold(error => fail(error), value => value)
+    val librarySignature = LibraryInspection.signatureProjection(decoded(identity)).get
+    val libraryScope = PackageBindings.Scope.Library(identity)
+    val providerName = PackageName.parts("Demo/LocalProvider")
+    val clientName = PackageName.parts("Demo/Client")
+
+    val provider = compilePackage(
+      "package Demo/LocalProvider\nfrom Common/Util import common_value\n" +
+        "export result\nprivate_helper = 1\nresult = common_value\n",
+      List(libraryInterface)
+    )
+    val providerInterface = Package.interfaceOf(provider)
+    val providerRequirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(
+        providerName,
+        List(PackageSignatures.RequirementBinding(
+          PackageBindings.Scope.Member(providerName),
+          libraryInterface.name,
+          libraryScope
+        )),
+        List(PackageSignatures.interfaceDigest(libraryInterface).get)
+      )
+    )).get
+    val providerBundle = (value: Package.Compiled) => MemoryMain.FileContent.Bytes(Bytes.fromMessage(
+      proto.Packages(
+        List(ProtoConverter.packageToProto(value).get),
+        buildRequirements = Some(providerRequirements)
+      )
+    ))
+    val providerScopeMap = scopeMapJson(
+      List(providerName.asString),
+      List(dependencyJson(PackageBindings.Scope.Member(providerName), libraryInterface.name.asString, libraryScope)),
+      List(Json.JObject(List(
+        "identity" -> libraryIdentityJson(identity),
+        "signature_path" -> Json.JString("common.sig"),
+        "exposures_path" -> Json.JString("common.index.json")
+      ))),
+      List(bindingJson(PackageBindings.Scope.Member(providerName), libraryInterface.name.asString,
+        libraryScope, "common.sig"))
+    )
+    val providerSignature = ProtoConverter.interfacesToProto(List(providerInterface)).get
+    val client = compilePackage(
+      "package Demo/Client\nfrom Demo/LocalProvider import result\nexport use\nuse = result\n",
+      List(providerInterface)
+    )
+    val clientRequirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(
+        clientName,
+        List(PackageSignatures.RequirementBinding(
+          PackageBindings.Scope.Member(clientName),
+          providerName,
+          PackageBindings.Scope.Local(providerName)
+        )),
+        List(PackageSignatures.interfaceDigest(providerInterface).get)
+      )
+    )).get
+    val clientBundle = MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+      List(ProtoConverter.packageToProto(client).get),
+      buildRequirements = Some(clientRequirements)
+    )))
+    val clientScopeMap = scopeMapJson(
+      List(clientName.asString),
+      List(dependencyJson(PackageBindings.Scope.Member(clientName), providerName.asString,
+        PackageBindings.Scope.Local(providerName))),
+      Nil,
+      List(bindingJson(PackageBindings.Scope.Member(clientName), providerName.asString,
+        PackageBindings.Scope.Local(providerName), "provider.sig"))
+    )
+    val manifest = mixedRuntimeJson(
+      List("provider.pkg", "client.pkg"),
+      List(
+        mixedAssociation("provider.pkg", "provider.scope.json", List("common.sig")),
+        mixedAssociation("client.pkg", "client.scope.json", List("provider.sig"))
+      )
+    )
+    val declared = files ::: List(
+      "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+      "common.sig" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(librarySignature)),
+      "common.index.json" -> MemoryMain.FileContent.Str(publicIndex.toJson.render),
+      "provider.scope.json" -> MemoryMain.FileContent.Str(providerScopeMap),
+      "provider.sig" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(providerSignature)),
+      "client.scope.json" -> MemoryMain.FileContent.Str(clientScopeMap),
+      "provider.pkg" -> providerBundle(provider),
+      "client.pkg" -> clientBundle
+    )
+
+    val runtime = checked(load(manifest, declared*))
+    val clientContext = runtime.mixed.get.memberContexts(clientName)
+    assert(clientContext.exists(binding =>
+      binding.owner.scope == PackageBindings.Scope.Local(providerName)))
+
+    val privateOnlyProviderChange = compilePackage(
+      "package Demo/LocalProvider\nfrom Common/Util import common_value\n" +
+        "export result\nprivate_helper = 2\nresult = common_value\n",
+      List(libraryInterface)
+    )
+    assertEquals(
+      PackageSignatures.interfaceDigest(Package.interfaceOf(privateOnlyProviderChange)),
+      PackageSignatures.interfaceDigest(providerInterface)
+    )
+    val privateChangeRuntime = checked(load(manifest, (declared.filterNot(_._1 == "provider.pkg") :+
+      ("provider.pkg" -> providerBundle(privateOnlyProviderChange)))*))
+    assertEquals(privateChangeRuntime.members, runtime.members)
+
+    val changedProvider = compilePackage(
+      "package Demo/LocalProvider\nfrom Common/Util import common_value\n" +
+        "export result\nresult = True\n",
+      List(libraryInterface)
+    )
+    rejects(load(manifest, (declared.filterNot(_._1 == "provider.pkg") :+
+      ("provider.pkg" -> providerBundle(changedProvider)))*), "stale public interface", providerName.asString)
+  }
+
+  test("mixed matched-source selections require the declared source origin") {
+    val packageName = PackageName.parts("Bosatsu/Prog")
+    val source = "package Bosatsu/Prog\nexport run_main\nrun_main = 1\n"
+    val sourceBytes = source.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    val sourceHash = Algo.hashBytes[Algo.Sha256](sourceBytes)
+    val compiled = compilePackage(source, Nil)
+    val requirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(packageName, Nil, Nil)
+    )).get
+    def bundleWithOrigin(hash: Option[dev.bosatsu.hashing.HashValue[Algo.Sha256]]): MemoryMain.FileContent = {
+      val origins = hash.fold(List.empty[proto.SourceOrigin]) { value =>
+        ProtoConverter.sourceOriginsToProto(List(packageName), SortedMap(packageName -> value)).get
+      }
+      MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+        List(ProtoConverter.packageToProto(compiled).get),
+        buildRequirements = Some(requirements),
+        sourceOrigins = origins
+      )))
+    }
+    val base = Json.parserFile.parseAll(mixedRuntimeJson(
+      List("program.pkg"),
+      List(mixedAssociation("program.pkg", "program.scope.json", Nil))
+    )).toOption.get.asInstanceOf[Json.JObject]
+    val manifest = Json.JObject(base.items :+ ("matched_sources" -> Json.JArray(Vector(Json.JObject(List(
+      "bundle" -> Json.JString("program.pkg"),
+      "package" -> Json.JString(packageName.asString),
+      "source" -> Json.JString("Prog.bosatsu")
+    )))))).render
+    val toolchain = Json.parserFile.parseAll(minimalToolchain).toOption.get.asInstanceOf[Json.JObject]
+    val qualifiedToolchain = Json.JObject(toolchain.items :+ ("core_sources" -> Json.JObject(List(
+      packageName.asString -> Json.JString(sourceHash.hex)
+    )))).render
+    val files = List(
+      "deps.json" -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"libraries\":[]}"),
+      "toolchain.json" -> MemoryMain.FileContent.Str(qualifiedToolchain),
+      "program.scope.json" -> MemoryMain.FileContent.Str(scopeMapJson(
+        List(packageName.asString), Nil, Nil, Nil
+      )),
+      "Prog.bosatsu" -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(sourceBytes))
+    )
+
+    val checkedRuntime = checked(load(manifest, (files :+
+      ("program.pkg" -> bundleWithOrigin(Some(sourceHash))))*))
+    assertEquals(checkedRuntime.mixed.get.sourceOrigins(packageName).hex, sourceHash.hex)
+    rejects(load(manifest, (files :+
+      ("program.pkg" -> bundleWithOrigin(None)))*), "missing source origin", packageName.asString)
+    val wrongHash = Algo.hashBytes[Algo.Sha256]("different source".getBytes(
+      java.nio.charset.StandardCharsets.UTF_8
+    ))
+    rejects(load(manifest, (files :+
+      ("program.pkg" -> bundleWithOrigin(Some(wrongHash))))*), "source origin mismatch", packageName.asString)
+  }
+
+  test("mixed loading retains root and private transitive reserved-package checks") {
+    final case class BuiltLibrary(
+        identity: LibraryIdentity,
+        path: String,
+        bytes: Array[Byte],
+        hashes: List[String]
+    )
+    val version = Version(1, 0, 0)
+    def buildLibrary(
+        name: String,
+        source: String,
+        privateDependencies: List[BuiltLibrary]
+    ): BuiltLibrary = {
+      val compiled = compilePackage(source, Nil)
+      val raw = proto.Library(
+        name = name,
+        descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
+        exportedIfaces = List(ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get),
+        internalPackages = List(ProtoConverter.packageToProto(compiled).get),
+        privateDependencies = privateDependencies.map { dependency =>
+          proto.LibDependency(
+            name = dependency.identity._1.name,
+            desc = Some(proto.LibDescriptor(
+              version = Some(dependency.identity._2.toProto),
+              hashes = dependency.hashes,
+              uris = List(s"https://example.invalid/${dependency.path}")
+            ))
+          )
+        }
+      )
+      val bytes = raw.toByteArray
+      BuiltLibrary(
+        Name(name) -> version,
+        s"$name.bosatsu_lib",
+        bytes,
+        List(
+          s"blake3:${Algo.hashBytes[Algo.Blake3](bytes).hex}",
+          s"sha256:${Algo.hashBytes[Algo.Sha256](bytes).hex}"
+        )
+      )
+    }
+    val bad = buildLibrary(
+      "bad",
+      "package Bosatsu/Anything\nexport value\nvalue = 1\n",
+      Nil
+    )
+    val middle = buildLibrary("middle", "package Demo/Middle\nexport value\nvalue = 1\n", List(bad))
+    val app = buildLibrary("app", "package Demo/App\nexport value\nvalue = 1\n", List(middle))
+    val context = List(bad, middle, app)
+    val contextJson = Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "libraries" -> Json.JArray(context.map { library =>
+        Json.JObject(List(
+          "name" -> Json.JString(library.identity._1.name),
+          "version" -> Json.JString(library.identity._2.render),
+          "path" -> Json.JString(library.path),
+          "hashes" -> Json.JArray(library.hashes.map(Json.JString(_)).toVector)
+        ))
+      }.toVector)
+    )).render
+    def rejectedRoot(root: BuiltLibrary): Unit = {
+      val looseName = PackageName.parts("Demo/Loose")
+      val looseRequirements = PackageSignatures.scopedRequirementsToProto(List(
+        PackageSignatures.MemberRequirements(looseName, Nil, Nil)
+      )).get
+      val signature = s"${root.identity._1.name}.sig"
+      val index = s"${root.identity._1.name}.index.json"
+      val scopeMap = scopeMapJson(
+        List("Demo/Loose"), Nil,
+        List(Json.JObject(List(
+          "identity" -> libraryIdentityJson(root.identity),
+          "signature_path" -> Json.JString(signature),
+          "exposures_path" -> Json.JString(index)
+        ))),
+        Nil
+      )
+      val files = context.map(library =>
+        library.path -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(library.bytes))
+      ) ::: List(
+        "deps.json" -> MemoryMain.FileContent.Str(contextJson),
+        "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+        "root.scope.json" -> MemoryMain.FileContent.Str(scopeMap),
+        "Demo/Loose.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+          List(wire(looseName.asString)), buildRequirements = Some(looseRequirements)
+        ))),
+        index -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"packages\":[]}")
+      )
+      val json = mixedRuntimeJson(
+        List("Demo/Loose.pkg"),
+        List(mixedAssociation("Demo/Loose.pkg", "root.scope.json", List(signature)))
+      )
+      rejects(load(json, files*), "contains Bosatsu/Anything")
+    }
+
+    rejectedRoot(bad)
+    rejectedRoot(app)
+  }
+
+  test("mixed scoped package decoding retains the Int64 implementation check") {
+    val packageName = PackageName.parts("Bosatsu/Num/Int64")
+    val implementation = proto.Package(strings = List(packageName.asString), packageName = 1)
+    val requirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(packageName, Nil, Nil)
+    )).get
+    val json = mixedRuntimeJson(
+      List("int64.pkg"),
+      List(mixedAssociation("int64.pkg", "int64.scope.json", Nil))
+    )
+    rejects(load(
+      json,
+      "deps.json" -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"libraries\":[]}"),
+      "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+      "int64.scope.json" -> MemoryMain.FileContent.Str(scopeMapJson(
+        List(packageName.asString), Nil, Nil, Nil
+      )),
+      "int64.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+        List(implementation), buildRequirements = Some(requirements)
+      )))
+    ), "Bosatsu/Num/Int64", "core")
+  }
+
+  test("mixed loading decodes local interfaces through the Int64 validation boundary") {
+    val int64Name = PackageName.parts("Bosatsu/Num/Int64")
+    val int64 = compilePackage(Predef.loadFileInCompile("test_workspace/Int64.bosatsu"), Nil)
+    val int64Interface = Package.interfaceOf(int64)
+    val client = compilePackage(
+      "package Demo/Client\nfrom Bosatsu/Num/Int64 import int_to_Int64\n" +
+        "export value\nvalue = int_to_Int64(1)\n",
+      List(int64Interface)
+    )
+    val int64Requirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(int64Name, Nil, Nil)
+    )).get
+    val clientName = PackageName.parts("Demo/Client")
+    val clientRequirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(
+        clientName,
+        List(PackageSignatures.RequirementBinding(
+          PackageBindings.Scope.Member(clientName),
+          int64Name,
+          PackageBindings.Scope.Local(int64Name)
+        )),
+        List(PackageSignatures.interfaceDigest(int64Interface).get)
+      )
+    )).get
+    val invalidInt64Interface = int64Interface.copy(exports = int64Interface.exports.map {
+      case ExportedName.Binding(name, Referant.Value(_))
+          if name.sourceCodeRepr == "int_to_Int64" =>
+        ExportedName.Binding(name, Referant.Value(rankn.Type.IntType))
+      case other => other
+    })
+    val invalidInterface = PackageSignatures.encode(List(invalidInt64Interface)).get
+    val manifest = mixedRuntimeJson(
+      List("int64.pkg", "client.pkg"),
+      List(
+        mixedAssociation("int64.pkg", "int64.scope.json", Nil),
+        mixedAssociation("client.pkg", "client.scope.json", List("invalid-int64.sig"))
+      )
+    )
+    rejects(load(
+      manifest,
+      "deps.json" -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"libraries\":[]}"),
+      "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+      "int64.scope.json" -> MemoryMain.FileContent.Str(scopeMapJson(
+        List(int64Name.asString), Nil, Nil, Nil
+      )),
+      "client.scope.json" -> MemoryMain.FileContent.Str(scopeMapJson(
+        List(clientName.asString),
+        List(dependencyJson(PackageBindings.Scope.Member(clientName), int64Name.asString,
+          PackageBindings.Scope.Local(int64Name))),
+        Nil,
+        List(bindingJson(PackageBindings.Scope.Member(clientName), int64Name.asString,
+          PackageBindings.Scope.Local(int64Name), "invalid-int64.sig"))
+      )),
+      "invalid-int64.sig" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(invalidInterface)),
+      "int64.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+        List(ProtoConverter.packageToProto(int64).get), buildRequirements = Some(int64Requirements)
+      ))),
+      "client.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+        List(ProtoConverter.packageToProto(client).get), buildRequirements = Some(clientRequirements)
+      )))
+    ), "Bosatsu/Num/Int64", "core")
+  }
+
+  test("mixed selected core rejects an incompatible private reference") {
+    final case class BuiltLibrary(
+        identity: LibraryIdentity,
+        path: String,
+        bytes: Array[Byte],
+        hashes: List[String]
+    )
+    def buildLibrary(
+        name: String,
+        version: Version,
+        source: String,
+        privateDependencies: List[BuiltLibrary] = Nil
+    ): BuiltLibrary = {
+      val compiled = compilePackage(source, Nil)
+      val raw = proto.Library(
+        name = name,
+        descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
+        exportedIfaces = List(ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get),
+        internalPackages = List(ProtoConverter.packageToProto(compiled).get),
+        privateDependencies = privateDependencies.map { dependency =>
+          proto.LibDependency(
+            name = dependency.identity._1.name,
+            desc = Some(proto.LibDescriptor(
+              version = Some(dependency.identity._2.toProto),
+              hashes = dependency.hashes,
+              uris = List(s"https://example.invalid/${dependency.path}")
+            ))
+          )
+        }
+      )
+      val bytes = Bytes.fromMessage(raw).copyToArray
+      BuiltLibrary(
+        Name(name) -> version,
+        s"$name-${version.render}.bosatsu_lib",
+        bytes,
+        List(
+          s"blake3:${Algo.hashBytes[Algo.Blake3](bytes).hex}",
+          s"sha256:${Algo.hashBytes[Algo.Sha256](bytes).hex}"
+        )
+      )
+    }
+    val selectedVersion = Version(1, 0, 0)
+    val incompatibleVersion = Version(2, 0, 0)
+    val incompatibleCore = buildLibrary(
+      "core_alpha",
+      incompatibleVersion,
+      "package Incompatible/Core\nexport foreign_value\nforeign_value = 1\n"
+    )
+    val app = buildLibrary(
+      "app",
+      selectedVersion,
+      "package Demo/App\nexport value\nvalue = 1\n",
+      List(incompatibleCore)
+    )
+    val dependencies = List(app, incompatibleCore)
+    val contextJson = Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "libraries" -> Json.JArray(dependencies.map { library =>
+        Json.JObject(List(
+          "name" -> Json.JString(library.identity._1.name),
+          "version" -> Json.JString(library.identity._2.render),
+          "path" -> Json.JString(library.path),
+          "hashes" -> Json.JArray(library.hashes.map(Json.JString(_)).toVector)
+        ))
+      }.toVector)
+    )).render
+    val coreVersion = Version(1, 0, 0)
+    val selectedCore = buildLibrary(
+      "core_alpha",
+      coreVersion,
+      "package Core/Selected\nexport value\nvalue = 1\n"
+    )
+    val coreSha256 = Algo.hashBytes[Algo.Sha256](selectedCore.bytes).hex
+    val toolchainObject = Json.parserFile.parseAll(minimalToolchain).toOption.get.asInstanceOf[Json.JObject]
+    val coreRecord = Json.JObject(List(
+      "library_name" -> Json.JString("core_alpha"),
+      "version" -> Json.JString(coreVersion.render),
+      "uri" -> Json.JString("unused"),
+      "sha256" -> Json.JString(coreSha256)
+    ))
+    val toolchain = Json.JObject(toolchainObject.items.map {
+      case ("core", _) => "core" -> coreRecord
+      case pair => pair
+    }).render
+    val looseName = PackageName.parts("Demo/Loose")
+    val looseRequirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(looseName, Nil, Nil)
+    )).get
+    val scopeMap = scopeMapJson(
+      List(looseName.asString), Nil,
+      List(Json.JObject(List(
+        "identity" -> libraryIdentityJson(app.identity),
+        "signature_path" -> Json.JString("private-core.sig"),
+        "exposures_path" -> Json.JString("private-core.index.json")
+      ))),
+      Nil
+    )
+    val base = Json.parserFile.parseAll(mixedRuntimeJson(
+      List("loose.pkg"),
+      List(mixedAssociation("loose.pkg", "loose.scope.json", List("private-core.sig")))
+    )).toOption.get.asInstanceOf[Json.JObject]
+    val manifest = Json.JObject(base.items :+ ("core_library" -> Json.JString("selected-core.lib"))).render
+    val files = dependencies.map { library =>
+      library.path -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(library.bytes))
+    } ::: List(
+      "deps.json" -> MemoryMain.FileContent.Str(contextJson),
+      "toolchain.json" -> MemoryMain.FileContent.Str(toolchain),
+      "selected-core.lib" -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(selectedCore.bytes)),
+      "loose.scope.json" -> MemoryMain.FileContent.Str(scopeMap),
+      "private-core.index.json" -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"packages\":[]}"),
+      "loose.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+        List(wire(looseName.asString)), buildRequirements = Some(looseRequirements)
+      )))
+    )
+
+    rejects(load(manifest, files*), "toolchain core identity mismatch", "core_alpha 2.0.0")
+  }
+
+  test("mixed loader rejects a scope-map association for a bundle without scoped requirements") {
+    val json = mixedRuntimeJson(
+      List("plain.pkg"),
+      List(mixedAssociation("plain.pkg", "missing.scope.json", Nil))
+    )
+    rejects(load(json, "plain.pkg" -> bundle(wire("Demo/Plain"))),
+      "scope-map association refers to bundle without scoped requirements")
+  }
+
+  test("mixed loader checks legacy imports against scoped loose providers") {
+    val providerName = PackageName.parts("Demo/Provider")
+    val oldProvider = compilePackage(
+      "package Demo/Provider\nexport result\nresult = 1\n",
+      Nil
+    )
+    val consumer = compilePackage(
+      "package Demo/Consumer\nfrom Demo/Provider import result\nexport use\nuse = result\n",
+      List(Package.interfaceOf(oldProvider))
+    )
+    val actualProvider = compilePackage(
+      "package Demo/Provider\nexport result\nresult = True\n",
+      Nil
+    )
+    val providerRequirements = PackageSignatures.scopedRequirementsToProto(List(
+      PackageSignatures.MemberRequirements(providerName, Nil, Nil)
+    )).get
+    val providerBundle = MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+      List(ProtoConverter.packageToProto(actualProvider).get),
+      buildRequirements = Some(providerRequirements)
+    )))
+    val consumerBundle = MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+      List(ProtoConverter.packageToProto(consumer).get)
+    )))
+    val scopeMap = scopeMapJson(List(providerName.asString), Nil, Nil, Nil)
+    val json = mixedRuntimeJson(
+      List("provider.pkg", "consumer.pkg"),
+      List(mixedAssociation("provider.pkg", "provider.scope.json", Nil))
+    )
+
+    rejects(load(
+      json,
+      "provider.pkg" -> providerBundle,
+      "consumer.pkg" -> consumerBundle,
+      "provider.scope.json" -> MemoryMain.FileContent.Str(scopeMap),
+      "deps.json" -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"libraries\":[]}"),
+      "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain)
+    ), "stale import", "Demo/Provider::result")
   }
 
   test("mixed manifests reject duplicate or absent bundle scope-map associations") {
