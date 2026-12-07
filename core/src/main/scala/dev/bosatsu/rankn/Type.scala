@@ -32,6 +32,9 @@ sealed abstract class Type extends Product derives CanEqual {
   def sameAs(that: Type): Boolean = Type.sameType(this, that)
 
   def normalize: Type
+
+  // This describes the syntax, so a solved metavariable still counts.
+  private[rankn] def containsMeta: Boolean
 }
 
 object Type {
@@ -196,18 +199,28 @@ object Type {
 
   export TauScope.Tau
 
-  case class TyConst(tpe: Const) extends Leaf
-  case class TyVar(toVar: Var) extends Leaf
-  case class TyMeta(toMeta: Meta) extends Leaf
+  case class TyConst(tpe: Const) extends Leaf {
+    private[rankn] def containsMeta: Boolean = false
+  }
+  case class TyVar(toVar: Var) extends Leaf {
+    private[rankn] def containsMeta: Boolean = false
+  }
+  case class TyMeta(toMeta: Meta) extends Leaf {
+    private[rankn] def containsMeta: Boolean = true
+  }
 
   // apply doesn't have nested Exists (apply binds tighter)
   case class TyApply(on: Leaf | TyApply, arg: Type) extends Rho {
+    private[rankn] val containsMeta: Boolean = on.containsMeta || arg.containsMeta
+
     lazy val normalize: TyApply =
       TyApply(Type.normalizeLeafApply(on), arg.normalize)
   }
 
   case class ForAll(vars: NonEmptyList[(Var.Bound, Kind)], in: Rho)
       extends Type {
+    private[rankn] val containsMeta: Boolean = in.containsMeta
+
     lazy val normalize: Type = Type.normalizeQuantified(this)
 
     /** Alpha-rename quantified binders to avoid names already in use.
@@ -250,6 +263,8 @@ object Type {
     */
   case class Exists(vars: NonEmptyList[(Var.Bound, Kind)], in: ExistsBody)
       extends Rho {
+    private[rankn] val containsMeta: Boolean = in.containsMeta
+
     lazy val normalize: Type = Type.normalizeQuantified(this)
 
     /** Alpha-rename quantified binders to avoid names already in use.
@@ -2174,6 +2189,15 @@ object Type {
     acc.result()
   }
 
+  private[bosatsu] inline def foreachFreeTyVar(tpe: Type)(
+      inline visit: Type.Var => Unit
+  ): Unit =
+    tpe match {
+      case TyVar(v)              => visit(v)
+      case _: (TyConst | TyMeta) => ()
+      case other                 => freeTyVars(other :: Nil).foreach(visit(_))
+    }
+
   /** Return the Bound variables that are free in the given list of types
     */
   def freeBoundTyVars(ts: List[Type]): List[Type.Var.Bound] =
@@ -2907,7 +2931,8 @@ object Type {
       t: Type
   )(m: Meta => F[Option[Type.Tau]]): F[Type] =
     t match {
-      case rho: Rho         => zonkRhoMeta(rho)(m).widen
+      case _ if !t.containsMeta => Applicative[F].pure(t)
+      case rho: Rho             => zonkRhoMeta(rho)(m).widen
       case fa @ ForAll(vars, in) =>
         zonkRhoMeta(in)(m).map { tpe =>
           if (tpe eq in) fa
@@ -2921,6 +2946,7 @@ object Type {
       t: Type.Rho
   )(mfn: Meta => F[Option[Type.Tau]]): F[Type.Rho] =
     t match {
+      case _ if !t.containsMeta => Applicative[F].pure(t)
       case ex @ Exists(vars, la: (Leaf | TyApply)) =>
         zonkLeafApplyMeta(la)(mfn).map { in1 =>
           if (in1 eq la) ex
@@ -2941,6 +2967,7 @@ object Type {
       t: Leaf | TyApply
   )(mfn: Meta => F[Option[Type.Tau]]): F[Leaf | TyApply] =
     t match {
+      case _ if !t.containsMeta => Applicative[F].pure(t)
       case ta @ Type.TyApply(on, arg) =>
         Applicative[F].map2(zonkLeafApplyMeta(on)(mfn), zonkMeta(arg)(mfn)) {
           (on1, arg1) =>
