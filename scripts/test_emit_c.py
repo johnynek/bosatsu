@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compile separate Bosatsu groups and run their emitted C with the CI runtime."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,6 +43,29 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
             args.extend(["--direct-interface", name + ".sig"])
         tool(producer, *args)
         shutil.copyfile(producer / (out + ".pkg"), action / (out + ".pkg"))
+
+    def compile_mixed_group(
+        out: str, sources: list[str], *, reverse_inputs: bool = False,
+    ) -> None:
+        scope_map_path = (
+            "mixed_inputs/scope-map-reversed.json" if reverse_inputs
+            else "mixed_inputs/scope-map.json"
+        )
+        interfaces = ["mixed_inputs/shared-v1.sig", "mixed_inputs/shared-v2.sig"]
+        if reverse_inputs:
+            interfaces.reverse()
+        args = [
+            "compile-packages", "--packages-out", out + ".pkg", "--sig-out", out + ".sig",
+            "--scope-map", scope_map_path,
+            "--dependency-context", "mixed_inputs/dependencies.json",
+            "--toolchain-manifest", "mixed_inputs/toolchain.json",
+            "--error-unused-interfaces",
+        ]
+        for name in sources:
+            args.extend(["--src", name])
+        for signature in interfaces:
+            args.extend(["--direct-interface", signature])
+        tool(producer, *args)
 
     shutil.copyfile(ROOT / "test_workspace/Prog.bosatsu", producer / "Prog.bosatsu")
     (producer / "Native.bosatsu").write_text(
@@ -204,12 +228,296 @@ def exercise(jar: Path, cc_conf: Path, work: Path) -> None:
             f"{result.stdout}{result.stderr}"
         )
 
+    # Exercise the existing mixed-scope decoder and C backend with the two
+    # pinned Shared/Api releases that the library inspection fixtures use.
+    # Compilation is source based; emission sees only the resulting bundle,
+    # checked interface projections, library files, and declared manifest.
+    fixture_root = producer / "test_workspace/inspect_library"
+    fixture_root.mkdir(parents=True)
+    for name in (
+        "mixed_left.bosatsu", "mixed_right.bosatsu", "mixed_main.bosatsu",
+        "mixed_plain_test.bosatsu", "mixed_prog_test.bosatsu",
+    ):
+        shutil.copyfile(ROOT / "test_workspace/inspect_library" / name, fixture_root / name)
+    shutil.copyfile(ROOT / "test_workspace/Prog.bosatsu", producer / "test_workspace/Prog.bosatsu")
+
+    pins = json.loads((ROOT / "test_workspace/inspect_library/parser-context.json").read_text())
+    shared_pins = sorted(
+        (entry for entry in pins["libraries"] if entry["name"] == "shared"),
+        key=lambda entry: entry["version"],
+    )
+    if [entry["version"] for entry in shared_pins] != ["1.0.0", "2.0.0"]:
+        raise AssertionError("the pinned shared library fixture set changed")
+
+    mixed_inputs = producer / "mixed_inputs"
+    mixed_inputs.mkdir()
+    for entry in shared_pins:
+        version = entry["version"].split(".")[0]
+        library_name = f"shared-v{version}.0.0.bosatsu_lib"
+        shutil.copyfile(ROOT / entry["path"], mixed_inputs / library_name)
+    dependencies = {
+        "schema_version": 1,
+        "libraries": [
+            {
+                "name": entry["name"],
+                "version": entry["version"],
+                "path": f"mixed_inputs/shared-v{entry['version'].split('.')[0]}.0.0.bosatsu_lib",
+                "hashes": entry["hashes"],
+            }
+            for entry in shared_pins
+        ],
+    }
+    (mixed_inputs / "dependencies.json").write_text(json.dumps(dependencies, sort_keys=True))
+
+    for entry in shared_pins:
+        version = entry["version"].split(".")[0]
+        tool(
+            producer, "inspect-library",
+            "--input", f"mixed_inputs/shared-v{version}.0.0.bosatsu_lib",
+            "--expected-name", "shared", "--expected-version", entry["version"],
+            *sum((["--expected-hash", digest] for digest in entry["hashes"]), []),
+            "--dependency-context", "mixed_inputs/dependencies.json",
+            "--sig-out", f"mixed_inputs/shared-v{version}.sig",
+            "--exposures-out", f"mixed_inputs/shared-v{version}-index.json",
+        )
+
+    def member(name: str) -> dict[str, str]:
+        return {"kind": "member", "package": name}
+
+    def predef() -> dict[str, str]:
+        return {"kind": "predef"}
+
+    def library(version: str) -> dict[str, object]:
+        return {"kind": "library", "identity": {"name": "shared", "version": version}}
+
+    def edge(referrer: str, package: str, provider: dict[str, object]) -> dict[str, object]:
+        return {"from": member(referrer), "package": package, "to": provider}
+
+    def binding(
+        referrer: str, package: str, provider: dict[str, object], signature: str | None = None,
+    ) -> dict[str, object]:
+        value = {
+            "referrer": member(referrer), "package": package, "provider": provider,
+        }
+        if signature is not None:
+            value["interface_path"] = signature
+        return value
+
+    shared_v1 = library("1.0.0")
+    shared_v2 = library("2.0.0")
+    left = "Mixed/Left"
+    right = "Mixed/Right"
+    main = "Mixed/Main"
+    plain_test = "Mixed/PlainTest"
+    prog_test = "Mixed/ProgTest"
+    prog = "Bosatsu/Prog"
+    local_dependencies = [
+        *(edge(name, "Bosatsu/Predef", predef()) for name in (main, plain_test, prog_test)),
+        edge(left, "Shared/Api", shared_v1),
+        edge(right, "Shared/Api", shared_v2),
+        edge(main, left, member(left)), edge(main, right, member(right)),
+        edge(main, prog, member(prog)),
+        edge(plain_test, left, member(left)), edge(plain_test, right, member(right)),
+        edge(prog_test, left, member(left)), edge(prog_test, right, member(right)),
+        edge(prog_test, prog, member(prog)),
+    ]
+    scope_map = {
+        "schema_version": 1,
+        "members": [prog, left, right, main, plain_test, prog_test],
+        "dependencies": local_dependencies,
+        "imports": [
+            {
+                "identity": {"name": "shared", "version": entry["version"]},
+                "signature_path": f"mixed_inputs/shared-v{entry['version'].split('.')[0]}.sig",
+                "exposures_path": f"mixed_inputs/shared-v{entry['version'].split('.')[0]}-index.json",
+            }
+            for entry in shared_pins
+        ],
+        "bindings": [
+            binding(left, "Shared/Api", shared_v1, "mixed_inputs/shared-v1.sig"),
+            binding(right, "Shared/Api", shared_v2, "mixed_inputs/shared-v2.sig"),
+            *(binding(name, "Bosatsu/Predef", predef()) for name in (main, plain_test, prog_test)),
+            binding(main, left, member(left)), binding(main, right, member(right)),
+            binding(main, prog, member(prog)),
+            binding(plain_test, left, member(left)), binding(plain_test, right, member(right)),
+            binding(prog_test, left, member(left)), binding(prog_test, right, member(right)),
+            binding(prog_test, prog, member(prog)),
+        ],
+    }
+    (mixed_inputs / "scope-map.json").write_text(
+        json.dumps(scope_map, ensure_ascii=False, sort_keys=True)
+    )
+    reversed_scope_map = {
+        **scope_map,
+        "members": list(reversed(scope_map["members"])),
+        "dependencies": list(reversed(scope_map["dependencies"])),
+        "imports": list(reversed(scope_map["imports"])),
+        "bindings": list(reversed(scope_map["bindings"])),
+    }
+    (mixed_inputs / "scope-map-reversed.json").write_text(
+        json.dumps(reversed_scope_map, ensure_ascii=False, sort_keys=True)
+    )
+
+    prog_source = ROOT / "test_workspace/Prog.bosatsu"
+    runtime_prog_provider = ROOT / "c_runtime/bosatsu_ext_Bosatsu_l_Prog.c"
+    mixed_native = mixed_inputs / "native"
+    mixed_native.mkdir()
+    shutil.copyfile(runtime_prog_provider, mixed_native / "Prog.c")
+    prog_sha256 = hashlib.sha256(prog_source.read_bytes()).hexdigest()
+    jar_sha256 = hashlib.sha256(jar.read_bytes()).hexdigest()
+    native_prog_sha256 = hashlib.sha256(runtime_prog_provider.read_bytes()).hexdigest()
+    toolchain = {
+        "schema_version": 1,
+        "compiler": {"uri": "candidate-assembly", "sha256": jar_sha256},
+        "core": {
+            "library_name": "core_alpha", "version": "9.0.1",
+            "uri": "pinned-source-fixture", "sha256": "0" * 64,
+        },
+        "c_runtime": {"uri": "testC-vendored-runtime", "sha256": "0" * 64},
+        "core_sources": {"Bosatsu/Prog": prog_sha256},
+    }
+    (mixed_inputs / "toolchain.json").write_text(json.dumps(toolchain, sort_keys=True))
+
+    mixed_sources = [
+        "test_workspace/Prog.bosatsu",
+        *(f"test_workspace/inspect_library/{name}" for name in (
+            "mixed_left.bosatsu", "mixed_right.bosatsu", "mixed_main.bosatsu",
+            "mixed_plain_test.bosatsu", "mixed_prog_test.bosatsu",
+        )),
+    ]
+    compile_mixed_group("mixed", mixed_sources)
+    compile_mixed_group("mixed-reversed", list(reversed(mixed_sources)), reverse_inputs=True)
+    if (producer / "mixed.pkg").read_bytes() != (producer / "mixed-reversed.pkg").read_bytes():
+        raise AssertionError("reversed mixed source enumeration changed the compiled bundle")
+
+    mixed_action = action / "mixed_inputs"
+    shutil.copytree(mixed_inputs, mixed_action, dirs_exist_ok=True)
+    for bundle in ("mixed.pkg", "mixed-reversed.pkg"):
+        shutil.copyfile(producer / bundle, action / "mixed_inputs" / bundle)
+    action_prog_source = action / "test_workspace/Prog.bosatsu"
+    action_prog_source.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(prog_source, action_prog_source)
+
+    def mixed_runtime(bundle: str, manifest_name: str, *, reverse_inputs: bool = False) -> str:
+        scope_map_path = (
+            "mixed_inputs/scope-map-reversed.json" if reverse_inputs
+            else "mixed_inputs/scope-map.json"
+        )
+        direct_interfaces = ["mixed_inputs/shared-v1.sig", "mixed_inputs/shared-v2.sig"]
+        if reverse_inputs:
+            direct_interfaces.reverse()
+        manifest = {
+            "schema_version": 2,
+            "kind": "mixed",
+            "packages": [f"mixed_inputs/{bundle}"],
+            "scope_maps": [{
+                "bundle": f"mixed_inputs/{bundle}",
+                "scope_map": scope_map_path,
+                "direct_interfaces": direct_interfaces,
+            }],
+            "dependency_context": "mixed_inputs/dependencies.json",
+            "toolchain_manifest": "mixed_inputs/toolchain.json",
+            "externals": [{
+                "scope": member(prog), "package": prog, "symbols": ["pure"],
+            }],
+            "native_providers": [{
+                "scope": member(prog), "package": prog,
+                "implementation": "mixed_inputs/native/Prog.c",
+                "sha256": native_prog_sha256,
+                "header": "bosatsu_ext_Bosatsu_l_Prog.h",
+                "symbols": [{
+                    "name": "pure",
+                    "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+                }],
+            }],
+            "matched_sources": [{
+                "bundle": f"mixed_inputs/{bundle}", "package": prog,
+                "source": "test_workspace/Prog.bosatsu",
+            }],
+        }
+        (mixed_action / manifest_name).write_text(json.dumps(manifest, sort_keys=True))
+        return f"mixed_inputs/{manifest_name}"
+
+    for bundle, suffix in (("mixed.pkg", "forward"), ("mixed-reversed.pkg", "reversed")):
+        runtime = mixed_runtime(
+            bundle, f"runtime-{suffix}.json", reverse_inputs=suffix == "reversed"
+        )
+        program_c = f"mixed_inputs/program-{suffix}.c"
+        program_header = f"mixed_inputs/program-{suffix}-include/bosatsu_ext_Bosatsu_l_Prog.h"
+        tool(
+            action, "emit-c", "--main-packages", f"mixed_inputs/{bundle}",
+            "--main-package", main, "--runtime-manifest", runtime, "--out", program_c,
+            "--extern-header-out", program_header,
+        )
+        test_c = f"mixed_inputs/tests-{suffix}.c"
+        test_header = f"mixed_inputs/tests-{suffix}-include/bosatsu_ext_Bosatsu_l_Prog.h"
+        tool(
+            action, "emit-c", "--test-packages", f"mixed_inputs/{bundle}",
+            "--runtime-manifest", runtime, "--out", test_c,
+            "--extern-header-out", test_header,
+        )
+
+        def compile_mixed(c_source: str, include_dir: str, executable: Path) -> None:
+            subprocess.run(
+                [cc["cc_path"], *cc["flags"], "-Werror=implicit-function-declaration",
+                 "-I", action / include_dir, *cc["iflags"], action / c_source,
+                 *cc["libs"], "-o", executable],
+                check=True,
+            )
+
+        program_exe = work / f"mixed-program-{suffix}"
+        compile_mixed(program_c, f"mixed_inputs/program-{suffix}-include", program_exe)
+        program_result = subprocess.run(
+            [program_exe], cwd=work, capture_output=True, text=True, timeout=60
+        )
+        if program_result.returncode != 42:
+            raise AssertionError(
+                f"expected mixed program exit 42, got {program_result.returncode}\n"
+                f"{program_result.stdout}{program_result.stderr}"
+            )
+
+        test_exe = work / f"mixed-tests-{suffix}"
+        compile_mixed(test_c, f"mixed_inputs/tests-{suffix}-include", test_exe)
+        test_result = subprocess.run(
+            [test_exe], cwd=work, capture_output=True, text=True, timeout=60
+        )
+        report = test_result.stdout + test_result.stderr
+        if test_result.returncode != 0:
+            raise AssertionError(f"expected mixed tests to pass, got {test_result.returncode}\n{report}")
+        for suite in (plain_test, prog_test):
+            if suite not in report:
+                raise AssertionError(f"missing mixed suite {suite}\n{report}")
+        print(f"mixed program and private tests passed with {suffix} source order")
+
+    for output in ("program", "tests"):
+        forward = mixed_action / f"{output}-forward.c"
+        reversed_order = mixed_action / f"{output}-reversed.c"
+        if forward.read_bytes() != reversed_order.read_bytes():
+            raise AssertionError(f"reversed mixed input order changed emitted {output} C")
+
     expected_action_files = {
         "runtime.json", "api.pkg", "dep.pkg", "main.pkg", "main_external.pkg",
         "native.pkg", "prog.pkg", "provider.pkg", "suite.pkg", "types.pkg",
         "program.c", "program_external.c", "test.c", "include/" + HEADER,
         "include/" + PROG_HEADER, "include/" + PROVIDER_HEADER,
+        "test_workspace/Prog.bosatsu",
     }
+    expected_action_files.update(
+        f"mixed_inputs/{name}"
+        for name in (
+            "dependencies.json", "scope-map.json", "scope-map-reversed.json", "toolchain.json",
+            "shared-v1.0.0.bosatsu_lib", "shared-v2.0.0.bosatsu_lib",
+            "shared-v1.sig", "shared-v2.sig", "shared-v1-index.json",
+            "shared-v2-index.json", "mixed.pkg", "mixed-reversed.pkg",
+            "native/Prog.c",
+            "runtime-forward.json", "runtime-reversed.json",
+            "program-forward.c", "program-reversed.c", "tests-forward.c", "tests-reversed.c",
+            "program-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "program-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "tests-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "tests-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
+        )
+    )
     actual_action_files = {
         path.relative_to(action).as_posix() for path in action.rglob("*") if path.is_file()
     }

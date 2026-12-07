@@ -53,6 +53,16 @@ along with the public and private child packages. `Parser` also contains an
 unexported `private_helper` value used to check that implementation edits change
 artifact metadata without changing its exported signature bytes.
 
+The `mixed_*.bosatsu` files are loose source fixtures compiled by
+`scripts/test_emit_c.py` against the pinned `shared` releases. One compiled
+group contains members bound to both incompatible `Shared/Api` interfaces, a
+`Bosatsu/Prog` root, and private `Test` and `ProgTest` packages. The harness
+emits and links the program and test suite separately, then checks that the
+program observes both pinned implementations. These sources do not add another
+serialized library or graph format; their imported artifacts and signature
+projections are declared in the temporary runtime manifest built by the
+harness.
+
 Regenerate the serialized artifacts and both pin files from the typed fixture
 builder with:
 

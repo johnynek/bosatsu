@@ -1,0 +1,11 @@
+package Mixed/Main
+from Bosatsu/Predef import add as operator +
+from Bosatsu/Prog import Main, Prog, pure
+from Mixed/Left import left_answer
+from Mixed/Right import right_answer
+export main
+exposes Bosatsu/Prog
+def run(args: List[String]) -> forall err. Prog[err, Int]:
+  _ = args
+  pure(left_answer + right_answer)
+main = Main(run)
