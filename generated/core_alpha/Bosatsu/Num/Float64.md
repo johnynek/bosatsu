@@ -386,6 +386,10 @@ def operator /(a: Float64, b: Float64) -> Float64
 
 ### `pow`
 
+pow follows C99 (IEEE 754) on every backend: pow(1.0, y) is 1.0 for every
+y, .NaN and ±∞ included, pow(-1.0, ±∞) is 1.0, and pow(x, 0.0) is 1.0 for
+every x.
+
 references: [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
