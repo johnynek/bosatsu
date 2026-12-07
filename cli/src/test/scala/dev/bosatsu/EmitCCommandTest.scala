@@ -219,6 +219,165 @@ class EmitCCommandTest extends FileCommandFixtures {
     } yield ()
   }
 
+  private def libraryScope(name: String, version: String): Json = Json.JObject(List(
+    "kind" -> Json.JString("library"),
+    "identity" -> Json.JObject(List(
+      "name" -> Json.JString(name), "version" -> Json.JString(version)
+    ))
+  ))
+
+  private def mixedLibraryHashes(bytes: Array[Byte]): List[String] = List(
+    s"blake3:${Algo.hashBytes[Algo.Blake3](bytes).hex}",
+    s"sha256:${Algo.hashBytes[Algo.Sha256](bytes).hex}"
+  )
+
+  private def inspectMixedShared(
+      root: Path,
+      runner: FileCommandRunner,
+      version: String,
+      prefix: String
+  ): IO[Unit] = {
+    val fixture = Paths.get(s"test_workspace/inspect_library/shared-v$version.bosatsu_lib")
+    for {
+      artifact <- IO.blocking(Files.readAllBytes(fixture))
+      _ <- IO.blocking(Files.write(root.resolve(s"$prefix.lib"), artifact))
+      _ <- write(root, "inspect-dependencies.json", emptyDependencyContext)
+      hashes = mixedLibraryHashes(artifact)
+      args = List(
+        "inspect-library", "--input", s"$prefix.lib", "--expected-name", "shared",
+        "--expected-version", version, "--dependency-context", "inspect-dependencies.json",
+        "--sig-out", s"$prefix.sig", "--exposures-out", s"$prefix-index.json"
+      ) ::: hashes.flatMap(hash => List("--expected-hash", hash))
+      result <- runner.run(root, args)
+      _ = success(result)
+    } yield ()
+  }
+
+  private def importedScopeMap(reverse: Boolean): String = {
+    val one = PackageName.parts("Client/One")
+    val two = PackageName.parts("Client/Two")
+    val api = PackageName.parts("Shared/Api")
+    val selections = List(one -> "1.0.0", two -> "2.0.0")
+    def dependency(member: PackageName, version: String): Json = Json.JObject(List(
+      "from" -> scope("member", member.asString),
+      "package" -> Json.JString(api.asString),
+      "to" -> libraryScope("shared", version)
+    ))
+    def imported(version: String, prefix: String): Json = Json.JObject(List(
+      "identity" -> Json.JObject(List(
+        "name" -> Json.JString("shared"), "version" -> Json.JString(version)
+      )),
+      "signature_path" -> Json.JString(s"$prefix.sig"),
+      "exposures_path" -> Json.JString(s"$prefix-index.json")
+    ))
+    def binding(member: PackageName, version: String, prefix: String): Json = Json.JObject(List(
+      "referrer" -> scope("member", member.asString),
+      "package" -> Json.JString(api.asString),
+      "provider" -> libraryScope("shared", version),
+      "interface_path" -> Json.JString(s"$prefix.sig")
+    ))
+    val orderedSelections = if (reverse) selections.reverse else selections
+    val dependencies = orderedSelections.map { case (member, version) => dependency(member, version) }
+    val imports = orderedSelections.map { case (_, version) =>
+      imported(version, if (version == "1.0.0") "shared-v1" else "shared-v2")
+    }
+    val bindings = orderedSelections.map { case (member, version) =>
+      binding(member, version, if (version == "1.0.0") "shared-v1" else "shared-v2")
+    }
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("1"),
+      "members" -> Json.JArray(selections.map { case (member, _) =>
+        Json.JString(member.asString)
+      }.toVector),
+      "dependencies" -> Json.JArray(dependencies.toVector),
+      "imports" -> Json.JArray(imports.toVector),
+      "bindings" -> Json.JArray(bindings.toVector)
+    )).render
+  }
+
+  private def importedDependencyContext(root: Path, reverse: Boolean): IO[String] =
+    IO.blocking {
+      val records = List("1.0.0" -> "shared-v1", "2.0.0" -> "shared-v2").map {
+        case (version, prefix) =>
+          val artifact = Files.readAllBytes(root.resolve(s"$prefix.lib"))
+          Json.JObject(List(
+            "name" -> Json.JString("shared"),
+            "version" -> Json.JString(version),
+            "path" -> Json.JString(s"$prefix.lib"),
+            "hashes" -> Json.JArray(mixedLibraryHashes(artifact).map(Json.JString(_)).toVector)
+          ))
+      }
+      val ordered = if (reverse) records.reverse else records
+      Json.JObject(List(
+        "schema_version" -> Json.JNumberStr("1"),
+        "libraries" -> Json.JArray(ordered.toVector)
+      )).render
+    }
+
+  private def importedMixedManifest(reverse: Boolean): String = {
+    val packages = List("scoped.pkg", "other.pkg")
+    val associations = List(
+      Json.JObject(List(
+        "bundle" -> Json.JString("scoped.pkg"),
+        "scope_map" -> Json.JString("imported.scope.json"),
+        "direct_interfaces" -> Json.JArray(Vector(
+          Json.JString("shared-v1.sig"), Json.JString("shared-v2.sig")
+        ))
+      )),
+      Json.JObject(List(
+        "bundle" -> Json.JString("other.pkg"),
+        "scope_map" -> Json.JString("other.scope.json"),
+        "direct_interfaces" -> Json.JArray(Vector.empty)
+      ))
+    )
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("2"),
+      "kind" -> Json.JString("mixed"),
+      "packages" -> Json.JArray((if (reverse) packages.reverse else packages).map(Json.JString(_)).toVector),
+      "scope_maps" -> Json.JArray((if (reverse) associations.reverse else associations).toVector),
+      "dependency_context" -> Json.JString("dependencies.json"),
+      "toolchain_manifest" -> Json.JString("toolchain.json"),
+      "externals" -> Json.JArray(Vector.empty)
+    )).render
+  }
+
+  private def importedMixedGraph(root: Path, runner: FileCommandRunner): IO[Unit] = {
+    val one =
+      "package Client/One\nfrom Shared/Api import pick\n" +
+        "checks = Assertion(pick(1) matches 1, \"shared release one\")\n"
+    val two =
+      "package Client/Two\nfrom Shared/Api import pick\n" +
+        "checks = Assertion(pick(True) matches 2, \"shared release two\")\n"
+    val other = "package Demo/Unselected\nchecks = Assertion(True, \"unselected bundle test\")\n"
+    for {
+      _ <- inspectMixedShared(root, runner, "1.0.0", "shared-v1")
+      _ <- inspectMixedShared(root, runner, "2.0.0", "shared-v2")
+      dependencies <- importedDependencyContext(root, reverse = false)
+      _ <- write(root, "dependencies.json", dependencies)
+      _ <- write(root, "toolchain.json", emptyToolchain)
+      _ <- write(root, "imported.scope.json", importedScopeMap(reverse = false))
+      _ <- write(root, "Client-One.bosatsu", one)
+      _ <- write(root, "Client-Two.bosatsu", two)
+      imported <- runner.run(root, List(
+        "compile-packages", "--src", "Client-One.bosatsu", "--src", "Client-Two.bosatsu",
+        "--direct-interface", "shared-v1.sig", "--direct-interface", "shared-v2.sig",
+        "--scope-map", "imported.scope.json", "--dependency-context", "dependencies.json",
+        "--toolchain-manifest", "toolchain.json", "--packages-out", "scoped.pkg",
+        "--sig-out", "scoped.sig"
+      ))
+      _ = success(imported)
+      _ <- write(root, "Other.bosatsu", other)
+      _ <- write(root, "other.scope.json", localScopeMap(List("Demo/Unselected"), Nil))
+      unselected <- runner.run(root, List(
+        "compile-packages", "--src", "Other.bosatsu", "--scope-map", "other.scope.json",
+        "--dependency-context", "dependencies.json", "--toolchain-manifest", "toolchain.json",
+        "--packages-out", "other.pkg", "--sig-out", "other.sig"
+      ))
+      _ = success(unselected)
+      _ <- write(root, "runtime.json", importedMixedManifest(reverse = false))
+    } yield ()
+  }
+
   private def compile(
       runner: FileCommandRunner,
       root: Path,
@@ -407,6 +566,30 @@ class EmitCCommandTest extends FileCommandFixtures {
         tests <- read(root, "mixed-tests.c")
         _ = assert(tests.contains("mixed scoped test"), tests)
         _ = assert(!tests.contains("Demo/MixedProgram"), tests)
+      } yield ()
+    }
+  }
+
+  test("mixed test emission preserves member bindings to incompatible imported releases") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- importedMixedGraph(root, runner)
+        emitted <- emit(runner, root, "scoped.pkg", "imported-tests.c")
+        _ = success(emitted)
+        first <- read(root, "imported-tests.c")
+        firstBytes <- bytes(root, "imported-tests.c")
+        _ = assert(first.contains("shared release one"), first)
+        _ = assert(first.contains("shared release two"), first)
+        _ = assert(!first.contains("unselected bundle test"), first)
+
+        dependencies <- importedDependencyContext(root, reverse = true)
+        _ <- write(root, "dependencies.json", dependencies)
+        _ <- write(root, "imported.scope.json", importedScopeMap(reverse = true))
+        _ <- write(root, "runtime.json", importedMixedManifest(reverse = true))
+        reordered <- emit(runner, root, "scoped.pkg", "imported-tests-reordered.c")
+        _ = success(reordered)
+        reorderedBytes <- bytes(root, "imported-tests-reordered.c")
+        _ = assertEquals(reorderedBytes, firstBytes)
       } yield ()
     }
   }
