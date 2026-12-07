@@ -640,20 +640,11 @@ object Infer {
         unpacks <- RefSpace.newRef(Unpacks.empty)
       } yield new Env(uniq, unpacks, vars, tpes, kinds, aliases)
 
-    private def hasMeta(t: Type): Boolean =
-      t match {
-        case Type.TyMeta(_)        => true
-        case Type.TyApply(on, arg) => hasMeta(on) || hasMeta(arg)
-        case Type.ForAll(_, in)    => hasMeta(in)
-        case Type.Exists(_, in)    => hasMeta(in)
-        case _                     => false
-      }
-
     /** True if t has a meta variable or a free type variable (including
       * skolems), so it can matter to escape checks and generalization.
       */
     private[rankn] def isOpen(t: Type): Boolean =
-      hasMeta(t) || Type.freeTyVars(t :: Nil).nonEmpty
+      t.containsMeta || Type.freeTyVars(t :: Nil).nonEmpty
   }
 
   def getEnv: Infer[Map[Name, Type]] = GetEnv.map(_.vars)

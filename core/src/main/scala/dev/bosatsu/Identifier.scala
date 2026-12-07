@@ -8,8 +8,6 @@ import scala.quoted.{Expr, Quotes}
 
 import Parser.{lowerIdent, upperIdent}
 
-import cats.implicits._
-
 sealed abstract class Identifier derives CanEqual {
   def sourceCodeRepr: String
 
@@ -109,12 +107,18 @@ object Identifier {
         ident.sourceCodeRepr
     }
 
-  private def identityOrderKey(ident: Identifier): (Int, String) =
-    ident match {
-      case Synthetic(s) =>
-        (0, s)
-      case nonSyn: Syntax =>
-        (1, nonSyntheticText(nonSyn))
+  private def compareIdentity(left: Identifier, right: Identifier): Int =
+    left match {
+      case Synthetic(l) =>
+        right match {
+          case Synthetic(r) => l.compareTo(r)
+          case _: Syntax    => -1
+        }
+      case l: Syntax =>
+        right match {
+          case Synthetic(_) => 1
+          case r: Syntax    => nonSyntheticText(l).compareTo(nonSyntheticText(r))
+        }
     }
 
   given Hashable[Identifier] = Hashable.by(hashableKey)
@@ -311,7 +315,7 @@ object Identifier {
     }
 
   implicit def order[A <: Identifier]: Order[A] =
-    Order.by[A, (Int, String)](a => identityOrderKey(a))
+    Order.from[A](compareIdentity)
 
   implicit def ordering[A <: Identifier]: Ordering[A] =
     order[A].toOrdering

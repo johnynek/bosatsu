@@ -2270,7 +2270,7 @@ object TypedExpr {
         }
 
       def addType(t: Type): Unit =
-        foreach(Type.freeTyVars(t :: Nil).iterator)(record(_))
+        Type.foreachFreeTyVar(t)(record(_))
 
       def addPatternTypes[N](pat: Pattern[N, Type]): Unit = {
         @annotation.tailrec
