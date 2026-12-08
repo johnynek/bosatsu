@@ -2875,6 +2875,12 @@ def test_mixed_emit_worker(
                 f"{label} did not report its expected witness {missing!r}: {output}"
             )
 
+    def write_prog_alias(c_symbol: str) -> None:
+        prog_provider["symbols"][0]["c_symbol"] = c_symbol
+        (cwd / runtime_path).write_text(
+            json.dumps(runtime, sort_keys=True), encoding="utf-8"
+        )
+
     library_path = str(next(
         entry["path"] for entry in entries if entry["version"] == "1.0.0"
     ))
@@ -2891,6 +2897,33 @@ def test_mixed_emit_worker(
             persistent, "mixed-private-tests-warm-worker", test_command,
             test_outputs, 702,
         )
+
+        # Explicit native aliases cannot take a symbol owned by the compiler's
+        # implicit Predef resolver. Both selectors use this same resolver
+        # boundary and must preserve their previous outputs on rejection.
+        valid_alias = str(prog_provider["symbols"][0]["c_symbol"])
+        predef_symbol = "___bsts_g_Bosatsu_l_Predef_l_not__Int"
+        for name, command, outputs, request_id in (
+            ("mixed-program-predef-symbol", program_command, program_outputs, 716),
+            ("mixed-tests-predef-symbol", test_command, test_outputs, 718),
+        ):
+            previous = output_bytes(cwd, outputs)
+            write_prog_alias(predef_symbol)
+            rejected = compare_emit(
+                persistent, name, command, outputs, request_id, expect_success=False,
+            )
+            require_diagnostic(
+                rejected, name, "implicit Predef runtime", predef_symbol
+            )
+            if output_bytes(cwd, outputs) != previous:
+                raise AssertionError(f"{name} changed previously published outputs")
+
+            write_prog_alias(valid_alias)
+            compare_emit(
+                persistent, f"{name}-recovers", command, outputs, request_id + 1,
+            )
+            if output_bytes(cwd, outputs) != previous:
+                raise AssertionError(f"{name} recovery changed successful output bytes")
 
         # Rebinding a compiled member to another private release must be
         # rejected before lowering, even when the exported signatures match.
