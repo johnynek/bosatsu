@@ -124,6 +124,11 @@ char* bsts_string_utf8_bytes_mut(BValue str);
 // Whether bytes[0..len) is well-formed UTF-8 (Unicode Table 3-7): no overlong
 // forms, surrogates, code points above U+10FFFF, or cut-off code points.
 _Bool bsts_utf8_is_valid(const char* bytes, size_t len);
+// Whether bytes[0..len) is a prefix of some well-formed UTF-8: well-formed
+// UTF-8, then possibly the first 1 to 3 bytes of one more code point, which
+// later bytes could complete. If so, sets *complete_len to the length before
+// those bytes, which is len when bytes[0..len) is well-formed.
+_Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_len);
 
 // How many bytes is the codepoint at this offset, 1, 2, 3, 4, or -1 on error
 // (&String, int) -> int

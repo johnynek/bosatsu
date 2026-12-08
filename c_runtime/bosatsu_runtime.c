@@ -941,6 +941,42 @@ _Bool bsts_utf8_is_valid(const char* bytes, size_t len) {
   return (state & 31) == BSTS_UTF8_DFA_ACCEPT;
 }
 
+_Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_len) {
+  const unsigned char* p = (const unsigned char*)bytes;
+  // Split the bytes at `start`, the last byte of the last 3 that is not a
+  // continuation byte, or at len if there is none. If the bytes are a valid
+  // prefix, `start` is where their last code point, complete or not, begins:
+  // - An incomplete code point has at most 3 bytes, and only its first is
+  //   not a continuation byte, so `start` is its first byte.
+  // - Otherwise the bytes are well-formed. If their last code point has at
+  //   most 3 bytes, `start` is its first byte. If it has 4, its last 3 are
+  //   continuation bytes, and `start` = len.
+  // So the bytes are a valid prefix exactly when bytes[0..start) is
+  // well-formed, which leaves the DFA in ACCEPT, and the DFA steps from
+  // ACCEPT over bytes[start..len) to a state that is not an error. (Every
+  // state that is not an error has bytes that lead it back to ACCEPT.)
+  size_t start = len;
+  size_t back = (len < 3) ? len : 3;
+  for (size_t k = 1; k <= back; k++) {
+    if ((p[len - k] & 0xc0) != 0x80) {
+      start = len - k;
+      break;
+    }
+  }
+  uint32_t state = BSTS_UTF8_DFA_ACCEPT;
+  for (size_t i = start; i < len; i++) {
+    state = bsts_utf8_dfa_step(state, p[i]);
+  }
+  if (bsts_utf8_dfa_is_error(state) || !bsts_utf8_is_valid(bytes, start)) {
+    return 0;
+  }
+  // bytes[start..len) is empty, or one byte that is not a continuation byte
+  // followed by continuation bytes, so it is at most one code point: complete
+  // when the DFA is back in ACCEPT, and otherwise the incomplete one.
+  *complete_len = ((state & 31) == BSTS_UTF8_DFA_ACCEPT) ? len : start;
+  return 1;
+}
+
 // Return the UTF-8 code point width at `offset`: 1, 2, 3, 4, or -1 for an
 // invalid byte offset/lead byte. String values are assumed valid UTF-8 by the
 // typed frontend, so we don't re-validate continuation bytes here.

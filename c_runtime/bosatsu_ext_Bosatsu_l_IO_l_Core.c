@@ -64,6 +64,17 @@ typedef enum
   BSTS_HANDLE_FILE = 3
 } BSTS_Handle_Kind;
 
+// A code point is at most 4 bytes, so an incomplete one is at most 3.
+#define BSTS_CORE_UTF8_PENDING_MAX 3
+
+// The bytes of an incomplete code point at the end of what read_utf8 read.
+// The next read on the handle returns them first.
+typedef struct
+{
+  unsigned char bytes[BSTS_CORE_UTF8_PENDING_MAX];
+  unsigned char len;
+} BSTS_Core_Utf8_Pending;
+
 typedef struct
 {
   BSTS_Handle_Kind kind;
@@ -73,7 +84,13 @@ typedef struct
   int writable;
   int close_on_close;
   int closed;
+  // unused for stdin: see bsts_core_utf8_pending
+  BSTS_Core_Utf8_Pending utf8_pending;
 } BSTS_Core_Handle;
+
+// Each reference to stdin builds a new handle, but they all read fd 0, so
+// they share one pending buffer.
+static BSTS_Core_Utf8_Pending bsts_core_stdin_utf8_pending;
 
 typedef struct
 {
@@ -378,7 +395,22 @@ static BValue bsts_core_make_handle(
   h->writable = writable;
   h->close_on_close = close_on_close;
   h->closed = 0;
+  h->utf8_pending.len = 0;
   return BSTS_VALUE_FROM_PTR(h);
+}
+
+static BSTS_Core_Utf8_Pending *bsts_core_utf8_pending(BSTS_Core_Handle *handle)
+{
+  return (handle->kind == BSTS_HANDLE_STDIN)
+      ? &bsts_core_stdin_utf8_pending
+      : &handle->utf8_pending;
+}
+
+static void bsts_core_utf8_pending_set(BSTS_Core_Utf8_Pending *pending, const char *bytes, size_t len)
+{
+  // callers pass at most BSTS_CORE_UTF8_PENDING_MAX bytes
+  memcpy(pending->bytes, bytes, len);
+  pending->len = (unsigned char)len;
 }
 
 static void bsts_core_fs_request_resume(uv_fs_t *req)
@@ -452,6 +484,24 @@ static ssize_t bsts_core_uv_read(uv_file file, void *data, size_t len, const cha
   uv_fs_t req;
   int start = uv_fs_read(NULL, &req, file, &buf, 1, -1, NULL);
   return bsts_core_uv_fs_cleanup_start_result(start, &req, context);
+}
+
+// Reads bytes from a handle as bsts_core_uv_read does, except that the bytes
+// read_utf8 held back come first, so that byte reads after read_utf8 see
+// every byte. Those bytes come back alone, as a short read, so a read never
+// waits for more input while it has bytes to return.
+static ssize_t bsts_core_handle_read(BSTS_Core_Handle *handle, void *data, size_t len, const char *context)
+{
+  BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
+  if (pending->len == 0)
+  {
+    return bsts_core_uv_read(handle->file, data, len, context);
+  }
+  size_t count = (pending->len < len) ? pending->len : len;
+  memcpy(data, pending->bytes, count);
+  memmove(pending->bytes, pending->bytes + count, pending->len - count);
+  pending->len = (unsigned char)(pending->len - count);
+  return (ssize_t)count;
 }
 
 static int bsts_core_uv_write_all(uv_file file, const void *data, size_t len, const char *context)
@@ -1356,36 +1406,63 @@ static BValue bsts_core_read_utf8_effect(BValue pair)
         bsts_ioerror_invalid_argument("read_utf8 max_chars must be > 0"));
   }
 
-  char *buf = (char *)malloc((size_t)max_chars + 1);
+  // buf holds the pending bytes from the last read, then the bytes this one
+  // reads, at most max_chars at a time.
+  char *buf = (char *)malloc((size_t)max_chars + BSTS_CORE_UTF8_PENDING_MAX);
   if (!buf)
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, "allocating read buffer"));
   }
+  BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
+  size_t len = pending->len;
+  memcpy(buf, pending->bytes, len);
+  pending->len = 0;
 
-  errno = 0;
-  ssize_t read_count = bsts_core_uv_read(handle->file, buf, (size_t)max_chars, "reading utf8");
-  if (read_count == 0)
+  // We read again only while buf holds no whole code point, just the first
+  // 0 to 3 bytes of one. So each code point we return ends in a byte of the
+  // last read, which is at most max_chars bytes, and we return at most
+  // max_chars code points. Each read adds at least one byte, and 4 bytes
+  // finish a code point or are invalid, so there are at most 4 reads.
+  size_t complete_len = 0;
+  while (complete_len == 0)
   {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
-  }
-  if (read_count < 0)
-  {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "reading utf8"));
+    errno = 0;
+    ssize_t read_count = bsts_core_uv_read(handle->file, buf + len, (size_t)max_chars, "reading utf8");
+    if (read_count < 0)
+    {
+      // keep the bytes we have, so a read after the error still sees them
+      bsts_core_utf8_pending_set(pending, buf, len);
+      free(buf);
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_from_errno_default(errno, "reading utf8"));
+    }
+    if (read_count == 0)
+    {
+      free(buf);
+      if (len == 0)
+      {
+        return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
+      }
+      // The input ends inside a code point. The error consumes those bytes,
+      // as it consumes invalid bytes below, so the next read returns None.
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_invalid_utf8("decoding bytes from handle: input ends inside a code point"));
+    }
+    len += (size_t)read_count;
+    if (!bsts_utf8_is_valid_prefix(buf, len, &complete_len))
+    {
+      free(buf);
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_invalid_utf8("decoding bytes from handle"));
+    }
   }
 
-  int read_len = (int)read_count;
-  if (!bsts_utf8_is_valid(buf, (size_t)read_len))
-  {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_utf8("decoding bytes from handle"));
-  }
-
-  BValue text = bsts_string_from_utf8_bytes_copy((size_t)read_len, buf);
+  // complete_len > 0, so the rest of buf is an incomplete code point, at most
+  // BSTS_CORE_UTF8_PENDING_MAX bytes. Store it before the allocation below,
+  // so nothing touches the handle after it.
+  bsts_core_utf8_pending_set(pending, buf + complete_len, len - complete_len);
+  BValue text = bsts_string_from_utf8_bytes_copy(complete_len, buf);
   free(buf);
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(text));
 }
@@ -1453,7 +1530,7 @@ static BValue bsts_core_read_bytes_effect(BValue pair)
   }
 
   errno = 0;
-  ssize_t read_count = bsts_core_uv_read(handle->file, buf, (size_t)max_bytes, "reading bytes");
+  ssize_t read_count = bsts_core_handle_read(handle, buf, (size_t)max_bytes, "reading bytes");
   if (read_count == 0)
   {
     free(buf);
@@ -1558,7 +1635,7 @@ static BValue bsts_core_read_all_bytes_effect(BValue pair)
   while (1)
   {
     errno = 0;
-    ssize_t read_count = bsts_core_uv_read(handle->file, chunk_buf, (size_t)chunk_size, "reading bytes");
+    ssize_t read_count = bsts_core_handle_read(handle, chunk_buf, (size_t)chunk_size, "reading bytes");
     if (read_count == 0)
     {
       break;
@@ -1717,7 +1794,7 @@ static BValue bsts_core_copy_bytes_effect(BValue args4)
     }
 
     errno = 0;
-    ssize_t read_count = bsts_core_uv_read(src->file, buf, (size_t)to_read, "reading bytes");
+    ssize_t read_count = bsts_core_handle_read(src, buf, (size_t)to_read, "reading bytes");
     if (read_count == 0)
     {
       break;
