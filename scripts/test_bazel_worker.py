@@ -2311,12 +2311,14 @@ def test_scoped_worker(
                 request_fields={"requestId": 609},
             )
             named_diagnostic = str(named_failure["output"])
+            # Exposures are resolved after imports, so each release's first
+            # route is through the wrapper that exposes it.
             for expected in (
                 "conflicting visible releases for named_api: member Candidate/Names",
                 "library named_api@1.0.0:Names/One via member Candidate/Names -> "
-                "library named_api@1.0.0",
+                "library named_left@1.0.0 -> library named_api@1.0.0",
                 "library named_api@2.0.0:Names/Two via member Candidate/Names -> "
-                "library named_api@2.0.0",
+                "library named_right@1.0.0 -> library named_api@2.0.0",
             ):
                 if expected not in named_diagnostic:
                     raise AssertionError(

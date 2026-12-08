@@ -97,12 +97,12 @@ private[bosatsu] object LocalRuntime {
       toolchain <- ToolchainManifest.read(platform, mixed.toolchainManifest)
       nativeProviders <- verifyNativeProviders(platform, mixed.nativeProviders)
       coreIdentity = mixed.coreLibrary.map(_ => toolchain.core.libraryName -> toolchain.core.version)
-      verifiedContext = coreIdentity.fold(dependencyContext) { _ =>
+      verifiedContext = mixed.coreLibrary.fold(dependencyContext) { corePath =>
         dependencyContext.copy(libraries = dependencyContext.libraries :+
           LibraryInspection.DeclaredLibraryFile(
             toolchain.core.libraryName,
             toolchain.core.version,
-            mixed.coreLibrary.get,
+            corePath,
             List(s"sha256:${toolchain.core.sha256.hex}")
           ))
       }
@@ -169,8 +169,8 @@ private[bosatsu] object LocalRuntime {
         }
         name
       }.toList
-      if (names.isEmpty)
-        throw CliException.Basic(show"empty implementation bundle $file")
+      val sortedNames = NonEmptyList.fromList(names.sorted).getOrElse(
+        throw CliException.Basic(show"empty implementation bundle $file"))
       if (names.distinct.size != names.size)
         throw CliException.Basic(show"duplicate package in implementation bundle $file")
       val requirements = bundle.buildRequirements match {
@@ -184,10 +184,10 @@ private[bosatsu] object LocalRuntime {
         case PackageSignatures.ParsedBuildRequirements.Legacy(_)       => None
       }
       scoped.foreach { memberRequirements =>
-        if (memberRequirements.map(_.member).sorted != names.sorted)
+        if (memberRequirements.map(_.member).sorted != sortedNames.toList)
           throw CliException.Basic("member requirements do not match packages in scoped bundle")
       }
-      Bundle(file, bundle, NonEmptyList.fromList(names.sorted).get, scoped)
+      Bundle(file, bundle, sortedNames, scoped)
     }
     val requiredAssociations = SortedSet.from(indexed.iterator.collect {
       case bundle if bundle.scopedRequirements.nonEmpty => bundle.path
