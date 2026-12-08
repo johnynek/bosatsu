@@ -175,6 +175,14 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   "has no external declaration in that scope"
               ))
             case None =>
+              val predef = stdExternals.filter((_, packageName, _) => packageName.isPredef)
+              val predefSymbols = predef.names.iterator.flatMap { case (key, packageName, names) =>
+                names.iterator.flatMap(name => predef(key, packageName, name).map(_._2.name))
+              }.toSet
+              // allValues carries the generated names for these exact scopes,
+              // including version-qualified library implementations.
+              val generatedValueSymbols = allValues.valuesIterator.map(_._2.name).toSet
+
               final case class ResolvedNative(
                   key: ExternalKey,
                   binding: NativeBinding,
@@ -220,7 +228,18 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 left.arity == right.arity && left.tpe.sameAs(right.tpe) &&
                   sameResolvedTypes(left.resolvedTypes, right.resolvedTypes)
 
-              val conflicts = resolved.groupBy(_.ident.name).toList.sortBy(_._1).iterator
+              val occupiedSymbolConflict = resolved.iterator.flatMap { value =>
+                value.binding.cSymbol.iterator.flatMap { symbol =>
+                  if (predefSymbols.contains(symbol))
+                    Iterator.single(show"C symbol $symbol is already owned by the implicit Predef runtime")
+                  else if (generatedValueSymbols.contains(symbol))
+                    Iterator.single(show"C symbol $symbol is already owned by an emitted Bosatsu value")
+                  else Iterator.empty
+                }
+              }.nextOption()
+
+              val conflicts = occupiedSymbolConflict.orElse(
+                resolved.groupBy(_.ident.name).toList.sortBy(_._1).iterator
                 .flatMap { case (symbol, sameSymbol) =>
                   val first = sameSymbol.head
                   sameSymbol.iterator.drop(1).collectFirst {
@@ -232,6 +251,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   }
                 }
                 .nextOption()
+              )
 
               conflicts match {
                 case Some(message) => Left(Error.NativeBindingConflict(message))
@@ -256,7 +276,6 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                       ) + name
                     )
                   }
-                  val predef = stdExternals.filter((_, packageName, _) => packageName.isPredef)
 
                   Right(new ExternalResolver {
                     def names: Iterable[(K, PackageName, SortedSet[Bindable])] =

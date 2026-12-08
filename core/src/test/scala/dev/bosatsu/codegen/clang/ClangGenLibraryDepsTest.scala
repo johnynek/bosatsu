@@ -191,7 +191,9 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val v1 = Version(1, 0, 0)
     val v2 = Version(2, 0, 0)
     val first = library("shared", v1, common,
-      "package Shared/Api\nexport pick\ndef pick(i: Int) -> Int: i\n", Nil)
+      "package Shared/Api\nexport pick, native_value\n" +
+        "external def native_value(i: Int) -> Int\n" +
+        "def pick(i: Int) -> Int: i\n", Nil)
     val second = library("shared", v2, common,
       "package Shared/Api\nexport pick\ndef pick(flag: Bool) -> Int: 2 if flag else 0\n", Nil)
     def wrapper(name: String, arg: String, dep: Library): Library =
@@ -223,6 +225,18 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       val oldSymbol = gen.generatedName(first.nameVersion, common, pick).name
       val newSymbol = gen.generatedName(second.nameVersion, common, pick).name
       assertNotEquals(oldSymbol, newSymbol)
+      val nativeAlias = gen.ExternalResolver.nativeBindings(List(
+        ((first.nameVersion, common, Identifier.Name("native_value")),
+          gen.ExternalResolver.NativeBinding(
+            HashValue[Algo.Sha256]("a" * 64), "native.h", Some(oldSymbol)
+          ))
+      ))
+      assert(
+        nativeAlias.left.toOption.exists(
+          _.display.render(80).contains("emitted Bosatsu value")
+        ),
+        oldSymbol
+      )
       val rendered = gen.renderMain(rootName, Identifier.Name("main"), Code.Ident("run_main"))
         .fold(e => fail(e.display.render(80)), _.render(120))
       assert(rendered.contains(oldSymbol), oldSymbol)

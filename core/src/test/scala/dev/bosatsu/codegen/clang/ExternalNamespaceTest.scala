@@ -8,6 +8,7 @@ import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.{
   Identifier,
+  Lit,
   Matchless,
   MatchlessFromTypedExpr,
   Package,
@@ -25,6 +26,17 @@ class ExternalNamespaceTest extends munit.FunSuite {
   private def namespace(
       externalsMap: SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]]
   ): CompilationNamespace[K] =
+    namespace(
+      externalsMap,
+      SortedMap.empty[K, MatchlessFromTypedExpr.Compiled[K]],
+      Vector.empty
+    )
+
+  private def namespace(
+      externalsMap: SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]],
+      compiledValues: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
+      layers: Vector[NonEmptyList[(K, PackageName)]]
+  ): CompilationNamespace[K] =
     new CompilationNamespace[K] {
       implicit val keyOrder: Ordering[K] = Ordering.String
       val keyShow: Show[K] = Show.show(identity)
@@ -37,9 +49,9 @@ class ExternalNamespaceTest extends munit.FunSuite {
       def rootKey: K = root
 
       def topoSort: Toposort.Result[(K, PackageName)] =
-        Toposort.Success(Vector.empty)
+        Toposort.Success(layers)
       def compiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] =
-        SortedMap.empty
+        compiledValues
       def compiledWithMatchlessOptions(
           localPassOptions: Matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
@@ -234,5 +246,59 @@ class ExternalNamespaceTest extends munit.FunSuite {
       .fold(error => fail(error.display.render(80)), identity)
 
     assert(resolver("predef", PackageName.PredefName, predefName).nonEmpty)
+  }
+
+  test("explicit native aliases cannot reuse a Predef runtime symbol") {
+    val nativePackage = PackageName.parts("Native/Api")
+    val nativeName = Identifier.Name("native_value")
+    val runtimeName = Identifier.Name("not_Int")
+    val tpe = Type.Fun(Type.IntType, Type.IntType)
+    val gen = new ClangGen(namespace(SortedMap(
+      "native" -> Map(nativePackage -> List(nativeName -> tpe)),
+      "predef" -> Map(PackageName.PredefName -> List(runtimeName -> tpe))
+    )))
+    val runtimeSymbol = gen.generatedName(root, PackageName.PredefName, runtimeName).name
+    val resolved = gen.ExternalResolver.nativeBindings(List(
+      (("native", nativePackage, nativeName),
+        gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(runtimeSymbol)))
+    ))
+
+    assert(resolved.left.toOption.exists(_.display.render(80).contains("implicit Predef runtime")))
+  }
+
+  test("explicit native aliases cannot reuse a loose emitted value symbol") {
+    val nativePackage = PackageName.parts("Native/Api")
+    val nativeName = Identifier.Name("native_value")
+    val valuePackage = PackageName.parts("Demo/Values")
+    val valueName = Identifier.Name("retained")
+    val tpe = Type.Fun(Type.IntType, Type.IntType)
+    val externals = SortedMap(
+      "native_left" -> Map(nativePackage -> List(nativeName -> tpe)),
+      "native_right" -> Map(nativePackage -> List(nativeName -> tpe))
+    )
+    val compiled = SortedMap("loose" -> Map(valuePackage -> List(
+      valueName -> Matchless.Literal(Lit(1))
+    )))
+    val gen = new ClangGen(namespace(
+      externals,
+      compiled,
+      Vector(NonEmptyList.one(("loose", valuePackage)))
+    ))
+    val valueSymbol = gen.generatedName("loose", valuePackage, valueName).name
+    val sameProvider = gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(valueSymbol))
+    val sharedAliases = List(
+      (("native_left", nativePackage, nativeName), sameProvider),
+      (("native_right", nativePackage, nativeName), sameProvider)
+    )
+    val outcomes = sharedAliases.permutations.map { mappings =>
+      gen.ExternalResolver.nativeBindings(mappings).left.toOption
+        .exists(_.display.render(80).contains("emitted Bosatsu value"))
+    }.toList
+    assertEquals(outcomes, List(true, true))
+
+    val otherProvider = gen.ExternalResolver.NativeBinding(sha('b'), "native.h", Some(valueSymbol))
+    assert(gen.ExternalResolver.nativeBindings(List(
+      (("native_left", nativePackage, nativeName), otherProvider)
+    )).isLeft)
   }
 }

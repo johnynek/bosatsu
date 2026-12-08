@@ -166,6 +166,14 @@ class EmitCCommandTest extends FileCommandFixtures {
   }
 
   private def mixedManifest(root: Path, includeNativeProvider: Boolean = true): IO[Unit] = {
+    mixedManifestWithSymbol(root, "mixed_pure", includeNativeProvider)
+  }
+
+  private def mixedManifestWithSymbol(
+      root: Path,
+      cSymbol: String,
+      includeNativeProvider: Boolean
+  ): IO[Unit] = {
     val provider = "/* test provider */\n"
     val providerHash = Algo.hashBytes[Algo.Sha256](
       provider.getBytes(StandardCharsets.UTF_8)
@@ -179,7 +187,7 @@ class EmitCCommandTest extends FileCommandFixtures {
       "header" -> Json.JString("prog_impl.h"),
       "symbols" -> Json.JArray(Vector(Json.JObject(List(
         "name" -> Json.JString("pure"),
-        "c_symbol" -> Json.JString("mixed_pure")
+        "c_symbol" -> Json.JString(cSymbol)
       ))))
     ))
     val external = Json.JObject(List(
@@ -859,6 +867,70 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
+  test("mixed native aliases cannot steal Predef or retained value symbols") {
+    withRunner { (root, runner) =>
+      val predefSymbol = "___bsts_g_Bosatsu_l_Predef_l_not__Int"
+      val programValueSymbol = "___bsts_g_Demo_l_MixedProgram_l_main"
+      val testValueSymbol = "___bsts_g_Demo_l_MixedSuite_l_checks"
+      val programOutput = "alias-check/program.c"
+      val programHeader = "alias-check/program/prog_impl.h"
+      val testsOutput = "alias-check/tests.c"
+      val testsHeader = "alias-check/tests/prog_impl.h"
+
+      def checkAlias(
+          cSymbol: String,
+          output: String,
+          header: String,
+          emitRequest: () => IO[FileCommandRunner.Result]
+      ): IO[Unit] =
+        for {
+          _ <- mixedManifestWithSymbol(root, cSymbol, includeNativeProvider = true)
+          beforeC <- bytes(root, output)
+          beforeHeader <- bytes(root, header)
+          rejected <- emitRequest()
+          _ = failure(rejected)
+          _ = assert(rejected.stderr.contains("already owned by"), rejected.stderr)
+          _ = assert(rejected.stderr.contains(cSymbol), rejected.stderr)
+          afterC <- bytes(root, output)
+          afterHeader <- bytes(root, header)
+          _ = assertEquals(afterC, beforeC)
+          _ = assertEquals(afterHeader, beforeHeader)
+          _ <- mixedManifest(root)
+          recovered <- emitRequest()
+          _ = success(recovered)
+          recoveredC <- bytes(root, output)
+          recoveredHeader <- bytes(root, header)
+          _ = assertEquals(recoveredC, beforeC)
+          _ = assertEquals(recoveredHeader, beforeHeader)
+        } yield ()
+
+      for {
+        _ <- mixedGraph(root, runner)
+        program <- emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
+        )
+        _ = success(program)
+        programC <- read(root, programOutput)
+        _ = assert(programC.contains(programValueSymbol), programC)
+        _ <- emit(runner, root, "suite.pkg", testsOutput, testsHeader).map(success)
+        testsC <- read(root, testsOutput)
+        _ = assert(testsC.contains(testValueSymbol), testsC)
+        _ <- checkAlias(predefSymbol, programOutput, programHeader, () => emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
+        ))
+        _ <- checkAlias(programValueSymbol, programOutput, programHeader, () => emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
+        ))
+        _ <- checkAlias(predefSymbol, testsOutput, testsHeader, () =>
+          emit(runner, root, "suite.pkg", testsOutput, testsHeader)
+        )
+        _ <- checkAlias(testValueSymbol, testsOutput, testsHeader, () =>
+          emit(runner, root, "suite.pkg", testsOutput, testsHeader)
+        )
+      } yield ()
+    }
+  }
+
   test("mixed test emission preserves member bindings to incompatible imported releases") {
     withRunner { (root, runner) =>
       for {
@@ -1197,7 +1269,7 @@ class EmitCCommandTest extends FileCommandFixtures {
           members: List[String],
           dependencies: List[(String, String, Json)],
           imports: List[Json],
-          bindings: List[(String, String, Json, Option[String])]
+          bindings: List[(Json, String, Json, Option[String])]
       ): String = {
         val dependencyRows = dependencies.map { case (from, packageName, owner) =>
           Json.JObject(List(
@@ -1206,9 +1278,9 @@ class EmitCCommandTest extends FileCommandFixtures {
             "to" -> owner
           ))
         }
-        val bindingRows = bindings.map { case (from, packageName, owner, interfacePath) =>
+        val bindingRows = bindings.map { case (referrer, packageName, owner, interfacePath) =>
           Json.JObject(List(
-            "referrer" -> scope("member", from),
+            "referrer" -> referrer,
             "package" -> Json.JString(packageName),
             "provider" -> owner
           ) ::: interfacePath.toList.map(path => "interface_path" -> Json.JString(path)))
@@ -1243,8 +1315,9 @@ class EmitCCommandTest extends FileCommandFixtures {
           "  _ = args\n  pure(result)\nmain = Main(run)\n"
       val localCommonSource =
         "package Common/Util\nfrom Demo/A import result\n" +
+          "from Bosatsu/Prog import Prog, pure\n" +
           "export common_value, Box()\nstruct Box(value: Int)\n" +
-          "common_value = 40\nprivate_value = result\n" +
+          "common_value = 40\nprivate_value = result\n_ = pure(result)\n" +
           "checks = Assertion(private_value matches 40, \"recorded owner\")\n"
 
       def mainScope(owner: Json, importCommon: Boolean): String = scopeMap(
@@ -1255,8 +1328,9 @@ class EmitCCommandTest extends FileCommandFixtures {
         ),
         if (importCommon) List(commonImport) else Nil,
         List(
-          (mainMember, commonMember, owner, if (importCommon) Some("common.sig") else Some("local-common.sig")),
-          (mainMember, progMember, progOwner, None)
+          (scope("member", mainMember), commonMember, owner,
+            if (importCommon) Some("common.sig") else Some("local-common.sig")),
+          (scope("member", mainMember), progMember, progOwner, None)
         )
       )
 
@@ -1268,8 +1342,12 @@ class EmitCCommandTest extends FileCommandFixtures {
         ),
         Nil,
         List(
-          (localCommonMember, mainMember, scope("local-signature", mainMember), Some("a.sig")),
-          (localCommonMember, progMember, scope("local-signature", progMember), Some("a.sig"))
+          (scope("member", localCommonMember), mainMember,
+            scope("local-signature", mainMember), Some("a.sig")),
+          (scope("member", localCommonMember), progMember,
+            scope("local-signature", progMember), Some("a.sig")),
+          (scope("local-signature", mainMember), progMember,
+            scope("local-signature", progMember), Some("a.sig"))
         )
       )
 
@@ -1381,11 +1459,11 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = success(localCompiled)
         _ <- write(root, "runtime.json", mixedManifest(reverse = false))
         programForward <- emitProgram(
-          runner, root, "a.pkg", mainMember, "main-forward.c", "headers/forward/prog.h"
+          runner, root, "a.pkg", mainMember, "main-forward.c", "headers/forward/prog_impl.h"
         )
         _ = success(programForward)
         programForwardBytes <- bytes(root, "main-forward.c")
-        programForwardHeader <- bytes(root, "headers/forward/prog.h")
+        programForwardHeader <- bytes(root, "headers/forward/prog_impl.h")
         programForwardText <- read(root, "main-forward.c")
         _ = assert(programForwardText.contains("___bsts_g_Demo_l_A_l_main"), programForwardText)
         testsForward <- emit(runner, root, "local-common.pkg", "tests-forward.c")
@@ -1396,11 +1474,11 @@ class EmitCCommandTest extends FileCommandFixtures {
 
         _ <- write(root, "runtime.json", mixedManifest(reverse = true))
         programReversed <- emitProgram(
-          runner, root, "a.pkg", mainMember, "main-reversed.c", "headers/reversed/prog.h"
+          runner, root, "a.pkg", mainMember, "main-reversed.c", "headers/reversed/prog_impl.h"
         )
         _ = success(programReversed)
         programReversedBytes <- bytes(root, "main-reversed.c")
-        programReversedHeader <- bytes(root, "headers/reversed/prog.h")
+        programReversedHeader <- bytes(root, "headers/reversed/prog_impl.h")
         _ = assertEquals(programReversedBytes, programForwardBytes)
         _ = assertEquals(programReversedHeader, programForwardHeader)
         testsReversed <- emit(runner, root, "local-common.pkg", "tests-reversed.c")

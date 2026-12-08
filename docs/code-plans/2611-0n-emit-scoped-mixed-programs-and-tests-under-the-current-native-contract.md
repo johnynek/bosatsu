@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `1`
-- Completed steps: `18`
+- Pending steps: `0`
+- Completed steps: `19`
 - Total steps: `19`
 
 ## Summary
@@ -719,7 +719,7 @@ Run `ClangGenLibraryDepsTest` and the relevant existing Matchless deep-chain reg
 
 Replaced mixed tree shaking’s reachability-only raw lowering and recursive Matchless walker with scoped typed-let lookup via `TypedExpr.globals`, resolving dependencies through checked `depFor`. Added a 20,000-let regression and a bounded dependency-graph oracle covering canonical Predef and reachable versus unreachable private releases. Verified `ClangGenLibraryDepsTest`, `MatchlessRegressionTest`, and Scala.js `LocalRuntimeScopeTest` with the focused sbt command; `git diff --check` passed.
 
-19. [ ] `step_9_native_symbol_ownership` Validate native aliases against existing symbol owners
+19. [x] `step_9_native_symbol_ownership` Validate native aliases against existing symbol owners
 
 Invariant family: scoped-native-binding-identity-and-abi
 
@@ -780,3 +780,7 @@ Keep `docs/design/hermetic-bazel-rules.md` accurate about alias rejection and ca
 - Both emit selectors reject colliding pinned-provider aliases without changing previous C/header outputs, then succeed after correction on the same FileCommandRunner.
 - Direct, @params and persistent transports agree on the collision diagnostic and recover with matching successful output bytes.
 - Standard Prog names, shared verified providers and separated distinct providers still emit and execute successfully; the final Linux qualification includes the new scoped composition fixtures.
+
+#### Completion Notes
+
+Extended the existing ClangGen native resolver to reject explicit aliases owned by implicit Predef symbols or emitted generated values, while preserving provider identity and ABI checks. Added resolver tests for Predef, loose values, and version-qualified library values; CLI publication and recovery regressions for program and test emission; mixed worker transport parity coverage; and updated the design documentation. Focused core/CLI tests and assembly passed, coreJVM/test passed 175/175, CLI/coreJS/cliJSJS suites passed, and ./test_cli.sh, scripts/test_emit_c.py, ASan/UBSan, Valgrind (zero Memcheck errors), and git diff --check passed.
