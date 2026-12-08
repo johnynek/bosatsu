@@ -48,6 +48,7 @@ sealed abstract class PackageResolver[IO[_], Path] {
               // rejecting malformed sources here would change which files load.
               val source = new String(bytes.unsafeReadOnlyView, StandardCharsets.UTF_8)
               val rawHash = Algo.hash[Algo.Blake3](bytes)
+              val sourceSha256 = Algo.hash[Algo.Sha256](bytes)
               PathParseError.parseString(
                 PackageResolver.headerParserIgnoreRest,
                 path,
@@ -62,6 +63,7 @@ sealed abstract class PackageResolver[IO[_], Path] {
                     exports = exports,
                     exposes = exposes,
                     sourceHash = rawHash,
+                    sourceSha256 = sourceSha256,
                     loadParsed =
                       // On a cache miss we need the full parse; defer that
                       // heavier pure work to the compute pool.
@@ -115,6 +117,7 @@ object PackageResolver {
       exports: List[ExportedName[Unit]],
       exposes: List[List[PackageName]],
       sourceHash: HashValue[Algo.Blake3],
+      sourceSha256: HashValue[Algo.Sha256],
       loadParsed: IO[ValidatedNel[PathParseError[Path], Package.Parsed]]
   ) {
     def toSourceUnit[A](

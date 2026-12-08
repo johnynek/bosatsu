@@ -7,6 +7,7 @@ import dev.bosatsu.Identifier.{Constructor, Name}
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.rankn.{DefinedType, Type, TypeAlias}
 import dev.bosatsu.tool.{CliException, LibraryInspection, PackageBindings, ToolchainManifest}
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 
 class CompilePackagesCommandTest extends FileCommandFixtures {
@@ -112,6 +113,9 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
     s"sha256:${Algo.hashBytes[Algo.Sha256](bytes).hex}"
   )
 
+  private def sourceSha256(source: String): String =
+    Algo.hashBytes[Algo.Sha256](source.getBytes(StandardCharsets.UTF_8)).hex
+
   private def inspectSharedLibrary(
       root: Path,
       runner: FileCommandRunner
@@ -166,6 +170,12 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         _ = success(first)
         originalSig = bytes(root, "group.sig")
         originalImpl = bytes(root, "group.pkg")
+        originalBundle <- IOPlatformIO.read[proto.Packages](root.resolve("group.pkg"))
+        originalOrigins <- IO.fromTry(ProtoConverter.sourceOriginsFromProto(originalBundle))
+        _ = assertEquals(
+          originalOrigins.iterator.map { case (name, digest) => name.asString -> digest.hex }.toList,
+          List("Base" -> sourceSha256(base), "Local" -> sourceSha256(local))
+        )
         packs <- IOPlatformIO.readPackages(List(root.resolve("group.pkg")))
         _ = assertEquals(packs.map(_.name.asString), List("Base", "Local"))
         selected = Package.testEntry(packs.head).toOption.flatten.map(_.bindable.sourceCodeRepr)
@@ -182,6 +192,13 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         _ = success(edited)
         _ = assertEquals(bytes(root, "group.sig"), originalSig)
         _ = assertNotEquals(bytes(root, "group.pkg"), originalImpl)
+        editedBundle <- IOPlatformIO.read[proto.Packages](root.resolve("group.pkg"))
+        editedOrigins <- IO.fromTry(ProtoConverter.sourceOriginsFromProto(editedBundle))
+        _ = assertEquals(
+          editedOrigins.iterator.map { case (name, digest) => name.asString -> digest.hex }.toList,
+          List("Base" -> sourceSha256(base.replace("private suite", "edited suite")),
+            "Local" -> sourceSha256(local))
+        )
         _ <- IO.blocking(Files.delete(root.resolve("group.pkg")))
         dependent <- compile(runner, root, "client", List("Client"), List("group"))
         _ = success(dependent)
@@ -229,6 +246,11 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         result <- runner.run(root, scopedArgs("scoped"))
         _ = success(result)
         bundle <- IOPlatformIO.read[proto.Packages](root.resolve("scoped.pkg"))
+        origins <- IO.fromTry(ProtoConverter.sourceOriginsFromProto(bundle))
+        _ = assertEquals(
+          origins.iterator.map { case (name, digest) => name.asString -> digest.hex }.toList,
+          List("Client" -> sourceSha256(client), "Provider" -> sourceSha256(provider))
+        )
         metadata = bundle.buildRequirements.get
         _ = assertEquals(metadata.scopedVersion, 1)
         _ = assertEquals(metadata.interfaces, Seq.empty)

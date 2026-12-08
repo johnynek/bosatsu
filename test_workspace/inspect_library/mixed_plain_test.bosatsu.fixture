@@ -1,0 +1,6 @@
+package Mixed/PlainTest
+from Bosatsu/Predef import add as operator +
+from Mixed/Left import left_answer
+from Mixed/Right import right_answer
+def both_releases_are_visible(value): value matches 42
+checks = Assertion(both_releases_are_visible(left_answer + right_answer), "both pinned releases")

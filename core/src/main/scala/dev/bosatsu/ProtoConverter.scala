@@ -6,6 +6,7 @@ import cats.data.{NonEmptyList, ReaderT}
 import cats.parse.{Parser => P}
 //import cats.effect.IO
 import dev.bosatsu.graph.{Memoize, Toposort}
+import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.rankn.{ConstructorParam, DefinedType, Type, TypeAlias, TypeEnv}
 import dev.bosatsu.tool.{CliException, PackageBindings}
 import scala.util.{Failure, Success, Try}
@@ -2041,6 +2042,50 @@ object ProtoConverter {
       .map { packs =>
         proto.Packages(packs)
       }
+
+  /** Encode one exact source origin for every package, in package order. */
+  def sourceOriginsToProto(
+      packageNames: List[PackageName],
+      origins: SortedMap[PackageName, HashValue[Algo.Sha256]]
+  ): Try[List[proto.SourceOrigin]] = Try {
+    val members = packageNames.toSet
+    if (members.size != packageNames.size)
+      throw CliException.Basic("duplicate package member while writing source origins")
+    if (members != origins.keySet)
+      throw CliException.Basic("source origins do not match implementation package members")
+    packageNames.sorted.map { name =>
+      proto.SourceOrigin(packageName = name.asString, sha256 = origins(name).hex)
+    }
+  }
+
+  /** Read optional source origins while checking their syntax and membership.
+    * Historical bundles without these records remain valid and return empty.
+    */
+  def sourceOriginsFromProto(
+      bundle: proto.Packages
+  ): Try[SortedMap[PackageName, HashValue[Algo.Sha256]]] = Try {
+    val members = bundle.packages.iterator.map { pack =>
+      val rawName = pname(pack)
+      PackageName.parse(rawName).getOrElse(
+        throw CliException.Basic(s"invalid package name '$rawName' in source-origin bundle")
+      )
+    }.toSet
+    val seen = mutable.HashSet.empty[PackageName]
+    val origins = bundle.sourceOrigins.iterator.map { origin =>
+      val name = PackageName.parse(origin.packageName).getOrElse(
+        throw CliException.Basic(s"invalid source-origin package name '${origin.packageName}'")
+      )
+      if (!seen.add(name))
+        throw CliException.Basic(s"duplicate source origin for ${name.asString}")
+      if (!members(name))
+        throw CliException.Basic(s"source origin names nonmember package ${name.asString}")
+      val digest = Algo.parseHashHex(Algo.sha256Algo).parseAll(origin.sha256).getOrElse(
+        throw CliException.Basic(s"invalid SHA-256 source origin for ${name.asString}")
+      )
+      name -> digest
+    }.toList
+    SortedMap.from(origins)
+  }
 
   private def tryParse[A](p: P[A], str: String): Try[A] =
     p.parseAll(str) match {

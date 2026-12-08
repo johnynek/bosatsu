@@ -53,12 +53,49 @@ along with the public and private child packages. `Parser` also contains an
 unexported `private_helper` value used to check that implementation edits change
 artifact metadata without changing its exported signature bytes.
 
+The `mixed_*.bosatsu.fixture` files contain loose Bosatsu source for
+`scripts/test_emit_c.py` to compile against the pinned `shared` releases. The
+`.fixture` suffix keeps these scoped inputs out of the ordinary all-source
+`bosatsuj test` scan, which has no dependency manifest for them. One compiled
+group contains members bound to both incompatible `Shared/Api` interfaces, a
+`Bosatsu/Prog` root, and private `Test` and `ProgTest` packages. The harness
+emits and links the program and test suite separately, then checks that the
+program observes both pinned implementations. These sources do not add another
+serialized library or graph format; their imported artifacts and signature
+projections are declared in the temporary runtime manifest built by the
+harness.
+
+The `native_api-v1.0.0` and `native_api-v2.0.0` fixtures declare the same
+`Native/Api::native_value(Int) -> Int` external under two releases. The
+`mixed_native_*.bosatsu.fixture` callers bind each member to one release; both the
+program and private `ProgTest` exercise those bindings. Their native providers
+cover one implementation shared by both releases, distinct implementations
+with separate C names, and rejection when distinct implementations are
+assigned the same C name. `native-provider-pins.json` pins the exact provider C
+bytes; the harness verifies each pin before creating the runtime manifest and
+uses the generated `native_api.h` to compile each provider.
+
+`mixed-scope-context.json` pins a nested private graph: `parent` directly
+selects `shared` 1.0.0 and `helper`, while `helper` privately selects
+`shared` 2.0.0. Both implementations import `Shared/Api`, so the graph checks
+that each library keeps the provider selected by its own authenticated direct
+edges. `embedded-v1.0.0.bosatsu_lib` includes an embedded Predef implementation
+and checks that mixed composition still uses the compiler's single Predef.
+The fixture builder also writes `helper-v1.0.0.bosatsu_lib`,
+`parent-v1.0.0.bosatsu_lib`, and the mixed context pin file.
+
 Regenerate the serialized artifacts and both pin files from the typed fixture
 builder with:
 
 ```sh
 sbt "coreJVM/Test/runMain dev.bosatsu.library.LibraryInspectionFixtures --write"
 ```
+
+If a provider C fixture changes, recompute its pin with
+`sha256sum test_workspace/inspect_library/mixed_native_*.c` and update the
+corresponding `sha256` value in `native-provider-pins.json`. Do not derive the
+expected pin from the file while running the test: the harness compares the
+checked-in pin with the file bytes before using it.
 
 The candidate-jar worker acceptance suite also checks the real released
 `core_alpha` 9.0.1 artifact. Prepare a local offline input directory before

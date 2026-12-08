@@ -93,6 +93,7 @@ class CompilerApiScopedTest extends munit.FunSuite with ParTest {
       source.exports,
       source.exposes,
       CompileCache.sourceExprHash(source),
+      Algo.hashBytes[Algo.Sha256](Array.emptyByteArray),
       Validated.validNel[PathParseError[Path], Package.Parsed](source)
     )
 
@@ -121,7 +122,8 @@ class CompilerApiScopedTest extends munit.FunSuite with ParTest {
     LibraryInspection.ImportedInputs(
       None,
       PackageBindings.indexFromPackages(Nil, identities = Nil),
-      SortedMap.empty[LibraryIdentity, proto.Interfaces]
+      SortedMap.empty[LibraryIdentity, proto.Interfaces],
+      SortedMap.empty(using libraryIdentityOrdering)
     )
 
   private def sourceBinding(

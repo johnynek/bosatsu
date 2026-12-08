@@ -148,6 +148,31 @@ private[bosatsu] object ToolchainManifest {
     }
   }
 
+  private[bosatsu] def verifySources[F[_], P](
+      platform: PlatformIO[F, P],
+      manifest: ToolchainManifest,
+      paths: List[P]
+  ): F[List[(P, PackageName, HashValue[Algo.Sha256])]] = {
+    import platform.moduleIOMonad
+    paths.traverse { path =>
+      readBytes(platform, path, "core source").flatMap { bytes =>
+        decodeSource(platform, path, bytes, manifest).map { packageName =>
+          (path, packageName, Algo.hash[Algo.Sha256](bytes))
+        }
+      }
+    }.flatMap { verified =>
+      val duplicates = verified.groupMapReduce(_._2)(_ => 1)(_ + _)
+        .collect { case (name, count) if count > 1 => name }
+        .toList
+        .sorted
+      if (duplicates.nonEmpty)
+        moduleIOMonad.raiseError(CliException.Basic(
+          show"duplicate core source providers: ${duplicates.map(_.asString).mkString(", ")}"
+        ))
+      else moduleIOMonad.pure(verified)
+    }
+  }
+
   private def sameVersionIdentity(left: Version, right: Version): Boolean =
     left.major == right.major &&
       left.minor == right.minor &&
@@ -281,6 +306,23 @@ private[bosatsu] object ToolchainManifest {
     for {
       compilerBytes <- readBytes(platform, compilerJar, "compiler jar")
       _ <- checkSha256(platform, compilerJar, "compiler jar", compilerBytes, manifest.compiler.sha256)
+      _ <- verifyCore(platform, manifest, core)
+      _ <- runtimeArchive.traverse_(path => verifyRuntime(platform, manifest, path, advertisedRuntimeHash))
+    } yield ()
+  }
+
+  /** Verify caller-selected core/runtime components without requiring the
+    * running compiler jar to be named by the local runtime manifest.
+    */
+  private[bosatsu] def verifySelections[F[_], P](
+      platform: PlatformIO[F, P],
+      manifest: ToolchainManifest,
+      core: CoreSelection[P],
+      runtimeArchive: Option[P],
+      advertisedRuntimeHash: String
+  ): F[Unit] = {
+    import platform.moduleIOMonad
+    for {
       _ <- verifyCore(platform, manifest, core)
       _ <- runtimeArchive.traverse_(path => verifyRuntime(platform, manifest, path, advertisedRuntimeHash))
     } yield ()

@@ -4,6 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.Eq
 import cats.data.{Ior, NonEmptyList}
 import dev.bosatsu.IorMethods.IorExtension
+import dev.bosatsu.hashing.Algo
 import dev.bosatsu.library.{LibraryIdentity, Name as LibraryName, Version}
 import dev.bosatsu.rankn.{
   ConstructorFn,
@@ -681,6 +682,45 @@ bar = 1
       val packList = packMap.toList.sortBy(_._1).map(_._2)
       law(packList, ser, deser)
     }
+  }
+
+  test("package bundle source origins are optional, ordered, and checked") {
+    val first = compilePackage("package Proto/OriginA\nexport value\nvalue = 1\n")
+    val second = compilePackage("package Proto/OriginB\nexport value\nvalue = 2\n")
+    val packageWires = List(first, second).traverse(ProtoConverter.packageToProto).get
+    val buildRequirements = proto.BuildRequirements(scopedVersion = 1)
+    val originA = proto.SourceOrigin("Proto/OriginA", "a" * 64)
+    val origins = ProtoConverter.sourceOriginsToProto(
+      List(second.name, first.name),
+      SortedMap(
+        first.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0a)),
+        second.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0b))
+      )
+    ).get
+    val bundle = proto.Packages(
+      packages = packageWires,
+      buildRequirements = Some(buildRequirements),
+      sourceOrigins = origins
+    )
+    val decodedBundle = proto.Packages.parseFrom(bundle.toByteArray)
+    assertEquals(decodedBundle.packages, packageWires)
+    assertEquals(decodedBundle.buildRequirements, Some(buildRequirements))
+    assertEquals(decodedBundle.sourceOrigins.map(_.packageName), List("Proto/OriginA", "Proto/OriginB"))
+    assertEquals(ProtoConverter.sourceOriginsFromProto(decodedBundle).get, SortedMap(
+      first.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0a)),
+      second.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0b))
+    ))
+    assertEquals(ProtoConverter.sourceOriginsFromProto(bundle.clearSourceOrigins).get.toList, Nil)
+
+    def reject(records: List[proto.SourceOrigin], message: String): Unit = {
+      val result = ProtoConverter.sourceOriginsFromProto(bundle.withSourceOrigins(records))
+      assert(result.failed.get.getMessage.contains(message), result.toString)
+    }
+    reject(List(originA, originA), "duplicate source origin")
+    reject(List(originA.copy(sha256 = "A" * 64)), "invalid SHA-256")
+    reject(List(originA.copy(packageName = "not a package")), "invalid source-origin package name")
+    reject(List(originA, proto.SourceOrigin("Proto/Absent", "c" * 64)),
+      "nonmember package Proto/Absent")
   }
 
   test("interface proto preserves exported type aliases") {

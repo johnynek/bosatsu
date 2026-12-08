@@ -47,7 +47,8 @@ private[bosatsu] object LibraryInspection {
   final case class ImportedInputs[Path](
       graph: Option[VerifiedLibraryGraph[Path]],
       publicIndex: PublicIndex,
-      signatureBundles: SortedMap[LibraryIdentity, proto.Interfaces]
+      signatureBundles: SortedMap[LibraryIdentity, proto.Interfaces],
+      decodedLibraries: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]]
   )
 
   private final case class RawLibraryFile(
@@ -238,9 +239,23 @@ private[bosatsu] object LibraryInspection {
       graph: VerifiedLibraryGraph[Path],
       decoded: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
       pathText: Path => String
+  ): Either[String, PublicIndex] =
+    publicIndex(graph, decoded, graph.identities, pathText)
+
+  /** Project the authenticated graph for one set of caller-visible roots.
+    * Several scope maps can share the authenticated union while exposing
+    * different library closures to their members.
+    */
+  private[bosatsu] def publicIndex[Path](
+      graph: VerifiedLibraryGraph[Path],
+      decoded: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
+      visibleIdentities: List[LibraryIdentity],
+      pathText: Path => String
   ): Either[String, PublicIndex] = {
+    val visible = visibleIdentities.toSet
     val ownersByPackage = decoded.iterator.flatMap { case (id, library) =>
-      library.publicPackageNames.iterator.map(_ -> id)
+      if (visible(id)) library.publicPackageNames.iterator.map(_ -> id)
+      else Iterator.empty
     }.toList.groupMap(_._1)(_._2)
 
     def oneLibrary(identity: LibraryIdentity): Either[String, List[PublicPackage]] =
@@ -293,8 +308,8 @@ private[bosatsu] object LibraryInspection {
         }
       }
 
-    graph.identities.traverse(oneLibrary).map { entries =>
-      PackageBindings.indexFromPackages(entries.flatten, graph.identities)
+    visibleIdentities.distinct.sorted.traverse(oneLibrary).map { entries =>
+      PackageBindings.indexFromPackages(entries.flatten, visibleIdentities)
     }
   }
 
@@ -440,17 +455,32 @@ private[bosatsu] object LibraryInspection {
       scopeMap: PackageBindings.ScopeMap[Path],
       dependencyContext: DependencyContext[Path],
       toolchain: ToolchainManifest
+  )(using CanPromise[F]): F[ImportedInputs[Path]] =
+    loadImportedInputs(platform, List(scopeMap), Nil, dependencyContext, toolchain)
+
+  /** Authenticate the union of imported roots for several loose bundles in a
+    * single graph operation. Additional roots are used for an explicitly
+    * selected core artifact, even when no package member directly imports it.
+    */
+  def loadImportedInputs[F[_], Path](
+      platform: PlatformIO[F, Path],
+      scopeMaps: List[PackageBindings.ScopeMap[Path]],
+      additionalRoots: List[LibraryIdentity],
+      dependencyContext: DependencyContext[Path],
+      toolchain: ToolchainManifest
   )(using CanPromise[F]): F[ImportedInputs[Path]] = {
     import platform.{moduleIOMonad, pathOrdering, showPath}
 
-    val importedScopes = scopeMap.imports.valuesIterator.toList
-    NonEmptyList.fromList(importedScopes.map(_.identity)) match {
+    val importedScopes = scopeMaps.flatMap(_.imports.valuesIterator.toList)
+    val rootIdentities = (importedScopes.map(_.identity) ::: additionalRoots).distinct.sorted
+    NonEmptyList.fromList(rootIdentities) match {
       case None =>
         val empty = PackageBindings.indexFromPackages(Nil, Nil)
         moduleIOMonad.pure(ImportedInputs(
           None,
           empty,
-          SortedMap.empty[LibraryIdentity, proto.Interfaces]
+          SortedMap.empty[LibraryIdentity, proto.Interfaces],
+          SortedMap.empty[LibraryIdentity, DecodedLibrary[Algo.Blake3]]
         ))
       case Some(roots) =>
         for {
@@ -487,7 +517,8 @@ private[bosatsu] object LibraryInspection {
         } yield ImportedInputs(
           Some(graph),
           publicIndex,
-          SortedMap.from(signatureBundles)
+          SortedMap.from(signatureBundles),
+          decoded
         )
     }
   }

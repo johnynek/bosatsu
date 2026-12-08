@@ -5,6 +5,11 @@ import cats.{Order, Show}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{Identifier, Kind, Package, PackageMap, PackageName, PackageSignatures, PlatformIO, ProtoConverter, Referant}
+import dev.bosatsu.graph.Toposort
+import dev.bosatsu.hashing.{Algo, HashValue}
+import dev.bosatsu.library.{DecodedLibrary, LibraryIdentity, libraryIdentityOrdering}
+import dev.bosatsu.library.VerifiedLibraryGraph
+import dev.bosatsu.tool.PackageBindings.{PackageOwner, Scope}
 import scala.collection.immutable.{SortedMap, SortedSet}
 import scala.collection.mutable
 import scala.util.Try
@@ -15,16 +20,67 @@ import scala.util.Try
 private[bosatsu] final class LocalRuntime[P] private (
     val packages: PackageMap.Compiled,
     val members: SortedMap[P, NonEmptyList[PackageName]],
-    bindings: SortedMap[PackageName, SortedSet[Identifier.Bindable]]
+    bindings: SortedMap[PackageName, SortedSet[Identifier.Bindable]],
+    val mixed: Option[LocalRuntime.CheckedMixed[P]]
 ) {
   def hasBinding(pack: PackageName, name: Identifier.Bindable): Boolean =
     pack.isPredef || bindings.get(pack).exists(_.contains(name))
 }
 
 private[bosatsu] object LocalRuntime {
+  final case class VerifiedNativeProvider[P](
+      implementation: P,
+      identity: HashValue[Algo.Sha256],
+      header: String,
+      symbols: SortedMap[Identifier.Bindable, Option[String]]
+  )
+
+  final case class CheckedMixed[P](
+      localImplementations: SortedMap[PackageName, Package.Compiled],
+      memberContexts: SortedMap[PackageName, List[PackageBindings.CheckedBinding[P]]],
+      scopeMaps: SortedMap[P, PackageBindings.CheckedScopeMap[P]],
+      graph: Option[VerifiedLibraryGraph[P]],
+      decodedLibraries: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
+      sourceOrigins: SortedMap[PackageName, HashValue[Algo.Sha256]],
+      externals: SortedMap[PackageOwner, SortedSet[Identifier.Bindable]],
+      nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
+      declaredInputs: SortedSet[P]
+  )
+
+  private final case class Bundle[P](
+      path: P,
+      wireBundle: proto.Packages,
+      members: NonEmptyList[PackageName],
+      scopedRequirements: Option[List[PackageSignatures.MemberRequirements]]
+  )
+
   def load[F[_], P](platform: PlatformIO[F, P], manifest: LocalRuntimeManifest[P]): F[LocalRuntime[P]] = {
     import platform.{moduleIOMonad, showPath}
     given Order[P] = Order.fromOrdering(using platform.pathOrdering)
+    manifest.mixed match {
+      case Some(mixed) => loadMixed(platform, manifest, mixed)
+      case None =>
+        for {
+          bundles <- manifest.packages.traverse { path =>
+            platform.readPackageBundle(path)
+              .map(path -> _)
+              .adaptError { case err =>
+                CliException.Basic(show"cannot read implementation bundle $path: ${err.getMessage}")
+              }
+          }
+          scope <- platform.canPromiseF.compute(decode(bundles, manifest.externals)).flatMap(moduleIOMonad.fromTry)
+        } yield scope
+    }
+  }
+
+  private def loadMixed[F[_], P: Order](
+      platform: PlatformIO[F, P],
+      manifest: LocalRuntimeManifest[P],
+      mixed: LocalRuntimeManifest.Mixed[P]
+  ): F[LocalRuntime[P]] = {
+    import platform.{moduleIOMonad, pathOrdering}
+    import platform.canPromiseF
+    given cats.Show[P] = platform.showPath
     for {
       bundles <- manifest.packages.traverse { path =>
         platform.readPackageBundle(path)
@@ -33,8 +89,501 @@ private[bosatsu] object LocalRuntime {
             CliException.Basic(show"cannot read implementation bundle $path: ${err.getMessage}")
           }
       }
-      scope <- platform.canPromiseF.compute(decode(bundles, manifest.externals)).flatMap(moduleIOMonad.fromTry)
-    } yield scope
+      indexed <- moduleIOMonad.fromTry(Try(indexBundles(
+        bundles.toList,
+        SortedSet.from(mixed.scopeMaps.keysIterator)(using pathOrdering)
+      )))
+      dependencyContext <- LibraryInspection.readDependencyContext(platform, mixed.dependencyContext)
+      toolchain <- ToolchainManifest.read(platform, mixed.toolchainManifest)
+      nativeProviders <- verifyNativeProviders(platform, mixed.nativeProviders)
+      coreIdentity = mixed.coreLibrary.map(_ => toolchain.core.libraryName -> toolchain.core.version)
+      verifiedContext = mixed.coreLibrary.fold(dependencyContext) { corePath =>
+        dependencyContext.copy(libraries = dependencyContext.libraries :+
+          LibraryInspection.DeclaredLibraryFile(
+            toolchain.core.libraryName,
+            toolchain.core.version,
+            corePath,
+            List(s"sha256:${toolchain.core.sha256.hex}")
+          ))
+      }
+      scopeMaps <- mixed.scopeMaps.toList.traverse { case (bundlePath, input) =>
+        PackageBindings.read(platform, input.scopeMap, input.directInterfaces)
+          .map(bundlePath -> _)
+      }.map(SortedMap.from(_)(using pathOrdering))
+      sourceOrigins <- readMatchedSources(platform, mixed, toolchain, indexed)
+      _ <- ToolchainManifest.verifySelections(
+        platform,
+        toolchain,
+        mixed.coreLibrary.fold[ToolchainManifest.CoreSelection[P]](
+          ToolchainManifest.CoreSelection.None
+        )(ToolchainManifest.CoreSelection.Binary(_)),
+        mixed.runtimeArchive,
+        mixed.advertisedRuntimeHash.getOrElse("")
+      )
+      _ <- moduleIOMonad.fromEither(Either.cond(
+        mixed.matchedSources.isEmpty || sourceOrigins.size == mixed.matchedSources.size,
+        (),
+        CliException.Basic("matched core source selection did not produce all source origins")
+      ))
+      extraRoots = coreIdentity.toList
+      imported <- LibraryInspection.loadImportedInputs(
+        platform,
+        scopeMaps.valuesIterator.toList,
+        extraRoots,
+        verifiedContext,
+        toolchain
+      )
+      localSignatures <- readLocalSignatures(platform, mixed, scopeMaps)
+      result <- canPromiseF.compute(decodeMixed(
+        indexed,
+        mixed,
+        scopeMaps,
+        imported,
+        localSignatures,
+        sourceOrigins,
+        nativeProviders,
+        verifiedContext.libraries.map(_.path) ::: mixed.coreLibrary.toList :::
+          mixed.runtimeArchive.toList ::: mixed.matchedSources.map(_.source),
+        mixed.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
+          List(mixed.dependencyContext, mixed.toolchainManifest),
+        platform.showPath.show(_)
+      )).flatMap(moduleIOMonad.fromTry)
+    } yield result
+  }
+
+  private def indexBundles[P: Show: Order](
+      bundles: List[(P, proto.Packages)],
+      scopedAssociations: SortedSet[P]
+  ): List[Bundle[P]] = {
+    given Ordering[P] = Order[P].toOrdering
+    val owners = mutable.Map.empty[PackageName, P]
+    val indexed = bundles.map { case (file, bundle) =>
+      val names = bundle.packages.iterator.map { pack =>
+        val raw = ProtoConverter.pname(pack)
+        val name = PackageName.parse(raw).getOrElse(
+          throw CliException.Basic(show"invalid package name '$raw' in implementation bundle $file"))
+        if (name.isPredef)
+          throw CliException.Basic(show"$file contains Bosatsu/Predef, supplied by the compiler")
+        owners.put(name, file).foreach { previous =>
+          throw CliException.Basic(show"duplicate implementation of $name in $previous and $file")
+        }
+        name
+      }.toList
+      val sortedNames = NonEmptyList.fromList(names.sorted).getOrElse(
+        throw CliException.Basic(show"empty implementation bundle $file"))
+      if (names.distinct.size != names.size)
+        throw CliException.Basic(show"duplicate package in implementation bundle $file")
+      val requirements = bundle.buildRequirements match {
+        case Some(raw) => PackageSignatures.parseBuildRequirements(raw).recover { case err =>
+          throw CliException.Basic(show"invalid build requirements in $file: ${err.getMessage}")
+        }.get
+        case None => PackageSignatures.ParsedBuildRequirements.Legacy(Nil)
+      }
+      val scoped = requirements match {
+        case PackageSignatures.ParsedBuildRequirements.Scoped(members) => Some(members)
+        case PackageSignatures.ParsedBuildRequirements.Legacy(_)       => None
+      }
+      scoped.foreach { memberRequirements =>
+        if (memberRequirements.map(_.member).sorted != sortedNames.toList)
+          throw CliException.Basic("member requirements do not match packages in scoped bundle")
+      }
+      Bundle(file, bundle, sortedNames, scoped)
+    }
+    val requiredAssociations = SortedSet.from(indexed.iterator.collect {
+      case bundle if bundle.scopedRequirements.nonEmpty => bundle.path
+    })
+    val missing = requiredAssociations.diff(scopedAssociations).toList.sorted
+    val excess = scopedAssociations.diff(requiredAssociations).toList.sorted
+    if (missing.nonEmpty)
+      throw CliException.Basic(
+        show"missing scope-map association for context-bearing bundle ${missing.head}"
+      )
+    if (excess.nonEmpty)
+      throw CliException.Basic(
+        show"scope-map association refers to bundle without scoped requirements ${excess.head}"
+      )
+    indexed
+  }
+
+  private def readLocalSignatures[F[_], P](
+      platform: PlatformIO[F, P],
+      manifest: LocalRuntimeManifest.Mixed[P],
+      checkedMaps: SortedMap[P, PackageBindings.ScopeMap[P]]
+  ): F[SortedMap[P, proto.Interfaces]] = {
+    import platform.{moduleIOMonad, pathOrdering, showPath}
+    val localPaths = SortedSet.from(manifest.scopeMaps.iterator.flatMap { case (bundle, input) =>
+      val libraryPaths = SortedSet.from(
+        checkedMaps(bundle).imports.valuesIterator.map(_.signature.path)
+      )(using pathOrdering)
+      input.directInterfaces.iterator.filterNot(libraryPaths)
+    })(using pathOrdering)
+    localPaths.toList.traverse { path =>
+      platform.readInterfaceBundle(path).adaptError { case error =>
+        CliException.Basic(show"cannot read direct interface $path: ${error.getMessage}")
+      }.map(path -> _)
+    }.map(SortedMap.from(_)(using pathOrdering))
+  }
+
+  private def readMatchedSources[F[_], P: Order: Show](
+      platform: PlatformIO[F, P],
+      manifest: LocalRuntimeManifest.Mixed[P],
+      toolchain: ToolchainManifest,
+      bundles: List[Bundle[P]]
+  ): F[SortedMap[PackageName, HashValue[Algo.Sha256]]] = {
+    import platform.{moduleIOMonad, pathOrdering}
+    val associations = manifest.matchedSources.map { source =>
+      val bundle = bundles.find(value => Order[P].eqv(value.path, source.bundle))
+      bundle match {
+        case None => Left(CliException.Basic(s"matched source names missing bundle ${source.bundle}"))
+        case Some(value) if !value.members.toList.contains(source.packageName) =>
+          Left(CliException.Basic(
+            s"matched source package ${source.packageName.asString} is not a member of ${source.bundle}"
+          ))
+        case Some(_) => Right(source)
+      }
+    }.sequence
+
+    moduleIOMonad.fromEither(associations).flatMap { selected =>
+      ToolchainManifest.verifySources(platform, toolchain, selected.map(_.source)).flatMap { verified =>
+        val hashesByPath = SortedMap.from(verified.map { case (path, name, hash) =>
+          path -> (name -> hash)
+        })(using pathOrdering)
+        val origins = selected.traverse { source =>
+          val (sourcePackage, sourceHash) = hashesByPath.getOrElse(source.source,
+            throw CliException.Basic(s"missing verified source bytes for ${source.source}"))
+          if (sourcePackage != source.packageName)
+            Left(CliException.Basic(
+              s"matched source ${source.source} declares ${sourcePackage.asString}, " +
+                s"expected ${source.packageName.asString}"
+            ))
+          else {
+            val bundle = bundles.find(value => Order[P].eqv(value.path, source.bundle)).get
+            ProtoConverter.sourceOriginsFromProto(bundle.wireBundle).toEither.leftMap { error =>
+              CliException.Basic(show"invalid source origins in ${source.bundle}: ${error.getMessage}")
+            }.flatMap { recorded =>
+              recorded.get(source.packageName).toRight(CliException.Basic(
+                s"missing source origin for ${source.packageName.asString} in ${source.bundle}"
+              )).flatMap { origin =>
+                Either.cond(origin.hex == sourceHash.hex, source.packageName -> sourceHash,
+                  CliException.Basic(
+                    s"source origin mismatch for ${source.packageName.asString} in ${source.bundle}"
+                  ))
+              }
+            }
+          }
+        }
+        moduleIOMonad.fromEither(origins.map(SortedMap.from(_)))
+      }
+    }
+  }
+
+  private def decodeMixed[P: Show: Order](
+      bundles: List[Bundle[P]],
+      manifest: LocalRuntimeManifest.Mixed[P],
+      rawScopeMaps: SortedMap[P, PackageBindings.ScopeMap[P]],
+      imported: LibraryInspection.ImportedInputs[P],
+      localSignatures: SortedMap[P, proto.Interfaces],
+      origins: SortedMap[PackageName, HashValue[Algo.Sha256]],
+      nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
+      declaredLibraryPaths: List[P],
+      otherDeclaredInputs: List[P],
+      pathText: P => String
+  ): Try[LocalRuntime[P]] = Try {
+    given Ordering[P] = Order[P].toOrdering
+    given Ordering[LibraryIdentity] = libraryIdentityOrdering
+
+    val members = SortedMap.from(bundles.map(bundle => bundle.path -> bundle.members))
+    val bundleByMember = bundles.iterator.flatMap(bundle =>
+      bundle.members.toList.map(_ -> bundle.path)
+    ).toMap
+    val packageWires = bundles.iterator.flatMap(_.wireBundle.packages.iterator).map { wire =>
+      val name = PackageName.parse(ProtoConverter.pname(wire)).get
+      name -> wire
+    }.toMap
+
+    val checkedMaps = mutable.TreeMap.empty[P, PackageBindings.CheckedScopeMap[P]]
+
+    def visibleIndex(scope: PackageBindings.ScopeMap[P]): PackageBindings.PublicIndex =
+      (imported.graph, scope.imports.keysIterator.toList) match {
+        case (None, Nil) => PackageBindings.indexFromPackages(Nil, Nil)
+        case (Some(graph), roots) =>
+          val visible = mutable.Set.empty[LibraryIdentity]
+          val pending = mutable.ArrayDeque.from(roots)
+          while (pending.nonEmpty) {
+            val identity = pending.removeHead()
+            if (visible.add(identity))
+              graph.dependencyEdges(identity).foreach(edge => pending.append(edge.targetIdentity))
+          }
+          LibraryInspection.publicIndex(graph, imported.decodedLibraries, visible.toList.sorted, pathText).fold(
+            error => throw CliException.Basic(error),
+            identity
+          )
+        case (None, roots) =>
+          throw CliException.Basic(show"missing authenticated graph for imported scopes ${roots.mkString(", ")}")
+      }
+
+    bundles.filter(_.scopedRequirements.nonEmpty).foreach { bundle =>
+      val scope = rawScopeMaps.getOrElse(bundle.path,
+        throw CliException.Basic(show"missing checked scope map for ${bundle.path}"))
+      val association = manifest.scopeMaps(bundle.path)
+      val importedPaths = SortedSet.from(
+        scope.imports.valuesIterator.map(_.signature.path)
+      )
+      val localBundles = SortedSet.from(association.directInterfaces).toList
+        .filterNot(importedPaths)
+        .map(path => PackageSignatures.Input(path, None) -> localSignatures.getOrElse(path,
+          throw CliException.Basic(show"missing direct interface bundle $path")))
+      val localInterfaces = PackageSignatures.localInterfaces(localBundles).get
+
+      val memberExposures = bundle.scopedRequirements.get.map { requirement =>
+        val imports = wireImportNames(packageWires(requirement.member), requirement.member).toSet
+        val exposed = requirement.bindings.iterator.collect {
+          case binding
+              if binding.referrer == Scope.Member(requirement.member) &&
+                !imports(binding.packageName) => binding.packageName
+        }.toList.distinct.sorted
+        requirement.member -> Some(exposed)
+      }.toMap
+      val index = visibleIndex(scope)
+      val checked = PackageBindings.validateDeclaredBindingsAgainstInspection(
+        scope,
+        index,
+        memberExposures,
+        localInterfaces
+      ).fold(error => throw CliException.Basic(show"invalid scope map for ${bundle.path}: $error"), identity)
+      checkedMaps.update(bundle.path, checked)
+    }
+
+    val dependencies = bundles.iterator.map { bundle =>
+      val localDependencies = bundle.scopedRequirements match {
+        case None =>
+          bundle.wireBundle.packages.iterator.flatMap { wire =>
+            val member = PackageName.parse(ProtoConverter.pname(wire)).get
+            wireImportNames(wire, member).flatMap(bundleByMember.get)
+          }
+        case Some(_) =>
+          checkedMaps(bundle.path).bindings.valuesIterator.flatMap { binding =>
+            binding.owner.scope match {
+              case Scope.Local(name) => bundleByMember.get(name)
+              case Scope.Member(name) => bundleByMember.get(name)
+              case Scope.Library(_) | Scope.Predef => None
+            }
+          }
+      }
+      bundle.path -> SortedSet.from(localDependencies
+        .filterNot(path => Order[P].eqv(path, bundle.path))).toList
+    }.toMap
+    val sortedBundles = Toposort.sort(bundles.map(_.path))(path => dependencies.getOrElse(path, Nil))
+    val order = sortedBundles.toSuccess.getOrElse {
+        throw CliException.Basic(
+          s"circular local implementation dependencies: ${sortedBundles.loopNodes.map(pathText).mkString(", ")}"
+        )
+      }.iterator.flatMap(_.toList).toList
+
+    val local = mutable.TreeMap.empty[PackageName, Package.Compiled]
+    val contexts = mutable.TreeMap.empty[PackageName, List[PackageBindings.CheckedBinding[P]]]
+
+    order.foreach { bundlePath =>
+      val bundle = bundles.find(value => Order[P].eqv(value.path, bundlePath)).get
+      bundle.scopedRequirements match {
+        case None =>
+          ProtoConverter.validateStandalonePackageBundles(List(bundle.wireBundle)).get
+          val interfaces = local.valuesIterator.map(Package.interfaceOf).toList
+          val decoded = ProtoConverter.packagesFromProto(Nil, bundle.wireBundle.packages, interfaces)
+            .recover { case error =>
+              throw CliException.Basic(show"invalid local implementation graph in $bundlePath: ${error.getMessage}")
+            }.get._2
+          if (decoded.size != bundle.members.size)
+            throw CliException.Basic(show"incomplete implementation bundle $bundlePath")
+          decoded.foreach(pack => local.update(pack.name, pack))
+
+        case Some(_) =>
+          val checked = checkedMaps(bundlePath)
+          val ownerInterfaces = mutable.Map.empty[PackageOwner, Package.Interface]
+          checked.bindings.valuesIterator.map(_.owner).toList.distinct.foreach { owner =>
+            owner.scope match {
+              case Scope.Library(identity) =>
+                val iface = imported.decodedLibraries.get(identity).flatMap(_.interfaces.find(_.name == owner.packageName))
+                  .getOrElse(throw CliException.Basic(
+                    show"missing authenticated interface for ${identity._1.name} ${identity._2.render}:${owner.packageName}"
+                  ))
+                ownerInterfaces.update(owner, iface)
+              case Scope.Local(name) =>
+                val provider = local.getOrElse(name,
+                  throw CliException.Basic(show"missing loose implementation for local signature ${name.asString}"))
+                if (provider.name != owner.packageName)
+                  throw CliException.Basic(show"local signature ${name.asString} has no unique loose provider")
+                ownerInterfaces.update(owner, Package.interfaceOf(provider))
+              case Scope.Member(_) | Scope.Predef => ()
+            }
+          }
+          val decoded = ProtoConverter.packagesFromProtoScoped(
+            bundle.wireBundle,
+            checked,
+            ownerInterfaces.toMap
+          ).recover { case error =>
+            throw CliException.Basic(show"invalid scoped implementation bundle $bundlePath: ${error.getMessage}")
+          }.get
+          decoded.foreach { member =>
+            local.update(member.pack.name, member.pack)
+            contexts.update(member.pack.name, member.context)
+          }
+
+          val allSignatureBundles = {
+            val importedBundles = checked.scopeMap.imports.valuesIterator.toList.map { importedScope =>
+              val signature = imported.signatureBundles.getOrElse(
+                importedScope.identity,
+                throw CliException.Basic(show"missing authenticated signature for ${importedScope.identity._1.name} ${importedScope.identity._2.render}")
+              )
+              PackageSignatures.Input(importedScope.signature.path, importedScope.signature.label) -> signature
+            }
+            val localBundles = SortedSet.from(manifest.scopeMaps(bundlePath).directInterfaces)
+              .toList
+              .filterNot(path => checked.scopeMap.imports.valuesIterator.exists(
+                importedScope => Order[P].eqv(importedScope.signature.path, path)
+              ))
+              .map(path => PackageSignatures.Input(path, None) -> localSignatures(path))
+            val all = importedBundles ::: localBundles
+            val paths = SortedSet.from(all.map(_._1.path))(using Order[P].toOrdering)
+            val declared = SortedSet.from(manifest.scopeMaps(bundlePath).directInterfaces)(using Order[P].toOrdering)
+            val samePaths = paths.size == declared.size && paths.iterator.zip(declared.iterator).forall {
+              case (left, right) => Order[P].eqv(left, right)
+            }
+            if (!samePaths)
+              throw CliException.Basic(show"loaded interface files do not match scope map for $bundlePath")
+            all
+          }
+          val sourceRequirements = decoded.map { member =>
+            PackageSignatures.SourceRequirements(
+              member.pack.name,
+              member.pack.imports.map(_.pack.name),
+              Package.interfaceOf(member.pack).exposedDepPackages
+            )
+          }
+          val resolution = PackageSignatures.planScoped(
+            allSignatureBundles,
+            sourceRequirements,
+            checked,
+            builtinPredef = true
+          ).get
+          val sourceInterfaces = decoded.map(member => Package.interfaceOf(member.pack))
+          decoded.foreach { member =>
+            val selected = resolution.members(member.pack.name)
+            val bound = resolution.bindMember(member.pack.name, sourceInterfaces, builtinPredef = true).get
+            selected.interfaces.zip(bound).foreach { case (selectedInterface, interface) =>
+              val actual = (selectedInterface.owner.scope match {
+                case Scope.Local(name) => local.get(name).map(Package.interfaceOf)
+                case Scope.Library(identity) => imported.decodedLibraries.get(identity)
+                  .flatMap(_.interfaces.find(_.name == selectedInterface.owner.packageName))
+                case _ => None
+              }).getOrElse(interface)
+              val expectedDigest = PackageSignatures.interfaceDigest(actual).get.blake3
+              val declaredDigest = PackageSignatures.interfaceDigest(interface).get.blake3
+              if (expectedDigest != declaredDigest)
+                throw CliException.Basic(
+                  show"declared interface for ${selectedInterface.owner.packageName.asString} " +
+                    s"does not match its selected implementation in ${bundlePath}"
+                )
+            }
+          }
+      }
+    }
+
+    val allPackages = PackageMap.fromIterable(PackageMap.predefCompiled :: local.valuesIterator.toList)
+    checkRequirements(
+      NonEmptyList.fromList(bundles.map(bundle => bundle.path -> bundle.wireBundle)).get,
+      members,
+      allPackages
+    )
+    val legacyImplementations = bundles.filter(_.scopedRequirements.isEmpty)
+      .flatMap(bundle => bundle.members.toList.flatMap(local.get))
+    checkImports(allPackages, legacyImplementations)
+
+    manifest.externals.foreach { case (owner, symbols) =>
+      val pack = (owner.scope match {
+        case Scope.Member(name) if name == owner.packageName => local.get(name)
+        case Scope.Local(name) if name == owner.packageName => local.get(name)
+        case Scope.Library(identity) => imported.decodedLibraries.get(identity)
+          .flatMap(_.implementations.toMap.get(owner.packageName))
+        case Scope.Predef if owner.packageName.isPredef => Some(PackageMap.predefCompiled)
+        case _ => None
+      }).getOrElse(throw CliException.Basic(
+        show"native bindings refer to missing scoped package ${owner.scope.show}:${owner.packageName}"
+      ))
+      val declarations = pack.externalDefs.toSet
+      symbols.foreach { symbol =>
+        if (!declarations(symbol))
+          throw CliException.Basic(
+            show"native binding ${owner.scope.show}:${owner.packageName}::${symbol.sourceCodeRepr} has no external declaration"
+          )
+      }
+    }
+
+    val declared = SortedSet.from(
+      bundles.map(_.path) ::: declaredLibraryPaths ::: otherDeclaredInputs :::
+        manifest.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
+        nativeProviders.valuesIterator.map(_.implementation).toList :::
+        checkedMaps.valuesIterator.flatMap(_.scopeMap.imports.valuesIterator.map(_.exposuresPath)).toList
+    )
+    val checkedMixed = CheckedMixed(
+      SortedMap.from(local),
+      SortedMap.from(contexts),
+      SortedMap.from(checkedMaps),
+      imported.graph,
+      imported.decodedLibraries,
+      origins,
+      manifest.externals,
+      nativeProviders,
+      declared
+    )
+    new LocalRuntime(
+      allPackages,
+      members,
+      SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]],
+      Some(checkedMixed)
+    )
+  }
+
+  private def wireImportNames(wire: proto.Package, member: PackageName): List[PackageName] =
+    wire.imports.iterator.map { imported =>
+      val raw = wire.strings.lift(imported.packageName - 1).getOrElse(
+        throw CliException.Basic(s"invalid import package name in ${member.asString}"))
+      PackageName.parse(raw).getOrElse(
+        throw CliException.Basic(s"invalid import package name '$raw' in ${member.asString}"))
+    }.toList
+
+  /** Resolve every declared implementation pin against the exact bytes the
+    * emitter will consume. A symbol or header declaration is not a provider.
+    */
+  private[bosatsu] def verifyNativeProviders[F[_], P](
+      platform: PlatformIO[F, P],
+      providers: SortedMap[PackageOwner, LocalRuntimeManifest.NativeProvider[P]]
+  ): F[SortedMap[PackageOwner, VerifiedNativeProvider[P]]] = {
+    import platform.{moduleIOMonad, pathOrdering, showPath}
+    val paths = SortedSet.from(providers.valuesIterator.map(_.implementation))(using pathOrdering)
+    paths.toList.traverse { path =>
+      platform.readBytes(path).adaptError { case err =>
+        CliException.Basic(show"cannot read native implementation $path: ${err.getMessage}")
+      }.map(bytes => path -> Algo.hash[Algo.Sha256](bytes))
+    }.flatMap { hashes =>
+      val actualByPath = SortedMap.from(hashes)(using pathOrdering)
+      providers.toList.traverse { case (owner, provider) =>
+        val actual = actualByPath(provider.implementation)
+        if (actual.hex == provider.sha256.hex)
+          moduleIOMonad.pure(owner -> VerifiedNativeProvider(
+            provider.implementation,
+            actual,
+            provider.header,
+            provider.symbols
+          ))
+        else
+          moduleIOMonad.raiseError[(PackageOwner, VerifiedNativeProvider[P])](CliException.Basic(
+            show"native implementation SHA-256 mismatch for ${provider.implementation} " +
+              s"used by ${owner.scope}:${owner.packageName}: expected ${provider.sha256.hex}, " +
+              s"found ${actual.hex}"
+          ))
+      }.map(values => SortedMap.from(values)(using PackageBindings.packageOwnerOrdering))
+    }
   }
 
   private def decode[P: Show: Order](
@@ -84,13 +633,19 @@ private[bosatsu] object LocalRuntime {
           throw CliException.Basic(show"native binding $name::${symbol.sourceCodeRepr} has no external declaration")
       }
     }
-    new LocalRuntime(packages, members, bindings)
+    new LocalRuntime(packages, members, bindings, None)
   }
 
   // Legacy packages also retain the caller's imported names and value types.
   // Imported type definitions can already be rebound to the implementation by
   // the codec. Check their original export names and owners here.
-  private def checkImports(packages: PackageMap.Compiled): Unit = {
+  private def checkImports(packages: PackageMap.Compiled): Unit =
+    checkImports(packages, packages.toMap.valuesIterator.toList)
+
+  private def checkImports(
+      packages: PackageMap.Compiled,
+      implementations: Iterable[Package.Compiled]
+  ): Unit = {
     def matches(a: Referant[Kind.Arg], b: Referant[Kind.Arg]): Boolean =
       (a, b) match {
         case (Referant.Value(x), Referant.Value(y)) => x.sameAs(y)
@@ -102,15 +657,16 @@ private[bosatsu] object LocalRuntime {
       }
 
     val exports = packages.toMap.map { case (pn, pack) => pn -> pack.exports.groupMap(_.name)(_.tag) }
-    packages.toMap.valuesIterator.foreach { pack =>
+    implementations.foreach { pack =>
       pack.imports.foreach { imp =>
         val provider = imp.pack.name
-        val names = exports(provider)
-        imp.items.toList.foreach { item =>
-          val current = names.getOrElse(item.originalName, Nil)
-          if (!item.tag.forall(expected => current.exists(matches(expected, _))))
-            throw CliException.Basic(
-              show"stale import in ${pack.name}: $provider::${item.originalName.sourceCodeRepr} no longer exports the required declaration")
+        exports.get(provider).foreach { names =>
+          imp.items.toList.foreach { item =>
+            val current = names.getOrElse(item.originalName, Nil)
+            if (!item.tag.forall(expected => current.exists(matches(expected, _))))
+              throw CliException.Basic(
+                show"stale import in ${pack.name}: $provider::${item.originalName.sourceCodeRepr} no longer exports the required declaration")
+          }
         }
       }
     }

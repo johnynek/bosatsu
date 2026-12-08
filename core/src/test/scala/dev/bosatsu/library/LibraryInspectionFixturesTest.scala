@@ -2,7 +2,7 @@ package dev.bosatsu.library
 
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.Chain
-import dev.bosatsu.{Bytes, MemoryMain}
+import dev.bosatsu.{Bytes, MemoryMain, ProtoConverter}
 import dev.bosatsu.hashing.Algo
 import org.scalacheck.{Gen, Prop}
 
@@ -71,6 +71,36 @@ class LibraryInspectionFixturesTest extends munit.ScalaCheckSuite {
     }
     assertEquals(Algo.hashBytes[Algo.Sha256](byIdentity(("parser", Version(1, 0, 0)))._3).hex,
       byIdentity(("parser", Version(1, 0, 0)))._4.last.stripPrefix("sha256:"))
+  }
+
+  test("mixed scope fixtures retain direct private edges and embedded Predef") {
+    val byIdentity = fixtures.map { case (file, lib, bytes, pins) =>
+      ((lib.name, Library.getVersion(lib).get), (file, lib, bytes, pins))
+    }.toMap
+    val parent = byIdentity(("parent", Version(1, 0, 0)))._2
+    val helper = byIdentity(("helper", Version(1, 0, 0)))._2
+    val embedded = byIdentity(("embedded", Version(1, 0, 0)))._2
+
+    def identities(dependencies: Iterable[proto.LibDependency]): List[(String, Version)] =
+      dependencies.iterator.map(dep => dep.name -> Library.getVersion(dep).get).toList
+
+    assertEquals(
+      identities(parent.privateDependencies),
+      List("shared" -> Version(1, 0, 0), "helper" -> Version(1, 0, 0))
+    )
+    assertEquals(
+      identities(helper.privateDependencies),
+      List("shared" -> Version(2, 0, 0))
+    )
+    assert(embedded.internalPackages.exists(pack => ProtoConverter.pname(pack) == "Bosatsu/Predef"))
+
+    val context = dev.bosatsu.tool.LibraryInspection
+      .readDependencyContext(
+        platform,
+        path("test_workspace/inspect_library/mixed-scope-context.json")
+      ).runA(fixtureState).toOption.get
+    assertEquals(context.libraries.size, 6)
+    assertEquals(context.libraries.count(_.name.name == "shared"), 2)
   }
 
   property("each serialized artifact authenticates with its recorded pins") {
