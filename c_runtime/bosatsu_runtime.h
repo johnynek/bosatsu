@@ -112,7 +112,9 @@ BSTS_String_View bsts_string_view_ref(const BValue* str);
 const char* bsts_string_utf8_bytes_ref(const BValue* str);
 // Mutable bytes for owned, non-tiny, non-sliced strings; aborts otherwise.
 char* bsts_string_utf8_bytes_mut(BValue str);
-int bsts_utf8_code_point_bytes(const char* utf8data, int offset, int len);
+// Whether bytes[0..len) is well-formed UTF-8 (Unicode Table 3-7): no overlong
+// forms, surrogates, code points above U+10FFFF, or cut-off code points.
+_Bool bsts_utf8_is_valid(const char* bytes, size_t len);
 
 // How many bytes is the codepoint at this offset, 1, 2, 3, 4, or -1 on error
 // (&String, int) -> int

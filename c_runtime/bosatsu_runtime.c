@@ -1,5 +1,6 @@
 #include "bosatsu_runtime.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
+#include "bosatsu_utf8_internal.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -789,55 +790,55 @@ int bsts_string_cmp(BValue left, BValue right) {
   return (llen < rlen) ? -1 : ((llen > rlen) ? 1 : 0);
 }
 
-int bsts_utf8_code_point_bytes(const char* utf8data, int offset, int len) {
-    if (utf8data == NULL || offset < 0 || offset >= len) {
-        // Invalid input
-        return -1;
+// Whether the 32 bytes at p are all ASCII. memcpy loads the words, so p needs
+// no alignment.
+static inline _Bool bsts_utf8_ascii32(const unsigned char* p) {
+  uint64_t w0, w1, w2, w3;
+  memcpy(&w0, p, 8);
+  memcpy(&w1, p + 8, 8);
+  memcpy(&w2, p + 16, 8);
+  memcpy(&w3, p + 24, 8);
+  return ((w0 | w1 | w2 | w3) & 0x8080808080808080ULL) == 0;
+}
+
+_Bool bsts_utf8_is_valid(const char* bytes, size_t len) {
+  const unsigned char* p = (const unsigned char*)bytes;
+  uint32_t state = BSTS_UTF8_DFA_ACCEPT;
+  size_t i = 0;
+  // Each step waits for the one before it, so we split a 32-byte block in two
+  // runs the CPU can overlap: `first` from `state` over bytes 0..17, and
+  // `second` from SYNC over bytes 14..31. If `first` ends without an error,
+  // bytes 0..17 hold no error, and so no 4 continuation bytes in a row: one of
+  // bytes 14..17 starts a code point, and every code point before it ends by
+  // byte 16, inside `first`. `second` skips the continuation bytes before that
+  // code point and from it on steps as a single run would, so it ends in the
+  // state a single run over the block ends in, or in an error if that run
+  // reaches one at or after that code point. An error before it is in `first`.
+  // Errors persist, so each run needs one check per block. An error in
+  // `second` would also persist into `state`; checking it here stops early.
+  while (len - i >= 32) {
+    if ((state & 31) == BSTS_UTF8_DFA_ACCEPT && bsts_utf8_ascii32(p + i)) {
+      // ASCII bytes step ACCEPT to ACCEPT
+      i += 32;
+      continue;
     }
-
-    // cast to an unsigned char for the math below
-    const unsigned char *s = (const unsigned char*)(utf8data + offset);
-    unsigned char c = s[0];
-    int remaining = len - offset;
-    int bytes = -1;
-
-    if (c <= 0x7F) {
-        // 1-byte sequence (ASCII)
-        bytes = 1;
-    } else if ((c & 0xE0) == 0xC0) {
-        // 2-byte sequence
-        if (remaining < 2 || (s[1] & 0xC0) != 0x80) {
-            // Invalid continuation byte
-            bytes = -1;
-        }
-        else {
-          bytes = 2;
-        }
-    } else if ((c & 0xF0) == 0xE0) {
-        // 3-byte sequence
-        if (remaining < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
-            // Invalid continuation bytes
-            bytes = -1;
-        }
-        else {
-          bytes = 3;
-        }
-    } else if ((c & 0xF8) == 0xF0) {
-        // 4-byte sequence
-        if (remaining < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
-            // Invalid continuation bytes
-            bytes = -1;
-        }
-        else {
-          bytes = 4;
-        }
-    } else {
-        // Invalid UTF-8 leading byte
-        bytes = -1;
+    uint32_t first = state;
+    uint32_t second = BSTS_UTF8_DFA_SYNC;
+    for (int k = 0; k < 18; k++) {
+      first = bsts_utf8_dfa_step(first, p[i + k]);
+      second = bsts_utf8_dfa_step(second, p[i + 14 + k]);
     }
-
-    // Return the code point value
-    return bytes;
+    if (bsts_utf8_dfa_is_error(first) || bsts_utf8_dfa_is_error(second)) {
+      return 0;
+    }
+    state = second;
+    i += 32;
+  }
+  for (; i < len; i++) {
+    state = bsts_utf8_dfa_step(state, p[i]);
+  }
+  // every error state differs from ACCEPT
+  return (state & 31) == BSTS_UTF8_DFA_ACCEPT;
 }
 
 // Return the UTF-8 code point width at `offset`: 1, 2, 3, 4, or -1 for an

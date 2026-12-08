@@ -86,11 +86,11 @@ bosatsu_generated.h: typegen.py
 bosatsu_decls_generated.h: typegen.py
 	python3 typegen.py headers > bosatsu_decls_generated.h
 
-bosatsu_runtime.o: bosatsu_runtime.h bosatsu_runtime.c bosatsu_decls_generated.h bosatsu_generated.h
+bosatsu_runtime.o: bosatsu_runtime.h bosatsu_runtime.c bosatsu_utf8_internal.h bosatsu_decls_generated.h bosatsu_generated.h
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_runtime.c
 
 # this has test code for the runtime and selected predef/prog/io externs
-test_exe: test.c bosatsu_runtime.o bosatsu_ext_Bosatsu_l_Predef.o bosatsu_ext_Bosatsu_l_Collection_l_Array.o bosatsu_ext_Bosatsu_l_Num_l_Float64.o bosatsu_ext_Bosatsu_l_Num_l_Int64.o bosatsu_ext_Bosatsu_l_Prog.o bosatsu_ext_Bosatsu_l_IO_l_Core.o bosatsu_ext_Bosatsu_l_IO_l_Bytes.o
+test_exe: test.c bosatsu_utf8_internal.h bosatsu_runtime.o bosatsu_ext_Bosatsu_l_Predef.o bosatsu_ext_Bosatsu_l_Collection_l_Array.o bosatsu_ext_Bosatsu_l_Num_l_Float64.o bosatsu_ext_Bosatsu_l_Num_l_Int64.o bosatsu_ext_Bosatsu_l_Prog.o bosatsu_ext_Bosatsu_l_IO_l_Core.o bosatsu_ext_Bosatsu_l_IO_l_Bytes.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -o test_exe test.c bosatsu_runtime.o bosatsu_ext_Bosatsu_l_Predef.o bosatsu_ext_Bosatsu_l_Collection_l_Array.o bosatsu_ext_Bosatsu_l_Num_l_Float64.o bosatsu_ext_Bosatsu_l_Num_l_Int64.o bosatsu_ext_Bosatsu_l_Prog.o bosatsu_ext_Bosatsu_l_IO_l_Core.o bosatsu_ext_Bosatsu_l_IO_l_Bytes.o $(LDFLAGS) $(ALL_LIBS)
 
 test_out: test_exe

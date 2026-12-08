@@ -9,6 +9,7 @@
 #include "bosatsu_ext_Bosatsu_l_IO_l_Bytes.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_internal.h"
+#include "bosatsu_utf8_internal.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -3978,6 +3979,13 @@ void test_io_core_libuv_effects() {
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_invalid_utf8_file_test_fn)),
       13,
       "IO/Core read_utf8 should map invalid bytes to InvalidUtf8");
+  // "a" then the surrogate U+D800, which has the shape of a 3-byte code point
+  static const uint8_t surrogate_utf8_payload[] = {0x61, 0xed, 0xa0, 0x80};
+  io_core_write_fixture(io_core_file_invalid_utf8_path, surrogate_utf8_payload, sizeof(surrogate_utf8_payload));
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_invalid_utf8_file_test_fn)),
+      13,
+      "IO/Core read_utf8 should map an encoded surrogate to InvalidUtf8");
   assert_prog_error_variant(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_read_from_write_only_test_fn)),
       14,
@@ -4224,11 +4232,258 @@ void test_prog_runner_loop() {
       "Prog main uncaught raise returns exit code 1 through libuv loop");
 }
 
+// The UTF-8 automaton of Unicode Table 3-7, written out to check the shift-DFA
+// in bosatsu_utf8_internal.h. T37_SYNC is T37_ACCEPT, except that it steps to
+// itself on a continuation byte.
+enum {
+  T37_ACCEPT,
+  // this many continuation bytes still to read, each in 80..bf
+  T37_CONT1,
+  T37_CONT2,
+  T37_CONT3,
+  // the byte after this lead byte has a narrower range
+  T37_AFTER_E0,
+  T37_AFTER_ED,
+  T37_AFTER_F0,
+  T37_AFTER_F4,
+  T37_ERROR,
+  T37_SYNC,
+  T37_STATES
+};
+
+static int t37_step(int state, unsigned char b) {
+  _Bool cont = b >= 0x80 && b <= 0xbf;
+  switch (state) {
+    case T37_SYNC:
+      return cont ? T37_SYNC : t37_step(T37_ACCEPT, b);
+    case T37_ACCEPT:
+      if (b <= 0x7f) return T37_ACCEPT;
+      if (b >= 0xc2 && b <= 0xdf) return T37_CONT1;
+      if (b == 0xe0) return T37_AFTER_E0;
+      if (b == 0xed) return T37_AFTER_ED;
+      if (b >= 0xe1 && b <= 0xef) return T37_CONT2;
+      if (b == 0xf0) return T37_AFTER_F0;
+      if (b >= 0xf1 && b <= 0xf3) return T37_CONT3;
+      if (b == 0xf4) return T37_AFTER_F4;
+      return T37_ERROR;
+    case T37_CONT1:
+      return cont ? T37_ACCEPT : T37_ERROR;
+    case T37_CONT2:
+      return cont ? T37_CONT1 : T37_ERROR;
+    case T37_CONT3:
+      return cont ? T37_CONT2 : T37_ERROR;
+    case T37_AFTER_E0:
+      return (b >= 0xa0 && b <= 0xbf) ? T37_CONT1 : T37_ERROR;
+    case T37_AFTER_ED:
+      return (b >= 0x80 && b <= 0x9f) ? T37_CONT1 : T37_ERROR;
+    case T37_AFTER_F0:
+      return (b >= 0x90 && b <= 0xbf) ? T37_CONT2 : T37_ERROR;
+    case T37_AFTER_F4:
+      return (b >= 0x80 && b <= 0x8f) ? T37_CONT2 : T37_ERROR;
+    default:
+      return T37_ERROR;
+  }
+}
+
+static _Bool t37_valid(const unsigned char* bytes, size_t len) {
+  int state = T37_ACCEPT;
+  for (size_t i = 0; i < len; i++) {
+    state = t37_step(state, bytes[i]);
+  }
+  return state == T37_ACCEPT;
+}
+
+// Walk every pair of a shift-DFA state and a Table 3-7 state that one byte
+// string leads to, from (ACCEPT, T37_ACCEPT) and from (SYNC, T37_SYNC). Each
+// pair must agree on whether it is ACCEPT, SYNC, or an error. Every byte
+// string leads to some pair walked, so from those two starts the automata
+// agree on every byte string. This covers all 256 bytes from every state the
+// validator can reach, error states included.
+static void test_utf8_dfa_matches_table_3_7(void) {
+  _Bool seen[32][T37_STATES];
+  memset(seen, 0, sizeof(seen));
+  uint32_t todo_dfa[32 * T37_STATES];
+  int todo_t37[32 * T37_STATES];
+  int todo = 0;
+  todo_dfa[todo] = BSTS_UTF8_DFA_ACCEPT;
+  todo_t37[todo++] = T37_ACCEPT;
+  seen[BSTS_UTF8_DFA_ACCEPT][T37_ACCEPT] = 1;
+  todo_dfa[todo] = BSTS_UTF8_DFA_SYNC;
+  todo_t37[todo++] = T37_SYNC;
+  seen[BSTS_UTF8_DFA_SYNC][T37_SYNC] = 1;
+  int pairs = 0;
+  while (todo > 0) {
+    todo--;
+    uint32_t dfa = todo_dfa[todo];
+    int t37 = todo_t37[todo];
+    pairs++;
+    assert((dfa == BSTS_UTF8_DFA_ACCEPT) == (t37 == T37_ACCEPT), "utf8 dfa: ACCEPT must be Table 3-7's accept state");
+    assert((dfa == BSTS_UTF8_DFA_SYNC) == (t37 == T37_SYNC), "utf8 dfa: SYNC must skip exactly the continuation bytes");
+    assert(bsts_utf8_dfa_is_error(dfa) == (t37 == T37_ERROR), "utf8 dfa: errors must be Table 3-7's errors");
+    for (int b = 0; b < 256; b++) {
+      uint32_t next_dfa = bsts_utf8_dfa_step(dfa, (unsigned char)b) & 31;
+      int next_t37 = t37_step(t37, (unsigned char)b);
+      if (!seen[next_dfa][next_t37]) {
+        seen[next_dfa][next_t37] = 1;
+        todo_dfa[todo] = next_dfa;
+        todo_t37[todo++] = next_t37;
+      }
+    }
+  }
+  // the 12 live states and at least one error state
+  assert(pairs >= 13, "utf8 dfa: the walk should reach every live state");
+}
+
+typedef struct {
+  const char* bytes;
+  size_t len;
+  _Bool valid;
+} Utf8Case;
+
+static const Utf8Case utf8_cases[] = {
+  {"", 0, 1},
+  {"\x00", 1, 1},
+  {"\x7f", 1, 1},
+  {"\xc2\x80", 2, 1},             // U+0080
+  {"\xdf\xbf", 2, 1},             // U+07FF
+  {"\xe0\xa0\x80", 3, 1},         // U+0800
+  {"\xe1\x80\x80", 3, 1},         // U+1000
+  {"\xed\x9f\xbf", 3, 1},         // U+D7FF
+  {"\xee\x80\x80", 3, 1},         // U+E000
+  {"\xef\xbf\xbf", 3, 1},         // U+FFFF
+  {"\xf0\x90\x80\x80", 4, 1},     // U+10000
+  {"\xf1\x80\x80\x80", 4, 1},     // U+40000
+  {"\xf4\x8f\xbf\xbf", 4, 1},     // U+10FFFF
+  {"\x80", 1, 0},                 // continuation byte with no lead byte
+  {"\xbf", 1, 0},
+  {"\xc0\x80", 2, 0},             // overlong U+0000
+  {"\xc1\xbf", 2, 0},             // overlong U+007F
+  {"\xe0\x9f\xbf", 3, 0},         // overlong U+07FF
+  {"\xed\xa0\x80", 3, 0},         // surrogate U+D800
+  {"\xed\xbf\xbf", 3, 0},         // surrogate U+DFFF
+  {"\xf0\x8f\xbf\xbf", 4, 0},     // overlong U+FFFF
+  {"\xf4\x90\x80\x80", 4, 0},     // U+110000
+  {"\xf5\x80\x80\x80", 4, 0},
+  {"\xfe", 1, 0},
+  {"\xff", 1, 0},
+  {"\xc2", 1, 0},                 // cut off
+  {"\xe1\x80", 2, 0},
+  {"\xf1\x80\x80", 3, 0},
+  {"\xc2\x41", 2, 0},             // ASCII where a continuation byte belongs
+  {"\xe1\x41\x80", 3, 0},
+  {"\xf1\x80\x41\x80", 4, 0},
+  {"\xc2\x80\x80", 3, 0},         // one continuation byte too many
+  {"\xf0\x90\x80\x80\x80", 5, 0},
+};
+
+// the code points "a", U+00E9, U+4E2D, and U+1F642: one of each width
+static const char* const utf8_filler[] = {"a", "\xc3\xa9", "\xe4\xb8\xad", "\xf0\x9f\x99\x82"};
+
+static size_t utf8_append_filler(unsigned char* out, size_t code_points, _Bool ascii_only) {
+  size_t len = 0;
+  for (size_t i = 0; i < code_points; i++) {
+    const char* cp = utf8_filler[ascii_only ? 0 : i % 4];
+    size_t cp_len = strlen(cp);
+    memcpy(out + len, cp, cp_len);
+    len += cp_len;
+  }
+  return len;
+}
+
+static uint64_t utf8_test_rng = 0x9e3779b97f4a7c15ULL;
+
+static uint64_t utf8_test_next(void) {
+  utf8_test_rng ^= utf8_test_rng << 13;
+  utf8_test_rng ^= utf8_test_rng >> 7;
+  utf8_test_rng ^= utf8_test_rng << 17;
+  return utf8_test_rng;
+}
+
+static void test_utf8_is_valid(void) {
+  test_utf8_dfa_matches_table_3_7();
+
+  size_t case_count = sizeof(utf8_cases) / sizeof(utf8_cases[0]);
+  for (size_t c = 0; c < case_count; c++) {
+    const Utf8Case* uc = &utf8_cases[c];
+    assert(t37_valid((const unsigned char*)uc->bytes, uc->len) == uc->valid, "utf8 case: Table 3-7 automaton");
+    assert(bsts_utf8_is_valid(uc->bytes, uc->len) == uc->valid, "utf8 case: bsts_utf8_is_valid");
+  }
+
+  // Put each case after 0..71 code points and before 0 or 37, so that it
+  // lands at every offset of a 32-byte block, and in the ASCII fast path, the
+  // two runs, their overlap, and the tail. Filler of mixed widths starts the
+  // case in every state a block can start in.
+  unsigned char buf[512];
+  for (size_t c = 0; c < case_count; c++) {
+    const Utf8Case* uc = &utf8_cases[c];
+    for (int ascii_only = 0; ascii_only <= 1; ascii_only++) {
+      for (size_t prefix = 0; prefix < 72; prefix++) {
+        for (size_t suffix = 0; suffix <= 37; suffix += 37) {
+          size_t len = utf8_append_filler(buf, prefix, ascii_only);
+          memcpy(buf + len, uc->bytes, uc->len);
+          len += uc->len;
+          len += utf8_append_filler(buf + len, suffix, ascii_only);
+          if (bsts_utf8_is_valid((const char*)buf, len) != uc->valid) {
+            printf("utf8 case %zu after %zu code points (ascii_only=%d), before %zu\n", c, prefix, ascii_only, suffix);
+            assert(0, "utf8 case inside filler: bsts_utf8_is_valid");
+          }
+        }
+      }
+    }
+  }
+
+  // A lead byte, at least one whole block of ASCII, then the continuation
+  // bytes the lead byte asks for. The ASCII is an error inside a code point,
+  // so the fast path must not skip it there.
+  static const char* const leads[] = {"\xc2", "\xe1\x80", "\xf1\x80\x80"};
+  for (size_t l = 0; l < sizeof(leads) / sizeof(leads[0]); l++) {
+    size_t lead_len = strlen(leads[l]);
+    for (size_t at = 0; at < 64; at++) {
+      memset(buf, 'a', sizeof(buf));
+      memcpy(buf + at, leads[l], lead_len);
+      size_t len = at + lead_len + 64;
+      buf[len++] = 0x80;
+      assert(!bsts_utf8_is_valid((const char*)buf, len + 5), "utf8: ASCII inside a code point is an error");
+    }
+  }
+
+  // Code points of random widths, with a few random bytes overwritten, then
+  // compared with the Table 3-7 automaton. The seed is fixed so a failure
+  // reproduces.
+  for (int iter = 0; iter < 20000; iter++) {
+    size_t target = (size_t)(utf8_test_next() % 300);
+    size_t len = 0;
+    while (len < target) {
+      uint64_t r = utf8_test_next();
+      int width = 1 + (int)(r % 4);
+      int cp;
+      if (width == 1) cp = (int)((r >> 8) % 0x80);
+      else if (width == 2) cp = 0x80 + (int)((r >> 8) % (0x800 - 0x80));
+      else if (width == 3) {
+        cp = 0x800 + (int)((r >> 8) % (0x10000 - 0x800 - 0x800));
+        if (cp >= 0xd800) cp += 0x800;
+      }
+      else cp = 0x10000 + (int)((r >> 8) % (0x110000 - 0x10000));
+      len += (size_t)bsts_string_code_point_to_utf8(cp, (char*)(buf + len));
+    }
+    int writes = (int)(utf8_test_next() % 3);
+    for (int w = 0; w < writes && len > 0; w++) {
+      uint64_t r = utf8_test_next();
+      buf[r % len] = (unsigned char)(r >> 32);
+    }
+    if (bsts_utf8_is_valid((const char*)buf, len) != t37_valid(buf, len)) {
+      printf("utf8 random case %d, len %zu\n", iter, len);
+      assert(0, "utf8 random case: bsts_utf8_is_valid should match Table 3-7");
+    }
+  }
+}
+
 int main(int argc, char** argv) {
 
   GC_init();
   test_runtime_enum_struct();
   test_runtime_strings();
+  test_utf8_is_valid();
   test_integer();
   test_float64();
   test_int64();
