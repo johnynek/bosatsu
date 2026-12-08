@@ -143,14 +143,22 @@ struct BSTS_Core_Wait_Request
   int result_is_error;
 };
 
+// IOError text is for people to read, so where it is not UTF-8 we replace the
+// bad bytes with U+FFFD rather than lose the error. Contexts can hold OS bytes
+// (TMPDIR, a directory entry name), and bsts_contextf truncates to a fixed
+// buffer, which can cut a code point of a long path or prefix in two.
+static BValue bsts_ioerror_text(const char *text)
+{
+  return bsts_string_from_utf8_lossy(strlen(text), text);
+}
+
 static BValue bsts_ioerror_context(const char *context)
 {
   if (!context)
   {
     context = "";
   }
-  size_t len = strlen(context);
-  return bsts_string_from_utf8_bytes_copy(len, (char *)context);
+  return bsts_ioerror_text(context);
 }
 
 static BValue bsts_ioerror_known(int variant, const char *context)
@@ -165,8 +173,8 @@ static BValue bsts_ioerror_other(const char *context, int code, const char *msg)
     msg = "unknown error";
   }
   BValue ctxv = bsts_ioerror_context(context);
-  size_t len = strlen(msg);
-  BValue msgv = bsts_string_from_utf8_bytes_copy(len, (char *)msg);
+  // strerror text depends on the C locale
+  BValue msgv = bsts_ioerror_text(msg);
   BValue codev = bsts_integer_from_int(code);
   return alloc_enum3(BSTS_IOERR_Other, ctxv, codev, msgv);
 }
@@ -846,6 +854,9 @@ static char *bsts_path_to_cstr(BValue path)
   return bsts_string_to_cstr(path);
 }
 
+// path must be UTF-8. Callers check bytes from the OS first and raise
+// InvalidUtf8 when they are not: a Path must name the file it came from, and
+// one with U+FFFD in place of the bad bytes names a different file, or none.
 static BValue bsts_path_from_cstr(const char *path)
 {
   size_t len = strlen(path);
@@ -1048,6 +1059,18 @@ static char *bsts_make_temp_template(
   }
   template[offset] = '\0';
   return template;
+}
+
+// Whether a template from bsts_make_temp_template, and so the path mkstemp,
+// mkstemps or mkdtemp makes from it, is UTF-8. Those calls replace the
+// XXXXXX with bytes from POSIX's portable filename character set, which is
+// ASCII, and change no other byte, so checking the template lets us raise
+// InvalidUtf8 before we create anything. The
+// prefix, the suffix and a given dir come from Strings and are UTF-8; only a
+// default dir from TMPDIR, TMP or TEMP can fail this.
+static int bsts_temp_template_valid_utf8(const char *template_path)
+{
+  return bsts_utf8_is_valid(template_path, strlen(template_path));
 }
 
 static int bsts_join_path(char **out_path, const char *base, const char *name)
@@ -2001,6 +2024,28 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         bsts_ioerror_from_errno_default(errno, context));
   }
 
+  if (!bsts_temp_template_valid_utf8(template_path))
+  {
+    bsts_contextf(
+        context,
+        sizeof(context),
+        "create_temp_file(dir=%s, prefix=%s, suffix=%s): temp path template=%s is not UTF-8",
+        dir_for_context,
+        prefix_raw,
+        suffix_raw,
+        template_path);
+    free(prefix_raw);
+    free(suffix_raw);
+    free(prefix_norm);
+    free(template_path);
+    if (dir_path)
+    {
+      free(dir_path);
+    }
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_invalid_utf8(context));
+  }
+
   errno = 0;
   int fd = -1;
   if (suffix_raw[0] == '\0')
@@ -2167,6 +2212,26 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
         bsts_ioerror_from_errno_default(errno, context));
   }
 
+  if (!bsts_temp_template_valid_utf8(template_path))
+  {
+    bsts_contextf(
+        context,
+        sizeof(context),
+        "create_temp_dir(dir=%s, prefix=%s): temp path template=%s is not UTF-8",
+        dir_for_context,
+        prefix_raw,
+        template_path);
+    free(prefix_raw);
+    free(prefix_norm);
+    free(template_path);
+    if (dir_path)
+    {
+      free(dir_path);
+    }
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_invalid_utf8(context));
+  }
+
   errno = 0;
   /* libuv has no mkdtemp equivalent that preserves the prefix contract. */
   char *created = mkdtemp(template_path);
@@ -2264,6 +2329,30 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
     if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
     {
       continue;
+    }
+
+    // path came from a String, so it is UTF-8, and the child path joined
+    // below is UTF-8 exactly when name is. bsts_path_from_cstr explains why
+    // we raise rather than replace.
+    if (!bsts_utf8_is_valid(name, strlen(name)))
+    {
+      // name points into req, so build the context before the cleanup
+      char context[1024];
+      bsts_contextf(
+          context,
+          sizeof(context),
+          "listing directory %s: entry name is not UTF-8: %s",
+          path,
+          name);
+      for (size_t i = 0; i < count; i++)
+      {
+        free(items[i]);
+      }
+      free(items);
+      uv_fs_req_cleanup(&req);
+      free(path);
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_invalid_utf8(context));
     }
 
     if (count == cap)
@@ -2541,6 +2630,24 @@ static BValue bsts_core_rename_effect(BValue pair)
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
+// get_env's result for the variable name, which is set to value. A value that
+// is not UTF-8 raises InvalidUtf8 rather than coming back with U+FFFD in place
+// of the bad bytes: that would be a different value, and a path in it would
+// name a different file, or none. The caller can recover from the error.
+static BValue bsts_core_env_value_result(const char *name, const char *value)
+{
+  size_t len = strlen(value);
+  if (!bsts_utf8_is_valid(value, len))
+  {
+    char context[512];
+    bsts_contextf(context, sizeof(context), "get_env(%s): value is not UTF-8", name);
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_invalid_utf8(context));
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(
+      bsts_option_some(bsts_string_from_utf8_bytes_copy(len, value)));
+}
+
 static BValue bsts_core_get_env_effect(BValue name_value)
 {
   char *name = bsts_string_to_cstr(name_value);
@@ -2572,28 +2679,30 @@ static BValue bsts_core_get_env_effect(BValue name_value)
 
     size = heap_capacity;
     getenv_result = uv_os_getenv(name, heap_value, &size);
-    free(name);
     if (getenv_result != 0)
     {
+      free(name);
       free(heap_value);
       return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_uv(getenv_result, "reading environment"));
     }
 
-    BValue v = bsts_string_from_utf8_bytes_copy(strlen(heap_value), heap_value);
+    BValue heap_result = bsts_core_env_value_result(name, heap_value);
+    free(name);
     free(heap_value);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(v));
+    return heap_result;
   }
 
-  free(name);
   if (getenv_result != 0)
   {
+    free(name);
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(getenv_result, "reading environment"));
   }
 
-  BValue v = bsts_string_from_utf8_bytes_copy(strlen(stack_value), stack_value);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(v));
+  BValue stack_result = bsts_core_env_value_result(name, stack_value);
+  free(name);
+  return stack_result;
 }
 
 static BSTS_Core_Process *bsts_core_unbox_process(BValue process_value)

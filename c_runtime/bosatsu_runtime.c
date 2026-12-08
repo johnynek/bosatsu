@@ -721,8 +721,69 @@ BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes) {
   return BSTS_VALUE_FROM_PTR(str);
 }
 
-BValue bsts_string_from_utf8_bytes_static_null_term(const char* bytes) {
-  return bsts_string_from_utf8_bytes_static(strlen(bytes), bytes);
+// Decodes bytes[0..len) as bsts_string_from_utf8_lossy documents. Writes the
+// result to out unless out is NULL, and returns its length in bytes, so one
+// call with NULL sizes the buffer for a second call.
+static size_t bsts_utf8_lossy_decode(const unsigned char* bytes, size_t len, char* out) {
+  size_t out_len = 0;
+  size_t i = 0;
+  while (i < len) {
+    // Step the DFA from ACCEPT until it returns to ACCEPT (a whole code point),
+    // the next byte would be an error, or the input ends. Table 3-7 lists the
+    // exact range each byte of a code point may take, so the DFA errs at the
+    // first byte that no well-formed code point continues with, and
+    // bytes[i..end) is the longest prefix of a well-formed code point that
+    // starts at i: Unicode's maximal subpart.
+    uint32_t state = BSTS_UTF8_DFA_ACCEPT;
+    size_t end = i;
+    while (end < len) {
+      uint32_t next = bsts_utf8_dfa_step(state, bytes[end]);
+      if (bsts_utf8_dfa_is_error(next)) break;
+      state = next;
+      end++;
+      if ((state & 31) == BSTS_UTF8_DFA_ACCEPT) break;
+    }
+    const char* piece;
+    size_t piece_len;
+    if (end > i && (state & 31) == BSTS_UTF8_DFA_ACCEPT) {
+      piece = (const char*)(bytes + i);
+      piece_len = end - i;
+      i = end;
+    }
+    else {
+      piece = "\xef\xbf\xbd"; // U+FFFD
+      piece_len = 3;
+      // An empty subpart means no well-formed code point starts with bytes[i]
+      // (a continuation byte, C0, C1, or F5..FF), so that byte alone is
+      // replaced.
+      i = (end > i) ? end : i + 1;
+    }
+    if (out != NULL) {
+      memcpy(out + out_len, piece, piece_len);
+    }
+    out_len += piece_len;
+  }
+  return out_len;
+}
+
+BValue bsts_string_from_utf8_lossy(size_t len, const char* bytes) {
+  if (bsts_utf8_is_valid(bytes, len)) {
+    return bsts_string_from_utf8_bytes_copy(len, bytes);
+  }
+  // Each step of bsts_utf8_lossy_decode consumes at least one byte and writes
+  // at most three, so out_len <= 3 * len, far from overflowing a 64-bit size_t.
+  const unsigned char* p = (const unsigned char*)bytes;
+  size_t out_len = bsts_utf8_lossy_decode(p, len, NULL);
+  if (out_len <= MEDIUM_STRING_MAX_LEN) {
+    // bsts_string_from_utf8_bytes_copy picks the tiny or inline form a string
+    // this short must have, which bsts_string_mut does not.
+    char small[MEDIUM_STRING_MAX_LEN];
+    bsts_utf8_lossy_decode(p, len, small);
+    return bsts_string_from_utf8_bytes_copy(out_len, small);
+  }
+  BValue result = bsts_string_mut(out_len);
+  bsts_utf8_lossy_decode(p, len, bsts_string_utf8_bytes_mut(result));
+  return result;
 }
 
 int bsts_string_code_point_to_utf8(int code_point, char* output) {

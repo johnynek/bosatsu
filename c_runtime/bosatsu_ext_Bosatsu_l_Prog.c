@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 #include <uv.h>
 
 /*
@@ -663,10 +664,10 @@ int bsts_Bosatsu_Prog_run_main(BValue main_fn, int argc, char **argv)
   BValue arg_list = alloc_enum0(0);
   for (int i = argc; i > 0; i--)
   {
-    // TODO
-    // we are assuming this null terminated string is utf8
-    // but we should check that is is valid
-    BValue arg = bsts_string_from_utf8_bytes_static_null_term(argv[i - 1]);
+    // The OS hands us bytes, which may not be UTF-8. main gets a List[String]
+    // before any Prog runs, so there is no IOError to raise: replace invalid
+    // bytes with U+FFFD, as the JVM launcher does.
+    BValue arg = bsts_string_from_utf8_lossy(strlen(argv[i - 1]), argv[i - 1]);
     arg_list = alloc_enum2(1, arg, arg_list);
   }
 
