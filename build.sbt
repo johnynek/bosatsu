@@ -556,7 +556,8 @@ lazy val proto =
       libraryDependencies ++= Seq(
         "com.thesamet.scalapb" %% "scalapb-runtime" % scalapb.compiler.Version.scalapbVersion
       ),
-      PB.protocVersion := "3.19.1",
+      // Run the protoc that matches the protobuf-java ScalaPB is built against.
+      PB.protocVersion := scalapb.compiler.Version.protobufVersion,
       commonSettings
     )
 

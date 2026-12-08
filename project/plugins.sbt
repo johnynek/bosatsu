@@ -16,5 +16,9 @@ addSbtPlugin("com.github.sbt" % "sbt-ci-release" % "1.12.1")
 // BUILDBUDDY_API_KEY is in the environment.
 addRemoteCachePlugin
 
-// This is adding this compiler plugin as a dependency for the build, not the code itself
-libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "0.11.21"
+// This is adding this compiler plugin as a dependency for the build, not the code itself.
+// Keep it on a ScalaPB release whose protoc-gen uses the same protoc-bridge as
+// sbt-protoc above (0.10.x), and whose scalapb-runtime uses the protobuf-java in
+// Dependencies.protobufJava (4.x): sbt fails the build on the first mismatch,
+// and the second one only shows up at run time.
+libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0-alpha.8"
