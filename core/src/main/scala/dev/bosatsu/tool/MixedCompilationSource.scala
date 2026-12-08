@@ -17,7 +17,8 @@ import dev.bosatsu.{
   PackageMap,
   PackageName,
   Par,
-  Referant
+  Referant,
+  TypedExpr
 }
 import dev.bosatsu.rankn.{Type, TypeEnv}
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -283,58 +284,6 @@ private[bosatsu] object MixedCompilationSource {
     SortedMap.from(entries)
   }
 
-  private def globals(expression: Matchless.Expr[ScopeKey]): Set[Matchless.Global[ScopeKey]] = {
-    def cheap(value: Matchless.CheapExpr[ScopeKey]): Set[Matchless.Global[ScopeKey]] =
-      value match {
-        case Matchless.Global(from, packageName, name) =>
-          Set(Matchless.Global(from, packageName, name))
-        case _ => Set.empty
-      }
-
-    def bool(value: Matchless.BoolExpr[ScopeKey]): Set[Matchless.Global[ScopeKey]] =
-      value match {
-        case Matchless.CompareLit(expr, _, _) => cheap(expr)
-        case Matchless.CompareInt(left, _, right) => cheap(left) ++ cheap(right)
-        case Matchless.CompareInt64(left, _, right) => cheap(left) ++ cheap(right)
-        case Matchless.CompareFloat64(left, _, right) => cheap(left) ++ cheap(right)
-        case Matchless.EqualsNat(expr, _) => cheap(expr)
-        case Matchless.And(left, right) => bool(left) ++ bool(right)
-        case Matchless.CheckVariant(expr, _, _, _) => cheap(expr)
-        case Matchless.CheckVariantSet(expr, _, _, _) => cheap(expr)
-        case Matchless.SetMut(_, expr) => loop(expr)
-        case Matchless.TrueConst => Set.empty
-        case Matchless.LetBool(_, expr, in) => loop(expr) ++ bool(in)
-        case Matchless.LetMutBool(_, span) => bool(span)
-      }
-
-    def loop(value: Matchless.Expr[ScopeKey]): Set[Matchless.Global[ScopeKey]] =
-      value match {
-        case Matchless.Global(from, packageName, name) =>
-          Set(Matchless.Global(from, packageName, name))
-        case Matchless.Lambda(captures, _, _, body) =>
-          captures.iterator.flatMap(loop).toSet ++ loop(body)
-        case Matchless.WhileExpr(cond, effect, _) => bool(cond) ++ loop(effect)
-        case Matchless.Local(_) | Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
-            Matchless.LocalAnonMut(_) | Matchless.Literal(_) | Matchless.LitInt64(_) |
-            Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) | Matchless.ZeroNat |
-            Matchless.SuccNat => Set.empty
-        case Matchless.App(fn, args) => loop(fn) ++ args.iterator.flatMap(loop).toSet
-        case Matchless.Let(_, expr, in) => loop(expr) ++ loop(in)
-        case Matchless.LetMut(_, in) => loop(in)
-        case Matchless.If(cond, thenExpr, elseExpr) =>
-          bool(cond) ++ loop(thenExpr) ++ loop(elseExpr)
-        case Matchless.SwitchVariant(on, _, cases, default) =>
-          cheap(on) ++ cases.iterator.flatMap { case (_, branch) => loop(branch) }.toSet ++
-            default.fold(Set.empty[Matchless.Global[ScopeKey]])(loop)
-        case Matchless.Always(cond, thenExpr) => bool(cond) ++ loop(thenExpr)
-        case Matchless.GetEnumElement(arg, _, _, _) => loop(arg)
-        case Matchless.GetStructElement(arg, _, _) => loop(arg)
-        case Matchless.PrevNat(of) => loop(of)
-      }
-
-    loop(expression)
-  }
-
   private final class MixedCompilationNamespace[P](
       mixed: LocalRuntime.CheckedMixed[P],
       basePackages: Packages,
@@ -456,17 +405,18 @@ private[bosatsu] object MixedCompilationSource {
       })
 
     def treeShake(roots: Set[(PackageName, Identifier)]): CompilationNamespace[MixedScopeKey] = {
-      val raw = startRaw()
       val rootRefs = roots.iterator.map { case (packageName, identifier) =>
         (depFor(rootKey, packageName), packageName, identifier)
       }.toList
       val reached = Dag.transitiveSet(rootRefs) { case (key, packageName, identifier) =>
         identifier match {
           case bindable: Identifier.Bindable =>
-            raw.get(key).flatMap(_.get(packageName)).toList
-              .flatMap(_.collectFirst { case (`bindable`, expression) => expression })
-              .flatMap(globals)
-              .map(global => (depFor(global.from, global.pack), global.pack, global.name))
+            scopedPackages.get(key).flatMap(_.toMap.get(packageName))
+              .flatMap(_.program._1.getLet(bindable)).toList
+              .flatMap(_._2.globals)
+              .map { case (dependency, name) =>
+                (depFor(key, dependency), dependency, name)
+              }
           case _ => Nil
         }
       }

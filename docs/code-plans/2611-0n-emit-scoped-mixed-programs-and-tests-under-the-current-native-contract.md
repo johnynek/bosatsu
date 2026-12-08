@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `2`
-- Completed steps: `17`
+- Pending steps: `1`
+- Completed steps: `18`
 - Total steps: `19`
 
 ## Summary
@@ -644,7 +644,7 @@ The existing pending reachability and native-symbol steps address different defe
 
 Added CLI ownership/order/cycle and embedded-Predef regressions, plus nested Parent program and private-test execution through native and worker transports. Targeted CLI tests, fixture consistency, `scripts/test_emit_c.py`, and the ASan/UBSan and Valgrind harnesses passed. The full worker script reached a new output-directory snapshot assertion; after precreating the declared output parents, the mixed-emission worker stage and trailing closure/signature stages passed.
 
-18. [ ] `step_8_stack_safe_mixed_reachability` Reuse typed dependency collection for mixed tree shaking
+18. [x] `step_8_stack_safe_mixed_reachability` Reuse typed dependency collection for mixed tree shaking
 
 Invariant family: mixed-scope-reachability
 
@@ -714,6 +714,10 @@ Run `ClangGenLibraryDepsTest` and the relevant existing Matchless deep-chain reg
 - A global dependency beneath a deep let chain remains reachable.
 - Existing cross-member and incompatible-private-release tree-shaking tests pass with inlining enabled and disabled.
 - Predef dependencies resolve to the canonical scope after tree shaking.
+
+#### Completion Notes
+
+Replaced mixed tree shaking’s reachability-only raw lowering and recursive Matchless walker with scoped typed-let lookup via `TypedExpr.globals`, resolving dependencies through checked `depFor`. Added a 20,000-let regression and a bounded dependency-graph oracle covering canonical Predef and reachable versus unreachable private releases. Verified `ClangGenLibraryDepsTest`, `MatchlessRegressionTest`, and Scala.js `LocalRuntimeScopeTest` with the focused sbt command; `git diff --check` passed.
 
 19. [ ] `step_9_native_symbol_ownership` Validate native aliases against existing symbol owners
 
