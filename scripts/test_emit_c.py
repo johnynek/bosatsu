@@ -253,6 +253,10 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
         "mixed_prog_test.bosatsu.fixture", "mixed_native_left.bosatsu.fixture",
         "mixed_native_right.bosatsu.fixture", "mixed_native_main.bosatsu.fixture",
         "mixed_native_prog_test.bosatsu.fixture",
+        "common-v1.0.0.bosatsu_lib", "shared-v1.0.0.bosatsu_lib",
+        "shared-v2.0.0.bosatsu_lib", "helper-v1.0.0.bosatsu_lib",
+        "parent-v1.0.0.bosatsu_lib", "embedded-v1.0.0.bosatsu_lib",
+        "mixed-scope-context.json",
     ):
         shutil.copyfile(ROOT / "test_workspace/inspect_library" / name, fixture_root / name)
     shutil.copyfile(ROOT / "test_workspace/Prog.bosatsu", producer / "test_workspace/Prog.bosatsu")
@@ -826,12 +830,356 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
 
     emit_native("conflict", False)
 
+    mixed_scope_context_path = "test_workspace/inspect_library/mixed-scope-context.json"
+    mixed_scope_context = json.loads(
+        (producer / mixed_scope_context_path).read_text(encoding="utf-8")
+    )
+
+    def inspect_mixed_root(name: str, version: str) -> tuple[str, str]:
+        identity = (name, version)
+        entry = next(
+            item for item in mixed_scope_context["libraries"]
+            if (item["name"], item["version"]) == identity
+        )
+        context_name = f"mixed_inputs/{name}-{version}-context.json"
+        context_without_root = {
+            **mixed_scope_context,
+            "libraries": [
+                item for item in mixed_scope_context["libraries"]
+                if (item["name"], item["version"]) != identity
+            ],
+        }
+        (producer / context_name).write_text(
+            json.dumps(context_without_root, sort_keys=True), encoding="utf-8"
+        )
+        signature = f"mixed_inputs/{name}-{version}.sig"
+        exposures = f"mixed_inputs/{name}-{version}-exposures.json"
+        tool(
+            producer, "inspect-library", "--input", str(entry["path"]),
+            "--expected-name", name, "--expected-version", version,
+            *sum((["--expected-hash", digest] for digest in entry["hashes"]), []),
+            "--dependency-context", context_name,
+            "--sig-out", signature, "--exposures-out", exposures,
+        )
+        return signature, exposures
+
+    parent_signature, parent_exposures = inspect_mixed_root("parent", "1.0.0")
+    embedded_signature, embedded_exposures = inspect_mixed_root("embedded", "1.0.0")
+
+    nested_main = "Mixed/NestedMain"
+    nested_test = "Mixed/NestedTest"
+    nested_prog_test = "Mixed/NestedProgTest"
+    parent_scope = library("1.0.0", "parent")
+    nested_members = [prog, nested_main, nested_test, nested_prog_test]
+    nested_edges = [
+        edge(nested_main, "Bosatsu/Predef", predef()),
+        edge(nested_main, "Parent", parent_scope),
+        edge(nested_main, prog, member(prog)),
+        edge(nested_test, "Bosatsu/Predef", predef()),
+        edge(nested_test, "Parent", parent_scope),
+        edge(nested_prog_test, "Bosatsu/Predef", predef()),
+        edge(nested_prog_test, "Parent", parent_scope),
+        edge(nested_prog_test, prog, member(prog)),
+    ]
+    nested_bindings = [
+        binding(nested_main, "Bosatsu/Predef", predef()),
+        binding(nested_main, "Parent", parent_scope, parent_signature),
+        binding(nested_main, prog, member(prog)),
+        binding(nested_test, "Bosatsu/Predef", predef()),
+        binding(nested_test, "Parent", parent_scope, parent_signature),
+        binding(nested_prog_test, "Bosatsu/Predef", predef()),
+        binding(nested_prog_test, "Parent", parent_scope, parent_signature),
+        binding(nested_prog_test, prog, member(prog)),
+    ]
+    nested_scope_map = {
+        "schema_version": 1,
+        "members": nested_members,
+        "dependencies": nested_edges,
+        "imports": [{
+            "identity": {"name": "parent", "version": "1.0.0"},
+            "signature_path": parent_signature,
+            "exposures_path": parent_exposures,
+        }],
+        "bindings": nested_bindings,
+    }
+    nested_reversed_scope_map = {
+        **nested_scope_map,
+        "members": list(reversed(nested_members)),
+        "dependencies": list(reversed(nested_edges)),
+        "imports": list(reversed(nested_scope_map["imports"])),
+        "bindings": list(reversed(nested_bindings)),
+    }
+    nested_parent_source = (
+        "package Mixed/NestedMain\nfrom Bosatsu/Predef import add\n"
+        "from Parent import total\n"
+        "from Bosatsu/Prog import Main, Prog, pure\n"
+        "export main\nexposes Bosatsu/Prog\n"
+        "def run(args: List[String]) -> forall err. Prog[err, Int]:\n"
+        "  _ = args\n"
+        "  match total:\n"
+        "    case (1, 2): pure(add(10, 2))\n"
+        "    case _: pure(0)\n"
+        "main = Main(run)\n"
+    )
+    nested_test_source = (
+        "package Mixed/NestedTest\nfrom Bosatsu/Predef import add\n"
+        "from Parent import total\n"
+        "checks = TestSuite(\"nested Parent\", [\n"
+        "  Assertion(total matches (1, 2), \"nested Parent result\"),\n"
+        "  Assertion(add(0, 1) matches 1, \"Predef add\")\n])\n"
+    )
+    nested_prog_test_source = (
+        "package Mixed/NestedProgTest\nfrom Bosatsu/Predef import add\n"
+        "from Parent import total\n"
+        "from Bosatsu/Prog import ProgTest, pure\n"
+        "checks = ProgTest(_ -> pure(TestSuite(\"nested Parent ProgTest\", [\n"
+        "  Assertion(total matches (1, 2), \"nested Parent ProgTest\"),\n"
+        "  Assertion(add(0, 1) matches 1, \"Predef add\")\n])))\n"
+    )
+    (producer / "NestedParent.bosatsu").write_text(nested_parent_source, encoding="utf-8")
+    (producer / "NestedTest.bosatsu").write_text(nested_test_source, encoding="utf-8")
+    (producer / "NestedProgTest.bosatsu").write_text(nested_prog_test_source, encoding="utf-8")
+    (producer / "mixed_inputs/nested-scope-map.json").write_text(
+        json.dumps(nested_scope_map, sort_keys=True), encoding="utf-8"
+    )
+    (producer / "mixed_inputs/nested-scope-map-reversed.json").write_text(
+        json.dumps(nested_reversed_scope_map, sort_keys=True), encoding="utf-8"
+    )
+    nested_sources = [
+        "test_workspace/Prog.bosatsu",
+        "NestedParent.bosatsu",
+        "NestedTest.bosatsu",
+        "NestedProgTest.bosatsu",
+    ]
+    compile_mixed_group(
+        "nested-parent", nested_sources,
+        scope_map_path="mixed_inputs/nested-scope-map.json",
+        dependency_context_path=mixed_scope_context_path,
+        interface_paths=[parent_signature],
+    )
+    compile_mixed_group(
+        "nested-parent-reversed", list(reversed(nested_sources)), reverse_inputs=True,
+        scope_map_path="mixed_inputs/nested-scope-map-reversed.json",
+        dependency_context_path=mixed_scope_context_path,
+        interface_paths=[parent_signature],
+    )
+    if (producer / "nested-parent.pkg").read_bytes() != (
+        producer / "nested-parent-reversed.pkg"
+    ).read_bytes():
+        raise AssertionError("reversed nested graph source order changed the compiled bundle")
+
+    embedded_test = "Mixed/EmbeddedTest"
+    embedded_scope = library("1.0.0", "embedded")
+    embedded_edges = [
+        edge(embedded_test, "Bosatsu/Predef", predef()),
+        edge(embedded_test, "Demo/Embedded", embedded_scope),
+    ]
+    embedded_bindings = [
+        binding(embedded_test, "Bosatsu/Predef", predef()),
+        binding(embedded_test, "Demo/Embedded", embedded_scope, embedded_signature),
+    ]
+    embedded_scope_map = {
+        "schema_version": 1,
+        "members": [embedded_test],
+        "dependencies": embedded_edges,
+        "imports": [{
+            "identity": {"name": "embedded", "version": "1.0.0"},
+            "signature_path": embedded_signature,
+            "exposures_path": embedded_exposures,
+        }],
+        "bindings": embedded_bindings,
+    }
+    embedded_test_source = (
+        "package Mixed/EmbeddedTest\nfrom Bosatsu/Predef import add\n"
+        "from Demo/Embedded import answer\n"
+        "checks = TestSuite(\"embedded Predef\", [\n"
+        "  Assertion(answer matches 3, \"embedded Predef\"),\n"
+        "  Assertion(add(1, 2) matches 3, \"Predef add\")\n])\n"
+    )
+    (producer / "EmbeddedTest.bosatsu").write_text(embedded_test_source, encoding="utf-8")
+    (producer / "mixed_inputs/embedded-scope-map.json").write_text(
+        json.dumps(embedded_scope_map, sort_keys=True), encoding="utf-8"
+    )
+    compile_mixed_group(
+        "embedded-tests", ["EmbeddedTest.bosatsu"],
+        scope_map_path="mixed_inputs/embedded-scope-map.json",
+        dependency_context_path=mixed_scope_context_path,
+        interface_paths=[embedded_signature],
+    )
+
+    shutil.copytree(mixed_inputs, mixed_action, dirs_exist_ok=True)
+    action_fixture_root = action / "test_workspace/inspect_library"
+    action_fixture_root.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "common-v1.0.0.bosatsu_lib", "shared-v1.0.0.bosatsu_lib",
+        "shared-v2.0.0.bosatsu_lib", "helper-v1.0.0.bosatsu_lib",
+        "parent-v1.0.0.bosatsu_lib", "embedded-v1.0.0.bosatsu_lib",
+        "mixed-scope-context.json",
+    ):
+        shutil.copyfile(fixture_root / name, action_fixture_root / name)
+    for name in ("nested-parent.pkg", "nested-parent-reversed.pkg", "embedded-tests.pkg"):
+        shutil.copyfile(producer / name, mixed_action / name)
+    for name in (
+        "parent-1.0.0.sig", "parent-1.0.0-exposures.json",
+        "embedded-1.0.0.sig", "embedded-1.0.0-exposures.json",
+    ):
+        # The inspector output paths include the version; keep manifest paths
+        # explicit so the emission action sees only declared files.
+        shutil.copyfile(producer / "mixed_inputs" / name, mixed_action / name)
+    shutil.copyfile(producer / mixed_scope_context_path, action / mixed_scope_context_path)
+    shutil.copyfile(producer / "test_workspace/Prog.bosatsu", action / "test_workspace/Prog.bosatsu")
+
+    nested_runtime_provider = {
+        "scope": member(prog),
+        "package": prog,
+        "implementation": "mixed_inputs/native/Prog.c",
+        "sha256": native_prog_sha256,
+        "header": "bosatsu_ext_Bosatsu_l_Prog.h",
+        "symbols": [{
+            "name": "pure",
+            "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+        }],
+    }
+    nested_runtime_external = {
+        "scope": member(prog), "package": prog, "symbols": ["pure"],
+    }
+
+    def nested_runtime(bundle: str, reverse: bool) -> str:
+        scope_path = (
+            "mixed_inputs/nested-scope-map-reversed.json" if reverse
+            else "mixed_inputs/nested-scope-map.json"
+        )
+        manifest = {
+            "schema_version": 2,
+            "kind": "mixed",
+            "packages": [f"mixed_inputs/{bundle}"],
+            "scope_maps": [{
+                "bundle": f"mixed_inputs/{bundle}",
+                "scope_map": scope_path,
+                "direct_interfaces": [parent_signature],
+            }],
+            "dependency_context": mixed_scope_context_path,
+            "toolchain_manifest": "mixed_inputs/toolchain.json",
+            "externals": [nested_runtime_external],
+            "native_providers": [nested_runtime_provider],
+            "matched_sources": [{
+                "bundle": f"mixed_inputs/{bundle}",
+                "package": prog,
+                "source": "test_workspace/Prog.bosatsu",
+            }],
+        }
+        name = f"runtime-nested-{'reversed' if reverse else 'forward'}.json"
+        (mixed_action / name).write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+        return f"mixed_inputs/{name}"
+
+    nested_outputs: dict[str, dict[str, Path]] = {}
+    for reverse, suffix, bundle in (
+        (False, "forward", "nested-parent.pkg"),
+        (True, "reversed", "nested-parent-reversed.pkg"),
+    ):
+        runtime = nested_runtime(bundle, reverse)
+        program_c = f"mixed_inputs/nested-program-{suffix}.c"
+        program_include = f"mixed_inputs/nested-program-{suffix}-include"
+        tests_c = f"mixed_inputs/nested-tests-{suffix}.c"
+        tests_include = f"mixed_inputs/nested-tests-{suffix}-include"
+        tool(
+            action, "emit-c", "--main-packages", f"mixed_inputs/{bundle}",
+            "--main-package", nested_main, "--runtime-manifest", runtime, "--out", program_c,
+            "--extern-header-out", f"{program_include}/bosatsu_ext_Bosatsu_l_Prog.h",
+        )
+        tool(
+            action, "emit-c", "--test-packages", f"mixed_inputs/{bundle}",
+            "--runtime-manifest", runtime, "--out", tests_c,
+            "--extern-header-out", f"{tests_include}/bosatsu_ext_Bosatsu_l_Prog.h",
+        )
+
+        def compile_nested(c_source: str, include_dir: str, executable: Path) -> None:
+            subprocess.run(
+                [cc["cc_path"], *cc["flags"], "-Werror=implicit-function-declaration",
+                 "-I", action / include_dir, *cc["iflags"], action / c_source,
+                 *cc["libs"], "-o", executable],
+                check=True,
+            )
+
+        program_executable = work / f"nested-program-{suffix}"
+        compile_nested(program_c, program_include, program_executable)
+        program_result = run_mixed_executable(program_executable)
+        if program_result.returncode != 12:
+            raise AssertionError(
+                f"expected nested Parent program exit 12, got {program_result.returncode}\n"
+                f"{program_result.stdout}{program_result.stderr}"
+            )
+        tests_executable = work / f"nested-tests-{suffix}"
+        compile_nested(tests_c, tests_include, tests_executable)
+        tests_result = run_mixed_executable(tests_executable)
+        report = tests_result.stdout + tests_result.stderr
+        if tests_result.returncode != 0:
+            raise AssertionError(f"nested Parent tests failed with exit {tests_result.returncode}\n{report}")
+        for suite in (nested_test, nested_prog_test):
+            if suite not in report:
+                raise AssertionError(f"missing nested Parent test root {suite}\n{report}")
+        nested_outputs[suffix] = {
+            "program": action / program_c,
+            "tests": action / tests_c,
+            "program_header": action / program_include / "bosatsu_ext_Bosatsu_l_Prog.h",
+            "test_header": action / tests_include / "bosatsu_ext_Bosatsu_l_Prog.h",
+        }
+        print(f"nested Parent program and private tests passed with {suffix} input order")
+
+    for kind in ("program", "tests", "program_header", "test_header"):
+        if nested_outputs["forward"][kind].read_bytes() != nested_outputs["reversed"][kind].read_bytes():
+            raise AssertionError(f"reversed nested Parent input order changed emitted {kind}")
+
+    embedded_runtime = {
+        "schema_version": 2,
+        "kind": "mixed",
+        "packages": ["mixed_inputs/embedded-tests.pkg"],
+        "scope_maps": [{
+            "bundle": "mixed_inputs/embedded-tests.pkg",
+            "scope_map": "mixed_inputs/embedded-scope-map.json",
+            "direct_interfaces": [embedded_signature],
+        }],
+        "dependency_context": mixed_scope_context_path,
+        "toolchain_manifest": "mixed_inputs/toolchain.json",
+        "externals": [],
+        "native_providers": [],
+    }
+    (mixed_action / "runtime-embedded.json").write_text(
+        json.dumps(embedded_runtime, sort_keys=True), encoding="utf-8"
+    )
+    embedded_c = "mixed_inputs/embedded-tests.c"
+    tool(
+        action, "emit-c", "--test-packages", "mixed_inputs/embedded-tests.pkg",
+        "--runtime-manifest", "mixed_inputs/runtime-embedded.json", "--out", embedded_c,
+    )
+    embedded_executable = work / "embedded-predef-tests"
+    subprocess.run(
+        [cc["cc_path"], *cc["flags"], "-Werror=implicit-function-declaration",
+         *cc["iflags"], action / embedded_c, *cc["libs"], "-o", embedded_executable],
+        check=True,
+    )
+    embedded_result = run_mixed_executable(embedded_executable)
+    embedded_report = embedded_result.stdout + embedded_result.stderr
+    if embedded_result.returncode != 0 or "Mixed/EmbeddedTest" not in embedded_report:
+        raise AssertionError(
+            f"embedded-Predef private test failed with exit {embedded_result.returncode}\n"
+            f"{embedded_report}"
+        )
+    print("authenticated embedded-Predef native test passed")
+
     expected_action_files = {
         "runtime.json", "api.pkg", "dep.pkg", "main.pkg", "main_external.pkg",
         "native.pkg", "prog.pkg", "provider.pkg", "suite.pkg", "types.pkg",
         "program.c", "program_external.c", "test.c", "include/" + HEADER,
         "include/" + PROG_HEADER, "include/" + PROVIDER_HEADER,
         "test_workspace/Prog.bosatsu",
+        "test_workspace/inspect_library/common-v1.0.0.bosatsu_lib",
+        "test_workspace/inspect_library/shared-v1.0.0.bosatsu_lib",
+        "test_workspace/inspect_library/shared-v2.0.0.bosatsu_lib",
+        "test_workspace/inspect_library/helper-v1.0.0.bosatsu_lib",
+        "test_workspace/inspect_library/parent-v1.0.0.bosatsu_lib",
+        "test_workspace/inspect_library/embedded-v1.0.0.bosatsu_lib",
+        "test_workspace/inspect_library/mixed-scope-context.json",
     }
     expected_action_files.update(
         f"mixed_inputs/{name}"
@@ -851,6 +1199,20 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
             "runtime-native-shared-forward.json", "runtime-native-shared-reversed.json",
             "runtime-native-distinct-forward.json", "runtime-native-distinct-reversed.json",
             "runtime-native-conflict-forward.json",
+            "parent-1.0.0-context.json", "parent-1.0.0.sig",
+            "parent-1.0.0-exposures.json", "embedded-1.0.0-context.json",
+            "embedded-1.0.0.sig", "embedded-1.0.0-exposures.json",
+            "nested-scope-map.json", "nested-scope-map-reversed.json",
+            "nested-parent.pkg", "nested-parent-reversed.pkg",
+            "embedded-scope-map.json", "embedded-tests.pkg",
+            "runtime-nested-forward.json", "runtime-nested-reversed.json",
+            "runtime-embedded.json", "embedded-tests.c",
+            "nested-program-forward.c", "nested-program-reversed.c",
+            "nested-tests-forward.c", "nested-tests-reversed.c",
+            "nested-program-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "nested-program-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "nested-tests-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
+            "nested-tests-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",
             "program-forward.c", "program-reversed.c", "tests-forward.c", "tests-reversed.c",
             "program-forward-include/bosatsu_ext_Bosatsu_l_Prog.h",
             "program-reversed-include/bosatsu_ext_Bosatsu_l_Prog.h",

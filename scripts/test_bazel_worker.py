@@ -2659,6 +2659,183 @@ def test_mixed_emit_worker(
         native_api_provider_path,
     ]
 
+    mixed_context_path = "test_workspace/inspect_library/mixed-scope-context.json"
+    mixed_context = json.loads((cwd / mixed_context_path).read_text(encoding="utf-8"))
+    parent_identity = ("parent", "1.0.0")
+    nested_imported = inspect_fixture_roots(
+        java,
+        candidate_jar,
+        cwd,
+        mixed_context_path,
+        f"{mixed_dir}/nested inspection outputs",
+        selected={parent_identity},
+    )
+    parent_interface = str(nested_imported[parent_identity]["signature_path"])
+    parent_exposures = str(nested_imported[parent_identity]["exposures_path"])
+    nested_main = "Mixed/NestedMain"
+    nested_test = "Mixed/NestedTest"
+    nested_prog_test = "Mixed/NestedProgTest"
+    nested_sources = [
+        "NestedMain.bosatsu", "NestedTest.bosatsu", "NestedProgTest.bosatsu",
+    ]
+    (cwd / nested_sources[0]).write_text(
+        "package Mixed/NestedMain\nfrom Bosatsu/Predef import add\n"
+        "from Parent import total\n"
+        "from Bosatsu/Prog import Main, Prog, pure\n"
+        "export main\nexposes Bosatsu/Prog\n"
+        "def run(args: List[String]) -> forall err. Prog[err, Int]:\n"
+        "  _ = args\n"
+        "  match total:\n"
+        "    case (1, 2): pure(add(10, 2))\n"
+        "    case _: pure(0)\n"
+        "main = Main(run)\n",
+        encoding="utf-8",
+    )
+    (cwd / nested_sources[1]).write_text(
+        "package Mixed/NestedTest\nfrom Bosatsu/Predef import add\n"
+        "from Parent import total\n"
+        "checks = TestSuite(\"nested Parent\", [\n"
+        "  Assertion(total matches (1, 2), \"nested Parent result\"),\n"
+        "  Assertion(add(0, 1) matches 1, \"Predef add\")\n])\n",
+        encoding="utf-8",
+    )
+    (cwd / nested_sources[2]).write_text(
+        "package Mixed/NestedProgTest\nfrom Bosatsu/Predef import add\n"
+        "from Parent import total\n"
+        "from Bosatsu/Prog import ProgTest, pure\n"
+        "checks = ProgTest(_ -> pure(TestSuite(\"nested Parent ProgTest\", [\n"
+        "  Assertion(total matches (1, 2), \"nested Parent ProgTest\"),\n"
+        "  Assertion(add(0, 1) matches 1, \"Predef add\")\n])))\n",
+        encoding="utf-8",
+    )
+    nested_scope_path = f"{mixed_dir}/nested-scope-map.json"
+    parent_provider = ("parent", "1.0.0")
+    nested_direct_interfaces = write_scoped_inputs(
+        cwd,
+        nested_scope_path,
+        STRICT_LABELS,
+        nested_imported,
+        [
+            (nested_main, "Bosatsu/Predef", PredefProvider()),
+            (nested_main, "Parent", parent_provider),
+            (nested_main, prog, MemberProvider(prog)),
+            (nested_test, "Bosatsu/Predef", PredefProvider()),
+            (nested_test, "Parent", parent_provider),
+            (nested_prog_test, "Bosatsu/Predef", PredefProvider()),
+            (nested_prog_test, "Parent", parent_provider),
+            (nested_prog_test, prog, MemberProvider(prog)),
+        ],
+    )
+    nested_bundle = f"{mixed_dir}/nested-parent.pkg"
+    nested_compile = scoped_compile_command(
+        f"{mixed_dir}/nested-parent",
+        ["test_workspace/Prog.bosatsu", *nested_sources],
+        nested_direct_interfaces,
+        nested_scope_path,
+        mixed_context_path,
+        toolchain_path,
+        STRICT_LABELS,
+    )
+    nested_compile.append("--error-unused-interfaces")
+    nested_compiled = invoke(java, candidate_jar, cwd, "tool", *nested_compile)
+    if nested_compiled.returncode != 0:
+        raise AssertionError(
+            "candidate jar could not prepare the nested Parent bundle:\n"
+            f"{nested_compiled.stderr.decode('utf-8', errors='replace')}"
+        )
+    output_bytes(cwd, [nested_bundle, f"{mixed_dir}/nested-parent.sig"])
+    nested_toolchain_path = toolchain_path
+    nested_native_provider_path = prog_provider_path
+    nested_runtime_path = f"{mixed_dir}/nested-runtime.json"
+    nested_manifest = {
+        "schema_version": 2,
+        "kind": "mixed",
+        "packages": [nested_bundle],
+        "scope_maps": [{
+            "bundle": nested_bundle,
+            "scope_map": nested_scope_path,
+            "direct_interfaces": nested_direct_interfaces,
+        }],
+        "dependency_context": mixed_context_path,
+        "toolchain_manifest": nested_toolchain_path,
+        "externals": [{
+            "scope": member_scope(prog), "package": prog, "symbols": ["pure"],
+        }],
+        "native_providers": [{
+            "scope": member_scope(prog),
+            "package": prog,
+            "implementation": nested_native_provider_path,
+            "sha256": prog_provider_sha256,
+            "header": "bosatsu_ext_Bosatsu_l_Prog.h",
+            "symbols": [{
+                "name": "pure",
+                "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+            }],
+        }],
+        "matched_sources": [{
+            "bundle": nested_bundle,
+            "package": prog,
+            "source": prog_source,
+        }],
+    }
+    (cwd / nested_runtime_path).write_text(
+        json.dumps(nested_manifest, sort_keys=True), encoding="utf-8"
+    )
+    nested_program_outputs = [
+        f"{output_dir}/nested-program.c",
+        f"{output_dir}/nested-program include/bosatsu_ext_Bosatsu_l_Prog.h",
+    ]
+    nested_test_outputs = [
+        f"{output_dir}/nested-tests.c",
+        f"{output_dir}/nested-tests include/bosatsu_ext_Bosatsu_l_Prog.h",
+    ]
+    for output in nested_program_outputs + nested_test_outputs:
+        (cwd / output).parent.mkdir(parents=True, exist_ok=True)
+    nested_program_command = [
+        "emit-c", "--main-packages", nested_bundle, "--main-package", nested_main,
+        "--runtime-manifest", nested_runtime_path, "--out", nested_program_outputs[0],
+        "--extern-header-out", nested_program_outputs[1],
+    ]
+    nested_test_command = [
+        "emit-c", "--test-packages", nested_bundle,
+        "--runtime-manifest", nested_runtime_path, "--out", nested_test_outputs[0],
+        "--extern-header-out", nested_test_outputs[1],
+    ]
+    nested_declared_inputs = [
+        nested_bundle,
+        nested_runtime_path,
+        nested_scope_path,
+        mixed_context_path,
+        nested_toolchain_path,
+        *nested_direct_interfaces,
+        *[str(entry["path"]) for entry in mixed_context["libraries"]
+          if library_identity(entry) in {parent_identity, ("helper", "1.0.0"),
+                                        ("shared", "1.0.0"), ("shared", "2.0.0")}],
+        prog_source,
+        nested_native_provider_path,
+    ]
+
+    def compare_nested(
+        persistent: PersistentWorker,
+        name: str,
+        command: list[str],
+        outputs: list[str],
+        request_id: int,
+    ) -> dict[str, object]:
+        return compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            name,
+            command,
+            outputs,
+            request_fields={
+                "requestId": request_id,
+                "inputs": [{"path": path} for path in dict.fromkeys(nested_declared_inputs)],
+            },
+        )
+
     def compare_emit(
         persistent: PersistentWorker,
         name: str,
@@ -2798,6 +2975,14 @@ def test_mixed_emit_worker(
         compare_emit(
             persistent, "mixed-library-recovers", program_command,
             program_outputs, 710,
+        )
+        compare_nested(
+            persistent, "nested-parent-program", nested_program_command,
+            nested_program_outputs, 720,
+        )
+        compare_nested(
+            persistent, "nested-parent-private-tests", nested_test_command,
+            nested_test_outputs, 721,
         )
 
     with PersistentWorker(java, candidate_jar, cwd) as restarted:

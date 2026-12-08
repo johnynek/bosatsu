@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `3`
-- Completed steps: `16`
+- Pending steps: `2`
+- Completed steps: `17`
 - Total steps: `19`
 
 ## Summary
@@ -612,7 +612,7 @@ Run focused JVM/CLI tests for `LocalRuntimeScopeTest`, `ClangGenLibraryDepsTest`
 
 Completed the core mixed-ownership repair: library package maps omit embedded Predef in favor of the compiler Predef; foreign library providers are chosen only from authenticated direct edges; and scoped bundle ordering uses checked local/member owners while legacy bundles retain name-based ordering. Added regressions for the embedded-Predef namespace, the nested private graph, both bundle orders, and a genuine recorded-owner cycle. Added pinned helper, parent, and embedded-Predef fixtures with a fixture test and regeneration documentation. The fixture builder, JVM and Scala.js LocalRuntimeScopeTest, ClangGenLibraryDepsTest, LibraryInspectionFixturesTest, and `git diff --check` passed. CLI, native executable, and worker parity proofs remain in the inserted continuation.
 
-17. [ ] `step_7_checked_ownership_cli_and_native_regressions` Qualify checked ownership through CLI and native emission
+17. [x] `step_7_checked_ownership_cli_and_native_regressions` Qualify checked ownership through CLI and native emission
 
 Continuation of `step_7_checked_composition_ownership` in the `mixed-scope-ownership` family. The core composition repairs and focused loader/backend regressions are complete; the planned downstream proofs remain. Extend `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` to use the scoped bundle-order witness with the pinned Common library and to exercise both existing program and test selectors. Check that recorded library ownership permits the unrelated loose `Common/Util` member, both bundle enumeration orders succeed, and a genuine local-owner cycle is rejected through the shared loader. Exercise the committed `test_workspace/inspect_library/embedded-v1.0.0.bosatsu_lib` through authenticated mixed command loading.
 
@@ -639,6 +639,10 @@ The existing pending reachability and native-symbol steps address different defe
 - Authenticated embedded-Predef emission succeeds and exposes one effective Predef implementation.
 - The linked Parent program observes `(1, 2)` and exits 12; private Test and ProgTest pass in forward and reversed input order.
 - The worker parity harness reports matching nested-graph success across direct, @params, and persistent transports.
+
+#### Completion Notes
+
+Added CLI ownership/order/cycle and embedded-Predef regressions, plus nested Parent program and private-test execution through native and worker transports. Targeted CLI tests, fixture consistency, `scripts/test_emit_c.py`, and the ASan/UBSan and Valgrind harnesses passed. The full worker script reached a new output-directory snapshot assertion; after precreating the declared output parents, the mixed-emission worker stage and trailing closure/signature stages passed.
 
 18. [ ] `step_8_stack_safe_mixed_reachability` Reuse typed dependency collection for mixed tree shaking
 
