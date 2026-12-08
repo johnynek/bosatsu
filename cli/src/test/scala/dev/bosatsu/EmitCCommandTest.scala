@@ -867,6 +867,94 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
+  test("forwarded mixed mains and private ProgTests resolve checked public exposures") {
+    withRunner { (root, runner) =>
+      val forwardedMain =
+        "package Demo/ForwardedMain\n" +
+          "from Demo/MixedProgram import main as original_main\n" +
+          "export main\nexposes Bosatsu/Prog\nmain = original_main\n"
+      val progTest =
+        "package Demo/ProgTest\n" +
+          "from Bosatsu/Prog import ProgTest, pure\n" +
+          "export checks\nexposes Bosatsu/Prog\n" +
+          "checks = ProgTest(_ -> pure(Assertion(True, \"forwarded ProgTest\")))\n"
+      val forwardedProgTest =
+        "package Demo/ForwardedProgTest\n" +
+          "from Demo/ProgTest import checks as original_checks\n" +
+          "export checks\nexposes Bosatsu/Prog\nchecks = original_checks\n"
+      val programScopeMap = localScopeMap(
+        List("Bosatsu/Prog", "Demo/MixedProgram", "Demo/ForwardedMain"),
+        List(
+          "Demo/MixedProgram" -> "Bosatsu/Prog",
+          "Demo/ForwardedMain" -> "Demo/MixedProgram"
+        )
+      )
+      val testScopeMap = localScopeMap(
+        List("Bosatsu/Prog", "Demo/ProgTest", "Demo/ForwardedProgTest"),
+        List(
+          "Demo/ProgTest" -> "Bosatsu/Prog",
+          "Demo/ForwardedProgTest" -> "Demo/ProgTest"
+        )
+      )
+      for {
+        _ <- mixedGraph(root, runner)
+        _ <- write(root, "ProgWithTest.bosatsu", mixedProgApi)
+        _ <- write(root, "ForwardedMain.bosatsu", forwardedMain)
+        _ <- write(root, "ProgTest.bosatsu", progTest)
+        _ <- write(root, "ForwardedProgTest.bosatsu", forwardedProgTest)
+        _ <- write(root, "program.scope.json", programScopeMap)
+        compiled <- runner.run(root, List(
+          "compile-packages",
+          "--src", "ProgWithTest.bosatsu",
+          "--src", "MixedProgram.bosatsu",
+          "--src", "ForwardedMain.bosatsu",
+          "--packages-out", "program.pkg", "--sig-out", "program.sig",
+          "--scope-map", "program.scope.json",
+          "--dependency-context", "dependencies.json",
+          "--toolchain-manifest", "toolchain.json"
+        ))
+        _ = success(compiled)
+        program <- emitProgram(
+          runner, root, "program.pkg", "Demo/ForwardedMain", "forwarded-main.c"
+        )
+        _ = success(program)
+        _ <- write(root, "ProgWithTest.bosatsu", importedProgApi)
+        _ <- write(root, "suite.scope.json", testScopeMap)
+        compiledTests <- runner.run(root, List(
+          "compile-packages",
+          "--src", "ProgWithTest.bosatsu",
+          "--src", "ProgTest.bosatsu",
+          "--src", "ForwardedProgTest.bosatsu",
+          "--packages-out", "suite.pkg", "--sig-out", "suite.sig",
+          "--scope-map", "suite.scope.json",
+          "--dependency-context", "dependencies.json",
+          "--toolchain-manifest", "toolchain.json"
+        ))
+        _ = success(compiledTests)
+        runtime <- read(root, "runtime.json")
+        testRuntime = Json.parserFile.parseAll(runtime).toOption.get match {
+          case obj: Json.JObject => Json.JObject(obj.items.map {
+            case ("packages", _) =>
+              "packages" -> Json.JArray(Vector(Json.JString("suite.pkg")))
+            case ("scope_maps", _) =>
+              "scope_maps" -> Json.JArray(Vector(Json.JObject(List(
+                "bundle" -> Json.JString("suite.pkg"),
+                "scope_map" -> Json.JString("suite.scope.json"),
+                "direct_interfaces" -> Json.JArray(Vector.empty)
+              ))))
+            case entry => entry
+          }).render
+          case other => fail(s"expected mixed runtime manifest object, found $other")
+        }
+        _ <- write(root, "runtime.json", testRuntime)
+        tests <- emit(runner, root, "suite.pkg", "forwarded-tests.c")
+        _ = success(tests)
+        code <- read(root, "forwarded-tests.c")
+        _ = assert(code.contains("forwarded ProgTest"), code)
+      } yield ()
+    }
+  }
+
   test("mixed native aliases cannot steal Predef or retained value symbols") {
     withRunner { (root, runner) =>
       val predefSymbol = "___bsts_g_Bosatsu_l_Predef_l_not__Int"

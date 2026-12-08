@@ -738,7 +738,7 @@ object PackageSignatures {
       index.updated(key, pair :: index.getOrElse(key, Nil))
     }
     val requirements = sources.map { source =>
-      source.member -> (source.imports ::: source.exposes).distinct
+      source.member -> source.imports.distinct
     }
     val sourceExposures = sources.iterator.map { source =>
       source.member -> Some(source.exposes)
@@ -749,11 +749,12 @@ object PackageSignatures {
       sourceExposures,
       builtinPredef,
       localPackages = sourceNames,
-      // A source's `exposes` header names packages directly, so compilation
-      // treats each one as a root that needs its own member binding (see
-      // `requirements`). Decoding instead passes the decoded API's exposures
-      // here, because an encoded package has no header to bind.
-      requiredExposures = Map.empty
+      // Exposures are resolved through the same checked public closure as
+      // decoded packages; a direct member binding is needed only when no
+      // imported provider already owns the exposed package.
+      requiredExposures = sourceExposures.collect {
+        case (member, Some(exposures)) => member -> exposures
+      }
     ).fold(message => throw CliException.Basic(message), identity)
 
     PackageBindings.validateDependencyCycles(requirements, checked, closures)

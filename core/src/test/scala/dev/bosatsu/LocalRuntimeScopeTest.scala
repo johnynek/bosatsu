@@ -19,11 +19,12 @@ import dev.bosatsu.library.{
   LibraryInspectionFixtures,
   Name,
   Version,
+  libraryIdentityOrdering,
   VerifiedLibraryGraph
 }
 import dev.bosatsu.tool.LibraryInspection
 import dev.bosatsu.hashing.{Algo, HashValue}
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
 
 /** Exercise the same file decoder on the JVM and Scala.js. The in-memory
   * filesystem contains only the listed bytes: it cannot discover other inputs.
@@ -1029,6 +1030,81 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     )
     rejects(load(manifest, (declared.filterNot(_._1 == "provider.pkg") :+
       ("provider.pkg" -> providerBundle(changedProvider)))*), "stale public interface", providerName.asString)
+  }
+
+  test("checked member resolution includes local-signature exposure owners") {
+    val predef = Package.interfaceOf(PackageMap.predefCompiled)
+    val helperName = PackageName.parts("Demo/Helper")
+    val providerName = PackageName.parts("Demo/Provider")
+    val clientName = PackageName.parts("Demo/Client")
+    val helper = compilePackage(
+      "package Demo/Helper\nexport Token()\nstruct Token(value: Int)\n",
+      List(predef)
+    )
+    val helperInterface = Package.interfaceOf(helper)
+    val provider = compilePackage(
+      "package Demo/Provider\nfrom Demo/Helper import Token\n" +
+        "export value\nexposes Demo/Helper\nvalue = Token(1)\n",
+      List(predef, helperInterface)
+    )
+    val providerInterface = Package.interfaceOf(provider)
+    val client = compilePackage(
+      "package Demo/Client\nfrom Demo/Provider import value\nexport use\nuse = value\n",
+      List(predef, providerInterface)
+    )
+
+    def binding(
+        referrer: PackageBindings.Scope,
+        packageName: PackageName,
+        ownerScope: PackageBindings.Scope
+    ): PackageBindings.CheckedBinding[Unit] =
+      PackageBindings.CheckedBinding[Unit](
+        PackageBindings.BindingKey(referrer, packageName),
+        PackageBindings.PackageOwner(ownerScope, packageName),
+        None,
+        Vector(referrer, ownerScope)
+      )
+
+    val localHelper = PackageBindings.Scope.Local(helperName)
+    val localProvider = PackageBindings.Scope.Local(providerName)
+    val memberContexts = SortedMap.from(List(
+      helperName -> Nil,
+      providerName -> List(binding(
+        PackageBindings.Scope.Member(providerName), helperName, localHelper
+      )),
+      clientName -> List(
+        binding(PackageBindings.Scope.Member(clientName), providerName, localProvider),
+        binding(PackageBindings.Scope.Member(clientName), helperName,
+          PackageBindings.Scope.Member(helperName)),
+        binding(localProvider, helperName, localHelper)
+      )
+    ))
+    val localImplementations = SortedMap.from(
+      List(helper, provider, client).map(pack => pack.name -> pack)
+    )
+    val mixed = LocalRuntime.CheckedMixed[Unit](
+      localImplementations,
+      memberContexts,
+      SortedMap.empty,
+      None,
+      SortedMap.empty(using libraryIdentityOrdering),
+      SortedMap.empty,
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedSet.empty[Unit](using Ordering.Unit)
+    )
+
+    Par.withEC {
+      import MixedCompilationSource.compilationSource
+      val namespace = CompilationSource.namespace(mixed)
+      val clientKey = MixedScopeKey.LooseMember(clientName)
+      val helperKey = MixedScopeKey.LooseMember(helperName)
+      assertEquals(namespace.depFor(clientKey, helperName), helperKey)
+      assert(MixedCompilationSource.typeEnvForMember(mixed, clientName, helperName).isDefined)
+
+      val shaken = namespace.treeShake(Set(clientName -> (Identifier.Name("use"): Identifier)))
+      assertEquals(shaken.depFor(clientKey, helperName), helperKey)
+    }
   }
 
   test("mixed matched-source selections require the declared source origin") {

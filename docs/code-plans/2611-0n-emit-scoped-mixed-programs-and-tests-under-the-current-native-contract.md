@@ -8,8 +8,8 @@
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
 - Pending steps: `2`
-- Completed steps: `19`
-- Total steps: `21`
+- Completed steps: `20`
+- Total steps: `22`
 
 ## Summary
 
@@ -785,7 +785,7 @@ Keep `docs/design/hermetic-bazel-rules.md` accurate about alias rejection and ca
 
 Extended the existing ClangGen native resolver to reject explicit aliases owned by implicit Predef symbols or emitted generated values, while preserving provider identity and ABI checks. Added resolver tests for Predef, loose values, and version-qualified library values; CLI publication and recovery regressions for program and test emission; mixed worker transport parity coverage; and updated the design documentation. Focused core/CLI tests and assembly passed, coreJVM/test passed 175/175, CLI/coreJS/cliJSJS suites passed, and ./test_cli.sh, scripts/test_emit_c.py, ASan/UBSan, Valgrind (zero Memcheck errors), and git diff --check passed.
 
-20. [ ] `step_10_complete_checked_member_resolution` Resolve complete checked member closures
+20. [x] `step_10_complete_checked_member_resolution` Resolve complete checked member closures
 
 Invariant family: mixed-scope-ownership
 
@@ -868,6 +868,10 @@ Run focused JVM and Scala.js ownership/backend tests and the CLI emission suite.
 - An external signature using an exposure-only nominal type resolves through nativeBindings and header generation.
 - Library and local-signature exposure routes retain their exact checked owner; absent or conflicting owners still reject.
 - Existing nested private-release, embedded-Predef, legacy-local and incompatible scoped-ABI regressions continue to pass.
+
+#### Completion Notes
+
+Replaced direct-referrer reconstruction with a complete checked-member owner projection shared by runner-layout lookup and namespace resolution. Scoped compilation and group validation now pass declared exposures through the existing closure resolver, allowing validated indirect exposure routes while preserving missing- and conflicting-owner rejection. Added local-signature and library exposure ownership checks, including after tree shaking, and CLI coverage for forwarded Main and ProgTest emission without direct Prog bindings. Matchless lowering receives Predef layouts while emitted Predef remains in its canonical scope. The focused GroupGraph, scoped API, LocalRuntime, and Clang suites passed on JVM and Scala.js; `cli/testOnly dev.bosatsu.EmitCCommandTest` and `git diff --check` passed. Exposure-only nominal native ABI and header coverage is tracked in the appended continuation.
 
 21. [ ] `step_11_effective_native_symbol_ownership` Validate effective native symbol ownership
 
@@ -956,3 +960,24 @@ After both corrective steps, run the issue's candidate Linux qualification: `sbt
 - Both selectors reject the demonstrated mappings with unchanged prior C/header bytes and succeed after correction.
 - Direct, @params and persistent requests agree on the new rejection and subsequent successful output.
 - Existing native fixtures link and run successfully, including shared providers, separated distinct providers and sanitizer/Valgrind coverage.
+
+22. [ ] `step_12_exposure_only_native_nominal_owner` Exercise exposure-only nominal owners in native emission
+
+Continuation of `step_10_complete_checked_member_resolution` in the `mixed-scope-ownership` family. The complete checked projection now feeds runner layouts and namespace edges, and forwarded Main/ProgTest roots emit through it. The remaining external-signature case from the parent step is not covered. The issue requires that “Native external bindings need scoped implementation identity as well as ABI.” Extend `core/src/test/scala/dev/bosatsu/codegen/clang/ExternalNamespaceTest.scala`, `core/src/test/scala/dev/bosatsu/codegen/clang/ClangGenLibraryDepsTest.scala`, and `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` with an external signature whose nominal type owner is reachable only through a checked public exposure, using the existing local-signature and/or authenticated library fixtures. Carry that selected owner through the existing `ClangGen.nativeBindings` path, generated external-header production, and mixed `emit-c` command, including after tree shaking. Keep missing and conflicting owner failures before output publication. This finishes the parent step’s planned native ABI closure coverage by exercising existing mechanisms; it adds no persisted state or parallel resolver. Run the focused JVM and Scala.js backend suites and the CLI emission suite. This step follows step 11 because that step changes the same native resolver boundary.
+
+#### Invariants
+
+- Native external nominal types resolve through the member’s checked closure and selected namespace owner, without falling back to the root or graph-wide implementation union.
+- Existing native binding identity, ABI, generated-name, and header behavior remains enforced.
+- Missing or conflicting nominal owners fail before C or header publication, preserving prior outputs.
+
+#### Property Tests
+
+- For checked exposure routes with the same selected owner, native ABI resolution and namespace depFor identify the same implementation before and after tree shaking.
+- Missing or conflicting checked owners reject before header generation.
+
+#### Assertion Tests
+
+- An external signature using a nominal type available only through a checked public exposure resolves through nativeBindings to the selected owner.
+- The generated external header contains the expected prototype and mixed emit-c succeeds for that exposure-only signature.
+- Missing and conflicting exposure owners reject before publication and preserve existing C/header outputs.
