@@ -304,12 +304,22 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val api = PackageName.parts("Shared", "Api")
     val firstVersion = Version(1, 0, 0)
     val secondVersion = Version(2, 0, 0)
-    val first = library(
+    val firstBase = library(
       "shared",
       firstVersion,
       "package Shared/Api\nexport pick, Shape()\n" +
         "enum Shape: Tag(value: Int)\ndef pick(i: Int) -> Int: i\n"
     )
+    val exposureOnly = PackageName.parts("Shared/Hidden")
+    val hiddenPack = typeCheck(
+      "package Shared/Hidden\nexport Token()\nstruct Token(value: Int)\n",
+      predef :: Nil
+    ).toMap(exposureOnly)
+    val first = firstBase.copy(lib = firstBase.lib.copy(
+      implementations = PackageMap.fromIterable(
+        firstBase.lib.implementations.toMap.valuesIterator.toList :+ hiddenPack
+      )
+    ))
     val second = library(
       "shared",
       secondVersion,
@@ -347,12 +357,22 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         None,
         Vector(PackageBindings.Scope.Member(member), owner)
       )
+    val firstLibraryScope = PackageBindings.Scope.Library(first.nameVersion)
+    val exposedBinding = PackageBindings.CheckedBinding[Unit](
+      PackageBindings.BindingKey(firstLibraryScope, exposureOnly),
+      PackageBindings.PackageOwner(firstLibraryScope, exposureOnly),
+      None,
+      Vector(firstLibraryScope)
+    )
 
     val localImplementations = SortedMap.from(
       List(onePack, twoPack, crossPack).map(pack => pack.name -> pack)
     )
     val memberContexts = SortedMap.from(List(
-      one -> List(binding(one, api, PackageBindings.Scope.Library(first.nameVersion))),
+      one -> List(
+        binding(one, api, firstLibraryScope),
+        exposedBinding
+      ),
       two -> List(binding(two, api, PackageBindings.Scope.Library(second.nameVersion))),
       cross -> List(binding(cross, one, PackageBindings.Scope.Member(one)))
     ))
@@ -387,6 +407,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assertEquals(ns.depFor(ns.rootKey, cross), crossKey)
       assertEquals(ns.depFor(oneKey, one), oneKey)
       assertEquals(ns.depFor(oneKey, api), firstKey)
+      assertEquals(ns.depFor(oneKey, exposureOnly), firstKey)
+      assert(MixedCompilationSource.typeEnvForMember(mixed, one, exposureOnly).isDefined)
       assertEquals(ns.depFor(twoKey, api), secondKey)
       assertEquals(ns.depFor(crossKey, one), oneKey)
       assertEquals(ns.mainValues(_.sameAs(Type.IntType)).keySet, Set(one, two, cross))
@@ -427,6 +449,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       )
 
       val crossOnly = ns.treeShake(Set(cross -> (main: Identifier)))
+      assertEquals(crossOnly.depFor(oneKey, exposureOnly), firstKey)
       val shaken = crossOnly.compiledWithMatchlessOptions(
         Matchless.LocalPassOptions.Default,
         enableGlobalInlining = false

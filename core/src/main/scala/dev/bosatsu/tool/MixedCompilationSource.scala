@@ -153,53 +153,83 @@ private[bosatsu] object MixedCompilationSource {
     }
   }
 
-  private def checkedOwner[P](
+  private def checkedMemberResolution[P](
       mixed: LocalRuntime.CheckedMixed[P],
-      member: PackageName,
-      packageName: PackageName
-  ): ScopeKey = {
-    if (packageName.isPredef) PredefKey
-    else if (packageName == member && mixed.localImplementations.contains(member))
-      LooseMember(member)
-    else {
-      val bindings = mixed.memberContexts.getOrElse(member,
-        throw CliException.Basic(show"missing checked context for loose member $member"))
-      val selected = bindings.filter { binding =>
-        binding.key.referrer == Scope.Member(member) &&
-          binding.key.requiredPackage == packageName
+      member: PackageName
+  ): SortedMap[PackageName, ScopeKey] = {
+    val bindings = mixed.memberContexts.getOrElse(member,
+      throw CliException.Basic(show"missing checked context for loose member $member"))
+    val owners = scala.collection.mutable.TreeMap.empty[
+      PackageName,
+      PackageBindings.PackageOwner
+    ](using summon[Ordering[PackageName]])
+    val resolution = scala.collection.mutable.TreeMap.empty[PackageName, ScopeKey](
+      using summon[Ordering[PackageName]]
+    )
+
+    def add(owner: PackageBindings.PackageOwner, packageName: PackageName): Unit = {
+      if (owner.packageName != packageName)
+        throw CliException.Basic(
+          show"checked binding for $member -> $packageName has no matching implementation owner"
+        )
+
+      val normalizedScope = owner.scope match {
+        case Scope.Member(name) => Scope.Member(name)
+        case Scope.Local(name) => Scope.Member(name)
+        case scope => scope
       }
-      selected match {
-        case binding :: Nil =>
-          val key = binding.owner.scope match {
-            case Scope.Member(name) => LooseMember(name)
-            case Scope.Local(name) => LooseMember(name)
-            case Scope.Library(identity) => LibraryKey(identity)
-            case Scope.Predef => PredefKey
-          }
-          val exists = key match {
-            case LooseMember(name) => mixed.localImplementations.contains(name)
-            case LibraryKey(identity) =>
-              mixed.decodedLibraries.get(identity)
-                .exists(_.implementations.toMap.contains(binding.owner.packageName))
-            case PredefKey => packageName.isPredef
-            case LooseRoot => false
-          }
-          if (!exists || binding.owner.packageName != packageName)
-            throw CliException.Basic(
-              show"checked binding for $member -> $packageName has no matching implementation owner"
-            )
-          key
-        case Nil =>
-          throw CliException.Basic(
-            show"missing checked dependency $packageName for loose member $member"
-          )
-        case _ =>
+      val normalizedOwner = PackageBindings.PackageOwner(normalizedScope, owner.packageName)
+      val key = owner.scope match {
+        case Scope.Member(name) => LooseMember(name)
+        case Scope.Local(name) => LooseMember(name)
+        case Scope.Library(identity) => LibraryKey(identity)
+        case Scope.Predef => PredefKey
+      }
+      val exists = key match {
+        case LooseMember(name) => mixed.localImplementations.contains(name)
+        case LibraryKey(identity) =>
+          mixed.decodedLibraries.get(identity)
+            .exists(_.implementations.toMap.contains(owner.packageName))
+        case PredefKey => packageName.isPredef
+        case LooseRoot => false
+      }
+      if (!exists)
+        throw CliException.Basic(
+          show"checked binding for $member -> $packageName has no matching implementation owner"
+        )
+
+      owners.get(packageName) match {
+        case Some(previous) if !PackageBindings.samePackageOwner(previous, normalizedOwner) =>
           throw CliException.Basic(
             show"ambiguous checked dependency $packageName for loose member $member"
           )
+        case _ =>
+          owners.update(packageName, normalizedOwner)
+          resolution.update(packageName, key)
       }
     }
+
+    // These owners do not require a serialized binding. Predef is always the
+    // compiler package, and a member implementation owns its own package.
+    val predefName = PackageMap.predefCompiled.name
+    add(PackageBindings.PackageOwner(Scope.Predef, predefName), predefName)
+    if (mixed.localImplementations.contains(member))
+      add(PackageBindings.PackageOwner(Scope.Member(member), member), member)
+
+    bindings.foreach { binding =>
+      add(binding.owner, binding.key.requiredPackage)
+    }
+    SortedMap.from(resolution)
   }
+
+  private def checkedOwner(
+      owners: SortedMap[PackageName, ScopeKey],
+      member: PackageName,
+      packageName: PackageName
+  ): ScopeKey = owners.getOrElse(packageName,
+    throw CliException.Basic(
+      show"missing checked dependency $packageName for loose member $member"
+    ))
 
   /** Find a member's exact checked implementation for a package reference.
     * Runner layout checks use this before lowering, so same-named private
@@ -210,11 +240,11 @@ private[bosatsu] object MixedCompilationSource {
       member: PackageName,
       packageName: PackageName
   ): Option[TypeEnv[Kind.Arg]] = {
-    val key =
-      if (packageName.isPredef) PredefKey
-      else if (mixed.memberContexts.contains(member)) checkedOwner(mixed, member, packageName)
-      else if (mixed.localImplementations.contains(packageName)) LooseMember(packageName)
-      else return None
+    val key = if (mixed.memberContexts.contains(member))
+      checkedOwner(checkedMemberResolution(mixed, member), member, packageName)
+    else if (packageName.isPredef) PredefKey
+    else if (mixed.localImplementations.contains(packageName)) LooseMember(packageName)
+    else return None
 
     key match {
       case LooseMember(name) => mixed.localImplementations.get(name).map(_.types)
@@ -231,6 +261,11 @@ private[bosatsu] object MixedCompilationSource {
       packages: Packages
   ): Resolution = {
     val entries = scala.collection.mutable.TreeMap.empty[PackageRef, ScopeKey]
+    val memberResolutions = SortedMap.from(
+      mixed.memberContexts.keysIterator.map(member =>
+        member -> checkedMemberResolution(mixed, member)
+      )
+    )
 
     def add(source: ScopeKey, packageName: PackageName, provider: ScopeKey): Unit = {
       val key = source -> packageName
@@ -249,6 +284,15 @@ private[bosatsu] object MixedCompilationSource {
       add(LooseRoot, packageName, LooseMember(packageName))
     }
 
+    // A checked closure includes owners reached through each provider's
+    // public exposures. Record all of them before consumers ask for layouts,
+    // nominal ABI owners, topology, inlining, or reachability.
+    memberResolutions.foreach { case (member, owners) =>
+      owners.foreach { case (packageName, provider) =>
+        add(LooseMember(member), packageName, provider)
+      }
+    }
+
     packages.iterator.foreach { case (source, packageMap) =>
       packageMap.toMap.valuesIterator.foreach { pack =>
         add(source, pack.name, source)
@@ -259,8 +303,8 @@ private[bosatsu] object MixedCompilationSource {
             case LooseMember(member) =>
               if (dependency == member && mixed.localImplementations.contains(member))
                 LooseMember(member)
-              else if (mixed.memberContexts.contains(member))
-                checkedOwner(mixed, member, dependency)
+              else if (memberResolutions.get(member).isDefined)
+                checkedOwner(memberResolutions(member), member, dependency)
               else if (dependency.isPredef) PredefKey
               else if (mixed.localImplementations.contains(dependency))
                 LooseMember(dependency)
@@ -339,9 +383,20 @@ private[bosatsu] object MixedCompilationSource {
       MatchlessFromTypedExpr.Compiled[MixedScopeKey]
     ] = {
       val tasks = SortedMap.from(scopedPackages.iterator.map { case (key, packageMap) =>
-        key -> MatchlessFromTypedExpr.startCompileRaw(key, packageMap)
+        // The shared predef scope owns emitted Predef values, but Matchless
+        // also needs its constructor layouts while lowering each loose or
+        // library scope, including members whose imports omit Predef.
+        val compilePackages = if (key == PredefKey) packageMap
+        else PackageMap.fromIterable(
+          packageMap.toMap.valuesIterator.filterNot(_.name.isPredef).toList :+
+            PackageMap.predefCompiled
+        )
+        key -> MatchlessFromTypedExpr.startCompileRaw(key, compilePackages)
       })
-      tasks.transform((_, task) => Par.await(task))
+      tasks.transform { (key, task) =>
+        val compiled = Par.await(task)
+        if (key == PredefKey) compiled else compiled - PackageMap.predefCompiled.name
+      }
     }
 
     private def compileWithOptions(
