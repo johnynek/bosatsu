@@ -65,7 +65,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   private def mixedRuntimeJson(
       packages: List[String],
       associations: List[Json],
-      dependencyContext: String = "deps.json"
+      dependencyContext: String
   ): String = Json.JObject(List(
     "schema_version" -> Json.JNumberStr("2"),
     "kind" -> Json.JString("mixed"),
@@ -135,10 +135,13 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     "version" -> Json.JString(identity._2.render)
   ))
 
+  private def mainScopeMaps: Vector[Json] =
+    Vector(scopeAssociation("gen/main.bosatsu_package"))
+
   private def mixedGraph(
-      scopeMaps: Vector[Json] = Vector(scopeAssociation("gen/main.bosatsu_package")),
-      extraFields: List[(String, Json)] = Nil,
-      nativeProviders: Vector[Json] = Vector.empty
+      scopeMaps: Vector[Json],
+      extraFields: List[(String, Json)],
+      nativeProviders: Vector[Json]
   ): String =
     Json.JObject(List(
       "schema_version" -> Json.JNumberStr("2"),
@@ -171,9 +174,9 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   private def nativeProvider(
       implementation: String,
       sha256: String,
-      header: String = "native.h",
-      cSymbol: Option[String] = None,
-      symbolName: String = "run_main"
+      header: String,
+      cSymbol: Option[String],
+      symbolName: String
   ): Json = Json.JObject(List(
     "scope" -> Json.JObject(List(
       "kind" -> Json.JString("member"),
@@ -201,6 +204,12 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
 
   private def readManifest(json: String): Result[LocalRuntimeManifest[Path]] =
     LocalRuntimeManifest.read(platform, manifestPath).runA(state(json, Nil))
+
+  private def jsonObject(text: String): Json.JObject =
+    Json.parserFile.parseAll(text) match {
+      case Right(obj: Json.JObject) => obj
+      case other => fail(s"expected a JSON object, found $other")
+    }
 
   private def checked[A](result: Result[A]): A = result.fold(err => fail(err.getMessage), identity)
 
@@ -270,8 +279,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   test("mixed manifests retain declared scopes, matched sources, components and scoped externals") {
     val implementation = Bytes.fromUTF8String("native run_main implementation")
     val implementationHash = Algo.hash[Algo.Sha256](implementation).hex
-    val manifest = checked(readManifest(mixedGraph(nativeProviders = Vector(
-      nativeProvider("native/run_main.c", implementationHash, cSymbol = Some("native_run_main"))
+    val manifest = checked(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+      nativeProvider("native/run_main.c", implementationHash, "native.h", Some("native_run_main"), "run_main")
     ))))
     val mixed = manifest.mixed.get
     assertEquals(manifest.packages.toList, List(file("gen/main.bosatsu_package"), file("gen/prog.bosatsu_package")))
@@ -301,8 +310,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   test("native implementation pins are checked against the bytes read by the mixed loader") {
     val bytes = Bytes.fromUTF8String("native provider bytes")
     val hash = Algo.hash[Algo.Sha256](bytes)
-    val parsed = checked(readManifest(mixedGraph(nativeProviders = Vector(
-      nativeProvider("native/provider.c", hash.hex)
+    val parsed = checked(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+      nativeProvider("native/provider.c", hash.hex, "native.h", None, "run_main")
     ))))
     val providers = parsed.mixed.get.nativeProviders
     val input = "native/provider.c" -> MemoryMain.FileContent.Bytes(bytes)
@@ -337,32 +346,32 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
 
   test("mixed native provider records reject invalid headers, C names, and duplicate owners") {
     val hash = "a" * 64
-    rejects(readManifest(mixedGraph(nativeProviders = Vector(
-      nativeProvider("native.c", hash, header = "../native.h")
+    rejects(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+      nativeProvider("native.c", hash, "../native.h", None, "run_main")
     ))), "header basename")
-    rejects(readManifest(mixedGraph(nativeProviders = Vector(
-      nativeProvider("native.c", hash, cSymbol = Some("bad-name"))
+    rejects(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+      nativeProvider("native.c", hash, "native.h", Some("bad-name"), "run_main")
     ))), "valid C identifier")
     // Keywords from each C standard, through C23, cannot name a function.
     List("int", "return", "_Bool", "_Static_assert", "bool", "nullptr", "typeof").foreach { keyword =>
-      rejects(readManifest(mixedGraph(nativeProviders = Vector(
-        nativeProvider("native.c", hash, cSymbol = Some(keyword))
+      rejects(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+        nativeProvider("native.c", hash, "native.h", Some(keyword), "run_main")
       ))), "not a C keyword")
     }
     // Names that only contain a keyword, or differ in case, remain valid.
     List("integer", "Int", "_int", "return_value", "bool_impl").foreach { name =>
-      checked(readManifest(mixedGraph(nativeProviders = Vector(
-        nativeProvider("native.c", hash, cSymbol = Some(name))
+      checked(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+        nativeProvider("native.c", hash, "native.h", Some(name), "run_main")
       ))))
     }
-    rejects(readManifest(mixedGraph(nativeProviders = Vector(
-      nativeProvider("native.c", "x" * 64)
+    rejects(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+      nativeProvider("native.c", "x" * 64, "native.h", None, "run_main")
     ))), "string parser error")
-    rejects(readManifest(mixedGraph(nativeProviders = Vector(
-      nativeProvider("first.c", hash), nativeProvider("second.c", hash)
+    rejects(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+      nativeProvider("first.c", hash, "native.h", None, "run_main"), nativeProvider("second.c", hash, "native.h", None, "run_main")
     ))), "duplicate native provider")
-    rejects(readManifest(mixedGraph(nativeProviders = Vector(
-      nativeProvider("native.c", hash, symbolName = "not_declared")
+    rejects(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
+      nativeProvider("native.c", hash, "native.h", None, "not_declared")
     ))), "maps undeclared external symbols", "not_declared")
   }
 
@@ -462,7 +471,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       "plain.pkg" -> plainBundle
     ) ::: scopedInputs.flatMap(_._4)
     val runtime = checked(load(
-      mixedRuntimeJson(packages, scopedInputs.map(_._3)),
+      mixedRuntimeJson(packages, scopedInputs.map(_._3), "deps.json"),
       files*
     ))
 
@@ -493,7 +502,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val reorderedFiles = files.filterNot(_._1 == "deps.json") :+
       ("deps.json" -> MemoryMain.FileContent.Str(reversedContext))
     val reordered = checked(load(
-      mixedRuntimeJson(packages.reverse, scopedInputs.reverse.map(_._3)),
+      mixedRuntimeJson(packages.reverse, scopedInputs.reverse.map(_._3), "deps.json"),
       reorderedFiles*
     ))
     assertEquals(reordered.members, runtime.members)
@@ -796,7 +805,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       importedScopes.map(_._2)
     )
     val runtime = checked(load(
-      mixedRuntimeJson(List("shared.pkg"), List(association)),
+      mixedRuntimeJson(List("shared.pkg"), List(association), "deps.json"),
       (libraryFiles ::: scopeFiles ::: List(
         "deps.json" -> MemoryMain.FileContent.Str(contextJson),
         "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
@@ -853,7 +862,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       importedScopes.map(_._6),
       memberScopes.tail.map(_._2)
     )
-    rejects(load(mixedRuntimeJson(List("shared.pkg"), List(association)),
+    rejects(load(mixedRuntimeJson(List("shared.pkg"), List(association), "deps.json"),
       (inputFiles.filterNot(_._1 == "shared.scope.json") :+
         ("shared.scope.json" -> MemoryMain.FileContent.Str(missingBindingMap)))*),
       "missing checked context", "Shared/Api")
@@ -861,7 +870,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val staleExposurePath = importedScopes.head._3
     val staleExposureFiles = scopeFiles.filterNot(_._1 == staleExposurePath) :+
       (staleExposurePath -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"packages\":[]}"))
-    rejects(load(mixedRuntimeJson(List("shared.pkg"), List(association)),
+    rejects(load(mixedRuntimeJson(List("shared.pkg"), List(association), "deps.json"),
       (libraryFiles ::: staleExposureFiles ::: List(
         "deps.json" -> MemoryMain.FileContent.Str(contextJson),
         "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
@@ -890,7 +899,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val conflictAssociation = mixedAssociation(
       "conflict.pkg", "conflict.scope.json", importedScopes.map(_._2)
     )
-    rejects(load(mixedRuntimeJson(List("conflict.pkg"), List(conflictAssociation)),
+    rejects(load(mixedRuntimeJson(List("conflict.pkg"), List(conflictAssociation), "deps.json"),
       (libraryFiles ::: scopeFiles ::: List(
         "deps.json" -> MemoryMain.FileContent.Str(contextJson),
         "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
@@ -1004,7 +1013,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       List(
         mixedAssociation("provider.pkg", "provider.scope.json", List("common.sig")),
         mixedAssociation("client.pkg", "client.scope.json", List("provider.sig"))
-      )
+      ),
+      "deps.json"
     )
     val declared = files ::: List(
       "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
@@ -1138,16 +1148,17 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
         sourceOrigins = origins
       )))
     }
-    val base = Json.parserFile.parseAll(mixedRuntimeJson(
+    val base = jsonObject(mixedRuntimeJson(
       List("program.pkg"),
-      List(mixedAssociation("program.pkg", "program.scope.json", Nil))
-    )).toOption.get.asInstanceOf[Json.JObject]
+      List(mixedAssociation("program.pkg", "program.scope.json", Nil)),
+      "deps.json"
+    ))
     val manifest = Json.JObject(base.items :+ ("matched_sources" -> Json.JArray(Vector(Json.JObject(List(
       "bundle" -> Json.JString("program.pkg"),
       "package" -> Json.JString(packageName.asString),
       "source" -> Json.JString("Prog.bosatsu")
     )))))).render
-    val toolchain = Json.parserFile.parseAll(minimalToolchain).toOption.get.asInstanceOf[Json.JObject]
+    val toolchain = jsonObject(minimalToolchain)
     val qualifiedToolchain = Json.JObject(toolchain.items :+ ("core_sources" -> Json.JObject(List(
       packageName.asString -> Json.JString(sourceHash.hex)
     )))).render
@@ -1261,7 +1272,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       )
       val json = mixedRuntimeJson(
         List("Demo/Loose.pkg"),
-        List(mixedAssociation("Demo/Loose.pkg", "root.scope.json", List(signature)))
+        List(mixedAssociation("Demo/Loose.pkg", "root.scope.json", List(signature))),
+        "deps.json"
       )
       rejects(load(json, files*), "contains Bosatsu/Anything")
     }
@@ -1278,7 +1290,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     )).get
     val json = mixedRuntimeJson(
       List("int64.pkg"),
-      List(mixedAssociation("int64.pkg", "int64.scope.json", Nil))
+      List(mixedAssociation("int64.pkg", "int64.scope.json", Nil)),
+      "deps.json"
     )
     rejects(load(
       json,
@@ -1329,7 +1342,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       List(
         mixedAssociation("int64.pkg", "int64.scope.json", Nil),
         mixedAssociation("client.pkg", "client.scope.json", List("invalid-int64.sig"))
-      )
+      ),
+      "deps.json"
     )
     rejects(load(
       manifest,
@@ -1367,7 +1381,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
         name: String,
         version: Version,
         source: String,
-        privateDependencies: List[BuiltLibrary] = Nil
+        privateDependencies: List[BuiltLibrary]
     ): BuiltLibrary = {
       val compiled = compilePackage(source, Nil)
       val raw = proto.Library(
@@ -1402,7 +1416,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val incompatibleCore = buildLibrary(
       "core_alpha",
       incompatibleVersion,
-      "package Incompatible/Core\nexport foreign_value\nforeign_value = 1\n"
+      "package Incompatible/Core\nexport foreign_value\nforeign_value = 1\n",
+      Nil
     )
     val app = buildLibrary(
       "app",
@@ -1426,10 +1441,11 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val selectedCore = buildLibrary(
       "core_alpha",
       coreVersion,
-      "package Core/Selected\nexport value\nvalue = 1\n"
+      "package Core/Selected\nexport value\nvalue = 1\n",
+      Nil
     )
     val coreSha256 = Algo.hashBytes[Algo.Sha256](selectedCore.bytes).hex
-    val toolchainObject = Json.parserFile.parseAll(minimalToolchain).toOption.get.asInstanceOf[Json.JObject]
+    val toolchainObject = jsonObject(minimalToolchain)
     val coreRecord = Json.JObject(List(
       "library_name" -> Json.JString("core_alpha"),
       "version" -> Json.JString(coreVersion.render),
@@ -1453,10 +1469,11 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       ))),
       Nil
     )
-    val base = Json.parserFile.parseAll(mixedRuntimeJson(
+    val base = jsonObject(mixedRuntimeJson(
       List("loose.pkg"),
-      List(mixedAssociation("loose.pkg", "loose.scope.json", List("private-core.sig")))
-    )).toOption.get.asInstanceOf[Json.JObject]
+      List(mixedAssociation("loose.pkg", "loose.scope.json", List("private-core.sig"))),
+      "deps.json"
+    ))
     val manifest = Json.JObject(base.items :+ ("core_library" -> Json.JString("selected-core.lib"))).render
     val files = dependencies.map { library =>
       library.path -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(library.bytes))
@@ -1477,7 +1494,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
   test("mixed loader rejects a scope-map association for a bundle without scoped requirements") {
     val json = mixedRuntimeJson(
       List("plain.pkg"),
-      List(mixedAssociation("plain.pkg", "missing.scope.json", Nil))
+      List(mixedAssociation("plain.pkg", "missing.scope.json", Nil)),
+      "deps.json"
     )
     rejects(load(json, "plain.pkg" -> bundle(wire("Demo/Plain"))),
       "scope-map association refers to bundle without scoped requirements")
@@ -1510,7 +1528,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val scopeMap = scopeMapJson(List(providerName.asString), Nil, Nil, Nil)
     val json = mixedRuntimeJson(
       List("provider.pkg", "consumer.pkg"),
-      List(mixedAssociation("provider.pkg", "provider.scope.json", Nil))
+      List(mixedAssociation("provider.pkg", "provider.scope.json", Nil)),
+      "deps.json"
     )
 
     rejects(load(
@@ -1527,16 +1546,16 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     rejects(readManifest(mixedGraph(Vector(
       scopeAssociation("gen/main.bosatsu_package"),
       scopeAssociation("gen/main.bosatsu_package")
-    ))), "duplicate scope-map association")
-    rejects(readManifest(mixedGraph(Vector(scopeAssociation("gen/missing.bosatsu_package")))),
+    ), Nil, Vector.empty)), "duplicate scope-map association")
+    rejects(readManifest(mixedGraph(Vector(scopeAssociation("gen/missing.bosatsu_package")), Nil, Vector.empty)),
       "associated with absent bundle")
   }
 
   test("mixed manifests reject unknown fields and conflicting core qualification") {
-    rejects(readManifest(mixedGraph(extraFields = List("surprise" -> Json.JNull))), "unknown mixed runtime fields", "surprise")
-    rejects(readManifest(mixedGraph(extraFields = List(
+    rejects(readManifest(mixedGraph(mainScopeMaps, List("surprise" -> Json.JNull), Vector.empty)), "unknown mixed runtime fields", "surprise")
+    rejects(readManifest(mixedGraph(mainScopeMaps, List(
       "core_library" -> Json.JString("gen/core.bosatsu_lib")
-    ))), "cannot both qualify the selected core")
+    ), Vector.empty)), "cannot both qualify the selected core")
   }
 
   test("mixed manifests reject duplicate scoped external names and unmatched runtime hashes") {
@@ -1545,8 +1564,8 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       "package" -> Json.JString("Bosatsu/Prog"),
       "symbols" -> Json.JArray(Vector(Json.JString("run_main"), Json.JString("run_main")))
     ))
-    val base = mixedGraph()
-    val parsed = Json.parserFile.parseAll(base).toOption.get.asInstanceOf[Json.JObject]
+    val base = mixedGraph(mainScopeMaps, Nil, Vector.empty)
+    val parsed = jsonObject(base)
     val fields = parsed.items.map {
       case ("externals", _) => "externals" -> Json.JArray(Vector(duplicateExternal))
       case pair => pair

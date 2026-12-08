@@ -3442,7 +3442,7 @@ def test_scoped_closure_worker(
         )
         assert_diagnostic(
             missing, "missing root exposure",
-            "missing scope dependency for exposed package Local/Util: member Candidate/LocalApp",
+            "missing interface binding for Local/Util: member Candidate/LocalApp",
         )
 
     named_one = ("named_api", "1.0.0")

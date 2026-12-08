@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `2`
-- Completed steps: `20`
+- Pending steps: `0`
+- Completed steps: `22`
 - Total steps: `22`
 
 ## Summary
@@ -23,11 +23,7 @@ Plan trajectory: initial steps 6; review revisions 2; review-origin steps 5.
 
 ## Current State
 
-At this planning boundary, candidate HEAD is 6012fcd7cb1a96bf17bf1db961598f85b830deaa. All 19 existing steps are completed historical records; no pending step was available to absorb the requested corrections. Issue #2611, roadmap #2482 and the direct dependency handoffs remain aligned on the standard Int64 contract. The materialized human context supplies no later scope amendment, subject to its disclosed history gaps.
-
-Source inspection supports both blockers in the new mixed path. Checked member contexts retain complete exposure closures, but runner-layout lookup filters to direct referrers and namespace resolution inventories direct imports only. Native ownership validation checks only explicit aliases and omits generated initializer/cache and entry-point names; the manifest also accepts C keywords. The supplied examples remain proposed regressions, not observed test failures. No tests or builds were run during this planning-only revision.
-
-Two pending steps reopen the existing mixed-scope-ownership and scoped-native-binding-identity-and-abi families. They replace incomplete reconstruction and optional-alias validation at their shared boundaries, preserve legacy behavior and completed history, and include downstream emission/recovery coverage followed by candidate Linux qualification. Both repairs serve demonstrated in-scope defects; neither requires a new persisted record, manifest schema, library-only migration or post-merge evidence.
+All 22 steps are complete. The worker run stopped at step 10's checkpoint on a tool timeout; steps 11 and 12 were finished by hand on a branch rebased onto main, following the MergeXO adopt flow for #2611.
 
 ## Problem
 
@@ -873,7 +869,7 @@ Run focused JVM and Scala.js ownership/backend tests and the CLI emission suite.
 
 Replaced direct-referrer reconstruction with a complete checked-member owner projection shared by runner-layout lookup and namespace resolution. Scoped compilation and group validation now pass declared exposures through the existing closure resolver, allowing validated indirect exposure routes while preserving missing- and conflicting-owner rejection. Added local-signature and library exposure ownership checks, including after tree shaking, and CLI coverage for forwarded Main and ProgTest emission without direct Prog bindings. Matchless lowering receives Predef layouts while emitted Predef remains in its canonical scope. The focused GroupGraph, scoped API, LocalRuntime, and Clang suites passed on JVM and Scala.js; `cli/testOnly dev.bosatsu.EmitCCommandTest` and `git diff --check` passed. Exposure-only nominal native ABI and header coverage is tracked in the appended continuation.
 
-21. [ ] `step_11_effective_native_symbol_ownership` Validate effective native symbol ownership
+21. [x] `step_11_effective_native_symbol_ownership` Validate effective native symbol ownership
 
 Invariant family: scoped-native-binding-identity-and-abi
 
@@ -961,7 +957,11 @@ After both corrective steps, run the issue's candidate Linux qualification: `sbt
 - Direct, @params and persistent requests agree on the new rejection and subsequent successful output.
 - Existing native fixtures link and run successfully, including shared providers, separated distinct providers and sanitizer/Valgrind coverage.
 
-22. [ ] `step_12_exposure_only_native_nominal_owner` Exercise exposure-only nominal owners in native emission
+#### Completion Notes
+
+Completed manually after the worker run stopped. `ExternalResolver.nativeBindings` now checks every effective symbol (`ident.name`), so a default standard name gets the same check as an explicit alias. The occupied set adds each retained value's static cache and initializer, derived from new shared `staticValueIdent`/`constructorIdent` helpers that emission also uses, plus `main` and the compiler-private `__bsts_` prefix shared by the counter-named helpers (`__bsts_t_`, `__bsts_l_`, `__bsts_a_`, `__bsts_b_`). `LocalRuntimeManifest` rejects C keywords through C23 and names the rejected value in its diagnostic. Tests cover default and explicit occupied names for loose and version-qualified values, a check that the checked names appear in rendered C, keyword and near-keyword manifest cases, both CLI selectors with preserved outputs and recovery, and a `main` alias in the worker transport parity loop. The design document describes the rules.
+
+22. [x] `step_12_exposure_only_native_nominal_owner` Exercise exposure-only nominal owners in native emission
 
 Continuation of `step_10_complete_checked_member_resolution` in the `mixed-scope-ownership` family. The complete checked projection now feeds runner layouts and namespace edges, and forwarded Main/ProgTest roots emit through it. The remaining external-signature case from the parent step is not covered. The issue requires that “Native external bindings need scoped implementation identity as well as ABI.” Extend `core/src/test/scala/dev/bosatsu/codegen/clang/ExternalNamespaceTest.scala`, `core/src/test/scala/dev/bosatsu/codegen/clang/ClangGenLibraryDepsTest.scala`, and `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` with an external signature whose nominal type owner is reachable only through a checked public exposure, using the existing local-signature and/or authenticated library fixtures. Carry that selected owner through the existing `ClangGen.nativeBindings` path, generated external-header production, and mixed `emit-c` command, including after tree shaking. Keep missing and conflicting owner failures before output publication. This finishes the parent step’s planned native ABI closure coverage by exercising existing mechanisms; it adds no persisted state or parallel resolver. Run the focused JVM and Scala.js backend suites and the CLI emission suite. This step follows step 11 because that step changes the same native resolver boundary.
 
@@ -981,3 +981,7 @@ Continuation of `step_10_complete_checked_member_resolution` in the `mixed-scope
 - An external signature using a nominal type available only through a checked public exposure resolves through nativeBindings to the selected owner.
 - The generated external header contains the expected prototype and mixed emit-c succeeds for that exposure-only signature.
 - Missing and conflicting exposure owners reject before publication and preserve existing C/header outputs.
+
+#### Completion Notes
+
+Closed without new production code. The case is not constructible: an `external def` names its nominal types explicitly, so each type's package is a direct import (or the package itself, or Predef), and `compile-packages` rejects a scope map whose edges do not match the source-derived imports ("scope-map dependency edges do not match source-derived dependencies"). A CLI regression routing a member's only `Bosatsu/Prog` binding through another member's exposure confirmed that rejection. Native ABI resolution therefore always reads a direct checked binding; exposure-only owners arise only for values and types reached through other members' signatures, which step 10 covers.

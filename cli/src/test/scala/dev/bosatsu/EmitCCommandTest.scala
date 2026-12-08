@@ -165,7 +165,7 @@ class EmitCCommandTest extends FileCommandFixtures {
     )).render
   }
 
-  private def mixedManifest(root: Path, includeNativeProvider: Boolean = true): IO[Unit] = {
+  private def mixedManifest(root: Path, includeNativeProvider: Boolean): IO[Unit] = {
     mixedManifestWithSymbol(root, "mixed_pure", includeNativeProvider)
   }
 
@@ -236,7 +236,7 @@ class EmitCCommandTest extends FileCommandFixtures {
       _ <- write(root, "MixedSuite.bosatsu", mixedSuite)
       _ <- write(root, "program.scope.json", programScope)
       _ <- write(root, "suite.scope.json", localScopeMap(List("Demo/MixedSuite"), Nil))
-      _ <- mixedManifest(root)
+      _ <- mixedManifest(root, includeNativeProvider = true)
       program <- runner.run(root, List(
         "compile-packages", "--src", "MixedProg.bosatsu", "--src", "MixedProgram.bosatsu",
         "--packages-out", "program.pkg", "--sig-out", "program.sig",
@@ -653,7 +653,7 @@ class EmitCCommandTest extends FileCommandFixtures {
   private def replaceBundleRequirements(
     root: Path,
     requirements: proto.BuildRequirements,
-    bundleName: String = "suite.pkg"
+    bundleName: String
   ): IO[Unit] = IO.blocking {
     val path = root.resolve(bundleName)
     val bundle = proto.Packages.parseFrom(Files.readAllBytes(path))
@@ -804,13 +804,13 @@ class EmitCCommandTest extends FileCommandFixtures {
         ), Nil)
         _ <- manifest(root, List("suite.pkg"), Nil)
         _ <- write(root, "output.c", "previous output")
-        _ <- replaceBundleRequirements(root, malformedRequirements)
+        _ <- replaceBundleRequirements(root, malformedRequirements, "suite.pkg")
         rejected <- emit(runner, root, "suite.pkg", "output.c")
         _ = failure(rejected)
         _ = assert(rejected.stderr.contains("unsupported scoped build requirements version 2"), rejected.stderr)
         preserved <- read(root, "output.c")
         _ = assertEquals(preserved, "previous output")
-        _ <- replaceBundleRequirements(root, localRequirements)
+        _ <- replaceBundleRequirements(root, localRequirements, "suite.pkg")
         retried <- emit(runner, root, "suite.pkg", "output.c")
         _ = success(retried)
         output <- read(root, "output.c")
@@ -970,7 +970,7 @@ class EmitCCommandTest extends FileCommandFixtures {
           output: String,
           header: String,
           emitRequest: () => IO[FileCommandRunner.Result],
-          expected: String = "already owned by"
+          expected: String
       ): IO[Unit] =
         for {
           _ <- mixedManifestWithSymbol(root, cSymbol, includeNativeProvider = true)
@@ -984,7 +984,7 @@ class EmitCCommandTest extends FileCommandFixtures {
           afterHeader <- bytes(root, header)
           _ = assertEquals(afterC, beforeC)
           _ = assertEquals(afterHeader, beforeHeader)
-          _ <- mixedManifest(root)
+          _ <- mixedManifest(root, includeNativeProvider = true)
           recovered <- emitRequest()
           _ = success(recovered)
           recoveredC <- bytes(root, output)
@@ -1006,15 +1006,15 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = assert(testsC.contains(testValueSymbol), testsC)
         _ <- checkAlias(predefSymbol, programOutput, programHeader, () => emitProgram(
           runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
-        ))
+        ), "already owned by")
         _ <- checkAlias(programValueSymbol, programOutput, programHeader, () => emitProgram(
           runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
-        ))
+        ), "already owned by")
         _ <- checkAlias(predefSymbol, testsOutput, testsHeader, () =>
-          emit(runner, root, "suite.pkg", testsOutput, testsHeader)
+          emit(runner, root, "suite.pkg", testsOutput, testsHeader), "already owned by"
         )
         _ <- checkAlias(testValueSymbol, testsOutput, testsHeader, () =>
-          emit(runner, root, "suite.pkg", testsOutput, testsHeader)
+          emit(runner, root, "suite.pkg", testsOutput, testsHeader), "already owned by"
         )
         // Each retained value also emits a static cache and an initializer;
         // both selectors emit main; and counter-named helpers share the
@@ -1027,22 +1027,22 @@ class EmitCCommandTest extends FileCommandFixtures {
         ).traverse_ { symbol =>
           checkAlias(symbol, programOutput, programHeader, () => emitProgram(
             runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
-          ))
+          ), "already owned by")
         }
         _ <- List("main", testValueSymbol.replace("___bsts_g_", "___bsts_c_")).traverse_ {
           symbol =>
             checkAlias(symbol, testsOutput, testsHeader, () =>
-              emit(runner, root, "suite.pkg", testsOutput, testsHeader)
+              emit(runner, root, "suite.pkg", testsOutput, testsHeader), "already owned by"
             )
         }
         // A keyword cannot name the declared function, so the manifest reader
         // rejects it before emission.
         _ <- checkAlias("int", programOutput, programHeader, () => emitProgram(
           runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
-        ), expected = "C keyword")
+        ), "C keyword")
         _ <- checkAlias("_Bool", testsOutput, testsHeader, () =>
           emit(runner, root, "suite.pkg", testsOutput, testsHeader),
-          expected = "C keyword"
+          "C keyword"
         )
       } yield ()
     }
@@ -1319,7 +1319,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         preservedHeaderAfterNativeFailure <- read(root, "headers/prog_impl.h")
         _ = assertEquals(preservedAfterNativeFailure, "previous C")
         _ = assertEquals(preservedHeaderAfterNativeFailure, "previous header")
-        _ <- mixedManifest(root)
+        _ <- mixedManifest(root, includeNativeProvider = true)
         recoveredProgram <- emitProgram(
           runner, root, "program.pkg", "Demo/MixedProgram", "out/program.c", "headers/prog_impl.h"
         )
@@ -1337,7 +1337,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         staleSuiteRequirements = suiteRequirements.withStrings(
           suiteRequirements.strings.updated(suiteMember.memberName - 1, "Demo/StaleSuite")
         )
-        _ <- replaceBundleRequirements(root, staleSuiteRequirements)
+        _ <- replaceBundleRequirements(root, staleSuiteRequirements, "suite.pkg")
         staleTests <- emit(runner, root, "suite.pkg", "out/tests.c")
         _ = failure(staleTests)
         _ = assert(staleTests.stderr.contains("member requirements do not match packages in scoped bundle"),
@@ -1468,7 +1468,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         )
       )
 
-      def mixedManifest(reverse: Boolean, cycle: Boolean = false): String = {
+      def mixedManifest(reverse: Boolean, cycle: Boolean): String = {
         val packages = List("a.pkg", "local-common.pkg")
         val associations = List(
           Json.JObject(List(
@@ -1574,7 +1574,7 @@ class EmitCCommandTest extends FileCommandFixtures {
           "--packages-out", "local-common.pkg", "--sig-out", "local-common.sig"
         ))
         _ = success(localCompiled)
-        _ <- write(root, "runtime.json", mixedManifest(reverse = false))
+        _ <- write(root, "runtime.json", mixedManifest(reverse = false, cycle = false))
         programForward <- emitProgram(
           runner, root, "a.pkg", mainMember, "main-forward.c", "headers/forward/prog_impl.h"
         )
@@ -1589,7 +1589,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         testsForwardText <- read(root, "tests-forward.c")
         _ = assert(testsForwardText.contains("recorded owner"), testsForwardText)
 
-        _ <- write(root, "runtime.json", mixedManifest(reverse = true))
+        _ <- write(root, "runtime.json", mixedManifest(reverse = true, cycle = false))
         programReversed <- emitProgram(
           runner, root, "a.pkg", mainMember, "main-reversed.c", "headers/reversed/prog_impl.h"
         )
@@ -1620,7 +1620,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = assert(rejectedReversedCycle.stderr.contains("circular local implementation dependencies"),
           rejectedReversedCycle.stderr)
         _ <- compileMain("common.sig", commonLibrary, importCommon = true)
-        _ <- write(root, "runtime.json", mixedManifest(reverse = false))
+        _ <- write(root, "runtime.json", mixedManifest(reverse = false, cycle = false))
         recovered <- emitProgram(runner, root, "a.pkg", mainMember, "main-recovered.c")
         _ = success(recovered)
       } yield ()

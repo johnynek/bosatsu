@@ -135,7 +135,12 @@ class ValidateGraphCommandTest extends FileCommandFixtures {
         _ <- write(root, rootFile, groupWithMembers("//app:g", List(("App", "App.bosatsu", Some(List("Other"))))))
         missingEdge <- runner.run(root, mixed)
         _ = failure(missingEdge)
-        _ = assert(missingEdge.stderr.contains("missing scope dependency for exposed package Other"))
+        // The shared closure resolver checks a member's exposures, so a
+        // missing provider for one is a missing binding.
+        _ = assert(
+          missingEdge.stderr.contains("missing interface binding for Other: member App"),
+          missingEdge.stderr
+        )
         _ <- write(root, rootFile, group("//app:g", "Other", "Other.bosatsu"))
         mismatch <- runner.run(root, mixed)
         _ = failure(mismatch)
