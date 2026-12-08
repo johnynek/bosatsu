@@ -91,6 +91,71 @@ test = TestSuite("three trivial tests", [ Assertion(True, "t0"),
     )
   }
 
+  test("sharing repeated values keeps recursive calls inside their def") {
+    // shareImmutableValues bound the repeated f(0) outside f, where f is not
+    // defined: evaluation failed with a missing local binding
+    evalTest(
+      List("""
+package H3
+
+def f(n: Int) -> Int:
+  recur n:
+    case 2: f(0).add(1)
+    case 1: f(0).add(2)
+    case _: 7
+
+main = f(2).mul(100).add(f(1))
+"""),
+      "H3",
+      VInt(809)
+    )
+
+    // with the same call twice in one branch, and in both recursive branches
+    evalTest(
+      List("""
+package H3b
+
+def f(n: Int) -> Int:
+  recur n:
+    case 2: f(0).add(f(0))
+    case 1: f(0).add(f(0)).add(1)
+    case _: 1
+
+main = f(2).mul(10).add(f(1))
+"""),
+      "H3b",
+      VInt(23)
+    )
+  }
+
+  test("sharing repeated values never runs an untaken branch") {
+    // deep(n) twice in the True branch was bound above the if, so f(False)
+    // ran it. deep is not tail recursive, so running it overflows the stack
+    // at once instead of looping for a long time.
+    evalTest(
+      List("""
+package H6
+
+def deep(n: Int) -> Int:
+  recur n:
+    case _ if cmp_Int(n, 0) matches GT: deep(n.sub(1)).add(1)
+    case _: 0
+
+def f(b: Bool) -> Int:
+  if b: deep(100000000).add(deep(100000000))
+  else: 0
+
+def g(b: Bool) -> Int:
+  if b: deep(3).add(deep(3))
+  else: 1
+
+main = f(False).add(g(True)).add(g(False).mul(10))
+"""),
+      "H6",
+      VInt(16)
+    )
+  }
+
   test("test if/else") {
     evalTest(
       List("""
@@ -505,6 +570,73 @@ test = TestSuite("float64_to_String", [
         case None: False
     ),
     "nan string parses"),
+])
+"""
+      ),
+      "Foo",
+      10
+    )
+  }
+
+  test("Float64 values that eq_Float64 calls equal keep their bits") {
+    val float64Pack = Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
+    runBosatsuTest(
+      List(
+        float64Pack,
+        """
+package Foo
+
+from Bosatsu/Num/Float64 import (
+  float64_bits_to_Int,
+  pow,
+)
+
+def eqf(a, b): eq_Float64(a, b)
+
+# eq_Float64 says each pair's literals are equal, but the values differ, so
+# normalization must not bind one value for both.
+quotients = (divf(1.0, 0.0), divf(1.0, -0.0))
+poles = (pow(0.0, -1.0), pow(-0.0, -1.0))
+zeros = (mulf(0.0, 1.0), mulf(-0.0, 1.0))
+
+# A literal pattern matches by eq_Float64: -0.0 matches the pattern 0.0
+# when normalization folds the match, on a literal or on a field of a known
+# constructor ...
+folded = (
+  match -0.0:
+    case 0.0: 1
+    case _: 2
+)
+
+def folded_field(x: Int) -> Int:
+  match (-0.0, x):
+    case (0.0, _): 1
+    case _: 2
+
+# ... and in a decision tree: under the test for -0.0, the 0.0 row matches
+# both zeros too.
+def guarded(x, take_first):
+  match (x, take_first):
+    case (-0.0, True): 0
+    case (0.0, _): 1
+    case _: 2
+
+test = TestSuite("Float64 identity", [
+  Assertion(quotients matches (∞, -∞), "1/0 and 1/-0"),
+  Assertion(poles matches (∞, -∞), "pow(0, -1) and pow(-0, -1)"),
+  Assertion(
+    (
+      (z, nz) = zeros
+      (float64_bits_to_Int(z), float64_bits_to_Int(nz)) matches (0, 0x8000_0000_0000_0000)
+    ),
+    "0.0 * 1.0 and -0.0 * 1.0 keep their signs"),
+  Assertion(folded matches 1, "-0.0 matches 0.0 when folded"),
+  Assertion(folded_field(0) matches 1, "a -0.0 field matches 0.0 when folded"),
+  Assertion(guarded(0.0, True) matches 0, "0.0 matches -0.0"),
+  Assertion(guarded(0.0, False) matches 1, "0.0 falls to the 0.0 row"),
+  Assertion(guarded(-0.0, False) matches 1, "-0.0 falls to the 0.0 row"),
+  Assertion(guarded(1.0, True) matches 2, "1.0 matches neither zero"),
+  Assertion(eqf(divf(1.0, -0.0), -∞), "1/-0 alone"),
 ])
 """
       ),
@@ -3175,6 +3307,100 @@ test = Assertion(res matches Some(((1, _), Empty)), "one")
     )
   }
 
+  // Issue #2597: these typed trees name a hidden type from inside the pack
+  // of an enclosing existential. This runs them through the stages after
+  // type checking.
+  test("a hidden type opened inside the pack that names it evaluates") {
+    runBosatsuTest(
+      List("""
+package Foo
+
+struct Box[a](get: a)
+type Hide = exists a. (a, a -> Int)
+
+def keep(h: Hide) -> exists c. Box[(Int -> c, c -> Int)]:
+  Box(
+    match h:
+      case (x, f): (_ -> x, f))
+
+def beside(h: exists a. a) -> exists c. forall a. (List[a], c):
+  ([], h)
+
+h: Hide = (41, x -> x.add(1))
+
+res = match keep(h):
+  case Box((mk, f)): f(mk(0))
+
+size = match beside(3):
+  case ([], _): 0
+  case _: 1
+
+tests = TestSuite("hidden types inside a pack", [
+  Assertion(res matches 42, "a match inside the pack"),
+  Assertion(size matches 0, "a name beside an operand under a forall"),
+])
+"""),
+      "Foo",
+      2
+    )
+  }
+
+  // Follow-up to issue #2597: the branches of these matches each pack a
+  // witness of their own, and the match is opened as a package. This runs
+  // those trees through the stages after type checking.
+  test("a match whose branches pack their own witnesses evaluates") {
+    runBosatsuTest(
+      List("""
+package Foo
+
+struct Box[a](get: a)
+enum Foo: Bar[b](x: b, f: b -> Int), Baz
+
+def pick(b: Bool) -> exists c. Box[(c, c -> Int)]:
+  Box(
+    match b:
+      case True: (1, (x: Int) -> x.add(41))
+      case False: ("a", (_: String) -> 2))
+
+def run(b: Bool) -> Int:
+  Box((x, f)) = pick(b)
+  f(x)
+
+def unbar(foo: Foo) -> exists c. Box[(c, c -> Int)]:
+  Box(
+    match foo:
+      case Bar(x, f): (x, f)
+      case Baz: (1, (x: Int) -> x))
+
+def bar(foo: Foo) -> Int:
+  Box((x, f)) = unbar(foo)
+  f(x)
+
+def items(b: Option[Bool]) -> exists c. Box[List[c]]:
+  Box(
+    match b:
+      case None: []
+      case Some(True): [1]
+      case Some(False): ["a", "b"])
+
+def size(b: Option[Bool]) -> Int:
+  Box(xs) = items(b)
+  xs.foldl_List(0, (n, _) -> n.add(1))
+
+tests = TestSuite("matches that are packages", [
+  Assertion(run(True) matches 42, "the first branch"),
+  Assertion(run(False) matches 2, "the second branch"),
+  Assertion(bar(Bar("abc", _ -> 7)) matches 7, "a hidden type a pattern binds"),
+  Assertion(bar(Baz) matches 1, "beside one that binds none"),
+  Assertion(size(None) matches 0, "a branch with no witness"),
+  Assertion(size(Some(False)) matches 2, "beside ones with witnesses"),
+])
+"""),
+      "Foo",
+      6
+    )
+  }
+
   test("existential quantification in enum branch type params") {
     runBosatsuTest(
       List("""
@@ -3205,6 +3431,49 @@ test = Assertion(res matches 1, "one")
 """),
       "Foo",
       1
+    )
+  }
+
+  test("match branches pack their own witness of exists a. (a, a -> b)") {
+    // A def's result type is per call, so each branch can hide its own type,
+    // and the function a branch packs is only ever applied to the value of
+    // the same branch.
+    runBosatsuTest(
+      List("""
+package Foo
+
+def mk[b](flag: Bool, fi: Int -> b, fs: String -> b) -> exists a. (a, a -> b):
+  match flag:
+    case True: ((1, fi): exists a. (a, a -> b))
+    case False: (("s", fs): exists a. (a, a -> b))
+
+# the same without annotating the branches
+def mk2[b](flag: Bool, fi: Int -> b, fs: String -> b) -> exists a. (a, a -> b):
+  match flag:
+    case True: (1, fi)
+    case False: ("s", fs)
+
+# a lambda checked against the same per call type
+mk3: Bool -> (exists a. (a, a -> Int)) = flag -> (1, x -> x.add(1)) if flag else ("s", _ -> 10)
+
+def use(p: exists a. (a, a -> b)) -> b:
+  (v, f) = p
+  f(v)
+
+def inc(x: Int) -> Int: x.add(1)
+def ten(_: String) -> Int: 10
+
+test = TestSuite("packed witnesses", [
+  Assertion(use(mk(True, inc, ten)) matches 2, "mk True"),
+  Assertion(use(mk(False, inc, ten)) matches 10, "mk False"),
+  Assertion(use(mk2(True, inc, ten)) matches 2, "mk2 True"),
+  Assertion(use(mk2(False, inc, ten)) matches 10, "mk2 False"),
+  Assertion(use(mk3(True)) matches 2, "mk3 True"),
+  Assertion(use(mk3(False)) matches 10, "mk3 False"),
+])
+"""),
+      "Foo",
+      6
     )
   }
 
@@ -4813,6 +5082,421 @@ def target(w: Int, x: Int, y: Int, z: Int) -> Int:
 main = target(0, 3, -2, 5)
 """,
       VInt(-4)
+    )
+  }
+
+  test("a list search window over a known list does not fold to a constructor") {
+    // the second slot of the window reads the tail of a known list, which is
+    // a constructor application, not a cheap expression
+    evalBothPipelines(
+      """
+main = match [1, 2, 3]:
+  case [*_, 2, 3, *_]: 1
+  case _: 0
+""",
+      VInt(1)
+    )
+    evalBothPipelines(
+      """
+main = match [1, 2, 3]:
+  case [*_, 3, 2, *_]: 1
+  case _: 0
+""",
+      VInt(0)
+    )
+    // global inlining substitutes the small top-level list
+    evalBothPipelines(
+      """
+xs = [1, 2, 3]
+
+main = match xs:
+  case [*_, 2, 3, *_]: 1
+  case _: 0
+""",
+      VInt(1)
+    )
+  }
+
+  test("binders inside top-level union alternatives in a matrix match") {
+    evalBothPipelines(
+      """
+enum E: A, B, C
+
+def code(e: E) -> Int:
+  match e:
+    case A: 1
+    case B: 2
+    case C: 3
+
+def f(x: E, z: Option[E]) -> E:
+  match (x, z):
+    case ((A as y) | (B as y), None): y
+    case (C, Some((A as w) | (C as w))): w
+    case (q, _): q
+
+cases = [(A, None), (B, None), (C, Some(C)), (C, Some(A)), (C, Some(B)), (B, Some(A))]
+
+def step(acc: Int, pair: (E, Option[E])) -> Int:
+  (x, z) = pair
+  acc.mul(10).add(code(f(x, z)))
+
+main = cases.foldl_List(0, step)
+""",
+      VInt(123132)
+    )
+  }
+
+  test("binders inside union alternatives before a costly wildcard fallback") {
+    // A wildcard last branch whose right-hand side is heavy enough makes the
+    // matrix compiler count how many leaves the fallback would fill
+    // (matrixFallbackMultiplicity), a second pass over the rows that must
+    // also bind each union alternative's names.
+    evalBothPipelines(
+      """
+enum E: A, B, C
+
+def code(e: E) -> Int:
+  match e:
+    case A: 1
+    case B: 2
+    case C: 3
+
+def g(x: E, z: Option[E]) -> Int:
+  match (x, z):
+    case ((A as y) | (B as y), None): code(y)
+    case _: code(x).mul(10).add(code(x)).mul(10).add(code(x)).mul(10)
+
+cases = [(A, None), (B, None), (C, None), (A, Some(A))]
+
+def step(acc: Int, pair: (E, Option[E])) -> Int:
+  (x, z) = pair
+  acc.mul(10000).add(g(x, z))
+
+main = cases.foldl_List(0, step)
+""",
+      // 1, 2, 3330, 1110 in four-digit groups
+      VInt(BigInt("1000233301110"))
+    )
+  }
+
+  test("an annotation with an alias of a forall type evaluates") {
+    // (f(1): Poly) checks against the expansion of Poly, and q reads p
+    // back through the alias
+    evalBothPipelines(
+      """
+type Poly = forall a. a -> a
+
+(id: forall a. a -> a) = x -> x
+(f: Int -> (forall a. a -> a)) = _ -> id
+
+p = (f(1): Poly)
+(q: forall a. a -> a) = p
+
+main = (q("x"), q(2))
+""",
+      Tuple(Str("x"), VInt(2))
+    )
+  }
+
+  test("values of an alias of a forall type evaluate polymorphically") {
+    evalBothPipelines(
+      """
+type Poly = forall a. a -> a
+type Q = Int -> Poly
+
+(id: Poly) = x -> x
+def both(f: Poly) -> (Int, String): (f(1), f("s"))
+(q: Q) = _ -> id
+struct Box(f: Poly)
+
+main = match Box(q(0)):
+  case Box(f): (both(f), f(3), q(1)(4))
+""",
+      Tuple(Tuple(VInt(1), Str("s")), VInt(3), VInt(4))
+    )
+  }
+
+  test("a match on an exported type alias still needs all its branches") {
+    // Inhabitedness saw the alias's TyConst unexpanded and called the
+    // missing None branch uninhabited
+    evalFail(List("""
+package Hunt/Lib
+export MaybeInt
+type MaybeInt = Option[Int]
+""", """
+package Hunt/Use
+from Hunt/Lib import MaybeInt
+
+def f(x: MaybeInt) -> Int:
+  match x:
+    case Some(y): y
+
+main = f(None)
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+  }
+
+  test("a match on an alias from a package this one doesn't import needs all its branches") {
+    // the totality check had only the aliases this package imports, so it
+    // couldn't expand B, from Rev/L1, and dropped the missing branch
+    val lib = """
+package Rev/L1
+export B
+type B = Option[Int]
+"""
+    evalFail(List(lib, """
+package Rev/L2
+from Rev/L1 import B
+export A
+exposes Rev/L1
+type A = B
+""", """
+package Rev/Use
+from Rev/L2 import A
+
+def f(x: A) -> Int:
+  match x:
+    case Some(y): y
+
+main = f(None)
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+    evalFail(List(lib, """
+package Rev/M2
+from Rev/L1 import B
+export E()
+exposes Rev/L1
+enum E: A(b: B), C
+""", """
+package Rev/UseM
+from Rev/M2 import E, A, C
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(i)): i
+    case C: 0
+
+main = f(A(None))
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+  }
+
+  test("a parametric alias in an enum field matches its expansion's constructors") {
+    evalBothPipelines(
+      """
+type Box[a] = Option[a]
+enum E: A(b: Box[Int]), B
+
+def f(x: E) -> Int:
+  match x:
+    case A(Some(i)): i
+    case A(None): 0
+    case B: -1
+
+main = (f(A(Some(3))), f(A(None)), f(B))
+""",
+      Tuple(VInt(3), VInt(0), VInt(-1))
+    )
+  }
+
+  test("a failed guard keeps every glob of a string search going") {
+    evalBothPipelines(
+      """
+def b(x: Bool) -> String: "T" if x else "F"
+
+def leading(s: String) -> Bool:
+  s matches "${a}-${_}=${_}" if eq_String(a, "k")
+
+def one_segment(s: String) -> Bool:
+  s matches "${_}-${y}" if eq_String(y, "c")
+
+def one_char(s: String) -> Bool:
+  s matches "${_}$.{c}${_}" if eq_Char(c, .'b')
+
+def left_biased(s: String) -> String:
+  match s:
+    case "${a}-${_}=${z}" if eq_String(z, "2"): a
+    case _: "none"
+
+main = (
+  b(leading("k-v=1")),
+  b(one_segment("a-b-c")),
+  b(one_char("abc")),
+  left_biased("k-v=1-w=2"),
+  b(leading("x-v=1")),
+)
+""",
+      Tuple(Str("T"), Str("T"), Str("T"), Str("k"), Str("F"))
+    )
+  }
+
+  test("a failed guard keeps every glob of a list search going") {
+    evalBothPipelines(
+      """
+def b(x: Bool) -> String: "T" if x else "F"
+
+def after_head(xs: List[Int]) -> Bool:
+  xs matches [_, *_, y, *_] if y.eq_Int(1)
+
+def after_item(xs: List[Int]) -> Bool:
+  xs matches [*_, 5, *_, y, *_] if y.eq_Int(1)
+
+def in_tuple(xs: List[Int]) -> Bool:
+  (0, xs) matches (_, [*_, x, *_]) if x.eq_Int(2)
+
+def in_as(xs: List[Int]) -> Bool:
+  xs matches ([*_, x, *_] as ys) if ys.length_List().eq_Int(x.add(1))
+
+def in_some(xs: List[Int]) -> Bool:
+  Some(xs) matches Some([*_, x, *_]) if x.eq_Int(2)
+
+def inner_matches(p: (Int, List[Int])) -> Int:
+  match p:
+    case (_, xs) if xs matches [*_, x, *_] if x.eq_Int(3): 1
+    case _: 0
+
+main = (
+  b(after_head([2, 3, 1])),
+  b(after_item([5, 3, 1])),
+  b(in_tuple([1, 2, 3])),
+  b(in_as([1, 2, 3])),
+  b(in_some([1, 2, 3])),
+  inner_matches((0, [1, 2, 3])),
+  b(after_item([1, 5, 3])),
+)
+""",
+      Tuple(Str("T"), Str("T"), Str("T"), Str("T"), Str("T"), VInt(1), Str("F"))
+    )
+  }
+
+  test("a list search tries each position before a union's arms") {
+    evalBothPipelines(
+      """
+def before(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*pre, (2 | 1), *_]: pre
+    case _: [99]
+
+def before_named(xs: List[Int]) -> (List[Int], Int):
+  match xs:
+    case [*pre, ((2 as x) | (1 as x)), *_, 3]: (pre, x)
+    case _: ([99], 0)
+
+main = (before([1, 2]), before_named([1, 2, 3]))
+""",
+      Tuple(VList.VNil, Tuple(VList.VNil, VInt(1)))
+    )
+  }
+
+  test("a guard that fails on a union's first arm tries the later arms") {
+    // a union is tried arm by arm, and a failed guard moves on to the next
+    // arm that matches, in every shape of the match around it
+    evalBothPipelines(
+      """
+def wild(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case _: "none"
+
+def middle(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case (None, None): "nn"
+    case _: "none"
+
+def named_fallback(v: (Option[Int], Option[Int])) -> String:
+  match v:
+    case ((Some(x), _) | (_, Some(x))) if x.eq_Int(2): "U"
+    case q: "nn" if q matches (None, None) else "none"
+
+def total_arm(v: (Int, Int)) -> String:
+  match v:
+    case ((x, _) | (_, x)) if x.eq_Int(2): "U"
+    case _: "none"
+
+def nested(v: ((Option[Int], Option[Int]), Int)) -> String:
+  match v:
+    case (((Some(x), _) | (_, Some(x))), _) if x.eq_Int(2): "U"
+    case _: "none"
+
+v = (Some(1), Some(2))
+
+main = (wild(v), middle(v), named_fallback(v), total_arm((1, 2)), nested((v, 0)), wild((Some(1), None)))
+""",
+      Tuple(Str("U"), Str("U"), Str("U"), Str("U"), Str("U"), Str("none"))
+    )
+  }
+
+  test("a guard over two unions sees their arms in one order whatever branches follow") {
+    // the earlier union's arms vary slowest, so (1, 3) is rejected and y
+    // moves on to 4. The matrix compiler split each union when it chose its
+    // column, so later branches could change which match was tried first.
+    evalBothPipelines(
+      """
+def ok(x: Int, y: Int) -> Bool:
+  match (x, y):
+    case (1, 3): False
+    case _: True
+
+def wild(v: (Option[(Int, Int)], Option[(Int, Int)])) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), Some(((y, _) | (_, y)))) if ok(x, y): (x, y)
+    case _: (0, 0)
+
+def more(v: (Option[(Int, Int)], Option[(Int, Int)])) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), Some(((y, _) | (_, y)))) if ok(x, y): (x, y)
+    case (_, None): (-1, -1)
+    case (_, Some(_)): (-2, -2)
+
+def shallow(v: (Option[(Int, Int)], (Int, Int))) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), ((y, _) | (_, y))) if ok(x, y): (x, y)
+    case _: (0, 0)
+
+def shallow3(v: (Option[(Int, Int)], (Int, Int))) -> (Int, Int):
+  match v:
+    case (Some(((x, _) | (_, x))), ((y, _) | (_, y))) if ok(x, y): (x, y)
+    case (None, _): (-1, -1)
+    case _: (0, 0)
+
+v = (Some((1, 2)), Some((3, 4)))
+w = (Some((1, 2)), (3, 4))
+
+main = (wild(v), more(v), shallow(w), shallow3(w))
+""",
+      Tuple(
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4)),
+        Tuple(VInt(1), VInt(4))
+      )
+    )
+  }
+
+  test("evaluating a guarded match on a known value tries every match") {
+    // the scrutinees are literals, so normalization can pick the branch
+    evalBothPipelines(
+      """
+d1 = match "a-b-c":
+  case "${_}-${y}" if y matches "c": 1
+  case "zz": 2
+  case _: 3
+
+d2 = match "ab":
+  case ("${x}b" | "a${x}") if x matches "b": 1
+  case "zz": 2
+  case _: 0
+
+d3 = match ((Some(1), Some(2)), 0):
+  case (((Some(x), _) | (_, Some(x))), _) if x matches 2: 1
+  case _: 0
+
+d4 = match [1, 2, 3]:
+  case [*_, x, *_] if x matches 3: 1
+  case [5]: 2
+  case _: 0
+
+main = (d1, d2, d3, d4)
+""",
+      Tuple(VInt(1), VInt(1), VInt(1), VInt(1))
     )
   }
 }

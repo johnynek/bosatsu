@@ -43,6 +43,32 @@ class PatternTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("destructures is false only for patterns that name the whole value") {
+    List("_", "x", "x as y", "(x: Int)", "_ | _", "x | x").foreach { s =>
+      assert(!pat(s).destructures, s)
+    }
+    List(
+      "Foo(x)",
+      "(x, y)",
+      "1",
+      "\"a\"",
+      "[*xs]",
+      "[x]",
+      "Foo(_) as x",
+      "(Foo(x): Bar)",
+      "x | Foo(x)",
+      "_ | 1"
+    ).foreach { s =>
+      assert(pat(s).destructures, s)
+    }
+  }
+
+  test("a pattern that doesn't destructure matches anything") {
+    forAll(patGen) { p =>
+      p.destructures || p.definitelyTotal
+    }
+  }
+
   test("topNames is a subset of names") {
     forAll(patGen) { p =>
       p.topNames.toSet.subsetOf(p.names.toSet)

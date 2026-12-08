@@ -15,6 +15,7 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Callable
+from dataclasses import dataclass
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,9 +70,11 @@ STRICT_APP_BOTH_SOURCE = (
 STRICT_APP_LEFT_SOURCE = "package App\nfrom Left import value\nmain = [value]\n"
 
 
-def invoke(java: str, jar: Path, cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+def invoke(
+    java: str, jar: Path, cwd: Path, *args: str, jvm_args: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [java, "-jar", str(jar), *args],
+        [java, *jvm_args, "-jar", str(jar), *args],
         cwd=cwd,
         capture_output=True,
         check=False,
@@ -103,6 +106,8 @@ LEGACY_CORE_SHA256 = "b6e7d87fcb786084dd90da490fe9514678fee7f6920fc17e0abdf28210
 LEGACY_CORE_BLAKE3 = "098f5eff00611599b54b5e6bce8b7696c8fdf89f4e99f8bfbbec521764ed8927"
 INSPECTION_ROOT = "test_workspace/inspect_library/parser-v1.0.0.bosatsu_lib"
 INSPECTION_CONTEXT = "test_workspace/inspect_library/parser-context.json"
+SCOPED_INSPECTION_CONTEXT = "test_workspace/inspect_library/scoped-context.json"
+PRIVATE_CORE_CONTEXT = "test_workspace/inspect_library/private-core-context.json"
 INSPECTION_OUTPUTS = "inspection outputs 雪"
 
 
@@ -857,6 +862,55 @@ def test_library_inspection(
 
 
 
+        # A manifest with a different library name must still check the
+        # released core that the authenticated graph actually uses.
+        legacy_identity = ("core_alpha", "9.0.1")
+        fake_identity = ("bosatsu", "2.0.0")
+        fake_core = (legacy_cwd / "test_workspace/inspect_library/bosatsu-v2.0.0.bosatsu_lib").read_bytes()
+        core_context = "core-context.json"
+        (legacy_cwd / core_context).write_text(json.dumps({
+            "schema_version": 1,
+            "libraries": [{
+                "name": legacy_identity[0],
+                "version": legacy_identity[1],
+                "path": legacy_input,
+                "hashes": [f"sha256:{LEGACY_CORE_SHA256}", f"blake3:{LEGACY_CORE_BLAKE3}"],
+            }],
+        }), encoding="utf-8")
+        scope = "core-scope.json"
+        interfaces = write_scoped_inputs(legacy_cwd, scope, STRICT_LABELS, {
+            legacy_identity: {
+                "identity": {"name": legacy_identity[0], "version": legacy_identity[1]},
+                "signature_path": legacy_outputs["--sig-out"],
+                "exposures_path": legacy_outputs["--exposures-out"],
+                "public_index": legacy_exposures,
+                "label": "//core:released",
+            },
+        }, [("Candidate/Core", "Bosatsu/Prog", legacy_identity)])
+        node = "core.node.json"
+        write_group_node(legacy_cwd, node, "//candidate:core", [("Candidate/Core", "Core.bosatsu", [])])
+        toolchain = "core-toolchain.json"
+        write_empty_toolchain_manifest(legacy_cwd, toolchain)
+        manifest = json.loads((legacy_cwd / toolchain).read_text(encoding="utf-8"))
+        stamp = "core-validated.stamp"
+        command = scoped_validate_command(node, scope, core_context, toolchain, interfaces, stamp)
+        for request_id, identity, digest in (
+            (371, legacy_identity, LEGACY_CORE_SHA256),
+            (372, fake_identity, hashlib.sha256(fake_core).hexdigest()),
+        ):
+            manifest["core"].update(library_name=identity[0], version=identity[1], sha256=digest)
+            (legacy_cwd / toolchain).write_text(json.dumps(manifest), encoding="utf-8")
+            response = compare_command(
+                java, legacy_jar, legacy_cwd, persistent, f"validate-core-name-{identity[0]}",
+                command, [stamp], expect_success=identity == legacy_identity,
+                request_fields={"requestId": request_id},
+            )
+            if identity == fake_identity:
+                assert_diagnostic(
+                    response, "mismatched core name", "toolchain core identity mismatch",
+                    "expected bosatsu 2.0.0, found core_alpha 9.0.1 via core_alpha 9.0.1",
+                )
+
 def output_bytes(cwd: Path, outputs: list[str]) -> dict[str, bytes]:
     result: dict[str, bytes] = {}
     for name in outputs:
@@ -1407,6 +1461,1505 @@ def write_strict_labels(cwd: Path, entries: list[tuple[str, str]]) -> None:
     (cwd / STRICT_LABELS).write_text(
         json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
     )
+
+
+def library_identity(entry: dict[str, object]) -> tuple[str, str]:
+    return str(entry["name"]), str(entry["version"])
+
+
+def library_scope(identity: tuple[str, str]) -> dict[str, object]:
+    return {
+        "kind": "library",
+        "identity": {"name": identity[0], "version": identity[1]},
+    }
+
+
+def member_scope(member: str) -> dict[str, str]:
+    return {"kind": "member", "package": member}
+
+
+def local_signature_scope(package: str) -> dict[str, str]:
+    return {"kind": "local-signature", "package": package}
+
+
+@dataclass(frozen=True)
+class MemberProvider:
+    """A current-batch source member providing its own package."""
+
+    member: str
+
+
+@dataclass(frozen=True)
+class LocalSignatureProvider:
+    """A separately compiled local package in one declared interface file."""
+
+    package: str
+    interface_path: str
+
+
+ScopedProvider = tuple[str, str] | MemberProvider | LocalSignatureProvider
+
+
+def inspect_fixture_roots(
+    java: str,
+    jar: Path,
+    cwd: Path,
+    context_path: str,
+    output_dir: str,
+    *,
+    selected: set[tuple[str, str]] | None = None,
+    context_libraries_by_root: dict[
+        tuple[str, str], list[dict[str, object]]
+    ] | None = None,
+) -> dict[tuple[str, str], dict[str, object]]:
+    context = json.loads((cwd / context_path).read_text(encoding="utf-8"))
+    entries = context["libraries"]
+    inspected: dict[tuple[str, str], dict[str, object]] = {}
+    for entry in entries:
+        identity = library_identity(entry)
+        if selected is not None and identity not in selected:
+            continue
+        name, version = identity
+        context_file = f"{output_dir}/{name}-{version}-context.json"
+        root_context = dict(context)
+        root_context["libraries"] = (
+            context_libraries_by_root[identity]
+            if context_libraries_by_root is not None and identity in context_libraries_by_root
+            else [candidate for candidate in entries if library_identity(candidate) != identity]
+        )
+        context_target = cwd / context_file
+        context_target.parent.mkdir(parents=True, exist_ok=True)
+        context_target.write_text(json.dumps(root_context, sort_keys=True), encoding="utf-8")
+
+        signature_path = f"{output_dir}/{name}-{version}.sig"
+        exposures_path = f"{output_dir}/{name}-{version}-exposures.json"
+        command = inspection_command(
+            str(entry["path"]),
+            name,
+            version,
+            list(entry["hashes"]),
+            dependency_context=context_file,
+            outputs={"--sig-out": signature_path, "--exposures-out": exposures_path},
+        )
+        result = invoke(java, jar, cwd, "tool", *command)
+        if result.returncode != 0:
+            raise AssertionError(
+                f"candidate jar could not inspect scoped fixture {name} {version}:\n"
+                f"{result.stderr.decode('utf-8', errors='replace')}"
+            )
+        index = json.loads((cwd / exposures_path).read_text(encoding="utf-8"))
+        inspected[identity] = {
+            "identity": {"name": name, "version": version},
+            "signature_path": signature_path,
+            "exposures_path": exposures_path,
+            "public_index": index,
+            "label": f"//inspection:{name}-{version}",
+        }
+    return inspected
+
+
+def write_scoped_inputs(
+    cwd: Path,
+    scope_map_path: str,
+    label_path: str,
+    imported: dict[tuple[str, str], dict[str, object]],
+    member_edges: list[tuple[str, str, ScopedProvider]],
+    *,
+    reverse: bool = False,
+    omit_bindings: frozenset[tuple[str, str]] = frozenset(),
+    extra_labels: list[tuple[str, str]] | None = None,
+) -> list[str]:
+    """Write a scope map and label manifest for the given member edges.
+
+    Library targets also receive the exposure bindings their public index
+    requires. `omit_bindings` drops the named (member, package) bindings
+    while keeping their dependency edges, so structural checks can be
+    exercised on incomplete maps.
+    """
+    identities = list(imported)
+    if reverse:
+        identities.reverse()
+    imports = [
+        {
+            "identity": imported[identity]["identity"],
+            "signature_path": imported[identity]["signature_path"],
+            "exposures_path": imported[identity]["exposures_path"],
+        }
+        for identity in identities
+    ]
+
+    binding_by_key: dict[tuple[tuple[str, str] | str, str], dict[str, object]] = {}
+    for identity in identities:
+        info = imported[identity]
+        packages = info["public_index"]["packages"]
+        for package in packages:
+            if library_identity(package["library"]) != identity:
+                continue
+            for exposure in package["exposes"]:
+                provider = exposure["provider"]
+                if provider.get("kind") == "compiler":
+                    continue
+                provider_identity = library_identity(provider)
+                if provider_identity not in imported:
+                    raise AssertionError(
+                        f"scope fixture omits exposed provider {provider_identity!r}"
+                    )
+                key = (identity, str(exposure["package"]))
+                binding = {
+                    "referrer": library_scope(identity),
+                    "package": exposure["package"],
+                    "provider": library_scope(provider_identity),
+                    "interface_path": imported[provider_identity]["signature_path"],
+                }
+                previous = binding_by_key.get(key)
+                if previous is not None and previous != binding:
+                    raise AssertionError(f"scope fixture has inconsistent exposure binding {key!r}")
+                binding_by_key[key] = binding
+
+    dependencies: list[dict[str, object]] = []
+    for member, package, target in member_edges:
+        provider: dict[str, object]
+        interface_path: object
+        if isinstance(target, MemberProvider):
+            provider = member_scope(target.member)
+            interface_path = None
+        elif isinstance(target, LocalSignatureProvider):
+            provider = local_signature_scope(target.package)
+            interface_path = target.interface_path
+        else:
+            if target not in imported:
+                raise AssertionError(f"scope fixture omits member provider {target!r}")
+            provider = library_scope(target)
+            interface_path = imported[target]["signature_path"]
+        dependencies.append(
+            {
+                "from": member_scope(member),
+                "package": package,
+                "to": provider,
+            }
+        )
+        if (member, package) in omit_bindings:
+            continue
+        binding_by_key[(member, package)] = {
+            "referrer": member_scope(member),
+            "package": package,
+            "provider": provider,
+            "interface_path": interface_path,
+        }
+
+    members = list(dict.fromkeys(
+        [member for member, _, _ in member_edges]
+        + [target.member for _, _, target in member_edges if isinstance(target, MemberProvider)]
+    ))
+    bindings = list(binding_by_key.values())
+    if reverse:
+        dependencies.reverse()
+        bindings.reverse()
+        members.reverse()
+    scope_map = {
+        "schema_version": 1,
+        "members": members,
+        "dependencies": dependencies,
+        "imports": imports,
+        "bindings": bindings,
+    }
+    scope_target = cwd / scope_map_path
+    scope_target.parent.mkdir(parents=True, exist_ok=True)
+    scope_target.write_text(
+        json.dumps(scope_map, ensure_ascii=False, sort_keys=True), encoding="utf-8"
+    )
+
+    labels = [
+        (str(imported[identity]["signature_path"]), str(imported[identity]["label"]))
+        for identity in identities
+    ] + (extra_labels or [])
+    if reverse:
+        labels.reverse()
+    write_strict_labels(cwd, list(dict.fromkeys(labels)))
+    return list(dict.fromkeys(str(imported[identity]["signature_path"]) for identity in identities))
+
+
+def scoped_compile_command(
+    output: str,
+    sources: list[str],
+    interfaces: list[str],
+    scope_map_path: str,
+    dependency_context: str,
+    toolchain_manifest: str,
+    label_path: str,
+) -> list[str]:
+    command = [
+        "compile-packages",
+        "--packages-out",
+        f"{output}.pkg",
+        "--sig-out",
+        f"{output}.sig",
+    ]
+    for source in sources:
+        command.extend(("--src", source))
+    for interface in interfaces:
+        command.extend(("--direct-interface", interface))
+    command.extend(
+        (
+            "--scope-map",
+            scope_map_path,
+            "--dependency-context",
+            dependency_context,
+            "--toolchain-manifest",
+            toolchain_manifest,
+            "--interface-labels",
+            label_path,
+        )
+    )
+    return command
+
+
+def write_empty_toolchain_manifest(cwd: Path, path: str) -> None:
+    empty_sha256 = hashlib.sha256(b"").hexdigest()
+    manifest = {
+        "schema_version": 1,
+        "compiler": {"uri": "unused", "sha256": empty_sha256},
+        "core": {
+            "library_name": "bosatsu",
+            "version": "1.2.3",
+            "uri": "unused",
+            "sha256": empty_sha256,
+        },
+        "c_runtime": {"uri": "unused", "sha256": empty_sha256},
+    }
+    target = cwd / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+
+
+def check_scoped_signature_providers(
+    java: str, jar: Path, cwd: Path,
+    imported: dict[tuple[str, str], dict[str, object]], persistent: PersistentWorker,
+) -> None:
+    first = ("equal_api", "1.0.0")
+    second = ("equal_api", "2.0.0")
+    api_imports = {identity: imported[identity] for identity in (first, second)}
+    first_signature = str(api_imports[first]["signature_path"])
+    scope = "scoped inputs/signature-providers.json"
+    toolchain = "scoped inputs/toolchain.json"
+    output = "scoped outputs/signature-providers"
+    outputs = [f"{output}.pkg", f"{output}.sig"]
+    client, other, facade = "Signature/Client", "Signature/Other", "Local/Facade"
+    client_source, other_source, facade_source = "Client.bosatsu", "Other.bosatsu", "Facade.bosatsu"
+    direct_import = "from Equal/Api import Token\nexport main\nmain = match Token(2):\n  case Token(value): value\n"
+    (cwd / client_source).write_text(f"package {client}\n{direct_import}", encoding="utf-8")
+    (cwd / other_source).write_text(f"package {other}\n{direct_import}", encoding="utf-8")
+    edges = [(client, "Equal/Api", first), (other, "Equal/Api", second)]
+
+    def compile_with(interfaces: list[str]) -> list[str]:
+        return scoped_compile_command(
+            output, [client_source, other_source], interfaces, scope,
+            SCOPED_INSPECTION_CONTEXT, toolchain, STRICT_LABELS,
+        ) + ["--error-unused-interfaces"]
+
+    # Both identities own separate member closures, even when they use the
+    # same verified signature file.
+    shared_imports = {
+        first: api_imports[first],
+        second: {**api_imports[second], "signature_path": first_signature, "label": api_imports[first]["label"]},
+    }
+    shared = write_scoped_inputs(cwd, scope, STRICT_LABELS, shared_imports, edges)
+    compare_command(
+        java, jar, cwd, persistent, "compile-disjoint-scopes-with-shared-signature",
+        compile_with(shared), outputs, request_fields={"requestId": 630},
+    )
+    node, stamp = "scoped inputs/shared-signature.node.json", f"{output}.stamp"
+    write_group_node(cwd, node, "//signature:shared", [(client, client_source, []), (other, other_source, [])])
+    compare_command(
+        java, jar, cwd, persistent, "validate-disjoint-scopes-with-shared-signature",
+        scoped_validate_command(node, scope, SCOPED_INSPECTION_CONTEXT, toolchain, shared, stamp),
+        [stamp], request_fields={"requestId": 631},
+    )
+
+    # The facade exposes Equal/Api through its binding to the first release.
+    # The other member's second release must not make that route ambiguous.
+    (cwd / facade_source).write_text(
+        f"package {facade}\nfrom Equal/Api import Token\nexport token\n"
+        "exposes Equal/Api\ntoken = Token(7)\n",
+        encoding="utf-8",
+    )
+    facade_output = "scoped outputs/local-facade"
+    strict_prepare(java, jar, cwd, "local facade signature", facade_output, [facade_source], [first_signature])
+    facade_signature = f"{facade_output}.sig"
+    (cwd / client_source).write_text(
+        f"package {client}\nfrom Equal/Api import Token\nfrom {facade} import token\n"
+        "export main\nmain = match token:\n  case Token(value): value\n",
+        encoding="utf-8",
+    )
+    interfaces = write_scoped_inputs(
+        cwd, scope, STRICT_LABELS, api_imports,
+        [*edges, (client, facade, LocalSignatureProvider(facade, facade_signature))],
+        extra_labels=[(facade_signature, "//local:facade")],
+    )
+    scope_file = cwd / scope
+    scope_map = json.loads(scope_file.read_text(encoding="utf-8"))
+    binding = {
+        "referrer": local_signature_scope(facade),
+        "package": "Equal/Api",
+        "provider": library_scope(first),
+        "interface_path": first_signature,
+    }
+    scope_map["bindings"].append(binding)
+    scope_file.write_text(json.dumps(scope_map), encoding="utf-8")
+    command = compile_with([facade_signature, *interfaces])
+    compare_command(
+        java, jar, cwd, persistent, "compile-local-exposure-with-unrelated-release",
+        command, outputs, request_fields={"requestId": 632},
+    )
+
+    binding.update(provider=library_scope(second), interface_path=api_imports[second]["signature_path"])
+    scope_file.write_text(json.dumps(scope_map), encoding="utf-8")
+    conflict = compare_command(
+        java, jar, cwd, persistent, "reject-local-exposure-with-conflicting-release",
+        command, outputs, expect_success=False, request_fields={"requestId": 633},
+    )
+    assert_diagnostic(
+        conflict, "conflicting local exposure", "ambiguous providers for Equal/Api",
+        "library equal_api@1.0.0:Equal/Api", "library equal_api@2.0.0:Equal/Api",
+    )
+
+def test_scoped_worker(
+    java: str, candidate_jar: Path, work: Path, prepared: Path
+) -> None:
+    cwd = work / "scoped candidate workspace"
+    cwd.mkdir()
+    copy_inspection_fixtures(prepared, cwd)
+    write_empty_toolchain_manifest(cwd, "scoped inputs/toolchain.json")
+
+    parser_context = json.loads(
+        (cwd / INSPECTION_CONTEXT).read_text(encoding="utf-8")
+    )
+    private_imports = inspect_fixture_roots(
+        java,
+        candidate_jar,
+        cwd,
+        INSPECTION_CONTEXT,
+        "private scope inspection outputs 雪",
+        selected={("left", "1.0.0"), ("right", "1.0.0")},
+    )
+    if set(private_imports) != {("left", "1.0.0"), ("right", "1.0.0")}:
+        raise AssertionError(f"private wrapper fixture roots are incomplete: {private_imports!r}")
+    parser_dependencies = {
+        "schema_version": 1,
+        "libraries": [
+            json.loads((cwd / "test_workspace/inspect_library/parser-root.json").read_text(
+                encoding="utf-8"
+            ))["libraries"][0],
+            *parser_context["libraries"],
+        ],
+    }
+    parser_dependencies_path = "scoped inputs/parser-dependencies.json"
+    parser_dependencies_target = cwd / parser_dependencies_path
+    parser_dependencies_target.parent.mkdir(parents=True, exist_ok=True)
+    parser_dependencies_target.write_text(
+        json.dumps(parser_dependencies, sort_keys=True), encoding="utf-8"
+    )
+
+    parser_root = json.loads(
+        (cwd / "test_workspace/inspect_library/parser-root.json").read_text(encoding="utf-8")
+    )["libraries"][0]
+    parser_info = inspect_fixture_roots(
+        java,
+        candidate_jar,
+        cwd,
+        parser_dependencies_path,
+        "parser scope inspection outputs 雪",
+        selected={library_identity(parser_root)},
+    )
+    parser_identity = library_identity(parser_root)
+    parser_import = parser_info[parser_identity]
+    parser_member = "Candidate/App"
+    parser_source = "scoped sources 雪/ParserApp.bosatsu"
+    parser_source_target = cwd / parser_source
+    parser_source_target.parent.mkdir(parents=True, exist_ok=True)
+    parser_source_target.write_text(
+        "package Candidate/App\nfrom Parser import parse_score\n"
+        "export main\nmain = parse_score\n",
+        encoding="utf-8",
+    )
+    parser_interfaces = write_scoped_inputs(
+        cwd,
+        "scoped inputs/parser-scope-map.json",
+        STRICT_LABELS,
+        parser_info,
+        [(parser_member, "Parser", parser_identity)],
+    )
+    parser_graph = {
+        "schema_version": 1,
+        "kind": "group",
+        "label": "//candidate:app",
+        "members": [{"package": parser_member, "source": parser_source}],
+        "deps": [],
+    }
+    parser_graph_path = "scoped inputs/parser.node.json"
+    (cwd / parser_graph_path).write_text(json.dumps(parser_graph), encoding="utf-8")
+    (cwd / "scoped outputs").mkdir(parents=True, exist_ok=True)
+    with PersistentWorker(java, candidate_jar, cwd) as persistent:
+        compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            "validate-parser-private-releases-and-diamond",
+            [
+                "validate-graph",
+                "--root",
+                parser_graph_path,
+                "--scope-map",
+                "scoped inputs/parser-scope-map.json",
+                "--dependency-context",
+                parser_dependencies_path,
+                "--toolchain-manifest",
+                "scoped inputs/toolchain.json",
+                "--direct-interface",
+                str(parser_import["signature_path"]),
+                "--out",
+                "scoped outputs/parser-validated.stamp",
+            ],
+            ["scoped outputs/parser-validated.stamp"],
+            request_fields={"requestId": 601},
+        )
+
+        client_one = "scoped sources 雪/One.bosatsu"
+        client_two = "scoped sources 雪/Two.bosatsu"
+        (cwd / client_one).write_text(
+            "package Candidate/One\nfrom Left import answer\n"
+            "export main\nmain = answer\n",
+            encoding="utf-8",
+        )
+        (cwd / client_two).write_text(
+            "package Candidate/Two\nfrom Right import answer\n"
+            "export main\nmain = answer\n",
+            encoding="utf-8",
+        )
+        disjoint_scope = "scoped inputs/disjoint-scope-map.json"
+        private_interfaces = write_scoped_inputs(
+            cwd,
+            disjoint_scope,
+            STRICT_LABELS,
+            private_imports,
+            [
+                ("Candidate/One", "Left", ("left", "1.0.0")),
+                ("Candidate/Two", "Right", ("right", "1.0.0")),
+            ],
+        )
+        disjoint_args = scoped_compile_command(
+            "scoped outputs/disjoint",
+            [client_one, client_two],
+            private_interfaces,
+            disjoint_scope,
+            INSPECTION_CONTEXT,
+            "scoped inputs/toolchain.json",
+            STRICT_LABELS,
+        )
+        private_signature = (
+            "scoped outputs/disjoint.pkg",
+            "scoped outputs/disjoint.sig",
+        )
+        compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            "compile-disjoint-private-releases",
+            disjoint_args,
+            list(private_signature),
+            request_fields={"requestId": 602},
+        )
+        disjoint_bytes = output_bytes(cwd, list(private_signature))
+
+        reversed_interfaces = write_scoped_inputs(
+            cwd,
+            disjoint_scope,
+            STRICT_LABELS,
+            private_imports,
+            [
+                ("Candidate/One", "Left", ("left", "1.0.0")),
+                ("Candidate/Two", "Right", ("right", "1.0.0")),
+            ],
+            reverse=True,
+        )
+        reverse_output = "scoped outputs/disjoint-reversed"
+        reverse_args = scoped_compile_command(
+            reverse_output,
+            [client_two, client_one],
+            reversed_interfaces,
+            disjoint_scope,
+            INSPECTION_CONTEXT,
+            "scoped inputs/toolchain.json",
+            STRICT_LABELS,
+        )
+        compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            "compile-disjoint-private-releases-reordered",
+            reverse_args,
+            [f"{reverse_output}.pkg", f"{reverse_output}.sig"],
+            request_fields={"requestId": 603},
+        )
+        reverse_bytes = output_bytes(
+            cwd, [f"{reverse_output}.pkg", f"{reverse_output}.sig"]
+        )
+        if [reverse_bytes[path] for path in (f"{reverse_output}.pkg", f"{reverse_output}.sig")] != [
+            disjoint_bytes[path] for path in private_signature
+        ]:
+            raise AssertionError("reordered scoped source, interface, or label inputs changed output bytes")
+
+        scoped_context = json.loads(
+            (cwd / SCOPED_INSPECTION_CONTEXT).read_text(encoding="utf-8")
+        )
+        scoped_imported = inspect_fixture_roots(
+            java,
+            candidate_jar,
+            cwd,
+            SCOPED_INSPECTION_CONTEXT,
+            "scoped library inspection outputs 雪",
+            context_libraries_by_root={
+                **{identity: [] for identity in {
+                    library_identity(entry) for entry in scoped_context["libraries"]
+                }},
+                ("equal_left", "1.0.0"): [
+                    entry for entry in scoped_context["libraries"]
+                    if library_identity(entry) == ("equal_api", "1.0.0")
+                ],
+                ("equal_right", "1.0.0"): [
+                    entry for entry in scoped_context["libraries"]
+                    if library_identity(entry) == ("equal_api", "1.0.0")
+                ],
+                ("equal_right", "2.0.0"): [
+                    entry for entry in scoped_context["libraries"]
+                    if library_identity(entry) == ("equal_api", "2.0.0")
+                ],
+                ("named_left", "1.0.0"): [
+                    entry for entry in scoped_context["libraries"]
+                    if library_identity(entry) == ("named_api", "1.0.0")
+                ],
+                ("named_right", "1.0.0"): [
+                    entry for entry in scoped_context["libraries"]
+                    if library_identity(entry) == ("named_api", "2.0.0")
+                ],
+            },
+        )
+        scoped_identities = set(scoped_imported)
+        if scoped_identities != {
+            library_identity(entry) for entry in scoped_context["libraries"]
+        }:
+            raise AssertionError("scoped fixture inspection omitted a declared library identity")
+        for name in ("equal_api", "equal_right"):
+            first = (cwd / scoped_imported[(name, "1.0.0")]["signature_path"]).read_bytes()
+            second = (cwd / scoped_imported[(name, "2.0.0")]["signature_path"]).read_bytes()
+            if first != second:
+                raise AssertionError(f"{name} releases do not have byte-identical interface bundles")
+
+        check_scoped_signature_providers(java, candidate_jar, cwd, scoped_imported, persistent)
+
+        equal_identities = {
+            identity: scoped_imported[identity]
+            for identity in (
+                ("equal_api", "1.0.0"),
+                ("equal_api", "2.0.0"),
+                ("equal_left", "1.0.0"),
+                ("equal_right", "1.0.0"),
+                ("equal_right", "2.0.0"),
+            )
+        }
+        equal_source = "scoped sources 雪/EqualApp.bosatsu"
+        (cwd / equal_source).write_text(
+            # Equal/Api reaches this member only through the two wrappers'
+            # public exposures, so a release conflict has two wrapper routes.
+            "package Candidate/Equal\nfrom Equal/Left import token as left\n"
+            "from Equal/Right import token as right\nexport main\n"
+            "main = match (left, right):\n  case (_, _): 0\n",
+            encoding="utf-8",
+        )
+        equal_scope = "scoped inputs/equal-scope-map.json"
+        equal_interfaces = write_scoped_inputs(
+            cwd,
+            equal_scope,
+            STRICT_LABELS,
+            equal_identities,
+            [
+                ("Candidate/Equal", "Equal/Left", ("equal_left", "1.0.0")),
+                ("Candidate/Equal", "Equal/Right", ("equal_right", "1.0.0")),
+            ],
+        )
+        equal_args = scoped_compile_command(
+            "scoped outputs/equal-conflict",
+            [equal_source],
+            equal_interfaces,
+            equal_scope,
+            SCOPED_INSPECTION_CONTEXT,
+            "scoped inputs/toolchain.json",
+            STRICT_LABELS,
+        )
+        equal_outputs = [
+            "scoped outputs/equal-conflict.pkg",
+            "scoped outputs/equal-conflict.sig",
+        ]
+        with PersistentWorker(java, candidate_jar, cwd) as warm_worker:
+            compare_command(
+                java,
+                candidate_jar,
+                cwd,
+                warm_worker,
+                "compile-equal-signature-private-releases",
+                equal_args,
+                equal_outputs,
+                request_fields={"requestId": 604},
+            )
+            successful_equal_bytes = output_bytes(cwd, equal_outputs)
+
+            equal_conflict_args = write_scoped_inputs(
+                cwd,
+                equal_scope,
+                STRICT_LABELS,
+                equal_identities,
+                [
+                    ("Candidate/Equal", "Equal/Left", ("equal_left", "1.0.0")),
+                    ("Candidate/Equal", "Equal/Right", ("equal_right", "2.0.0")),
+                ],
+            )
+            equal_conflict = scoped_compile_command(
+                "scoped outputs/equal-conflict",
+                [equal_source],
+                equal_conflict_args,
+                equal_scope,
+                SCOPED_INSPECTION_CONTEXT,
+                "scoped inputs/toolchain.json",
+                STRICT_LABELS,
+            )
+            warm_failure = compare_command(
+                java,
+                candidate_jar,
+                cwd,
+                warm_worker,
+                "warm-binding-switch-to-equal-signature-conflict",
+                equal_conflict,
+                equal_outputs,
+                expect_success=False,
+                request_fields={"requestId": 605},
+            )
+            warm_diagnostic = str(warm_failure["output"])
+            for expected in (
+                "conflicting visible releases for equal_api: member Candidate/Equal",
+                "library equal_api@1.0.0:Equal/Api via member Candidate/Equal -> "
+                "library equal_left@1.0.0 -> library equal_api@1.0.0",
+                "library equal_api@2.0.0:Equal/Api via member Candidate/Equal -> "
+                "library equal_right@2.0.0 -> library equal_api@2.0.0",
+            ):
+                if expected not in warm_diagnostic:
+                    raise AssertionError(
+                        f"equal-signature conflict omitted {expected!r}: {warm_failure!r}"
+                    )
+            if output_bytes(cwd, equal_outputs) != successful_equal_bytes:
+                raise AssertionError("failed warm scope switch changed previously published outputs")
+
+            reverse_equal_interfaces = write_scoped_inputs(
+                cwd,
+                equal_scope,
+                STRICT_LABELS,
+                equal_identities,
+                [
+                    ("Candidate/Equal", "Equal/Left", ("equal_left", "1.0.0")),
+                    ("Candidate/Equal", "Equal/Right", ("equal_right", "2.0.0")),
+                ],
+                reverse=True,
+            )
+            reverse_equal = scoped_compile_command(
+                "scoped outputs/equal-conflict",
+                [equal_source],
+                reverse_equal_interfaces,
+                equal_scope,
+                SCOPED_INSPECTION_CONTEXT,
+                "scoped inputs/toolchain.json",
+                STRICT_LABELS,
+            )
+            reverse_failure = compare_command(
+                java,
+                candidate_jar,
+                cwd,
+                warm_worker,
+                "equal-signature-conflict-reordered-inputs",
+                reverse_equal,
+                equal_outputs,
+                expect_success=False,
+                request_fields={"requestId": 606},
+            )
+            if reverse_failure["output"] != warm_diagnostic:
+                raise AssertionError("reordering conflict sources, interfaces, and labels changed diagnostics")
+            if output_bytes(cwd, equal_outputs) != successful_equal_bytes:
+                raise AssertionError("reordered scope conflict changed previously published outputs")
+
+            with PersistentWorker(java, candidate_jar, cwd) as restarted_worker:
+                restarted_failure = compare_command(
+                    java,
+                    candidate_jar,
+                    cwd,
+                    restarted_worker,
+                    "restarted-binding-switch-to-equal-signature-conflict",
+                    equal_conflict,
+                    equal_outputs,
+                    expect_success=False,
+                    request_fields={"requestId": 607},
+                )
+            if restarted_failure["output"] != warm_diagnostic:
+                raise AssertionError("warm, cold, and restarted scoped diagnostics differ")
+            if output_bytes(cwd, equal_outputs) != successful_equal_bytes:
+                raise AssertionError("restarted scope conflict changed previously published outputs")
+
+            recovered = write_scoped_inputs(
+                cwd,
+                equal_scope,
+                STRICT_LABELS,
+                equal_identities,
+                [
+                    ("Candidate/Equal", "Equal/Left", ("equal_left", "1.0.0")),
+                    ("Candidate/Equal", "Equal/Right", ("equal_right", "1.0.0")),
+                ],
+            )
+            recovered_args = scoped_compile_command(
+                "scoped outputs/equal-recovered",
+                [equal_source],
+                recovered,
+                equal_scope,
+                SCOPED_INSPECTION_CONTEXT,
+                "scoped inputs/toolchain.json",
+                STRICT_LABELS,
+            )
+            compare_command(
+                java,
+                candidate_jar,
+                cwd,
+                warm_worker,
+                "scope-binding-recovery-after-conflict",
+                recovered_args,
+                ["scoped outputs/equal-recovered.pkg", "scoped outputs/equal-recovered.sig"],
+                request_fields={"requestId": 608},
+            )
+            recovered_outputs = [
+                "scoped outputs/equal-recovered.pkg",
+                "scoped outputs/equal-recovered.sig",
+            ]
+            recovered_bytes = output_bytes(cwd, recovered_outputs)
+            if [recovered_bytes[path] for path in recovered_outputs] != [
+                successful_equal_bytes[path] for path in equal_outputs
+            ]:
+                raise AssertionError("successful scoped recovery differed from the original outputs")
+
+            named_imports = {
+                identity: scoped_imported[identity]
+                for identity in (
+                    ("named_api", "1.0.0"),
+                    ("named_api", "2.0.0"),
+                    ("named_left", "1.0.0"),
+                    ("named_right", "1.0.0"),
+                )
+            }
+            named_source = "scoped sources 雪/NamesApp.bosatsu"
+            (cwd / named_source).write_text(
+                "package Candidate/Names\nfrom Names/Left import value as left\n"
+                "from Names/Right import value as right\nexport main\n"
+                "exposes Names/One, Names/Two\nmain = (left, right)\n",
+                encoding="utf-8",
+            )
+            named_scope = "scoped inputs/named-scope-map.json"
+            named_interfaces = write_scoped_inputs(
+                cwd,
+                named_scope,
+                STRICT_LABELS,
+                named_imports,
+                [
+                    ("Candidate/Names", "Names/Left", ("named_left", "1.0.0")),
+                    ("Candidate/Names", "Names/Right", ("named_right", "1.0.0")),
+                    ("Candidate/Names", "Names/One", ("named_api", "1.0.0")),
+                    ("Candidate/Names", "Names/Two", ("named_api", "2.0.0")),
+                ],
+            )
+            named_args = scoped_compile_command(
+                "scoped outputs/named-conflict",
+                [named_source],
+                named_interfaces,
+                named_scope,
+                SCOPED_INSPECTION_CONTEXT,
+                "scoped inputs/toolchain.json",
+                STRICT_LABELS,
+            )
+            named_failure = compare_command(
+                java,
+                candidate_jar,
+                cwd,
+                warm_worker,
+                "compile-conflict-across-different-package-names",
+                named_args,
+                ["scoped outputs/named-conflict.pkg", "scoped outputs/named-conflict.sig"],
+                expect_success=False,
+                request_fields={"requestId": 609},
+            )
+            named_diagnostic = str(named_failure["output"])
+            for expected in (
+                "conflicting visible releases for named_api: member Candidate/Names",
+                "library named_api@1.0.0:Names/One via member Candidate/Names -> "
+                "library named_api@1.0.0",
+                "library named_api@2.0.0:Names/Two via member Candidate/Names -> "
+                "library named_api@2.0.0",
+            ):
+                if expected not in named_diagnostic:
+                    raise AssertionError(
+                        f"different-package conflict omitted {expected!r}: {named_failure!r}"
+                    )
+
+    core_context = json.loads(
+        (cwd / PRIVATE_CORE_CONTEXT).read_text(encoding="utf-8")
+    )
+    core_root = next(
+        entry for entry in core_context["libraries"]
+        if library_identity(entry) == ("private_core_conflict", "1.0.0")
+    )
+    core_imports = inspect_fixture_roots(
+        java,
+        candidate_jar,
+        cwd,
+        PRIVATE_CORE_CONTEXT,
+        "private core inspection outputs 雪",
+        selected={library_identity(core_root)},
+    )
+    core_identity = library_identity(core_root)
+    core_import = core_imports[core_identity]
+    core_scope = "scoped inputs/private-core-scope-map.json"
+    core_interfaces = write_scoped_inputs(
+        cwd,
+        core_scope,
+        STRICT_LABELS,
+        core_imports,
+        [("Candidate/Core", "Core/Conflict", core_identity)],
+    )
+    core_graph_path = "scoped inputs/private-core.node.json"
+    core_graph = {
+        "schema_version": 1,
+        "kind": "group",
+        "label": "//candidate:core-conflict",
+        "members": [{"package": "Candidate/Core", "source": "Core.bosatsu"}],
+        "deps": [],
+    }
+    (cwd / core_graph_path).write_text(json.dumps(core_graph), encoding="utf-8")
+    core_stamp = "scoped outputs/private-core-validated.stamp"
+    (cwd / core_stamp).parent.mkdir(parents=True, exist_ok=True)
+    (cwd / core_stamp).write_bytes(b"previous validation\n")
+    core_command = [
+        "validate-graph",
+        "--root",
+        core_graph_path,
+        "--scope-map",
+        core_scope,
+        "--dependency-context",
+        PRIVATE_CORE_CONTEXT,
+        "--toolchain-manifest",
+        "scoped inputs/toolchain.json",
+        "--direct-interface",
+        str(core_import["signature_path"]),
+        "--out",
+        core_stamp,
+    ]
+    with PersistentWorker(java, candidate_jar, cwd) as persistent:
+        core_failure = compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            "validate-private-path-selected-core-conflict",
+            core_command,
+            [core_stamp],
+            expect_success=False,
+            request_fields={"requestId": 610},
+        )
+    if "toolchain core identity mismatch" not in str(core_failure["output"]):
+        raise AssertionError(f"private-path core mismatch was not rejected: {core_failure!r}")
+    if "private_core_conflict 1.0.0 -> bosatsu 2.0.0" not in str(core_failure["output"]):
+        raise AssertionError(f"private-path core diagnostic omitted its witness: {core_failure!r}")
+
+
+def write_group_node(
+    cwd: Path,
+    path: str,
+    label: str,
+    members: list[tuple[str, str, list[str] | None]],
+) -> None:
+    """Write a full-topology group; `None` omits a member's exposure metadata."""
+    entries: list[dict[str, object]] = []
+    for package, source, exposes in members:
+        entry: dict[str, object] = {"package": package, "source": source}
+        if exposes is not None:
+            entry["exposes"] = exposes
+        entries.append(entry)
+    node = {
+        "schema_version": 1,
+        "kind": "group",
+        "label": label,
+        "members": entries,
+        "deps": [],
+    }
+    target = cwd / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(node, ensure_ascii=False), encoding="utf-8")
+
+
+def scoped_validate_command(
+    root: str,
+    scope_map_path: str,
+    dependency_context: str,
+    toolchain_manifest: str,
+    interfaces: list[str],
+    stamp: str,
+) -> list[str]:
+    command = [
+        "validate-graph",
+        "--root",
+        root,
+        "--scope-map",
+        scope_map_path,
+        "--dependency-context",
+        dependency_context,
+        "--toolchain-manifest",
+        toolchain_manifest,
+    ]
+    for interface in interfaces:
+        command.extend(("--direct-interface", interface))
+    command.extend(("--out", stamp))
+    return command
+
+
+def assert_diagnostic(response: dict[str, object], name: str, *expected: str) -> str:
+    diagnostic = str(response["output"])
+    for fragment in expected:
+        if fragment not in diagnostic:
+            raise AssertionError(f"{name} omitted {fragment!r}: {response!r}")
+    return diagnostic
+
+
+def test_scoped_signature_chain(java: str, jar: Path, work: Path) -> None:
+    cwd = work / "deep local signatures"
+    cwd.mkdir()
+    context, toolchain, scope = "context.json", "toolchain.json", "scope.json"
+    (cwd / context).write_text('{"schema_version":1,"libraries":[]}', encoding="utf-8")
+    write_empty_toolchain_manifest(cwd, toolchain)
+
+    # Use actual compiler output. Each package only exposes the next one's
+    # Token, so the input size grows with the number of signature roots.
+    names = [f"Local/Node{i:05d}" for i in range(800)]
+    sources = [f"Node{i:05d}.bosatsu" for i in range(len(names))]
+    for name, source, dependency in zip(names, sources, [*names[1:], None]):
+        if dependency is None:
+            body = "export Token()\nstruct Token(value: Int)\n"
+        else:
+            body = (
+                f"from {dependency} import Token as Next\nexport Token(), next\n"
+                f"exposes {dependency}\nstruct Token(value: Int)\nnext = Next(1)\n"
+            )
+        (cwd / source).write_text(f"package {name}\n{body}", encoding="utf-8")
+    strict_prepare(java, jar, cwd, "deep local signature bundle", "chain", sources, [])
+    signature = "chain.sig"
+
+    client, source = "Demo/Client", "Client.bosatsu"
+    (cwd / source).write_text(
+        f"package {client}\nfrom {names[0]} import Token\nexport main\n"
+        "main = match Token(1):\n  case Token(value): value\n",
+        encoding="utf-8",
+    )
+    write_scoped_inputs(
+        cwd, scope, STRICT_LABELS, {},
+        [(client, names[0], LocalSignatureProvider(names[0], signature))],
+        extra_labels=[(signature, "//local:chain")],
+    )
+    scope_file = cwd / scope
+    scope_map = json.loads(scope_file.read_text(encoding="utf-8"))
+    scope_map["bindings"].extend(
+        {
+            "referrer": local_signature_scope(name),
+            "package": dependency,
+            "provider": local_signature_scope(dependency),
+            "interface_path": signature,
+        }
+        for name, dependency in zip(names, names[1:])
+    )
+    scope_file.write_text(json.dumps(scope_map), encoding="utf-8")
+
+    node, stamp = "root.node.json", "validated.stamp"
+    write_group_node(cwd, node, "//demo:client", [(client, source, [])])
+    validate = scoped_validate_command(node, scope, context, toolchain, [signature], stamp)
+    compile_client = scoped_compile_command(
+        "client", [source], [signature], scope, context, toolchain, STRICT_LABELS,
+    ) + ["--error-unused-interfaces"]
+    for label, command in (("validate", validate), ("compile", compile_client)):
+        # With copied paths and a full walk for each referrer, even a 1 GiB
+        # heap was insufficient. A smaller heap makes this regression portable.
+        result = invoke(java, jar, cwd, "tool", *command, jvm_args=("-Xmx384m",))
+        if result.returncode != 0:
+            raise AssertionError(
+                f"could not {label} the deep signature chain:\n"
+                f"{result.stderr.decode('utf-8', errors='replace')}"
+            )
+    output_bytes(cwd, [stamp, "client.pkg", "client.sig"])
+
+
+def test_scoped_signature_cycle(java: str, jar: Path, work: Path) -> None:
+    cwd = work / "local signature cycle"
+    cwd.mkdir()
+    context, toolchain, scope = "context.json", "toolchain.json", "scope.json"
+    (cwd / context).write_text('{"schema_version":1,"libraries":[]}', encoding="utf-8")
+    write_empty_toolchain_manifest(cwd, toolchain)
+    api, facade, client = "Demo/Api", "Local/Facade", "Demo/Client"
+    api_source, facade_source, client_source = "Api.bosatsu", "Facade.bosatsu", "Client.bosatsu"
+    (cwd / api_source).write_text(
+        f"package {api}\nexport Token()\nstruct Token(value: Int)\n", encoding="utf-8"
+    )
+    (cwd / facade_source).write_text(
+        f"package {facade}\nfrom {api} import Token\nexport token\n"
+        f"exposes {api}\ntoken = Token(7)\n",
+        encoding="utf-8",
+    )
+    strict_prepare(java, jar, cwd, "seed API", "api", [api_source], [])
+    strict_prepare(java, jar, cwd, "facade signature", "facade", [facade_source], ["api.sig"])
+    signature = "facade.sig"
+    node, stamp = "root.node.json", "validated.stamp"
+    facade_provider = LocalSignatureProvider(facade, signature)
+
+    def write_scope(edges: list[tuple[str, str, ScopedProvider]]) -> None:
+        write_scoped_inputs(
+            cwd, scope, STRICT_LABELS, {}, edges, extra_labels=[(signature, "//local:facade")],
+        )
+        scope_file = cwd / scope
+        scope_map = json.loads(scope_file.read_text(encoding="utf-8"))
+        scope_map["bindings"].append({
+            "referrer": local_signature_scope(facade),
+            "package": api,
+            "provider": member_scope(api),
+            "interface_path": None,
+        })
+        scope_file.write_text(json.dumps(scope_map), encoding="utf-8")
+
+    # Binding an older signature to a different current member is valid
+    # when that member can be compiled before the consumer.
+    (cwd / client_source).write_text(
+        f"package {client}\nfrom {facade} import token\nfrom {api} import Token\n"
+        "export main\nmain = match token:\n  case Token(value): value\n",
+        encoding="utf-8",
+    )
+    write_scope([(client, facade, facade_provider), (client, api, MemberProvider(api))])
+    write_group_node(cwd, node, "//demo:batch", [(client, client_source, []), (api, api_source, [])])
+    validate = scoped_validate_command(node, scope, context, toolchain, [signature], stamp)
+    with PersistentWorker(java, jar, cwd) as persistent:
+        compare_command(
+            java, jar, cwd, persistent, "validate-acyclic-source-and-signature",
+            validate, [stamp], request_fields={"requestId": 741},
+        )
+        compile_client = scoped_compile_command(
+            "client", [client_source, api_source], [signature], scope, context, toolchain, STRICT_LABELS,
+        )
+        compare_command(
+            java, jar, cwd, persistent, "compile-acyclic-source-and-signature",
+            compile_client, ["client.pkg", "client.sig"], request_fields={"requestId": 742},
+        )
+
+        # Changing the source to depend on the facade introduces a cycle
+        # across the source/signature boundary.
+        (cwd / api_source).write_text(
+            f"package {api}\nfrom {facade} import token\nexport Token(), main\n"
+            "struct Token(value: Int)\nmain = match token:\n  case Token(value): value\n",
+            encoding="utf-8",
+        )
+        write_scope([(api, facade, facade_provider)])
+        write_group_node(cwd, node, "//demo:batch", [(api, api_source, [])])
+        previous = output_bytes(cwd, [stamp])
+        failed = compare_command(
+            java, jar, cwd, persistent, "reject-source-and-signature-cycle",
+            validate, [stamp], expect_success=False, request_fields={"requestId": 743},
+        )
+        assert_diagnostic(failed, "source/signature cycle", "circular package dependency", api, facade)
+        if output_bytes(cwd, [stamp]) != previous:
+            raise AssertionError("cyclic validation changed the previous stamp")
+        artifacts = ["client.pkg", "client.sig"]
+        previous = output_bytes(cwd, artifacts)
+        cycle_compile = scoped_compile_command(
+            "client", [api_source], [signature], scope, context, toolchain, STRICT_LABELS,
+        )
+        failed = compare_command(
+            java, jar, cwd, persistent, "reject-cyclic-compilation",
+            cycle_compile, artifacts, expect_success=False, request_fields={"requestId": 744},
+        )
+        diagnostic = assert_diagnostic(failed, "cyclic compilation", "circular package dependency", api, facade)
+        if diagnostic.count("circular package dependency") != 1 or output_bytes(cwd, artifacts) != previous:
+            raise AssertionError("cyclic compilation must report one witness and preserve prior outputs")
+
+
+def test_scoped_closure_worker(
+    java: str, candidate_jar: Path, work: Path, prepared: Path
+) -> None:
+    """Exercise the shared member-closure resolver through the candidate jar.
+
+    Covers a consumer of a separately compiled local signature under strict
+    unused checking, graph validation with omitted bindings, and a visible
+    release conflict that reaches the member only through a source wrapper's
+    public exposures, across warm, reordered, restarted and recovered runs.
+    """
+    cwd = work / "scoped closure workspace"
+    cwd.mkdir()
+    copy_inspection_fixtures(prepared, cwd)
+    toolchain = "closure inputs/toolchain.json"
+    write_empty_toolchain_manifest(cwd, toolchain)
+    outputs_dir = cwd / "closure outputs 雪"
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+
+    left_identity = ("left", "1.0.0")
+    left_imports = inspect_fixture_roots(
+        java,
+        candidate_jar,
+        cwd,
+        INSPECTION_CONTEXT,
+        "closure left inspection 雪",
+        selected={left_identity},
+    )
+
+    # A separately compiled local signature, produced by the candidate jar.
+    util_source = "closure sources 雪/Util.bosatsu"
+    extra_source = "closure sources 雪/Extra.bosatsu"
+    app_source = "closure sources 雪/LocalApp.bosatsu"
+    for path, text in (
+        (util_source, "package Local/Util\nexport Util(), util\nstruct Util(value: Int)\nutil = Util(1)\n"),
+        (extra_source, "package Local/Extra\nexport extra\nextra = 2\n"),
+        (
+            app_source,
+            "package Candidate/LocalApp\nfrom Local/Util import Util, util\n"
+            "from Left import answer\nexport main\n"
+            "main = match util:\n  case Util(value): add(value, answer)\n",
+        ),
+    ):
+        target = cwd / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    util_output = "closure local 雪/util"
+    extra_output = "closure local 雪/extra"
+    strict_prepare(java, candidate_jar, cwd, "local util signature", util_output, [util_source], [])
+    strict_prepare(java, candidate_jar, cwd, "local extra signature", extra_output, [extra_source], [])
+    util_sig = f"{util_output}.sig"
+    extra_sig = f"{extra_output}.sig"
+
+    local_scope = "closure inputs/local-scope-map.json"
+    local_edges: list[tuple[str, str, ScopedProvider]] = [
+        ("Candidate/LocalApp", "Local/Util", LocalSignatureProvider("Local/Util", util_sig)),
+        ("Candidate/LocalApp", "Left", left_identity),
+    ]
+    local_labels = [(util_sig, "//local:util")]
+    local_output = "closure outputs 雪/local-app"
+    local_outputs = [f"{local_output}.pkg", f"{local_output}.sig"]
+
+    def local_command(interfaces: list[str]) -> list[str]:
+        return scoped_compile_command(
+            local_output,
+            [app_source],
+            interfaces,
+            local_scope,
+            INSPECTION_CONTEXT,
+            toolchain,
+            STRICT_LABELS,
+        ) + ["--error-unused-interfaces"]
+
+    with PersistentWorker(java, candidate_jar, cwd) as persistent:
+        library_interfaces = write_scoped_inputs(
+            cwd, local_scope, STRICT_LABELS, left_imports, local_edges,
+            extra_labels=local_labels,
+        )
+        compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            "compile-against-local-signature-and-pinned-library",
+            local_command([util_sig, *library_interfaces]),
+            local_outputs,
+            request_fields={"requestId": 701},
+        )
+        local_bytes = output_bytes(cwd, local_outputs)
+
+        reversed_interfaces = write_scoped_inputs(
+            cwd, local_scope, STRICT_LABELS, left_imports, local_edges,
+            reverse=True, extra_labels=local_labels,
+        )
+        compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            "compile-against-local-signature-reordered",
+            local_command([*reversed_interfaces, util_sig]),
+            local_outputs,
+            request_fields={"requestId": 702},
+        )
+        if output_bytes(cwd, local_outputs) != local_bytes:
+            raise AssertionError("reordered local-signature inputs changed output bytes")
+
+        # An unbound, separately compiled signature is an unused interface.
+        write_scoped_inputs(
+            cwd, local_scope, STRICT_LABELS, left_imports, local_edges,
+            extra_labels=[*local_labels, (extra_sig, "//local:extra")],
+        )
+        unused = compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            persistent,
+            "strict-rejects-unbound-local-signature",
+            local_command([util_sig, extra_sig, *library_interfaces]),
+            local_outputs,
+            expect_success=False,
+            request_fields={"requestId": 703},
+        )
+        assert_diagnostic(
+            unused, "strict unused local signature", "unused direct interfaces", "//local:extra"
+        )
+        if output_bytes(cwd, local_outputs) != local_bytes:
+            raise AssertionError("strict unused failure changed previously published outputs")
+
+        old_app = "closure sources 雪/OldApp.bosatsu"
+        (cwd / old_app).write_text(
+            "package Candidate/LocalApp\nexport main\nmain = 0\n", encoding="utf-8"
+        )
+        wide_output = "closure local 雪/wide"
+        strict_prepare(java, candidate_jar, cwd, "wide local signature", wide_output, [util_source, old_app], [])
+        wide_sig = f"{wide_output}.sig"
+        wide_edges = [
+            ("Candidate/LocalApp", "Local/Util", LocalSignatureProvider("Local/Util", wide_sig)),
+            local_edges[1],
+        ]
+        write_scoped_inputs(
+            cwd, local_scope, STRICT_LABELS, left_imports, wide_edges,
+            extra_labels=[(wide_sig, "//local:util")],
+        )
+        compare_command(
+            java, candidate_jar, cwd, persistent, "compile-wide-signature-with-unused-current-name",
+            local_command([wide_sig, *library_interfaces]), local_outputs,
+            request_fields={"requestId": 704},
+        )
+        if output_bytes(cwd, local_outputs) != local_bytes:
+            raise AssertionError("unused signature entry for a current member changed compilation output")
+
+        node, stamp = "closure inputs/local.node.json", "closure outputs 雪/local-validated.stamp"
+        write_group_node(cwd, node, "//candidate:local-app", [
+            ("Candidate/LocalApp", app_source, ["Local/Util"]),
+        ])
+        validate = scoped_validate_command(
+            node, local_scope, INSPECTION_CONTEXT, toolchain, [wide_sig, *library_interfaces], stamp,
+        )
+        compare_command(
+            java, candidate_jar, cwd, persistent, "validate-root-exposure",
+            validate, [stamp], request_fields={"requestId": 705},
+        )
+        write_scoped_inputs(
+            cwd, local_scope, STRICT_LABELS, left_imports, [local_edges[1]],
+            extra_labels=[(wide_sig, "//local:util")],
+        )
+        missing = compare_command(
+            java, candidate_jar, cwd, persistent, "reject-exposure-missing-edge-and-binding",
+            validate, [stamp], expect_success=False, request_fields={"requestId": 706},
+        )
+        assert_diagnostic(
+            missing, "missing root exposure",
+            "missing scope dependency for exposed package Local/Util: member Candidate/LocalApp",
+        )
+
+    named_one = ("named_api", "1.0.0")
+    named_two = ("named_api", "2.0.0")
+    named_imports = inspect_fixture_roots(
+        java,
+        candidate_jar,
+        cwd,
+        SCOPED_INSPECTION_CONTEXT,
+        "closure named inspection 雪",
+        selected={named_one, named_two},
+        context_libraries_by_root={named_one: [], named_two: []},
+    )
+    named_interfaces = [
+        str(named_imports[identity]["signature_path"]) for identity in (named_one, named_two)
+    ]
+
+    # Graph validation seeds closures from declared dependencies, so an
+    # incomplete binding list cannot hide a required package.
+    names_node = "closure inputs/names.node.json"
+    write_group_node(cwd, names_node, "//candidate:names", [("Candidate/Names", "Names.bosatsu", None)])
+    names_scope = "closure inputs/names-scope-map.json"
+    names_stamp = "closure outputs 雪/names-validated.stamp"
+    (cwd / names_stamp).write_bytes(b"previous validation\n")
+    names_edges: list[tuple[str, str, ScopedProvider]] = [
+        ("Candidate/Names", "Names/One", named_one),
+        ("Candidate/Names", "Names/Two", named_two),
+    ]
+    names_command = scoped_validate_command(
+        names_node, names_scope, SCOPED_INSPECTION_CONTEXT, toolchain, named_interfaces, names_stamp
+    )
+    with PersistentWorker(java, candidate_jar, cwd) as persistent:
+        for request_id, omitted, expected in (
+            (
+                711,
+                frozenset({("Candidate/Names", "Names/One"), ("Candidate/Names", "Names/Two")}),
+                ("missing interface binding for Names/One: member Candidate/Names",),
+            ),
+            (
+                712,
+                frozenset({("Candidate/Names", "Names/Two")}),
+                ("missing interface binding for Names/Two: member Candidate/Names",),
+            ),
+            (
+                713,
+                frozenset(),
+                (
+                    "conflicting visible releases for named_api: member Candidate/Names",
+                    "library named_api@1.0.0:Names/One via member Candidate/Names -> "
+                    "library named_api@1.0.0",
+                    "library named_api@2.0.0:Names/Two via member Candidate/Names -> "
+                    "library named_api@2.0.0",
+                ),
+            ),
+        ):
+            write_scoped_inputs(
+                cwd, names_scope, STRICT_LABELS, named_imports, names_edges,
+                omit_bindings=omitted,
+            )
+            failure = compare_command(
+                java,
+                candidate_jar,
+                cwd,
+                persistent,
+                f"validate-names-request-{request_id}",
+                names_command,
+                [names_stamp],
+                expect_success=False,
+                request_fields={"requestId": request_id},
+            )
+            assert_diagnostic(failure, f"names validation {request_id}", *expected)
+            if (cwd / names_stamp).read_bytes() != b"previous validation\n":
+                raise AssertionError("failed names validation replaced the previous stamp")
+
+    # App reaches named_api@1 only if the source wrapper publicly exposes it.
+    wrapped_node = "closure inputs/wrapped.node.json"
+    wrapped_scope = "closure inputs/wrapped-scope-map.json"
+    wrapped_stamp = "closure outputs 雪/wrapped-validated.stamp"
+    wrapped_edges: list[tuple[str, str, ScopedProvider]] = [
+        ("Candidate/App", "Candidate/Wrapper", MemberProvider("Candidate/Wrapper")),
+        ("Candidate/App", "Names/Two", named_two),
+        ("Candidate/Wrapper", "Names/One", named_one),
+    ]
+
+    def write_wrapped(wrapper_exposes: list[str], *, reverse: bool = False) -> None:
+        members = [
+            ("Candidate/App", "App.bosatsu", []),
+            ("Candidate/Wrapper", "Wrapper.bosatsu", wrapper_exposes),
+        ]
+        if reverse:
+            members.reverse()
+        write_group_node(cwd, wrapped_node, "//candidate:wrapped", members)
+        write_scoped_inputs(
+            cwd, wrapped_scope, STRICT_LABELS, named_imports, wrapped_edges, reverse=reverse
+        )
+
+    wrapped_command = scoped_validate_command(
+        wrapped_node, wrapped_scope, SCOPED_INSPECTION_CONTEXT, toolchain, named_interfaces,
+        wrapped_stamp,
+    )
+    reversed_wrapped_command = scoped_validate_command(
+        wrapped_node, wrapped_scope, SCOPED_INSPECTION_CONTEXT, toolchain,
+        list(reversed(named_interfaces)), wrapped_stamp,
+    )
+    wrapped_expected = (
+        "conflicting visible releases for named_api: member Candidate/App",
+        "library named_api@1.0.0:Names/One via member Candidate/App -> "
+        "member Candidate/Wrapper -> library named_api@1.0.0",
+        "library named_api@2.0.0:Names/Two via member Candidate/App -> "
+        "library named_api@2.0.0",
+    )
+    with PersistentWorker(java, candidate_jar, cwd) as warm_worker:
+        write_wrapped([])
+        compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            warm_worker,
+            "validate-source-wrapper-private-release",
+            wrapped_command,
+            [wrapped_stamp],
+            request_fields={"requestId": 721},
+        )
+        success_stamp = (cwd / wrapped_stamp).read_bytes()
+
+        write_wrapped(["Names/One"])
+        warm_failure = compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            warm_worker,
+            "warm-source-wrapper-exposes-conflicting-release",
+            wrapped_command,
+            [wrapped_stamp],
+            expect_success=False,
+            request_fields={"requestId": 722},
+        )
+        warm_diagnostic = assert_diagnostic(
+            warm_failure, "source wrapper visible conflict", *wrapped_expected
+        )
+        if (cwd / wrapped_stamp).read_bytes() != success_stamp:
+            raise AssertionError("failed wrapper validation replaced the previous stamp")
+
+        write_wrapped(["Names/One"], reverse=True)
+        reordered = compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            warm_worker,
+            "source-wrapper-conflict-reordered-inputs",
+            reversed_wrapped_command,
+            [wrapped_stamp],
+            expect_success=False,
+            request_fields={"requestId": 723},
+        )
+        if reordered["output"] != warm_diagnostic:
+            raise AssertionError("reordering wrapper members, edges, or interfaces changed diagnostics")
+
+        write_wrapped(["Names/One"])
+        with PersistentWorker(java, candidate_jar, cwd) as restarted_worker:
+            restarted = compare_command(
+                java,
+                candidate_jar,
+                cwd,
+                restarted_worker,
+                "restarted-source-wrapper-conflict",
+                wrapped_command,
+                [wrapped_stamp],
+                expect_success=False,
+                request_fields={"requestId": 724},
+            )
+        if restarted["output"] != warm_diagnostic:
+            raise AssertionError("warm, cold, and restarted wrapper diagnostics differ")
+        if (cwd / wrapped_stamp).read_bytes() != success_stamp:
+            raise AssertionError("restarted wrapper failure replaced the previous stamp")
+
+        write_wrapped([])
+        compare_command(
+            java,
+            candidate_jar,
+            cwd,
+            warm_worker,
+            "source-wrapper-recovery-after-conflict",
+            wrapped_command,
+            [wrapped_stamp],
+            request_fields={"requestId": 725},
+        )
+        if (cwd / wrapped_stamp).read_bytes() != success_stamp:
+            raise AssertionError("recovered wrapper validation differed from the original stamp")
 
 
 def write_strict_sources(cwd: Path) -> None:
@@ -2802,6 +4355,10 @@ def main() -> None:
         test_worker(java, jar, work)
         test_bosatsuj(java, jar, work)
         test_library_inspection(java, jar, work, inspection_fixtures)
+        test_scoped_worker(java, jar, work, inspection_fixtures)
+        test_scoped_closure_worker(java, jar, work, inspection_fixtures)
+        test_scoped_signature_chain(java, jar, work)
+        test_scoped_signature_cycle(java, jar, work)
     print("candidate jar Bazel worker and library inspection acceptance passed")
 
 

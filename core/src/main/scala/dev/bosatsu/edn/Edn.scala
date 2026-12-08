@@ -102,7 +102,39 @@ object Edn {
   private def renderString(str: String): Doc =
     Doc.char('"') + Doc.text(escapeEdnString(str)) + Doc.char('"')
 
-  private def docOf(edn: Edn): Doc =
+  private val MaxPrettyDepth = 20
+
+  // Keep the same EDN forms at depth, without growing the call stack or
+  // padding every line of a long application spine with its full indentation.
+  private def compact(edn: Edn): Doc = {
+    val out = new java.lang.StringBuilder
+    var pending: List[Edn | Char] = edn :: Nil
+
+    def group(open: Char, close: Char, items: List[Edn]): Unit = {
+      out.append(open)
+      val reversed = items.reverseIterator
+      pending = close :: pending
+      if (reversed.hasNext) pending = reversed.next() :: pending
+      while (reversed.hasNext) pending = reversed.next() :: ' ' :: pending
+    }
+
+    while (pending.nonEmpty) {
+      val node = pending.head
+      pending = pending.tail
+      node match {
+        case EList(items)   => group('(', ')', items)
+        case EVector(items) => group('[', ']', items)
+        case EMap(items) =>
+          group('{', '}', items.flatMap { case (key, value) => key :: value :: Nil })
+        case c: Char   => out.append(c): Unit
+        case atom: Edn => out.append(docOf(atom, 0).render(80)): Unit
+      }
+    }
+
+    Doc.text(out.toString)
+  }
+
+  private def docOf(edn: Edn, depth: Int): Doc =
     edn match {
       case _: ENil.type   => Doc.text("nil")
       case EBool(true)    => Doc.text("true")
@@ -111,19 +143,21 @@ object Edn {
       case ESymbol(value) => Doc.text(value)
       case EKeyword(value) =>
         Doc.char(':') + Doc.text(value)
+      case _ if depth >= MaxPrettyDepth =>
+        compact(edn)
       case EList(items) =>
-        block('(', ')', items.map(toDoc))
+        block('(', ')', items.map(docOf(_, depth + 1)))
       case EVector(items) =>
-        block('[', ']', items.map(toDoc))
+        block('[', ']', items.map(docOf(_, depth + 1)))
       case EMap(items) =>
         val docs = items.map { case (k, v) =>
-          docOf(k) + Doc.space + docOf(v)
+          docOf(k, depth + 1) + Doc.space + docOf(v, depth + 1)
         }
         block('{', '}', docs)
     }
 
   given documentEdn: Document[Edn] =
-    Document.instance(docOf)
+    Document.instance(docOf(_, 0))
 
   def toDoc(edn: Edn): Doc =
     Document[Edn].document(edn)

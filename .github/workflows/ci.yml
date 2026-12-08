@@ -1,4 +1,15 @@
 jobs:
+  typedAstCompatibility:
+    name: TypedAst protobuf compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-typed-ast
   test:
     runs-on: ubuntu-latest
     steps:
@@ -26,7 +37,14 @@ jobs:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           sbt "intdecideJVM/test; coreJVM/test; cli/test; doc; paradox"
-          ./test_cli.sh
+      - name: "run CLI acceptance tests"
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: "./test_cli.sh"
+      - name: "check generated protobuf bindings"
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
           if ! command -v protoc >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y protobuf-compiler
@@ -49,7 +67,7 @@ jobs:
       matrix:
         java:
           - '17'
-    timeout-minutes: 30
+    timeout-minutes: 60
   treeSitter:
     needs: test
     runs-on: ubuntu-latest

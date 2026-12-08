@@ -6,7 +6,13 @@ import cats.Show
 import cats.data.{Ior, NonEmptyList, Validated}
 import cats.syntax.all._
 import dev.bosatsu.LocationMap.Colorize
-import dev.bosatsu.rankn.{Type => RankNType}
+import dev.bosatsu.rankn.{
+  ConstructorFn,
+  ConstructorParam,
+  DefinedType,
+  TypeEnv,
+  Type => RankNType
+}
 import scala.concurrent.duration.DurationInt
 
 class ErrorMessageTest extends munit.FunSuite with ParTest {
@@ -2641,6 +2647,29 @@ def quick_sort0(cmp, left, right):
 
   }
 
+  test("a hidden type escaping a function body explains why") {
+    evalFail(List("""
+package Escape
+
+def hoist(f: Bool -> exists a. (a, a -> Int)) -> exists a. Bool -> (a, a -> Int): f
+""")) { case kie: PackageError.TypeErrorIn =>
+      val message = kie.message(Map.empty, Colorize.None)
+      assert(
+        message.contains(
+          "of an existential value unpacked here would escape into the type"
+        ),
+        message
+      )
+      assert(
+        message.contains(
+          "such as one per call of a function or one per item of a list, can hide a different type"
+        ),
+        message
+      )
+      ()
+    }
+  }
+
   test("recursive local function mismatch points at definition and names unknowns") {
     evalFail(List("""
 package RecOrder
@@ -2669,9 +2698,9 @@ def get(TreeList(trees): TreeList[a], idx: Int) -> Option[a]:
 """)) { case kie: PackageError.TypeErrorIn =>
       val message = kie.message(Map.empty, Colorize.None)
       assert(message.contains("type error: expected type Int but found type"), message)
-      assert(message.contains("type a[b]"), message)
+      assert(message.contains("type List[Tree[a]]"), message)
       assert(message.contains("[227, 250)"), message)
-      assert(message.contains("where unknown type"), message)
+      assert(message.contains("where a is an unknown type."), message)
       assert(!"\\?[0-9]+".r.findFirstIn(message).isDefined, message)
       ()
     }
@@ -3898,6 +3927,8 @@ x = 1.0 + 2.0
     val known = Identifier.Constructor("JNull")
     val inferEnv = new rankn.Infer.Env(
       rankn.RefSpace.constRef(0L),
+      rankn.RefSpace.constRef(rankn.Infer.Unpacks.empty),
+      rankn.RefSpace.constRef(scala.collection.immutable.SortedMap.empty[rankn.Infer.RetrySite, rankn.Infer.RetryOutcome]),
       Map.empty,
       Map(
         (pack, known) -> (
@@ -3931,6 +3962,8 @@ x = 1.0 + 2.0
     val known = Identifier.Constructor("JNull")
     val inferEnv = new rankn.Infer.Env(
       rankn.RefSpace.constRef(0L),
+      rankn.RefSpace.constRef(rankn.Infer.Unpacks.empty),
+      rankn.RefSpace.constRef(scala.collection.immutable.SortedMap.empty[rankn.Infer.RetrySite, rankn.Infer.RetryOutcome]),
       Map.empty,
       Map(
         (pack, known) -> (
@@ -4190,6 +4223,56 @@ x = 1.0 + 2.0
     assert(message.contains("Did you mean constructor `JNull`?"))
   }
 
+  test("totality arity mismatch expects the constructor's arity") {
+    val pack = PackageName.parts("P")
+    val pairCons = Identifier.Constructor("Pair")
+    val pairDt = DefinedType[Nothing](
+      packageName = pack,
+      name = TypeName(Identifier.Constructor("PairT")),
+      annotatedTypeParams = Nil,
+      constructors = List(
+        ConstructorFn(
+          pairCons,
+          List(
+            ConstructorParam(Identifier.Name("a"), RankNType.IntType, None),
+            ConstructorParam(Identifier.Name("b"), RankNType.IntType, None)
+          )
+        )
+      )
+    )
+    val typeEnv = TypeEnv.fromDefinitions(List(pairDt))
+    // three arguments for a constructor that takes two
+    val pat: Pattern[(PackageName, Identifier.Constructor), RankNType] =
+      Pattern.PositionalStruct(
+        (pack, pairCons),
+        List(Pattern.WildCard, Pattern.WildCard, Pattern.WildCard)
+      )
+    val err = TotalityCheck(typeEnv).validatePattern(pat) match {
+      case Left(NonEmptyList(e @ TotalityCheck.ArityMismatch(_, _, _, _, _), Nil)) =>
+        e
+      case other =>
+        fail(s"expected one arity mismatch, found: $other")
+    }
+    assertEquals((err.expected, err.found), (2, 3))
+
+    given Region = Region(0, 1)
+    val tag = Declaration.Var(Identifier.Name("x"))
+    val lit =
+      TypedExpr.Literal[Declaration](Lit.Integer(0L), RankNType.IntType, tag)
+    val matchExpr = TypedExpr.Match(
+      lit,
+      NonEmptyList.one(TypedExpr.Branch(pat, None, lit)(using Region(0, 1))),
+      tag
+    )
+    val message = PackageError
+      .TotalityCheckError(pack, TotalityCheck.InvalidPattern(matchExpr, err))
+      .message(Map.empty, Colorize.None)
+    assert(
+      message.contains("arity mismatch: Pair expected 2 parameters, found 3"),
+      message
+    )
+  }
+
   test(
     "source converter unknown constructor supports multiple suggestions and context"
   ) {
@@ -4430,6 +4513,47 @@ main = S {}
     assert(msg.contains("at most one `exposes` declaration is allowed"), msg)
     assert(msg.contains("exposes Dep/One"), msg)
     assert(!msg.contains("exposes ()"), msg)
+  }
+
+
+  // No program is known to make inference fail this way: it is the guard
+  // on a branch in Infer's packBranches. So the error is made by hand here.
+  // The program it is about may be fine, so the message has to say where
+  // the branch is and how the match can be written to avoid it.
+  test("a branch whose pack can't be built says where it is and how to rewrite it") {
+    val pack = PackageName.parts("A")
+    val src = """package A
+
+struct Box[a](get: a)
+
+def use(b: Bool) -> exists c. Box[(c, c -> Int)]:
+  Box(
+    match b:
+      case True: (1, (x: Int) -> x)
+      case False: ("a", (_: String) -> 2))
+"""
+    val branch = "(1, (x: Int) -> x)"
+    val start = src.indexOf(branch)
+    val err = PackageError.TypeErrorIn(
+      rankn.Infer.Error.BranchNotAtCheckedType(
+        rankn.Type.IntType,
+        rankn.Type.StrType,
+        Region(start, start + branch.length)
+      ),
+      pack,
+      Nil,
+      Map.empty,
+      Map.empty,
+      Set.empty
+    )
+    val msg = err.message(Map(pack -> (LocationMap(src), "A.bosatsu")), Colorize.None)
+    // the file, line and column of the branch, and the branch itself
+    assert(msg.contains("in file: A.bosatsu:8:18, package A"), msg)
+    assert(msg.contains("case True: (1, (x: Int) -> x)"), msg)
+    assert(msg.contains("compiler bug: this branch of a match has the type"), msg)
+    assert(msg.contains("Please report this."), msg)
+    assert(msg.contains("Rewriting the code may avoid it"), msg)
+    assert(msg.contains("x: exists a. ... = match ..."), msg)
   }
 
 }

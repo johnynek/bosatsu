@@ -49,48 +49,6 @@ object PackageError {
       doc + unknownTypesDoc
   }
 
-  private def renameTypeMetas(
-      tpe: Type,
-      renameMeta: Map[Type.Meta, Type.Var.Bound]
-  ): Type = {
-    def renameLeaf(leaf: Type.Leaf): Type.Leaf =
-      leaf match {
-        case Type.TyMeta(meta) =>
-          renameMeta.get(meta) match {
-            case Some(bound) => Type.TyVar(bound)
-            case None        => leaf
-          }
-        case _ =>
-          leaf
-      }
-
-    def renameLeafApply(
-        in: Type.Leaf | Type.TyApply
-    ): Type.Leaf | Type.TyApply =
-      in match {
-        case leaf: Type.Leaf     => renameLeaf(leaf)
-        case Type.TyApply(on, a) =>
-          Type.TyApply(renameLeafApply(on), renameType(a))
-      }
-
-    def renameRho(rho: Type.Rho): Type.Rho =
-      rho match {
-        case leaf: Type.Leaf        => renameLeaf(leaf)
-        case Type.TyApply(on, a)    =>
-          Type.TyApply(renameLeafApply(on), renameType(a))
-        case Type.Exists(vars, in1) =>
-          Type.Exists(vars, renameLeafApply(in1))
-      }
-
-    def renameType(in: Type): Type =
-      in match {
-        case rho: Type.Rho         => renameRho(rho)
-        case Type.ForAll(vars, in) => Type.ForAll(vars, renameRho(in))
-      }
-
-    renameType(tpe)
-  }
-
   def showTypes(
       pack: PackageName,
       tpes: List[Type],
@@ -110,9 +68,7 @@ object PackageError {
     val rendered =
       tpes.iterator
         .map { tpe =>
-          val shown =
-            if (metaSubs.isEmpty) tpe
-            else renameTypeMetas(tpe, metaSubs)
+          val shown = Type.renameMetaAndSkolemsToBounds(tpe, metaSubs, Map.empty)
           tpe -> TypeRenderer.document(shown, ctx, 80)
         }
         .toMap
@@ -1438,6 +1394,44 @@ object PackageError {
             )
 
             (doc, Some(metaR))
+
+          case Infer.Error.ExistentialEscape(escaped, into, region) =>
+            val tmap = showTypes(pack, into :: escaped.toList, localTypeNames)
+            val context = contextDoc(region)
+            val hidden =
+              Doc.intercalate(Doc.text(", "), escaped.toList.map(tmap(_)))
+
+            (
+              tmap.withUnknownTypes(
+                Doc.text("the hidden type ") + hidden + Doc.text(
+                  " of an existential value unpacked here would escape into the type "
+                ) + tmap(into) + Doc.char('.') + Doc.hardLine +
+                  Doc.text(
+                    "Each of the values unpacked here, such as one per call of a function or one per item of a list, can hide a different type, so no one type outside can name it."
+                  ) + Doc.hardLine + context
+              ),
+              Some(region)
+            )
+
+          case Infer.Error.HiddenTypeCycle(hidden, meta, region) =>
+            val tymeta = Type.TyMeta(meta)
+            val tmap = showTypes(pack, tymeta :: hidden.toList, localTypeNames)
+            val context = contextDoc(region)
+            val hiddenDoc =
+              Doc.intercalate(Doc.text(", "), hidden.toList.map(tmap(_)))
+
+            (
+              tmap.withUnknownTypes(
+                Doc.text("the type ") + tmap(tymeta) +
+                  Doc.text(" would be the hidden type ") + hiddenDoc +
+                  Doc.text(" of an existential value whose own type depends on it.") +
+                  Doc.hardLine +
+                  Doc.text(
+                    "A type chosen for a forall is chosen before the value it gives hides its type, so it can't be that hidden type."
+                  ) + Doc.hardLine + context
+              ),
+              Some(region)
+            )
 
           case Infer.Error.NotPolymorphicEnough(tpe, _, _, region) =>
             val tmap = showTypes(pack, tpe :: Nil, localTypeNames)

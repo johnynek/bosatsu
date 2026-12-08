@@ -64,6 +64,17 @@ typedef enum
   BSTS_HANDLE_FILE = 3
 } BSTS_Handle_Kind;
 
+// A code point is at most 4 bytes, so an incomplete one is at most 3.
+#define BSTS_CORE_UTF8_PENDING_MAX 3
+
+// The bytes of an incomplete code point at the end of what read_utf8 read.
+// The next read on the handle returns them first.
+typedef struct
+{
+  unsigned char bytes[BSTS_CORE_UTF8_PENDING_MAX];
+  unsigned char len;
+} BSTS_Core_Utf8_Pending;
+
 typedef struct
 {
   BSTS_Handle_Kind kind;
@@ -73,7 +84,13 @@ typedef struct
   int writable;
   int close_on_close;
   int closed;
+  // unused for stdin: see bsts_core_utf8_pending
+  BSTS_Core_Utf8_Pending utf8_pending;
 } BSTS_Core_Handle;
+
+// Each reference to stdin builds a new handle, but they all read fd 0, so
+// they share one pending buffer.
+static BSTS_Core_Utf8_Pending bsts_core_stdin_utf8_pending;
 
 typedef struct
 {
@@ -143,14 +160,22 @@ struct BSTS_Core_Wait_Request
   int result_is_error;
 };
 
+// IOError text is for people to read, so where it is not UTF-8 we replace the
+// bad bytes with U+FFFD rather than lose the error. Contexts can hold OS bytes
+// (TMPDIR, a directory entry name), and bsts_contextf truncates to a fixed
+// buffer, which can cut a code point of a long path or prefix in two.
+static BValue bsts_ioerror_text(const char *text)
+{
+  return bsts_string_from_utf8_lossy(strlen(text), text);
+}
+
 static BValue bsts_ioerror_context(const char *context)
 {
   if (!context)
   {
     context = "";
   }
-  size_t len = strlen(context);
-  return bsts_string_from_utf8_bytes_copy(len, (char *)context);
+  return bsts_ioerror_text(context);
 }
 
 static BValue bsts_ioerror_known(int variant, const char *context)
@@ -165,8 +190,8 @@ static BValue bsts_ioerror_other(const char *context, int code, const char *msg)
     msg = "unknown error";
   }
   BValue ctxv = bsts_ioerror_context(context);
-  size_t len = strlen(msg);
-  BValue msgv = bsts_string_from_utf8_bytes_copy(len, (char *)msg);
+  // strerror text depends on the C locale
+  BValue msgv = bsts_ioerror_text(msg);
   BValue codev = bsts_integer_from_int(code);
   return alloc_enum3(BSTS_IOERR_Other, ctxv, codev, msgv);
 }
@@ -370,7 +395,22 @@ static BValue bsts_core_make_handle(
   h->writable = writable;
   h->close_on_close = close_on_close;
   h->closed = 0;
+  h->utf8_pending.len = 0;
   return BSTS_VALUE_FROM_PTR(h);
+}
+
+static BSTS_Core_Utf8_Pending *bsts_core_utf8_pending(BSTS_Core_Handle *handle)
+{
+  return (handle->kind == BSTS_HANDLE_STDIN)
+      ? &bsts_core_stdin_utf8_pending
+      : &handle->utf8_pending;
+}
+
+static void bsts_core_utf8_pending_set(BSTS_Core_Utf8_Pending *pending, const char *bytes, size_t len)
+{
+  // callers pass at most BSTS_CORE_UTF8_PENDING_MAX bytes
+  memcpy(pending->bytes, bytes, len);
+  pending->len = (unsigned char)len;
 }
 
 static void bsts_core_fs_request_resume(uv_fs_t *req)
@@ -444,6 +484,24 @@ static ssize_t bsts_core_uv_read(uv_file file, void *data, size_t len, const cha
   uv_fs_t req;
   int start = uv_fs_read(NULL, &req, file, &buf, 1, -1, NULL);
   return bsts_core_uv_fs_cleanup_start_result(start, &req, context);
+}
+
+// Reads bytes from a handle as bsts_core_uv_read does, except that the bytes
+// read_utf8 held back come first, so that byte reads after read_utf8 see
+// every byte. Those bytes come back alone, as a short read, so a read never
+// waits for more input while it has bytes to return.
+static ssize_t bsts_core_handle_read(BSTS_Core_Handle *handle, void *data, size_t len, const char *context)
+{
+  BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
+  if (pending->len == 0)
+  {
+    return bsts_core_uv_read(handle->file, data, len, context);
+  }
+  size_t count = (pending->len < len) ? pending->len : len;
+  memcpy(data, pending->bytes, count);
+  memmove(pending->bytes, pending->bytes + count, pending->len - count);
+  pending->len = (unsigned char)(pending->len - count);
+  return (ssize_t)count;
 }
 
 static int bsts_core_uv_write_all(uv_file file, const void *data, size_t len, const char *context)
@@ -846,25 +904,13 @@ static char *bsts_path_to_cstr(BValue path)
   return bsts_string_to_cstr(path);
 }
 
+// path must be UTF-8. Callers check bytes from the OS first and raise
+// InvalidUtf8 when they are not: a Path must name the file it came from, and
+// one with U+FFFD in place of the bad bytes names a different file, or none.
 static BValue bsts_path_from_cstr(const char *path)
 {
   size_t len = strlen(path);
   return bsts_string_from_utf8_bytes_copy(len, path);
-}
-
-static _Bool bsts_utf8_is_valid_prefix(const char *data, int len)
-{
-  int offset = 0;
-  while (offset < len)
-  {
-    int cp_len = bsts_utf8_code_point_bytes(data, offset, len);
-    if (cp_len <= 0)
-    {
-      return 0;
-    }
-    offset += cp_len;
-  }
-  return offset == len;
 }
 
 static int bsts_int_arg_positive(BValue value, int *out)
@@ -1063,6 +1109,18 @@ static char *bsts_make_temp_template(
   }
   template[offset] = '\0';
   return template;
+}
+
+// Whether a template from bsts_make_temp_template, and so the path mkstemp,
+// mkstemps or mkdtemp makes from it, is UTF-8. Those calls replace the
+// XXXXXX with bytes from POSIX's portable filename character set, which is
+// ASCII, and change no other byte, so checking the template lets us raise
+// InvalidUtf8 before we create anything. The
+// prefix, the suffix and a given dir come from Strings and are UTF-8; only a
+// default dir from TMPDIR, TMP or TEMP can fail this.
+static int bsts_temp_template_valid_utf8(const char *template_path)
+{
+  return bsts_utf8_is_valid(template_path, strlen(template_path));
 }
 
 static int bsts_join_path(char **out_path, const char *base, const char *name)
@@ -1348,36 +1406,63 @@ static BValue bsts_core_read_utf8_effect(BValue pair)
         bsts_ioerror_invalid_argument("read_utf8 max_chars must be > 0"));
   }
 
-  char *buf = (char *)malloc((size_t)max_chars + 1);
+  // buf holds the pending bytes from the last read, then the bytes this one
+  // reads, at most max_chars at a time.
+  char *buf = (char *)malloc((size_t)max_chars + BSTS_CORE_UTF8_PENDING_MAX);
   if (!buf)
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, "allocating read buffer"));
   }
+  BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
+  size_t len = pending->len;
+  memcpy(buf, pending->bytes, len);
+  pending->len = 0;
 
-  errno = 0;
-  ssize_t read_count = bsts_core_uv_read(handle->file, buf, (size_t)max_chars, "reading utf8");
-  if (read_count == 0)
+  // We read again only while buf holds no whole code point, just the first
+  // 0 to 3 bytes of one. So each code point we return ends in a byte of the
+  // last read, which is at most max_chars bytes, and we return at most
+  // max_chars code points. Each read adds at least one byte, and 4 bytes
+  // finish a code point or are invalid, so there are at most 4 reads.
+  size_t complete_len = 0;
+  while (complete_len == 0)
   {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
-  }
-  if (read_count < 0)
-  {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "reading utf8"));
+    errno = 0;
+    ssize_t read_count = bsts_core_uv_read(handle->file, buf + len, (size_t)max_chars, "reading utf8");
+    if (read_count < 0)
+    {
+      // keep the bytes we have, so a read after the error still sees them
+      bsts_core_utf8_pending_set(pending, buf, len);
+      free(buf);
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_from_errno_default(errno, "reading utf8"));
+    }
+    if (read_count == 0)
+    {
+      free(buf);
+      if (len == 0)
+      {
+        return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
+      }
+      // The input ends inside a code point. The error consumes those bytes,
+      // as it consumes invalid bytes below, so the next read returns None.
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_invalid_utf8("decoding bytes from handle: input ends inside a code point"));
+    }
+    len += (size_t)read_count;
+    if (!bsts_utf8_is_valid_prefix(buf, len, &complete_len))
+    {
+      free(buf);
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_invalid_utf8("decoding bytes from handle"));
+    }
   }
 
-  int read_len = (int)read_count;
-  if (!bsts_utf8_is_valid_prefix(buf, read_len))
-  {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_utf8("decoding bytes from handle"));
-  }
-
-  BValue text = bsts_string_from_utf8_bytes_copy((size_t)read_len, buf);
+  // complete_len > 0, so the rest of buf is an incomplete code point, at most
+  // BSTS_CORE_UTF8_PENDING_MAX bytes. Store it before the allocation below,
+  // so nothing touches the handle after it.
+  bsts_core_utf8_pending_set(pending, buf + complete_len, len - complete_len);
+  BValue text = bsts_string_from_utf8_bytes_copy(complete_len, buf);
   free(buf);
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(text));
 }
@@ -1445,7 +1530,7 @@ static BValue bsts_core_read_bytes_effect(BValue pair)
   }
 
   errno = 0;
-  ssize_t read_count = bsts_core_uv_read(handle->file, buf, (size_t)max_bytes, "reading bytes");
+  ssize_t read_count = bsts_core_handle_read(handle, buf, (size_t)max_bytes, "reading bytes");
   if (read_count == 0)
   {
     free(buf);
@@ -1550,7 +1635,7 @@ static BValue bsts_core_read_all_bytes_effect(BValue pair)
   while (1)
   {
     errno = 0;
-    ssize_t read_count = bsts_core_uv_read(handle->file, chunk_buf, (size_t)chunk_size, "reading bytes");
+    ssize_t read_count = bsts_core_handle_read(handle, chunk_buf, (size_t)chunk_size, "reading bytes");
     if (read_count == 0)
     {
       break;
@@ -1709,7 +1794,7 @@ static BValue bsts_core_copy_bytes_effect(BValue args4)
     }
 
     errno = 0;
-    ssize_t read_count = bsts_core_uv_read(src->file, buf, (size_t)to_read, "reading bytes");
+    ssize_t read_count = bsts_core_handle_read(src, buf, (size_t)to_read, "reading bytes");
     if (read_count == 0)
     {
       break;
@@ -2016,6 +2101,28 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         bsts_ioerror_from_errno_default(errno, context));
   }
 
+  if (!bsts_temp_template_valid_utf8(template_path))
+  {
+    bsts_contextf(
+        context,
+        sizeof(context),
+        "create_temp_file(dir=%s, prefix=%s, suffix=%s): temp path template=%s is not UTF-8",
+        dir_for_context,
+        prefix_raw,
+        suffix_raw,
+        template_path);
+    free(prefix_raw);
+    free(suffix_raw);
+    free(prefix_norm);
+    free(template_path);
+    if (dir_path)
+    {
+      free(dir_path);
+    }
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_invalid_utf8(context));
+  }
+
   errno = 0;
   int fd = -1;
   if (suffix_raw[0] == '\0')
@@ -2182,6 +2289,26 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
         bsts_ioerror_from_errno_default(errno, context));
   }
 
+  if (!bsts_temp_template_valid_utf8(template_path))
+  {
+    bsts_contextf(
+        context,
+        sizeof(context),
+        "create_temp_dir(dir=%s, prefix=%s): temp path template=%s is not UTF-8",
+        dir_for_context,
+        prefix_raw,
+        template_path);
+    free(prefix_raw);
+    free(prefix_norm);
+    free(template_path);
+    if (dir_path)
+    {
+      free(dir_path);
+    }
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_invalid_utf8(context));
+  }
+
   errno = 0;
   /* libuv has no mkdtemp equivalent that preserves the prefix contract. */
   char *created = mkdtemp(template_path);
@@ -2279,6 +2406,30 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
     if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
     {
       continue;
+    }
+
+    // path came from a String, so it is UTF-8, and the child path joined
+    // below is UTF-8 exactly when name is. bsts_path_from_cstr explains why
+    // we raise rather than replace.
+    if (!bsts_utf8_is_valid(name, strlen(name)))
+    {
+      // name points into req, so build the context before the cleanup
+      char context[1024];
+      bsts_contextf(
+          context,
+          sizeof(context),
+          "listing directory %s: entry name is not UTF-8: %s",
+          path,
+          name);
+      for (size_t i = 0; i < count; i++)
+      {
+        free(items[i]);
+      }
+      free(items);
+      uv_fs_req_cleanup(&req);
+      free(path);
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+          bsts_ioerror_invalid_utf8(context));
     }
 
     if (count == cap)
@@ -2556,6 +2707,24 @@ static BValue bsts_core_rename_effect(BValue pair)
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
+// get_env's result for the variable name, which is set to value. A value that
+// is not UTF-8 raises InvalidUtf8 rather than coming back with U+FFFD in place
+// of the bad bytes: that would be a different value, and a path in it would
+// name a different file, or none. The caller can recover from the error.
+static BValue bsts_core_env_value_result(const char *name, const char *value)
+{
+  size_t len = strlen(value);
+  if (!bsts_utf8_is_valid(value, len))
+  {
+    char context[512];
+    bsts_contextf(context, sizeof(context), "get_env(%s): value is not UTF-8", name);
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_invalid_utf8(context));
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(
+      bsts_option_some(bsts_string_from_utf8_bytes_copy(len, value)));
+}
+
 static BValue bsts_core_get_env_effect(BValue name_value)
 {
   char *name = bsts_string_to_cstr(name_value);
@@ -2587,28 +2756,30 @@ static BValue bsts_core_get_env_effect(BValue name_value)
 
     size = heap_capacity;
     getenv_result = uv_os_getenv(name, heap_value, &size);
-    free(name);
     if (getenv_result != 0)
     {
+      free(name);
       free(heap_value);
       return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_uv(getenv_result, "reading environment"));
     }
 
-    BValue v = bsts_string_from_utf8_bytes_copy(strlen(heap_value), heap_value);
+    BValue heap_result = bsts_core_env_value_result(name, heap_value);
+    free(name);
     free(heap_value);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(v));
+    return heap_result;
   }
 
-  free(name);
   if (getenv_result != 0)
   {
+    free(name);
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(getenv_result, "reading environment"));
   }
 
-  BValue v = bsts_string_from_utf8_bytes_copy(strlen(stack_value), stack_value);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(v));
+  BValue stack_result = bsts_core_env_value_result(name, stack_value);
+  free(name);
+  return stack_result;
 }
 
 static BSTS_Core_Process *bsts_core_unbox_process(BValue process_value)

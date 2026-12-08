@@ -82,6 +82,9 @@ external def is_infinite(x: Float64) -> Bool
 external def is_nan(x: Float64) -> Bool
 external def log(x: Float64) -> Float64
 external def log10(x: Float64) -> Float64
+# pow follows C99 (IEEE 754) on every backend: pow(1.0, y) is 1.0 for every
+# y, .NaN and ±∞ included, pow(-1.0, ±∞) is 1.0, and pow(x, 0.0) is 1.0 for
+# every x.
 external def pow(x: Float64, y: Float64) -> Float64
 external def sin(x: Float64) -> Float64
 external def string_to_Float64(s: String) -> Option[Float64]

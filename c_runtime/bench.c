@@ -293,6 +293,28 @@ static void bench_string_char_at(const char* name, size_t iters, BValue value, i
   print_result(name, end - start, (uint64_t)iters);
 }
 
+static void bench_utf8_is_valid(const char* name, size_t iters, const char* sample) {
+  // repeat whole copies of sample, up to 1 KiB
+  static char text[1024];
+  size_t sample_len = strlen(sample);
+  size_t len = 0;
+  while (len + sample_len <= sizeof(text)) {
+    memcpy(text + len, sample, sample_len);
+    len += sample_len;
+  }
+  // a volatile pointer, so the compiler can't hoist the call out of the loop
+  const char* volatile bytes = text;
+  int acc = 0;
+  GC_gcollect();
+  uint64_t start = now_ns();
+  for (size_t i = 0; i < iters; i++) {
+    acc += bsts_utf8_is_valid(bytes, len);
+  }
+  sink = bsts_integer_from_int(acc);
+  uint64_t end = now_ns();
+  print_result(name, end - start, (uint64_t)iters);
+}
+
 int main(int argc, char** argv) {
   GC_init();
 
@@ -474,6 +496,10 @@ int main(int argc, char** argv) {
   bench_string_cmp("str_cmp_small", iters, s_small_1, s_small_diff);
   bench_string_find("str_find_small", iters, s_small_hay, s_small_need, 0);
   bench_string_char_at("str_char_at_small", iters, s_small_hay, 4);
+  bench_utf8_is_valid("utf8_valid_1k_ascii", iters, "The quick brown fox jumps over the lazy dog. ");
+  bench_utf8_is_valid("utf8_valid_1k_latin", iters, "Fa\xc3\xa7" "ade, na\xc3\xaf" "ve, r\xc3\xa9" "sum\xc3\xa9, \xc3\xbc" "ber. ");
+  bench_utf8_is_valid("utf8_valid_1k_cjk", iters, "\xe4\xb8\xad\xe6\x96\x87\xe6\xb5\x8b\xe8\xaf\x95");
+  bench_utf8_is_valid("utf8_valid_1k_mixed", iters, "a\xc3\xa9\xe4\xb8\xad\xf0\x9f\x99\x82 ");
 
   return 0;
 }

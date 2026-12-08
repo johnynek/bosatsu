@@ -1,7 +1,7 @@
 package dev.bosatsu.codegen.python
 
 import cats.Eq
-import cats.data.{Chain, NonEmptyList}
+import cats.data.{Chain, NonEmptyChain, NonEmptyList}
 import java.math.BigInteger
 import dev.bosatsu.{Lit, PredefImpl}
 import org.typelevel.paiges.Doc
@@ -95,27 +95,11 @@ object Code {
   }
 
   sealed abstract class Statement extends Code derives CanEqual {
-    def statements: NonEmptyList[Statement] =
-      this match {
-        case Block(ss) => ss
-        case notBlock  => NonEmptyList.one(notBlock)
-      }
-
     def +:(stmt: Statement): Statement =
-      stmt match {
-        case Pass => this
-        case _    =>
-          if (this == Pass) stmt
-          else Block(stmt :: statements)
-      }
+      Block.combine(stmt, this)
 
     def :+(stmt: Statement): Statement =
-      stmt match {
-        case Pass => this
-        case _    =>
-          if (this == Pass) stmt
-          else Block(statements ::: stmt.statements)
-      }
+      Block.combine(this, stmt)
 
     def withValue(vl: ValueLike): ValueLike =
       this match {
@@ -142,6 +126,21 @@ object Code {
     c match {
       case Lambda(_, _) | Ternary(_, _, _) | Not(_) => par(toDoc(c))
       case _                                        => toDoc(c)
+    }
+
+  // A call, `.name`, `[i]` or `[a:b]` binds tighter than any operator, so a
+  // receiver that is not itself atomic or postfix needs parens: otherwise
+  // `(x if c else y).f()` renders as `x if c else y.f()`. Numbers need them
+  // too: `1.f` lexes as a float.
+  private def postfixReceiver(c: Expression): Doc =
+    c match {
+      case Ident(_) | Parens(_) | Apply(_, _) | DotSelect(_, _) |
+          SelectItem(_, _) | SelectRange(_, _, _) | PyString(_) | PyBool(_) |
+          MakeTuple(_) | MakeList(_) =>
+        toDoc(c)
+      case PyInt(_) | PyFloat(_) | Not(_) | Op(_, _, _) | Ternary(_, _, _) |
+          Lambda(_, _) =>
+        par(toDoc(c))
     }
 
   private def iflike(name: String, cond: Doc, body: Doc): Doc =
@@ -210,7 +209,13 @@ object Code {
 
   def exprToDoc(expr: Expression): Doc =
     expr match {
-      case PyInt(bi)  => Doc.text(bi.toString)
+      case PyInt(bi)  =>
+        // Python 3.11+ refuses decimal int literals over 4300 digits
+        // (sys.set_int_max_str_digits); hex literals have no limit.
+        if (bi.bitLength > 13000) {
+          val hex = "0x" + bi.abs.toString(16)
+          Doc.text(if (bi.signum < 0) "-" + hex else hex)
+        } else Doc.text(bi.toString)
       case PyFloat(d) =>
         if (java.lang.Double.isNaN(d)) Doc.text("float(\"nan\")")
         else if (d == java.lang.Double.POSITIVE_INFINITY)
@@ -239,12 +244,12 @@ object Code {
       case Parens(inner @ Parens(_)) => exprToDoc(inner)
       case Parens(p)                 => par(exprToDoc(p))
       case SelectItem(x, i)          =>
-        maybePar(x) + Doc.char('[') + exprToDoc(i) + Doc.char(']')
+        postfixReceiver(x) + Doc.char('[') + exprToDoc(i) + Doc.char(']')
       case SelectRange(x, os, oe) =>
         val middle = os.fold(Doc.empty)(maybePar) + Doc.char(':') + oe.fold(
           Doc.empty
         )(maybePar)
-        maybePar(x) + (Doc.char('[') + middle + Doc.char(']')).nested(4)
+        postfixReceiver(x) + (Doc.char('[') + middle + Doc.char(']')).nested(4)
       case Ternary(ift, cond, iff) =>
         // python parses the else condition as the rest of experssion, so
         // no need to put parens around it
@@ -274,16 +279,12 @@ object Code {
         ) + colonSpace + exprToDoc(res)
 
       case Apply(fn, args) =>
-        maybePar(fn) + par(
+        postfixReceiver(fn) + par(
           Doc.intercalate(Doc.comma + Doc.line, args.map(exprToDoc)).grouped
         ).nested(4)
 
       case DotSelect(left, right) =>
-        val ld = left match {
-          case PyInt(_) | PyFloat(_) | Op(_, _, _) => par(exprToDoc(left))
-          case _                                   => exprToDoc(left)
-        }
-        ld + Doc.char('.') + exprToDoc(right)
+        postfixReceiver(left) + Doc.char('.') + exprToDoc(right)
     }
 
   def toDoc(c: Code): Doc =
@@ -315,7 +316,7 @@ object Code {
         Doc.intercalate(Doc.hardLine, i1 :: i2) + el
 
       case Block(stmts) =>
-        Doc.intercalate(Doc.hardLine, stmts.map(toDoc).toList)
+        Doc.intercalate(Doc.hardLine, stmts.iterator.map(toDoc).toList)
 
       case Def(nm, args, body) =>
         defDoc + Doc.space + Doc.text(nm.name) +
@@ -336,6 +337,15 @@ object Code {
         aliasOpt.fold(imp) { a =>
           imp + Doc.space + Doc.text("as") + Doc.space + toDoc(a)
         }
+      case TryExcept(body, exceptions, handler) =>
+        val excDoc = exceptions match {
+          case NonEmptyList(one, Nil) => toDoc(one)
+          case many                   =>
+            par(Doc.intercalate(Doc.comma + Doc.space, many.toList.map(toDoc)))
+        }
+        Doc.text("try:") + (Doc.hardLine + toDoc(body)).nested(4) +
+          Doc.hardLine + Doc.text("except") + Doc.space + excDoc +
+          Doc.char(':') + (Doc.hardLine + toDoc(handler)).nested(4)
     }
 
   /////////////////////////
@@ -444,7 +454,7 @@ object Code {
       this match {
         // handle static integer ops, if we get past here
         // we know that at least one side isn't a pure integer op
-        case Op(PyInt(a), io: IntOp, PyInt(b)) =>
+        case Op(PyInt(a), io: IntOp, PyInt(b)) if io.foldable(a, b) =>
           PyInt(io(a, b))
         case Op(i @ PyInt(a), Const.Times, right) =>
           if (a == BigInteger.ZERO) i
@@ -810,7 +820,21 @@ object Code {
       extendList: List[Expression],
       body: Statement
   ) extends Statement
-  case class Block(stmts: NonEmptyList[Statement]) extends Statement
+  final case class Block private (stmts: NonEmptyChain[Statement])
+      extends Statement
+  object Block {
+    // A block contains only immediate statements. Chain concatenation lets
+    // codegen combine setup blocks without scanning their statements again.
+    def combine(first: Statement, last: Statement): Statement =
+      (first, last) match {
+        case (Pass, _)                => last
+        case (_, Pass)                => first
+        case (Block(lhs), Block(rhs)) => Block(lhs ++ rhs)
+        case (Block(lhs), _)          => Block(lhs :+ last)
+        case (_, Block(rhs))          => Block(first +: rhs)
+        case _                        => Block(NonEmptyChain.of(first, last))
+      }
+  }
   case class IfStatement(
       conds: NonEmptyList[(Expression, Statement)],
       elseCond: Option[Statement]
@@ -822,6 +846,18 @@ object Code {
   case object Pass extends Statement
   case class While(cond: Expression, body: Statement) extends Statement
   case class Import(modname: String, alias: Option[Ident]) extends Statement
+  // try:
+  //   body
+  // except (exceptions):
+  //   handler
+  // Only generated helpers use this, to turn a Python math error into the
+  // IEEE 754 value the other backends give. The block optimizer leaves it
+  // alone: the handler may run after any prefix of the body.
+  case class TryExcept(
+      body: Statement,
+      exceptions: NonEmptyList[Ident],
+      handler: Statement
+  ) extends Statement
 
   def ifStatement(
       conds: NonEmptyList[(Expression, Statement)],
@@ -892,41 +928,76 @@ object Code {
   def flatten(s: Statement): List[Statement] =
     s match {
       case Pass         => Nil
-      case Block(stmts) => stmts.toList.flatMap(flatten)
+      case Block(stmts) => stmts.toChain.toList
       case single       => single :: Nil
     }
 
   def block(stmt: Statement, rest: Statement*): Statement =
-    blockFromList(stmt :: rest.toList)
+    rest.foldLeft(stmt)(Block.combine)
 
-  def blockFromList(list: List[Statement]): Statement = {
-    val all = list.flatMap(flatten)
-    all match {
-      case Nil          => Pass
-      case one :: Nil   => one
-      case head :: tail =>
-        Block(NonEmptyList(head, tail))
-    }
-  }
+  def blockFromList(list: List[Statement]): Statement =
+    list.foldLeft[Statement](Pass)(Block.combine)
 
   // just for better type inference
   def pass: Statement = Pass
+
+  // CPython refuses deeply nested brackets: 3.9's tokenizer stops at 200
+  // levels and the 3.12+ parser overflows sooner. Generated code binds any
+  // part nested this deep to a temporary (a long list literal is one cons
+  // tuple per item), and simplifyReturn won't inline it back.
+  val MaxNesting: Int = 32
+
+  // How many brackets deep `expr` nests when rendered, counting at most
+  // `cap`. Operators, ternaries, lambdas and selects count as a level,
+  // since rendering may wrap them in parens.
+  def nestingDepth(expr: Expression, cap: Int): Int =
+    if (cap <= 0) 0
+    else {
+      def deepest(items: List[Expression], inner: Int): Int =
+        items.foldLeft(0) { (acc, e) =>
+          if (acc >= inner) acc else math.max(acc, nestingDepth(e, inner))
+        }
+      expr match {
+        case PyInt(_) | PyFloat(_) | PyString(_) | PyBool(_) | Ident(_) => 0
+        case MakeTuple(items) => 1 + deepest(items, cap - 1)
+        case MakeList(items)  => 1 + deepest(items, cap - 1)
+        case Apply(fn, args)  => 1 + deepest(fn :: args, cap - 1)
+        case Parens(e)        => 1 + nestingDepth(e, cap - 1)
+        case SelectItem(x, i) => 1 + deepest(x :: i :: Nil, cap - 1)
+        case SelectRange(x, st, end) =>
+          1 + deepest(x :: st.toList ::: end.toList, cap - 1)
+        case Op(l, _, r)      => 1 + deepest(l :: r :: Nil, cap - 1)
+        case Ternary(t, c, f) => 1 + deepest(t :: c :: f :: Nil, cap - 1)
+        case Not(e)           => 1 + nestingDepth(e, cap - 1)
+        case Lambda(_, r)     => 1 + nestingDepth(r, cap - 1)
+        case DotSelect(e, _)  => 1 + nestingDepth(e, cap - 1)
+      }
+    }
 
   // Convert chains of x = y; return x into return y
   private def simplifyReturn(stmt: Statement): Statement =
     stmt match {
       case Block(stmts) =>
+        // inline x = ex0 into expr when ex0 is a name, or when x is used once
+        // and the result stays under MaxNesting
+        def inlinable(ident: Ident, ex0: Expression, expr: Expression): Boolean =
+          ex0 match {
+            case Ident(_) => true
+            case _        =>
+              expr.countOf(ident) == 1 &&
+              nestingDepth(ex0, MaxNesting) + nestingDepth(expr, MaxNesting) <
+                MaxNesting
+          }
+
         def simplifyStack(expr: Expression, stmts: List[Statement]): Statement =
           stmts match {
             case Assign(ident: Ident, ex0) :: tail
-                if ex0.isInstanceOf[Ident] || expr.countOf(ident) == 1 =>
+                if inlinable(ident, ex0, expr) =>
               simplifyStack(substitute(Map(ident -> ex0), expr), tail)
-            case Block(items) :: tail =>
-              simplifyStack(expr, items.toList reverse_::: tail)
             case _ =>
               blockFromList((Return(expr) :: stmts).reverse)
           }
-        stmts.toList.reverse match {
+        stmts.toChain.reverseIterator.toList match {
           case Return(expr) :: tail => simplifyStack(expr, tail)
           case _                    => stmt
         }
@@ -955,6 +1026,15 @@ object Code {
       case _ => false
     }
 
+  // copyableExpr only admits names, literals, small operators, and items or
+  // ranges of a name, so this is complete for what copy propagation records.
+  private def readsListItem(expr: Expression): Boolean =
+    expr match {
+      case SelectItem(_, _) | SelectRange(_, _, _) => true
+      case Op(left, _, right) => readsListItem(left) || readsListItem(right)
+      case _                  => false
+    }
+
   private def substituteTop(
       stmt: Statement,
       subMap: Map[Ident, Expression]
@@ -975,8 +1055,14 @@ object Code {
         }
         IfStatement(conds1, elseCond)
       case While(cond, body) =>
+        // The condition runs again after every pass of the body, so only copy
+        // in values the body can't change: none of their names may be
+        // assigned in it, and no list item may be read, since the body can
+        // write to the list (sort_Array's insertion loop does).
         val assigned = assignedIdents(body)
-        val subMap1 = subMap.filterNot { case (i, _) => assigned(i) }
+        val subMap1 = subMap.filterNot { case (i, ex) =>
+          assigned(i) || readsListItem(ex) || freeIdents(ex).exists(assigned)
+        }
         While(substitute(subMap1, cond).simplify, body)
       case ClassDef(name, extendList, body) =>
         ClassDef(
@@ -1057,7 +1143,7 @@ object Code {
       case While(cond, body) =>
         (freeIdents(cond) -- bound) ++ freeIdentsInStatement(body, bound)
       case Block(stmts) =>
-        stmts.toList.foldLeft(Set.empty[Ident]) { (acc, st) =>
+        stmts.foldLeft(Set.empty[Ident]) { (acc, st) =>
           acc ++ freeIdentsInStatement(st, bound)
         }
       case Def(name, args, body) =>
@@ -1070,6 +1156,10 @@ object Code {
         Set.empty
       case Import(_, _) =>
         Set.empty
+      case TryExcept(body, exceptions, handler) =>
+        freeIdentsInStatement(body, bound) ++
+          (exceptions.toList.toSet -- bound) ++
+          freeIdentsInStatement(handler, bound)
     }
 
   private def assignedIdents(stmt: Statement): Set[Ident] =
@@ -1079,7 +1169,7 @@ object Code {
       case Return(_) | Call(_) | Pass | Import(_, _) =>
         Set.empty
       case Block(stmts) =>
-        stmts.toList.foldLeft(Set.empty[Ident])(_ ++ assignedIdents(_))
+        stmts.foldLeft(Set.empty[Ident])(_ ++ assignedIdents(_))
       case IfStatement(conds, elseCond) =>
         val condsAssigned =
           conds.foldLeft(Set.empty[Ident]) { case (acc, (_, s)) =>
@@ -1088,6 +1178,8 @@ object Code {
         condsAssigned ++ elseCond.fold(Set.empty[Ident])(assignedIdents)
       case While(_, body) =>
         assignedIdents(body)
+      case TryExcept(body, _, handler) =>
+        assignedIdents(body) ++ assignedIdents(handler)
       case Def(_, _, _) | ClassDef(_, _, _) =>
         // nested definitions don't assign in the outer scope
         Set.empty
@@ -1152,7 +1244,7 @@ object Code {
           val bodyStmt = opt.getOrElse(Pass)
           (Some(While(cond, bodyStmt)), loopLiveOut, ch)
         case Block(items) =>
-          val (opt, liveIn, ch) = optimizeBlockOnce(items.toList, liveOut)
+          val (opt, liveIn, ch) = optimizeBlockOnce(items.toChain.toList, liveOut)
           (Some(blockFromList(opt)), liveIn, ch)
         case Def(name, args, body) =>
           val (bodyOpt, _, ch) = optStmt(body, Set.empty)
@@ -1170,6 +1262,10 @@ object Code {
           (Some(Pass), liveOut, false)
         case Import(_, _) =>
           (Some(stmt), liveOut, false)
+        case TryExcept(_, _, _) =>
+          // The handler can run after any prefix of the body, which plain
+          // backwards liveness doesn't model, so keep it as written.
+          (Some(stmt), liveOut ++ freeIdentsInStatement(stmt, Set.empty), false)
       }
 
     var live = liveOut
@@ -1384,6 +1480,23 @@ object Code {
   }
 
   sealed abstract class IntOp(nm: String) extends Operator(nm) {
+    // Whether apply(a, b) is what Python computes for `a op b` and is small
+    // enough to write as a literal. Python raises ValueError for a negative
+    // shift count (PythonGen never writes one), and a large left shift is
+    // left for Python to compute, or to fail on when it runs out of memory,
+    // instead of failing or writing a huge literal at compile time.
+    def foldable(a: BigInteger, b: BigInteger): Boolean =
+      this match {
+        case Const.BitwiseShiftLeft =>
+          (b.signum >= 0) && ((a.signum == 0) || (b.compareTo(
+            IntOp.MaxFoldedShift
+          ) <= 0))
+        case Const.BitwiseShiftRight =>
+          b.signum >= 0
+        case _ =>
+          true
+      }
+
     def apply(a: BigInteger, b: BigInteger): BigInteger =
       this match {
         case Const.Plus              => a.add(b)
@@ -1399,11 +1512,18 @@ object Code {
       }
   }
 
+  object IntOp {
+    // the largest left shift written as a literal: 1 << 4096 is 1234 digits
+    val MaxFoldedShift: BigInteger = BigInteger.valueOf(4096L)
+  }
+
   object Const {
     case object Plus extends IntOp("+")
     case object Minus extends IntOp("-")
     case object Times extends IntOp("*")
     case object Div extends IntOp("//")
+    // true division, for floats: never folded, and Div is floor division
+    case object FloatDiv extends Operator("/")
     case object Mod extends IntOp("%")
     case object BitwiseAnd extends IntOp("&")
     case object BitwiseOr extends IntOp("|")
@@ -1462,6 +1582,28 @@ object Code {
     "def",
     "for",
     "lambda",
-    "try"
+    "try",
+    // keywords added in Python 3
+    "async",
+    "nonlocal"
+  )
+
+  // Generated code calls builtins such as int, float, list, pow and divmod by
+  // name, and top-level names are module globals, so a top-level Bosatsu
+  // value with one of these names would shadow the builtin for the whole
+  // module. PythonGen.escape renames those values instead.
+  val pyBuiltinNames: Set[String] = Set(
+    "abs", "all", "any", "ascii", "bin", "bool", "breakpoint", "bytearray",
+    "bytes", "callable", "chr", "classmethod", "compile", "complex",
+    "delattr", "dict", "dir", "divmod", "enumerate", "eval", "exec",
+    "filter", "float", "format", "frozenset", "getattr", "globals",
+    "hasattr", "hash", "help", "hex", "id", "input", "int", "isinstance",
+    "issubclass", "iter", "len", "list", "locals", "map", "max",
+    "memoryview", "min", "next", "object", "oct", "open", "ord", "pow",
+    "property", "range", "repr", "reversed", "round", "set", "setattr",
+    "slice", "sorted", "staticmethod", "str", "sum", "super", "tuple",
+    "type", "vars", "zip",
+    // Python 2 builtins, for Jython
+    "basestring", "long", "unichr", "unicode", "xrange"
   )
 }

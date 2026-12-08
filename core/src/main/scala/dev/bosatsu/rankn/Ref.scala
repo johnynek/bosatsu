@@ -1,6 +1,7 @@
 package dev.bosatsu.rankn
 
 import cats.{Defer, StackSafeMonad, Eval}
+import dev.bosatsu.Nullable
 // java HashMap performs better than scala in most benchmarks
 import scala.collection.mutable.{LongMap => MutableMap}
 import java.util.concurrent.atomic.AtomicLong
@@ -115,10 +116,9 @@ object RefSpace {
         extends State {
       def put(key: Long, value: Any): Unit = discard(over.put(key, Some(value)))
       def get(key: Long): Option[Any] =
-        over.get(key) match {
-          case Some(s) => s
-          case None    => under.get(key)
-        }
+        // None is a deletion in this fork. Only a missing entry falls back.
+        Nullable[Option[Any]](over.getOrElse[Option[Any] | Null](key, null))
+          .fold(under.get(key))(identity)
       def remove(key: Long): Unit = discard(over.put(key, None))
 
       def flush(): Unit =

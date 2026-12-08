@@ -33,7 +33,7 @@ sealed abstract class Expr[T] derives CanEqual {
         Nil
       case Lambda(args, res, _) =>
         val nameSet = args.toList.iterator.map(_._1).toSet
-        ListUtil.filterNot(res.freeVarsDup)(nameSet)
+        res.freeVarsDup.filterNot(nameSet)
       case app @ App(fn, args, _) =>
         Expr.flattenApp2(app) match {
           case Some((steps, last)) =>
@@ -51,10 +51,10 @@ sealed abstract class Expr[T] derives CanEqual {
         val argFree0 = argE.freeVarsDup
         val argFree =
           if (rec.isRecursive) {
-            ListUtil.filterNot(argFree0)(_ == arg)
+            argFree0.filterNot(_ == arg)
           } else argFree0
 
-        argFree ::: (ListUtil.filterNot(in.freeVarsDup)(_ == arg))
+        argFree ::: (in.freeVarsDup.filterNot(_ == arg))
       case Literal(_, _) =>
         Nil
       case Match(arg, branches, _) =>
@@ -65,21 +65,21 @@ sealed abstract class Expr[T] derives CanEqual {
           val bodyBinds = branch.allBindings.toSet
           branch.guardNode match {
             case None =>
-              ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              branch.expr.freeVarsDup.filterNot(bodyBinds)
             case Some(BoolGuard(guardExpr)) =>
-              val guardFree = ListUtil.filterNot(guardExpr.freeVarsDup)(outerBinds)
-              val bodyFree = ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              val guardFree = guardExpr.freeVarsDup.filterNot(outerBinds)
+              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
               guardFree ::: bodyFree
             case Some(MatchGuard(argExpr, pattern, guardOpt, _)) =>
               val innerBinds = pattern.names.toSet
-              val argFree = ListUtil.filterNot(argExpr.freeVarsDup)(outerBinds)
+              val argFree = argExpr.freeVarsDup.filterNot(outerBinds)
               val innerGuardFree =
                 guardOpt.fold(Nil: List[Bindable]) { innerGuard =>
-                  ListUtil.filterNot(innerGuard.freeVarsDup)(
+                  innerGuard.freeVarsDup.filterNot(
                     outerBinds | innerBinds
                   )
                 }
-              val bodyFree = ListUtil.filterNot(branch.expr.freeVarsDup)(bodyBinds)
+              val bodyFree = branch.expr.freeVarsDup.filterNot(bodyBinds)
               argFree ::: innerGuardFree ::: bodyFree
           }
         }
@@ -266,6 +266,23 @@ object Expr {
           wholeGuardCheckExpr.fold(withGuard)(outerFn(withGuard, _))
       }
 
+    /** Like foldExpr, but fn sees the expressions in reverse: a MatchGuard's
+      * whole-guard check, then its inner guard, then its argument. Pushing
+      * them onto a stack this way leaves them to pop in foldExpr's order, the
+      * order traverseType visits them.
+      */
+    def foldExprReverse[T, A](guard: BranchGuard[T], init: A)(
+        fn: (A, Expr[T]) => A
+    ): A =
+      guard match {
+        case BoolGuard(expr) =>
+          fn(init, expr)
+        case MatchGuard(arg, _, guardOpt, wholeGuardCheckExpr) =>
+          val withCheck = wholeGuardCheckExpr.fold(init)(fn(init, _))
+          val withGuard = guardOpt.fold(withCheck)(fn(withCheck, _))
+          fn(withGuard, arg)
+      }
+
     def iterator[T](guard: BranchGuard[T]): Iterator[Expr[T]] =
       guard match {
         case BoolGuard(expr) =>
@@ -379,6 +396,13 @@ object Expr {
     def foldGuardExpr[A](init: A)(fn: (A, Expr[T]) => A): A =
       guardNode match {
         case Some(guard) => guard.foldExpr(init)(fn)
+        case None        => init
+      }
+
+    // foldGuardExpr in reverse, for pushing the guard expressions onto a stack
+    def foldGuardExprReverse[A](init: A)(fn: (A, Expr[T]) => A): A =
+      guardNode match {
+        case Some(guard) => BranchGuard.foldExprReverse(guard, init)(fn)
         case None        => init
       }
 
@@ -595,8 +619,8 @@ object Expr {
   /*
    * Allocate these once
    */
-  private val TrueCtor = Constructor("True")
-  private val FalseCtor = Constructor("False")
+  private val TrueCtor = PredefNames.True
+  private val FalseCtor = PredefNames.False
 
   private val TruePat: Pattern[(PackageName, Constructor), Type] =
     Pattern.PositionalStruct((PackageName.PredefName, TrueCtor), Nil)
@@ -835,8 +859,10 @@ object Expr {
             case Match(arg, branches, _) =>
               branches.toList.reverseIterator.foreach { branch =>
                 stack = ExprWork(branch.expr, bound) :: stack
-                branch.guardExprIterator.foreach { guard =>
-                  stack = ExprWork(guard, bound) :: stack
+                // traverseType visits a MatchGuard's argument, then its inner
+                // guard, then its whole-guard check, so the argument goes on top
+                stack = branch.foldGuardExprReverse(stack) { (st, guard) =>
+                  ExprWork(guard, bound) :: st
                 }
                 branch.guardPattern.foreach { pattern =>
                   stack = PatternWork(pattern, bound) :: stack

@@ -69,6 +69,8 @@ norm_bytes = from_List_Int(norm_source)
 base = from_List_Int([1, 2, 3, 4, 5])
 needle = from_List_Int([3, 4])
 utf8_sample = utf8_bytes_from_String("Aé🙂")
+# 54 bytes, so the C runtime validates its first 32 bytes as a block
+long_utf8 = utf8_bytes_from_String("ASCII, then é, 中文, and 🙂: longer than 32 bytes")
 
 tests = TestSuite("Bytes tests", [
   Assertion(size_Bytes(empty_Bytes) matches 0, "empty size"),
@@ -104,6 +106,18 @@ tests = TestSuite("Bytes tests", [
   Assertion(find_Bytes(base, from_List_Int([]), 99) matches 5, "find empty needle at end"),
   Assertion(utf8_bytes_to_String(utf8_bytes_from_String("hello-µ")) matches Some("hello-µ"), "utf8 roundtrip"),
   Assertion(utf8_bytes_to_String(from_List_Int([255])) matches None, "invalid utf8 to string"),
+  Assertion(utf8_bytes_to_String(from_List_Int([192, 175])) matches None, "overlong utf8 to string"),
+  Assertion(utf8_bytes_to_String(from_List_Int([237, 160, 128])) matches None, "surrogate utf8 to string"),
+  Assertion(utf8_bytes_to_String(from_List_Int([244, 144, 128, 128])) matches None, "utf8 above U+10FFFF to string"),
+  Assertion(utf8_bytes_to_String(from_List_Int([226, 130])) matches None, "cut off utf8 to string"),
+  Assertion(
+    utf8_bytes_to_String(long_utf8) matches Some("ASCII, then é, 中文, and 🙂: longer than 32 bytes"),
+    "long utf8 roundtrip"
+  ),
+  Assertion(
+    utf8_bytes_to_String(concat_all_Bytes([from_List_Int([237, 160, 128]), long_utf8])) matches None,
+    "surrogate before 32 more bytes to string"
+  ),
   Assertion(utf8_Char_at(utf8_sample, 0) matches Some(.'A'), "utf char at ascii"),
   Assertion(utf8_Char_at(utf8_sample, 1) matches Some(.'é'), "utf char at multibyte"),
   Assertion(utf8_Char_at(utf8_sample, 2) matches None, "utf char at continuation byte"),

@@ -242,6 +242,9 @@ object Json {
     val out = scala.collection.mutable.ArrayBuffer.empty[Doc]
     val indentDocs = scala.collection.mutable.HashMap.empty[Int, Doc]
 
+    // Whitespace should stay linear in the size of a deeply nested value.
+    def childIndent(indent: Int): Int = (indent + 2).min(40)
+
     def indentDoc(indent: Int): Doc =
       indentDocs.getOrElseUpdate(indent, Doc.text(" " * indent))
 
@@ -268,9 +271,9 @@ object Json {
               else {
                 out += Doc.char('[')
                 out += Doc.hardLine
-                out += indentDoc(indent + 2)
+                out += indentDoc(childIndent(indent))
                 stack = ArrayFrame(items, nextIndex = 1, indent = indent) :: stack
-                current = Some((items(0), indent + 2))
+                current = Some((items(0), childIndent(indent)))
               }
             case obj @ JObject(items) =>
               if (items.isEmpty) out += emptyDict
@@ -279,12 +282,12 @@ object Json {
                 val values = obj.toMap
                 out += Doc.char('{')
                 out += Doc.hardLine
-                out += indentDoc(indent + 2)
+                out += indentDoc(childIndent(indent))
                 out += quotedDoc(keys(0))
                 out += Doc.text(": ")
                 stack =
                   ObjectFrame(keys, values, nextIndex = 1, indent = indent) :: stack
-                current = Some((values(keys(0)), indent + 2))
+                current = Some((values(keys(0)), childIndent(indent)))
               }
           }
 
@@ -294,9 +297,9 @@ object Json {
               if (nextIndex < items.length) {
                 out += Doc.comma
                 out += Doc.hardLine
-                out += indentDoc(indent + 2)
+                out += indentDoc(childIndent(indent))
                 stack = ArrayFrame(items, nextIndex + 1, indent) :: tail
-                current = Some((items(nextIndex), indent + 2))
+                current = Some((items(nextIndex), childIndent(indent)))
               } else {
                 out += Doc.hardLine
                 out += indentDoc(indent)
@@ -308,12 +311,12 @@ object Json {
               if (nextIndex < keys.length) {
                 out += Doc.comma
                 out += Doc.hardLine
-                out += indentDoc(indent + 2)
+                out += indentDoc(childIndent(indent))
                 val key = keys(nextIndex)
                 out += quotedDoc(key)
                 out += Doc.text(": ")
                 stack = ObjectFrame(keys, values, nextIndex + 1, indent) :: tail
-                current = Some((values(key), indent + 2))
+                current = Some((values(key), childIndent(indent)))
               } else {
                 out += Doc.hardLine
                 out += indentDoc(indent)

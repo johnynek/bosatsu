@@ -24,12 +24,22 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
     Predef.loadFileInCompile("test_workspace/Int64WrapperSmoke.bosatsu")
   private val predefTestsPack =
     Predef.loadFileInCompile("test_workspace/PredefTests.bosatsu")
+  private val backendEdgeCasesPack =
+    Predef.loadFileInCompile("test_workspace/BackendEdgeCases.bosatsu")
 
   test("predef workspace tests run") {
     runBosatsuTest(
       List(loopsPack, float64Pack, int64Pack, predefTestsPack),
       "PredefTests",
       223
+    )
+  }
+
+  test("backend edge case tests run") {
+    runBosatsuTest(
+      List(float64Pack, backendEdgeCasesPack),
+      "BackendEdgeCases",
+      67
     )
   }
 

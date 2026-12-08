@@ -1,5 +1,6 @@
 #include "bosatsu_runtime.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
+#include "bosatsu_utf8_internal.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -720,8 +721,69 @@ BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes) {
   return BSTS_VALUE_FROM_PTR(str);
 }
 
-BValue bsts_string_from_utf8_bytes_static_null_term(const char* bytes) {
-  return bsts_string_from_utf8_bytes_static(strlen(bytes), bytes);
+// Decodes bytes[0..len) as bsts_string_from_utf8_lossy documents. Writes the
+// result to out unless out is NULL, and returns its length in bytes, so one
+// call with NULL sizes the buffer for a second call.
+static size_t bsts_utf8_lossy_decode(const unsigned char* bytes, size_t len, char* out) {
+  size_t out_len = 0;
+  size_t i = 0;
+  while (i < len) {
+    // Step the DFA from ACCEPT until it returns to ACCEPT (a whole code point),
+    // the next byte would be an error, or the input ends. Table 3-7 lists the
+    // exact range each byte of a code point may take, so the DFA errs at the
+    // first byte that no well-formed code point continues with, and
+    // bytes[i..end) is the longest prefix of a well-formed code point that
+    // starts at i: Unicode's maximal subpart.
+    uint32_t state = BSTS_UTF8_DFA_ACCEPT;
+    size_t end = i;
+    while (end < len) {
+      uint32_t next = bsts_utf8_dfa_step(state, bytes[end]);
+      if (bsts_utf8_dfa_is_error(next)) break;
+      state = next;
+      end++;
+      if ((state & 31) == BSTS_UTF8_DFA_ACCEPT) break;
+    }
+    const char* piece;
+    size_t piece_len;
+    if (end > i && (state & 31) == BSTS_UTF8_DFA_ACCEPT) {
+      piece = (const char*)(bytes + i);
+      piece_len = end - i;
+      i = end;
+    }
+    else {
+      piece = "\xef\xbf\xbd"; // U+FFFD
+      piece_len = 3;
+      // An empty subpart means no well-formed code point starts with bytes[i]
+      // (a continuation byte, C0, C1, or F5..FF), so that byte alone is
+      // replaced.
+      i = (end > i) ? end : i + 1;
+    }
+    if (out != NULL) {
+      memcpy(out + out_len, piece, piece_len);
+    }
+    out_len += piece_len;
+  }
+  return out_len;
+}
+
+BValue bsts_string_from_utf8_lossy(size_t len, const char* bytes) {
+  if (bsts_utf8_is_valid(bytes, len)) {
+    return bsts_string_from_utf8_bytes_copy(len, bytes);
+  }
+  // Each step of bsts_utf8_lossy_decode consumes at least one byte and writes
+  // at most three, so out_len <= 3 * len, far from overflowing a 64-bit size_t.
+  const unsigned char* p = (const unsigned char*)bytes;
+  size_t out_len = bsts_utf8_lossy_decode(p, len, NULL);
+  if (out_len <= MEDIUM_STRING_MAX_LEN) {
+    // bsts_string_from_utf8_bytes_copy picks the tiny or inline form a string
+    // this short must have, which bsts_string_mut does not.
+    char small[MEDIUM_STRING_MAX_LEN];
+    bsts_utf8_lossy_decode(p, len, small);
+    return bsts_string_from_utf8_bytes_copy(out_len, small);
+  }
+  BValue result = bsts_string_mut(out_len);
+  bsts_utf8_lossy_decode(p, len, bsts_string_utf8_bytes_mut(result));
+  return result;
 }
 
 int bsts_string_code_point_to_utf8(int code_point, char* output) {
@@ -789,55 +851,130 @@ int bsts_string_cmp(BValue left, BValue right) {
   return (llen < rlen) ? -1 : ((llen > rlen) ? 1 : 0);
 }
 
-int bsts_utf8_code_point_bytes(const char* utf8data, int offset, int len) {
-    if (utf8data == NULL || offset < 0 || offset >= len) {
-        // Invalid input
-        return -1;
+// Sizes for the block loop in bsts_utf8_is_valid, which explains them.
+enum {
+  // bytes per block, the bytes bsts_utf8_ascii32 checks at once
+  BSTS_UTF8_BLOCK = 32,
+  // bytes both runs over a block step: one more than the most continuation
+  // bytes in a row that valid UTF-8 has
+  BSTS_UTF8_RUN_OVERLAP = 4,
+  // bytes each run steps: (32 + 4) / 2 = 18. Equal lengths let one loop step
+  // both runs together.
+  BSTS_UTF8_RUN_LEN = (BSTS_UTF8_BLOCK + BSTS_UTF8_RUN_OVERLAP) / 2,
+  // where the second run starts, so it ends at the block's last byte:
+  // 32 - 18 = 14
+  BSTS_UTF8_SECOND_RUN_START = BSTS_UTF8_BLOCK - BSTS_UTF8_RUN_LEN
+};
+
+// Whether the 32 bytes at p are all ASCII. memcpy loads the words, so p needs
+// no alignment.
+static inline _Bool bsts_utf8_ascii32(const unsigned char* p) {
+  uint64_t w0, w1, w2, w3;
+  memcpy(&w0, p, 8);
+  memcpy(&w1, p + 8, 8);
+  memcpy(&w2, p + 16, 8);
+  memcpy(&w3, p + 24, 8);
+  return ((w0 | w1 | w2 | w3) & 0x8080808080808080ULL) == 0;
+}
+
+_Bool bsts_utf8_is_valid(const char* bytes, size_t len) {
+  const unsigned char* p = (const unsigned char*)bytes;
+  uint32_t state = BSTS_UTF8_DFA_ACCEPT;
+  size_t i = 0;
+  while (len - i >= BSTS_UTF8_BLOCK) {
+    if ((state & 31) == BSTS_UTF8_DFA_ACCEPT && bsts_utf8_ascii32(p + i)) {
+      // ASCII bytes step ACCEPT to ACCEPT
+      i += BSTS_UTF8_BLOCK;
+      continue;
     }
-
-    // cast to an unsigned char for the math below
-    const unsigned char *s = (const unsigned char*)(utf8data + offset);
-    unsigned char c = s[0];
-    int remaining = len - offset;
-    int bytes = -1;
-
-    if (c <= 0x7F) {
-        // 1-byte sequence (ASCII)
-        bytes = 1;
-    } else if ((c & 0xE0) == 0xC0) {
-        // 2-byte sequence
-        if (remaining < 2 || (s[1] & 0xC0) != 0x80) {
-            // Invalid continuation byte
-            bytes = -1;
-        }
-        else {
-          bytes = 2;
-        }
-    } else if ((c & 0xF0) == 0xE0) {
-        // 3-byte sequence
-        if (remaining < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
-            // Invalid continuation bytes
-            bytes = -1;
-        }
-        else {
-          bytes = 3;
-        }
-    } else if ((c & 0xF8) == 0xF0) {
-        // 4-byte sequence
-        if (remaining < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
-            // Invalid continuation bytes
-            bytes = -1;
-        }
-        else {
-          bytes = 4;
-        }
-    } else {
-        // Invalid UTF-8 leading byte
-        bytes = -1;
+    // Each step needs the state from the step before, so one run over the
+    // block would be a chain of 32 steps, each waiting on the last. We split
+    // the block into two runs of 18 steps that don't depend on each other,
+    // so the CPU can execute them at the same time:
+    //
+    //   byte:    0 ........ 13 | 14 15 16 17 | 18 ........ 31
+    //   first:   from `state` ---------------|
+    //   second:                |--------------------- from SYNC
+    //
+    // `second` can't start from the real state at byte 14: only `first`
+    // computes that, and waiting for it would rebuild the chain. It starts in
+    // SYNC, which skips continuation bytes and then steps as ACCEPT does. So
+    // `second` skips the tail of any code point that began before byte 14,
+    // and starts checking at the first byte from 14 on that begins a code
+    // point. That is sound only if `first` checks every byte `second` skips,
+    // so the runs overlap on bytes 14..17:
+    //
+    // - Valid UTF-8 has at most 3 continuation bytes in a row. If `first`
+    //   reaches byte 17 with no error, one of bytes 14..17 begins a code
+    //   point, so `second` stops skipping at a byte `first` checked.
+    // - A byte that begins a code point is valid only in ACCEPT, and `first`
+    //   checked this one, so the real state before it is ACCEPT, which is how
+    //   `second` steps it. From there `second` makes the same steps as one
+    //   run over the block would, so it ends in the real state, or in an
+    //   error if the block has one at or after that byte. An error before
+    //   that byte is in `first`.
+    //
+    // An overlap of 3 bytes would miss an error. Take F0 90 80 80 at bytes
+    // 13..16, then a stray continuation byte 80 at 17. With `first` over
+    // bytes 0..16 and `second` from 14, `first` sees a whole code point,
+    // and `second` skips bytes 14..17 as continuation bytes.
+    uint32_t first = state;
+    uint32_t second = BSTS_UTF8_DFA_SYNC;
+    for (int k = 0; k < BSTS_UTF8_RUN_LEN; k++) {
+      // byte k of the block, then byte 14 + k
+      first = bsts_utf8_dfa_step(first, p[i + k]);
+      second = bsts_utf8_dfa_step(second, p[i + BSTS_UTF8_SECOND_RUN_START + k]);
     }
+    // Errors persist, so a run that hit one ends in one, and one check per
+    // run suffices. An error in `second` would also carry into `state` and
+    // fail the check at the end; checking it here only stops early.
+    if (bsts_utf8_dfa_is_error(first) || bsts_utf8_dfa_is_error(second)) {
+      return 0;
+    }
+    state = second;
+    i += BSTS_UTF8_BLOCK;
+  }
+  for (; i < len; i++) {
+    state = bsts_utf8_dfa_step(state, p[i]);
+  }
+  // every error state differs from ACCEPT
+  return (state & 31) == BSTS_UTF8_DFA_ACCEPT;
+}
 
-    // Return the code point value
-    return bytes;
+_Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_len) {
+  const unsigned char* p = (const unsigned char*)bytes;
+  // Split the bytes at `start`, the last byte of the last 3 that is not a
+  // continuation byte, or at len if there is none. If the bytes are a valid
+  // prefix, `start` is where their last code point, complete or not, begins:
+  // - An incomplete code point has at most 3 bytes, and only its first is
+  //   not a continuation byte, so `start` is its first byte.
+  // - Otherwise the bytes are well-formed. If their last code point has at
+  //   most 3 bytes, `start` is its first byte. If it has 4, its last 3 are
+  //   continuation bytes, and `start` = len.
+  // So the bytes are a valid prefix exactly when bytes[0..start) is
+  // well-formed, which leaves the DFA in ACCEPT, and the DFA steps from
+  // ACCEPT over bytes[start..len) to a state that is not an error. (Every
+  // state that is not an error has bytes that lead it back to ACCEPT.)
+  size_t start = len;
+  size_t back = (len < 3) ? len : 3;
+  for (size_t k = 1; k <= back; k++) {
+    if ((p[len - k] & 0xc0) != 0x80) {
+      start = len - k;
+      break;
+    }
+  }
+  uint32_t state = BSTS_UTF8_DFA_ACCEPT;
+  for (size_t i = start; i < len; i++) {
+    state = bsts_utf8_dfa_step(state, p[i]);
+  }
+  if (bsts_utf8_dfa_is_error(state) || !bsts_utf8_is_valid(bytes, start)) {
+    return 0;
+  }
+  // bytes[start..len) is empty, or one byte that is not a continuation byte
+  // followed by continuation bytes, so it is at most one code point: complete
+  // when the DFA is back in ACCEPT, and otherwise the incomplete one.
+  *complete_len = ((state & 31) == BSTS_UTF8_DFA_ACCEPT) ? len : start;
+  return 1;
 }
 
 // Return the UTF-8 code point width at `offset`: 1, 2, 3, 4, or -1 for an
@@ -2765,15 +2902,22 @@ static BValue bsts_integer_shift_twos(BValue l, int64_t shift_amount) {
     }
 }
 
-// Function to shift a BValue left or right
+// Shift l left by r bits, or right by -r bits when r < 0, rounding toward
+// negative infinity. Shifting 0, and every right shift, has a value whatever
+// the count. A left shift of a nonzero value by r needs about r bits, so one
+// too large for memory aborts, as any allocation that fails does.
 BValue bsts_integer_shift_left(BValue l, BValue r) {
-    // Check if r is a small integer
+    if (IS_SMALL(l) && (GET_SMALL_INT(l) == 0)) {
+        return l;
+    }
+
     if (!IS_SMALL(r)) {
-        // r is not a small integer, return NULL
-        // TODO: it could be a small value encoded as a big number
-        // or it could be negative which we could handle, since it may
-        // be just resulting in zero
-        perror("non-small left shift");
+        // a count too large for a small int
+        if (bsts_integer_lt_zero(r)) {
+            // a right shift past every bit of l leaves its sign
+            return bsts_integer_from_int(bsts_integer_lt_zero(l) ? -1 : 0);
+        }
+        fprintf(stderr, "shift_left_Int: shifting a nonzero Int left by a count this large needs more memory than exists\n");
         abort();
     }
 

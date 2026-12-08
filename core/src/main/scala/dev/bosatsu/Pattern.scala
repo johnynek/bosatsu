@@ -42,6 +42,31 @@ sealed abstract class Pattern[+N, +T] derives CanEqual {
         false
     }
 
+  /** True if this pattern looks inside the value it matches, rather than
+    * only naming all of it. A wildcard or a var doesn't, and neither does a
+    * name, an annotation or a union whose patterns all don't. Every other
+    * pattern does, even one that matches anything, such as `[*_]`.
+    *
+    * A match whose patterns don't destructure its scrutinee binds it at the
+    * scrutinee's own type (Infer.unpackScrutinee).
+    */
+  def destructures: Boolean = {
+    @annotation.tailrec
+    def loop(pats: List[Pattern[N, T]]): Boolean =
+      pats match {
+        case Nil                                         => false
+        case (Pattern.WildCard | Pattern.Var(_)) :: rest => loop(rest)
+        case Pattern.Named(_, p) :: rest                 => loop(p :: rest)
+        case Pattern.Annotation(p, _) :: rest            => loop(p :: rest)
+        case Pattern.Union(h, t) :: rest => loop(h :: t.toList ::: rest)
+        case (Pattern.Literal(_) | Pattern.StrPat(_) | Pattern.ListPat(_) |
+            Pattern.PositionalStruct(_, _)) :: _ =>
+          true
+      }
+
+    loop(this :: Nil)
+  }
+
   lazy val searchInfo: Pattern.SearchInfo =
     Pattern.searchInfo(this)
 
@@ -53,6 +78,30 @@ sealed abstract class Pattern[+N, +T] derives CanEqual {
 
   def hasSearchBindings: Boolean =
     ambiguousBindings.nonEmpty
+
+  /** True when this pattern has a union anywhere in it. */
+  lazy val hasUnion: Boolean =
+    this match {
+      case Pattern.Union(_, _)             => true
+      case Pattern.Named(_, p)             => p.hasUnion
+      case Pattern.Annotation(p, _)        => p.hasUnion
+      case Pattern.PositionalStruct(_, ps) => ps.exists(_.hasUnion)
+      case Pattern.ListPat(parts)          =>
+        parts.exists {
+          case Pattern.ListPart.Item(p)  => p.hasUnion
+          case _: Pattern.ListPart.Glob => false
+        }
+      case Pattern.WildCard | Pattern.Literal(_) | Pattern.Var(_) |
+          Pattern.StrPat(_) =>
+        false
+    }
+
+  /** True when this pattern can match one value in more than one way, with
+    * different bindings: a search can match at several positions and a
+    * union by several arms. A pattern without either has at most one match.
+    */
+  def hasChoice: Boolean =
+    isSearchPattern || hasUnion
 
   /** List all the names that are bound in Vars inside this pattern in the left
     * to right order they are encountered, without any duplication
@@ -1315,7 +1364,7 @@ object Pattern {
         ): Option[List[Doc]] =
           p match {
             case PositionalStruct(
-                  (PackageName.PredefName, Constructor("Unit")),
+                  (PackageName.PredefName, PredefNames.Unit),
                   Nil
                 ) =>
               Some(Nil)

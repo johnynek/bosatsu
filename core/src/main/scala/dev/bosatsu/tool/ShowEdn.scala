@@ -1,5 +1,6 @@
 package dev.bosatsu.tool
 
+import cats.Eval
 import cats.data.NonEmptyList
 import cats.parse.{Parser => P}
 import cats.syntax.all._
@@ -276,7 +277,7 @@ object ShowEdn {
             str(id.toString)
           )
         )
-      case Type.TyMeta(Type.Meta(kind, id, existential, _)) =>
+      case Type.TyMeta(Type.Meta(kind, id, existential, _, _)) =>
         EList(
           List(
             sym("meta"),
@@ -349,7 +350,13 @@ object ShowEdn {
               .leftMap(_ => s"invalid meta id: $idStr")
               .map { id =>
                 Type.TyMeta(
-                  Type.Meta(kind, id, ex, RefSpace.constRef(Option.empty))
+                  Type.Meta(
+                    kind,
+                    id,
+                    ex,
+                    level = 0,
+                    RefSpace.constRef(Option.empty)
+                  )
                 )
               }
         }
@@ -582,7 +589,10 @@ object ShowEdn {
       )
     )
 
-  private def decodeQuant(edn: Edn): ErrorOr[TypedExpr.Quantification] =
+  /** `in` under the binders of `edn`: a forall over an exists if it has
+    * both, one Generic node for each.
+    */
+  private def decodeGeneric(edn: Edn, in: TypedExpr[Unit]): ErrorOr[TypedExpr[Unit]] =
     edn match {
       case EList(ESymbol("quant") :: forallEdn :: existsEdn :: Nil) =>
         for {
@@ -590,67 +600,10 @@ object ShowEdn {
           existsRaw <- asVector(existsEdn)
           foralls <- forallRaw.traverse(decodeKindBinder)
           exists <- existsRaw.traverse(decodeKindBinder)
-          quant <- TypedExpr.Quantification
-            .fromLists(foralls, exists)
-            .toRight("quantification cannot be empty")
-        } yield quant
+          _ <- if (foralls.isEmpty && exists.isEmpty) err("quantification cannot be empty") else Right(())
+        } yield TypedExpr.quantVars(foralls, exists, in)
       case other =>
         err(s"invalid quantification: ${rendered(other)}")
-    }
-
-  private def encodeSolvedQuantifierMap(
-      solved: scala.collection.immutable.SortedMap[Type.Var.Bound, (Kind, Type)]
-  ): Edn =
-    EVector(solved.toList.map { case (b, (k, tpe)) =>
-      EVector(List(encodeKindBinder((b, k)), encodeType(tpe)))
-    })
-
-  private def decodeSolvedQuantifierMap(
-      edn: Edn
-  ): ErrorOr[scala.collection.immutable.SortedMap[Type.Var.Bound, (Kind, Type)]] =
-    for {
-      raw <- asVector(edn)
-      parsed <- raw.toList.traverse {
-        case EVector(List(binderEdn, typeEdn)) =>
-          (decodeKindBinder(binderEdn), decodeType(typeEdn))
-            .mapN { case ((b, k), tpe) => (b, (k, tpe)) }
-        case other =>
-          err[(Type.Var.Bound, (Kind, Type))](
-            s"invalid quantifier solution: ${rendered(other)}"
-          )
-      }
-    } yield scala.collection.immutable.SortedMap.from(parsed)(
-      using Ordering.by[Type.Var.Bound, String](_.name)
-    )
-
-  private def encodeQuantifierEvidence(
-      qev: TypedExpr.QuantifierEvidence
-  ): Edn =
-    EList(
-      List(
-        sym("qe"),
-        encodeType(qev.sourceAtSolve),
-        encodeType(qev.targetAtSolve),
-        encodeSolvedQuantifierMap(qev.forallSolved),
-        encodeSolvedQuantifierMap(qev.existsHidden)
-      )
-    )
-
-  private def decodeQuantifierEvidence(
-      edn: Edn
-  ): ErrorOr[TypedExpr.QuantifierEvidence] =
-    edn match {
-      case EList(
-            ESymbol("qe") :: sourceEdn :: targetEdn :: forallEdn :: existsEdn :: Nil
-          ) =>
-        (
-          decodeType(sourceEdn),
-          decodeType(targetEdn),
-          decodeSolvedQuantifierMap(forallEdn),
-          decodeSolvedQuantifierMap(existsEdn)
-        ).mapN(TypedExpr.QuantifierEvidence(_, _, _, _))
-      case other =>
-        err(s"invalid quantifier evidence: ${rendered(other)}")
     }
 
   private def encodeTypedExpr(
@@ -662,19 +615,9 @@ object ShowEdn {
         EList(
           List(sym("generic"), encodeQuant(quant), encodeTypedExpr(in, quotePackageNames))
         )
-      case TypedExpr.Annotation(term, coerce, None) =>
-        EList(
-          List(sym("widen"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames))
-        )
-      case TypedExpr.Annotation(term, coerce, Some(qev)) =>
-        EList(
-          List(
-            sym("instantiate"),
-            encodeType(coerce),
-            encodeQuantifierEvidence(qev),
-            encodeTypedExpr(term, quotePackageNames)
-          )
-        )
+      case TypedExpr.Annotation(term, coerce, _) =>
+        // the evidence stays in memory, as it does for a stored package
+        EList(List(sym("ann"), encodeType(coerce), encodeTypedExpr(term, quotePackageNames)))
       case TypedExpr.AnnotatedLambda(args, expr, ()) =>
         EList(
           List(
@@ -696,15 +639,21 @@ object ShowEdn {
             encodeType(tpe)
           )
         )
-      case TypedExpr.App(fn, args, result, ()) =>
-        EList(
-          List(
-            sym("app"),
-            encodeTypedExpr(fn, quotePackageNames),
-            EVector(args.toList.map(encodeTypedExpr(_, quotePackageNames))),
-            encodeType(result)
-          )
-        )
+      case app @ TypedExpr.App(fn, args, result, ()) =>
+        def encodeChild(child: TypedExpr[Unit]): Edn =
+          encodeTypedExpr(child, quotePackageNames)
+
+        def encodeApp(callee: TypedExpr[Unit], args: List[Edn], result: Type): Edn =
+          EList(List(sym("app"), encodeChild(callee), EVector(args), encodeType(result)))
+
+        TypedExpr.flattenApp2(app) match {
+          case Some((steps, last)) =>
+            steps.toList.foldRight(encodeChild(last)) { (step, tail) =>
+              encodeApp(step.fn, encodeChild(step.arg) :: tail :: Nil, step.result)
+            }
+          case None =>
+            encodeApp(fn, args.toList.map(encodeChild), result)
+        }
       case TypedExpr.Let(arg, expr, in, rec, ()) =>
         EList(
           List(
@@ -807,25 +756,15 @@ object ShowEdn {
   private def decodeTypedExpr(edn: Edn): ErrorOr[TypedExpr[Unit]] =
     edn match {
       case EList(ESymbol("generic") :: quantEdn :: inEdn :: Nil) =>
-        (decodeQuant(quantEdn), decodeTypedExpr(inEdn)).mapN(TypedExpr.Generic(_, _))
-      case EList(ESymbol("widen") :: typeEdn :: termEdn :: Nil) =>
-        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN {
-          (coerce, term) => TypedExpr.Annotation(term, coerce, None)
-        }
-      case EList(
-            ESymbol("instantiate") :: typeEdn :: evidenceEdn :: termEdn :: Nil
-          ) =>
-        (
-          decodeType(typeEdn),
-          decodeQuantifierEvidence(evidenceEdn),
-          decodeTypedExpr(termEdn)
-        ).mapN { (coerce, qev, term) =>
-          TypedExpr.Annotation(term, coerce, Some(qev))
-        }
+        decodeTypedExpr(inEdn).flatMap(decodeGeneric(quantEdn, _))
       case EList(ESymbol("ann") :: typeEdn :: termEdn :: Nil) =>
-        // Backward-compatible decoder for older serialized forms.
-        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN {
-          (coerce, term) => TypedExpr.Annotation(term, coerce, None)
+        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN { (coerce, term) =>
+          TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded)
+        }
+      case EList(ESymbol("instantiate") :: typeEdn :: _ :: termEdn :: Nil) =>
+        // an older form whose evidence was not a proof
+        (decodeType(typeEdn), decodeTypedExpr(termEdn)).mapN { (coerce, term) =>
+          TypedExpr.Annotation(term, coerce, TypedExpr.SubtypeEvidence.Unrecorded)
         }
       case EList(ESymbol("lambda") :: argsEdn :: bodyEdn :: Nil) =>
         for {
@@ -1900,12 +1839,21 @@ object ShowEdn {
         encodeAnonName(anon)
       case anon: Matchless.LocalAnonMut =>
         encodeAnonMutName(anon)
-      case Matchless.App(fn, args) =>
-        EList(
-          sym("app") ::
-            encodeMatchlessExpr(fn, quotePackageNames) ::
-            args.toList.map(encodeMatchlessExpr(_, quotePackageNames))
-        )
+      case app @ Matchless.App(fn, args) =>
+        def encodeChild(child: Matchless.Expr[?]): Edn =
+          encodeMatchlessExpr(child, quotePackageNames)
+
+        def encodeApp(callee: Matchless.Expr[?], args: List[Edn]): Edn =
+          EList(sym("app") :: encodeChild(callee) :: args)
+
+        Matchless.flattenApp2(app) match {
+          case Some((steps, last)) =>
+            steps.toList.foldRight(encodeChild(last)) { case ((callee, arg), tail) =>
+              encodeApp(callee, encodeChild(arg) :: tail :: Nil)
+            }
+          case None =>
+            encodeApp(fn, args.toList.map(encodeChild))
+        }
       case Matchless.Let(arg, value, in) =>
         EList(
           List(
@@ -2113,54 +2061,47 @@ object ShowEdn {
   private def canUsePlainJsonObject(keys: List[String]): Boolean =
     uniqueKeys(keys) && !keys.exists(reservedJsonFields)
 
-  private[tool] def ednToJson(edn: Edn): Json =
-    edn match {
-      case _: ENil.type =>
-        Json.JNull
-      case EBool(value) =>
-        Json.JBool(value)
-      case EString(value) =>
-        Json.JObject(List(stringField -> Json.JString(value)))
-      case ESymbol(value) =>
-        Json.JString(value)
-      case EKeyword(value) =>
-        Json.JObject(List(keywordField -> Json.JString(value)))
-      case EVector(items) =>
-        Json.JObject(
-          List(vectorField -> Json.JArray(items.map(ednToJson).toVector))
-        )
-      case EList(ESymbol(form) :: rest) =>
-        decodeKeywordPairs(rest) match {
-          case Some(items) if canUsePlainJsonObject(items.map(_._1)) =>
-            Json.JObject(
-              (showFormField -> Json.JString(form)) ::
-                items.map { case (k, v) =>
-                  (k, ednToJson(v))
-                }
-            )
-          case _ =>
-            Json.JArray((ESymbol(form) :: rest).map(ednToJson).toVector)
-        }
-      case EList(items) =>
-        Json.JArray(items.map(ednToJson).toVector)
-      case EMap(items) =>
-        val keyValues = items.collect { case (EKeyword(k), v) =>
-          (k, ednToJson(v))
-        }
-        if ((keyValues.size == items.size) && canUsePlainJsonObject(
-            keyValues.map(_._1)
-          ))
-          Json.JObject(keyValues)
-        else
-          Json.JObject(
-            List(
-              fallbackMapField ->
-                Json.JArray(items.map { case (k, v) =>
-                  Json.JArray(Vector(ednToJson(k), ednToJson(v)))
-                }.toVector)
-            )
-          )
+  private[tool] def ednToJson(edn: Edn): Json = {
+    def loop(value: Edn): Eval[Json] = Eval.defer {
+      def array(items: List[Edn]): Eval[Json] =
+        items.traverse(loop).map(values => Json.JArray(values.toVector))
+
+      def fields(items: List[(String, Edn)]): Eval[List[(String, Json)]] =
+        items.traverse { case (key, child) => loop(child).map(key -> _) }
+
+      value match {
+        case _: ENil.type => Eval.now(Json.JNull)
+        case EBool(value) => Eval.now(Json.JBool(value))
+        case EString(value) =>
+          Eval.now(Json.JObject(List(stringField -> Json.JString(value))))
+        case ESymbol(value) => Eval.now(Json.JString(value))
+        case EKeyword(value) =>
+          Eval.now(Json.JObject(List(keywordField -> Json.JString(value))))
+        case EVector(items) =>
+          array(items).map(values => Json.JObject(List(vectorField -> values)))
+        case EList(items @ (ESymbol(form) :: rest)) =>
+          decodeKeywordPairs(rest) match {
+            case Some(pairs) if canUsePlainJsonObject(pairs.map(_._1)) =>
+              fields(pairs).map { values =>
+                Json.JObject((showFormField -> Json.JString(form)) :: values)
+              }
+            case _ => array(items)
+          }
+        case EList(items) =>
+          array(items)
+        case EMap(items) =>
+          val keyValues = items.collect { case (EKeyword(key), child) => (key, child) }
+          if (keyValues.size == items.size && canUsePlainJsonObject(keyValues.map(_._1)))
+            fields(keyValues).map(Json.JObject(_))
+          else
+            items.traverse { case (k, v) => array(k :: v :: Nil) }.map { pairs =>
+              Json.JObject(List(fallbackMapField -> Json.JArray(pairs.toVector)))
+            }
+      }
     }
+
+    loop(edn).value
+  }
 
   private[tool] def jsonToEdn(json: Json): ErrorOr[Edn] =
     json match {

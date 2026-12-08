@@ -38,6 +38,30 @@ private object Unlink extends js.Function1[String, js.Promise[Unit]] {
   def apply(path: String): js.Promise[Unit] = js.native
 }
 
+@js.native
+private trait NodeWriteResult extends js.Object {
+  val bytesWritten: Int = js.native
+}
+
+@js.native
+private trait OutputStats extends js.Object {
+  val nlink: Double = js.native
+}
+
+@js.native
+private trait NodeOutputHandle extends js.Object {
+  def write(bytes: Uint8Array, offset: Int, length: Int, position: Int): js.Promise[NodeWriteResult] = js.native
+  def stat(): js.Promise[OutputStats] = js.native
+  def truncate(size: Int): js.Promise[Unit] = js.native
+  def close(): js.Promise[Unit] = js.native
+}
+
+@js.native
+@JSImport("fs/promises", "open")
+private object OpenOutput extends js.Function2[String, String, js.Promise[NodeOutputHandle]] {
+  def apply(path: String, flags: String): js.Promise[NodeOutputHandle] = js.native
+}
+
 class Fs2PlatformIO private[dev] (
     val buildInfo: CompilerBuildInfo,
     injectedDocumentWriteOps: Option[Fs2PlatformIO.DocumentWriteOps]
@@ -298,16 +322,7 @@ class Fs2PlatformIO private[dev] (
       }
 
   def readPackages(paths: List[Path]): IO[List[Package.Compiled]] =
-    paths
-      .parTraverse { path =>
-        for {
-          ppack <- read[proto.Packages](path)
-          packs <- IO.fromTry(
-            ProtoConverter.packagesFromProto(Nil, ppack.packages)
-          )
-        } yield packs._2
-      }
-      .map(_.flatten)
+    readStandalonePackages(paths).map(_._1)
 
   override def readInterfaceBundle(path: Path): IO[proto.Interfaces] =
     read[proto.Interfaces](path)
@@ -452,6 +467,71 @@ class Fs2PlatformIO private[dev] (
 
   def writeFileSetAtomic(files: List[(Path, Bytes)]): IO[Unit] =
     Fs2PlatformIO.writeFilesWith(files, documentWriteOps)
+
+  /** Node cannot copy ACLs onto a replacement inode. For a changed package
+    * output, retain the inode and hold its writable handle through rollback.
+    * New files are fully staged and linked exclusively at publication.
+    */
+  override def writePackageOutputs(files: List[(Path, Bytes)]): IO[Unit] = {
+    final case class Install(publish: IO[Unit], undo: IO[Unit])
+
+    def rollback(error: Throwable, restore: IO[Unit]): IO[Unit] =
+      restore.handleErrorWith(other => IO(error.addSuppressed(other)))
+
+    def prepare(path: Path, bytes: Bytes): Resource[IO, Install] =
+      Resource.eval(documentWriteOps.createParentDirectories(path) *> pendingOutputPath(path)).flatMap { target =>
+        val attributes = FilesIO.getBasicFileAttributes(target, followLinks = false).map(Some(_))
+          .recover { case _: NoSuchFileException => None }
+        Resource.eval(attributes).flatMap {
+          case None =>
+            documentWriteOps.stagedFile(target).evalMap { stage =>
+              documentWriteOps.writeStaged(stage, bytes).as(Install(
+                FilesIO.createLink(target, stage), documentWriteOps.remove(target)
+              ))
+            }
+          case Some(attrs) if !attrs.isRegularFile =>
+            Resource.eval(IO.raiseError(new IOException(s"expected a regular output file: $target")))
+          case Some(_) =>
+            Resource.eval(readBytes(target)).flatMap { before =>
+              if (before.sameBytes(bytes)) Resource.pure(Install(IO.unit, IO.unit))
+              else Resource.make(IO.fromPromise(IO(OpenOutput(target.toString, "r+"))))(
+                handle => IO.fromPromise(IO(handle.close()))
+              ).map { handle =>
+                def overwrite(contents: Bytes): IO[Unit] = {
+                  val data = JsBytes.toUint8Array(contents)
+                  // Use explicit numeric positions on every write. A second
+                  // overwrite (rollback) must start at zero on the same handle.
+                  def writeAt(offset: Int): IO[Unit] =
+                    if (offset == data.length) IO.fromPromise(IO(handle.truncate(offset)))
+                    else IO.fromPromise(IO(handle.write(data, offset, data.length - offset, offset))).flatMap { result =>
+                      if (result.bytesWritten == 0) IO.raiseError(new IOException(s"empty write to $target"))
+                      else writeAt(offset + result.bytesWritten)
+                    }
+                  writeAt(0)
+                }
+                val restore = overwrite(before)
+                val publish = IO.fromPromise(IO(handle.stat())).flatMap { stat =>
+                  // Check the open inode, since another directory entry can
+                  // refer to it even if none of the named outputs do.
+                  if (stat.nlink != 1) IO.raiseError(new IOException(
+                    s"cannot overwrite a hard-linked package output: $target"
+                  ))
+                  else overwrite(bytes).onError { case error => rollback(error, restore) }
+                }
+                Install(publish, restore)
+              }
+            }
+        }
+      }
+
+    files.traverse { case (path, bytes) => prepare(path, bytes) }.use { installs =>
+      // An install becomes eligible for rollback only after it succeeds. A
+      // failed exclusive link must never remove the file that won the race.
+      installs.foldRight(IO.unit) { (next, rest) =>
+        next.publish *> rest.onError { case error => rollback(error, next.undo) }
+      }.uncancelable
+    }
+  }
 
   private def onParts(doc: Doc)(fn: String => IO[Unit]): IO[Unit] =
     docStream(doc)

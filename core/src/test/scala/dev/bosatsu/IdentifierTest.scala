@@ -41,6 +41,19 @@ class IdentifierTest extends munit.FunSuite {
     assertEquals(Set[Identifier](name, backticked).size, 1)
   }
 
+  test("identifier ordering puts synthetics first and compares raw text within each group") {
+    val ordered = List[Identifier](
+      Identifier.synthetic("a"),
+      Identifier.synthetic("z"),
+      Identifier.Operator("+"),
+      Identifier.Constructor("Z"),
+      Identifier.Name("a"),
+      Identifier.Backticked("z")
+    )
+
+    assertEquals(ordered.reverse.sorted, ordered)
+  }
+
   test("isSynthetic only matches explicit synthetic identifiers") {
     assert(Identifier.isSynthetic(Identifier.synthetic("fresh")))
     assert(!Identifier.isSynthetic(Identifier.Name("_legacy")))

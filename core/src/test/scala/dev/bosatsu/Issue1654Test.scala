@@ -1,6 +1,7 @@
 package dev.bosatsu
 
-import dev.bosatsu.rankn.Type
+import cats.data.NonEmptyList
+import dev.bosatsu.rankn.{SubtypeProof, Type}
 
 class Issue1654Test extends munit.FunSuite with ParTest {
   private val reproSource = """
@@ -96,7 +97,12 @@ tests = TestSuite("all", [
 
       val rewrittenLets = pack.lets.map {
         case (`testsName`, rec, te) =>
-          (testsName, rec, TypedExpr.Annotation(te, quantifiedTestType, None))
+          // the binder is not used, so Test is the body at any fresh name
+          val proof = SubtypeProof.Derivation.ForallRight(
+            NonEmptyList.one(Type.Var.Bound("a")),
+            SubtypeProof.Derivation.Same
+          )
+          (testsName, rec, TypedExpr.Annotation(te, quantifiedTestType, TypedExpr.SubtypeEvidence(proof)))
         case other => other
       }
       val rewritten =

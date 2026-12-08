@@ -88,6 +88,16 @@ class EmitCCommandTest extends FileCommandFixtures {
     )).render)
   }
 
+  private def replaceBundleRequirements(
+      root: Path,
+      requirements: proto.BuildRequirements
+  ): IO[Unit] = IO.blocking {
+    val path = root.resolve("suite.pkg")
+    val bundle = proto.Packages.parseFrom(Files.readAllBytes(path))
+    Files.write(path, bundle.copy(buildRequirements = Some(requirements)).toByteArray)
+    ()
+  }
+
   private def emit(
       runner: FileCommandRunner, root: Path, selected: String, output: String, headers: String*
   ): IO[FileCommandRunner.Result] =
@@ -144,6 +154,47 @@ class EmitCCommandTest extends FileCommandFixtures {
         changed <- read(root, "out/helper.c")
         _ = assert(changed.contains("dependency assertion"), changed)
         _ = assert(!changed.contains("root assertion") && !changed.contains("\"Demo/Other\""), changed)
+      } yield ()
+    }
+  }
+
+  test("emit-c preserves output and recovers when whole-bundle requirements are malformed") {
+    withRunner { (root, runner) =>
+      val localRequirements = proto.BuildRequirements(
+        scopedVersion = 1,
+        members = List(
+          proto.MemberBuildRequirements(memberName = 1),
+          proto.MemberBuildRequirements(
+            memberName = 2,
+            bindings = List(proto.ScopedBindingRequirement(
+              referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(2))),
+              packageName = 1,
+              owner = Some(proto.BuildScope(proto.BuildScope.Value.Member(1)))
+            ))
+          )
+        ),
+        strings = List("Demo/Helper", "Demo/Suite")
+      )
+      val malformedRequirements = proto.BuildRequirements(scopedVersion = 2)
+      for {
+        _ <- compile(runner, root, "suite", List(
+          "Helper.bosatsu" -> helper,
+          "Suite.bosatsu" -> suite
+        ), Nil)
+        _ <- manifest(root, List("suite.pkg"), Nil)
+        _ <- write(root, "output.c", "previous output")
+        _ <- replaceBundleRequirements(root, malformedRequirements)
+        rejected <- emit(runner, root, "suite.pkg", "output.c")
+        _ = failure(rejected)
+        _ = assert(rejected.stderr.contains("unsupported scoped build requirements version 2"), rejected.stderr)
+        preserved <- read(root, "output.c")
+        _ = assertEquals(preserved, "previous output")
+        _ <- replaceBundleRequirements(root, localRequirements)
+        retried <- emit(runner, root, "suite.pkg", "output.c")
+        _ = success(retried)
+        output <- read(root, "output.c")
+        _ = assert(output.contains("root assertion"), output)
+        _ = assertNotEquals(output, "previous output")
       } yield ()
     }
   }
@@ -775,18 +826,18 @@ class EmitCCommandTest extends FileCommandFixtures {
         path = root.resolve("suite.pkg")
         bundle = proto.Packages.parseFrom(Files.readAllBytes(path))
         reqs = bundle.getBuildRequirements
-        _ = assertEquals(reqs.interfaces.map(_.packageName).toList, List("Demo/Helper"))
+        _ = assertEquals(reqs.interfaces.map(req => reqs.strings(req.packageName - 1)).toList, List("Demo/Helper"))
         req = reqs.interfaces.head
         variants = List(
-          Nil -> "missing interface requirements",
-          List(req, req) -> "repeated interface requirement",
-          List(req.withInterfaceBlake3("0" * 64)) -> "stale interface",
-          List(req.withPackageName("Unknown")) -> "missing implementation"
+          reqs.withInterfaces(Nil) -> "missing interface requirements",
+          reqs.withInterfaces(List(req, req)) -> "duplicate interface requirement",
+          reqs.withStrings(reqs.strings.updated(req.interfaceBlake3 - 1, "0" * 64)) -> "stale interface",
+          reqs.withStrings(reqs.strings.updated(req.packageName - 1, "Unknown")) -> "missing implementation"
         )
         _ <- write(root, "out.c", "last successful output")
         _ <- variants.traverse_ { case (changed, message) =>
           for {
-            _ <- IO.blocking(Files.write(path, bundle.withBuildRequirements(reqs.withInterfaces(changed)).toByteArray))
+            _ <- IO.blocking(Files.write(path, bundle.withBuildRequirements(changed).toByteArray))
             result <- emit(runner, root, "suite.pkg", "out.c")
             _ = failure(result)
             _ = assert(result.stderr.contains(message), result.stderr)

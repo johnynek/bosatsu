@@ -1583,7 +1583,7 @@ object Generators {
       val ann =
         Gen
           .zip(recurse, typeGen)
-          .map { case (te, tpe) => TypedExpr.Annotation(te, tpe, None) }
+          .map { case (te, tpe) => TypedExpr.Annotation(te, tpe, TypedExpr.SubtypeEvidence.same) }
 
       val lam =
         Gen
@@ -1644,6 +1644,20 @@ object Generators {
             TypedExpr.Recur(args, tpe, tag)
           }
 
+      val genGuardNode: Gen[Option[TypedExpr.BranchGuard[A]]] =
+        Gen.frequency(
+          (8, Gen.const(None)),
+          (1, recurse.map(guard => Some(TypedExpr.BoolGuard(guard)))),
+          (
+            1,
+            Gen
+              .zip(recurse, genCompiledPattern(depth), Gen.option(recurse))
+              .map { case (arg, pat, inner) =>
+                Some(TypedExpr.MatchGuard(arg, pat, inner)(using Region.empty))
+              }
+          )
+        )
+
       val matchGen =
         Gen
           .zip(
@@ -1653,16 +1667,11 @@ object Generators {
               .flatMap(
                 nonEmptyN(
                   Gen
-                    .zip(
-                      genCompiledPattern(depth),
-                      Gen.frequency(
-                        (4, Gen.const(None)),
-                        (1, recurse.map(Some(_)))
-                      ),
-                      recurse
-                    )
+                    .zip(genCompiledPattern(depth), genGuardNode, recurse)
                     .map { case (pat, guard, expr) =>
-                      TypedExpr.Branch(pat, guard, expr)(using Region.empty)
+                      TypedExpr.Branch.fromGuardNode(pat, guard, expr)(using
+                        Region.empty
+                      )
                     },
                   _
                 )
@@ -1872,7 +1881,13 @@ object Generators {
       val oneLet = Gen.zip(
         bindIdentGen.filter(b => !exts(b)),
         genRecursionKind,
-        genTypedExpr(genA, 4, theseTypes)
+        genTypedExpr(genA, 4, theseTypes).map(_.traverseUp[cats.Id] {
+          // The package codec reconstructs missing proofs. Arbitrary, unrelated
+          // endpoint types are only suitable for the raw expression-table law.
+          case TypedExpr.Annotation(term, _, _) =>
+            TypedExpr.Annotation(term, term.getType, TypedExpr.SubtypeEvidence.same)
+          case other => other
+        })
       )
 
       Gen.choose(0, 6).flatMap(Gen.listOfN(_, oneLet))
@@ -1985,6 +2000,24 @@ object Generators {
       if (depth <= 0) roots
       else {
         val recur = Gen.lzy(gen(genA, depth - 1))
+        val genGuardNode: Gen[Option[BranchGuard[A]]] =
+          Gen.frequency(
+            (8, Gen.const(None)),
+            (1, recur.map(guard => Some(BoolGuard(guard)))),
+            (
+              1,
+              Gen
+                .zip(
+                  recur,
+                  genCompiledPattern(4),
+                  Gen.option(recur),
+                  Gen.option(recur)
+                )
+                .map { case (arg, pat, inner, check) =>
+                  Some(MatchGuard(arg, pat, inner, check)(using emptyRegion))
+                }
+            )
+          )
         Gen.frequency(
           (1, roots),
           (
@@ -2047,16 +2080,11 @@ object Generators {
                 recur,
                 smallNonEmptyList(
                   Gen
-                    .zip(
-                      genCompiledPattern(4),
-                      Gen.frequency(
-                        (4, Gen.const(None)),
-                        (1, recur.map(Some(_)))
-                      ),
-                      recur
-                    )
+                    .zip(genCompiledPattern(4), genGuardNode, recur)
                     .map { case (pat, guard, expr) =>
-                      Expr.Branch(pat, guard, expr)(using emptyRegion)
+                      Expr.Branch.fromGuardNode(pat, guard, expr)(using
+                        emptyRegion
+                      )
                     },
                   3
                 ),

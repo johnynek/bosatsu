@@ -2,7 +2,7 @@ package dev.bosatsu
 
 import cats.Eval
 import dev.bosatsu.rankn.Type
-import scala.collection.mutable.{Map => MMap}
+import scala.collection.mutable.HashMap
 
 import cats.implicits._
 
@@ -12,8 +12,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
 
   /** Holds the final value of the environment for each Package
     */
-  private val envCache: MMap[PackageName, Map[Identifier, Eval[Value]]] =
-    MMap.empty
+  private val envCache = HashMap.empty[PackageName, Map[Identifier, Eval[Value]]]
 
   private def externalEnv(p: Package.Typed[T]): Map[Identifier, Eval[Value]] = {
     val externalNames = p.externalDefs
@@ -68,13 +67,17 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
     MatchlessToValue.traverse[F, Unit](exprs)(evalFn)(using ffunc)
   }
 
-  private def evaluate(packName: PackageName): Map[Identifier, Eval[Value]] =
-    envCache.getOrElseUpdate(
-      packName, {
-        val pack = pm.toMap(packName)
-        externalEnv(pack) ++ evalLets(packName, pack.lets)
-      }
+  private def evaluate(packName: PackageName): Map[Identifier, Eval[Value]] = {
+    val cached = Nullable[Map[Identifier, Eval[Value]]](
+      envCache.getOrElse[Map[Identifier, Eval[Value]] | Null](packName, null)
     )
+    cached.fold {
+      val pack = pm.toMap(packName)
+      val environment = externalEnv(pack) ++ evalLets(packName, pack.lets)
+      envCache.update(packName, environment)
+      environment
+    }(identity)
+  }
 
   // TODO: this only works for lets, not externals (https://github.com/johnynek/bosatsu/issues/186)
   def evaluateName(

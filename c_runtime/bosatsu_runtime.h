@@ -94,7 +94,16 @@ BValue bsts_string_from_utf8_bytes_copy(size_t len, const char* bytes);
 // This is dangerous, it should not be mutated after returned 
 BValue bsts_string_mut(size_t len);
 BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes);
-BValue bsts_string_from_utf8_bytes_static_null_term(const char* bytes);
+// A String of bytes[0..len), for bytes that may not be UTF-8, such as bytes
+// from the operating system. It replaces each maximal subpart of an
+// ill-formed sequence with U+FFFD, as Unicode chapter 3.9 ("U+FFFD
+// Substitution of Maximal Subparts") recommends, and as the JVM's UTF-8
+// decoder and Python's errors="replace" do. A maximal subpart is the longest
+// prefix of a well-formed code point, or one byte when no well-formed code
+// point starts with it: "a F1 80 80 E1 80 C2 b" becomes
+// "a U+FFFD U+FFFD U+FFFD b". Well-formed input costs one bsts_utf8_is_valid
+// pass and a copy.
+BValue bsts_string_from_utf8_lossy(size_t len, const char* bytes);
 /*
  * write the codepoint into bytes, which must be >= 4 in length
  * and return the number of bytes written
@@ -112,7 +121,14 @@ BSTS_String_View bsts_string_view_ref(const BValue* str);
 const char* bsts_string_utf8_bytes_ref(const BValue* str);
 // Mutable bytes for owned, non-tiny, non-sliced strings; aborts otherwise.
 char* bsts_string_utf8_bytes_mut(BValue str);
-int bsts_utf8_code_point_bytes(const char* utf8data, int offset, int len);
+// Whether bytes[0..len) is well-formed UTF-8 (Unicode Table 3-7): no overlong
+// forms, surrogates, code points above U+10FFFF, or cut-off code points.
+_Bool bsts_utf8_is_valid(const char* bytes, size_t len);
+// Whether bytes[0..len) is a prefix of some well-formed UTF-8: well-formed
+// UTF-8, then possibly the first 1 to 3 bytes of one more code point, which
+// later bytes could complete. If so, sets *complete_len to the length before
+// those bytes, which is len when bytes[0..len) is well-formed.
+_Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_len);
 
 // How many bytes is the codepoint at this offset, 1, 2, 3, 4, or -1 on error
 // (&String, int) -> int

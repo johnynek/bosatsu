@@ -6,7 +6,7 @@ import cats.data.NonEmptyList
 import cats.implicits._
 import java.math.BigInteger
 import dev.bosatsu.rankn.{DefinedType, Type, DataFamily}
-import scala.collection.mutable.{Map => MMap, LinkedHashSet}
+import scala.collection.mutable.{Map => MMap, HashMap, HashSet, LinkedHashSet}
 import dev.bosatsu.BosatsuInt as BInt
 
 import Value._
@@ -17,25 +17,28 @@ import JsonEncodingError._
 case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
   private val arrayTypeConst: Type.Const.Defined =
     Type.Const.Defined(
-      PackageName.parts("Bosatsu", "Collection", "Array"),
-      TypeName("Array")
+      ReservedPackage.Array.name,
+      ReservedPackage.Array.typeName("Array")
     )
   private val bytesTypeConst: Type.Const.Defined =
     Type.Const.Defined(
-      PackageName.parts("Bosatsu", "IO", "Bytes"),
-      TypeName("Bytes")
+      ReservedPackage.IoBytes.name,
+      ReservedPackage.IoBytes.typeName("Bytes")
     )
   private val bosatsuJsonTypeConst: Type.Const.Defined =
-    Type.Const.Defined(PackageName.parts("Bosatsu", "Json"), TypeName("Json"))
+    Type.Const.Defined(
+      ReservedPackage.Json.name,
+      ReservedPackage.Json.typeName("Json")
+    )
   private val optionalTypeConst: Type.Const.Defined =
     Type.Const.Defined(
-      PackageName.parts("Bosatsu", "Json"),
-      TypeName("Optional")
+      ReservedPackage.Json.name,
+      ReservedPackage.Json.typeName("Optional")
     )
   private val nullableTypeConst: Type.Const.Defined =
     Type.Const.Defined(
-      PackageName.parts("Bosatsu", "Json"),
-      TypeName("Nullable")
+      ReservedPackage.Json.name,
+      ReservedPackage.Json.typeName("Nullable")
     )
 
   private object OptionalT {
@@ -125,15 +128,67 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
       case _                     => false
     }
 
+  // The check below walks a type's fields until every type it meets has been
+  // met before. A regular data type reaches finitely many types, so that
+  // ends. A non-regular one, such as `enum Nest[a]: N(x: Nest[(a, a)])`,
+  // reaches a larger type at each step and never repeats.
+  //
+  // So the walk stops at a type that has this many types of the same type
+  // constructor above it on the path, each smaller than it, and reports that
+  // type constructor as non-regular. This always ends the walk: a path that
+  // goes on forever unfolds one of the finitely many type constructors
+  // infinitely often, at different types each time, and only finitely many
+  // types are below a given size, so later ones are larger than any number
+  // of earlier ones.
+  //
+  // A regular type is reported too if one of its paths meets the same type
+  // constructor at this many types of increasing size. Nesting written in a
+  // type, such as `Box[Box[Box[Int]]]`, never does: there the types get
+  // smaller along the path.
+  private val MaxGrowingRecursion = 16
+
+  private val nonRegularReason =
+    "non-regular recursive types (recursion at ever larger type arguments) are not serializable to Json"
+
   /** Return all unsupported json conversion issues for this type.
     *
-    * The list is deduplicated by unsupported leaf type and reason.
+    * The list is deduplicated by unsupported leaf type and reason. A
+    * non-regular type constructor is reported once, at the outermost type
+    * where its growth starts.
     */
   def unsupportedIssues(
       tpe: Type
   ): List[(NonEmptyList[Type], String)] = {
     val seen = LinkedHashSet.empty[(Type, String)]
     val issues = List.newBuilder[(NonEmptyList[Type], String)]
+    // Types whose walk has finished. Every issue below one is already
+    // reported, so it is not walked again: without this, a type that
+    // several fields share is walked once per path to it.
+    val done = HashSet.empty[Type]
+    // type constructors already reported as non-regular
+    val nonRegular = HashSet.empty[Type.Const]
+    val sizes = HashMap.empty[Type, Long]
+
+    // The number of nodes of `t` as a tree, or Long.MaxValue if it is
+    // larger. Substitution shares the arguments it copies, so a type can be
+    // far smaller in memory than its tree: remember each subterm's size.
+    def sizeOf(t: Type): Long =
+      sizes.get(t) match {
+        case Some(s) => s
+        case None    =>
+          def plus(a: Long, b: Long): Long = {
+            val c = a + b
+            if (c < 0L) Long.MaxValue else c
+          }
+          val s = t match {
+            case Type.TyApply(on, arg) => plus(plus(sizeOf(on), sizeOf(arg)), 1L)
+            case Type.ForAll(_, in)    => plus(sizeOf(in), 1L)
+            case Type.Exists(_, in)    => plus(sizeOf(in), 1L)
+            case _                     => 1L
+          }
+          sizes(t) = s
+          s
+      }
 
     def addIssue(
         t: Type,
@@ -146,8 +201,14 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
       }
 
     def loop(t: Type, revPath: List[Type], working: List[Type]): Unit =
+      if (!done(t) && !working.contains(t)) {
+        walk(t, revPath, working)
+        done += t
+      }
+
+    // `revPath` and `working` both hold the types above `t`, innermost first
+    def walk(t: Type, revPath: List[Type], working: List[Type]): Unit =
       t match {
-        case _ if working.contains(t)                                    => ()
         case Type.IntType | Type.Float64Type | Type.StrType | Type.CharType |
             Type.BoolType | Type.UnitType =>
           ()
@@ -214,15 +275,36 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                     "defined type metadata could not be resolved"
                   )
                 case Some(dt) =>
-                  val (_, targs) = Type.unapplyAll(consOrApply)
-                  val replaceMap =
-                    dt.typeParams.zip(targs).toMap[Type.Var, Type]
+                  // once reported, the type constructor is not walked again
+                  if (!nonRegular(const)) {
+                    val size = sizeOf(consOrApply)
+                    val smaller = working.filter { above =>
+                      Type.rootConst(above).exists(_.tpe == const) &&
+                      (sizeOf(above) < size)
+                    }
+                    if (smaller.lengthCompare(MaxGrowingRecursion) >= 0) {
+                      nonRegular += const
+                      // Report the outermost of them: it is where the growth
+                      // starts, and it is small enough to print. The types
+                      // below it can double in size at each step.
+                      val start = smaller.last
+                      addIssue(
+                        start,
+                        revPath.dropWhile(_ ne start).drop(1),
+                        nonRegularReason
+                      )
+                    } else {
+                      val (_, targs) = Type.unapplyAll(consOrApply)
+                      val replaceMap =
+                        dt.typeParams.zip(targs).toMap[Type.Var, Type]
 
-                  dt.constructors.foreach { cf =>
-                    cf.args.foreach { param =>
-                      val substituted =
-                        Type.substituteVar(param.tpe, replaceMap)
-                      loop(substituted, p1, w1)
+                      dt.constructors.foreach { cf =>
+                        cf.args.foreach { param =>
+                          val substituted =
+                            Type.substituteVar(param.tpe, replaceMap)
+                          loop(substituted, p1, w1)
+                        }
+                      }
                     }
                   }
               }

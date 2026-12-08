@@ -524,16 +524,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_utf8__bytes__to__String(BValue bytes)
   }
 
   const uint8_t *data = b->data + b->offset;
-  int idx = 0;
-  while (idx < b->len)
+  if (!bsts_utf8_is_valid((const char *)data, (size_t)b->len))
   {
-    int cp = 0;
-    int width = 0;
-    if (!bsts_decode_utf8_code_point(data, b->len, idx, &cp, &width))
-    {
-      return alloc_enum0(0);
-    }
-    idx += width;
+    return alloc_enum0(0);
   }
 
   // This constructor shares storage for long strings and only copies for

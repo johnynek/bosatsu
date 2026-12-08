@@ -290,43 +290,31 @@ object MatchlessGlobalInlining {
     def summaryKey(from: K, pack: PackageName, name: Bindable): SummaryKey[K] =
       SummaryKey(depFor(from, pack), pack, name)
 
-    def cheapReferenceValue(value: Expr[K]): Option[Matchless.CheapExpr[K]] =
-      value match {
-        case lit @ (Matchless.Literal(_) | Matchless.LitInt64(_)) =>
-          Some(lit)
-        case global @ Matchless.Global(_, _, _) =>
-          Some(global)
-        case local @ Matchless.Local(_) =>
-          Some(local)
-        case slot @ Matchless.ClosureSlot(_) =>
-          Some(slot)
-        case anon @ Matchless.LocalAnon(_) =>
-          Some(anon)
-        case anonMut @ Matchless.LocalAnonMut(_) =>
-          Some(anonMut)
-        case ge @ Matchless.GetEnumElement(_, _, _, _) =>
-          Some(ge)
-        case gs @ Matchless.GetStructElement(_, _, _) =>
-          Some(gs)
-        case _ =>
-          None
-      }
-
     def inlineReferenceExpr(
         from: K,
         pack: PackageName,
-        name: Bindable,
-        allowNonCheap: Boolean
+        name: Bindable
     ): Option[Expr[K]] =
       summaries
         .get(summaryKey(from, pack, name))
         .filter(shouldInlineReference)
+        .map {
+          case summary: LambdaSummary[K] => summary.lambda
+          case summary: ValueSummary[K]  => summary.value
+        }
+
+    // A reference in a cheap position can only be replaced by a cheap value.
+    def inlineCheapReference(
+        from: K,
+        pack: PackageName,
+        name: Bindable
+    ): Option[Matchless.CheapExpr[K]] =
+      summaries
+        .get(summaryKey(from, pack, name))
+        .filter(shouldInlineReference)
         .flatMap {
-          case summary: LambdaSummary[K] =>
-            if (allowNonCheap) Some(summary.lambda) else None
-          case summary: ValueSummary[K]  =>
-            if (allowNonCheap) Some(summary.value)
-            else cheapReferenceValue(summary.value)
+          case ValueSummary(cheap: Matchless.CheapExpr[K], _, _, _) => Some(cheap)
+          case _: ValueSummary[K] | _: LambdaSummary[K]            => None
         }
 
     def knownSummaryValue(
@@ -408,29 +396,40 @@ object MatchlessGlobalInlining {
         }
     }
 
+    def rewriteCallee(fn: Expr[K]): Expr[K] =
+      fn match {
+        case global @ Matchless.Global(_, _, _) => global
+        case other                             => loop(other)
+      }
+
+    def rewriteApp(fn: Expr[K], args: NonEmptyList[Expr[K]]): Expr[K] =
+      inlineGlobal(fn, args) match {
+        case Some(inlined) =>
+          inlined
+        case None =>
+          Matchless.inlineApplyArgs(fn, args) match {
+            case app @ Matchless.App(_, _) => app
+            case reduced                   => loop(reduced)
+          }
+      }
+
     def loop(ex: Expr[K]): Expr[K] =
       ex match {
         case Matchless.Lambda(captures, recursiveName, args, body) =>
           Matchless.Lambda(captures.map(loop), recursiveName, args, loop(body))
         case Matchless.WhileExpr(cond, effectExpr, result) =>
           Matchless.WhileExpr(loopBool(cond), loop(effectExpr), result)
-        case Matchless.App(fn, args) =>
-          val fn1 =
-            fn match {
-              case global @ Matchless.Global(_, _, _) =>
-                global
-              case other =>
-                loop(other)
-            }
-          val args1 = args.map(loop)
-          inlineGlobal(fn1, args1) match {
-            case Some(inlined) =>
-              inlined
-            case None =>
-              Matchless.inlineApplyArgs(fn1, args1) match {
-                case app @ Matchless.App(_, _) => app
-                case reduced                   => loop(reduced)
+        case app @ Matchless.App(fn, args) =>
+          Matchless.flattenApp2(app) match {
+            case Some((steps, last)) =>
+              val steps1 = steps.map { case (fn, arg) =>
+                (rewriteCallee(fn), loop(arg))
               }
+              steps1.toList.foldRight(loop(last)) { case ((fn, arg), tail) =>
+                rewriteApp(fn, NonEmptyList.of(arg, tail))
+              }
+            case None =>
+              rewriteApp(rewriteCallee(fn), args.map(loop))
           }
         case Matchless.Let(arg, value, in) =>
           Matchless.Let(arg, loop(value), loop(in))
@@ -452,7 +451,7 @@ object MatchlessGlobalInlining {
         case Matchless.PrevNat(of) =>
           Matchless.PrevNat(loop(of))
         case global @ Matchless.Global(from, pack, name) =>
-          inlineReferenceExpr(from, pack, name, allowNonCheap = true)
+          inlineReferenceExpr(from, pack, name)
             .fold(global: Expr[K])(loop)
         case Matchless.GetEnumElement(arg, variant, index, size) =>
           val rewritten =
@@ -472,27 +471,29 @@ object MatchlessGlobalInlining {
     def loopCheap(ex: Matchless.CheapExpr[K]): Matchless.CheapExpr[K] =
       ex match {
         case global @ Matchless.Global(from, pack, name) =>
-          inlineReferenceExpr(from, pack, name, allowNonCheap = false) match {
-            case Some(inlined) =>
-              inlined match {
-                case cheap: Matchless.CheapExpr[K] =>
-                  loopCheap(cheap)
-                case notCheap =>
-                  throw new IllegalStateException(
-                    s"expected cheap global inline during Matchless global inlining, found: $notCheap"
-                  )
-              }
-            case None =>
-              global
-          }
-        case _ =>
-          loop(ex) match {
-            case ch: Matchless.CheapExpr[K] => ch
-            case notCheap                   =>
-              throw new IllegalStateException(
-                s"expected cheap expression during Matchless global inlining, found: $notCheap"
-              )
-          }
+          inlineCheapReference(from, pack, name)
+            .fold(global: Matchless.CheapExpr[K])(loopCheap)
+        case Matchless.GetEnumElement(arg, variant, index, size) =>
+          foldKnownCheap(
+            Matchless.GetEnumElement(loopCheap(arg), variant, index, size)
+          )
+        case Matchless.GetStructElement(arg, index, size) =>
+          foldKnownCheap(Matchless.GetStructElement(loopCheap(arg), index, size))
+        case Matchless.Local(_) | Matchless.ClosureSlot(_) |
+            Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
+            Matchless.Literal(_) | Matchless.LitInt64(_) =>
+          ex
+      }
+
+    // A projection in a cheap position can only be replaced by a known value
+    // that is itself cheap. A known constructor application is a value, but
+    // it allocates, so the projection stays.
+    def foldKnownCheap(
+        rewritten: Matchless.CheapExpr[K]
+    ): Matchless.CheapExpr[K] =
+      knownSummaryValue(rewritten, Set.empty) match {
+        case Some(cheap: Matchless.CheapExpr[K]) => loopCheap(cheap)
+        case _                                   => rewritten
       }
 
     def loopBool(ex: Matchless.BoolExpr[K]): Matchless.BoolExpr[K] =
@@ -666,30 +667,42 @@ object MatchlessGlobalInlining {
     }
 
   private def isCheapArgument[A](expr: Expr[A]): Boolean =
-    Matchless.isTriviallyCheap(expr) ||
-      (!Matchless.hasSideEffect(expr) &&
-        !Matchless.Expr.readsMutable(expr) &&
-        !Matchless.Expr.containsWhileExpr(expr) &&
-        (Matchless.exprWeight(expr) <= CheapArgWeightBudget))
-
-  private def isKnownArgumentValue[A](expr: Expr[A]): Boolean =
     expr match {
-      case Matchless.Literal(_) |
-          Matchless.LitInt64(_) |
-          Matchless.MakeEnum(_, 0, _) |
-          Matchless.MakeStruct(0) |
-          Matchless.ZeroNat |
-          (_: Matchless.TrueConst.type) =>
-        true
-      case Matchless.App(Matchless.MakeEnum(_, arity, _), args) if args.length == arity =>
-        args.forall(isKnownArgumentValue)
-      case Matchless.App(Matchless.MakeStruct(arity), args) if args.length == arity =>
-        args.forall(isKnownArgumentValue)
-      case Matchless.App(Matchless.SuccNat, NonEmptyList(arg, Nil)) =>
-        isKnownArgumentValue(arg)
+      // A call with even one argument weighs at least four.
+      case Matchless.App(_, _) => false
       case _ =>
-        false
+        Matchless.isTriviallyCheap(expr) ||
+          ((Matchless.exprWeight(expr) <= CheapArgWeightBudget) &&
+            !Matchless.hasSideEffect(expr) &&
+            !Matchless.Expr.readsMutable(expr) &&
+            !Matchless.Expr.containsWhileExpr(expr))
     }
+
+  private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {
+    @annotation.tailrec
+    def loop(todo: List[Expr[A]]): Boolean =
+      todo match {
+        case Nil =>
+          true
+        case head :: tail =>
+          head match {
+            case Matchless.Literal(_) |
+                Matchless.LitInt64(_) |
+                Matchless.MakeEnum(_, 0, _) |
+                Matchless.MakeStruct(0) |
+                Matchless.ZeroNat |
+                (_: Matchless.TrueConst.type) =>
+              loop(tail)
+            case Matchless.App(cons: Matchless.ConsExpr, args)
+                if args.length == cons.arity =>
+              loop(args.toList ::: tail)
+            case _ =>
+              false
+          }
+      }
+
+    loop(expr :: Nil)
+  }
 
   private def isDirectForwardedValue[A](expr: Expr[A]): Boolean =
     expr match {
@@ -817,12 +830,10 @@ object MatchlessGlobalInlining {
           None
       }
 
-    val containsWhile = Matchless.Expr.containsWhileExpr(expr)
-    val exposesFreeMutableAnon = freeMutableAnonIds(expr).nonEmpty
-
     if (
-      containsWhile ||
-      exposesFreeMutableAnon ||
+      (Matchless.exprWeight(expr) > TinyBodyWeightBudget) ||
+      Matchless.Expr.containsWhileExpr(expr) ||
+      freeMutableAnonIds(expr).nonEmpty ||
       Matchless.hasSideEffect(expr) ||
       Matchless.Expr.readsMutable(expr)
     ) None

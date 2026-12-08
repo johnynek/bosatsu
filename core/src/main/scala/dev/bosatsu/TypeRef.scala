@@ -46,14 +46,12 @@ sealed abstract class TypeRef {
           case (v, Some(Kind.Type)) => (v, None)
           case other                => other
         }
-        // we normalize to lifting all the foralls to the outside
+        // adjacent existentials merge, and a forall under an exists stays
+        // there: exists b. forall a. T is not forall a. exists b. T
         e.normalizeForAll match {
-          case TypeForAll(p1, in) =>
-            // Put foralls first
-            TypeForAll(p1, TypeExists(normPars, in).normalizeForAll)
           case TypeExists(p1, in) =>
             TypeExists(normPars ::: p1, in)
-          case notForAll => TypeExists(normPars, notForAll)
+          case notExists => TypeExists(normPars, notExists)
         }
       case TypeTuple(ts) =>
         TypeTuple(ts.map(_.normalizeForAll))

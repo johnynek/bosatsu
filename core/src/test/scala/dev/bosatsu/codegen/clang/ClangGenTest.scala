@@ -454,6 +454,37 @@ main = set_in_range_ok
     }
   }
 
+  test("lambdas that differ only in the sign of a zero stay two C functions") {
+    // C caches lifted lambdas by their Matchless expression, so the cache
+    // key has to tell 0.0 from -0.0
+    TestUtils.checkPackageMap("""
+fns = [x -> divf(x, 0.0), x -> divf(x, -0.0)]
+
+def use(_):
+  fns.map_List(f -> f(1.0))
+
+main = use
+""") { pm =>
+      val renderedE = Par.withEC {
+        ClangGen(pm).renderMain(
+          TestUtils.testPackage,
+          Identifier.Name("use"),
+          Code.Ident("run_main")
+        )
+      }
+
+      renderedE match {
+        case Left(err) =>
+          fail(err.toString)
+        case Right(doc) =>
+          val rendered = doc.render(100)
+          // the bits of 0.0 and of -0.0
+          assert(rendered.contains("UINT64_C(0)"), rendered)
+          assert(rendered.contains("UINT64_C(9223372036854775808)"), rendered)
+      }
+    }
+  }
+
   test("top-level captured lambda stays a cached closure value in C") {
     TestUtils.checkPackageMap("""
 def choose(eq):
@@ -951,6 +982,63 @@ main = pick
           !rendered.contains("call_fn2(___bsts_g_Euler_l_P6_l_int__loop")
         )
     }
+  }
+
+  test("C list spills bound expression depth and preserve operand evaluation order") {
+    val size = 300
+    val firstTrace = 12345
+    val lastTrace = 67890
+    val first = s"""trace("list", $firstTrace)"""
+    val last = s"""trace("list", $lastTrace)"""
+    val items = List.tabulate(size) {
+      case 0                          => first
+      case index if index == size - 1 => last
+      case index if index == size / 2 => "*middle"
+      case index                      => s"offset.add($index)"
+    }.mkString(", ")
+    def renderBuild(body: String): String = {
+      val pm = typeCheckPackage(
+        s"""package Test
+           |
+           |def build(offset: Int, middle: List[Int]) -> List[Int]:
+           |  $body
+           |
+           |main = build
+           |""".stripMargin
+      )
+      val rendered = Par.withEC {
+        ClangGen(pm).renderMain(
+          PackageName.parts("Test"),
+          Identifier.Name("main"),
+          Code.Ident("run_main")
+        )
+      }.fold(err => fail(err.toString), _.render(120))
+      extractCFunction(rendered, "_l_build(BValue")
+    }
+
+    def assertTraceOrder(build: String): Unit = {
+      val firstCall = build.indexOf(s"bsts_integer_from_int($firstTrace)")
+      val lastCall = build.indexOf(s"bsts_integer_from_int($lastTrace)")
+      assert(firstCall >= 0 && lastCall > firstCall, "expected traces in list order")
+    }
+
+    val build = renderBuild(s"[$items]")
+    val spills = build.linesIterator.count { line =>
+      line.trim.startsWith("BValue __bsts_l_app__tail")
+    }
+    assert(spills > 1, s"expected multiple application tail temporaries, got $spills")
+    assertTraceOrder(build)
+
+    val (_, maxDepth) = build.foldLeft((0, 0)) {
+      case ((depth, maxDepth), '(') => (depth + 1, math.max(maxDepth, depth + 1))
+      case ((depth, maxDepth), ')') => (depth - 1, maxDepth)
+      case (acc, _)                 => acc
+    }
+    assert(maxDepth <= 40, s"generated C nested parentheses $maxDepth levels deep")
+
+    val nestedItems =
+      (List.fill(34)("offset") ::: "*middle" :: last :: Nil).mkString(", ")
+    assertTraceOrder(renderBuild(s"[$first, *reverse([$nestedItems])]"))
   }
 
   test("check foldl_List and reverse_concat") {

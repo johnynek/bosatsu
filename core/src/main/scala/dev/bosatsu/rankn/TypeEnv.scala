@@ -74,6 +74,34 @@ class TypeEnv[+A] private (
     getTypeAlias(d.packageName, d.name)
   }
 
+  /** `t` with every type alias that has all its arguments expanded, at every
+    * node, so its type constants are all defined types. Typed expressions
+    * keep aliases as written, so code that compares the heads of types must
+    * look through them. Source conversion rejects cyclic aliases, so this
+    * terminates.
+    */
+  def expandAliasesDeep(t: Type): Type =
+    if (typeAliases.isEmpty) t
+    else Type.rewriteDeep(expandAliasHead)(t)
+
+  @annotation.tailrec
+  final def normalizeAliasHead(t: Type): Type = {
+    val head = expandAliasHead(t)
+    if (head == t) t else normalizeAliasHead(head)
+  }
+
+  // `t` itself (the same reference) unless its head is an alias with all its
+  // arguments, which `rewriteDeep` relies on.
+  private def expandAliasHead(t: Type): Type =
+    Type.unapplyAll(t) match {
+      case (tc @ Type.TyConst(_), args) =>
+        getTypeAlias(tc).flatMap(_.expandWith(args)) match {
+          case Some(expanded) => expanded
+          case None           => t
+        }
+      case _ => t
+    }
+
   def getExternalValue(p: PackageName, n: Identifier): Option[Type] =
     values.get((p, n))
 
