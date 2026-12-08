@@ -12,6 +12,7 @@ import dev.bosatsu.tool.{
   PackageBindings
 }
 import dev.bosatsu.library.{
+  DecodedLibrary,
   DecodedLibraryWithDeps,
   Library,
   LibraryIdentity,
@@ -225,6 +226,28 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       fail(s"accepted an invalid runtime scope; expected ${expected.mkString(", ")}")
     ).getMessage
     expected.foreach(s => assert(msg.contains(s), msg))
+  }
+
+  private lazy val mixedInspectionInputs = LibraryInspectionFixtures.generatedFiles.map { file =>
+    val contents =
+      if (file.path.endsWith("mixed-scope-context.json"))
+        MemoryMain.FileContent.Str(new String(file.bytes, java.nio.charset.StandardCharsets.UTF_8))
+      else MemoryMain.FileContent.Bytes(Bytes.copyFromArray(file.bytes))
+    file.path -> contents
+  }
+
+  private def verifiedFixtureGraph(
+      roots: NonEmptyList[LibraryIdentity]
+  ): (VerifiedLibraryGraph[Path], SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]]) = {
+    val fixtureState = state("{}", mixedInspectionInputs)
+    val context = checked(LibraryInspection.readDependencyContext(
+      platform, file("test_workspace/inspect_library/mixed-scope-context.json")
+    ).runA(fixtureState))
+    val graph = checked(VerifiedLibraryGraph.verifyDeclaredRoots(platform, roots, context).runA(fixtureState))
+    val decoded = checked(DecodedLibraryWithDeps
+      .decodeVerifiedGraphWithLibraries[MemoryMain.StateF[Result]](graph)
+      .runA(fixtureState))._2
+    graph -> decoded
   }
 
   test("source-free decode retains per-file membership and adds the builtin Predef implementation once") {
@@ -466,6 +489,196 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       reordered.mixed.get.memberContexts.map { case (name, bindings) => name -> bindings.map(_.owner) },
       checkedMixed.memberContexts.map { case (name, bindings) => name -> bindings.map(_.owner) }
     )
+  }
+
+  test("mixed library composition resolves only authenticated direct providers") {
+    val parentIdentity = Name("parent") -> Version(1, 0, 0)
+    val (verified, decoded) = verifiedFixtureGraph(NonEmptyList.one(parentIdentity))
+    val parent = decoded(parentIdentity)
+    val parentInterface = parent.interfaces.find(_.name == PackageName.parts("Parent")).get
+    val member = PackageName.parts("Demo/ParentClient")
+    val compiled = compilePackage(
+      "package Demo/ParentClient\nfrom Parent import total\nexport result\nresult = total\n",
+      List(parentInterface)
+    )
+    val requirement = PackageSignatures.MemberRequirements(
+      member,
+      List(PackageSignatures.RequirementBinding(
+        PackageBindings.Scope.Member(member),
+        parentInterface.name,
+        PackageBindings.Scope.Library(parentIdentity)
+      )),
+      List(PackageSignatures.interfaceDigest(parentInterface).get)
+    )
+    val bundle = proto.Packages(
+      List(ProtoConverter.packageToProto(compiled).get),
+      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(List(requirement)).get)
+    )
+    val pathText: Path => String = path => platform.pathToString(path)
+    val publicIndex = LibraryInspection.publicIndex(
+      verified, decoded, verified.identities, pathText
+    ).fold(error => fail(error), identity)
+    val signature = LibraryInspection.signatureProjection(parent).get
+    val libraryScope = PackageBindings.Scope.Library(parentIdentity)
+    val imports = List(Json.JObject(List(
+      "identity" -> libraryIdentityJson(parentIdentity),
+      "signature_path" -> Json.JString("parent.sig"),
+      "exposures_path" -> Json.JString("parent.index.json")
+    )))
+    val scopeMap = scopeMapJson(
+      List(member.asString),
+      List(dependencyJson(PackageBindings.Scope.Member(member), "Parent", libraryScope)),
+      imports,
+      List(bindingJson(PackageBindings.Scope.Member(member), "Parent", libraryScope, "parent.sig"))
+    )
+    val fixtureFiles = mixedInspectionInputs ::: List(
+      "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+      "client.pkg" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(bundle)),
+      "client.scope.json" -> MemoryMain.FileContent.Str(scopeMap),
+      "parent.sig" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(signature)),
+      "parent.index.json" -> MemoryMain.FileContent.Str(publicIndex.toJson.render)
+    )
+    val runtime = checked(load(
+      mixedRuntimeJson(
+        List("client.pkg"),
+        List(mixedAssociation("client.pkg", "client.scope.json", List("parent.sig"))),
+        "test_workspace/inspect_library/mixed-scope-context.json"
+      ),
+      fixtureFiles*
+    ))
+
+    Par.withEC {
+      import MixedCompilationSource.compilationSource
+      val namespace = CompilationSource.namespace(runtime.mixed.get)
+      val sharedApi = PackageName.parts("Shared/Api")
+      val sharedV1 = Name("shared") -> Version(1, 0, 0)
+      val sharedV2 = Name("shared") -> Version(2, 0, 0)
+      val helper = Name("helper") -> Version(1, 0, 0)
+      assertEquals(namespace.depFor(MixedScopeKey.Library(parentIdentity), sharedApi),
+        MixedScopeKey.Library(sharedV1))
+      assertEquals(namespace.depFor(MixedScopeKey.Library(helper), sharedApi),
+        MixedScopeKey.Library(sharedV2))
+    }
+  }
+
+  test("scoped bundle order follows recorded owners rather than matching import names") {
+    val commonIdentity = Name("common") -> Version(1, 0, 0)
+    val (verified, decoded) = verifiedFixtureGraph(NonEmptyList.one(commonIdentity))
+    val commonLibrary = decoded(commonIdentity)
+    val commonInterface = commonLibrary.interfaces.find(
+      _.name == PackageName.parts("Common/Util")
+    ).get
+    val aName = PackageName.parts("Demo/A")
+    val commonName = PackageName.parts("Common/Util")
+    val aPack = compilePackage(
+      "package Demo/A\nfrom Common/Util import common_value\n" +
+        "export result\nresult = common_value\n",
+      List(commonInterface)
+    )
+    val aInterface = Package.interfaceOf(aPack)
+    val localCommonPack = compilePackage(
+      "package Common/Util\nfrom Demo/A import result\n" +
+        "export common_value, Box()\nstruct Box(value: Int)\n" +
+        "common_value = 40\nprivate_value = result\n",
+      List(aInterface)
+    )
+    val localCommonInterface = Package.interfaceOf(localCommonPack)
+    assertEquals(
+      PackageSignatures.interfaceDigest(localCommonInterface),
+      PackageSignatures.interfaceDigest(commonInterface)
+    )
+
+    def scopedBundle(
+        pack: Package.Compiled,
+        member: PackageName,
+        required: PackageName,
+        owner: PackageBindings.Scope,
+        digest: PackageSignatures.InterfaceDigest
+    ): MemoryMain.FileContent = MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+      List(ProtoConverter.packageToProto(pack).get),
+      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(List(
+        PackageSignatures.MemberRequirements(
+          member,
+          List(PackageSignatures.RequirementBinding(
+            PackageBindings.Scope.Member(member), required, owner
+          )),
+          List(digest)
+        )
+      )).get)
+    )))
+
+    val localOwner = PackageBindings.Scope.Local(commonName)
+    val libraryOwner = PackageBindings.Scope.Library(commonIdentity)
+    val aRequirement = PackageSignatures.interfaceDigest(commonInterface).get
+    val commonRequirement = PackageSignatures.interfaceDigest(aInterface).get
+    val aSig = ProtoConverter.interfacesToProto(List(aInterface)).get
+    val localCommonSig = ProtoConverter.interfacesToProto(List(localCommonInterface)).get
+    val commonSig = LibraryInspection.signatureProjection(commonLibrary).get
+    val publicIndex = LibraryInspection.publicIndex(
+      verified, decoded, List(commonIdentity), path => platform.pathToString(path)
+    ).fold(error => fail(error), identity)
+    val imported = Json.JObject(List(
+      "identity" -> libraryIdentityJson(commonIdentity),
+      "signature_path" -> Json.JString("common.sig"),
+      "exposures_path" -> Json.JString("common.index.json")
+    ))
+    val aBase = PackageBindings.Scope.Member(aName)
+    val commonBase = PackageBindings.Scope.Member(commonName)
+
+    def runtime(cycle: Boolean, reverse: Boolean): Result[LocalRuntime[Path]] = {
+      val aOwner = if (cycle) localOwner else libraryOwner
+      val aImports = if (cycle) Nil else List(imported)
+      val aInterfacePath = if (cycle) "local-common.sig" else "common.sig"
+      val aScope = scopeMapJson(
+        List(aName.asString),
+        List(dependencyJson(aBase, commonName.asString, aOwner)),
+        aImports,
+        List(bindingJson(aBase, commonName.asString, aOwner, aInterfacePath))
+      )
+      val localCommonScope = scopeMapJson(
+        List(commonName.asString),
+        List(dependencyJson(commonBase, aName.asString, PackageBindings.Scope.Local(aName))),
+        Nil,
+        List(bindingJson(commonBase, aName.asString, PackageBindings.Scope.Local(aName), "a.sig"))
+      )
+      val files: List[(String, MemoryMain.FileContent)] = mixedInspectionInputs ::: List(
+        "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain),
+        "a.pkg" -> scopedBundle(aPack, aName, commonName, aOwner, aRequirement),
+        "local-common.pkg" -> scopedBundle(
+          localCommonPack, commonName, aName, PackageBindings.Scope.Local(aName), commonRequirement
+        ),
+        "a.scope.json" -> MemoryMain.FileContent.Str(aScope),
+        "local-common.scope.json" -> MemoryMain.FileContent.Str(localCommonScope),
+        "a.sig" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(aSig)),
+        "local-common.sig" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(localCommonSig)),
+        "common.sig" -> MemoryMain.FileContent.Bytes(Bytes.fromMessage(commonSig)),
+        "common.index.json" -> MemoryMain.FileContent.Str(publicIndex.toJson.render)
+      )
+      val packages = if (reverse) List("local-common.pkg", "a.pkg") else List("a.pkg", "local-common.pkg")
+      val associations = List(
+        mixedAssociation("a.pkg", "a.scope.json", List(aInterfacePath)),
+        mixedAssociation("local-common.pkg", "local-common.scope.json", List("a.sig"))
+      )
+      load(mixedRuntimeJson(
+        packages,
+        if (reverse) associations.reverse else associations,
+        "test_workspace/inspect_library/mixed-scope-context.json"
+      ), files*)
+    }
+
+    List(false, true).foreach { reverse =>
+      val loaded = checked(runtime(cycle = false, reverse = reverse))
+      Par.withEC {
+        import MixedCompilationSource.compilationSource
+        val namespace = CompilationSource.namespace(loaded.mixed.get)
+        assertEquals(namespace.depFor(MixedScopeKey.LooseMember(aName), commonName),
+          MixedScopeKey.Library(commonIdentity))
+        assertEquals(namespace.depFor(MixedScopeKey.LooseMember(commonName), aName),
+          MixedScopeKey.LooseMember(aName))
+      }
+      rejects(runtime(cycle = true, reverse = reverse),
+        "circular local implementation dependencies", "a.pkg", "local-common.pkg")
+    }
   }
 
   test("members in one mixed bundle retain incompatible same-named library releases") {

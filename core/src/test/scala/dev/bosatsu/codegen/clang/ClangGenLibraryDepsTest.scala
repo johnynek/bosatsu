@@ -225,6 +225,36 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     }
   }
 
+  test("mixed composition canonicalizes embedded library Predef") {
+    val name = Name("embedded")
+    val version = Version(1, 0, 0)
+    val packageName = PackageName.parts("Demo/Library")
+    val pm = typeCheck(
+      "package Demo/Library\nfrom Bosatsu/Predef import add\nexport answer\nanswer = add(1, 2)\n",
+      List(Package.interfaceOf(PackageMap.predefCompiled))
+    )
+    val pack = pm.toMap(packageName)
+    val library = DecodedLibrary[Algo.Blake3](
+      name, version, HashValue[Algo.Blake3]("0" * 64),
+      proto.Library(name = name.name),
+      List(Package.interfaceOf(pack)),
+      PackageMap.fromIterable(List(PackageMap.predefCompiled, pack))
+    )
+    val mixed = LocalRuntime.CheckedMixed[Unit](
+      SortedMap.empty, SortedMap.empty, SortedMap.empty, None,
+      SortedMap((name -> version) -> library)(using libraryIdentityOrdering),
+      SortedMap.empty,
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedSet.empty[Unit](using Ordering.Unit)
+    )
+    Par.withEC {
+      import MixedCompilationSource.compilationSource
+      val ns = CompilationSource.namespace(mixed)
+      assertEquals(ns.externals.valuesIterator.count(_.contains(PackageName.PredefName)), 1)
+    }
+  }
+
   test("mixed compilation dispatches roots and preserves each loose member's library scope") {
     type Library = DecodedLibraryWithDeps[Algo.Blake3]
     val predef = Package.interfaceOf(PackageMap.predefCompiled)

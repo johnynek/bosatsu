@@ -355,20 +355,23 @@ private[bosatsu] object LocalRuntime {
     }
 
     val dependencies = bundles.iterator.map { bundle =>
-      val packageDependencies = bundle.wireBundle.packages.iterator.flatMap { wire =>
-        val member = PackageName.parse(ProtoConverter.pname(wire)).get
-        wireImportNames(wire, member).flatMap(bundleByMember.get)
-          .filterNot(path => Order[P].eqv(path, bundle.path))
-      }
-      val recordedDependencies = bundle.scopedRequirements.toList.flatten.iterator.flatMap(_.bindings)
-        .flatMap { binding =>
-          binding.owner.scope match {
-            case Scope.Local(name) => bundleByMember.get(name)
-            case Scope.Member(name) => bundleByMember.get(name)
-            case _ => None
+      val localDependencies = bundle.scopedRequirements match {
+        case None =>
+          bundle.wireBundle.packages.iterator.flatMap { wire =>
+            val member = PackageName.parse(ProtoConverter.pname(wire)).get
+            wireImportNames(wire, member).flatMap(bundleByMember.get)
           }
-        }.filterNot(path => Order[P].eqv(path, bundle.path))
-      bundle.path -> SortedSet.from(packageDependencies ++ recordedDependencies).toList
+        case Some(_) =>
+          checkedMaps(bundle.path).bindings.valuesIterator.flatMap { binding =>
+            binding.owner.scope match {
+              case Scope.Local(name) => bundleByMember.get(name)
+              case Scope.Member(name) => bundleByMember.get(name)
+              case Scope.Library(_) | Scope.Predef => None
+            }
+          }
+      }
+      bundle.path -> SortedSet.from(localDependencies
+        .filterNot(path => Order[P].eqv(path, bundle.path))).toList
     }.toMap
     val sortedBundles = Toposort.sort(bundles.map(_.path))(path => dependencies.getOrElse(path, Nil))
     val order = sortedBundles.toSuccess.getOrElse {

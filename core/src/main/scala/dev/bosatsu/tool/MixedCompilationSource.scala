@@ -95,28 +95,14 @@ private[bosatsu] object MixedCompilationSource {
       LooseMember(packageName) -> packageMap
     }
     val libraries = mixed.decodedLibraries.iterator.map { case (identity, library) =>
-      LibraryKey(identity) -> library.implementations
+      val implementations: PackageMap.Typed[Any] = PackageMap.fromIterable(
+        library.implementations.toMap.valuesIterator.filterNot(_.name.isPredef).toList
+      )
+      LibraryKey(identity) -> implementations
     }
     val predef: PackageMap.Typed[Any] =
       PackageMap.fromIterable(List(PackageMap.predefCompiled))
     SortedMap.from(loose ++ libraries ++ Iterator.single(PredefKey -> predef))
-  }
-
-  private def libraryDependencies[P](
-      mixed: LocalRuntime.CheckedMixed[P],
-      identity: LibraryIdentity
-  ): Set[LibraryIdentity] = {
-    val graph = mixed.graph.getOrElse(throw CliException.Basic(
-      show"missing authenticated library graph for ${identity._1.name} ${identity._2.render}"
-    ))
-    val seen = scala.collection.mutable.Set(identity)
-    val pending = scala.collection.mutable.ArrayDeque(identity)
-    while (pending.nonEmpty) {
-      graph.dependencyEdges(pending.removeHead()).foreach { edge =>
-        if (seen.add(edge.targetIdentity)) pending.append(edge.targetIdentity)
-      }
-    }
-    seen.toSet - identity
   }
 
   private def libraryProvider[P](
@@ -134,7 +120,13 @@ private[bosatsu] object MixedCompilationSource {
       )
       if (library.implementations.toMap.contains(packageName)) LibraryKey(source)
       else {
-        val candidates = libraryDependencies(mixed, source).iterator.filter { identity =>
+        val graph = mixed.graph.getOrElse(throw CliException.Basic(
+          show"missing authenticated library graph for ${source._1.name} ${source._2.render}"
+        ))
+        val directDependencies = graph.dependencyEdges(source).iterator
+          .map(_.targetIdentity)
+          .toList.distinct.sorted(using libraryIdentityOrdering)
+        val candidates = directDependencies.iterator.filter { identity =>
           mixed.decodedLibraries.get(identity).exists { dependency =>
             dependency.publicPackageNames.contains(packageName) &&
               dependency.implementations.toMap.contains(packageName)

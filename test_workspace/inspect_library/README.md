@@ -75,6 +75,15 @@ assigned the same C name. `native-provider-pins.json` pins the exact provider C
 bytes; the harness verifies each pin before creating the runtime manifest and
 uses the generated `native_api.h` to compile each provider.
 
+`mixed-scope-context.json` pins a nested private graph: `parent` directly
+selects `shared` 1.0.0 and `helper`, while `helper` privately selects
+`shared` 2.0.0. Both implementations import `Shared/Api`, so the graph checks
+that each library keeps the provider selected by its own authenticated direct
+edges. `embedded-v1.0.0.bosatsu_lib` includes an embedded Predef implementation
+and checks that mixed composition still uses the compiler's single Predef.
+The fixture builder also writes `helper-v1.0.0.bosatsu_lib`,
+`parent-v1.0.0.bosatsu_lib`, and the mixed context pin file.
+
 Regenerate the serialized artifacts and both pin files from the typed fixture
 builder with:
 
