@@ -3,6 +3,7 @@ package dev.bosatsu.codegen.clang
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
+import dev.bosatsu.graph.Dag
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.library.{
   DecodedLibrary,
@@ -11,11 +12,12 @@ import dev.bosatsu.library.{
   Version,
   libraryIdentityOrdering
 }
-import dev.bosatsu.codegen.CompilationSource
+import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.{
   CompileOptions,
   Identifier,
+  Lit,
   LocationMap,
   Matchless,
   Package,
@@ -25,7 +27,10 @@ import dev.bosatsu.{
   Parallelism,
   Parser,
   Predef,
-  ProtoConverter
+  ProtoConverter,
+  RecursionKind,
+  Region,
+  TypedExpr
 }
 import dev.bosatsu.tool.{
   CliException,
@@ -436,6 +441,206 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       intercept[CliException.Basic] {
         CompilationSource.namespace(missingLibrary)
       }
+    }
+  }
+
+  test("mixed tree shaking uses typed globals for deep scoped reachability") {
+    val predef = Package.interfaceOf(PackageMap.predefCompiled)
+    val api = PackageName.parts("Shared", "Api")
+    val firstVersion = Version(1, 0, 0)
+    val secondVersion = Version(2, 0, 0)
+
+    def library(version: Version, value: Int): DecodedLibrary[Algo.Blake3] = {
+      val compiled = typeCheck(
+        s"package Shared/Api\nexport pick\npick = $value\n",
+        List(predef)
+      ).toMap(api)
+      val iface = Package.interfaceOf(compiled)
+      val protoLibrary = proto.Library(
+        name = "shared",
+        descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
+        exportedIfaces = List(ProtoConverter.interfaceToProto(iface).get),
+        internalPackages = List(ProtoConverter.packageToProto(compiled).get)
+      )
+      val bytes = protoLibrary.toByteArray
+      DecodedLibrary[Algo.Blake3](
+        Name("shared"),
+        version,
+        Algo.hashBytes[Algo.Blake3](bytes),
+        proto.Library.parseFrom(bytes),
+        List(iface),
+        PackageMap.fromIterable(List(compiled))
+      )
+    }
+
+    val first = library(firstVersion, 10)
+    val second = library(secondVersion, 20)
+    val firstIdentity = Name("shared") -> firstVersion
+    val secondIdentity = Name("shared") -> secondVersion
+    val firstIface = first.interfaces.find(_.name == api).get
+    val secondIface = second.interfaces.find(_.name == api).get
+    val selectedMember = PackageName.parts("Deep", "Main")
+    val otherMember = PackageName.parts("Other", "Main")
+    val result = Identifier.Name("result")
+    val source = (packageName: PackageName) =>
+      s"package ${packageName.parts.toList.mkString("/")}\nfrom Shared/Api import pick\n" +
+        "export result\nresult = add(pick, 1)\n"
+    val selectedBase = typeCheck(
+      source(selectedMember),
+      List(predef, firstIface)
+    ).toMap(selectedMember)
+    val otherPack = typeCheck(source(otherMember), List(predef, secondIface)).toMap(otherMember)
+    val zero: TypedExpr[Region] =
+      TypedExpr.Literal(Lit.fromInt(0), Type.IntType, Region.empty)
+    val selectedExpr = selectedBase.lets.find(_._1 == result).get._3
+    val deep = (0 until 20000).foldLeft(selectedExpr) { (in, index) =>
+      TypedExpr.Let(
+        Identifier.synthetic(s"deep_$index"),
+        zero,
+        in,
+        RecursionKind.NonRecursive,
+        Region.empty
+      )
+    }
+    val selectedPack = selectedBase.mapProgram { case (program, imports) =>
+      (program.copy(lets = List((result, RecursionKind.NonRecursive, deep))), imports)
+    }
+    val roots = Set(selectedMember -> (result: Identifier))
+    assertEquals(
+      PackageMap.treeShake(PackageMap.fromIterable(List(selectedPack)), roots)
+        .toMap(selectedMember).lets.map(_._1),
+      List(result)
+    )
+
+    val firstKey = MixedScopeKey.Library(firstIdentity)
+    val secondKey = MixedScopeKey.Library(secondIdentity)
+    val selectedKey = MixedScopeKey.LooseMember(selectedMember)
+    val otherKey = MixedScopeKey.LooseMember(otherMember)
+    val predefKey = MixedScopeKey.Predef
+
+    def binding(member: PackageName, owner: PackageBindings.Scope) =
+      PackageBindings.CheckedBinding[Unit](
+        PackageBindings.BindingKey(PackageBindings.Scope.Member(member), api),
+        PackageBindings.PackageOwner(owner, api),
+        None,
+        Vector(PackageBindings.Scope.Member(member), owner)
+      )
+
+    val mixed = LocalRuntime.CheckedMixed[Unit](
+      SortedMap(selectedMember -> selectedPack, otherMember -> otherPack),
+      SortedMap(
+        selectedMember -> List(binding(selectedMember, PackageBindings.Scope.Library(firstIdentity))),
+        otherMember -> List(binding(otherMember, PackageBindings.Scope.Library(secondIdentity)))
+      ),
+      SortedMap.empty,
+      None,
+      SortedMap(
+        firstIdentity -> first,
+        secondIdentity -> second
+      )(using libraryIdentityOrdering),
+      SortedMap.empty,
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedSet.empty[Unit](using Ordering.Unit)
+    )
+
+    Par.withEC {
+      import MixedCompilationSource.compilationSource
+      val namespace = CompilationSource.namespace(mixed)
+      type Ref = (MixedScopeKey, PackageName, Identifier)
+      given Ordering[Ref] = Ordering.Tuple3(using
+        MixedScopeKey.ordering,
+        summon[Ordering[PackageName]],
+        summon[Ordering[Identifier]]
+      )
+      val typedPackages: Map[MixedScopeKey, Map[PackageName, Package.Typed[Any]]] = Map(
+        selectedKey -> Map(selectedMember -> selectedPack),
+        otherKey -> Map(otherMember -> otherPack),
+        firstKey -> Map(api -> first.implementations.toMap(api)),
+        secondKey -> Map(api -> second.implementations.toMap(api)),
+        predefKey -> Map(PackageName.PredefName -> PackageMap.predefCompiled)
+      )
+      val ownerByRef = Map(
+        (selectedKey, selectedMember) -> selectedKey,
+        (selectedKey, api) -> firstKey,
+        (selectedKey, PackageName.PredefName) -> predefKey,
+        (otherKey, otherMember) -> otherKey,
+        (otherKey, api) -> secondKey,
+        (otherKey, PackageName.PredefName) -> predefKey,
+        (firstKey, api) -> firstKey,
+        (firstKey, PackageName.PredefName) -> predefKey,
+        (secondKey, api) -> secondKey,
+        (secondKey, PackageName.PredefName) -> predefKey,
+        (predefKey, PackageName.PredefName) -> predefKey
+      )
+      val rootOwner = Map(selectedMember -> selectedKey, otherMember -> otherKey)
+      val typedBindings: Set[Ref] = typedPackages.iterator.flatMap { case (scope, packages) =>
+        packages.iterator.flatMap { case (packageName, pack) =>
+          pack.lets.iterator.map { case (name, _, _) =>
+            (scope, packageName, name: Identifier)
+          }
+        }
+      }.toSet
+
+      def oracle(roots: Set[(PackageName, Identifier)]): Set[Ref] = {
+        def dependencies(ref: Ref): List[Ref] = ref match {
+          case (scope, packageName, bindable: Identifier.Bindable) =>
+            typedPackages.get(scope).flatMap(_.get(packageName))
+              .flatMap(_.program._1.getLet(bindable)).toList
+              .flatMap(_._2.globals)
+              .map { case (dependency, name) =>
+                val owner = ownerByRef.getOrElse(
+                  (scope, dependency),
+                  fail(s"missing oracle owner for $scope -> $dependency")
+                )
+                (owner, dependency, name)
+              }
+          case _ => Nil
+        }
+        val scopedRoots = roots.toList.map { case (packageName, name) =>
+          (rootOwner(packageName), packageName, name)
+        }
+        Dag.transitiveSet(scopedRoots)(dependencies)
+      }
+
+      def retained(
+          namespace: CompilationNamespace[MixedScopeKey]
+      ): Set[Ref] =
+        namespace.compiledWithMatchlessOptions(
+          Matchless.LocalPassOptions.None,
+          enableGlobalInlining = false
+        ).iterator.flatMap { case (scope, packages) =>
+          packages.iterator.flatMap { case (packageName, lets) =>
+            lets.iterator.map { case (name, _) => (scope, packageName, name: Identifier) }
+          }
+        }.toSet
+
+      val rootCases = List(
+        Set.empty[(PackageName, Identifier)],
+        Set(selectedMember -> (result: Identifier)),
+        Set(otherMember -> (result: Identifier)),
+        Set(selectedMember -> (result: Identifier), otherMember -> (result: Identifier))
+      )
+      rootCases.foreach { selectedRoots =>
+        val shaken = namespace.treeShake(selectedRoots)
+        assertEquals(retained(shaken), oracle(selectedRoots).intersect(typedBindings))
+      }
+
+      val shaken = namespace.treeShake(roots)
+      val compiled = shaken.compiledWithMatchlessOptions(
+        Matchless.LocalPassOptions.None,
+        enableGlobalInlining = false
+      )
+      assert(compiled(selectedKey)(selectedMember).exists(_._1 == result))
+      assert(compiled(firstKey)(api).exists(_._1 == Identifier.Name("pick")))
+      assert(!compiled(secondKey)(api).exists(_._1 == Identifier.Name("pick")))
+      assert(
+        shaken.externals(predefKey)(PackageName.PredefName)
+          .exists(_._1 == Identifier.Name("add"))
+      )
+      assert(
+        oracle(roots).contains((predefKey, PackageName.PredefName, Identifier.Name("add")))
+      )
     }
   }
 
