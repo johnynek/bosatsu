@@ -790,6 +790,21 @@ int bsts_string_cmp(BValue left, BValue right) {
   return (llen < rlen) ? -1 : ((llen > rlen) ? 1 : 0);
 }
 
+// Sizes for the block loop in bsts_utf8_is_valid, which explains them.
+enum {
+  // bytes per block, the bytes bsts_utf8_ascii32 checks at once
+  BSTS_UTF8_BLOCK = 32,
+  // bytes both runs over a block step: one more than the most continuation
+  // bytes in a row that valid UTF-8 has
+  BSTS_UTF8_RUN_OVERLAP = 4,
+  // bytes each run steps: (32 + 4) / 2 = 18. Equal lengths let one loop step
+  // both runs together.
+  BSTS_UTF8_RUN_LEN = (BSTS_UTF8_BLOCK + BSTS_UTF8_RUN_OVERLAP) / 2,
+  // where the second run starts, so it ends at the block's last byte:
+  // 32 - 18 = 14
+  BSTS_UTF8_SECOND_RUN_START = BSTS_UTF8_BLOCK - BSTS_UTF8_RUN_LEN
+};
+
 // Whether the 32 bytes at p are all ASCII. memcpy loads the words, so p needs
 // no alignment.
 static inline _Bool bsts_utf8_ascii32(const unsigned char* p) {
@@ -805,34 +820,58 @@ _Bool bsts_utf8_is_valid(const char* bytes, size_t len) {
   const unsigned char* p = (const unsigned char*)bytes;
   uint32_t state = BSTS_UTF8_DFA_ACCEPT;
   size_t i = 0;
-  // Each step waits for the one before it, so we split a 32-byte block in two
-  // runs the CPU can overlap: `first` from `state` over bytes 0..17, and
-  // `second` from SYNC over bytes 14..31. If `first` ends without an error,
-  // bytes 0..17 hold no error, and so no 4 continuation bytes in a row: one of
-  // bytes 14..17 starts a code point, and every code point before it ends by
-  // byte 16, inside `first`. `second` skips the continuation bytes before that
-  // code point and from it on steps as a single run would, so it ends in the
-  // state a single run over the block ends in, or in an error if that run
-  // reaches one at or after that code point. An error before it is in `first`.
-  // Errors persist, so each run needs one check per block. An error in
-  // `second` would also persist into `state`; checking it here stops early.
-  while (len - i >= 32) {
+  while (len - i >= BSTS_UTF8_BLOCK) {
     if ((state & 31) == BSTS_UTF8_DFA_ACCEPT && bsts_utf8_ascii32(p + i)) {
       // ASCII bytes step ACCEPT to ACCEPT
-      i += 32;
+      i += BSTS_UTF8_BLOCK;
       continue;
     }
+    // Each step needs the state from the step before, so one run over the
+    // block would be a chain of 32 steps, each waiting on the last. We split
+    // the block into two runs of 18 steps that don't depend on each other,
+    // so the CPU can execute them at the same time:
+    //
+    //   byte:    0 ........ 13 | 14 15 16 17 | 18 ........ 31
+    //   first:   from `state` ---------------|
+    //   second:                |--------------------- from SYNC
+    //
+    // `second` can't start from the real state at byte 14: only `first`
+    // computes that, and waiting for it would rebuild the chain. It starts in
+    // SYNC, which skips continuation bytes and then steps as ACCEPT does. So
+    // `second` skips the tail of any code point that began before byte 14,
+    // and starts checking at the first byte from 14 on that begins a code
+    // point. That is sound only if `first` checks every byte `second` skips,
+    // so the runs overlap on bytes 14..17:
+    //
+    // - Valid UTF-8 has at most 3 continuation bytes in a row. If `first`
+    //   reaches byte 17 with no error, one of bytes 14..17 begins a code
+    //   point, so `second` stops skipping at a byte `first` checked.
+    // - A byte that begins a code point is valid only in ACCEPT, and `first`
+    //   checked this one, so the real state before it is ACCEPT, which is how
+    //   `second` steps it. From there `second` makes the same steps as one
+    //   run over the block would, so it ends in the real state, or in an
+    //   error if the block has one at or after that byte. An error before
+    //   that byte is in `first`.
+    //
+    // An overlap of 3 bytes would miss an error. Take F0 90 80 80 at bytes
+    // 13..16, then a stray continuation byte 80 at 17. With `first` over
+    // bytes 0..16 and `second` from 14, `first` sees a whole code point,
+    // and `second` skips bytes 14..17 as continuation bytes.
     uint32_t first = state;
     uint32_t second = BSTS_UTF8_DFA_SYNC;
-    for (int k = 0; k < 18; k++) {
+    for (int k = 0; k < BSTS_UTF8_RUN_LEN; k++) {
+      // byte k of the block, then byte 14 + k
       first = bsts_utf8_dfa_step(first, p[i + k]);
-      second = bsts_utf8_dfa_step(second, p[i + 14 + k]);
+      second = bsts_utf8_dfa_step(second, p[i + BSTS_UTF8_SECOND_RUN_START + k]);
     }
+    // Errors persist, so a run that hit one ends in one, and one check per
+    // run suffices. An error in `second` would also carry into `state` and
+    // fail the check at the end; checking it here only stops early.
     if (bsts_utf8_dfa_is_error(first) || bsts_utf8_dfa_is_error(second)) {
       return 0;
     }
     state = second;
-    i += 32;
+    i += BSTS_UTF8_BLOCK;
   }
   for (; i < len; i++) {
     state = bsts_utf8_dfa_step(state, p[i]);
