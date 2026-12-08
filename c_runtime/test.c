@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 #include <math.h>
 #include <uv.h>
 #if !defined(_WIN32)
@@ -4793,6 +4794,311 @@ static void test_utf8_is_valid_prefix(void) {
   }
 }
 
+// Whether in[0..k) is a prefix of one well-formed code point, by Table 3-7.
+// Sets *whole when it is the whole code point.
+static _Bool t37_code_point_prefix(const unsigned char* in, size_t k, _Bool* whole) {
+  int state = T37_ACCEPT;
+  for (size_t j = 0; j < k; j++) {
+    // back in ACCEPT before byte j: a code point ended, and byte j is past it
+    if (j > 0 && state == T37_ACCEPT) return 0;
+    state = t37_step(state, in[j]);
+    if (state == T37_ERROR) return 0;
+  }
+  *whole = (state == T37_ACCEPT);
+  return 1;
+}
+
+// U+FFFD substitution of maximal subparts, from Unicode's definition and the
+// Table 3-7 automaton rather than the shift-DFA: at each offset take the
+// longest prefix of a well-formed code point (at most 4 bytes). Copy it when
+// it is a whole code point, else write U+FFFD for it, or for one byte when it
+// is empty. Returns the output length; out needs 3 * len bytes.
+static size_t t37_lossy(const unsigned char* in, size_t len, unsigned char* out) {
+  size_t out_len = 0;
+  size_t i = 0;
+  while (i < len) {
+    size_t k = (len - i < 4) ? len - i : 4;
+    _Bool whole = 0;
+    while (k > 0 && !t37_code_point_prefix(in + i, k, &whole)) k--;
+    if (k > 0 && whole) {
+      memcpy(out + out_len, in + i, k);
+      out_len += k;
+      i += k;
+    }
+    else {
+      memcpy(out + out_len, "\xef\xbf\xbd", 3);
+      out_len += 3;
+      i += (k > 0) ? k : 1;
+    }
+  }
+  return out_len;
+}
+
+static void assert_utf8_lossy_matches_t37(const unsigned char* in, size_t len, const char* message) {
+  unsigned char expected[3 * 512];
+  size_t expected_len = t37_lossy(in, len, expected);
+  BValue got = bsts_string_from_utf8_lossy(len, (const char*)in);
+  BSTS_String_View view = bsts_string_view_ref(&got);
+  if (view.len != expected_len || memcmp(view.bytes, expected, expected_len) != 0) {
+    printf("input len %zu: got %zu bytes, expected %zu\n", len, view.len, expected_len);
+    assert(0, message);
+  }
+  // a lossy String must hold to the invariant every String does
+  assert(bsts_utf8_is_valid(view.bytes, view.len), "utf8 lossy: the result should be valid UTF-8");
+  if (t37_valid(in, len)) {
+    assert(view.len == len && memcmp(view.bytes, in, len) == 0, "utf8 lossy: valid input should come back unchanged");
+  }
+}
+
+#define FFFD "\xef\xbf\xbd"
+#define UTF8_LOSSY_CASE(in, out) {in, sizeof(in) - 1, out, sizeof(out) - 1}
+
+typedef struct {
+  const char* in;
+  size_t in_len;
+  const char* out;
+  size_t out_len;
+} Utf8LossyCase;
+
+static const Utf8LossyCase utf8_lossy_cases[] = {
+  // The examples in Unicode chapter 3.9, Tables 3-8 to 3-12
+  UTF8_LOSSY_CASE("\x61\xf1\x80\x80\xe1\x80\xc2\x62\x80\x63\x80\xbf\x64",
+      "a" FFFD FFFD FFFD "b" FFFD "c" FFFD FFFD "d"),
+  UTF8_LOSSY_CASE("\xc0\xaf\xe0\x80\xbf\xf0\x81\x82\x41",
+      FFFD FFFD FFFD FFFD FFFD FFFD FFFD FFFD "A"),
+  UTF8_LOSSY_CASE("\xed\xa0\x80\xed\xbf\xbf\xed\xaf\x41",
+      FFFD FFFD FFFD FFFD FFFD FFFD FFFD FFFD "A"),
+  UTF8_LOSSY_CASE("\xf4\x91\x92\x93\xff\x41\x80\xbf\x42",
+      FFFD FFFD FFFD FFFD FFFD "A" FFFD FFFD "B"),
+  UTF8_LOSSY_CASE("\xe1\x80\xe2\xf0\x91\x92\xf1\xbf\x41",
+      FFFD FFFD FFFD FFFD "A"),
+  UTF8_LOSSY_CASE("", ""),
+  UTF8_LOSSY_CASE("\xff", FFFD),
+  // cut off at the end
+  UTF8_LOSSY_CASE("\x61\x62\xf0\x9f\x99", "ab" FFFD),
+  // one code point of each width
+  UTF8_LOSSY_CASE("\x61\xc3\xa9\xe4\xb8\xad\xf0\x9f\x99\x82", "a\xc3\xa9\xe4\xb8\xad\xf0\x9f\x99\x82"),
+  // longer than the 16 bytes a String holds inline, before and after
+  UTF8_LOSSY_CASE("0123456789abcdef0123\xff", "0123456789abcdef0123" FFFD),
+  UTF8_LOSSY_CASE("\xff\xfe\xfd\xfc\xfb\xfa", FFFD FFFD FFFD FFFD FFFD FFFD),
+};
+
+static void test_utf8_lossy(void) {
+  size_t case_count = sizeof(utf8_lossy_cases) / sizeof(utf8_lossy_cases[0]);
+  for (size_t c = 0; c < case_count; c++) {
+    const Utf8LossyCase* lc = &utf8_lossy_cases[c];
+    BValue got = bsts_string_from_utf8_lossy(lc->in_len, lc->in);
+    assert_string_bytes(got, lc->out, lc->out_len, "utf8 lossy: Unicode's examples and edge cases");
+    assert_utf8_lossy_matches_t37((const unsigned char*)lc->in, lc->in_len, "utf8 lossy case: should match Table 3-7");
+  }
+
+  // Every string of up to 5 bytes drawn from one byte of each class in
+  // bosatsu_utf8_internal.h. Bytes in a class step the DFA alike, so these
+  // take every path through the decoder, with each maximal subpart (at most 3
+  // bytes) followed by each way the next code point can start.
+  static const unsigned char class_bytes[] = {
+      0x41, 0x80, 0x90, 0xa0, 0xc0, 0xc2, 0xe0, 0xe1, 0xed, 0xf0, 0xf1, 0xf4};
+  size_t class_count = sizeof(class_bytes);
+  unsigned char buf[512];
+  size_t digits[5];
+  for (size_t len = 0; len <= 5; len++) {
+    memset(digits, 0, sizeof(digits));
+    while (1) {
+      for (size_t i = 0; i < len; i++) buf[i] = class_bytes[digits[i]];
+      assert_utf8_lossy_matches_t37(buf, len, "utf8 lossy: every short string should match Table 3-7");
+      // the next string, counting in base class_count
+      size_t i = 0;
+      while (i < len && ++digits[i] == class_count) {
+        digits[i] = 0;
+        i++;
+      }
+      if (i == len) break;
+    }
+  }
+
+  // Random cases, mostly valid with a few bytes overwritten. The seed is
+  // fixed so a failure reproduces.
+  for (int iter = 0; iter < 20000; iter++) {
+    size_t len = utf8_random_case(buf);
+    assert_utf8_lossy_matches_t37(buf, len, "utf8 lossy: random case should match Table 3-7");
+  }
+}
+
+#undef UTF8_LOSSY_CASE
+
+// Strings made from bytes the OS hands us. IOError variant 13 is InvalidUtf8.
+static const char os_bytes_env_name[] = "BOSATSU_C_RUNTIME_TEST_ENV_NOT_UTF8";
+static char os_bytes_dir_path[PATH_MAX];
+// a 2-byte code point 600 times, after an optional "a"
+static char os_bytes_long_prefix[1 + 2 * 600 + 1];
+
+static void assert_prog_error_context(
+    BSTS_Prog_Test_Result result,
+    unsigned char variant,
+    const char* expected_context,
+    const char* message) {
+  assert_prog_error_variant(result, variant, message);
+  assert_string_equals(get_enum_index(result.value, 0), expected_context, message);
+}
+
+static BValue os_bytes_get_env_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+      bsts_string_from_utf8_bytes_static(sizeof(os_bytes_env_name) - 1, os_bytes_env_name));
+}
+
+static BValue os_bytes_list_dir_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_list__dir(io_core_path_value(os_bytes_dir_path));
+}
+
+static BValue os_bytes_create_temp_file_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__file(
+      alloc_enum0(0),
+      bsts_string_from_utf8_bytes_static(13, "bosatsu_test_"),
+      bsts_string_from_utf8_bytes_static(4, ".tmp"));
+}
+
+static BValue os_bytes_create_temp_dir_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__dir(
+      alloc_enum0(0),
+      bsts_string_from_utf8_bytes_static(17, "bosatsu_test_dir_"));
+}
+
+static BValue os_bytes_long_prefix_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__dir(
+      alloc_enum1(1, io_core_path_value("/tmp")),
+      io_core_path_value(os_bytes_long_prefix));
+}
+
+// main for argv {"prog", "a F1 80 80 E1 80 C2 b"}: one U+FFFD for each
+// maximal subpart, as in Unicode Table 3-8
+static BValue os_bytes_main_fn(BValue args) {
+  assert_string_equals(get_enum_index(args, 0), "prog", "run_main should pass argv[0] first");
+  static const char replaced_arg[] = "a" FFFD FFFD FFFD "b";
+  assert_string_bytes(
+      get_enum_index(get_enum_index(args, 1), 0),
+      replaced_arg,
+      sizeof(replaced_arg) - 1,
+      "run_main should replace argv bytes that are not UTF-8 with U+FFFD");
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(7));
+}
+
+static void test_os_bytes_not_utf8(void) {
+  // get_env, with the value in its 256-byte stack buffer and on the heap.
+  // 0xff never appears in UTF-8.
+  static const char env_context[] = "get_env(BOSATSU_C_RUNTIME_TEST_ENV_NOT_UTF8): value is not UTF-8";
+  assert_uv_ok(uv_os_setenv(os_bytes_env_name, "a\xff" "b"), "uv_os_setenv for a value that is not UTF-8 failed");
+  assert_prog_error_context(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_get_env_test_fn)),
+      13,
+      env_context,
+      "IO/Core get_env should raise InvalidUtf8 for a value that is not UTF-8");
+  char long_value[301];
+  memset(long_value, 'a', sizeof(long_value) - 2U);
+  long_value[sizeof(long_value) - 2U] = (char)0xff;
+  long_value[sizeof(long_value) - 1U] = '\0';
+  assert_uv_ok(uv_os_setenv(os_bytes_env_name, long_value), "uv_os_setenv for a long value that is not UTF-8 failed");
+  assert_prog_error_context(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_get_env_test_fn)),
+      13,
+      env_context,
+      "IO/Core get_env should raise InvalidUtf8 for a long value that is not UTF-8");
+  (void)uv_os_unsetenv(os_bytes_env_name);
+
+  // list_dir over a directory holding a file whose name is not UTF-8. Some
+  // file systems, such as APFS on macOS, refuse such names with EILSEQ.
+  long pid = (long)uv_os_getpid();
+  snprintf(os_bytes_dir_path, sizeof(os_bytes_dir_path), "/tmp/bosatsu-c-runtime-not-utf8-%ld", pid);
+  char child_path[PATH_MAX];
+  snprintf(child_path, sizeof(child_path), "%s/a\xff" "b", os_bytes_dir_path);
+  io_core_test_mkdir(os_bytes_dir_path);
+  errno = 0;
+  FILE* child = fopen(child_path, "wb");
+  if (child == NULL) {
+    assert(errno == EILSEQ, "creating a file whose name is not UTF-8 should succeed or fail with EILSEQ");
+    printf("skipping list_dir over a name that is not UTF-8: this file system refuses such names\n");
+  }
+  else {
+    assert(fclose(child) == 0, "closing the file whose name is not UTF-8 should succeed");
+    char list_context[PATH_MAX + 64];
+    snprintf(
+        list_context,
+        sizeof(list_context),
+        "listing directory %s: entry name is not UTF-8: a" FFFD "b",
+        os_bytes_dir_path);
+    assert_prog_error_context(
+        bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_list_dir_test_fn)),
+        13,
+        list_context,
+        "IO/Core list_dir should raise InvalidUtf8 for an entry name that is not UTF-8");
+    io_core_test_unlink(child_path);
+  }
+  io_core_test_rmdir(os_bytes_dir_path);
+
+  // create_temp_file and create_temp_dir under a TMPDIR that is not UTF-8.
+  // InvalidUtf8, rather than NotFound for the missing directory, shows that
+  // the check comes before anything is created.
+  const char* old_tmpdir = getenv("TMPDIR");
+  char* saved_tmpdir = old_tmpdir ? strdup(old_tmpdir) : NULL;
+  assert(old_tmpdir == NULL || saved_tmpdir != NULL, "saving TMPDIR should succeed");
+  assert_uv_ok(uv_os_setenv("TMPDIR", "/nonexistent-bosatsu-\xff"), "uv_os_setenv TMPDIR failed");
+  assert_prog_error_context(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_create_temp_file_test_fn)),
+      13,
+      "create_temp_file(dir=/nonexistent-bosatsu-" FFFD ", prefix=bosatsu_test_, suffix=.tmp): "
+      "temp path template=/nonexistent-bosatsu-" FFFD "/bosatsu_test_XXXXXX.tmp is not UTF-8",
+      "IO/Core create_temp_file should raise InvalidUtf8 for a TMPDIR that is not UTF-8");
+  assert_prog_error_context(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_create_temp_dir_test_fn)),
+      13,
+      "create_temp_dir(dir=/nonexistent-bosatsu-" FFFD ", prefix=bosatsu_test_dir_): "
+      "temp path template=/nonexistent-bosatsu-" FFFD "/bosatsu_test_dir_XXXXXX is not UTF-8",
+      "IO/Core create_temp_dir should raise InvalidUtf8 for a TMPDIR that is not UTF-8");
+  if (saved_tmpdir) {
+    assert_uv_ok(uv_os_setenv("TMPDIR", saved_tmpdir), "restoring TMPDIR failed");
+    free(saved_tmpdir);
+  }
+  else {
+    (void)uv_os_unsetenv("TMPDIR");
+  }
+
+  // An IOError context longer than the buffer it is formatted into is cut
+  // off, here inside a prefix of 2-byte code points too long for a file name.
+  // With and without a leading "a", the cut lands between the two bytes of a
+  // code point for exactly one of the two.
+  _Bool cut_inside[2];
+  for (int lead = 0; lead <= 1; lead++) {
+    size_t n = 0;
+    if (lead) os_bytes_long_prefix[n++] = 'a';
+    for (int k = 0; k < 600; k++) {
+      os_bytes_long_prefix[n++] = (char)0xc3;
+      os_bytes_long_prefix[n++] = (char)0xa9;
+    }
+    os_bytes_long_prefix[n] = '\0';
+    BSTS_Prog_Test_Result result =
+        bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_long_prefix_test_fn));
+    assert(result.is_error, "IO/Core create_temp_dir with a 1200-byte prefix should fail");
+    BValue context = get_enum_index(result.value, 0);
+    BSTS_String_View view = bsts_string_view_ref(&context);
+    assert(bsts_utf8_is_valid(view.bytes, view.len), "IO/Core error contexts should be UTF-8 after they are cut off");
+    cut_inside[lead] = view.len >= 3 && memcmp(view.bytes + view.len - 3, FFFD, 3) == 0;
+  }
+  assert(cut_inside[0] != cut_inside[1], "IO/Core error context: one prefix should be cut inside a code point");
+
+  char prog_name[] = "prog";
+  char bad_arg[] = "a\xf1\x80\x80\xe1\x80\xc2" "b";
+  char* fake_argv[] = {prog_name, bad_arg};
+  assert(
+      bsts_Bosatsu_Prog_run_main(alloc_boxed_pure_fn1(os_bytes_main_fn), 2, fake_argv) == 7,
+      "run_main should run main over argv that is not UTF-8");
+}
+
+#undef FFFD
+
 int main(int argc, char** argv) {
 
   GC_init();
@@ -4800,6 +5106,7 @@ int main(int argc, char** argv) {
   test_runtime_strings();
   test_utf8_is_valid();
   test_utf8_is_valid_prefix();
+  test_utf8_lossy();
   test_integer();
   test_float64();
   test_int64();
@@ -4808,6 +5115,7 @@ int main(int argc, char** argv) {
   test_prog_runner_loop();
   test_io_core_uv_chunk_sizes();
   test_io_core_libuv_effects();
+  test_os_bytes_not_utf8();
   printf("success\n");
   return 0;
 }
