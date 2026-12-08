@@ -7,27 +7,27 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `0`
+- Pending steps: `2`
 - Completed steps: `19`
-- Total steps: `19`
+- Total steps: `21`
 
 ## Summary
 
 Extend the existing compiled-bundle runtime loader, authenticated library decoder, CompilationSource/CompilationNamespace backend and C external resolver so both emit-c modes preserve caller-relative bindings through working native programs and tests. Keep version-1 local manifests usable, retain the merged Int64 intrinsic contract, and publish C and headers through the existing staged transaction.
 
-The implementation covers mixed runtime manifests, qualified implementation origins, scoped decoding/lowering, native binding identity, both existing root selectors and their native/worker fixtures. Corrective work now closes ownership reconstruction errors, replaces mixed reachability's duplicate traversal with TypedExpr.globals, and includes implicit runtime and generated-value symbols in native alias validation. Existing local and library-only callers retain compatibility coverage; Bazel rules, publishing, release-tuple distribution, worker caching and the older RuntimeCommandSupport command family remain outside this job.
+The implementation covers mixed runtime manifests, qualified implementation origins, scoped decoding/lowering, native binding identity, both existing root selectors and their native/worker fixtures. The remaining corrections complete checked member resolution over exposure closures and validate effective native symbols against generated ownership and C identifier syntax. They extend the same boundaries repaired by the earlier ownership and native-symbol steps, replacing their partial filters rather than adding per-selector remedies. Existing local and library-only callers retain compatibility coverage; Bazel rules, publishing, release-tuple distribution, worker caching and the older RuntimeCommandSupport command family remain outside this job.
 
-Planner sizing judgment: the authoritative candidate patch contains 5,984 insertions and 144 deletions across 43 files, so this operation family's cumulative work already exceeds the 1,000-line rule of thumb and the initial estimate. The additional repairs are expected to require hundreds of production, test and fixture lines. Retaining the required decoding-to-native implementation is justified by the issue's explicit scoped program/test, native identity, parity and instrumentation obligations. The smallest corrective approach reuses authenticated edges, recorded bindings, typed traversal and the existing resolver environment while deleting conflicting reconstruction and traversal code; it adds no durable state, parallel validator or migration of older command families.
+Planner sizing judgment: the authoritative candidate patch spans 48 files with 7,641 textual insertions and 152 deletions, plus binary artifacts. Cumulative ownership and native-emission work already exceeds the 1,000-line rule of thumb; prior review corrections alone added substantial test and harness coverage. Retaining the required scoped decoding-to-native implementation is justified by the issue's explicit program/test, native identity, parity and instrumentation obligations. The two bounded repairs reuse checked closure bindings, the existing namespace resolution table, generated naming rules and the existing native resolver. They remove partial reconstruction and acceptance logic without introducing durable state, a parallel validator or migration of older command families.
 
-Plan trajectory: initial steps 6; review revisions 1; review-origin steps 3.
+Plan trajectory: initial steps 6; review revisions 2; review-origin steps 5.
 
 ## Current State
 
-At this planning boundary, candidate HEAD is a22b4924b5390da52577a3e4d99b7b5a5ddcc34f. All 19 steps are completed historical records; no pending step remains. The ownership, stack-safe reachability and native-symbol collision repairs are implemented. Issue #2611, roadmap #2482 and the direct dependency handoffs remain aligned on the existing standard Int64 contract; the materialized human context supplies no later scope amendment, with its disclosed history gaps unchanged.
+At this planning boundary, candidate HEAD is 6012fcd7cb1a96bf17bf1db961598f85b830deaa. All 19 existing steps are completed historical records; no pending step was available to absorb the requested corrections. Issue #2611, roadmap #2482 and the direct dependency handoffs remain aligned on the standard Int64 contract. The materialized human context supplies no later scope amendment, subject to its disclosed history gaps.
 
-Supervised required-tests run 01a2558c6d657dd295a92c1949b4a030 tested that exact SHA using `scripts/test_basic.sh` and failed with exit code 1, classified as `test_failure`. The complete report and streams show one failure: `dev.bosatsu.codegen.python.CodeTest` test `postfix receivers are parenthesized unless atomic` exceeded its 30-second deadline, reporting 32.427 seconds. The run reported 20 passing tests and no stderr output.
+Source inspection supports both blockers in the new mixed path. Checked member contexts retain complete exposure closures, but runner-layout lookup filters to direct referrers and namespace resolution inventories direct imports only. Native ownership validation checks only explicit aliases and omits generated initializer/cache and entry-point names; the manifest also accepts C keywords. The supplied examples remain proposed regressions, not observed test failures. No tests or builds were run during this planning-only revision.
 
-The failing test, Python code-generation sources, Jython helper, build settings and required-tests script are unchanged relative to main. During this revision, `sbt -batch "cli/testOnly dev.bosatsu.codegen.python.CodeTest -- --log=failure"` passed at the unchanged candidate SHA: one test executed, zero failures. The working tree remains clean. This supports treating the observed failure as a non-reproduced timeout; the precise timing cause is unproven. No repository repair or timeout adjustment is warranted on the available evidence, so this revision leaves no pending steps. The focused rerun does not certify the full required-tests command; MergeXO reruns its supervised gate automatically.
+Two pending steps reopen the existing mixed-scope-ownership and scoped-native-binding-identity-and-abi families. They replace incomplete reconstruction and optional-alias validation at their shared boundaries, preserve legacy behavior and completed history, and include downstream emission/recovery coverage followed by candidate Linux qualification. Both repairs serve demonstrated in-scope defects; neither requires a new persisted record, manifest schema, library-only migration or post-merge evidence.
 
 ## Problem
 
@@ -784,3 +784,175 @@ Keep `docs/design/hermetic-bazel-rules.md` accurate about alias rejection and ca
 #### Completion Notes
 
 Extended the existing ClangGen native resolver to reject explicit aliases owned by implicit Predef symbols or emitted generated values, while preserving provider identity and ABI checks. Added resolver tests for Predef, loose values, and version-qualified library values; CLI publication and recovery regressions for program and test emission; mixed worker transport parity coverage; and updated the design documentation. Focused core/CLI tests and assembly passed, coreJVM/test passed 175/175, CLI/coreJS/cliJSJS suites passed, and ./test_cli.sh, scripts/test_emit_c.py, ASan/UBSan, Valgrind (zero Memcheck errors), and git diff --check passed.
+
+20. [ ] `step_10_complete_checked_member_resolution` Resolve complete checked member closures
+
+Invariant family: mixed-scope-ownership
+
+Complete the boundary repaired by `step_7_checked_composition_ownership` and qualified by `step_7_checked_ownership_cli_and_native_regressions`. The issue requires “Route main selection and discovered private test roots through their member contexts” and “Missing or ambiguous scoped references must fail before emission rather than falling back to a root scope.” Safety means preserving the validated owner for every requested package; progress means valid exposure routes reach emission without requiring redundant direct bindings.
+
+New source evidence shows two bypasses of the earlier remedy in `core/src/main/scala/dev/bosatsu/tool/MixedCompilationSource.scala`: `checkedOwner` filters bindings to `Scope.Member(member)` referrers, dropping exposure bindings whose referrer is the exposing provider; `checkedResolution` inventories only `pack.allImportPacks`, omitting exposure-only nominal owners requested by native ABI resolution. A member forwarding another package's Main consequently reports `missing checked dependency Bosatsu/Prog` despite containing its owner in the checked closure. These are inferred failures, not executed reproductions. On main, local runner-layout validation reads Prog from the complete runtime package map; the new member-context path introduces this restriction. The complete closure already exists: `ProtoConverter.packagesFromProtoScoped` obtains `PackageBindings.MemberClosure` and retains its checked bindings in `CheckedMixed.memberContexts`. No new persisted ownership record or resolver is needed.
+
+Extend the existing mixed CompilationSource implementation as follows:
+
+1. Project each member's complete checked binding list into package-to-runtime-owner resolution, including bindings reached through source-member, local-signature and library public exposures. Use the existing owner ordering/equality and normalize Member/Local owners to the corresponding loose implementation scope. Repeated routes to the same implementation owner coalesce; different owners for one visible package reject. Preserve matching-package and implementation-existence checks, self ownership and canonical Predef.
+2. Make `typeEnvForMember` and namespace construction consume that same projection. Populate the existing resolution table with the complete member projection before its consumers request runner layouts, nominal ABI owners, topology, inlining or reachability. Remove the direct-referrer filter and direct-import-only reconstruction for checked members. Do not add special Main/ProgTest searches, optional checked identity, or fallback to another member/root when a checked owner is absent.
+3. Preserve the explicitly supported legacy bundles without member contexts and authenticated direct-edge library resolution. Do not broaden lookup to the graph's transitive implementation union or alter historical library-only callers. Tree shaking must retain the checked resolution when rebuilding the namespace.
+
+This replaces the incomplete ownership reconstruction from the earlier repair rather than layering consumer-specific patches on it. All checked-member consumers share the projection, preventing exposure-only siblings from needing individual fixes. Production work stays within the mixed implementation of the issue's named CompilationSource extension point.
+
+Add this proposed regression inside `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` using its existing helpers:
+
+```scala
+// Add inside EmitCCommandTest, using its existing helpers.
+test("mixed main resolves Prog through a checked public exposure") {
+  withRunner { (root, runner) =>
+    val forwarded =
+      "package Demo/Forwarded\n" +
+      "from Demo/MixedProgram import main as original_main\n" +
+      "export main\nexposes Bosatsu/Prog\nmain = original_main\n"
+    val programScope = localScopeMap(
+      List("Bosatsu/Prog", "Demo/MixedProgram", "Demo/Forwarded"),
+      List(
+        "Demo/MixedProgram" -> "Bosatsu/Prog",
+        "Demo/Forwarded" -> "Demo/MixedProgram"
+      )
+    )
+    for {
+      _ <- mixedGraph(root, runner)
+      _ <- write(root, "Forwarded.bosatsu", forwarded)
+      _ <- write(root, "program.scope.json", programScope)
+      compiled <- runner.run(root, List(
+        "compile-packages",
+        "--src", "MixedProg.bosatsu",
+        "--src", "MixedProgram.bosatsu",
+        "--src", "Forwarded.bosatsu",
+        "--packages-out", "program.pkg", "--sig-out", "program.sig",
+        "--scope-map", "program.scope.json",
+        "--dependency-context", "dependencies.json",
+        "--toolchain-manifest", "toolchain.json"
+      ))
+      _ = success(compiled)
+      emitted <- emitProgram(
+        runner, root, "program.pkg", "Demo/Forwarded", "forwarded.c",
+        "headers/prog_impl.h"
+      )
+      _ = success(emitted)
+    } yield ()
+  }
+}
+```
+
+Add the equivalent forwarded private ProgTest case and an external signature containing an exposure-only nominal type. Extend existing `LocalRuntimeScopeTest` and `ClangGenLibraryDepsTest` coverage to assert the selected namespace owner for both library and separately compiled local-signature exposure routes, including after tree shaking. Exercise the external signature through `nativeBindings`, generated header production and command emission, so success is established beyond constructing the projection. Retain rejection of missing/conflicting owners and rejection of incompatible scoped ABI sharing.
+
+Run focused JVM and Scala.js ownership/backend tests and the CLI emission suite. Repository tests on the repaired candidate produce the pre-publication evidence; no merge or external attestation is required. Candidate-wide Linux qualification follows in the next step.
+
+#### Invariants
+
+- Every checked member resolves requested packages from its complete validated public closure, including exposure-only owners.
+- Runner-layout lookup and namespace depFor use the same ownership projection; neither substitutes a root or unrelated implementation.
+- Repeated routes to one owner coalesce, while missing implementations and conflicting owners reject before publication.
+- Canonical Predef, authenticated library edges, legacy local behavior and scoped identities survive namespace rebuilding and tree shaking.
+- Valid forwarded program and private test roots emit successfully through the existing staged output lifecycle.
+
+#### Property Tests
+
+- Permute checked bindings and duplicate routes to the same owner; resolved owners and emitted C/header bytes remain unchanged.
+- For bounded checked exposure chains through members, local signatures and libraries, every visible package resolves to its validated owner before and after tree shaking.
+- Adding an unrelated private release cannot change a member's exposure-only owner or its native ABI identity.
+
+#### Assertion Tests
+
+- The supplied forwarded Main regression compiles and emits without a direct Forwarded-to-Prog binding.
+- A forwarded private ProgTest passes native wrapper validation and emits from the selected bundle.
+- An external signature using an exposure-only nominal type resolves through nativeBindings and header generation.
+- Library and local-signature exposure routes retain their exact checked owner; absent or conflicting owners still reject.
+- Existing nested private-release, embedded-Predef, legacy-local and incompatible scoped-ABI regressions continue to pass.
+
+21. [ ] `step_11_effective_native_symbol_ownership` Validate effective native symbol ownership
+
+Invariant family: scoped-native-binding-identity-and-abi
+
+Complete the resolver boundary repaired by `step_9_native_symbol_ownership`, following `step_4_scoped_native_resolver` and `step_6_native_identity`. The issue requires “Distinct native implementations need distinct symbols; reject bindings that cannot be separated before linking, even if signatures match.” Its versioned manifest extension must also produce usable C declarations. Safety means an accepted native mapping cannot claim a generated symbol or use a C keyword; progress means valid standard names and compatible sharing still emit, and a rejected request preserves outputs and permits correction.
+
+New source evidence shows the earlier guard is bypassable: `occupiedSymbolConflict` iterates `binding.cSymbol`, so omitted aliases escape validation despite having a resolved `ident.name`. Its occupied inventory contains value accessors but omits initializer/cache names and the emitted `main`. Thus a default name equal to a retained loose value, explicit aliases to `___bsts_c_`/`___bsts_s_` names, and `main` return Right. `LocalRuntimeManifest.isCIdentifier` also accepts `int`, permitting an invalid declaration such as `BValue int(BValue a)`. These failures are inferred from source. Main has neither the mixed native manifest nor arbitrary `c_symbol` mappings; these inputs and bypasses are introduced by this change. This supplies mechanism-test evidence for completing the existing validation rather than introducing another mechanism.
+
+In `core/src/main/scala/dev/bosatsu/codegen/clang/ClangGen.scala`, validate every resolved native `value.ident.name` at `ExternalResolver.nativeBindings`, regardless of whether it came from an explicit alias or the standard convention. Replace the optional-alias guard. Preserve implicit Predef ownership and existing verified-provider identity/scoped-ABI checks.
+
+Complete the generated-name inventory using the backend's existing materialization and naming rules. Inventory its file-scope generators together: `generatedName`, `staticValueName`, `constructorFn`, `newTopName` and `Code.declareMain`. Derive accessor and initializer/cache names for retained scoped values from the same helpers used to emit them; extract small shared pure naming helpers where needed instead of duplicating prefix substitutions. Account for `main` in both existing emit selectors. The existing `newTopName` also produces file-scope lifted functions and static strings under `__bsts_t_`; protect that compiler-private helper namespace at this boundary rather than reconstructing its counter in a parallel generator. Do not blanket-ban the standard generated external-name convention: valid Prog bindings use it. This bounded inventory closes sibling generated-name collisions through one unavoidable resolver call, without a persisted symbol registry, selector-specific checks or another rendering pass.
+
+In `core/src/main/scala/dev/bosatsu/tool/LocalRuntimeManifest.scala`, extend the existing identifier predicate to reject C keywords for the backend's supported C dialect, preserving the existing lexical checks and diagnostic path. Cover the keyword set rather than special-casing `int`. Update the existing native mapping explanation in `docs/design/hermetic-bazel-rules.md` to describe keyword and generated-name restrictions accurately. These files implement the issue's existing native resolver and manifest extension; no new schema is needed.
+
+Add these proposed regressions using the existing test helpers:
+
+```scala
+// Add inside ExternalNamespaceTest, using its existing helpers.
+test("effective native symbols cannot collide with generated C") {
+  val pack = PackageName.parts("Native/Api")
+  val name = Identifier.Name("native_value")
+  val externals = SortedMap(
+    "native" -> Map(pack -> List(name -> Type.Fun(Type.IntType, Type.IntType)))
+  )
+  val compiled = SortedMap(root -> Map(pack -> List(
+    name -> Matchless.Literal(Lit(1))
+  )))
+  val gen = new ClangGen(namespace(
+    externals, compiled, Vector(NonEmptyList.one((root, pack)))
+  ))
+  val accessor = gen.generatedName(root, pack, name).name
+  val aliases: List[Option[String]] = List(
+    None,
+    Some(accessor.replace("___bsts_g_", "___bsts_c_")),
+    Some(accessor.replace("___bsts_g_", "___bsts_s_")),
+    Some("main")
+  )
+  aliases.foreach { alias =>
+    val result = gen.ExternalResolver.nativeBindings(List(
+      (("native", pack, name),
+        gen.ExternalResolver.NativeBinding(sha('a'), "native.h", alias))
+    ))
+    assert(result.isLeft, s"accepted occupied effective symbol: $alias")
+  }
+}
+```
+
+```scala
+// Add inside LocalRuntimeScopeTest, using its existing helpers.
+test("native symbol mappings reject C keywords") {
+  rejects(readManifest(mixedGraph(nativeProviders = Vector(
+    nativeProvider("native.c", "a" * 64, cSymbol = Some("int"))
+  ))), "valid C identifier")
+}
+```
+
+Adapt helper calls only as necessary to match the current suites. Also test an explicit alias equal to the default-collision name, version-qualified generated names, and the existing compiler-private lifted-function/static-string naming family. Compare the relevant names with actual rendered declarations in focused backend coverage so validation and emission cannot silently diverge.
+
+Extend the existing collision/recovery cases in `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` for both program and test selectors: reject implicit and explicit occupied names, initializer/cache names, `main` and a keyword; retain previous C/header bytes; then correct the mapping and succeed on the same FileCommandRunner. Reuse the existing mixed collision parity cases in `scripts/test_bazel_worker.py` to cover the effective-name bypass and correction across direct, @params and persistent requests. Retain compatible shared-provider success, distinct-symbol success, valid standard Prog names and provider-order determinism. Rework the previous explicit-only tests/guard rather than retaining a second validation path.
+
+After both corrective steps, run the issue's candidate Linux qualification: `sbt "coreJVM/test; cli/test; coreJS/test; cliJSJS/test; cli/assembly"`; the existing `scripts/test_emit_c.py` against that assembly using the Linux testC vendored-runtime configuration; `scripts/test_bazel_worker.py` against the same assembly; `./test_cli.sh`; `./scripts/test_c_sanitizers.sh`; and `./scripts/test_c_valgrind.sh`. Preserve the existing mixed executable instrumentation, all-source exit-7 and dependency-test-exclusion cases. These tests produce candidate repository-behavior and exact-fixture evidence before publication; macOS remains PR CI's responsibility. MergeXO separately owns the configured required-tests gate.
+
+#### Invariants
+
+- Every effective native symbol passes the same ownership check whether explicitly supplied or selected by default.
+- Accepted mappings cannot claim implicit Predef, retained generated accessors, initializer/cache names, emitted entry points or compiler-private file-scope helper names.
+- The manifest rejects C keywords as native function identifiers.
+- Sharing requires the same verified implementation identity and compatible scoped ABI; valid standard names and distinct symbols remain supported.
+- Both selectors validate before publishing C or headers, preserve previous outputs on rejection and permit a corrected request on the same runner.
+- Emission remains file-only and uses the existing resolver and staged transaction.
+
+#### Property Tests
+
+- For a generated occupied name reachable through the standard convention, supplying that effective name implicitly or explicitly yields the same rejection.
+- Permute providers and namespace contributions; collision disposition, diagnostics and successful header bytes remain deterministic.
+- Exercise scoped generated accessor, initializer and cache names using the same naming functions as emission, including version-qualified libraries.
+- Every supported C keyword rejects in the manifest, while representative valid names including standard Prog symbols remain accepted.
+- Compatible verified sharing and distinct-symbol mappings continue to succeed under provider-order permutations.
+
+#### Assertion Tests
+
+- All four mappings in the supplied effective-symbol regression reject, and an explicit alias equal to its default accessor rejects too.
+- The supplied int manifest regression rejects at c_symbol validation.
+- Aliases in the compiler-private lifted-function/static-string namespace reject without a second rendering or counter reconstruction.
+- Both selectors reject the demonstrated mappings with unchanged prior C/header bytes and succeed after correction.
+- Direct, @params and persistent requests agree on the new rejection and subsequent successful output.
+- Existing native fixtures link and run successfully, including shared providers, separated distinct providers and sanitizer/Valgrind coverage.
