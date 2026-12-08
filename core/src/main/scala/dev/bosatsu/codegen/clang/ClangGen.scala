@@ -179,9 +179,25 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               val predefSymbols = predef.names.iterator.flatMap { case (key, packageName, names) =>
                 names.iterator.flatMap(name => predef(key, packageName, name).map(_._2.name))
               }.toSet
-              // allValues carries the generated names for these exact scopes,
-              // including version-qualified library implementations.
-              val generatedValueSymbols = allValues.valuesIterator.map(_._2.name).toSet
+              // allValues holds the values retained after tree shaking, keyed by
+              // their exact scopes (library keys give version-qualified names).
+              // Each may emit an accessor, a static cache and an initializer at
+              // file scope.
+              val generatedValueSymbols = allValues.keysIterator.flatMap { case (k, p, b) =>
+                Iterator(generatedName(k, p, b), staticValueIdent(k, p, b), constructorIdent(k, p, b))
+                  .map(_.name)
+              }.toSet
+
+              // Both emit modes define main, and every counter-named helper
+              // (lifted functions, static strings, locals) starts with the
+              // compiler-private prefix, so a prefix check covers names that
+              // depend on the rendering order.
+              def occupiedBy(symbol: String): Option[String] =
+                if (symbol == "main") Some("the emitted C entry point")
+                else if (symbol.startsWith("__bsts_")) Some("compiler-private generated C helpers")
+                else if (predefSymbols.contains(symbol)) Some("the implicit Predef runtime")
+                else if (generatedValueSymbols.contains(symbol)) Some("an emitted Bosatsu value")
+                else None
 
               final case class ResolvedNative(
                   key: ExternalKey,
@@ -228,14 +244,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 left.arity == right.arity && left.tpe.sameAs(right.tpe) &&
                   sameResolvedTypes(left.resolvedTypes, right.resolvedTypes)
 
+              // Check the effective symbol, so a default standard name gets the
+              // same check as an explicit alias.
               val occupiedSymbolConflict = resolved.iterator.flatMap { value =>
-                value.binding.cSymbol.iterator.flatMap { symbol =>
-                  if (predefSymbols.contains(symbol))
-                    Iterator.single(show"C symbol $symbol is already owned by the implicit Predef runtime")
-                  else if (generatedValueSymbols.contains(symbol))
-                    Iterator.single(show"C symbol $symbol is already owned by an emitted Bosatsu value")
-                  else Iterator.empty
-                }
+                val symbol = value.ident.name
+                occupiedBy(symbol).map(owner => show"C symbol $symbol is already owned by $owner")
               }.nextOption()
 
               val conflicts = occupiedSymbolConflict.orElse(
@@ -415,6 +428,15 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
   def generatedName(k: K, p: PackageName, b: Bindable): Code.Ident =
     Code.Ident(Idents.escape("___bsts_g_", fullName(k, p, b)))
+
+  // A retained value's static cache and initializer use the same scoped full
+  // name as its accessor. Emission and the native resolver's collision check
+  // both call these, so the check follows what emission writes.
+  private def staticValueIdent(k: K, p: PackageName, b: Bindable): Code.Ident =
+    Code.Ident(Idents.escape("___bsts_s_", fullName(k, p, b)))
+
+  private def constructorIdent(k: K, p: PackageName, b: Bindable): Code.Ident =
+    Code.Ident(Idents.escape("___bsts_c_", fullName(k, p, b)))
 
   private object Impl {
     type AllValues = Map[(K, PackageName, Bindable), (Expr[K], Code.Ident)]
@@ -1908,13 +1930,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               p: PackageName,
               b: Bindable
           ): T[Code.Ident] =
-            monadImpl.pure(
-              Code.Ident(Idents.escape("___bsts_s_", fullName(k, p, b)))
-            )
+            monadImpl.pure(staticValueIdent(k, p, b))
           def constructorFn(k: K, p: PackageName, b: Bindable): T[Code.Ident] =
-            monadImpl.pure(
-              Code.Ident(Idents.escape("___bsts_c_", fullName(k, p, b)))
-            )
+            monadImpl.pure(constructorIdent(k, p, b))
 
           def staticStringLiteral(s: String): T[Code.ValueLike] = {
             val bytes = s.getBytes(StandardCharsets.UTF_8)

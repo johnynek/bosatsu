@@ -301,4 +301,99 @@ class ExternalNamespaceTest extends munit.FunSuite {
       (("native_left", nativePackage, nativeName), otherProvider)
     )).isLeft)
   }
+
+  test("effective native symbols cannot collide with generated C") {
+    val pack = PackageName.parts("Native", "Api")
+    val name = Identifier.Name("native_value")
+    val tpe = Type.Fun(Type.IntType, Type.IntType)
+    val externals = SortedMap(
+      "native" -> Map(pack -> List((name: Identifier.Bindable) -> tpe))
+    )
+    // A root value and a library value: the library scope gives
+    // version-qualified generated names.
+    val library = "lib_v1"
+    val compiled = SortedMap(
+      root -> Map(pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(1)))),
+      library -> Map(pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(2))))
+    )
+    val gen = new ClangGen(namespace(
+      externals,
+      compiled,
+      Vector(NonEmptyList.of((root, pack), (library, pack)))
+    ))
+    val accessor = gen.generatedName(root, pack, name).name
+    val libraryAccessor = gen.generatedName(library, pack, name).name
+    assertNotEquals(accessor, libraryAccessor)
+
+    def resolve(alias: Option[String]) =
+      gen.ExternalResolver.nativeBindings(List(
+        (("native", pack, name),
+          gen.ExternalResolver.NativeBinding(sha('a'), "native.h", alias))
+      ))
+
+    val occupied: List[Option[String]] = None :: List(
+      accessor,
+      accessor.replace("___bsts_g_", "___bsts_c_"),
+      accessor.replace("___bsts_g_", "___bsts_s_"),
+      libraryAccessor,
+      libraryAccessor.replace("___bsts_g_", "___bsts_c_"),
+      libraryAccessor.replace("___bsts_g_", "___bsts_s_"),
+      "main",
+      "__bsts_t_lifted0",
+      "__bsts_l_tmp1"
+    ).map(Some(_))
+    occupied.foreach { alias =>
+      val message = resolve(alias).left.toOption.map(_.display.render(80))
+      assert(message.exists(_.contains("already owned by")), s"accepted occupied symbol $alias: $message")
+    }
+
+    // The default name gets the same check as an explicit alias, so equal
+    // effective symbols give the same diagnostic.
+    assertEquals(
+      resolve(None).left.toOption.map(_.display.render(80)),
+      resolve(Some(accessor)).left.toOption.map(_.display.render(80))
+    )
+
+    val renamed = resolve(Some("native_value_impl"))
+      .fold(error => fail(error.display.render(80)), identity)
+    assertEquals(renamed("native", pack, name).map(_._2.name), Some("native_value_impl"))
+  }
+
+  test("checked generated names match the names emission writes") {
+    val pack = PackageName.parts("Demo", "Values")
+    val name = Identifier.Name("cached")
+    val externalPack = PackageName.parts("Native", "Api")
+    val externalName = Identifier.Name("native_value")
+    val tpe = Type.Fun(Type.IntType, Type.IntType)
+    // A non-function top-level value is emitted with an accessor, a static
+    // cache and an initializer.
+    val compiled = SortedMap(root -> Map(pack -> List(
+      (name: Identifier.Bindable) -> Matchless.Literal(Lit.Str("cached value"))
+    )))
+    val gen = new ClangGen(namespace(
+      SortedMap("native" -> Map(externalPack -> List((externalName: Identifier.Bindable) -> tpe))),
+      compiled,
+      Vector(NonEmptyList.one((root, pack)))
+    ))
+    val rendered = gen.renderMain(
+      pack,
+      name,
+      Code.Ident("run_main"),
+      gen.ExternalResolver.stdExternals
+    ).fold(error => fail(error.display.render(80)), _.render(80))
+    val accessor = gen.generatedName(root, pack, name).name
+    val emitted = List(
+      accessor,
+      accessor.replace("___bsts_g_", "___bsts_s_"),
+      accessor.replace("___bsts_g_", "___bsts_c_")
+    )
+    emitted.foreach { symbol =>
+      assert(rendered.contains(symbol), s"missing $symbol in:\n$rendered")
+      val rejected = gen.ExternalResolver.nativeBindings(List(
+        (("native", externalPack, externalName),
+          gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(symbol)))
+      ))
+      assert(rejected.isLeft, s"accepted emitted symbol $symbol")
+    }
+  }
 }

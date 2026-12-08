@@ -116,13 +116,30 @@ private[bosatsu] object LocalRuntimeManifest {
       _ <- BuildManifest.onlyFields(from, "native symbol mapping", Set("name", "c_symbol"))
       name <- from.field[Identifier.Bindable]("name")
       cSymbol <- from.optional[String]("c_symbol")(using BuildManifest.nonEmpty)
-      _ <- Either.cond(cSymbol.forall(isCIdentifier), (),
-        ("expected a valid C identifier", from.j, from.path.key("c_symbol")))
+      _ <- cSymbol.filterNot(isCIdentifier).toLeft(()).leftMap { symbol =>
+        (s"expected a valid C identifier that is not a C keyword, found $symbol",
+          from.j, from.path.key("c_symbol"))
+      }
     } yield RawNativeSymbol(name, cSymbol)
   }
 
+  // C23 keywords, a superset of the earlier standards. The generated C sets no
+  // -std flag, and newer compilers default to C23, so a mapped symbol must
+  // avoid all of them to declare a function in the generated header.
+  private val cKeywords: Set[String] = Set(
+    "alignas", "alignof", "auto", "bool", "break", "case", "char", "const",
+    "constexpr", "continue", "default", "do", "double", "else", "enum",
+    "extern", "false", "float", "for", "goto", "if", "inline", "int", "long",
+    "nullptr", "register", "restrict", "return", "short", "signed", "sizeof",
+    "static", "static_assert", "struct", "switch", "thread_local", "true",
+    "typedef", "typeof", "typeof_unqual", "union", "unsigned", "void",
+    "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_BitInt",
+    "_Bool", "_Complex", "_Decimal128", "_Decimal32", "_Decimal64",
+    "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local"
+  )
+
   private def isCIdentifier(value: String): Boolean =
-    value.nonEmpty &&
+    !cKeywords(value) && value.nonEmpty &&
       (value.head == '_' || (value.head >= 'A' && value.head <= 'Z') ||
         (value.head >= 'a' && value.head <= 'z')) &&
       value.tail.forall(char => char == '_' || (char >= 'A' && char <= 'Z') ||

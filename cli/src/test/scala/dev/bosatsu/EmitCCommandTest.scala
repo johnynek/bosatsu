@@ -955,7 +955,7 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
-  test("mixed native aliases cannot steal Predef or retained value symbols") {
+  test("mixed native aliases cannot steal Predef, retained value, or generated C symbols") {
     withRunner { (root, runner) =>
       val predefSymbol = "___bsts_g_Bosatsu_l_Predef_l_not__Int"
       val programValueSymbol = "___bsts_g_Demo_l_MixedProgram_l_main"
@@ -969,7 +969,8 @@ class EmitCCommandTest extends FileCommandFixtures {
           cSymbol: String,
           output: String,
           header: String,
-          emitRequest: () => IO[FileCommandRunner.Result]
+          emitRequest: () => IO[FileCommandRunner.Result],
+          expected: String = "already owned by"
       ): IO[Unit] =
         for {
           _ <- mixedManifestWithSymbol(root, cSymbol, includeNativeProvider = true)
@@ -977,7 +978,7 @@ class EmitCCommandTest extends FileCommandFixtures {
           beforeHeader <- bytes(root, header)
           rejected <- emitRequest()
           _ = failure(rejected)
-          _ = assert(rejected.stderr.contains("already owned by"), rejected.stderr)
+          _ = assert(rejected.stderr.contains(expected), rejected.stderr)
           _ = assert(rejected.stderr.contains(cSymbol), rejected.stderr)
           afterC <- bytes(root, output)
           afterHeader <- bytes(root, header)
@@ -1014,6 +1015,34 @@ class EmitCCommandTest extends FileCommandFixtures {
         )
         _ <- checkAlias(testValueSymbol, testsOutput, testsHeader, () =>
           emit(runner, root, "suite.pkg", testsOutput, testsHeader)
+        )
+        // Each retained value also emits a static cache and an initializer;
+        // both selectors emit main; and counter-named helpers share the
+        // compiler-private prefix.
+        _ <- List(
+          "main",
+          programValueSymbol.replace("___bsts_g_", "___bsts_s_"),
+          programValueSymbol.replace("___bsts_g_", "___bsts_c_"),
+          "__bsts_t_lifted0"
+        ).traverse_ { symbol =>
+          checkAlias(symbol, programOutput, programHeader, () => emitProgram(
+            runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
+          ))
+        }
+        _ <- List("main", testValueSymbol.replace("___bsts_g_", "___bsts_c_")).traverse_ {
+          symbol =>
+            checkAlias(symbol, testsOutput, testsHeader, () =>
+              emit(runner, root, "suite.pkg", testsOutput, testsHeader)
+            )
+        }
+        // A keyword cannot name the declared function, so the manifest reader
+        // rejects it before emission.
+        _ <- checkAlias("int", programOutput, programHeader, () => emitProgram(
+          runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
+        ), expected = "C keyword")
+        _ <- checkAlias("_Bool", testsOutput, testsHeader, () =>
+          emit(runner, root, "suite.pkg", testsOutput, testsHeader),
+          expected = "C keyword"
         )
       } yield ()
     }

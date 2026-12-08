@@ -343,6 +343,18 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     rejects(readManifest(mixedGraph(nativeProviders = Vector(
       nativeProvider("native.c", hash, cSymbol = Some("bad-name"))
     ))), "valid C identifier")
+    // Keywords from each C standard, through C23, cannot name a function.
+    List("int", "return", "_Bool", "_Static_assert", "bool", "nullptr", "typeof").foreach { keyword =>
+      rejects(readManifest(mixedGraph(nativeProviders = Vector(
+        nativeProvider("native.c", hash, cSymbol = Some(keyword))
+      ))), "not a C keyword")
+    }
+    // Names that only contain a keyword, or differ in case, remain valid.
+    List("integer", "Int", "_int", "return_value", "bool_impl").foreach { name =>
+      checked(readManifest(mixedGraph(nativeProviders = Vector(
+        nativeProvider("native.c", hash, cSymbol = Some(name))
+      ))))
+    }
     rejects(readManifest(mixedGraph(nativeProviders = Vector(
       nativeProvider("native.c", "x" * 64)
     ))), "string parser error")
