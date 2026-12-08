@@ -1,0 +1,1 @@
+{"schema_version":1,"providers":[{"path":"mixed_native_shared.c","sha256":"957de46f238ac827f3d966b4edfac001b716d87c5378b3e9b3f512dc38d472f0"},{"path":"mixed_native_v1.c","sha256":"2e98704d6873ebb28e5cecfb33f6e96014495113a8b71e3bbe3cb10bbf2872df"},{"path":"mixed_native_v2.c","sha256":"ea4792fc0ae9792f5b0cac36311f4c89f0f0c5093599e2494c830fc288d49af6"}]}

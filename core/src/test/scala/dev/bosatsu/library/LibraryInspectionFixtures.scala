@@ -65,17 +65,21 @@ private[bosatsu] object LibraryInspectionFixtures {
       public: List[Built] = Nil,
       privateDeps: List[Built] = Nil,
       unusedTransitivePublic: List[Built] = Nil,
-      legacyInterfaces: Boolean = false
+      legacyInterfaces: Boolean = false,
+      embeddedPredef: Boolean = false
   ): Built = {
     val pack = compiled(source, public ::: privateDeps)
     val iface = ProtoConverter.interfaceToProto(Package.interfaceOf(pack)).get
+    val embedded =
+      if (embeddedPredef) List(ProtoConverter.packageToProto(PackageMap.predefCompiled).get)
+      else Nil
     val raw = proto.Library(
       name = name,
       descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
       exportedIfaces = List(
         if (legacyInterfaces) iface.copy(signatureDependencies = None) else iface
       ),
-      internalPackages = List(ProtoConverter.packageToProto(pack).get),
+      internalPackages = embedded ::: List(ProtoConverter.packageToProto(pack).get),
       publicDependencies = public.map(dependency),
       privateDependencies = privateDeps.map(dependency),
       unusedTransitivePublicDependencies = unusedTransitivePublic.map(dependency)
@@ -142,6 +146,62 @@ private[bosatsu] object LibraryInspectionFixtures {
     """package Shared/Api
       |export pick
       |def pick(flag: Bool) -> Int: 2 if flag else 0
+      |""".stripMargin
+  )
+
+  private lazy val helper = build(
+    "helper",
+    version1,
+    """package Helper
+      |from Shared/Api import pick
+      |export result
+      |result = pick(True)
+      |""".stripMargin,
+    privateDeps = List(sharedV2)
+  )
+
+  private lazy val parent = build(
+    "parent",
+    version1,
+    """package Parent
+      |from Shared/Api import pick
+      |from Helper import result
+      |export total
+      |total = (pick(1), result)
+      |""".stripMargin,
+    privateDeps = List(sharedV1, helper)
+  )
+
+  private lazy val embedded = build(
+    "embedded",
+    version1,
+    """package Demo/Embedded
+      |from Bosatsu/Predef import add
+      |export answer
+      |answer = add(1, 2)
+      |""".stripMargin,
+    embeddedPredef = true
+  )
+
+  private val mixedScopeLibraries: List[Built] =
+    List(common, sharedV1, sharedV2, helper, parent, embedded)
+  private val mixedScopeArtifacts: List[Built] = List(helper, parent, embedded)
+
+  private lazy val nativeApiV1 = build(
+    "native_api",
+    version1,
+    """package Native/Api
+      |export native_value
+      |external def native_value(value: Int) -> Int
+      |""".stripMargin
+  )
+
+  private lazy val nativeApiV2 = build(
+    "native_api",
+    version2,
+    """package Native/Api
+      |export native_value
+      |external def native_value(value: Int) -> Int
       |""".stripMargin
   )
 
@@ -332,8 +392,11 @@ private[bosatsu] object LibraryInspectionFixtures {
     privateCoreConflict
   )
 
+  private val nativeLibraries: List[Built] = List(nativeApiV1, nativeApiV2)
+
   private lazy val libraries: List[Built] =
-    parserLibraries ::: scopedLibraries ::: coreConflictLibraries
+    parserLibraries ::: scopedLibraries ::: coreConflictLibraries ::: nativeLibraries :::
+      mixedScopeArtifacts
 
   private def pinJson(library: Built): String =
     s"""{"name":"${library.name.name}","version":"${library.version.render}","path":"${library.path}","hashes":["blake3:${library.blake3}","sha256:${library.sha256}"]}"""
@@ -360,6 +423,14 @@ private[bosatsu] object LibraryInspectionFixtures {
       File(
         "test_workspace/inspect_library/private-core-context.json",
         contextJson(coreConflictLibraries).getBytes(StandardCharsets.UTF_8)
+      ),
+      File(
+        "test_workspace/inspect_library/native-context.json",
+        contextJson(nativeLibraries).getBytes(StandardCharsets.UTF_8)
+      ),
+      File(
+        "test_workspace/inspect_library/mixed-scope-context.json",
+        contextJson(mixedScopeLibraries).getBytes(StandardCharsets.UTF_8)
       )
     )
   }

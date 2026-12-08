@@ -1,0 +1,4 @@
+package Mixed/Right
+from Shared/Api import pick
+export right_answer
+right_answer = pick(True)

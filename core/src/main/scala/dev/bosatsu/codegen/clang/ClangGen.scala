@@ -6,9 +6,10 @@ import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource, Idents}
 import dev.bosatsu.rankn.{DataRepr, Type}
-import dev.bosatsu.{Identifier, InSetCompiler, Int64Intrinsics, Lit, Matchless, Package, Predef, PackageName}
+import dev.bosatsu.{Identifier, InSetCompiler, Int64Intrinsics, Lit, Matchless, Package, Predef, PackageName, TypeName}
 import dev.bosatsu.Matchless.Expr
 import dev.bosatsu.Identifier.Bindable
+import dev.bosatsu.hashing.{Algo, HashValue}
 import org.typelevel.paiges.Doc
 import scala.collection.immutable.{SortedMap, SortedSet}
 
@@ -58,30 +59,41 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       val includeRuntime =
         Doc.intercalate(Doc.hardLine, includes.map(Code.toDoc))
 
-      SortedMap.empty[String, Doc] ++ names.iterator
+      val declarations: List[(String, Code.Ident, Int)] = names.iterator
         .flatMap { case (k, p, binds) =>
-
-          val fns = binds.iterator
+          binds.iterator
             .flatMap { n =>
               apply(k, p, n)
             }
-            .map { case (i, n, arity) =>
-              i.filename -> Code.toDoc(toStmt(n, arity))
+            .map { case (include, ident, arity) =>
+              (include.filename, ident, arity)
             }
-            .toList
-            .groupByNel(_._1)
-
-          fns.iterator.map { case (incl, nelInner) =>
-            incl -> (includeRuntime +
-              line2 +
-              Doc.intercalate(line2, nelInner.toList.map(_._2)))
-          }
         }
+        .toList
+
+      val byHeader = declarations.groupBy(_._1).toList
+      SortedMap.from(byHeader.map { case (header, entries) =>
+        val unique = entries
+          .map { case (_, ident, arity) => (ident, arity) }
+          .distinctBy { case (ident, arity) => (ident.name, arity) }
+          .sortBy { case (ident, arity) => (ident.name, arity) }
+        header -> (includeRuntime +
+          line2 +
+          Doc.intercalate(line2, unique.map { case (ident, arity) =>
+            Code.toDoc(toStmt(ident, arity))
+          }))
+      })
     }
 
   }
 
   object ExternalResolver {
+    final case class NativeBinding(
+        implementationIdentity: HashValue[Algo.Sha256],
+        header: String,
+        cSymbol: Option[String]
+    )
+
     def stdExtFileName(pn: PackageName): String =
       s"${Idents.escape("bosatsu_ext_", ns.identOf(ns.rootKey, pn).mkString_("/"))}.h"
 
@@ -120,6 +132,182 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             (include, inner) <- extMap.get((k, p))
             (ident, arity) <- inner.get(b)
           } yield (include, ident, arity)
+      }
+    }
+
+    /** Build a resolver for native providers whose hashes were verified by
+      * the runtime loader. A type's resolved package owner is part of its ABI
+      * identity: checked package ownership fixes the interface and layout used
+      * when that nominal type was lowered.
+      */
+    def nativeBindings(
+        bindings: List[((K, PackageName, Bindable), NativeBinding)]
+    ): Either[Error, ExternalResolver] = {
+      type ExternalKey = (K, PackageName, Bindable)
+      type ResolvedType = (K, PackageName, TypeName)
+
+      val keyOrdering = Ordering.Tuple3(using
+        ns.keyOrder,
+        Ordering[PackageName],
+        Identifier.Bindable.bindableOrdering
+      )
+      val bindingMap = SortedMap.from(bindings)(using keyOrdering)
+      if (bindings.exists(_._1._2.isPredef))
+        Left(Error.NativeBindingConflict("Predef externals use the existing runtime contract"))
+      else if (bindingMap.size != bindings.size)
+        Left(Error.NativeBindingConflict("duplicate scoped native external mapping"))
+      else {
+        val declarations = (for {
+          (key, packages) <- ns.externals.iterator
+          packageName <- packages.keysIterator.toList.sorted
+          (name, tpe) <- packages(packageName).sortBy(_._1)(using Identifier.Bindable.bindableOrdering)
+        } yield ((key, packageName, name), tpe)).toList
+
+        val declarationMap = SortedMap.from(declarations)(using keyOrdering)
+        if (declarationMap.size != declarations.size)
+          Left(Error.NativeBindingConflict("duplicate scoped external declaration"))
+        else {
+          val missingDeclarations = bindingMap.keysIterator.find(key => !declarationMap.contains(key))
+          missingDeclarations match {
+            case Some((key, packageName, name)) =>
+              Left(Error.NativeBindingConflict(
+                show"native provider for ${Show[K].show(key)}:$packageName::${name.sourceCodeRepr} " +
+                  "has no external declaration in that scope"
+              ))
+            case None =>
+              val predef = stdExternals.filter((_, packageName, _) => packageName.isPredef)
+              val predefSymbols = predef.names.iterator.flatMap { case (key, packageName, names) =>
+                names.iterator.flatMap(name => predef(key, packageName, name).map(_._2.name))
+              }.toSet
+              // allValues holds the values retained after tree shaking, keyed by
+              // their exact scopes (library keys give version-qualified names).
+              // Each may emit an accessor, a static cache and an initializer at
+              // file scope.
+              val generatedValueSymbols = allValues.keysIterator.flatMap { case (k, p, b) =>
+                Iterator(generatedName(k, p, b), staticValueIdent(k, p, b), constructorIdent(k, p, b))
+                  .map(_.name)
+              }.toSet
+
+              // Both emit modes define main, and every counter-named helper
+              // (lifted functions, static strings, locals) starts with the
+              // compiler-private prefix, so a prefix check covers names that
+              // depend on the rendering order.
+              def occupiedBy(symbol: String): Option[String] =
+                if (symbol == "main") Some("the emitted C entry point")
+                else if (symbol.startsWith("__bsts_")) Some("compiler-private generated C helpers")
+                else if (predefSymbols.contains(symbol)) Some("the implicit Predef runtime")
+                else if (generatedValueSymbols.contains(symbol)) Some("an emitted Bosatsu value")
+                else None
+
+              final case class ResolvedNative(
+                  key: ExternalKey,
+                  binding: NativeBinding,
+                  include: Code.Include,
+                  ident: Code.Ident,
+                  arity: Int,
+                  tpe: Type,
+                  resolvedTypes: List[ResolvedType]
+              )
+
+              def resolvedTypes(key: K, tpe: Type): List[ResolvedType] =
+                Type.constantsOf(tpe).map { constant =>
+                  val defined = constant.toDefined
+                  (ns.depFor(key, defined.packageName), defined.packageName, defined.name)
+                }
+
+              val resolved = bindingMap.iterator.map { case (key, binding) =>
+                val tpe = declarationMap(key)
+                val (scope, packageName, name) = key
+                val ident = binding.cSymbol.fold(generatedName(ns.rootKey, packageName, name))(
+                  Code.Ident(_)
+                )
+                ResolvedNative(
+                  key,
+                  binding,
+                  Code.Include.quote(binding.header),
+                  ident,
+                  Type.Fun.arity(tpe),
+                  tpe,
+                  resolvedTypes(scope, tpe)
+                )
+              }.toList
+
+              def sameResolvedTypes(left: List[ResolvedType], right: List[ResolvedType]): Boolean =
+                left.length == right.length && left.zip(right).forall {
+                  case ((leftScope, leftPackage, leftName), (rightScope, rightPackage, rightName)) =>
+                    ns.keyOrder.equiv(leftScope, rightScope) &&
+                      Ordering[PackageName].equiv(leftPackage, rightPackage) &&
+                      Ordering[TypeName].equiv(leftName, rightName)
+                }
+
+              def sameAbi(left: ResolvedNative, right: ResolvedNative): Boolean =
+                left.arity == right.arity && left.tpe.sameAs(right.tpe) &&
+                  sameResolvedTypes(left.resolvedTypes, right.resolvedTypes)
+
+              // Check the effective symbol, so a default standard name gets the
+              // same check as an explicit alias.
+              val occupiedSymbolConflict = resolved.iterator.flatMap { value =>
+                val symbol = value.ident.name
+                occupiedBy(symbol).map(owner => show"C symbol $symbol is already owned by $owner")
+              }.nextOption()
+
+              val conflicts = occupiedSymbolConflict.orElse(
+                resolved.groupBy(_.ident.name).toList.sortBy(_._1).iterator
+                .flatMap { case (symbol, sameSymbol) =>
+                  val first = sameSymbol.head
+                  sameSymbol.iterator.drop(1).collectFirst {
+                    case other if first.binding.implementationIdentity.hex !=
+                        other.binding.implementationIdentity.hex =>
+                      show"C symbol $symbol is assigned to distinct verified native implementations"
+                    case other if !sameAbi(first, other) =>
+                      show"C symbol $symbol has incompatible scoped external declarations"
+                  }
+                }
+                .nextOption()
+              )
+
+              conflicts match {
+                case Some(message) => Left(Error.NativeBindingConflict(message))
+                case None =>
+                  val resolvedMap = SortedMap.from(resolved.map(value => value.key -> value))(
+                    using keyOrdering
+                  )
+                  val nameOrdering = Ordering.Tuple2(using
+                    ns.keyOrder,
+                    Ordering[PackageName]
+                  )
+                  val nativeNames = resolved.foldLeft(
+                    SortedMap.empty[(K, PackageName), SortedSet[Bindable]](using nameOrdering)
+                  ) { (acc, value) =>
+                    val (key, packageName, name) = value.key
+                    val pair = key -> packageName
+                    acc.updated(
+                      pair,
+                      acc.getOrElse(
+                        pair,
+                        SortedSet.empty[Bindable](using Identifier.Bindable.bindableOrdering)
+                      ) + name
+                    )
+                  }
+
+                  Right(new ExternalResolver {
+                    def names: Iterable[(K, PackageName, SortedSet[Bindable])] =
+                      nativeNames.iterator.map { case ((key, packageName), binds) =>
+                        (key, packageName, binds)
+                      }.toList ::: predef.names.toList
+
+                    def apply(
+                        key: K,
+                        packageName: PackageName,
+                        name: Bindable
+                    ): Option[(Code.Include, Code.Ident, Int)] =
+                      resolvedMap.get((key, packageName, name)).map { value =>
+                        (value.include, value.ident, value.arity)
+                      }.orElse(predef(key, packageName, name))
+                  })
+              }
+          }
+        }
       }
     }
 
@@ -240,6 +428,15 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
   def generatedName(k: K, p: PackageName, b: Bindable): Code.Ident =
     Code.Ident(Idents.escape("___bsts_g_", fullName(k, p, b)))
+
+  // A retained value's static cache and initializer use the same scoped full
+  // name as its accessor. Emission and the native resolver's collision check
+  // both call these, so the check follows what emission writes.
+  private def staticValueIdent(k: K, p: PackageName, b: Bindable): Code.Ident =
+    Code.Ident(Idents.escape("___bsts_s_", fullName(k, p, b)))
+
+  private def constructorIdent(k: K, p: PackageName, b: Bindable): Code.Ident =
+    Code.Ident(Idents.escape("___bsts_c_", fullName(k, p, b)))
 
   private object Impl {
     type AllValues = Map[(K, PackageName, Bindable), (Expr[K], Code.Ident)]
@@ -1733,13 +1930,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               p: PackageName,
               b: Bindable
           ): T[Code.Ident] =
-            monadImpl.pure(
-              Code.Ident(Idents.escape("___bsts_s_", fullName(k, p, b)))
-            )
+            monadImpl.pure(staticValueIdent(k, p, b))
           def constructorFn(k: K, p: PackageName, b: Bindable): T[Code.Ident] =
-            monadImpl.pure(
-              Code.Ident(Idents.escape("___bsts_c_", fullName(k, p, b)))
-            )
+            monadImpl.pure(constructorIdent(k, p, b))
 
           def staticStringLiteral(s: String): T[Code.ValueLike] = {
             val bytes = s.getBytes(StandardCharsets.UTF_8)
@@ -1974,6 +2167,8 @@ object ClangGen {
           }
         case Error.InvariantViolation(message, expr) =>
           Doc.text(s"invariant violation: $message in $expr")
+        case Error.NativeBindingConflict(message) =>
+          Doc.text(s"native external binding conflict: $message")
         case Error.Unbound(bn, inside) =>
           val base = Doc.text(show"unbound local value: $bn")
           inside match {
@@ -1994,6 +2189,7 @@ object ClangGen {
     ) extends Error
     case class InvariantViolation(message: String, expr: Expr[Any])
         extends Error
+    case class NativeBindingConflict(message: String) extends Error
     case class Unbound(
         bn: Bindable,
         inside: Option[(Any, PackageName, Bindable)]

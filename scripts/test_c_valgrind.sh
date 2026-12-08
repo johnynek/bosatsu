@@ -64,6 +64,11 @@ assert any(pathlib.PurePath(flag).name == "libgc.a" for flag in libs), libs
 print(f"validated {conf_path}")
 PY
 
+python3 scripts/test_emit_c.py \
+  --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar \
+  --cc-conf ".bosatsuc/$SHA/cc_conf.json" \
+  --run-prefix valgrind "${VALGRIND_OPTS[@]}"
+
 rm -rf c_out
 ./bosatsuj tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/IO/Core.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu c --outdir c_out --test --exe_out test_exe "${VALGRIND_CC_FLAGS[@]}"
 run_memcheck 'generated c tests' ./c_out/test_exe

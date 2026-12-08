@@ -416,6 +416,15 @@ message Packages {
   // Present on compile-packages output, including groups with no external
   // dependencies. Historical bundles have no recorded interface digests.
   BuildRequirements buildRequirements = 2;
+  // Optional exact source inputs used to compile implementation packages.
+  // Historical bundles have no source origins.
+  repeated SourceOrigin sourceOrigins = 3;
+}
+
+message SourceOrigin {
+  string packageName = 1;
+  // Lowercase SHA-256 of the exact source bytes read by compilation.
+  string sha256 = 2;
 }
 
 message BuildRequirements {

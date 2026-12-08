@@ -227,22 +227,19 @@ private[bosatsu] object GroupGraph {
       _.node.members.iterator.map(_.packageName)
     ).toSet
     val closureRequirements = requirements.map { case (member, names) => member -> names.toList }
+    val requiredExposures = memberExposures.collect {
+      case (member, Some(exposures)) => member -> exposures
+    }
     for {
-      _ <- requirements.traverse_ { case (member, declared) =>
-        val exposures = memberExposures.get(member).flatten.getOrElse(Nil)
-        exposures.find(name => !name.isPredef && !declared(name)) match {
-          case Some(name) =>
-            Left(s"missing scope dependency for exposed package ${name.asString}: member ${member.asString}")
-          case None => Right(())
-        }
-      }
+      // resolveMemberClosures follows checked public exposures and rejects
+      // missing or conflicting owners without requiring a direct scope row.
       closures <- PackageBindings.resolveMemberClosures(
         closureRequirements,
         checked,
         memberExposures,
         builtinPredef = true,
         localPackages = localPackages,
-        requiredExposures = Map.empty
+        requiredExposures = requiredExposures
       )
       _ <- PackageBindings.validateDependencyCycles(closureRequirements, checked, closures)
     } yield ()

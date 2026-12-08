@@ -167,7 +167,7 @@ A program can link two verified releases of the same Bosatsu library. For exampl
 - **Repository resolution (0o, 6a).** Key verified artifacts by Bosatsu name and exact version, check the full digest on every edge, and preserve the referring artifact and the edge’s visibility. Check an incoming descriptor against the verified bytes even on a cache hit. The current library decoder can reuse a name/version without invoking its loader for the second edge. Verify the descriptors before passing a graph to that decoder. Coalesce equal identities with equal verified bytes. Reject different bytes claiming the same name/version. Multiple MODULE roots can use distinct repository names such as `shared_v1` and `shared_v2` with the same `library_name`. Their transitive dependencies can also select both versions without either being a MODULE root. The toolchain’s pinned core retains its existing single-identity check. [Library decoder](../../core/src/main/scala/dev/bosatsu/library/DecodedLibrary.scala)
 - **Compilation and Gazelle (0l, 0m, 6b).** Expose each imported package’s owning library identity and bind each imported or exposed package relative to its referring package. For each source member, follow its direct imports and their public exposures and maintain a map from Bosatsu library name to the selected release. Keep a witness path for each selection. Inspect public, private and legacy unused-transitive-public descriptor edges for artifact verification. Only the exposures of the selected package bring further interfaces into a member’s type environment. Two distinct releases in one member’s visible closure are an error, including when their projected signature bytes match. Private implementation edges stay in the implementation graph. Gazelle needs a caller-relative package index and an explicit binding when a direct source import has multiple possible providers. Emit real Bazel dependency labels after resolving names.
 - **Batches and caches.** Two source members of one group can have disjoint private selections. The action’s declared files are the union of the members’ required files. The per-member binding map must survive selection, inference, cache lookup and package decoding. Carry it beside each local bundle to mixed C emission so that decoding a typed member binds its foreign names in the same context as compilation. In 0m add a declared `--scope-map FILE` to `compile-packages` and the optional projection. Each entry binds a referring member or imported scope and package name to a provider scope and one declared interface file. Derive these bindings from real dependency edges and the verified import index. Partition inference environments when members select different providers for the same package name. The existing nominal type representation identifies a type by package and name, so a single unqualified environment cannot distinguish the two definitions. Today’s v1 file/label map gives diagnostics, and the local resolver indexes providers by package name across the batch. Passing every version’s interface through that unscoped lookup would reject valid private versions. Fingerprint the selected public facts and the bindings needed to interpret them. Keep full implementation digests in artifact verification and linking. Changes behind a wrapper’s private boundary can relink the binary while leaving App’s type check cached. A provider switch visible to the member must revalidate its binding even when the public signatures have identical bytes.
-- **Native emission (0n).** Carry both library scopes to C generation. Resolve each imported package in its caller’s scope. Give loose members with different bindings distinct resolution contexts while retaining unique loose package names. Route main and test entries through their member contexts. The library backend already keys compiled code by `(Name, Version)` and includes it in generated non-root global identifiers. The mixed emitter must diagnose missing/ambiguous bindings before emission and must preserve these keys through inlining and tree shaking. Standard native externs use unversioned C symbols. Share one symbol only when both releases select the same verified native implementation with a compatible ABI. Distinct implementations need distinct symbols even if their function signatures match. Diagnose a collision before linking if their native bindings cannot be separated. [Library codegen scope](../../core/src/main/scala/dev/bosatsu/library/DecodedLibraryWithDeps.scala) · [Existing external convention](../../core/src/test/scala/dev/bosatsu/codegen/clang/ExternalNamespaceTest.scala)
+- **Native emission (0n).** Carry both library scopes to C generation. Resolve each imported package in its caller’s scope. Give loose members with different bindings distinct resolution contexts while retaining unique loose package names. Route main and test entries through their member contexts. The library backend already keys compiled code by `(Name, Version)` and includes it in generated non-root global identifiers. The mixed emitter must diagnose missing/ambiguous bindings before emission and must preserve these keys through inlining and tree shaking. Standard native externs use unversioned C symbols. Share one symbol only when both releases select the same verified native implementation with a compatible ABI. Distinct implementations need distinct symbols even if their function signatures match. A native symbol, whether an explicit alias or the standard name, cannot claim a name the generated C defines: an implicit Predef runtime symbol, a retained value's accessor, static cache or initializer, `main`, or a compiler-private `__bsts_` helper. Diagnose a collision before linking if native bindings cannot be separated. [Library codegen scope](../../core/src/main/scala/dev/bosatsu/library/DecodedLibraryWithDeps.scala) · [Existing external convention](../../core/src/test/scala/dev/bosatsu/codegen/clang/ExternalNamespaceTest.scala)
 
 The compiler-level fixture type-checks two incompatible `Shared/Api.pick` signatures, round-trips the release protos against each wrapper’s own dependencies, and renders both version-qualified symbols in one C translation unit. A host-native smoke test of that translation unit returned the pair `(1, 2)`. The mixed Bazel acceptance fixture must **link and run** the two implementations from pinned files, then expose both versions to one source and reject it with both dependency paths. Repeat with independently bound members in the same group and swap the argument/label order. Warm the worker with a successful binding, switch one visible edge to a conflicting release with byte-identical signatures, and require the same error as a cold compile. A private body edit should still let the outer consumer reuse its signature inputs. [C backend fixture](../../core/src/test/scala/dev/bosatsu/codegen/clang/ClangGenLibraryDepsTest.scala)
 
@@ -426,11 +426,14 @@ selects its provider and can refer to a current-batch source member.
 ```
 
 Every consumer resolves its closure from its own roots, not from the binding
-list. Compilation starts from each source's imports and `exposes`. Graph
-validation starts from the declared `dependencies` and checks that they
-cover the root group's `exposes`. It also rejects cycles among source members
-and their selected signature roots. Scoped decoding starts from
-each encoded member's imports and public exports. The resolver follows each
+list. Compilation starts from each source's imports. Graph validation starts
+from the declared `dependencies` and also rejects cycles among source members
+and their selected signature roots. Scoped decoding starts from each encoded
+member's imports and public exports. All three then resolve the member's own
+`exposes` in the same closure, after its imports: an exposed package already
+reached through an imported provider's public exposures needs no row of its
+own, a row that is present must select that same owner, and any other exposed
+package needs a binding. The resolver follows each
 selected provider's public exposures only. Library providers use the
 authenticated public index, local signatures use their recorded exposures, and
 source providers use their header `exposes`. Every non-Predef package it
@@ -861,9 +864,177 @@ bosatsu tool emit-c --runtime-manifest gen/runtime.json \
 - **Program main.** The package named by `--main-package` must belong to the bundle named by `--main-packages`; a valid main found only in a dependency is rejected. In that package, selection follows the existing `CompilationNamespace.mainValues` behavior and chooses the last binding whose type is `Bosatsu/Prog::Main`. Before rendering the native runner, emission checks the supplied `Bosatsu/Prog` definitions for the one-field `Main` wrapper, its `List[String] -> forall err. Prog[err, Int]` callback, and the external, opaque two-parameter `Prog` representation required by `c_runtime/bosatsu_ext_Bosatsu_l_Prog.c`.
 - **Native bindings.** For both modes, a provider lists the Bosatsu package and external binding names it supplies under the existing C naming and calling convention. The compiler checks that each symbol has an external declaration in the actual bundle. A reference which still needs an external C symbol after tree shaking and optimization requires a binding. Predef uses the runtime paired with the jar. Other packages, including a source-built `Bosatsu/Prog`, declare the symbols they supply. The `Bosatsu/` namespace is reserved for the compiler and the core library, and the compiler gives some of its bindings built-in meaning by name. Matchless lowering and C generation always apply the `Bosatsu/Num/Int64` intrinsics: `eq_Int64` and `cmp_Int64` become the builtin compare, and `int_to_Int64` and `int_low_bits_to_Int64` applied to a literal become constants. Those calls never reach a native binding, but other uses of the same externals do. So a provider that binds `Bosatsu/Num/Int64` symbols must keep the core runtime's representation and semantics. Every `Bosatsu/Num/Int64` entering a compilation, whether type-checked from source or decoded from a bundle, must declare `external type Int64` and give each intrinsic it defines the core library's external declaration and type. Compilation and emission reject one that does not. They check these declarations, not the native code behind them. Library builds go further and reject every `Bosatsu/` package outside the core library. The release compatibility and core-source identity checks belong to toolchain qualification.
 - **Headers and link inputs.** Repeat `--extern-header-out` to generate particular declaration headers. Their basenames must match the C backend’s package header names. The C and header destinations must name distinct files on the action filesystem, including when symlinks or case folding give two paths the same destination. They must also be distinct from the runtime inputs. A provider can supply its own matching header. The emitter reads the symbol list. Both modes return C and requested headers through the existing staged publication transaction, preserving previous outputs if publication fails. Bazel passes the corresponding headers, C objects, runtime, GC and libuv to its target compile and link actions. A manifest declaration by itself supplies no native implementation. The emitter invokes no host C compiler and installs no runtime.
-- **Action keys.** Declare the runtime manifest, compiler and every listed implementation bundle as C emission inputs. Sort the manifest contents in the producing rule. Equivalent bundle enumeration orders generate identical C. An implementation-only edit can change C with a byte-identical group signature. Host compiler flags, installation paths and archive locations belong to the native compile/link actions. A sandboxed Bazel fixture ran zero actions on a no-op. A helper body edit reran its package compile and C emission while the consuming test group hit its compile cache. A private test edit reran the test group compile and C emission. Local emission accepts only the local scope schema. Steps 0l–0n add verified imported scopes and caller-relative binding resolution.
+- **Action keys.** Declare the runtime manifest, compiler and every listed implementation bundle as C emission inputs. Sort the manifest contents in the producing rule. Equivalent bundle enumeration orders generate identical C. An implementation-only edit can change C with a byte-identical group signature. Host compiler flags, installation paths and archive locations belong to the native compile/link actions. A sandboxed Bazel fixture ran zero actions on a no-op. A helper body edit reran its package compile and C emission while the consuming test group hit its compile cache. A private test edit reran the test group compile and C emission. Local emission accepts the version-1 local schema and the version-2 mixed schema below.
+
+### Mixed runtime manifest (version 2)
+
+The mixed form extends the existing runtime-manifest reader. It lists the loose
+implementation bundles and associates each bundle with its own scope map and
+the direct-interface files named by that map. The dependency context and
+toolchain manifest are declared inputs; their paths never trigger discovery or
+fetching. Context-bearing bundles have exactly one association, and every
+association names a bundle in `packages`.
+
+```json
+{
+  "schema_version": 2,
+  "kind": "mixed",
+  "packages": ["gen/main.bosatsu_package", "gen/prog.bosatsu_package"],
+  "scope_maps": [
+    {
+      "bundle": "gen/main.bosatsu_package",
+      "scope_map": "gen/main.scope-map.json",
+      "direct_interfaces": ["gen/api.bosatsig"]
+    },
+    {
+      "bundle": "gen/prog.bosatsu_package",
+      "scope_map": "gen/prog.scope-map.json",
+      "direct_interfaces": []
+    }
+  ],
+  "dependency_context": "gen/dependencies.json",
+  "toolchain_manifest": "gen/toolchain.json",
+  "externals": [
+    {
+      "scope": {"kind": "member", "package": "Bosatsu/Prog"},
+      "package": "Bosatsu/Prog",
+      "symbols": ["run_main"]
+    },
+    {
+      "scope": {"kind": "member", "package": "Demo/Native"},
+      "package": "Demo/Native",
+      "symbols": ["native_id"]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "1.0.0"}
+      },
+      "package": "Native/Api",
+      "symbols": ["native_value"]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "2.0.0"}
+      },
+      "package": "Native/Api",
+      "symbols": ["native_value"]
+    }
+  ],
+  "native_providers": [
+    {
+      "scope": {"kind": "member", "package": "Demo/Native"},
+      "package": "Demo/Native",
+      "implementation": "native/native.c",
+      "sha256": "<sha256 of native/native.c>",
+      "header": "native.h",
+      "symbols": [{"name": "native_id", "c_symbol": "native_id_impl"}]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "1.0.0"}
+      },
+      "package": "Native/Api",
+      "implementation": "native/native_api_v1.c",
+      "sha256": "<sha256 of native/native_api_v1.c>",
+      "header": "native_api.h",
+      "symbols": [{"name": "native_value", "c_symbol": "native_api_v1_value"}]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "2.0.0"}
+      },
+      "package": "Native/Api",
+      "implementation": "native/native_api_v2.c",
+      "sha256": "<sha256 of native/native_api_v2.c>",
+      "header": "native_api.h",
+      "symbols": [{"name": "native_value", "c_symbol": "native_api_v2_value"}]
+    }
+  ],
+  "matched_sources": [
+    {
+      "bundle": "gen/prog.bosatsu_package",
+      "package": "Bosatsu/Prog",
+      "source": "test_workspace/Prog.bosatsu"
+    }
+  ],
+  "runtime_archive": "c_runtime/bosatsu-c-runtime.tar.gz",
+  "advertised_runtime_hash": "sha256:<sha256 of c_runtime/bosatsu-c-runtime.tar.gz>"
+}
+```
+
+Each scoped external names the implementation owner scope, package, and
+declared external symbols. `core_library` optionally selects a pinned binary
+core library. `matched_sources` instead selects exact package/source pairs
+from loose bundles; those source bytes are checked against the recorded bundle
+origin and the selected toolchain manifest's `core_sources` entry. The two core
+qualification modes are mutually exclusive. `runtime_archive` optionally
+selects the declared C runtime bytes, and `advertised_runtime_hash` is valid
+only with that selection. These component selections are optional for
+compiler-only emission. Unknown fields and duplicate scope-map associations
+are errors. The version-1 local schema remains available without library
+files.
+
+The version-2 reader requires `kind`, `packages`, `scope_maps`,
+`dependency_context`, `toolchain_manifest` and `externals`. `native_providers`,
+`core_library`, `matched_sources`, `runtime_archive` and
+`advertised_runtime_hash` are optional. A scope is a member or local-signature
+package, a library name/version identity, or compiler Predef. Bundle scope-map
+associations must match the bundles carrying scoped requirements. Paths are
+declared inputs; the reader does not search for missing files or fetch URIs.
+The toolchain manifest's URIs are descriptive, and the local runtime manifest
+does not authenticate the manifest or running compiler jar by itself.
+
+`native_providers` pins explicit native implementation files by SHA-256 and
+maps each provided Bosatsu external to a header basename. Omit `c_symbol` to
+use the existing standard C symbol name; otherwise it must be a valid C
+identifier that is not a C keyword (through C23, since the generated C sets no
+`-std`). Either way, emission rejects an effective symbol that the generated C
+already defines: an implicit Predef runtime symbol, the accessor, static cache
+or initializer of a value retained after tree shaking, `main`, or any name
+with the compiler-private `__bsts_` prefix used by counter-named helpers.
+Provider files are declared inputs and their current bytes must
+match the pin before emission. The scope and package identify the native
+provider alongside the external declaration. Releases can share an unversioned
+C symbol only when they select the same verified implementation bytes and a
+compatible ABI; different implementations need distinct C symbols or emission
+fails before linking. A symbol declaration or generated header does not supply
+object code, and emission never compiles or links the provider. Predef remains
+tied to the compiler's existing runtime contract.
+
+Core and runtime pins establish byte and identity checks, not general semantic
+proofs. A selected `core_library` is checked against the toolchain manifest's
+core SHA-256, library name and version, then included in the authenticated
+dependency graph. A selected `matched_sources` entry must name a package in a
+declared bundle; its source bytes must match the toolchain manifest's
+`core_sources` SHA-256 and the source origin recorded during compilation. This
+qualifies only those selected files. A selected `runtime_archive` is checked
+against the toolchain manifest's C-runtime SHA-256 and, when supplied, its
+advertised algorithm-qualified hash. The runtime is only checked when selected.
+These checks do not prove the semantics of arbitrary native code. Native
+execution qualifies only the exact pinned fixtures and runtime used by the
+test; neither declarations nor finite fixtures authenticate every provider.
+The target C toolchain links the provider and emitted code separately from
+file-only C emission.
 
 The native integration fixture compiles `Bosatsu/Prog`, `Demo/Types`, `Demo/Api` and `Demo/Main` in separate compiler invocations, with Api exposing Types and Main depending on Api. It gives local emission only the implementation bundles and manifest in a fresh directory with an empty PATH, then compiles and links the emitted program separately with the CI runtime and verifies exit 7. It also retains the private plain `Test` and `ProgTest` cases, passing and failing assertions, and a dependency group with a deliberately failing suite that must not run. [Native fixture](../../scripts/test_emit_c.py) · [CLI tests](../../cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala)
+
+The mixed native qualification uses the pinned `shared` 1.0.0 and 2.0.0
+libraries in `test_workspace/inspect_library/`. `scripts/test_emit_c.py`
+emits, separately links and runs a mixed program and its private `Test` and
+`ProgTest` roots in both source orders; the program exits 42 and both suites
+pass. It repeats program and `ProgTest` execution with `native_api` 1.0.0 and
+2.0.0. A shared provider produces result 30; distinct pinned providers with
+separate C names produce 44; distinct implementations assigned one C name are
+rejected during emission. C and header bytes are stable when provider records
+are reversed. The fixture pins its C providers in
+`test_workspace/inspect_library/native-provider-pins.json`. These results
+qualify those exact serialized libraries, provider bytes and the Linux
+testC-vendored runtime. They do not establish that another native provider is
+semantically correct. [Mixed fixture inputs](../../test_workspace/inspect_library/README.md)
 
 ### Changes beneath the CLI
 
@@ -1030,7 +1201,7 @@ Change **Complete?** to **Yes** when the implementation has landed and its accep
 | 0k. Persistent JSON worker | Yes — [#2484](https://github.com/johnynek/bosatsu/issues/2484) | On 0j, add the `--persistent_worker` entry point over the shared `BazelWorker.Operation` registry and request-scoped runner. Use sequential UTF-8 physical-line framing, immediate response flushes, request-local diagnostics and cleanup, cache-free recomputation, and clean EOF handling. V1 ignores cancellation controls and verbosity, rejects nonempty `sandboxDir`, and does not advertise cancellation or multiplexing. Future inspection and verification operations join the same registry after implementation. | Pass `sbt "cli/test; cli/assembly"`, `python3 scripts/test_bazel_worker.py --jar <resolved-candidate-assembly>`, `./scripts/test_launcher_passthrough.sh` and `./test_cli.sh` on Linux. The harness drives the assembled candidate through direct, @params, warm-worker and restarted-worker paths, including changed bytes, failures, framing and strict interfaces. This local candidate evidence does not replace later Bazel integration qualification. |
 | 0l. Inspect verified imports | Yes | On 0c, add `tool inspect-library` over declared files. Verify artifact digests and name/version. Project each exported interface with its owner and provider identities for its exposure edges. Emit the scoped implementation view and descriptor. [InspectLibraryCommand](../../core/src/main/scala/dev/bosatsu/tool_command/InspectLibraryCommand.scala) · [LibraryInspection](../../core/src/main/scala/dev/bosatsu/tool/LibraryInspection.scala) | Read an existing released library with verified dependencies. Recover scoped exposure edges for an unindexed interface. Check the interface projection is stable across implementation-only changes. Reject a bad hash or incomplete declared dependency context, including a second diamond edge claiming another digest for an already verified name/version. [Projection tests](../../core/src/test/scala/dev/bosatsu/tool/LibraryInspectionProjectionTest.scala) · [Graph tests](../../core/src/test/scala/dev/bosatsu/library/VerifiedLibraryGraphTest.scala) · [Command tests](../../core/src/test/scala/dev/bosatsu/InspectLibraryCommandTest.scala) |
 | 0m. Validate imported scopes | Yes — [#2495](https://github.com/johnynek/bosatsu/issues/2495) · [PR #2540](https://github.com/johnynek/bosatsu/pull/2540) | On 0f and 0l, extend structural validation, signature selection and batched compilation to per-member import bindings and the selected toolchain core. Resolve each member's complete public closure from its roots through one shared resolver, including separately compiled local signatures and source-wrapper exposures. Persist the checked bindings in scoped bundle requirements. 0n receives `ProtoConverter.packagesFromProtoScoped` and `PlatformIO.readPackagesScoped` as its decoder boundary. | Accept the Parser diamond and legal private versions, including disjoint member closures in one batch. Reject two visible releases with both complete routes even when signatures match or package names differ, including through a source wrapper's exposures. Reject omitted bindings in compilation and graph validation. Compile against a local signature under strict unused checking. Coalesce identical core references; reject a conflicting core on a private path. Run `sbt "coreJVM/test; cli/test; coreJS/test; cliJSJS/test; cli/assembly"`, `./test_cli.sh`, and the scoped candidate cases in `scripts/test_bazel_worker.py`. [PackageBindings](../../core/src/main/scala/dev/bosatsu/tool/PackageBindings.scala) · [Binding tests](../../core/src/test/scala/dev/bosatsu/tool/PackageBindingsTest.scala) · [PackageSignatures tests](../../core/src/test/scala/dev/bosatsu/PackageSignaturesTest.scala) · [Scoped compiler tests](../../core/src/test/scala/dev/bosatsu/tool/CompilerApiScopedTest.scala) · [Decoder tests](../../core/src/test/scala/dev/bosatsu/ProtoConverterTest.scala) · [Graph tests](../../core/src/test/scala/dev/bosatsu/GroupGraphTest.scala) · [Compile tests](../../cli/src/test/scala/dev/bosatsu/CompilePackagesCommandTest.scala) · [Validation tests](../../cli/src/test/scala/dev/bosatsu/ValidateGraphCommandTest.scala) · [Scoped fixtures](../../test_workspace/inspect_library/README.md) · [Candidate worker tests](../../scripts/test_bazel_worker.py) |
-| 0n. Emit C for mixed graphs | No | On 0h, 0i, 0l and 0m, teach both C emission modes to resolve imported implementations and native bindings within their library scopes. | Generate a working program and test using a pinned library. Link and run two private releases exporting the same package and symbol with different signatures. Check both results and diagnose incompatible native bindings. |
+| 0n. Emit C for mixed graphs | Yes — [#2611](https://github.com/johnynek/bosatsu/issues/2611) · [PR #2617](https://github.com/johnynek/bosatsu/pull/2617) | On 0h, 0i, 0l and 0m, teach both C emission modes to resolve imported implementations and native bindings within their library scopes. | Generate a working program and test using a pinned library. Link and run two private releases exporting the same package and symbol with different signatures. Check both results and diagnose incompatible native bindings. |
 | 0o. Inspect import descriptors | Yes | On 0l, expose file-only descriptor inspection to the repository-host resolver, including legacy hashes and scoped edges. [InspectLibraryCommand](../../core/src/main/scala/dev/bosatsu/tool_command/InspectLibraryCommand.scala) · [Candidate-worker resolver checks](../../scripts/test_bazel_worker.py) | Enumerate both versions in a private-release fixture with their referring edges. From a pinned Parser artifact enumerate its closure, verify child hashes before trusting child descriptors, derive SHA-256 for a BLAKE3-only edge, and reject a tampered child. Repeated inspection yields the same repository inputs and package index. [Serialized graph fixtures](../../test_workspace/inspect_library/README.md) · [Fixture preparation](../../scripts/prepare_inspect_library_fixtures.py) · [Candidate jar checks](../../scripts/test_bazel_worker.py) |
 | 0p. Compiler/core/runtime compatibility | Yes | Add `tool verify-toolchain` against a detached manifest. Verify only requested components, with an additional archive check for jars advertising a runtime hash. | The command and JVM/Scala.js suites cover the manifest schema, exact requested-component reads, core identity/source checks, runtime stamp states and failure-safe stamp publication. `scripts/test_bazel_worker.py` exercises the exact candidate jar for matched compiler-only, binary core, source core and native requests, plus independently mismatched compiler/core/runtime bytes and invalid core/source replacements; each case compares direct and one-shot worker results. |
 | 0q. CLI cutover and artifact qualification | No | Exercise the candidate deploy jar through its file CLI and worker entry points. Migrate CI, sanitizer and Valgrind callers when retiring superseded commands. Have release/CI generate and pin the manifest after building the jar, core and runtime archive. | Round-trip the manifest against the staged files. Run the same native program using `Bosatsu/Prog` and a `ProgTest` using a core external against the exact tuple that will be distributed. Hand off the jar alone for compiler-only CI or the manifest and three local files for full CI. |
