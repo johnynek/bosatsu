@@ -1164,6 +1164,394 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
+  test("mixed CLI emission follows recorded owners across bundle order and rejects local cycles") {
+    withRunner { (root, runner) =>
+      val fixtureRoot = Paths.get("test_workspace/inspect_library")
+      val fixtureContext = "test_workspace/inspect_library/mixed-scope-context.json"
+      val fixtureLibraries = List(
+        "common-v1.0.0.bosatsu_lib", "shared-v1.0.0.bosatsu_lib",
+        "shared-v2.0.0.bosatsu_lib", "helper-v1.0.0.bosatsu_lib",
+        "parent-v1.0.0.bosatsu_lib", "embedded-v1.0.0.bosatsu_lib"
+      )
+
+      def parsedLibraries(content: String): Vector[Json] =
+        Json.parserFile.parseAll(content).toOption.get match {
+          case obj: Json.JObject => obj.getOrNull("libraries") match {
+              case Json.JArray(entries) => entries
+              case other => fail(s"expected mixed fixture libraries, found $other")
+            }
+          case other => fail(s"expected mixed fixture context, found $other")
+        }
+
+      def field(value: Json, name: String): Json = value match {
+        case obj: Json.JObject => obj.getOrNull(name)
+        case other => fail(s"expected JSON object for $name, found $other")
+      }
+
+      def string(value: Json, label: String): String = value match {
+        case Json.JString(result) => result
+        case other => fail(s"expected string for $label, found $other")
+      }
+
+      def scopeMap(
+          members: List[String],
+          dependencies: List[(String, String, Json)],
+          imports: List[Json],
+          bindings: List[(String, String, Json, Option[String])]
+      ): String = {
+        val dependencyRows = dependencies.map { case (from, packageName, owner) =>
+          Json.JObject(List(
+            "from" -> scope("member", from),
+            "package" -> Json.JString(packageName),
+            "to" -> owner
+          ))
+        }
+        val bindingRows = bindings.map { case (from, packageName, owner, interfacePath) =>
+          Json.JObject(List(
+            "referrer" -> scope("member", from),
+            "package" -> Json.JString(packageName),
+            "provider" -> owner
+          ) ::: interfacePath.toList.map(path => "interface_path" -> Json.JString(path)))
+        }
+        Json.JObject(List(
+          "schema_version" -> Json.JNumberStr("1"),
+          "members" -> Json.JArray(members.map(Json.JString(_)).toVector),
+          "dependencies" -> Json.JArray(dependencyRows.toVector),
+          "imports" -> Json.JArray(imports.toVector),
+          "bindings" -> Json.JArray(bindingRows.toVector)
+        )).render
+      }
+
+      val commonMember = "Common/Util"
+      val progMember = "Bosatsu/Prog"
+      val mainMember = "Demo/A"
+      val localCommonMember = "Common/Util"
+      val commonLibrary = libraryScope("common", "1.0.0")
+      val commonImport = Json.JObject(List(
+        "identity" -> Json.JObject(List(
+          "name" -> Json.JString("common"), "version" -> Json.JString("1.0.0")
+        )),
+        "signature_path" -> Json.JString("common.sig"),
+        "exposures_path" -> Json.JString("common-index.json")
+      ))
+      val progOwner = scope("member", progMember)
+      val mainSource =
+        "package Demo/A\nfrom Common/Util import common_value\n" +
+          "from Bosatsu/Prog import Main, Prog, pure\n" +
+          "export result, main\nexposes Bosatsu/Prog\nresult = common_value\n" +
+          "def run(args: List[String]) -> forall err. Prog[err, Int]:\n" +
+          "  _ = args\n  pure(result)\nmain = Main(run)\n"
+      val localCommonSource =
+        "package Common/Util\nfrom Demo/A import result\n" +
+          "export common_value, Box()\nstruct Box(value: Int)\n" +
+          "common_value = 40\nprivate_value = result\n" +
+          "checks = Assertion(private_value matches 40, \"recorded owner\")\n"
+
+      def mainScope(owner: Json, importCommon: Boolean): String = scopeMap(
+        List(progMember, mainMember),
+        List(
+          (mainMember, commonMember, owner),
+          (mainMember, progMember, progOwner)
+        ),
+        if (importCommon) List(commonImport) else Nil,
+        List(
+          (mainMember, commonMember, owner, if (importCommon) Some("common.sig") else Some("local-common.sig")),
+          (mainMember, progMember, progOwner, None)
+        )
+      )
+
+      val localCommonScope = scopeMap(
+        List(localCommonMember),
+        List(
+          (localCommonMember, mainMember, scope("local-signature", mainMember)),
+          (localCommonMember, progMember, scope("local-signature", progMember))
+        ),
+        Nil,
+        List(
+          (localCommonMember, mainMember, scope("local-signature", mainMember), Some("a.sig")),
+          (localCommonMember, progMember, scope("local-signature", progMember), Some("a.sig"))
+        )
+      )
+
+      def mixedManifest(reverse: Boolean, cycle: Boolean = false): String = {
+        val packages = List("a.pkg", "local-common.pkg")
+        val associations = List(
+          Json.JObject(List(
+            "bundle" -> Json.JString("a.pkg"),
+            "scope_map" -> Json.JString("a.scope.json"),
+            "direct_interfaces" -> Json.JArray(Vector(
+              Json.JString(if (cycle) "local-common.sig" else "common.sig")
+            ))
+          )),
+          Json.JObject(List(
+            "bundle" -> Json.JString("local-common.pkg"),
+            "scope_map" -> Json.JString("local-common.scope.json"),
+            "direct_interfaces" -> Json.JArray(Vector(Json.JString("a.sig")))
+          ))
+        )
+        Json.JObject(List(
+          "schema_version" -> Json.JNumberStr("2"),
+          "kind" -> Json.JString("mixed"),
+          "packages" -> Json.JArray((if (reverse) packages.reverse else packages)
+            .map(Json.JString(_)).toVector),
+          "scope_maps" -> Json.JArray((if (reverse) associations.reverse else associations).toVector),
+          "dependency_context" -> Json.JString(fixtureContext),
+          "toolchain_manifest" -> Json.JString("toolchain.json"),
+          "externals" -> Json.JArray(Vector(Json.JObject(List(
+            "scope" -> progOwner,
+            "package" -> Json.JString(progMember),
+            "symbols" -> Json.JArray(Vector(Json.JString("pure")))
+          )))),
+          "native_providers" -> Json.JArray(Vector(Json.JObject(List(
+            "scope" -> progOwner,
+            "package" -> Json.JString(progMember),
+            "implementation" -> Json.JString("native.c"),
+            "sha256" -> Json.JString(Algo.hashBytes[Algo.Sha256](
+              importedProgProvider.getBytes(StandardCharsets.UTF_8)
+            ).hex),
+            "header" -> Json.JString("prog_impl.h"),
+            "symbols" -> Json.JArray(Vector(Json.JObject(List(
+              "name" -> Json.JString("pure"),
+              "c_symbol" -> Json.JString("mixed_pure")
+            ))))
+          ))))
+        )).render
+      }
+
+      def compileMain(interfacePath: String, owner: Json, importCommon: Boolean): IO[Unit] =
+        write(root, "Prog.bosatsu", mixedProgApi) *>
+          write(root, "A.bosatsu", mainSource) *>
+          write(root, "a.scope.json", mainScope(owner, importCommon)) *>
+          runner.run(root, List(
+            "compile-packages", "--src", "Prog.bosatsu", "--src", "A.bosatsu",
+            "--direct-interface", interfacePath,
+            "--scope-map", "a.scope.json",
+            "--dependency-context", fixtureContext,
+            "--toolchain-manifest", "toolchain.json",
+            "--packages-out", "a.pkg", "--sig-out", "a.sig"
+          )).map(success)
+
+      for {
+        _ <- IO.blocking {
+          val destination = root.resolve("test_workspace/inspect_library")
+          Files.createDirectories(destination)
+          (fixtureLibraries :+ "mixed-scope-context.json").foreach { name =>
+            Files.copy(fixtureRoot.resolve(name), destination.resolve(name),
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+          }
+        }
+        contextContent <- read(root, fixtureContext)
+        contextObject = Json.parserFile.parseAll(contextContent).toOption.get match {
+          case obj: Json.JObject => obj
+          case other => fail(s"expected mixed fixture context object, found $other")
+        }
+        libraryEntries = parsedLibraries(contextContent)
+        commonEntry = libraryEntries.find(entry =>
+          field(entry, "name") == Json.JString("common") &&
+            field(entry, "version") == Json.JString("1.0.0")
+        ).getOrElse(fail("missing pinned common fixture"))
+        commonPath = string(field(commonEntry, "path"), "common path")
+        commonHashes = field(commonEntry, "hashes") match {
+          case Json.JArray(values) => values.toList.map(string(_, "common hash"))
+          case other => fail(s"expected common pin list, found $other")
+        }
+        commonDependencies = Json.JObject(contextObject.items.map {
+          case ("libraries", _) => "libraries" -> Json.JArray(libraryEntries.filterNot(_ == commonEntry))
+          case entry => entry
+        }).render
+        _ <- write(root, "common-dependencies.json", commonDependencies)
+        inspected <- runner.run(root, List(
+          "inspect-library", "--input", commonPath,
+          "--expected-name", "common", "--expected-version", "1.0.0",
+          "--dependency-context", "common-dependencies.json",
+          "--sig-out", "common.sig", "--exposures-out", "common-index.json"
+        ) ::: commonHashes.flatMap(hash => List("--expected-hash", hash)))
+        _ = success(inspected)
+        _ <- write(root, "toolchain.json", emptyToolchain)
+        _ <- write(root, "native.c", importedProgProvider)
+        _ <- write(root, "local-common.scope.json", localCommonScope)
+        _ <- compileMain("common.sig", commonLibrary, importCommon = true)
+        _ <- write(root, "Common-Util.bosatsu", localCommonSource)
+        localCompiled <- runner.run(root, List(
+          "compile-packages", "--src", "Common-Util.bosatsu",
+          "--direct-interface", "a.sig", "--scope-map", "local-common.scope.json",
+          "--dependency-context", fixtureContext, "--toolchain-manifest", "toolchain.json",
+          "--packages-out", "local-common.pkg", "--sig-out", "local-common.sig"
+        ))
+        _ = success(localCompiled)
+        _ <- write(root, "runtime.json", mixedManifest(reverse = false))
+        programForward <- emitProgram(
+          runner, root, "a.pkg", mainMember, "main-forward.c", "headers/forward/prog.h"
+        )
+        _ = success(programForward)
+        programForwardBytes <- bytes(root, "main-forward.c")
+        programForwardHeader <- bytes(root, "headers/forward/prog.h")
+        programForwardText <- read(root, "main-forward.c")
+        _ = assert(programForwardText.contains("___bsts_g_Demo_l_A_l_main"), programForwardText)
+        testsForward <- emit(runner, root, "local-common.pkg", "tests-forward.c")
+        _ = success(testsForward)
+        testsForwardBytes <- bytes(root, "tests-forward.c")
+        testsForwardText <- read(root, "tests-forward.c")
+        _ = assert(testsForwardText.contains("recorded owner"), testsForwardText)
+
+        _ <- write(root, "runtime.json", mixedManifest(reverse = true))
+        programReversed <- emitProgram(
+          runner, root, "a.pkg", mainMember, "main-reversed.c", "headers/reversed/prog.h"
+        )
+        _ = success(programReversed)
+        programReversedBytes <- bytes(root, "main-reversed.c")
+        programReversedHeader <- bytes(root, "headers/reversed/prog.h")
+        _ = assertEquals(programReversedBytes, programForwardBytes)
+        _ = assertEquals(programReversedHeader, programForwardHeader)
+        testsReversed <- emit(runner, root, "local-common.pkg", "tests-reversed.c")
+        _ = success(testsReversed)
+        testsReversedBytes <- bytes(root, "tests-reversed.c")
+        _ = assertEquals(testsReversedBytes, testsForwardBytes)
+
+        _ <- compileMain("local-common.sig", scope("local-signature", commonMember), importCommon = false)
+        _ <- write(root, "runtime.json", mixedManifest(reverse = false, cycle = true))
+        rejectedCycle <- emitProgram(
+          runner, root, "a.pkg", mainMember, "main-cycle.c"
+        )
+        _ = failure(rejectedCycle)
+        _ = assert(rejectedCycle.stderr.contains("circular local implementation dependencies") &&
+          rejectedCycle.stderr.contains("a.pkg") && rejectedCycle.stderr.contains("local-common.pkg"),
+          rejectedCycle.stderr)
+        _ <- write(root, "runtime.json", mixedManifest(reverse = true, cycle = true))
+        rejectedReversedCycle <- emit(
+          runner, root, "local-common.pkg", "tests-cycle.c"
+        )
+        _ = failure(rejectedReversedCycle)
+        _ = assert(rejectedReversedCycle.stderr.contains("circular local implementation dependencies"),
+          rejectedReversedCycle.stderr)
+        _ <- compileMain("common.sig", commonLibrary, importCommon = true)
+        _ <- write(root, "runtime.json", mixedManifest(reverse = false))
+        recovered <- emitProgram(runner, root, "a.pkg", mainMember, "main-recovered.c")
+        _ = success(recovered)
+      } yield ()
+    }
+  }
+
+  test("mixed command loading canonicalizes embedded library Predef") {
+    withRunner { (root, runner) =>
+      val fixtureRoot = Paths.get("test_workspace/inspect_library")
+      val fixtureContext = "test_workspace/inspect_library/mixed-scope-context.json"
+      val member = "Demo/EmbeddedClient"
+
+      def parsedLibraries(content: String): Vector[Json] =
+        Json.parserFile.parseAll(content).toOption.get match {
+          case obj: Json.JObject => obj.getOrNull("libraries") match {
+              case Json.JArray(entries) => entries
+              case other => fail(s"expected mixed fixture libraries, found $other")
+            }
+          case other => fail(s"expected mixed fixture context, found $other")
+        }
+
+      def field(value: Json, name: String): Json = value match {
+        case obj: Json.JObject => obj.getOrNull(name)
+        case other => fail(s"expected JSON object for $name, found $other")
+      }
+
+      def string(value: Json, label: String): String = value match {
+        case Json.JString(result) => result
+        case other => fail(s"expected string for $label, found $other")
+      }
+
+      for {
+        _ <- IO.blocking {
+          val destination = root.resolve("test_workspace/inspect_library")
+          Files.createDirectories(destination)
+          List("embedded-v1.0.0.bosatsu_lib", "mixed-scope-context.json").foreach { name =>
+            Files.copy(fixtureRoot.resolve(name), destination.resolve(name),
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+          }
+        }
+        contextContent <- read(root, fixtureContext)
+        contextObject = Json.parserFile.parseAll(contextContent).toOption.get match {
+          case obj: Json.JObject => obj
+          case other => fail(s"expected mixed fixture context object, found $other")
+        }
+        libraryEntries = parsedLibraries(contextContent)
+        embeddedEntry = libraryEntries.find(entry =>
+          field(entry, "name") == Json.JString("embedded") &&
+            field(entry, "version") == Json.JString("1.0.0")
+        ).getOrElse(fail("missing pinned embedded fixture"))
+        embeddedPath = string(field(embeddedEntry, "path"), "embedded path")
+        embeddedHashes = field(embeddedEntry, "hashes") match {
+          case Json.JArray(values) => values.toList.map(string(_, "embedded hash"))
+          case other => fail(s"expected embedded pin list, found $other")
+        }
+        embeddedDependencies = Json.JObject(contextObject.items.map {
+          case ("libraries", _) => "libraries" -> Json.JArray(libraryEntries.filterNot(_ == embeddedEntry))
+          case entry => entry
+        }).render
+        _ <- write(root, "embedded-dependencies.json", embeddedDependencies)
+        inspected <- runner.run(root, List(
+          "inspect-library", "--input", embeddedPath,
+          "--expected-name", "embedded", "--expected-version", "1.0.0",
+          "--dependency-context", "embedded-dependencies.json",
+          "--sig-out", "embedded.sig", "--exposures-out", "embedded-index.json"
+        ) ::: embeddedHashes.flatMap(hash => List("--expected-hash", hash)))
+        _ = success(inspected)
+        _ <- write(root, "toolchain.json", emptyToolchain)
+        _ <- write(root, "EmbeddedClient.bosatsu",
+          s"package $member\nfrom Demo/Embedded import answer\n" +
+            "checks = Assertion(answer matches 3, \"embedded Predef\")\n")
+        imported = libraryScope("embedded", "1.0.0")
+        importedEntry = Json.JObject(List(
+          "identity" -> Json.JObject(List(
+            "name" -> Json.JString("embedded"), "version" -> Json.JString("1.0.0")
+          )),
+          "signature_path" -> Json.JString("embedded.sig"),
+          "exposures_path" -> Json.JString("embedded-index.json")
+        ))
+        scopeMap = Json.JObject(List(
+          "schema_version" -> Json.JNumberStr("1"),
+          "members" -> Json.JArray(Vector(Json.JString(member))),
+          "dependencies" -> Json.JArray(Vector(Json.JObject(List(
+            "from" -> scope("member", member),
+            "package" -> Json.JString("Demo/Embedded"),
+            "to" -> imported
+          )))),
+          "imports" -> Json.JArray(Vector(importedEntry)),
+          "bindings" -> Json.JArray(Vector(Json.JObject(List(
+            "referrer" -> scope("member", member),
+            "package" -> Json.JString("Demo/Embedded"),
+            "provider" -> imported,
+            "interface_path" -> Json.JString("embedded.sig")
+          ))))
+        )).render
+        _ <- write(root, "embedded.scope.json", scopeMap)
+        compiled <- runner.run(root, List(
+          "compile-packages", "--src", "EmbeddedClient.bosatsu",
+          "--direct-interface", "embedded.sig", "--scope-map", "embedded.scope.json",
+          "--dependency-context", fixtureContext, "--toolchain-manifest", "toolchain.json",
+          "--packages-out", "embedded-client.pkg", "--sig-out", "embedded-client.sig"
+        ))
+        _ = success(compiled)
+        runtime = Json.JObject(List(
+          "schema_version" -> Json.JNumberStr("2"),
+          "kind" -> Json.JString("mixed"),
+          "packages" -> Json.JArray(Vector(Json.JString("embedded-client.pkg"))),
+          "scope_maps" -> Json.JArray(Vector(Json.JObject(List(
+            "bundle" -> Json.JString("embedded-client.pkg"),
+            "scope_map" -> Json.JString("embedded.scope.json"),
+            "direct_interfaces" -> Json.JArray(Vector(Json.JString("embedded.sig")))
+          )))),
+          "dependency_context" -> Json.JString(fixtureContext),
+          "toolchain_manifest" -> Json.JString("toolchain.json"),
+          "externals" -> Json.JArray(Vector.empty),
+          "native_providers" -> Json.JArray(Vector.empty)
+        )).render
+        _ <- write(root, "runtime.json", runtime)
+        emitted <- emit(runner, root, "embedded-client.pkg", "embedded-tests.c")
+        _ = success(emitted)
+        tests <- read(root, "embedded-tests.c")
+        _ = assert(tests.contains("embedded Predef"), tests)
+      } yield ()
+    }
+  }
+
   test("mixed program outputs cannot alias declared runtime inputs or filesystem aliases") {
     withRunner { (root, runner) =>
       val declaredInputs = List(
