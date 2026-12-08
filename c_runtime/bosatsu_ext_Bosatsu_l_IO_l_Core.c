@@ -852,21 +852,6 @@ static BValue bsts_path_from_cstr(const char *path)
   return bsts_string_from_utf8_bytes_copy(len, path);
 }
 
-static _Bool bsts_utf8_is_valid_prefix(const char *data, int len)
-{
-  int offset = 0;
-  while (offset < len)
-  {
-    int cp_len = bsts_utf8_code_point_bytes(data, offset, len);
-    if (cp_len <= 0)
-    {
-      return 0;
-    }
-    offset += cp_len;
-  }
-  return offset == len;
-}
-
 static int bsts_int_arg_positive(BValue value, int *out)
 {
   BValue zero = bsts_integer_from_int(0);
@@ -1370,7 +1355,7 @@ static BValue bsts_core_read_utf8_effect(BValue pair)
   }
 
   int read_len = (int)read_count;
-  if (!bsts_utf8_is_valid_prefix(buf, read_len))
+  if (!bsts_utf8_is_valid(buf, (size_t)read_len))
   {
     free(buf);
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
