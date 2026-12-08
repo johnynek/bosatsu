@@ -7,29 +7,27 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `0`
+- Pending steps: `3`
 - Completed steps: `15`
-- Total steps: `15`
+- Total steps: `18`
 
 ## Summary
 
 Extend the existing compiled-bundle runtime loader, authenticated library decoder, CompilationSource/CompilationNamespace backend and C external resolver so both emit-c modes preserve caller-relative bindings through working native programs and tests. Keep version-1 local manifests usable, retain the merged Int64 intrinsic contract, and publish C and headers through the existing staged transaction.
 
-The change covers mixed runtime manifests, qualified implementation origins, scoped decoding/lowering, native binding identity, both existing root selectors, and their native/worker fixtures. Existing local and library-only callers receive compatibility coverage rather than a general migration. Bazel rules, publishing, release-tuple distribution, worker caching and the older RuntimeCommandSupport command family are outside this job.
+The implementation covers mixed runtime manifests, qualified implementation origins, scoped decoding/lowering, native binding identity, both existing root selectors and their native/worker fixtures. Corrective work now closes ownership reconstruction errors, replaces mixed reachability's duplicate traversal with TypedExpr.globals, and includes implicit runtime and generated-value symbols in native alias validation. Existing local and library-only callers retain compatibility coverage; Bazel rules, publishing, release-tuple distribution, worker caching and the older RuntimeCommandSupport command family remain outside this job.
 
-Planner sizing judgment: approximately 2,000–3,000 changed production, test, schema and harness lines may be necessary across this single family. The work exceeds the 1,000-line rule of thumb because the issue explicitly requires the complete decoding-to-native path and instrumentation/parity fixtures. Reusing the existing verification, binding, lowering and publication mechanisms avoids a larger replacement or repeated scope-specific patches.
+Planner sizing judgment: the authoritative candidate patch contains 5,984 insertions and 144 deletions across 43 files, so this operation family's cumulative work already exceeds the 1,000-line rule of thumb and the initial estimate. The additional repairs are expected to require hundreds of production, test and fixture lines. Retaining the required decoding-to-native implementation is justified by the issue's explicit scoped program/test, native identity, parity and instrumentation obligations. The smallest corrective approach reuses authenticated edges, recorded bindings, typed traversal and the existing resolver environment while deleting conflicting reconstruction and traversal code; it adds no durable state, parallel validator or migration of older command families.
 
-Plan trajectory: initial steps 6; review revisions 0; review-origin steps 0.
+Plan trajectory: initial steps 6; review revisions 1; review-origin steps 3.
 
 ## Current State
 
-Initial authoring inspected main at a13bbc236600b98958af1b000dba1d6b34ed5e23, including all five implemented direct dependencies. The owning issue and revised roadmap agree on preserving PR #2487's standard Int64 semantics; the historical custom-Int64 instruction is superseded. Materialized human history supplies no later amendment to #2611; dependency history has documented coverage gaps.
+At this planning boundary, candidate HEAD is 18ee5319e69b0be4aeb41deb53be3bd23dba7848. All 15 existing steps are completed historical records, with no pending work available to absorb corrective changes. The candidate implements version-2 mixed manifests, authenticated loading, member-specific namespaces, verified native bindings, both selectors and native/worker qualification fixtures. The issue, roadmap and direct dependency handoffs remain aligned on the merged standard Int64 contract; captured human context supplies no later scope amendment, with the disclosed dependency-history gaps unchanged.
 
-LocalRuntimeManifest accepts only schema-version-1 local manifests. LocalRuntime retains bundle membership but jointly decodes loose implementations into one PackageMap and rejects scoped bundles requiring imported or separately supplied signature context. EmitCCommand uses the Unit-scoped package-map backend for both selectors. PackageBindings and ProtoConverter.packagesFromProtoScoped already validate recorded owners, interface digests and complete member closures, returning each decoded member with its checked context. VerifiedLibraryGraph.verifyDeclaredRoots authenticates multiple roots and every incoming descriptor; DecodedLibraryWithDeps decodes authenticated nodes with reserved-package checks.
+Source inspection confirms five defects in the added mixed path: embedded library Predef competes with compiler Predef; library-provider selection searches beyond authenticated caller edges; scoped bundle ordering invents local edges from imported package names; mixed reachability duplicates dependency collection with an unsafe recursive Matchless walker; and explicit native aliases bypass ownership checks for implicit Predef and emitted value symbols. The staged examples are inferred from source, not executed reproductions. No tests were run during this planning-only revision.
 
-The library backend preserves name/version identities, but its root and discovery APIs assume one root scope. MatchlessFromTypedExpr assembles constructor information across each supplied package map, so differently bound loose members cannot safely be lowered together in an unqualified map. ClangGen.ExternalResolver already accepts scope keys, although standard externals deliberately use unversioned symbols and header generation currently combines scope contributions by header key without a checked implementation-identity policy. ToolchainManifest supplies component/source and reachable-core checks. Compilation reads exact source bytes but compiled groups do not retain SHA-256 source origins for subsequent source-free composition.
-
-Existing tests cover local selection, stale layouts, private test discovery, Int64 validation/folding, output aliases and rollback. ClangGenLibraryDepsTest distinguishes incompatible private releases, while scripts/test_emit_c.py links local programs/tests and scripts/test_bazel_worker.py exercises the existing transports. They do not yet establish the required mixed native contract.
+Three corrective steps address these defects through existing boundaries: recorded ownership and canonical package materialization, stack-safe typed global collection, and the native resolver's collision check. They remove the transitive provider search, unconditional name-derived scoped dependencies and duplicate IR walker, and add focused loader/backend/command/native regressions. Candidate Linux qualification follows the repairs; completed history remains immutable.
 
 ## Problem
 
@@ -477,3 +475,268 @@ Final continuation of parent `step_6`. Update `docs/design/hermetic-bazel-rules.
 #### Completion Notes
 
 Documented the version-1 local and version-2 mixed manifest schemas, provider identity and ABI rules, qualification limits, and executable fixture handoff in `docs/design/hermetic-bazel-rules.md`; marked tracker 0n implemented there and posted the fixture handoff on issue #2611. The JVM/CLI/Scala.js suites and assembly, `./test_cli.sh` including the prepared-fixture worker checks, native emitter fixtures, ASan/UBSan, Valgrind, TypedAst protobuf check, and `git diff --check` passed. The CI coverage command was attempted but `LongListLiteralTest` timed out on its 10,000-entry cases with coverage instrumentation (174/175 core JVM tests passed); the standard suite passed without coverage instrumentation.
+
+16. [ ] `step_7_checked_composition_ownership` Preserve checked ownership throughout mixed composition
+
+Invariant family: mixed-scope-ownership
+
+Correct the composition work from `step_2_checked_mixed_runtime` and `step_3`. Those steps introduced checked member contexts and a checked namespace, but three composition sites reconstruct ownership incorrectly. The issue requires “Decode every typed member against the bindings recorded by compilation,” “Both modes must retain Predef once,” and caller-relative library resolution through lowering. Safety means never substituting an unrelated owner or admitting competing Predef implementations; progress means a valid authenticated graph reaches both emit selectors regardless of enumeration order.
+
+The concrete defects are: `MixedCompilationSource.packageScopes` retains embedded library Predef alongside compiler Predef, making `checkedResolution` record competing owners; `libraryProvider` searches the transitive implementation closure instead of the caller's authenticated decoding edges; and `LocalRuntime.decodeMixed` adds name-derived local dependencies even for imports recorded as library-owned. On main, the library backend has no competing injected Predef scope and resolves through immediate dependencies; authenticated decoding already uses `graph.dependencyEdges(source)`, including legacy resolution edges. The base local loader has no imported-library contract: name-only ordering is inappropriate for this newly added scoped path. These are defects in the mixed behavior this issue introduces, not requests to migrate older callers.
+
+Extend the existing structures at these complete composition sites:
+
+1. In `core/src/main/scala/dev/bosatsu/tool/MixedCompilationSource.scala`, omit embedded Predef implementations from library package maps when materializing `packageScopes`; retain the single compiler Predef package under `PredefKey`. All Predef references, topology, externals, lowering and namespace rebuilding after tree shaking must consume that canonical package view. Preserve support for authenticated published libraries containing permitted embedded Predef.
+2. Keep library self-ownership explicit, then resolve foreign packages only among distinct targets of `mixed.graph.dependencyEdges(source)`, using the decoded interfaces and implementations corresponding to the authenticated decoder's provider set. Include applicable legacy resolution edges; do not recursively search their dependencies. Keep missing and genuinely ambiguous direct-provider failures. Remove `libraryDependencies` and its transitive search. Feed the existing complete resolution table to topology, inlining, reachability and native type ownership rather than adding consumer-specific exceptions.
+3. In `core/src/main/scala/dev/bosatsu/tool/LocalRuntime.scala`, select bundle-order dependencies by bundle contract. For scoped bundles, use recorded local/member owners consistent with the checked scope map; library and Predef owners introduce no local-bundle edge. Use name-derived wire-import dependencies only for legacy bundles. Remove their unconditional union with scoped dependencies. Preserve actual local-owner cycle detection, same-bundle handling, interface agreement and scoped decoding validation.
+
+This inventory closes the ownership reconstruction defect at both consumers of ownership: scheduling before decoding and namespace construction after decoding. Do not add persisted ownership state or a second resolver. Retain unique loose names, authenticated incoming-edge checks, reserved-package and Int64 checks, selected roots, and existing legacy behavior.
+
+Add this namespace regression in `ClangGenLibraryDepsTest`, using its existing helpers:
+
+```scala
+// Add inside ClangGenLibraryDepsTest, using its existing imports and typeCheck helper.
+test("mixed composition canonicalizes embedded library Predef") {
+  val name = Name("embedded")
+  val version = Version(1, 0, 0)
+  val packageName = PackageName.parts("Demo/Library")
+  val pm = typeCheck(
+    "package Demo/Library\nfrom Bosatsu/Predef import add\nexport answer\nanswer = add(1, 2)\n",
+    List(Package.interfaceOf(PackageMap.predefCompiled))
+  )
+  val pack = pm.toMap(packageName)
+  val library = DecodedLibrary[Algo.Blake3](
+    name, version, HashValue[Algo.Blake3]("0" * 64),
+    proto.Library(name = name.name),
+    List(Package.interfaceOf(pack)),
+    PackageMap.fromIterable(List(PackageMap.predefCompiled, pack))
+  )
+  val mixed = LocalRuntime.CheckedMixed[Unit](
+    SortedMap.empty, SortedMap.empty, SortedMap.empty, None,
+    SortedMap((name -> version) -> library)(using libraryIdentityOrdering),
+    SortedMap.empty,
+    SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+    SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+    SortedSet.empty[Unit](using Ordering.Unit)
+  )
+  Par.withEC {
+    import MixedCompilationSource.compilationSource
+    val ns = CompilationSource.namespace(mixed)
+    assertEquals(ns.externals.valuesIterator.count(_.contains(PackageName.PredefName)), 1)
+  }
+}
+```
+
+Use this exact nested private graph as an authenticated loader/backend and executable regression:
+
+```json
+{
+  "library_sources": {
+    "shared@1.0.0": "package Shared/Api\nexport pick\ndef pick(value: Int) -> Int: value\n",
+    "shared@2.0.0": "package Shared/Api\nexport pick\ndef pick(value: Bool) -> Int: 2 if value else 0\n",
+    "helper@1.0.0": "package Helper\nfrom Shared/Api import pick\nexport result\nresult = pick(True)\n",
+    "parent@1.0.0": "package Parent\nfrom Shared/Api import pick\nfrom Helper import result\nexport total\ntotal = (pick(1), result)\n"
+  },
+  "authenticated_private_dependency_edges": {
+    "shared@1.0.0": [],
+    "shared@2.0.0": [],
+    "helper@1.0.0": ["shared@2.0.0"],
+    "parent@1.0.0": ["shared@1.0.0", "helper@1.0.0"]
+  },
+  "operation": "Construct the mixed CompilationNamespace from these decoded authenticated libraries",
+  "expected_resolution": {
+    "parent@1.0.0 -> Shared/Api": "shared@1.0.0",
+    "helper@1.0.0 -> Shared/Api": "shared@2.0.0"
+  },
+  "current_result": "Parent's Shared/Api import is rejected as ambiguous between shared 1.0.0 and shared 2.0.0"
+}
+```
+
+Use this exact bundle-order witness in `LocalRuntimeScopeTest` and through both CLI selectors in `EmitCCommandTest`:
+
+```json
+{
+  "existing_library_fixture": "test_workspace/inspect_library/common-v1.0.0.bosatsu_lib",
+  "loose_bundles": {
+    "a.pkg": {
+      "source": "package Demo/A\nfrom Common/Util import common_value\nexport result\nresult = common_value\n",
+      "recorded_owner_of_Common/Util": "library common@1.0.0"
+    },
+    "local-common.pkg": {
+      "source": "package Common/Util\nfrom Demo/A import result\nexport local_result\nlocal_result = result\n",
+      "recorded_owner_of_Demo/A": "local-signature Demo/A"
+    }
+  },
+  "bundleByMember": {
+    "Demo/A": "a.pkg",
+    "Common/Util": "local-common.pkg"
+  },
+  "expected_local_bundle_dependencies": {
+    "a.pkg": [],
+    "local-common.pkg": ["a.pkg"]
+  },
+  "current_local_bundle_dependencies": {
+    "a.pkg": ["local-common.pkg"],
+    "local-common.pkg": ["a.pkg"]
+  }
+}
+```
+
+Extend `core/src/test/scala/dev/bosatsu/library/LibraryInspectionFixtures.scala` to produce the authenticated nested graph and an embedded-Predef artifact. Keep their serialized files at `test_workspace/inspect_library/helper-v1.0.0.bosatsu_lib`, `test_workspace/inspect_library/parent-v1.0.0.bosatsu_lib`, and `test_workspace/inspect_library/embedded-v1.0.0.bosatsu_lib`, with pins in `test_workspace/inspect_library/mixed-scope-context.json`; reuse the existing shared releases. These files remain in the PR. Document regeneration in the existing fixture README. Extend `scripts/test_emit_c.py` to consume those pinned artifacts, emit both modes, and separately link/run the nested program and private Test/ProgTest in forward and reversed order. Assert Parent's ordered result is `(1, 2)`, with the program encoding that pair as exit 12. Exercise embedded Predef through authenticated command loading as well as the isolated namespace test. Reuse the existing instrumented executable runner so new native cases also run under sanitizer and Valgrind configurations. Add nested-graph success coverage through the existing worker parity harness.
+
+Run focused JVM/CLI tests for `LocalRuntimeScopeTest`, `ClangGenLibraryDepsTest`, fixture generation consistency and `EmitCCommandTest`, plus the affected core Scala.js suites. Completion requires both successful emission and negative ownership/cycle regressions; candidate-wide Linux qualification follows in `step_9_native_symbol_ownership`.
+
+#### Invariants
+
+- Exactly one effective compiler Predef implementation and external scope exists before and after mixed tree shaking, including when authenticated libraries embed Predef.
+- A library's foreign provider matches its authenticated decoding edges; another library's private dependency cannot change that selection.
+- Scoped bundle ordering follows recorded local/member ownership, while legacy bundles retain their name-based contract.
+- Both selectors consume the shared checked loader and namespace; no downstream exception or root fallback can replace an unresolved owner.
+- Valid graphs emit successfully; genuine local cycles, missing providers, ambiguous direct providers and stale requirements still fail before publication.
+
+#### Property Tests
+
+- Permute bundle, scope-map and dependency-context enumeration and compare resolved owners, emitted C/header bytes and native results.
+- For bounded authenticated graphs, adding a release reachable only through another library's private edge cannot alter the caller's direct provider.
+- Vary library-owned import names to coincide with unrelated loose package names; local scheduling and decoded owners remain unchanged.
+- Check Predef uniqueness across multiple embedded copies and through tree shaking and external enumeration.
+
+#### Assertion Tests
+
+- The embedded-Predef namespace regression succeeds and reports one effective Predef external scope; authenticated program and private-test emission also succeed.
+- Parent resolves Shared/Api to shared 1.0.0 while Helper resolves it to shared 2.0.0; the linked program exits 12 and private Test/ProgTest assert the ordered pair (1, 2).
+- The Demo/A and loose Common/Util witness loads and emits with both bundle orders; a genuine recorded local-owner cycle remains rejected.
+- Retain direct-provider ambiguity rejection, legacy local-manifest coverage, selected-group membership, reserved-package checks and Int64 declaration validation.
+
+17. [ ] `step_8_stack_safe_mixed_reachability` Reuse typed dependency collection for mixed tree shaking
+
+Invariant family: mixed-scope-reachability
+
+Correct the reachability implementation introduced by `step_3` in `core/src/main/scala/dev/bosatsu/tool/MixedCompilationSource.scala`. Repository review guidance requires stack-safe deep compiler traversals, and the issue requires preserving caller scopes through tree shaking. The current mixed implementation lowers every scope with `startRaw()` solely to discover dependencies, then walks Matchless expressions and conditions with mutually recursive non-tail calls such as `loop(expr) ++ loop(in)`. A supported 20,000-let typed root can overflow during that new traversal. Main's package-map and library tree shakers already obtain dependencies through stack-safe `TypedExpr.globals`.
+
+Use the existing scoped typed package view and `pack.program._1.getLet(bindable)` to collect each expression's globals with `TypedExpr.globals`. Resolve every resulting package/name through `depFor` using the containing expression's owning scope, then use the existing `Dag.transitiveSet` and filtering structures. Reuse the canonical package view and checked resolution table established by `step_7_checked_composition_ownership`. Remove the entire duplicate Matchless `globals`/expression/condition walker and the reachability-only `startRaw()` call. Keep raw lowering for actual compilation and preserve canonical Predef filtering, origins, contexts and resolution when constructing the shaken namespace.
+
+Safety means every retained dependency uses its checked caller-relative provider and every reachable let survives; progress means a supported deep root completes tree shaking and subsequent compilation without stack overflow. Collecting typed globals at this existing boundary covers all expression and condition forms through the shared stack-safe traversal, avoiding another independently maintained IR walker.
+
+Add this regression to `ClangGenLibraryDepsTest`, adapting imports to the file's normal style:
+
+```scala
+// Add inside ClangGenLibraryDepsTest, using its existing helpers and imports.
+test("mixed tree shaking supports deep typed let chains") {
+  import dev.bosatsu.{Lit, RecursionKind, Region, TypedExpr}
+  val pn = PackageName.parts("Deep/Main")
+  val result = Identifier.Name("result")
+  val base = typeCheck(
+    "package Deep/Main\nexport result\nresult = 0\n",
+    List(Package.interfaceOf(PackageMap.predefCompiled))
+  ).toMap(pn)
+  val zero: TypedExpr[Region] = TypedExpr.Literal(Lit.fromInt(0), Type.IntType, Region.empty)
+  val deep = (0 until 20000).foldLeft(zero) { (in, index) =>
+    TypedExpr.Let(Identifier.synthetic(s"deep_$index"), zero, in,
+      RecursionKind.NonRecursive, Region.empty)
+  }
+  val pack = base.mapProgram { case (program, imports) =>
+    (program.copy(lets = List((result, RecursionKind.NonRecursive, deep))), imports)
+  }
+  val roots = Set(pn -> (result: Identifier))
+  assertEquals(PackageMap.treeShake(PackageMap.fromIterable(List(pack)), roots)
+    .toMap(pn).lets.map(_._1), List(result))
+  val mixed = LocalRuntime.CheckedMixed[Unit](
+    SortedMap(pn -> pack), SortedMap.empty, SortedMap.empty, None,
+    SortedMap.empty(using libraryIdentityOrdering), SortedMap.empty,
+    SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+    SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+    SortedSet.empty[Unit](using Ordering.Unit)
+  )
+  Par.withEC {
+    import MixedCompilationSource.compilationSource
+    assertEquals(CompilationSource.namespace(mixed).treeShake(roots).rootPackages, SortedSet(pn))
+  }
+}
+```
+
+Strengthen the final assertion by consuming the shaken namespace with `compiledWithMatchlessOptions` and checking that the selected `result` binding actually survives in its loose member scope; retaining a package name alone does not establish let retention. Retain the existing cross-member/private-release reachability assertions and add a bounded property comparing retained scoped bindings with an explicit typed dependency-graph oracle. Include a dependency beneath a deep chain, canonical Predef references and reachable versus unreachable private providers.
+
+Run `ClangGenLibraryDepsTest` and the relevant existing Matchless deep-chain regressions on JVM, plus the affected core Scala.js suite. No new traversal API or persisted reachability state is needed.
+
+#### Invariants
+
+- Mixed reachability uses the existing stack-safe typed global collector and checked caller-relative resolution.
+- Every selected root and its reachable scoped dependencies survive into subsequent compilation; unreachable lets can be removed.
+- Tree shaking preserves canonical Predef ownership and runtime contexts, origins and resolution metadata.
+- Actual lowering and inlining retain their existing policies, including unconditional named Int64 intrinsic lowering.
+
+#### Property Tests
+
+- For bounded scoped typed dependency graphs and root subsets, compare surviving compiled bindings with an independent graph-reachability oracle.
+- Vary supported expression depth and input enumeration while preserving selected roots and their provider identities.
+- Check that references to the same package name in different owning scopes retain the appropriate private release independently.
+
+#### Assertion Tests
+
+- The 20,000-let regression completes without StackOverflowError, and subsequent compilation retains the selected result binding.
+- A global dependency beneath a deep let chain remains reachable.
+- Existing cross-member and incompatible-private-release tree-shaking tests pass with inlining enabled and disabled.
+- Predef dependencies resolve to the canonical scope after tree shaking.
+
+18. [ ] `step_9_native_symbol_ownership` Validate native aliases against existing symbol owners
+
+Invariant family: scoped-native-binding-identity-and-abi
+
+Correct the collision boundary introduced by `step_4_scoped_native_resolver` and exercised by `step_6_native_identity`. The issue requires “Distinct native implementations need distinct symbols; reject bindings that cannot be separated before linking, even if signatures match.” `ClangGen.ExternalResolver.nativeBindings` currently checks only explicit providers, then appends implicit Predef resolution. Consequently an explicit `c_symbol` can claim a Predef runtime symbol and return Right. The same alias path can claim an emitted Bosatsu value's generated name because those names are absent from the collision check. Main exposes no arbitrary `c_symbol` aliases, so these bypasses arise from the new binding feature.
+
+Extend `core/src/main/scala/dev/bosatsu/codegen/clang/ClangGen.scala` at its existing `nativeBindings` boundary. Obtain the implicit Predef resolver before accepting explicit mappings and include its resolved C symbols as already owned by the runtime contract. Check explicit mappings against compiler-generated value names from the existing generated-value environment (`allValues`/`sortedEnv` and `generatedName`) for this namespace. Reuse those naming/materialization structures; do not create manifest fields, caller-supplied Predef identities, a parallel symbol registry or a link-time repair path. Preserve the existing verified-provider identity and scoped ABI checks for sharing among explicit providers. Compatible explicit sharing must still succeed; standard Prog names and distinct explicit symbols must still work.
+
+Both program and test emission already call this boundary through `EmitCCommand.checkedNativeExternals`. Validate the complete resolver before returning it, so neither caller can compose implicit bindings after collision validation or publish C/header outputs with conflicting ownership. Replace the partial explicit-only acceptance logic as needed rather than adding checks independently to selectors or header rendering. Safety means no accepted mapping steals an implicit runtime or emitted value symbol; progress means valid mappings still publish through the existing transaction, and rejection preserves previous outputs and permits a corrected request on the same runner.
+
+Add this resolver regression in `ExternalNamespaceTest`:
+
+```scala
+// Add inside ExternalNamespaceTest, using its existing namespace and sha helpers.
+test("explicit native aliases cannot reuse a Predef runtime symbol") {
+  val nativePackage = PackageName.parts("Native/Api")
+  val nativeName = Identifier.Name("native_value")
+  val runtimeName = Identifier.Name("not_Int")
+  val tpe = Type.Fun(Type.IntType, Type.IntType)
+  val gen = new ClangGen(namespace(SortedMap(
+    "native" -> Map(nativePackage -> List(nativeName -> tpe)),
+    "predef" -> Map(PackageName.PredefName -> List(runtimeName -> tpe))
+  )))
+  val runtimeSymbol = gen.generatedName(root, PackageName.PredefName, runtimeName).name
+  val resolved = gen.ExternalResolver.nativeBindings(List(
+    (("native", nativePackage, nativeName),
+      gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(runtimeSymbol)))
+  ))
+  assert(resolved.isLeft, "an explicit provider collided with the implicit Predef implementation")
+}
+```
+
+Also construct a namespace with a retained ordinary value and assign an explicit external alias to that value's actual `generatedName`; require rejection. Cover a version-qualified library value as well as a loose value using the same existing naming boundary. Do not infer occupied value names from root-only naming.
+
+In `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala`, reuse a SHA-256-pinned native provider and alter only its alias to a Predef runtime name or a retained generated-value name. Exercise both selectors through `FileCommandRunner`, checking failure before publication, unchanged prior C/header bytes, and successful correction on the same runner. Extend the existing mixed worker parity cases with a colliding alias and good/bad/good recovery, comparing direct, @params and persistent status, diagnostics and output bytes. Retain shared verified-provider, distinct-symbol, first-class external, dead-call elimination and normal Prog binding successes. These cases cover the next consumers of the resolver rather than testing only its constructor.
+
+After all three corrective steps, qualify the resulting candidate before publication using the issue's Linux checks: `sbt "coreJVM/test; cli/test; coreJS/test; cliJSJS/test; cli/assembly"`; `scripts/test_emit_c.py` with the candidate assembly and Linux testC vendored-runtime configuration; the prepared-fixture `scripts/test_bazel_worker.py` against that assembly; `./test_cli.sh`; `./scripts/test_c_sanitizers.sh`; and `./scripts/test_c_valgrind.sh`. The instrumented harness must include the new nested private-release executables from `step_7_checked_composition_ownership`, including their native providers where applicable. Preserve all-source exit-7 and dependency-test-exclusion regressions. Run applicable additional Linux checks required by `coding_style.md` for the changed surfaces. Tests and harnesses produce repository-behavior and exact-fixture evidence on the candidate; no merge, release event or macOS worker evidence is a prerequisite. MergeXO owns the separate configured required-tests gate.
+
+Keep `docs/design/hermetic-bazel-rules.md` accurate about alias rejection and canonical Predef if the implementation changes its explanation. Preserve completed plan history and the existing tracker/handoff artifacts; completion does not require rewriting past execution notes.
+
+#### Invariants
+
+- An accepted explicit native binding cannot reuse a symbol owned by implicit Predef or an emitted Bosatsu value.
+- Explicit providers may share a symbol only with the same verified implementation identity and compatible scoped ABI.
+- Both selectors obtain the checked composed resolver before C or header publication.
+- Collision failures preserve prior outputs and release request work so a corrected request succeeds.
+- Emission remains file-only; native compilation and execution occur separately in the existing qualification harnesses.
+
+#### Property Tests
+
+- Permute explicit providers and namespace contributions; collision disposition and valid generated headers remain deterministic.
+- For occupied Predef and emitted-value symbols, substituting that symbol as an explicit alias always rejects regardless of provider hash or signature equality.
+- Retain compatible explicit sharing and distinct-symbol success under provider-order permutations.
+
+#### Assertion Tests
+
+- The explicit alias to Predef not_Int returns Left at nativeBindings.
+- Aliases to retained loose and version-qualified library value names reject at the same resolver boundary.
+- Both emit selectors reject colliding pinned-provider aliases without changing previous C/header outputs, then succeed after correction on the same FileCommandRunner.
+- Direct, @params and persistent transports agree on the collision diagnostic and recover with matching successful output bytes.
+- Standard Prog names, shared verified providers and separated distinct providers still emit and execute successfully; the final Linux qualification includes the new scoped composition fixtures.
