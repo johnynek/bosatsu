@@ -901,6 +901,22 @@ association names a bundle in `packages`.
       "scope": {"kind": "member", "package": "Demo/Native"},
       "package": "Demo/Native",
       "symbols": ["native_id"]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "1.0.0"}
+      },
+      "package": "Native/Api",
+      "symbols": ["native_value"]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "2.0.0"}
+      },
+      "package": "Native/Api",
+      "symbols": ["native_value"]
     }
   ],
   "native_providers": [
@@ -911,6 +927,28 @@ association names a bundle in `packages`.
       "sha256": "<sha256 of native/native.c>",
       "header": "native.h",
       "symbols": [{"name": "native_id", "c_symbol": "native_id_impl"}]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "1.0.0"}
+      },
+      "package": "Native/Api",
+      "implementation": "native/native_api_v1.c",
+      "sha256": "<sha256 of native/native_api_v1.c>",
+      "header": "native_api.h",
+      "symbols": [{"name": "native_value", "c_symbol": "native_api_v1_value"}]
+    },
+    {
+      "scope": {
+        "kind": "library",
+        "identity": {"name": "native_api", "version": "2.0.0"}
+      },
+      "package": "Native/Api",
+      "implementation": "native/native_api_v2.c",
+      "sha256": "<sha256 of native/native_api_v2.c>",
+      "header": "native_api.h",
+      "symbols": [{"name": "native_value", "c_symbol": "native_api_v2_value"}]
     }
   ],
   "matched_sources": [
@@ -920,8 +958,8 @@ association names a bundle in `packages`.
       "source": "test_workspace/Prog.bosatsu"
     }
   ],
-  "runtime_archive": "c_runtime/libbosatsu.a",
-  "advertised_runtime_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  "runtime_archive": "c_runtime/bosatsu-c-runtime.tar.gz",
+  "advertised_runtime_hash": "sha256:<sha256 of c_runtime/bosatsu-c-runtime.tar.gz>"
 }
 ```
 
@@ -937,16 +975,58 @@ compiler-only emission. Unknown fields and duplicate scope-map associations
 are errors. The version-1 local schema remains available without library
 files.
 
+The version-2 reader requires `kind`, `packages`, `scope_maps`,
+`dependency_context`, `toolchain_manifest` and `externals`. `native_providers`,
+`core_library`, `matched_sources`, `runtime_archive` and
+`advertised_runtime_hash` are optional. A scope is a member or local-signature
+package, a library name/version identity, or compiler Predef. Bundle scope-map
+associations must match the bundles carrying scoped requirements. Paths are
+declared inputs; the reader does not search for missing files or fetch URIs.
+The toolchain manifest's URIs are descriptive, and the local runtime manifest
+does not authenticate the manifest or running compiler jar by itself.
+
 `native_providers` pins explicit native implementation files by SHA-256 and
 maps each provided Bosatsu external to a header basename. Omit `c_symbol` to
 use the existing standard C symbol name; otherwise it must be a valid C
 identifier. Provider files are declared inputs and their current bytes must
-match the pin before emission. A symbol declaration or generated header does
-not supply object code, and emission never compiles or links the provider.
-Predef remains tied to the compiler's existing runtime contract; standard
-runtime providers are qualified by the selected toolchain runtime component.
+match the pin before emission. The scope and package identify the native
+provider alongside the external declaration. Releases can share an unversioned
+C symbol only when they select the same verified implementation bytes and a
+compatible ABI; different implementations need distinct C symbols or emission
+fails before linking. A symbol declaration or generated header does not supply
+object code, and emission never compiles or links the provider. Predef remains
+tied to the compiler's existing runtime contract.
+
+Core and runtime pins establish byte and identity checks, not general semantic
+proofs. A selected `core_library` is checked against the toolchain manifest's
+core SHA-256, library name and version, then included in the authenticated
+dependency graph. A selected `matched_sources` entry must name a package in a
+declared bundle; its source bytes must match the toolchain manifest's
+`core_sources` SHA-256 and the source origin recorded during compilation. This
+qualifies only those selected files. A selected `runtime_archive` is checked
+against the toolchain manifest's C-runtime SHA-256 and, when supplied, its
+advertised algorithm-qualified hash. The runtime is only checked when selected.
+These checks do not prove the semantics of arbitrary native code. Native
+execution qualifies only the exact pinned fixtures and runtime used by the
+test; neither declarations nor finite fixtures authenticate every provider.
+The target C toolchain links the provider and emitted code separately from
+file-only C emission.
 
 The native integration fixture compiles `Bosatsu/Prog`, `Demo/Types`, `Demo/Api` and `Demo/Main` in separate compiler invocations, with Api exposing Types and Main depending on Api. It gives local emission only the implementation bundles and manifest in a fresh directory with an empty PATH, then compiles and links the emitted program separately with the CI runtime and verifies exit 7. It also retains the private plain `Test` and `ProgTest` cases, passing and failing assertions, and a dependency group with a deliberately failing suite that must not run. [Native fixture](../../scripts/test_emit_c.py) · [CLI tests](../../cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala)
+
+The mixed native qualification uses the pinned `shared` 1.0.0 and 2.0.0
+libraries in `test_workspace/inspect_library/`. `scripts/test_emit_c.py`
+emits, separately links and runs a mixed program and its private `Test` and
+`ProgTest` roots in both source orders; the program exits 42 and both suites
+pass. It repeats program and `ProgTest` execution with `native_api` 1.0.0 and
+2.0.0. A shared provider produces result 30; distinct pinned providers with
+separate C names produce 44; distinct implementations assigned one C name are
+rejected during emission. C and header bytes are stable when provider records
+are reversed. The fixture pins its C providers in
+`test_workspace/inspect_library/native-provider-pins.json`. These results
+qualify those exact serialized libraries, provider bytes and the Linux
+testC-vendored runtime. They do not establish that another native provider is
+semantically correct. [Mixed fixture inputs](../../test_workspace/inspect_library/README.md)
 
 ### Changes beneath the CLI
 
@@ -1113,7 +1193,7 @@ Change **Complete?** to **Yes** when the implementation has landed and its accep
 | 0k. Persistent JSON worker | Yes — [#2484](https://github.com/johnynek/bosatsu/issues/2484) | On 0j, add the `--persistent_worker` entry point over the shared `BazelWorker.Operation` registry and request-scoped runner. Use sequential UTF-8 physical-line framing, immediate response flushes, request-local diagnostics and cleanup, cache-free recomputation, and clean EOF handling. V1 ignores cancellation controls and verbosity, rejects nonempty `sandboxDir`, and does not advertise cancellation or multiplexing. Future inspection and verification operations join the same registry after implementation. | Pass `sbt "cli/test; cli/assembly"`, `python3 scripts/test_bazel_worker.py --jar <resolved-candidate-assembly>`, `./scripts/test_launcher_passthrough.sh` and `./test_cli.sh` on Linux. The harness drives the assembled candidate through direct, @params, warm-worker and restarted-worker paths, including changed bytes, failures, framing and strict interfaces. This local candidate evidence does not replace later Bazel integration qualification. |
 | 0l. Inspect verified imports | Yes | On 0c, add `tool inspect-library` over declared files. Verify artifact digests and name/version. Project each exported interface with its owner and provider identities for its exposure edges. Emit the scoped implementation view and descriptor. [InspectLibraryCommand](../../core/src/main/scala/dev/bosatsu/tool_command/InspectLibraryCommand.scala) · [LibraryInspection](../../core/src/main/scala/dev/bosatsu/tool/LibraryInspection.scala) | Read an existing released library with verified dependencies. Recover scoped exposure edges for an unindexed interface. Check the interface projection is stable across implementation-only changes. Reject a bad hash or incomplete declared dependency context, including a second diamond edge claiming another digest for an already verified name/version. [Projection tests](../../core/src/test/scala/dev/bosatsu/tool/LibraryInspectionProjectionTest.scala) · [Graph tests](../../core/src/test/scala/dev/bosatsu/library/VerifiedLibraryGraphTest.scala) · [Command tests](../../core/src/test/scala/dev/bosatsu/InspectLibraryCommandTest.scala) |
 | 0m. Validate imported scopes | Yes — [#2495](https://github.com/johnynek/bosatsu/issues/2495) · [PR #2540](https://github.com/johnynek/bosatsu/pull/2540) | On 0f and 0l, extend structural validation, signature selection and batched compilation to per-member import bindings and the selected toolchain core. Resolve each member's complete public closure from its roots through one shared resolver, including separately compiled local signatures and source-wrapper exposures. Persist the checked bindings in scoped bundle requirements. 0n receives `ProtoConverter.packagesFromProtoScoped` and `PlatformIO.readPackagesScoped` as its decoder boundary. | Accept the Parser diamond and legal private versions, including disjoint member closures in one batch. Reject two visible releases with both complete routes even when signatures match or package names differ, including through a source wrapper's exposures. Reject omitted bindings in compilation and graph validation. Compile against a local signature under strict unused checking. Coalesce identical core references; reject a conflicting core on a private path. Run `sbt "coreJVM/test; cli/test; coreJS/test; cliJSJS/test; cli/assembly"`, `./test_cli.sh`, and the scoped candidate cases in `scripts/test_bazel_worker.py`. [PackageBindings](../../core/src/main/scala/dev/bosatsu/tool/PackageBindings.scala) · [Binding tests](../../core/src/test/scala/dev/bosatsu/tool/PackageBindingsTest.scala) · [PackageSignatures tests](../../core/src/test/scala/dev/bosatsu/PackageSignaturesTest.scala) · [Scoped compiler tests](../../core/src/test/scala/dev/bosatsu/tool/CompilerApiScopedTest.scala) · [Decoder tests](../../core/src/test/scala/dev/bosatsu/ProtoConverterTest.scala) · [Graph tests](../../core/src/test/scala/dev/bosatsu/GroupGraphTest.scala) · [Compile tests](../../cli/src/test/scala/dev/bosatsu/CompilePackagesCommandTest.scala) · [Validation tests](../../cli/src/test/scala/dev/bosatsu/ValidateGraphCommandTest.scala) · [Scoped fixtures](../../test_workspace/inspect_library/README.md) · [Candidate worker tests](../../scripts/test_bazel_worker.py) |
-| 0n. Emit C for mixed graphs | No | On 0h, 0i, 0l and 0m, teach both C emission modes to resolve imported implementations and native bindings within their library scopes. | Generate a working program and test using a pinned library. Link and run two private releases exporting the same package and symbol with different signatures. Check both results and diagnose incompatible native bindings. |
+| 0n. Emit C for mixed graphs | Yes — [#2611](https://github.com/johnynek/bosatsu/issues/2611) | On 0h, 0i, 0l and 0m, teach both C emission modes to resolve imported implementations and native bindings within their library scopes. | Generate a working program and test using a pinned library. Link and run two private releases exporting the same package and symbol with different signatures. Check both results and diagnose incompatible native bindings. |
 | 0o. Inspect import descriptors | Yes | On 0l, expose file-only descriptor inspection to the repository-host resolver, including legacy hashes and scoped edges. [InspectLibraryCommand](../../core/src/main/scala/dev/bosatsu/tool_command/InspectLibraryCommand.scala) · [Candidate-worker resolver checks](../../scripts/test_bazel_worker.py) | Enumerate both versions in a private-release fixture with their referring edges. From a pinned Parser artifact enumerate its closure, verify child hashes before trusting child descriptors, derive SHA-256 for a BLAKE3-only edge, and reject a tampered child. Repeated inspection yields the same repository inputs and package index. [Serialized graph fixtures](../../test_workspace/inspect_library/README.md) · [Fixture preparation](../../scripts/prepare_inspect_library_fixtures.py) · [Candidate jar checks](../../scripts/test_bazel_worker.py) |
 | 0p. Compiler/core/runtime compatibility | Yes | Add `tool verify-toolchain` against a detached manifest. Verify only requested components, with an additional archive check for jars advertising a runtime hash. | The command and JVM/Scala.js suites cover the manifest schema, exact requested-component reads, core identity/source checks, runtime stamp states and failure-safe stamp publication. `scripts/test_bazel_worker.py` exercises the exact candidate jar for matched compiler-only, binary core, source core and native requests, plus independently mismatched compiler/core/runtime bytes and invalid core/source replacements; each case compares direct and one-shot worker results. |
 | 0q. CLI cutover and artifact qualification | No | Exercise the candidate deploy jar through its file CLI and worker entry points. Migrate CI, sanitizer and Valgrind callers when retiring superseded commands. Have release/CI generate and pin the manifest after building the jar, core and runtime archive. | Round-trip the manifest against the staged files. Run the same native program using `Bosatsu/Prog` and a `ProgTest` using a core external against the exact tuple that will be distributed. Hand off the jar alone for compiler-only CI or the manifest and three local files for full CI. |

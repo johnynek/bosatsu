@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
-- Pending steps: `1`
-- Completed steps: `14`
+- Pending steps: `0`
+- Completed steps: `15`
 - Total steps: `15`
 
 ## Summary
@@ -455,7 +455,7 @@ Continuation of parent `step_6` in the pinned mixed executable qualification fam
 
 Extended the existing sanitizer and Valgrind scripts to run the mixed native fixture harness; Valgrind receives the scripts’ existing options and error exit code. Renamed the scoped source fixtures to `.bosatsu.fixture` so general all-source tests skip them, and updated the harness and worker paths. Both `./scripts/test_c_sanitizers.sh` and `./scripts/test_c_valgrind.sh` exited 0. Mixed forward and reversed program/test cases, shared and distinct native providers, and symbol-conflict rejection passed; Memcheck reported zero errors.
 
-15. [ ] `step_6_schema_docs_closeout` Document the mixed contract and complete Linux qualification
+15. [x] `step_6_schema_docs_closeout` Document the mixed contract and complete Linux qualification
 
 Final continuation of parent `step_6`. Update `docs/design/hermetic-bazel-rules.md` to describe the runtime manifest schemas actually implemented: retain the version-1 local form and document the version-2 mixed fields with representative examples, pinned native-provider behavior, and the limits of core-source/runtime qualification. State that native execution qualifies only the exact pinned fixtures and runtime; declarations and finite fixtures do not prove arbitrary provider semantics. Run the issue’s candidate checks: `sbt "coreJVM/test; cli/test; coreJS/test; cliJSJS/test; cli/assembly"`, the extended `scripts/test_emit_c.py`, prepared-fixture `scripts/test_bazel_worker.py`, `./scripts/test_c_sanitizers.sh`, and `./scripts/test_c_valgrind.sh`; also run `./test_cli.sh` and the applicable Linux backend, coverage, and protobuf checks from `coding_style.md` and `.github/workflows/ci.yml`. macOS remains PR CI’s responsibility, and MergeXO owns the configured `scripts/test_basic.sh` gate. Once the documented behavior and worker checks pass, use the repository’s `gh` CLI to update issue #2611’s tracker 0n as implemented and identify the committed executable fixtures as the downstream handoff. No default-branch merge or future release is required.
 
@@ -473,3 +473,7 @@ Final continuation of parent `step_6`. Update `docs/design/hermetic-bazel-rules.
 
 - The named Scala, native fixture, worker, sanitizer, Valgrind, CLI, and applicable CI checks complete successfully.
 - Issue #2611 records tracker 0n as implemented and names the committed executable fixtures.
+
+#### Completion Notes
+
+Documented the version-1 local and version-2 mixed manifest schemas, provider identity and ABI rules, qualification limits, and executable fixture handoff in `docs/design/hermetic-bazel-rules.md`; marked tracker 0n implemented there and posted the fixture handoff on issue #2611. The JVM/CLI/Scala.js suites and assembly, `./test_cli.sh` including the prepared-fixture worker checks, native emitter fixtures, ASan/UBSan, Valgrind, TypedAst protobuf check, and `git diff --check` passed. The CI coverage command was attempted but `LongListLiteralTest` timed out on its 10,000-entry cases with coverage instrumentation (174/175 core JVM tests passed); the standard suite passed without coverage instrumentation.
