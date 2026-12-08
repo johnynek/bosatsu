@@ -8,8 +8,8 @@
 - Flow: `small_job`
 - Issue: `#2611` 0n: Emit scoped mixed programs and tests under the current native contract
 - Pending steps: `3`
-- Completed steps: `15`
-- Total steps: `18`
+- Completed steps: `16`
+- Total steps: `19`
 
 ## Summary
 
@@ -476,7 +476,7 @@ Final continuation of parent `step_6`. Update `docs/design/hermetic-bazel-rules.
 
 Documented the version-1 local and version-2 mixed manifest schemas, provider identity and ABI rules, qualification limits, and executable fixture handoff in `docs/design/hermetic-bazel-rules.md`; marked tracker 0n implemented there and posted the fixture handoff on issue #2611. The JVM/CLI/Scala.js suites and assembly, `./test_cli.sh` including the prepared-fixture worker checks, native emitter fixtures, ASan/UBSan, Valgrind, TypedAst protobuf check, and `git diff --check` passed. The CI coverage command was attempted but `LongListLiteralTest` timed out on its 10,000-entry cases with coverage instrumentation (174/175 core JVM tests passed); the standard suite passed without coverage instrumentation.
 
-16. [ ] `step_7_checked_composition_ownership` Preserve checked ownership throughout mixed composition
+16. [x] `step_7_checked_composition_ownership` Preserve checked ownership throughout mixed composition
 
 Invariant family: mixed-scope-ownership
 
@@ -608,7 +608,39 @@ Run focused JVM/CLI tests for `LocalRuntimeScopeTest`, `ClangGenLibraryDepsTest`
 - The Demo/A and loose Common/Util witness loads and emits with both bundle orders; a genuine recorded local-owner cycle remains rejected.
 - Retain direct-provider ambiguity rejection, legacy local-manifest coverage, selected-group membership, reserved-package checks and Int64 declaration validation.
 
-17. [ ] `step_8_stack_safe_mixed_reachability` Reuse typed dependency collection for mixed tree shaking
+#### Completion Notes
+
+Completed the core mixed-ownership repair: library package maps omit embedded Predef in favor of the compiler Predef; foreign library providers are chosen only from authenticated direct edges; and scoped bundle ordering uses checked local/member owners while legacy bundles retain name-based ordering. Added regressions for the embedded-Predef namespace, the nested private graph, both bundle orders, and a genuine recorded-owner cycle. Added pinned helper, parent, and embedded-Predef fixtures with a fixture test and regeneration documentation. The fixture builder, JVM and Scala.js LocalRuntimeScopeTest, ClangGenLibraryDepsTest, LibraryInspectionFixturesTest, and `git diff --check` passed. CLI, native executable, and worker parity proofs remain in the inserted continuation.
+
+17. [ ] `step_7_checked_ownership_cli_and_native_regressions` Qualify checked ownership through CLI and native emission
+
+Continuation of `step_7_checked_composition_ownership` in the `mixed-scope-ownership` family. The core composition repairs and focused loader/backend regressions are complete; the planned downstream proofs remain. Extend `cli/src/test/scala/dev/bosatsu/EmitCCommandTest.scala` to use the scoped bundle-order witness with the pinned Common library and to exercise both existing program and test selectors. Check that recorded library ownership permits the unrelated loose `Common/Util` member, both bundle enumeration orders succeed, and a genuine local-owner cycle is rejected through the shared loader. Exercise the committed `test_workspace/inspect_library/embedded-v1.0.0.bosatsu_lib` through authenticated mixed command loading.
+
+Extend `scripts/test_emit_c.py` to consume the committed `helper`, `parent`, and `embedded` library artifacts and pins in `test_workspace/inspect_library/mixed-scope-context.json`. Emit and separately link/run the nested Parent program and its private Test/ProgTest roots in forward and reversed input order. Verify the ordered result `(1, 2)` (encoded as exit 12) and successful tests. Include the embedded-Predef command case; the existing instrumented executable runner must also cover the added native cases. Extend `scripts/test_bazel_worker.py`'s existing parity harness with nested-graph success across direct, @params, and persistent transports.
+
+The existing pending reachability and native-symbol steps address different defects and cannot establish these CLI and executable ownership guarantees. This continuation completes the remaining acceptance work already specified by the parent step; it adds no new ownership mechanism or manifest schema. Run the focused CLI tests, fixture consistency test, extended emitter harness, and worker parity checks. The supervised required-tests gate remains MergeXO-owned.
+
+#### Invariants
+
+- Both existing selectors use the checked mixed loader and preserve recorded owners through namespace construction.
+- Library-owned imports do not create local bundle-order edges; genuine recorded local cycles still fail.
+- Embedded library Predef does not compete with the compiler Predef during authenticated emission.
+- Nested private library implementations remain distinct and produce the expected native program and private tests across input order and worker transports.
+- Failures continue to use the existing staged output lifecycle and permit a later successful request.
+
+#### Property Tests
+
+- Permuting bundle and scope-map enumeration preserves emitted C/header bytes and native results.
+- Direct, @params, and persistent worker requests agree on status, diagnostics, and output bytes for nested-graph success and ownership failure.
+
+#### Assertion Tests
+
+- Both CLI selectors emit successfully for the bundle-order witness in both input orders, while the recorded local-owner cycle is rejected.
+- Authenticated embedded-Predef emission succeeds and exposes one effective Predef implementation.
+- The linked Parent program observes `(1, 2)` and exits 12; private Test and ProgTest pass in forward and reversed input order.
+- The worker parity harness reports matching nested-graph success across direct, @params, and persistent transports.
+
+18. [ ] `step_8_stack_safe_mixed_reachability` Reuse typed dependency collection for mixed tree shaking
 
 Invariant family: mixed-scope-reachability
 
@@ -679,7 +711,7 @@ Run `ClangGenLibraryDepsTest` and the relevant existing Matchless deep-chain reg
 - Existing cross-member and incompatible-private-release tree-shaking tests pass with inlining enabled and disabled.
 - Predef dependencies resolve to the canonical scope after tree shaking.
 
-18. [ ] `step_9_native_symbol_ownership` Validate native aliases against existing symbol owners
+19. [ ] `step_9_native_symbol_ownership` Validate native aliases against existing symbol owners
 
 Invariant family: scoped-native-binding-identity-and-abi
 
