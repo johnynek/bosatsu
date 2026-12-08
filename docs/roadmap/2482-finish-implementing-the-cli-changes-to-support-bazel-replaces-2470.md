@@ -33,7 +33,7 @@ Revision rationale and shared native contract: merged PR #2487 (588e1ed54ba96c69
 ## Metadata
 
 - Roadmap issue: `#2482`
-- Graph version: `2`
+- Graph version: `3`
 - Node count: `7`
 
 ## Dependency Overview
