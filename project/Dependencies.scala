@@ -31,7 +31,7 @@ object Dependencies {
     Def.setting("org.scalameta" %% "munit-scalacheck" % "1.3.1")
   lazy val paiges = Def.setting("org.typelevel" %% "paiges-core" % "0.4.4")
   lazy val protobufJava =
-    Def.setting("com.google.protobuf" % "protobuf-java" % "4.36.2")
+    Def.setting("com.google.protobuf" % "protobuf-java" % "4.37.0")
   lazy val scalaCheck =
     Def.setting("org.scalacheck" %% "scalacheck" % "1.20.0")
   lazy val scalawasiz3 = Def.setting("dev.bosatsu" %% "scalawasiz3" % "0.0.13")
