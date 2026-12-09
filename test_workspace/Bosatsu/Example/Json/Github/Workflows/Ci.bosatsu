@@ -57,6 +57,104 @@ emit_c_suite_step = Step {
   run: Set('python3 scripts/test_emit_c.py --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'),
 }
 
+# Linux testC produces the toolchain tuple in the release's order: archive the
+# runtime once, build the jar stamped with its digest, build core with that
+# jar, write the manifest, then qualify the exact staged files.
+stamped_assembly_step = Step {
+  name: Set("archive c runtime and build stamped assembly"),
+  env: Set(sbt_remote_cache_env),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "staged=\"$RUNNER_TEMP/staged\"",
+    "mkdir -p \"$staged\"",
+    "tar -czf \"$staged/bosatsu-c-runtime.tar.gz\" c_runtime",
+    "export BOSATSU_C_RUNTIME_HASH=\"sha256:$(sha256sum \"$staged/bosatsu-c-runtime.tar.gz\" | cut -d' ' -f1)\"",
+    "sbt \"cli/assembly\"",
+    "jar_path=\"$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)\"",
+    "cp \"$jar_path\" \"$staged/bosatsu.jar\"",
+    "sha256sum \"$staged/bosatsu.jar\" | cut -d' ' -f1 > \"$staged/bosatsu.jar.sha256\"",
+    "",
+  ])),
+}
+
+install_staged_c_runtime_step = Step {
+  name: Set("install vendored c runtime"),
+  run: Set(cat_lines([
+    "export SHA=$(./bosatsuj version -g)",
+    "CFLAGS=\"-O1 -g\" CPPFLAGS=\"-DBSTS_CI=1\" ./bosatsuj c-runtime install --repo_root . --archive \"$RUNNER_TEMP/staged/bosatsu-c-runtime.tar.gz\" --git_sha \"$SHA\" --profile release",
+    "",
+  ])),
+}
+
+toolchain_manifest_step = Step {
+  name: Set("build core with the staged jar and write the toolchain manifest"),
+  env: Set(StepEnv {
+    `REPO_ROOT`: Set("\${{ github.workspace }}"),
+    `OUTDIR`: Set("\${{ runner.temp }}/staged/libs"),
+    `GIT_SHA`: Set("\${{ github.sha }}"),
+    `URI_BASE`: Set("https://example.invalid/"),
+    `PUBLISH_DRY_RUN`: Set("1"),
+    `BOSATSU_JAR`: Set("\${{ runner.temp }}/staged/bosatsu.jar"),
+  }),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "scripts/publish_bosatsu_libs.sh",
+    "staged=\"$RUNNER_TEMP/staged\"",
+    "python3 scripts/write_toolchain_manifest.py \\",
+    "  --compiler-jar \"$staged/bosatsu.jar\" \\",
+    "  --core-library \"$(ls \"$staged\"/libs/core_alpha-*.bosatsu_lib)\" \\",
+    "  --runtime-archive \"$staged/bosatsu-c-runtime.tar.gz\" \\",
+    "  --core-source test_workspace/Prog.bosatsu \\",
+    "  --uri-base \"$URI_BASE\" \\",
+    "  --out \"$staged/bosatsu-toolchain.json\" > \"$staged/bosatsu-toolchain.json.sha256\"",
+    "cat \"$staged/bosatsu-toolchain.json\" \"$staged/bosatsu-toolchain.json.sha256\"",
+    "",
+  ])),
+}
+
+qualify_toolchain_step = Step {
+  name: Set("qualify the staged toolchain tuple"),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "staged=\"$RUNNER_TEMP/staged\"",
+    "python3 scripts/qualify_toolchain.py \\",
+    "  --manifest \"$staged/bosatsu-toolchain.json\" \\",
+    "  --manifest-sha256 \"$(cat \"$staged/bosatsu-toolchain.json.sha256\")\" \\",
+    "  --jar \"$staged/bosatsu.jar\" --jar-sha256 \"$(cat \"$staged/bosatsu.jar.sha256\")\" \\",
+    "  --core-library \"$(ls \"$staged\"/libs/core_alpha-*.bosatsu_lib)\" \\",
+    "  --runtime-archive \"$staged/bosatsu-c-runtime.tar.gz\" \\",
+    "  --core-source test_workspace/Prog.bosatsu \\",
+    "  --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\"",
+    "",
+  ])),
+}
+
+staged_emit_c_suite_step = Step {
+  name: Set("link and run tests emitted from compiled package bundles"),
+  run: Set("python3 scripts/test_emit_c.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\""),
+}
+
+workspace_emit_c_tests_step = Step {
+  name: Set("run workspace tests emitted from compiled package bundles"),
+  run: Set("python3 scripts/emit_c_tests.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/IO/Core.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm"),
+}
+
+single_assertion_emit_c_tests_step = Step {
+  name: Set("check single assertion test output"),
+  run: Set(cat_lines([
+    "rm -rf issue1642_repro",
+    "mkdir issue1642_repro",
+    "cat > issue1642_repro/Foo.bosatsu <<'EOF'",
+    "package Foo",
+    "test = Assertion(True, \"foo\")",
+    "EOF",
+    "python3 scripts/emit_c_tests.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\" --out-dir issue1642_repro/out --src issue1642_repro/Foo.bosatsu --cc-flag=-O0 --cc-lib=-lm | tee issue1642_repro/output.txt",
+    "grep -Eq '^Foo: [0-9]+\\.[0-9]{3}s$' issue1642_repro/output.txt",
+    "grep -Eq '^    passed: .*1' issue1642_repro/output.txt",
+    "",
+  ])),
+}
+
 struct WorkflowJobsTypedAstCompatibilityPermissions(contents: String)
 
 struct WorkflowJobsTypedAstCompatibility(
@@ -441,31 +539,14 @@ workflow =
         java_strategy_17,
         [
           *c_build_bootstrap_steps,
-          build_assembly_step,
-          Step {
-            name: Set("install vendored c runtime"),
-            run: Set(install_vendored_c_runtime_cmd),
-          },
+          stamped_assembly_step,
+          install_staged_c_runtime_step,
           Step { name: Set("test runtime code"), run: Set(run_c_runtime_ci) },
-          emit_c_suite_step,
-          Step { name: Set("generate and compile c code"), run: Set(transpile_c_cmd) },
-          Step { name: Set("run generated c code"), run: Set("./c_out/test_exe") },
-          Step {
-            name: Set("check single assertion test output"),
-            run: Set(cat_lines([
-              "rm -rf issue1642_repro",
-              "mkdir issue1642_repro",
-              "cat > issue1642_repro/Foo.bosatsu <<'EOF'",
-              "package Foo",
-              "test = Assertion(True, \"foo\")",
-              "EOF",
-              "./bosatsuj tool transpile --input issue1642_repro/Foo.bosatsu c --outdir issue1642_repro/out --test --exe_out test_exe --cc_flag=-O0 --cc_lib=-lm",
-              "issue1642_repro/out/test_exe | tee issue1642_repro/output.txt",
-              "grep -Eq '^Foo: [0-9]+\\.[0-9]{3}s$' issue1642_repro/output.txt",
-              "grep -Eq '^    passed: .*1' issue1642_repro/output.txt",
-              "",
-            ])),
-          },
+          toolchain_manifest_step,
+          qualify_toolchain_step,
+          staged_emit_c_suite_step,
+          workspace_emit_c_tests_step,
+          single_assertion_emit_c_tests_step,
           Step { name: Set("run test"), run: Set(run_lib_test_c) },
           Step { name: Set("run build"), run: Set(run_lib_build_c) },
         ],

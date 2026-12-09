@@ -108,6 +108,7 @@ struct StepEnv(
   `GITHUB_REF_NAME`: Optional[String] = Missing,
   `GH_TOKEN`: Optional[String] = Missing,
   `BUILDBUDDY_API_KEY`: Optional[String] = Missing,
+  `BOSATSU_JAR`: Optional[String] = Missing,
 )
 
 struct Step[with_t](
