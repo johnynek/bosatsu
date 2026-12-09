@@ -8,8 +8,8 @@
 - Flow: `implementation`
 - Issue: `#2585` Predef is compiled from source in-process on every compiler run
 - Source design doc: `docs/design/2585-predef-is-compiled-from-source-in-process-on-every-compiler-run.md`
-- Pending steps: `2`
-- Completed steps: `3`
+- Pending steps: `1`
+- Completed steps: `4`
 - Total steps: `5`
 
 ## Summary
@@ -148,7 +148,7 @@ Run the new focused suites together with existing `PackageTest`, `PackageSignatu
 
 Added cold/warm filesystem-cache tests through `PackageMap.typeCheckSources` for Default, TypeCheckOnly, and NoOptimize, including requested finish options, package and region equivalence, diagnostics, and recovery from corrupt links and missing Predef CAS data. Added both-mode import-surface and randomized snapshot-chunk tests, plus explicit Predef interface compilation and protobuf decoding coverage. Verified `sbt "coreJVM/Test/compile"`, the combined focused `coreJVM/testOnly` run (all eight requested suites passed), and `git diff --check`.
 
-4. [ ] `step_4` Validate automatic generation across build lifecycle changes
+4. [x] `step_4` Validate automatic generation across build lifecycle changes
 
 Validate the actual sbt dependency graph with sbt 2 caching enabled and without invoking a manual generation command for ordinary-build checks. Append exact commands, temporary patches, generated-byte comparisons, modification-time observations, exit results, and artifact/classpath inspection results to the retained `docs/2585-predef-snapshot-validation.md` created in step 1. Step 5 consumes this report. Keep commands, output, and patch/code excerpts fenced.
 
@@ -180,6 +180,10 @@ Inspect production classpaths and packaged artifacts: the production decoder and
 - Force second-mode generation failure with old output present; both dependent packaging paths must fail and succeed again after restoration.
 - Run standalone generation independently of the production decoder.
 - Inspect package entries and production dependency classpaths for correct helper selection and bootstrap isolation; rerun JVM/JS freshness suites after restoring all probes.
+
+#### Completion Notes
+
+Recorded the lifecycle results in `docs/2585-predef-snapshot-validation.md`. Clean JVM and Scala.js-only builds generated snapshots from absent outputs; unchanged, missing-output, Predef-edit, compiler-edit, and same-session checks preserved or restored the expected bytes. A combined platform task graph ran generation once. Second-mode failure stopped both packaging paths without replacing the prior snapshot, and builds recovered after restoration. Standalone generation recreated output with the production decoder disabled. Artifact and classpath inspection confirmed production decoder/data inclusion and bootstrap isolation. Both platform freshness tests and `git diff --check` passed.
 
 5. [ ] `step_5` Validate supported distributions and record startup results
 
