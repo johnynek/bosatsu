@@ -112,6 +112,9 @@ jobs:
             exit 1
           fi
           cp "$jar_path" bosatsu.jar
+          # The jar's pin travels with it: a compiler-only consumer needs just
+          # these two files, without the core library or the runtime.
+          sha256sum bosatsu.jar | cut -d' ' -f1 > bosatsu.jar.sha256
           target_dir=""
           for d in target/out/sjs1/scala-*/compiler-clijs; do
             if [ -d "$d" ]; then
@@ -138,7 +141,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bosatsu-jar
-          path: bosatsu.jar
+          path: |
+            bosatsu.jar
+            bosatsu.jar.sha256
       - name: Upload node JS
         uses: actions/upload-artifact@v4
         with:
@@ -308,19 +313,53 @@ jobs:
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
         run: sbt ci-release
-      - name: Build assembly for library publish
-        env:
-          BOSATSU_C_RUNTIME_HASH: ${{ needs.prepare.outputs.c_runtime_hash }}
-        run: sbt "cli/assembly"
+      - name: Authenticate the staged jar
+        run: |
+          set -euo pipefail
+          echo "$(cat release_assets/bosatsu.jar.sha256)  release_assets/bosatsu.jar" | sha256sum -c -
+      # Core is built by the exact jar this release ships, not a new assembly.
       - name: Publish Bosatsu libraries
         env:
           REPO_ROOT: ${{ github.workspace }}
           OUTDIR: ${{ github.workspace }}/.bosatsu_lib_publish
           GIT_SHA: ${{ needs.prepare.outputs.git_sha }}
           URI_BASE: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/
+          BOSATSU_JAR: ${{ github.workspace }}/release_assets/bosatsu.jar
         run: |
           chmod +x scripts/publish_bosatsu_libs.sh
           scripts/publish_bosatsu_libs.sh
+      - name: Write the toolchain manifest
+        env:
+          C_RUNTIME_ARCHIVE: ${{ needs.prepare.outputs.c_runtime_archive }}
+          URI_BASE: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/
+        run: |
+          set -euo pipefail
+          python3 scripts/write_toolchain_manifest.py \
+            --compiler-jar release_assets/bosatsu.jar \
+            --core-library "$(ls .bosatsu_lib_publish/core_alpha-*.bosatsu_lib)" \
+            --runtime-archive "release_assets/${C_RUNTIME_ARCHIVE}" \
+            --core-source test_workspace/Prog.bosatsu \
+            --uri-base "$URI_BASE" \
+            --out release_assets/bosatsu-toolchain.json > release_assets/bosatsu-toolchain.json.sha256
+          cat release_assets/bosatsu-toolchain.json release_assets/bosatsu-toolchain.json.sha256
+      # No full toolchain tuple is published unless these exact files pass.
+      - name: Qualify the toolchain tuple
+        env:
+          C_RUNTIME_ARCHIVE: ${{ needs.prepare.outputs.c_runtime_archive }}
+          GIT_SHA: ${{ needs.prepare.outputs.git_sha }}
+        run: |
+          set -euo pipefail
+          java -jar release_assets/bosatsu.jar c-runtime install --repo_root . \
+            --archive "release_assets/${C_RUNTIME_ARCHIVE}" --git_sha "$GIT_SHA" --profile release
+          python3 scripts/qualify_toolchain.py \
+            --manifest release_assets/bosatsu-toolchain.json \
+            --manifest-sha256 "$(cat release_assets/bosatsu-toolchain.json.sha256)" \
+            --jar release_assets/bosatsu.jar \
+            --jar-sha256 "$(cat release_assets/bosatsu.jar.sha256)" \
+            --core-library "$(ls .bosatsu_lib_publish/core_alpha-*.bosatsu_lib)" \
+            --runtime-archive "release_assets/${C_RUNTIME_ARCHIVE}" \
+            --core-source test_workspace/Prog.bosatsu \
+            --cc-conf ".bosatsuc/${GIT_SHA}/cc_conf.json"
       - name: Stage release assets
         env:
           C_RUNTIME_ARCHIVE: ${{ needs.prepare.outputs.c_runtime_archive }}
@@ -333,6 +372,9 @@ jobs:
           chmod +x release_assets/bosatsu || true
           required_files=(
             "bosatsu.jar"
+            "bosatsu.jar.sha256"
+            "bosatsu-toolchain.json"
+            "bosatsu-toolchain.json.sha256"
             "bosatsu_node.js"
             "bosatsu-linux"
             "bosatsu-macos"
