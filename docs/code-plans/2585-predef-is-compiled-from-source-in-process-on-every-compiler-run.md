@@ -8,8 +8,8 @@
 - Flow: `implementation`
 - Issue: `#2585` Predef is compiled from source in-process on every compiler run
 - Source design doc: `docs/design/2585-predef-is-compiled-from-source-in-process-on-every-compiler-run.md`
-- Pending steps: `5`
-- Completed steps: `0`
+- Pending steps: `4`
+- Completed steps: `1`
 - Total steps: `5`
 
 ## Summary
@@ -42,7 +42,7 @@ Every compiler process can independently parse, infer, and finish the built-in P
 
 ## Steps
 
-1. [ ] `step_1` Generate both snapshots through an acyclic bootstrap build
+1. [x] `step_1` Generate both snapshots through an acyclic bootstrap build
 
 Before implementation edits, build the unchanged revision and record a performance/distribution baseline in `docs/2585-predef-snapshot-validation.md`. Retain this report in the PR; steps 4 and 5 will consume and extend it. Include the revision, environment, complete self-contained fixture source, exact commands, repeated fresh-process warm-cache wall/user/system times, and assembly and linked JavaScript sizes. Populate a dedicated baseline cache before timing; each measured compiler invocation must be a separate process. Put commands, output, and code in fenced blocks.
 
@@ -73,6 +73,10 @@ Define `predefBootstrap / generatePredef` to obtain its current `Compile / fullC
 - Run two independent generator invocations and compare complete output bytes; repeat unchanged generation and verify the output modification time is preserved.
 - Compile ordinary core main and test sources with `sbt "coreJVM/test:compile"`; verify generated source compiles under the repository's strict settings.
 - Inspect bootstrap sources and classpath to confirm they contain the source-backed helper and exclude core products and the production decoder.
+
+#### Completion Notes
+
+Added the private 230-source `predefBootstrap` project, source-backed helper, deterministic fresh-JVM generator, and uncached source-generator wiring for both core platforms. Recorded the unchanged-source performance and distribution baseline in `docs/2585-predef-snapshot-validation.md`. Verified `sbt "predefBootstrap/compile"`, two independent `sbt "predefBootstrap/generatePredef"` runs (identical SHA-256 and unchanged modification time; 48,027-byte Emit and 54,036-byte TypeCheckOnly payloads in 14 literals capped at 16,000 characters), `sbt "coreJVM/Test/compile"`, `sbt "coreJS/compile"`, and `git diff --check`. Inspected classpaths: bootstrap depends on base, proto, and intdecide without a core project dependency, and the core classpath excludes bootstrap.
 
 2. [ ] `step_2` Decode bundled data through the existing compiled handles
 

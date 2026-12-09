@@ -13,6 +13,11 @@ lazy val generateCoreAlphaParadoxDocs =
     "Generate core_alpha markdown docs (including predef) and copy them into paradox sources"
   )
 
+lazy val generatePredef =
+  taskKey[File]("Generate the compiled Predef snapshot source for core")
+lazy val generatePredefSources =
+  taskKey[Seq[File]]("Provide the generated Predef snapshot source to core")
+
 lazy val versionString = "3.8.2"
 
 ThisBuild / scalaVersion := versionString
@@ -167,7 +172,7 @@ ThisBuild / nodeVersion := Def.uncached(
   Try(Seq("node", "--version").!!.trim).getOrElse("unknown")
 )
 
-lazy val commonSettings = Seq(
+lazy val strictCompilerSettings = Seq(
   scalacOptions ++= Seq(
     "-deprecation",
     "-encoding",
@@ -181,7 +186,10 @@ lazy val commonSettings = Seq(
     "-Wnonunit-statement",
     "-Wvalue-discard",
     "-Werror"
-  ),
+  )
+)
+
+lazy val commonSettings = strictCompilerSettings ++ Seq(
   Test / testOptions += Tests.Argument("-oDF"),
   // munit reports only failing tests.
   Test / testOptions += Tests.Argument(TestFrameworks.MUnit, "--log=failure"),
@@ -594,36 +602,105 @@ lazy val intdecide =
 lazy val intdecideJS = intdecide.js
 lazy val intdecideJVM = intdecide.jvm
 
+lazy val coreMainDependencies = Def.setting(
+  Seq(
+    blake3.value,
+    sha.value,
+    cats.value,
+    catsCol.value,
+    catsParse.value,
+    decline.value,
+    paiges.value,
+    "com.thesamet.scalapb" %% "scalapb-runtime" % scalapb.compiler.Version.scalapbVersion
+  )
+)
+
+lazy val coreMainCompileSettings = Seq(
+  scalacOptions += "-Yexplicit-nulls",
+  // See coreMacroInputPaths. CheckedNamesTest also expands these macros, so
+  // the Compile option is inherited by Test to invalidate its compile cache.
+  Compile / extraIncOptions +=
+    coreMacroInputOption -> (ThisBuild / coreMacroInputDigest).value.toString,
+  libraryDependencies ++= coreMainDependencies.value
+)
+
+lazy val predefBootstrap =
+  project
+    .in(file("predef_bootstrap"))
+    .settings(
+      strictCompilerSettings ++ coreMainCompileSettings ++ Seq(
+        name := "bosatsu-predef-bootstrap",
+        moduleName := "predef-bootstrap",
+        publish / skip := true,
+        publishArtifact := false,
+        Compile / unmanagedSources := {
+          val root = (ThisBuild / baseDirectory).value
+          val sourceRoots = List(
+            root / "core" / "src" / "main" / "scala",
+            root / "core" / ".jvm" / "src" / "main" / "scala",
+            baseDirectory.value / "src" / "main" / "scala"
+          )
+          val productionPredefHelper =
+            root / "core" / "src" / "main" / "scala" / "dev" / "bosatsu" / "PrecompiledPredef.scala"
+          sourceRoots
+            .flatMap(sourceRoot => (sourceRoot ** "*.scala").get())
+            .filterNot(_ == productionPredefHelper)
+            .distinct
+            .sortBy(_.getAbsolutePath)
+        },
+        Compile / unmanagedResourceDirectories := {
+          val root = (ThisBuild / baseDirectory).value
+          Seq(
+            root / "core" / "src" / "main" / "resources",
+            baseDirectory.value / "src" / "main" / "resources"
+          )
+        },
+        generatePredef := Def.uncached {
+          val fileConverter = (Global / Keys.fileConverter).value
+          val classpath = (Compile / fullClasspath).value.map { entry =>
+            fileConverter.toPath(entry.data).toString
+          }
+          val output = target.value / "predef-snapshot" / "PrecompiledPredefData.scala"
+          val osName = System.getProperty("os.name", "")
+          val javaName =
+            if (osName.toLowerCase(java.util.Locale.ROOT).startsWith("windows"))
+              "java.exe"
+            else "java"
+          val javaExecutable = file(sys.props("java.home")) / "bin" / javaName
+          val command = Seq(
+            javaExecutable.getAbsolutePath,
+            "-cp",
+            classpath.mkString(java.io.File.pathSeparator),
+            "dev.bosatsu.GeneratePredef",
+            output.getAbsolutePath
+          )
+          val exitCode = Process(command, (ThisBuild / baseDirectory).value).!
+          if (exitCode != 0)
+            sys.error(s"Predef snapshot generation failed with exit code $exitCode")
+          output
+        }
+      )
+    )
+    .dependsOn(baseJVM, protoJVM, intdecideJVM)
+
 lazy val core =
   crossProject(JSPlatform, JVMPlatform)
     .crossType(CrossType.Pure)
-    .in(file("core")).settings(
-    commonSettings,
-    name := "bosatsu-core",
-    moduleName := "compiler-core",
-    assembly / test := TestResult.Passed,
-    scalacOptions += "-Yexplicit-nulls",
-    // See coreMacroInputPaths. Test inherits this from Compile, which it
-    // needs: CheckedNamesTest expands the Predef macros, so an edit to Predef
-    // must recompile it too.
-    Compile / extraIncOptions +=
-      coreMacroInputOption -> (ThisBuild / coreMacroInputDigest).value.toString,
-    libraryDependencies ++=
-      Seq(
-        blake3.value,
-        sha.value,
-        cats.value,
-        catsCol.value,
-        catsParse.value,
-        decline.value,
-        paiges.value,
-        scalawasiz3.value % Test,
-        scalaCheck.value % Test,
-        munit.value % Test,
-        munitScalaCheck.value % Test,
-        "com.thesamet.scalapb" %% "scalapb-runtime" % scalapb.compiler.Version.scalapbVersion
+    .in(file("core"))
+    .settings(
+      commonSettings ++ coreMainCompileSettings ++ Seq(
+        name := "bosatsu-core",
+        moduleName := "compiler-core",
+        assembly / test := TestResult.Passed,
+        libraryDependencies ++= Seq(
+          scalawasiz3.value % Test,
+          scalaCheck.value % Test,
+          munit.value % Test,
+          munitScalaCheck.value % Test
+        )
       )
-  ).dependsOn(base, proto, intdecide % "compile->compile;test->test")
+    )
+    .dependsOn(base, proto, intdecide % "compile->compile;test->test")
     .jvmSettings(
       // see reservedNamesDigest
       Test / extraTestDigests += (ThisBuild / reservedNamesDigest).value
@@ -635,6 +712,20 @@ lazy val core =
 lazy val coreJVM = core.jvm
 lazy val coreJS =
   core.js.enablePlugins(ScalaJSPlugin)
+
+coreJVM / generatePredefSources := Def.uncached {
+  Seq((predefBootstrap / generatePredef).value)
+}
+
+coreJS / generatePredefSources := Def.uncached {
+  Seq((predefBootstrap / generatePredef).value)
+}
+
+coreJVM / Compile / sourceGenerators +=
+  (coreJVM / generatePredefSources).taskValue
+
+coreJS / Compile / sourceGenerators +=
+  (coreJS / generatePredefSources).taskValue
 
 lazy val cliJS =
   crossProject(JSPlatform)
