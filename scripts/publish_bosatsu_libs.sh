@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Optional: REPO_ROOT, OUTDIR, GIT_SHA, URI_BASE, PUBLISH_DRY_RUN can be passed via env.
-# Reasonable defaults for local use:
+# Optional: REPO_ROOT, OUTDIR, GIT_SHA, URI_BASE, PUBLISH_DRY_RUN, BOSATSU_JAR and
+# JAVA can be passed via env. Reasonable defaults for local use:
+#
+# BOSATSU_JAR selects the exact compiler jar for every fetch and publish below,
+# run with $JAVA (default: java). Release and CI set it so the core library is
+# built by the jar they qualify and ship. Without it, ./bosatsuj picks the
+# newest local assembly.
 
 if [[ -n "${REPO_ROOT:-}" ]]; then
   REPO_ROOT="${REPO_ROOT%/}"
@@ -24,19 +29,31 @@ if [[ -z "${URI_BASE:-}" ]]; then
   exit 1
 fi
 
+if [[ -n "${BOSATSU_JAR:-}" ]]; then
+  if [[ ! -f "$BOSATSU_JAR" ]]; then
+    echo "ERROR: BOSATSU_JAR does not exist: $BOSATSU_JAR" >&2
+    exit 1
+  fi
+  BOSATSU_JAR="$(cd "$(dirname "$BOSATSU_JAR")" && pwd)/$(basename "$BOSATSU_JAR")"
+  bosatsu() { "${JAVA:-java}" -jar "$BOSATSU_JAR" "$@"; }
+else
+  bosatsu() { ./bosatsuj "$@"; }
+fi
+
 mkdir -p "$OUTDIR"
 
-echo "bosatsuj publish:"
+echo "bosatsu publish:"
 echo "  repo_root = $REPO_ROOT"
 echo "  outdir    = $OUTDIR"
 echo "  git_sha   = $GIT_SHA"
 echo "  uri-base  = $URI_BASE"
 echo "  dry-run   = $PUBLISH_DRY_RUN"
+echo "  jar       = ${BOSATSU_JAR:-./bosatsuj}"
 
 cd "$REPO_ROOT"
 
 # Pre-populate CAS so publish can validate semver against previous versions.
-echo "bosatsuj fetch:"
+echo "bosatsu fetch:"
 LIB_NAMES=()
 LIBS_JSON="$REPO_ROOT/bosatsu_libs.json"
 if [[ -f "$LIBS_JSON" ]]; then
@@ -68,17 +85,17 @@ fi
 if [[ ${#LIB_NAMES[@]} -gt 0 ]]; then
   for name in "${LIB_NAMES[@]}"; do
     echo "  name = $name"
-    ./bosatsuj fetch \
+    bosatsu fetch \
       --repo_root "$REPO_ROOT" \
       --name "$name"
   done
 else
-  ./bosatsuj fetch \
+  bosatsu fetch \
     --repo_root "$REPO_ROOT"
 fi
 
 # Add --cas_dir/--color here if you want to override defaults
-./bosatsuj publish \
+bosatsu publish \
   --repo_root "$REPO_ROOT" \
   --outdir "$OUTDIR" \
   --git_sha "$GIT_SHA" \

@@ -62,13 +62,19 @@ assert any(pathlib.PurePath(flag).name == "libgc.a" for flag in libs), libs
 print(f"validated {conf_path}")
 PY
 
+JAR="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
 python3 scripts/test_emit_c.py \
-  --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar \
+  --jar "$JAR" \
   --cc-conf ".bosatsuc/$SHA/cc_conf.json"
 
+# Generated test executables are built from compiled package bundles with
+# compile-packages and emit-c, then linked with the sanitizer cc_conf.
+emit_c_tests() {
+  python3 scripts/emit_c_tests.py --jar "$JAR" --cc-conf ".bosatsuc/$SHA/cc_conf.json" "${CC_FLAGS[@]}" "$@"
+}
+
 rm -rf c_out
-./bosatsuj tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/IO/Core.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu c --outdir c_out --test --exe_out test_exe "${CC_FLAGS[@]}"
-./c_out/test_exe
+emit_c_tests --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/IO/Core.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu
 
 rm -rf issue1642_repro
 mkdir issue1642_repro
@@ -76,8 +82,7 @@ cat > issue1642_repro/Foo.bosatsu <<'EOS'
 package Foo
 test = Assertion(True, "foo")
 EOS
-./bosatsuj tool transpile --input issue1642_repro/Foo.bosatsu c --outdir issue1642_repro/out --test --exe_out test_exe "${CC_FLAGS[@]}"
-issue1642_repro/out/test_exe | tee issue1642_repro/output.txt
+emit_c_tests --out-dir issue1642_repro/out --src issue1642_repro/Foo.bosatsu | tee issue1642_repro/output.txt
 grep -Eq '^Foo: [0-9]+\.[0-9]{3}s$' issue1642_repro/output.txt
 grep -Eq '^    passed: .*1' issue1642_repro/output.txt
 
@@ -107,5 +112,5 @@ rm -f ./fib_bench_no_outdir
 ./fib_bench_no_outdir 10
 
 rm -rf c_out_prog_assoc
-./bosatsuj tool transpile --input test_workspace/ProgAssoc.bosatsu --input test_workspace/Loops.bosatsu --input test_workspace/Prog.bosatsu c --outdir c_out_prog_assoc --test --filter ProgAssoc --exe_out test_exe "${CC_FLAGS[@]}"
-./c_out_prog_assoc/test_exe
+emit_c_tests --out-dir c_out_prog_assoc --src test_workspace/ProgAssoc.bosatsu \
+  --dep-src test_workspace/Loops.bosatsu --dep-src test_workspace/Prog.bosatsu

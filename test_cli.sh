@@ -10,15 +10,22 @@ inspection_fixture_dir="$(mktemp -d)"
 trap 'rm -rf "$inspection_fixture_dir"' EXIT
 python3 scripts/prepare_inspect_library_fixtures.py --out-dir "$inspection_fixture_dir"
 
-sbt cli/assembly
-
-jar_path="$(
-  ls -1t "$(pwd)"/target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar 2>/dev/null | head -n 1 || true
-)"
-if [ -z "$jar_path" ]; then
-  echo "test_cli.sh: no assembly jar found after cli/assembly" >&2
+# BOSATSU_JAR tests an already built candidate, such as the jar CI staged and
+# qualified, without rebuilding it. Otherwise build and test a fresh assembly.
+if [ -n "${BOSATSU_JAR:-}" ]; then
+  jar_path="$(cd "$(dirname "$BOSATSU_JAR")" && pwd)/$(basename "$BOSATSU_JAR")"
+else
+  sbt cli/assembly
+  jar_path="$(
+    ls -1t "$(pwd)"/target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar 2>/dev/null | head -n 1 || true
+  )"
+fi
+if [ ! -f "$jar_path" ]; then
+  echo "test_cli.sh: no candidate jar found: ${jar_path:-run sbt cli/assembly}" >&2
   exit 1
 fi
+# ./bosatsuj below runs this same jar.
+export BOSATSU_JAR="$jar_path"
 python3 scripts/test_bazel_worker.py \
   --jar "$jar_path" \
   --inspection-fixtures "$inspection_fixture_dir"

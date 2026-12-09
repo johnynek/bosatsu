@@ -70,12 +70,21 @@ STRICT_APP_BOTH_SOURCE = (
 STRICT_APP_LEFT_SOURCE = "package App\nfrom Left import value\nmain = [value]\n"
 
 
+# Every candidate launch, direct or persistent, uses these. The defaults inherit
+# this process's environment; scripts/qualify_toolchain.py replaces them to run
+# the exact release tuple with an empty PATH, a read-only home and a private
+# JNA extraction directory.
+LAUNCH_ENV: dict[str, str] | None = None
+LAUNCH_JVM_ARGS: tuple[str, ...] = ()
+
+
 def invoke(
     java: str, jar: Path, cwd: Path, *args: str, jvm_args: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [java, *jvm_args, "-jar", str(jar), *args],
+        [java, *LAUNCH_JVM_ARGS, *jvm_args, "-jar", str(jar), *args],
         cwd=cwd,
+        env=LAUNCH_ENV,
         capture_output=True,
         check=False,
         timeout=60,
@@ -1004,8 +1013,10 @@ class PersistentWorker:
         try:
             with self._stderr_path.open("wb") as stderr_writer:
                 self.process = subprocess.Popen(
-                    [java, "-jar", str(jar), "tool", "bazel-worker", "--persistent_worker"],
+                    [java, *LAUNCH_JVM_ARGS, "-jar", str(jar), "tool", "bazel-worker",
+                     "--persistent_worker"],
                     cwd=cwd,
+                    env=LAUNCH_ENV,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=stderr_writer,

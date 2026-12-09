@@ -164,12 +164,14 @@ def release_env_lib_publish(
   out_dir: String,
   git_sha: String,
   uri_base: String,
+  bosatsu_jar: String,
 ) -> StepEnv:
   StepEnv {
     `REPO_ROOT`: Set(repo_root),
     `OUTDIR`: Set(out_dir),
     `GIT_SHA`: Set(git_sha),
     `URI_BASE`: Set(uri_base),
+    `BOSATSU_JAR`: Set(bosatsu_jar),
   }
 
 release_java17_bootstrap_steps = [
@@ -266,6 +268,60 @@ release_assets_env =
     `C_RUNTIME_ARCHIVE`: Set("\${{ needs.prepare.outputs.c_runtime_archive }}"),
   })
 
+authenticate_staged_jar_step = Step {
+  name: Set("Authenticate the staged jar"),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "echo \"$(cat release_assets/bosatsu.jar.sha256)  release_assets/bosatsu.jar\" | sha256sum -c -",
+    "",
+  ])),
+}
+
+# Core is built by the exact jar the release ships; no full toolchain tuple is
+# published unless the manifest and those exact files pass qualification.
+write_toolchain_manifest_step = Step {
+  name: Set("Write the toolchain manifest"),
+  env: Set(StepEnv {
+    `C_RUNTIME_ARCHIVE`: Set("\${{ needs.prepare.outputs.c_runtime_archive }}"),
+    `URI_BASE`: Set("https://github.com/\${{ github.repository }}/releases/download/\${{ github.ref_name }}/"),
+  }),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "python3 scripts/write_toolchain_manifest.py \\",
+    "  --compiler-jar release_assets/bosatsu.jar \\",
+    "  --core-library \"$(ls .bosatsu_lib_publish/core_alpha-*.bosatsu_lib)\" \\",
+    "  --runtime-archive \"release_assets/\${C_RUNTIME_ARCHIVE}\" \\",
+    "  --core-source test_workspace/Prog.bosatsu \\",
+    "  --uri-base \"$URI_BASE\" \\",
+    "  --out release_assets/bosatsu-toolchain.json > release_assets/bosatsu-toolchain.json.sha256",
+    "cat release_assets/bosatsu-toolchain.json release_assets/bosatsu-toolchain.json.sha256",
+    "",
+  ])),
+}
+
+qualify_toolchain_step = Step {
+  name: Set("Qualify the toolchain tuple"),
+  env: Set(StepEnv {
+    `C_RUNTIME_ARCHIVE`: Set("\${{ needs.prepare.outputs.c_runtime_archive }}"),
+    `GIT_SHA`: Set("\${{ needs.prepare.outputs.git_sha }}"),
+  }),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "java -jar release_assets/bosatsu.jar c-runtime install --repo_root . \\",
+    "  --archive \"release_assets/\${C_RUNTIME_ARCHIVE}\" --git_sha \"$GIT_SHA\" --profile release",
+    "python3 scripts/qualify_toolchain.py \\",
+    "  --manifest release_assets/bosatsu-toolchain.json \\",
+    "  --manifest-sha256 \"$(cat release_assets/bosatsu-toolchain.json.sha256)\" \\",
+    "  --jar release_assets/bosatsu.jar \\",
+    "  --jar-sha256 \"$(cat release_assets/bosatsu.jar.sha256)\" \\",
+    "  --core-library \"$(ls .bosatsu_lib_publish/core_alpha-*.bosatsu_lib)\" \\",
+    "  --runtime-archive \"release_assets/\${C_RUNTIME_ARCHIVE}\" \\",
+    "  --core-source test_workspace/Prog.bosatsu \\",
+    "  --cc-conf \".bosatsuc/\${GIT_SHA}/cc_conf.json\"",
+    "",
+  ])),
+}
+
 stage_release_assets_step =
   Step {
     name: Set("Stage release assets"),
@@ -278,6 +334,9 @@ stage_release_assets_step =
       "chmod +x release_assets/bosatsu || true",
       "required_files=(",
       "  \"bosatsu.jar\"",
+      "  \"bosatsu.jar.sha256\"",
+      "  \"bosatsu-toolchain.json\"",
+      "  \"bosatsu-toolchain.json.sha256\"",
       "  \"bosatsu_node.js\"",
       "  \"bosatsu-linux\"",
       "  \"bosatsu-macos\"",
@@ -396,6 +455,9 @@ workflow =
               "  exit 1",
               "fi",
               "cp \"$jar_path\" bosatsu.jar",
+              "# The jar's pin travels with it: a compiler-only consumer needs just",
+              "# these two files, without the core library or the runtime.",
+              "sha256sum bosatsu.jar | cut -d' ' -f1 > bosatsu.jar.sha256",
               "target_dir=\"\"",
               "for d in target/out/sjs1/scala-*/compiler-clijs; do",
               "  if [ -d \"$d\" ]; then",
@@ -422,7 +484,11 @@ workflow =
             ])),
             env: Set(runtime_hash_env("\${{ needs.prepare.outputs.c_runtime_hash }}")),
           },
-          upload_artifact_step("Upload jar", "bosatsu-jar", "bosatsu.jar"),
+          upload_artifact_step(
+            "Upload jar",
+            "bosatsu-jar",
+            cat_lines(["bosatsu.jar", "bosatsu.jar.sha256", ""]),
+          ),
           upload_artifact_step("Upload node JS", "bosatsu-node", "bosatsu_node.js"),
         ],
       ),
@@ -537,13 +603,7 @@ workflow =
               "\${{ secrets.SONATYPE_USERNAME }}",
             )),
           },
-          Step {
-            name: Set("Build assembly for library publish"),
-            run: Set("sbt \"cli/assembly\""),
-            env: Set(StepEnv {
-              `BOSATSU_C_RUNTIME_HASH`: Set("\${{ needs.prepare.outputs.c_runtime_hash }}"),
-            }),
-          },
+          authenticate_staged_jar_step,
           Step {
             name: Set("Publish Bosatsu libraries"),
             run: Set(run_publish_bosatsu_libs),
@@ -552,8 +612,11 @@ workflow =
               "\${{ github.workspace }}/.bosatsu_lib_publish",
               "\${{ needs.prepare.outputs.git_sha }}",
               "https://github.com/\${{ github.repository }}/releases/download/\${{ github.ref_name }}/",
+              "\${{ github.workspace }}/release_assets/bosatsu.jar",
             )),
           },
+          write_toolchain_manifest_step,
+          qualify_toolchain_step,
           stage_release_assets_step,
           create_sha256sums_step,
           create_b3sums_step,

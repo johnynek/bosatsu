@@ -348,17 +348,25 @@ jobs:
           java-version: "${{matrix.java}}"
       - name: "install sbt"
         uses: "sbt/setup-sbt@v1"
-      - name: "build assembly"
+      # The same order as the release: archive the runtime once, build the jar
+      # stamped with that archive's digest, and stage both under fixed names.
+      - name: "archive c runtime and build stamped assembly"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-        run: 'sbt "cli/assembly"'
+        run: |
+          set -euo pipefail
+          staged="$RUNNER_TEMP/staged"
+          mkdir -p "$staged"
+          tar -czf "$staged/bosatsu-c-runtime.tar.gz" c_runtime
+          export BOSATSU_C_RUNTIME_HASH="sha256:$(sha256sum "$staged/bosatsu-c-runtime.tar.gz" | cut -d' ' -f1)"
+          sbt "cli/assembly"
+          jar_path="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
+          cp "$jar_path" "$staged/bosatsu.jar"
+          sha256sum "$staged/bosatsu.jar" | cut -d' ' -f1 > "$staged/bosatsu.jar.sha256"
       - name: "install vendored c runtime"
         run: |
           export SHA=$(./bosatsuj version -g)
-          export C_RUNTIME_ARCHIVE="${RUNNER_TEMP}/bosatsu-c-runtime-${SHA}.tar.gz"
-          rm -f "$C_RUNTIME_ARCHIVE"
-          tar -czf "$C_RUNTIME_ARCHIVE" c_runtime
-          CFLAGS="-O1 -g" CPPFLAGS="-DBSTS_CI=1" ./bosatsuj c-runtime install --repo_root . --archive "$C_RUNTIME_ARCHIVE" --git_sha "$SHA" --profile release
+          CFLAGS="-O1 -g" CPPFLAGS="-DBSTS_CI=1" ./bosatsuj c-runtime install --repo_root . --archive "$RUNNER_TEMP/staged/bosatsu-c-runtime.tar.gz" --git_sha "$SHA" --profile release
       - name: "test runtime code"
         run: |
           export SHA=$(./bosatsuj version -g)
@@ -383,12 +391,42 @@ jobs:
           assert "-DBSTS_CI=1" in conf["flags"] or "-DBSTS_CI=1" in conf["iflags"], conf
           print(f"validated {conf_path}")
           PY
+      - name: "build core with the staged jar and write the toolchain manifest"
+        env:
+          REPO_ROOT: ${{ github.workspace }}
+          OUTDIR: ${{ runner.temp }}/staged/libs
+          GIT_SHA: ${{ github.sha }}
+          URI_BASE: https://example.invalid/
+          PUBLISH_DRY_RUN: "1"
+          BOSATSU_JAR: ${{ runner.temp }}/staged/bosatsu.jar
+        run: |
+          set -euo pipefail
+          scripts/publish_bosatsu_libs.sh
+          staged="$RUNNER_TEMP/staged"
+          python3 scripts/write_toolchain_manifest.py \
+            --compiler-jar "$staged/bosatsu.jar" \
+            --core-library "$(ls "$staged"/libs/core_alpha-*.bosatsu_lib)" \
+            --runtime-archive "$staged/bosatsu-c-runtime.tar.gz" \
+            --core-source test_workspace/Prog.bosatsu \
+            --uri-base "$URI_BASE" \
+            --out "$staged/bosatsu-toolchain.json" > "$staged/bosatsu-toolchain.json.sha256"
+          cat "$staged/bosatsu-toolchain.json" "$staged/bosatsu-toolchain.json.sha256"
+      - name: "qualify the staged toolchain tuple"
+        run: |
+          set -euo pipefail
+          staged="$RUNNER_TEMP/staged"
+          python3 scripts/qualify_toolchain.py \
+            --manifest "$staged/bosatsu-toolchain.json" \
+            --manifest-sha256 "$(cat "$staged/bosatsu-toolchain.json.sha256")" \
+            --jar "$staged/bosatsu.jar" --jar-sha256 "$(cat "$staged/bosatsu.jar.sha256")" \
+            --core-library "$(ls "$staged"/libs/core_alpha-*.bosatsu_lib)" \
+            --runtime-archive "$staged/bosatsu-c-runtime.tar.gz" \
+            --core-source test_workspace/Prog.bosatsu \
+            --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"
       - name: "link and run tests emitted from compiled package bundles"
-        run: 'python3 scripts/test_emit_c.py --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'
-      - name: "generate and compile c code"
-        run: "./bosatsuj tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/IO/Core.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu c --outdir c_out --test --exe_out test_exe --cc_flag=-O0 --cc_lib=-lm"
-      - name: "run generated c code"
-        run: ./c_out/test_exe
+        run: 'python3 scripts/test_emit_c.py --jar "$RUNNER_TEMP/staged/bosatsu.jar" --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'
+      - name: "run workspace tests emitted from compiled package bundles"
+        run: 'python3 scripts/emit_c_tests.py --jar "$RUNNER_TEMP/staged/bosatsu.jar" --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/IO/Core.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm'
       - name: "check single assertion test output"
         run: |
           rm -rf issue1642_repro
@@ -397,8 +435,7 @@ jobs:
           package Foo
           test = Assertion(True, "foo")
           EOF
-          ./bosatsuj tool transpile --input issue1642_repro/Foo.bosatsu c --outdir issue1642_repro/out --test --exe_out test_exe --cc_flag=-O0 --cc_lib=-lm
-          issue1642_repro/out/test_exe | tee issue1642_repro/output.txt
+          python3 scripts/emit_c_tests.py --jar "$RUNNER_TEMP/staged/bosatsu.jar" --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json" --out-dir issue1642_repro/out --src issue1642_repro/Foo.bosatsu --cc-flag=-O0 --cc-lib=-lm | tee issue1642_repro/output.txt
           grep -Eq '^Foo: [0-9]+\.[0-9]{3}s$' issue1642_repro/output.txt
           grep -Eq '^    passed: .*1' issue1642_repro/output.txt
       - name: "run test"
