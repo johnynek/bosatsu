@@ -8,12 +8,16 @@ case "$(uname -s)/$(uname -m)" in
     jdk_sha=8b9b611d917e3dfd8419d3566b5949226f69b052fed7e109c1368add1dfe8711
     node_arch=x64
     node_sha=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+    bazelisk_arch=amd64
+    bazelisk_sha=37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
     ;;
   Linux/aarch64)
     arch=aarch64
     jdk_sha=3e4eca7ead088f080af1476007decf010a240a1eb4e1e78c54fa32fbcc347084
     node_arch=arm64
     node_sha=6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c
+    bazelisk_arch=arm64
+    bazelisk_sha=202bd85dfd6b427187ffa0cf4892dbae7796ddd37a66f69c75519260492c4aaf
     ;;
   *) echo "Container setup supports Linux amd64/arm64" >&2; exit 1 ;;
 esac
@@ -89,6 +93,16 @@ printf '%s  %s\n' 4a20e36c1642b6d5be34ef641d2ed6c8c0d464e6145283730d5566716e4083
 mkdir -p /opt/mergexo-sbt
 tar -xzf "$staging_dir/sbt.tgz" -C /opt/mergexo-sbt --strip-components=1
 ln -sf /opt/mergexo-sbt/bin/sbt /usr/local/bin/sbt
+
+# Official launcher; the checked-out .bazelversion selects Bazel and bazelisk
+# downloads it on first use. Since 1.30, bazelisk reads the nearest .bazelversion
+# at or above the working directory, so the root file also pins workspaces nested
+# in the repository. Answer to `bazel` as well, like the GitHub runner image.
+curl --fail --location --retry 3 --output "$staging_dir/bazelisk" \
+  "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-${bazelisk_arch}"
+printf '%s  %s\n' "$bazelisk_sha" "$staging_dir/bazelisk" | sha256sum --check --status
+install -m 0755 "$staging_dir/bazelisk" /usr/local/bin/bazelisk
+ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
 
 # Scala.js tests run node; pin an LTS release.
 node_version=24.22.3
