@@ -8,8 +8,8 @@
 - Flow: `implementation`
 - Issue: `#2585` Predef is compiled from source in-process on every compiler run
 - Source design doc: `docs/design/2585-predef-is-compiled-from-source-in-process-on-every-compiler-run.md`
-- Pending steps: `4`
-- Completed steps: `1`
+- Pending steps: `3`
+- Completed steps: `2`
 - Total steps: `5`
 
 ## Summary
@@ -78,7 +78,7 @@ Define `predefBootstrap / generatePredef` to obtain its current `Compile / fullC
 
 Added the private 230-source `predefBootstrap` project, source-backed helper, deterministic fresh-JVM generator, and uncached source-generator wiring for both core platforms. Recorded the unchanged-source performance and distribution baseline in `docs/2585-predef-snapshot-validation.md`. Verified `sbt "predefBootstrap/compile"`, two independent `sbt "predefBootstrap/generatePredef"` runs (identical SHA-256 and unchanged modification time; 48,027-byte Emit and 54,036-byte TypeCheckOnly payloads in 14 literals capped at 16,000 characters), `sbt "coreJVM/Test/compile"`, `sbt "coreJS/compile"`, and `git diff --check`. Inspected classpaths: bootstrap depends on base, proto, and intdecide without a core project dependency, and the core classpath excludes bootstrap.
 
-2. [ ] `step_2` Decode bundled data through the existing compiled handles
+2. [x] `step_2` Decode bundled data through the existing compiled handles
 
 Add `core/src/main/scala/dev/bosatsu/PrecompiledPredef.scala` with the package-private `load(mode: CompileOptions.Mode): Package.Compiled` entry point used by the bootstrap helper. Select the generated mode-specific chunks, decode their concatenated hexadecimal content, parse the existing protobuf package, and pass that package as the local package node to `ProtoConverter.packagesFromProto`, supplying dependency arguments explicitly. Reuse `Bytes` for an immutable byte boundary and existing protobuf name helpers where appropriate. Keep only small package-private decoding helpers needed by the shared tests.
 
@@ -108,6 +108,10 @@ Create shared `core/src/test/scala/dev/bosatsu/PrecompiledPredefTest.scala` usin
 - Reject odd-length/non-hexadecimal input, malformed protobuf, unexpected package identity, and imported packages with a mode-identifying diagnostic.
 - Run `sbt "coreJVM/testOnly dev.bosatsu.PrecompiledPredefTest"` and `sbt "coreJS/testOnly dev.bosatsu.PrecompiledPredefTest"`.
 - Review the bounded production call sites and reachable decoder initialization to establish the absence of an inferred-API bypass or recursive compiled-handle initialization.
+
+#### Completion Notes
+
+Changed the existing `PackageMap` compiled lazy handles to load the generated snapshots through a package-private decoder, leaving the inferred accessors intact. The decoder validates hexadecimal and protobuf data, Predef identity, absence of imports, and a single decoded local package; failures report an internal error naming the mode and never fall back to source compilation. Audited the design’s production consumer inventory: consumers use the compiled handles, with no direct inferred-Predef access. Added shared ScalaCheck and case tests for bounded byte round trips, chunk boundaries, snapshot fidelity against independent source compilation, re-encoded bytes and interfaces, mode exports, emit-handle compatibility, and malformed data. Verified `sbt "coreJVM/Test/compile"`, both focused JVM and Scala.js suites (8 tests passed on each), and `git diff --check`. The documented lowercase `coreJVM/test:compile` spelling was rejected by the sbt 2.1.2 parser; used the slash-scoped `coreJVM/Test/compile` equivalent.
 
 3. [ ] `step_3` Verify source-cache progress and Predef compatibility
 
