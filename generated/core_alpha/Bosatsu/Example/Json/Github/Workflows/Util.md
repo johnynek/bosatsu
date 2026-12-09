@@ -206,7 +206,8 @@ type StepEnv
       `GITHUB_TOKEN`: Bosatsu/Json::Optional[String],
       `GITHUB_REF_NAME`: Bosatsu/Json::Optional[String],
       `GH_TOKEN`: Bosatsu/Json::Optional[String],
-      `BUILDBUDDY_API_KEY`: Bosatsu/Json::Optional[String]
+      `BUILDBUDDY_API_KEY`: Bosatsu/Json::Optional[String],
+      `BOSATSU_JAR`: Bosatsu/Json::Optional[String]
   )
 
 ## Values
