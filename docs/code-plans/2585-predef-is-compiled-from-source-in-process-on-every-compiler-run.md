@@ -8,8 +8,8 @@
 - Flow: `implementation`
 - Issue: `#2585` Predef is compiled from source in-process on every compiler run
 - Source design doc: `docs/design/2585-predef-is-compiled-from-source-in-process-on-every-compiler-run.md`
-- Pending steps: `1`
-- Completed steps: `4`
+- Pending steps: `0`
+- Completed steps: `5`
 - Total steps: `5`
 
 ## Summary
@@ -185,7 +185,7 @@ Inspect production classpaths and packaged artifacts: the production decoder and
 
 Recorded the lifecycle results in `docs/2585-predef-snapshot-validation.md`. Clean JVM and Scala.js-only builds generated snapshots from absent outputs; unchanged, missing-output, Predef-edit, compiler-edit, and same-session checks preserved or restored the expected bytes. A combined platform task graph ran generation once. Second-mode failure stopped both packaging paths without replacing the prior snapshot, and builds recovered after restoration. Standalone generation recreated output with the production decoder disabled. Artifact and classpath inspection confirmed production decoder/data inclusion and bootstrap isolation. Both platform freshness tests and `git diff --check` passed.
 
-5. [ ] `step_5` Validate supported distributions and record startup results
+5. [x] `step_5` Validate supported distributions and record startup results
 
 Complete the accepted design's integration and performance assessment and append results to `docs/2585-predef-snapshot-validation.md`, which remains in the PR. Consume its baseline from step 1 and build-lifecycle evidence from step 4. Identify the tested implementation revision and environment and distinguish measured results from structural conclusions.
 
@@ -212,3 +212,7 @@ Review the final diff for accidental probe edits, tracked generated payloads, ca
 - Run applicable existing Python, Node, native-image, and C emitted-package/runtime integration checks using the current CI recipes.
 - Repeat fresh-process warm-cache measurements against the baseline fixture and record startup, CPU, and distribution-size comparisons.
 - Confirm the validation report includes the complete build-lifecycle matrix, platform results, initialization-path audit, and before/after measurements.
+
+#### Completion Notes
+
+Recorded distribution, startup, and size results in `docs/2585-predef-snapshot-validation.md`. Both snapshot payloads measured 48,027 and 54,036 bytes; the generated source is 204,458 bytes. The JVM assembly grew 82,231 bytes and optimized Scala.js CLI output 205,827 bytes against baseline. Three fresh-process warm-cache fixture runs measured 2.460–2.533s wall, 6.174–6.450s user, and 0.316–0.360s system time. JVM suites and full coverage passed on rerun; Scala.js, browser linking, Python, Node, GraalVM native image, and C integration checks passed. Added coverage reporting support for the generated source in `build.sbt`; `git diff --check` passed. Earlier randomized property failures and successful reruns are documented.

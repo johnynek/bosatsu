@@ -1,6 +1,6 @@
 # Issue #2585 snapshot validation
 
-This report records the unchanged-source baseline before introducing snapshot generation. Later implementation steps can append post-change build, freshness, distribution, and startup results here.
+This report records the unchanged-source baseline and the post-change build, freshness, distribution, and startup results for issue #2585.
 
 ## Baseline environment and revision
 
@@ -307,3 +307,189 @@ passed: total 1, failed 0, errors 0, passed 1, cached 0
 ```
 
 The final generated source again matched the baseline 204,458-byte SHA-256 `c39ae52e38f6a0682e975c0ead87b0c560c3bc3dad0c320fd885f03f7ccd6454`. No temporary probe source changes or generated sources are tracked; the generated Scala remains under `target`.
+
+## Supported distributions and startup assessment (step 5)
+
+### Revision and environment
+
+Implementation and distribution checks used Git HEAD `6f467b6c43b8d7ef8872cd981cd827f8e99ec0b3`. The production sources were unchanged from that revision during these checks; this step added the coverage-reporting settings described below. The generated snapshot source remained under `target` and was not tracked.
+
+```text
+OS: Debian GNU/Linux 12 (bookworm), Linux x86_64
+JDK for sbt and JVM CLI: Temurin OpenJDK 17.0.21+9
+sbt: 2.1.2
+Scala: 3.8.2
+Node: v24.22.3
+Python: 3.11.2
+GCC: 12.2.0
+CMake and pkg-config: available
+Native Image: GraalVM CE 23.0.2+7, provisioned by the sbt task
+```
+
+### JVM suites and coverage
+
+The JVM suite command passed on retry: 3 intdecide tests, 177 core tests, and 21 CLI tests. An earlier invocation stopped at randomized `RingOptLaws.unConstMult` after 325 cases (seed `0z9X21evBtwPa2tOkpVlAg2Dz6scQgFlxo5kBdrzHaA=`); `RingOptLaws.scala` and `RingOpt.scala` were unchanged from the pre-step checkout. A later full run of the same command passed all suites.
+
+```sh
+sbt "intdecideJVM/test; coreJVM/test; cli/test"
+```
+
+The exact coverage entry point then passed all three suites and produced reports:
+
+```sh
+sbt "coverage; clean; intdecideJVM/test; coreJVM/test; cli/test; coverageReport"
+```
+
+```text
+intdecideJVM: 3/3 tests passed
+coreJVM: 177/177 tests passed
+cli: 21/21 tests passed
+core coverage: 88.13% statements, 84.45% branches
+command exit: 0
+```
+
+An earlier coverage run failed in randomized `TypeTest.hoistQuantifiersCovariantDeep` (seed `hliBW707we3-6AeZZnjYbtF_ZWhd0I3yLbNIU-jwCpI=`); `TypeTest.scala` was unchanged. Re-running the exact coverage command passed. The initial coverage report also exposed that scoverage could not resolve the generated source beneath `predefBootstrap/target`. `build.sbt` now disables duplicate coverage instrumentation for the private bootstrap project and adds the generated snapshot directory to `coreJVM / Compile / sourceDirectories`, which gives the reporter the needed source root. The final full coverage sequence above passed with those settings.
+
+The configured `scripts/test_basic.sh` gate is run separately by MergeXO after the plan's implementable steps; this validation step did not run or wait for that gate.
+
+### JVM CLI and Python backend
+
+The existing CLI acceptance script passed, including its worker/library acceptance check and 7,023 workspace tests:
+
+```sh
+./test_cli.sh
+```
+
+The Python transpilation and unit test commands from CI passed; unittest reported 80 tests:
+
+```sh
+./bosatsuj tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/IO/Core.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu python --outdir pyout --externals test_workspace/Prog.bosatsu_externals --evaluators test_workspace/Prog.bosatsu_eval
+PYTHONPATH=$PYTHONPATH:$(pwd)/test_workspace:$(pwd)/pyout python3 -m unittest discover pyout -v --pattern "*.py"
+```
+
+```text
+Ran 80 tests in 0.016s
+OK
+```
+
+### Scala.js, browser link, and Node CLI
+
+The shared Scala.js freshness and runtime suites passed. `coreJS` passed 166 tests and `jsapiJS` passed 1; the `intdecideJS` test task also passed. The UI suite passed 2 tests, and its full browser link completed successfully. The optimized Node CLI link also succeeded:
+
+```sh
+sbt "intdecideJS/test; coreJS/test; jsapiJS/test"
+sbt "jsuiJS/test"
+sbt "jsuiJS/fullLinkJS"
+sbt "cliJSJS/fullOptJS"
+```
+
+Node runtime and build checks used the linked CLI and the CI workspace inputs:
+
+```sh
+./bosatsu_node tool test --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/IO/Core.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu
+./bosatsu_node fetch
+./bosatsu_node eval --repo_root . --name core_alpha --main Bosatsu/IO/CreateModeMain --run
+./bosatsu_node tool eval --run --main Bosatsu/IO/CreateModeMain --input_all_subdir test_workspace
+./bosatsu_node test --outdir node_out_lib
+./bosatsu_node test
+./bosatsu_node build --main_pack Bosatsu/FibBench --exe_out fib_bench_node --cc_flag=-O0 --cc_lib=-lm
+./fib_bench_node 10
+```
+
+The explicit workspace test passed 7,023 tests; `fetch` reported zero objects. Both library and tool `CreateModeMain` evaluations printed `create_mode_test:ok`. After installing the C runtime required by `test`, each Node test command passed 7,064 tests. The Node build succeeded and `fib_bench_node 10` printed `fib(10) = 89`.
+
+### GraalVM native image
+
+The configured native image command downloaded and used the repository-pinned GraalVM CE 23.0.2 toolchain with two native-image threads. It completed successfully in 337 seconds and created the 127 MB executable at `target/out/jvm/scala-3.8.2/compiler-cli/native-image/bosatsu-cli`. Running the CI workspace command with that binary passed all 7,023 tests:
+
+```sh
+BOSATSU_NATIVE_IMAGE_THREADS=2 sbt "cli/nativeImage"
+cp target/out/jvm/scala-3.8.2/compiler-cli/native-image/bosatsu-cli bosatsu
+./bosatsu tool test --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/IO/Core.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu
+```
+
+The temporary native executable copy was removed after the check; the repository's tracked `bosatsu` launcher was restored.
+
+### C emitted-package and workspace integration
+
+The C compiler, CMake, pkg-config, and Node prerequisites were available. The CI C runtime archive was built from `c_runtime`, hashed as `98299ded0a4502e188e88c17bb4c23c5742277f7475a12ce4fc99069521d5fdf`, and used to stamp the JVM assembly. The vendored runtime installed successfully with CI flags `CFLAGS="-O1 -g"` and `CPPFLAGS="-DBSTS_CI=1"`; the CI environment validator passed.
+
+```sh
+C_RUNTIME_ARCHIVE=/tmp/mergexo-worker-scratch/tmp/2585-bosatsu-c-runtime-6f467b6c.tar.gz
+tar -czf "$C_RUNTIME_ARCHIVE" c_runtime
+sha256sum "$C_RUNTIME_ARCHIVE"
+BOSATSU_C_RUNTIME_HASH=sha256:98299ded0a4502e188e88c17bb4c23c5742277f7475a12ce4fc99069521d5fdf sbt "cli/assembly"
+CFLAGS="-O1 -g" CPPFLAGS="-DBSTS_CI=1" ./bosatsuj c-runtime install --repo_root . --archive "$C_RUNTIME_ARCHIVE" --git_sha 6f467b6c43b8d7ef8872cd981cd827f8e99ec0b3 --profile release
+python3 scripts/c_runtime_ci_env.py --sha 6f467b6c43b8d7ef8872cd981cd827f8e99ec0b3 --validate-vendored-libuv --require-cflag=-DBSTS_CI=1
+```
+
+The C emitted-package checks and workspace tests passed:
+
+```sh
+python3 scripts/test_emit_c.py --jar target/out/jvm/scala-3.8.2/compiler-cli/bosatsu-cli-assembly-0.0.69+132-6f467b6c+20261209-2155-SNAPSHOT.jar --cc-conf .bosatsuc/6f467b6c43b8d7ef8872cd981cd827f8e99ec0b3/cc_conf.json
+python3 scripts/emit_c_tests.py --jar target/out/jvm/scala-3.8.2/compiler-cli/bosatsu-cli-assembly-0.0.69+132-6f467b6c+20261209-2155-SNAPSHOT.jar --cc-conf .bosatsuc/6f467b6c43b8d7ef8872cd981cd827f8e99ec0b3/cc_conf.json --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/IO/Core.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm
+```
+
+`test_emit_c.py` exited successfully, including the authenticated embedded-Predef native test. `emit_c_tests.py` passed all 7,023 workspace tests. The JVM CLI's C backend also passed 7,064 tests with and without an explicit output directory. Both C build forms succeeded; each produced `fib(10) = 89`:
+
+```sh
+./bosatsuj fetch
+./bosatsuj test --outdir c_out_lib --cc_flag=-O0 --cc_lib=-lm
+./bosatsuj test --cc_flag=-O0 --cc_lib=-lm
+./bosatsuj build --outdir c_out_build --main_pack Bosatsu/FibBench --exe_out fib_bench --cc_flag=-O0 --cc_lib=-lm
+./c_out_build/fib_bench 10
+./bosatsuj build --main_pack Bosatsu/FibBench --exe_out fib_bench_no_outdir --cc_flag=-O0 --cc_lib=-lm
+./fib_bench_no_outdir 10
+```
+
+The archive itself was generated in the worker's temporary directory. The C runtime build and emitted-package outputs were validation artifacts and are not part of the PR.
+
+### Snapshot and distribution sizes
+
+The generated source was byte-identical to the lifecycle result recorded above. It contains seven chunks per mode; the JVM and optimized Node CLI distributions embed the generated strings without runtime resource lookup:
+
+```text
+Emit raw payload:                    48,027 bytes
+TypeCheckOnly raw payload:           54,036 bytes
+Generated PrecompiledPredefData.scala: 204,458 bytes
+Generated source SHA-256:            c39ae52e38f6a0682e975c0ead87b0c560c3bc3dad0c320fd885f03f7ccd6454
+```
+
+The artifacts were built on the implementation tree and compared with the unchanged-source baseline sizes above:
+
+| Artifact | Baseline | Implementation | Change |
+|---|---:|---:|---:|
+| JVM CLI assembly | 60,509,017 bytes | 60,591,248 bytes | +82,231 bytes (+0.14%) |
+| Optimized Scala.js CLI `main.js` | 23,372,600 bytes | 23,578,427 bytes | +205,827 bytes (+0.88%) |
+
+The implementation JVM assembly was `bosatsu-cli-assembly-0.0.69+132-6f467b6c+20261209-2155-SNAPSHOT.jar`, SHA-256 `75ee460d42cb7c0ec9d644cce1a3520c0460ff5dd8719d97079812f21175b915`. The linked JavaScript was `target/out/sjs1/scala-3.8.2/compiler-clijs/compiler-clijs-opt/main.js`, SHA-256 `faeee784a3ac2e8dea9b23c14c75692a1ebc67c150b00bb7f4d579e2067e2a57`. Baseline and implementation artifact builds have different source revisions and build metadata, so the size deltas include all intervening build changes as well as the Predef snapshot.
+
+### Fresh-process warm-cache startup
+
+The same self-contained fixture and command as the baseline section were used. A dedicated post-change cache was populated once, then the command was measured in three separate `bosatsuj` processes with the same JDK and shell `time` format:
+
+```sh
+mkdir -p /tmp/2585-predef-after
+python3 -c 'from pathlib import Path; Path("/tmp/2585-predef-after/Fixture.bosatsu").write_text("package Baseline\n\ndef identity(value): value\n", encoding="utf-8")'
+./bosatsuj tool check --input /tmp/2585-predef-after/Fixture.bosatsu --cache_dir /tmp/2585-predef-after/cache --color none
+TIMEFORMAT='wall=%3R user=%3U sys=%3S'; time ./bosatsuj tool check --input /tmp/2585-predef-after/Fixture.bosatsu --cache_dir /tmp/2585-predef-after/cache --color none
+```
+
+```text
+Post-change run 1: wall=2.533 user=6.450 sys=0.360
+Post-change run 2: wall=2.474 user=6.257 sys=0.316
+Post-change run 3: wall=2.460 user=6.174 sys=0.359
+```
+
+The baseline in this report was wall `4.460 / 4.326 / 4.394` seconds, user `13.011 / 12.895 / 13.257` seconds, and system `0.543 / 0.495 / 0.488` seconds. Means are wall `4.393 -> 2.489` seconds, user `13.054 -> 6.294` seconds, and system `0.509 -> 0.345` seconds. This is a local whole-process comparison, including JVM startup; it is not a fixed speedup claim.
+
+With ordinary workspace dependencies available, this check passed after one cache-population run:
+
+```sh
+./bosatsuj tool check --input_all_subdir test_workspace --cache_dir /tmp/2585-predef-after/test-workspace-cache --color none
+TIMEFORMAT='wall=%3R user=%3U sys=%3S'; time ./bosatsuj tool check --input_all_subdir test_workspace --cache_dir /tmp/2585-predef-after/test-workspace-cache --color none
+```
+
+Three fresh processes measured wall `3.209 / 3.153 / 3.148` seconds, user `12.143 / 12.023 / 12.116` seconds, and system `0.515 / 0.537 / 0.477` seconds. The issue reports approximately 3.8 seconds for a warm `check test_workspace`, but did not record equivalent per-process CPU data; this measurement is a scale comparison, not a controlled before/after result.
+
+No post-change CPU profile was collected. The source-compilation conclusion is established structurally by the existing compiled-handle path: the packaged `PrecompiledPredef` selects generated mode data and calls the protobuf decoder, with no call to `PackageMap.predefInferredForMode`; the bytecode and classpath inspection are recorded in the preceding section. The explicit source-inference helper remains in the private bootstrap and the normal source-unit cache path remains separate.

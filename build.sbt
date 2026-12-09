@@ -681,6 +681,9 @@ lazy val predefBootstrap =
         }
       )
     )
+    // The bootstrap compiler reuses core's unmanaged sources only to generate
+    // snapshots, so it should not duplicate core's coverage measurements.
+    .settings(coverageEnabled := false)
     .dependsOn(baseJVM, protoJVM, intdecideJVM)
 
 lazy val core =
@@ -726,6 +729,11 @@ coreJVM / Compile / sourceGenerators +=
 
 coreJS / Compile / sourceGenerators +=
   (coreJS / generatePredefSources).taskValue
+
+// The coverage reporter needs every compiled source's directory to relativize
+// it. The managed snapshot source is generated beneath predefBootstrap/target.
+coreJVM / Compile / sourceDirectories +=
+  (predefBootstrap / target).value / "predef-snapshot"
 
 lazy val cliJS =
   crossProject(JSPlatform)
