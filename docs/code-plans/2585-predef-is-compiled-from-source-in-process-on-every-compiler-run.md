@@ -8,8 +8,8 @@
 - Flow: `implementation`
 - Issue: `#2585` Predef is compiled from source in-process on every compiler run
 - Source design doc: `docs/design/2585-predef-is-compiled-from-source-in-process-on-every-compiler-run.md`
-- Pending steps: `3`
-- Completed steps: `2`
+- Pending steps: `2`
+- Completed steps: `3`
 - Total steps: `5`
 
 ## Summary
@@ -113,7 +113,7 @@ Create shared `core/src/test/scala/dev/bosatsu/PrecompiledPredefTest.scala` usin
 
 Changed the existing `PackageMap` compiled lazy handles to load the generated snapshots through a package-private decoder, leaving the inferred accessors intact. The decoder validates hexadecimal and protobuf data, Predef identity, absence of imports, and a single decoded local package; failures report an internal error naming the mode and never fall back to source compilation. Audited the design’s production consumer inventory: consumers use the compiled handles, with no direct inferred-Predef access. Added shared ScalaCheck and case tests for bounded byte round trips, chunk boundaries, snapshot fidelity against independent source compilation, re-encoded bytes and interfaces, mode exports, emit-handle compatibility, and malformed data. Verified `sbt "coreJVM/Test/compile"`, both focused JVM and Scala.js suites (8 tests passed on each), and `git diff --check`. The documented lowercase `coreJVM/test:compile` spelling was rejected by the sbt 2.1.2 parser; used the slash-scoped `coreJVM/Test/compile` equivalent.
 
-3. [ ] `step_3` Verify source-cache progress and Predef compatibility
+3. [x] `step_3` Verify source-cache progress and Predef compatibility
 
 Extend `core/src/test/scala/dev/bosatsu/tool/CompileCacheTest.scala` to compile a self-contained source fixture through `PackageMap.typeCheckSources` with `CompileCache.filesystem` over its existing `MemoryMain` platform. Use a test-local `InferPhases` wrapper that delegates to the default phases, preserves their identity, and counts finishing calls by package while recording the supplied compile options. Carry only filesystem state between cold and warm runs and use fresh cache instances so in-process cache objects cannot account for success.
 
@@ -143,6 +143,10 @@ Run the new focused suites together with existing `PackageTest`, `PackageSignatu
 - Check expanded constructor/function imports, ordering, uniqueness, and mode-specific `todo` through `effectivePredefSources`.
 - Check a distinguishable explicit Predef export is imported and decoded through the supplied interface, with no inserted internal Predef source.
 - Run the focused cache, compatibility, signature, library, protobuf, runtime, and command suites through `coreJVM/testOnly`.
+
+#### Completion Notes
+
+Added cold/warm filesystem-cache tests through `PackageMap.typeCheckSources` for Default, TypeCheckOnly, and NoOptimize, including requested finish options, package and region equivalence, diagnostics, and recovery from corrupt links and missing Predef CAS data. Added both-mode import-surface and randomized snapshot-chunk tests, plus explicit Predef interface compilation and protobuf decoding coverage. Verified `sbt "coreJVM/Test/compile"`, the combined focused `coreJVM/testOnly` run (all eight requested suites passed), and `git diff --check`.
 
 4. [ ] `step_4` Validate automatic generation across build lifecycle changes
 

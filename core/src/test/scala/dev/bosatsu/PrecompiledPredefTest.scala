@@ -1,11 +1,13 @@
 package dev.bosatsu
 
 import _root_.bosatsu.{TypedAst => proto}
-import cats.Show
+import cats.{Id, Show}
+import cats.data.{Ior, NonEmptyList}
+import dev.bosatsu.rankn.Type
 import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop.forAll
 
-class PrecompiledPredefTest extends munit.ScalaCheckSuite {
+class PrecompiledPredefTest extends munit.ScalaCheckSuite with ParTest {
   private val modes = List(
     CompileOptions.Mode.Emit,
     CompileOptions.Mode.TypeCheckOnly
@@ -40,6 +42,54 @@ class PrecompiledPredefTest extends munit.ScalaCheckSuite {
   private def decodeHex(chunks: List[String]): Bytes =
     PrecompiledPredef.decodeHex(chunks).fold(message => fail(message), identity)
 
+  private def parsePackage(source: String): Package.Parsed =
+    Package.parser.parseAll(source).fold(
+      error => fail(s"parse failure: $error"),
+      identity
+    )
+
+  private def implicitPredefImportNames(mode: CompileOptions.Mode): List[Identifier] = {
+    val parsed = parsePackage(
+      """package Precompiled/ImportSurface
+        |main = 1
+        |""".stripMargin
+    )
+    val source = PackageMap.SourceUnit.fromParsedWithoutLocation[Id, String](
+      ("import-surface", parsed)
+    )
+    val effective = PackageMap.effectivePredefSources(
+      NonEmptyList.one(source),
+      Nil,
+      "predef",
+      mode
+    )
+    assert(effective.usesInternalPredefSource)
+    val consumer = effective.sourceUnits.find(_.packageName == parsed.name).getOrElse {
+      fail("effective sources omitted the import-surface fixture")
+    }
+    val predefImports = consumer.imports.filter(_.pack == PackageName.PredefName)
+    assertEquals(predefImports.length, 1)
+    predefImports.head.items.toList.map(_.originalName)
+  }
+
+  private def splitHex(hex: String, boundaries: List[Int]): List[String] = {
+    val points =
+      (List(0, hex.length) ++ boundaries.filter(b => b > 0 && b < hex.length))
+        .distinct
+        .sorted
+    points.zip(points.drop(1)).map { case (from, until) =>
+      hex.substring(from, until)
+    }
+  }
+
+  private val snapshotPartitions: Gen[(CompileOptions.Mode, List[String])] =
+    Gen.oneOf(modes).flatMap { mode =>
+      val hex = chunksFor(mode).mkString
+      Gen.listOfN(24, Gen.choose(0, hex.length)).map { boundaries =>
+        (mode, splitHex(hex, boundaries))
+      }
+    }
+
   private def assertInternalFailure(
       mode: CompileOptions.Mode,
       chunks: List[String]
@@ -72,6 +122,15 @@ class PrecompiledPredefTest extends munit.ScalaCheckSuite {
     }
   }
 
+  property("bundled Predef exports survive randomized serialized chunk boundaries") {
+    forAll(snapshotPartitions) { case (mode, chunks) =>
+      val expected = sourceCompiled(mode).exports.map(_.name).distinct.sorted
+      val actual =
+        PrecompiledPredef.decode(mode, chunks).exports.map(_.name).distinct.sorted
+      assertEquals(actual, expected)
+    }
+  }
+
   test("bundled snapshots match independently source-compiled packages") {
     modes.foreach { mode =>
       val source = sourceCompiled(mode)
@@ -101,6 +160,123 @@ class PrecompiledPredefTest extends munit.ScalaCheckSuite {
       ProtoConverter.packageToProto(PackageMap.predefCompiled).get,
       ProtoConverter.packageToProto(emit).get
     )
+  }
+
+  test("implicit Predef imports match the expanded source export surface") {
+    modes.foreach { mode =>
+      val expected = sourceCompiled(mode).exports.map(_.name).distinct.sorted
+      val actual = implicitPredefImportNames(mode)
+      assertEquals(actual, expected)
+      assertEquals(actual, actual.distinct.sorted)
+
+      val names = actual.iterator.map(_.sourceCodeRepr).toSet
+      assert(
+        List("Option", "Some", "None", "Tuple1", "Fn1").forall(names.contains)
+      )
+      assertEquals(names.contains("todo"), mode == CompileOptions.Mode.TypeCheckOnly)
+    }
+  }
+
+  test("explicit Predef interfaces supply imports and protobuf decode dependencies") {
+    val customName = Identifier.Name("custom_predef")
+    val sourcePredef = Package.interfaceOf(
+      PackageMap.predefCompiledForMode(CompileOptions.Mode.Emit)
+    )
+    val explicitPredef = sourcePredef.copy(
+      exports = sourcePredef.exports :+ ExportedName.Binding(
+        customName,
+        Referant.Value(Type.IntType)
+      )
+    )
+    assert(
+      !PackageMap.predefCompiledForMode(CompileOptions.Mode.Emit).exports.exists(
+        _.name == customName
+      )
+    )
+
+    val consumerSource =
+      """package Precompiled/ExplicitConsumer
+        |export main
+        |main = custom_predef
+        |""".stripMargin
+    val parsedConsumer = parsePackage(consumerSource)
+    val sourceUnit = PackageMap.SourceUnit.fromParsedWithoutLocation[Id, String](
+      ("explicit-consumer", parsedConsumer)
+    )
+    val effective = PackageMap.effectivePredefSources(
+      NonEmptyList.one(sourceUnit),
+      explicitPredef :: Nil,
+      "predef",
+      CompileOptions.Mode.Emit
+    )
+    assert(!effective.usesInternalPredefSource)
+    assertEquals(
+      effective.sourceUnits.count(_.packageName == PackageName.PredefName),
+      0
+    )
+    val consumerSourceUnit = effective.sourceUnits.find(
+      _.packageName == parsedConsumer.name
+    ).getOrElse(fail("effective sources omitted the explicit consumer"))
+    val injected = consumerSourceUnit.imports
+      .find(_.pack == PackageName.PredefName)
+      .getOrElse(fail("explicit Predef interface did not add an implicit import"))
+    val injectedNames = injected.items.toList.map(_.originalName)
+    assertEquals(
+      injectedNames,
+      explicitPredef.exports.map(_.name).distinct.sorted
+    )
+    assert(injectedNames.contains(customName))
+
+    val checked = PackageMap.typeCheckParsed(
+      NonEmptyList.one((("explicit-consumer", LocationMap(consumerSource)), parsedConsumer)),
+      explicitPredef :: Nil,
+      "predef",
+      CompileOptions.Default
+    )
+    val compiledMap = checked match {
+      case Ior.Right(compiled) => compiled
+      case Ior.Both(errors, _) =>
+        fail(s"explicit Predef consumer had diagnostics: $errors")
+      case Ior.Left(errors) => fail(s"explicit Predef consumer failed: $errors")
+    }
+    assert(!compiledMap.toMap.contains(PackageName.PredefName))
+    val consumer = compiledMap.toMap.getOrElse(
+      parsedConsumer.name,
+      fail("explicit Predef consumer was not compiled")
+    )
+    val consumerProto = ProtoConverter.packageToProto(consumer).fold(
+      err => fail(s"failed to serialize explicit Predef consumer: $err"),
+      identity
+    )
+
+    val bundledFallback = ProtoConverter.packagesFromProto(
+      Nil,
+      consumerProto :: Nil
+    ).fold(
+      err => fail(s"failed to decode through bundled Predef fallback: $err"),
+      identity
+    )
+    val fallbackConsumer = bundledFallback._2.find(_.name == parsedConsumer.name).getOrElse {
+      fail("bundled fallback decode omitted the explicit Predef consumer")
+    }
+    val fallbackPredefImport = fallbackConsumer.imports
+      .find(_.pack.name == PackageName.PredefName)
+      .getOrElse(fail("bundled fallback decode omitted its Predef import"))
+    assert(!fallbackPredefImport.pack.exports.exists(_.name == customName))
+
+    val decoded = ProtoConverter.packagesFromProto(
+      Nil,
+      consumerProto :: Nil,
+      explicitPredef :: Nil
+    ).fold(err => fail(s"failed to decode with explicit Predef: $err"), identity)
+    val decodedConsumer = decoded._2.find(_.name == parsedConsumer.name).getOrElse {
+      fail("decoded packages omitted the explicit Predef consumer")
+    }
+    val decodedPredefImport = decodedConsumer.imports
+      .find(_.pack.name == PackageName.PredefName)
+      .getOrElse(fail("decoded consumer omitted its explicit Predef import"))
+    assert(decodedPredefImport.items.toList.exists(_.originalName == customName))
+    assert(decodedPredefImport.pack.exports.exists(_.name == customName))
   }
 
   test("malformed hexadecimal content reports a mode-specific internal error") {
