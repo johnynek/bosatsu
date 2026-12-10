@@ -1,7 +1,10 @@
 package dev.bosatsu.tool
 
-import cats.data.{Chain, NonEmptyList}
-import dev.bosatsu.cache.{CompileCache, FsKey}
+import cats.{Monad, Parallel}
+import cats.data.{Chain, Ior, NonEmptyList}
+import cats.syntax.all._
+import dev.bosatsu.cache.{CompileCache, FsKey, InferCache, InferPhases}
+import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.{
   CompileOptions,
@@ -10,14 +13,17 @@ import dev.bosatsu.{
   LocationMap,
   MemoryMain,
   Package,
+  PackageError,
   PackageMap,
   PackageName,
   Par,
+  ProtoConverter,
   Region,
   TypedExpr
 }
 import dev.bosatsu.library.{Name, Version}
 import munit.FunSuite
+import scala.collection.mutable
 import scala.collection.immutable.SortedMap
 
 class CompileCacheTest extends FunSuite {
@@ -27,6 +33,76 @@ class CompileCacheTest extends FunSuite {
   private val platform = MemoryMain.memoryPlatformIO[ErrorOr]
   private val cacheDir = Chain("cache")
   private val cache = CompileCache.filesystem(cacheDir, platform)
+  private val sourceCacheDir = Chain("source-cache")
+
+  private given Monad[F] = platform.moduleIOMonad
+  private given Parallel[F] = platform.parallelF
+  private given CanPromise[F] = platform.canPromiseF
+
+  private val sourceFixture =
+    """package Cache/SourceCacheFixture
+      |export select
+      |def select(opt: Option[Int]) -> Int:
+      |  match opt:
+      |    case Some(v): v
+      |    case None: 0
+      |""".stripMargin
+  private val sourceFixtureParsed = parsePackage(sourceFixture)
+
+  private final case class FinishCall(
+      packageName: PackageName,
+      compileOptions: CompileOptions
+  )
+
+  private final class CountingPhases extends InferPhases {
+    private val calls = mutable.ListBuffer.empty[FinishCall]
+
+    def finishes: List[FinishCall] = calls.toList
+
+    override val id: String = InferPhases.default.id
+
+    override def dependencyInterface(pack: Package.Typed[Any]): Package.Interface =
+      InferPhases.default.dependencyInterface(pack)
+
+    override def finishPackage(
+        pack: Package.Inferred,
+        depIfaces: SortedMap[PackageName, Package.Interface],
+        compileOptions: CompileOptions
+    ): Package.Inferred = {
+      calls += FinishCall(pack.name, compileOptions)
+      InferPhases.default.finishPackage(pack, depIfaces, compileOptions)
+    }
+  }
+
+  private final class RecordingCache(
+      delegate: InferCache[F, CompileCache.GenerateKeyInput, Package.Compiled] {
+        type Key = FsKey
+      }
+  ) extends InferCache[F, CompileCache.GenerateKeyInput, Package.Compiled] {
+    override type Key = FsKey
+
+    private val generatedKeys = mutable.Map.empty[PackageName, FsKey]
+
+    def keys: Map[PackageName, FsKey] = generatedKeys.toMap
+
+    override def generateKey(input: CompileCache.GenerateKeyInput): F[FsKey] =
+      delegate.generateKey(input).map { key =>
+        generatedKeys.update(input._1, key)
+        key
+      }
+
+    override def get(key: FsKey): F[Option[Package.Compiled]] = delegate.get(key)
+
+    override def put(key: FsKey, value: Package.Compiled): F[Unit] =
+      delegate.put(key, value)
+  }
+
+  private final case class SourceCacheRun(
+      state: MemoryMain.State,
+      result: Ior[NonEmptyList[PackageError], PackageMap.Compiled],
+      finishes: List[FinishCall],
+      keys: Map[PackageName, FsKey]
+  )
 
   private def parsePackage(source: String): Package.Parsed =
     Package.parser.parseAll(source) match {
@@ -67,6 +143,68 @@ class CompileCacheTest extends FunSuite {
       case Right(value) => value
       case Left(err)    => fail(Option(err.getMessage).getOrElse(err.toString))
     }
+
+  private def compileSourceFixture(
+      compileOptions: CompileOptions,
+      state: MemoryMain.State
+  ): SourceCacheRun = {
+    val phases = new CountingPhases
+    val cache =
+      new RecordingCache(CompileCache.filesystem(sourceCacheDir, platform))
+    val source = PackageMap.SourceUnit.fromParsed[F, String](
+      "source-cache-fixture",
+      LocationMap(sourceFixture),
+      sourceFixtureParsed
+    )
+    val (nextState, result) = runF(
+      PackageMap.typeCheckSources[F, String](
+        NonEmptyList.one(source),
+        Nil,
+        "source-cache-predef",
+        compileOptions,
+        cache,
+        phases
+      ),
+      state
+    )
+    SourceCacheRun(nextState, result, phases.finishes, cache.keys)
+  }
+
+  private def compiledPackages(
+      result: Ior[NonEmptyList[PackageError], PackageMap.Compiled]
+  ): PackageMap.Compiled =
+    result match {
+      case Ior.Right(compiled)      => compiled
+      case Ior.Both(_, compiled)    => compiled
+      case Ior.Left(errors)         => fail(s"source compilation failed: $errors")
+    }
+
+  private def diagnostics(
+      result: Ior[NonEmptyList[PackageError], PackageMap.Compiled]
+  ): List[PackageError] =
+    result match {
+      case Ior.Right(_)          => Nil
+      case Ior.Both(errors, _)    => errors.toList
+      case Ior.Left(errors)      => errors.toList
+    }
+
+  private def encodedPackages(
+      result: Ior[NonEmptyList[PackageError], PackageMap.Compiled]
+  ) =
+    compiledPackages(result).toMap.toList.sortBy(_._1).map { case (_, pack) =>
+      ProtoConverter.packageToProto(pack).fold(
+        err => fail(s"failed to encode ${pack.name}: $err"),
+        identity
+      )
+    }
+
+  private def assertEquivalentSourceResults(
+      expected: SourceCacheRun,
+      actual: SourceCacheRun
+  ): Unit = {
+    assertEquals(diagnostics(actual.result), diagnostics(expected.result))
+    assertEquals(encodedPackages(actual.result), encodedPackages(expected.result))
+  }
 
   private def compileKey(
       pack: Package.Parsed,
@@ -114,17 +252,22 @@ class CompileCacheTest extends FunSuite {
     )
   }
 
-  private def keyPathFor(key: FsKey): Chain[String] = {
+  private def keyPathFor(
+      key: FsKey,
+      directory: Chain[String] = cacheDir
+  ): Chain[String] = {
     val keyHex = CompileCache.keyHashHex(key)
-    Chain("cache", "keys", "blake3", keyHex.take(2), keyHex.drop(2))
+    directory ++ Chain("keys", "blake3", keyHex.take(2), keyHex.drop(2))
   }
 
-  private def casPathFor(pack: Package.Compiled): Chain[String] = {
+  private def casPathFor(
+      pack: Package.Compiled,
+      directory: Chain[String] = cacheDir
+  ): Chain[String] = {
     val outputHex = CompileCache.outputHashHex(pack).getOrElse {
       fail("expected compiled package output hash")
     }
-    Chain(
-      "cache",
+    directory ++ Chain(
       "cas",
       "blake3",
       outputHex.take(2),
@@ -611,6 +754,76 @@ class CompileCacheTest extends FunSuite {
     val originalRegions = patternRegions(compiled)
     assert(originalRegions.exists(r => !r.eqv(Region.empty)))
     assertEquals(patternRegions(warmPack), originalRegions)
+  }
+
+  test("source compilation finishes cold packages and skips all finishing on warm runs") {
+    val profiles = List(
+      CompileOptions.Default,
+      CompileOptions.TypeCheckOnly,
+      CompileOptions.NoOptimize
+    )
+    val expectedPackages = List(PackageName.PredefName, sourceFixtureParsed.name).sorted
+
+    profiles.foreach { compileOptions =>
+      val cold = compileSourceFixture(compileOptions, MemoryMain.State.empty)
+      assertEquals(cold.finishes.map(_.packageName).sorted, expectedPackages)
+      assertEquals(cold.finishes.length, expectedPackages.length)
+      assert(
+        cold.finishes.forall { call =>
+          call.compileOptions.mode == compileOptions.mode &&
+          call.compileOptions.enabledTypedPasses == compileOptions.enabledTypedPasses
+        },
+        s"unexpected finish options for $compileOptions: ${cold.finishes}"
+      )
+      assertEquals(cold.keys.keySet, expectedPackages.toSet)
+      assertEquals(diagnostics(cold.result), Nil)
+
+      val warm = compileSourceFixture(compileOptions, cold.state)
+      assertEquals(warm.finishes, Nil)
+      assertEquivalentSourceResults(cold, warm)
+    }
+  }
+
+  test("source compilation recovers from corrupt links and missing cas entries") {
+    val compileOptions = CompileOptions.Default
+    val cold = compileSourceFixture(compileOptions, MemoryMain.State.empty)
+    val coldPackages = compiledPackages(cold.result)
+    val predef = coldPackages.toMap.getOrElse(
+      PackageName.PredefName,
+      fail("cold source compilation omitted Predef")
+    )
+    val fixtureKey = cold.keys.getOrElse(
+      sourceFixtureParsed.name,
+      fail("cold source compilation omitted the fixture cache key")
+    )
+    val corruptLinkState = cold.state
+      .withFile(
+        keyPathFor(fixtureKey, sourceCacheDir),
+        MemoryMain.FileContent.Str("invalid-hash-ident")
+      )
+      .getOrElse(fail("failed to corrupt the fixture cache link"))
+    val recoveredLink = compileSourceFixture(compileOptions, corruptLinkState)
+    assertEquals(
+      recoveredLink.finishes,
+      List(FinishCall(sourceFixtureParsed.name, compileOptions))
+    )
+    assertEquivalentSourceResults(cold, recoveredLink)
+
+    val warmAfterLinkRecovery = compileSourceFixture(compileOptions, recoveredLink.state)
+    assertEquals(warmAfterLinkRecovery.finishes, Nil)
+    assertEquivalentSourceResults(cold, warmAfterLinkRecovery)
+
+    val missingPredefCasState = cold.state.remove(casPathFor(predef, sourceCacheDir))
+    val recoveredCas = compileSourceFixture(compileOptions, missingPredefCasState)
+    assertEquals(
+      recoveredCas.finishes,
+      List(FinishCall(PackageName.PredefName, compileOptions))
+    )
+    assertEquivalentSourceResults(cold, recoveredCas)
+
+    val warmAfterCasRecovery = compileSourceFixture(compileOptions, recoveredCas.state)
+    assertEquals(warmAfterCasRecovery.finishes, Nil)
+    assertEquivalentSourceResults(cold, warmAfterCasRecovery)
   }
 
   test("old schema entries are ignored after the cache schema bump") {

@@ -1224,9 +1224,9 @@ object PackageMap {
   private lazy val predefInferredTypeCheckOnly: Package.Inferred =
     compilePredefInferredForMode(CompileOptions.Mode.TypeCheckOnly)
   private lazy val predefCompiledEmit: Package.Compiled =
-    Package.toCompiled(predefInferredEmit)
+    PrecompiledPredef.load(CompileOptions.Mode.Emit)
   private lazy val predefCompiledTypeCheckOnly: Package.Compiled =
-    Package.toCompiled(predefInferredTypeCheckOnly)
+    PrecompiledPredef.load(CompileOptions.Mode.TypeCheckOnly)
 
   // Compile mode changes the internal predef exports (`todo` in type-check
   // mode), so mode must be part of predef cache identity.
