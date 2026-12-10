@@ -493,3 +493,45 @@ TIMEFORMAT='wall=%3R user=%3U sys=%3S'; time ./bosatsuj tool check --input_all_s
 Three fresh processes measured wall `3.209 / 3.153 / 3.148` seconds, user `12.143 / 12.023 / 12.116` seconds, and system `0.515 / 0.537 / 0.477` seconds. The issue reports approximately 3.8 seconds for a warm `check test_workspace`, but did not record equivalent per-process CPU data; this measurement is a scale comparison, not a controlled before/after result.
 
 No post-change CPU profile was collected. The source-compilation conclusion is established structurally by the existing compiled-handle path: the packaged `PrecompiledPredef` selects generated mode data and calls the protobuf decoder, with no call to `PackageMap.predefInferredForMode`; the bytecode and classpath inspection are recorded in the preceding section. The explicit source-inference helper remains in the private bootstrap and the normal source-unit cache path remains separate.
+
+## PR build review follow-up
+
+These checks use candidate `3db981a7e9ff5c563110d75f0fa3b566a8362583` plus the build changes in this section, with the same Temurin 17.0.21, sbt 2.1.2, and Scala 3.8.2 toolchain. They supersede the original fresh-JVM requirement and the coverage source-directory workaround described above.
+
+`generatePredef` now uses `Compile / runner` with the bootstrap's current full classpath. Bootstrap main sources extend its ordinary unmanaged sources with `coreJVM / Compile / unmanagedSources`, excluding only the production decoder by repository path. Each core source-generator wrapper copies the successful shared output into its own `Compile / sourceManaged / "predef"` directory, preserving its modification time. The extra `coreJVM / Compile / sourceDirectories` entry is removed. Generation and copying remain uncached; reliable task-result caching remains a follow-up, as suggested in the review. The accepted duplicate bootstrap compilation remains.
+
+Before editing `build.sbt`, `sbt -batch "predefBootstrap/generatePredef"` produced a 204,458-byte source file with SHA-256 `c39ae52e38f6a0682e975c0ead87b0c560c3bc3dad0c320fd885f03f7ccd6454`. The in-process runner and both platform-local copies produced exactly the same bytes.
+
+The focused JVM and Scala.js freshness suites both passed:
+
+```sh
+sbt -batch "all coreJVM/compile coreJS/compile" \
+  "coreJVM/testOnly dev.bosatsu.PrecompiledPredefTest" \
+  "coreJS/testOnly dev.bosatsu.PrecompiledPredefTest"
+```
+
+With normal sbt 2 caching enabled, one further sbt invocation ran these ordinary builds with the same temporary edits described in the lifecycle section above:
+
+| Same-session check | Result |
+|---|---|
+| No-edit combined JVM/JS compilation | One generator invocation; all three files retained their bytes and nanosecond modification times |
+| Add exported `snapshot_probe_2585`, then `coreJS/compile` | Snapshot and JS copy changed to SHA-256 `25732c2b969d6272b6a4dea23fe9b31995615e619a6f14d4ca3df120c7911bc9` |
+| Restore Predef, then `coreJS/compile` | Both returned to the original SHA-256 |
+| Reverse external traversal in `ProtoConverter`, then `coreJS/compile` | Snapshot and JS copy changed to SHA-256 `c450a4941fa7ccec2bc88a659bf2daf73b0c68b2428d12f47fde7bab98945f41` |
+| Restore compiler, then `coreJS/compile` | Both returned to the original SHA-256 |
+| Delete the shared output and both managed copies, then combined JVM/JS compilation | All three were recreated with the original bytes; one generator invocation |
+
+`show coreJVM/Compile/unmanagedSources` and `show predefBootstrap/Compile/unmanagedSources` returned 229 and 230 files respectively. Set comparison confirmed that bootstrap takes exactly core's list minus its production decoder, plus the two bootstrap-local sources. `show coreJVM/Compile/managedSources` and its Scala.js equivalent each returned only that platform's `compiler-core/src_managed/main/predef/PrecompiledPredefData.scala`. `show coreJVM/Compile/sourceDirectories` contained the ordinary managed root and no bootstrap snapshot directory.
+
+A temporary TypeCheckOnly exception (`2585 feedback second-mode failure`) made both `sbt -batch "coreJVM/packageBin"` and `sbt -batch "coreJS/packageBin"` exit unsuccessfully through `predefBootstrap / generatePredef`. The earlier shared output and both platform copies retained their bytes and timestamps. Restoring the generator made `sbt -batch "all coreJVM/packageBin coreJS/packageBin"` succeed. Both resulting jars contain `PrecompiledPredefData` and omit `GeneratePredef`. All temporary source edits were restored before running the required tests.
+
+The configured required command, `scripts/test_basic.sh`, exited 0: all 21 CLI suites and all 177 core suites passed, with no cached suite results. The core phase took 695 seconds with the script's serialized-suite setting.
+
+The full coverage entry point also exited 0, with the same serialized core-suite setting used by the required gate:
+
+```sh
+sbt -batch "set coreJVM / Test / parallelExecution := false" \
+  "coverage; clean; intdecideJVM/testOnly * -- --log=failure; coreJVM/testOnly * -- --log=failure; cli/testOnly * -- --log=failure; coverageReport"
+```
+
+All 3 intdecide, 177 core, and 21 CLI suites passed. The core Cobertura, XML, and HTML reports completed using the ordinary managed-source directory, without the bootstrap source-directory workaround. Core coverage was 88.09% statements and 84.38% branches. The clean coverage build's generated source still matched the saved forked-generator output byte-for-byte. `git diff --check` passed.

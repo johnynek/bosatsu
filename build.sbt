@@ -633,20 +633,12 @@ lazy val predefBootstrap =
         moduleName := "predef-bootstrap",
         publish / skip := true,
         publishArtifact := false,
-        Compile / unmanagedSources := {
+        Compile / unmanagedSources ++= {
           val root = (ThisBuild / baseDirectory).value
-          val sourceRoots = List(
-            root / "core" / "src" / "main" / "scala",
-            root / "core" / ".jvm" / "src" / "main" / "scala",
-            baseDirectory.value / "src" / "main" / "scala"
-          )
           val productionPredefHelper =
             root / "core" / "src" / "main" / "scala" / "dev" / "bosatsu" / "PrecompiledPredef.scala"
-          sourceRoots
-            .flatMap(sourceRoot => (sourceRoot ** "*.scala").get())
+          (coreJVM / Compile / unmanagedSources).value
             .filterNot(_ == productionPredefHelper)
-            .distinct
-            .sortBy(_.getAbsolutePath)
         },
         Compile / unmanagedResourceDirectories := {
           val root = (ThisBuild / baseDirectory).value
@@ -658,25 +650,12 @@ lazy val predefBootstrap =
         generatePredef := Def.uncached {
           val fileConverter = (Global / Keys.fileConverter).value
           val classpath = (Compile / fullClasspath).value.map { entry =>
-            fileConverter.toPath(entry.data).toString
+            fileConverter.toPath(entry.data)
           }
           val output = target.value / "predef-snapshot" / "PrecompiledPredefData.scala"
-          val osName = System.getProperty("os.name", "")
-          val javaName =
-            if (osName.toLowerCase(java.util.Locale.ROOT).startsWith("windows"))
-              "java.exe"
-            else "java"
-          val javaExecutable = file(sys.props("java.home")) / "bin" / javaName
-          val command = Seq(
-            javaExecutable.getAbsolutePath,
-            "-cp",
-            classpath.mkString(java.io.File.pathSeparator),
-            "dev.bosatsu.GeneratePredef",
-            output.getAbsolutePath
-          )
-          val exitCode = Process(command, (ThisBuild / baseDirectory).value).!
-          if (exitCode != 0)
-            sys.error(s"Predef snapshot generation failed with exit code $exitCode")
+          (Compile / runner).value
+            .run("dev.bosatsu.GeneratePredef", classpath, Seq(output.getAbsolutePath), streams.value.log)
+            .get
           output
         }
       )
@@ -717,11 +696,17 @@ lazy val coreJS =
   core.js.enablePlugins(ScalaJSPlugin)
 
 coreJVM / generatePredefSources := Def.uncached {
-  Seq((predefBootstrap / generatePredef).value)
+  val snapshot = (predefBootstrap / generatePredef).value
+  val output = (coreJVM / Compile / sourceManaged).value / "predef" / snapshot.getName
+  IO.copyFile(snapshot, output, preserveLastModified = true)
+  Seq(output)
 }
 
 coreJS / generatePredefSources := Def.uncached {
-  Seq((predefBootstrap / generatePredef).value)
+  val snapshot = (predefBootstrap / generatePredef).value
+  val output = (coreJS / Compile / sourceManaged).value / "predef" / snapshot.getName
+  IO.copyFile(snapshot, output, preserveLastModified = true)
+  Seq(output)
 }
 
 coreJVM / Compile / sourceGenerators +=
@@ -729,11 +714,6 @@ coreJVM / Compile / sourceGenerators +=
 
 coreJS / Compile / sourceGenerators +=
   (coreJS / generatePredefSources).taskValue
-
-// The coverage reporter needs every compiled source's directory to relativize
-// it. The managed snapshot source is generated beneath predefBootstrap/target.
-coreJVM / Compile / sourceDirectories +=
-  (predefBootstrap / target).value / "predef-snapshot"
 
 lazy val cliJS =
   crossProject(JSPlatform)
