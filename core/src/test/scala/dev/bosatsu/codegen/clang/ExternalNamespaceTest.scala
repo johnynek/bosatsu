@@ -24,7 +24,9 @@ class ExternalNamespaceTest extends munit.FunSuite {
   private val externalName: Identifier.Bindable = Identifier.Name("print")
 
   private def namespace(
-      externalsMap: SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]]
+      externalsMap: SortedMap[K, Map[PackageName, List[
+        (Identifier.Bindable, Type)
+      ]]]
   ): CompilationNamespace[K] =
     namespace(
       externalsMap,
@@ -33,7 +35,9 @@ class ExternalNamespaceTest extends munit.FunSuite {
     )
 
   private def namespace(
-      externalsMap: SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]],
+      externalsMap: SortedMap[K, Map[PackageName, List[
+        (Identifier.Bindable, Type)
+      ]]],
       compiledValues: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
       layers: Vector[NonEmptyList[(K, PackageName)]]
   ): CompilationNamespace[K] =
@@ -66,10 +70,12 @@ class ExternalNamespaceTest extends munit.FunSuite {
           bindable: Identifier.Bindable
       ): Option[Package.TestEntry[Any]] =
         None
-      def testEntries
-          : Map[PackageName, Either[Package.TestDiscoveryError, Package.TestEntry[
-            Any
-          ]]] =
+      def testEntries: Map[
+        PackageName,
+        Either[Package.TestDiscoveryError, Package.TestEntry[
+          Any
+        ]]
+      ] =
         Map.empty
       def mainValues(
           mainTypeFn: Type => Boolean
@@ -111,21 +117,34 @@ class ExternalNamespaceTest extends munit.FunSuite {
     val left = "release_1"
     val right = "release_2"
     val extType = Type.Fun(Type.StrType, Type.UnitType)
-    val ns = namespace(SortedMap(
-      left -> Map(packageName -> List(externalName -> extType)),
-      right -> Map(packageName -> List(externalName -> extType))
-    ))
+    val ns = namespace(
+      SortedMap(
+        left -> Map(packageName -> List(externalName -> extType)),
+        right -> Map(packageName -> List(externalName -> extType))
+      )
+    )
     val gen = new ClangGen(ns)
-    val binding = gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some("shared_print"))
+    val binding = gen.ExternalResolver.NativeBinding(
+      sha('a'),
+      "native.h",
+      Some("shared_print")
+    )
     val mappings = List(
       ((left, packageName, externalName), binding),
       ((right, packageName, externalName), binding)
     )
     val generatedHeaders = mappings.permutations.map { permutation =>
-      val resolver = gen.ExternalResolver.nativeBindings(permutation)
+      val resolver = gen.ExternalResolver
+        .nativeBindings(permutation)
         .fold(error => fail(error.display.render(80)), identity)
-      assertEquals(resolver(left, packageName, externalName).map(_._2.name), Some("shared_print"))
-      assertEquals(resolver(right, packageName, externalName).map(_._2.name), Some("shared_print"))
+      assertEquals(
+        resolver(left, packageName, externalName).map(_._2.name),
+        Some("shared_print")
+      )
+      assertEquals(
+        resolver(right, packageName, externalName).map(_._2.name),
+        Some("shared_print")
+      )
       resolver.generateExternalsStub("native.h").render(80)
     }.toList
     assertEquals(generatedHeaders.distinct.size, 1)
@@ -133,105 +152,208 @@ class ExternalNamespaceTest extends munit.FunSuite {
     val header = generatedHeaders.head
     assertEquals(header.split("shared_print", -1).length - 1, 1)
 
-    val defaultSymbol = gen.ExternalResolver.nativeBindings(List(
-      ((left, packageName, externalName), gen.ExternalResolver.NativeBinding(sha('a'), "native.h", None))
-    )).fold(error => fail(error.display.render(80)), identity)
+    val defaultSymbol = gen.ExternalResolver
+      .nativeBindings(
+        List(
+          (
+            (left, packageName, externalName),
+            gen.ExternalResolver.NativeBinding(sha('a'), "native.h", None)
+          )
+        )
+      )
+      .fold(error => fail(error.display.render(80)), identity)
     assertEquals(
       defaultSymbol(left, packageName, externalName).map(_._2.name),
       Some(gen.generatedName(root, packageName, externalName).name)
     )
   }
 
-  test("native bindings reject equal signatures from distinct implementations") {
+  test(
+    "native bindings reject equal signatures from distinct implementations"
+  ) {
     val left = "release_1"
     val right = "release_2"
     val extType = Type.Fun(Type.StrType, Type.UnitType)
-    val ns = namespace(SortedMap(
-      left -> Map(packageName -> List(externalName -> extType)),
-      right -> Map(packageName -> List(externalName -> extType))
-    ))
+    val ns = namespace(
+      SortedMap(
+        left -> Map(packageName -> List(externalName -> extType)),
+        right -> Map(packageName -> List(externalName -> extType))
+      )
+    )
     val gen = new ClangGen(ns)
     val mappings = List(
-      ((left, packageName, externalName), gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some("shared_print"))),
-      ((right, packageName, externalName), gen.ExternalResolver.NativeBinding(sha('b'), "native.h", Some("shared_print")))
+      (
+        (left, packageName, externalName),
+        gen.ExternalResolver
+          .NativeBinding(sha('a'), "native.h", Some("shared_print"))
+      ),
+      (
+        (right, packageName, externalName),
+        gen.ExternalResolver
+          .NativeBinding(sha('b'), "native.h", Some("shared_print"))
+      )
     )
 
     val result = gen.ExternalResolver.nativeBindings(mappings)
-    assert(result.left.toOption.exists(_.display.render(80).contains("distinct verified native implementations")))
+    assert(
+      result.left.toOption.exists(
+        _.display
+          .render(80)
+          .contains("distinct verified native implementations")
+      )
+    )
 
     val reversed = gen.ExternalResolver.nativeBindings(mappings.reverse)
-    assert(reversed.left.toOption.exists(_.display.render(80).contains("distinct verified native implementations")))
+    assert(
+      reversed.left.toOption.exists(
+        _.display
+          .render(80)
+          .contains("distinct verified native implementations")
+      )
+    )
   }
 
   test("distinct native implementations can use separate C symbols") {
     val left = "release_1"
     val right = "release_2"
     val extType = Type.Fun(Type.StrType, Type.UnitType)
-    val gen = new ClangGen(namespace(SortedMap(
-      left -> Map(packageName -> List(externalName -> extType)),
-      right -> Map(packageName -> List(externalName -> extType))
-    )))
+    val gen = new ClangGen(
+      namespace(
+        SortedMap(
+          left -> Map(packageName -> List(externalName -> extType)),
+          right -> Map(packageName -> List(externalName -> extType))
+        )
+      )
+    )
 
-    val resolver = gen.ExternalResolver.nativeBindings(List(
-      ((left, packageName, externalName), gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some("print_v1"))),
-      ((right, packageName, externalName), gen.ExternalResolver.NativeBinding(sha('b'), "native.h", Some("print_v2")))
-    )).fold(error => fail(error.display.render(80)), identity)
+    val resolver = gen.ExternalResolver
+      .nativeBindings(
+        List(
+          (
+            (left, packageName, externalName),
+            gen.ExternalResolver
+              .NativeBinding(sha('a'), "native.h", Some("print_v1"))
+          ),
+          (
+            (right, packageName, externalName),
+            gen.ExternalResolver
+              .NativeBinding(sha('b'), "native.h", Some("print_v2"))
+          )
+        )
+      )
+      .fold(error => fail(error.display.render(80)), identity)
 
-    assertEquals(resolver(left, packageName, externalName).map(_._2.name), Some("print_v1"))
-    assertEquals(resolver(right, packageName, externalName).map(_._2.name), Some("print_v2"))
+    assertEquals(
+      resolver(left, packageName, externalName).map(_._2.name),
+      Some("print_v1")
+    )
+    assertEquals(
+      resolver(right, packageName, externalName).map(_._2.name),
+      Some("print_v2")
+    )
   }
 
-  test("native bindings reject incompatible function types for a shared symbol") {
+  test(
+    "native bindings reject incompatible function types for a shared symbol"
+  ) {
     val left = "release_1"
     val right = "release_2"
-    val ns = namespace(SortedMap(
-      left -> Map(packageName -> List(externalName -> Type.Fun(Type.StrType, Type.UnitType))),
-      right -> Map(packageName -> List(externalName -> Type.Fun(Type.IntType, Type.UnitType)))
-    ))
+    val ns = namespace(
+      SortedMap(
+        left -> Map(
+          packageName -> List(
+            externalName -> Type.Fun(Type.StrType, Type.UnitType)
+          )
+        ),
+        right -> Map(
+          packageName -> List(
+            externalName -> Type.Fun(Type.IntType, Type.UnitType)
+          )
+        )
+      )
+    )
     val gen = new ClangGen(ns)
-    val binding = gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some("shared_print"))
+    val binding = gen.ExternalResolver.NativeBinding(
+      sha('a'),
+      "native.h",
+      Some("shared_print")
+    )
 
-    val result = gen.ExternalResolver.nativeBindings(List(
-      ((left, packageName, externalName), binding),
-      ((right, packageName, externalName), binding)
-    ))
-    assert(result.left.toOption.exists(_.display.render(80).contains("incompatible scoped external declarations")))
+    val result = gen.ExternalResolver.nativeBindings(
+      List(
+        ((left, packageName, externalName), binding),
+        ((right, packageName, externalName), binding)
+      )
+    )
+    assert(
+      result.left.toOption.exists(
+        _.display
+          .render(80)
+          .contains("incompatible scoped external declarations")
+      )
+    )
   }
 
   test("native ABI checks distinguish same-named types from private scopes") {
     val left = "release_1"
     val right = "release_2"
     val shared = PackageName.parts("Example", "Shared")
-    val sharedType = Type.const(shared, TypeName(Identifier.Constructor("Value")))
+    val sharedType =
+      Type.const(shared, TypeName(Identifier.Constructor("Value")))
     val extType = Type.Fun(sharedType, Type.UnitType)
-    val ns = namespace(SortedMap(
-      left -> Map(packageName -> List(externalName -> extType)),
-      right -> Map(packageName -> List(externalName -> extType))
-    ))
+    val ns = namespace(
+      SortedMap(
+        left -> Map(packageName -> List(externalName -> extType)),
+        right -> Map(packageName -> List(externalName -> extType))
+      )
+    )
     val gen = new ClangGen(ns)
-    val binding = gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some("shared_print"))
+    val binding = gen.ExternalResolver.NativeBinding(
+      sha('a'),
+      "native.h",
+      Some("shared_print")
+    )
 
-    val result = gen.ExternalResolver.nativeBindings(List(
-      ((left, packageName, externalName), binding),
-      ((right, packageName, externalName), binding)
-    ))
-    assert(result.left.toOption.exists(_.display.render(80).contains("incompatible scoped external declarations")))
+    val result = gen.ExternalResolver.nativeBindings(
+      List(
+        ((left, packageName, externalName), binding),
+        ((right, packageName, externalName), binding)
+      )
+    )
+    assert(
+      result.left.toOption.exists(
+        _.display
+          .render(80)
+          .contains("incompatible scoped external declarations")
+      )
+    )
   }
 
   test("native providers must match a declaration in their exact scope") {
     val dep = "release_1"
     val extType = Type.Fun(Type.StrType, Type.UnitType)
-    val gen = new ClangGen(namespace(SortedMap(
-      dep -> Map(packageName -> List(externalName -> extType))
-    )))
+    val gen = new ClangGen(
+      namespace(
+        SortedMap(
+          dep -> Map(packageName -> List(externalName -> extType))
+        )
+      )
+    )
     val binding = gen.ExternalResolver.NativeBinding(sha('a'), "native.h", None)
 
-    val result = gen.ExternalResolver.nativeBindings(List(
-      (("different_scope", packageName, externalName), binding)
-    ))
-    assert(result.left.toOption.exists(_.display.render(80).contains("no external declaration in that scope")))
+    val result = gen.ExternalResolver.nativeBindings(
+      List(
+        (("different_scope", packageName, externalName), binding)
+      )
+    )
+    assert(
+      result.left.toOption.exists(
+        _.display.render(80).contains("no external declaration in that scope")
+      )
+    )
 
-    val noProvider = gen.ExternalResolver.nativeBindings(Nil)
+    val noProvider = gen.ExternalResolver
+      .nativeBindings(Nil)
       .fold(error => fail(error.display.render(80)), identity)
     assertEquals(noProvider(dep, packageName, externalName), None)
   }
@@ -239,10 +361,15 @@ class ExternalNamespaceTest extends munit.FunSuite {
   test("Predef bindings retain the standard runtime resolver") {
     val predefName: Identifier.Bindable = Identifier.Name("print")
     val extType = Type.Fun(Type.StrType, Type.UnitType)
-    val gen = new ClangGen(namespace(SortedMap(
-      "predef" -> Map(PackageName.PredefName -> List(predefName -> extType))
-    )))
-    val resolver = gen.ExternalResolver.nativeBindings(Nil)
+    val gen = new ClangGen(
+      namespace(
+        SortedMap(
+          "predef" -> Map(PackageName.PredefName -> List(predefName -> extType))
+        )
+      )
+    )
+    val resolver = gen.ExternalResolver
+      .nativeBindings(Nil)
       .fold(error => fail(error.display.render(80)), identity)
 
     assert(resolver("predef", PackageName.PredefName, predefName).nonEmpty)
@@ -253,17 +380,31 @@ class ExternalNamespaceTest extends munit.FunSuite {
     val nativeName = Identifier.Name("native_value")
     val runtimeName = Identifier.Name("not_Int")
     val tpe = Type.Fun(Type.IntType, Type.IntType)
-    val gen = new ClangGen(namespace(SortedMap(
-      "native" -> Map(nativePackage -> List(nativeName -> tpe)),
-      "predef" -> Map(PackageName.PredefName -> List(runtimeName -> tpe))
-    )))
-    val runtimeSymbol = gen.generatedName(root, PackageName.PredefName, runtimeName).name
-    val resolved = gen.ExternalResolver.nativeBindings(List(
-      (("native", nativePackage, nativeName),
-        gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(runtimeSymbol)))
-    ))
+    val gen = new ClangGen(
+      namespace(
+        SortedMap(
+          "native" -> Map(nativePackage -> List(nativeName -> tpe)),
+          "predef" -> Map(PackageName.PredefName -> List(runtimeName -> tpe))
+        )
+      )
+    )
+    val runtimeSymbol =
+      gen.generatedName(root, PackageName.PredefName, runtimeName).name
+    val resolved = gen.ExternalResolver.nativeBindings(
+      List(
+        (
+          ("native", nativePackage, nativeName),
+          gen.ExternalResolver
+            .NativeBinding(sha('a'), "native.h", Some(runtimeSymbol))
+        )
+      )
+    )
 
-    assert(resolved.left.toOption.exists(_.display.render(80).contains("implicit Predef runtime")))
+    assert(
+      resolved.left.toOption.exists(
+        _.display.render(80).contains("implicit Predef runtime")
+      )
+    )
   }
 
   test("explicit native aliases cannot reuse a loose emitted value symbol") {
@@ -276,30 +417,53 @@ class ExternalNamespaceTest extends munit.FunSuite {
       "native_left" -> Map(nativePackage -> List(nativeName -> tpe)),
       "native_right" -> Map(nativePackage -> List(nativeName -> tpe))
     )
-    val compiled = SortedMap("loose" -> Map(valuePackage -> List(
-      valueName -> Matchless.Literal(Lit(1))
-    )))
-    val gen = new ClangGen(namespace(
-      externals,
-      compiled,
-      Vector(NonEmptyList.one(("loose", valuePackage)))
-    ))
+    val compiled = SortedMap(
+      "loose" -> Map(
+        valuePackage -> List(
+          valueName -> Matchless.Literal(Lit(1))
+        )
+      )
+    )
+    val gen = new ClangGen(
+      namespace(
+        externals,
+        compiled,
+        Vector(NonEmptyList.one(("loose", valuePackage)))
+      )
+    )
     val valueSymbol = gen.generatedName("loose", valuePackage, valueName).name
-    val sameProvider = gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(valueSymbol))
+    val sameProvider = gen.ExternalResolver.NativeBinding(
+      sha('a'),
+      "native.h",
+      Some(valueSymbol)
+    )
     val sharedAliases = List(
       (("native_left", nativePackage, nativeName), sameProvider),
       (("native_right", nativePackage, nativeName), sameProvider)
     )
     val outcomes = sharedAliases.permutations.map { mappings =>
-      gen.ExternalResolver.nativeBindings(mappings).left.toOption
+      gen.ExternalResolver
+        .nativeBindings(mappings)
+        .left
+        .toOption
         .exists(_.display.render(80).contains("emitted Bosatsu value"))
     }.toList
     assertEquals(outcomes, List(true, true))
 
-    val otherProvider = gen.ExternalResolver.NativeBinding(sha('b'), "native.h", Some(valueSymbol))
-    assert(gen.ExternalResolver.nativeBindings(List(
-      (("native_left", nativePackage, nativeName), otherProvider)
-    )).isLeft)
+    val otherProvider = gen.ExternalResolver.NativeBinding(
+      sha('b'),
+      "native.h",
+      Some(valueSymbol)
+    )
+    assert(
+      gen.ExternalResolver
+        .nativeBindings(
+          List(
+            (("native_left", nativePackage, nativeName), otherProvider)
+          )
+        )
+        .isLeft
+    )
   }
 
   test("effective native symbols cannot collide with generated C") {
@@ -313,23 +477,33 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // version-qualified generated names.
     val library = "lib_v1"
     val compiled = SortedMap(
-      root -> Map(pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(1)))),
-      library -> Map(pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(2))))
+      root -> Map(
+        pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(1)))
+      ),
+      library -> Map(
+        pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(2)))
+      )
     )
-    val gen = new ClangGen(namespace(
-      externals,
-      compiled,
-      Vector(NonEmptyList.of((root, pack), (library, pack)))
-    ))
+    val gen = new ClangGen(
+      namespace(
+        externals,
+        compiled,
+        Vector(NonEmptyList.of((root, pack), (library, pack)))
+      )
+    )
     val accessor = gen.generatedName(root, pack, name).name
     val libraryAccessor = gen.generatedName(library, pack, name).name
     assertNotEquals(accessor, libraryAccessor)
 
     def resolve(alias: Option[String]) =
-      gen.ExternalResolver.nativeBindings(List(
-        (("native", pack, name),
-          gen.ExternalResolver.NativeBinding(sha('a'), "native.h", alias))
-      ))
+      gen.ExternalResolver.nativeBindings(
+        List(
+          (
+            ("native", pack, name),
+            gen.ExternalResolver.NativeBinding(sha('a'), "native.h", alias)
+          )
+        )
+      )
 
     val occupied: List[Option[String]] = None :: List(
       accessor,
@@ -344,7 +518,10 @@ class ExternalNamespaceTest extends munit.FunSuite {
     ).map(Some(_))
     occupied.foreach { alias =>
       val message = resolve(alias).left.toOption.map(_.display.render(80))
-      assert(message.exists(_.contains("already owned by")), s"accepted occupied symbol $alias: $message")
+      assert(
+        message.exists(_.contains("already owned by")),
+        s"accepted occupied symbol $alias: $message"
+      )
     }
 
     // The default name gets the same check as an explicit alias, so equal
@@ -356,7 +533,10 @@ class ExternalNamespaceTest extends munit.FunSuite {
 
     val renamed = resolve(Some("native_value_impl"))
       .fold(error => fail(error.display.render(80)), identity)
-    assertEquals(renamed("native", pack, name).map(_._2.name), Some("native_value_impl"))
+    assertEquals(
+      renamed("native", pack, name).map(_._2.name),
+      Some("native_value_impl")
+    )
   }
 
   test("checked generated names match the names emission writes") {
@@ -367,20 +547,34 @@ class ExternalNamespaceTest extends munit.FunSuite {
     val tpe = Type.Fun(Type.IntType, Type.IntType)
     // A non-function top-level value is emitted with an accessor, a static
     // cache and an initializer.
-    val compiled = SortedMap(root -> Map(pack -> List(
-      (name: Identifier.Bindable) -> Matchless.Literal(Lit.Str("cached value"))
-    )))
-    val gen = new ClangGen(namespace(
-      SortedMap("native" -> Map(externalPack -> List((externalName: Identifier.Bindable) -> tpe))),
-      compiled,
-      Vector(NonEmptyList.one((root, pack)))
-    ))
-    val rendered = gen.renderMain(
-      pack,
-      name,
-      Code.Ident("run_main"),
-      gen.ExternalResolver.stdExternals
-    ).fold(error => fail(error.display.render(80)), _.render(80))
+    val compiled = SortedMap(
+      root -> Map(
+        pack -> List(
+          (name: Identifier.Bindable) -> Matchless.Literal(
+            Lit.Str("cached value")
+          )
+        )
+      )
+    )
+    val gen = new ClangGen(
+      namespace(
+        SortedMap(
+          "native" -> Map(
+            externalPack -> List((externalName: Identifier.Bindable) -> tpe)
+          )
+        ),
+        compiled,
+        Vector(NonEmptyList.one((root, pack)))
+      )
+    )
+    val rendered = gen
+      .renderMain(
+        pack,
+        name,
+        Code.Ident("run_main"),
+        gen.ExternalResolver.stdExternals
+      )
+      .fold(error => fail(error.display.render(80)), _.render(80))
     val accessor = gen.generatedName(root, pack, name).name
     val emitted = List(
       accessor,
@@ -389,10 +583,15 @@ class ExternalNamespaceTest extends munit.FunSuite {
     )
     emitted.foreach { symbol =>
       assert(rendered.contains(symbol), s"missing $symbol in:\n$rendered")
-      val rejected = gen.ExternalResolver.nativeBindings(List(
-        (("native", externalPack, externalName),
-          gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(symbol)))
-      ))
+      val rejected = gen.ExternalResolver.nativeBindings(
+        List(
+          (
+            ("native", externalPack, externalName),
+            gen.ExternalResolver
+              .NativeBinding(sha('a'), "native.h", Some(symbol))
+          )
+        )
+      )
       assert(rejected.isLeft, s"accepted emitted symbol $symbol")
     }
   }

@@ -2,10 +2,10 @@ package dev.bosatsu
 
 import dev.bosatsu.Identifier.{Bindable, Constructor, Name}
 
-/** Predef names that the compiler spells out, checked against the Predef
-  * source when the compiler is compiled: a misspelled name fails to compile
-  * rather than failing when a program reaches it. Each argument must be a
-  * string literal. See [[CheckedNames]].
+/** Predef names that the compiler spells out, checked against the Predef source
+  * when the compiler is compiled: a misspelled name fails to compile rather
+  * than failing when a program reaches it. Each argument must be a string
+  * literal. See [[CheckedNames]].
   */
 object PredefName {
 

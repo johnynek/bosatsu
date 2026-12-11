@@ -50,10 +50,18 @@ class RankNInferTest extends munit.FunSuite with ParTest {
   }
 
   private def assertReplayableSubtype(left: Type, right: Type): Unit = {
-    val proof = Infer.subtypeProof(left, right, Map.empty, emptyRegion, emptyRegion)
+    val proof = Infer
+      .subtypeProof(left, right, Map.empty, emptyRegion, emptyRegion)
       .runFully(Map.empty, Map.empty, Type.builtInKinds)
-      .fold(error => fail(s"failed to derive ${left.show} <: ${right.show}: $error"), identity)
-    assertEquals(proof.validate(TypeEnv.empty, left, right, Map.empty), Right(()))
+      .fold(
+        error =>
+          fail(s"failed to derive ${left.show} <: ${right.show}: $error"),
+        identity
+      )
+    assertEquals(
+      proof.validate(TypeEnv.empty, left, right, Map.empty),
+      Right(())
+    )
   }
 
   def assertTypesUnify(left: String, right: String) = {
@@ -1638,7 +1646,9 @@ main = widen(["s"])
     )
   }
 
-  test("a pattern annotation's binders don't capture the scrutinee's variables") {
+  test(
+    "a pattern annotation's binders don't capture the scrutinee's variables"
+  ) {
     // the annotation's `a` is its own forall binder, not f's `a` solved
     // to String
     parseProgramIllTyped("""#
@@ -1771,7 +1781,9 @@ main = go(([], 1))
     )
   }
 
-  test("an application doesn't match a nested forall of the parameter by name") {
+  test(
+    "an application doesn't match a nested forall of the parameter by name"
+  ) {
     // p needs a function that takes a polymorphic value, but g takes the
     // value at each type, and only gets a String
     parseProgramIllTyped("""#
@@ -1790,7 +1802,9 @@ main = f(g, 1)
     )
   }
 
-  test("applyViaInst falls back when existential argument witness remains abstract") {
+  test(
+    "applyViaInst falls back when existential argument witness remains abstract"
+  ) {
     parseProgram(
       """#
 struct Box[a](item: a)
@@ -2126,10 +2140,14 @@ def add(x):
     def assertOnlyTypeErrors(statements: String): Unit = {
       val stmts = Parser.unsafeParse(Statement.parser, statements)
       val errs =
-        Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+        Package.inferBody(
+          testPackage,
+          predefResolvedImport :: Nil,
+          stmts
+        ) match {
           case Ior.Left(errs)    => errs.toList
           case Ior.Both(errs, _) => errs.toList
-          case Ior.Right(_)      => fail(s"expected a type error in: $statements")
+          case Ior.Right(_) => fail(s"expected a type error in: $statements")
         }
       val inferErrors = errs.flatMap {
         case te: PackageError.TypeErrorIn =>
@@ -2308,8 +2326,8 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
 """)
   }
 
-  /** The inference errors of a program that fails to type, which must have
-    * no other kind of error.
+  /** The inference errors of a program that fails to type, which must have no
+    * other kind of error.
     */
   def inferErrorsIn(statements: String): List[Infer.Error.Single] = {
     val stmts = Parser.unsafeParse(Statement.parser, statements)
@@ -2329,8 +2347,8 @@ main = (n -> (1, inc) if eq_Int(n, 0) else ("s", len)): exists a. Int -> (a, a -
     }
   }
 
-  /** Check that a program fails to type with an ExistentialEscape, and no
-    * other kind of error.
+  /** Check that a program fails to type with an ExistentialEscape, and no other
+    * kind of error.
     */
   def assertExistentialEscape(statements: String): Unit = {
     val inferErrors = inferErrorsIn(statements)
@@ -2512,17 +2530,17 @@ mk: Int -> exists b. Box[forall r. Iso[r, b]] = _ -> bx
   }
 
   /** Check that a program fails to type because a skolem escaped, into the
-    * witness of an existential or out of its scope, and with no other kind
-    * of error. Checking a term against the type gives NotPolymorphicEnough,
-    * and comparing a type with it gives a SubsumptionCheckFailure, which the
-    * site of the mismatch can wrap.
+    * witness of an existential or out of its scope, and with no other kind of
+    * error. Checking a term against the type gives NotPolymorphicEnough, and
+    * comparing a type with it gives a SubsumptionCheckFailure, which the site
+    * of the mismatch can wrap.
     */
   def assertSkolemEscapes(statements: String): Unit = {
     val inferErrors = inferErrorsIn(statements)
     assert(
       inferErrors.exists {
-        case _: Infer.Error.NotPolymorphicEnough    => true
-        case _: Infer.Error.SubsumptionCheckFailure => true
+        case _: Infer.Error.NotPolymorphicEnough          => true
+        case _: Infer.Error.SubsumptionCheckFailure       => true
         case Infer.Error.ContextualTypeError(_, _, cause) =>
           cause match {
             case _: Infer.Error.SubsumptionCheckFailure => true
@@ -2542,7 +2560,9 @@ enum Option:
 struct Unit
 """
 
-  test("a lambda checked against an existential packs the witness of every call") {
+  test(
+    "a lambda checked against an existential packs the witness of every call"
+  ) {
     // The inner lambda gets the existential in its result, where each call
     // could hide another type. Its one witness for the checked type is the
     // closed type that holds any of them, and inference proves that where
@@ -2553,16 +2573,20 @@ h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1
 """
     ) { (env, lets) =>
       val term = lets.last._3
-      assert(TypedExpr.existsIn(term) {
-        case TypedExpr.Annotation(
-              lam: TypedExpr.AnnotatedLambda[?],
-              target: Type.Exists,
-              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
-            ) =>
-          ws.toList == List(Type.top) &&
+      assert(
+        TypedExpr.existsIn(term) {
+          case TypedExpr.Annotation(
+                lam: TypedExpr.AnnotatedLambda[?],
+                target: Type.Exists,
+                TypedExpr.SubtypeEvidence
+                  .Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+              ) =>
+            ws.toList == List(Type.top) &&
             proof.validate(env, lam.getType, target, Map.empty).isRight
-        case _ => false
-      }, term.reprString)
+          case _ => false
+        },
+        term.reprString
+      )
     }
   }
 
@@ -3009,11 +3033,20 @@ main = use(Pair(x -> x, hidden2))
     ) { (env, lets) =>
       val term = lets.last._3
       assertEquals(term.getType, Type.IntType)
-      assert(TypedExpr.existsIn(term) {
-        case TypedExpr.Let(_, TypedExpr.Global(_, Identifier.Name("hidden2"), _, _),
-              TypedExpr.Generic(TypedExpr.Quantification.Exists(_), body), RecursionKind.NonRecursive, _) => body.getType.sameAs(Type.IntType)
-        case _ => false
-      }, term.reprString)
+      assert(
+        TypedExpr.existsIn(term) {
+          case TypedExpr.Let(
+                _,
+                TypedExpr.Global(_, Identifier.Name("hidden2"), _, _),
+                TypedExpr.Generic(TypedExpr.Quantification.Exists(_), body),
+                RecursionKind.NonRecursive,
+                _
+              ) =>
+            body.getType.sameAs(Type.IntType)
+          case _ => false
+        },
+        term.reprString
+      )
       val globals = lets.iterator.map { case (name, _, expr) =>
         val ref: TypedExpr.Name[Declaration] =
           TypedExpr.Global(testPackage, name, expr.getType, expr.tag)
@@ -3195,8 +3228,15 @@ main = g(1)
         |""".stripMargin
     ) { (env, lets) =>
       lets.last._3 match {
-        case TypedExpr.Annotation(term, tpe, TypedExpr.SubtypeEvidence.Proved(proof)) =>
-          assertEquals(proof.validate(env, term.getType, tpe, Map.empty), Right(()))
+        case TypedExpr.Annotation(
+              term,
+              tpe,
+              TypedExpr.SubtypeEvidence.Proved(proof)
+            ) =>
+          assertEquals(
+            proof.validate(env, term.getType, tpe, Map.empty),
+            Right(())
+          )
         case other =>
           fail(s"expected a certified annotation, got ${other.reprString}")
       }
@@ -3213,14 +3253,17 @@ main = g(1)
     )
   }
 
-  test("constructor patterns check aliases at the root and below an existential") {
+  test(
+    "constructor patterns check aliases at the root and below an existential"
+  ) {
     List("(Int, Int -> Int)", "exists a. (a, a -> Int)").foreach { target =>
       parseProgram(
         s"""type P = $target
            |(p: P) = (1, x -> x)
            |main = match p:
            |  case (v, f): f(v)
-           |""".stripMargin, "Int"
+           |""".stripMargin,
+        "Int"
       )
     }
     parseProgram(
@@ -3233,7 +3276,8 @@ main = g(1)
         |(x: exists a. G[a]) = (41, n -> n.add(1), Iso(Box, get))
         |main = match x:
         |  case (n, f, _): f(n)
-        |""".stripMargin, "Int"
+        |""".stripMargin,
+      "Int"
     )
   }
 
@@ -3242,19 +3286,28 @@ main = g(1)
         |external def fst[a, b](p: (a, b)) -> a
         |external def snd[a, b](p: (a, b)) -> b
         |""".stripMargin
-    parseProgram(prelude + """result = (
+    parseProgram(
+      prelude + """result = (
         |  p = pair
         |  snd(p)(fst(p)))
-        |""".stripMargin, "Int")
-    parseProgram(prelude + """result = (
+        |""".stripMargin,
+      "Int"
+    )
+    parseProgram(
+      prelude + """result = (
         |  p = pair
         |  p)
-        |""".stripMargin, "exists a. (a, a -> Int)")
-    parseProgram(prelude + """external def consume[t](p: (t, t -> Int)) -> Int
+        |""".stripMargin,
+      "exists a. (a, a -> Int)"
+    )
+    parseProgram(
+      prelude + """external def consume[t](p: (t, t -> Int)) -> Int
         |result = consume((
         |  p = pair
         |  p))
-        |""".stripMargin, "Int")
+        |""".stripMargin,
+      "Int"
+    )
     parseProgramIllTyped(prelude + """external other: exists a. (a, a -> Int)
         |result = (
         |  p = pair
@@ -3263,7 +3316,9 @@ main = g(1)
         |""".stripMargin)
   }
 
-  test("two opened arguments scope their consumer with distinct generic and let binders") {
+  test(
+    "two opened arguments scope their consumer with distinct generic and let binders"
+  ) {
     checkEnvExpr(
       """external left: exists a. (a, a -> Int)
         |external right: exists a. (a, a -> Int)
@@ -3275,8 +3330,13 @@ main = g(1)
       val binders = List.newBuilder[Type.Var.Bound]
       term.traverseUp[cats.Id] { node =>
         node match {
-          case TypedExpr.Let(_, _, TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
-                RecursionKind.NonRecursive, _) =>
+          case TypedExpr.Let(
+                _,
+                _,
+                TypedExpr.Generic(TypedExpr.Quantification.Exists(vars), _),
+                RecursionKind.NonRecursive,
+                _
+              ) =>
             binders ++= vars.toList.map(_._1)
           case _ => ()
         }
@@ -3308,12 +3368,12 @@ main = g(1)
           val name = List("first", "make").filter { n =>
             TypedExpr.existsIn(rhs) {
               case TypedExpr.Global(_, Identifier.Name(fn), _, _) => n == fn
-              case _ => false
+              case _                                              => false
             }
           }
           name ::: producers(body)
         case TypedExpr.Generic(_, body) => producers(body)
-        case _ => Nil
+        case _                          => Nil
       }
       val normalized = TypedExprNormalization.normalize(term).getOrElse(term)
       List(term, normalized).foreach { tree =>
@@ -3336,15 +3396,23 @@ main = g(1)
       term match {
         case TypedExpr.App(
               _,
-              NonEmptyList(TypedExpr.Annotation(
-                inner,
-                target,
-                TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsLeft(_, _))
-              ), Nil),
+              NonEmptyList(
+                TypedExpr.Annotation(
+                  inner,
+                  target,
+                  TypedExpr.SubtypeEvidence.Proved(
+                    proof @ SubtypeProof.Derivation.ExistsLeft(_, _)
+                  )
+                ),
+                Nil
+              ),
               _,
               _
             ) =>
-          assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
+          assertEquals(
+            proof.validate(env, inner.getType, target, Map.empty),
+            Right(())
+          )
         case other =>
           fail(s"expected a scoped opening proof, got ${other.reprString}")
       }
@@ -3362,17 +3430,24 @@ main = g(1)
         case TypedExpr.Annotation(
               inner,
               target,
-              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
+              TypedExpr.SubtypeEvidence.Proved(
+                proof @ SubtypeProof.Derivation.ExistsRight(ws, _)
+              )
             ) =>
           assertEquals(ws, NonEmptyList.one(Type.IntType: Type))
-          assertEquals(proof.validate(env, inner.getType, target, Map.empty), Right(()))
+          assertEquals(
+            proof.validate(env, inner.getType, target, Map.empty),
+            Right(())
+          )
         case other =>
           fail(s"expected a uniform witness, got ${other.reprString}")
       }
     }
   }
 
-  test("inferred annotations retain the subtype proofs for separate branch witnesses") {
+  test(
+    "inferred annotations retain the subtype proofs for separate branch witnesses"
+  ) {
     checkEnvExpr(
       """enum Flag: Yes, No
         |
@@ -3389,14 +3464,22 @@ main = g(1)
           case TypedExpr.Annotation(
                 _,
                 _,
-                TypedExpr.SubtypeEvidence.Proved(SubtypeProof.Derivation.ExistsRight(ws, _))
+                TypedExpr.SubtypeEvidence.Proved(
+                  SubtypeProof.Derivation.ExistsRight(ws, _)
+                )
               ) =>
-            witnesses ++= ws.toList.filter(t => Type.freeTyVars(t :: Nil).isEmpty)
+            witnesses ++= ws.toList.filter(t =>
+              Type.freeTyVars(t :: Nil).isEmpty
+            )
           case _ => ()
         }
         node
       }: Unit
-      assertEquals(witnesses.result().toSet, Set(Type.IntType: Type, Type.StrType: Type), term.reprString)
+      assertEquals(
+        witnesses.result().toSet,
+        Set(Type.IntType: Type, Type.StrType: Type),
+        term.reprString
+      )
       val validation = TestUtils.validateTypes(term, Map.empty, env)
       assert(validation.isValid, validation.toString)
     }
@@ -3766,7 +3849,9 @@ main = f
     )
   }
 
-  test("an unannotated parameter is never inferred to have an existential type") {
+  test(
+    "an unannotated parameter is never inferred to have an existential type"
+  ) {
     // inv: Inv[t] for the type t of x, and Inv is invariant, so checking inv
     // against Inv[exists a. a] would have to solve t to exists a. a. A meta
     // is only solved to a tau, which has no quantifier, so this is rejected,
@@ -4080,7 +4165,10 @@ x = 1
       alam(
         "xs",
         forallListA,
-        matche(v("xs"), NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0))))
+        matche(
+          v("xs"),
+          NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0)))
+        )
       )
 
     testType(term, typeFrom("(forall a. List[a]) -> Int"))
@@ -4102,7 +4190,10 @@ x = 1
       alam(
         "xs",
         listInt,
-        matche(v("xs"), NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0))))
+        matche(
+          v("xs"),
+          NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0)))
+        )
       )
 
     testType(term, typeFrom("List[Int] -> Int"))
@@ -4122,13 +4213,18 @@ x = 1
     val term =
       lambda(
         "xs",
-        matche(v("xs"), NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0))))
+        matche(
+          v("xs"),
+          NonEmptyList.of((nonEmptyPat, lit(1)), (anyListPat, lit(0)))
+        )
       )
 
     testType(term, typeFrom("forall a. List[a] -> Int"))
   }
 
-  test("pattern instantiation pushes forall through mixed-variance constructor args") {
+  test(
+    "pattern instantiation pushes forall through mixed-variance constructor args"
+  ) {
     parseProgram(
       """#
 struct Ret
@@ -4407,7 +4503,8 @@ def pass_thru(f: Prog[exists a. a, Foo, Foo]) -> Prog[exists a. a, Foo, Foo]:
 
   private val invariantBox: Type.Const.Defined =
     Type.Const.Defined(testPackage, TypeName(Identifier.Constructor("Box")))
-  private val invariantBoxKinds = Type.builtInKinds.updated(invariantBox, Kind(Kind.Type.in))
+  private val invariantBoxKinds =
+    Type.builtInKinds.updated(invariantBox, Kind(Kind.Type.in))
   // Box[(x, y)] for the invariant Box, whose kinds are the only ones the
   // checks below see besides the built in ones
   private def boxOfPair(x: Type, y: Type): Type =
@@ -4421,8 +4518,14 @@ def pass_thru(f: Prog[exists a. a, Foo, Foo]) -> Prog[exists a. a, Foo, Foo]:
         (ord, ordRef) <- metaAt(30001L, existential = false, None)
         // ex is solved to Int first, then ord meets ex
         _ <- Infer.substitutionCheck(
-          boxOfPair(Type.IntType, Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord))),
-          boxOfPair(Type.TyMeta(ex), Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ex))),
+          boxOfPair(
+            Type.IntType,
+            Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord))
+          ),
+          boxOfPair(
+            Type.TyMeta(ex),
+            Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ex))
+          ),
           emptyRegion,
           emptyRegion
         )
@@ -4440,14 +4543,19 @@ def pass_thru(f: Prog[exists a. a, Foo, Foo]) -> Prog[exists a. a, Foo, Foo]:
   // Pointing the ordinary meta at the existential one gives it the
   // existential's solution, which here mentions the ordinary meta: a cycle
   // that zonking would follow forever.
-  test("an ordinary meta is not pointed at an existential meta solved to a type of it") {
+  test(
+    "an ordinary meta is not pointed at an existential meta solved to a type of it"
+  ) {
     val infer =
       for {
         (ex, _) <- metaAt(30010L, existential = true, None)
         (ord, _) <- metaAt(30011L, existential = false, None)
         // ex is solved to Box[ord] first, then ord meets ex
         _ <- Infer.substitutionCheck(
-          boxOfPair(Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord)), Type.TyMeta(ord)),
+          boxOfPair(
+            Type.TyApply(Type.TyConst(invariantBox), Type.TyMeta(ord)),
+            Type.TyMeta(ord)
+          ),
           boxOfPair(Type.TyMeta(ex), Type.TyMeta(ex)),
           emptyRegion,
           emptyRegion
@@ -4455,7 +4563,7 @@ def pass_thru(f: Prog[exists a. a, Foo, Foo]) -> Prog[exists a. a, Foo, Foo]:
       } yield ()
     infer.runFully(Map.empty, Map.empty, invariantBoxKinds) match {
       case Left(Infer.Error.UnexpectedMeta(_, _, _, _)) => ()
-      case other                                       => fail(s"expected UnexpectedMeta, got $other")
+      case other => fail(s"expected UnexpectedMeta, got $other")
     }
   }
 
@@ -4630,7 +4738,9 @@ main = branch
     )
   }
 
-  test("polymorphic match result can be instantiated at higher-order call sites") {
+  test(
+    "polymorphic match result can be instantiated at higher-order call sites"
+  ) {
     parseProgram(
       """#
 enum Option:
@@ -4669,8 +4779,8 @@ def unsafe_coerce[a, b](x: a) -> b:
 def int_is_string(n: Int) -> String:
   unsafe_coerce(n)
 """
-    TestUtils.evalFail(source :: Nil) {
-      case _: PackageError.TypeErrorIn => ()
+    TestUtils.evalFail(source :: Nil) { case _: PackageError.TypeErrorIn =>
+      ()
     }
   }
 
@@ -5710,7 +5820,9 @@ main = pick(pi, es)
     )
   }
 
-  test("an application guesses a forall type under an invariant type argument") {
+  test(
+    "an application guesses a forall type under an invariant type argument"
+  ) {
     val idfT = "Int -> (forall a. a -> a)"
     assertQuickLookTypes(
       "use(ifa, idf)" -> idfT,
@@ -5832,7 +5944,9 @@ def both(f: t -> Int, g: t -> Int) -> (t -> Int, t -> Int): (f, g)
     }
   }
 
-  test("a quick look reads the type of a lambda whose parameters are annotated") {
+  test(
+    "a quick look reads the type of a lambda whose parameters are annotated"
+  ) {
     assertQuickLookTypes(
       // t := exists a. (a, a -> Int), which p packs into
       s"apply_to((y: $existsE) -> ef(y), p)" -> "Int",

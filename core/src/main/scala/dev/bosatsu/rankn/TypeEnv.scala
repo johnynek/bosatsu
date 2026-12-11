@@ -75,9 +75,9 @@ class TypeEnv[+A] private (
   }
 
   /** `t` with every type alias that has all its arguments expanded, at every
-    * node, so its type constants are all defined types. Typed expressions
-    * keep aliases as written, so code that compares the heads of types must
-    * look through them. Source conversion rejects cyclic aliases, so this
+    * node, so its type constants are all defined types. Typed expressions keep
+    * aliases as written, so code that compares the heads of types must look
+    * through them. Source conversion rejects cyclic aliases, so this
     * terminates.
     */
   def expandAliasesDeep(t: Type): Type =
@@ -304,9 +304,13 @@ object TypeEnv {
     val attrs =
       List(
         if (exists.isEmpty) None
-        else Some(Doc.text("(exists") + Doc.line + listDoc(exists) + Doc.char(')')),
+        else
+          Some(
+            Doc.text("(exists") + Doc.line + listDoc(exists) + Doc.char(')')
+          ),
         if (fields.isEmpty) None
-        else Some(Doc.text("(fields") + Doc.line + listDoc(fields) + Doc.char(')'))
+        else
+          Some(Doc.text("(fields") + Doc.line + listDoc(fields) + Doc.char(')'))
       ).flatten
 
     block(
@@ -327,7 +331,10 @@ object TypeEnv {
     val attrs =
       List(
         if (typeParams.isEmpty) None
-        else Some(Doc.text("(params") + Doc.line + listDoc(typeParams) + Doc.char(')')),
+        else
+          Some(
+            Doc.text("(params") + Doc.line + listDoc(typeParams) + Doc.char(')')
+          ),
         Some(
           Doc.text("(constructors") + Doc.line + listDoc(constructors) + Doc
             .char(')')
@@ -354,7 +361,10 @@ object TypeEnv {
     val attrs =
       List(
         if (typeParams.isEmpty) None
-        else Some(Doc.text("(params") + Doc.line + listDoc(typeParams) + Doc.char(')')),
+        else
+          Some(
+            Doc.text("(params") + Doc.line + listDoc(typeParams) + Doc.char(')')
+          ),
         Some(
           Doc.text("(rhs") + Doc.line + tyDoc.document(ta.rhs) + Doc.char(')')
         )

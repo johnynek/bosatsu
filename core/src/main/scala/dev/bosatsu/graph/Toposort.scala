@@ -96,11 +96,11 @@ object Toposort {
       def depth(node: A): Eval[Option[Int]] = Eval.defer {
         depths.get(node) match {
           case Some(cached) => Eval.now(cached)
-          case None =>
+          case None         =>
             depths = depths.updated(node, None)
             def children(todo: List[A], level: Int): Eval[Option[Int]] =
               todo match {
-                case Nil => Eval.now(Some(level))
+                case Nil           => Eval.now(Some(level))
                 case child :: rest =>
                   depth(child).flatMap {
                     case None    => Eval.now(None)
@@ -123,7 +123,10 @@ object Toposort {
           }
         }
 
-      val layerCount = res.iterator.collect { case Right((depth, _)) => depth + 1 }.maxOption.getOrElse(0)
+      val layerCount = res.iterator
+        .collect { case Right((depth, _)) => depth + 1 }
+        .maxOption
+        .getOrElse(0)
       val layers = Array.fill(layerCount)(List.newBuilder[A])
       val blocked = List.newBuilder[A]
       res.foreach {
@@ -131,7 +134,9 @@ object Toposort {
         case Left(node)         => blocked += node
       }
       // Each layer and the blocked list retain the sorted input order.
-      val good = layers.iterator.map(b => NonEmptyList.fromListUnsafe(b.result())).toVector
+      val good = layers.iterator
+        .map(b => NonEmptyList.fromListUnsafe(b.result()))
+        .toVector
       NonEmptyList.fromList(blocked.result()) match {
         case Some(nodes) => Failure(nodes, good)
         case None        => Success(good)

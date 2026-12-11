@@ -42,7 +42,10 @@ import dev.bosatsu.tool.{
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 class ClangGenLibraryDepsTest extends munit.FunSuite {
-  private def extractCFunction(code: String, mangledNameFragment: String): String = {
+  private def extractCFunction(
+      code: String,
+      mangledNameFragment: String
+  ): String = {
     val start = code.indexOf(mangledNameFragment)
     assert(start >= 0, code)
     val headerStart = code.lastIndexOf("BValue ", start)
@@ -139,9 +142,11 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       )
 
     Par.withEC {
-      val values = rootDl.lib.implementations.testEntries.toList.collect {
-        case (pn, Right(entry)) => (pn, entry)
-      }.sortBy(_._1)
+      val values = rootDl.lib.implementations.testEntries.toList
+        .collect { case (pn, Right(entry)) =>
+          (pn, entry)
+        }
+        .sortBy(_._1)
       ClangGen(rootDl).renderTests(values) match {
         case Right(doc) =>
           val rendered = doc.render(120)
@@ -154,7 +159,9 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     }
   }
 
-  test("two private releases of one library resolve and emit distinct C globals") {
+  test(
+    "two private releases of one library resolve and emit distinct C globals"
+  ) {
     type Library = DecodedLibraryWithDeps[Algo.Blake3]
     val predef = Package.interfaceOf(PackageMap.predefCompiled)
     def library(
@@ -168,8 +175,11 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       val compiled = typeCheck(source, ifaces).toMap(pack)
       val descriptor = proto.LibDescriptor(version = Some(version.toProto))
       val raw = proto.Library(
-        name = name, descriptor = Some(descriptor),
-        exportedIfaces = List(ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get),
+        name = name,
+        descriptor = Some(descriptor),
+        exportedIfaces = List(
+          ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get
+        ),
         internalPackages = List(ProtoConverter.packageToProto(compiled).get),
         privateDependencies = deps.map(_.lib.toDep)
       )
@@ -177,25 +187,46 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       // decoded wrapper on the right must never see the left wrapper's pick.
       val bytes = raw.toByteArray
       val artifact = proto.Library.parseFrom(bytes)
-      val (exports, packages) = ProtoConverter.packagesFromProto(
-        artifact.exportedIfaces, artifact.internalPackages, ifaces
-      ).get
+      val (exports, packages) = ProtoConverter
+        .packagesFromProto(
+          artifact.exportedIfaces,
+          artifact.internalPackages,
+          ifaces
+        )
+        .get
       val value = DecodedLibrary[Algo.Blake3](
-        Name(name), version, Algo.hashBytes[Algo.Blake3](bytes),
-        artifact, exports, PackageMap.fromIterable(packages)
+        Name(name),
+        version,
+        Algo.hashBytes[Algo.Blake3](bytes),
+        artifact,
+        exports,
+        PackageMap.fromIterable(packages)
       )
-      DecodedLibraryWithDeps(value, SortedMap.from(deps.map(d => d.nameVersion -> d)))
+      DecodedLibraryWithDeps(
+        value,
+        SortedMap.from(deps.map(d => d.nameVersion -> d))
+      )
     }
 
     val common = PackageName.parts("Shared", "Api")
     val v1 = Version(1, 0, 0)
     val v2 = Version(2, 0, 0)
-    val first = library("shared", v1, common,
+    val first = library(
+      "shared",
+      v1,
+      common,
       "package Shared/Api\nexport pick, native_value\n" +
         "external def native_value(i: Int) -> Int\n" +
-        "def pick(i: Int) -> Int: i\n", Nil)
-    val second = library("shared", v2, common,
-      "package Shared/Api\nexport pick\ndef pick(flag: Bool) -> Int: 2 if flag else 0\n", Nil)
+        "def pick(i: Int) -> Int: i\n",
+      Nil
+    )
+    val second = library(
+      "shared",
+      v2,
+      common,
+      "package Shared/Api\nexport pick\ndef pick(flag: Bool) -> Int: 2 if flag else 0\n",
+      Nil
+    )
     def wrapper(name: String, arg: String, dep: Library): Library =
       library(
         name,
@@ -207,10 +238,14 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val left = wrapper("Left", "1", first)
     val right = wrapper("Right", "True", second)
     val rootName = PackageName.parts("App")
-    val root = library("app", v1, rootName,
+    val root = library(
+      "app",
+      v1,
+      rootName,
       "package App\nfrom Left import answer as one\n" +
         "from Right import answer as two\nmain = (one, two)\n",
-      List(left, right))
+      List(left, right)
+    )
 
     // Compile the five library scopes on a single worker, so any task that
     // awaits other tasks on the same pool would deadlock unless the pool can
@@ -225,19 +260,26 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       val oldSymbol = gen.generatedName(first.nameVersion, common, pick).name
       val newSymbol = gen.generatedName(second.nameVersion, common, pick).name
       assertNotEquals(oldSymbol, newSymbol)
-      val nativeAlias = gen.ExternalResolver.nativeBindings(List(
-        ((first.nameVersion, common, Identifier.Name("native_value")),
-          gen.ExternalResolver.NativeBinding(
-            HashValue[Algo.Sha256]("a" * 64), "native.h", Some(oldSymbol)
-          ))
-      ))
+      val nativeAlias = gen.ExternalResolver.nativeBindings(
+        List(
+          (
+            (first.nameVersion, common, Identifier.Name("native_value")),
+            gen.ExternalResolver.NativeBinding(
+              HashValue[Algo.Sha256]("a" * 64),
+              "native.h",
+              Some(oldSymbol)
+            )
+          )
+        )
+      )
       assert(
         nativeAlias.left.toOption.exists(
           _.display.render(80).contains("emitted Bosatsu value")
         ),
         oldSymbol
       )
-      val rendered = gen.renderMain(rootName, Identifier.Name("main"), Code.Ident("run_main"))
+      val rendered = gen
+        .renderMain(rootName, Identifier.Name("main"), Code.Ident("run_main"))
         .fold(e => fail(e.display.render(80)), _.render(120))
       assert(rendered.contains(oldSymbol), oldSymbol)
       assert(rendered.contains(newSymbol), newSymbol)
@@ -254,13 +296,18 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     )
     val pack = pm.toMap(packageName)
     val library = DecodedLibrary[Algo.Blake3](
-      name, version, HashValue[Algo.Blake3]("0" * 64),
+      name,
+      version,
+      HashValue[Algo.Blake3]("0" * 64),
       proto.Library(name = name.name),
       List(Package.interfaceOf(pack)),
       PackageMap.fromIterable(List(PackageMap.predefCompiled, pack))
     )
     val mixed = LocalRuntime.CheckedMixed[Unit](
-      SortedMap.empty, SortedMap.empty, SortedMap.empty, None,
+      SortedMap.empty,
+      SortedMap.empty,
+      SortedMap.empty,
+      None,
       SortedMap((name -> version) -> library)(using libraryIdentityOrdering),
       SortedMap.empty,
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
@@ -270,11 +317,16 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     Par.withEC {
       import MixedCompilationSource.compilationSource
       val ns = CompilationSource.namespace(mixed)
-      assertEquals(ns.externals.valuesIterator.count(_.contains(PackageName.PredefName)), 1)
+      assertEquals(
+        ns.externals.valuesIterator.count(_.contains(PackageName.PredefName)),
+        1
+      )
     }
   }
 
-  test("mixed compilation dispatches roots and preserves each loose member's library scope") {
+  test(
+    "mixed compilation dispatches roots and preserves each loose member's library scope"
+  ) {
     type Library = DecodedLibraryWithDeps[Algo.Blake3]
     val predef = Package.interfaceOf(PackageMap.predefCompiled)
 
@@ -315,11 +367,13 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       "package Shared/Hidden\nexport Token()\nstruct Token(value: Int)\n",
       predef :: Nil
     ).toMap(exposureOnly)
-    val first = firstBase.copy(lib = firstBase.lib.copy(
-      implementations = PackageMap.fromIterable(
-        firstBase.lib.implementations.toMap.valuesIterator.toList :+ hiddenPack
+    val first = firstBase.copy(lib =
+      firstBase.lib.copy(
+        implementations = PackageMap.fromIterable(
+          firstBase.lib.implementations.toMap.valuesIterator.toList :+ hiddenPack
+        )
       )
-    ))
+    )
     val second = library(
       "shared",
       secondVersion,
@@ -350,7 +404,11 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       predef :: Package.interfaceOf(onePack) :: Nil
     ).toMap(cross)
 
-    def binding(member: PackageName, name: PackageName, owner: PackageBindings.Scope) =
+    def binding(
+        member: PackageName,
+        name: PackageName,
+        owner: PackageBindings.Scope
+    ) =
       PackageBindings.CheckedBinding[Unit](
         PackageBindings.BindingKey(PackageBindings.Scope.Member(member), name),
         PackageBindings.PackageOwner(owner, name),
@@ -368,16 +426,22 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val localImplementations = SortedMap.from(
       List(onePack, twoPack, crossPack).map(pack => pack.name -> pack)
     )
-    val memberContexts = SortedMap.from(List(
-      one -> List(
-        binding(one, api, firstLibraryScope),
-        exposedBinding
-      ),
-      two -> List(binding(two, api, PackageBindings.Scope.Library(second.nameVersion))),
-      cross -> List(binding(cross, one, PackageBindings.Scope.Member(one)))
-    ))
-    val libraries = SortedMap.from(List(first, second).map(lib => lib.nameVersion -> lib.lib))(
-      using libraryIdentityOrdering
+    val memberContexts = SortedMap.from(
+      List(
+        one -> List(
+          binding(one, api, firstLibraryScope),
+          exposedBinding
+        ),
+        two -> List(
+          binding(two, api, PackageBindings.Scope.Library(second.nameVersion))
+        ),
+        cross -> List(binding(cross, one, PackageBindings.Scope.Member(one)))
+      )
+    )
+    val libraries = SortedMap.from(
+      List(first, second).map(lib => lib.nameVersion -> lib.lib)
+    )(using
+      libraryIdentityOrdering
     )
     val mixed = LocalRuntime.CheckedMixed[Unit](
       localImplementations,
@@ -408,10 +472,17 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assertEquals(ns.depFor(oneKey, one), oneKey)
       assertEquals(ns.depFor(oneKey, api), firstKey)
       assertEquals(ns.depFor(oneKey, exposureOnly), firstKey)
-      assert(MixedCompilationSource.typeEnvForMember(mixed, one, exposureOnly).isDefined)
+      assert(
+        MixedCompilationSource
+          .typeEnvForMember(mixed, one, exposureOnly)
+          .isDefined
+      )
       assertEquals(ns.depFor(twoKey, api), secondKey)
       assertEquals(ns.depFor(crossKey, one), oneKey)
-      assertEquals(ns.mainValues(_.sameAs(Type.IntType)).keySet, Set(one, two, cross))
+      assertEquals(
+        ns.mainValues(_.sameAs(Type.IntType)).keySet,
+        Set(one, two, cross)
+      )
       assertEquals(ns.testEntries.keySet, Set(one, two))
       assertEquals(ns.rootPackages.toList, List(one, two, cross).sorted)
       assertNotEquals(ns.identOf(firstKey, api), ns.identOf(secondKey, api))
@@ -432,20 +503,28 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assert(noLocalPasses(secondKey)(api).exists(_._1 == pick))
 
       val reordered = mixed.copy(
-        localImplementations = SortedMap.from(localImplementations.toList.reverse),
+        localImplementations =
+          SortedMap.from(localImplementations.toList.reverse),
         memberContexts = SortedMap.from(memberContexts.toList.reverse),
-        decodedLibraries = SortedMap.from(libraries.toList.reverse)(using libraryIdentityOrdering)
+        decodedLibraries = SortedMap.from(libraries.toList.reverse)(using
+          libraryIdentityOrdering
+        )
       )
       val reorderedNamespace = CompilationSource.namespace(reordered)
       assertEquals(reorderedNamespace.depFor(oneKey, api), firstKey)
       assertEquals(reorderedNamespace.depFor(twoKey, api), secondKey)
       assertEquals(
-        reorderedNamespace.compiledWithMatchlessOptions(
-          Matchless.LocalPassOptions.None,
-          enableGlobalInlining = false
-        ).iterator.map { case (key, packages) => key -> packages.keySet }
+        reorderedNamespace
+          .compiledWithMatchlessOptions(
+            Matchless.LocalPassOptions.None,
+            enableGlobalInlining = false
+          )
+          .iterator
+          .map { case (key, packages) => key -> packages.keySet }
           .toMap,
-        noLocalPasses.iterator.map { case (key, packages) => key -> packages.keySet }.toMap
+        noLocalPasses.iterator.map { case (key, packages) =>
+          key -> packages.keySet
+        }.toMap
       )
 
       val crossOnly = ns.treeShake(Set(cross -> (main: Identifier)))
@@ -458,7 +537,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assert(shaken(firstKey)(api).exists(_._1 == pick))
       assert(!shaken(secondKey)(api).exists(_._1 == pick))
 
-      val bothRoots = ns.treeShake(Set(one -> (main: Identifier), two -> (main: Identifier)))
+      val bothRoots =
+        ns.treeShake(Set(one -> (main: Identifier), two -> (main: Identifier)))
       val both = bothRoots.compiledWithMatchlessOptions(
         Matchless.LocalPassOptions.Default,
         enableGlobalInlining = true
@@ -526,7 +606,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       source(selectedMember),
       List(predef, firstIface)
     ).toMap(selectedMember)
-    val otherPack = typeCheck(source(otherMember), List(predef, secondIface)).toMap(otherMember)
+    val otherPack = typeCheck(source(otherMember), List(predef, secondIface))
+      .toMap(otherMember)
     val zero: TypedExpr[Region] =
       TypedExpr.Literal(Lit.fromInt(0), Type.IntType, Region.empty)
     val selectedExpr = selectedBase.lets.find(_._1 == result).get._3
@@ -540,12 +621,18 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       )
     }
     val selectedPack = selectedBase.mapProgram { case (program, imports) =>
-      (program.copy(lets = List((result, RecursionKind.NonRecursive, deep))), imports)
+      (
+        program.copy(lets = List((result, RecursionKind.NonRecursive, deep))),
+        imports
+      )
     }
     val roots = Set(selectedMember -> (result: Identifier))
     assertEquals(
-      PackageMap.treeShake(PackageMap.fromIterable(List(selectedPack)), roots)
-        .toMap(selectedMember).lets.map(_._1),
+      PackageMap
+        .treeShake(PackageMap.fromIterable(List(selectedPack)), roots)
+        .toMap(selectedMember)
+        .lets
+        .map(_._1),
       List(result)
     )
 
@@ -566,8 +653,12 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val mixed = LocalRuntime.CheckedMixed[Unit](
       SortedMap(selectedMember -> selectedPack, otherMember -> otherPack),
       SortedMap(
-        selectedMember -> List(binding(selectedMember, PackageBindings.Scope.Library(firstIdentity))),
-        otherMember -> List(binding(otherMember, PackageBindings.Scope.Library(secondIdentity)))
+        selectedMember -> List(
+          binding(selectedMember, PackageBindings.Scope.Library(firstIdentity))
+        ),
+        otherMember -> List(
+          binding(otherMember, PackageBindings.Scope.Library(secondIdentity))
+        )
       ),
       SortedMap.empty,
       None,
@@ -590,7 +681,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         summon[Ordering[PackageName]],
         summon[Ordering[Identifier]]
       )
-      val typedPackages: Map[MixedScopeKey, Map[PackageName, Package.Typed[Any]]] = Map(
+      val typedPackages
+          : Map[MixedScopeKey, Map[PackageName, Package.Typed[Any]]] = Map(
         selectedKey -> Map(selectedMember -> selectedPack),
         otherKey -> Map(otherMember -> otherPack),
         firstKey -> Map(api -> first.implementations.toMap(api)),
@@ -610,20 +702,25 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         (secondKey, PackageName.PredefName) -> predefKey,
         (predefKey, PackageName.PredefName) -> predefKey
       )
-      val rootOwner = Map(selectedMember -> selectedKey, otherMember -> otherKey)
-      val typedBindings: Set[Ref] = typedPackages.iterator.flatMap { case (scope, packages) =>
-        packages.iterator.flatMap { case (packageName, pack) =>
-          pack.lets.iterator.map { case (name, _, _) =>
-            (scope, packageName, name: Identifier)
+      val rootOwner =
+        Map(selectedMember -> selectedKey, otherMember -> otherKey)
+      val typedBindings: Set[Ref] = typedPackages.iterator.flatMap {
+        case (scope, packages) =>
+          packages.iterator.flatMap { case (packageName, pack) =>
+            pack.lets.iterator.map { case (name, _, _) =>
+              (scope, packageName, name: Identifier)
+            }
           }
-        }
       }.toSet
 
       def oracle(roots: Set[(PackageName, Identifier)]): Set[Ref] = {
         def dependencies(ref: Ref): List[Ref] = ref match {
           case (scope, packageName, bindable: Identifier.Bindable) =>
-            typedPackages.get(scope).flatMap(_.get(packageName))
-              .flatMap(_.program._1.getLet(bindable)).toList
+            typedPackages
+              .get(scope)
+              .flatMap(_.get(packageName))
+              .flatMap(_.program._1.getLet(bindable))
+              .toList
               .flatMap(_._2.globals)
               .map { case (dependency, name) =>
                 val owner = ownerByRef.getOrElse(
@@ -643,24 +740,36 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       def retained(
           namespace: CompilationNamespace[MixedScopeKey]
       ): Set[Ref] =
-        namespace.compiledWithMatchlessOptions(
-          Matchless.LocalPassOptions.None,
-          enableGlobalInlining = false
-        ).iterator.flatMap { case (scope, packages) =>
-          packages.iterator.flatMap { case (packageName, lets) =>
-            lets.iterator.map { case (name, _) => (scope, packageName, name: Identifier) }
+        namespace
+          .compiledWithMatchlessOptions(
+            Matchless.LocalPassOptions.None,
+            enableGlobalInlining = false
+          )
+          .iterator
+          .flatMap { case (scope, packages) =>
+            packages.iterator.flatMap { case (packageName, lets) =>
+              lets.iterator.map { case (name, _) =>
+                (scope, packageName, name: Identifier)
+              }
+            }
           }
-        }.toSet
+          .toSet
 
       val rootCases = List(
         Set.empty[(PackageName, Identifier)],
         Set(selectedMember -> (result: Identifier)),
         Set(otherMember -> (result: Identifier)),
-        Set(selectedMember -> (result: Identifier), otherMember -> (result: Identifier))
+        Set(
+          selectedMember -> (result: Identifier),
+          otherMember -> (result: Identifier)
+        )
       )
       rootCases.foreach { selectedRoots =>
         val shaken = namespace.treeShake(selectedRoots)
-        assertEquals(retained(shaken), oracle(selectedRoots).intersect(typedBindings))
+        assertEquals(
+          retained(shaken),
+          oracle(selectedRoots).intersect(typedBindings)
+        )
       }
 
       val shaken = namespace.treeShake(roots)
@@ -672,11 +781,14 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assert(compiled(firstKey)(api).exists(_._1 == Identifier.Name("pick")))
       assert(!compiled(secondKey)(api).exists(_._1 == Identifier.Name("pick")))
       assert(
-        shaken.externals(predefKey)(PackageName.PredefName)
+        shaken
+          .externals(predefKey)(PackageName.PredefName)
           .exists(_._1 == Identifier.Name("add"))
       )
       assert(
-        oracle(roots).contains((predefKey, PackageName.PredefName, Identifier.Name("add")))
+        oracle(roots).contains(
+          (predefKey, PackageName.PredefName, Identifier.Name("add"))
+        )
       )
     }
   }
@@ -844,9 +956,11 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       )
 
     Par.withEC {
-      val values = rootDl.lib.implementations.testEntries.toList.collect {
-        case (pn, Right(entry)) => (pn, entry)
-      }.sortBy(_._1)
+      val values = rootDl.lib.implementations.testEntries.toList
+        .collect { case (pn, Right(entry)) =>
+          (pn, entry)
+        }
+        .sortBy(_._1)
       ClangGen(rootDl).renderTests(values) match {
         case Right(doc) =>
           val rendered = doc.render(120)
@@ -993,13 +1107,18 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       )
 
     Par.withEC {
-      val values = rootDl.lib.implementations.testEntries.toList.collect {
-        case (pn, Right(entry)) => (pn, entry)
-      }.sortBy(_._1)
+      val values = rootDl.lib.implementations.testEntries.toList
+        .collect { case (pn, Right(entry)) =>
+          (pn, entry)
+        }
+        .sortBy(_._1)
       ClangGen(rootDl).renderTests(values) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_observe"), rendered)
+          assert(
+            rendered.contains("___bsts_g_Bosatsu_l_Prog_l_observe"),
+            rendered
+          )
         case Left(err) =>
           fail(err.display.render(80))
       }
@@ -1068,16 +1187,24 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       )
 
     Par.withEC {
-      val values = rootDl.lib.implementations.testEntries.toList.collect {
-        case (pn, Right(entry)) => (pn, entry)
-      }.sortBy(_._1)
+      val values = rootDl.lib.implementations.testEntries.toList
+        .collect { case (pn, Right(entry)) =>
+          (pn, entry)
+        }
+        .sortBy(_._1)
       ClangGen(rootDl).renderTests(values) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_new__var"), rendered)
+          assert(
+            rendered.contains("___bsts_g_Bosatsu_l_Prog_l_new__var"),
+            rendered
+          )
           assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_set"), rendered)
           assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_swap"), rendered)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_update"), rendered)
+          assert(
+            rendered.contains("___bsts_g_Bosatsu_l_Prog_l_update"),
+            rendered
+          )
           assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_get"), rendered)
         case Left(err) =>
           fail(err.display.render(80))
