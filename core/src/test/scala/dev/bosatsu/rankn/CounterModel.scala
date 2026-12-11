@@ -11,68 +11,68 @@ import scala.util.Random
   *
   * A model is a finite distributive lattice L and a meaning for every kind:
   *
-  *   - a type of kind `*` is an element of L, and `left <: right` holds in
-  *     the model when left's element is below right's;
+  *   - a type of kind `*` is an element of L, and `left <: right` holds in the
+  *     model when left's element is below right's;
   *   - a type of kind `k1 -> k2` is a function from the meanings of k1 to the
   *     meanings of k2, ordered pointwise, that respects the variance of the
-  *     parameter: any function for an invariant parameter, a constant one
-  *     for a phantom parameter, an antitone one for a contravariant
-  *     parameter, and for a covariant parameter one that preserves meets
-  *     (taken pointwise, as the order is), and so is monotone;
+  *     parameter: any function for an invariant parameter, a constant one for a
+  *     phantom parameter, an antitone one for a contravariant parameter, and
+  *     for a covariant parameter one that preserves meets (taken pointwise, as
+  *     the order is), and so is monotone;
   *   - `forall a: k. T` is the meet of T over every meaning of k, and
   *     `exists a: k. T` is the join.
   *
-  * Every rule of SubtypeProof.Checker holds in every such model, so a
-  * judgment that fails in one has no proof the checker accepts:
+  * Every rule of SubtypeProof.Checker holds in every such model, so a judgment
+  * that fails in one has no proof the checker accepts:
   *
-  *   - Same: normalizing renames binders, reorders the binders of a block
-  *     and drops unused ones. Meets and joins commute, and one over a
-  *     constant is that constant because no kind's meaning is empty.
-  *   - Apply: the prefix is below pointwise, and the function on the right
-  *     is monotone, antitone or constant in its argument as its kind says.
-  *     For an invariant parameter the arguments are equal.
+  *   - Same: normalizing renames binders, reorders the binders of a block and
+  *     drops unused ones. Meets and joins commute, and one over a constant is
+  *     that constant because no kind's meaning is empty.
+  *   - Apply: the prefix is below pointwise, and the function on the right is
+  *     monotone, antitone or constant in its argument as its kind says. For an
+  *     invariant parameter the arguments are equal.
   *   - ForallLeft and ExistsRight: the witness has a meaning of the binder's
   *     kind, and a meet is below, and a join above, each of its members. A
   *     witness of a kind the binder's kind subsumes is a function with a
-  *     stronger variance on a larger domain, and its restriction is one of
-  *     the binder's meanings: a constant function preserves meets and is
-  *     antitone, a function of any variance is a function, and restricting
-  *     two meanings to a smaller domain and then taking their meet is
-  *     restricting their meet.
+  *     stronger variance on a larger domain, and its restriction is one of the
+  *     binder's meanings: a constant function preserves meets and is antitone,
+  *     a function of any variance is a function, and restricting two meanings
+  *     to a smaller domain and then taking their meet is restricting their
+  *     meet.
   *   - ForallRight and ExistsLeft: the premise holds whatever the new name
   *     means, so it holds for the meet or join over all of them.
-  *   - LiftForall and Rebase: a forall moves out along a path of covariant
-  *     and phantom arguments, and the path can pass through an argument of
-  *     a higher kind before it reaches the forall: `F[G[forall a. T]]` to
-  *     `forall a. F[G[T]]`, where `G[..]` is not of kind `*`. Each function
-  *     on the path preserves meets or is constant, at every kind of
-  *     argument, and so does their composite. An exists moves out only when
-  *     its variable occurs covariantly in its body, and then the join is
-  *     the body at the greatest meaning of the kind (the function that is
-  *     constantly top), which a monotone function maps to the join.
+  *   - LiftForall and Rebase: a forall moves out along a path of covariant and
+  *     phantom arguments, and the path can pass through an argument of a higher
+  *     kind before it reaches the forall: `F[G[forall a. T]]` to
+  *     `forall a. F[G[T]]`, where `G[..]` is not of kind `*`. Each function on
+  *     the path preserves meets or is constant, at every kind of argument, and
+  *     so does their composite. An exists moves out only when its variable
+  *     occurs covariantly in its body, and then the join is the body at the
+  *     greatest meaning of the kind (the function that is constantly top),
+  *     which a monotone function maps to the join.
   *   - Trans: the order is transitive.
   *
-  * A covariant function need not preserve joins, and on a lattice that is
-  * not a chain some do not. So `Bool -> exists a. (a, a -> Int)` is not below
+  * A covariant function need not preserve joins, and on a lattice that is not a
+  * chain some do not. So `Bool -> exists a. (a, a -> Int)` is not below
   * `exists a. Bool -> (a, a -> Int)` in every model, as it must not be.
   *
-  * So the answer is one-sided. Refuted means no proof exists. NotRefuted
-  * means only that these models, with the interpretations tried, did not
-  * tell the two types apart: the judgment can still be false. Unknown means
-  * a quantifier ranged over a kind with too many meanings to list, and a
-  * meet or join over part of a kind's meanings would not be sound.
+  * So the answer is one-sided. Refuted means no proof exists. NotRefuted means
+  * only that these models, with the interpretations tried, did not tell the two
+  * types apart: the judgment can still be false. Unknown means a quantifier
+  * ranged over a kind with too many meanings to list, and a meet or join over
+  * part of a kind's meanings would not be sound.
   *
   * What is refuted is derivability from the checker's rules. A rule of the
   * checker that was itself unsound would hold in these models too.
   *
   * A quantifier is read only where its body has kind `*`, which is where the
-  * language has one. The checker's own rewriting can leave one over a body
-  * of a higher kind (Type.hoistQuantifiersCovariantDeep under an existential
-  * it can't move a forall past), and a type with one is not evaluated.
+  * language has one. The checker's own rewriting can leave one over a body of a
+  * higher kind (Type.hoistQuantifiersCovariantDeep under an existential it
+  * can't move a forall past), and a type with one is not evaluated.
   *
-  * `expand` has to expand every alias the checker's Same rule expands, since
-  * a model gives a meaning only to a type constructor. The identity will do
-  * where the types have no alias.
+  * `expand` has to expand every alias the checker's Same rule expands, since a
+  * model gives a meaning only to a type constructor. The identity will do where
+  * the types have no alias.
   */
 final class CounterModel(
     kindOfConst: Type.TyConst => Option[Kind],
@@ -82,8 +82,8 @@ final class CounterModel(
   import CounterModel._
 
   /** Look for a model where `left <: right` fails, with `trials`
-    * interpretations of the constructors and of the variables in `scope`
-    * on each lattice.
+    * interpretations of the constructors and of the variables in `scope` on
+    * each lattice.
     */
   def refute(
       left: Type,
@@ -107,7 +107,9 @@ final class CounterModel(
       while (found.isEmpty && usable && i < trials) {
         i += 1
         val interp = new Interpretation(space, rnd, kindOfConst, budget)
-        val env = scope.iterator.map { case (b, k) => (b, interp.sample(k)) }.toMap
+        val env = scope.iterator.map { case (b, k) =>
+          (b, interp.sample(k))
+        }.toMap
         (interp.eval(l, env), interp.eval(r, env)) match {
           case (Some(El(a)), Some(El(b))) =>
             evaluated = true
@@ -124,8 +126,8 @@ final class CounterModel(
 object CounterModel {
   enum Verdict derives CanEqual {
 
-    /** `left <: right` fails in a model on `lattice`, where left is the
-      * element `left` and right is `right`.
+    /** `left <: right` fails in a model on `lattice`, where left is the element
+      * `left` and right is `right`.
       */
     case Refuted(lattice: String, left: Int, right: Int)
     case NotRefuted
@@ -138,9 +140,14 @@ object CounterModel {
   }
 
   /** A finite lattice on the elements 0 until size, given by its order. */
-  final class Lattice(val name: String, val size: Int, below: (Int, Int) => Boolean) {
+  final class Lattice(
+      val name: String,
+      val size: Int,
+      below: (Int, Int) => Boolean
+  ) {
     private val elems = (0 until size).toVector
-    private val leqTable: Vector[Vector[Boolean]] = elems.map(a => elems.map(b => below(a, b)))
+    private val leqTable: Vector[Vector[Boolean]] =
+      elems.map(a => elems.map(b => below(a, b)))
     def leq(a: Int, b: Int): Boolean = leqTable(a)(b)
 
     // the greatest of the lower bounds of a and b, and the least of the upper
@@ -152,8 +159,10 @@ object CounterModel {
         case None    => sys.error(s"$name is not a lattice at $a and $b")
       }
     }
-    private val meetTable: Vector[Vector[Int]] = elems.map(a => elems.map(b => bound(a, b, up = false)))
-    private val joinTable: Vector[Vector[Int]] = elems.map(a => elems.map(b => bound(a, b, up = true)))
+    private val meetTable: Vector[Vector[Int]] =
+      elems.map(a => elems.map(b => bound(a, b, up = false)))
+    private val joinTable: Vector[Vector[Int]] =
+      elems.map(a => elems.map(b => bound(a, b, up = true)))
     def meet(a: Int, b: Int): Int = meetTable(a)(b)
     def join(a: Int, b: Int): Int = joinTable(a)(b)
     val bottom: Int = elems.reduce(meet)
@@ -163,16 +172,21 @@ object CounterModel {
       * lattice, which Interpretation.separable relies on.
       */
     def isDistributive: Boolean =
-      elems.forall(a => elems.forall(b => elems.forall(c => join(a, meet(b, c)) == meet(join(a, b), join(a, c)))))
+      elems.forall(a =>
+        elems.forall(b =>
+          elems.forall(c => join(a, meet(b, c)) == meet(join(a, b), join(a, c)))
+        )
+      )
   }
 
   val chain2: Lattice = new Lattice("the two element chain", 2, _ <= _)
   val chain3: Lattice = new Lattice("the three element chain", 3, _ <= _)
 
-  /** The subsets of a two element set: 0 and 3 are bottom and top, and 1 and
-    * 2 are not comparable. A monotone function on it need not preserve joins.
+  /** The subsets of a two element set: 0 and 3 are bottom and top, and 1 and 2
+    * are not comparable. A monotone function on it need not preserve joins.
     */
-  val diamond: Lattice = new Lattice("the four element diamond", 4, (a, b) => (a & b) == a)
+  val diamond: Lattice =
+    new Lattice("the four element diamond", 4, (a, b) => (a & b) == a)
 
   val lattices: List[Lattice] = chain2 :: diamond :: chain3 :: Nil
 
@@ -183,14 +197,14 @@ object CounterModel {
   final case class El(value: Int) extends Sem
   final class Fn(val apply: Sem => Sem) extends Sem
 
-  /** At most this many functions are tried when listing the meanings of a
-    * kind. A function of n arguments into m values is one of m^n, so this
-    * also keeps the domain of a listed function to a handful of meanings.
+  /** At most this many functions are tried when listing the meanings of a kind.
+    * A function of n arguments into m values is one of m^n, so this also keeps
+    * the domain of a listed function to a handful of meanings.
     */
   private val maxCandidates = 20000
 
-  /** At most this many quantifier bodies are evaluated on one lattice for
-    * one judgment, over all the interpretations tried.
+  /** At most this many quantifier bodies are evaluated on one lattice for one
+    * judgment, over all the interpretations tried.
     */
   private val maxSteps = 60000
 
@@ -232,10 +246,10 @@ object CounterModel {
           d
       }
 
-    /** What `x` is as a meaning of `kind`: its values on every meaning of
-      * the parameters, in the order domain lists them. Two meanings with one
-      * key are the same function there. `x` can be a function on a larger
-      * domain, of a kind `kind` subsumes, and the key is of its restriction.
+    /** What `x` is as a meaning of `kind`: its values on every meaning of the
+      * parameters, in the order domain lists them. Two meanings with one key
+      * are the same function there. `x` can be a function on a larger domain,
+      * of a kind `kind` subsumes, and the key is of its restriction.
       */
     def key(x: Sem, kind: Kind): Vector[Int] =
       (x, kind) match {
@@ -243,7 +257,10 @@ object CounterModel {
         case (fn: Fn, Kind.Cons(arg, rest)) =>
           domain(arg.kind) match {
             case Some(d) => d.elems.flatMap(a => key(fn.apply(a), rest))
-            case None    => sys.error(s"no key at a kind with an unlisted parameter: ${show(kind)}")
+            case None    =>
+              sys.error(
+                s"no key at a kind with an unlisted parameter: ${show(kind)}"
+              )
           }
         case _ => sys.error(s"a meaning of the wrong kind for ${show(kind)}")
       }
@@ -257,19 +274,28 @@ object CounterModel {
       for {
         from <- domain(arg.kind)
         to <- domain(rest)
-        if math.pow(to.size.toDouble, from.size.toDouble) <= maxCandidates.toDouble
+        if math.pow(
+          to.size.toDouble,
+          from.size.toDouble
+        ) <= maxCandidates.toDouble
       } yield {
         val n = from.size
         val m = to.size
-        val below1 = Vector.tabulate(n, n)((i, j) => below(from.keys(i), from.keys(j)))
-        val below2 = Vector.tabulate(m, m)((i, j) => below(to.keys(i), to.keys(j)))
+        val below1 =
+          Vector.tabulate(n, n)((i, j) => below(from.keys(i), from.keys(j)))
+        val below2 =
+          Vector.tabulate(m, m)((i, j) => below(to.keys(i), to.keys(j)))
         def antitone(t: Vector[Int]): Boolean =
-          (0 until n).forall(i => (0 until n).forall(j => !below1(i)(j) || below2(t(j))(t(i))))
+          (0 until n).forall(i =>
+            (0 until n).forall(j => !below1(i)(j) || below2(t(j))(t(i)))
+          )
         // only a covariant parameter needs the meets
         lazy val meet1 = meets(from, arg.kind)
         lazy val meet2 = meets(to, rest)
         def preservesMeets(t: Vector[Int]): Boolean =
-          (0 until n).forall(i => (0 until n).forall(j => t(meet1(i)(j)) == meet2(t(i))(t(j))))
+          (0 until n).forall(i =>
+            (0 until n).forall(j => t(meet1(i)(j)) == meet2(t(i))(t(j)))
+          )
         val valid: Vector[Int] => Boolean = arg.variance match {
           case Variance.Invariant     => _ => true
           case Variance.Phantom       => t => t.forall(_ == t.head)
@@ -284,24 +310,34 @@ object CounterModel {
           new Fn(x =>
             from.index.get(key(x, arg.kind)) match {
               case Some(i) => to.elems(t(i))
-              case None    => sys.error(s"an argument that is no meaning of ${show(arg.kind)}")
+              case None    =>
+                sys.error(
+                  s"an argument that is no meaning of ${show(arg.kind)}"
+                )
             }
           ): Sem
         }
         new Domain(elems, chosen.map(t => t.flatMap(to.keys(_))))
       }
 
-    /** The index in `d` of the meet of each two of its members. The
-      * meanings of a kind are closed under the pointwise meet, whatever the
-      * variances: the meet of two constant, antitone or meet-preserving
-      * functions is one too. Its key is the meet of the keys.
+    /** The index in `d` of the meet of each two of its members. The meanings of
+      * a kind are closed under the pointwise meet, whatever the variances: the
+      * meet of two constant, antitone or meet-preserving functions is one too.
+      * Its key is the meet of the keys.
       */
     private def meets(d: Domain, kind: Kind): Vector[Vector[Int]] =
       Vector.tabulate(d.size, d.size) { (i, j) =>
-        val k = d.keys(i).indices.toVector.map(x => lattice.meet(d.keys(i)(x), d.keys(j)(x)))
+        val k = d
+          .keys(i)
+          .indices
+          .toVector
+          .map(x => lattice.meet(d.keys(i)(x), d.keys(j)(x)))
         d.index.get(k) match {
           case Some(found) => found
-          case None        => sys.error(s"the meanings of ${show(kind)} are not closed under meets")
+          case None        =>
+            sys.error(
+              s"the meanings of ${show(kind)} are not closed under meets"
+            )
         }
       }
 
@@ -328,8 +364,8 @@ object CounterModel {
     private val lattice = space.lattice
     private val constructors = mutable.Map.empty[Type.TyConst, Option[Sem]]
 
-    /** A meaning of `kind`: any of them when they can be listed, and
-      * otherwise one built from meanings of smaller kinds (separable).
+    /** A meaning of `kind`: any of them when they can be listed, and otherwise
+      * one built from meanings of smaller kinds (separable).
       */
     def sample(kind: Kind): Sem =
       space.domain(kind) match {
@@ -341,23 +377,24 @@ object CounterModel {
     private def unary(variance: Variance): Int => Int = {
       val d = space.domain(Kind(Kind.Type.withVar(variance))) match {
         case Some(fns) => fns
-        case None      => sys.error("the functions on a lattice can always be listed")
+        case None      =>
+          sys.error("the functions on a lattice can always be listed")
       }
       // the key of a function on the lattice is its table
       val table = d.keys(rnd.nextInt(d.size))
       table(_)
     }
 
-    /** A meaning of a kind with at least one parameter that reads each
-      * argument through its own function to the lattice and combines the
-      * results with meets and joins.
+    /** A meaning of a kind with at least one parameter that reads each argument
+      * through its own function to the lattice and combines the results with
+      * meets and joins.
       *
       * It respects each parameter's variance. An argument of kind `*` goes
       * through a function of that variance on the lattice. An argument of a
       * higher kind is first applied to fixed arguments, which preserves the
       * pointwise meet of two such arguments, and then goes through such a
-      * function. And `x ↦ a ∧ x` and `x ↦ a ∨ x` are monotone and, the
-      * lattice being distributive, preserve meets.
+      * function. And `x ↦ a ∧ x` and `x ↦ a ∨ x` are monotone and, the lattice
+      * being distributive, preserve meets.
       */
     private def separable(kind: Kind): Sem = {
       val probes: List[Sem => Int] = kind.toArgs.map { arg =>
@@ -366,10 +403,12 @@ object CounterModel {
         (x: Sem) =>
           points.foldLeft(x) {
             case (fn: Fn, p) => fn.apply(p)
-            case (El(_), _)  => sys.error(s"an argument that is no meaning of ${show(arg.kind)}")
+            case (El(_), _)  =>
+              sys.error(s"an argument that is no meaning of ${show(arg.kind)}")
           } match {
             case El(v) => u(v)
-            case _: Fn => sys.error(s"an argument that is no meaning of ${show(arg.kind)}")
+            case _: Fn =>
+              sys.error(s"an argument that is no meaning of ${show(arg.kind)}")
           }
       }
       val joins: List[Boolean] = probes.map(_ => rnd.nextBoolean())
@@ -378,7 +417,13 @@ object CounterModel {
         todo match {
           case Nil                   => El(acc)
           case (probe, join) :: rest =>
-            new Fn(x => loop(rest, if (join) lattice.join(acc, probe(x)) else lattice.meet(acc, probe(x))))
+            new Fn(x =>
+              loop(
+                rest,
+                if (join) lattice.join(acc, probe(x))
+                else lattice.meet(acc, probe(x))
+              )
+            )
         }
       loop(probes.zip(joins), start)
     }
@@ -387,18 +432,19 @@ object CounterModel {
       constructors.getOrElseUpdate(tc, kindOfConst(tc).map(sample))
 
     /** The meaning of `t`, a well-kinded type whose free variables are in
-      * `env`. None when a quantifier ranges over a kind whose meanings can't
-      * be listed or has a body that is not of kind `*`, a constructor has no
-      * kind, or the type is too big to evaluate.
+      * `env`. None when a quantifier ranges over a kind whose meanings can't be
+      * listed or has a body that is not of kind `*`, a constructor has no kind,
+      * or the type is too big to evaluate.
       */
-    def eval(t: Type, env: Map[Type.Var.Bound, Sem]): Option[Sem] = evalIn(t, env)
+    def eval(t: Type, env: Map[Type.Var.Bound, Sem]): Option[Sem] =
+      evalIn(t, env)
 
     private def evalIn(t: Type, env: Map[Type.Var.Bound, Sem]): Option[Sem] =
       t match {
-        case tc: Type.TyConst              => constructor(tc)
-        case Type.TyVar(b: Type.Var.Bound) => env.get(b)
+        case tc: Type.TyConst               => constructor(tc)
+        case Type.TyVar(b: Type.Var.Bound)  => env.get(b)
         case Type.TyVar(_) | Type.TyMeta(_) => None
-        case Type.TyApply(on, arg)         =>
+        case Type.TyApply(on, arg)          =>
           for {
             f <- evalIn(on, env)
             a <- evalIn(arg, env)
@@ -418,22 +464,33 @@ object CounterModel {
     ): Option[Sem] = {
       // the meet is over every assignment of the binders, so once it is
       // bottom, or the join is top, nothing changes it
-      val (start, done) = if (universal) (lattice.top, lattice.bottom) else (lattice.bottom, lattice.top)
-      def loop(todo: List[(Type.Var.Bound, Kind)], env: Map[Type.Var.Bound, Sem], acc: Int): Option[Int] =
+      val (start, done) =
+        if (universal) (lattice.top, lattice.bottom)
+        else (lattice.bottom, lattice.top)
+      def loop(
+          todo: List[(Type.Var.Bound, Kind)],
+          env: Map[Type.Var.Bound, Sem],
+          acc: Int
+      ): Option[Int] =
         todo match {
           case Nil =>
             if (!budget.spend()) None
             else
               evalIn(in, env).flatMap {
-                case El(v) => Some(if (universal) lattice.meet(acc, v) else lattice.join(acc, v))
+                case El(v) =>
+                  Some(
+                    if (universal) lattice.meet(acc, v)
+                    else lattice.join(acc, v)
+                  )
                 // not a type of the language (see the class comment)
                 case _: Fn => None
               }
           case (b, k) :: rest =>
             space.domain(k).flatMap { d =>
               d.elems.foldLeft(Option(acc)) {
-                case (Some(a), x) if a != done => loop(rest, env.updated(b, x), a)
-                case (other, _)                => other
+                case (Some(a), x) if a != done =>
+                  loop(rest, env.updated(b, x), a)
+                case (other, _) => other
               }
             }
         }

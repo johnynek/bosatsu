@@ -508,7 +508,8 @@ else:
   test("combining blocks keeps their immediate statements flat and ordered") {
     import Code.*
 
-    val statements = (1 to 6).toList.map(index => Assign(Ident("x"), fromInt(index)))
+    val statements =
+      (1 to 6).toList.map(index => Assign(Ident("x"), fromInt(index)))
     val (first, last) = statements.splitAt(3)
     val lhs = blockFromList(Pass :: first)
     val rhs = blockFromList(last :+ Pass)
@@ -770,7 +771,10 @@ else:
       While(
         Op(Ident("cmp")(SelectItem(items, j), curr), Const.Eq, fromInt(2)),
         block(
-          Assign(SelectItem(items, Op(j, Const.Plus, Const.One)), SelectItem(items, j)),
+          Assign(
+            SelectItem(items, Op(j, Const.Plus, Const.One)),
+            SelectItem(items, j)
+          ),
           Assign(j, Op(j, Const.Minus, Const.One))
         )
       ),

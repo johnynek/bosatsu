@@ -121,7 +121,11 @@ lazy val reservedNamesDigest =
 ThisBuild / reservedNamesDigest := Def.uncached {
   val root = (ThisBuild / baseDirectory).value
   val sourceRoots =
-    List("core/src/main/scala", "core/.jvm/src/main/scala", "core/.js/src/main/scala")
+    List(
+      "core/src/main/scala",
+      "core/.jvm/src/main/scala",
+      "core/.js/src/main/scala"
+    )
   val namingSources =
     sourceRoots
       .flatMap(r => ((root / r) ** "*.scala").get())
@@ -151,7 +155,9 @@ lazy val coreMacroInputPaths = List(
 )
 
 lazy val coreMacroInputDigest =
-  taskKey[Digest]("Hash of the repo files that core's macros read at compile time")
+  taskKey[Digest](
+    "Hash of the repo files that core's macros read at compile time"
+  )
 
 ThisBuild / coreMacroInputDigest := Def.uncached(
   repoFilesDigest((ThisBuild / baseDirectory).value, coreMacroInputPaths)
@@ -166,7 +172,9 @@ lazy val nodeVersion =
   taskKey[String]("Version of the Node.js that runs the Scala.js tests")
 
 lazy val jsTestRuntimeDigest =
-  taskKey[Digest]("Hash of the linker settings and Node.js version JS tests run with")
+  taskKey[Digest](
+    "Hash of the linker settings and Node.js version JS tests run with"
+  )
 
 ThisBuild / nodeVersion := Def.uncached(
   Try(Seq("node", "--version").!!.trim).getOrElse("unknown")
@@ -255,20 +263,23 @@ lazy val docs = (project in file("docs"))
           |""".stripMargin
       def rewriteMarkdownLinksToHtml(content: String): String = {
         val linkPattern = raw"\]\(([^)]+)\)".r
-        linkPattern.replaceAllIn(content, m => {
-          val target = m.group(1)
-          val hashIdx = target.indexOf('#')
-          val (path, suffix) =
-            if (hashIdx >= 0) {
-              (target.substring(0, hashIdx), target.substring(hashIdx))
-            } else (target, "")
+        linkPattern.replaceAllIn(
+          content,
+          m => {
+            val target = m.group(1)
+            val hashIdx = target.indexOf('#')
+            val (path, suffix) =
+              if (hashIdx >= 0) {
+                (target.substring(0, hashIdx), target.substring(hashIdx))
+              } else (target, "")
 
-          if (path.endsWith(".md") && !path.contains("://")) {
-            s"](${path.stripSuffix(".md")}.html$suffix)"
-          } else {
-            m.matched
+            if (path.endsWith(".md") && !path.contains("://")) {
+              s"](${path.stripSuffix(".md")}.html$suffix)"
+            } else {
+              m.matched
+            }
           }
-        })
+        )
       }
 
       // Ensure bosatsuj has an up-to-date CLI assembly before generating docs.
@@ -311,7 +322,8 @@ lazy val docs = (project in file("docs"))
       IO.copyDirectory(generatedDocsRoot, paradoxGeneratedRoot)
 
       val markdownFiles =
-        (paradoxGeneratedRoot ** "*.md").get()
+        (paradoxGeneratedRoot ** "*.md")
+          .get()
           .filterNot(_.getName == "index.md")
           .sortBy(f =>
             IO.relativize(paradoxGeneratedRoot, f).getOrElse(f.getPath)
@@ -355,7 +367,9 @@ lazy val docs = (project in file("docs"))
         val markdown = IO.read(file)
         IO.write(
           file,
-          disableParadoxSourceMarkdownLink + rewriteMarkdownLinksToHtml(markdown)
+          disableParadoxSourceMarkdownLink + rewriteMarkdownLinksToHtml(
+            markdown
+          )
         )
       }
       IO.write(
@@ -652,9 +666,15 @@ lazy val predefBootstrap =
           val classpath = (Compile / fullClasspath).value.map { entry =>
             fileConverter.toPath(entry.data)
           }
-          val output = target.value / "predef-snapshot" / "PrecompiledPredefData.scala"
+          val output =
+            target.value / "predef-snapshot" / "PrecompiledPredefData.scala"
           (Compile / runner).value
-            .run("dev.bosatsu.GeneratePredef", classpath, Seq(output.getAbsolutePath), streams.value.log)
+            .run(
+              "dev.bosatsu.GeneratePredef",
+              classpath,
+              Seq(output.getAbsolutePath),
+              streams.value.log
+            )
             .get
           output
         }
@@ -697,14 +717,16 @@ lazy val coreJS =
 
 coreJVM / generatePredefSources := Def.uncached {
   val snapshot = (predefBootstrap / generatePredef).value
-  val output = (coreJVM / Compile / sourceManaged).value / "predef" / snapshot.getName
+  val output =
+    (coreJVM / Compile / sourceManaged).value / "predef" / snapshot.getName
   IO.copyFile(snapshot, output, preserveLastModified = true)
   Seq(output)
 }
 
 coreJS / generatePredefSources := Def.uncached {
   val snapshot = (predefBootstrap / generatePredef).value
-  val output = (coreJS / Compile / sourceManaged).value / "predef" / snapshot.getName
+  val output =
+    (coreJS / Compile / sourceManaged).value / "predef" / snapshot.getName
   IO.copyFile(snapshot, output, preserveLastModified = true)
   Seq(output)
 }

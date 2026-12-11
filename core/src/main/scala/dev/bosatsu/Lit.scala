@@ -40,8 +40,8 @@ object Lit {
   /** Bosatsu's runtime equality on literals: whether a value equal to `a`
     * matches the literal pattern `b`. It agrees with eqLit except on Float64,
     * where -0.0 equals 0.0 and every NaN equals every NaN, as in eq_Float64.
-    * Use it to decide pattern matches and pattern overlap, never to decide
-    * that two expressions are interchangeable.
+    * Use it to decide pattern matches and pattern overlap, never to decide that
+    * two expressions are interchangeable.
     */
   def semanticEquals(a: Lit, b: Lit): Boolean =
     (a, b) match {
@@ -258,10 +258,10 @@ object Lit {
           case (a: Float64, b: Float64)            => compareFloat64(a, b)
           case (_: Float64, Str(_) | Chr(_))       => -1
           case (Chr(_), Integer(_) | (_: Float64)) => 1
-          case (Chr(a), Chr(b))                    => StringUtil.codePointCompare(a, b)
-          case (Chr(_), Str(_))                    => -1
+          case (Chr(a), Chr(b)) => StringUtil.codePointCompare(a, b)
+          case (Chr(_), Str(_)) => -1
           case (Str(_), Integer(_) | (_: Float64) | Chr(_)) => 1
-          case (Str(a), Str(b))                             => StringUtil.codePointCompare(a, b)
+          case (Str(a), Str(b)) => StringUtil.codePointCompare(a, b)
         }
     }
 

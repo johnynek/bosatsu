@@ -9,9 +9,9 @@ import scala.util.Random
 import CounterModel.Verdict
 import KnownPairs.{Pair, Relation}
 
-/** Inference is asked about pairs of types whose relation is already known:
-  * it may fail to prove a pair that holds, and it must never prove one that
-  * a counter-model refutes.
+/** Inference is asked about pairs of types whose relation is already known: it
+  * may fail to prove a pair that holds, and it must never prove one that a
+  * counter-model refutes.
   */
 class KnownPairsTest extends munit.ScalaCheckSuite {
   import KnownPairsTest._
@@ -20,7 +20,9 @@ class KnownPairsTest extends munit.ScalaCheckSuite {
   // (SubtypeJudgmentHunt.genSeed), so each run checks other pairs. Scala.js
   // runs these many times slower.
   override def scalaCheckTestParameters: Test.Parameters =
-    super.scalaCheckTestParameters.withMinSuccessfulTests(if (Platform.isScalaJvm) 4 else 1)
+    super.scalaCheckTestParameters.withMinSuccessfulTests(
+      if (Platform.isScalaJvm) 4 else 1
+    )
 
   override val munitTimeout: Duration = 5.minutes
 
@@ -34,7 +36,11 @@ class KnownPairsTest extends munit.ScalaCheckSuite {
       (b.known ::: b.candidates).foreach { p =>
         val kindOf = checker.kindIn(p.scope.toMap)
         (p.left :: p.right :: Nil).foreach { t =>
-          assertEquals(kindOf(t), Some(Kind.Type: Kind), s"seed $seed, ${p.how}: ${show(t)}")
+          assertEquals(
+            kindOf(t),
+            Some(Kind.Type: Kind),
+            s"seed $seed, ${p.how}: ${show(t)}"
+          )
           // the kind fold takes a quantifier's kind from its body, so check
           // that each body has kind `*`
           FullTypeGenTest.checkQuantifiers(t, b.kinds, p.scope.toMap): Unit
@@ -44,15 +50,22 @@ class KnownPairsTest extends munit.ScalaCheckSuite {
   }
 
   // each side of a pair that holds, with what the models say of it
-  private def knownVerdicts(b: Batch, rnd: Random): List[(Pair, Type, Type, Verdict)] =
+  private def knownVerdicts(
+      b: Batch,
+      rnd: Random
+  ): List[(Pair, Type, Type, Verdict)] =
     for {
       p <- b.known
-      (l, r) <- (p.left, p.right) :: (if (p.relation == Relation.Equal) (p.right, p.left) :: Nil else Nil)
+      (l, r) <- (p.left, p.right) :: (if (p.relation == Relation.Equal)
+                                        (p.right, p.left) :: Nil
+                                      else Nil)
     } yield (p, l, r, b.models.refute(l, r, p.scope.toList, rnd, 40))
 
   // each candidate with what the models say of it
   private def candidateVerdicts(b: Batch, rnd: Random): List[(Pair, Verdict)] =
-    b.candidates.map(p => (p, b.models.refute(p.left, p.right, p.scope.toList, rnd, 40)))
+    b.candidates.map(p =>
+      (p, b.models.refute(p.left, p.right, p.scope.toList, rnd, 40))
+    )
 
   // A pair KnownPairs builds holds by the rules of the checker, and every
   // rule holds in every model, so no model can refute one.
@@ -60,10 +73,16 @@ class KnownPairsTest extends munit.ScalaCheckSuite {
     forAllNoShrink(genSeed) { seed =>
       val rnd = new Random(seed)
       val b = batch(rnd.nextLong(), batchSize, spaces)
-      val refuted = knownVerdicts(b, rnd).collect { case (p, l, r, verdict: Verdict.Refuted) =>
-        s"${p.how} (${p.relation}): ${show(l)}  <:  ${show(r)}\n  scope ${showScope(p)}\n  $verdict"
+      val refuted = knownVerdicts(b, rnd).collect {
+        case (p, l, r, verdict: Verdict.Refuted) =>
+          s"${p.how} (${p.relation}): ${show(l)}  <:  ${show(r)}\n  scope ${showScope(p)}\n  $verdict"
       }
-      assert(refuted.isEmpty, s"seed $seed, ${refuted.length} refuted:\n" + refuted.take(5).mkString("\n\n"))
+      assert(
+        refuted.isEmpty,
+        s"seed $seed, ${refuted.length} refuted:\n" + refuted
+          .take(5)
+          .mkString("\n\n")
+      )
     }
   }
 
@@ -75,13 +94,19 @@ class KnownPairsTest extends munit.ScalaCheckSuite {
       val proved = candidateVerdicts(b, rnd).flatMap {
         case (p, verdict: Verdict.Refuted) =>
           search.subtype(p.left, p.right, p.scope.toMap).map { proof =>
-            val replays = proof.validate(b.env, p.left, p.right, p.scope.toMap).isRight
+            val replays =
+              proof.validate(b.env, p.left, p.right, p.scope.toMap).isRight
             s"${p.how}: ${show(p.left)}  <:  ${show(p.right)}\n  scope ${showScope(p)}\n  $verdict\n" +
               s"  proof (replays: $replays): $proof"
           }
         case _ => None
       }
-      assert(proved.isEmpty, s"seed $seed, ${proved.length} refuted pairs were proved:\n" + proved.take(5).mkString("\n\n"))
+      assert(
+        proved.isEmpty,
+        s"seed $seed, ${proved.length} refuted pairs were proved:\n" + proved
+          .take(5)
+          .mkString("\n\n")
+      )
     }
   }
 
@@ -95,10 +120,16 @@ class KnownPairsTest extends munit.ScalaCheckSuite {
     val batches = seeds.map(batch(_, batchSize, spaces))
     val known = batches.flatMap(knownVerdicts(_, rnd))
     val evaluated = known.count(_._4 == Verdict.NotRefuted)
-    assert(evaluated * 2 > known.length, s"$evaluated of ${known.length} were evaluated")
+    assert(
+      evaluated * 2 > known.length,
+      s"$evaluated of ${known.length} were evaluated"
+    )
     val candidates = batches.flatMap(candidateVerdicts(_, rnd))
     val refuted = candidates.count(_._2.isRefuted)
-    assert(refuted * 4 > candidates.length, s"$refuted of ${candidates.length} candidates were refuted")
+    assert(
+      refuted * 4 > candidates.length,
+      s"$refuted of ${candidates.length} candidates were refuted"
+    )
   }
 }
 
@@ -117,7 +148,10 @@ object KnownPairsTest {
       */
     def preambleFor(p: Pair): String = {
       val used = constants(p.left) ++ constants(p.right)
-      declared.iterator.filter(d => used(d.con.tpe)).map(_.source + "\n").mkString
+      declared.iterator
+        .filter(d => used(d.con.tpe))
+        .map(_.source + "\n")
+        .mkString
     }
   }
 
@@ -133,20 +167,31 @@ object KnownPairsTest {
   def show(t: Type): String = SubtypeJudgmentHunt.render(t)
 
   def showScope(p: Pair): String =
-    p.scope.iterator.map { case (b, k) => s"${b.name}: ${Kind.toDoc(k).render(80)}" }.mkString("[", ", ", "]")
+    p.scope.iterator
+      .map { case (b, k) => s"${b.name}: ${Kind.toDoc(k).render(80)}" }
+      .mkString("[", ", ", "]")
 
   /** `count` pairs that hold and the candidates made from them, with the
-    * environment that has the structs their types use. One generator makes
-    * them all, so one preamble declares every struct.
+    * environment that has the structs their types use. One generator makes them
+    * all, so one preamble declares every struct.
     */
   def batch(seed: Long, count: Int, spaces: CounterModel.Spaces): Batch = {
     val rnd = new Random(seed)
-    val gen = new FullTypeGen(rnd, SubtypeJudgmentHunt.constructors, TestUtils.testPackage, FullTypeGen.Config.default)
+    val gen = new FullTypeGen(
+      rnd,
+      SubtypeJudgmentHunt.constructors,
+      TestUtils.testPackage,
+      FullTypeGen.Config.default
+    )
     val pairs = new KnownPairs(rnd, gen)
-    val known = List.fill(count)(pairs.pair(rnd.nextInt(3), 1 + rnd.nextInt(6), 4))
+    val known =
+      List.fill(count)(pairs.pair(rnd.nextInt(3), 1 + rnd.nextInt(6), 4))
     val candidates = known.flatMap(pairs.candidates(_, 1 + rnd.nextInt(6)))
-    SubtypeJudgmentHunt.infer(SubtypeJudgmentHunt.preamble + gen.preamble) match {
-      case Left(err)       => sys.error(s"the declared structs do not type check: $err")
+    SubtypeJudgmentHunt.infer(
+      SubtypeJudgmentHunt.preamble + gen.preamble
+    ) match {
+      case Left(err) =>
+        sys.error(s"the declared structs do not type check: $err")
       case Right((env, _)) =>
         // The models respect the variances inference gives each
         // constructor, which are the ones the checker reads: not the ones
@@ -155,7 +200,14 @@ object KnownPairsTest {
         val kinds = gen.constructors.iterator.flatMap { c =>
           inferred.get(c.tpe.tpe.toDefined).map(k => (c.tpe, k))
         }.toMap
-        Batch(env, kinds, new CounterModel(kinds.get(_), identity, spaces), gen.declared, known, candidates)
+        Batch(
+          env,
+          kinds,
+          new CounterModel(kinds.get(_), identity, spaces),
+          gen.declared,
+          known,
+          candidates
+        )
     }
   }
 }

@@ -11,10 +11,18 @@ class WorkspaceEvidenceTest extends FunSuite {
   // test_workspace has shapes no unit test has. This found a proof that
   // listed its witnesses in the order a definition declares its type
   // parameters, where the type lists them in order of appearance.
-  test("every package of test_workspace validates with its proofs at each stage") {
+  test(
+    "every package of test_workspace validates with its proofs at each stage"
+  ) {
     val files: List[Path] = {
       val walk = Files.walk(Paths.get("test_workspace"))
-      try walk.iterator().asScala.filter(_.toString.endsWith(".bosatsu")).toList.sortBy(_.toString)
+      try
+        walk
+          .iterator()
+          .asScala
+          .filter(_.toString.endsWith(".bosatsu"))
+          .toList
+          .sortBy(_.toString)
       finally walk.close()
     }
     assert(files.sizeIs > 50, files.size.toString)
@@ -23,7 +31,11 @@ class WorkspaceEvidenceTest extends FunSuite {
       // every annotation has to carry its proof after inference, after loop
       // lowering, after normalization and in the optimized build, and no
       // proof is searched for
-      TestUtils.testInferred(sources, "Bosatsu/Eval", (pm, _) => assert(pm.toMap.sizeIs > files.size))
+      TestUtils.testInferred(
+        sources,
+        "Bosatsu/Eval",
+        (pm, _) => assert(pm.toMap.sizeIs > files.size)
+      )
     }
   }
 }

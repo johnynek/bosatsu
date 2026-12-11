@@ -9,7 +9,13 @@ class InferEnvTest extends munit.ScalaCheckSuite {
 
   private def metaType(id: Long): Type.TyMeta =
     Type.TyMeta(
-      Type.Meta(Kind.Type, id, existential = id % 2 == 0, level = 0, RefSpace.constRef(None))
+      Type.Meta(
+        Kind.Type,
+        id,
+        existential = id % 2 == 0,
+        level = 0,
+        RefSpace.constRef(None)
+      )
     )
 
   // Closed and open types: generated types (some with free variables), metas
@@ -46,7 +52,10 @@ class InferEnvTest extends munit.ScalaCheckSuite {
         new Infer.Env(
           RefSpace.constRef(0L),
           RefSpace.constRef(Infer.Unpacks.empty),
-          RefSpace.constRef(scala.collection.immutable.SortedMap.empty[Infer.RetrySite, Infer.RetryOutcome]),
+          RefSpace.constRef(
+            scala.collection.immutable.SortedMap
+              .empty[Infer.RetrySite, Infer.RetryOutcome]
+          ),
           init,
           Map.empty,
           Map.empty,
@@ -87,7 +96,10 @@ class InferEnvTest extends munit.ScalaCheckSuite {
       new Infer.Env(
         RefSpace.constRef(0L),
         RefSpace.constRef(Infer.Unpacks.empty),
-        RefSpace.constRef(scala.collection.immutable.SortedMap.empty[Infer.RetrySite, Infer.RetryOutcome]),
+        RefSpace.constRef(
+          scala.collection.immutable.SortedMap
+            .empty[Infer.RetrySite, Infer.RetryOutcome]
+        ),
         Map.empty,
         Map.empty,
         Map.empty,

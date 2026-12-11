@@ -92,18 +92,29 @@ sealed abstract class Output[+Path] {
 
       case Output.PackageGroup(group, implementation, signature) =>
         for {
-          bundle <- moduleIOMonad.fromTry(PackageSignatures.encode(
-            group.members.map(Package.interfaceOf(_))
-          ))
-          requirements <- moduleIOMonad.fromTry(PackageSignatures.buildRequirements(group))
-          compiled <- moduleIOMonad.fromTry(ProtoConverter.packagesToProto(group.members))
-          sourceOrigins <- moduleIOMonad.fromTry(ProtoConverter.sourceOriginsToProto(
-            group.members.map(_.name), group.sourceOrigins
-          ))
+          bundle <- moduleIOMonad.fromTry(
+            PackageSignatures.encode(
+              group.members.map(Package.interfaceOf(_))
+            )
+          )
+          requirements <- moduleIOMonad.fromTry(
+            PackageSignatures.buildRequirements(group)
+          )
+          compiled <- moduleIOMonad.fromTry(
+            ProtoConverter.packagesToProto(group.members)
+          )
+          sourceOrigins <- moduleIOMonad.fromTry(
+            ProtoConverter.sourceOriginsToProto(
+              group.members.map(_.name),
+              group.sourceOrigins
+            )
+          )
           files = List(
             signature -> Bytes.fromMessage(bundle),
             implementation -> Bytes.fromMessage(
-              compiled.withBuildRequirements(requirements).withSourceOrigins(sourceOrigins)
+              compiled
+                .withBuildRequirements(requirements)
+                .withSourceOrigins(sourceOrigins)
             )
           )
           _ <- writePackageOutputs(files)
@@ -275,7 +286,7 @@ sealed abstract class Output[+Path] {
       case Output.Many(items) =>
         items.foldM[F, ExitCode](ExitCode.Success) {
           case (code, item) if code.toInt == 0 => item.report(platformIO)
-          case (err, _)                         => moduleIOMonad.pure(err)
+          case (err, _)                        => moduleIOMonad.pure(err)
         }
     }
   }
@@ -345,7 +356,8 @@ object Output {
   case class JsonOutput[Path](json: Json, output: Option[Path])
       extends Output[Path]
 
-  /** Publish fully serialized immutable bytes through one output transaction. */
+  /** Publish fully serialized immutable bytes through one output transaction.
+    */
   case class AtomicFileSet[Path](files: List[(Path, Bytes)])
       extends Output[Path]
 

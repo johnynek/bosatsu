@@ -33,9 +33,13 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
   // is exact up to the evidence on its annotations. The trees are immutable
   // and use structural equals.
   private given Eq[TypedExpr[Region]] =
-    Eq.instance((a, b) => TestUtils.unrecorded(a).equals(TestUtils.unrecorded(b)))
+    Eq.instance((a, b) =>
+      TestUtils.unrecorded(a).equals(TestUtils.unrecorded(b))
+    )
   private given Eq[Package.Compiled] =
-    Eq.instance((a, b) => TestUtils.unrecordedPackage(a).equals(TestUtils.unrecordedPackage(b)))
+    Eq.instance((a, b) =>
+      TestUtils.unrecordedPackage(a).equals(TestUtils.unrecordedPackage(b))
+    )
   override def scalaCheckTestParameters =
     super.scalaCheckTestParameters.withMinSuccessfulTests(
       if (Platform.isScalaJvm) 100 else 5
@@ -78,8 +82,7 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       for {
         someValue <- genSmallInt
         noneValue <- genSmallInt
-      } yield
-        s"""package Proto/RoundTrip
+      } yield s"""package Proto/RoundTrip
            |
            |export main
            |
@@ -229,7 +232,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     testFn(expr)
   }
 
-  test("protobuf round trips an existential let, and validation finds its proof again") {
+  test(
+    "protobuf round trips an existential let, and validation finds its proof again"
+  ) {
     val a = Type.Var.Bound("a")
     val b = Type.Var.Bound("b")
     val name = Identifier.Name("value")
@@ -239,32 +244,54 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       TypedExpr.Literal(Lit.fromInt(1), Type.IntType, region),
       target,
       TypedExpr.SubtypeEvidence(
-        SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
+        SubtypeProof.Derivation.ExistsRight(
+          NonEmptyList.one(Type.IntType),
+          SubtypeProof.Derivation.Same
+        )
       )
     )
     val q = TypedExpr.Quantification.Exists(NonEmptyList.one(b -> Kind.Type))
     val x = TypedExpr.Local(name, Type.TyVar(b), region)
-    val term = TypedExpr.Let(name, pack, TypedExpr.Generic(q, x), RecursionKind.NonRecursive, region)
+    val term = TypedExpr.Let(
+      name,
+      pack,
+      TypedExpr.Generic(q, x),
+      RecursionKind.NonRecursive,
+      region
+    )
 
-    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
-    val expressions = state.expressions.inOrder.map(e => proto.TypedExpr.parseFrom(e.toByteArray))
+    val (state, root) =
+      ProtoConverter.runTab(ProtoConverter.typedExprToProto(term)).get
+    val expressions = state.expressions.inOrder.map(e =>
+      proto.TypedExpr.parseFrom(e.toByteArray)
+    )
     val read = for {
       tps <- ProtoConverter.buildTypes(state.types.inOrder)
-      result <- ProtoConverter.buildExprs(expressions)
-        .map(_(root - 1)).local[ProtoConverter.DecodeState](_.withTypes(tps))
+      result <- ProtoConverter
+        .buildExprs(expressions)
+        .map(_(root - 1))
+        .local[ProtoConverter.DecodeState](_.withTypes(tps))
     } yield result
-    val decoded = read.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
+    val decoded =
+      read.run(ProtoConverter.DecodeState.init(state.strings.inOrder)).get
     assertEquals(decoded, unrecorded(term: TypedExpr[Region]))
     assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
   }
 
-  test("annotation protobuf stores no proof and ignores obsolete quantifier evidence") {
+  test(
+    "annotation protobuf stores no proof and ignores obsolete quantifier evidence"
+  ) {
     val a = Type.Var.Bound("a")
     val target = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     val term = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
-    val proof = SubtypeProof.Derivation.ExistsRight(NonEmptyList.one(Type.IntType), SubtypeProof.Derivation.Same)
-    val expr = TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence(proof))
-    val (state, root) = ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).get
+    val proof = SubtypeProof.Derivation.ExistsRight(
+      NonEmptyList.one(Type.IntType),
+      SubtypeProof.Derivation.Same
+    )
+    val expr =
+      TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence(proof))
+    val (state, root) =
+      ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).get
     val raw = state.expressions.inOrder(root - 1)
     val annotation = raw.value match {
       case proto.TypedExpr.Value.AnnotationExpr(value) => value
@@ -275,11 +302,15 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assertEquals(annotation.unknownFields.asMap, Map.empty)
 
     def read(value: proto.AnnotationExpr): TypedExpr[Region] = {
-      val bytes = raw.copy(value = proto.TypedExpr.Value.AnnotationExpr(value)).toByteArray
-      val expressions = state.expressions.inOrder.updated(root - 1, proto.TypedExpr.parseFrom(bytes))
+      val bytes = raw
+        .copy(value = proto.TypedExpr.Value.AnnotationExpr(value))
+        .toByteArray
+      val expressions = state.expressions.inOrder
+        .updated(root - 1, proto.TypedExpr.parseFrom(bytes))
       val decoded = for {
         types <- ProtoConverter.buildTypes(state.types.inOrder)
-        expression <- ProtoConverter.buildExprs(expressions)
+        expression <- ProtoConverter
+          .buildExprs(expressions)
           .map(_(root - 1))
           .local[ProtoConverter.DecodeState](_.withTypes(types))
       } yield expression
@@ -288,28 +319,37 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
 
     // with or without the evidence an older compiler wrote, the annotation
     // is read with none, and validation finds the proof again
-    val expected = TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.Unrecorded)
-    List(annotation, annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence()))).foreach { written =>
+    val expected =
+      TypedExpr.Annotation(term, target, TypedExpr.SubtypeEvidence.Unrecorded)
+    List(
+      annotation,
+      annotation.copy(quantifierEvidence = Some(proto.QuantifierEvidence()))
+    ).foreach { written =>
       val decoded = read(written)
       assertEquals(decoded, expected)
       assert(TestUtils.validateTypes(decoded, Map.empty, TypeEnv.empty).isValid)
       // only a tree that was just built has to carry its proofs
-      val strict = TestUtils.validateRecorded(decoded, Map.empty, TypeEnv.empty).toString
+      val strict =
+        TestUtils.validateRecorded(decoded, Map.empty, TypeEnv.empty).toString
       assert(strict.contains("annotation has no recorded proof"), strict)
     }
   }
 
-  private def unrecorded[A](expr: TypedExpr[A]): TypedExpr[A] = TestUtils.unrecorded(expr)
+  private def unrecorded[A](expr: TypedExpr[A]): TypedExpr[A] =
+    TestUtils.unrecorded(expr)
 
   // Reading an old package leaves its trees as they were written. The pass
   // inference runs brings one up to date where it can: every widening
   // explicit, each with its proof. Where it cannot it leaves the proof out.
   private def certify(expr: TypedExpr[Region]): TypedExpr[Region] =
-    Infer.certifyTypeConnections(TestUtils.unrecorded(expr))
+    Infer
+      .certifyTypeConnections(TestUtils.unrecorded(expr))
       .runFully(Map.empty, Map.empty, Type.builtInKinds, Map.empty)
       .fold(err => fail(err.toString), identity)
 
-  test("a tree with bare applications is read as written and can then be certified") {
+  test(
+    "a tree with bare applications is read as written and can then be certified"
+  ) {
     val base = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = base.program
     val a = Type.Var.Bound("a")
@@ -318,19 +358,30 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val f = TypedExpr.Local(Identifier.Name("f"), scheme, Region.empty)
     val one = TypedExpr.Literal(Lit.fromInt(1), Type.IntType, Region.empty)
     def tree(ann: Type, arg: TypedExpr[Region]) = {
-      val call = TypedExpr.App(f, NonEmptyList.one(arg), Type.IntType, Region.empty)
+      val call =
+        TypedExpr.App(f, NonEmptyList.one(arg), Type.IntType, Region.empty)
       val pat = Pattern.Annotation(Pattern.WildCard, ann)
       val branch = TypedExpr.Branch(pat, None, call)(using Region.empty)
-      TypedExpr.AnnotatedLambda(NonEmptyList.one(f.name -> scheme),
-        TypedExpr.Match(f, NonEmptyList.one(branch), Region.empty), Region.empty)
+      TypedExpr.AnnotatedLambda(
+        NonEmptyList.one(f.name -> scheme),
+        TypedExpr.Match(f, NonEmptyList.one(branch), Region.empty),
+        Region.empty
+      )
     }
     def encode(expr: TypedExpr[Region]) = {
-      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, expr))
-      ProtoConverter.packageToProto(base.copy(program = (program.copy(lets = lets), imports))).get
+      val lets =
+        List((Identifier.Name("main"), RecursionKind.NonRecursive, expr))
+      ProtoConverter
+        .packageToProto(
+          base.copy(program = (program.copy(lets = lets), imports))
+        )
+        .get
     }
-    def decode(p: proto.Package) = ProtoConverter.packagesFromProto(Nil, proto.Package.parseFrom(p.toByteArray) :: Nil)
+    def decode(p: proto.Package) = ProtoConverter
+      .packagesFromProto(Nil, proto.Package.parseFrom(p.toByteArray) :: Nil)
       .map(_._2.head.lets.head._3)
-    def check(e: TypedExpr[Region]) = TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
+    def check(e: TypedExpr[Region]) =
+      TestUtils.validateTypes(e, Map.empty, TypeEnv.empty)
     val bare = tree(arrow(Type.IntType), one)
     // the pattern needs no stored proof, but the call needs a widening
     val rawErrors = check(bare).toString
@@ -352,30 +403,47 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     assert(check(certify(tree(Type.IntType, one))).isInvalid)
   }
 
-  test("an annotation read without a proof is unrecorded, and validation finds the proof or rejects it") {
+  test(
+    "an annotation read without a proof is unrecorded, and validation finds the proof or rejects it"
+  ) {
     val pack = compilePackage("package Legacy\n\nmain = 1\n")
     val (program, imports) = pack.program
     val a = Type.Var.Bound("a")
     val f = Type.Var.Bound("f")
     val x = Identifier.Name("x")
     val arg = Type.apply1(Type.TyVar(f), Type.IntType)
-    val target = Type.exists(List(a -> Kind.Type), Type.apply1(Type.TyVar(f), Type.TyVar(a)))
+    val target = Type.exists(
+      List(a -> Kind.Type),
+      Type.apply1(Type.TyVar(f), Type.TyVar(a))
+    )
     val local = TypedExpr.Local(x, arg, Region.empty)
     val scope = NonEmptyList.one(f -> Kind.Cons(Kind.Type.co, Kind.Type))
     def decode(tpe: Type) = {
-      val old = TypedExpr.Generic(TypedExpr.Quantification.ForAll(scope),
-        TypedExpr.AnnotatedLambda(NonEmptyList.one(x -> arg),
-          TypedExpr.Annotation(local, tpe, TypedExpr.SubtypeEvidence.same), Region.empty))
-      val lets = List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
+      val old = TypedExpr.Generic(
+        TypedExpr.Quantification.ForAll(scope),
+        TypedExpr.AnnotatedLambda(
+          NonEmptyList.one(x -> arg),
+          TypedExpr.Annotation(local, tpe, TypedExpr.SubtypeEvidence.same),
+          Region.empty
+        )
+      )
+      val lets =
+        List((Identifier.Name("main"), RecursionKind.NonRecursive, old))
       val source = pack.copy(program = (program.copy(lets = lets), imports))
-      ProtoConverter.packageToProto(source)
-        .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil)).get._2.head
+      ProtoConverter
+        .packageToProto(source)
+        .flatMap(p => ProtoConverter.packagesFromProto(Nil, p :: Nil))
+        .get
+        ._2
+        .head
     }
-    def check(p: Package.Typed[Region]) = TestUtils.validateTypes(p.lets.head._3, Map.empty, TypeEnv.empty)
+    def check(p: Package.Typed[Region]) =
+      TestUtils.validateTypes(p.lets.head._3, Map.empty, TypeEnv.empty)
 
     val read = decode(target)
     assert(TypedExpr.existsIn(read.lets.head._3) {
-      case TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded) => true
+      case TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Unrecorded) =>
+        true
       case _ => false
     })
     assert(check(read).isValid, check(read).toString)
@@ -389,7 +457,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
     val x = Identifier.Name("x")
     val xExpr = TypedExpr.Local(x, intType, Region(1, 2))
     val loopExpr = TypedExpr.Loop(
-      NonEmptyList.one((x, TypedExpr.Literal(Lit.fromInt(1), intType, Region(2, 3)))),
+      NonEmptyList.one(
+        (x, TypedExpr.Literal(Lit.fromInt(1), intType, Region(2, 3)))
+      ),
       TypedExpr.Match(
         xExpr,
         NonEmptyList.of(
@@ -449,7 +519,9 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
           tps <- ProtoConverter.buildTypes(ss.types.inOrder)
           pats = ProtoConverter.buildPatterns(ss.patterns.inOrder)
           patTab <- pats.local[ProtoConverter.DecodeState](_.withTypes(tps))
-          decoded = ProtoConverter.buildExprs(ss.expressions.inOrder).map(_(idx - 1))
+          decoded = ProtoConverter
+            .buildExprs(ss.expressions.inOrder)
+            .map(_(idx - 1))
           res <- decoded.local[ProtoConverter.DecodeState](
             _.withTypes(tps).withPatterns(patTab)
           )
@@ -541,11 +613,13 @@ class ProtoConverterTest extends munit.ScalaCheckSuite with ParTest {
       Region(7, 8)
     )
 
-    val encoded = ProtoConverter.runTab(
-      ProtoConverter.typedExprToProto(guardedMatch)
-    ).map { case (ss, idx) =>
-      ss.expressions.inOrder(idx - 1)
-    }
+    val encoded = ProtoConverter
+      .runTab(
+        ProtoConverter.typedExprToProto(guardedMatch)
+      )
+      .map { case (ss, idx) =>
+        ss.expressions.inOrder(idx - 1)
+      }
 
     encoded match {
       case Success(rootExprProto) =>
@@ -685,18 +759,23 @@ bar = 1
   }
 
   test("package bundle source origins are optional, ordered, and checked") {
-    val first = compilePackage("package Proto/OriginA\nexport value\nvalue = 1\n")
-    val second = compilePackage("package Proto/OriginB\nexport value\nvalue = 2\n")
-    val packageWires = List(first, second).traverse(ProtoConverter.packageToProto).get
+    val first =
+      compilePackage("package Proto/OriginA\nexport value\nvalue = 1\n")
+    val second =
+      compilePackage("package Proto/OriginB\nexport value\nvalue = 2\n")
+    val packageWires =
+      List(first, second).traverse(ProtoConverter.packageToProto).get
     val buildRequirements = proto.BuildRequirements(scopedVersion = 1)
     val originA = proto.SourceOrigin("Proto/OriginA", "a" * 64)
-    val origins = ProtoConverter.sourceOriginsToProto(
-      List(second.name, first.name),
-      SortedMap(
-        first.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0a)),
-        second.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0b))
+    val origins = ProtoConverter
+      .sourceOriginsToProto(
+        List(second.name, first.name),
+        SortedMap(
+          first.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0a)),
+          second.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0b))
+        )
       )
-    ).get
+      .get
     val bundle = proto.Packages(
       packages = packageWires,
       buildRequirements = Some(buildRequirements),
@@ -705,22 +784,40 @@ bar = 1
     val decodedBundle = proto.Packages.parseFrom(bundle.toByteArray)
     assertEquals(decodedBundle.packages, packageWires)
     assertEquals(decodedBundle.buildRequirements, Some(buildRequirements))
-    assertEquals(decodedBundle.sourceOrigins.map(_.packageName), List("Proto/OriginA", "Proto/OriginB"))
-    assertEquals(ProtoConverter.sourceOriginsFromProto(decodedBundle).get, SortedMap(
-      first.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0a)),
-      second.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0b))
-    ))
-    assertEquals(ProtoConverter.sourceOriginsFromProto(bundle.clearSourceOrigins).get.toList, Nil)
+    assertEquals(
+      decodedBundle.sourceOrigins.map(_.packageName),
+      List("Proto/OriginA", "Proto/OriginB")
+    )
+    assertEquals(
+      ProtoConverter.sourceOriginsFromProto(decodedBundle).get,
+      SortedMap(
+        first.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0a)),
+        second.name -> Algo.hashBytes[Algo.Sha256](Array.fill[Byte](32)(0x0b))
+      )
+    )
+    assertEquals(
+      ProtoConverter
+        .sourceOriginsFromProto(bundle.clearSourceOrigins)
+        .get
+        .toList,
+      Nil
+    )
 
     def reject(records: List[proto.SourceOrigin], message: String): Unit = {
-      val result = ProtoConverter.sourceOriginsFromProto(bundle.withSourceOrigins(records))
+      val result =
+        ProtoConverter.sourceOriginsFromProto(bundle.withSourceOrigins(records))
       assert(result.failed.get.getMessage.contains(message), result.toString)
     }
     reject(List(originA, originA), "duplicate source origin")
     reject(List(originA.copy(sha256 = "A" * 64)), "invalid SHA-256")
-    reject(List(originA.copy(packageName = "not a package")), "invalid source-origin package name")
-    reject(List(originA, proto.SourceOrigin("Proto/Absent", "c" * 64)),
-      "nonmember package Proto/Absent")
+    reject(
+      List(originA.copy(packageName = "not a package")),
+      "invalid source-origin package name"
+    )
+    reject(
+      List(originA, proto.SourceOrigin("Proto/Absent", "c" * 64)),
+      "nonmember package Proto/Absent"
+    )
   }
 
   test("interface proto preserves exported type aliases") {
@@ -737,7 +834,11 @@ bar = 1
         |""".stripMargin
     )
     val iface = Package.interfaceOf(compiled)
-    law(iface, ProtoConverter.interfaceToProto, ProtoConverter.interfaceFromProto)
+    law(
+      iface,
+      ProtoConverter.interfaceToProto,
+      ProtoConverter.interfaceFromProto
+    )
   }
 
   test("compiled package roundtrip preserves local type aliases") {
@@ -774,7 +875,8 @@ bar = 1
         .strictToValidated
         .fold(
           errs => fail(errs.toList.mkString("typecheck failed: ", "\n", "")),
-          _.toMap.getOrElse(parsed.name, fail(s"missing package ${parsed.name}"))
+          _.toMap
+            .getOrElse(parsed.name, fail(s"missing package ${parsed.name}"))
         )
     }
   }
@@ -791,7 +893,7 @@ bar = 1
 
   private def roundTrip(pack: Package.Compiled): Package.Compiled =
     ProtoConverter.packageToProto(pack) match {
-      case Failure(err) => fail(s"failed to encode package: $err")
+      case Failure(err)       => fail(s"failed to encode package: $err")
       case Success(protoPack) =>
         ProtoConverter.packagesFromProto(Nil, protoPack :: Nil) match {
           case Failure(err) =>
@@ -799,7 +901,9 @@ bar = 1
           case Success((_, decoded :: Nil)) =>
             decoded
           case Success((_, other)) =>
-            fail(s"expected one package after roundtrip, got ${other.map(_.name)}")
+            fail(
+              s"expected one package after roundtrip, got ${other.map(_.name)}"
+            )
         }
     }
 
@@ -841,10 +945,14 @@ bar = 1
     val compiled = compilePackage(source)
     val roundTripped = roundTrip(compiled)
 
-    def branchesOf(pack: Package.Compiled): NonEmptyList[TypedExpr.Branch[Region]] = {
-      val selectExpr = pack.lets.collectFirst {
-        case (Identifier.Name("select"), _, te) => te
-      }.getOrElse(fail(s"missing select in ${pack.name}"))
+    def branchesOf(
+        pack: Package.Compiled
+    ): NonEmptyList[TypedExpr.Branch[Region]] = {
+      val selectExpr = pack.lets
+        .collectFirst { case (Identifier.Name("select"), _, te) =>
+          te
+        }
+        .getOrElse(fail(s"missing select in ${pack.name}"))
 
       stripWrappers(selectExpr) match {
         case TypedExpr.AnnotatedLambda(_, body, _) =>
@@ -862,7 +970,10 @@ bar = 1
     val decodedBranches = branchesOf(roundTripped)
 
     assert(originalBranches.exists(b => !b.patternRegion.eqv(Region.empty)))
-    assertEquals(decodedBranches.map(_.patternRegion), originalBranches.map(_.patternRegion))
+    assertEquals(
+      decodedBranches.map(_.patternRegion),
+      originalBranches.map(_.patternRegion)
+    )
   }
 
   test("TypedExpr proto roundtrip preserves MatchGuard branches") {
@@ -901,8 +1012,8 @@ bar = 1
         TypedExpr.Branch.fromGuardNode(
           Pattern.WildCard,
           Some(
-            TypedExpr.MatchGuard(valueExpr, guardPattern, Some(innerGuardExpr))(using
-              Region(6, 7)
+            TypedExpr.MatchGuard(valueExpr, guardPattern, Some(innerGuardExpr))(
+              using Region(6, 7)
             )
           ),
           TypedExpr.Local(even, intType, Region(7, 8))
@@ -934,7 +1045,9 @@ bar = 1
     testFn(expr)
   }
 
-  test("TypedExpr proto decode rejects branches with both guard encodings set") {
+  test(
+    "TypedExpr proto decode rejects branches with both guard encodings set"
+  ) {
     val intType = rankn.Type.IntType
     val value = Identifier.Name("value")
     val expr = TypedExpr.Match(
@@ -949,51 +1062,56 @@ bar = 1
       Region(4, 5)
     )
 
-    val decoded = ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).flatMap {
-      case (ss, idx) =>
-        val decodedExpr = for {
-          rootExprProto <- ss.expressions.inOrder.lift(idx - 1) match {
-            case Some(exprProto) => Success(exprProto)
-            case None =>
-              Failure(new Exception(s"missing root expression at index $idx"))
-          }
-          matchProto <- rootExprProto.value match {
-            case proto.TypedExpr.Value.MatchExpr(m) => Success(m)
-            case other =>
-              Failure(new Exception(s"expected encoded match expr, got $other"))
-          }
-          mutatedRoot = rootExprProto.copy(
-            value = proto.TypedExpr.Value.MatchExpr(
-              matchProto.copy(
-                branches = matchProto.branches.updated(
-                  0,
-                  matchProto.branches.head.copy(
-                    guardExpr = 1,
-                    matchGuard = Some(proto.MatchGuard())
+    val decoded =
+      ProtoConverter.runTab(ProtoConverter.typedExprToProto(expr)).flatMap {
+        case (ss, idx) =>
+          val decodedExpr = for {
+            rootExprProto <- ss.expressions.inOrder.lift(idx - 1) match {
+              case Some(exprProto) => Success(exprProto)
+              case None            =>
+                Failure(new Exception(s"missing root expression at index $idx"))
+            }
+            matchProto <- rootExprProto.value match {
+              case proto.TypedExpr.Value.MatchExpr(m) => Success(m)
+              case other                              =>
+                Failure(
+                  new Exception(s"expected encoded match expr, got $other")
+                )
+            }
+            mutatedRoot = rootExprProto.copy(
+              value = proto.TypedExpr.Value.MatchExpr(
+                matchProto.copy(
+                  branches = matchProto.branches.updated(
+                    0,
+                    matchProto.branches.head.copy(
+                      guardExpr = 1,
+                      matchGuard = Some(proto.MatchGuard())
+                    )
                   )
                 )
               )
             )
-          )
-          mutatedExprs = ss.expressions.inOrder.updated(idx - 1, mutatedRoot)
-          ds = ProtoConverter.DecodeState.init(ss.strings.inOrder)
-          res <- {
-            for {
-              tps <- ProtoConverter.buildTypes(ss.types.inOrder)
-              pats = ProtoConverter.buildPatterns(ss.patterns.inOrder)
-              patTab <- pats.local[ProtoConverter.DecodeState](_.withTypes(tps))
-              res <- ProtoConverter
-                .buildExprs(mutatedExprs)
-                .map(_(idx - 1))
-                .local[ProtoConverter.DecodeState](
-                  _.withTypes(tps).withPatterns(patTab)
+            mutatedExprs = ss.expressions.inOrder.updated(idx - 1, mutatedRoot)
+            ds = ProtoConverter.DecodeState.init(ss.strings.inOrder)
+            res <- {
+              for {
+                tps <- ProtoConverter.buildTypes(ss.types.inOrder)
+                pats = ProtoConverter.buildPatterns(ss.patterns.inOrder)
+                patTab <- pats.local[ProtoConverter.DecodeState](
+                  _.withTypes(tps)
                 )
-            } yield res
-          }.run(ds)
-        } yield res
+                res <- ProtoConverter
+                  .buildExprs(mutatedExprs)
+                  .map(_(idx - 1))
+                  .local[ProtoConverter.DecodeState](
+                    _.withTypes(tps).withPatterns(patTab)
+                  )
+              } yield res
+            }.run(ds)
+          } yield res
 
-        decodedExpr
-    }
+          decodedExpr
+      }
 
     decoded match {
       case Failure(err) =>
@@ -1083,8 +1201,9 @@ main = dep_value
       )
     }
     val compiled = result match {
-      case Ior.Left(errors) => fail(errors.toList.mkString("typecheck failed: ", ", ", ""))
-      case Ior.Right(packages) => packages
+      case Ior.Left(errors) =>
+        fail(errors.toList.mkString("typecheck failed: ", ", ", ""))
+      case Ior.Right(packages)   => packages
       case Ior.Both(_, packages) => packages
     }
     compiled.toMap(parsed.name)
@@ -1107,38 +1226,57 @@ main = dep_value
         )
       }
     )(using PackageBindings.bindingKeyOrdering)
-    val index = PackageBindings.indexFromPackages(publicPackages, identities = Nil)
-    val identitiesOrdering = Ordering.Tuple2(using LibraryName.orderingName, Version.versionOrdering)
+    val index =
+      PackageBindings.indexFromPackages(publicPackages, identities = Nil)
+    val identitiesOrdering =
+      Ordering.Tuple2(using LibraryName.orderingName, Version.versionOrdering)
     val scopeMap = PackageBindings.ScopeMap(
       members = SortedSet.from(memberNames),
       dependencies = Nil,
-      imports = SortedMap.empty[LibraryIdentity, PackageBindings.ImportedScope[String]](
-        using identitiesOrdering
-      ),
+      imports =
+        SortedMap.empty[LibraryIdentity, PackageBindings.ImportedScope[String]](
+          using identitiesOrdering
+        ),
       publicIndex = index,
       directInterfaces = SortedSet.empty[String],
-      bindings = SortedMap.empty[BindingKey, PackageBindings.BindingRequest[String]](
-        using PackageBindings.bindingKeyOrdering
-      )
+      bindings =
+        SortedMap.empty[BindingKey, PackageBindings.BindingRequest[String]](
+          using PackageBindings.bindingKeyOrdering
+        )
     )
-    PackageBindings.CheckedScopeMap(scopeMap, index, checkedBindings, localExposures = Map.empty)
+    PackageBindings.CheckedScopeMap(
+      scopeMap,
+      index,
+      checkedBindings,
+      localExposures = Map.empty
+    )
   }
 
-  test("scoped bundle decoding keeps incompatible same-named providers per member") {
+  test(
+    "scoped bundle decoding keeps incompatible same-named providers per member"
+  ) {
     import PackageBindings.{BindingKey, PackageOwner, Scope}
 
-    val libraryOne = LibraryName("shared") -> Version.parser.parseAll("1.0.0").toOption.get
-    val libraryTwo = LibraryName("shared") -> Version.parser.parseAll("2.0.0").toOption.get
-    val ownerOne = PackageOwner(Scope.Library(libraryOne), PackageName.parts("Shared/Api"))
-    val ownerTwo = PackageOwner(Scope.Library(libraryTwo), PackageName.parts("Shared/Api"))
-    val apiOne = Package.interfaceOf(compilePackageWithInterfaces(
-      "package Shared/Api\nexport pick\ndef pick(value: Int) -> Int: value\n",
-      Nil
-    ))
-    val apiTwo = Package.interfaceOf(compilePackageWithInterfaces(
-      "package Shared/Api\nexport pick\ndef pick(value: Bool) -> Bool: value\n",
-      Nil
-    ))
+    val libraryOne =
+      LibraryName("shared") -> Version.parser.parseAll("1.0.0").toOption.get
+    val libraryTwo =
+      LibraryName("shared") -> Version.parser.parseAll("2.0.0").toOption.get
+    val ownerOne =
+      PackageOwner(Scope.Library(libraryOne), PackageName.parts("Shared/Api"))
+    val ownerTwo =
+      PackageOwner(Scope.Library(libraryTwo), PackageName.parts("Shared/Api"))
+    val apiOne = Package.interfaceOf(
+      compilePackageWithInterfaces(
+        "package Shared/Api\nexport pick\ndef pick(value: Int) -> Int: value\n",
+        Nil
+      )
+    )
+    val apiTwo = Package.interfaceOf(
+      compilePackageWithInterfaces(
+        "package Shared/Api\nexport pick\ndef pick(value: Bool) -> Bool: value\n",
+        Nil
+      )
+    )
     val oneName = PackageName.parts("Decoder/One")
     val twoName = PackageName.parts("Decoder/Two")
     val apiName = PackageName.parts("Shared/Api")
@@ -1150,13 +1288,21 @@ main = dep_value
       "package Decoder/Two\nfrom Shared/Api import pick\nexport main\nmain = pick(True)\n",
       List(apiTwo)
     )
-    def makeMemberRequirements(member: PackageName, owner: PackageOwner, iface: Package.Interface) = {
+    def makeMemberRequirements(
+        member: PackageName,
+        owner: PackageOwner,
+        iface: Package.Interface
+    ) = {
       val digest = PackageSignatures.interfaceDigest(iface).get
       PackageSignatures.MemberRequirements(
         member,
-        List(PackageSignatures.RequirementBinding(
-          Scope.Member(member), apiName, owner.scope
-        )),
+        List(
+          PackageSignatures.RequirementBinding(
+            Scope.Member(member),
+            apiName,
+            owner.scope
+          )
+        ),
         List(digest)
       )
     }
@@ -1164,100 +1310,193 @@ main = dep_value
       makeMemberRequirements(oneName, ownerOne, apiOne),
       makeMemberRequirements(twoName, ownerTwo, apiTwo)
     )
-    val buildRequirements = PackageSignatures.scopedRequirementsToProto(memberRequirements).get
+    val buildRequirements =
+      PackageSignatures.scopedRequirementsToProto(memberRequirements).get
     val bundle = proto.Packages(
-      packages = List(ProtoConverter.packageToProto(one).get, ProtoConverter.packageToProto(two).get),
+      packages = List(
+        ProtoConverter.packageToProto(one).get,
+        ProtoConverter.packageToProto(two).get
+      ),
       buildRequirements = Some(buildRequirements)
     )
-    val checked = checkedScopedBindings(memberRequirements, List(
-      PackageBindings.PublicPackage(libraryOne, apiName, SortedMap.empty),
-      PackageBindings.PublicPackage(libraryTwo, apiName, SortedMap.empty)
-    ))
+    val checked = checkedScopedBindings(
+      memberRequirements,
+      List(
+        PackageBindings.PublicPackage(libraryOne, apiName, SortedMap.empty),
+        PackageBindings.PublicPackage(libraryTwo, apiName, SortedMap.empty)
+      )
+    )
     val supplied = Map(ownerOne -> apiOne, ownerTwo -> apiTwo)
 
     def checkError(wire: proto.Packages, expected: String): Unit = {
-      val error = ProtoConverter.packagesFromProtoScoped(wire, checked, supplied).failed.get.getMessage
+      val error = ProtoConverter
+        .packagesFromProtoScoped(wire, checked, supplied)
+        .failed
+        .get
+        .getMessage
       assert(error.contains(expected), error)
     }
     checkError(bundle.clearBuildRequirements, "requires build requirements")
-    checkError(bundle.withBuildRequirements(proto.BuildRequirements()), "requires scoped build requirements")
-    checkError(bundle.withPackages(bundle.packages.tail), "member requirements do not match packages")
-    checkError(bundle.addPackages(bundle.packages.head), "duplicate package member")
-    checkError(bundle.withPackages(bundle.packages.head.copy(packageName = 0) :: bundle.packages.tail.toList),
-      "invalid package name")
+    checkError(
+      bundle.withBuildRequirements(proto.BuildRequirements()),
+      "requires scoped build requirements"
+    )
+    checkError(
+      bundle.withPackages(bundle.packages.tail),
+      "member requirements do not match packages"
+    )
+    checkError(
+      bundle.addPackages(bundle.packages.head),
+      "duplicate package member"
+    )
+    checkError(
+      bundle.withPackages(
+        bundle.packages.head
+          .copy(packageName = 0) :: bundle.packages.tail.toList
+      ),
+      "invalid package name"
+    )
     val wireOne = bundle.packages.head
-    checkError(bundle.withPackages(wireOne.withImports(List(proto.Imports(packageName = 0))) ::
-      bundle.packages.tail.toList), "invalid import package name")
+    checkError(
+      bundle.withPackages(
+        wireOne.withImports(List(proto.Imports(packageName = 0))) ::
+          bundle.packages.tail.toList
+      ),
+      "invalid import package name"
+    )
     val firstKey = BindingKey(Scope.Member(oneName), apiName)
-    val absent = ProtoConverter.packagesFromProtoScoped(bundle,
-      checked.copy(bindings = checked.bindings - firstKey), supplied)
+    val absent = ProtoConverter.packagesFromProtoScoped(
+      bundle,
+      checked.copy(bindings = checked.bindings - firstKey),
+      supplied
+    )
     assert(absent.failed.get.getMessage.contains("missing checked context"))
     val wrongPackage = supplied.updated(ownerOne, apiOne.copy(name = oneName))
-    assert(ProtoConverter.packagesFromProtoScoped(bundle, checked, wrongPackage)
-      .failed.get.getMessage.contains("contains Decoder/One"))
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(bundle, checked, wrongPackage)
+        .failed
+        .get
+        .getMessage
+        .contains("contains Decoder/One")
+    )
 
-    val decoded = ProtoConverter.packagesFromProtoScoped(bundle, checked, supplied).get
+    val decoded =
+      ProtoConverter.packagesFromProtoScoped(bundle, checked, supplied).get
     assertEquals(decoded.map(_.pack.name), List(oneName, twoName))
     assert(decoded.forall(_.context.size == 1))
     val missingContext = ProtoConverter.packagesFromProtoScoped(
-      bundle, checked, Map(ownerOne -> apiOne)
+      bundle,
+      checked,
+      Map(ownerOne -> apiOne)
     )
-    assert(missingContext.failed.get.getMessage.contains("missing interface context"))
+    assert(
+      missingContext.failed.get.getMessage.contains("missing interface context")
+    )
     def importedPick(member: PackageName): Type =
-      decoded.find(_.pack.name == member).get.pack.imports
-        .find(_.pack.name == apiName).get.pack.exports
-        .find(_.name == Name("pick")).get.tag match {
-          case Referant.Value(tpe) => tpe
-          case other => fail(s"expected pick value type, found $other")
-        }
-    assertEquals(importedPick(oneName), apiOne.exports.find(_.name == Name("pick")).get.tag match {
-      case Referant.Value(tpe) => tpe
-      case other => fail(s"expected provider value type, found $other")
-    })
-    assertEquals(importedPick(twoName), apiTwo.exports.find(_.name == Name("pick")).get.tag match {
-      case Referant.Value(tpe) => tpe
-      case other => fail(s"expected provider value type, found $other")
-    })
+      decoded
+        .find(_.pack.name == member)
+        .get
+        .pack
+        .imports
+        .find(_.pack.name == apiName)
+        .get
+        .pack
+        .exports
+        .find(_.name == Name("pick"))
+        .get
+        .tag match {
+        case Referant.Value(tpe) => tpe
+        case other => fail(s"expected pick value type, found $other")
+      }
+    assertEquals(
+      importedPick(oneName),
+      apiOne.exports.find(_.name == Name("pick")).get.tag match {
+        case Referant.Value(tpe) => tpe
+        case other => fail(s"expected provider value type, found $other")
+      }
+    )
+    assertEquals(
+      importedPick(twoName),
+      apiTwo.exports.find(_.name == Name("pick")).get.tag match {
+        case Referant.Value(tpe) => tpe
+        case other => fail(s"expected provider value type, found $other")
+      }
+    )
 
     val firstBinding = BindingKey(Scope.Member(oneName), apiName)
-    val switched = checked.copy(bindings = checked.bindings.updated(
-      firstBinding,
-      checked.bindings(firstBinding).copy(owner = ownerTwo)
-    ))
+    val switched = checked.copy(bindings =
+      checked.bindings.updated(
+        firstBinding,
+        checked.bindings(firstBinding).copy(owner = ownerTwo)
+      )
+    )
     val equalSignatureContexts = supplied.updated(ownerTwo, apiOne)
-    val rebound = ProtoConverter.packagesFromProtoScoped(bundle, switched, equalSignatureContexts)
+    val rebound = ProtoConverter.packagesFromProtoScoped(
+      bundle,
+      switched,
+      equalSignatureContexts
+    )
     assert(rebound.failed.get.getMessage.contains("provider changed"))
 
-    val stale = PackageSignatures.scopedRequirementsToProto(memberRequirements.map { record =>
-      if (record.member == oneName)
-        record.copy(interfaces = record.interfaces.map(_.copy(blake3 = "0" * 64)))
-      else record
-    }).get
-    assert(ProtoConverter.packagesFromProtoScoped(
-      bundle.copy(buildRequirements = Some(stale)), checked, supplied
-    ).failed.get.getMessage.contains("stale public interface"))
+    val stale = PackageSignatures
+      .scopedRequirementsToProto(memberRequirements.map { record =>
+        if (record.member == oneName)
+          record
+            .copy(interfaces = record.interfaces.map(_.copy(blake3 = "0" * 64)))
+        else record
+      })
+      .get
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(
+          bundle.copy(buildRequirements = Some(stale)),
+          checked,
+          supplied
+        )
+        .failed
+        .get
+        .getMessage
+        .contains("stale public interface")
+    )
 
-    val missingRecord = buildRequirements.copy(members = buildRequirements.members.filterNot(
-      record => buildRequirements.strings(record.memberName - 1) == twoName.asString
-    ))
-    assert(ProtoConverter.packagesFromProtoScoped(
-      bundle.copy(buildRequirements = Some(missingRecord)), checked, supplied
-    ).failed.get.getMessage.contains("members do not match"))
+    val missingRecord = buildRequirements.copy(members =
+      buildRequirements.members.filterNot(record =>
+        buildRequirements.strings(record.memberName - 1) == twoName.asString
+      )
+    )
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(
+          bundle.copy(buildRequirements = Some(missingRecord)),
+          checked,
+          supplied
+        )
+        .failed
+        .get
+        .getMessage
+        .contains("members do not match")
+    )
   }
 
-  test("scoped decoding keeps source owners and rejects omitted exposure contexts") {
+  test(
+    "scoped decoding keeps source owners and rejects omitted exposure contexts"
+  ) {
     import PackageBindings.{BindingKey, PackageOwner, Scope}
-
 
     val providerName = PackageName.parts("Source/Provider")
     val clientName = PackageName.parts("Source/Client")
     val provider = compilePackageWithInterfaces(
-      "package Source/Provider\nexport value\nvalue = 1\n", Nil
+      "package Source/Provider\nexport value\nvalue = 1\n",
+      Nil
     )
     val providerIface = Package.interfaceOf(provider)
-    val otherProviderIface = Package.interfaceOf(compilePackageWithInterfaces(
-      "package Source/Provider\nexport value\nvalue = True\n", Nil
-    ))
+    val otherProviderIface = Package.interfaceOf(
+      compilePackageWithInterfaces(
+        "package Source/Provider\nexport value\nvalue = True\n",
+        Nil
+      )
+    )
     val client = compilePackageWithInterfaces(
       "package Source/Client\nfrom Source/Provider import value\nexport main\nmain = value\n",
       List(providerIface)
@@ -1267,75 +1506,162 @@ main = dep_value
       PackageSignatures.MemberRequirements(providerName, Nil, Nil),
       PackageSignatures.MemberRequirements(
         clientName,
-        List(PackageSignatures.RequirementBinding(
-          Scope.Member(clientName), providerName, sourceOwner.scope
-        )),
+        List(
+          PackageSignatures.RequirementBinding(
+            Scope.Member(clientName),
+            providerName,
+            sourceOwner.scope
+          )
+        ),
         Nil
       )
     )
-    val sourceChecked = checkedScopedBindings(sourceRequirements, publicPackages = Nil)
-    val libraryIdentity = LibraryName("private") -> Version.parser.parseAll("1.0.0").toOption.get
-    val lookalikeOwner = PackageOwner(Scope.Library(libraryIdentity), providerName)
+    val sourceChecked =
+      checkedScopedBindings(sourceRequirements, publicPackages = Nil)
+    val libraryIdentity =
+      LibraryName("private") -> Version.parser.parseAll("1.0.0").toOption.get
+    val lookalikeOwner =
+      PackageOwner(Scope.Library(libraryIdentity), providerName)
     val sourceBundle = proto.Packages(
-      packages = List(ProtoConverter.packageToProto(client).get, ProtoConverter.packageToProto(provider).get),
-      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(sourceRequirements).get)
+      packages = List(
+        ProtoConverter.packageToProto(client).get,
+        ProtoConverter.packageToProto(provider).get
+      ),
+      buildRequirements = Some(
+        PackageSignatures.scopedRequirementsToProto(sourceRequirements).get
+      )
     )
     def modified(records: List[PackageSignatures.MemberRequirements]) =
-      sourceBundle.withBuildRequirements(PackageSignatures.scopedRequirementsToProto(records).get)
+      sourceBundle.withBuildRequirements(
+        PackageSignatures.scopedRequirementsToProto(records).get
+      )
     val missingImport = sourceRequirements.map(_.copy(bindings = Nil))
     val missingBundle = modified(missingImport)
-    assert(ProtoConverter.validateStandalonePackageBundles(List(missingBundle))
-      .failed.get.getMessage.contains("missing scoped import binding"))
-    assert(ProtoConverter.packagesFromProtoScoped(missingBundle,
-      checkedScopedBindings(missingImport, Nil), Map.empty).failed.get.getMessage.contains("missing member bindings"))
-    val backEdge = PackageSignatures.RequirementBinding(Scope.Member(providerName), clientName, Scope.Member(clientName))
+    assert(
+      ProtoConverter
+        .validateStandalonePackageBundles(List(missingBundle))
+        .failed
+        .get
+        .getMessage
+        .contains("missing scoped import binding")
+    )
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(
+          missingBundle,
+          checkedScopedBindings(missingImport, Nil),
+          Map.empty
+        )
+        .failed
+        .get
+        .getMessage
+        .contains("missing member bindings")
+    )
+    val backEdge = PackageSignatures.RequirementBinding(
+      Scope.Member(providerName),
+      clientName,
+      Scope.Member(clientName)
+    )
     val cycle = sourceRequirements.map { r =>
       if (r.member == providerName) r.copy(bindings = List(backEdge)) else r
     }
-    assert(ProtoConverter.packagesFromProtoScoped(modified(cycle), checkedScopedBindings(cycle, Nil), Map.empty)
-      .failed.get.getMessage.contains("circular source bindings"))
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(
+          modified(cycle),
+          checkedScopedBindings(cycle, Nil),
+          Map.empty
+        )
+        .failed
+        .get
+        .getMessage
+        .contains("circular source bindings")
+    )
     val predefBinding = PackageSignatures.RequirementBinding(
-      Scope.Member(providerName), PackageName.PredefName, Scope.Predef)
+      Scope.Member(providerName),
+      PackageName.PredefName,
+      Scope.Predef
+    )
     val withPredef = sourceRequirements.map { r =>
-      if (r.member == providerName) r.copy(bindings = List(predefBinding)) else r
+      if (r.member == providerName) r.copy(bindings = List(predefBinding))
+      else r
     }
-    assert(ProtoConverter.packagesFromProtoScoped(modified(withPredef),
-      checkedScopedBindings(withPredef, Nil), Map.empty).isSuccess)
-    val sourceDecoded = ProtoConverter.packagesFromProtoScoped(
-      sourceBundle,
-      sourceChecked,
-      Map(lookalikeOwner -> otherProviderIface)
-    ).get
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(
+          modified(withPredef),
+          checkedScopedBindings(withPredef, Nil),
+          Map.empty
+        )
+        .isSuccess
+    )
+    val sourceDecoded = ProtoConverter
+      .packagesFromProtoScoped(
+        sourceBundle,
+        sourceChecked,
+        Map(lookalikeOwner -> otherProviderIface)
+      )
+      .get
     val decodedClient = sourceDecoded.find(_.pack.name == clientName).get.pack
-    val decodedSourceValue = decodedClient.imports.find(_.pack.name == providerName).get.pack.exports
-      .find(_.name == Name("value")).get.tag match {
-        case Referant.Value(tpe) => tpe
-        case other => fail(s"expected source value type, found $other")
-      }
-    val expectedSourceValue = providerIface.exports.find(_.name == Name("value")).get.tag match {
+    val decodedSourceValue = decodedClient.imports
+      .find(_.pack.name == providerName)
+      .get
+      .pack
+      .exports
+      .find(_.name == Name("value"))
+      .get
+      .tag match {
       case Referant.Value(tpe) => tpe
-      case other => fail(s"expected provider value type, found $other")
+      case other => fail(s"expected source value type, found $other")
     }
+    val expectedSourceValue =
+      providerIface.exports.find(_.name == Name("value")).get.tag match {
+        case Referant.Value(tpe) => tpe
+        case other => fail(s"expected provider value type, found $other")
+      }
     assertEquals(decodedSourceValue, expectedSourceValue)
     val clientSourceKey = BindingKey(Scope.Member(clientName), providerName)
-    val switchedSourceOwner = sourceChecked.copy(bindings = sourceChecked.bindings.updated(
-      clientSourceKey,
-      sourceChecked.bindings(clientSourceKey).copy(owner = lookalikeOwner)
-    ))
-    assert(ProtoConverter.packagesFromProtoScoped(sourceBundle, switchedSourceOwner,
-      Map(lookalikeOwner -> otherProviderIface)).failed.get.getMessage.contains("provider changed"))
+    val switchedSourceOwner = sourceChecked.copy(bindings =
+      sourceChecked.bindings.updated(
+        clientSourceKey,
+        sourceChecked.bindings(clientSourceKey).copy(owner = lookalikeOwner)
+      )
+    )
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(
+          sourceBundle,
+          switchedSourceOwner,
+          Map(lookalikeOwner -> otherProviderIface)
+        )
+        .failed
+        .get
+        .getMessage
+        .contains("provider changed")
+    )
 
     val leafName = PackageName.parts("Exposure/Leaf")
     val facadeName = PackageName.parts("Exposure/Facade")
     val exposureClientName = PackageName.parts("Exposure/Client")
     val payload = TypeName(Constructor("Payload"))
     val leafAlias = TypeAlias(leafName, payload, Nil, Type.IntType)
-    val leafIface: Package.Interface = Package(leafName, Nil, List(
-      ExportedName.TypeName(payload.ident, Referant.TypeAliasT(leafAlias))
-    ), ())
-    val facadeIface: Package.Interface = Package(facadeName, Nil, List(
-      ExportedName.Binding(Name("value"), Referant.Value(Type.const(leafName, payload)))
-    ), ())
+    val leafIface: Package.Interface = Package(
+      leafName,
+      Nil,
+      List(
+        ExportedName.TypeName(payload.ident, Referant.TypeAliasT(leafAlias))
+      ),
+      ()
+    )
+    val facadeIface: Package.Interface = Package(
+      facadeName,
+      Nil,
+      List(
+        ExportedName
+          .Binding(Name("value"), Referant.Value(Type.const(leafName, payload)))
+      ),
+      ()
+    )
     assertEquals(facadeIface.exposedDepPackages, List(leafName))
     val exposureClient = compilePackageWithInterfaces(
       "package Exposure/Client\nfrom Exposure/Facade import value\nexport main\nmain = value\n",
@@ -1346,40 +1672,76 @@ main = dep_value
     val fullRequirements = PackageSignatures.MemberRequirements(
       exposureClientName,
       List(
-        PackageSignatures.RequirementBinding(Scope.Member(exposureClientName), facadeName, facadeOwner.scope),
-        PackageSignatures.RequirementBinding(Scope.Library(libraryIdentity), leafName, leafOwner.scope)
+        PackageSignatures.RequirementBinding(
+          Scope.Member(exposureClientName),
+          facadeName,
+          facadeOwner.scope
+        ),
+        PackageSignatures.RequirementBinding(
+          Scope.Library(libraryIdentity),
+          leafName,
+          leafOwner.scope
+        )
       ),
       List(
         PackageSignatures.interfaceDigest(facadeIface).get,
         PackageSignatures.interfaceDigest(leafIface).get
       )
     )
-    val exposureChecked = checkedScopedBindings(List(fullRequirements), List(
-      PackageBindings.PublicPackage(libraryIdentity, facadeName, SortedMap(
-        leafName -> PackageBindings.PublicProvider.Library(libraryIdentity, List(libraryIdentity))
-      )),
-      PackageBindings.PublicPackage(libraryIdentity, leafName, SortedMap.empty)
-    ))
-    val exposureProviders = Map(facadeOwner -> facadeIface, leafOwner -> leafIface)
+    val exposureChecked = checkedScopedBindings(
+      List(fullRequirements),
+      List(
+        PackageBindings.PublicPackage(
+          libraryIdentity,
+          facadeName,
+          SortedMap(
+            leafName -> PackageBindings.PublicProvider
+              .Library(libraryIdentity, List(libraryIdentity))
+          )
+        ),
+        PackageBindings.PublicPackage(
+          libraryIdentity,
+          leafName,
+          SortedMap.empty
+        )
+      )
+    )
+    val exposureProviders =
+      Map(facadeOwner -> facadeIface, leafOwner -> leafIface)
     val exposureBundle = proto.Packages(
       List(ProtoConverter.packageToProto(exposureClient).get),
-      Some(PackageSignatures.scopedRequirementsToProto(List(fullRequirements)).get)
+      Some(
+        PackageSignatures.scopedRequirementsToProto(List(fullRequirements)).get
+      )
     )
     val decodedExposure = ProtoConverter.packagesFromProtoScoped(
-      exposureBundle, exposureChecked, exposureProviders
+      exposureBundle,
+      exposureChecked,
+      exposureProviders
     )
-    assert(decodedExposure.isSuccess, decodedExposure.failed.toOption.map(_.getMessage).getOrElse(""))
+    assert(
+      decodedExposure.isSuccess,
+      decodedExposure.failed.toOption.map(_.getMessage).getOrElse("")
+    )
 
     val omittedLeaf = fullRequirements.copy(
       bindings = fullRequirements.bindings.filterNot(_.packageName == leafName),
-      interfaces = fullRequirements.interfaces.filterNot(_.packageName == leafName)
+      interfaces =
+        fullRequirements.interfaces.filterNot(_.packageName == leafName)
     )
     val omittedBundle = exposureBundle.copy(
-      buildRequirements = Some(PackageSignatures.scopedRequirementsToProto(List(omittedLeaf)).get)
+      buildRequirements =
+        Some(PackageSignatures.scopedRequirementsToProto(List(omittedLeaf)).get)
     )
-    assert(ProtoConverter.packagesFromProtoScoped(
-      omittedBundle, exposureChecked, exposureProviders
-    ).isFailure)
+    assert(
+      ProtoConverter
+        .packagesFromProtoScoped(
+          omittedBundle,
+          exposureChecked,
+          exposureProviders
+        )
+        .isFailure
+    )
   }
 
   private def interfaceWithConstructorDefault(
@@ -1453,7 +1815,8 @@ main = dep_value
   }
 
   test("interface proto decodes missing constructor default field as None") {
-    val iface = interfaceWithConstructorDefault(Some(Identifier.Name("default")))
+    val iface =
+      interfaceWithConstructorDefault(Some(Identifier.Name("default")))
     val protoIface = ProtoConverter.interfaceToProto(iface) match {
       case Success(p)   => p
       case Failure(err) => fail(s"failed to encode interface: $err")
@@ -1494,7 +1857,10 @@ main = dep_value
 
     val encodedDefaultTypeIdx =
       protoIface.definedTypes.head.constructors.head.params.head.defaultTypeOf
-    assert(encodedDefaultTypeIdx > 0, s"expected non-zero proto default type index")
+    assert(
+      encodedDefaultTypeIdx > 0,
+      s"expected non-zero proto default type index"
+    )
 
     val decoded = ProtoConverter.interfaceFromProto(protoIface) match {
       case Success(i)   => i
@@ -1503,7 +1869,9 @@ main = dep_value
     assertEquals(firstConstructorDefaultType(decoded), expectedType)
   }
 
-  test("interface proto decodes missing constructor default type field as None") {
+  test(
+    "interface proto decodes missing constructor default type field as None"
+  ) {
     val iface = interfaceWithConstructorDefault(
       Some(Identifier.Name("default")),
       Some(Type.IntType)

@@ -21,7 +21,9 @@ class PredefImplTest extends munit.FunSuite {
         s"$clue: got $got, expected $expected"
       )
 
-  test("powFloat64 follows C99 Annex F.9.4.4, as the Python and C backends do") {
+  test(
+    "powFloat64 follows C99 Annex F.9.4.4, as the Python and C backends do"
+  ) {
     val cases: List[(Double, Double, Double)] = List(
       // pow(+1, y) is 1 for every y, NaN included: java.lang.Math.pow gives
       // NaN for a NaN or infinite y
