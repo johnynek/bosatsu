@@ -13,7 +13,8 @@ touch_paths:
   - core/src/main/scala/dev/bosatsu/library/ApiDiff.scala
   - core/src/main/scala/dev/bosatsu/ValueToJson.scala
   - proto/src/main/protobuf/bosatsu/TypedAst.proto
-depends_on: []
+depends_on:
+  - 2628
 estimated_size: L
 generated_at: 2026-12-12T03:44:19Z
 ---
@@ -24,7 +25,8 @@ _Issue: #2626 (https://github.com/johnynek/bosatsu/issues/2626)_
 
 Status: proposed. The work is staged in four gates, each reviewed and
 landed on its own (see "Implementation Gates"). This document is the
-design for all four.
+design for all four. It is blocked by #2628, a bug in the current
+recursion check that is fixed on its own first.
 
 ## Goal
 Let users write ordinary Bosatsu functions that the compiler is guaranteed to
@@ -120,9 +122,8 @@ That second test is the problem:
    or `step` was never usable. A caller that passes `0` gets `acc` back and
    no sign that anything was wrong.
 
-The test also cannot be moved out of the loop. Testing once and then
-looping in a local def is rejected, whether the local def is inside the
-tested branch, as here, or before the test:
+Testing once and then looping in a local def would remove the first
+problem. Today it is rejected:
 
 ```bosatsu
 def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
@@ -148,13 +149,29 @@ model:
 (define-fun step_1 () Int 0)
 ```
 
-The fact `step > 0` is true where `go` is written, but the check only
-collects facts inside the def that recurs.
+That rejection is a bug in the current checker, tracked as #2628, and it
+is separate from this design. `step > 0` is true where `go` is written and
+`step` never changes, but the check uses only the facts it collects inside
+the branches of the `recur` or `loop` match. This design is blocked by
+#2628: its own version of the example, below, has the same shape, a fact
+established once and then a local loop.
 
-These were run against the current checker (commit `0b6e8897c`): the
-first version is accepted, it is rejected when the `step > 0` test is
-removed, and both placements of the local def are rejected with the
-message above.
+With #2628 fixed, this version is accepted, and two problems are left
+that no change to the check removes:
+
+1. There is still a branch for a bad step, and a caller that passes `0`
+   gets `init` back and no sign that anything was wrong.
+2. The requirement is not in the signature. A caller that already knows
+   its step is positive has no way to say so, so the test runs on every
+   call. Writing `go` before the test and calling it inside the tested
+   branch does not help, and is rightly rejected: the fact is known at the
+   call, not where `go` is written, and nothing says `go` requires it.
+
+These were run against the current checker. On commit `0b6e8897c`, the
+first version is accepted, and it is rejected when the `step > 0` test is
+removed. On `3513f6dea`, the local def is rejected with the message above
+both inside the tested branch and before the test (#2628 has those runs).
+The checker's source is the same in the two commits.
 
 With this design:
 
@@ -181,8 +198,8 @@ def fold_down_by(top: Int, by: Positive, init: a, fn: (Int, a) -> a) -> a:
 
 1. The loop has one test, the one the algorithm needs. `i - step < i`
    follows from `step > 0`, which the match on `by` supplies (stage 5) and
-   which is in force inside `go` because `go` is written after it
-   (stage 4).
+   which is in force inside `go` because `go` is written after it (the
+   rule #2628 adds to the current checker, and stage 4 keeps).
 2. There is no branch for a bad step, and no silent result for one.
 3. The requirement is in the signature, where a caller and the generated
    documentation can see it.
@@ -235,7 +252,9 @@ that shows the counterexample `step = 0`.
 1. `TypedExprRecursionCheck` lowers typed expressions of type `Int`, `Bool`
    and `Comparison` to `SmtExpr` terms to prove the two `Int` recursion
    obligations (`next >= 0` and `next < current`) under the path condition
-   collected from `match` branches and guards.
+   collected from `match` branches and guards. Only facts inside the
+   branches of the `recur` or `loop` match are collected, which is a bug
+   (#2628).
 2. A fixed table of twelve Predef functions lowers (`lowerablePredefOps`):
    `add`, `sub`, `mul`, `div`, `mod_Int`, `cmp_Int`, `eq_Int`, `and`, `or`,
    `not`, `xor`, `implies`. The first seven are `external def`s in
@@ -1574,11 +1593,15 @@ a def, what is known there. Today that lives inside the recursion check and
 runs only for defs that recur on an `Int`.
 
 Extract it into a pass that yields, at a program point, the facts in force.
-The recursion check becomes one client. Every program accepted today gets
-the same verdict. One thing is new and accepts more: facts reach local
-defs (rule 3 below). Today the check collects facts only inside the def
-that recurs, so a test made once outside a local loop does not count (see
-"Example: a Loop With a Step").
+The recursion check becomes one client, and every program gets the same
+verdict as before the extraction.
+
+This stage is blocked by #2628. Today the check uses only the facts it
+collects inside the branches of a recur match, so a test made once outside
+a local loop does not count (see "Example: a Loop With a Step"). That is
+fixed in the current checker first, as its own change with its own tests.
+The extraction then moves rules that already hold, rule 3 below among
+them, and does not change what is accepted.
 
 ### Where the Pass Runs
 1. It covers every typed expression that can evaluate a constructor, not
@@ -2242,6 +2265,13 @@ the next begins.
 | 2 | Interfaces (the protobuf half of 1.5, and stage 2) | Public closure, validation on decode, round trips, digests and limits are settled and tested. Cross-package runtime inlining and further built-ins are not in this gate. |
 | 3 | Data sorts and path facts (stages 3 and 4) | `Match` lowering agrees with the evaluator. The runtime keeps the `Nat` domain. The extracted pass gives the same verdicts as the code it replaces, and only then is filtering enabled. A small set of representative queries is fixed, and for it the number of queries, encoder nodes, solver steps and unknown results are recorded as the baseline for gate 4. |
 | 4 | `where` (stage 5) | The validity rule, guarded facts, predicates over some fields and their stored record, the rule for foreign calls, and the fail-closed tests for artifacts and decoders. The previous compiler is shown to reject an interface with a refined constructor. The first end-to-end case is a guarded construction in one package and a match in a second; then the same type through a false construction, a stale artifact, and a nested decoder input. |
+
+Two fixes to existing code are tracked on their own and come first:
+
+| Issue | What it fixes | Blocks |
+|---|---|---|
+| #2628 | The recursion check ignores facts established outside the recur match, so they do not reach a local def | Gate 3, whose extracted pass must give the same verdicts as the code it replaces, and the loop example in "Why: What This Is For" |
+| #2625 | The JSON decoder accepts negative integers for `Nat`-family types | Gate 3's exit, where the runtime keeps the `Nat` domain |
 
 ## Decided
 1. The marker is `@logic`. It guarantees that the body translates to the
