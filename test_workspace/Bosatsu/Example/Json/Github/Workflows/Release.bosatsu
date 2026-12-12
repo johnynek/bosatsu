@@ -20,7 +20,7 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
   needs_prepare,
   Step,
   permission_write,
-  runner_macos_14,
+  runner_macos_15,
   runner_ubuntu_latest,
   sbt_cache_fetch_step,
   setup_sbt_title_step,
@@ -32,11 +32,20 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
 
 struct WorkflowOnPush(tags: List[String])
 
-struct WorkflowOn(push: WorkflowOnPush)
+struct WorkflowOnDispatch
 
-struct WorkflowPermissions(contents: String, `pull-requests`: String)
+struct WorkflowOnPullRequest(paths: List[String])
+
+struct WorkflowOn(
+  push: WorkflowOnPush,
+  workflow_dispatch: WorkflowOnDispatch,
+  pull_request: WorkflowOnPullRequest,
+)
+
+struct WorkflowPermissions(contents: String, `pull-requests`: Optional[String] = Missing)
 
 struct WorkflowJobsVerifyTag(
+  `if`: String,
   `runs-on`: String,
   steps: List[Step[FetchJavaWith]],
 )
@@ -50,17 +59,20 @@ struct WorkflowJobsPrepareOutputs(
 struct WorkflowJobsPrepare(
   `runs-on`: String,
   needs: String,
+  `if`: String,
   outputs: WorkflowJobsPrepareOutputs,
   steps: List[Step[FetchJavaWith]],
 )
 
 struct WorkflowJobsBuildCli(
+  `if`: String,
   `runs-on`: String,
   needs: String,
   steps: List[Step[FetchJavaWith]],
 )
 
 struct WorkflowJobsNativeLinux(
+  `if`: String,
   `runs-on`: String,
   needs: String,
   steps: List[Step[FetchJavaWith]],
@@ -80,6 +92,7 @@ struct WorkflowJobsNativeMacosStepsItemWith(
 struct WorkflowJobsNativeMacos(
   `runs-on`: String,
   needs: String,
+  `if`: String,
   steps: List[Step[WorkflowJobsNativeMacosStepsItemWith]],
 )
 
@@ -100,7 +113,9 @@ struct WorkflowJobsReleaseStepsItemWith(
 struct WorkflowJobsReleaseConcurrency(group: String, queue: String)
 
 struct WorkflowJobsRelease(
+  `if`: String,
   `runs-on`: String,
+  permissions: WorkflowPermissions,
   concurrency: WorkflowJobsReleaseConcurrency,
   needs: List[String],
   steps: List[Step[WorkflowJobsReleaseStepsItemWith]],
@@ -383,13 +398,20 @@ create_b3sums_step =
     ..create_sha256sums_step,
   }
 
+release_tag_push = "github.event_name == 'push' && github.ref_type == 'tag'"
+
 workflow =
   Workflow(
     "Release",
-    WorkflowOn(WorkflowOnPush([ "v*" ])),
-    WorkflowPermissions(permission_write, permission_write),
+    WorkflowOn(
+      WorkflowOnPush([ "v*" ]),
+      WorkflowOnDispatch,
+      WorkflowOnPullRequest([ ".github/workflows/release.yml" ]),
+    ),
+    WorkflowPermissions { contents: "read" },
     WorkflowJobs(
       WorkflowJobsVerifyTag(
+        release_tag_push,
         runner_ubuntu_latest,
         [
           *release_java17_bootstrap_steps,
@@ -408,6 +430,7 @@ workflow =
       WorkflowJobsPrepare(
         runner_ubuntu_latest,
         "verify_tag",
+        "\${{ !cancelled() && (github.event_name != 'push' || needs.verify_tag.result == 'success') }}",
         WorkflowJobsPrepareOutputs(
           "\${{ steps.cruntime.outputs.c_runtime_hash }}",
           "\${{ steps.cruntime.outputs.c_runtime_archive }}",
@@ -441,6 +464,7 @@ workflow =
         ],
       ),
       WorkflowJobsBuildCli(
+        release_tag_push,
         runner_ubuntu_latest,
         needs_prepare,
         [
@@ -493,6 +517,7 @@ workflow =
         ],
       ),
       WorkflowJobsNativeLinux(
+        release_tag_push,
         runner_ubuntu_latest,
         needs_prepare,
         [
@@ -547,8 +572,9 @@ workflow =
         ],
       ),
       WorkflowJobsNativeMacos(
-        runner_macos_14,
+        runner_macos_15,
         needs_prepare,
+        "\${{ !cancelled() && needs.prepare.result == 'success' }}",
         [
           *native_macos_bootstrap_steps,
           Step {
@@ -578,7 +604,9 @@ workflow =
         ],
       ),
       WorkflowJobsRelease(
+        release_tag_push,
         runner_ubuntu_latest,
+        WorkflowPermissions { contents: permission_write, `pull-requests`: Set(permission_write) },
         WorkflowJobsReleaseConcurrency("bosatsu-release-publish", "max"),
         [ needs_prepare, "build_cli", "native_linux", "native_macos" ],
         [
