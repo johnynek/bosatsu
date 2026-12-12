@@ -14,7 +14,6 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
   Step,
   FetchJavaWith,
   JavaStrategy,
-  matrix_java_fetch_step,
   StepEnv,
   java_strategy_17,
   java_version_17,
@@ -35,12 +34,13 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
   run_lib_test_c,
   run_lib_build_c,
   run_lib_build_node_c,
-  setup_sbt_step,
+  setup_sbt_ci_step,
   tool_test_workspace_cmd,
   tool_test_workspace_node_cmd,
   transpile_c_cmd,
   transpile_python_cmd,
-  sbt_cache_fetch_step,
+  sbt_ci_coverage_step,
+  sbt_ci_matrix_inputs,
   timeout_minutes_default,
   verify_graalvm_native_image_pin_cmd,
   sbt_remote_cache_env,
@@ -254,36 +254,7 @@ struct Workflow(jobs: WorkflowJobs, name: String, on: WorkflowOn)
 
 java_matrix_bootstrap_steps = [
   checkout_v2_step,
-  sbt_cache_fetch_step,
-  matrix_java_fetch_step,
-  setup_sbt_step,
-]
-
-test_java_matrix_bootstrap_steps = [
-  checkout_v2_step,
-  sbt_cache_fetch_step,
-  matrix_java_fetch_step,
-  setup_sbt_step,
-]
-
-coverage_bootstrap_steps = [
-  checkout_v2_fetch_depth_0_step,
-  sbt_cache_fetch_step,
-  matrix_java_fetch_step,
-  setup_sbt_step,
-]
-
-py_bootstrap_steps = [
-  checkout_v2_step,
-  sbt_cache_fetch_step,
-  matrix_java_fetch_step,
-  setup_sbt_step,
-]
-
-c_build_bootstrap_steps = [
-  checkout_v2_step,
-  matrix_java_fetch_step,
-  setup_sbt_step,
+  setup_sbt_ci_step(sbt_ci_matrix_inputs),
 ]
 
 run_bosatsu_tests_step =
@@ -323,7 +294,7 @@ workflow =
       WorkflowJobsTest(
         runner_ubuntu_latest,
         [
-          *test_java_matrix_bootstrap_steps,
+          *java_matrix_bootstrap_steps,
           Step {
             name: Set("run JVM tests"),
             env: Set(sbt_remote_cache_env),
@@ -401,7 +372,7 @@ workflow =
         # Python 3.9 builds are unavailable on newer Ubuntu runner images.
         runner_ubuntu_24_04,
         [
-          *py_bootstrap_steps,
+          *java_matrix_bootstrap_steps,
           Step {
             uses: Set(action_setup_python),
             name: Set("python setup"),
@@ -425,7 +396,12 @@ workflow =
         needs_test,
         runner_ubuntu_latest,
         [
-          *java_matrix_bootstrap_steps,
+          checkout_v2_step,
+          setup_sbt_ci_step(FetchJavaWith {
+            `cache-family`: Set("scala-js"),
+            `cache-profile`: Set("tests"),
+            ..sbt_ci_matrix_inputs,
+          }),
           Step {
             name: Set("run coreJS tests"),
             env: Set(sbt_remote_cache_env),
@@ -451,7 +427,8 @@ workflow =
         needs_test,
         runner_ubuntu_latest,
         [
-          *coverage_bootstrap_steps,
+          checkout_v2_fetch_depth_0_step,
+          sbt_ci_coverage_step,
           Step {
             name: Set("run tests with coverage"),
             run: Set(cat_lines([
@@ -472,7 +449,11 @@ workflow =
         needs_test,
         runner_ubuntu_latest,
         [
-          *java_matrix_bootstrap_steps,
+          checkout_v2_step,
+          setup_sbt_ci_step(FetchJavaWith {
+            `cache-profile`: Set("native"),
+            ..sbt_ci_matrix_inputs,
+          }),
           Step {
             name: Set("verify graalvm native image pin"),
             env: Set(sbt_remote_cache_env),
@@ -498,7 +479,12 @@ workflow =
         needs_test,
         runner_ubuntu_latest,
         [
-          *java_matrix_bootstrap_steps,
+          checkout_v2_step,
+          setup_sbt_ci_step(FetchJavaWith {
+            `cache-family`: Set("scala-js"),
+            `cache-profile`: Set("node"),
+            ..sbt_ci_matrix_inputs,
+          }),
           Step {
             name: Set("build node"),
             env: Set(sbt_remote_cache_env),
@@ -538,7 +524,7 @@ workflow =
         runner_ubuntu_latest,
         java_strategy_17,
         [
-          *c_build_bootstrap_steps,
+          *java_matrix_bootstrap_steps,
           stamped_assembly_step,
           install_staged_c_runtime_step,
           Step { name: Set("test runtime code"), run: Set(run_c_runtime_ci) },
@@ -557,7 +543,7 @@ workflow =
         runner_ubuntu_latest,
         java_strategy_17,
         [
-          *c_build_bootstrap_steps,
+          *java_matrix_bootstrap_steps,
           build_assembly_step,
           Step {
             name: Set("run c sanitizer checks"),
@@ -571,7 +557,7 @@ workflow =
         runner_ubuntu_latest,
         java_strategy_17,
         [
-          *c_build_bootstrap_steps,
+          *java_matrix_bootstrap_steps,
           build_assembly_step,
           Step {
             name: Set("install c toolchain and valgrind"),
@@ -589,7 +575,7 @@ workflow =
         runner_macos_latest,
         java_strategy_17,
         [
-          *c_build_bootstrap_steps,
+          *java_matrix_bootstrap_steps,
           build_assembly_step,
           Step {
             name: Set("install vendored c runtime"),

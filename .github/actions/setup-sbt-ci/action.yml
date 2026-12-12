@@ -1,0 +1,49 @@
+name: Set up sbt for CI
+description: Install Java and sbt, cache dependencies, and configure Maven download backoff
+inputs:
+  java-version:
+    description: Temurin Java version
+    default: '17'
+  cache-family:
+    description: Related jobs to use as a fallback when restoring dependencies
+    default: jvm
+  cache-profile:
+    description: Job workload within the cache family
+    default: build
+runs:
+  using: composite
+  steps:
+    - name: Cache sbt dependencies
+      uses: actions/cache@v4
+      with:
+        path: |
+          .sbt-local/boot
+          .sbt-local/coursier/cache
+        # GitHub cache entries are immutable. Give workloads with different
+        # dependencies their own keys, and allow them to start from a related cache.
+        key: sbt-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-family }}-${{ inputs.cache-profile }}-${{ hashFiles('build.sbt', 'project/**/*.sbt', 'project/**/*.scala', 'project/build.properties', '.sbtopts') }}
+        # GitHub checks the PR ref first. Keep these in the same family so a
+        # JVM cache on the PR cannot hide a Scala.js cache on the default branch.
+        restore-keys: |
+          sbt-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-family }}-${{ inputs.cache-profile }}-
+          sbt-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-family }}-
+    - name: Set up Java
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+    - name: Install sbt
+      uses: sbt/setup-sbt@v1
+    - name: Configure sbt disk cache and Coursier download limits
+      shell: bash
+      run: |
+        # Match setup-sbt's disk cache path despite the global base in .sbtopts.
+        case "$RUNNER_OS" in
+          macOS) sbt_cache="$HOME/Library/Caches/sbt" ;;
+          *) sbt_cache="$HOME/.cache/sbt" ;;
+        esac
+        {
+          printf 'SBT_OPTS=%s\n' "${SBT_OPTS:+$SBT_OPTS }-Dsbt.global.localcache=$sbt_cache -Dlmcoursier.internal.shaded.coursier.parallel-download-count=3"
+          echo 'COURSIER_MAX_HTTP_RETRY_AFTER=5m'
+          echo 'COURSIER_MAX_THROTTLE_WAIT=10m'
+        } >> "$GITHUB_ENV"

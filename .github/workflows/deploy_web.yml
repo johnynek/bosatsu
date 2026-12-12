@@ -17,14 +17,10 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - uses: "coursier/cache-action@v6"
-      - name: "java 17 setup"
-        uses: "actions/setup-java@v5"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          distribution: "temurin"
-          java-version: "17"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          cache-family: scala-js
+          cache-profile: web
       - name: "build app"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}

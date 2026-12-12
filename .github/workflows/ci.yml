@@ -14,24 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       - name: "run JVM tests"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -73,24 +58,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       - name: "install tree-sitter cli"
         run: "npm install -g tree-sitter-cli@0.24.7"
       - name: "run tree-sitter and differential parser checks"
@@ -116,24 +86,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       - name: "python setup"
         uses: "actions/setup-python@v6"
         with:
@@ -158,24 +113,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
+          cache-family: scala-js
+          cache-profile: tests
       - name: "run coreJS tests"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -199,24 +141,10 @@ jobs:
       - uses: "actions/checkout@v2.1.0"
         with:
           fetch-depth: 0
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
+          cache-profile: coverage
       - name: "run tests with coverage"
         run: |
           sbt "coverage; clean; intdecideJVM/testOnly * -- --log=failure; coreJVM/testOnly * -- --log=failure; cli/testOnly * -- --log=failure; coverageReport"
@@ -234,24 +162,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
+          cache-profile: native
       - name: "verify graalvm native image pin"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -278,24 +192,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
+          cache-family: scala-js
+          cache-profile: node
       - name: "build node"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -341,13 +242,9 @@ jobs:
           - '17'
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       # The same order as the release: archive the runtime once, build the jar
       # stamped with that archive's digest, and stage both under fixed names.
       - name: "archive c runtime and build stamped assembly"
@@ -462,13 +359,9 @@ jobs:
           - '17'
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       - name: "build assembly"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -485,13 +378,9 @@ jobs:
           - '17'
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       - name: "build assembly"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -510,13 +399,9 @@ jobs:
           - '17'
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       - name: "build assembly"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -578,24 +463,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: "actions/checkout@v2.1.0"
-      - name: "Cache sbt directories"
-        uses: "actions/cache@v4"
+      - uses: ./.github/actions/setup-sbt-ci
         with:
-          path: |
-            .sbt-local
-            ~/.ivy2/cache
-            ~/.sbt
-            ~/.cache/coursier
-          key: "sbt-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"
-          restore-keys: |
-            sbt-${{ runner.os }}-
-      - name: "java ${{matrix.java}} setup"
-        uses: "actions/setup-java@v5"
-        with:
-          distribution: "temurin"
-          java-version: "${{matrix.java}}"
-      - name: "install sbt"
-        uses: "sbt/setup-sbt@v1"
+          java-version: ${{ matrix.java }}
       - name: "build assembly"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
