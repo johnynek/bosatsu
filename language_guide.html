@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-19655de9*
+0.0.0+1-e795e81d*
 </div>
 </div>
 <div class="nav-toc">
@@ -80,7 +80,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-19655de9*
+0.0.0+1-e795e81d*
 </div>
 </div>
 <div class="nav-toc">
@@ -407,22 +407,28 @@ def consume(s: Stream[a]) -&gt; Stream[a]:
   <li>explicit fuel recursion on a decreasing <code>Nat</code>.</li>
 </ol>
 <p>Choose <code>loop</code> when you want the compiler to require tail recursion. Choose <code>recur</code> when the algorithm is terminating but not tail-recursive. Use <code>match</code> when there is no recursive self-call.</p>
+<p>When a loop tests a condition on its parameters, use an <code>if</code> branch to test it directly. The test contributes to the termination proof.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def count_down(i: Int) -&gt; Int:
+  loop i:
+    if cmp_Int(i, 0) matches GT: count_down(i.sub(1))
+    else: i
+</code></pre>
 <p>See <a href="recursion.html">Recursion in Bosatsu</a> for detailed examples from <code>test_workspace</code>.</p>
 <h2><a href="#pattern-matching" name="pattern-matching" class="anchor"><span class="anchor-link"></span></a>Pattern Matching</h2>
-<p>Bosatsu has powerful pattern matching. You can match on literal values, strings and lists in addition to user defined types as discussed later. Use <code>case</code> in every match branch.</p>
+<p>Bosatsu has powerful pattern matching. You can match on literal values, strings and lists in addition to user-defined types. Use <code>case</code> to match a pattern and <code>else</code> for an unconditional fallback.</p>
 <p>Here are some examples:</p>
 <pre><code>result0 = match &quot;foo&quot;:
   case &quot;baz&quot;:
     &quot;we matched baz&quot;
   case &quot;foo&quot;:
     &quot;we matched foo&quot;
-  case _:
+  else:
     &quot;hmmm, didn&#39;t match&quot;
 
 result1 = match &quot;foo&quot;:
   case &quot;f${rest}&quot;:
     &quot;we start with f followed by ${rest}&quot;
-  case _:
+  else:
     &quot;hmmm, didn&#39;t match&quot;
 
 result2 = match [&quot;foo&quot;, &quot;bar&quot;]:
@@ -430,33 +436,40 @@ result2 = match [&quot;foo&quot;, &quot;bar&quot;]:
     &quot;this won&#39;t match&quot;
   case [&quot;f${rest}&quot;, *_]:
     &quot;we start with f followed by ${rest}&quot;
-  case _:
+  else:
     &quot;hmmm, didn&#39;t match&quot;
 
 result3 = match [False, True, True]:
   case [*_, True, *_]: &quot;at least one is true&quot;
-  case _: &quot;all items are false, or the list is empty&quot;
+  else: &quot;all items are false, or the list is empty&quot;
 
 result4 = match [False, True, True]:
   case [*_, True, *tail]:
     match tail:
       case []: &quot;True with tail empty&quot;
       case [True]: &quot;True with tail == [True] (this branch matches)&quot;
-      case _: &quot;True with something else&quot;
-  case _: &quot;all items are false, or the list is empty&quot;
+      else: &quot;True with something else&quot;
+  else: &quot;all items are false, or the list is empty&quot;
 </code></pre>
-<p>Match and <code>recur</code> branches can also have guards:</p>
+<p><code>match</code>, <code>recur</code>, and <code>loop</code> branches can also have guards.</p>
 <pre><code>result5 = match Some(1):
   case Some(v) if v.eq_Int(0): &quot;zero&quot;
   case Some(v): &quot;non-zero ${int_to_String(v)}&quot;
   case None: &quot;none&quot;
 </code></pre>
-<p>Guards run after the pattern matches, in the same scope as the pattern bindings. The guard expression must have type <code>Bool</code>. If the guard is <code>False</code>, matching continues with the next branch. This works the same way in <code>recur</code> blocks. For totality checking, only unguarded branches count as covering cases, so guarded branches still need an unguarded fallback. Syntax note: write at least one space between the pattern and <code>if</code>.</p>
+<p>Guards run after the pattern matches, in the same scope as the pattern bindings. The guard expression must have type <code>Bool</code>. If the guard is <code>False</code>, matching continues with the next branch. Leave at least one space between a pattern and its <code>if</code>.</p>
+<p>In an indented branch list, <code>if condition:</code> means <code>case _ if condition:</code>, and <code>else:</code> means <code>case _:</code>. Use <code>if</code> when the condition can use names already in scope. You can mix <code>case</code> and <code>if</code> in any order. Write <code>if</code> for each condition and put <code>else</code>, if present, last. The first successful branch runs. A match whose unguarded patterns already cover every value can omit <code>else</code>. An inline branch list, such as <code>match x: case _: x</code>, uses <code>case</code> branches. When a match is nested in an <code>if</code>, an <code>else</code> at the match&rsquo;s branch indentation belongs to the match. Align the enclosing <code>else</code> with its <code>if</code> to keep the two fallbacks distinct.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def describe(n: Int) -&gt; String:
+  match n:
+    case 0: &quot;zero&quot;
+    if cmp_Int(n, 0) matches LT: &quot;negative&quot;
+    else: &quot;positive&quot;
+</code></pre>
 <p>If the whole branch guard is a <code>matches</code> condition, it behaves like a branch-local conditional match:</p>
 <pre><code>match foo:
   case (x, y) if as_even(x) matches Some(even_x):
     use(y, even_x)
-  case _:
+  else:
     fallback
 </code></pre>
 <p>The outer pattern runs first, then the <code>matches</code> scrutinee runs once for that branch attempt. Any names bound by the inner <code>matches</code> pattern are available in that <code>matches</code> guard, if it has one, and in the same branch body only. They are not available in later branches or after the whole <code>match</code>.</p>
@@ -465,7 +478,7 @@ result4 = match [False, True, True]:
 <p>A common shorthand for checking if something matches is:</p>
 <pre><code>long = match [&quot;foo&quot;, &quot;bar&quot;]:
   case [&quot;foo&quot;, *_]: True
-  case _: False
+  else: False
 
 short = [&quot;foo&quot;, &quot;bar&quot;] matches [&quot;foo&quot;, *_]
 </code></pre>
@@ -966,7 +979,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-19655de9-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-e795e81d-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
