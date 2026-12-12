@@ -3,21 +3,16 @@ package Bosatsu/Example/Json/Github/Workflows/DeployWeb
 from Bosatsu/Json import Optional, Missing, Set
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
-  cache_step,
   cat_lines,
   checkout_v2_step,
   github_token_secret,
-  java_17_setup_name,
-  java_distribution_temurin,
-  java_version_17,
   main_branch,
   OnPush,
   OnPushBranches,
   permission_write,
   runner_ubuntu_latest,
   sbt_remote_cache_env,
-  setup_java_step,
-  setup_sbt_step,
+  setup_sbt_ci_step,
   Step,
 )
 
@@ -26,8 +21,8 @@ struct WorkflowPermissions(contents: String)
 struct WorkflowJobsBuildAndDeployEnv(`BOSATSU_CI`: String, `GITHUB_TOKEN`: String)
 
 struct WorkflowJobsBuildAndDeployStepsItemWith(
-  distribution: Optional[String] = Missing,
-  `java-version`: Optional[String] = Missing,
+  `cache-family`: Optional[String] = Missing,
+  `cache-profile`: Optional[String] = Missing,
   github_token: Optional[String] = Missing,
   publish_dir: Optional[String] = Missing,
 )
@@ -42,19 +37,6 @@ struct WorkflowJobs(`build-and-deploy`: WorkflowJobsBuildAndDeploy)
 
 struct Workflow(name: String, permissions: WorkflowPermissions, on: OnPush, jobs: WorkflowJobs)
 
-web_build_setup_steps = [
-  checkout_v2_step,
-  cache_step,
-  setup_java_step(
-    java_17_setup_name,
-    WorkflowJobsBuildAndDeployStepsItemWith {
-      distribution: Set(java_distribution_temurin),
-      `java-version`: Set(java_version_17),
-    },
-  ),
-  setup_sbt_step,
-]
-
 workflow =
   Workflow(
     "Build and Deploy to GitHub Pages",
@@ -65,7 +47,11 @@ workflow =
         runner_ubuntu_latest,
         WorkflowJobsBuildAndDeployEnv("true", github_token_secret),
         [
-          *web_build_setup_steps,
+          checkout_v2_step,
+          setup_sbt_ci_step(WorkflowJobsBuildAndDeployStepsItemWith {
+            `cache-family`: Set("scala-js"),
+            `cache-profile`: Set("web"),
+          }),
           Step {
             name: Set("build app"),
             env: Set(sbt_remote_cache_env),

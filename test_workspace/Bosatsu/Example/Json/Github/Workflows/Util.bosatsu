@@ -3,7 +3,6 @@ package Bosatsu/Example/Json/Github/Workflows/Util
 from Bosatsu/Json import Optional, Missing, Set
 
 export (
-  action_cache,
   action_cache_v4,
   action_check_typed_ast,
   action_codecov,
@@ -24,7 +23,6 @@ export (
   graalvm_version_23_0_2,
   install_sbt_step_name,
   install_sbt_step_name_title,
-  java_17_setup_name,
   java_17_setup_name_title,
   java_distribution_temurin,
   java_matrix_setup_name,
@@ -56,13 +54,14 @@ export (
   run_python_tests_cmd,
   checkout_v2_step,
   checkout_v4_step,
-  cache_step,
   sbt_cache_fetch_step,
+  sbt_ci_coverage_step,
+  sbt_ci_matrix_inputs,
+  setup_sbt_ci_step,
   setup_sbt_step,
   setup_sbt_title_step,
   setup_java_step,
   matrix_java_step,
-  matrix_java_fetch_step,
   java17_title_fetch_step,
   checkout_v2_fetch_depth_0_step,
   checkout_v4_fetch_depth_0_step,
@@ -127,6 +126,8 @@ struct FetchJavaWith(
   `persist-credentials`: Optional[Bool] = Missing,
   distribution: Optional[String] = Missing,
   `java-version`: Optional[String] = Missing,
+  `cache-family`: Optional[String] = Missing,
+  `cache-profile`: Optional[String] = Missing,
   `python-version`: Optional[String] = Missing,
   token: Optional[String] = Missing,
   override_branch: Optional[String] = Missing,
@@ -147,7 +148,6 @@ runner_macos_14 = "macos-14"
 
 action_checkout_v2 = "actions/checkout@v2.1.0"
 action_checkout_v4 = "actions/checkout@v4"
-action_cache = "coursier/cache-action@v6"
 action_cache_v4 = "actions/cache@v4"
 action_check_typed_ast = "./.github/actions/check-typed-ast"
 action_codecov = "codecov/codecov-action@v5"
@@ -165,7 +165,6 @@ python_version_matrix = "\${{matrix.python}}"
 python_version_3_9 = "3.9"
 
 java_matrix_setup_name = "java \${{matrix.java}} setup"
-java_17_setup_name = "java 17 setup"
 java_17_setup_name_title = "Java 17 setup"
 install_sbt_step_name = "install sbt"
 install_sbt_step_name_title = "Install sbt"
@@ -226,8 +225,6 @@ checkout_v2_step = Step { uses: Set(action_checkout_v2) }
 
 checkout_v4_step = Step { uses: Set(action_checkout_v4) }
 
-cache_step = Step { uses: Set(action_cache) }
-
 sbt_cache_fetch_step =
   Step {
     uses: Set(action_cache_v4),
@@ -248,6 +245,17 @@ sbt_cache_fetch_step =
     }),
   }
 
+def setup_sbt_ci_step[with_t](with: with_t) -> Step[with_t]:
+  Step { uses: Set("./.github/actions/setup-sbt-ci"), with: Set(with) }
+
+sbt_ci_matrix_inputs = FetchJavaWith { `java-version`: Set("\${{ matrix.java }}") }
+
+sbt_ci_coverage_step =
+  setup_sbt_ci_step(FetchJavaWith {
+    `cache-profile`: Set("coverage"),
+    ..sbt_ci_matrix_inputs,
+  })
+
 setup_sbt_step = Step { uses: Set(action_setup_sbt), name: Set(install_sbt_step_name) }
 
 setup_sbt_title_step = Step { name: Set(install_sbt_step_name_title), ..setup_sbt_step }
@@ -263,15 +271,6 @@ matrix_java_step =
   setup_java_step(
     java_matrix_setup_name,
     JavaWith(java_distribution_temurin, java_version_matrix),
-  )
-
-matrix_java_fetch_step =
-  setup_java_step(
-    java_matrix_setup_name,
-    FetchJavaWith {
-      distribution: Set(java_distribution_temurin),
-      `java-version`: Set(java_version_matrix),
-    },
   )
 
 java17_title_fetch_step =

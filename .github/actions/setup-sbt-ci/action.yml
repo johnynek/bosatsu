@@ -22,10 +22,11 @@ runs:
         # GitHub cache entries are immutable. Give workloads with different
         # dependencies their own keys, and allow them to start from a related cache.
         key: sbt-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-family }}-${{ inputs.cache-profile }}-${{ hashFiles('build.sbt', 'project/**/*.sbt', 'project/**/*.scala', 'project/build.properties', '.sbtopts') }}
+        # GitHub checks the PR ref first. Keep these in the same family so a
+        # JVM cache on the PR cannot hide a Scala.js cache on the default branch.
         restore-keys: |
           sbt-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-family }}-${{ inputs.cache-profile }}-
           sbt-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-family }}-
-          sbt-deps-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Set up Java
       uses: actions/setup-java@v5
       with:

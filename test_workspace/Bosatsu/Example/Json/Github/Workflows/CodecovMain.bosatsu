@@ -4,12 +4,10 @@ from Bosatsu/Json import Set
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
   action_codecov,
-  cache_step,
   cat_lines,
   checkout_v2_fetch_depth_0_step,
   codecov_token_secret,
   java_strategy_17,
-  matrix_java_fetch_step,
   main_branch,
   OnPush,
   OnPushBranches,
@@ -17,7 +15,7 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
   Step,
   FetchJavaWith,
   JavaStrategy,
-  setup_sbt_step,
+  sbt_ci_coverage_step,
   timeout_minutes_default,
 )
 
@@ -32,13 +30,6 @@ struct WorkflowJobs(testWithCoverageReport: WorkflowJobsTestWithCoverageReport)
 
 struct Workflow(name: String, on: OnPush, jobs: WorkflowJobs)
 
-coverage_setup_steps = [
-  checkout_v2_fetch_depth_0_step,
-  cache_step,
-  matrix_java_fetch_step,
-  setup_sbt_step,
-]
-
 workflow =
   Workflow(
     "Codecov on main",
@@ -47,7 +38,8 @@ workflow =
       WorkflowJobsTestWithCoverageReport(
         runner_ubuntu_latest,
         [
-          *coverage_setup_steps,
+          checkout_v2_fetch_depth_0_step,
+          sbt_ci_coverage_step,
           Step {
             name: Set("run tests with coverage"),
             run: Set(cat_lines([
