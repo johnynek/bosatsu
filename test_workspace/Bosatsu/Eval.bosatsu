@@ -77,9 +77,9 @@ def eval(e: Eval[a]) -> a:
 
 def sum_defer(n: Int) -> Eval[Int]:
     recur n:
-        case _ if cmp_Int(n, 0) matches LT | EQ:
+        if cmp_Int(n, 0) matches LT | EQ:
             zero_Eval
-        case _:
+        else:
             prev <- defer(() -> sum_defer(n.sub(1))).flat_map()
             done(prev.add(n))
 

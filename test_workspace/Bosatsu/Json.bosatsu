@@ -196,9 +196,9 @@ def parse_unicode_escape(tail_after_u: String) -> Option[(String, String)]:
 
 def parse_string_tail_with_budget(budget: Int, s: String, rev_parts: List[String]) -> Option[(String, String)]:
   recur budget:
-    case _ if cmp_Int(budget, 0) matches (LT | EQ):
+    if cmp_Int(budget, 0) matches (LT | EQ):
       None
-    case _:
+    else:
       match s:
         case "":
           None
@@ -351,9 +351,9 @@ def parse_return(input: String, value: Json, stack: List[ParseFrame]) -> ParseSt
 
 def parse_mode_with_budget(budget: Int, mode: ParseMode) -> Option[(String, Json)]:
   loop budget:
-    case _ if cmp_Int(budget, 0) matches (LT | EQ):
+    if cmp_Int(budget, 0) matches (LT | EQ):
       None
-    case _:
+    else:
       step = match mode:
         case ParseValueMode(input, stack):
           parse_value(input, stack)
@@ -485,9 +485,9 @@ def render_tasks_with_budget(
   rev_parts: List[String],
 ) -> Option[List[String]]:
   loop budget:
-    case _ if cmp_Int(budget, 0) matches (LT | EQ):
+    if cmp_Int(budget, 0) matches (LT | EQ):
       None
-    case _:
+    else:
       match tasks:
         case []:
           Some(rev_parts)

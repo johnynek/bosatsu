@@ -11,9 +11,9 @@ operator + = add
 def factorial(n):
   def loop_factorial(i, p):
     loop i:
-      case _ if cmp_Int(i, 0) matches GT:
+      if cmp_Int(i, 0) matches GT:
         loop_factorial(i.sub(1), p.mul(i))
-      case _:
+      else:
         p
 
   loop_factorial(n, 1)
@@ -34,11 +34,11 @@ def keep(n): for_all(factors, f -> (f + 1).divides(n))
 
 def find_div_all(rem):
   loop rem:
-    case _ if cmp_Int(rem, 0) matches GT:
+    if cmp_Int(rem, 0) matches GT:
       cand = bound.sub(rem).add(1)
       if keep(cand): cand
       else: find_div_all(rem.sub(1))
-    case _:
+    else:
       0
 
 div_all = find_div_all(bound)

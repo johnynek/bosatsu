@@ -31,10 +31,10 @@ operator == = eq_Int
 def sum(fn, n):
   def loop_sum(i, acc):
     loop i:
-      case _ if cmp_Int(i, 0) matches GT:
+      if cmp_Int(i, 0) matches GT:
         next_i = i.sub(1)
         loop_sum(next_i, acc.add(fn(next_i)))
-      case _:
+      else:
         acc
 
   loop_sum(n, 0)

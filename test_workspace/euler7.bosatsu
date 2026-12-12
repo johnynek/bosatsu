@@ -13,14 +13,14 @@ def divides(denom, num):
 def is_prime(x):
   def loop_prime(rem, candidate):
     loop rem:
-      case _ if cmp_Int(rem, 0) matches GT:
+      if cmp_Int(rem, 0) matches GT:
         match cmp_Int(candidate, x):
           case LT:
             if candidate.divides(x): False
             else: loop_prime(rem.sub(1), candidate.add(1))
-          case _:
+          else:
             True
-      case _:
+      else:
         True
 
   loop_prime(x, 2)
@@ -36,16 +36,16 @@ def ith_prime(total):
   max_size = total.mul(total)
   def loop_primes(rem, candidate, primes, cnt):
     loop rem:
-      case _ if cmp_Int(rem, 0) matches GT:
+      if cmp_Int(rem, 0) matches GT:
         match cmp_Int(cnt, total):
           case LT:
             if none_divide(primes, candidate):
               loop_primes(rem.sub(1), candidate.add(1), [candidate, *primes], cnt.add(1))
             else:
               loop_primes(rem.sub(1), candidate.add(1), primes, cnt)
-          case _:
+          else:
             primes
-      case _:
+      else:
         primes
 
   ps = loop_primes(max_size, 2, [], 0)

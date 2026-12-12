@@ -1091,12 +1091,11 @@ object Generators {
           // todo, we should really interleave shrinking r and b
           r #:: b.padded #:: LazyList.empty
         case Match(_, _, args) =>
-          args.get.toList.to(LazyList).flatMap {
-            case MatchBranch(_, guard, decl) =>
-              val body = decl.get
-              guard.to(LazyList) #::: (body #:: LazyList.from(
-                shrinkDecl.shrink(body)
-              ))
+          args.get.toList.to(LazyList).flatMap { branch =>
+            val body = branch.body.get
+            branch.guard.to(LazyList) #::: (body #:: LazyList.from(
+              shrinkDecl.shrink(body)
+            ))
           }
         case Matches(a, _, guard) =>
           a #:: guard.to(LazyList) #::: LazyList.from(shrinkDecl.shrink(a))

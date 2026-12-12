@@ -62,8 +62,8 @@ operator + = add
 def get(TreeList(trees): TreeList[a], idx: Int) -> Option[a]:
     def go(trees, idx):
         loop (idx, trees):
-            case _ if cmp_Int(idx, 0) matches LT: None
-            case (_, _) if cmp_Int(idx, 0) matches EQ:
+            if cmp_Int(idx, 0) matches LT: None
+            if cmp_Int(idx, 0) matches EQ:
                 match trees:
                     case [Single(h), *_] | [Branch(_, h, _, _), *_]: Some(h)
                     case []: None
@@ -73,7 +73,7 @@ def get(TreeList(trees): TreeList[a], idx: Int) -> Option[a]:
                 go([t1, t2, *rest], idx.sub(1))
             case (_, [Branch(s, _, _, _), *rest]) if cmp_Int(s, 0) matches GT:
                 go(rest, idx.sub(s))
-            case _: None
+            else: None
     go(trees, idx)
 
 def from_List(list: List[a]) -> TreeList[a]:

@@ -122,8 +122,8 @@ def to_Int(n: Nat) -> Int:
 def to_Nat(i: Int) -> Nat:
     def go(i, acc):
         loop i:
-            case _ if cmp_Int(i, 0) matches LT | EQ: acc
-            case _: go(i.sub(1), Succ(acc))
+            if cmp_Int(i, 0) matches LT | EQ: acc
+            else: go(i.sub(1), Succ(acc))
     go(i, Zero)
 
 ################

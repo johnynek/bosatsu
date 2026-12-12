@@ -4475,6 +4475,32 @@ def walk(i: Int, j: Int, step: Int) -> Int:
 """)
   }
 
+  test("conditional loop branches use enclosing and previous guard facts") {
+    allowed(intOrderOps + """
+def walk(i: Int, j: Int, step: Int) -> Int:
+  if step > 0:
+    loop (i, j):
+      if j >= step: walk(i, j.sub(step), step)
+      if i >= step: walk(i.sub(step), i, step)
+      else: 0
+  else: 0
+""")
+
+    // Only falling through the first guard establishes that i is positive.
+    allowed(intGeOp + """
+def count(i: Int, acc: Int) -> Int:
+  loop i:
+    if 0 >= i: acc
+    else: count(i.sub(1), acc.add(1))
+""")
+    intObligationFails("count")(intGeOp + """
+def count(i: Int, acc: Int) -> Int:
+  loop i:
+    if 0 >= i: acc
+    else: count(i.add(1), acc.add(1))
+""")
+  }
+
   test("a fact where a local def is called is not a fact in its body") {
     // go is in scope in the else branch too, where step may be 0
     disallowedWithMessage(intOrderOps + """

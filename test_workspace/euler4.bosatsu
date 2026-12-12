@@ -50,12 +50,12 @@ def first_of(n: Int, fn: Int -> Option[a]) -> Option[a]:
 def digit_list(n):
   def loop_digits(curr, acc):
     loop curr:
-      case _ if cmp_Int(curr, 0) matches GT:
+      if cmp_Int(curr, 0) matches GT:
         this_digit = curr.mod_Int(10)
         next_acc = [this_digit, *acc]
         next_n = curr.div(10)
         loop_digits(next_n, next_acc)
-      case _:
+      else:
         reverse(acc)
 
   loop_digits(n, [])

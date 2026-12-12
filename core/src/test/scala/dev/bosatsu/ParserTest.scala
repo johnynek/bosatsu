@@ -1940,6 +1940,99 @@ loop(12)"""
     )
   }
 
+  test("indented conditional branches retain their spelling in each match form") {
+    val p = Declaration.parser("").map(_.replaceRegions(emptyRegion))
+    List("match", "recur", "loop").foreach { kind =>
+      roundTripExact(
+        p,
+        s"""$kind x:
+           |  if x matches Some(value): value
+           |  case _: 1
+           |  if check(x):
+           |    2
+           |  case _ if other(x): 3
+           |  else: 4""".stripMargin
+      )
+      roundTripExact(p, s"""$kind x:
+                           |  else: 0""".stripMargin)
+    }
+  }
+
+  test("conditional branches accept the same intervening comments as case branches") {
+    val p = Declaration.parser("")
+    roundTrip(
+      p,
+      """loop x:
+        |  # first test
+        |  if test(x): 0
+        |  # pattern branch
+        |  case Some(v): v
+        |  # fallback
+        |  else: 1""".stripMargin
+    )
+  }
+
+  test("inline match branches leave surrounding conditionals in scope") {
+    val p = Declaration.parser("")
+    roundTripExact(
+      p,
+      """if cond: match x: case _: x
+        |else: 0""".stripMargin
+    )
+    roundTripExact(
+      p,
+      """value = match x: case _: x
+        |if cond: value
+        |else: 0""".stripMargin
+    )
+  }
+
+  test("match fallbacks belong to their branch indentation") {
+    val p = Declaration.parser("")
+    roundTripExact(
+      p,
+      """if cond: match x:
+        |  case 1:
+        |    match y:
+        |      case 2: x
+        |      else: 1
+        |  else: 2
+        |else:
+        |  match x:
+        |    case 0: 3
+        |    else: 4""".stripMargin
+    )
+
+    // An extra-indented outer else still works when it is outside the
+    // inner match's branch list.
+    roundTrip(
+      p,
+      """if cond: match x:
+        |    case _: x
+        |  else: 0""".stripMargin
+    )
+
+    val missingOuterElse =
+      """if cond: match x:
+        |  case _: x
+        |  else: 0""".stripMargin
+    assert(p.parseAll(missingOuterElse).isLeft)
+  }
+
+  test("match shorthand requires indentation and else ends the branch list") {
+    val p = Declaration.parser("")
+    List(
+      "match x: if x: 1",
+      "match x: else: 0",
+      "match x:\n  if x: 1\n  elif y: 2\n  else: 0",
+      "match x:\n  else: 0\n  case _: 1",
+      "match x:\n  if x: 1\n  else: 0\n  if y: 2",
+      "match x:\n  if x: 1\n  else: 0\n  else: 2"
+    ).foreach { source =>
+      assert(p.parseAll(source).isLeft, source)
+    }
+  }
+
   test("match branch guards require space before if and commit after if") {
     val noSpaceBeforeIf =
       """match x:
