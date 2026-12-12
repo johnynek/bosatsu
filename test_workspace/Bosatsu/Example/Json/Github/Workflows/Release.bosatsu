@@ -92,6 +92,7 @@ struct WorkflowJobsNativeMacosStepsItemWith(
 struct WorkflowJobsNativeMacos(
   `runs-on`: String,
   needs: String,
+  `if`: String,
   steps: List[Step[WorkflowJobsNativeMacosStepsItemWith]],
 )
 
@@ -573,6 +574,7 @@ workflow =
       WorkflowJobsNativeMacos(
         runner_macos_15,
         needs_prepare,
+        "\${{ !cancelled() && needs.prepare.result == 'success' }}",
         [
           *native_macos_bootstrap_steps,
           Step {

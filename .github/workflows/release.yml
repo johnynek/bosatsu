@@ -225,6 +225,8 @@ jobs:
   native_macos:
     runs-on: macos-15
     needs: prepare
+    # Tag validation is skipped on manual and PR runs. Only prepare is required here.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
