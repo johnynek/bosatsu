@@ -472,13 +472,23 @@ Choose `loop` when you want the compiler to require tail recursion. Choose
 `recur` when the algorithm is terminating but not tail-recursive. Use `match`
 when there is no recursive self-call.
 
+When a loop tests a condition on its parameters, use an `if` branch to
+test it directly. The test contributes to the termination proof.
+
+```bosatsu
+def count_down(i: Int) -> Int:
+  loop i:
+    if cmp_Int(i, 0) matches GT: count_down(i.sub(1))
+    else: i
+```
+
 See [Recursion in Bosatsu](recursion.html) for detailed examples from
 `test_workspace`.
 
 ## Pattern Matching
 Bosatsu has powerful pattern matching. You can match on literal values, strings
-and lists in addition to user defined types as discussed later. Use `case` in
-every match branch.
+and lists in addition to user-defined types. Use `case` to match a pattern
+and `else` for an unconditional fallback.
 
 Here are some examples:
 ```
@@ -487,13 +497,13 @@ result0 = match "foo":
     "we matched baz"
   case "foo":
     "we matched foo"
-  case _:
+  else:
     "hmmm, didn't match"
 
 result1 = match "foo":
   case "f${rest}":
     "we start with f followed by ${rest}"
-  case _:
+  else:
     "hmmm, didn't match"
 
 result2 = match ["foo", "bar"]:
@@ -501,23 +511,23 @@ result2 = match ["foo", "bar"]:
     "this won't match"
   case ["f${rest}", *_]:
     "we start with f followed by ${rest}"
-  case _:
+  else:
     "hmmm, didn't match"
 
 result3 = match [False, True, True]:
   case [*_, True, *_]: "at least one is true"
-  case _: "all items are false, or the list is empty"
+  else: "all items are false, or the list is empty"
 
 result4 = match [False, True, True]:
   case [*_, True, *tail]:
     match tail:
       case []: "True with tail empty"
       case [True]: "True with tail == [True] (this branch matches)"
-      case _: "True with something else"
-  case _: "all items are false, or the list is empty"
+      else: "True with something else"
+  else: "all items are false, or the list is empty"
 ```
 
-Match and `recur` branches can also have guards:
+`match`, `recur`, and `loop` branches can also have guards.
 ```
 result5 = match Some(1):
   case Some(v) if v.eq_Int(0): "zero"
@@ -526,10 +536,23 @@ result5 = match Some(1):
 ```
 Guards run after the pattern matches, in the same scope as the pattern bindings.
 The guard expression must have type `Bool`. If the guard is `False`, matching
-continues with the next branch. This works the same way in `recur` blocks.
-For totality checking, only unguarded branches count as covering cases, so
-guarded branches still need an unguarded fallback.
-Syntax note: write at least one space between the pattern and `if`.
+continues with the next branch. Leave at least one space between a pattern and
+its `if`.
+
+In an indented branch list, `if condition:` means `case _ if condition:`,
+and `else:` means `case _:`. Use `if` when the condition can use names
+already in scope. You can mix `case` and `if` in any order. Write `if` for each
+condition and put `else`, if present, last. The first successful branch runs.
+A match whose unguarded patterns already cover every value can omit `else`.
+An inline branch list, such as `match x: case _: x`, uses `case` branches.
+
+```bosatsu
+def describe(n: Int) -> String:
+  match n:
+    case 0: "zero"
+    if cmp_Int(n, 0) matches LT: "negative"
+    else: "positive"
+```
 
 If the whole branch guard is a `matches` condition, it behaves like a
 branch-local conditional match:
@@ -537,7 +560,7 @@ branch-local conditional match:
 match foo:
   case (x, y) if as_even(x) matches Some(even_x):
     use(y, even_x)
-  case _:
+  else:
     fallback
 ```
 The outer pattern runs first, then the `matches` scrutinee runs once for that
@@ -559,7 +582,7 @@ A common shorthand for checking if something matches is:
 ```
 long = match ["foo", "bar"]:
   case ["foo", *_]: True
-  case _: False
+  else: False
 
 short = ["foo", "bar"] matches ["foo", *_]
 ```

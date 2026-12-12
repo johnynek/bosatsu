@@ -341,6 +341,27 @@ x""")
     assertEquals(Declaration.substitute(y, zExpr, original), Some(expected))
   }
 
+  test("substitution preserves shorthand and scopes bindings from an if guard") {
+    val value = unsafeParse(Identifier.bindableParser, "value")
+    val source = unsafeParse(
+      Declaration.parser(""),
+      """match input:
+        |  if value matches Some(value): value
+        |  else: value""".stripMargin
+    )
+    val replacement = unsafeParse(Declaration.parser(""), "other").toNonBinding
+    val expected = unsafeParse(
+      Declaration.parser(""),
+      """match input:
+        |  if other matches Some(value): value
+        |  else: other""".stripMargin
+    )
+
+    assert(source.freeVars(value))
+    assert(source.allNames(value))
+    assertEquals(Declaration.substitute(value, replacement, source), Some(expected))
+  }
+
   test("conditional match branch guards expose inner bindings only in that branch body") {
     val scrutinee = unsafeParse(Identifier.bindableParser, "scrutinee")
     val guardInput = unsafeParse(Identifier.bindableParser, "guard_input")

@@ -10,6 +10,7 @@ import Parser.{
   keySpace,
   MaybeTupleOrParens
 }
+import cats.{Applicative, Id}
 import cats.data.NonEmptyList
 import dev.bosatsu.graph.Memoize
 import cats.parse.{Parser0 => P0, Parser => P}
@@ -142,17 +143,20 @@ sealed abstract class Declaration derives CanEqual {
       case Match(kind, typeName, args) =>
         val pid = Document[OptIndent[Declaration]]
 
-        val caseDoc = Doc.text("case ")
-
         implicit val branchDoc: Document[MatchBranch] =
           Document.instance[MatchBranch] { branch =>
-            val guardDoc =
-              branch.guard.fold(Doc.empty)(g => Doc.text(" if ") + g.toDoc)
-            caseDoc + Document[Pattern.Parsed].document(
-              branch.pattern
-            ) + guardDoc + Doc.text(":") + branch.body.sepDoc + pid.document(
-              branch.body
-            )
+            val header = branch.header match {
+              case MatchBranchHeader.Case(pattern, guard) =>
+                val guardDoc =
+                  guard.fold(Doc.empty)(g => Doc.text(" if ") + g.toDoc)
+                Doc.text("case ") + Document[Pattern.Parsed].document(pattern) +
+                  guardDoc
+              case MatchBranchHeader.If(guard) =>
+                Doc.text("if ") + guard.toDoc
+              case MatchBranchHeader.Else =>
+                Doc.text("else")
+            }
+            header + Doc.char(':') + branch.body.sepDoc + pid.document(branch.body)
           }
         implicit def linesDoc[T: Document]: Document[NonEmptyList[T]] =
           Document.instance { ts =>
@@ -327,13 +331,14 @@ sealed abstract class Declaration derives CanEqual {
         case Literal(_)               => acc
         case Match(_, typeName, args) =>
           val acc1 = loop(typeName, bound, acc)
-          args.get.foldLeft(acc1) { case (acc0, MatchBranch(pat, guard, res)) =>
-            val bound1 = bound ++ pat.names
+          args.get.foldLeft(acc1) { (acc0, branch) =>
+            val guard = branch.guard
+            val bound1 = bound ++ branch.pattern.names
             val acc1 = guard.fold(acc0)(loop(_, bound1, acc0))
             val bound2 = guard
               .flatMap(ConditionalMatch.unapply(_))
               .fold(bound1) { case (m, _) => bound1 ++ m.pattern.names }
-            loop(res.get, bound2, acc1)
+            loop(branch.body.get, bound2, acc1)
           }
         case Matches(a, p, guard) =>
           val acc1 = loop(a, bound, acc)
@@ -452,13 +457,14 @@ sealed abstract class Declaration derives CanEqual {
         case Literal(_)               => acc
         case Match(_, typeName, args) =>
           val acc1 = loop(typeName, acc)
-          args.get.foldLeft(acc1) { case (acc0, MatchBranch(pat, guard, res)) =>
-            val acc1 = acc0 ++ pat.names
+          args.get.foldLeft(acc1) { (acc0, branch) =>
+            val guard = branch.guard
+            val acc1 = acc0 ++ branch.pattern.names
             val acc2 = guard.fold(acc1)(loop(_, acc1))
             val acc3 = guard
               .flatMap(ConditionalMatch.unapply(_))
               .fold(acc2) { case (m, _) => acc2 ++ m.pattern.names }
-            loop(res.get, acc3)
+            loop(branch.body.get, acc3)
           }
         case Matches(a, p, guard) =>
           val acc1 = loop(a, acc ++ p.names)
@@ -707,11 +713,9 @@ object Declaration {
                       .fold(branch.body.traverse(loopDec)) { case (m, _) =>
                         branch.body.traverse(loopScopedDecl(_, m.pattern.names))
                       }
-                    (branch.guard.traverse(loop), body1)
-                      .mapN { (guard, body) =>
-                        MatchBranch(branch.pattern, guard, body)(using
-                          branch.patternRegion
-                        )
+                    (branch.header.traverseGuard(loop), body1)
+                      .mapN { (header, body) =>
+                        MatchBranch(header, body)(using branch.patternRegion)
                       }
                   }
                 }
@@ -897,8 +901,7 @@ object Declaration {
             arg.replaceRegionsNB(r),
             branches.map(_.map { branch =>
               MatchBranch(
-                branch.pattern,
-                branch.guard.map(_.replaceRegionsNB(r)),
+                branch.header.traverseGuard[Id](_.replaceRegionsNB(r)),
                 branch.body.map(_.replaceRegions(r))
               )(using r)
             })
@@ -1067,12 +1070,50 @@ object Declaration {
   case class Literal(lit: Lit)(using val region: Region) extends NonBinding {
     override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
   }
+
+  enum MatchBranchHeader derives CanEqual {
+    case Case(pattern: Pattern.Parsed, guard: Option[NonBinding])
+    case If(guard: NonBinding)
+    case Else
+
+    def traverseGuard[F[_]: Applicative](
+        fn: NonBinding => F[NonBinding]
+    ): F[MatchBranchHeader] =
+      this match {
+        case Case(pattern, guard) => guard.traverse(fn).map(Case(pattern, _))
+        case If(guard)            => fn(guard).map(If(_))
+        case Else                 => Applicative[F].pure(Else)
+      }
+  }
+
   case class MatchBranch(
-      pattern: Pattern.Parsed,
-      guard: Option[NonBinding],
+      header: MatchBranchHeader,
       body: OptIndent[Declaration]
   )(using val patternRegion: Region)
-      derives CanEqual
+      derives CanEqual {
+    def pattern: Pattern.Parsed =
+      header match {
+        case MatchBranchHeader.Case(pattern, _) => pattern
+        case _                                  => Pattern.WildCard
+      }
+
+    def guard: Option[NonBinding] =
+      header match {
+        case MatchBranchHeader.Case(_, guard) => guard
+        case MatchBranchHeader.If(guard)      => Some(guard)
+        case MatchBranchHeader.Else          => None
+      }
+  }
+
+  object MatchBranch {
+    def apply(
+        pattern: Pattern.Parsed,
+        guard: Option[NonBinding],
+        body: OptIndent[Declaration]
+    )(using Region): MatchBranch =
+      MatchBranch(MatchBranchHeader.Case(pattern, guard), body)
+  }
+
   case class Match(
       kind: MatchKind,
       arg: NonBinding,
@@ -1376,30 +1417,61 @@ object Declaration {
     noSlash
   }
 
-  def matchP(arg: Indy[NonBinding], expr: Indy[Declaration]): Indy[Match] = {
+  def matchP(
+      arg: Indy[NonBinding],
+      expr: Indy[Declaration],
+      allowMatchElse: Boolean = true
+  ): Indy[Match] = {
     val withTrailingExpr = expr.cutLeftP(maybeSpace)
-    val bp = Indy { indent =>
-      val casePat: P[(Pattern.Parsed, Region)] =
-        ((P.string("case") *> Parser.spaces).with1 *> Pattern.matchParser.region)
-          .map { case (region, pat) =>
-            (pat, region)
-          }
-      val guard: P0[Option[NonBinding]] =
-        (((Parser.spaces *> Parser.keySpace("if")).backtrack *> arg(indent))).?
 
-      casePat ~ guard
-    }
-    val branch = OptIndent
-      .block(bp, withTrailingExpr)
-      .map { case (((pat, patternRegion), guard), body) =>
-        MatchBranch(pat, guard, body)(using patternRegion)
+    def branch(header: Indy[(Region, MatchBranchHeader)]): Indy[MatchBranch] =
+      OptIndent.block(header, withTrailingExpr).map {
+        case ((region, head), body) => MatchBranch(head, body)(using region)
       }
 
-    val branchList: Indy[NonEmptyList[MatchBranch]] = Indy { indent =>
+    val caseHeader: Indy[(Region, MatchBranchHeader)] = Indy { indent =>
+      val pattern = (P.string("case") *> spaces).with1 *> Pattern.matchParser.region
+      val guard = ((spaces *> keySpace("if")).backtrack *> arg(indent)).?
+      (pattern ~ guard).map { case ((region, pat), cond) =>
+        (region, MatchBranchHeader.Case(pat, cond))
+      }
+    }
+
+    val ifHeader: Indy[(Region, MatchBranchHeader)] = Indy { indent =>
+      ((P.string("if").region.soft <* spaces) ~ arg(indent)).map {
+        case ((region, _), guard) => (region, MatchBranchHeader.If(guard))
+      }
+    }
+
+    val elseHeader: Indy[(Region, MatchBranchHeader)] =
+      Indy.lift(
+        (P.string("else").region.soft <* (maybeSpace ~ P.char(':')).peek)
+          .map { case (region, _) => (region, MatchBranchHeader.Else) }
+      )
+
+    val caseBranch = branch(caseHeader)
+    val caseOrIfBranch = branch(Indy(i => caseHeader(i).orElse(ifHeader(i))))
+    val elseBranch = branch(elseHeader)
+
+    def branchList(
+        indent: String,
+        indented: Boolean
+    ): P[NonEmptyList[MatchBranch]] = {
       val leadingComments: P0[Unit] =
-        ((Parser.maybeSpace.with1.soft *> Parser.lineComment)
+        ((maybeSpace.with1.soft *> Parser.lineComment)
           .orElse(Parser.lineComment) <* toEOL1 <* P.string0(indent)).rep0.void
-      val branches = branch.nonEmptyList(Indy.toEOLIndentWithComments)(indent)
+      val sep = Indy.toEOLIndentWithComments
+      val branches =
+        if (indented) {
+          val ordinary = caseOrIfBranch.nonEmptyList(sep)(indent)
+          if (allowMatchElse) {
+            val fallback = elseBranch(indent)
+            val trailing = (sep(indent).backtrack.soft *> fallback).?
+            (ordinary ~ trailing)
+              .map { case (arms, last) => last.fold(arms)(arms.append) }
+              .orElse(fallback.map(NonEmptyList.one))
+          } else ordinary
+        } else caseBranch.nonEmptyList(sep)(indent)
       (leadingComments.with1.soft *> branches).orElse(branches)
     }
 
@@ -1409,9 +1481,12 @@ object Declaration {
       // - malformed recursion headers should commit once the header is chosen
       ((((matchKindParser <* spaces).soft <* P.not(P.char('='))) ~ arg(indent)) <* maybeSpace)
     }
-    OptIndent
-      .block(left, branchList)
-      .region
+    Indy { indent =>
+      // An inline match shares the enclosing indentation, where a following
+      // `if` or `else` can belong to the enclosing expression.
+      val branches = Indy(i => branchList(i, indented = i != indent))
+      OptIndent.block(left, branches)(indent)
+    }.region
       .map { case (r, ((kind, arg), branches)) =>
         Match(kind, arg, branches)(using r)
       }
@@ -1591,15 +1666,24 @@ object Declaration {
     given cats.Eq[ParseMode] = cats.Eq.fromUniversalEquals
   }
   /*
-   * The parsers are memoized by indentation, and the NonBinding parsers
-   * also by mode. A Declaration parser tries Bind, Def and Comment, then
-   * the NB parser of its indentation. The two caches refer to each other
+   * The parsers are memoized by indentation and whether `else` is allowed
+   * in matches. The NonBinding parsers are also memoized by mode.
+   * A Declaration parser tries Bind, Def and Comment, then the NB parser
+   * of its indentation. The two caches refer to each other
    * only inside P.defer or an Indy, so building one parser builds no
    * other, except that a Declaration parser builds its NB parser.
    */
-  private val nonBindingParserCache: ((ParseMode, String)) => P[NonBinding] =
-    Memoize.memoizeDagHashedConcurrent[(ParseMode, String), P[NonBinding]] {
-      case ((pm, indent), rec) =>
+  private type NonBindingParseKey = (ParseMode, String, Boolean)
+
+  private val nonBindingParserCache: NonBindingParseKey => P[NonBinding] =
+    Memoize.memoizeDagHashedConcurrent[NonBindingParseKey, P[NonBinding]] {
+      case ((pm, indent, allowMatchElse), parse) =>
+        def rec(mode: ParseMode, atIndent: String): P[NonBinding] =
+          parse((mode, atIndent, allowMatchElse))
+
+        def decl(atIndent: String): P[Declaration] =
+          declParserCache((atIndent, allowMatchElse))
+
         // TODO:
         // since we do a hard set of the mode in these, we lose the thread if we are inside a
         // BranchArg so the trailing values : should be interpretted as a the branch end.
@@ -1609,31 +1693,29 @@ object Declaration {
         // I think we need to separate block-like expressions using : from NonBinding
         // and make sure that we don't have block like expressions in certain places
 
-        val recurseDecl: P[Declaration] = P.defer(
-          declParserCache(indent)
-        ) // needs to be inside a P for laziness
-        val recIndy: Indy[Declaration] = Indy(i => declParserCache(i))
+        val recurseDecl: P[Declaration] = P.defer(decl(indent))
+        val recIndy: Indy[Declaration] = Indy(decl)
 
         // TODO: aren't NonBinding independent of indentation level>
         val recNonBind: P[NonBinding] =
-          P.defer(rec((ParseMode.NB, indent)))
-        val recNBIndy: Indy[NonBinding] = Indy(i => rec((ParseMode.NB, i)))
+          P.defer(rec(ParseMode.NB, indent))
+        val recNBIndy: Indy[NonBinding] = Indy(i => rec(ParseMode.NB, i))
 
         val recArg: P[NonBinding] = P.defer(
-          rec((ParseMode.BranchArg, indent))
+          rec(ParseMode.BranchArg, indent)
         )
         val recArgIndy: Indy[NonBinding] =
-          Indy(i => rec((ParseMode.BranchArg, i)))
+          Indy(i => rec(ParseMode.BranchArg, i))
         val recNBNoGuardedMatchesElse: P[NonBinding] =
           P.defer(
-            rec((ParseMode.NBNoGuardedMatchesElse, indent))
+            rec(ParseMode.NBNoGuardedMatchesElse, indent)
           )
         val recArgNoGuardedMatchesElse: P[NonBinding] = P.defer(
-          rec((ParseMode.BranchArgNoGuardedMatchesElse, indent))
+          rec(ParseMode.BranchArgNoGuardedMatchesElse, indent)
         )
 
         val recComp: P[NonBinding] = P
-          .defer(rec((ParseMode.ComprehensionSource, indent)))
+          .defer(rec(ParseMode.ComprehensionSource, indent))
 
         val nestedBlock: P[Region => Declaration.NonBinding] = {
 
@@ -1672,7 +1754,7 @@ object Declaration {
         // if we are in a branch arg, we can't parse annotations on the body of the lambda
         val lambBody: Indy[Declaration] =
           if (pm.isBranchArg)
-            Indy(i => rec((ParseMode.BranchArg, i)))
+            Indy(i => rec(ParseMode.BranchArg, i))
           else recIndy
         val ternaryElseP =
           if (pm.isBranchArg) recArg else recNonBind
@@ -1680,12 +1762,26 @@ object Declaration {
           if (pm.isBranchArg) recArgNoGuardedMatchesElse
           else recNBNoGuardedMatchesElse
 
+        val conditional = P.defer(ifElseP(recArgIndy, recIndy)(indent))
+        val conditionalWithAlignment =
+          if (allowMatchElse) {
+            // An inline if body can contain a match whose arms are aligned
+            // with the if's own extra-indented else. Try that alignment when
+            // parsing the conditional with match fallbacks fails.
+            val aligned = P.defer {
+              val alignedArg = Indy(i => parse((ParseMode.BranchArg, i, false)))
+              val alignedDecl = Indy(i => declParserCache((i, false)))
+              ifElseP(alignedArg, alignedDecl)(indent)
+            }
+            conditional.backtrack.orElse(aligned)
+          } else conditional
+
         val allNonBind: P[NonBinding] =
           P.defer(
             P.oneOf(
               lambdaP(lambBody)(indent) ::
-                ifElseP(recArgIndy, recIndy)(indent) ::
-                matchP(recArgIndy, recIndy)(indent) ::
+                conditionalWithAlignment ::
+                matchP(recArgIndy, recIndy, allowMatchElse)(indent) ::
                 dictP(recArg, recComp) ::
                 varP ::
                 listP(recNonBind, recComp) ::
@@ -1897,12 +1993,12 @@ object Declaration {
         else postOperators(matched)
     }
 
-  private val declParserCache: String => P[Declaration] =
-    Memoize.memoizeDagHashedConcurrent[String, P[Declaration]] {
-      case (indent, rec) =>
-        val recIndy: Indy[Declaration] = Indy(rec)
+  private val declParserCache: ((String, Boolean)) => P[Declaration] =
+    Memoize.memoizeDagHashedConcurrent[(String, Boolean), P[Declaration]] {
+      case ((indent, allowMatchElse), rec) =>
+        val recIndy: Indy[Declaration] = Indy(i => rec((i, allowMatchElse)))
         val recNBIndy: Indy[NonBinding] =
-          Indy(i => nonBindingParserCache((ParseMode.NB, i)))
+          Indy(i => nonBindingParserCache((ParseMode.NB, i, allowMatchElse)))
 
         val finalBind: P[Declaration] = P.defer(
           P.oneOf(
@@ -1928,15 +2024,15 @@ object Declaration {
         )
 
         // we have to parse non-binds last
-        finalBind.orElse(nonBindingParserCache((ParseMode.NB, indent)))
+        finalBind.orElse(nonBindingParserCache((ParseMode.NB, indent, allowMatchElse)))
     }
 
   val parser: Indy[Declaration] =
-    Indy(i => declParserCache(i))
+    Indy(i => declParserCache((i, true)))
   val nonBindingParser: Indy[NonBinding] =
-    Indy(i => nonBindingParserCache((ParseMode.NB, i)))
+    Indy(i => nonBindingParserCache((ParseMode.NB, i, true)))
   val nonBindingParserNoTern: Indy[NonBinding] =
-    Indy(i => nonBindingParserCache((ParseMode.ComprehensionSource, i)))
+    Indy(i => nonBindingParserCache((ParseMode.ComprehensionSource, i, true)))
   val nonBindingParserNoAnn: Indy[NonBinding] =
-    Indy(i => nonBindingParserCache((ParseMode.BranchArg, i)))
+    Indy(i => nonBindingParserCache((ParseMode.BranchArg, i, true)))
 }

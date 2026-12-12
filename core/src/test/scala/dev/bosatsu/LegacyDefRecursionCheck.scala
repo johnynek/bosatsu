@@ -745,12 +745,12 @@ object LegacyDefRecursionCheck {
         case Match(Declaration.MatchKind.Match, arg, cases) =>
           // the arg can't use state, but cases introduce new bindings:
           val argRes = checkDecl(arg)
-          val optRes = cases.get.parTraverse_ {
-            case MatchBranch(pat, guard, next) =>
-              checkForIllegalBindsSt(pat.names, decl) *>
-                filterNames(pat.names) {
-                  guard.parTraverse_(checkDecl) *> checkDecl(next.get)
-                }
+          val optRes = cases.get.parTraverse_ { branch =>
+            val names = branch.pattern.names
+            checkForIllegalBindsSt(names, decl) *>
+              filterNames(names) {
+                branch.guard.parTraverse_(checkDecl) *> checkDecl(branch.body.get)
+              }
           }
           argRes *> optRes
         case recur @ Match(
@@ -794,12 +794,13 @@ object LegacyDefRecursionCheck {
                     // $COVERAGE-ON$
                   }
 
-                cases.get.parTraverse_ { case MatchBranch(pat, guard, next) =>
+                cases.get.parTraverse_ { branch =>
+                  val pat = branch.pattern
                   for {
                     _ <- checkForIllegalBindsSt(pat.names, decl)
                     _ <- beginBranch(pat)
-                    _ <- guard.parTraverse_(checkDecl)
-                    _ <- checkDecl(next.get)
+                    _ <- branch.guard.parTraverse_(checkDecl)
+                    _ <- checkDecl(branch.body.get)
                     _ <- endBranch
                   } yield ()
                 }

@@ -485,6 +485,23 @@ else:
     assertEquals(localName(branchList(3).expr), "e")
   }
 
+  test("shorthand match branches lower as wildcard branches in order") {
+    assertMainDesugarsAs(
+      """main = match foo:
+        |  if cond: yes
+        |  case (x, _): x
+        |  if bar matches (y, _): y
+        |  else: no
+        |""".stripMargin,
+      """main = match foo:
+        |  case _ if cond: yes
+        |  case (x, _): x
+        |  case _ if bar matches (y, _): y
+        |  case _: no
+        |""".stripMargin
+    )
+  }
+
   test("plain boolean match guards lower as BoolGuard while unguarded branches stay empty") {
     val branchList = mainBranches(
       """main = match foo:

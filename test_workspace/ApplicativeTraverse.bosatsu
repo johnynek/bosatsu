@@ -68,7 +68,7 @@ applicative_Option: Applicative[Option] = applicative_from_pure_map_product(
     (as, bs) ->
       match (as, bs):
         case (Some(a), Some(b)): Some((a, b))
-        case _: None
+        else: None
   )
 
 def trav_l[f: * -> *](app: Applicative[f], fn: a -> f[b], lst: List[a]) -> f[List[b]]:

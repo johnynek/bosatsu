@@ -72,13 +72,13 @@ int64_and_shift = prod_Rand(rand_Int64, from_pair(near_width_shift, huge_shift))
 def clamp_to_width(count: Int) -> Int:
   match cmp_Int(count, 64):
     case GT: 64
-    case _: count
+    else: count
 
 # Exact Int shift: left for a non-negative count, arithmetic right otherwise.
 def exact_shift(value: Int, left_count: Int) -> Int:
   match cmp_Int(left_count, 0):
     case LT: value.shift_right_Int(clamp_to_width(0 - left_count))
-    case _: value.shift_left_Int(clamp_to_width(left_count))
+    else: value.shift_left_Int(clamp_to_width(left_count))
 
 # The unsigned bit pattern of an Int64, in [0, 2^64).
 def unsigned_Int(x: Int64) -> Int:
