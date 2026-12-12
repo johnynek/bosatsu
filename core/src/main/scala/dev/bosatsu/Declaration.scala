@@ -1773,7 +1773,7 @@ object Declaration {
               val alignedDecl = Indy(i => declParserCache((i, false)))
               ifElseP(alignedArg, alignedDecl)(indent)
             }
-            conditional.backtrack.orElse(aligned)
+            keySpace("if").peek.with1 *> conditional.backtrack.orElse(aligned)
           } else conditional
 
         val allNonBind: P[NonBinding] =
