@@ -25,8 +25,9 @@ _Issue: #2626 (https://github.com/johnynek/bosatsu/issues/2626)_
 
 Status: proposed. The work is staged in four gates, each reviewed and
 landed on its own (see "Implementation Gates"). This document is the
-design for all four. It is blocked by #2628, a bug in the current
-recursion check that is fixed on its own first.
+design for all four. It was blocked by #2628, a bug in the recursion
+check, which #2629 fixed. The examples in "Why: What This Is For" were
+chosen after that fix, so each needs something the fix does not give.
 
 ## Goal
 Let users write ordinary Bosatsu functions that the compiler is guaranteed to
@@ -66,10 +67,12 @@ criteria (see "Implementation Gates"): the marker with the in-memory terms,
 the interface format, data sorts with path facts, and `where`.
 
 ## Why: What This Is For
-The checker already proves things about `Int`s, but only inside one def,
-from the tests that def makes itself. A fact cannot be handed to a
-function, kept in a data structure, or returned. Refined data types make a
-proved fact a value with a type, so it can go wherever values go.
+The checker already proves things about `Int`s, but only from the tests on
+the way to a recursive call: in the def itself and, since #2629, where a
+local def is written. A fact cannot be handed to a function, kept in a data
+structure, returned, or kept from one iteration of a loop to the next.
+Refined data types make a proved fact a value with a type, so it can go
+wherever values go.
 
 1. **Require a proof as an argument.** A parameter of type `Positive` is a
    precondition the caller has to meet. The function has no branch for the
@@ -77,10 +80,14 @@ proved fact a value with a type, so it can go wherever values go.
 2. **Use the proof in a recursion check.** Matching the argument puts its
    fact in the path condition, where the termination obligations can use
    it.
-3. **Return a proof.** `def positive(i: Int) -> Option[Positive]` tests
+3. **Keep a proof from one iteration to the next.** A parameter of a
+   refined type is proved at every call, the recursive ones included. So a
+   fact about a value that changes on every iteration is proved by
+   induction, and nothing is tested at runtime.
+4. **Return a proof.** `def positive(i: Int) -> Option[Positive]` tests
    once and returns the evidence with the number. The caller that gets
    `Some(p)` never tests again.
-4. **Carry proofs through code that knows nothing about them.** A
+5. **Carry proofs through code that knows nothing about them.** A
    `List[Positive]` or a field of type `Positive` keeps the fact through
    `map`, a record, or another package, with no cost at runtime.
 
@@ -88,42 +95,17 @@ proved fact a value with a type, so it can go wherever values go.
 `where`, and the same predicate in the `if` that earns it, are one
 function the checker can see through.
 
-### Example: a Loop With a Step
-Fold over `top - step`, `top - 2 * step`, and so on, while the value is
-not negative. The loop ends only if `step` is positive.
-
-With these two helpers,
+### What #2629 Covers
+#2629, which fixed #2628, lets a def use the facts in force where it is
+written. A test made once, around a local loop, is now enough when the
+values it tests do not change. With these two helpers,
 
 ```bosatsu
 def operator >(a, b): cmp_Int(a, b) matches GT
 def operator >=(a, b): cmp_Int(a, b) matches GT | EQ
 ```
 
-this is what the recursion check accepts today:
-
-```bosatsu
-def fold_down_by(i: Int, step: Int, acc: a, fn: (Int, a) -> a) -> a:
-  loop i:
-    case _ if step > 0:
-      if i >= step:
-        next_i = i.sub(step)
-        fold_down_by(next_i, step, fn(next_i, acc), fn)
-      else: acc
-    case _:
-      acc
-```
-
-The two obligations at the call are `i - step >= 0`, which the loop's real
-condition `i >= step` gives, and `i - step < i`, which needs `step > 0`.
-That second test is the problem:
-
-1. `step` never changes, and it is tested on every iteration.
-2. The last branch is reached for two different reasons: the fold is done,
-   or `step` was never usable. A caller that passes `0` gets `acc` back and
-   no sign that anything was wrong.
-
-Testing once and then looping in a local def would remove the first
-problem. Today it is rejected:
+this fold over `top - step`, `top - 2 * step`, and so on is accepted:
 
 ```bosatsu
 def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
@@ -140,38 +122,68 @@ def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
   else: init
 ```
 
+It was the motivating example of the first version of this design, when it
+was rejected. A fact still reaches a def only from where the def is
+written, so facts still do not cross:
+
+1. from one iteration of a loop to the next, when the value changes,
+2. from a list or a record to the code that reads it,
+3. from a caller to the function it calls.
+
+The three examples below are one of each. The versions that run today were
+checked with `bosatsu tool check` on `19655de9c`, the merge of #2629, and
+the errors shown are its output without the source excerpt. The versions
+with this design cannot run yet. Their recursion obligations were checked
+by putting a runtime test in place of each fact the design's match
+supplies.
+
+### Example: a Loop Invariant
+`isqrt(n)`, the integer square root, counts how many odd numbers, 1, 3, 5
+and so on, can be taken from `n` in turn: the first `k` of them add up to
+`k * k`.
+
+```bosatsu
+def isqrt(n: Int) -> Int:
+  def go(rem: Int, odd: Int, k: Int) -> Int:
+    loop rem:
+      case _ if rem >= odd:
+        go(rem.sub(odd), odd.add(2), k.add(1))
+      case _:
+        k
+
+  go(n, 1, 0)
 ```
-cannot prove Int recursion obligation for go: (< (- i_0 step_1) i_0)
-recur target: i
-path condition: (or (> i_0 step_1) (= i_0 step_1))
+
+It is rejected:
+
+```
+cannot prove Int recursion obligation for go: (< (- rem_1 odd_2) rem_1)
+recur target: rem
+path condition: (or (> rem_1 odd_2) (= rem_1 odd_2))
 model:
-(define-fun i_0 () Int 0)
-(define-fun step_1 () Int 0)
+(define-fun odd_2 () Int 0)
+(define-fun rem_1 () Int 0)
 ```
 
-That rejection is a bug in the current checker, tracked as #2628, and it
-is separate from this design. `step > 0` is true where `go` is written and
-`step` never changes, but the check uses only the facts it collects inside
-the branches of the `recur` or `loop` match. This design is blocked by
-#2628: its own version of the example, below, has the same shape, a fact
-established once and then a local loop.
+`rem - odd < rem` needs `odd > 0`, which is true at every call: `odd` is 1
+at the first and grows by 2 at each. But `odd` is a parameter, a new value
+on every iteration, and the checker carries nothing about a parameter from
+one call to the next. #2629 does not change that, and should not: one
+call's arguments say nothing about the next call's. So today the loop
+tests `odd > 0` on every iteration, and the branch where the test fails
+needs an answer that is never used:
 
-With #2628 fixed, this version is accepted, and two problems are left
-that no change to the check removes:
+```bosatsu
+    loop rem:
+      case _ if odd > 0:
+        if rem >= odd: go(rem.sub(odd), odd.add(2), k.add(1))
+        else: k
+      case _:
+        k
+```
 
-1. There is still a branch for a bad step, and a caller that passes `0`
-   gets `init` back and no sign that anything was wrong.
-2. The requirement is not in the signature. A caller that already knows
-   its step is positive has no way to say so, so the test runs on every
-   call. Writing `go` before the test and calling it inside the tested
-   branch does not help, and is rightly rejected: the fact is known at the
-   call, not where `go` is written, and nothing says `go` requires it.
-
-These were run against the current checker. On commit `0b6e8897c`, the
-first version is accepted, and it is rejected when the `step > 0` test is
-removed. On `3513f6dea`, the local def is rejected with the message above
-both inside the tested branch and before the test (#2628 has those runs).
-The checker's source is the same in the two commits.
+Testing before `loop rem:` instead is the same, since each iteration is a
+call of `go`.
 
 With this design:
 
@@ -183,6 +195,111 @@ def operator >=(x: Int, y: Int) -> Bool: cmp_Int(x, y) matches GT | EQ
 
 struct Positive(to_Int: Int) where to_Int > 0
 
+def isqrt(n: Int) -> Int:
+  def go(rem: Int, odd: Positive, k: Int) -> Int:
+    Positive(o) = odd               # known from here on: o > 0
+    loop rem:
+      case _ if rem >= o:
+        go(rem.sub(o), Positive(o.add(2)), k.add(1))
+      case _:
+        k
+
+  go(n, Positive(1), 0)
+```
+
+1. `rem - o < rem` follows from `o > 0`, which the match on `odd` supplies
+   (stage 5).
+2. That fact holds because every call of `go` is checked. `Positive(1)` at
+   the first call is the base case. `Positive(o.add(2))` at the recursive
+   call is the step: its obligation, `o + 2 > 0`, follows from `o > 0`.
+   Together they are a proof by induction that `odd` stays positive.
+3. The loop has one test, the one the algorithm needs, and there is no
+   branch with an unused answer.
+
+### Example: Facts Inside Data
+A cashier hands back the largest coin that fits, until nothing is left:
+
+```bosatsu
+def make_change(amount: Int, coins: List[Int]) -> List[Int]:
+  def go(coins: List[Int], amount: Int, acc: List[Int]) -> List[Int]:
+    loop (coins, amount):
+      case ([], _): acc.reverse()
+      case ([c, *rest], _):
+        if amount >= c: go(coins, amount.sub(c), [c, *acc])
+        else: go(rest, amount, acc)
+
+  go(coins, amount, [])
+```
+
+It is rejected:
+
+```
+cannot prove Int recursion obligation for go: (< (- amount_1 c_2) amount_1)
+recur target: amount
+path condition: (or (> amount_1 c_2) (= amount_1 c_2))
+model:
+(define-fun amount_1 () Int 0)
+(define-fun c_2 () Int 0)
+```
+
+`amount - c < amount` needs `c > 0`. Whoever made the list of coins knows
+that, but it is a fact about each element of a list, and a list carries no
+facts. So today each coin is tested as it is used:
+
+```bosatsu
+        if (c > 0).and(amount >= c): go(coins, amount.sub(c), [c, *acc])
+        else: go(rest, amount, acc)
+```
+
+A coin of `0` or less is then skipped with no sign:
+`make_change(7, [5, 0, 2])` is `[5, 2]`.
+
+With this design, and `Positive` as above:
+
+```bosatsu
+def make_change(amount: Int, coins: List[Positive]) -> List[Int]:
+  def go(coins: List[Positive], amount: Int, acc: List[Int]) -> List[Int]:
+    loop (coins, amount):
+      case ([], _): acc.reverse()
+      case ([Positive(c), *rest], _):   # known here: c > 0
+        if amount >= c: go(coins, amount.sub(c), [c, *acc])
+        else: go(rest, amount, acc)
+
+  go(coins, amount, [])
+
+# Each coin is proved positive when this is compiled.
+cents = [Positive(25), Positive(10), Positive(5), Positive(1)]
+```
+
+1. `List` knows nothing about `Positive`, and does not need to. Every value
+   of type `Positive` is valid wherever it is, so matching one inside a
+   list gives `c > 0`. `List` is recursive and so is not a sort (stage 3);
+   the fact comes from the rule for a field bound by a match (see "When a
+   Value Is Known Valid").
+2. The proof is made once, where the list is built, and costs nothing at
+   runtime.
+3. A coin of `0` is not skipped. It cannot be written.
+
+### Example: a Precondition
+`fold_down_by` above is accepted, and two problems are left in it that no
+change to the check removes:
+
+1. There is still a branch for a bad step, and a caller that passes `0`
+   gets `init` back and no sign that anything was wrong.
+2. The requirement is not in the signature. A caller that already knows
+   its step is positive has no way to say so, so the test runs on every
+   call. Writing `go` before the test and calling it inside the tested
+   branch is rejected, and rightly: `go` is also in scope in the `else`
+   branch, where `step > 0` is false.
+
+Code in this repository has the same problem. `int_range(high)` in
+`test_workspace/Rand.bosatsu` picks a number from 0 up to `high`, and its
+comment says that for `high <= 0` it returns `const_Rand(0)`: a number from
+an empty range, because no answer is right.
+
+With this design, and `Positive` as above:
+
+```bosatsu
 def fold_down_by(top: Int, by: Positive, init: a, fn: (Int, a) -> a) -> a:
   Positive(step) = by               # known from here on: step > 0
   def go(i: Int, acc: a) -> a:
@@ -196,10 +313,9 @@ def fold_down_by(top: Int, by: Positive, init: a, fn: (Int, a) -> a) -> a:
   go(top, init)
 ```
 
-1. The loop has one test, the one the algorithm needs. `i - step < i`
-   follows from `step > 0`, which the match on `by` supplies (stage 5) and
-   which is in force inside `go` because `go` is written after it (the
-   rule #2628 adds to the current checker, and stage 4 keeps).
+1. `i - step < i` follows from `step > 0`, which the match on `by`
+   supplies (stage 5) and which is in force inside `go` because `go` is
+   written after it (the rule #2629 added, and stage 4 keeps).
 2. There is no branch for a bad step, and no silent result for one.
 3. The requirement is in the signature, where a caller and the generated
    documentation can see it.
@@ -229,11 +345,37 @@ that shows the counterexample `step = 0`.
 1. A predicate relates the fields of one value. "The result is smaller
    than the argument" is a fact about a function's result and its
    argument, which is a postcondition, and those are a non-goal. To say it
-   here, both numbers have to be fields of one refined value.
+   here, both numbers have to be fields of one refined value. The fuel
+   lists in `test_workspace/Bosatsu/Proto/Wire.bosatsu` stay for this
+   reason: each decoding loop there walks a copy of its input beside the
+   input, because nothing says that the decoder it calls returns a shorter
+   list than it was given.
 2. The result of an ordinary function is unknown to the checker beyond its
    type. A fact comes back from a function only inside a refined value.
 3. Facts are in the logic of stage 1: linear arithmetic over `Int`, `Bool`
    and the data types of stage 3. "This list is sorted" is not expressible.
+4. A refined value cannot be a recursion target. Euclid's gcd by
+   subtraction needs both of its targets to stay positive:
+
+   ```bosatsu
+   def gcd(a: Int, b: Int) -> Int:
+     loop (a, b):
+       case _ if a > b: gcd(a.sub(b), b)
+       case _ if b > a: gcd(a, b.sub(a))
+       case _: a
+   ```
+
+   Both calls are rejected today: `a - b < a` needs `b > 0`, and
+   `b - a < b` needs `a > 0`. Testing both once, around a local loop, does
+   not help, because both change: the model the checker reports for that
+   version has 1 and 1 for the tested values and 1 and 0 for the current
+   ones. This is the loop invariant of `isqrt`, but about the targets
+   themselves. `gcd(a: Positive, b: Positive) -> Positive` would say all of
+   it, and each recursive call would prove the invariant by constructing
+   `Positive(x.sub(y))` under `x > y`. But the recursion check picks its
+   strategy from the target's type, and only `Int` has the integer
+   strategy, so this needs that strategy for a `NewType` over `Int` (see
+   "Open Questions").
 
 ## Non-goals
 1. Shipping z3 or any external solver in the compiler. z3 stays a test-only
@@ -251,10 +393,10 @@ that shows the counterexample `step = 0`.
 ## Background: What Exists Today
 1. `TypedExprRecursionCheck` lowers typed expressions of type `Int`, `Bool`
    and `Comparison` to `SmtExpr` terms to prove the two `Int` recursion
-   obligations (`next >= 0` and `next < current`) under the path condition
-   collected from `match` branches and guards. Only facts inside the
-   branches of the `recur` or `loop` match are collected, which is a bug
-   (#2628).
+   obligations (`next >= 0` and `next < current`) under the path condition:
+   what the lets, patterns, guards and `match` branches between the def's
+   entry and the call bind and test, and, for a def written inside another
+   def or a top-level value, what was known where it is written (#2629).
 2. A fixed table of twelve Predef functions lowers (`lowerablePredefOps`):
    `add`, `sub`, `mul`, `div`, `mod_Int`, `cmp_Int`, `eq_Int`, `and`, `or`,
    `not`, `xor`, `implies`. The first seven are `external def`s in
@@ -1596,12 +1738,16 @@ Extract it into a pass that yields, at a program point, the facts in force.
 The recursion check becomes one client, and every program gets the same
 verdict as before the extraction.
 
-This stage is blocked by #2628. Today the check uses only the facts it
-collects inside the branches of a recur match, so a test made once outside
-a local loop does not count (see "Example: a Loop With a Step"). That is
-fixed in the current checker first, as its own change with its own tests.
-The extraction then moves rules that already hold, rule 3 below among
+#2629 already made the check use facts from outside the recur match:
+those between a def's entry and the match, and those where a local def is
+written. The extraction moves rules that already hold, rule 3 below among
 them, and does not change what is accepted.
+
+#2629 also keeps the facts at every expression as a pending computation
+that only a recur match forces, so a let, pattern or guard with no recur
+match in its scope is never lowered. Stage 5 adds a second thing that
+forces it, a construction of a refined type, so the cost is paid at those
+sites as well and nowhere else.
 
 ### Where the Pass Runs
 1. It covers every typed expression that can evaluate a constructor, not
@@ -1644,9 +1790,10 @@ facts before a guard and the facts in its body.
 4. A local def's parameters are new identities in its body, and each call
    is a different invocation, so nothing known about one call's arguments
    is assumed of another's. Facts about names the def captures stay,
-   since those do not change between invocations. In the loop example,
+   since those do not change between invocations. In `fold_down_by`,
    `step > 0` holds in every iteration of `go`, and nothing is carried
-   over about `i`.
+   over about `i`. In `isqrt` nothing is carried over about `odd` either:
+   what is known about it comes from its type.
 5. Nothing else is assumed equal.
 
 ### Relevance Filtering
@@ -2238,7 +2385,16 @@ The outcomes of a failed obligation:
     10. a helper and an import used only in a `where` are not reported as
         unused; an exported predicate that reaches an opaque type through
         a helper is rejected,
-    11. the loop example from "Why" as an end-to-end fixture.
+    11. the three examples from "Why" (`isqrt`, `make_change` and
+        `fold_down_by`) as end-to-end fixtures, and the versions of them
+        that run today as recursion-check fixtures, each accepted or
+        rejected as shown there,
+    12. a refined value inside a type that is not a sort: on a
+        `List[Positive]`, the pattern `[Positive(c), *rest]` gives `c > 0`,
+    13. a loop invariant: a refined parameter of a local loop, built
+        again at each recursive call, gives its fact in every iteration,
+        and a recursive call that builds it from a value not known to
+        satisfy the predicate is rejected.
 12. These tests link on Scala.js, like the rest of `core/src/test`.
 
 ## Open Questions
@@ -2254,6 +2410,16 @@ The outcomes of a failed obligation:
    prototype of that lowering at gate 3.
 6. Whether the published-library loading path rejects an unknown export
    kind as the interface decoder does.
+7. Whether the recursion check gets the `Int` strategy for a target whose
+   type is a `NewType` over `Int`, such as `Positive`. That would let a
+   loop invariant about the targets themselves be a parameter type, as
+   `gcd` in "What It Does Not Do" needs. For `Natural` the `next >= 0`
+   obligation would then come from the new value's invariant.
+8. Whether a program `let` that facts read should get a solver variable of
+   its own, defined once, instead of being kept as the term it is bound to
+   (rule 3 of "Binders"). #2629 measured the cost of the current choice: a
+   chain of `n` lets that each double the one before gives a term of `2^n`
+   nodes, and a rejected program with `n = 24` took 29 s.
 
 ## Implementation Gates
 Each gate is reviewed on its own and has to meet its exit criteria before
@@ -2266,12 +2432,12 @@ the next begins.
 | 3 | Data sorts and path facts (stages 3 and 4) | `Match` lowering agrees with the evaluator. The runtime keeps the `Nat` domain. The extracted pass gives the same verdicts as the code it replaces, and only then is filtering enabled. A small set of representative queries is fixed, and for it the number of queries, encoder nodes, solver steps and unknown results are recorded as the baseline for gate 4. |
 | 4 | `where` (stage 5) | The validity rule, guarded facts, predicates over some fields and their stored record, the rule for foreign calls, and the fail-closed tests for artifacts and decoders. The previous compiler is shown to reject an interface with a refined constructor. The first end-to-end case is a guarded construction in one package and a match in a second; then the same type through a false construction, a stale artifact, and a nested decoder input. |
 
-Two fixes to existing code are tracked on their own and come first:
+Two fixes to existing code are tracked on their own:
 
-| Issue | What it fixes | Blocks |
+| Issue | What it fixes | Status |
 |---|---|---|
-| #2628 | The recursion check ignores facts established outside the recur match, so they do not reach a local def | Gate 3, whose extracted pass must give the same verdicts as the code it replaces, and the loop example in "Why: What This Is For" |
-| #2625 | The JSON decoder accepts negative integers for `Nat`-family types | Gate 3's exit, where the runtime keeps the `Nat` domain |
+| #2628 | The recursion check ignored facts established outside the recur match, so they did not reach a local def | Fixed by #2629. Gate 3's extracted pass starts from that code and must give the same verdicts. |
+| #2625 | The JSON decoder accepts negative integers for `Nat`-family types | Open. Blocks gate 3's exit, where the runtime keeps the `Nat` domain. |
 
 ## Decided
 1. The marker is `@logic`. It guarantees that the body translates to the
