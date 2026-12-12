@@ -17,15 +17,14 @@ public dependencies: [`Bosatsu/Json`](../../../../Json.html)
 [`JavaStrategyMatrix`](#type-javastrategymatrix), [`JavaWith`](#type-javawith),
 [`OnPush`](#type-onpush), [`OnPushBranches`](#type-onpushbranches), [`Step`](#type-step),
 [`StepEnv`](#type-stepenv)
-- Values: [`action_cache`](#value-action-cache), [`action_cache_v4`](#value-action-cache-v4),
+- Values: [`action_cache_v4`](#value-action-cache-v4),
 [`action_check_typed_ast`](#value-action-check-typed-ast),
 [`action_checkout_v2`](#value-action-checkout-v2),
 [`action_checkout_v4`](#value-action-checkout-v4), [`action_codecov`](#value-action-codecov),
 [`action_setup_java`](#value-action-setup-java),
 [`action_setup_python`](#value-action-setup-python), [`action_setup_sbt`](#value-action-setup-sbt),
 [`action_upload_artifact`](#value-action-upload-artifact),
-[`buildbuddy_api_key_secret`](#value-buildbuddy-api-key-secret), [`cache_step`](#value-cache-step),
-[`cat_lines`](#value-cat-lines),
+[`buildbuddy_api_key_secret`](#value-buildbuddy-api-key-secret), [`cat_lines`](#value-cat-lines),
 [`checkout_v2_fetch_depth_0_step`](#value-checkout-v2-fetch-depth-0-step),
 [`checkout_v2_step`](#value-checkout-v2-step),
 [`checkout_v4_fetch_depth_0_step`](#value-checkout-v4-fetch-depth-0-step),
@@ -39,13 +38,11 @@ public dependencies: [`Bosatsu/Json`](../../../../Json.html)
 [`install_vendored_c_runtime_cmd`](#value-install-vendored-c-runtime-cmd),
 [`install_vendored_c_runtime_node_cmd`](#value-install-vendored-c-runtime-node-cmd),
 [`java17_title_fetch_step`](#value-java17-title-fetch-step),
-[`java_17_setup_name`](#value-java-17-setup-name),
 [`java_17_setup_name_title`](#value-java-17-setup-name-title),
 [`java_distribution_temurin`](#value-java-distribution-temurin),
 [`java_matrix_setup_name`](#value-java-matrix-setup-name),
 [`java_strategy_17`](#value-java-strategy-17), [`java_version_17`](#value-java-version-17),
 [`java_version_matrix`](#value-java-version-matrix), [`main_branch`](#value-main-branch),
-[`matrix_java_fetch_step`](#value-matrix-java-fetch-step),
 [`matrix_java_step`](#value-matrix-java-step), [`needs_prepare`](#value-needs-prepare),
 [`needs_test`](#value-needs-test), [`needs_test_c`](#value-needs-test-c),
 [`node_lib_eval_run_create_mode_cmd`](#value-node-lib-eval-run-create-mode-cmd),
@@ -60,8 +57,11 @@ public dependencies: [`Bosatsu/Json`](../../../../Json.html)
 [`runner_ubuntu_24_04`](#value-runner-ubuntu-24-04),
 [`runner_ubuntu_latest`](#value-runner-ubuntu-latest),
 [`sbt_cache_fetch_step`](#value-sbt-cache-fetch-step),
+[`sbt_ci_coverage_step`](#value-sbt-ci-coverage-step),
+[`sbt_ci_matrix_inputs`](#value-sbt-ci-matrix-inputs),
 [`sbt_remote_cache_env`](#value-sbt-remote-cache-env), [`setup_java_step`](#value-setup-java-step),
-[`setup_sbt_step`](#value-setup-sbt-step), [`setup_sbt_title_step`](#value-setup-sbt-title-step),
+[`setup_sbt_ci_step`](#value-setup-sbt-ci-step), [`setup_sbt_step`](#value-setup-sbt-step),
+[`setup_sbt_title_step`](#value-setup-sbt-title-step),
 [`timeout_minutes_default`](#value-timeout-minutes-default),
 [`tool_test_workspace_cmd`](#value-tool-test-workspace-cmd),
 [`tool_test_workspace_node_cmd`](#value-tool-test-workspace-node-cmd),
@@ -86,6 +86,8 @@ type FetchJavaWith
       `persist-credentials`: Bosatsu/Json::Optional[Bool],
       distribution: Bosatsu/Json::Optional[String],
       `java-version`: Bosatsu/Json::Optional[String],
+      `cache-family`: Bosatsu/Json::Optional[String],
+      `cache-profile`: Bosatsu/Json::Optional[String],
       `python-version`: Bosatsu/Json::Optional[String],
       token: Bosatsu/Json::Optional[String],
       override_branch: Bosatsu/Json::Optional[String],
@@ -212,16 +214,6 @@ type StepEnv
 
 ## Values
 
-<a id="value-action-cache"></a>
-
-### `action_cache`
-
-references: [`String`](../../../../Predef.html#type-string)
-
-```bosatsu
-action_cache: String
-```
-
 <a id="value-action-cache-v4"></a>
 
 ### `action_cache_v4`
@@ -320,16 +312,6 @@ references: [`String`](../../../../Predef.html#type-string)
 
 ```bosatsu
 buildbuddy_api_key_secret: String
-```
-
-<a id="value-cache-step"></a>
-
-### `cache_step`
-
-references: [`Step`](#type-step)
-
-```bosatsu
-cache_step: forall a: *. Step[a]
 ```
 
 <a id="value-cat-lines"></a>
@@ -482,16 +464,6 @@ references: [`FetchJavaWith`](#type-fetchjavawith), [`Step`](#type-step)
 java17_title_fetch_step: Step[FetchJavaWith]
 ```
 
-<a id="value-java-17-setup-name"></a>
-
-### `java_17_setup_name`
-
-references: [`String`](../../../../Predef.html#type-string)
-
-```bosatsu
-java_17_setup_name: String
-```
-
 <a id="value-java-17-setup-name-title"></a>
 
 ### `java_17_setup_name_title`
@@ -560,16 +532,6 @@ references: [`String`](../../../../Predef.html#type-string)
 
 ```bosatsu
 main_branch: String
-```
-
-<a id="value-matrix-java-fetch-step"></a>
-
-### `matrix_java_fetch_step`
-
-references: [`FetchJavaWith`](#type-fetchjavawith), [`Step`](#type-step)
-
-```bosatsu
-matrix_java_fetch_step: Step[FetchJavaWith]
 ```
 
 <a id="value-matrix-java-step"></a>
@@ -772,6 +734,26 @@ references: [`FetchJavaWith`](#type-fetchjavawith), [`Step`](#type-step)
 sbt_cache_fetch_step: Step[FetchJavaWith]
 ```
 
+<a id="value-sbt-ci-coverage-step"></a>
+
+### `sbt_ci_coverage_step`
+
+references: [`FetchJavaWith`](#type-fetchjavawith), [`Step`](#type-step)
+
+```bosatsu
+sbt_ci_coverage_step: Step[FetchJavaWith]
+```
+
+<a id="value-sbt-ci-matrix-inputs"></a>
+
+### `sbt_ci_matrix_inputs`
+
+references: [`FetchJavaWith`](#type-fetchjavawith)
+
+```bosatsu
+sbt_ci_matrix_inputs: FetchJavaWith
+```
+
 <a id="value-sbt-remote-cache-env"></a>
 
 ### `sbt_remote_cache_env`
@@ -792,6 +774,16 @@ references: [`Step`](#type-step), [`String`](../../../../Predef.html#type-string
 
 ```bosatsu
 def setup_java_step[a](step_name: String, with: a) -> Step[a]
+```
+
+<a id="value-setup-sbt-ci-step"></a>
+
+### `setup_sbt_ci_step`
+
+references: [`Step`](#type-step)
+
+```bosatsu
+def setup_sbt_ci_step[a](with: a) -> Step[a]
 ```
 
 <a id="value-setup-sbt-step"></a>
