@@ -545,6 +545,9 @@ already in scope. You can mix `case` and `if` in any order. Write `if` for each
 condition and put `else`, if present, last. The first successful branch runs.
 A match whose unguarded patterns already cover every value can omit `else`.
 An inline branch list, such as `match x: case _: x`, uses `case` branches.
+When a match is nested in an `if`, an `else` at the match's branch indentation
+belongs to the match. Align the enclosing `else` with its `if` to keep the two
+fallbacks distinct.
 
 ```bosatsu
 def describe(n: Int) -> String:

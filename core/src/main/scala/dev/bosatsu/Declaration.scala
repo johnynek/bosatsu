@@ -1417,11 +1417,7 @@ object Declaration {
     noSlash
   }
 
-  def matchP(
-      arg: Indy[NonBinding],
-      expr: Indy[Declaration],
-      allowMatchElse: Boolean = true
-  ): Indy[Match] = {
+  def matchP(arg: Indy[NonBinding], expr: Indy[Declaration]): Indy[Match] = {
     val withTrailingExpr = expr.cutLeftP(maybeSpace)
 
     def branch(header: Indy[(Region, MatchBranchHeader)]): Indy[MatchBranch] =
@@ -1464,13 +1460,13 @@ object Declaration {
       val branches =
         if (indented) {
           val ordinary = caseOrIfBranch.nonEmptyList(sep)(indent)
-          if (allowMatchElse) {
-            val fallback = elseBranch(indent)
-            val trailing = (sep(indent).backtrack.soft *> fallback).?
-            (ordinary ~ trailing)
-              .map { case (arms, last) => last.fold(arms)(arms.append) }
-              .orElse(fallback.map(NonEmptyList.one))
-          } else ordinary
+          val fallback = elseBranch(indent)
+          // A fallback at this indentation belongs to this match. An enclosing
+          // if can still use an extra-indented else at a shallower indentation.
+          val trailing = (sep(indent).backtrack.soft *> fallback).?
+          (ordinary ~ trailing)
+            .map { case (arms, last) => last.fold(arms)(arms.append) }
+            .orElse(fallback.map(NonEmptyList.one))
         } else caseBranch.nonEmptyList(sep)(indent)
       (leadingComments.with1.soft *> branches).orElse(branches)
     }
@@ -1666,24 +1662,15 @@ object Declaration {
     given cats.Eq[ParseMode] = cats.Eq.fromUniversalEquals
   }
   /*
-   * The parsers are memoized by indentation and whether `else` is allowed
-   * in matches. The NonBinding parsers are also memoized by mode.
-   * A Declaration parser tries Bind, Def and Comment, then the NB parser
-   * of its indentation. The two caches refer to each other
+   * The parsers are memoized by indentation, and the NonBinding parsers
+   * also by mode. A Declaration parser tries Bind, Def and Comment, then
+   * the NB parser of its indentation. The two caches refer to each other
    * only inside P.defer or an Indy, so building one parser builds no
    * other, except that a Declaration parser builds its NB parser.
    */
-  private type NonBindingParseKey = (ParseMode, String, Boolean)
-
-  private val nonBindingParserCache: NonBindingParseKey => P[NonBinding] =
-    Memoize.memoizeDagHashedConcurrent[NonBindingParseKey, P[NonBinding]] {
-      case ((pm, indent, allowMatchElse), parse) =>
-        def rec(mode: ParseMode, atIndent: String): P[NonBinding] =
-          parse((mode, atIndent, allowMatchElse))
-
-        def decl(atIndent: String): P[Declaration] =
-          declParserCache((atIndent, allowMatchElse))
-
+  private val nonBindingParserCache: ((ParseMode, String)) => P[NonBinding] =
+    Memoize.memoizeDagHashedConcurrent[(ParseMode, String), P[NonBinding]] {
+      case ((pm, indent), rec) =>
         // TODO:
         // since we do a hard set of the mode in these, we lose the thread if we are inside a
         // BranchArg so the trailing values : should be interpretted as a the branch end.
@@ -1693,29 +1680,31 @@ object Declaration {
         // I think we need to separate block-like expressions using : from NonBinding
         // and make sure that we don't have block like expressions in certain places
 
-        val recurseDecl: P[Declaration] = P.defer(decl(indent))
-        val recIndy: Indy[Declaration] = Indy(decl)
+        val recurseDecl: P[Declaration] = P.defer(
+          declParserCache(indent)
+        ) // needs to be inside a P for laziness
+        val recIndy: Indy[Declaration] = Indy(i => declParserCache(i))
 
         // TODO: aren't NonBinding independent of indentation level>
         val recNonBind: P[NonBinding] =
-          P.defer(rec(ParseMode.NB, indent))
-        val recNBIndy: Indy[NonBinding] = Indy(i => rec(ParseMode.NB, i))
+          P.defer(rec((ParseMode.NB, indent)))
+        val recNBIndy: Indy[NonBinding] = Indy(i => rec((ParseMode.NB, i)))
 
         val recArg: P[NonBinding] = P.defer(
-          rec(ParseMode.BranchArg, indent)
+          rec((ParseMode.BranchArg, indent))
         )
         val recArgIndy: Indy[NonBinding] =
-          Indy(i => rec(ParseMode.BranchArg, i))
+          Indy(i => rec((ParseMode.BranchArg, i)))
         val recNBNoGuardedMatchesElse: P[NonBinding] =
           P.defer(
-            rec(ParseMode.NBNoGuardedMatchesElse, indent)
+            rec((ParseMode.NBNoGuardedMatchesElse, indent))
           )
         val recArgNoGuardedMatchesElse: P[NonBinding] = P.defer(
-          rec(ParseMode.BranchArgNoGuardedMatchesElse, indent)
+          rec((ParseMode.BranchArgNoGuardedMatchesElse, indent))
         )
 
         val recComp: P[NonBinding] = P
-          .defer(rec(ParseMode.ComprehensionSource, indent))
+          .defer(rec((ParseMode.ComprehensionSource, indent)))
 
         val nestedBlock: P[Region => Declaration.NonBinding] = {
 
@@ -1754,7 +1743,7 @@ object Declaration {
         // if we are in a branch arg, we can't parse annotations on the body of the lambda
         val lambBody: Indy[Declaration] =
           if (pm.isBranchArg)
-            Indy(i => rec(ParseMode.BranchArg, i))
+            Indy(i => rec((ParseMode.BranchArg, i)))
           else recIndy
         val ternaryElseP =
           if (pm.isBranchArg) recArg else recNonBind
@@ -1762,26 +1751,12 @@ object Declaration {
           if (pm.isBranchArg) recArgNoGuardedMatchesElse
           else recNBNoGuardedMatchesElse
 
-        val conditional = P.defer(ifElseP(recArgIndy, recIndy)(indent))
-        val conditionalWithAlignment =
-          if (allowMatchElse) {
-            // An inline if body can contain a match whose arms are aligned
-            // with the if's own extra-indented else. Try that alignment when
-            // parsing the conditional with match fallbacks fails.
-            val aligned = P.defer {
-              val alignedArg = Indy(i => parse((ParseMode.BranchArg, i, false)))
-              val alignedDecl = Indy(i => declParserCache((i, false)))
-              ifElseP(alignedArg, alignedDecl)(indent)
-            }
-            keySpace("if").peek.with1 *> conditional.backtrack.orElse(aligned)
-          } else conditional
-
         val allNonBind: P[NonBinding] =
           P.defer(
             P.oneOf(
               lambdaP(lambBody)(indent) ::
-                conditionalWithAlignment ::
-                matchP(recArgIndy, recIndy, allowMatchElse)(indent) ::
+                ifElseP(recArgIndy, recIndy)(indent) ::
+                matchP(recArgIndy, recIndy)(indent) ::
                 dictP(recArg, recComp) ::
                 varP ::
                 listP(recNonBind, recComp) ::
@@ -1993,12 +1968,12 @@ object Declaration {
         else postOperators(matched)
     }
 
-  private val declParserCache: ((String, Boolean)) => P[Declaration] =
-    Memoize.memoizeDagHashedConcurrent[(String, Boolean), P[Declaration]] {
-      case ((indent, allowMatchElse), rec) =>
-        val recIndy: Indy[Declaration] = Indy(i => rec((i, allowMatchElse)))
+  private val declParserCache: String => P[Declaration] =
+    Memoize.memoizeDagHashedConcurrent[String, P[Declaration]] {
+      case (indent, rec) =>
+        val recIndy: Indy[Declaration] = Indy(rec)
         val recNBIndy: Indy[NonBinding] =
-          Indy(i => nonBindingParserCache((ParseMode.NB, i, allowMatchElse)))
+          Indy(i => nonBindingParserCache((ParseMode.NB, i)))
 
         val finalBind: P[Declaration] = P.defer(
           P.oneOf(
@@ -2024,15 +1999,15 @@ object Declaration {
         )
 
         // we have to parse non-binds last
-        finalBind.orElse(nonBindingParserCache((ParseMode.NB, indent, allowMatchElse)))
+        finalBind.orElse(nonBindingParserCache((ParseMode.NB, indent)))
     }
 
   val parser: Indy[Declaration] =
-    Indy(i => declParserCache((i, true)))
+    Indy(i => declParserCache(i))
   val nonBindingParser: Indy[NonBinding] =
-    Indy(i => nonBindingParserCache((ParseMode.NB, i, true)))
+    Indy(i => nonBindingParserCache((ParseMode.NB, i)))
   val nonBindingParserNoTern: Indy[NonBinding] =
-    Indy(i => nonBindingParserCache((ParseMode.ComprehensionSource, i, true)))
+    Indy(i => nonBindingParserCache((ParseMode.ComprehensionSource, i)))
   val nonBindingParserNoAnn: Indy[NonBinding] =
-    Indy(i => nonBindingParserCache((ParseMode.BranchArg, i, true)))
+    Indy(i => nonBindingParserCache((ParseMode.BranchArg, i)))
 }

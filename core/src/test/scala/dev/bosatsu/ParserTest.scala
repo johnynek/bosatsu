@@ -1987,21 +1987,36 @@ loop(12)"""
     )
   }
 
-  test("an enclosing if can still have an extra-indented else") {
+  test("match fallbacks belong to their branch indentation") {
     val p = Declaration.parser("")
-    roundTrip(
-      p,
-      """if cond: match x:
-        |  case _: x
-        |  else: 0""".stripMargin
-    )
     roundTripExact(
       p,
       """if cond: match x:
-        |  case 1: x
+        |  case 1:
+        |    match y:
+        |      case 2: x
+        |      else: 1
         |  else: 2
-        |else: 0""".stripMargin
+        |else:
+        |  match x:
+        |    case 0: 3
+        |    else: 4""".stripMargin
     )
+
+    // An extra-indented outer else still works when it is outside the
+    // inner match's branch list.
+    roundTrip(
+      p,
+      """if cond: match x:
+        |    case _: x
+        |  else: 0""".stripMargin
+    )
+
+    val missingOuterElse =
+      """if cond: match x:
+        |  case _: x
+        |  else: 0""".stripMargin
+    assert(p.parseAll(missingOuterElse).isLeft)
   }
 
   test("match shorthand requires indentation and else ends the branch list") {
