@@ -18,6 +18,16 @@ git push origin v0.0.7
 That is it. The `Release` workflow runs and publishes the assets.
 It also verifies that the `sbt-dynver` version matches the tag.
 
+## Build the macOS release binary without a tag
+
+In GitHub Actions, open **Release**, choose **Run workflow**, and select the branch you want to build. You can also run it from the CLI.
+
+```sh
+gh workflow run release.yml --ref my-branch
+```
+
+Download `bosatsu-native-macos` from the run's artifacts. Manual runs and pull requests that change the release workflow build the ARM64 binary without publishing a release.
+
 ## Find the latest release
 
 - GitHub UI: open the Releases page for this repo.

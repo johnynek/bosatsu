@@ -36,7 +36,7 @@ export (
   permission_write,
   python_version_matrix,
   python_version_3_9,
-  runner_macos_14,
+  runner_macos_15,
   runner_macos_latest,
   runner_ubuntu_24_04,
   runner_ubuntu_latest,
@@ -144,7 +144,7 @@ struct JavaStrategy(matrix: JavaStrategyMatrix)
 runner_ubuntu_latest = "ubuntu-latest"
 runner_ubuntu_24_04 = "ubuntu-24.04"
 runner_macos_latest = "macos-latest"
-runner_macos_14 = "macos-14"
+runner_macos_15 = "macos-15"
 
 action_checkout_v2 = "actions/checkout@v2.1.0"
 action_checkout_v4 = "actions/checkout@v4"
