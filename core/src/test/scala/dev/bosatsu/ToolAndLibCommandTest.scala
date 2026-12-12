@@ -5946,6 +5946,44 @@ main = depBox
     }
   }
 
+  test("tool json apply and traverse reject negative Nat arguments") {
+    val src =
+      """enum MyNat: Z, S(prev: MyNat)
+        |
+        |def main(n: MyNat) -> MyNat:
+        |  match n:
+        |    case Z: Z
+        |    case S(p): p
+        |""".stripMargin
+    val files = List(Chain("src", "Json", "Foo.bosatsu") -> src)
+
+    List("apply" -> "[-1]", "traverse" -> "[[2], [-1]]").foreach {
+      case (command, input) =>
+        runWithFiles(files)(
+          List(
+            "tool",
+            "json",
+            command,
+            "--input",
+            "src/Json/Foo.bosatsu",
+            "--main",
+            "Json/Foo",
+            "--json_string",
+            input
+          )
+        ) match {
+          case Right(out) =>
+            fail(s"expected $command to reject $input, got: $out")
+          case Left(err) =>
+            val msg = Option(err.getMessage).getOrElse(err.toString)
+            assert(
+              msg.contains("invalid input json") && msg.contains("MyNat: -1"),
+              msg
+            )
+        }
+    }
+  }
+
   test("tool json traverse supports object inputs") {
     val src =
       """main = (x) -> x.add(1)
