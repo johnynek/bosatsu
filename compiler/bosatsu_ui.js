@@ -8621,7 +8621,7 @@ function $c_Lcats_parse_Rfc5234$() {
   this.bIq = $m_Lcats_parse_Parser$().bP(9);
   this.bIr = $m_Lcats_parse_Parser$().bP(32);
   this.bkV = this.bIr.cJ(this.bIq);
-  $m_Lcats_parse_Parser$().lE(this.bkV.cJ(this.bIp.bp(this.bkV)), new $c_Lcats_parse_Accumulator0$$anon$10()).hf();
+  $m_Lcats_parse_Parser$().lE(this.bkV.cJ(this.bIp.bq(this.bkV)), new $c_Lcats_parse_Accumulator0$$anon$10()).hf();
   $m_Lcats_parse_Parser$().fL($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(0), $bC(255)));
   $m_Lcats_parse_Parser$().fL($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(33), $bC(126)));
 }
@@ -8727,9 +8727,9 @@ function $c_Lcats_parse_strings_Json$Impl$JsonStringUtil$() {
   var this$40 = $m_Lcats_parse_Parser$().fL($f_sc_StrictOptimizedSeqOps__appendedAll__sc_IterableOnce__O($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(48), $bC(57)), $f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(97), $bC(102))).jp($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(65), $bC(70))));
   var acc = $m_Lcats_parse_Accumulator0$().a8P;
   var hex4 = $m_Lcats_parse_Parser$().cmm(this$40, 4, acc);
-  var u4 = $m_Lcats_parse_Parser$().bP(117).bp($p_Lcats_parse_strings_Json$Impl$JsonStringUtil$__parseIntStr$1__Lcats_parse_Parser__Lcats_parse_Parser(this, hex4));
+  var u4 = $m_Lcats_parse_Parser$().bP(117).bq($p_Lcats_parse_strings_Json$Impl$JsonStringUtil$__parseIntStr$1__Lcats_parse_Parser__Lcats_parse_Parser(this, hex4));
   var after = $m_Lcats_parse_Parser$().yT(new $c_sci_$colon$colon(escapes, new $c_sci_$colon$colon(u4, $m_sci_Nil$())));
-  this.bIu = $m_Lcats_parse_Parser$().bP(92).bp(after);
+  this.bIu = $m_Lcats_parse_Parser$().bP(92).bq(after);
   this.bkX = $m_Lcats_parse_Parser$().fL($m_sci_Set$().Y($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(32), $bC(65535))).oD($bC(92)).oD($bC(34)));
   var this$49 = this.bkX.cJ(this.bIu);
   var acc$1 = $m_Lcats_parse_Accumulator0$().a8P;
@@ -8737,7 +8737,7 @@ function $c_Lcats_parse_strings_Json$Impl$JsonStringUtil$() {
   var this$50 = this.bkX;
   var acc$2 = new $c_Lcats_parse_Accumulator0$$anon$10();
   var cheapAndCommon = $m_Lcats_parse_Parser$().lE(this$50, acc$2).b1H();
-  this.bIt = $m_Lcats_parse_Parser$().bP(34).bp(cheapAndCommon.F2($m_Lcats_parse_Parser$().bP(34)).bd3().Do(this.bIv.Do(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$Pure(""))).F2($m_Lcats_parse_Parser$().bP(34))));
+  this.bIt = $m_Lcats_parse_Parser$().bP(34).bq(cheapAndCommon.F2($m_Lcats_parse_Parser$().bP(34)).bd3().Do(this.bIv.Do(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$Pure(""))).F2($m_Lcats_parse_Parser$().bP(34))));
 }
 $p = $c_Lcats_parse_strings_Json$Impl$JsonStringUtil$.prototype = new $h_O();
 $p.constructor = $c_Lcats_parse_strings_Json$Impl$JsonStringUtil$;
@@ -12927,7 +12927,7 @@ function $p_Ldev_bosatsu_Declaration$__branchList$1__Lcats_data_Kleisli__Lcats_d
     var ordinary = $m_Ldev_bosatsu_Parser$Indy$IndyMethods$().bBP(caseOrIfBranch$1, sep).cT.k(indent);
     var fallback = elseBranch$1.cT.k(indent);
     var this$6 = sep.cT.k(indent);
-    var trailing = new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().qb(this$6)).bp(fallback).dw();
+    var trailing = new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().qb(this$6)).bq(fallback).dw();
     var this$9 = $m_Lcats_parse_Parser$().bI(ordinary, trailing);
     var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => {
       var arms = x$1$2.f();
@@ -13071,7 +13071,7 @@ function $c_Ldev_bosatsu_Declaration$() {
     var this$61 = $m_Ldev_bosatsu_Parser$().kO;
     var this$62 = $m_Lcats_parse_Parser$().ie(this$61);
     var fn$6 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2) => recIndy.cT.k(indent$2)));
-    var withIndent = $x_13.bp($m_Lcats_parse_Parser$().Yc(this$62, fn$6));
+    var withIndent = $x_13.bq($m_Lcats_parse_Parser$().Yc(this$62, fn$6));
     var $x_16 = $m_Lcats_parse_Parser$With1$();
     var $x_15 = $m_Ldev_bosatsu_Parser$().fd;
     var this$64 = withIndent.cJ(recurseDecl);
@@ -13152,7 +13152,7 @@ function $c_Ldev_bosatsu_Declaration$() {
     $m_Ldev_bosatsu_Parser$();
     var dotParams = $m_Ldev_bosatsu_Parser$Combinators$().b15(recNonBind);
     var justDot = $m_Lcats_parse_Parser$With1$().gu($m_Lcats_parse_Parser$().AS($m_Lcats_parse_Parser$().ev(".\"").cJ($m_Lcats_parse_Parser$().ev(".'"))), $m_Lcats_parse_Parser$().bP(46));
-    var this$110 = ($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().kF($m_Lcats_parse_Parser$With1$().gu(slashcontinuation, justDot).bp($m_Lcats_parse_Parser$().bI(fn$12, dotParams))));
+    var this$110 = ($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().kF($m_Lcats_parse_Parser$With1$().gu(slashcontinuation, justDot).bq($m_Lcats_parse_Parser$().bI(fn$12, dotParams))));
     var fn$14 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$5) => {
       var x1382 = x$1$2$5.g();
       var $x_28 = $uJ(x$1$2$5.f());
@@ -13242,20 +13242,20 @@ function $c_Ldev_bosatsu_Declaration$() {
     var acc = new $c_Lcats_parse_Accumulator$$anon$12();
     var this$141 = $m_Lcats_parse_Parser$().tI(this$139, 1, acc);
     var spaceBeforeIf = $m_Lcats_parse_Parser$().hZ(this$141);
-    var this$142 = spaceBeforeIf.bp($m_Lcats_parse_Parser$().ev("if"));
+    var this$142 = spaceBeforeIf.bq($m_Lcats_parse_Parser$().ev("if"));
     var guardIf = $m_Lcats_parse_Parser$().hZ(this$142);
-    var guardPrefix = spaceBeforeIf.bp($m_Ldev_bosatsu_Parser$().Dh("if"));
+    var guardPrefix = spaceBeforeIf.bq($m_Ldev_bosatsu_Parser$().Dh("if"));
     var $x_46 = $m_Lcats_parse_Parser$().bgm($m_Lcats_parse_Parser$().qb(guardIf));
-    var this$144 = guardPrefix.bp(ternaryCondP);
+    var this$144 = guardPrefix.bq(ternaryCondP);
     var fn$18 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((g$2) => new $c_s_Some($p_Ldev_bosatsu_Declaration$__stripSyntacticGuardParens$1__Ldev_bosatsu_Declaration$NonBinding__Ldev_bosatsu_Declaration$NonBinding(this, g$2))));
     var guard = $x_46.nU($m_Lcats_parse_Parser$().aP(this$144, fn$18)).Do(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$Pure($m_s_None$())));
     var ev$71 = $m_Ldev_bosatsu_Parser$().fd;
-    var this$147 = $m_Lcats_parse_Parser$With1$().gu(ev$71, $m_Lcats_parse_Parser$().ev("matches")).bp($m_Ldev_bosatsu_Parser$().kO);
+    var this$147 = $m_Lcats_parse_Parser$With1$().gu(ev$71, $m_Lcats_parse_Parser$().ev("matches")).bq($m_Ldev_bosatsu_Parser$().kO);
     var $x_48 = $m_Lcats_parse_Parser$().qb(this$147);
     $m_Ldev_bosatsu_Parser$();
     var $x_47 = $m_Ldev_bosatsu_Parser$Combinators$();
     var this$148 = $m_Ldev_bosatsu_Pattern$().bnx;
-    var this$154 = $x_48.bp($x_47.kF($m_Lcats_parse_Parser$().bI(this$148, guard)));
+    var this$154 = $x_48.bq($x_47.kF($m_Lcats_parse_Parser$().bI(this$148, guard)));
     var fn$19 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$9) => {
       var x1428 = x$1$2$9.g();
       var $x_49 = $uJ(x$1$2$9.f());
@@ -13293,9 +13293,9 @@ function $c_Ldev_bosatsu_Declaration$() {
     var matchesOp = $m_Lcats_parse_Parser$().aP(this$159, fn$20);
     $m_Ldev_bosatsu_Parser$();
     var matched = $m_Ldev_bosatsu_Parser$Combinators$().aiV(annotated, matchesOp);
-    var this$161 = $m_Ldev_bosatsu_Parser$().kO.bp($m_Lcats_parse_Parser$().ev("if")).bp($m_Ldev_bosatsu_Parser$().kO);
-    var this$162 = $m_Lcats_parse_Parser$().qb(this$161).bp(ternaryCondP);
-    var that$4 = $m_Ldev_bosatsu_Parser$().kO.bp($m_Ldev_bosatsu_Parser$().Dh("else")).bp(ternaryElseP);
+    var this$161 = $m_Ldev_bosatsu_Parser$().kO.bq($m_Lcats_parse_Parser$().ev("if")).bq($m_Ldev_bosatsu_Parser$().kO);
+    var this$162 = $m_Lcats_parse_Parser$().qb(this$161).bq(ternaryCondP);
+    var that$4 = $m_Ldev_bosatsu_Parser$().kO.bq($m_Ldev_bosatsu_Parser$().Dh("else")).bq(ternaryElseP);
     var ifElsePart = $m_Lcats_parse_Parser$().bI(this$162, that$4);
     var fn$21 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$10) => {
       var cond = x$1$2$10.f();
@@ -13310,8 +13310,8 @@ function $c_Ldev_bosatsu_Declaration$() {
       if ((x$1$2$11 instanceof $c_Ldev_bosatsu_Declaration$Matches)) {
         if ((x$1$2$11.rj instanceof $c_s_Some)) {
           if (pm.abs) {
-            var this$169 = $m_Ldev_bosatsu_Parser$().kO.bp($m_Ldev_bosatsu_Parser$().Dh("else"));
-            return $m_Lcats_parse_Parser$().qb(this$169).bp(ternaryElseP).dw().oH(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((m$1) => ((x$1$2$12) => {
+            var this$169 = $m_Ldev_bosatsu_Parser$().kO.bq($m_Ldev_bosatsu_Parser$().Dh("else"));
+            return $m_Lcats_parse_Parser$().qb(this$169).bq(ternaryElseP).dw().oH(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((m$1) => ((x$1$2$12) => {
               matchResult221: {
                 var $x_53;
                 if ((x$1$2$12 instanceof $c_s_Some)) {
@@ -13840,9 +13840,9 @@ $p.cQy = (function(arg, expr) {
   var withTrailingExpr = $m_Ldev_bosatsu_Parser$Indy$IndyMethods$().cef(expr, $m_Ldev_bosatsu_Parser$().fd);
   $m_Ldev_bosatsu_Parser$Indy$();
   var fn$1 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2) => {
-    var pattern = $m_Lcats_parse_Parser$With1$().gu($m_Lcats_parse_Parser$().ev("case").bp($m_Ldev_bosatsu_Parser$().kO), ($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().kF($m_Ldev_bosatsu_Pattern$().bnx)));
-    var this$4 = $m_Ldev_bosatsu_Parser$().kO.bp($m_Ldev_bosatsu_Parser$().Dh("if"));
-    var guard = $m_Lcats_parse_Parser$().qb(this$4).bp(arg.cT.k(indent$2)).dw();
+    var pattern = $m_Lcats_parse_Parser$With1$().gu($m_Lcats_parse_Parser$().ev("case").bq($m_Ldev_bosatsu_Parser$().kO), ($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().kF($m_Ldev_bosatsu_Pattern$().bnx)));
+    var this$4 = $m_Ldev_bosatsu_Parser$().kO.bq($m_Ldev_bosatsu_Parser$().Dh("if"));
+    var guard = $m_Lcats_parse_Parser$().qb(this$4).bq(arg.cT.k(indent$2)).dw();
     var this$7 = $m_Lcats_parse_Parser$().bI(pattern, guard);
     var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => {
       var x1269 = x$1$2.f();
@@ -13921,14 +13921,14 @@ $p.cZf = (function(indent, declP, noAnn) {
   var kvsNoTrail = $x_2.a6w($x_1.bBQ(kv, ws, $m_Lcats_parse_Parser$().hZ(this$3), false));
   var sep = ws.Dw().kx($m_Lcats_parse_Parser$().bP(44)).kx(ws).hf();
   var trailingSep = sep.dw().hf();
-  var spread = $m_Lcats_parse_Parser$().ev("...").bp(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$FailWith("`...` is only valid in patterns; use `..expr` in record constructors"))).cJ($m_Lcats_parse_Parser$().ev("..").bp(ws).bp(noAnn));
+  var spread = $m_Lcats_parse_Parser$().ev("...").bq(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$FailWith("`...` is only valid in patterns; use `..expr` in record constructors"))).cJ($m_Lcats_parse_Parser$().ev("..").bq(ws).bq(noAnn));
   var argsWithSpread = kvsNoTrail.F2(sep).kx(spread).F2(trailingSep).oH(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => $ct_T2__O__O__(new $c_T2(), x$1$2.f(), new $c_s_Some(x$1$2.g())))));
   var this$12 = spread.da(trailingSep);
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((from$2) => $ct_T2__O__O__(new $c_T2(), $m_sci_Nil$(), new $c_s_Some(from$2))));
   var spreadOnly = $m_Lcats_parse_Parser$().aP(this$12, fn);
   var argsOnly = kvs.oH(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((args$2) => $ct_T2__O__O__(new $c_T2(), args$2, $m_s_None$()))));
   var recParts = argsWithSpread.bd3().Do(spreadOnly).Do(argsOnly).Do(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$Pure($ct_T2__O__O__(new $c_T2(), $m_sci_Nil$(), $m_s_None$()))));
-  var recArgs = $m_Lcats_parse_Parser$Soft01$().gu(new $c_Lcats_parse_Parser$Soft01($m_Ldev_bosatsu_Parser$().fd).px, $m_Lcats_parse_Parser$().bP(123)).bp(ws).bp(recParts).da(ws.kx($m_Lcats_parse_Parser$().bP(125)));
+  var recArgs = $m_Lcats_parse_Parser$Soft01$().gu(new $c_Lcats_parse_Parser$Soft01($m_Ldev_bosatsu_Parser$().fd).px, $m_Lcats_parse_Parser$().bP(123)).bq(ws).bq(recParts).da(ws.kx($m_Lcats_parse_Parser$().bP(125)));
   var this$34 = ($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().kF(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().b15(declP))));
   var fn$1 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$1) => {
     var $x_3 = $uJ(x$1$2$1.f());
@@ -15838,14 +15838,14 @@ function $ct_Ldev_bosatsu_GenericStringUtil__($thiz) {
   }));
   var escapes = $m_Lcats_parse_Parser$().aP(this$27, fn);
   var oct = $m_Lcats_parse_Parser$().fL($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(48), $bC(55)));
-  var octP = $m_Lcats_parse_Parser$().bP(111).bp($p_Ldev_bosatsu_GenericStringUtil__parseIntStr$1__Lcats_parse_Parser__I__Lcats_parse_Parser($thiz, $m_Lcats_parse_Parser$().bI(oct, oct), 8));
+  var octP = $m_Lcats_parse_Parser$().bP(111).bq($p_Ldev_bosatsu_GenericStringUtil__parseIntStr$1__Lcats_parse_Parser__I__Lcats_parse_Parser($thiz, $m_Lcats_parse_Parser$().bI(oct, oct), 8));
   var hex = $m_Lcats_parse_Parser$().fL($f_sc_StrictOptimizedSeqOps__appendedAll__sc_IterableOnce__O($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(48), $bC(57)), $f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(97), $bC(102))).jp($f_sr_IntegralProxy__to__O__sci_NumericRange$Inclusive(new $c_sr_RichChar(65), $bC(70))));
   var hex2 = $m_Lcats_parse_Parser$().bI(hex, hex);
-  var hexP = $m_Lcats_parse_Parser$().bP(120).bp($p_Ldev_bosatsu_GenericStringUtil__parseIntStr$1__Lcats_parse_Parser__I__Lcats_parse_Parser($thiz, hex2, 16));
+  var hexP = $m_Lcats_parse_Parser$().bP(120).bq($p_Ldev_bosatsu_GenericStringUtil__parseIntStr$1__Lcats_parse_Parser__I__Lcats_parse_Parser($thiz, hex2, 16));
   var hex4 = $m_Lcats_parse_Parser$().bI(hex2, hex2);
   var hex4Long = $p_Ldev_bosatsu_GenericStringUtil__parseLongStr$1__Lcats_parse_Parser__I__Lcats_parse_Parser($thiz, hex4, 16);
   if ($thiz.cdj()) {
-    var this$40 = $m_Lcats_parse_Parser$().ev("\\u").bp(hex4Long.cgm(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((cp$3) => {
+    var this$40 = $m_Lcats_parse_Parser$().ev("\\u").bq(hex4Long.cgm(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((cp$3) => {
       var $x_4 = $m_Ldev_bosatsu_GenericStringUtil$();
       var $x_3 = $uJ(cp$3);
       return $x_4.bAp($x_3.l, $x_3.h);
@@ -15870,11 +15870,11 @@ function $ct_Ldev_bosatsu_GenericStringUtil__($thiz) {
   } else {
     var u4Value = hex4Long;
   }
-  var u4 = $m_Lcats_parse_Parser$().bP(117).bp($p_Ldev_bosatsu_GenericStringUtil__scalarValue$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser($thiz, notScalar, u4Value));
+  var u4 = $m_Lcats_parse_Parser$().bP(117).bq($p_Ldev_bosatsu_GenericStringUtil__scalarValue$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser($thiz, notScalar, u4Value));
   var hex8 = $m_Lcats_parse_Parser$().bI(hex4, hex4);
-  var u8 = $m_Lcats_parse_Parser$().bP(85).bp($p_Ldev_bosatsu_GenericStringUtil__scalarValue$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser($thiz, notScalar, $p_Ldev_bosatsu_GenericStringUtil__parseLongStr$1__Lcats_parse_Parser__I__Lcats_parse_Parser($thiz, hex8, 16)));
+  var u8 = $m_Lcats_parse_Parser$().bP(85).bq($p_Ldev_bosatsu_GenericStringUtil__scalarValue$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser($thiz, notScalar, $p_Ldev_bosatsu_GenericStringUtil__parseLongStr$1__Lcats_parse_Parser__I__Lcats_parse_Parser($thiz, hex8, 16)));
   var after = $m_Lcats_parse_Parser$().yT(new $c_sci_$colon$colon(escapes, new $c_sci_$colon$colon(u4, new $c_sci_$colon$colon(hexP, new $c_sci_$colon$colon(u8, new $c_sci_$colon$colon(octP, $m_sci_Nil$()))))));
-  $thiz.aE6 = $m_Lcats_parse_Parser$().bP(92).bp(after);
+  $thiz.aE6 = $m_Lcats_parse_Parser$().bP(92).bq(after);
   var $x_10;
   var $x_12 = $m_Lcats_parse_Parser$();
   var this$50 = $m_Lcats_parse_Parser$Impl$().aCW;
@@ -16006,11 +16006,11 @@ $p.cph = (function(endP) {
   }
 });
 $p.cdg = (function(startP, endP) {
-  return startP.bp(this.aE6.cJ($m_Lcats_parse_Parser$With1$().gu($m_Lcats_parse_Parser$().AS(endP), this.aE7))).da(endP);
+  return startP.bq(this.aE6.cJ($m_Lcats_parse_Parser$With1$().gu($m_Lcats_parse_Parser$().AS(endP), this.aE7))).da(endP);
 });
 $p.aZj = (function(q) {
   var end = $m_Lcats_parse_Parser$().bP(q);
-  return end.bp(this.cph(end).Do(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$Pure("")))).da(end);
+  return end.bq(this.cph(end).Do(($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$Pure("")))).da(end);
 });
 $p.bAg = (function(quoteChar, istart, interp, iend) {
   var strQuote = $m_Lcats_parse_Parser$().bP(quoteChar);
@@ -35895,7 +35895,7 @@ function $p_Ldev_bosatsu_MatchlessToValue$Impl$Env__boolExpr__Ldev_bosatsu_Match
                     break matchResult44;
                   }
                   if ((x165 instanceof $c_Ljava_math_BigInteger)) {
-                    var $x_13 = (x165.bs === 0);
+                    var $x_13 = (x165.bp === 0);
                     break matchResult44;
                   }
                   throw new $c_s_MatchError(x165);
@@ -35921,7 +35921,7 @@ function $p_Ldev_bosatsu_MatchlessToValue$Impl$Env__boolExpr__Ldev_bosatsu_Match
                     return (x175 === 0);
                   }
                   if ((x175 instanceof $c_Ljava_math_BigInteger)) {
-                    return (x175.bs === 0);
+                    return (x175.bp === 0);
                   }
                   throw new $c_s_MatchError(x175);
                 }
@@ -35953,7 +35953,7 @@ function $p_Ldev_bosatsu_MatchlessToValue$Impl$Env__boolExpr__Ldev_bosatsu_Match
                     break matchResult49;
                   }
                   if ((x192 instanceof $c_Ljava_math_BigInteger)) {
-                    var $x_15 = (x192.bs === 0);
+                    var $x_15 = (x192.bp === 0);
                     break matchResult49;
                   }
                   throw new $c_s_MatchError(x192);
@@ -35982,7 +35982,7 @@ function $p_Ldev_bosatsu_MatchlessToValue$Impl$Env__boolExpr__Ldev_bosatsu_Match
                       break matchResult51;
                     }
                     if ((x202 instanceof $c_Ljava_math_BigInteger)) {
-                      var $x_16 = (x202.bs === 0);
+                      var $x_16 = (x202.bp === 0);
                       break matchResult51;
                     }
                     throw new $c_s_MatchError(x202);
@@ -39248,7 +39248,7 @@ function $c_Ldev_bosatsu_PackageError$() {
   this.bN1 = null;
   $n_Ldev_bosatsu_PackageError$ = this;
   var this$1 = $m_Ldev_bosatsu_Package$().bn4;
-  var $x_1 = $m_Lcats_parse_Parser$().hZ(this$1).bp($m_Ldev_bosatsu_Package$().bn3.hf()).bp($m_Ldev_bosatsu_Package$().bn1.hf()).bp($m_Ldev_bosatsu_Package$().bMG);
+  var $x_1 = $m_Lcats_parse_Parser$().hZ(this$1).bq($m_Ldev_bosatsu_Package$().bn3.hf()).bq($m_Ldev_bosatsu_Package$().bn1.hf()).bq($m_Ldev_bosatsu_Package$().bMG);
   $m_Lcats_parse_Parser$();
   var this$3 = $m_Lcats_parse_Parser$Impl$AnyChar$();
   var acc = new $c_Lcats_parse_Accumulator0$$anon$10();
@@ -39260,7 +39260,7 @@ function $c_Ldev_bosatsu_PackageError$() {
   var this$10 = $m_Lcats_parse_Parser$().ev("from");
   var that = $m_Ldev_bosatsu_Parser$().kO;
   var this$11 = $m_Lcats_parse_Parser$().bI(this$10, that);
-  this.bN1 = new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Lcats_parse_Parser$().qb(this$11).bp(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().kF($m_Ldev_bosatsu_PackageName$().xX))).da($m_Ldev_bosatsu_Parser$().kO), $m_Lcats_parse_Parser$().ev("import").bp($m_Ldev_bosatsu_Parser$().kO).bp(pyimps))).eh($m_Lcats_parse_Parser$().jc, $m_Lcats_parse_Parser$().jc);
+  this.bN1 = new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Lcats_parse_Parser$().qb(this$11).bq(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().kF($m_Ldev_bosatsu_PackageName$().xX))).da($m_Ldev_bosatsu_Parser$().kO), $m_Lcats_parse_Parser$().ev("import").bq($m_Ldev_bosatsu_Parser$().kO).bq(pyimps))).eh($m_Lcats_parse_Parser$().jc, $m_Lcats_parse_Parser$().jc);
 }
 $p = $c_Ldev_bosatsu_PackageError$.prototype = new $h_O();
 $p.constructor = $c_Ldev_bosatsu_PackageError$;
@@ -41957,7 +41957,7 @@ function $p_Ldev_bosatsu_Parser$__base$1__Lcats_parse_Parser__I__T__Lcats_parse_
   var ev$7 = under$2.dw();
   var this$4 = $m_Lcats_parse_Parser$With1$().gu(ev$7, $p_Ldev_bosatsu_Parser$__rest$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser($thiz, under$2, d));
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$7$2) => $ct_T2__O__O__(new $c_T2(), _$7$2, n)));
-  return $x_1.bp($m_Lcats_parse_Parser$().aP(this$4, fn));
+  return $x_1.bq($m_Lcats_parse_Parser$().aP(this$4, fn));
 }
 /** @constructor */
 function $c_Ldev_bosatsu_Parser$() {
@@ -42001,7 +42001,7 @@ function $c_Ldev_bosatsu_Parser$() {
   this.fd = this.kO.dw().hf();
   var this$22 = $m_Lcats_parse_Parser$().bP(10);
   var lineTermination = $m_Lcats_parse_Parser$().hZ(this$22).Do(($m_Lcats_parse_Parser$(), $m_Lcats_parse_Parser$Impl$EndParser$()));
-  var this$24 = $m_Lcats_parse_Parser$().bP(35).bp($m_Lcats_parse_Parser$().cpz(lineTermination));
+  var this$24 = $m_Lcats_parse_Parser$().bP(35).bq($m_Lcats_parse_Parser$().cpz(lineTermination));
   this.acj = $m_Lcats_parse_Parser$().hZ(this$24);
   var this$25 = $m_Lcats_parse_Parser$();
   var $x_2;
@@ -42191,11 +42191,11 @@ $p.byh = (function(pkey, pvalue) {
   var kvs = $m_Ldev_bosatsu_Parser$Combinators$().Dm(kv, ws);
   var kvlist = this.a6w(kvs);
   var this$1 = $m_Lcats_parse_Parser$().bP(123);
-  return $m_Lcats_parse_Parser$().bI(this$1, ws).bp(kvlist).da(ws.kx($m_Lcats_parse_Parser$().bP(125)));
+  return $m_Lcats_parse_Parser$().bI(this$1, ws).bq(kvlist).da(ws.kx($m_Lcats_parse_Parser$().bP(125)));
 });
 $p.a6A = (function(pa, ws) {
   var this$1 = $m_Lcats_parse_Parser$().bP(40);
-  return $m_Lcats_parse_Parser$().bI(this$1, ws).bp(pa).da(ws.kx($m_Lcats_parse_Parser$().bP(41)));
+  return $m_Lcats_parse_Parser$().bI(this$1, ws).bq(pa).da(ws.kx($m_Lcats_parse_Parser$().bP(41)));
 });
 $p.lb = (function(pa, str) {
   var x119 = pa.kE(str);
@@ -42255,13 +42255,13 @@ $p.cSh = (function(this$) {
   var ws = $m_Ldev_bosatsu_Parser$().wk;
   var ts = this.Dm(this$, ws);
   var this$1 = $m_Lcats_parse_Parser$().bP(91);
-  return $m_Lcats_parse_Parser$().bI(this$1, ws).bp(ts).da(ws.kx($m_Lcats_parse_Parser$().bP(93)));
+  return $m_Lcats_parse_Parser$().bI(this$1, ws).bq(ts).da(ws.kx($m_Lcats_parse_Parser$().bP(93)));
 });
 $p.cOY = (function(this$) {
   var ws = $m_Ldev_bosatsu_Parser$().wk;
   var lst = $m_Ldev_bosatsu_Parser$().a6w(this.Dm(this$, ws));
   var this$1 = $m_Lcats_parse_Parser$().bP(91);
-  return $m_Lcats_parse_Parser$().bI(this$1, ws).bp(lst).da(ws.kx($m_Lcats_parse_Parser$().bP(93)));
+  return $m_Lcats_parse_Parser$().bI(this$1, ws).bq(lst).da(ws.kx($m_Lcats_parse_Parser$().bP(93)));
 });
 $p.kF = (function(this$) {
   $m_Lcats_parse_Parser$();
@@ -42369,14 +42369,14 @@ function $f_Ldev_bosatsu_Parser$Error__showContext__Ldev_bosatsu_LocationMap$Col
 function $c_Ldev_bosatsu_Parser$Indy$() {
   this.ack = null;
   $n_Ldev_bosatsu_Parser$Indy$ = this;
-  var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2) => $m_Ldev_bosatsu_Parser$().a2s.bp($m_Lcats_parse_Parser$().a6Q(indent$2))));
+  var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2) => $m_Ldev_bosatsu_Parser$().a2s.bq($m_Lcats_parse_Parser$().a6Q(indent$2))));
   $m_Lcats_data_Kleisli$();
   var fn$1 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2$1) => {
     var ev$2 = new $c_Lcats_parse_Parser$Soft01($m_Ldev_bosatsu_Parser$().fd).px;
     var this$5 = $m_Lcats_parse_Parser$Soft01$().gu(ev$2, $m_Ldev_bosatsu_Parser$().acj).cJ($m_Ldev_bosatsu_Parser$().acj).da($m_Ldev_bosatsu_Parser$().a2s).da($m_Lcats_parse_Parser$().a6Q(indent$2$1));
     var acc = new $c_Lcats_parse_Accumulator0$$anon$10();
     var commentLine = $m_Lcats_parse_Parser$().lE(this$5, acc).hf();
-    return $m_Ldev_bosatsu_Parser$().a2s.bp($m_Lcats_parse_Parser$().a6Q(indent$2$1)).bp(commentLine);
+    return $m_Ldev_bosatsu_Parser$().a2s.bq($m_Lcats_parse_Parser$().a6Q(indent$2$1)).bq(commentLine);
   }));
   $m_Lcats_data_Kleisli$();
   this.ack = new $c_Lcats_data_Kleisli(fn$1);
@@ -42447,7 +42447,7 @@ $p.cef = (function(this$, that) {
 });
 $p.cDt = (function(this$, that) {
   $m_Ldev_bosatsu_Parser$Indy$();
-  var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2) => this$.cT.k(indent$2).bp(that.cT.k(indent$2))));
+  var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2) => this$.cT.k(indent$2).bq(that.cT.k(indent$2))));
   $m_Lcats_data_Kleisli$();
   return new $c_Lcats_data_Kleisli(fn);
 });
@@ -46345,9 +46345,9 @@ function $p_Ldev_bosatsu_PredefImpl$__finiteDoubleToNearestInt64__D__s_Option($t
   }
 }
 function $p_Ldev_bosatsu_PredefImpl$__shiftLeftInt64__J__Ljava_math_BigInteger__J($thiz, value_$_lo, value_$_hi, amount) {
-  if ((amount.bs === 0)) {
+  if ((amount.bp === 0)) {
     return $bL(value_$_lo, value_$_hi);
-  } else if ((amount.bs > 0)) {
+  } else if ((amount.bp > 0)) {
     if ((amount.bO($thiz.acn) >= 0)) {
       return $bL(0, 0);
     } else {
@@ -46373,9 +46373,9 @@ function $p_Ldev_bosatsu_PredefImpl$__shiftLeftInt64__J__Ljava_math_BigInteger__
   }
 }
 function $p_Ldev_bosatsu_PredefImpl$__shiftRightInt64__J__Ljava_math_BigInteger__J($thiz, value_$_lo, value_$_hi, amount) {
-  if ((amount.bs === 0)) {
+  if ((amount.bp === 0)) {
     return $bL(value_$_lo, value_$_hi);
-  } else if ((amount.bs > 0)) {
+  } else if ((amount.bp > 0)) {
     if ((amount.bO($thiz.acn) >= 0)) {
       if ((value_$_hi < 0)) {
         return $bL((-1), (-1));
@@ -46401,9 +46401,9 @@ function $p_Ldev_bosatsu_PredefImpl$__shiftRightInt64__J__Ljava_math_BigInteger_
   }
 }
 function $p_Ldev_bosatsu_PredefImpl$__shiftRightUnsignedInt64__J__Ljava_math_BigInteger__J($thiz, value_$_lo, value_$_hi, amount) {
-  if ((amount.bs === 0)) {
+  if ((amount.bp === 0)) {
     return $bL(value_$_lo, value_$_hi);
-  } else if ((amount.bs > 0)) {
+  } else if ((amount.bp > 0)) {
     if ((amount.bO($thiz.acn) >= 0)) {
       return $bL(0, 0);
     } else {
@@ -46828,10 +46828,10 @@ function $p_Ldev_bosatsu_PredefImpl$__runtimeReadOne__Ldev_bosatsu_PredefImpl$Pr
   throw new $c_s_MatchError(x228);
 }
 function $p_Ldev_bosatsu_PredefImpl$__read_utf8_chunk__Ldev_bosatsu_PredefImpl$ProgRuntimeState__Ljava_math_BigInteger__s_util_Either($thiz, runtime, requestedRaw) {
-  if ((requestedRaw.bs < 0)) {
+  if ((requestedRaw.bp < 0)) {
     return new $c_s_util_Left($p_Ldev_bosatsu_PredefImpl$__ioerror_invalid_argument__T__Ldev_bosatsu_Value($thiz, ("read_stdin_utf8_bytes negative argument: " + $m_Ljava_math_Conversion$().tL(requestedRaw))));
   } else {
-    var requested = ((requestedRaw.bs === 0) ? 1 : ((requestedRaw.bO($thiz.b4R) > 0) ? 2147483647 : requestedRaw.cN()));
+    var requested = ((requestedRaw.bp === 0) ? 1 : ((requestedRaw.bO($thiz.b4R) > 0) ? 2147483647 : requestedRaw.cN()));
     var initial = $p_Ldev_bosatsu_PredefImpl$__runtimeRead__Ldev_bosatsu_PredefImpl$ProgRuntimeState__I__AB($thiz, runtime, requested);
     if ((initial.e.length === 0)) {
       return new $c_s_util_Right("");
@@ -47119,7 +47119,7 @@ function $p_Ldev_bosatsu_PredefImpl$__runProgFnWithArgs__Ldev_bosatsu_Value__sci
   return x957;
 }
 function $p_Ldev_bosatsu_PredefImpl$__shiftLeftBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger($thiz, a, n) {
-  if (((a.bs === 0) || (n.bs === 0))) {
+  if (((a.bp === 0) || (n.bp === 0))) {
     return a;
   } else if ((n.bO($thiz.b4R) <= 0)) {
     return a.v6(n.cN());
@@ -47131,7 +47131,7 @@ function $p_Ldev_bosatsu_PredefImpl$__shiftRightBy__Ljava_math_BigInteger__Ljava
   var value = $m_Ljava_math_BitLevel$().R4(a);
   var hi = (value >> 31);
   if ((n.bO($m_Ljava_math_BigInteger$().ck(value, hi)) >= 0)) {
-    return ((a.bs < 0) ? $m_Ljava_math_BigInteger$().ol.AR() : $m_Ljava_math_BigInteger$().gU);
+    return ((a.bp < 0) ? $m_Ljava_math_BigInteger$().ol.AR() : $m_Ljava_math_BigInteger$().gU);
   } else {
     return a.a6M(n.cN());
   }
@@ -47141,7 +47141,7 @@ function $p_Ldev_bosatsu_PredefImpl$__toIntExactIfRepresentable__Ljava_math_BigI
   return (((v.bO(minInt) < 0) || (v.bO($thiz.b4R) > 0)) ? $m_s_None$() : new $c_s_Some(v.cN()));
 }
 function $p_Ldev_bosatsu_PredefImpl$__inRangeIndex__Ljava_math_BigInteger__I__s_Option($thiz, idx, len) {
-  if ((idx.bs < 0)) {
+  if ((idx.bp < 0)) {
     return $m_s_None$();
   } else {
     var hi = (len >> 31);
@@ -47190,7 +47190,7 @@ function $p_Ldev_bosatsu_PredefImpl$__gcd$1__Ljava_math_BigInteger__Ljava_math_B
   var b$tailLocal1 = b;
   var a$tailLocal1 = a;
   while (true) {
-    if ($m_sr_BoxesRunTime$().bq(b$tailLocal1, $m_Ljava_math_BigInteger$().gU)) {
+    if ($m_sr_BoxesRunTime$().br(b$tailLocal1, $m_Ljava_math_BigInteger$().gU)) {
       return a$tailLocal1;
     } else {
       var a$tailLocal1$tmp1 = b$tailLocal1;
@@ -47484,14 +47484,14 @@ $p.cw4 = (function(a, b) {
   return $m_Ldev_bosatsu_Value$VFloat$().i8(($p_Ldev_bosatsu_PredefImpl$__d__Ldev_bosatsu_Value__D(this, a) + $p_Ldev_bosatsu_PredefImpl$__d__Ldev_bosatsu_Value__D(this, b)));
 });
 $p.cfv = (function(a, b) {
-  return ($m_sr_BoxesRunTime$().bq(b, $m_Ljava_math_BigInteger$().gU) ? $m_Ljava_math_BigInteger$().gU : ($m_sr_BoxesRunTime$().bq(b, $m_Ljava_math_BigInteger$().ol) ? a : $m_Ljava_math_Elementary$().z3(a, this.b0V(a, b)).aih(b)));
+  return ($m_sr_BoxesRunTime$().br(b, $m_Ljava_math_BigInteger$().gU) ? $m_Ljava_math_BigInteger$().gU : ($m_sr_BoxesRunTime$().br(b, $m_Ljava_math_BigInteger$().ol) ? a : $m_Ljava_math_Elementary$().z3(a, this.b0V(a, b)).aih(b)));
 });
 $p.cER = (function(a, b) {
-  if ($m_sr_BoxesRunTime$().bq(b, $m_Ljava_math_BigInteger$().gU)) {
+  if ($m_sr_BoxesRunTime$().br(b, $m_Ljava_math_BigInteger$().gU)) {
     return $ct_T2__O__O__(new $c_T2(), $m_Ljava_math_BigInteger$().gU, a);
-  } else if ($m_sr_BoxesRunTime$().bq(b, $m_Ljava_math_BigInteger$().ol)) {
+  } else if ($m_sr_BoxesRunTime$().br(b, $m_Ljava_math_BigInteger$().ol)) {
     return $ct_T2__O__O__(new $c_T2(), a, $m_Ljava_math_BigInteger$().gU);
-  } else if ($m_sr_BoxesRunTime$().bq(b, $m_Ljava_math_BigInteger$().ol.AR())) {
+  } else if ($m_sr_BoxesRunTime$().br(b, $m_Ljava_math_BigInteger$().ol.AR())) {
     return $ct_T2__O__O__(new $c_T2(), a.AR(), $m_Ljava_math_BigInteger$().gU);
   } else {
     var mod = this.b0V(a, b);
@@ -47499,14 +47499,14 @@ $p.cER = (function(a, b) {
   }
 });
 $p.b0V = (function(a, b) {
-  var s = b.bs;
+  var s = b.bp;
   if ((s === 0)) {
     return a;
   } else if ((s > 0)) {
     return a.bg0(b);
   } else {
     var res0 = a.b1m(b);
-    return ((res0.bs === 0) ? res0 : ((res0.bs === s) ? res0 : $m_Ljava_math_Elementary$().to(res0, b)));
+    return ((res0.bp === 0) ? res0 : ((res0.bp === s) ? res0 : $m_Ljava_math_Elementary$().to(res0, b)));
   }
 });
 $p.cEP = (function(a, b) {
@@ -47964,7 +47964,7 @@ $p.cRc = (function(a, b) {
   return new $c_Ldev_bosatsu_Value$ExternalValue((((v$proxy13.bO(\u03b4proxy55.is) >= 0) && (v$proxy13.bO(\u03b4proxy55.ir) <= 0)) ? v$proxy13.cN() : v$proxy13));
 });
 $p.cJQ = (function(a, b) {
-  return ((b.bs > 0) ? a.chD(b) : $p_Ldev_bosatsu_PredefImpl$__gcd$1__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b));
+  return ((b.bp > 0) ? a.chD(b) : $p_Ldev_bosatsu_PredefImpl$__gcd$1__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b));
 });
 $p.cJS = (function(a, b) {
   var v$proxy14 = this.cJQ($p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, a), $p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, b));
@@ -48214,7 +48214,7 @@ $p.d0J = (function(progTest, args) {
   return this.d0I($p_Ldev_bosatsu_PredefImpl$__runProgFnWithArgs__Ldev_bosatsu_Value__sci_List__Ldev_bosatsu_Value(this, progTest, args), "").aGi;
 });
 $p.cni = (function(a, b) {
-  return ((b.bs >= 0) ? $p_Ldev_bosatsu_PredefImpl$__shiftRightBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b) : $p_Ldev_bosatsu_PredefImpl$__shiftLeftBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b.AR()));
+  return ((b.bp >= 0) ? $p_Ldev_bosatsu_PredefImpl$__shiftRightBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b) : $p_Ldev_bosatsu_PredefImpl$__shiftLeftBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b.AR()));
 });
 $p.d1H = (function(a, b) {
   var v$proxy20 = this.cni($p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, a), $p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, b));
@@ -48222,7 +48222,7 @@ $p.d1H = (function(a, b) {
   return new $c_Ldev_bosatsu_Value$ExternalValue((((v$proxy20.bO(\u03b4proxy91.is) >= 0) && (v$proxy20.bO(\u03b4proxy91.ir) <= 0)) ? v$proxy20.cN() : v$proxy20));
 });
 $p.cnf = (function(a, b) {
-  return ((b.bs >= 0) ? $p_Ldev_bosatsu_PredefImpl$__shiftLeftBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b) : $p_Ldev_bosatsu_PredefImpl$__shiftRightBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b.AR()));
+  return ((b.bp >= 0) ? $p_Ldev_bosatsu_PredefImpl$__shiftLeftBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b) : $p_Ldev_bosatsu_PredefImpl$__shiftRightBy__Ljava_math_BigInteger__Ljava_math_BigInteger__Ljava_math_BigInteger(this, a, b.AR()));
 });
 $p.d1F = (function(a, b) {
   var v$proxy21 = this.cnf($p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, a), $p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, b));
@@ -48494,14 +48494,14 @@ $p.d25 = (function(bytesValue, start, end) {
   var hi = (value >> 31);
   var lenBI = $m_Ljava_math_BigInteger$().ck(value, hi);
   var raw = $p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, start);
-  var startBI = ((raw.bs < 0) ? $m_Ljava_math_BigInteger$().gU : raw);
+  var startBI = ((raw.bp < 0) ? $m_Ljava_math_BigInteger$().gU : raw);
   var raw$2 = $p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, end);
   var endBI = ((raw$2.bO(lenBI) > 0) ? lenBI : raw$2);
-  if ((!((((startBI.bs >= 0) && (endBI.bs >= 0)) && (startBI.bO(endBI) <= 0)) && (endBI.bO(lenBI) <= 0)))) {
+  if ((!((((startBI.bp >= 0) && (endBI.bp >= 0)) && (startBI.bO(endBI) <= 0)) && (endBI.bO(lenBI) <= 0)))) {
     return this.Oi;
   } else {
     var sliceLenBI = $m_Ljava_math_Elementary$().z3(endBI, startBI);
-    if ((sliceLenBI.bs <= 0)) {
+    if ((sliceLenBI.bp <= 0)) {
       return this.Oi;
     } else {
       var startIdx = startBI.cN();
@@ -48562,7 +48562,7 @@ $p.cH5 = (function(bytesValue, needleValue, start) {
   var hi = (value >> 31);
   var lenBI = $m_Ljava_math_BigInteger$().ck(value, hi);
   var startRaw = $p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, start);
-  var startClamped = ((startRaw.bs < 0) ? $m_Ljava_math_BigInteger$().gU : ((startRaw.bO(lenBI) > 0) ? lenBI : startRaw));
+  var startClamped = ((startRaw.bp < 0) ? $m_Ljava_math_BigInteger$().gU : ((startRaw.bO(lenBI) > 0) ? lenBI : startRaw));
   if ((needle.gz === 0)) {
     var \u03b4proxy108 = $m_Ldev_bosatsu_BosatsuInt$();
     return new $c_Ldev_bosatsu_Value$ExternalValue((((startClamped.bO(\u03b4proxy108.is) >= 0) && (startClamped.bO(\u03b4proxy108.ir) <= 0)) ? startClamped.cN() : startClamped));
@@ -49426,7 +49426,7 @@ $p.cFD = (function(a, b) {
 });
 $p.cMC = (function(item) {
   var codePoint = $p_Ldev_bosatsu_PredefImpl$__i__Ldev_bosatsu_Value__Ljava_math_BigInteger(this, item);
-  var isInRange = ((codePoint.bs >= 0) && (codePoint.bO(this.bOB) <= 0));
+  var isInRange = ((codePoint.bp >= 0) && (codePoint.bO(this.bOB) <= 0));
   var isSurrogate = ((codePoint.bO(this.bOA) >= 0) && (codePoint.bO(this.bOz) <= 0));
   if (((!isInRange) || isSurrogate)) {
     return $m_Ldev_bosatsu_Value$VOption$().u8;
@@ -50202,7 +50202,7 @@ function $p_Ldev_bosatsu_PredefIoCorePlatform$__asPosixModeBits__Ldev_bosatsu_Va
   var this$1 = $p_Ldev_bosatsu_PredefIoCorePlatform$__asInt__Ldev_bosatsu_Value__T__s_util_Either($thiz, value, context);
   if ((this$1 instanceof $c_s_util_Right)) {
     var b = this$1.I;
-    if ((b.bs < 0)) {
+    if ((b.bp < 0)) {
       var $x_1 = true;
     } else {
       var value$1 = $thiz.aGm;
@@ -50222,7 +50222,7 @@ function $p_Ldev_bosatsu_PredefIoCorePlatform$__asPositiveIntBounded__Ldev_bosat
   var this$1 = $p_Ldev_bosatsu_PredefIoCorePlatform$__asInt__Ldev_bosatsu_Value__T__s_util_Either($thiz, value, context);
   if ((this$1 instanceof $c_s_util_Right)) {
     var b = this$1.I;
-    return ((b.bs <= 0) ? new $c_s_util_Left($p_Ldev_bosatsu_PredefIoCorePlatform$__ioerror_invalid_argument__T__Ldev_bosatsu_Value($thiz, context)) : ((b.bO($thiz.b4W) > 0) ? new $c_s_util_Right(2147483647) : new $c_s_util_Right(b.cN())));
+    return ((b.bp <= 0) ? new $c_s_util_Left($p_Ldev_bosatsu_PredefIoCorePlatform$__ioerror_invalid_argument__T__Ldev_bosatsu_Value($thiz, context)) : ((b.bO($thiz.b4W) > 0) ? new $c_s_util_Right(2147483647) : new $c_s_util_Right(b.cN())));
   } else {
     return this$1;
   }
@@ -50532,7 +50532,7 @@ function $p_Ldev_bosatsu_PredefIoCorePlatform$__core_read_utf8_impl__Ldev_bosats
     var this$2 = $p_Ldev_bosatsu_PredefIoCorePlatform$__asInt__Ldev_bosatsu_Value__T__s_util_Either($thiz, maxCharsValue, "expected Int for max_chars");
     if ((this$2 instanceof $c_s_util_Right)) {
       var b$1 = this$2.I;
-      var this$6 = ((b$1.bs <= 0) ? new $c_s_util_Left($p_Ldev_bosatsu_PredefIoCorePlatform$__ioerror_invalid_argument__T__Ldev_bosatsu_Value($thiz, "read_utf8 max_chars must be > 0")) : ((b$1.bO($thiz.b4W) > 0) ? new $c_s_util_Right(2147483647) : new $c_s_util_Right(b$1.cN())));
+      var this$6 = ((b$1.bp <= 0) ? new $c_s_util_Left($p_Ldev_bosatsu_PredefIoCorePlatform$__ioerror_invalid_argument__T__Ldev_bosatsu_Value($thiz, "read_utf8 max_chars must be > 0")) : ((b$1.bO($thiz.b4W) > 0) ? new $c_s_util_Right(2147483647) : new $c_s_util_Right(b$1.cN())));
       if ((this$6 instanceof $c_s_util_Right)) {
         var b$2 = this$6.I;
         var maxChars$2 = (b$2 | 0);
@@ -50727,7 +50727,7 @@ function $p_Ldev_bosatsu_PredefIoCorePlatform$__core_copy_bytes_impl__Ldev_bosat
           matchResult48: {
             var this$7;
             if ((b$3 instanceof $c_s_Some)) {
-              if ((b$3.s.bs < 0)) {
+              if ((b$3.s.bp < 0)) {
                 var this$7 = new $c_s_util_Left($p_Ldev_bosatsu_PredefIoCorePlatform$__ioerror_invalid_argument__T__Ldev_bosatsu_Value($thiz, "copy_bytes max_total must be >= 0"));
                 break matchResult48;
               }
@@ -50738,7 +50738,7 @@ function $p_Ldev_bosatsu_PredefIoCorePlatform$__core_copy_bytes_impl__Ldev_bosat
             matchResult53: {
               var this$16;
               if ((b$3 instanceof $c_s_Some)) {
-                if ((b$3.s.bs === 0)) {
+                if ((b$3.s.bp === 0)) {
                   var this$16 = new $c_s_util_Right($m_Ljava_math_BigInteger$().gU);
                   break matchResult53;
                 }
@@ -50752,7 +50752,7 @@ function $p_Ldev_bosatsu_PredefIoCorePlatform$__core_copy_bytes_impl__Ldev_bosat
                   if ((b$3 instanceof $c_s_Some)) {
                     var limit = b$3.s;
                     var remaining = $m_Ljava_math_Elementary$().z3(limit, total);
-                    if ((remaining.bs <= 0)) {
+                    if ((remaining.bp <= 0)) {
                       done = true;
                       var toRead = 0;
                       break matchResult49;
@@ -51674,7 +51674,7 @@ function $p_Ldev_bosatsu_PredefIoCorePlatform$__nowMonoNanos__Ljava_math_BigInte
   }
 }
 function $p_Ldev_bosatsu_PredefIoCorePlatform$__sleepNanos__Ljava_math_BigInteger__s_util_Either($thiz, nanos) {
-  if ((nanos.bs < 0)) {
+  if ((nanos.bp < 0)) {
     return new $c_s_util_Left($p_Ldev_bosatsu_PredefIoCorePlatform$__ioerror_invalid_argument__T__Ldev_bosatsu_Value($thiz, "sleep duration must be non-negative"));
   } else {
     var millis = nanos.aih($thiz.bnN);
@@ -57539,7 +57539,7 @@ $p.cky = (function(e0, W, evidence$1, evidence$2) {
   return $p_Ldev_bosatsu_RingOpt$__loop$13__I__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Weights__Lcats_kernel_Hash__Ldev_bosatsu_RingOpt$Expr__J__Lcats_collections_HashSet__I__Ldev_bosatsu_RingOpt$Expr(this, 100, evidence$2, W, evidence$1, e, $x_1.l, $x_1.h, $m_Lcats_collections_HashSet$().cfJ($m_Ldev_bosatsu_RingOpt$Expr$().a6l(evidence$1)).bvA(e), 0);
 });
 $p.lz = (function(n) {
-  return ($m_sr_BoxesRunTime$().bq(n, 0) ? $m_Ldev_bosatsu_RingOpt$Zero$() : ($m_sr_BoxesRunTime$().bq(n, 1) ? $m_Ldev_bosatsu_RingOpt$One$() : new $c_Ldev_bosatsu_RingOpt$Integer(n)));
+  return ($m_sr_BoxesRunTime$().br(n, 0) ? $m_Ldev_bosatsu_RingOpt$Zero$() : ($m_sr_BoxesRunTime$().br(n, 1) ? $m_Ldev_bosatsu_RingOpt$One$() : new $c_Ldev_bosatsu_RingOpt$Integer(n)));
 });
 $p.a6x = (function(e, w, evidence$1) {
   var e$tailLocal3 = e;
@@ -58000,7 +58000,7 @@ function $f_Ldev_bosatsu_RingOpt$Expr__isZero__Z($thiz) {
     return false;
   }
   if (($thiz instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
-    return $m_sr_BoxesRunTime$().bq($thiz.hm, 0);
+    return $m_sr_BoxesRunTime$().br($thiz.hm, 0);
   }
   if (($thiz instanceof $c_Ldev_bosatsu_RingOpt$Add)) {
     var x54 = $thiz.lH;
@@ -58040,7 +58040,7 @@ function $f_Ldev_bosatsu_RingOpt$Expr__isOne__Z($thiz) {
     return $f_Ldev_bosatsu_RingOpt$Expr__isNegOne__Z($thiz.gp);
   }
   if (($thiz instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
-    return $m_sr_BoxesRunTime$().bq($thiz.hm, 1);
+    return $m_sr_BoxesRunTime$().br($thiz.hm, 1);
   }
   if (($thiz instanceof $c_Ldev_bosatsu_RingOpt$Mult)) {
     var x65 = $thiz.jE;
@@ -58051,7 +58051,7 @@ function $f_Ldev_bosatsu_RingOpt$Expr__isOne__Z($thiz) {
 }
 function $f_Ldev_bosatsu_RingOpt$Expr__isNegOne__Z($thiz) {
   if (($thiz instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
-    return $m_sr_BoxesRunTime$().bq($thiz.hm, (-1));
+    return $m_sr_BoxesRunTime$().br($thiz.hm, (-1));
   }
   if (($thiz instanceof $c_Ldev_bosatsu_RingOpt$Neg)) {
     return $f_Ldev_bosatsu_RingOpt$Expr__isOne__Z($thiz.gp);
@@ -58243,7 +58243,7 @@ function $f_Ldev_bosatsu_RingOpt$Expr__bestEffortConstMult__s_math_BigInt__Ldev_
     return x260.s;
   }
   if (($m_s_None$() === x260)) {
-    if ($m_sr_BoxesRunTime$().bq(c, (-1))) {
+    if ($m_sr_BoxesRunTime$().br(c, (-1))) {
       return $f_Ldev_bosatsu_RingOpt$Expr__normalizeNeg__Ldev_bosatsu_RingOpt$Expr($thiz);
     } else if (($thiz instanceof $c_Ldev_bosatsu_RingOpt$Neg)) {
       return $f_Ldev_bosatsu_RingOpt$Expr__bestEffortConstMult__s_math_BigInt__Ldev_bosatsu_RingOpt$Expr($thiz.gp, c.eB());
@@ -58263,13 +58263,13 @@ function $f_Ldev_bosatsu_RingOpt$Expr__bestEffortConstMult__s_math_BigInt__Ldev_
   throw new $c_s_MatchError(x260);
 }
 function $f_Ldev_bosatsu_RingOpt$Expr__absorbMultConst__s_math_BigInt__s_Option($thiz, c) {
-  if ($m_sr_BoxesRunTime$().bq(c, 0)) {
+  if ($m_sr_BoxesRunTime$().br(c, 0)) {
     return new $c_s_Some($m_Ldev_bosatsu_RingOpt$Zero$());
   } else if ($f_Ldev_bosatsu_RingOpt$Expr__isZero__Z($thiz)) {
     return new $c_s_Some($m_Ldev_bosatsu_RingOpt$Zero$());
-  } else if ($m_sr_BoxesRunTime$().bq(c, 1)) {
+  } else if ($m_sr_BoxesRunTime$().br(c, 1)) {
     return new $c_s_Some($thiz);
-  } else if ($m_sr_BoxesRunTime$().bq(c, (-1))) {
+  } else if ($m_sr_BoxesRunTime$().br(c, (-1))) {
     return $m_s_None$();
   } else if ($f_Ldev_bosatsu_RingOpt$Expr__isOne__Z($thiz)) {
     return new $c_s_Some($m_Ldev_bosatsu_RingOpt$().lz(c));
@@ -58323,7 +58323,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr__loop$1__Ldev_bosatsu_RingOpt$Expr__Z__s_O
   }
   if ((expr instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
     var x234 = expr.hm;
-    return ($m_sr_BoxesRunTime$().bq(x234, 0) ? new $c_s_Some($ct_T2__O__O__(new $c_T2(), $m_s_package$().c7().bb(0), $m_Ldev_bosatsu_RingOpt$Zero$())) : (($m_sr_BoxesRunTime$().bq(x234, 1) || $m_sr_BoxesRunTime$().bq(x234, (-1))) ? (insideMult ? new $c_s_Some($ct_T2__O__O__(new $c_T2(), x234, $m_Ldev_bosatsu_RingOpt$One$())) : $m_s_None$()) : new $c_s_Some($ct_T2__O__O__(new $c_T2(), x234, $m_Ldev_bosatsu_RingOpt$One$()))));
+    return ($m_sr_BoxesRunTime$().br(x234, 0) ? new $c_s_Some($ct_T2__O__O__(new $c_T2(), $m_s_package$().c7().bb(0), $m_Ldev_bosatsu_RingOpt$Zero$())) : (($m_sr_BoxesRunTime$().br(x234, 1) || $m_sr_BoxesRunTime$().br(x234, (-1))) ? (insideMult ? new $c_s_Some($ct_T2__O__O__(new $c_T2(), x234, $m_Ldev_bosatsu_RingOpt$One$())) : $m_s_None$()) : new $c_s_Some($ct_T2__O__O__(new $c_T2(), x234, $m_Ldev_bosatsu_RingOpt$One$()))));
   }
   if (($m_Ldev_bosatsu_RingOpt$Zero$() === expr)) {
     return new $c_s_Some($ct_T2__O__O__(new $c_T2(), $m_s_package$().c7().bb(0), $m_Ldev_bosatsu_RingOpt$Zero$()));
@@ -58350,9 +58350,9 @@ function $p_Ldev_bosatsu_RingOpt$Expr__loop$1__Ldev_bosatsu_RingOpt$Expr__Z__s_O
       var x1 = x$1$2.g();
       var n2 = x$2$2.f();
       var x2 = x$2$2.g();
-      if ($m_sr_BoxesRunTime$().bq(n1, 0)) {
+      if ($m_sr_BoxesRunTime$().br(n1, 0)) {
         return new $c_s_Some(x$2$2);
-      } else if ($m_sr_BoxesRunTime$().bq(n2, 0)) {
+      } else if ($m_sr_BoxesRunTime$().br(n2, 0)) {
         return new $c_s_Some(x$1$2);
       } else if (($f_Ldev_bosatsu_RingOpt$Expr__isOne__Z(x1) && $f_Ldev_bosatsu_RingOpt$Expr__isOne__Z(x2))) {
         return new $c_s_Some($ct_T2__O__O__(new $c_T2(), n1.io(n2), $m_Ldev_bosatsu_RingOpt$One$()));
@@ -58360,17 +58360,17 @@ function $p_Ldev_bosatsu_RingOpt$Expr__loop$1__Ldev_bosatsu_RingOpt$Expr__Z__s_O
         var \u03b444$;
         var \u03b444$ = n2.bco(n1);
         var d21 = \u03b444$.f();
-        if ($m_sr_BoxesRunTime$().bq(\u03b444$.g(), 0)) {
+        if ($m_sr_BoxesRunTime$().br(\u03b444$.g(), 0)) {
           return new $c_s_Some($ct_T2__O__O__(new $c_T2(), n1, $m_Ldev_bosatsu_RingOpt$Expr$().R8(x1, $f_Ldev_bosatsu_RingOpt$Expr__bestEffortConstMult__s_math_BigInt__Ldev_bosatsu_RingOpt$Expr(x2, d21))));
         } else {
           var \u03b446$;
           var \u03b446$ = n1.bco(n2);
           var d12 = \u03b446$.f();
-          if ($m_sr_BoxesRunTime$().bq(\u03b446$.g(), 0)) {
+          if ($m_sr_BoxesRunTime$().br(\u03b446$.g(), 0)) {
             return new $c_s_Some($ct_T2__O__O__(new $c_T2(), n2, $m_Ldev_bosatsu_RingOpt$Expr$().R8($f_Ldev_bosatsu_RingOpt$Expr__bestEffortConstMult__s_math_BigInt__Ldev_bosatsu_RingOpt$Expr(x1, d12), x2)));
           } else {
             var g = n1.chE(n2);
-            if (((!$m_sr_BoxesRunTime$().bq(g, 1)) && (!$m_sr_BoxesRunTime$().bq(g, (-1))))) {
+            if (((!$m_sr_BoxesRunTime$().br(g, 1)) && (!$m_sr_BoxesRunTime$().br(g, (-1))))) {
               var n1g = n1.I1(g);
               var n2g = n2.I1(g);
               var this$33 = $f_Ldev_bosatsu_RingOpt$Expr__absorbMultConst__s_math_BigInt__s_Option(x1, n1g);
@@ -58398,7 +58398,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr__loop$1__Ldev_bosatsu_RingOpt$Expr__Z__s_O
     } else {
       var x0$2 = this$41.i();
       var coeff = x0$2.f();
-      var $x_1 = (($m_sr_BoxesRunTime$().bq(coeff, 0) || (!insideMult)) || ((!$m_sr_BoxesRunTime$().bq(coeff, 1)) && (!$m_sr_BoxesRunTime$().bq(coeff, (-1)))));
+      var $x_1 = (($m_sr_BoxesRunTime$().br(coeff, 0) || (!insideMult)) || ((!$m_sr_BoxesRunTime$().br(coeff, 1)) && (!$m_sr_BoxesRunTime$().br(coeff, (-1)))));
     }
     if ($x_1) {
       return this$41;
@@ -58457,7 +58457,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr__loop$1__Ldev_bosatsu_RingOpt$Expr__Z__s_O
     } else {
       if ((res instanceof $c_s_Some)) {
         var n$3 = res.s.f();
-        if (((!$m_sr_BoxesRunTime$().bq(n$3, 1)) && (!$m_sr_BoxesRunTime$().bq(n$3, (-1))))) {
+        if (((!$m_sr_BoxesRunTime$().br(n$3, 1)) && (!$m_sr_BoxesRunTime$().br(n$3, (-1))))) {
           return res;
         }
       }
@@ -58475,7 +58475,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr__fix$1__s_math_BigInt__Ldev_bosatsu_RingOp
       var x247 = x245.s;
       var bi = x247.f();
       var inner = x247.g();
-      if ($m_sr_BoxesRunTime$().bq(bi, 0)) {
+      if ($m_sr_BoxesRunTime$().br(bi, 0)) {
         return new $c_s_Some($ct_T2__O__O__(new $c_T2(), $m_s_package$().c7().bb(0), $m_Ldev_bosatsu_RingOpt$Zero$()));
       } else {
         var prod$tailLocal1$tmp1 = bi.iZ(prod$tailLocal1);
@@ -58485,7 +58485,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr__fix$1__s_math_BigInt__Ldev_bosatsu_RingOp
       }
     }
     if (($m_s_None$() === x245)) {
-      if (($m_sr_BoxesRunTime$().bq(prod$tailLocal1, 1) || $m_sr_BoxesRunTime$().bq(prod$tailLocal1, (-1)))) {
+      if (($m_sr_BoxesRunTime$().br(prod$tailLocal1, 1) || $m_sr_BoxesRunTime$().br(prod$tailLocal1, (-1)))) {
         return $m_s_None$();
       } else {
         var x238 = e$tailLocal1;
@@ -58496,7 +58496,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr__fix$1__s_math_BigInt__Ldev_bosatsu_RingOp
         if ((x238 instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
           var x241 = x238.hm;
           var p1 = prod$tailLocal1.iZ(x241);
-          return ($m_sr_BoxesRunTime$().bq(p1, 0) ? new $c_s_Some($ct_T2__O__O__(new $c_T2(), $m_s_package$().c7().bb(0), $m_Ldev_bosatsu_RingOpt$Zero$())) : (($m_sr_BoxesRunTime$().bq(p1, 1) || $m_sr_BoxesRunTime$().bq(p1, (-1))) ? $m_s_None$() : new $c_s_Some($ct_T2__O__O__(new $c_T2(), p1, $m_Ldev_bosatsu_RingOpt$One$()))));
+          return ($m_sr_BoxesRunTime$().br(p1, 0) ? new $c_s_Some($ct_T2__O__O__(new $c_T2(), $m_s_package$().c7().bb(0), $m_Ldev_bosatsu_RingOpt$Zero$())) : (($m_sr_BoxesRunTime$().br(p1, 1) || $m_sr_BoxesRunTime$().br(p1, (-1))) ? $m_s_None$() : new $c_s_Some($ct_T2__O__O__(new $c_T2(), p1, $m_Ldev_bosatsu_RingOpt$One$()))));
         }
         return new $c_s_Some($ct_T2__O__O__(new $c_T2(), prod$tailLocal1, e$tailLocal1));
       }
@@ -58613,7 +58613,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__simpleNeg$1__Lcats_kernel_Order_
 function $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__step$1__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr($thiz, o$7, nx, ny) {
   if ((nx instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
     var x407 = nx.hm;
-    if ($m_sr_BoxesRunTime$().bq(x407, 0)) {
+    if ($m_sr_BoxesRunTime$().br(x407, 0)) {
       return ny;
     } else if ((ny instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
       var x398 = ny.hm;
@@ -58741,9 +58741,9 @@ function $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__flatAdd$1__Lcats_kernel_Order__s
 function $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__step$2__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr($thiz, o$9, nx, ny) {
   if ((nx instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
     var x490 = nx.hm;
-    if ($m_sr_BoxesRunTime$().bq(x490, 0)) {
+    if ($m_sr_BoxesRunTime$().br(x490, 0)) {
       return $m_Ldev_bosatsu_RingOpt$().lz($m_s_math_BigInt$().bb(0));
-    } else if ($m_sr_BoxesRunTime$().bq(x490, (-1))) {
+    } else if ($m_sr_BoxesRunTime$().br(x490, (-1))) {
       return $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__simpleNeg$1__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr($thiz, o$9, ny);
     } else if ((ny instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
       var x469 = ny.hm;
@@ -58754,7 +58754,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__step$2__Lcats_kernel_Order__Ldev
       return nx;
     } else if ((ny instanceof $c_Ldev_bosatsu_RingOpt$Neg)) {
       var x466 = ny.gp;
-      return ($m_sr_BoxesRunTime$().bq(x490, (-1)) ? x466 : $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__mult$3__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Mult($thiz, o$9, $m_Ldev_bosatsu_RingOpt$().lz(x490.eB()), x466));
+      return ($m_sr_BoxesRunTime$().br(x490, (-1)) ? x466 : $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__mult$3__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Mult($thiz, o$9, $m_Ldev_bosatsu_RingOpt$().lz(x490.eB()), x466));
     } else {
       return $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__mult$3__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Mult($thiz, o$9, nx, ny);
     }
@@ -58772,7 +58772,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__step$2__Lcats_kernel_Order__Ldev
       return $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__mult$3__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Mult($thiz, o$9, x487, ny.gp);
     } else if ((ny instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
       var x473 = ny.hm;
-      return ($m_sr_BoxesRunTime$().bq(x473, (-1)) ? x487 : $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__mult$3__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Mult($thiz, o$9, x487, $m_Ldev_bosatsu_RingOpt$().lz(x473.eB())));
+      return ($m_sr_BoxesRunTime$().br(x473, (-1)) ? x487 : $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__mult$3__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Mult($thiz, o$9, x487, $m_Ldev_bosatsu_RingOpt$().lz(x473.eB())));
     } else {
       return $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__simpleNeg$1__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr($thiz, o$9, $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__mult$3__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Mult($thiz, o$9, x487, ny));
     }
@@ -58784,7 +58784,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__step$2__Lcats_kernel_Order__Ldev
       return nx;
     }
     if ((ny instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
-      if ($m_sr_BoxesRunTime$().bq(ny.hm, (-1))) {
+      if ($m_sr_BoxesRunTime$().br(ny.hm, (-1))) {
         return $p_Ldev_bosatsu_RingOpt$Expr$ExprOps$__simpleNeg$1__Lcats_kernel_Order__Ldev_bosatsu_RingOpt$Expr__Ldev_bosatsu_RingOpt$Expr($thiz, o$9, nx);
       }
     }
@@ -65498,7 +65498,7 @@ function $c_Ldev_bosatsu_Statement$() {
     return new $c_Ldev_bosatsu_Statement$Def(($m_Ldev_bosatsu_DefStatement$(), new $c_Ldev_bosatsu_DefStatement(x186, x187, x188, x189, x190)), region$3_$_lo, region$3_$_hi);
   }));
   var defP = $m_Lcats_parse_Parser$().aP(this$21, fn$2);
-  var defaultArg = $m_Ldev_bosatsu_Declaration$().aDT.bp($m_Ldev_bosatsu_Parser$().fd).bp($m_Ldev_bosatsu_Declaration$().blK.cT.k(""));
+  var defaultArg = $m_Ldev_bosatsu_Declaration$().aDT.bq($m_Ldev_bosatsu_Parser$().fd).bq($m_Ldev_bosatsu_Declaration$().blK.cT.k(""));
   $m_Ldev_bosatsu_Parser$();
   var $x_6 = $m_Ldev_bosatsu_Parser$Combinators$();
   var this$22 = $m_Ldev_bosatsu_Identifier$().gP;
@@ -65525,7 +65525,7 @@ function $c_Ldev_bosatsu_Statement$() {
   }));
   var argParser = $m_Lcats_parse_Parser$().aP(this$29, fn$3);
   var structKey = $m_Ldev_bosatsu_Parser$().Dh("struct");
-  var kindAnnot = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().fd.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bp($m_Ldev_bosatsu_Parser$().fd).bp($m_Ldev_bosatsu_Kind$().bLe));
+  var kindAnnot = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().fd.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bq($m_Ldev_bosatsu_Parser$().fd).bq($m_Ldev_bosatsu_Kind$().bLe));
   var typeParams = $m_Ldev_bosatsu_TypeRef$().bE5(kindAnnot.dw());
   var externalTypeKey = $m_Ldev_bosatsu_Parser$().Dh("type").cJ(structKey);
   var $x_9 = new $c_Lcats_parse_Parser$Soft(externalTypeKey);
@@ -65533,7 +65533,7 @@ function $c_Ldev_bosatsu_Statement$() {
   var $x_8 = $m_Ldev_bosatsu_Parser$Combinators$();
   var this$31 = $m_Ldev_bosatsu_Identifier$().oX;
   var that$2 = $m_Ldev_bosatsu_Parser$().a6w(typeParams);
-  var this$35 = $x_9.bp($x_8.kF($m_Lcats_parse_Parser$().bI(this$31, that$2))).da($m_Ldev_bosatsu_Parser$().U8);
+  var this$35 = $x_9.bq($x_8.kF($m_Lcats_parse_Parser$().bI(this$31, that$2))).da($m_Ldev_bosatsu_Parser$().U8);
   var fn$4 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$5) => {
     var x208 = x$1$2$5.g();
     var $x_10 = $uJ(x$1$2$5.f());
@@ -65545,17 +65545,17 @@ function $c_Ldev_bosatsu_Statement$() {
   var this$36 = $m_Ldev_bosatsu_Identifier$().gP;
   var that$3 = $m_Ldev_bosatsu_TypeRef$().aI0;
   var argParser$2 = $m_Lcats_parse_Parser$().bI(this$36, that$3);
-  var kindAnnot$2 = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().fd.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bp($m_Ldev_bosatsu_Parser$().jU).bp($m_Ldev_bosatsu_Kind$().anq));
+  var kindAnnot$2 = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().fd.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bq($m_Ldev_bosatsu_Parser$().jU).bq($m_Ldev_bosatsu_Kind$().anq));
   var typeParams$2 = $m_Ldev_bosatsu_TypeRef$().bE5(kindAnnot$2.dw()).dw();
-  var args = $m_Lcats_parse_Parser$().bP(40).bp($m_Ldev_bosatsu_Parser$().jU).bp(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().Dm(argParser$2, $m_Ldev_bosatsu_Parser$().jU))).da($m_Ldev_bosatsu_Parser$().jU).da($m_Lcats_parse_Parser$().bP(41));
-  var result = $m_Lcats_parse_Parser$With1$().gu($m_Ldev_bosatsu_Parser$().fd, $m_Lcats_parse_Parser$().ev("->")).bp($m_Ldev_bosatsu_Parser$().jU).bp(($m_Ldev_bosatsu_TypeRef$(), $m_Ldev_bosatsu_TypeRef$TypeRefParser$().a2H));
+  var args = $m_Lcats_parse_Parser$().bP(40).bq($m_Ldev_bosatsu_Parser$().jU).bq(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().Dm(argParser$2, $m_Ldev_bosatsu_Parser$().jU))).da($m_Ldev_bosatsu_Parser$().jU).da($m_Lcats_parse_Parser$().bP(41));
+  var result = $m_Lcats_parse_Parser$With1$().gu($m_Ldev_bosatsu_Parser$().fd, $m_Lcats_parse_Parser$().ev("->")).bq($m_Ldev_bosatsu_Parser$().jU).bq(($m_Ldev_bosatsu_TypeRef$(), $m_Ldev_bosatsu_TypeRef$TypeRefParser$().a2H));
   $m_Ldev_bosatsu_Parser$();
   var $x_12 = $m_Ldev_bosatsu_Parser$Combinators$();
   var $x_11 = $m_Ldev_bosatsu_Parser$().Dh("def");
   var this$39 = $m_Ldev_bosatsu_Identifier$().gP;
   var this$40 = $m_Lcats_parse_Parser$().bI(this$39, typeParams$2);
   var this$41 = $m_Lcats_parse_Parser$().bI(this$40, args);
-  var this$46 = $x_12.kF($x_11.bp($m_Lcats_parse_Parser$().bI(this$41, result))).da($m_Ldev_bosatsu_Parser$().U8);
+  var this$46 = $x_12.kF($x_11.bq($m_Lcats_parse_Parser$().bI(this$41, result))).da($m_Ldev_bosatsu_Parser$().U8);
   var fn$5 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$6) => {
     var x213 = x$1$2$6.g();
     var $x_13 = $uJ(x$1$2$6.f());
@@ -65582,14 +65582,14 @@ function $c_Ldev_bosatsu_Statement$() {
     return new $c_Ldev_bosatsu_Statement$ExternalDef(name$2, $m_s_None$(), $m_sci_Nil$(), resType$1, region$6_$_lo, region$6_$_hi);
   }));
   var externalVal = $m_Lcats_parse_Parser$().aP(this$50, fn$6);
-  var external = $m_Ldev_bosatsu_Parser$().Dh("external").bp($m_Lcats_parse_Parser$().yT(new $c_sci_$colon$colon(externalStruct, new $c_sci_$colon$colon(externalDef, new $c_sci_$colon$colon(externalVal, $m_sci_Nil$())))));
+  var external = $m_Ldev_bosatsu_Parser$().Dh("external").bq($m_Lcats_parse_Parser$().yT(new $c_sci_$colon$colon(externalStruct, new $c_sci_$colon$colon(externalDef, new $c_sci_$colon$colon(externalVal, $m_sci_Nil$())))));
   $m_Ldev_bosatsu_Parser$();
   var $x_15 = $m_Ldev_bosatsu_Parser$Combinators$();
   var this$54 = $m_Ldev_bosatsu_Identifier$().oX;
   var that$4 = typeParams.dw();
   var this$56 = $m_Lcats_parse_Parser$().bI(this$54, that$4);
   var that$5 = $m_Ldev_bosatsu_Parser$().a6w(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().bCd(argParser)));
-  var this$60 = $x_15.kF(structKey.bp($m_Lcats_parse_Parser$().bI(this$56, that$5))).da($m_Ldev_bosatsu_Parser$().U8);
+  var this$60 = $x_15.kF(structKey.bq($m_Lcats_parse_Parser$().bI(this$56, that$5))).da($m_Ldev_bosatsu_Parser$().U8);
   var fn$7 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$8) => {
     var x227 = x$1$2$8.g();
     var $x_16 = $uJ(x$1$2$8.f());
@@ -65601,7 +65601,7 @@ function $c_Ldev_bosatsu_Statement$() {
   var struct = $m_Lcats_parse_Parser$().aP(this$60, fn$7);
   $m_Ldev_bosatsu_Parser$();
   var $x_17 = $m_Ldev_bosatsu_Parser$Combinators$();
-  var this$62 = new $c_Lcats_parse_Parser$Soft($m_Ldev_bosatsu_Parser$().Dh("type")).bp($m_Ldev_bosatsu_Identifier$().oX);
+  var this$62 = new $c_Lcats_parse_Parser$Soft($m_Ldev_bosatsu_Parser$().Dh("type")).bq($m_Ldev_bosatsu_Identifier$().oX);
   var that$6 = typeParams.dw();
   var this$64 = $m_Lcats_parse_Parser$().bI(this$62, that$6).da($m_Ldev_bosatsu_Parser$().fd).da($m_Ldev_bosatsu_Declaration$().aDT).da($m_Ldev_bosatsu_Parser$().fd);
   $m_Ldev_bosatsu_TypeRef$();
@@ -65646,16 +65646,16 @@ function $c_Ldev_bosatsu_Statement$() {
   $m_Ldev_bosatsu_Parser$Indy$();
   var fn$11 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((indent$2) => {
     var constructor = constructorP.da($m_Ldev_bosatsu_Parser$().fd);
-    var this$80 = $m_Lcats_parse_Parser$().bP(44).bp($m_Ldev_bosatsu_Parser$().fd).bp($m_Ldev_bosatsu_Parser$Indy$().ack.cT.k(indent$2).dw());
+    var this$80 = $m_Lcats_parse_Parser$().bP(44).bq($m_Ldev_bosatsu_Parser$().fd).bq($m_Ldev_bosatsu_Parser$Indy$().ack.cT.k(indent$2).dw());
     var commaSep = $m_Lcats_parse_Parser$().hZ(this$80);
     var this$82 = $m_Ldev_bosatsu_Parser$Indy$().ack.cT.k(indent$2);
     var lineSep = $m_Lcats_parse_Parser$().qb(this$82);
     var sep = commaSep.cJ(lineSep);
-    var this$83 = new $c_Lcats_parse_Parser$Soft(sep).bp(constructor);
+    var this$83 = new $c_Lcats_parse_Parser$Soft(sep).bq(constructor);
     var acc = new $c_Lcats_parse_Accumulator0$$anon$10();
     var rest = $m_Lcats_parse_Parser$().lE(this$83, acc);
     var trailingComment = $m_Ldev_bosatsu_Parser$().fd.nU($m_Ldev_bosatsu_Parser$().acj).dw().hf();
-    var this$86 = $m_Lcats_parse_Parser$().bI(constructor, rest).da($m_Lcats_parse_Parser$().bP(44).bp($m_Ldev_bosatsu_Parser$().fd).dw().hf()).da(trailingComment);
+    var this$86 = $m_Lcats_parse_Parser$().bI(constructor, rest).da($m_Lcats_parse_Parser$().bP(44).bq($m_Ldev_bosatsu_Parser$().fd).dw().hf()).da(trailingComment);
     var fn$10 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$11) => {
       var head = x$1$2$11.f();
       var tail = x$1$2$11.g();
@@ -65673,7 +65673,7 @@ function $c_Ldev_bosatsu_Statement$() {
   var $x_21 = $m_Ldev_bosatsu_Parser$().Dh("enum");
   var this$89 = $m_Ldev_bosatsu_Identifier$().oX;
   var that$10 = typeParams.dw();
-  var p$2 = $x_21.bp($m_Lcats_parse_Parser$().bI(this$89, that$10));
+  var p$2 = $x_21.bq($m_Lcats_parse_Parser$().bI(this$89, that$10));
   var nameVars = $x_23.kF($x_22.aYw($f_Lcats_data_KleisliFunctions__liftF__O__Lcats_data_Kleisli($m_Lcats_data_Kleisli$(), p$2), variants).cT.k(""));
   var this$95 = nameVars.da($m_Ldev_bosatsu_Parser$().U8);
   var fn$12 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$12) => {
@@ -66005,7 +66005,7 @@ function $h_Ldev_bosatsu_TotalityCheck$ExprError() {
 $h_Ldev_bosatsu_TotalityCheck$ExprError.prototype = $p;
 function $ct_Ldev_bosatsu_TypeParser__($thiz) {
   $thiz.a2H = $m_Lcats_parse_Parser$().bCE(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((recurse$2) => {
-    var kindP = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().jU.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bp($m_Ldev_bosatsu_Parser$().jU).bp($m_Ldev_bosatsu_Kind$().anq));
+    var kindP = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().jU.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bq($m_Ldev_bosatsu_Parser$().jU).bq($m_Ldev_bosatsu_Kind$().anq));
     var this$2 = $m_Ldev_bosatsu_Parser$().a2r;
     var that = kindP.dw();
     var univItem = $m_Lcats_parse_Parser$().bI(this$2, that);
@@ -66024,14 +66024,14 @@ function $ct_Ldev_bosatsu_TypeParser__($thiz) {
       return new $c_Ldev_bosatsu_Parser$MaybeTupleOrParens$Bare(x$1$2.ao(args, e));
     })), $m_Lcats_parse_Parser$().jc, $m_Lcats_parse_Parser$().jc);
     var tupleOrParens = $m_Ldev_bosatsu_Parser$MaybeTupleOrParens$().coX(recurse$2);
-    var this$14 = $m_Lcats_parse_Parser$().bP(91).bp($m_Ldev_bosatsu_Parser$().jU).bp(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().Dm(recurse$2, $m_Ldev_bosatsu_Parser$().jU))).da($m_Ldev_bosatsu_Parser$().jU).da($m_Lcats_parse_Parser$().bP(93));
+    var this$14 = $m_Lcats_parse_Parser$().bP(91).bq($m_Ldev_bosatsu_Parser$().jU).bq(($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().Dm(recurse$2, $m_Ldev_bosatsu_Parser$().jU))).da($m_Ldev_bosatsu_Parser$().jU).da($m_Lcats_parse_Parser$().bP(93));
     var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((args$2) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((args$1) => ((left$2) => new $c_Ldev_bosatsu_Parser$MaybeTupleOrParens$Bare($thiz.cc9($p_Ldev_bosatsu_TypeParser__nonArrow$1__Ldev_bosatsu_Parser$MaybeTupleOrParens__O($thiz, left$2), args$1))))(args$2))));
     var appP = $m_Lcats_parse_Parser$().aP(this$14, fn);
     var ev$5 = new $c_Lcats_parse_Parser$Soft01($m_Ldev_bosatsu_Parser$().fd).px;
     var that$3 = $m_Lcats_parse_Parser$().ev("->");
     var this$17 = $m_Lcats_parse_Parser$().YP(ev$5, that$3);
     var that$4 = $m_Ldev_bosatsu_Parser$().jU;
-    var this$30 = $m_Lcats_parse_Parser$().bI(this$17, that$4).bp(recurse$2);
+    var this$30 = $m_Lcats_parse_Parser$().bI(this$17, that$4).bq(recurse$2);
     var fn$1 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((right$2) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$1) => {
       if ((x$1$2$1 instanceof $c_Ldev_bosatsu_Parser$MaybeTupleOrParens$Bare)) {
         var x28 = x$1$2$1.a2t;
@@ -93653,7 +93653,7 @@ function $f_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env__bindAll__Lcats_data_No
 function $f_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env__andCode__Ldev_bosatsu_codegen_clang_Code$ValueLike__Ldev_bosatsu_codegen_clang_Code$ValueLike__O($thiz, l, r) {
   if ((l instanceof $c_Ldev_bosatsu_codegen_clang_Code$IntLiteral)) {
     $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-    return ((!$m_sr_BoxesRunTime$().bq(l.vp, 0)) ? $thiz.aF.S(r) : $thiz.aF.S(l));
+    return ((!$m_sr_BoxesRunTime$().br(l.vp, 0)) ? $thiz.aF.S(r) : $thiz.aF.S(l));
   }
   if ($is_Ldev_bosatsu_codegen_clang_Code$Expression(l)) {
     if ($is_Ldev_bosatsu_codegen_clang_Code$Expression(r)) {
@@ -93669,7 +93669,7 @@ function $f_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env__andCode__Ldev_bosatsu_
         }
         if ((x148 instanceof $c_s_Some)) {
           $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-          var e$1 = ($m_sr_BoxesRunTime$().bq(x148.s.vp, 0) ? ($m_Ldev_bosatsu_codegen_clang_Code$(), $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$().a3b) : r);
+          var e$1 = ($m_sr_BoxesRunTime$().br(x148.s.vp, 0) ? ($m_Ldev_bosatsu_codegen_clang_Code$(), $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$().a3b) : r);
           break matchResult47;
         }
         throw new $c_s_MatchError(x148);
@@ -93995,7 +93995,7 @@ function $f_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env__boolToValue__Ldev_bosa
             var x219 = x216.h;
             if ((x218 instanceof $c_Ldev_bosatsu_codegen_clang_Code$IntLiteral)) {
               $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-              if (($m_sr_BoxesRunTime$().bq(0, x218.vp) && $m_sci_Nil$().a(x219))) {
+              if (($m_sr_BoxesRunTime$().br(0, x218.vp) && $m_sci_Nil$().a(x219))) {
                 return $f_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env__compareIntZeroExpr__Ldev_bosatsu_codegen_clang_Code$Expression__Ldev_bosatsu_Matchless$CompareRel__O($thiz, leftExpr$1, x307);
               }
             }
@@ -94262,7 +94262,7 @@ function $f_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env__literal__Ldev_bosatsu_
           return $thiz.aF.S(e$3);
         } catch (e$2$1) {
           if ((e$2$1 instanceof $c_jl_ArithmeticException)) {
-            var isPos = (x325.bs >= 0);
+            var isPos = (x325.bp >= 0);
             var current = (isPos ? x325 : x325.AR());
             var two32 = $m_Ljava_math_BigInteger$().ol.v6(32);
             $m_sci_List$();
@@ -96268,7 +96268,7 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__applyAll$1__Ldev_bos
     return new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1().l8(a$2);
   }
   if (($m_Ldev_bosatsu_Matchless$SuccNat$() === ce$1)) {
-    return $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(args.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$72$2) => _$72$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo))));
+    return $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(args.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$72$2) => _$72$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo))));
   }
   throw new $c_s_MatchError(ce$1);
 }
@@ -96451,12 +96451,12 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__
   if ((membership instanceof $c_Ldev_bosatsu_InSetCompiler$BoolExpr$And)) {
     var x562 = membership.TG;
     var x563 = membership.TH;
-    return $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x562).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x563));
+    return $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x562).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x563));
   }
   if ((membership instanceof $c_Ldev_bosatsu_InSetCompiler$BoolExpr$Or)) {
     var x558 = membership.TK;
     var x559 = membership.TL;
-    return $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x558).br($m_Ldev_bosatsu_codegen_python_Code$Const$Or$(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x559));
+    return $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x558).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Or$(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, x559));
   }
   if (false) {
     return new $c_Ldev_bosatsu_codegen_python_Code$Not($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$Ops__renderMembership$1__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_InSetCompiler$BoolExpr__Ldev_bosatsu_codegen_python_Code$Expression($thiz, variantExpr, membership.b3K));
@@ -97197,7 +97197,7 @@ $p.gY = (function(expr, slotName, inlineSlots) {
     var x745 = expr.h4;
     $m_Lcats_implicits$();
     var this$181 = new $c_Lcats_FlatMap$ToFlatMapOps$$anon$2(this.gY(x745, slotName, inlineSlots), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1());
-    var f$19 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((nat$2) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(nat$2, new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$115$2) => _$115$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo))))));
+    var f$19 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((nat$2) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(nat$2, new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$115$2) => _$115$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo))))));
     return this$181.D.A(this$181.C, f$19);
   }
   if ((expr instanceof $c_Ldev_bosatsu_Matchless$ConsExpr)) {
@@ -97451,7 +97451,7 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__shiftFn_
         if ((x186 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt)) {
           var x190 = x186.rr;
           if ($m_sci_Nil$().a(x187)) {
-            var a = ((x190.bs >= 0) ? x183.br(forward, x186) : x183.br(backward, new $c_Ldev_bosatsu_codegen_python_Code$PyInt(x190.AR())));
+            var a = ((x190.bp >= 0) ? x183.bs(forward, x186) : x183.bs(backward, new $c_Ldev_bosatsu_codegen_python_Code$PyInt(x190.AR())));
             return new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1().l8(a);
           }
         }
@@ -97462,7 +97462,7 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__shiftFn_
             $m_Lcats_data_NonEmptyList$();
             var tail = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [n$2]);
             $m_Lcats_data_NonEmptyList$();
-            return new $c_sci_$colon$colon($x_1.Iq(helperName$14, new $c_Lcats_data_NonEmptyList(x$2, ($m_sci_List$(), $m_sci_Nil$().G(tail))), new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(x$2, forward, n$2), new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(n$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)), new $c_Ldev_bosatsu_codegen_python_Code$Op(x$2, backward, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), n$2)))), $m_sci_Nil$());
+            return new $c_sci_$colon$colon($x_1.Iq(helperName$14, new $c_Lcats_data_NonEmptyList(x$2, ($m_sci_List$(), $m_sci_Nil$().G(tail))), new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(x$2, forward, n$2), new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(n$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)), new $c_Ldev_bosatsu_codegen_python_Code$Op(x$2, backward, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), n$2)))), $m_sci_Nil$());
           }))(helperName$2)), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1(), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1())))), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1());
           var f = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((helper$2) => {
             var args = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [x183, x186]);
@@ -97531,7 +97531,7 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__intToStr
     var $x_13 = new $c_Ldev_bosatsu_codegen_python_Code$Op(n$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds);
     var $x_12 = new $c_Ldev_bosatsu_codegen_python_Code$PyString("-");
     var $x_11 = $m_Ldev_bosatsu_codegen_python_Code$Const$Plus$();
-    var args$12 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [$m_Ldev_bosatsu_codegen_python_Code$Const$().ds.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), n$2)]);
+    var args$12 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [$m_Ldev_bosatsu_codegen_python_Code$Const$().ds.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), n$2)]);
     var tail$1 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [$ct_T2__O__O__(new $c_T2(), $x_13, new $c_Ldev_bosatsu_codegen_python_Code$Op($x_12, $x_11, new $c_Ldev_bosatsu_codegen_python_Code$Apply(helperName$15, ($m_sci_List$(), $m_sci_Nil$().G(args$12)))))]);
     $m_Lcats_data_NonEmptyList$();
     return new $c_sci_$colon$colon($x_15.Iq(helperName$15, $x_14, new $c_Ldev_bosatsu_codegen_python_Code$IfElse(new $c_Lcats_data_NonEmptyList(head, ($m_sci_List$(), $m_sci_Nil$().G(tail$1))), big)), $m_sci_Nil$());
@@ -97558,7 +97558,7 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__stringTo
               var this$110 = new $c_Lcats_Functor$ToFunctorOps$$anon$5($m_Ldev_bosatsu_codegen_python_PythonGen$Env$().b7(), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1());
               var f = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((digits$1) => ((v$2) => {
                 var len = ds$1.aAs();
-                var minusK = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), k$3);
+                var minusK = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), k$3);
                 var args = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [new $c_Ldev_bosatsu_codegen_python_Code$SelectRange(ds$1, $m_s_None$(), new $c_s_Some(minusK))]);
                 var $x_4 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(parseName$5, ($m_sci_List$(), $m_sci_Nil$().G(args)));
                 var $x_3 = $m_Ldev_bosatsu_codegen_python_Code$Const$Times$();
@@ -97637,7 +97637,7 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__stringTo
                   var $x_8 = acc$tailLocal1$1;
                   break;
                 }
-                return new $c_sci_$colon$colon(parseDef, new $c_sci_$colon$colon($x_18.Iq(helperName$21, $x_17, $x_14.eF(new $c_Ldev_bosatsu_codegen_python_Code$IfElse($x_13, $x_8.eF(new $c_Ldev_bosatsu_codegen_python_Code$MakeTuple(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().lo, new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_python_Code$Ternary($m_Ldev_bosatsu_codegen_python_Code$Const$().ds.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), v$2), negative, v$2), $m_sci_Nil$()))))))), $m_sci_Nil$()));
+                return new $c_sci_$colon$colon(parseDef, new $c_sci_$colon$colon($x_18.Iq(helperName$21, $x_17, $x_14.eF(new $c_Ldev_bosatsu_codegen_python_Code$IfElse($x_13, $x_8.eF(new $c_Ldev_bosatsu_codegen_python_Code$MakeTuple(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().lo, new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_python_Code$Ternary($m_Ldev_bosatsu_codegen_python_Code$Const$().ds.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), v$2), negative, v$2), $m_sci_Nil$()))))))), $m_sci_Nil$()));
               }))(digits$2));
               return this$110.M.J(this$110.K, f);
             }))(s$2));
@@ -97653,7 +97653,7 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__stringTo
   })));
 }
 function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__signedToUnsignedBits64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression($thiz, bits) {
-  return new $c_Ldev_bosatsu_codegen_python_Code$Ternary(bits.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $thiz.b6g), new $c_Ldev_bosatsu_codegen_python_Code$Op(bits, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds), bits).co();
+  return new $c_Ldev_bosatsu_codegen_python_Code$Ternary(bits.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $thiz.b6g), new $c_Ldev_bosatsu_codegen_python_Code$Op(bits, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds), bits).co();
 }
 function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__floatToUnsignedBits64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression($thiz, struct, arg) {
   var $x_2 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$();
@@ -97665,8 +97665,8 @@ function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__floatToU
   return $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__signedToUnsignedBits64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression($thiz, $x_2.ca(new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$16, ($m_sci_List$(), $m_sci_Nil$().G(args$2))), 0));
 }
 function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__unsignedToSignedBits64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression($thiz, bits) {
-  var bits1 = bits.br($m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), $thiz.b6g);
-  return new $c_Ldev_bosatsu_codegen_python_Code$Ternary(bits1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $thiz.b6g), new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(bits1, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $thiz.bUE)), bits1).co();
+  var bits1 = bits.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), $thiz.b6g);
+  return new $c_Ldev_bosatsu_codegen_python_Code$Ternary(bits1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $thiz.b6g), new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(bits1, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $thiz.bUE)), bits1).co();
 }
 function $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__unsignedBits64ToFloat__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression($thiz, struct, bits) {
   var signedBits = $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__unsignedToSignedBits64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression($thiz, bits);
@@ -97752,7 +97752,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
       var this$105 = new $c_Lcats_FlatMap$ToFlatMapOps$$anon$2($m_Ldev_bosatsu_codegen_python_PythonGen$Env$().aik("float64_pow_helper", new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((math$1) => ((helperName$2$2) => ($m_Lcats_implicits$(), new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().b7(), $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().b7()))).bu(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((helperName$5) => ((x$2$9, y$2) => {
         var oddInteger = new $c_Ldev_bosatsu_codegen_python_Code$Op(new $c_Ldev_bosatsu_codegen_python_Code$Op(y$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), new $c_Ldev_bosatsu_codegen_python_Code$PyFloat(2.0)), $m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), new $c_Ldev_bosatsu_codegen_python_Code$PyFloat(1.0));
         var negative = new $c_Ldev_bosatsu_codegen_python_Code$Op(x$2$9, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), this.ar5);
-        var onError = new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Ternary($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__mathCall__Ldev_bosatsu_codegen_python_Code$Ident__T__sci_Seq__Ldev_bosatsu_codegen_python_Code$Expression(this, math$1, "copysign", $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([this.a3k, x$2$9])))), oddInteger, this.a3k), new $c_Ldev_bosatsu_codegen_python_Code$Op(x$2$9, $m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), this.ar5), new $c_Ldev_bosatsu_codegen_python_Code$Ternary(this.b6f, negative.br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__mathCall__Ldev_bosatsu_codegen_python_Code$Ident__T__sci_Seq__Ldev_bosatsu_codegen_python_Code$Expression(this, math$1, "floor", $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([y$2])))), $m_Ldev_bosatsu_codegen_python_Code$Const$Neq$(), y$2)), new $c_Ldev_bosatsu_codegen_python_Code$Ternary(this.bpn, negative.br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), oddInteger), this.a3k))).co();
+        var onError = new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Ternary($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__mathCall__Ldev_bosatsu_codegen_python_Code$Ident__T__sci_Seq__Ldev_bosatsu_codegen_python_Code$Expression(this, math$1, "copysign", $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([this.a3k, x$2$9])))), oddInteger, this.a3k), new $c_Ldev_bosatsu_codegen_python_Code$Op(x$2$9, $m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), this.ar5), new $c_Ldev_bosatsu_codegen_python_Code$Ternary(this.b6f, negative.bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__mathCall__Ldev_bosatsu_codegen_python_Code$Ident__T__sci_Seq__Ldev_bosatsu_codegen_python_Code$Expression(this, math$1, "floor", $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([y$2])))), $m_Ldev_bosatsu_codegen_python_Code$Const$Neq$(), y$2)), new $c_Ldev_bosatsu_codegen_python_Code$Ternary(this.bpn, negative.bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), oddInteger), this.a3k))).co();
         var $x_2 = new $c_sci_$colon$colon(x$2$9, new $c_sci_$colon$colon(y$2, $m_sci_Nil$()));
         var $x_1 = new $c_Ldev_bosatsu_codegen_python_Code$Return($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__mathCall__Ldev_bosatsu_codegen_python_Code$Ident__T__sci_Seq__Ldev_bosatsu_codegen_python_Code$Expression(this, math$1, "pow", $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([x$2$9, y$2])))));
         $m_Lcats_data_NonEmptyList$();
@@ -97800,7 +97800,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
       var $x_3 = $m_Ldev_bosatsu_codegen_python_Code$Const$And$();
       var this$162 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(math$4, new $c_Ldev_bosatsu_codegen_python_Code$Ident("isnan"));
       var args$10 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([arg1$2$3])));
-      var bothNaN = $x_4.br($x_3, new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$162, ($m_sci_List$(), $m_sci_Nil$().G(args$10))));
+      var bothNaN = $x_4.bs($x_3, new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$162, ($m_sci_List$(), $m_sci_Nil$().G(args$10))));
       return new $c_Ldev_bosatsu_codegen_python_Code$Ternary($m_Ldev_bosatsu_codegen_python_Code$Const$().BY, new $c_Ldev_bosatsu_codegen_python_Code$Op(arg0$2$3, $m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), arg1$2$3), bothNaN).co();
     }))(math$2$10)))))(input$2$5));
     return this$168.D.A(this$168.C, f$4);
@@ -97883,7 +97883,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
       var $x_14 = $m_sjsr_package$();
       var $x_13 = new $c_Ldev_bosatsu_codegen_python_Code$PyString(">f");
       var this$303 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(struct$5, new $c_Ldev_bosatsu_codegen_python_Code$Ident("pack"));
-      var args$32 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$PyString(">I"), arg$2$3.br($m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), this.bUD)])));
+      var args$32 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$PyString(">I"), arg$2$3.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), this.bUD)])));
       var args$34 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_14.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([$x_13, new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$303, ($m_sci_List$(), $m_sci_Nil$().G(args$32)))])));
       return $x_15.ca(new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$309, ($m_sci_List$(), $m_sci_Nil$().G(args$34))), 0);
     }))(struct$2$3)))))(input$2$10));
@@ -97996,7 +97996,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
             var this$512 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(re$1, new $c_Ldev_bosatsu_codegen_python_Code$Ident("match"));
             var args$65 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$PyString("^[0-9a-fA-F]{16}$"), hexPart])));
             var fullHex = new $c_Ldev_bosatsu_codegen_python_Code$Op(new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$512, ($m_sci_List$(), $m_sci_Nil$().G(args$65))), $m_Ldev_bosatsu_codegen_python_Code$Const$Neq$(), new $c_Ldev_bosatsu_codegen_python_Code$Ident("None"));
-            var nanByBits = hasNanPrefix.br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), fullHex);
+            var nanByBits = hasNanPrefix.bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), fullHex);
             var this$523 = new $c_Ldev_bosatsu_codegen_python_Code$Ident("int");
             var args$67 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([hexPart, $m_Ldev_bosatsu_codegen_python_Code$().du(16, 0)])));
             var nanBits = new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$523, ($m_sci_List$(), $m_sci_Nil$().G(args$67)));
@@ -98040,10 +98040,10 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
   }));
   this.b6e = $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, new $c_Ldev_bosatsu_codegen_python_Code$MakeList($m_sci_Nil$()), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds);
   this.bUz = new $c_Ldev_bosatsu_codegen_python_Code$PyInt($m_Ljava_math_BigInteger$().ck(2147483647, 0));
-  this.bUC = $m_sci_Map$().a9($ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_T2.r().C)([$ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("add"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$15) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$15.d(), input$2$15.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$38$2, _$39$2) => _$38$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), _$39$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("sub"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$16) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$16.d(), input$2$16.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$40$2, _$41$2) => _$40$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), _$41$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("mul"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$17) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$17.d(), input$2$17.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$42$2, _$43$2) => _$42$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), _$43$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("div"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$18) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$18.d(), input$2$18.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((a$2$1, b$2$1) => new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$1, $m_Ldev_bosatsu_codegen_python_Code$Const$Div$(), b$2$1), b$2$1, $m_Ldev_bosatsu_codegen_python_Code$().du(0, 0)).co()))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("div_mod"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$19) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$19.d(), input$2$19.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((a$2$2, b$2$2) => new $c_Ldev_bosatsu_codegen_python_Code$MakeTuple(new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Div$(), b$2$2), b$2$2, $m_Ldev_bosatsu_codegen_python_Code$().du(0, 0)).co(), new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), b$2$2), b$2$2, a$2$2).co(), $m_sci_Nil$())))))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("addf"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$20) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$20.d(), input$2$20.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$44$2, _$45$2) => _$44$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), _$45$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("subf"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$21) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$21.d(), input$2$21.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$46$2, _$47$2) => _$46$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), _$47$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("mulf"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$22) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$22.d(), input$2$22.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$48$2, _$49$2) => _$48$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), _$49$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("divf"), $ct_T2__O__O__(new $c_T2(), divFloatFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("mod_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$23) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$23.d(), input$2$23.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((a$2$3, b$2$3) => new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$3, $m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), b$2$3), b$2$3, a$2$3).co()))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("cmp_Int"), $ct_T2__O__O__(new $c_T2(), cmpFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("eq_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$24) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$24.d(), input$2$24.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$50$2, _$51$2) => _$50$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), _$51$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("cmp_Char"), $ct_T2__O__O__(new $c_T2(), cmpUtf32Fn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("eq_Char"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$25) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$25.d(), input$2$25.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$52$2, _$53$2) => _$52$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), _$53$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("cmp_Float64"), $ct_T2__O__O__(new $c_T2(), cmpFloatFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("eq_Float64"), $ct_T2__O__O__(new $c_T2(), eqFloatFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("shift_left_Int"), $ct_T2__O__O__(new $c_T2(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__shiftFn__Z__F1(this, true), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("shift_right_Int"), $ct_T2__O__O__(new $c_T2(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__shiftFn__Z__F1(this, false), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("and_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$26) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$26.d(), input$2$26.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$54$2, _$55$2) => _$54$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseAnd$(), _$55$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("or_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$27) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$27.d(), input$2$27.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$56$2, _$57$2) => _$56$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseOr$(), _$57$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("xor_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$28) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$28.d(), input$2$28.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$58$2, _$59$2) => _$58$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseXor$(), _$59$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("not_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$29) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(input$2$29.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$60$2) => $m_Ldev_bosatsu_codegen_python_Code$().du((-1), (-1)).br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), _$60$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("popcount_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$30) => {
+  this.bUC = $m_sci_Map$().a9($ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_T2.r().C)([$ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("add"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$15) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$15.d(), input$2$15.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$38$2, _$39$2) => _$38$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), _$39$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("sub"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$16) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$16.d(), input$2$16.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$40$2, _$41$2) => _$40$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), _$41$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("mul"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$17) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$17.d(), input$2$17.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$42$2, _$43$2) => _$42$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), _$43$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("div"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$18) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$18.d(), input$2$18.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((a$2$1, b$2$1) => new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$1, $m_Ldev_bosatsu_codegen_python_Code$Const$Div$(), b$2$1), b$2$1, $m_Ldev_bosatsu_codegen_python_Code$().du(0, 0)).co()))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("div_mod"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$19) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$19.d(), input$2$19.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((a$2$2, b$2$2) => new $c_Ldev_bosatsu_codegen_python_Code$MakeTuple(new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Div$(), b$2$2), b$2$2, $m_Ldev_bosatsu_codegen_python_Code$().du(0, 0)).co(), new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), b$2$2), b$2$2, a$2$2).co(), $m_sci_Nil$())))))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("addf"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$20) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$20.d(), input$2$20.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$44$2, _$45$2) => _$44$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), _$45$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("subf"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$21) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$21.d(), input$2$21.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$46$2, _$47$2) => _$46$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), _$47$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("mulf"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$22) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$22.d(), input$2$22.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$48$2, _$49$2) => _$48$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), _$49$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("divf"), $ct_T2__O__O__(new $c_T2(), divFloatFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("mod_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$23) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$23.d(), input$2$23.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((a$2$3, b$2$3) => new $c_Ldev_bosatsu_codegen_python_Code$Ternary(new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$3, $m_Ldev_bosatsu_codegen_python_Code$Const$Mod$(), b$2$3), b$2$3, a$2$3).co()))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("cmp_Int"), $ct_T2__O__O__(new $c_T2(), cmpFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("eq_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$24) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$24.d(), input$2$24.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$50$2, _$51$2) => _$50$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), _$51$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("cmp_Char"), $ct_T2__O__O__(new $c_T2(), cmpUtf32Fn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("eq_Char"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$25) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$25.d(), input$2$25.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$52$2, _$53$2) => _$52$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Eq$(), _$53$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("cmp_Float64"), $ct_T2__O__O__(new $c_T2(), cmpFloatFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("eq_Float64"), $ct_T2__O__O__(new $c_T2(), eqFloatFn, 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("shift_left_Int"), $ct_T2__O__O__(new $c_T2(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__shiftFn__Z__F1(this, true), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("shift_right_Int"), $ct_T2__O__O__(new $c_T2(), $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__shiftFn__Z__F1(this, false), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("and_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$26) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$26.d(), input$2$26.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$54$2, _$55$2) => _$54$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseAnd$(), _$55$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("or_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$27) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$27.d(), input$2$27.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$56$2, _$57$2) => _$56$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseOr$(), _$57$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("xor_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$28) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().no(input$2$28.d(), input$2$28.c().d(), new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$58$2, _$59$2) => _$58$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseXor$(), _$59$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("not_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$29) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(input$2$29.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$60$2) => $m_Ldev_bosatsu_codegen_python_Code$().du((-1), (-1)).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), _$60$2)))))), 2)), $ct_T2__O__O__(new $c_T2(), new $c_Ldev_bosatsu_Identifier$Name("popcount_Int"), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$30) => {
     $m_Lcats_implicits$();
     var ffa = ($m_Lcats_implicits$(), new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().b7(), $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().b7()))).bu(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((input$19) => ((tmpv$2, tmpcount$2) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(input$19.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((tmpcount$1, tmpv$1) => ((a$2$4) => {
-      var normalized = new $c_Ldev_bosatsu_codegen_python_Code$Ternary($m_Ldev_bosatsu_codegen_python_Code$Const$().ds.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), a$2$4).br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo), new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$4, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds), a$2$4).co();
+      var normalized = new $c_Ldev_bosatsu_codegen_python_Code$Ternary($m_Ldev_bosatsu_codegen_python_Code$Const$().ds.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), a$2$4).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo), new $c_Ldev_bosatsu_codegen_python_Code$Op(a$2$4, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds), a$2$4).co();
       var this$716 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(tmpv$1, new $c_Ldev_bosatsu_codegen_python_Code$Ident("bit_count"));
       var args$85 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([])));
       var vl$2 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$716, ($m_sci_List$(), $m_sci_Nil$().G(args$85)));
@@ -98053,10 +98053,10 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
       var $x_37 = $m_Ldev_bosatsu_codegen_python_Code$().aA(tmpcount$1, vl$3);
       var $x_36 = $m_sjsr_package$();
       var $x_35 = $m_Ldev_bosatsu_codegen_python_Code$();
-      var vl$4 = tmpv$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseAnd$(), tmpv$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo));
+      var vl$4 = tmpv$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseAnd$(), tmpv$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo));
       var $x_34 = $m_Ldev_bosatsu_codegen_python_Code$().aA(tmpv$1, vl$4);
       var $x_33 = $m_sjsr_package$();
-      var vl$5 = tmpcount$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+      var vl$5 = tmpcount$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
       var fallback = $x_38.eU($x_37, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_36.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$While(tmpv$1, $x_35.eU($x_34, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_33.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(tmpcount$1, vl$5)])))))]))));
       var $x_42 = $m_Ldev_bosatsu_codegen_python_Code$();
       var $x_41 = $m_Ldev_bosatsu_codegen_python_Code$().aA(tmpv$1, normalized);
@@ -98174,8 +98174,8 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
     var f$26 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$22) => ((struct$2$7) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(input$22.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((struct$13) => ((cp$2) => {
       var nonNegative = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(cp$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds));
       var belowUnicodeLimit = new $c_Ldev_bosatsu_codegen_python_Code$Op(cp$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1114112, 0));
-      var inSurrogateRange = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(cp$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$().du(55296, 0))).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(cp$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$().du(57344, 0)));
-      var valid = nonNegative.br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), belowUnicodeLimit).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Not(inSurrogateRange));
+      var inSurrogateRange = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(cp$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$().du(55296, 0))).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(cp$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$().du(57344, 0)));
+      var valid = nonNegative.bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), belowUnicodeLimit).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Not(inSurrogateRange));
       var this$902 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(struct$13, new $c_Ldev_bosatsu_codegen_python_Code$Ident("pack"));
       var args$103 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$PyString(">I"), cp$2])));
       var this$912 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$902, ($m_sci_List$(), $m_sci_Nil$().G(args$103))), new $c_Ldev_bosatsu_codegen_python_Code$Ident("decode"));
@@ -98246,9 +98246,9 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                 $m_Lcats_implicits$();
                 var this$1076 = new $c_Lcats_Functor$ToFunctorOps$$anon$5($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__boxInt64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_PythonGen$Env(this, idx), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1());
                 var f$29 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((n1$1) => ((idx64$2) => {
-                  var valid$1 = new $c_Ldev_bosatsu_codegen_python_Code$Op(size, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(size, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), this.bUz)));
+                  var valid$1 = new $c_Ldev_bosatsu_codegen_python_Code$Op(size, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(size, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), this.bUz)));
                   var $x_62 = $m_Ldev_bosatsu_codegen_python_Code$();
-                  var vl$11 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), size);
+                  var vl$11 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), size);
                   var $x_61 = $m_Ldev_bosatsu_codegen_python_Code$().aA(data, vl$11);
                   var $x_60 = $m_sjsr_package$();
                   var vl$12 = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds;
@@ -98260,7 +98260,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                   var vl$13 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$1, ($m_sci_List$(), $m_sci_Nil$().G(args$124)));
                   var $x_56 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1060, vl$13);
                   var $x_55 = $m_sjsr_package$();
-                  var vl$14 = idx.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+                  var vl$14 = idx.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
                   var tabulated = $x_62.eU($x_61, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_60.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_59, new $c_Ldev_bosatsu_codegen_python_Code$While($x_58, $x_57.eU($x_56, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_55.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx, vl$14)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, data, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, size));
                   var $x_63 = $m_Ldev_bosatsu_codegen_python_Code$().eU($m_Ldev_bosatsu_codegen_python_Code$().aA(size, n1$1), $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([]))));
                   $m_Lcats_data_NonEmptyList$();
@@ -98310,7 +98310,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
         var $x_72 = $m_Ldev_bosatsu_codegen_python_Code$().aA(offset, vl$17);
         var vl$18 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$2, 2);
         var $x_71 = $m_Ldev_bosatsu_codegen_python_Code$().aA(size$1, vl$18);
-        var vl$19 = offset.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), size$1).br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
+        var vl$19 = offset.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), size$1).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
         var $x_70 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$1, vl$19);
         var vl$20 = $m_Ldev_bosatsu_codegen_python_PythonGen$Impl$().bUq;
         var $x_69 = $m_Ldev_bosatsu_codegen_python_Code$().aA(res, vl$20);
@@ -98319,14 +98319,14 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
         var vl$21 = $m_Ldev_bosatsu_codegen_python_PythonGen$Impl$().cCN(new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$1, idx$1), res);
         var $x_66 = $m_Ldev_bosatsu_codegen_python_Code$().aA(res, vl$21);
         var $x_65 = $m_sjsr_package$();
-        var vl$22 = idx$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
+        var vl$22 = idx$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
         return $x_75.eU($x_74, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_73.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_72, $x_71, $x_70, $x_69, new $c_Ldev_bosatsu_codegen_python_Code$While($x_68, $x_67.eU($x_66, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_65.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$1, vl$22)])))))])))).eF(res);
       })));
     }))(input$2$47));
     return this$1120.D.A(this$1120.C, f$34);
   })), 1)), $ct_T2__O__O__(new $c_T2(), ($m_Ldev_bosatsu_ReservedPackage$(), $s_Ldev_bosatsu_ReservedPackage$Reserved$__Array__Ldev_bosatsu_ReservedPackage$Reserved(), new $c_Ldev_bosatsu_Identifier$Name("size_Array")), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$48) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().MA(input$2$48.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((ary$2$1) => $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__boxInt64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_PythonGen$Env(this, $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$2$1, 2))))))), 1)), $ct_T2__O__O__(new $c_T2(), ($m_Ldev_bosatsu_ReservedPackage$(), $s_Ldev_bosatsu_ReservedPackage$Reserved$__Array__Ldev_bosatsu_ReservedPackage$Reserved(), new $c_Ldev_bosatsu_Identifier$Name("char_Array_to_String")), $ct_T2__O__O__(new $c_T2(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((input$2$49) => $m_Ldev_bosatsu_codegen_python_PythonGen$Env$().js(input$2$49.d(), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((ary$2$2) => {
     var start$3 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$2$2, 1);
-    var end$3 = start$3.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$2$2, 2));
+    var end$3 = start$3.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$2$2, 2));
     var chars = new $c_Ldev_bosatsu_codegen_python_Code$SelectRange($m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$2$2, 0), new $c_s_Some(start$3), new $c_s_Some(end$3));
     var this$1143 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(new $c_Ldev_bosatsu_codegen_python_Code$PyString(""), new $c_Ldev_bosatsu_codegen_python_Code$Ident("join"));
     var args$127 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([chars])));
@@ -98348,8 +98348,8 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               $m_Lcats_implicits$();
               var this$1175 = new $c_Lcats_Functor$ToFunctorOps$$anon$5($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__unboxInt64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_PythonGen$Env(this, idx$2), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1());
               var f$35 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((idx1$2) => {
-                var valid$2 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary, 2)));
-                var item = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem($m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary, 0), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary, 1).br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx1$2));
+                var valid$2 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary, 2)));
+                var item = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem($m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary, 0), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary, 1).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx1$2));
                 $m_Lcats_data_NonEmptyList$();
                 var args$129 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([item])));
                 var head$6 = $ct_T2__O__O__(new $c_T2(), valid$2, new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$3, ($m_sci_List$(), $m_sci_Nil$().G(args$129))));
@@ -98379,8 +98379,8 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
             $m_Lcats_implicits$();
             var this$1201 = new $c_Lcats_Functor$ToFunctorOps$$anon$5($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__unboxInt64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_PythonGen$Env(this, idx$3), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1());
             var f$36 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((idx1$2$1) => {
-              var valid$3 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$1, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$1, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$1, 2)));
-              var item$1 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem($m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$1, 0), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$1, 1).br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx1$2$1));
+              var valid$3 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$1, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$1, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$1, 2)));
+              var item$1 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem($m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$1, 0), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$1, 1).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx1$2$1));
               $m_Lcats_data_NonEmptyList$();
               var head$7 = $ct_T2__O__O__(new $c_T2(), valid$3, item$1);
               $m_Lcats_data_NonEmptyList$();
@@ -98428,11 +98428,11 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                   var $x_82 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc, init);
                   var $x_81 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$4, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$2);
                   var $x_80 = $m_Ldev_bosatsu_codegen_python_Code$();
-                  var args$135 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([acc, new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$2, offset$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$4)), idx64$2$1])));
+                  var args$135 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([acc, new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$2, offset$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$4)), idx64$2$1])));
                   var vl$27 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$6, ($m_sci_List$(), $m_sci_Nil$().G(args$135)));
                   var $x_79 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc, vl$27);
                   var $x_78 = $m_sjsr_package$();
-                  var vl$28 = idx$4.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+                  var vl$28 = idx$4.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
                   return $x_88.eU($x_87, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_86.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_85, $x_84, $x_83, $x_82, new $c_Ldev_bosatsu_codegen_python_Code$While($x_81, $x_80.eU($x_79, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_78.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$4, vl$28)])))))])))).eF(acc);
                 }));
                 return this$1232.M.J(this$1232.K, f$37);
@@ -98471,11 +98471,11 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var $x_93 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$1, init$1);
               var $x_92 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$5, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$3);
               var $x_91 = $m_Ldev_bosatsu_codegen_python_Code$();
-              var args$137 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([acc$1, new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$3, offset$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$5))])));
+              var args$137 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([acc$1, new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$3, offset$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$5))])));
               var vl$33 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$8, ($m_sci_List$(), $m_sci_Nil$().G(args$137)));
               var $x_90 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$1, vl$33);
               var $x_89 = $m_sjsr_package$();
-              var vl$34 = idx$5.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+              var vl$34 = idx$5.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
               return $x_99.eU($x_98, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_97.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_96, $x_95, $x_94, $x_93, new $c_Ldev_bosatsu_codegen_python_Code$While($x_92, $x_91.eU($x_90, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_89.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$5, vl$34)])))))])))).eF(acc$1);
             }
           }
@@ -98506,16 +98506,16 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var $x_107 = $m_Ldev_bosatsu_codegen_python_Code$().aA(offset$3, vl$36);
               var vl$37 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$5, 2);
               var $x_106 = $m_Ldev_bosatsu_codegen_python_Code$().aA(size$4, vl$37);
-              var vl$38 = size$4.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
+              var vl$38 = size$4.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
               var $x_105 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$6, vl$38);
               var $x_104 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$2, init$2);
               var $x_103 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$6, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds));
               var $x_102 = $m_Ldev_bosatsu_codegen_python_Code$();
-              var args$139 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$4, offset$3.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$6)), acc$2])));
+              var args$139 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$4, offset$3.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$6)), acc$2])));
               var vl$39 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$9, ($m_sci_List$(), $m_sci_Nil$().G(args$139)));
               var $x_101 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$2, vl$39);
               var $x_100 = $m_sjsr_package$();
-              var vl$40 = idx$6.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
+              var vl$40 = idx$6.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
               return $x_110.eU($x_109, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_108.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_107, $x_106, $x_105, $x_104, new $c_Ldev_bosatsu_codegen_python_Code$While($x_103, $x_102.eU($x_101, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_100.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$6, vl$40)])))))])))).eF(acc$2);
             }
           }
@@ -98548,18 +98548,18 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var $x_118 = $m_Ldev_bosatsu_codegen_python_Code$().aA(offset$4, vl$42);
               var vl$43 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$6, 2);
               var $x_117 = $m_Ldev_bosatsu_codegen_python_Code$().aA(size$5, vl$43);
-              var vl$44 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), size$5);
+              var vl$44 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), size$5);
               var $x_116 = $m_Ldev_bosatsu_codegen_python_Code$().aA(out, vl$44);
               var vl$45 = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds;
               var $x_115 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$7, vl$45);
               var $x_114 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$7, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$5);
               var $x_113 = $m_Ldev_bosatsu_codegen_python_Code$();
               var this$1315 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(out, idx$7);
-              var args$142 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$5, offset$4.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$7))])));
+              var args$142 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$5, offset$4.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$7))])));
               var vl$46 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$10, ($m_sci_List$(), $m_sci_Nil$().G(args$142)));
               var $x_112 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1315, vl$46);
               var $x_111 = $m_sjsr_package$();
-              var vl$47 = idx$7.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+              var vl$47 = idx$7.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
               return $x_121.eU($x_120, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_119.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_118, $x_117, $x_116, $x_115, new $c_Ldev_bosatsu_codegen_python_Code$While($x_114, $x_113.eU($x_112, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_111.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$7, vl$47)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, out, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, size$5));
             }
           }
@@ -98594,18 +98594,18 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                 var $x_129 = $m_Ldev_bosatsu_codegen_python_Code$().aA(offset$5, vl$49);
                 var vl$50 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$7, 2);
                 var $x_128 = $m_Ldev_bosatsu_codegen_python_Code$().aA(size$6, vl$50);
-                var vl$51 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), size$6);
+                var vl$51 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), size$6);
                 var $x_127 = $m_Ldev_bosatsu_codegen_python_Code$().aA(out$1, vl$51);
                 var vl$52 = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds;
                 var $x_126 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$8, vl$52);
                 var $x_125 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$8, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$6);
                 var $x_124 = $m_Ldev_bosatsu_codegen_python_Code$();
                 var this$1350 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(out$1, idx$8);
-                var args$145 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$6, offset$5.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$8)), idx64$2$2])));
+                var args$145 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$6, offset$5.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$8)), idx64$2$2])));
                 var vl$53 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$11, ($m_sci_List$(), $m_sci_Nil$().G(args$145)));
                 var $x_123 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1350, vl$53);
                 var $x_122 = $m_sjsr_package$();
-                var vl$54 = idx$8.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+                var vl$54 = idx$8.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
                 return $x_132.eU($x_131, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_130.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_129, $x_128, $x_127, $x_126, new $c_Ldev_bosatsu_codegen_python_Code$While($x_125, $x_124.eU($x_123, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_122.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$8, vl$54)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, out$1, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, size$6));
               }));
               return this$1359.M.J(this$1359.K, f$42);
@@ -98646,7 +98646,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var $x_140 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$9, vl$59);
               var $x_139 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$9, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$7);
               var $x_138 = $m_Ldev_bosatsu_codegen_python_Code$();
-              var vl$60 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$7, offset$6.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$9));
+              var vl$60 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$7, offset$6.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$9));
               var $x_137 = $m_Ldev_bosatsu_codegen_python_Code$().aA(item$2, vl$60);
               var $x_136 = $m_sjsr_package$();
               var $x_135 = $m_Ldev_bosatsu_codegen_python_Code$();
@@ -98655,7 +98655,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var this$1387 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(out$2, new $c_Ldev_bosatsu_codegen_python_Code$Ident("append"));
               var args$150 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([item$2])));
               var $x_133 = $x_135.cip($x_134, new $c_Ldev_bosatsu_codegen_python_Code$Call(new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$1387, ($m_sci_List$(), $m_sci_Nil$().G(args$150)))), ($m_Ldev_bosatsu_codegen_python_Code$(), $m_Ldev_bosatsu_codegen_python_Code$Pass$()));
-              var vl$61 = idx$9.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+              var vl$61 = idx$9.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
               return $x_146.eU($x_145, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_144.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_143, $x_142, $x_141, $x_140, new $c_Ldev_bosatsu_codegen_python_Code$While($x_139, $x_138.eU($x_137, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_136.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_133, $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$9, vl$61)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, out$2, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, out$2.aAs()));
             }
           }
@@ -98691,7 +98691,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
             var $x_172 = $m_Ldev_bosatsu_codegen_python_Code$().aA(parts, vl$67);
             var $x_171 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$10, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$8);
             var $x_170 = $m_Ldev_bosatsu_codegen_python_Code$();
-            var vl$68 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$8, offset$7.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$10));
+            var vl$68 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$8, offset$7.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$10));
             var $x_169 = $m_Ldev_bosatsu_codegen_python_Code$().aA(item$3, vl$68);
             var $x_168 = $m_sjsr_package$();
             var args$153 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([item$3])));
@@ -98700,11 +98700,11 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
             var this$1426 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(parts, new $c_Ldev_bosatsu_codegen_python_Code$Ident("append"));
             var args$155 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([part])));
             var $x_166 = new $c_Ldev_bosatsu_codegen_python_Code$Call(new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$1426, ($m_sci_List$(), $m_sci_Nil$().G(args$155))));
-            var vl$70 = total.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(part, 2));
+            var vl$70 = total.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(part, 2));
             var $x_165 = $m_Ldev_bosatsu_codegen_python_Code$().aA(total, vl$70);
-            var vl$71 = idx$10.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+            var vl$71 = idx$10.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
             var $x_164 = new $c_Ldev_bosatsu_codegen_python_Code$While($x_171, $x_170.eU($x_169, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_168.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_167, $x_166, $x_165, $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$10, vl$71)])))));
-            var vl$72 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), total);
+            var vl$72 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), total);
             var $x_163 = $m_Ldev_bosatsu_codegen_python_Code$().aA(out$3, vl$72);
             var vl$73 = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds;
             var $x_162 = $m_Ldev_bosatsu_codegen_python_Code$().aA(write, vl$73);
@@ -98725,15 +98725,15 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
             var $x_153 = $m_Ldev_bosatsu_codegen_python_Code$().aA(innerIdx, vl$79);
             var $x_152 = new $c_Ldev_bosatsu_codegen_python_Code$Op(innerIdx, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), partLen);
             var $x_151 = $m_Ldev_bosatsu_codegen_python_Code$();
-            var this$1443 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(out$3, write.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), innerIdx));
-            var vl$80 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(partData, partOffset.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), innerIdx));
+            var this$1443 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(out$3, write.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), innerIdx));
+            var vl$80 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(partData, partOffset.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), innerIdx));
             var $x_150 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1443, vl$80);
             var $x_149 = $m_sjsr_package$();
-            var vl$81 = innerIdx.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+            var vl$81 = innerIdx.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
             var $x_148 = new $c_Ldev_bosatsu_codegen_python_Code$While($x_152, $x_151.eU($x_150, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_149.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(innerIdx, vl$81)])))));
-            var vl$82 = write.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), partLen);
+            var vl$82 = write.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), partLen);
             var $x_147 = $m_Ldev_bosatsu_codegen_python_Code$().aA(write, vl$82);
-            var vl$83 = partIdx.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+            var vl$83 = partIdx.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
             return $x_179.eU($x_178, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_177.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_176, $x_175, $x_174, $x_173, $x_172, $x_164, $x_163, $x_162, $x_161, new $c_Ldev_bosatsu_codegen_python_Code$While($x_160, $x_159.eU($x_158, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_157.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_156, $x_155, $x_154, $x_153, $x_148, $x_147, $m_Ldev_bosatsu_codegen_python_Code$().aA(partIdx, vl$83)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, out$3, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, total));
           }
         }
@@ -98778,18 +98778,18 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                 var vl$88 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(right$9, 2);
                 var $x_187 = $m_Ldev_bosatsu_codegen_python_Code$().aA(rightSize, vl$88);
                 var $x_186 = $m_Ldev_bosatsu_codegen_python_Code$().aA(pairLen, minSize);
-                var vl$89 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), pairLen);
+                var vl$89 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), pairLen);
                 var $x_185 = $m_Ldev_bosatsu_codegen_python_Code$().aA(out$4, vl$89);
                 var vl$90 = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds;
                 var $x_184 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$11, vl$90);
                 var $x_183 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$11, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), pairLen);
                 var $x_182 = $m_Ldev_bosatsu_codegen_python_Code$();
                 var this$1484 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(out$4, idx$11);
-                var args$159 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData, leftOffset.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$11)), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData, rightOffset.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$11))])));
+                var args$159 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData, leftOffset.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$11)), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData, rightOffset.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$11))])));
                 var vl$91 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$15, ($m_sci_List$(), $m_sci_Nil$().G(args$159)));
                 var $x_181 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1484, vl$91);
                 var $x_180 = $m_sjsr_package$();
-                var vl$92 = idx$11.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+                var vl$92 = idx$11.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
                 return $x_193.eU($x_192, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_191.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_190, $x_189, $x_188, $x_187, $x_186, $x_185, $x_184, new $c_Ldev_bosatsu_codegen_python_Code$While($x_183, $x_182.eU($x_181, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_180.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$11, vl$92)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, out$4, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, pairLen));
               }
             }
@@ -98844,11 +98844,11 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                   var $x_198 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$3, init$3);
                   var $x_197 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$12, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), pairLen$1);
                   var $x_196 = $m_Ldev_bosatsu_codegen_python_Code$();
-                  var args$161 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([acc$3, new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData$1, leftOffset$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$12)), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$1, rightOffset$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$12))])));
+                  var args$161 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([acc$3, new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData$1, leftOffset$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$12)), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$1, rightOffset$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$12))])));
                   var vl$99 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$16, ($m_sci_List$(), $m_sci_Nil$().G(args$161)));
                   var $x_195 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$3, vl$99);
                   var $x_194 = $m_sjsr_package$();
-                  var vl$100 = idx$12.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+                  var vl$100 = idx$12.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
                   return $x_207.eU($x_206, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_205.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_204, $x_203, $x_202, $x_201, $x_200, $x_199, $x_198, new $c_Ldev_bosatsu_codegen_python_Code$While($x_197, $x_196.eU($x_195, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_194.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$12, vl$100)])))))])))).eF(acc$3);
                 }
               }
@@ -98907,11 +98907,11 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                 var $x_212 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$13, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), pairLen$2);
                 var $x_211 = $m_Ldev_bosatsu_codegen_python_Code$();
                 var $x_209 = $m_Ldev_bosatsu_codegen_python_Code$Const$Plus$();
-                var args$165 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData$2, leftOffset$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$13)), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$2, rightOffset$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$13))])));
-                var vl$108 = acc$4.br($x_209, new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$17, ($m_sci_List$(), $m_sci_Nil$().G(args$165))));
+                var args$165 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData$2, leftOffset$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$13)), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$2, rightOffset$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$13))])));
+                var vl$108 = acc$4.bs($x_209, new $c_Ldev_bosatsu_codegen_python_Code$Apply(fn$17, ($m_sci_List$(), $m_sci_Nil$().G(args$165))));
                 var $x_210 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$4, vl$108);
                 var $x_208 = $m_sjsr_package$();
-                var vl$109 = idx$13.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+                var vl$109 = idx$13.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
                 var head$8 = $ct_T2__O__O__(new $c_T2(), $x_217, $x_216.eU($x_215, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_214.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_213, new $c_Ldev_bosatsu_codegen_python_Code$While($x_212, $x_211.eU($x_210, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_208.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$13, vl$109)])))))])))).eF(acc$4));
                 $m_Lcats_data_NonEmptyList$();
                 return $x_218.eF(new $c_Ldev_bosatsu_codegen_python_Code$IfElse(new $c_Lcats_data_NonEmptyList(head$8, $m_sci_Nil$()), new $c_Ldev_bosatsu_codegen_python_Code$PyFloat(0.0)));
@@ -98951,10 +98951,10 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
         var $x_229 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$5, vl$114);
         var $x_228 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$14, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$9);
         var $x_227 = $m_Ldev_bosatsu_codegen_python_Code$();
-        var vl$115 = acc$5.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$9, offset$8.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$14)));
+        var vl$115 = acc$5.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$9, offset$8.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$14)));
         var $x_226 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$5, vl$115);
         var $x_225 = $m_sjsr_package$();
-        var vl$116 = idx$14.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+        var vl$116 = idx$14.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
         var head$9 = $ct_T2__O__O__(new $c_T2(), $x_233, $x_232.eU($x_231, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_230.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_229, new $c_Ldev_bosatsu_codegen_python_Code$While($x_228, $x_227.eU($x_226, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_225.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$14, vl$116)])))))])))).eF(acc$5));
         $m_Lcats_data_NonEmptyList$();
         return $x_234.eF(new $c_Ldev_bosatsu_codegen_python_Code$IfElse(new $c_Lcats_data_NonEmptyList(head$9, $m_sci_Nil$()), new $c_Ldev_bosatsu_codegen_python_Code$PyFloat(0.0)));
@@ -98988,16 +98988,16 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
         var $x_246 = $m_sjsr_package$();
         var vl$121 = $m_Ldev_bosatsu_codegen_python_Code$Const$().lo;
         var $x_245 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$15, vl$121);
-        var vl$122 = item$4.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), item$4);
+        var vl$122 = item$4.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), item$4);
         var $x_244 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$6, vl$122);
         var $x_243 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$15, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), size$10);
         var $x_242 = $m_Ldev_bosatsu_codegen_python_Code$();
-        var vl$123 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$10, offset$9.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$15));
+        var vl$123 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$10, offset$9.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$15));
         var $x_241 = $m_Ldev_bosatsu_codegen_python_Code$().aA(item$4, vl$123);
         var $x_240 = $m_sjsr_package$();
-        var vl$124 = acc$6.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), item$4.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), item$4));
+        var vl$124 = acc$6.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), item$4.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), item$4));
         var $x_239 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$6, vl$124);
-        var vl$125 = idx$15.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+        var vl$125 = idx$15.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
         var head$10 = $ct_T2__O__O__(new $c_T2(), $x_249, $x_248.eU($x_247, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_246.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_245, $x_244, new $c_Ldev_bosatsu_codegen_python_Code$While($x_243, $x_242.eU($x_241, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_240.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_239, $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$15, vl$125)])))))])))).eF(acc$6));
         $m_Lcats_data_NonEmptyList$();
         return $x_250.eF(new $c_Ldev_bosatsu_codegen_python_Code$IfElse(new $c_Lcats_data_NonEmptyList(head$10, $m_sci_Nil$()), new $c_Ldev_bosatsu_codegen_python_Code$PyFloat(0.0)));
@@ -99046,16 +99046,16 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var $x_262 = $m_sjsr_package$();
               var vl$132 = $m_Ldev_bosatsu_codegen_python_Code$Const$().lo;
               var $x_261 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$16, vl$132);
-              var vl$133 = item$5.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$3, rightOffset$3));
+              var vl$133 = item$5.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$3, rightOffset$3));
               var $x_260 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$7, vl$133);
               var $x_259 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$16, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), pairLen$3);
               var $x_258 = $m_Ldev_bosatsu_codegen_python_Code$();
-              var vl$134 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData$3, leftOffset$3.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$16));
+              var vl$134 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(leftData$3, leftOffset$3.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$16));
               var $x_257 = $m_Ldev_bosatsu_codegen_python_Code$().aA(item$5, vl$134);
               var $x_256 = $m_sjsr_package$();
-              var vl$135 = acc$7.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), item$5.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$3, rightOffset$3.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$16))));
+              var vl$135 = acc$7.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), item$5.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(rightData$3, rightOffset$3.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$16))));
               var $x_255 = $m_Ldev_bosatsu_codegen_python_Code$().aA(acc$7, vl$135);
-              var vl$136 = idx$16.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+              var vl$136 = idx$16.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
               var head$11 = $ct_T2__O__O__(new $c_T2(), $x_265, $x_264.eU($x_263, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_262.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_261, $x_260, new $c_Ldev_bosatsu_codegen_python_Code$While($x_259, $x_258.eU($x_257, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_256.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_255, $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$16, vl$136)])))))])))).eF(acc$7));
               $m_Lcats_data_NonEmptyList$();
               return $x_266.eF(new $c_Ldev_bosatsu_codegen_python_Code$IfElse(new $c_Lcats_data_NonEmptyList(head$11, $m_sci_Nil$()), new $c_Ldev_bosatsu_codegen_python_Code$PyFloat(0.0)));
@@ -99083,7 +99083,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               $m_Lcats_implicits$();
               var this$1713 = new $c_Lcats_Functor$ToFunctorOps$$anon$5($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__unboxInt64__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_PythonGen$Env(this, idx$17), new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1());
               var f$52 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((idx1$2$2) => {
-                var valid$4 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$10, 2)));
+                var valid$4 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(idx1$2$2, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$10, 2)));
                 var $x_278 = $m_Ldev_bosatsu_codegen_python_Code$();
                 var vl$137 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$10, 0);
                 var $x_277 = $m_Ldev_bosatsu_codegen_python_Code$().aA(data$11, vl$137);
@@ -99093,7 +99093,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                 var vl$139 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$10, 2);
                 var $x_274 = $m_Ldev_bosatsu_codegen_python_Code$().aA(size$11, vl$139);
                 var this$1701 = new $c_Ldev_bosatsu_codegen_python_Code$Ident("list");
-                var args$167 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectRange(data$11, new $c_s_Some(offset$10), new $c_s_Some(offset$10.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), size$11)))])));
+                var args$167 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectRange(data$11, new $c_s_Some(offset$10), new $c_s_Some(offset$10.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), size$11)))])));
                 var vl$140 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$1701, ($m_sci_List$(), $m_sci_Nil$().G(args$167)));
                 var $x_273 = $m_Ldev_bosatsu_codegen_python_Code$().aA(copied, vl$140);
                 var this$1705 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(copied, idx1$2$2);
@@ -99140,7 +99140,7 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var vl$143 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$11, 2);
               var $x_292 = $m_Ldev_bosatsu_codegen_python_Code$().aA(size$12, vl$143);
               var this$1744 = new $c_Ldev_bosatsu_codegen_python_Code$Ident("list");
-              var args$171 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectRange(data$12, new $c_s_Some(offset$11), new $c_s_Some(offset$11.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), size$12)))])));
+              var args$171 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([new $c_Ldev_bosatsu_codegen_python_Code$SelectRange(data$12, new $c_s_Some(offset$11), new $c_s_Some(offset$11.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), size$12)))])));
               var vl$144 = new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$1744, ($m_sci_List$(), $m_sci_Nil$().G(args$171)));
               var $x_291 = $m_Ldev_bosatsu_codegen_python_Code$().aA(items, vl$144);
               var vl$145 = $m_Ldev_bosatsu_codegen_python_Code$Const$().lo;
@@ -99150,18 +99150,18 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
               var vl$146 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(items, i);
               var $x_287 = $m_Ldev_bosatsu_codegen_python_Code$().aA(curr, vl$146);
               var $x_286 = $m_sjsr_package$();
-              var vl$147 = i.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
+              var vl$147 = i.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
               var $x_285 = $m_Ldev_bosatsu_codegen_python_Code$().aA(j, vl$147);
-              var $x_284 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(j, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), itemCmpCurr);
+              var $x_284 = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(j, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds)).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), itemCmpCurr);
               var $x_283 = $m_Ldev_bosatsu_codegen_python_Code$();
-              var this$1755 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(items, j.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0)));
+              var this$1755 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(items, j.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0)));
               var $x_282 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1755, itemAtJ);
               var $x_281 = $m_sjsr_package$();
-              var vl$148 = j.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
+              var vl$148 = j.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().lo);
               var $x_280 = new $c_Ldev_bosatsu_codegen_python_Code$While($x_284, $x_283.eU($x_282, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_281.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(j, vl$148)])))));
-              var this$1762 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(items, j.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0)));
+              var this$1762 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(items, j.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0)));
               var $x_279 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1762, curr);
-              var vl$149 = i.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+              var vl$149 = i.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
               return $x_296.eU($x_295, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_294.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_293, $x_292, $x_291, $x_290, new $c_Ldev_bosatsu_codegen_python_Code$While($x_289, $x_288.eU($x_287, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_286.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_285, $x_280, $x_279, $m_Ldev_bosatsu_codegen_python_Code$().aA(i, vl$149)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, items, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, size$12));
             }
           }
@@ -99203,9 +99203,9 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
         var this$1790 = new $c_Ldev_bosatsu_codegen_python_Code$DotSelect(parts$1, new $c_Ldev_bosatsu_codegen_python_Code$Ident("append"));
         var args$174 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $m_sjsr_package$().b1(new ($d_Ldev_bosatsu_codegen_python_Code$Expression.r().C)([part$1])));
         var $x_315 = new $c_Ldev_bosatsu_codegen_python_Code$Call(new $c_Ldev_bosatsu_codegen_python_Code$Apply(this$1790, ($m_sci_List$(), $m_sci_Nil$().G(args$174))));
-        var vl$154 = total$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(part$1, 2));
+        var vl$154 = total$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(part$1, 2));
         var $x_314 = new $c_Ldev_bosatsu_codegen_python_Code$While($x_320, $x_319.eU($x_318, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_317.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_316, $x_315, $m_Ldev_bosatsu_codegen_python_Code$().aA(total$1, vl$154)])))));
-        var vl$155 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), total$1);
+        var vl$155 = new $c_Ldev_bosatsu_codegen_python_Code$MakeList(new $c_sci_$colon$colon($m_Ldev_bosatsu_codegen_python_Code$Const$().ds, $m_sci_Nil$())).bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), total$1);
         var $x_313 = $m_Ldev_bosatsu_codegen_python_Code$().aA(data$13, vl$155);
         var vl$156 = $m_Ldev_bosatsu_codegen_python_Code$Const$().ds;
         var $x_312 = $m_Ldev_bosatsu_codegen_python_Code$().aA(write$1, vl$156);
@@ -99226,15 +99226,15 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
         var $x_303 = $m_Ldev_bosatsu_codegen_python_Code$().aA(idx$18, vl$162);
         var $x_302 = new $c_Ldev_bosatsu_codegen_python_Code$Op(idx$18, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), partLen$1);
         var $x_301 = $m_Ldev_bosatsu_codegen_python_Code$();
-        var this$1806 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$13, write$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$18));
-        var vl$163 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(partData$1, partOffset$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$18));
+        var this$1806 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(data$13, write$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$18));
+        var vl$163 = new $c_Ldev_bosatsu_codegen_python_Code$SelectItem(partData$1, partOffset$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), idx$18));
         var $x_300 = $m_Ldev_bosatsu_codegen_python_Code$().aA(this$1806, vl$163);
         var $x_299 = $m_sjsr_package$();
-        var vl$164 = idx$18.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+        var vl$164 = idx$18.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
         var $x_298 = new $c_Ldev_bosatsu_codegen_python_Code$While($x_302, $x_301.eU($x_300, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_299.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$m_Ldev_bosatsu_codegen_python_Code$().aA(idx$18, vl$164)])))));
-        var vl$165 = write$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), partLen$1);
+        var vl$165 = write$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), partLen$1);
         var $x_297 = $m_Ldev_bosatsu_codegen_python_Code$().aA(write$1, vl$165);
-        var vl$166 = partIdx$1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
+        var vl$166 = partIdx$1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), $m_Ldev_bosatsu_codegen_python_Code$().du(1, 0));
         return $x_325.eU($x_324, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_323.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_322, $x_321, $x_314, $x_313, $x_312, $x_311, new $c_Ldev_bosatsu_codegen_python_Code$While($x_310, $x_309.eU($x_308, $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), $x_307.b1(new ($d_Ldev_bosatsu_codegen_python_Code$Statement.r().C)([$x_306, $x_305, $x_304, $x_303, $x_298, $x_297, $m_Ldev_bosatsu_codegen_python_Code$().aA(partIdx$1, vl$166)])))))])))).eF($p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, data$13, $m_Ldev_bosatsu_codegen_python_Code$Const$().ds, total$1));
       })));
     }))(input$2$67));
@@ -99262,9 +99262,9 @@ function $c_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$() {
                   var nonNegEnd = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(end1, $m_Ldev_bosatsu_codegen_python_Code$Const$Lt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds));
                   var ordered = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(start1, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), end1));
                   var endInRange = new $c_Ldev_bosatsu_codegen_python_Code$Not(new $c_Ldev_bosatsu_codegen_python_Code$Op(end1, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), size$13));
-                  var sliceLen = end1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), start1);
-                  var valid$5 = nonNegStart.br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), nonNegEnd).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), ordered).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), endInRange).br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(sliceLen, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds));
-                  var sliced = $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, data$14, offset$12.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), start1), sliceLen);
+                  var sliceLen = end1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), start1);
+                  var valid$5 = nonNegStart.bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), nonNegEnd).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), ordered).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), endInRange).bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), new $c_Ldev_bosatsu_codegen_python_Code$Op(sliceLen, $m_Ldev_bosatsu_codegen_python_Code$Const$Gt$(), $m_Ldev_bosatsu_codegen_python_Code$Const$().ds));
+                  var sliced = $p_Ldev_bosatsu_codegen_python_PythonGen$Impl$PredefExternal$__makeArray__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression__Ldev_bosatsu_codegen_python_Code$Expression(this, data$14, offset$12.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), start1), sliceLen);
                   var $x_332 = $m_Ldev_bosatsu_codegen_python_Code$();
                   var vl$167 = $m_Ldev_bosatsu_codegen_python_Code$SelectItem$().ca(ary$12, 0);
                   var $x_331 = $m_Ldev_bosatsu_codegen_python_Code$().aA(data$14, vl$167);
@@ -102011,7 +102011,7 @@ $p.b17 = (function(algo) {
   return $m_Lcats_parse_Parser$().aP(this$5, fn);
 });
 $p.bCg = (function(algo) {
-  return $m_Lcats_parse_Parser$().ev(algo.b2()).bp($m_Lcats_parse_Parser$().bP(58)).bp(this.b17(algo));
+  return $m_Lcats_parse_Parser$().ev(algo.b2()).bq($m_Lcats_parse_Parser$().bP(58)).bq(this.b17(algo));
 });
 var $d_Ldev_bosatsu_hashing_Algo$ = new $TypeData().i($c_Ldev_bosatsu_hashing_Algo$, "dev.bosatsu.hashing.Algo$", ({
   apy: 1
@@ -124363,7 +124363,7 @@ $p.Rl = (function(e, model) {
       var x0$4 = this$36.i();
       var nv = x0$4.f();
       var dv = x0$4.g();
-      return ($m_sr_BoxesRunTime$().bq(dv, 0) ? $m_s_None$() : new $c_s_Some($p_Ldev_bosatsu_smt_IntDecide$__euclid__s_math_BigInt__s_math_BigInt__T2(this, nv, dv).f()));
+      return ($m_sr_BoxesRunTime$().br(dv, 0) ? $m_s_None$() : new $c_s_Some($p_Ldev_bosatsu_smt_IntDecide$__euclid__s_math_BigInt__s_math_BigInt__T2(this, nv, dv).f()));
     }
   }
   if ((e instanceof $c_Ldev_bosatsu_smt_SmtExpr$Mod)) {
@@ -124376,7 +124376,7 @@ $p.Rl = (function(e, model) {
       var x0$5 = this$43.i();
       var nv$1 = x0$5.f();
       var dv$1 = x0$5.g();
-      return ($m_sr_BoxesRunTime$().bq(dv$1, 0) ? $m_s_None$() : new $c_s_Some($p_Ldev_bosatsu_smt_IntDecide$__euclid__s_math_BigInt__s_math_BigInt__T2(this, nv$1, dv$1).g()));
+      return ($m_sr_BoxesRunTime$().br(dv$1, 0) ? $m_s_None$() : new $c_s_Some($p_Ldev_bosatsu_smt_IntDecide$__euclid__s_math_BigInt__s_math_BigInt__T2(this, nv$1, dv$1).g()));
     }
   }
   if ((e instanceof $c_Ldev_bosatsu_smt_SmtExpr$Ite)) {
@@ -124412,7 +124412,7 @@ $p.Y9 = (function(e, model) {
     return $p_Ldev_bosatsu_smt_IntDecide$__cmp$1__Ldev_bosatsu_smt_IntDecide$Model__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_SmtExpr__F2__s_Option(this, model, e.wA, e.wB, new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$17$2, _$18$2) => $f_s_math_Ordered__$greater$eq__O__Z(_$17$2, _$18$2))));
   }
   if ((e instanceof $c_Ldev_bosatsu_smt_SmtExpr$EqInt)) {
-    return $p_Ldev_bosatsu_smt_IntDecide$__cmp$1__Ldev_bosatsu_smt_IntDecide$Model__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_SmtExpr__F2__s_Option(this, model, e.ye, e.yf, new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$19$2, _$20$2) => $m_sr_BoxesRunTime$().bq(_$19$2, _$20$2))));
+    return $p_Ldev_bosatsu_smt_IntDecide$__cmp$1__Ldev_bosatsu_smt_IntDecide$Model__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_SmtExpr__F2__s_Option(this, model, e.ye, e.yf, new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$19$2, _$20$2) => $m_sr_BoxesRunTime$().br(_$19$2, _$20$2))));
   }
   if ((e instanceof $c_Ldev_bosatsu_smt_SmtExpr$EqBool)) {
     return $p_Ldev_bosatsu_smt_IntDecide$__both$1__Ldev_bosatsu_smt_IntDecide$Model__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_SmtExpr__F2__s_Option(this, model, e.Py, e.Pz, new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$21$3, _$22$3) => ((!(!_$21$3)) === (!(!_$22$3))))));
@@ -125026,7 +125026,7 @@ function $p_Ldev_bosatsu_smt_IntDecide$Translator__divMod__Ldev_bosatsu_smt_Omeg
   throw new $c_s_MatchError(x259);
 }
 function $p_Ldev_bosatsu_smt_IntDecide$Translator__nonzeroConstant__Ldev_bosatsu_smt_Omega$Form__s_Option($thiz, f) {
-  return ((f.hJ.b() && (!$m_sr_BoxesRunTime$().bq(f.mA, 0))) ? new $c_s_Some(f.mA) : $m_s_None$());
+  return ((f.hJ.b() && (!$m_sr_BoxesRunTime$().br(f.mA, 0))) ? new $c_s_Some(f.mA) : $m_s_None$());
 }
 function $p_Ldev_bosatsu_smt_IntDecide$Translator__ite__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_Omega$Form__Ldev_bosatsu_smt_Omega$Form__Ldev_bosatsu_smt_Omega$Form($thiz, c, tf, ff) {
   if (((tf === null) ? (ff === null) : tf.a(ff))) {
@@ -125843,7 +125843,7 @@ $p.cEB = (function(a, b) {
 });
 $p.Rs = (function(a, k) {
   var q = a.I1(k);
-  return (((!$m_sr_BoxesRunTime$().bq(a.ahL(k), 0)) && $f_s_math_Ordered__$less__O__Z(a, $m_s_math_BigInt$().bb(0))) ? q.Ax($m_s_math_BigInt$().bb(1)) : q);
+  return (((!$m_sr_BoxesRunTime$().br(a.ahL(k), 0)) && $f_s_math_Ordered__$less__O__Z(a, $m_s_math_BigInt$().bb(0))) ? q.Ax($m_s_math_BigInt$().bb(1)) : q);
 });
 $p.bdd = (function(a, k) {
   return this.Rs(a.eB(), k).eB();
@@ -126043,7 +126043,7 @@ $p.azl = (function(p) {
     if ((_1 instanceof $c_s_Some)) {
       var a = _1.s;
       if ((_2 instanceof $c_s_Some)) {
-        return new $c_s_Some($m_sr_BoxesRunTime$().bq(a, _2.s));
+        return new $c_s_Some($m_sr_BoxesRunTime$().br(a, _2.s));
       }
     }
     return $m_s_None$();
@@ -126314,11 +126314,11 @@ $p.cvB = (function(b, fact) {
       }
       var x$9 = $s_Ldev_bosatsu_smt_LinearBounds$Rel$__Eq__Ldev_bosatsu_smt_LinearBounds$Rel();
       if (((x$9 === null) ? (rel === null) : (x$9 === rel))) {
-        return ($m_sr_BoxesRunTime$().bq(c.eB().ahL(a), 0) ? $p_Ldev_bosatsu_smt_LinearBounds$__bound$1__Ldev_bosatsu_smt_LinearBounds$Box__T__Ldev_bosatsu_smt_LinearBounds$Interval__s_Option(this, b, v, $m_Ldev_bosatsu_smt_LinearBounds$Interval$().b1b(c.eB().I1(a))) : $m_s_None$());
+        return ($m_sr_BoxesRunTime$().br(c.eB().ahL(a), 0) ? $p_Ldev_bosatsu_smt_LinearBounds$__bound$1__Ldev_bosatsu_smt_LinearBounds$Box__T__Ldev_bosatsu_smt_LinearBounds$Interval__s_Option(this, b, v, $m_Ldev_bosatsu_smt_LinearBounds$Interval$().b1b(c.eB().I1(a))) : $m_s_None$());
       }
       var x$11 = $s_Ldev_bosatsu_smt_LinearBounds$Rel$__Ne__Ldev_bosatsu_smt_LinearBounds$Rel();
       if (((x$11 === null) ? (rel === null) : (x$11 === rel))) {
-        if ($m_sr_BoxesRunTime$().bq(c.eB().ahL(a), 0)) {
+        if ($m_sr_BoxesRunTime$().br(c.eB().ahL(a), 0)) {
           var x$13 = c.eB().I1(a);
           var excluded$1 = b.VK.bl(v, b.VK.bC(v, new $c_sr_AbstractFunction0_$$Lambda$07eded5776954a9c145e92c329afd52873ad179c((() => $m_sci_Set$EmptySet$()))).aN(x$13));
           return new $c_s_Some(new $c_Ldev_bosatsu_smt_LinearBounds$Box(b.a3X, excluded$1));
@@ -126824,7 +126824,7 @@ $p.ai3 = (function(e, b) {
             var cb$2 = $p_Ldev_bosatsu_smt_LinearBounds$__constBounds__Ldev_bosatsu_smt_LinearBounds$Interval__Ldev_bosatsu_smt_LinearBounds$Bounds(this, this.Il(e$tailLocal3, b));
             var numBounds = this.ai3(x435, b);
             var numUppers = numBounds.Cc;
-            if ($m_sr_BoxesRunTime$().bq(x439, 1)) {
+            if ($m_sr_BoxesRunTime$().br(x439, 1)) {
               var linUppers = numUppers;
             } else {
               matchResult70: {
@@ -126860,7 +126860,7 @@ $p.ai3 = (function(e, b) {
                 var linUppers = $m_sci_Nil$();
               }
             }
-            var linLowers = ($m_sr_BoxesRunTime$().bq(x439, 1) ? numBounds.Cb : $m_sci_Nil$());
+            var linLowers = ($m_sr_BoxesRunTime$().br(x439, 1) ? numBounds.Cb : $m_sci_Nil$());
             return new $c_Ldev_bosatsu_smt_LinearBounds$Bounds($f_sc_SeqOps__distinct__O(cb$2.Cb.T(linLowers)).w4(4), $f_sc_SeqOps__distinct__O(cb$2.Cc.T(linUppers)).w4(4));
           }
         }
@@ -127177,17 +127177,17 @@ function $p_Ldev_bosatsu_smt_Omega$__normalizeEqs__sci_List__s_Option($thiz, eqs
   var this$8 = new $c_Lcats_TraverseFilter$ToTraverseFilterOps$$anon$2(eqs, $m_Lcats_instances_package$list$().a0M);
   var f = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((e$2) => {
     if (e$2.hJ.b()) {
-      return ($m_sr_BoxesRunTime$().bq(e$2.mA, 0) ? new $c_s_Some($m_s_None$()) : $m_s_None$());
+      return ($m_sr_BoxesRunTime$().br(e$2.mA, 0) ? new $c_s_Some($m_s_None$()) : $m_s_None$());
     } else {
       var g = $thiz.byg(e$2);
-      return ((!$m_sr_BoxesRunTime$().bq(e$2.mA.ahL(g), 0)) ? $m_s_None$() : new $c_s_Some(new $c_s_Some(e$2.cEW(g))));
+      return ((!$m_sr_BoxesRunTime$().br(e$2.mA.ahL(g), 0)) ? $m_s_None$() : new $c_s_Some(new $c_s_Some(e$2.cEW(g))));
     }
   }));
   var G = $m_Lcats_instances_package$option$().bK;
   return this$8.a8t.MU(this$8.a8s, f, G);
 }
 function $p_Ldev_bosatsu_smt_Omega$__eliminateEq__Ldev_bosatsu_smt_Omega$Form__sci_List__sci_List__Ldev_bosatsu_smt_Omega$Budget__Ldev_bosatsu_smt_Omega$Result($thiz, e, rest, geqs, budget) {
-  var x109 = $f_sc_IterableOnceOps__minByOption__F1__s_math_Ordering__s_Option(new $c_sc_Iterator$$anon$6(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => $m_sr_BoxesRunTime$().bq(x$1$2.g().M1(), 1))), false, e.hJ.r()), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$7$2) => (_$7$2.f() | 0))), $m_s_math_Ordering$Int$());
+  var x109 = $f_sc_IterableOnceOps__minByOption__F1__s_math_Ordering__s_Option(new $c_sc_Iterator$$anon$6(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => $m_sr_BoxesRunTime$().br(x$1$2.g().M1(), 1))), false, e.hJ.r()), new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$7$2) => (_$7$2.f() | 0))), $m_s_math_Ordering$Int$());
   if ((x109 instanceof $c_s_Some)) {
     var x111 = x109.s;
     var x = (x111.f() | 0);
@@ -127489,7 +127489,7 @@ function $p_Ldev_bosatsu_smt_Omega$__eliminateVar__sci_List__Ldev_bosatsu_smt_Om
           var this$11 = geqs.r();
           while (this$11.w()) {
             var x0 = this$11.v();
-            ((!$m_sr_BoxesRunTime$().bq(x0.ts(x), 0)) ? l : r).bL(x0);
+            ((!$m_sr_BoxesRunTime$().br(x0.ts(x), 0)) ? l : r).bL(x0);
           }
           var x12 = $ct_T2__O__O__(new $c_T2(), l.U(), r.U());
           var x15 = x12.b6;
@@ -127530,7 +127530,7 @@ function $p_Ldev_bosatsu_smt_Omega$__eliminateVar__sci_List__Ldev_bosatsu_smt_Om
 function $p_Ldev_bosatsu_smt_Omega$__pairExact__I__Ldev_bosatsu_smt_Omega$Form__Ldev_bosatsu_smt_Omega$Form__Z($thiz, x, f, g) {
   var a = f.ts(x);
   var b = g.ts(x).eB();
-  if (($m_sr_BoxesRunTime$().bq(a, 1) || $m_sr_BoxesRunTime$().bq(b, 1))) {
+  if (($m_sr_BoxesRunTime$().br(a, 1) || $m_sr_BoxesRunTime$().br(b, 1))) {
     return true;
   } else {
     var sum = f.ow(b).Ay(g.ow(a));
@@ -127559,7 +127559,7 @@ function $p_Ldev_bosatsu_smt_Omega$__eliminateBounded__I__sci_List__Z__Ldev_bosa
       var this$3 = geqs.r();
       while (this$3.w()) {
         var x0 = this$3.v();
-        ((!$m_sr_BoxesRunTime$().bq(x0.ts(x), 0)) ? l : r).bL(x0);
+        ((!$m_sr_BoxesRunTime$().br(x0.ts(x), 0)) ? l : r).bL(x0);
       }
       var x12 = $ct_T2__O__O__(new $c_T2(), l.U(), r.U());
       var x15 = x12.b6;
@@ -127869,7 +127869,7 @@ function $p_Ldev_bosatsu_smt_Omega$__exact$1__Ldev_bosatsu_smt_Omega$Budget__sci
   _return: {
     var these = lows;
     while ((!these.b())) {
-      if ((!$m_sr_BoxesRunTime$().bq(these.d().ts(x), 1))) {
+      if ((!$m_sr_BoxesRunTime$().br(these.d().ts(x), 1))) {
         var $x_2 = false;
         break _return;
       }
@@ -127883,7 +127883,7 @@ function $p_Ldev_bosatsu_smt_Omega$__exact$1__Ldev_bosatsu_smt_Omega$Budget__sci
     _return$1: {
       var these$1 = highs;
       while ((!these$1.b())) {
-        if ((!$m_sr_BoxesRunTime$().bq(these$1.d().ts(x), (-1)))) {
+        if ((!$m_sr_BoxesRunTime$().br(these$1.d().ts(x), (-1)))) {
           var $x_1 = false;
           break _return$1;
         }
@@ -127994,7 +127994,7 @@ function $h_Ldev_bosatsu_smt_Omega$() {
 $h_Ldev_bosatsu_smt_Omega$.prototype = $p;
 $p.Rs = (function(a, k) {
   var q = a.I1(k);
-  return (((!$m_sr_BoxesRunTime$().bq(a.ahL(k), 0)) && $f_s_math_Ordered__$less__O__Z(a, $m_s_math_BigInt$().bb(0))) ? q.Ax($m_s_math_BigInt$().bb(1)) : q);
+  return (((!$m_sr_BoxesRunTime$().br(a.ahL(k), 0)) && $f_s_math_Ordered__$less__O__Z(a, $m_s_math_BigInt$().bb(0))) ? q.Ax($m_s_math_BigInt$().bb(1)) : q);
 });
 $p.bdd = (function(a, k) {
   return this.Rs(a.eB(), k).eB();
@@ -148603,14 +148603,14 @@ function $m_Lio_circe_PathToRoot$() {
   return $n_Lio_circe_PathToRoot$;
 }
 function $p_Lio_circe_numbers_BiggerDecimal$__fromUnscaledAndScale__Ljava_math_BigInteger__J__Lio_circe_numbers_BiggerDecimal($thiz, unscaled, scale_$_lo, scale_$_hi) {
-  if ($m_sr_BoxesRunTime$().bq(unscaled, $m_Ljava_math_BigInteger$().gU)) {
+  if ($m_sr_BoxesRunTime$().br(unscaled, $m_Ljava_math_BigInteger$().gU)) {
     return $thiz.bsk;
   } else {
     var current = unscaled;
     var depth_$_lo = scale_$_lo;
     var depth_$_hi = scale_$_hi;
     var divAndRem = current.aZb($m_Ljava_math_BigInteger$().Lg);
-    while ($m_sr_BoxesRunTime$().bq(divAndRem.e[1], $m_Ljava_math_BigInteger$().gU)) {
+    while ($m_sr_BoxesRunTime$().br(divAndRem.e[1], $m_Ljava_math_BigInteger$().gU)) {
       current = divAndRem.e[0];
       var x_$_lo = depth_$_lo;
       var x_$_hi = depth_$_hi;
@@ -148784,7 +148784,7 @@ $p.cVu = (function(input) {
         var unscaledString = (("" + integral) + fractional);
         var endIndex$3 = ((unscaledString.length - zeros) | 0);
         var unscaled = $ct_Ljava_math_BigInteger__T__(new $c_Ljava_math_BigInteger(), unscaledString.substring(0, endIndex$3));
-        if ($m_sr_BoxesRunTime$().bq(unscaled, $m_Ljava_math_BigInteger$().gU)) {
+        if ($m_sr_BoxesRunTime$().br(unscaled, $m_Ljava_math_BigInteger$().gU)) {
           return ((input.charCodeAt(0) === 45) ? this.bsj : this.bsk);
         } else {
           var value = ((fractional.length - zeros) | 0);
@@ -149709,11 +149709,11 @@ function $h_Ljava_math_BitLevel$() {
 $h_Ljava_math_BitLevel$.prototype = $p;
 $p.czC = (function(bi) {
   var bCount = 0;
-  if ((bi.bs === 0)) {
+  if ((bi.bp === 0)) {
     return 0;
   } else {
     var i = bi.nZ();
-    if ((bi.bs > 0)) {
+    if ((bi.bp > 0)) {
       while ((i < bi.bn)) {
         bCount = ((bCount + $m_jl_Integer$().ed(bi.aX.e[i])) | 0);
         i = ((1 + i) | 0);
@@ -149731,12 +149731,12 @@ $p.czC = (function(bi) {
   }
 });
 $p.R4 = (function(bi) {
-  if ((bi.bs === 0)) {
+  if ((bi.bp === 0)) {
     return 0;
   } else {
     var bLength = (bi.bn << 5);
     var highDigit = bi.aX.e[((bi.bn - 1) | 0)];
-    if ((bi.bs < 0)) {
+    if ((bi.bp < 0)) {
       if ((bi.nZ() === ((bi.bn - 1) | 0))) {
         highDigit = ((highDigit - 1) | 0);
       }
@@ -149746,7 +149746,7 @@ $p.R4 = (function(bi) {
   }
 });
 $p.cHn = (function(bi, n) {
-  var resSign = ((bi.bs === 0) ? 1 : bi.bs);
+  var resSign = ((bi.bp === 0) ? 1 : bi.bp);
   var intCount = (n >> 5);
   var bitN = (31 & n);
   var a = ((1 + intCount) | 0);
@@ -149758,7 +149758,7 @@ $p.cHn = (function(bi, n) {
   var x0 = bi.aX;
   var x4 = bi.bn;
   x0.aW(0, resDigits, 0, x4);
-  if ((bi.bs < 0)) {
+  if ((bi.bp < 0)) {
     if ((intCount >= bi.bn)) {
       resDigits.e[intCount] = bitNumber;
     } else {
@@ -149796,8 +149796,8 @@ $p.cHn = (function(bi, n) {
   return result;
 });
 $p.bf7 = (function(bi, count) {
-  var sign = bi.bs;
-  if ((!((count === 0) || (bi.bs === 0)))) {
+  var sign = bi.bp;
+  if ((!((count === 0) || (bi.bp === 0)))) {
     var intCount = (count >> 5);
     bi.bn = ((bi.bn - intCount) | 0);
     if (((!this.bD2(bi.aX, bi.bn, bi.aX, intCount, (31 & count))) && (sign < 0))) {
@@ -149825,7 +149825,7 @@ $p.cne = (function(source, count) {
   $m_Ljava_math_BigInteger$().cAB(resLength);
   var resDigits = new $ac_I(resLength);
   this.bD1(resDigits, source.aX, intCount, andCount);
-  var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), source.bs, resLength, resDigits);
+  var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), source.bp, resLength, resDigits);
   result.oB();
   return result;
 });
@@ -149856,7 +149856,7 @@ $p.d1C = (function(source) {
   var resLen = ((1 + srcLen) | 0);
   var resDigits = new $ac_I(resLen);
   this.cng(resDigits, source.aX, srcLen);
-  var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), source.bs, resLen, resDigits);
+  var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), source.bp, resLen, resDigits);
   result.oB();
   return result;
 });
@@ -149879,12 +149879,12 @@ $p.cnh = (function(source, count) {
   var intCount = ((count >>> 5) | 0);
   var andCount = (31 & count);
   if ((intCount >= source.bn)) {
-    return ((source.bs < 0) ? $m_Ljava_math_BigInteger$().EK : $m_Ljava_math_BigInteger$().gU);
+    return ((source.bp < 0) ? $m_Ljava_math_BigInteger$().EK : $m_Ljava_math_BigInteger$().gU);
   } else {
     var resLength = ((source.bn - intCount) | 0);
     var resDigits = new $ac_I(((1 + resLength) | 0));
     this.bD2(resDigits, resLength, source.aX, intCount, andCount);
-    if ((source.bs < 0)) {
+    if ((source.bp < 0)) {
       var i = 0;
       while (((i < intCount) && (source.aX.e[i] === 0))) {
         i = ((1 + i) | 0);
@@ -149903,7 +149903,7 @@ $p.cnh = (function(source, count) {
         resDigits.e[ev$1] = ((1 + resDigits.e[ev$1]) | 0);
       }
     }
-    var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), source.bs, resLength, resDigits);
+    var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), source.bp, resLength, resDigits);
     result.oB();
     return result;
   }
@@ -149966,7 +149966,7 @@ function $h_Ljava_math_Conversion$() {
 }
 $h_Ljava_math_Conversion$.prototype = $p;
 $p.ccq = (function(bi, radix) {
-  var sign = bi.bs;
+  var sign = bi.bp;
   var numberLength = bi.bn;
   var digits = bi.aX;
   if ((sign === 0)) {
@@ -150064,7 +150064,7 @@ $p.ccq = (function(bi, radix) {
   }
 });
 $p.tL = (function(bi) {
-  var sign = bi.bs;
+  var sign = bi.bp;
   var numberLength = bi.bn;
   var digits = bi.aX;
   if ((sign === 0)) {
@@ -150374,7 +150374,7 @@ $p.byo = (function(quot, quotLength, a, aLength, b, bLength) {
 $p.cEV = (function(bi, divisor, divisorSign) {
   var valDigits = bi.aX;
   var valLen = bi.bn;
-  var valSign = bi.bs;
+  var valSign = bi.bp;
   if ((valLen === 1)) {
     var valDigit = valDigits.e[0];
     var value = (((valDigit >>> 0) / ($checkIntDivisor(divisor) >>> 0)) | 0);
@@ -150454,7 +150454,7 @@ $p.cJR = (function(val1, val2) {
     } else {
       if ((elem$1.bn > (1.2 * elem.bn))) {
         elem$1 = elem$1.b1m(elem);
-        if ((elem$1.bs !== 0)) {
+        if ((elem$1.bp !== 0)) {
           $m_Ljava_math_BitLevel$().bf7(elem$1, elem$1.aA1());
         }
       } else {
@@ -150464,7 +150464,7 @@ $p.cJR = (function(val1, val2) {
       var swap$1 = elem$1;
       elem$1 = elem;
       elem = swap$1;
-      if ((elem.bs !== 0)) {
+      if ((elem.bp !== 0)) {
         continue;
       }
     }
@@ -150677,8 +150677,8 @@ function $h_Ljava_math_Elementary$() {
 }
 $h_Ljava_math_Elementary$.prototype = $p;
 $p.to = (function(op1, op2) {
-  var op1Sign = op1.bs;
-  var op2Sign = op2.bs;
+  var op1Sign = op1.bp;
+  var op2Sign = op2.bp;
   var op1Len = op1.bn;
   var op2Len = op2.bn;
   if ((op1Sign === 0)) {
@@ -150758,8 +150758,8 @@ $p.cMv = (function(op1, op2) {
   op1.avB = (-2);
 });
 $p.z3 = (function(op1, op2) {
-  var op1Sign = op1.bs;
-  var op2Sign = op2.bs;
+  var op1Sign = op1.bp;
+  var op2Sign = op2.bp;
   var op1Len = op1.bn;
   var op2Len = op2.bn;
   if ((op2Sign === 0)) {
@@ -150839,14 +150839,14 @@ function $h_Ljava_math_Logical$() {
 }
 $h_Ljava_math_Logical$.prototype = $p;
 $p.bgb = (function(bi) {
-  if ((bi.bs === 0)) {
+  if ((bi.bp === 0)) {
     return $m_Ljava_math_BigInteger$().EK;
   } else if (bi.a($m_Ljava_math_BigInteger$().EK)) {
     return $m_Ljava_math_BigInteger$().gU;
   } else {
     var resDigits = new $ac_I(((1 + bi.bn) | 0));
     var i = 0;
-    if ((bi.bs > 0)) {
+    if ((bi.bp > 0)) {
       if ((bi.aX.e[((bi.bn - 1) | 0)] !== (-1))) {
         while ((bi.aX.e[i] === (-1))) {
           i = ((1 + i) | 0);
@@ -150857,7 +150857,7 @@ $p.bgb = (function(bi) {
         }
         if ((i === bi.bn)) {
           resDigits.e[i] = 1;
-          return $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), ((-bi.bs) | 0), ((1 + i) | 0), resDigits);
+          return $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), ((-bi.bp) | 0), ((1 + i) | 0), resDigits);
         }
       }
     } else {
@@ -150866,17 +150866,17 @@ $p.bgb = (function(bi) {
         i = ((1 + i) | 0);
       }
     }
-    resDigits.e[i] = ((bi.aX.e[i] + bi.bs) | 0);
+    resDigits.e[i] = ((bi.aX.e[i] + bi.bp) | 0);
     i = ((1 + i) | 0);
     while ((i < bi.bn)) {
       resDigits.e[i] = bi.aX.e[i];
       i = ((1 + i) | 0);
     }
-    return $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), ((-bi.bs) | 0), i, resDigits);
+    return $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), ((-bi.bp) | 0), i, resDigits);
   }
 });
 $p.bcF = (function(bi, that) {
-  return (((that.bs === 0) || (bi.bs === 0)) ? $m_Ljava_math_BigInteger$().gU : (that.a($m_Ljava_math_BigInteger$().EK) ? bi : (bi.a($m_Ljava_math_BigInteger$().EK) ? that : (((bi.bs > 0) && (that.bs > 0)) ? this.cwv(bi, that) : ((bi.bs > 0) ? this.cbv(bi, that) : ((that.bs > 0) ? this.cbv(that, bi) : ((bi.bn > that.bn) ? this.cbw(bi, that) : this.cbw(that, bi))))))));
+  return (((that.bp === 0) || (bi.bp === 0)) ? $m_Ljava_math_BigInteger$().gU : (that.a($m_Ljava_math_BigInteger$().EK) ? bi : (bi.a($m_Ljava_math_BigInteger$().EK) ? that : (((bi.bp > 0) && (that.bp > 0)) ? this.cwv(bi, that) : ((bi.bp > 0) ? this.cbv(bi, that) : ((that.bp > 0) ? this.cbv(that, bi) : ((bi.bn > that.bn) ? this.cbw(bi, that) : this.cbw(that, bi))))))));
 });
 $p.cwv = (function(bi, that) {
   var a = bi.bn;
@@ -150988,7 +150988,7 @@ $p.cbw = (function(longer, shorter) {
   }
 });
 $p.bC5 = (function(bi, that) {
-  return ((that.a($m_Ljava_math_BigInteger$().EK) || bi.a($m_Ljava_math_BigInteger$().EK)) ? $m_Ljava_math_BigInteger$().EK : ((that.bs === 0) ? bi : ((bi.bs === 0) ? that : ((bi.bs > 0) ? ((that.bs > 0) ? ((bi.bn > that.bn) ? this.ckV(bi, that) : this.ckV(that, bi)) : this.ckT(bi, that)) : ((that.bs > 0) ? this.ckT(that, bi) : ((that.nZ() > bi.nZ()) ? this.ckU(that, bi) : this.ckU(bi, that)))))));
+  return ((that.a($m_Ljava_math_BigInteger$().EK) || bi.a($m_Ljava_math_BigInteger$().EK)) ? $m_Ljava_math_BigInteger$().EK : ((that.bp === 0) ? bi : ((bi.bp === 0) ? that : ((bi.bp > 0) ? ((that.bp > 0) ? ((bi.bn > that.bn) ? this.ckV(bi, that) : this.ckV(that, bi)) : this.ckT(bi, that)) : ((that.bp > 0) ? this.ckT(that, bi) : ((that.nZ() > bi.nZ()) ? this.ckU(that, bi) : this.ckU(bi, that)))))));
 });
 $p.ckV = (function(longer, shorter) {
   var resLength = longer.bn;
@@ -151095,7 +151095,7 @@ $p.ckT = (function(positive, negative) {
   }
 });
 $p.d7v = (function(bi, that) {
-  return ((that.bs === 0) ? bi : ((bi.bs === 0) ? that : (that.a($m_Ljava_math_BigInteger$().EK) ? $m_Ljava_math_Logical$().bgb(bi) : (bi.a($m_Ljava_math_BigInteger$().EK) ? $m_Ljava_math_Logical$().bgb(that) : ((bi.bs > 0) ? ((that.bs > 0) ? ((bi.bn > that.bn) ? this.cqu(bi, that) : this.cqu(that, bi)) : this.cqs(bi, that)) : ((that.bs > 0) ? this.cqs(that, bi) : ((that.nZ() > bi.nZ()) ? this.cqt(that, bi) : this.cqt(bi, that))))))));
+  return ((that.bp === 0) ? bi : ((bi.bp === 0) ? that : (that.a($m_Ljava_math_BigInteger$().EK) ? $m_Ljava_math_Logical$().bgb(bi) : (bi.a($m_Ljava_math_BigInteger$().EK) ? $m_Ljava_math_Logical$().bgb(that) : ((bi.bp > 0) ? ((that.bp > 0) ? ((bi.bn > that.bn) ? this.cqu(bi, that) : this.cqu(that, bi)) : this.cqs(bi, that)) : ((that.bp > 0) ? this.cqs(that, bi) : ((that.nZ() > bi.nZ()) ? this.cqt(that, bi) : this.cqt(bi, that))))))));
 });
 $p.cqu = (function(longer, shorter) {
   var resLength = longer.bn;
@@ -151495,7 +151495,7 @@ function $h_Ljava_math_Multiplication$() {
 }
 $h_Ljava_math_Multiplication$.prototype = $p;
 $p.cRq = (function(bi, factor) {
-  var resSign = bi.bs;
+  var resSign = bi.bp;
   var aNumberLength = bi.bn;
   var aDigits = bi.aX;
   if ((resSign === 0)) {
@@ -151645,7 +151645,7 @@ $p.cRs = (function(a, b) {
   var aLen = a.bn;
   var bLen = b.bn;
   var resLength = ((aLen + bLen) | 0);
-  var resSign = ((a.bs !== b.bs) ? (-1) : 1);
+  var resSign = ((a.bp !== b.bp) ? (-1) : 1);
   if ((resLength === 2)) {
     var a$1 = a.aX.e[0];
     var b$1 = b.aX.e[0];
@@ -167783,7 +167783,7 @@ $p.N = (function(x, y) {
 });
 $p.cFP = (function(xn, y) {
   if ($is_jl_Number(y)) {
-    return this.bq(xn, y);
+    return this.br(xn, y);
   } else if ((y instanceof $Char)) {
     if (((typeof xn) === "number")) {
       return ((+xn) === y.c);
@@ -167801,7 +167801,7 @@ $p.cFP = (function(xn, y) {
     return ((xn === null) ? (y === null) : $dp_equals__O__Z(xn, y));
   }
 });
-$p.bq = (function(xn, yn) {
+$p.br = (function(xn, yn) {
   if (((typeof xn) === "number")) {
     var x2 = (+xn);
     if (((typeof yn) === "number")) {
@@ -175838,7 +175838,7 @@ $p.cgm = (function(fn) {
   var fn$1 = new $c_sjsr_AnonFunction1_$$Lambda$412915ce24663401f4bc24349a746e1dbd693dc1(((a) => ((!(!fn.k(a))) ? new $c_s_util_Right(a) : leftUnit)));
   return $x_1.aB5($m_Lcats_parse_Parser$().aP(this, fn$1), $m_Lcats_parse_Parser$().a0P);
 });
-$p.bp = (function(that) {
+$p.bq = (function(that) {
   var this$1 = $m_Lcats_parse_Parser$().hZ(this);
   var this$2 = $m_Lcats_parse_Parser$().bI(this$1, that);
   var fn = new $c_sjsr_AnonFunction1_$$Lambda$412915ce24663401f4bc24349a746e1dbd693dc1(((_$4) => _$4.g()));
@@ -175890,7 +175890,7 @@ $p.kx = (function(that) {
   return $m_Lcats_parse_Parser$().bI(this, that);
 });
 $p.nU = (function(that) {
-  return this.bp(that);
+  return this.bq(that);
 });
 $p.F2 = (function(that) {
   return this.da(that);
@@ -175933,7 +175933,7 @@ $h_Lcats_parse_Parser$Soft.prototype = $p;
 $p.ayH = (function(that) {
   return $m_Lcats_parse_Parser$().bh2(this.b3i, that);
 });
-$p.bp = (function(that) {
+$p.bq = (function(that) {
   var this$1 = $m_Lcats_parse_Parser$().bh2($m_Lcats_parse_Parser$().hZ(this.b3i), that);
   var fn = new $c_sjsr_AnonFunction1_$$Lambda$412915ce24663401f4bc24349a746e1dbd693dc1(((_$17) => _$17.g()));
   return $m_Lcats_parse_Parser$().aP(this$1, fn);
@@ -175947,7 +175947,7 @@ $p.kx = (function(that) {
   return this.ayH(that);
 });
 $p.nU = (function(that) {
-  return this.bp(that);
+  return this.bq(that);
 });
 var $d_Lcats_parse_Parser$Soft = new $TypeData().i($c_Lcats_parse_Parser$Soft, "cats.parse.Parser$Soft", ({
   a64: 1,
@@ -182904,7 +182904,7 @@ $p.Fb = (function() {
 });
 $p.oM = (function(string) {
   var this$1 = $m_Ldev_bosatsu_PackageName$().xX;
-  var that = $m_Lcats_parse_Parser$().ev("::").bp($m_Ldev_bosatsu_Identifier$().a1O);
+  var that = $m_Lcats_parse_Parser$().ev("::").bq($m_Ldev_bosatsu_Identifier$().a1O);
   var x59 = $m_Lcats_parse_Parser$().bI(this$1, that).kE(string);
   if ((x59 instanceof $c_s_util_Right)) {
     var x66 = x59.I;
@@ -182957,7 +182957,7 @@ function $h_Ldev_bosatsu_codegen_python_Code$IntOp() {
 }
 $h_Ldev_bosatsu_codegen_python_Code$IntOp.prototype = $p;
 $p.cI4 = (function(a, b) {
-  return (($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseShiftLeft$() === this) ? ((b.bs >= 0) && ((a.bs === 0) || (b.bO($m_Ldev_bosatsu_codegen_python_Code$IntOp$().bUn) <= 0))) : (($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseShiftRight$() === this) ? (b.bs >= 0) : true));
+  return (($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseShiftLeft$() === this) ? ((b.bp >= 0) && ((a.bp === 0) || (b.bO($m_Ldev_bosatsu_codegen_python_Code$IntOp$().bUn) <= 0))) : (($m_Ldev_bosatsu_codegen_python_Code$Const$BitwiseShiftRight$() === this) ? (b.bp >= 0) : true));
 });
 $p.cy0 = (function(a, b) {
   if (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === this)) {
@@ -183586,7 +183586,7 @@ $p.Fb = (function() {
 });
 $p.oM = (function(string) {
   var this$1 = $m_Ldev_bosatsu_PackageName$().xX;
-  var that = $m_Lcats_parse_Parser$().ev("::").bp($m_Ldev_bosatsu_Identifier$().a1O).dw();
+  var that = $m_Lcats_parse_Parser$().ev("::").bq($m_Ldev_bosatsu_Identifier$().a1O).dw();
   var x271 = $m_Lcats_parse_Parser$().bI(this$1, that).kE(string);
   if ((x271 instanceof $c_s_util_Right)) {
     var x287 = x271.I;
@@ -184681,7 +184681,7 @@ $p.cle = (function() {
       }
     })));
     var existential = $m_Lcats_parse_Parser$().bP(101).dw();
-    var this$22 = ($m_Lcats_implicits$(), new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Lcats_parse_Parser$().bP(36).bp($m_Ldev_bosatsu_Parser$().a2r), $m_Lcats_parse_Parser$().bP(36).bp($m_Lcats_parse_Parser$().bI(longParser, existential))))).bu(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((x$1$2$1, x$2$2) => {
+    var this$22 = ($m_Lcats_implicits$(), new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Lcats_parse_Parser$().bP(36).bq($m_Ldev_bosatsu_Parser$().a2r), $m_Lcats_parse_Parser$().bP(36).bq($m_Lcats_parse_Parser$().bI(longParser, existential))))).bu(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((x$1$2$1, x$2$2) => {
       var $x_2 = $uJ(x$2$2.f());
       var id_$_lo = $x_2.l;
       var id_$_hi = $x_2.h;
@@ -184689,7 +184689,7 @@ $p.cle = (function() {
     })), $m_Lcats_parse_Parser$().jc, $m_Lcats_parse_Parser$().jc);
     var fn$2 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$142$2) => new $c_Ldev_bosatsu_rankn_Type$TyVar(_$142$2)));
     var skolem = $m_Lcats_parse_Parser$().aP(this$22, fn$2);
-    var this$28 = $m_Lcats_parse_Parser$().bP(63).bp(existential.kx(longParser));
+    var this$28 = $m_Lcats_parse_Parser$().bP(63).bq(existential.kx(longParser));
     var fn$3 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$2) => {
       var opt = x$1$2$2.f();
       var $x_4 = $m_Ldev_bosatsu_Kind$Type$();
@@ -186025,7 +186025,7 @@ $p.Fb = (function() {
 });
 $p.oM = (function(string) {
   var this$1 = $m_Ldev_bosatsu_PackageName$().xX;
-  var that = $m_Lcats_parse_Parser$().ev("::").bp($m_Ldev_bosatsu_Identifier$().oX);
+  var that = $m_Lcats_parse_Parser$().ev("::").bq($m_Ldev_bosatsu_Identifier$().oX);
   var x17 = $m_Lcats_parse_Parser$().bI(this$1, that).kE(string);
   if ((x17 instanceof $c_s_util_Right)) {
     var x21 = x17.I;
@@ -186060,7 +186060,7 @@ $p.Fb = (function() {
 });
 $p.oM = (function(string) {
   var this$1 = $m_Ldev_bosatsu_PackageName$().xX;
-  var that = $m_Lcats_parse_Parser$().ev("::").bp($m_Ldev_bosatsu_Identifier$().a1O);
+  var that = $m_Lcats_parse_Parser$().ev("::").bq($m_Ldev_bosatsu_Identifier$().a1O);
   var x24 = $m_Lcats_parse_Parser$().bI(this$1, that).kE(string);
   if ((x24 instanceof $c_s_util_Right)) {
     var x33 = x24.I;
@@ -190591,7 +190591,7 @@ $p.aj4 = (function(context, buf) {
       if ((ldt$2.vB.uq === (-10000))) {
         var lo$12 = ((x$21_$_lo - 1) | 0);
         buf.d0g(pos, ((2 + pos) | 0), $m_RTLong$().sj(lo$12, ((((x$21_$_hi - 1) | 0) + ((lo$12 !== (-1)) | 0)) | 0)));
-      } else if ($m_sr_BoxesRunTime$().bq($bL(x$24_$_lo, x$24_$_hi), 0)) {
+      } else if ($m_sr_BoxesRunTime$().br($bL(x$24_$_lo, x$24_$_hi), 0)) {
         buf.bAe(pos, $s_RTLong__toString__I__I__T(x$21_$_lo, x$21_$_hi));
       } else {
         var offset = ((1 + pos) | 0);
@@ -197580,7 +197580,7 @@ $p.aB5 = (function(p, fn) {
     }
     if ((x533 instanceof $c_s_util_Left)) {
       var a = x533.a0;
-      return p.bp(fn.oH(new $c_sjsr_AnonFunction1_$$Lambda$412915ce24663401f4bc24349a746e1dbd693dc1(((_$31) => _$31.k(a)))));
+      return p.bq(fn.oH(new $c_sjsr_AnonFunction1_$$Lambda$412915ce24663401f4bc24349a746e1dbd693dc1(((_$31) => _$31.k(a)))));
     }
   }
   if (($m_s_None$() === x527)) {
@@ -197626,7 +197626,7 @@ $p.Yc = (function(pa, fn) {
     var x541 = $m_Lcats_parse_Parser$Impl$().tz(pa);
     if ((x541 instanceof $c_s_Some)) {
       var a = x541.s;
-      return pa.bp(fn.k(a));
+      return pa.bq(fn.k(a));
     }
     if (($m_s_None$() === x541)) {
       return new $c_Lcats_parse_Parser$Impl$FlatMap(pa, fn);
@@ -199392,7 +199392,7 @@ function $m_Ldev_bosatsu_BindingStatement$() {
 function $c_Ldev_bosatsu_CommentStatement$() {
   this.blI = null;
   $n_Ldev_bosatsu_CommentStatement$ = this;
-  this.blI = $m_Lcats_parse_Parser$().bP(35).bp($m_Lcats_parse_Parser$().cpz($m_Ldev_bosatsu_Parser$().aFY));
+  this.blI = $m_Lcats_parse_Parser$().bP(35).bq($m_Lcats_parse_Parser$().cpz($m_Ldev_bosatsu_Parser$().aFY));
 }
 $p = $c_Ldev_bosatsu_CommentStatement$.prototype = new $h_O();
 $p.constructor = $c_Ldev_bosatsu_CommentStatement$;
@@ -199673,7 +199673,7 @@ $h_Ldev_bosatsu_Declaration$RecordArg$.prototype = $p;
 $p.cXp = (function(indent, declP) {
   var ws = $m_Ldev_bosatsu_Parser$().ck6(indent);
   var ev$8 = new $c_Lcats_parse_Parser$Soft01(ws).px;
-  var this$4 = $m_Lcats_parse_Parser$Soft01$().gu(ev$8, $m_Lcats_parse_Parser$().bP(58)).bp(ws).bp(declP);
+  var this$4 = $m_Lcats_parse_Parser$Soft01$().gu(ev$8, $m_Lcats_parse_Parser$().bP(58)).bq(ws).bq(declP);
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((decl$2) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((decl$5) => ((_$65$2) => new $c_Ldev_bosatsu_Declaration$RecordArg$Pair(_$65$2, decl$5)))(decl$2))));
   var pairFn = $m_Lcats_parse_Parser$().aP(this$4, fn);
   var this$5 = $m_Ldev_bosatsu_Identifier$().gP;
@@ -199825,15 +199825,15 @@ $p.bdZ = (function(evidence$1, evidence$2) {
 $p.clg = (function(argParser, resultTParser) {
   $m_Ldev_bosatsu_Parser$();
   var args = $m_Ldev_bosatsu_Parser$Combinators$().b15(argParser);
-  var result = $m_Lcats_parse_Parser$().ev("->").bp($m_Ldev_bosatsu_Parser$().jU).bp(($m_Ldev_bosatsu_TypeRef$(), $m_Ldev_bosatsu_TypeRef$TypeRefParser$().a2H)).dw();
-  var kindAnnot = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().fd.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bp($m_Ldev_bosatsu_Parser$().jU).bp($m_Ldev_bosatsu_Kind$().anq));
+  var result = $m_Lcats_parse_Parser$().ev("->").bq($m_Ldev_bosatsu_Parser$().jU).bq(($m_Ldev_bosatsu_TypeRef$(), $m_Ldev_bosatsu_TypeRef$TypeRefParser$().a2H)).dw();
+  var kindAnnot = $m_Lcats_parse_Parser$Soft01$().gu($m_Ldev_bosatsu_Parser$().fd.Dw().Nv, $m_Lcats_parse_Parser$().bP(58).bq($m_Ldev_bosatsu_Parser$().jU).bq($m_Ldev_bosatsu_Kind$().anq));
   var $x_3 = $m_Ldev_bosatsu_Parser$().Dh("def");
   var this$3 = $m_Ldev_bosatsu_Identifier$().gP;
   var that = $m_Ldev_bosatsu_TypeRef$().bE5(kindAnnot.dw()).dw();
   var this$5 = $m_Lcats_parse_Parser$().bI(this$3, that);
   var acc = new $c_Lcats_parse_Accumulator$$anon$12();
   var that$1 = $m_Lcats_parse_Parser$().tI(args, 1, acc);
-  var $x_2 = $x_3.bp($m_Lcats_parse_Parser$().bI(this$5, that$1)).da($m_Ldev_bosatsu_Parser$().fd);
+  var $x_2 = $x_3.bq($m_Lcats_parse_Parser$().bI(this$5, that$1)).da($m_Ldev_bosatsu_Parser$().fd);
   var $x_1 = $m_Lcats_parse_Parser$With1$();
   var ev$3 = $m_Ldev_bosatsu_Parser$().fd;
   var that$2 = $m_Lcats_parse_Parser$().bP(58);
@@ -201425,7 +201425,7 @@ function $c_Ldev_bosatsu_Identifier$() {
   var this$9 = $m_Ldev_bosatsu_Operators$().b4u;
   var fn$2 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((op$2) => new $c_Ldev_bosatsu_Identifier$Operator(op$2)));
   this.bJJ = $m_Lcats_parse_Parser$().aP(this$9, fn$2);
-  this.bJI = new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().ev("operator")).bp($m_Ldev_bosatsu_Parser$().kO).bp(this.bJJ);
+  this.bJI = new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().ev("operator")).bq($m_Ldev_bosatsu_Parser$().kO).bq(this.bJJ);
   var $x_1 = $m_Lcats_parse_Parser$();
   var this$14 = ($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_StringUtil$().aZj(96));
   var fn$3 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((b$2) => new $c_Ldev_bosatsu_Identifier$Backticked(b$2)));
@@ -201692,7 +201692,7 @@ function $c_Ldev_bosatsu_Import$() {
   var this$23 = $m_Lcats_parse_Parser$().ev("from");
   var that$6 = $m_Ldev_bosatsu_Parser$().kO;
   var this$24 = $m_Lcats_parse_Parser$().bI(this$23, that$6);
-  this.bJS = new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Lcats_parse_Parser$().qb(this$24).bp($m_Ldev_bosatsu_PackageName$().xX).da($m_Ldev_bosatsu_Parser$().kO), $m_Lcats_parse_Parser$().ev("import").bp($m_Ldev_bosatsu_Parser$().kO).bp(pyimps))).bu(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$2$2, _$3$2) => {
+  this.bJS = new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), $m_Lcats_parse_Parser$().qb(this$24).bq($m_Ldev_bosatsu_PackageName$().xX).da($m_Ldev_bosatsu_Parser$().kO), $m_Lcats_parse_Parser$().ev("import").bq($m_Ldev_bosatsu_Parser$().kO).bq(pyimps))).bu(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$2$2, _$3$2) => {
     $m_Ldev_bosatsu_Import$();
     return new $c_Ldev_bosatsu_Import(_$2$2, _$3$2);
   })), $m_Lcats_parse_Parser$().jc, $m_Lcats_parse_Parser$().jc);
@@ -201819,7 +201819,7 @@ function $m_Ldev_bosatsu_ImportMap$() {
   return $n_Ldev_bosatsu_ImportMap$;
 }
 function $p_Ldev_bosatsu_ImportedName$__basedOn$1__Lcats_parse_Parser__Lcats_parse_Parser($thiz, of) {
-  var that = new $c_Lcats_parse_Parser$Soft($m_Ldev_bosatsu_Parser$().kO).bp($m_Lcats_parse_Parser$().ev("as")).bp($m_Ldev_bosatsu_Parser$().kO).bp(of).dw();
+  var that = new $c_Lcats_parse_Parser$Soft($m_Ldev_bosatsu_Parser$().kO).bq($m_Lcats_parse_Parser$().ev("as")).bq($m_Ldev_bosatsu_Parser$().kO).bq(of).dw();
   var this$5 = $m_Lcats_parse_Parser$().bI(of, that);
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => {
     matchResult11: {
@@ -202467,16 +202467,16 @@ function $p_Ldev_bosatsu_Json$__parser$lzyINIT1$1__sr_LazyRef__Lcats_parse_Parse
     var that$1 = $thiz.JD;
     var this$25 = $m_Lcats_parse_Parser$().bI(this$24, that$1);
     var listSep = $m_Lcats_parse_Parser$().hZ(this$25);
-    var this$28 = $m_Lcats_parse_Parser$().bP(91).bp($p_Ldev_bosatsu_Json$__rep$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser0($thiz, listSep, recurse)).da($m_Lcats_parse_Parser$().bP(93));
+    var this$28 = $m_Lcats_parse_Parser$().bP(91).bq($p_Ldev_bosatsu_Json$__rep$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser0($thiz, listSep, recurse)).da($m_Lcats_parse_Parser$().bP(93));
     var fn$2 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((vs$2) => new $c_Ldev_bosatsu_Json$JArray($m_sci_Vector$().aT(vs$2))));
     var list = $m_Lcats_parse_Parser$().aP(this$28, fn$2);
     var ev$6 = $thiz.JD;
     var that$2 = $m_Lcats_parse_Parser$().bP(58);
     var this$30 = $m_Lcats_parse_Parser$().v1(ev$6, that$2);
     var that$3 = $thiz.JD;
-    var that$4 = $m_Lcats_parse_Parser$().bI(this$30, that$3).bp(recurse);
+    var that$4 = $m_Lcats_parse_Parser$().bI(this$30, that$3).bq(recurse);
     var kv = $m_Lcats_parse_Parser$().bI(justStr$1, that$4);
-    var this$33 = $m_Lcats_parse_Parser$().bP(123).bp($p_Ldev_bosatsu_Json$__rep$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser0($thiz, listSep, kv)).da($m_Lcats_parse_Parser$().bP(125));
+    var this$33 = $m_Lcats_parse_Parser$().bP(123).bq($p_Ldev_bosatsu_Json$__rep$1__Lcats_parse_Parser__Lcats_parse_Parser__Lcats_parse_Parser0($thiz, listSep, kv)).da($m_Lcats_parse_Parser$().bP(125));
     var fn$3 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((vs$2$1) => new $c_Ldev_bosatsu_Json$JObject(vs$2$1)));
     var obj = $m_Lcats_parse_Parser$().aP(this$33, fn$3);
     var $x_1 = parser$lzy1$1.aD($m_Lcats_parse_Parser$().yT(new $c_sci_$colon$colon(pconst, new $c_sci_$colon$colon(str, new $c_sci_$colon$colon(num, new $c_sci_$colon$colon(list, new $c_sci_$colon$colon(obj, $m_sci_Nil$())))))));
@@ -202754,12 +202754,12 @@ function $c_Ldev_bosatsu_Json$Path$() {
   var $x_1 = $m_Lcats_parse_Parser$().bP(91);
   var this$6 = $m_Lcats_parse_Numbers$().bI5;
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((bi$2) => (bi$2.aAj() ? ($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$Pure(bi$2.cN())) : ($m_Lcats_parse_Parser$(), new $c_Lcats_parse_Parser$Impl$FailWith((bi$2 + " cannot fit in Int"))))));
-  var pIdx = $x_1.bp($m_Lcats_parse_Parser$().Yc(this$6, fn)).da($m_Lcats_parse_Parser$().bP(93));
-  var pKey = $m_Lcats_parse_Parser$().bP(46).bp($m_Ldev_bosatsu_StringUtil$().aZj(34));
+  var pIdx = $x_1.bq($m_Lcats_parse_Parser$().Yc(this$6, fn)).da($m_Lcats_parse_Parser$().bP(93));
+  var pKey = $m_Lcats_parse_Parser$().bP(46).bq($m_Ldev_bosatsu_StringUtil$().aZj(34));
   var part = $m_Lcats_parse_Parser$().cFj(pIdx, pKey);
   var $x_2 = $m_Lcats_parse_Parser$().bP(47);
   var acc = new $c_Lcats_parse_Accumulator0$$anon$10();
-  $x_2.bp($m_Lcats_parse_Parser$().lE(part, acc).oH(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((list$2) => {
+  $x_2.bq($m_Lcats_parse_Parser$().lE(part, acc).oH(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((list$2) => {
     var z = $m_Ldev_bosatsu_Json$Path$Root$();
     var acc$1 = z;
     var these = list$2;
@@ -203134,7 +203134,7 @@ function $c_Ldev_bosatsu_Kind$() {
     var this$126 = $m_Lcats_parse_Parser$().bI(this$124, arg);
     var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => new $c_Ldev_bosatsu_Kind$Arg(x$1$2.f(), x$1$2.g())));
     var kindArg = $m_Lcats_parse_Parser$().aP(this$126, fn);
-    var rhs = $m_Lcats_parse_Parser$().ev("->").bp(ws.nU(recurse$2));
+    var rhs = $m_Lcats_parse_Parser$().ev("->").bq(ws.nU(recurse$2));
     var that$1 = ws.nU(rhs);
     var this$128 = $m_Lcats_parse_Parser$().bI(kindArg, that$1);
     var fn$1 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$1) => new $c_Ldev_bosatsu_Kind$Cons(x$1$2$1.f(), x$1$2$1.g())));
@@ -203163,7 +203163,7 @@ function $c_Ldev_bosatsu_Kind$() {
   var this$140 = $m_Lcats_parse_Parser$().v1(ev$22, arg$2);
   var fn$3 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$3) => new $c_Ldev_bosatsu_Kind$Arg(x$1$2$3.f(), x$1$2$3.g())));
   var kindArg$1 = $m_Lcats_parse_Parser$().aP(this$140, fn$3);
-  var rhs$1 = $m_Lcats_parse_Parser$().ev("->").bp(ws$1.nU(this.anq));
+  var rhs$1 = $m_Lcats_parse_Parser$().ev("->").bq(ws$1.nU(this.anq));
   var that$4 = ws$1.Dw().nU(rhs$1).dw();
   var this$145 = $m_Lcats_parse_Parser$().bI(kindArg$1, that$4);
   var fn$4 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$4) => {
@@ -203881,13 +203881,13 @@ $p.chH = (function(left, fa, pa, pbind, right) {
     }
     return new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((listTail) => ((a$2) => new $c_Ldev_bosatsu_ListLang$Cons(new $c_sci_$colon$colon(a$2, listTail))))($x_1));
   })));
-  var filterExpr = $m_Lcats_parse_Parser$().ev("if").bp($m_Ldev_bosatsu_Parser$().aoO).bp(pa);
-  var comp = ($m_Lcats_implicits$(), new $c_Lcats_syntax_Tuple3SemigroupalOps(new $c_T3($m_Lcats_parse_Parser$().ev("for").bp($m_Ldev_bosatsu_Parser$().aoO).bp(pbind).da($m_Ldev_bosatsu_Parser$().wk), $m_Lcats_parse_Parser$().ev("in").bp($m_Ldev_bosatsu_Parser$().aoO).bp(pa).da($m_Ldev_bosatsu_Parser$().wk), filterExpr.dw()))).iq(new $c_sr_AbstractFunction3_$$Lambda$d1e06cbab540de4f9f09e7182f18ea80659b9825(((b$2, i$2, f$2) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((f$1) => ((e$2) => new $c_Ldev_bosatsu_ListLang$Comprehension(e$2, b$2, i$2, f$1)))(f$2)))), $m_Lcats_parse_Parser0$().a8V, $m_Lcats_parse_Parser0$().a8V);
-  var commaCons = $m_Lcats_parse_Parser$().bP(44).bp($m_Ldev_bosatsu_Parser$().wk).bp(consTail);
-  var inner = commaCons.cJ(new $c_Lcats_parse_Parser$Soft($m_Ldev_bosatsu_Parser$().aoO).bp(commaCons.Do(comp)));
-  var $x_2 = left.bp($m_Ldev_bosatsu_Parser$().wk);
+  var filterExpr = $m_Lcats_parse_Parser$().ev("if").bq($m_Ldev_bosatsu_Parser$().aoO).bq(pa);
+  var comp = ($m_Lcats_implicits$(), new $c_Lcats_syntax_Tuple3SemigroupalOps(new $c_T3($m_Lcats_parse_Parser$().ev("for").bq($m_Ldev_bosatsu_Parser$().aoO).bq(pbind).da($m_Ldev_bosatsu_Parser$().wk), $m_Lcats_parse_Parser$().ev("in").bq($m_Ldev_bosatsu_Parser$().aoO).bq(pa).da($m_Ldev_bosatsu_Parser$().wk), filterExpr.dw()))).iq(new $c_sr_AbstractFunction3_$$Lambda$d1e06cbab540de4f9f09e7182f18ea80659b9825(((b$2, i$2, f$2) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((f$1) => ((e$2) => new $c_Ldev_bosatsu_ListLang$Comprehension(e$2, b$2, i$2, f$1)))(f$2)))), $m_Lcats_parse_Parser0$().a8V, $m_Lcats_parse_Parser0$().a8V);
+  var commaCons = $m_Lcats_parse_Parser$().bP(44).bq($m_Ldev_bosatsu_Parser$().wk).bq(consTail);
+  var inner = commaCons.cJ(new $c_Lcats_parse_Parser$Soft($m_Ldev_bosatsu_Parser$().aoO).bq(commaCons.Do(comp)));
+  var $x_2 = left.bq($m_Ldev_bosatsu_Parser$().wk);
   var that = inner.dw();
-  var this$14 = $x_2.bp($m_Lcats_parse_Parser$().bI(fa, that).dw()).da($m_Ldev_bosatsu_Parser$().wk).da(right);
+  var this$14 = $x_2.bq($m_Lcats_parse_Parser$().bI(fa, that).dw()).da($m_Ldev_bosatsu_Parser$().wk).da(right);
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => {
     matchResult21: {
       var $x_3;
@@ -204045,7 +204045,7 @@ function $h_Ldev_bosatsu_ListLang$SpliceOrItem$() {
 }
 $h_Ldev_bosatsu_ListLang$SpliceOrItem$.prototype = $p;
 $p.aAT = (function(pa) {
-  var this$3 = $m_Lcats_parse_Parser$().bP(42).bp(pa);
+  var this$3 = $m_Lcats_parse_Parser$().bP(42).bq(pa);
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$7$2) => new $c_Ldev_bosatsu_ListLang$SpliceOrItem$Splice(_$7$2)));
   var $x_1 = $m_Lcats_parse_Parser$().aP(this$3, fn);
   var fn$1 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$8$2) => new $c_Ldev_bosatsu_ListLang$SpliceOrItem$Item(_$8$2)));
@@ -204139,7 +204139,7 @@ function $c_Ldev_bosatsu_Lit$() {
       var x40 = x$1$2.mp;
       if ((x$2$2 instanceof $c_Ldev_bosatsu_Lit$Integer)) {
         $m_Ldev_bosatsu_Lit$Integer$();
-        return $m_sr_BoxesRunTime$().bq(x40, x$2$2.mp);
+        return $m_sr_BoxesRunTime$().br(x40, x$2$2.mp);
       }
     }
     if ((x$1$2 instanceof $c_Ldev_bosatsu_Lit$Str)) {
@@ -204503,7 +204503,7 @@ $p.bwo = (function(bi) {
   var i = bi.cN();
   if (((this.anx <= i) && (i <= this.b4c))) {
     var int = this.bmw.e[((i - this.anx) | 0)];
-    return ($m_sr_BoxesRunTime$().bq(bi, int.mp) ? int : new $c_Ldev_bosatsu_Lit$Integer(bi));
+    return ($m_sr_BoxesRunTime$().br(bi, int.mp) ? int : new $c_Ldev_bosatsu_Lit$Integer(bi));
   } else {
     return new $c_Ldev_bosatsu_Lit$Integer(bi);
   }
@@ -208051,7 +208051,7 @@ function $c_Ldev_bosatsu_Package$() {
   })), $m_Lorg_typelevel_paiges_Document$());
   this.a2d = $m_Ldev_bosatsu_Parser$().kO.dw().kx($m_Ldev_bosatsu_CommentStatement$().blI.dw()).hf();
   this.aoc = this.a2d.F2($m_Ldev_bosatsu_Parser$().aFY);
-  var this$34 = $m_Ldev_bosatsu_Padding$().YA(new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().ev("package")).ayH($m_Ldev_bosatsu_Parser$().kO).bp($m_Ldev_bosatsu_PackageName$().xX).da(this.aoc), this.a2d);
+  var this$34 = $m_Ldev_bosatsu_Padding$().YA(new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().ev("package")).ayH($m_Ldev_bosatsu_Parser$().kO).bq($m_Ldev_bosatsu_PackageName$().xX).da(this.aoc), this.a2d);
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$9$2) => _$9$2.f4));
   this.bn4 = $m_Lcats_parse_Parser$().aP(this$34, fn);
   var this$36 = $m_Ldev_bosatsu_Padding$().YA($m_Ldev_bosatsu_Import$().bJS.da(this.aoc), this.a2d);
@@ -208063,7 +208063,7 @@ function $c_Ldev_bosatsu_Package$() {
   var $x_15 = new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().ev("export")).ayH($m_Ldev_bosatsu_Parser$().kO);
   var this$42 = ($m_Ldev_bosatsu_Parser$(), $m_Ldev_bosatsu_Parser$Combinators$().bAy($m_Ldev_bosatsu_ExportedName$().bJs));
   var fn$2 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$11$2) => _$11$2.g()));
-  var this$44 = $x_16.YA($x_15.bp($m_Lcats_parse_Parser$().aP(this$42, fn$2)).da(this.aoc), this.a2d);
+  var this$44 = $x_16.YA($x_15.bq($m_Lcats_parse_Parser$().aP(this$42, fn$2)).da(this.aoc), this.a2d);
   var fn$3 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$12$2) => _$12$2.f4));
   var exportLine = $m_Lcats_parse_Parser$().aP(this$44, fn$3);
   this.bn1 = $m_Ldev_bosatsu_Parser$().a6w(exportLine);
@@ -208077,7 +208077,7 @@ function $c_Ldev_bosatsu_Package$() {
     return new $c_sci_$colon$colon(_$13$2.p, this$49);
   }));
   this.bMF = $x_17.cJ($m_Lcats_parse_Parser$().aP(this$50, fn$4));
-  this.bn2 = new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().ev("exposes")).ayH($m_Ldev_bosatsu_Parser$().kO).bp(this.bMF);
+  this.bn2 = new $c_Lcats_parse_Parser$Soft($m_Lcats_parse_Parser$().ev("exposes")).ayH($m_Ldev_bosatsu_Parser$().kO).bq(this.bMF);
   var this$53 = $m_Ldev_bosatsu_Padding$().YA(this.bn2.da(this.aoc), this.a2d);
   var fn$5 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$14$2) => _$14$2.f4));
   var this$54 = $m_Lcats_parse_Parser$().aP(this$53, fn$5);
@@ -210473,7 +210473,7 @@ function $c_Ldev_bosatsu_PackageName$() {
   $n_Ldev_bosatsu_PackageName$ = this;
   this.aFN = new $c_Lorg_typelevel_paiges_Document$$anon$1(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((pn$2) => $m_Lorg_typelevel_paiges_Doc$().B(pn$2.ar))), $m_Lorg_typelevel_paiges_Document$());
   var this$5 = $m_Ldev_bosatsu_Parser$().b4N;
-  var this$3 = $m_Lcats_parse_Parser$().bP(47).bp($m_Ldev_bosatsu_Parser$().b4N);
+  var this$3 = $m_Lcats_parse_Parser$().bP(47).bq($m_Ldev_bosatsu_Parser$().b4N);
   var acc = new $c_Lcats_parse_Accumulator0$$anon$10();
   var that = $m_Lcats_parse_Parser$().lE(this$3, acc);
   var this$9 = $m_Lcats_parse_Parser$().bI(this$5, that);
@@ -211249,7 +211249,7 @@ function $p_Ldev_bosatsu_Pattern$__parseRecordStruct__Lcats_parse_Parser0__Lcats
   var that$2 = $m_Lcats_parse_Parser$().bP(123);
   var this$11 = $m_Lcats_parse_Parser$().YP(ev$6, that$2);
   var that$3 = $thiz.K4;
-  var this$13 = $m_Lcats_parse_Parser$().bI(this$11, that$3).bp(items).da($thiz.K4.kx($m_Lcats_parse_Parser$().bP(125)));
+  var this$13 = $m_Lcats_parse_Parser$().bI(this$11, that$3).bq(items).da($thiz.K4.kx($m_Lcats_parse_Parser$().bP(125)));
   var fn$2 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$1) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((args, fn$1) => ((c$2) => $thiz.cZg(c$2, args, fn$1)))(x$1$2$1.f(), x$1$2$1.g()))));
   return $m_Lcats_parse_Parser$().aP(this$13, fn$2);
 }
@@ -211299,7 +211299,7 @@ function $p_Ldev_bosatsu_Pattern$__matchOrNot__Z__Lcats_parse_Parser($thiz, isMa
   var fn$3 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$56$2) => new $c_Ldev_bosatsu_Pattern$ListPart$NamedList(_$56$2)));
   var maybeNamed = $x_1.cJ($m_Lcats_parse_Parser$().aP(this$13, fn$3));
   $m_Lcats_implicits$();
-  var this$17 = new $c_Lcats_SemigroupK$ToSemigroupKOps$$anon$6($m_Lcats_parse_Parser$().bP(42).bp(maybeNamed), $m_Lcats_parse_Parser$().jc);
+  var this$17 = new $c_Lcats_SemigroupK$ToSemigroupKOps$$anon$6($m_Lcats_parse_Parser$().bP(42).bq(maybeNamed), $m_Lcats_parse_Parser$().jc);
   var fn$4 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$57$2) => new $c_Ldev_bosatsu_Pattern$ListPart$Item(_$57$2)));
   var y = $m_Lcats_parse_Parser$().aP(recurse, fn$4);
   var listItem = this$17.J0.kA(this$17.IZ, y);
@@ -211321,7 +211321,7 @@ function $p_Ldev_bosatsu_Pattern$__matchOrNot__Z__Lcats_parse_Parser($thiz, isMa
   })));
   var ev$11 = $m_Ldev_bosatsu_Parser$().fd;
   var this$34 = $m_Lcats_parse_Parser$With1$().gu(ev$11, $m_Lcats_parse_Parser$().ev("as")).da($m_Ldev_bosatsu_Parser$().kO);
-  var this$37 = $m_Lcats_parse_Parser$().qb(this$34).bp($m_Ldev_bosatsu_Identifier$().gP);
+  var this$37 = $m_Lcats_parse_Parser$().qb(this$34).bq($m_Ldev_bosatsu_Identifier$().gP);
   var fn$7 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((n$2) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((n$2$1) => ((pat$2) => new $c_Ldev_bosatsu_Pattern$Named(n$2$1, pat$2)))(n$2))));
   var namedOp = $m_Lcats_parse_Parser$().aP(this$37, fn$7);
   var acc = new $c_Lcats_parse_Accumulator0$$anon$10();
@@ -211344,7 +211344,7 @@ function $p_Ldev_bosatsu_Pattern$__matchOrNot__Z__Lcats_parse_Parser($thiz, isMa
   $m_Ldev_bosatsu_Parser$();
   var unionRest = $m_Ldev_bosatsu_Parser$Combinators$().bBQ(withAs, $thiz.K4, bar, false);
   var ev$14 = new $c_Lcats_parse_Parser$Soft01($thiz.K4).px;
-  var this$45 = $m_Lcats_parse_Parser$Soft01$().gu(ev$14, bar).bp($thiz.K4).bp(unionRest);
+  var this$45 = $m_Lcats_parse_Parser$Soft01$().gu(ev$14, bar).bq($thiz.K4).bq(unionRest);
   var fn$9 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((ne$2) => new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((ne$1) => ((pat$2$1) => {
     var this$44 = ne$1.q;
     return $thiz.a74(pat$2$1, new $c_sci_$colon$colon(ne$1.p, this$44));
@@ -213293,7 +213293,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr$__loop$5__Lcats_kernel_Order__sci_List__sc
       }
       if ((x633 instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
         var x622 = x633.hm;
-        if ($m_sr_BoxesRunTime$().bq(x622, 0)) {
+        if ($m_sr_BoxesRunTime$().br(x622, 0)) {
           return $ct_T2__O__O__(new $c_T2(), $m_s_package$().c7().bb(0), $m_sci_Nil$());
         } else {
           var ints$tailLocal1$tmp2 = ints$tailLocal1.iZ(x622);
@@ -213333,7 +213333,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr$__loop$5__Lcats_kernel_Order__sci_List__sc
               var x0$1 = this$15.i();
               var n = x0$1.f();
               var expr = x0$1.g();
-              var this$19 = new $c_s_Some(($m_sr_BoxesRunTime$().bq(n, 0) ? new $c_T3($m_sci_Nil$(), $m_sci_Nil$(), $m_s_package$().c7().bb(0)) : new $c_T3(new $c_sci_$colon$colon(expr, x634), result$tailLocal1$2, n.iZ(ints$tailLocal1$2))));
+              var this$19 = new $c_s_Some(($m_sr_BoxesRunTime$().br(n, 0) ? new $c_T3($m_sci_Nil$(), $m_sci_Nil$(), $m_s_package$().c7().bb(0)) : new $c_T3(new $c_sci_$colon$colon(expr, x634), result$tailLocal1$2, n.iZ(ints$tailLocal1$2))));
             }
           } else {
             var this$19 = this$14;
@@ -213468,7 +213468,7 @@ function $p_Ldev_bosatsu_RingOpt$Expr$__loop$6__sci_List__s_math_BigInt__sci_Lis
   }
 }
 function $p_Ldev_bosatsu_RingOpt$Expr$__loop$7__Ldev_bosatsu_RingOpt$Expr__s_math_BigInt__Ldev_bosatsu_RingOpt$Expr($thiz, expr$tailLocal1$1, cnt) {
-  if ($m_sr_BoxesRunTime$().bq(cnt, 1)) {
+  if ($m_sr_BoxesRunTime$().br(cnt, 1)) {
     return expr$tailLocal1$1;
   } else {
     var half = $p_Ldev_bosatsu_RingOpt$Expr$__loop$7__Ldev_bosatsu_RingOpt$Expr__s_math_BigInt__Ldev_bosatsu_RingOpt$Expr($thiz, expr$tailLocal1$1, cnt.cuX(1));
@@ -213644,7 +213644,7 @@ $p.M7 = (function(a, b) {
                 continue;
               }
               if (($m_s_None$() === x871)) {
-                if ($m_sr_BoxesRunTime$().bq(x876, $m_s_package$().c7().bb(0))) {
+                if ($m_sr_BoxesRunTime$().br(x876, $m_s_package$().c7().bb(0))) {
                   var alist$tailLocal1$tmp5 = new $c_sci_$colon$colon(x868, x872);
                   s$tailLocal1 = x891;
                   alist$tailLocal1 = alist$tailLocal1$tmp5;
@@ -213657,7 +213657,7 @@ $p.M7 = (function(a, b) {
             var x855 = x869.E;
             var x856 = x869.h;
             if ((x855 instanceof $c_s_Some)) {
-              if ($m_sr_BoxesRunTime$().bq(x855.s, $m_s_package$().c7().bb(0))) {
+              if ($m_sr_BoxesRunTime$().br(x855.s, $m_s_package$().c7().bb(0))) {
                 var alist$tailLocal1$tmp6 = new $c_sci_$colon$colon(x855, x856);
                 s$tailLocal1 = x891;
                 alist$tailLocal1 = alist$tailLocal1$tmp6;
@@ -213808,7 +213808,7 @@ $p.M7 = (function(a, b) {
                   continue;
                 }
                 if (($m_s_None$() === x871$1)) {
-                  if ($m_sr_BoxesRunTime$().bq(x876$1, $m_s_package$().c7().bb(0))) {
+                  if ($m_sr_BoxesRunTime$().br(x876$1, $m_s_package$().c7().bb(0))) {
                     var alist$tailLocal1$tmp5$1 = new $c_sci_$colon$colon(x868$1, x872$1);
                     s$tailLocal1$1 = x891$1;
                     alist$tailLocal1$1 = alist$tailLocal1$tmp5$1;
@@ -213821,7 +213821,7 @@ $p.M7 = (function(a, b) {
               var x855$1 = x869$1.E;
               var x856$1 = x869$1.h;
               if ((x855$1 instanceof $c_s_Some)) {
-                if ($m_sr_BoxesRunTime$().bq(x855$1.s, $m_s_package$().c7().bb(0))) {
+                if ($m_sr_BoxesRunTime$().br(x855$1.s, $m_s_package$().c7().bb(0))) {
                   var alist$tailLocal1$tmp6$1 = new $c_sci_$colon$colon(x855$1, x856$1);
                   s$tailLocal1$1 = x891$1;
                   alist$tailLocal1$1 = alist$tailLocal1$tmp6$1;
@@ -213886,7 +213886,7 @@ $p.cmq = (function(cnt, expr) {
   var expr$tailLocal1 = expr;
   var cnt$tailLocal1 = cnt;
   while (true) {
-    if (($f_Ldev_bosatsu_RingOpt$Expr__isZero__Z(expr$tailLocal1) || $m_sr_BoxesRunTime$().bq(cnt$tailLocal1, 0))) {
+    if (($f_Ldev_bosatsu_RingOpt$Expr__isZero__Z(expr$tailLocal1) || $m_sr_BoxesRunTime$().br(cnt$tailLocal1, 0))) {
       return $m_Ldev_bosatsu_RingOpt$Zero$();
     } else if ($f_s_math_Ordered__$greater__O__Z(cnt$tailLocal1, $m_s_math_BigInt$().bb(0))) {
       return $p_Ldev_bosatsu_RingOpt$Expr$__loop$7__Ldev_bosatsu_RingOpt$Expr__s_math_BigInt__Ldev_bosatsu_RingOpt$Expr(this, expr$tailLocal1, cnt$tailLocal1);
@@ -214385,7 +214385,7 @@ $p.cFZ = (function(left, right) {
   if ((left instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
     var x1021 = left.hm;
     if ((right instanceof $c_Ldev_bosatsu_RingOpt$Integer)) {
-      return $m_sr_BoxesRunTime$().bq(x1021, right.hm);
+      return $m_sr_BoxesRunTime$().br(x1021, right.hm);
     }
   }
   if ((left instanceof $c_Ldev_bosatsu_RingOpt$Symbol)) {
@@ -217361,7 +217361,7 @@ function $c_Ldev_bosatsu_TypeRef$() {
   $n_Ldev_bosatsu_TypeRef$ = this;
   $m_Lorg_typelevel_paiges_Doc$().B(": ");
   new $c_Ldev_bosatsu_TypeRef$$anon$1();
-  this.aI0 = $m_Lcats_parse_Parser$Soft01$().gu(new $c_Lcats_parse_Parser$Soft01($m_Ldev_bosatsu_Parser$().fd).px, $m_Lcats_parse_Parser$().bP(58)).bp($m_Ldev_bosatsu_Parser$().fd).bp($m_Ldev_bosatsu_TypeRef$TypeRefParser$().a2H);
+  this.aI0 = $m_Lcats_parse_Parser$Soft01$().gu(new $c_Lcats_parse_Parser$Soft01($m_Ldev_bosatsu_Parser$().fd).px, $m_Lcats_parse_Parser$().bP(58)).bq($m_Ldev_bosatsu_Parser$().fd).bq($m_Ldev_bosatsu_TypeRef$TypeRefParser$().a2H);
 }
 $p = $c_Ldev_bosatsu_TypeRef$.prototype = new $h_O();
 $p.constructor = $c_Ldev_bosatsu_TypeRef$;
@@ -223119,7 +223119,7 @@ function $p_Ldev_bosatsu_codegen_clang_Code$__boolLiteral__Ldev_bosatsu_codegen_
     var x0 = this$1.i();
     $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
     var x129 = x0.vp;
-    return ($m_sr_BoxesRunTime$().bq(x129, 0) ? new $c_s_Some(false) : ($m_sr_BoxesRunTime$().bq(x129, 1) ? new $c_s_Some(true) : $m_s_None$()));
+    return ($m_sr_BoxesRunTime$().br(x129, 0) ? new $c_s_Some(false) : ($m_sr_BoxesRunTime$().br(x129, 1) ? new $c_s_Some(true) : $m_s_None$()));
   }
 }
 function $p_Ldev_bosatsu_codegen_clang_Code$__isBoolLike__Ldev_bosatsu_codegen_clang_Code$Expression__Z($thiz, expr) {
@@ -223129,7 +223129,7 @@ function $p_Ldev_bosatsu_codegen_clang_Code$__isBoolLike__Ldev_bosatsu_codegen_c
     if ((x141 instanceof $c_Ldev_bosatsu_codegen_clang_Code$IntLiteral)) {
       $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
       var x158 = x141.vp;
-      return ($m_sr_BoxesRunTime$().bq(x158, 0) || $m_sr_BoxesRunTime$().bq(x158, 1));
+      return ($m_sr_BoxesRunTime$().br(x158, 0) || $m_sr_BoxesRunTime$().br(x158, 1));
     }
     if ((x141 instanceof $c_Ldev_bosatsu_codegen_clang_Code$PrefixExpr)) {
       var x154 = x141.OR;
@@ -223164,7 +223164,7 @@ function $p_Ldev_bosatsu_codegen_clang_Code$__simplifyBoolExpr__Ldev_bosatsu_cod
       var x159 = $p_Ldev_bosatsu_codegen_clang_Code$__simplifyBoolExpr__Ldev_bosatsu_codegen_clang_Code$Expression__Ldev_bosatsu_codegen_clang_Code$Expression($thiz, x186);
       if ((x159 instanceof $c_Ldev_bosatsu_codegen_clang_Code$IntLiteral)) {
         $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-        return ($m_sr_BoxesRunTime$().bq(x159.vp, 0) ? $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$().ar0 : $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$().a3b);
+        return ($m_sr_BoxesRunTime$().br(x159.vp, 0) ? $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$().ar0 : $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$().a3b);
       }
       if ((x159 instanceof $c_Ldev_bosatsu_codegen_clang_Code$PrefixExpr)) {
         var x167 = x159.OR;
@@ -223339,13 +223339,13 @@ $p.aZl = (function(l, r) {
   var x112 = l.xf();
   if ((x112 instanceof $c_s_Some)) {
     $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-    return ($m_sr_BoxesRunTime$().bq(x112.s.vp, 0) ? l : r);
+    return ($m_sr_BoxesRunTime$().br(x112.s.vp, 0) ? l : r);
   }
   if (($m_s_None$() === x112)) {
     var x107 = r.xf();
     if ((x107 instanceof $c_s_Some)) {
       $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-      return ($m_sr_BoxesRunTime$().bq(x107.s.vp, 0) ? r : l);
+      return ($m_sr_BoxesRunTime$().br(x107.s.vp, 0) ? r : l);
     }
     if (($m_s_None$() === x107)) {
       return new $c_Ldev_bosatsu_codegen_clang_Code$BinExpr(l, $m_Ldev_bosatsu_codegen_clang_Code$BinOp$And$(), r);
@@ -223358,13 +223358,13 @@ $p.bed = (function(l, r) {
   var x122 = l.xf();
   if ((x122 instanceof $c_s_Some)) {
     $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-    return ($m_sr_BoxesRunTime$().bq(x122.s.vp, 0) ? r : l);
+    return ($m_sr_BoxesRunTime$().br(x122.s.vp, 0) ? r : l);
   }
   if (($m_s_None$() === x122)) {
     var x117 = r.xf();
     if ((x117 instanceof $c_s_Some)) {
       $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-      return ($m_sr_BoxesRunTime$().bq(x117.s.vp, 0) ? l : r);
+      return ($m_sr_BoxesRunTime$().br(x117.s.vp, 0) ? l : r);
     }
     if (($m_s_None$() === x117)) {
       return new $c_Ldev_bosatsu_codegen_clang_Code$BinExpr(l, $m_Ldev_bosatsu_codegen_clang_Code$BinOp$Or$(), r);
@@ -223400,7 +223400,7 @@ $p.by8 = (function(cond, thenExpr, elseExpr) {
     var x216 = cond1.xf();
     if ((x216 instanceof $c_s_Some)) {
       $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-      return ($m_sr_BoxesRunTime$().bq(x216.s.vp, 0) ? else1 : then1);
+      return ($m_sr_BoxesRunTime$().br(x216.s.vp, 0) ? else1 : then1);
     }
     if (($m_s_None$() === x216)) {
       if (($p_Ldev_bosatsu_codegen_clang_Code$__isBoolLike__Ldev_bosatsu_codegen_clang_Code$Expression__Z(this, then1) && $p_Ldev_bosatsu_codegen_clang_Code$__isBoolLike__Ldev_bosatsu_codegen_clang_Code$Expression__Z(this, else1))) {
@@ -223506,7 +223506,7 @@ $p.bA5 = (function(cond, thenCond, elseCond) {
   var x589 = cond.xf();
   if ((x589 instanceof $c_s_Some)) {
     $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-    return ($m_sr_BoxesRunTime$().bq(x589.s.vp, 0) ? elseCond : thenCond);
+    return ($m_sr_BoxesRunTime$().br(x589.s.vp, 0) ? elseCond : thenCond);
   }
   if (($m_s_None$() === x589)) {
     if ((thenCond instanceof $c_Ldev_bosatsu_codegen_clang_Code$Block)) {
@@ -224451,7 +224451,7 @@ $p.bA6 = (function(cond, thenC, elseC, newLocalName, evidence$1) {
       var x325 = cond.xf();
       if ((x325 instanceof $c_s_Some)) {
         $m_Ldev_bosatsu_codegen_clang_Code$IntLiteral$();
-        var $x_1 = ($m_sr_BoxesRunTime$().bq(x325.s.vp, 0) ? elseS : thenS);
+        var $x_1 = ($m_sr_BoxesRunTime$().br(x325.s.vp, 0) ? elseS : thenS);
         break matchResult51;
       }
       if (($m_s_None$() === x325)) {
@@ -225618,7 +225618,7 @@ $p.Fh = (function(expr) {
       var x231 = x167.rr;
       if (($m_Ljava_math_BitLevel$().R4(x231) > 13000)) {
         var hex = ("0x" + $m_Ljava_math_Conversion$().ccq(x231.ayQ(), 16));
-        return $m_Lorg_typelevel_paiges_Doc$().B(((x231.bs < 0) ? ("-" + hex) : hex));
+        return $m_Lorg_typelevel_paiges_Doc$().B(((x231.bp < 0) ? ("-" + hex) : hex));
       } else {
         return $m_Lorg_typelevel_paiges_Doc$().B($m_Ljava_math_Conversion$().tL(x231));
       }
@@ -226536,7 +226536,7 @@ $p.constructor = $c_Ldev_bosatsu_codegen_python_Code$Expression;
 function $h_Ldev_bosatsu_codegen_python_Code$Expression() {
 }
 $h_Ldev_bosatsu_codegen_python_Code$Expression.prototype = $p;
-$p.br = (function(op, x) {
+$p.bs = (function(op, x) {
   return new $c_Ldev_bosatsu_codegen_python_Code$Op(this, op, x).co();
 });
 $p.aAs = (function() {
@@ -227003,7 +227003,7 @@ $p.bA4 = (function(conds, elseV) {
 $p.aXW = (function(c1, c2) {
   if ((c1 instanceof $c_Ldev_bosatsu_codegen_python_Code$Expression)) {
     if ((c2 instanceof $c_Ldev_bosatsu_codegen_python_Code$Expression)) {
-      var a = c1.br($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), c2);
+      var a = c1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$And$(), c2);
       return new $c_Ldev_bosatsu_codegen_python_PythonGen$Env$$anon$1().l8(a);
     } else {
       var a$1 = $m_Ldev_bosatsu_codegen_python_Code$ValueLike$().cir(c1, c2, $m_Ldev_bosatsu_codegen_python_Code$Const$().GG);
@@ -227814,7 +227814,7 @@ function $c_Ldev_bosatsu_edn_Edn$() {
   var acc$1 = new $c_Lcats_parse_Accumulator$$anon$12();
   var this$7 = $m_Lcats_parse_Parser$().tI(this$5, 1, acc$1);
   var token = $m_Lcats_parse_Parser$().ie(this$7);
-  var this$10 = $m_Lcats_parse_Parser$().bP(58).bp(token);
+  var this$10 = $m_Lcats_parse_Parser$().bP(58).bq(token);
   var fn = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$1$2) => new $c_Ldev_bosatsu_edn_Edn$EKeyword(_$1$2)));
   this.bV4 = $m_Lcats_parse_Parser$().aP(this$10, fn);
   var fn$1 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => {
@@ -227845,13 +227845,13 @@ function $c_Ldev_bosatsu_edn_Edn$() {
     var $x_2 = this.bps;
     var acc$2 = new $c_Lcats_parse_Accumulator0$$anon$10();
     var items0 = $x_2.nU($m_Lcats_parse_Parser$().lE(item, acc$2));
-    var this$22 = $m_Lcats_parse_Parser$().bP(40).bp(items0).da($m_Lcats_parse_Parser$().bP(41));
+    var this$22 = $m_Lcats_parse_Parser$().bP(40).bq(items0).da($m_Lcats_parse_Parser$().bP(41));
     var fn$3 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$3$2) => new $c_Ldev_bosatsu_edn_Edn$EList(_$3$2)));
     var list = $m_Lcats_parse_Parser$().aP(this$22, fn$3);
-    var this$24 = $m_Lcats_parse_Parser$().bP(91).bp(items0).da($m_Lcats_parse_Parser$().bP(93));
+    var this$24 = $m_Lcats_parse_Parser$().bP(91).bq(items0).da($m_Lcats_parse_Parser$().bP(93));
     var fn$4 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((_$4$2) => new $c_Ldev_bosatsu_edn_Edn$EVector(_$4$2)));
     var vec = $m_Lcats_parse_Parser$().aP(this$24, fn$4);
-    var mapLike = $m_Lcats_parse_Parser$().bP(123).bp(items0).da($m_Lcats_parse_Parser$().bP(125)).b0P(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((ls$2) => {
+    var mapLike = $m_Lcats_parse_Parser$().bP(123).bq(items0).da($m_Lcats_parse_Parser$().bP(125)).b0P(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((ls$2) => {
       var num = ls$2.F();
       var t = ((num >>> 31) | 0);
       if (((((1 & ((num + t) | 0)) - t) | 0) === 0)) {
@@ -230852,8 +230852,8 @@ function $c_Ldev_bosatsu_library_Version$() {
   var this$13 = $m_Lcats_parse_Parser$().tI(identChar, 1, acc);
   this.b6Q = $m_Lcats_parse_Parser$().ie(this$13);
   var numDot = numericIdentifier.da(this.b6P);
-  var build$1 = $m_Lcats_parse_Parser$().bP(43).bp($m_Ldev_bosatsu_library_Version$Build$().b6S);
-  var prerelease = $m_Lcats_parse_Parser$().bP(45).bp($m_Ldev_bosatsu_library_Version$PreRelease$().b6T);
+  var build$1 = $m_Lcats_parse_Parser$().bP(43).bq($m_Ldev_bosatsu_library_Version$Build$().b6S);
+  var prerelease = $m_Lcats_parse_Parser$().bP(45).bq($m_Ldev_bosatsu_library_Version$PreRelease$().b6T);
   var this$18 = new $c_Lcats_syntax_Tuple3SemigroupalOps(new $c_T3(numDot, numDot, numericIdentifier)).eh($m_Lcats_parse_Parser$().jc, $m_Lcats_parse_Parser$().jc);
   var that$2 = new $c_Lcats_syntax_Tuple2SemigroupalOps($ct_T2__O__O__(new $c_T2(), prerelease.dw(), build$1.dw())).eh($m_Lcats_parse_Parser0$().a8V, $m_Lcats_parse_Parser0$().a8V);
   var this$21 = $m_Lcats_parse_Parser$().bI(this$18, that$2);
@@ -231172,7 +231172,7 @@ function $c_Ldev_bosatsu_library_Version$PreRelease$() {
   var acc = new $c_Lcats_parse_Accumulator$$anon$12();
   var this$3 = $m_Lcats_parse_Parser$().tI(this$1, 1, acc);
   var digits = $m_Lcats_parse_Parser$().ie(this$3);
-  var this$5 = $m_Ldev_bosatsu_library_Version$().b6R.bp($m_Ldev_bosatsu_library_Version$().b6Q.dw()).cJ(new $c_Lcats_parse_Parser$Soft(digits).bp($m_Ldev_bosatsu_library_Version$().b6R).bp($m_Ldev_bosatsu_library_Version$().b6Q.dw()));
+  var this$5 = $m_Ldev_bosatsu_library_Version$().b6R.bq($m_Ldev_bosatsu_library_Version$().b6Q.dw()).cJ(new $c_Lcats_parse_Parser$Soft(digits).bq($m_Ldev_bosatsu_library_Version$().b6R).bq($m_Ldev_bosatsu_library_Version$().b6Q.dw()));
   var alphaNumIdent = $m_Lcats_parse_Parser$().ie(this$5);
   var preReleaseIdentifier = alphaNumIdent.cJ($m_Lcats_parse_Numbers$().b3d);
   var sep = $m_Ldev_bosatsu_library_Version$().b6P;
@@ -240467,7 +240467,7 @@ $p.azX = (function(f) {
   return (f.hJ.b() ? ($f_s_math_Ordered__$greater$eq__O__Z(f.mA, $m_s_math_BigInt$().bb(0)) ? this.aex : this.a3V) : new $c_Ldev_bosatsu_smt_IntDecide$Nnf$Atom(new $c_Ldev_bosatsu_smt_Omega$Constraint$Geq(f)));
 });
 $p.bea = (function(f) {
-  return (f.hJ.b() ? ($m_sr_BoxesRunTime$().bq(f.mA, 0) ? this.aex : this.a3V) : new $c_Ldev_bosatsu_smt_IntDecide$Nnf$Atom(new $c_Ldev_bosatsu_smt_Omega$Constraint$Eq(f)));
+  return (f.hJ.b() ? ($m_sr_BoxesRunTime$().br(f.mA, 0) ? this.aex : this.a3V) : new $c_Ldev_bosatsu_smt_IntDecide$Nnf$Atom(new $c_Ldev_bosatsu_smt_Omega$Constraint$Eq(f)));
 });
 $p.aH = (function(x) {
   return x.aK();
@@ -240998,7 +240998,7 @@ function $p_Ldev_bosatsu_smt_SmtExpr$__asNegatedTerm__Ldev_bosatsu_smt_SmtExpr__
         if ((x173 instanceof $c_sci_$colon$colon)) {
           var x176 = x173.h;
           var term = x173.E;
-          if (($m_sci_Nil$().a(x176) && $m_sr_BoxesRunTime$().bq(x179, $m_s_package$().c7().bb((-1))))) {
+          if (($m_sci_Nil$().a(x176) && $m_sr_BoxesRunTime$().br(x179, $m_s_package$().c7().bb((-1))))) {
             return new $c_s_Some(term);
           }
         }
@@ -241008,7 +241008,7 @@ function $p_Ldev_bosatsu_smt_SmtExpr$__asNegatedTerm__Ldev_bosatsu_smt_SmtExpr__
         var x167 = x173.h;
         if ((x166 instanceof $c_Ldev_bosatsu_smt_SmtExpr$IntConst)) {
           var x170 = x166.pS;
-          if (($m_sci_Nil$().a(x167) && $m_sr_BoxesRunTime$().bq(x170, $m_s_package$().c7().bb((-1))))) {
+          if (($m_sci_Nil$().a(x167) && $m_sr_BoxesRunTime$().br(x170, $m_s_package$().c7().bb((-1))))) {
             return new $c_s_Some(x172);
           }
         }
@@ -241394,7 +241394,7 @@ $p.czG = (function(num, den) {
   var f$1 = ((n$2, d$2) => new $c_Ldev_bosatsu_smt_SmtExpr$Div($p_Ldev_bosatsu_smt_SmtExpr$__negate__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_SmtExpr(this, n$2), d$2));
   if ((den instanceof $c_Ldev_bosatsu_smt_SmtExpr$IntConst)) {
     var x100 = den.pS;
-    if ($m_sr_BoxesRunTime$().bq(x100, 0)) {
+    if ($m_sr_BoxesRunTime$().br(x100, 0)) {
       return byZero;
     }
     if ($f_s_math_Ordered__$greater__O__Z(x100, $m_s_math_BigInt$().bb(0))) {
@@ -241414,7 +241414,7 @@ $p.czH = (function(num, den) {
   var f$1 = ((n$2, d$2) => $p_Ldev_bosatsu_smt_SmtExpr$__negate__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_SmtExpr(this, new $c_Ldev_bosatsu_smt_SmtExpr$Mod($p_Ldev_bosatsu_smt_SmtExpr$__negate__Ldev_bosatsu_smt_SmtExpr__Ldev_bosatsu_smt_SmtExpr(this, n$2), d$2)));
   if ((den instanceof $c_Ldev_bosatsu_smt_SmtExpr$IntConst)) {
     var x100 = den.pS;
-    if ($m_sr_BoxesRunTime$().bq(x100, 0)) {
+    if ($m_sr_BoxesRunTime$().br(x100, 0)) {
       return num;
     }
     if ($f_s_math_Ordered__$greater__O__Z(x100, $m_s_math_BigInt$().bb(0))) {
@@ -241594,7 +241594,7 @@ $p.cXv = (function(goal, facts0) {
       matchResult96: {
         var $x_1;
         if ((x453 instanceof $c_Ldev_bosatsu_smt_SmtExpr$IntConst)) {
-          if ($m_sr_BoxesRunTime$().bq(x453.pS, $m_s_package$().c7().bb(0))) {
+          if ($m_sr_BoxesRunTime$().br(x453.pS, $m_s_package$().c7().bb(0))) {
             var this$9 = $p_Ldev_bosatsu_smt_SmtExpr$__asSubByTerm__Ldev_bosatsu_smt_SmtExpr__s_Option(this, x452);
             if ((!this$9.b())) {
               var x0$3 = this$9.i();
@@ -243134,7 +243134,7 @@ function $c_Ldev_bosatsu_tool_MainIdentifier$() {
   $n_Ldev_bosatsu_tool_MainIdentifier$ = this;
   $m_Ldev_bosatsu_Parser$();
   var this$1 = $m_Ldev_bosatsu_PackageName$().xX;
-  var that = $m_Lcats_parse_Parser$().ev("::").bp($m_Ldev_bosatsu_Identifier$().gP).dw();
+  var that = $m_Lcats_parse_Parser$().ev("::").bq($m_Ldev_bosatsu_Identifier$().gP).dw();
   this.c0i = new $c_Ldev_bosatsu_Parser$$anon$1("valueIdent", $m_Lcats_parse_Parser$().bI(this$1, that), "Must be a package name with an optional :: value, e.g. Foo/Bar or Foo/Bar::baz.", "package or package::name");
 }
 $p = $c_Ldev_bosatsu_tool_MainIdentifier$.prototype = new $h_O();
@@ -247035,7 +247035,7 @@ function $h_Lio_circe_numbers_SigAndExp() {
 }
 $h_Lio_circe_numbers_SigAndExp.prototype = $p;
 $p.Mr = (function() {
-  return (this.We.bs < 1);
+  return (this.We.bp < 1);
 });
 $p.d42 = (function(maxDigits) {
   if ((!this.Mr())) {
@@ -247062,7 +247062,7 @@ $p.ajp = (function() {
       var $x_1 = i.m6();
       var asLong_$_lo = $x_1.l;
       var asLong_$_hi = $x_1.h;
-      return ($m_sr_BoxesRunTime$().bq($m_Ljava_math_BigInteger$().ck(asLong_$_lo, asLong_$_hi), i) ? new $c_s_Some($bL(asLong_$_lo, asLong_$_hi)) : $m_s_None$());
+      return ($m_sr_BoxesRunTime$().br($m_Ljava_math_BigInteger$().ck(asLong_$_lo, asLong_$_hi), i) ? new $c_s_Some($bL(asLong_$_lo, asLong_$_hi)) : $m_s_None$());
     }
     if (($m_s_None$() === x1)) {
       return $m_s_None$();
@@ -247071,13 +247071,13 @@ $p.ajp = (function() {
   }
 });
 $p.a = (function(that) {
-  return ((that instanceof $c_Lio_circe_numbers_SigAndExp) && ($m_sr_BoxesRunTime$().bq(this.a4p, that.a4p) && $m_sr_BoxesRunTime$().bq(this.We, that.We)));
+  return ((that instanceof $c_Lio_circe_numbers_SigAndExp) && ($m_sr_BoxesRunTime$().br(this.a4p, that.a4p) && $m_sr_BoxesRunTime$().br(this.We, that.We)));
 });
 $p.o = (function() {
   return ((this.We.o() + this.a4p.o()) | 0);
 });
 $p.j = (function() {
-  return ($m_sr_BoxesRunTime$().bq(this.We, $m_Ljava_math_BigInteger$().gU) ? $m_Ljava_math_Conversion$().tL(this.a4p) : ((this.a4p + "e") + this.We.AR()));
+  return ($m_sr_BoxesRunTime$().br(this.We, $m_Ljava_math_BigInteger$().gU) ? $m_Ljava_math_Conversion$().tL(this.a4p) : ((this.a4p + "e") + this.We.AR()));
 });
 function $isArrayOf_Lio_circe_numbers_SigAndExp(obj, depth) {
   return (!(!(((obj && obj.$classData) && (obj.$classData.D === depth)) && obj.$classData.B.n.MN)));
@@ -272539,14 +272539,14 @@ $p.d2x = (function(h) {
     $m_sci_List$();
     var mtSplits = $m_sci_Nil$().G(this$37);
     var e = $m_sci_Set$EmptySet$();
-    var biSrcs = ((((!$m_sr_BoxesRunTime$().bq(this.zG, 0)) && (!$m_sr_BoxesRunTime$().bq(this.zG, (-1)))) && (!$m_sr_BoxesRunTime$().bq(this.zG, 1))) ? new $c_sci_Set$Set1(this.zG) : e);
+    var biSrcs = ((((!$m_sr_BoxesRunTime$().br(this.zG, 0)) && (!$m_sr_BoxesRunTime$().br(this.zG, (-1)))) && (!$m_sr_BoxesRunTime$().br(this.zG, 1))) ? new $c_sci_Set$Set1(this.zG) : e);
     var this$42 = $ct_Lcats_collections_HashMap$Iterator__Lcats_collections_HashMap$Node__(new $c_Lcats_collections_HashMap$Iterator(), this.wn.nD.mk);
     var result$1 = biSrcs;
     while (this$42.w()) {
       var x0$7 = result$1;
       var x1$3 = this$42.es();
       var bi = x1$3.g();
-      result$1 = (($m_sr_BoxesRunTime$().bq(bi, 1) || $m_sr_BoxesRunTime$().bq(bi, (-1))) ? x0$7 : x0$7.aN(bi).aN(bi.eB()));
+      result$1 = (($m_sr_BoxesRunTime$().br(bi, 1) || $m_sr_BoxesRunTime$().br(bi, (-1))) ? x0$7 : x0$7.aN(bi).aN(bi.eB()));
     }
     var allBis = result$1;
     var this$60 = new $c_sc_Iterator$$anon$10(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$6) => {
@@ -272556,7 +272556,7 @@ $p.d2x = (function(h) {
         var \u03b461$;
         var \u03b461$ = v.bco(bi$3);
         var d = \u03b461$.f();
-        return ($m_sr_BoxesRunTime$().bq(\u03b461$.g(), 0) ? new $c_sci_$colon$colon($ct_T2__O__O__(new $c_T2(), k$3, d), $m_sci_Nil$()) : $m_sci_Nil$());
+        return ($m_sr_BoxesRunTime$().br(\u03b461$.g(), 0) ? new $c_sci_$colon$colon($ct_T2__O__O__(new $c_T2(), k$3, d), $m_sci_Nil$()) : $m_sci_Nil$());
       }))(x$1$2$6)), $ct_Lcats_collections_HashMap$Iterator__Lcats_collections_HashMap$Node__(new $c_Lcats_collections_HashMap$Iterator(), this.wn.nD.mk));
       var z$1 = $m_Ldev_bosatsu_RingOpt$MultiSet$().be4($m_Ldev_bosatsu_RingOpt$().by0($m_Ldev_bosatsu_RingOpt$MultTerm$().b06(h)), $m_s_math_Numeric$BigIntIsIntegral$());
       var result$2 = z$1;
@@ -272571,7 +272571,7 @@ $p.d2x = (function(h) {
       if (divTerms.nD.b()) {
         return $m_sci_Nil$();
       } else {
-        var modTerms = this.wn.cgn(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((bi$4) => ((x$1$2$8) => (!$m_sr_BoxesRunTime$().bq(x$1$2$8.g().ahL(bi$4), 0))))(x$1$2$6)));
+        var modTerms = this.wn.cgn(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((bi$4) => ((x$1$2$8) => (!$m_sr_BoxesRunTime$().br(x$1$2$8.g().ahL(bi$4), 0))))(x$1$2$6)));
         var _1$2 = $m_s_package$().c7().bb(0);
         var _2 = this.zG;
         return new $c_sci_$colon$colon(new $c_T3(new $c_s_util_Left(x$1$2$6), new $c_Ldev_bosatsu_RingOpt$SumProd(_1$2, divTerms, this.qF), new $c_Ldev_bosatsu_RingOpt$SumProd(_2, modTerms, this.qF)), $m_sci_Nil$());
@@ -272912,7 +272912,7 @@ function $c_Ldev_bosatsu_RingOpt$Weights(mult, add, neg) {
   var \u03b452$;
   var \u03b452$ = $m_s_package$().c7().bb(mult).bco($m_s_package$().c7().bb(add));
   var d = \u03b452$.f();
-  this.bPZ = ($m_sr_BoxesRunTime$().bq(\u03b452$.g(), 0) ? d.io($m_s_math_BigInt$().bb(1)) : d.io($m_s_math_BigInt$().bb(2)));
+  this.bPZ = ($m_sr_BoxesRunTime$().br(\u03b452$.g(), 0) ? d.io($m_s_math_BigInt$().bb(1)) : d.io($m_s_math_BigInt$().bb(2)));
 }
 $p = $c_Ldev_bosatsu_RingOpt$Weights.prototype = new $h_O();
 $p.constructor = $c_Ldev_bosatsu_RingOpt$Weights;
@@ -273013,7 +273013,7 @@ $p.uO = (function(e) {
   return $bL(lo$4, hi$10);
 });
 $p.cRo = (function(expr, const$1) {
-  if ((!(($m_sr_BoxesRunTime$().bq(const$1, 0) || $m_sr_BoxesRunTime$().bq(const$1, 1)) || $m_sr_BoxesRunTime$().bq(const$1, (-1))))) {
+  if ((!(($m_sr_BoxesRunTime$().br(const$1, 0) || $m_sr_BoxesRunTime$().br(const$1, 1)) || $m_sr_BoxesRunTime$().br(const$1, (-1))))) {
     if ($f_s_math_Ordered__$less$eq__O__Z(this.bPZ, const$1.M1())) {
       return true;
     } else {
@@ -273034,7 +273034,7 @@ $p.bdt = (function(expr, const$1, evidence$1) {
   if (this$1.b()) {
     if (this.cRo(expr, const$1)) {
       if ($f_s_math_Ordered__$less__O__Z(const$1, $m_s_math_BigInt$().bb(0))) {
-        if (($m_sr_BoxesRunTime$().bq(const$1, (-1)) && (this.acu <= this.act))) {
+        if (($m_sr_BoxesRunTime$().br(const$1, (-1)) && (this.acu <= this.act))) {
           var $x_1 = $f_Ldev_bosatsu_RingOpt$Expr__normalizeNeg__Ldev_bosatsu_RingOpt$Expr(expr);
         } else {
           matchResult177: {
@@ -280339,7 +280339,7 @@ function $p_Ldev_bosatsu_ValueToJson__loop$3__scm_Map__Ldev_bosatsu_rankn_Type__
                 var x495 = $m_Ldev_bosatsu_Json$JBigInteger$().a73(x494);
                 if ((!x495.b())) {
                   var x496 = x495.i();
-                  if (((x496.bs >= 0) && (x496.bO($m_Ljava_math_BigInteger$().ck(255, 0)) <= 0))) {
+                  if (((x496.bp >= 0) && (x496.bO($m_Ljava_math_BigInteger$().ck(255, 0)) <= 0))) {
                     data$1.e[idx] = (((255 & x496.cN()) << 24) >> 24);
                     idx = ((1 + idx) | 0);
                     continue;
@@ -280489,7 +280489,10 @@ function $p_Ldev_bosatsu_ValueToJson__loop$3__scm_Map__Ldev_bosatsu_rankn_Type__
         return new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$24) => {
           var x589 = $m_Ldev_bosatsu_Json$JBigInteger$().a73(x$1$2$24);
           if ((!x589.b())) {
-            return new $c_s_util_Right(new $c_Ldev_bosatsu_Value$ExternalValue(x589.i()));
+            var x590 = x589.i();
+            if ((x590.bp >= 0)) {
+              return new $c_s_util_Right(new $c_Ldev_bosatsu_Value$ExternalValue(x590));
+            }
           }
           return new $c_s_util_Left(new $c_Ldev_bosatsu_JsonEncodingError$IllTypedJson(revPath.ah(), tpe, x$1$2$24));
         }));
@@ -293005,7 +293008,7 @@ $p.d5B = (function() {
   return new $c_Ldev_bosatsu_smt_LinearBounds$Interval($m_Ldev_bosatsu_smt_LinearBounds$().cfl(this.sY), $m_Ldev_bosatsu_smt_LinearBounds$().cfl(this.rw));
 });
 $p.cv5 = (function(k) {
-  return (this.b() ? $m_Ldev_bosatsu_smt_LinearBounds$Interval$().aOD : ($m_sr_BoxesRunTime$().bq(k, 0) ? $m_Ldev_bosatsu_smt_LinearBounds$Interval$().b1b($m_s_package$().c7().bb(0)) : ($f_s_math_Ordered__$greater__O__Z(k, $m_s_math_BigInt$().bb(0)) ? ($m_Ldev_bosatsu_smt_LinearBounds$Interval$(), new $c_Ldev_bosatsu_smt_LinearBounds$Interval($m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.rw, k), $m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.sY, k))) : ($m_Ldev_bosatsu_smt_LinearBounds$Interval$(), new $c_Ldev_bosatsu_smt_LinearBounds$Interval($m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.sY, k), $m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.rw, k))))));
+  return (this.b() ? $m_Ldev_bosatsu_smt_LinearBounds$Interval$().aOD : ($m_sr_BoxesRunTime$().br(k, 0) ? $m_Ldev_bosatsu_smt_LinearBounds$Interval$().b1b($m_s_package$().c7().bb(0)) : ($f_s_math_Ordered__$greater__O__Z(k, $m_s_math_BigInt$().bb(0)) ? ($m_Ldev_bosatsu_smt_LinearBounds$Interval$(), new $c_Ldev_bosatsu_smt_LinearBounds$Interval($m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.rw, k), $m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.sY, k))) : ($m_Ldev_bosatsu_smt_LinearBounds$Interval$(), new $c_Ldev_bosatsu_smt_LinearBounds$Interval($m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.sY, k), $m_Ldev_bosatsu_smt_LinearBounds$().bdS(this.rw, k))))));
 });
 $p.cOo = (function(that) {
   if (this.b()) {
@@ -293157,7 +293160,7 @@ $p.aXN = (function(that) {
     var v = x$2$2.f();
     var c = x$2$2.g();
     var c1 = x$1$2.bC(v, new $c_sr_AbstractFunction0_$$Lambda$07eded5776954a9c145e92c329afd52873ad179c((() => $m_s_package$().c7().bb(0)))).io(c);
-    return ($m_sr_BoxesRunTime$().bq(c1, 0) ? x$1$2.f3(v) : x$1$2.bl(v, c1));
+    return ($m_sr_BoxesRunTime$().br(c1, 0) ? x$1$2.f3(v) : x$1$2.bl(v, c1));
   });
   if ($is_sc_IndexedSeq(this$3)) {
     var end = this$3.F();
@@ -293190,7 +293193,7 @@ $p.aXN = (function(that) {
   return new $c_Ldev_bosatsu_smt_LinearBounds$Lin($x_2, $x_1);
 });
 $p.ayI = (function(k) {
-  return ($m_sr_BoxesRunTime$().bq(k, 0) ? $m_Ldev_bosatsu_smt_LinearBounds$Lin$().aOE : new $c_Ldev_bosatsu_smt_LinearBounds$Lin(this.A4.iZ(k), this.Cd.uW(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => $ct_T2__O__O__(new $c_T2(), x$1$2.f(), x$1$2.g().iZ(k)))))));
+  return ($m_sr_BoxesRunTime$().br(k, 0) ? $m_Ldev_bosatsu_smt_LinearBounds$Lin$().aOE : new $c_Ldev_bosatsu_smt_LinearBounds$Lin(this.A4.iZ(k), this.Cd.uW(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2) => $ct_T2__O__O__(new $c_T2(), x$1$2.f(), x$1$2.g().iZ(k)))))));
 });
 $p.b21 = (function() {
   return this.ayI($m_s_package$().c7().bb((-1)));
@@ -293367,7 +293370,7 @@ $p.Ay = (function(that) {
       throw new $c_s_MatchError(x100);
     }
     var c1 = $x_1.io(c);
-    return ($m_sr_BoxesRunTime$().bq(c1, 0) ? x$1$2.b1n(v) : x$1$2.IN(v, c1));
+    return ($m_sr_BoxesRunTime$().br(c1, 0) ? x$1$2.b1n(v) : x$1$2.IN(v, c1));
   });
   if ($is_sc_IndexedSeq(this$4)) {
     var end = this$4.F();
@@ -293400,7 +293403,7 @@ $p.Ay = (function(that) {
   return new $c_Ldev_bosatsu_smt_Omega$Form($x_3, $x_2);
 });
 $p.ow = (function(k) {
-  return ($m_sr_BoxesRunTime$().bq(k, 0) ? $m_Ldev_bosatsu_smt_Omega$Form$().bqL : new $c_Ldev_bosatsu_smt_Omega$Form(this.mA.iZ(k), this.hJ.ajy(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$1$3, c$3) => c$3.iZ(k))))));
+  return ($m_sr_BoxesRunTime$().br(k, 0) ? $m_Ldev_bosatsu_smt_Omega$Form$().bqL : new $c_Ldev_bosatsu_smt_Omega$Form(this.mA.iZ(k), this.hJ.ajy(new $c_sr_AbstractFunction2_$$Lambda$b4228bd32034ae3b2f0c5fc896319aa4b79b55f8(((_$1$3, c$3) => c$3.iZ(k))))));
 });
 $p.b1a = (function(k) {
   return new $c_Ldev_bosatsu_smt_Omega$Form(this.mA.io(k), this.hJ);
@@ -301242,11 +301245,11 @@ function $p_Ljava_math_BigDecimal__inplaceRound__Ljava_math_MathContext__V($thiz
       var hi$2 = (discardedPrecision >> 31);
       var lo = ((value - discardedPrecision) | 0);
       var hi$3 = ((((hi$1 - hi$2) | 0) - (((lo >>> 0) > (value >>> 0)) | 0)) | 0);
-      if ((integerAndFraction.e[1].bs !== 0)) {
+      if ((integerAndFraction.e[1].bp !== 0)) {
         var absBi = integerAndFraction.e[1].ayQ();
         var compRem = absBi.d1D().bO(sizeOfFraction);
         var parityBit = (integerAndFraction.e[0].a6T(0) | 0);
-        var frac = Math.imul(integerAndFraction.e[1].bs, ((5 + compRem) | 0));
+        var frac = Math.imul(integerAndFraction.e[1].bp, ((5 + compRem) | 0));
         var carry = $m_Ljava_math_BigDecimal$().ciZ(parityBit, frac, mc.afE);
         if ((carry !== 0)) {
           var $x_2 = $m_Ljava_math_BigInteger$();
@@ -301605,7 +301608,7 @@ $p.aB9 = (function() {
       return (((x$1_$_hi === 0) ? (x$1_$_lo !== 0) : (x$1_$_hi > 0)) | 0);
     }
   } else {
-    return this.pp().bs;
+    return this.pp().bp;
   }
 });
 $p.aAV = (function() {
@@ -301619,7 +301622,7 @@ $p.aAV = (function() {
       var $x_3 = this.pp();
       var $x_2 = $m_Ljava_math_Multiplication$();
       var hi = (decimalDigits >> 31);
-      if (($x_3.aih($x_2.YD(decimalDigits, hi)).bs !== 0)) {
+      if (($x_3.aih($x_2.YD(decimalDigits, hi)).bp !== 0)) {
         var $x_1 = ((1 + decimalDigits) | 0);
       } else {
         var $x_1 = decimalDigits;
@@ -301663,7 +301666,7 @@ $p.bDm = (function() {
     while (true) {
       if ((!strippedBI.a6T(0))) {
         var qr = strippedBI.cfw($m_Ljava_math_Multiplication$().a4x.e[i]);
-        if ((qr.bsH.bs === 0)) {
+        if ((qr.bsH.bp === 0)) {
           var temp$i = ((i < lastPow) ? ((1 + i) | 0) : i);
           var temp$strippedBI = qr.bsG;
           var x_$_lo = scale_$_lo;
@@ -301808,7 +301811,7 @@ $p.j = (function() {
     if ((this.ei === 0)) {
       return intString;
     } else {
-      var begin = ((this.pp().bs < 0) ? 2 : 1);
+      var begin = ((this.pp().bp < 0) ? 2 : 1);
       var end = intString.length;
       var value = this.ei;
       var hi = (value >> 31);
@@ -301888,7 +301891,7 @@ $p.bDF = (function() {
     var value$1 = this.ei;
     var hi$2 = (value$1 >> 31);
     var integerAndFraction = $x_4.aZb($x_3.YD(value$1, hi$2));
-    if ((integerAndFraction.e[1].bs !== 0)) {
+    if ((integerAndFraction.e[1].bp !== 0)) {
       throw new $c_jl_ArithmeticException("Rounding necessary");
     }
     return integerAndFraction.e[0];
@@ -301998,7 +302001,7 @@ function $p_Ljava_math_BigInteger__setFromString__T__I__V($thiz, s, radix) {
     substrStart = substrEnd;
     substrEnd = ((substrStart + charsPerInt) | 0);
   }
-  $thiz.bs = _sign;
+  $thiz.bp = _sign;
   $thiz.bn = digitIndex;
   $thiz.aX = _digits;
   $thiz.oB();
@@ -302025,7 +302028,7 @@ function $ct_Ljava_math_BigInteger__T__($thiz, s) {
 }
 function $ct_Ljava_math_BigInteger__I__I__($thiz, sign, value) {
   $ct_Ljava_math_BigInteger__($thiz);
-  $thiz.bs = sign;
+  $thiz.bp = sign;
   $thiz.bn = 1;
   $thiz.aX = new $ac_I(new Int32Array([value]));
   return $thiz;
@@ -302033,11 +302036,11 @@ function $ct_Ljava_math_BigInteger__I__I__($thiz, sign, value) {
 function $ct_Ljava_math_BigInteger__I__AI__($thiz, signum, digits) {
   $ct_Ljava_math_BigInteger__($thiz);
   if ((digits.e.length === 0)) {
-    $thiz.bs = 0;
+    $thiz.bp = 0;
     $thiz.bn = 1;
     $thiz.aX = new $ac_I(new Int32Array([0]));
   } else {
-    $thiz.bs = signum;
+    $thiz.bp = signum;
     $thiz.bn = digits.e.length;
     $thiz.aX = digits;
     $thiz.oB();
@@ -302046,14 +302049,14 @@ function $ct_Ljava_math_BigInteger__I__AI__($thiz, signum, digits) {
 }
 function $ct_Ljava_math_BigInteger__I__I__AI__($thiz, sign, numberLength, digits) {
   $ct_Ljava_math_BigInteger__($thiz);
-  $thiz.bs = sign;
+  $thiz.bp = sign;
   $thiz.bn = numberLength;
   $thiz.aX = digits;
   return $thiz;
 }
 function $ct_Ljava_math_BigInteger__I__J__($thiz, sign, lVal_$_lo, lVal_$_hi) {
   $ct_Ljava_math_BigInteger__($thiz);
-  $thiz.bs = sign;
+  $thiz.bp = sign;
   if ((lVal_$_hi === 0)) {
     $thiz.bn = 1;
     $thiz.aX = new $ac_I(new Int32Array([lVal_$_lo]));
@@ -302067,7 +302070,7 @@ function $ct_Ljava_math_BigInteger__I__J__($thiz, sign, lVal_$_lo, lVal_$_hi) {
 function $c_Ljava_math_BigInteger() {
   this.aX = null;
   this.bn = 0;
-  this.bs = 0;
+  this.bp = 0;
   this.avB = 0;
   this.a4v = 0;
 }
@@ -302078,20 +302081,20 @@ function $h_Ljava_math_BigInteger() {
 }
 $h_Ljava_math_BigInteger.prototype = $p;
 $p.ayQ = (function() {
-  return ((this.bs < 0) ? $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), 1, this.bn, this.aX) : this);
+  return ((this.bp < 0) ? $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), 1, this.bn, this.aX) : this);
 });
 $p.bO = (function(bi) {
-  return ((this.bs > bi.bs) ? 1 : ((this.bs < bi.bs) ? (-1) : ((this.bn > bi.bn) ? this.bs : ((this.bn < bi.bn) ? ((-bi.bs) | 0) : Math.imul(this.bs, $m_Ljava_math_Elementary$().azh(this.aX, bi.aX, this.bn))))));
+  return ((this.bp > bi.bp) ? 1 : ((this.bp < bi.bp) ? (-1) : ((this.bn > bi.bn) ? this.bp : ((this.bn < bi.bn) ? ((-bi.bp) | 0) : Math.imul(this.bp, $m_Ljava_math_Elementary$().azh(this.aX, bi.aX, this.bn))))));
 });
 $p.aih = (function(divisor) {
-  if ((divisor.bs === 0)) {
+  if ((divisor.bp === 0)) {
     throw new $c_jl_ArithmeticException("BigInteger divide by zero");
   }
-  var divisorSign = divisor.bs;
+  var divisorSign = divisor.bp;
   if (divisor.cNF()) {
-    return ((divisor.bs > 0) ? this : this.AR());
+    return ((divisor.bp > 0) ? this : this.AR());
   } else {
-    var thisSign = this.bs;
+    var thisSign = this.bp;
     var thisLen = this.bn;
     var divisorLen = divisor.bn;
     if ((((thisLen + divisorLen) | 0) === 2)) {
@@ -302134,7 +302137,7 @@ $p.aZb = (function(divisor) {
   return this.cfw(divisor).d3Y();
 });
 $p.cfw = (function(divisor) {
-  var divisorSign = divisor.bs;
+  var divisorSign = divisor.bp;
   if ((divisorSign === 0)) {
     throw new $c_jl_ArithmeticException("BigInteger divide by zero");
   }
@@ -302148,7 +302151,7 @@ $p.cfw = (function(divisor) {
     if ((((thisLen !== divisorLen) ? ((thisLen > divisorLen) ? 1 : (-1)) : $m_Ljava_math_Elementary$().azh(thisDigits, divisorDigits, thisLen)) < 0)) {
       return new $c_Ljava_math_BigInteger$QuotAndRem($m_Ljava_math_BigInteger$().gU, this);
     } else {
-      var thisSign = this.bs;
+      var thisSign = this.bp;
       var quotientLength = ((1 + ((thisLen - divisorLen) | 0)) | 0);
       var quotientSign = ((thisSign === divisorSign) ? 1 : (-1));
       var quotientDigits = new $ac_I(quotientLength);
@@ -302162,14 +302165,14 @@ $p.cfw = (function(divisor) {
   }
 });
 $p.a = (function(x) {
-  return ((x instanceof $c_Ljava_math_BigInteger) && (((this.bs === x.bs) && (this.bn === x.bn)) && this.cFN(x.aX)));
+  return ((x instanceof $c_Ljava_math_BigInteger) && (((this.bp === x.bp) && (this.bn === x.bn)) && this.cFN(x.aX)));
 });
 $p.chD = (function(bi) {
   var val1 = this.ayQ();
   var val2 = bi.ayQ();
-  if ((val1.bs === 0)) {
+  if ((val1.bp === 0)) {
     return val2;
-  } else if ((val2.bs === 0)) {
+  } else if ((val2.bp === 0)) {
     return val1;
   } else if ((((val1.bn === 1) && (val1.aX.e[0] > 0)) && ((val2.bn === 1) && (val2.aX.e[0] > 0)))) {
     var $x_1 = $m_Ljava_math_BigInteger$();
@@ -302181,7 +302184,7 @@ $p.chD = (function(bi) {
   }
 });
 $p.aA1 = (function() {
-  if ((this.bs === 0)) {
+  if ((this.bp === 0)) {
     return (-1);
   } else {
     var i = this.nZ();
@@ -302200,12 +302203,12 @@ $p.o = (function() {
       this.a4v = ((Math.imul(33, this.a4v) + this.aX.e[value]) | 0);
       i = ((1 + i) | 0);
     }
-    this.a4v = Math.imul(this.a4v, this.bs);
+    this.a4v = Math.imul(this.a4v, this.bp);
     return this.a4v;
   }
 });
 $p.cN = (function() {
-  return Math.imul(this.bs, this.aX.e[0]);
+  return Math.imul(this.bp, this.aX.e[0]);
 });
 $p.b0d = (function() {
   if (((this.bn <= 1) && ($m_Ljava_math_BitLevel$().R4(this) < 32))) {
@@ -302225,7 +302228,7 @@ $p.m6 = (function() {
     var value$3_$_lo = value$2;
     var value$3_$_hi = 0;
   }
-  var value$4 = this.bs;
+  var value$4 = this.bp;
   var hi$3 = (value$4 >> 31);
   var a0 = (65535 & value$4);
   var a1 = ((value$4 >>> 16) | 0);
@@ -302250,17 +302253,17 @@ $p.cQF = (function(bi) {
   return ((this.bO(bi) === 1) ? this : bi);
 });
 $p.bg0 = (function(m) {
-  if ((m.bs <= 0)) {
+  if ((m.bp <= 0)) {
     throw new $c_jl_ArithmeticException("BigInteger: modulus not positive");
   }
   var rem = this.b1m(m);
-  return ((rem.bs < 0) ? $m_Ljava_math_Elementary$().to(rem, m) : rem);
+  return ((rem.bp < 0) ? $m_Ljava_math_Elementary$().to(rem, m) : rem);
 });
 $p.r3 = (function(bi) {
-  return (((bi.bs === 0) || (this.bs === 0)) ? $m_Ljava_math_BigInteger$().gU : $m_Ljava_math_Multiplication$().bfw(this, bi));
+  return (((bi.bp === 0) || (this.bp === 0)) ? $m_Ljava_math_BigInteger$().gU : $m_Ljava_math_Multiplication$().bfw(this, bi));
 });
 $p.AR = (function() {
-  return ((this.bs === 0) ? this : $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), ((-this.bs) | 0), this.bn, this.aX));
+  return ((this.bp === 0) ? this : $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), ((-this.bp) | 0), this.bn, this.aX));
 });
 $p.YC = (function(exp) {
   if ((exp < 0)) {
@@ -302280,7 +302283,7 @@ $p.YC = (function(exp) {
   }
 });
 $p.b1m = (function(divisor) {
-  if ((divisor.bs === 0)) {
+  if ((divisor.bp === 0)) {
     throw new $c_jl_ArithmeticException("BigInteger divide by zero");
   }
   var thisLen = this.bn;
@@ -302295,7 +302298,7 @@ $p.b1m = (function(divisor) {
       var qLen = ((1 + ((thisLen - divisorLen) | 0)) | 0);
       resDigits = $m_Ljava_math_Division$().byo(null, qLen, this.aX, thisLen, divisor.aX, divisorLen);
     }
-    var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), this.bs, divisorLen, resDigits);
+    var result = $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), this.bp, divisorLen, resDigits);
     result.oB();
     return result;
   }
@@ -302304,10 +302307,10 @@ $p.d1s = (function(n) {
   return (this.a6T(n) ? this : $m_Ljava_math_BitLevel$().cHn(this, n));
 });
 $p.v6 = (function(n) {
-  return (((n === 0) || (this.bs === 0)) ? this : ((n > 0) ? $m_Ljava_math_BitLevel$().cne(this, n) : $m_Ljava_math_BitLevel$().cnh(this, ((-n) | 0))));
+  return (((n === 0) || (this.bp === 0)) ? this : ((n > 0) ? $m_Ljava_math_BitLevel$().cne(this, n) : $m_Ljava_math_BitLevel$().cnh(this, ((-n) | 0))));
 });
 $p.a6M = (function(n) {
-  return (((n === 0) || (this.bs === 0)) ? this : ((n > 0) ? $m_Ljava_math_BitLevel$().cnh(this, n) : $m_Ljava_math_BitLevel$().cne(this, ((-n) | 0))));
+  return (((n === 0) || (this.bp === 0)) ? this : ((n > 0) ? $m_Ljava_math_BitLevel$().cnh(this, n) : $m_Ljava_math_BitLevel$().cne(this, ((-n) | 0))));
 });
 $p.a6T = (function(n) {
   var intCount = (n >> 5);
@@ -302318,10 +302321,10 @@ $p.a6T = (function(n) {
       throw new $c_jl_ArithmeticException("Negative bit address");
     }
     if ((intCount >= this.bn)) {
-      return (this.bs < 0);
-    } else if ((!((this.bs < 0) && (intCount < this.nZ())))) {
+      return (this.bp < 0);
+    } else if ((!((this.bp < 0) && (intCount < this.nZ())))) {
       var digit = this.aX.e[intCount];
-      if ((this.bs < 0)) {
+      if ((this.bp < 0)) {
         digit = ((this.nZ() === intCount) ? ((-digit) | 0) : (~digit));
       }
       return ((digit & (1 << n)) !== 0);
@@ -302338,7 +302341,7 @@ $p.ce1 = (function() {
   var x0 = this.aX;
   var x4 = this.bn;
   x0.aW(0, copyDigits, 0, x4);
-  return $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), this.bs, this.bn, copyDigits);
+  return $ct_Ljava_math_BigInteger__I__I__AI__(new $c_Ljava_math_BigInteger(), this.bp, this.bn, copyDigits);
 });
 $p.oB = (function() {
   while (true) {
@@ -302351,7 +302354,7 @@ $p.oB = (function() {
     break;
   }
   if ((this.aX.e[this.bn] === 0)) {
-    this.bs = 0;
+    this.bp = 0;
   }
   this.bn = ((1 + this.bn) | 0);
 });
@@ -302367,7 +302370,7 @@ $p.cFN = (function(b) {
 });
 $p.nZ = (function() {
   if ((this.avB === (-2))) {
-    if ((this.bs === 0)) {
+    if ((this.bp === 0)) {
       var $x_1 = (-1);
     } else {
       var i = 0;
@@ -302384,7 +302387,7 @@ $p.cNF = (function() {
   return ((this.bn === 1) && (this.aX.e[0] === 1));
 });
 $p.d1D = (function() {
-  return ((this.bs === 0) ? this : $m_Ljava_math_BitLevel$().d1C(this));
+  return ((this.bp === 0) ? this : $m_Ljava_math_BitLevel$().d1C(this));
 });
 $p.s0 = (function(o) {
   return this.bO(o);
@@ -329808,7 +329811,7 @@ $p.o = (function() {
   return $m_s_util_hashing_MurmurHash3$().z(this, (-769166180), true);
 });
 $p.a = (function(x$0) {
-  return ((this === x$0) || ((x$0 instanceof $c_Ldev_bosatsu_Lit$Integer) && $m_sr_BoxesRunTime$().bq(this.mp, x$0.mp)));
+  return ((this === x$0) || ((x$0 instanceof $c_Ldev_bosatsu_Lit$Integer) && $m_sr_BoxesRunTime$().br(this.mp, x$0.mp)));
 });
 $p.j = (function() {
   return $m_sr_ScalaRunTime$().u(this);
@@ -353963,7 +353966,7 @@ $p.o = (function() {
   return $m_s_util_hashing_MurmurHash3$().z(this, (-1976000897), true);
 });
 $p.a = (function(x$0) {
-  return ((this === x$0) || ((x$0 instanceof $c_Ldev_bosatsu_TypedExprNormalization$Impl$IntAlgebraic$LiteralInt) && ($m_sr_BoxesRunTime$().bq(this.aq8, x$0.aq8) && $m_sr_BoxesRunTime$().N(this.aq9, x$0.aq9))));
+  return ((this === x$0) || ((x$0 instanceof $c_Ldev_bosatsu_TypedExprNormalization$Impl$IntAlgebraic$LiteralInt) && ($m_sr_BoxesRunTime$().br(this.aq8, x$0.aq8) && $m_sr_BoxesRunTime$().N(this.aq9, x$0.aq9))));
 });
 $p.j = (function() {
   return $m_sr_ScalaRunTime$().u(this);
@@ -371578,11 +371581,11 @@ $p.cLy = (function(x) {
   }
   var x$6 = $s_Ldev_bosatsu_smt_LinearBounds$Rel$__Eq__Ldev_bosatsu_smt_LinearBounds$Rel();
   if (((x$6 !== null) && (x$6 === this))) {
-    return $m_sr_BoxesRunTime$().bq(x, 0);
+    return $m_sr_BoxesRunTime$().br(x, 0);
   }
   var x$8 = $s_Ldev_bosatsu_smt_LinearBounds$Rel$__Ne__Ldev_bosatsu_smt_LinearBounds$Rel();
   if (((x$8 !== null) && (x$8 === this))) {
-    return (!$m_sr_BoxesRunTime$().bq(x, 0));
+    return (!$m_sr_BoxesRunTime$().br(x, 0));
   }
   throw new $c_s_MatchError(this);
 });
@@ -371696,7 +371699,7 @@ $h_Ldev_bosatsu_smt_Omega$$anon$6.prototype = $p;
 $p.oG = (function(x) {
   var c1 = x.aj;
   var c2 = x.ai;
-  if ($m_sr_BoxesRunTime$().bq(c1.io(c2), 0)) {
+  if ($m_sr_BoxesRunTime$().br(c1.io(c2), 0)) {
     return true;
   }
   return false;
@@ -371705,7 +371708,7 @@ $p.oz = (function(x, default$1) {
   var k = x.ae;
   var c1 = x.aj;
   var c2 = x.ai;
-  if ($m_sr_BoxesRunTime$().bq(c1.io(c2), 0)) {
+  if ($m_sr_BoxesRunTime$().br(c1.io(c2), 0)) {
     return k;
   }
   return default$1.k(x);
@@ -371804,7 +371807,7 @@ $p.cLx = (function(env) {
     return $f_s_math_Ordered__$greater$eq__O__Z(this.Pw.azH(env), $m_s_math_BigInt$().bb(0));
   }
   if ((this instanceof $c_Ldev_bosatsu_smt_Omega$Constraint$Eq)) {
-    return $m_sr_BoxesRunTime$().bq(this.Pv.azH(env), 0);
+    return $m_sr_BoxesRunTime$().br(this.Pv.azH(env), 0);
   }
   throw new $c_s_MatchError(this);
 });
@@ -412234,7 +412237,7 @@ $p.an = (function() {
   return new $c_Lcats_kernel_Order$$anon$1(this);
 });
 $p.cRI = (function(x, y) {
-  return (!$m_sr_BoxesRunTime$().bq(x, y));
+  return (!$m_sr_BoxesRunTime$().br(x, y));
 });
 $p.hy = (function(x) {
   return x.o();
@@ -412243,7 +412246,7 @@ $p.ap = (function(x, y) {
   return x.hb.Rc(y.hb);
 });
 $p.bo = (function(x, y) {
-  return $m_sr_BoxesRunTime$().bq(x, y);
+  return $m_sr_BoxesRunTime$().br(x, y);
 });
 $p.en = (function(x, y) {
   return this.cRI(x, y);
@@ -444509,7 +444512,7 @@ $p.d4m = (function(e) {
                 continue;
               }
               if (($m_s_None$() === x871)) {
-                if ($m_sr_BoxesRunTime$().bq(x876, $m_s_package$().c7().bb(0))) {
+                if ($m_sr_BoxesRunTime$().br(x876, $m_s_package$().c7().bb(0))) {
                   var alist$tailLocal1$tmp5 = new $c_sci_$colon$colon(x868, x872);
                   s$tailLocal1 = x891;
                   alist$tailLocal1 = alist$tailLocal1$tmp5;
@@ -444522,7 +444525,7 @@ $p.d4m = (function(e) {
             var x855 = x869.E;
             var x856 = x869.h;
             if ((x855 instanceof $c_s_Some)) {
-              if ($m_sr_BoxesRunTime$().bq(x855.s, $m_s_package$().c7().bb(0))) {
+              if ($m_sr_BoxesRunTime$().br(x855.s, $m_s_package$().c7().bb(0))) {
                 var alist$tailLocal1$tmp6 = new $c_sci_$colon$colon(x855, x856);
                 s$tailLocal1 = x891;
                 alist$tailLocal1 = alist$tailLocal1$tmp6;
@@ -444678,7 +444681,7 @@ $p.d4i = (function(e) {
                 continue;
               }
               if (($m_s_None$() === x871)) {
-                if ($m_sr_BoxesRunTime$().bq(x876, $m_s_package$().c7().bb(0))) {
+                if ($m_sr_BoxesRunTime$().br(x876, $m_s_package$().c7().bb(0))) {
                   var alist$tailLocal1$tmp5 = new $c_sci_$colon$colon(x868, x872);
                   s$tailLocal1 = x891;
                   alist$tailLocal1 = alist$tailLocal1$tmp5;
@@ -444691,7 +444694,7 @@ $p.d4i = (function(e) {
             var x855 = x869.E;
             var x856 = x869.h;
             if ((x855 instanceof $c_s_Some)) {
-              if ($m_sr_BoxesRunTime$().bq(x855.s, $m_s_package$().c7().bb(0))) {
+              if ($m_sr_BoxesRunTime$().br(x855.s, $m_s_package$().c7().bb(0))) {
                 var alist$tailLocal1$tmp6 = new $c_sci_$colon$colon(x855, x856);
                 s$tailLocal1 = x891;
                 alist$tailLocal1 = alist$tailLocal1$tmp6;
@@ -446853,24 +446856,24 @@ $p.co = (function() {
       }
     }
     if (($m_Ldev_bosatsu_codegen_python_Code$Const$Times$() === x588)) {
-      return ($m_sr_BoxesRunTime$().bq(x596, $m_Ljava_math_BigInteger$().gU) ? x587 : ($m_sr_BoxesRunTime$().bq(x596, $m_Ljava_math_BigInteger$().ol) ? x589.co() : x589.co().br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), x587)));
+      return ($m_sr_BoxesRunTime$().br(x596, $m_Ljava_math_BigInteger$().gU) ? x587 : ($m_sr_BoxesRunTime$().br(x596, $m_Ljava_math_BigInteger$().ol) ? x589.co() : x589.co().bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), x587)));
     }
   }
   if ((($m_Ldev_bosatsu_codegen_python_Code$Const$Times$() === x588) && (x589 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt))) {
     var x578 = x589.rr;
-    if ($m_sr_BoxesRunTime$().bq(x578, $m_Ljava_math_BigInteger$().gU)) {
+    if ($m_sr_BoxesRunTime$().br(x578, $m_Ljava_math_BigInteger$().gU)) {
       return x589;
-    } else if ($m_sr_BoxesRunTime$().bq(x578, $m_Ljava_math_BigInteger$().ol)) {
+    } else if ($m_sr_BoxesRunTime$().br(x578, $m_Ljava_math_BigInteger$().ol)) {
       return x587.co();
     } else {
       var l1 = x587.co();
-      return (((l1 === null) ? (x587 === null) : l1.a(x587)) ? this : l1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), x589));
+      return (((l1 === null) ? (x587 === null) : l1.a(x587)) ? this : l1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), x589));
     }
   }
   if ((x587 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt)) {
     var x571 = x587.rr;
     if (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x588)) {
-      if ($m_sr_BoxesRunTime$().bq(x571, $m_Ljava_math_BigInteger$().gU)) {
+      if ($m_sr_BoxesRunTime$().br(x571, $m_Ljava_math_BigInteger$().gU)) {
         return x589.co();
       } else {
         var r1 = x589.co();
@@ -446890,14 +446893,14 @@ $p.co = (function() {
             }
             break matchAlts9;
           }
-          return r1.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x587);
+          return r1.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x587);
         }
         return (((r1 === null) ? (x589 === null) : r1.a(x589)) ? this : new $c_Ldev_bosatsu_codegen_python_Code$Op(x587, $m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), r1));
       }
     }
   }
   if ((($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x588) && (x589 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt))) {
-    if ($m_sr_BoxesRunTime$().bq(x589.rr, $m_Ljava_math_BigInteger$().gU)) {
+    if ($m_sr_BoxesRunTime$().br(x589.rr, $m_Ljava_math_BigInteger$().gU)) {
       return x587.co();
     } else {
       var l1$2 = x587.co();
@@ -446908,13 +446911,13 @@ $p.co = (function() {
           var x383 = l1$2.nF;
           if ((x382 instanceof $c_Ldev_bosatsu_codegen_python_Code$IntOp)) {
             if ((x383 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt)) {
-              return (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x382) ? x381.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x383.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x589)) : (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x382) ? x381.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x383.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x589)) : this));
+              return (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x382) ? x381.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x383.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x589)) : (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x382) ? x381.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x383.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x589)) : this));
             }
           }
         }
         return this;
       } else {
-        return l1$2.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x589);
+        return l1$2.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x589);
       }
     }
   }
@@ -446927,17 +446930,17 @@ $p.co = (function() {
           var x409 = r1$2.wr;
           var x410 = r1$2.nF;
           if ((x409 instanceof $c_Ldev_bosatsu_codegen_python_Code$IntOp)) {
-            return (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x409) ? ((x410 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x410), $m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408) : ((x408 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408), $m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x410) : this)) : (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x409) ? ((x410 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x410), $m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408) : ((x408 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408), $m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x410) : this)) : this));
+            return (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x409) ? ((x410 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x410), $m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408) : ((x408 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408), $m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x410) : this)) : (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x409) ? ((x410 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x410), $m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408) : ((x408 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) ? new $c_Ldev_bosatsu_codegen_python_Code$Op(x587.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x408), $m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x410) : this)) : this));
           }
         }
         return this;
       } else {
-        return x587.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), r1$2);
+        return x587.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), r1$2);
       }
     }
   }
   if ((($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x588) && (x589 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt))) {
-    if ($m_sr_BoxesRunTime$().bq(x589.rr, $m_Ljava_math_BigInteger$().gU)) {
+    if ($m_sr_BoxesRunTime$().br(x589.rr, $m_Ljava_math_BigInteger$().gU)) {
       return x587.co();
     } else {
       var l1$3 = x587.co();
@@ -446947,12 +446950,12 @@ $p.co = (function() {
           var x417 = l1$3.wr;
           var x418 = l1$3.nF;
           if ((x417 instanceof $c_Ldev_bosatsu_codegen_python_Code$IntOp)) {
-            return (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x417) ? x416.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x418.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x589)) : (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x417) ? x416.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x418.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x589)) : this));
+            return (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x417) ? x416.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x418.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x589)) : (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x417) ? x416.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x418.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x589)) : this));
           }
         }
         return this;
       } else {
-        return l1$3.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x589);
+        return l1$3.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x589);
       }
     }
   }
@@ -446990,11 +446993,11 @@ $p.co = (function() {
     }
     if ((($m_Ldev_bosatsu_codegen_python_Code$Const$Neq$() === x588) && (x589 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt))) {
       var x512 = x589.rr;
-      return $m_Ldev_bosatsu_codegen_python_Code$().a6e((!$m_sr_BoxesRunTime$().bq(x535, x512)));
+      return $m_Ldev_bosatsu_codegen_python_Code$().a6e((!$m_sr_BoxesRunTime$().br(x535, x512)));
     }
     if ((($m_Ldev_bosatsu_codegen_python_Code$Const$Eq$() === x588) && (x589 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt))) {
       var x502 = x589.rr;
-      return $m_Ldev_bosatsu_codegen_python_Code$().a6e($m_sr_BoxesRunTime$().bq(x535, x502));
+      return $m_Ldev_bosatsu_codegen_python_Code$().a6e($m_sr_BoxesRunTime$().br(x535, x502));
     }
   }
   if ((x587 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyFloat)) {
@@ -447067,22 +447070,22 @@ $p.co = (function() {
       var x450 = _1.nF;
       if (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x449)) {
         if (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === _2)) {
-          return x448.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x450.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), this.nF));
+          return x448.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), x450.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), this.nF));
         }
       }
       if (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === x449)) {
         if (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === _2)) {
-          return x448.br($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), this.nF.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x450));
+          return x448.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$(), this.nF.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x450));
         }
       }
       if (($m_Ldev_bosatsu_codegen_python_Code$Const$Plus$() === x449)) {
         if (($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$() === _2)) {
-          return x448.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), this.nF.br($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x450));
+          return x448.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), this.nF.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Minus$(), x450));
         }
       }
       if (($m_Ldev_bosatsu_codegen_python_Code$Const$Times$() === x449)) {
         if (($m_Ldev_bosatsu_codegen_python_Code$Const$Times$() === _2)) {
-          return x448.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), x450.br($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), this.nF));
+          return x448.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), x450.bs($m_Ldev_bosatsu_codegen_python_Code$Const$Times$(), this.nF));
         }
       }
     }
@@ -447322,7 +447325,7 @@ $p.o = (function() {
   return $m_s_util_hashing_MurmurHash3$().z(this, (-1376786854), true);
 });
 $p.a = (function(x$0) {
-  return ((this === x$0) || ((x$0 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) && $m_sr_BoxesRunTime$().bq(this.rr, x$0.rr)));
+  return ((this === x$0) || ((x$0 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt) && $m_sr_BoxesRunTime$().br(this.rr, x$0.rr)));
 });
 $p.j = (function() {
   return $m_sr_ScalaRunTime$().u(this);
@@ -447683,7 +447686,7 @@ $p.co = (function() {
     return (x658.V2 ? this.Ew.co() : this.Ev.co());
   }
   if ((x658 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyInt)) {
-    return ((!$m_sr_BoxesRunTime$().bq(x658.rr, $m_Ljava_math_BigInteger$().gU)) ? this.Ew.co() : this.Ev.co());
+    return ((!$m_sr_BoxesRunTime$().br(x658.rr, $m_Ljava_math_BigInteger$().gU)) ? this.Ew.co() : this.Ev.co());
   }
   if ((x658 instanceof $c_Ldev_bosatsu_codegen_python_Code$PyFloat)) {
     return ((x658.GI !== 0.0) ? this.Ew.co() : this.Ev.co());
@@ -456647,9 +456650,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.an2 = null;
   this.bIZ = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.Tt = "0.0.0+1-e795e81d-SNAPSHOT";
+  this.Tt = "0.0.0+1-9bc09fa4-SNAPSHOT";
   this.b3t = "3.8.2";
-  this.a1D = new $c_s_Some("e795e81d229d310397eb9a9636e7fc9afc589047");
+  this.a1D = new $c_s_Some("9bc09fa4d6435ce5bb4f5ce5f05d06284f1893ca");
   this.an2 = "";
   this.bIZ = ((((((("version: " + this.Tt) + ", scalaVersion: ") + this.b3t) + ", gitHeadCommit: ") + this.a1D) + ", cRuntimeArchiveHash: ") + this.an2);
 }
@@ -466546,7 +466549,7 @@ function $p_s_math_BigInt__longEncoding__Z($thiz) {
 }
 function $p_s_math_BigInt__bitLengthOverflow__Z($thiz) {
   var shifted = $thiz.mO().a6M(2147483647);
-  return ((shifted.bs !== 0) && (!shifted.a($m_s_math_BigInt$().c8Z)));
+  return ((shifted.bp !== 0) && (!shifted.a($m_s_math_BigInt$().c8Z)));
 }
 /** @constructor */
 function $c_s_math_BigInt() {
@@ -466638,7 +466641,7 @@ $p.aAj = (function() {
   }
 });
 $p.aAk = (function() {
-  return ($p_s_math_BigInt__longEncoding__Z(this) || $m_sr_BoxesRunTime$().bq(this.Au, $m_s_math_BigInt$().buV));
+  return ($p_s_math_BigInt__longEncoding__Z(this) || $m_sr_BoxesRunTime$().br(this.Au, $m_s_math_BigInt$().buV));
 });
 $p.cNP = (function() {
   var bitLen = this.bwL();
@@ -466683,7 +466686,7 @@ $p.cfR = (function(that) {
       return false;
     }
   } else {
-    return ((!$p_s_math_BigInt__longEncoding__Z(that)) && $m_sr_BoxesRunTime$().bq(this.Au, that.Au));
+    return ((!$p_s_math_BigInt__longEncoding__Z(that)) && $m_sr_BoxesRunTime$().br(this.Au, that.Au));
   }
 });
 $p.a5X = (function(that) {
@@ -466699,14 +466702,14 @@ $p.a5X = (function(that) {
       if ((x$proxy2 === null)) {
         $m_sr_Scala3RunTime$().aa();
       }
-      return ((-x$proxy2.bs) | 0);
+      return ((-x$proxy2.bp) | 0);
     }
   } else if ($p_s_math_BigInt__longEncoding__Z(that)) {
     var x$proxy3 = this.Au;
     if ((x$proxy3 === null)) {
       $m_sr_Scala3RunTime$().aa();
     }
-    return x$proxy3.bs;
+    return x$proxy3.bp;
   } else {
     var x$proxy4 = this.Au;
     if ((x$proxy4 === null)) {
@@ -466976,7 +466979,7 @@ $p.aB9 = (function() {
     if ((x$proxy6 === null)) {
       $m_sr_Scala3RunTime$().aa();
     }
-    return x$proxy6.bs;
+    return x$proxy6.bp;
   }
 });
 $p.a6T = (function(n) {
@@ -485173,7 +485176,7 @@ $p.an = (function() {
   return new $c_Lcats_kernel_Order$$anon$1(this);
 });
 $p.cRJ = (function(x, y) {
-  return (!$m_sr_BoxesRunTime$().bq(x, y));
+  return (!$m_sr_BoxesRunTime$().br(x, y));
 });
 $p.hy = (function(x) {
   return x.o();
@@ -485182,7 +485185,7 @@ $p.ap = (function(x, y) {
   return x.a5X(y);
 });
 $p.bo = (function(x, y) {
-  return $m_sr_BoxesRunTime$().bq(x, y);
+  return $m_sr_BoxesRunTime$().br(x, y);
 });
 $p.en = (function(x, y) {
   return this.cRJ(x, y);
