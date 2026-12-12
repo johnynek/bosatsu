@@ -456650,9 +456650,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.an2 = null;
   this.bIZ = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.Tt = "0.0.0+1-5d752bf6-SNAPSHOT";
+  this.Tt = "0.0.0+1-f36920d3-SNAPSHOT";
   this.b3t = "3.8.2";
-  this.a1D = new $c_s_Some("5d752bf6e06d0973a6eccfdf74972533bc5cdf61");
+  this.a1D = new $c_s_Some("f36920d34dd32eeeabecb8774b6716b2a344b5e7");
   this.an2 = "";
   this.bIZ = ((((((("version: " + this.Tt) + ", scalaVersion: ") + this.b3t) + ", gitHeadCommit: ") + this.a1D) + ", cRuntimeArchiveHash: ") + this.an2);
 }

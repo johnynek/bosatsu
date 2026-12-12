@@ -52,7 +52,7 @@ public dependencies: [`Bosatsu/Json`](../../../../Json.html)
 [`run_c_runtime_ci`](#value-run-c-runtime-ci), [`run_lib_build_c`](#value-run-lib-build-c),
 [`run_lib_build_node_c`](#value-run-lib-build-node-c), [`run_lib_test_c`](#value-run-lib-test-c),
 [`run_publish_bosatsu_libs`](#value-run-publish-bosatsu-libs),
-[`run_python_tests_cmd`](#value-run-python-tests-cmd), [`runner_macos_14`](#value-runner-macos-14),
+[`run_python_tests_cmd`](#value-run-python-tests-cmd), [`runner_macos_15`](#value-runner-macos-15),
 [`runner_macos_latest`](#value-runner-macos-latest),
 [`runner_ubuntu_24_04`](#value-runner-ubuntu-24-04),
 [`runner_ubuntu_latest`](#value-runner-ubuntu-latest),
@@ -684,14 +684,14 @@ references: [`String`](../../../../Predef.html#type-string)
 run_python_tests_cmd: String
 ```
 
-<a id="value-runner-macos-14"></a>
+<a id="value-runner-macos-15"></a>
 
-### `runner_macos_14`
+### `runner_macos_15`
 
 references: [`String`](../../../../Predef.html#type-string)
 
 ```bosatsu
-runner_macos_14: String
+runner_macos_15: String
 ```
 
 <a id="value-runner-macos-latest"></a>
