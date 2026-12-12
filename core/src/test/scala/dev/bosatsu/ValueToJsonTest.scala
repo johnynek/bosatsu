@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import dev.bosatsu.JsonEncodingError.IllTypedJson
 import dev.bosatsu.rankn.Type
 import scala.concurrent.{Await, Promise}
 import scala.concurrent.duration._
@@ -106,6 +107,31 @@ class ValueToJsonTest extends munit.FunSuite {
         pm.toMap.get(d.packageName).flatMap(_.types.getType(d.packageName, d.name))
       }
     }
+
+  test("Nat-family toValue accepts only non-negative integers") {
+    val nat = local("MyNat")
+    val toValue = convOf("""#
+enum MyNat: Z, S(prev: MyNat)
+""").toValue(nat) match {
+      case Right(fn) => fn
+      case Left(err) => fail(s"expected MyNat json parsing support: $err")
+    }
+
+    val large = "18446744073709551616"
+    List("0" -> "0", "-0" -> "0", large -> large).foreach {
+      case (number, expected) =>
+        toValue(Json.JNumberStr(number)) match {
+          case Right(Value.VInt(value)) => assertEquals(value.toString, expected)
+          case other =>
+            fail(s"expected MyNat value $expected, got: $other")
+        }
+    }
+
+    List("-1", "1.5").foreach { number =>
+      val input = Json.JNumberStr(number)
+      assertEquals(toValue(input), Left(IllTypedJson(Nil, nat, input)))
+    }
+  }
 
   // The support check used to loop forever on some of these types, so run
   // it on its own thread: a regression then fails instead of hanging the

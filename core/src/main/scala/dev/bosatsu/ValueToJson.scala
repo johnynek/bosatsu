@@ -1221,9 +1221,9 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                         Left(IllTypedJson(revPath.reverse, tpe, other))
                     }
                   case DataFamily.Nat =>
-                    // this is a nat like type which we encode into integers
+                    // Nat constructors can represent only non-negative integers.
                     {
-                      case Json.JBigInteger(bi) =>
+                      case Json.JBigInteger(bi) if bi.signum >= 0 =>
                         Right(ExternalValue(bi))
                       case other =>
                         Left(IllTypedJson(revPath.reverse, tpe, other))
