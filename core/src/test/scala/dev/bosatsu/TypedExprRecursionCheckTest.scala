@@ -4293,6 +4293,416 @@ main = loop(Item(1))
     }
   }
 
+  // The programs of issue 2628 share these. A program that tests nothing
+  // with > leaves it out, since an unused def is an error.
+  private val intGeOp = """#
+def operator >=(a, b): cmp_Int(a, b) matches GT | EQ
+"""
+  private val intOrderOps = intGeOp + """
+def operator >(a, b): cmp_Int(a, b) matches GT
+"""
+
+  // `source` is rejected because an Int obligation of `fn` is not proved
+  private def intObligationFails(fn: String)(source: String): Unit =
+    disallowedWithMessage(source) { msg =>
+      assert(
+        clue(msg).contains(s"cannot prove Int recursion obligation for $fn")
+      )
+    }
+
+  test("a local def keeps the facts of the place it is written") {
+    // step > 0 is tested once, around go
+    allowed(intOrderOps + """
+def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
+  if step > 0:
+    def go(i: Int, acc: a) -> a:
+      loop i:
+        case _ if i >= step:
+          next_i = i.sub(step)
+          go(next_i, fn(next_i, acc))
+        case _:
+          acc
+
+    go(top, init)
+  else: init
+""")
+
+    // the same fact from the guard of an ordinary match
+    allowed(intOrderOps + """
+def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
+  match step:
+    case _ if step > 0:
+      def go(i: Int, acc: a) -> a:
+        loop i:
+          case _ if i >= step:
+            next_i = i.sub(step)
+            go(next_i, fn(next_i, acc))
+          case _:
+            acc
+
+      go(top, init)
+    case _: init
+""")
+
+    // and from a branch of the enclosing def's own loop
+    allowed(intOrderOps + """
+def outer(n: Int, step: Int, total: Int) -> Int:
+  loop n:
+    case _ if step > 0:
+      def go(i: Int, acc: Int) -> Int:
+        loop i:
+          case _ if i >= step:
+            go(i.sub(step), acc.add(1))
+          case _:
+            acc
+
+      if n > 0: outer(n.sub(1), step, go(n, total))
+      else: total
+    case _:
+      total
+""")
+
+    // a let is a fact about the name it binds
+    allowed(intGeOp + """
+def fold_down_by(top: Int, init: a, fn: (Int, a) -> a) -> a:
+  step = 3
+  def go(i: Int, acc: a) -> a:
+    loop i:
+      case _ if i >= step:
+        next_i = i.sub(step)
+        go(next_i, fn(next_i, acc))
+      case _:
+        acc
+
+  go(top, init)
+""")
+
+    // two defs down from the fact
+    allowed(intOrderOps + """
+def fold_down_by(top: Int, step: Int, scale: Int) -> Int:
+  if step > 0:
+    def scaled(by: Int) -> Int:
+      def go(i: Int, acc: Int) -> Int:
+        loop i:
+          case _ if i >= step:
+            go(i.sub(step), acc.add(by))
+          case _:
+            acc
+
+      go(top, 0)
+
+    scaled(scale)
+  else: 0
+""")
+  }
+
+  test("a def in a top-level value keeps the facts of the place it is written") {
+    allowed(intGeOp + """
+main = (
+  step = 3
+  def go(i: Int, acc: Int) -> Int:
+    loop i:
+      case _ if i >= step:
+        go(i.sub(step), acc.add(1))
+      case _:
+        acc
+
+  go(10, 0)
+)
+""")
+
+    // nothing is known about this step
+    intObligationFails("go")(intGeOp + """
+main = (
+  step = [1, 2].foldl_List(0, add)
+  def go(i: Int, acc: Int) -> Int:
+    loop i:
+      case _ if i >= step:
+        go(i.sub(step), acc.add(1))
+      case _:
+        acc
+
+  go(10, 0)
+)
+""")
+  }
+
+  test("facts before the recur match of a def hold in its branches") {
+    allowed(intOrderOps + """
+def count_down(i: Int, step: Int, acc: Int) -> Int:
+  if step > 0:
+    loop i:
+      case _ if i >= step:
+        count_down(i.sub(step), step, acc.add(1))
+      case _:
+        acc
+  else: acc
+""")
+
+    // the other branch knows only that the test failed
+    intObligationFails("count_down")(intOrderOps + """
+def count_down(i: Int, step: Int, acc: Int) -> Int:
+  if step > 0: acc
+  else:
+    loop i:
+      case _ if i >= step:
+        count_down(i.sub(step), step, acc.add(1))
+      case _:
+        acc
+""")
+
+    // a let before the match binds its name in the branches
+    allowed(intGeOp + """
+def count_down(i: Int, acc: Int) -> Int:
+  step = 2
+  loop i:
+    case _ if i >= step:
+      count_down(i.sub(step), acc.add(1))
+    case _:
+      acc
+""")
+
+    // with several targets, a pattern's alias of a target is still the
+    // target's value at the def's entry
+    allowed(intOrderOps + """
+def walk(i: Int, j: Int, step: Int) -> Int:
+  if step > 0:
+    loop (i, j):
+      case (i1, j1) if j1 >= step: walk(i1, j1.sub(step), step)
+      case (i1, _) if i1 >= step: walk(i1.sub(step), i1, step)
+      case _: 0
+  else: 0
+""")
+  }
+
+  test("a fact where a local def is called is not a fact in its body") {
+    // go is in scope in the else branch too, where step may be 0
+    disallowedWithMessage(intOrderOps + """
+def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
+  def go(i: Int, acc: a) -> a:
+    loop i:
+      case _ if i >= step:
+        next_i = i.sub(step)
+        go(next_i, fn(next_i, acc))
+      case _:
+        acc
+
+  if step > 0: go(top, init)
+  else: init
+""") { msg =>
+      assert(clue(msg).contains("cannot prove Int recursion obligation for go"))
+    }
+  }
+
+  test("an enclosing fact about a name is not a fact about a name that shadows it") {
+    // go's own step parameter
+    intObligationFails("go")(intOrderOps + """
+def fold_down_by(top: Int, step: Int) -> Int:
+  if step > 0:
+    def go(i: Int, step: Int) -> Int:
+      loop i:
+        case _ if i >= step:
+          go(i.sub(step), step)
+        case _:
+          i
+
+    go(top, step)
+  else: 0
+""")
+
+    // a let after the test
+    intObligationFails("go")(intOrderOps + """
+def fold_down_by(top: Int, step: Int, other: Int) -> Int:
+  if step > 0:
+    step = other
+    def go(i: Int) -> Int:
+      loop i:
+        case _ if i >= step:
+          go(i.sub(step))
+        case _:
+          i
+
+    go(top)
+  else: 0
+""")
+
+    // a pattern after the test
+    intObligationFails("go")(intOrderOps + """
+def fold_down_by(top: Int, step: Int, other: (Int, Int)) -> Int:
+  if step > 0:
+    match other:
+      case (step, _):
+        def go(i: Int) -> Int:
+          loop i:
+            case _ if i >= step:
+              go(i.sub(step))
+            case _:
+              i
+
+        go(top)
+  else: 0
+""")
+
+    // a lambda parameter after the test
+    intObligationFails("go")(intOrderOps + """
+def fold_down_by(top: Int, step: Int) -> Int:
+  if step > 0:
+    run = step -> (
+      def go(i: Int) -> Int:
+        loop i:
+          case _ if i >= step:
+            go(i.sub(step))
+          case _:
+            i
+
+      go(top)
+    )
+    run(0)
+  else: 0
+""")
+
+    // the parameter of a def between the test and go
+    intObligationFails("go")(intOrderOps + """
+def fold_down_by(top: Int, step: Int) -> Int:
+  if step > 0:
+    def run(step: Int) -> Int:
+      def go(i: Int) -> Int:
+        loop i:
+          case _ if i >= step:
+            go(i.sub(step))
+          case _:
+            i
+
+      go(top)
+
+    run(0)
+  else: 0
+""")
+
+    // a match-guard pattern after the test
+    intObligationFails("go")(intOrderOps + """
+def fold_down_by(top: Int, step: Int, other: (Int, Int)) -> Int:
+  if step > 0:
+    match top:
+      case _ if other matches (step, _):
+        def go(i: Int) -> Int:
+          loop i:
+            case _ if i >= step:
+              go(i.sub(step))
+            case _:
+              i
+
+        go(top)
+      case _: 0
+  else: 0
+""")
+
+    // a let between the test and the def's own recur match
+    intObligationFails("count_down")(intOrderOps + """
+def count_down(i: Int, step: Int, other: Int) -> Int:
+  if step > 0:
+    step = other
+    loop i:
+      case _ if i >= step:
+        count_down(i.sub(step), step, other)
+      case _:
+        i
+  else: 0
+""")
+  }
+
+  test("a name or fact is out of scope after the scope it was bound in") {
+    // the let of step ends before go is written
+    intObligationFails("go")(intGeOp + """
+def fold_down_by(top: Int, step: Int) -> Int:
+  bonus = (
+    step = 3
+    step
+  )
+  def go(i: Int) -> Int:
+    loop i:
+      case _ if i >= step:
+        go(i.sub(step))
+      case _:
+        i
+
+  go(top.add(bonus))
+""")
+
+    // The last branch knows step is positive. No later branch replaces
+    // its state, so only leaving the branch drops the fact.
+    intObligationFails("go")(intGeOp + """
+def fold_down_by(top: Int, step: Int) -> Int:
+  bonus = 0 if 0 >= step else 1
+  def go(i: Int) -> Int:
+    loop i:
+      case _ if i >= step:
+        go(i.sub(step))
+      case _:
+        i
+
+  go(top.add(bonus))
+""")
+
+    // the same let in a top-level value
+    intObligationFails("go")(intGeOp + """
+main = (
+  step = [1, 2].foldl_List(0, add)
+  bonus = (
+    step = 3
+    step
+  )
+  def go(i: Int) -> Int:
+    loop i:
+      case _ if i >= step:
+        go(i.sub(step))
+      case _:
+        i
+
+  go(bonus)
+)
+""")
+  }
+
+  test("a name bound around a recur match is out of scope after it") {
+    // After the match, step is the parameter again, not 1.
+    intObligationFails("go")(intGeOp + """
+def sum_by(xs: List[Int], step: Int) -> Int:
+  total = match 1:
+    case step:
+      recur xs:
+        case []: step
+        case [_, *tail]: sum_by(tail, step)
+
+  def go(i: Int) -> Int:
+    loop i:
+      case _ if i >= step:
+        go(i.sub(step))
+      case _:
+        i
+
+  go(total)
+""")
+
+    // a let after the recur match is still a fact for a later local def
+    allowed(intGeOp + """
+def sum_by(xs: List[Int]) -> Int:
+  total = recur xs:
+    case []: 0
+    case [_, *tail]: sum_by(tail)
+
+  step = 2
+  def go(i: Int) -> Int:
+    loop i:
+      case _ if i >= step:
+        go(i.sub(step))
+      case _:
+        i
+
+  go(total)
+""")
+  }
+
   test("def loop remains a legal function name") {
     allowed("""#
 def loop(x): x
@@ -4334,6 +4744,21 @@ def count(n: Int) -> Int:
     }
   )
 
+  Platform.onJvm(
+    test("a long chain of lets before a recur match does not overflow the stack") {
+      // the recur match lowers every let on the way to it at once
+      val lets =
+        (1 to largeListSize).map(i => s"  x$i = x${i - 1}.add(1)").mkString("\n")
+      recursionCheckOnSmallStack(s"""#
+def count(n: Int, x0: Int) -> Int:
+$lets
+  loop n:
+    case _ if cmp_Int(n, 0) matches GT: count(n.sub(1), x$largeListSize)
+    case _: x$largeListSize
+""")
+    }
+  )
+
   // Runs the recursion check on `source`, which it accepts, in a thread
   // with a small stack.
   private def recursionCheckOnSmallStack(source: String): Unit = {
@@ -4370,7 +4795,7 @@ def count(n: Int) -> Int:
 
     failure match {
       case Some(_: StackOverflowError) =>
-        fail("recursion checker overflowed on a large list literal")
+        fail("recursion checker overflowed the stack")
       case Some(other) =>
         throw other
       case None =>

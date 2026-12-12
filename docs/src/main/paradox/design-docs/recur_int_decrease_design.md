@@ -72,6 +72,45 @@ def int_loop[a](i: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
 
 On the recursive call path, guards provide facts to prove both `Int` obligations.
 
+## Where the Path Condition Comes From
+`PC` at a recursive call is what the checker knows on the way to the call:
+1. what the lets, patterns and guards between the def's entry and the call
+   bind and test. Those before the `recur` or `loop` match count too, so a
+   test made once around the match is not repeated in its branches.
+2. for a def written inside another def, or inside a top-level value, what
+   was known at the place the def is written.
+
+```bosatsu
+def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
+  if step > 0:
+    def go(i: Int, acc: a) -> a:
+      loop i:
+        case _ if i >= step:
+          next_i = i.sub(step)
+          go(next_i, fn(next_i, acc))
+        case _:
+          acc
+
+    go(top, init)
+  else: init
+```
+
+`step > 0` is tested once, around `go`. Values do not change, and `go`
+exists only if control reached the place it is written, so a fact that held
+there about a value `go` captures holds every time its body runs, also when
+`go` is called later or returned as a value.
+
+Two things are not facts in a def's body:
+1. a fact that holds only where the def is called. If `go` were written
+   before the `if` and called inside it, the check would fail: `go` is also
+   in scope in the `else` branch, where `step > 0` is false.
+2. a fact about an outer value whose name the def rebinds. A parameter, let
+   or pattern of the same name is a new value.
+
+Nothing on the way to a `recur` or `loop` match is lowered to `SmtExpr`
+until the match is reached, so a def with no such match in it, or in a def
+written inside it, is never lowered.
+
 ## Deciding the Obligations
 The checker lowers each obligation `PC => goal` to `SmtExpr` terms
 (`intdecide/src/main/scala/dev/bosatsu/smt`) and decides it with

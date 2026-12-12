@@ -64,19 +64,19 @@ object TypedExprRecursionCheck {
         TotalityCheck(fullTypeEnv),
         dependencyTypeEnv ++ fullTypeEnv
       )
-    val topLevelLowerableAliases = Impl.topLevelLowerableAliases(pack, lets)
-    val topLevelPredefAliases = Impl.topLevelPredefAliases(pack, lets)
-    lets.traverse_ { case (name, rec, expr) =>
-      Impl.checkTopLevelLet(
-        pack,
-        name,
-        rec,
-        expr,
-        topLevelDefs.get(name),
-        topLevelLowerableAliases,
-        topLevelPredefAliases,
-        types
+    val top =
+      Impl.TopLevel(
+        types,
+        Eval.now(
+          Impl.SmtBranchState.empty(
+            types.totalityCheck,
+            Impl.topLevelLowerableAliases(pack, lets),
+            Impl.topLevelPredefAliases(pack, lets)
+          )
+        )
       )
+    lets.traverse_ { case (name, rec, expr) =>
+      Impl.checkTopLevelLet(pack, top, name, rec, expr, topLevelDefs.get(name))
     }
   }
 
@@ -155,8 +155,8 @@ object TypedExprRecursionCheck {
     val unitValid: Res[Unit] = Validated.valid(())
 
     // The parameter at `index` of argument group `group`, its type, and its
-    // term in the SMT state recur branches start from, when it is an Int,
-    // Bool or Comparison.
+    // SMT term at the def's entry (see defEntry), when it is an Int, Bool or
+    // Comparison.
     case class RecurTargetItem(
         group: Int,
         index: Int,
@@ -278,6 +278,13 @@ object TypedExprRecursionCheck {
       ): SmtBranchState =
         copy(comparisonBindings = comparisonBindings.updated(name, expr))
 
+      def withTermBinding(name: Bindable, term: LoweredTerm): SmtBranchState =
+        term match {
+          case LoweredTerm.IntTerm(e)        => withIntBinding(name, e)
+          case LoweredTerm.BoolTerm(e)       => withBoolBinding(name, e)
+          case LoweredTerm.ComparisonTerm(e) => withComparisonBinding(name, e)
+        }
+
       def addPathFact(expr: SmtExpr.BoolExpr): SmtBranchState =
         copy(pathFacts = pathFacts :+ expr)
 
@@ -318,7 +325,12 @@ object TypedExprRecursionCheck {
       }
     }
     object SmtBranchState {
-      def empty(totalityCheck: TotalityCheck): SmtBranchState =
+      // no bindings and no facts
+      def empty(
+          totalityCheck: TotalityCheck,
+          topLevelLowerableAliases: TopLevelLowerableAliases,
+          topLevelPredefAliases: TopLevelPredefAliases
+      ): SmtBranchState =
         SmtBranchState(
           Map.empty,
           Map.empty,
@@ -326,8 +338,8 @@ object TypedExprRecursionCheck {
           Map.empty,
           Vector.empty,
           0,
-          Map.empty,
-          Map.empty,
+          topLevelLowerableAliases,
+          topLevelPredefAliases,
           totalityCheck
         )
     }
@@ -379,11 +391,21 @@ object TypedExprRecursionCheck {
      * 1. we are in a normal def, but have 0 or more outer recursive defs to avoid
      * 2. we are in a recursive def, but have not yet found the recur match.
      * 3. we are checking the branches of the recur match
+     *
+     * Every state has the SMT state at the current expression: what the
+     * lets, patterns and guards on the way to it bind and test. In a recur
+     * branch it is computed, since recursive calls are proved from it.
+     * Everywhere else it is pending: an Eval nothing forces until a recur
+     * match is reached, in this def or in a def written inside it (see
+     * defEntry). A recur match forces what is in scope at it, so a let,
+     * pattern or guard whose scope has no recur match in it is never
+     * lowered. It costs a thunk and the state updates that open and close
+     * its scope (see withSmtState).
      */
     sealed abstract class State derives CanEqual {
       final def outerDefNames: Set[Bindable] =
         this match {
-          case TopLevel(_)     => Set.empty
+          case TopLevel(_, _)  => Set.empty
           case ids: InDefState =>
             val InDef(outer, n, _, _, _, _, _, _, _) = ids.inDef
             outer.outerDefNames + n
@@ -392,92 +414,104 @@ object TypedExprRecursionCheck {
       @annotation.tailrec
       final def defNamesContain(n: Bindable): Boolean =
         this match {
-          case TopLevel(_)     => false
+          case TopLevel(_, _)  => false
           case ids: InDefState =>
             val InDef(outer, dn, _, _, _, _, _, _, _) = ids.inDef
             (dn == n) || outer.defNamesContain(n)
         }
 
-      def inDef(
+      final def currentSmt: Eval[SmtBranchState] =
+        this match {
+          case TopLevel(_, pendingSmt)                    => pendingSmt
+          case InDef(_, _, _, _, _, _, _, _, pendingSmt)  => pendingSmt
+          case InDefRecurred(inRec, _, _)                 => inRec.pendingSmt
+          case InRecurBranch(_, _, _, smtState)           => Eval.now(smtState)
+        }
+
+      // A recur branch computes `smt` now. After a recur match the state at
+      // the current expression is still the def's pendingSmt: the branches
+      // each had a state of their own (see InRecurBranch).
+      final def withSmt(smt: Eval[SmtBranchState]): State =
+        this match {
+          case TopLevel(types, _)       => TopLevel(types, smt)
+          case id: InDef                => id.copy(pendingSmt = smt)
+          case idr: InDefRecurred       =>
+            idr.copy(inRec = idr.inRec.copy(pendingSmt = smt))
+          case irb: InRecurBranch       => irb.copy(smtState = smt.value)
+        }
+
+      final def updateSmt(update: SmtBranchState => SmtBranchState): State =
+        this match {
+          case irb: InRecurBranch => irb.copy(smtState = update(irb.smtState))
+          case pending            =>
+            pending.withSmt(pending.currentSmt.map(update).memoize)
+        }
+
+      // The state a def written here starts its body in.
+      final def inDef(
           fnname: Bindable,
           typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
           sourceArgs: NonEmptyList[NonEmptyList[Pattern.Parsed]],
-          topLevelLowerableAliases: TopLevelLowerableAliases,
           fnType: Type,
-          topLevelPredefAliases: TopLevelPredefAliases,
           types: TypeContext
-      ): InDef =
+      ): InDef = {
+        val entry = currentSmt.map(defEntry(fnname, typedArgs, _)).memoize
         InDef(
           this,
           fnname,
           typedArgs,
           sourceArgs,
-          topLevelLowerableAliases,
           fnType,
-          topLevelPredefAliases,
           types,
-          Set.empty
+          Set.empty,
+          entry.map(_._2),
+          entry.map(_._1)
         )
+      }
     }
 
     sealed abstract class InDefState extends State {
       final def inDef: InDef =
         this match {
-          case id @ InDef(_, _, _, _, _, _, _, _, _)    => id
-          case InDefRecurred(ir, _, _, _)               => ir.inDef
-          case InRecurBranch(InDefRecurred(ir, _, _, _), _, _, _) =>
+          case id @ InDef(_, _, _, _, _, _, _, _, _) => id
+          case InDefRecurred(ir, _, _)               => ir.inDef
+          case InRecurBranch(InDefRecurred(ir, _, _), _, _, _) =>
             ir.inDef
         }
 
       final def defname: Bindable = inDef.fnname
     }
 
-    case class TopLevel(types: TypeContext) extends State
+    // A top-level let starts with a `pendingSmt` that has no bindings and no
+    // facts, only the package's aliases, which every def in the package
+    // inherits through its entry state.
+    case class TopLevel(types: TypeContext, pendingSmt: Eval[SmtBranchState])
+        extends State
 
     case class InDef(
         outer: State,
         fnname: Bindable,
         typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
         sourceArgs: NonEmptyList[NonEmptyList[Pattern.Parsed]],
-        topLevelLowerableAliases: TopLevelLowerableAliases,
         fnType: Type,
-        topLevelPredefAliases: TopLevelPredefAliases,
         types: TypeContext,
         // the names bound by the binders around the current expression, so
         // a recur on one of them is not a recur on a parameter (see
         // withLocals)
-        localScope: Set[Bindable]
+        localScope: Set[Bindable],
+        // each parameter's SMT term at the def's entry, in the shape of
+        // typedArgs. A recur target's value is its term here, whatever a let
+        // or pattern later rebinds its name to.
+        entryTerms: Eval[NonEmptyList[NonEmptyList[Option[LoweredTerm]]]],
+        // the SMT state at the current expression (see State and
+        // withSmtState), starting from the def's entry state
+        pendingSmt: Eval[SmtBranchState]
     ) extends InDefState {
       def withLocalScope(scope: Set[Bindable]): InDef =
-        InDef(
-          outer,
-          fnname,
-          typedArgs,
-          sourceArgs,
-          topLevelLowerableAliases,
-          fnType,
-          topLevelPredefAliases,
-          types,
-          scope
-        )
+        copy(localScope = scope)
 
-      // The SMT state every recur branch of this def starts from, with one
-      // symbol for each Int, Bool or Comparison argument, and each
-      // argument's term in it, in the shape of typedArgs.
-      def recurEntry: (SmtBranchState, NonEmptyList[NonEmptyList[Option[LoweredTerm]]]) =
-        initSmtTerms(
-          typedArgs,
-          types.totalityCheck,
-          topLevelLowerableAliases,
-          topLevelPredefAliases
-        )
-
-      def setRecur(
-          target: RecurTarget,
-          m: Declaration.Match,
-          entrySmtState: SmtBranchState
-      ): InDefRecurred =
-        InDefRecurred(this, target, m, entrySmtState)
+      def setRecur(target: RecurTarget, m: Declaration.Match): InDefRecurred =
+        InDefRecurred(this, target, m)
 
       // This is eta-expansion of the function name as a lambda so we can check
       // using the lambda rule.
@@ -521,15 +555,10 @@ object TypedExprRecursionCheck {
       }
     }
 
-    // entrySmtState is the SMT state every recur branch starts from, from
-    // inRec.recurEntry: one symbol for each Int, Bool or Comparison
-    // argument. A target's value is its symbol there, whatever a let or
-    // pattern later rebinds its name to.
     case class InDefRecurred(
         inRec: InDef,
         target: RecurTarget,
-        recur: Declaration.Match,
-        entrySmtState: SmtBranchState
+        recur: Declaration.Match
     ) extends InDefState {
       // `recur (a,)` matches a 1-tuple holding a, and `recur a` matches a
       // itself, so the branch patterns of a one-name target are read by how
@@ -541,8 +570,10 @@ object TypedExprRecursionCheck {
         }
     }
 
-    // Nothing in a recur branch changes inRec: a branch starts from the
-    // InDefRecurred of its recur match and ends back in it.
+    // A branch starts from the InDefRecurred of its recur match and ends
+    // back in it. Nothing in a branch changes that InDefRecurred, and
+    // `smtState` is the branch's own: it starts from the state at the recur
+    // match and is dropped when the branch ends.
     case class InRecurBranch(
         inRec: InDefRecurred,
         branch: Pattern[(PackageName, Identifier.Constructor), Type],
@@ -593,9 +624,8 @@ object TypedExprRecursionCheck {
     ): String =
       RecursionCheck.renderArgs(args)(Pattern.document[TypeRef].document)
 
-    // sourceArgsForDef gives `args` the shape of `typedArgs`, and
-    // InDef.recurEntry gives `entryTerms` that shape, so the zips drop
-    // nothing.
+    // sourceArgsForDef gives `args` the shape of `typedArgs`, and defEntry
+    // gives `entryTerms` that shape, so the zips drop nothing.
     private def getRecurTargetItemsByName(
         args: NonEmptyList[NonEmptyList[Pattern.Parsed]],
         typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
@@ -872,30 +902,15 @@ object TypedExprRecursionCheck {
     ): Set[Bindable] =
       proofs.iterator.flatMap(_.smallerNames.iterator).toSet
 
-    // Bind `alias` to the target's value at recur entry. Reading the target
-    // by name would see an earlier alias that rebinds the name, as in
-    // `recur (i, j): case (j, i):`. The entry state is read by the target's
-    // name, so if a shadowed parameter has the same name and another sort,
-    // its symbol can be the one found.
+    // Bind `alias` to the target's value at the def's entry. Reading the
+    // target by name would see an earlier alias that rebinds the name, as in
+    // `recur (i, j): case (j, i):`.
     private def bindAliasToTarget(
         alias: Bindable,
-        inrec: InDefRecurred,
         targetItem: RecurTargetItem,
         state: SmtBranchState
-    ): SmtBranchState = {
-      val entry = inrec.entrySmtState
-      val name = targetItem.paramName
-      entry.intBindings
-        .get(name)
-        .map(state.withIntBinding(alias, _))
-        .orElse(entry.boolBindings.get(name).map(state.withBoolBinding(alias, _)))
-        .orElse(
-          entry.comparisonBindings
-            .get(name)
-            .map(state.withComparisonBinding(alias, _))
-        )
-        .getOrElse(state)
-    }
+    ): SmtBranchState =
+      targetItem.entryTerm.fold(state)(state.withTermBinding(alias, _))
 
     private def bindSourcePatternAliases(
         inrec: InDefRecurred,
@@ -915,7 +930,7 @@ object TypedExprRecursionCheck {
             .zip(parts)
             .foldLeft(state) { case (st, (targetItem, part)) =>
               wholeValueAliases(part).foldLeft(st) { (st1, alias) =>
-                bindAliasToTarget(alias, inrec, targetItem, st1)
+                bindAliasToTarget(alias, targetItem, st1)
               }
             }
         case None        =>
@@ -1003,7 +1018,7 @@ object TypedExprRecursionCheck {
       finalState match {
         case InDef(_, _, _, _, _, _, _, _, _) =>
           unitValid
-        case InDefRecurred(_, _, recur, _) =>
+        case InDefRecurred(_, _, recur) =>
           val selfCallKind = SelfCallKind(fnname, body)
           recur.kind match {
             case Declaration.MatchKind.Loop
@@ -2725,38 +2740,52 @@ object TypedExprRecursionCheck {
     ): SmtBranchState =
       freshTerm(name, tpe, state)._2
 
-    // One SMT symbol for each Int, Bool or Comparison argument of a def,
-    // bound in order, and each argument's term, in the shape of
-    // `typedArgs`. A term is an IntTerm exactly when its argument is an
-    // Int (see freshTerm).
-    private def initSmtTerms(
+    // The SMT state the body of a def starts from, and each parameter's
+    // term in it, in the shape of `typedArgs`: one fresh symbol for each
+    // Int, Bool or Comparison parameter, bound in order. A term is an
+    // IntTerm exactly when its parameter is an Int (see freshTerm).
+    //
+    // `enclosing` is the state at the place the def is written. The body
+    // keeps its facts and bindings because:
+    // - Values do not change, and the def exists only if control reached
+    //   that place. So a fact that held there about a value the body
+    //   captures holds every time the body runs, also when the def is
+    //   called later or escapes as a value. A fact that holds only where
+    //   the def is called is not among them.
+    // - Facts are over symbols, not names, and a symbol is never reused:
+    //   every symbol in `enclosing` was numbered below its freshId. So
+    //   only the names the def rebinds, its own and its parameters', lose
+    //   their bindings, and a fact about an outer value of the same name
+    //   says nothing about the parameter's new symbol.
+    private def defEntry(
+        fnname: Bindable,
         typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
-        totalityCheck: TotalityCheck,
-        topLevelLowerableAliases: TopLevelLowerableAliases,
-        topLevelPredefAliases: TopLevelPredefAliases
-    ): (SmtBranchState, NonEmptyList[NonEmptyList[Option[LoweredTerm]]]) =
-      typedArgs.mapAccumulate(
-        SmtBranchState.empty(totalityCheck).copy(
-          topLevelLowerableAliases = topLevelLowerableAliases,
-          topLevelPredefAliases = topLevelPredefAliases
-        )
-      ) { (state, group) =>
+        enclosing: SmtBranchState
+    ): (SmtBranchState, NonEmptyList[NonEmptyList[Option[LoweredTerm]]]) = {
+      val rebound = fnname :: typedArgs.toList.flatMap(_.toList.map(_._1))
+      typedArgs.mapAccumulate(enclosing.removeBindings(rebound)) { (state, group) =>
         group.mapAccumulate(state) { case (st, (name, tpe)) =>
           freshTerm(name, tpe, st).swap
         }
       }
+    }
 
-    private def initSmtState(
+    // the entry state of the top level def `name`
+    private def topLevelDefEntryState(
+        name: Bindable,
         typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
         totalityCheck: TotalityCheck,
         topLevelLowerableAliases: TopLevelLowerableAliases,
         topLevelPredefAliases: TopLevelPredefAliases
     ): SmtBranchState =
-      initSmtTerms(
+      defEntry(
+        name,
         typedArgs,
-        totalityCheck,
-        topLevelLowerableAliases,
-        topLevelPredefAliases
+        SmtBranchState.empty(
+          totalityCheck,
+          topLevelLowerableAliases,
+          topLevelPredefAliases
+        )
       )._1
 
     def lowerDefBodyForTest(
@@ -2769,7 +2798,8 @@ object TypedExprRecursionCheck {
         .collectFirst { case (n, _, expr) if n == name => expr }
         .flatMap(collectArgGroupsAndBody)
         .map { case (typedArgs, body) =>
-          val state0 = initSmtState(
+          val state0 = topLevelDefEntryState(
+            name,
             typedArgs,
             TotalityCheck(fullTypeEnv),
             topLevelLowerableAliases(currentPackage, lets),
@@ -2796,7 +2826,8 @@ object TypedExprRecursionCheck {
         .collectFirst { case (n, _, expr) if n == name => expr }
         .flatMap(collectArgGroupsAndBody)
         .map { case (typedArgs, body) =>
-          val state0 = initSmtState(
+          val state0 = topLevelDefEntryState(
+            name,
             typedArgs,
             TotalityCheck(fullTypeEnv),
             topLevelLowerableAliases(currentPackage, lets),
@@ -2876,16 +2907,7 @@ object TypedExprRecursionCheck {
               case Some(_) => (term, st)
               case None    => freshTerm(names.head, tpe, st)
             }
-          value match {
-            case Some(LoweredTerm.IntTerm(e))        =>
-              names.foldLeft(st1)(_.withIntBinding(_, e))
-            case Some(LoweredTerm.BoolTerm(e))       =>
-              names.foldLeft(st1)(_.withBoolBinding(_, e))
-            case Some(LoweredTerm.ComparisonTerm(e)) =>
-              names.foldLeft(st1)(_.withComparisonBinding(_, e))
-            case None                                =>
-              st1
-          }
+          value.fold(st1)(v => names.foldLeft(st1)(_.withTermBinding(_, v)))
       }
     }
 
@@ -3734,7 +3756,7 @@ object TypedExprRecursionCheck {
       }
     }
 
-    // currInt is the target's value at recur entry, not whatever its name is
+    // currInt is the target's value at the def's entry, not whatever its name is
     // bound to at the call, which a let or pattern may have rebound.
     private def classifyIntArg(
         fnname: Bindable,
@@ -3761,7 +3783,7 @@ object TypedExprRecursionCheck {
             intObligationError(fnname, target, goal, state1, failed, region)
 
           // A step that does not decrease: Equal when the argument is the
-          // target's value at entry, so a later target must decrease, else
+          // target's value at the def's entry, so a later target must decrease, else
           // Other. Only a decreasing Int needs a lower bound, so an Equal
           // step need not be >= 0. `goal` is the obligation that failed,
           // reported if no later target decreases.
@@ -3774,7 +3796,7 @@ object TypedExprRecursionCheck {
             else (LexStep(Other, Some(obligationError(goal, failed)), None), state1)
 
           if (argInt == currInt) {
-            // The target's own value (currInt is a symbol bound at entry, so
+            // The target's own value (currInt is a symbol bound at the def's entry, so
             // this is not a name that was rebound): Equal, and the
             // obligations are only proved, for the error, if no later target
             // decreases. On a path that can't be taken every obligation
@@ -4079,13 +4101,13 @@ object TypedExprRecursionCheck {
       if (names.isEmpty) in
       else
         getSt.flatMap {
-          case id @ InDef(_, _, _, _, _, _, _, _, outerScope) =>
+          case id @ InDef(_, _, _, _, _, _, outerScope, _, _) =>
             setSt(id.withLocalScope(outerScope ++ names)) *>
               in.flatMap { a =>
                 getSt.flatMap {
                   case idEnd @ InDef(_, _, _, _, _, _, _, _, _) =>
                     setSt(idEnd.withLocalScope(outerScope)).as(a)
-                  case irEnd @ InDefRecurred(inRec, _, _, _) =>
+                  case irEnd @ InDefRecurred(inRec, _, _) =>
                     setSt(
                       irEnd.copy(inRec = inRec.withLocalScope(outerScope))
                     ).as(a)
@@ -4170,45 +4192,44 @@ object TypedExprRecursionCheck {
           onMissing(notRecur)
       }
 
-    private def withTemporaryRecurBranchSmtState[A](
-        in: St[A],
-        onMissing: State => St[A]
-    )(
+    // Check `in` in the state `enter` gives, which differs from the current
+    // one only in its SMT state, then put the current SMT state back: what
+    // `in` binds and learns is out of scope after it. That holds for a
+    // pending SMT state as for a computed one, so a def written after `in`
+    // starts from the bindings in scope where it is written.
+    //
+    // `in` ends in the kind of state it starts in, except that a scope
+    // opened in a def before its recur match ends after it when the recur
+    // match is inside the scope, as in withLocals.
+    private def withSmtState[A](enter: State => State)(in: St[A]): St[A] =
+      getSt.flatMap { start =>
+        val before = start.currentSmt
+        (setSt(enter(start)) *> in, getSt).flatMapN { (a, end) =>
+          val sameScope =
+            (start, end) match {
+              case (_: TopLevel, _: TopLevel)             => true
+              case (_: InDef, _: InDef | _: InDefRecurred) => true
+              case (_: InDefRecurred, _: InDefRecurred)   => true
+              case (_: InRecurBranch, _: InRecurBranch)   => true
+              case _                                      => false
+            }
+          if (sameScope) setSt(end.withSmt(before)).as(a)
+          else
+            // $COVERAGE-OFF$ this should be unreachable: every recur branch
+            // ends back in InDefRecurred (see endBranch), and TopLevel never
+            // becomes InDef
+            sys.error(
+              s"invariant violation: an SMT scope opened in $start ended in $end"
+            )
+          // $COVERAGE-ON$
+        }
+      }
+
+    // Check `in` with `update` applied to the SMT state.
+    private def withTemporarySmtState[A](in: St[A])(
         update: SmtBranchState => SmtBranchState
     ): St[A] =
-      getSt.flatMap {
-        case start @ InRecurBranch(
-              inrec,
-              branch,
-              proofs,
-              smtState
-            ) =>
-          val smtState1 = update(smtState)
-          (
-            setSt(
-              InRecurBranch(
-                inrec,
-                branch,
-                proofs,
-                smtState1
-              )
-            ) *> in,
-            getSt
-          ).flatMapN {
-            case (a, InRecurBranch(ir1, b1, proofs1, _)) =>
-              setSt(
-                InRecurBranch(ir1, b1, proofs1, smtState)
-              ).as(a)
-            // $COVERAGE-OFF$ this should be unreachable
-            case (_, unexpected) =>
-              sys.error(
-                s"invariant violation expected InRecurBranch: start = $start, end = $unexpected"
-              )
-            // $COVERAGE-ON$
-          }
-        case notRecur =>
-          onMissing(notRecur)
-      }
+      withSmtState(_.updateSmt(update))(in)
 
     // Single-target recursion keeps the old behavior where lambda args
     // from reachable substructures are also considered recursive args.
@@ -4236,9 +4257,7 @@ object TypedExprRecursionCheck {
           smallerIfSingleTarget(proofs.map(_.without(newNames)), newNames)
         }
 
-      withTemporaryRecurBranchSmtState(withProofs, _ => withProofs)(
-        _.removeBindings(newNames)
-      )
+      withTemporarySmtState(withProofs)(_.removeBindings(newNames))
     }
 
     private def filterNames[A](newNames: Iterable[Bindable])(in: St[A]): St[A] =
@@ -4251,9 +4270,7 @@ object TypedExprRecursionCheck {
     // with the same spelling.
     private def withShadowingNames[A](newNames: List[Bindable])(in: St[A]): St[A] = {
       val withProofs = filterNames(newNames)(in)
-      withTemporaryRecurBranchSmtState(withProofs, _ => withProofs)(
-        _.removeBindings(newNames)
-      )
+      withTemporarySmtState(withProofs)(_.removeBindings(newNames))
     }
 
     private def withTemporaryExprBindingProofs[A](
@@ -4329,10 +4346,7 @@ object TypedExprRecursionCheck {
           updateProofs(proofs.map(_.without(newBinds)))
         }
 
-      withTemporaryRecurBranchSmtState(
-        bodyCheck,
-        _ => bodyCheck
-      ) { smtState =>
+      withTemporarySmtState(bodyCheck) { smtState =>
         args.foldLeft(smtState.removeBindings(newBinds)) {
           case (st, (name, tpe)) =>
             bindSymbolForType(name, tpe, st)
@@ -4482,7 +4496,7 @@ object TypedExprRecursionCheck {
     ): St[Unit] =
       deferSt {
         getSt.flatMap {
-        case TopLevel(_) =>
+        case TopLevel(_, _) =>
           // without any recursion, normal typechecking will detect bad states:
           checkExpr(currentPackage, fn, wrappers) *> args.parTraverse_(
             checkExpr(currentPackage, _, wrappers)
@@ -4637,7 +4651,7 @@ object TypedExprRecursionCheck {
           )(identity)
         case TypedExpr.Local(v, _, _) =>
           getSt.flatMap {
-            case TopLevel(_) =>
+            case TopLevel(_, _) =>
               // without any recursion, normal typechecking will detect bad states:
               unitSt
             case ir: InDefState =>
@@ -4669,28 +4683,16 @@ object TypedExprRecursionCheck {
             // a parameter it shadows, and facts about the shadowed name
             // are dropped. checkDef already reports arg shadowing an outer
             // def. The def's own body is checked by checkDef in a state
-            // of its own.
+            // of its own, which starts from the SMT state here (see
+            // defEntry).
             val inCheck = withLocals(arg :: Nil)(
               withShadowingNames(arg :: Nil)(
                 checkExpr(currentPackage, in, wrappers)
               )
             )
             getSt.flatMap { state =>
-              // A def inside another def inherits that def's aliases (see
-              // checkDef). These empty maps are used only by a def that
-              // is not inside any def, such as one in a top-level value,
-              // where state is TopLevel. Fewer aliases only make the SMT
-              // lowering reject more, never accept more.
               val checkedDef =
-                checkDef(
-                  currentPackage,
-                  state,
-                  arg,
-                  ex,
-                  fromSource,
-                  Map.empty,
-                  Map.empty
-                )
+                checkDef(currentPackage, state, arg, ex, fromSource)
               val checkedIn =
                 Validated.fromEither(inCheck.run(state).value).map(_._1)
 
@@ -4712,12 +4714,7 @@ object TypedExprRecursionCheck {
               )
             checkForIllegalBindsSt(arg :: Nil, tag.region) *>
               checkExpr(currentPackage, ex, wrappers) *>
-              withTemporaryRecurBranchSmtState(
-                inCheck,
-                _ => inCheck
-              ) { smtState =>
-                bindLetName(arg, ex, smtState)
-              }
+              withTemporarySmtState(inCheck)(bindLetName(arg, ex, _))
           }
         case TypedExpr.Loop(loopArgs, body, _) =>
           val newBinds = loopArgs.toList.map(_._1)
@@ -4729,10 +4726,7 @@ object TypedExprRecursionCheck {
             withLocals(newBinds)(filterNames(newBinds)(checkExpr(currentPackage, body, wrappers)))
           checkForIllegalBindsSt(newBinds, expr.tag.region) *>
             checkArgs *>
-            withTemporaryRecurBranchSmtState(
-              bodyCheck,
-              _ => bodyCheck
-            ) { smtState =>
+            withTemporarySmtState(bodyCheck) { smtState =>
               loopArgs.toList.foldLeft(smtState.removeBindings(newBinds)) {
                 case (st, (name, valueExpr)) =>
                   bindLetName(name, valueExpr, st)
@@ -4750,12 +4744,9 @@ object TypedExprRecursionCheck {
               checkExpr(currentPackage, branch.expr, wrappers)
 
             def bodyWithGuardFacts: St[Unit] =
-              withTemporaryRecurBranchSmtState(
-                bodyCheck,
-                _ => bodyCheck
-              ) { smtState =>
-                addBranchGuardFacts(branch.guardNode, smtState)
-              }
+              withTemporarySmtState(bodyCheck)(
+                addBranchGuardFacts(branch.guardNode, _)
+              )
 
             branch.guardNode match {
               case Some(TypedExpr.BoolGuard(guardExpr)) =>
@@ -4767,12 +4758,9 @@ object TypedExprRecursionCheck {
                     case Some(innerGuard) =>
                       val checkInnerGuard =
                         checkExpr(currentPackage, innerGuard, wrappers)
-                      withTemporaryRecurBranchSmtState(
-                        checkInnerGuard,
-                        _ => checkInnerGuard
-                      ) { smtState =>
-                        addPatternFactsAndBindings(argExpr, pattern, smtState)
-                      }
+                      withTemporarySmtState(checkInnerGuard)(
+                        addPatternFactsAndBindings(argExpr, pattern, _)
+                      )
                     case None             =>
                       unitSt
                   }
@@ -4797,27 +4785,22 @@ object TypedExprRecursionCheck {
               // the arg can't use state, but cases introduce new bindings:
               val argRes = checkExpr(currentPackage, arg, wrappers)
               val optRes = getSt.flatMap { state =>
-                // each branch starts from the SMT state before the match
-                val entryStates: List[Option[SmtBranchState]] =
-                  state match {
-                    case InRecurBranch(_, _, _, smtState) =>
-                      matchBranchEntryStates(arg, branches, smtState)((_, st) => st)
-                        .toList
-                        .map(Some(_))
-                    case _                                  =>
-                      branches.toList.map(_ => None)
-                  }
+                // Each branch starts from the SMT state before the match.
+                // One analysis of the match gives every branch's entry
+                // state, in the order of `branches`.
+                val entryStates: Eval[Vector[SmtBranchState]] =
+                  state.currentSmt.map { smtState =>
+                    matchBranchEntryStates(arg, branches, smtState)((_, st) => st)
+                      .iterator
+                      .toVector
+                  }.memoize
 
-                branches.toList.zip(entryStates).parTraverse_ {
-                  case (branch, entryState) =>
-                    val branchExprCheck = checkBranchGuardAndExpr(branch)
+                branches.toList.zipWithIndex.parTraverse_ {
+                  case (branch, idx) =>
                     val withEntryState =
-                      entryState.fold(branchExprCheck) { entry =>
-                        withTemporaryRecurBranchSmtState(
-                          branchExprCheck,
-                          _ => branchExprCheck
-                        )(_ => entry)
-                      }
+                      withSmtState(_.withSmt(entryStates.map(_(idx))))(
+                        checkBranchGuardAndExpr(branch)
+                      )
                     // a branch's pattern names are bound in its guard and
                     // body, not in the later branches
                     bindingNames(branch.pattern.names, tag.region)(
@@ -4832,29 +4815,46 @@ object TypedExprRecursionCheck {
             case Some((recur, _)) =>
               // this is a state change
               getSt.flatMap {
-                case TopLevel(_) | InRecurBranch(_, _, _, _) |
-                    InDefRecurred(_, _, _, _) =>
+                case TopLevel(_, _) | InRecurBranch(_, _, _, _) |
+                    InDefRecurred(_, _, _) =>
                   failSt(RecursionCheck.UnexpectedRecur(recur.region))
-                case ir @ InDef(_, defname, typedArgs, sourceArgs, _, _, _, _, locals) =>
-                  val (entrySmtState, entryTerms) = ir.recurEntry
+                case ir @ InDef(
+                      _,
+                      defname,
+                      typedArgs,
+                      sourceArgs,
+                      _,
+                      _,
+                      locals,
+                      entryTerms,
+                      pendingSmt
+                    ) =>
                   toSt(
                     getRecurTarget(
                       defname,
                       sourceArgs,
                       typedArgs,
-                      entryTerms,
+                      entryTerms.value,
                       recur,
                       locals
                     )
                   ).flatMap {
                     target =>
                       val sourcePatterns = recur.cases.get.map(_.pattern).toList.toVector
-                      val inrec = ir.setRecur(target, recur, entrySmtState)
+                      val inrec = ir.setRecur(target, recur)
                       // Same order and length as `branches`. The source
                       // patterns' whole-value aliases of the targets are bound
                       // before the earlier branches' guards are read.
+                      //
+                      // The branches start from the state at the recur
+                      // match, which is lowered only now: what was bound
+                      // and tested on the way here from the def's entry
+                      // holds in every branch of this call. The targets
+                      // still name their parameters there, since a recur
+                      // on a name a binder around it rebinds is rejected
+                      // (see withLocals).
                       val entryStates =
-                        matchBranchEntryStates(arg, branches, inrec.entrySmtState) {
+                        matchBranchEntryStates(arg, branches, pendingSmt.value) {
                           (idx, st) =>
                             sourcePatterns
                               .lift(idx)
@@ -5002,28 +5002,12 @@ object TypedExprRecursionCheck {
         state: State,
         fnname: Bindable,
         expr: TypedExpr[Declaration],
-        sourceArgPatterns: Option[NonEmptyList[NonEmptyList[Pattern.Parsed]]],
-        topLevelLowerableAliases: TopLevelLowerableAliases,
-        topLevelPredefAliases: TopLevelPredefAliases
+        sourceArgPatterns: Option[NonEmptyList[NonEmptyList[Pattern.Parsed]]]
     ): Res[Unit] =
       collectArgGroupsAndBody(expr) match {
         case None =>
           checkExprV(currentPackage, state, expr)
         case Some((typedArgs, body)) =>
-          val inheritedLowerableAliases =
-            state match {
-              case inDefState: InDefState =>
-                inDefState.inDef.topLevelLowerableAliases
-              case TopLevel(_)           =>
-                topLevelLowerableAliases
-            }
-          val inheritedPredefAliases =
-            state match {
-              case inDefState: InDefState =>
-                inDefState.inDef.topLevelPredefAliases
-              case TopLevel(_)           =>
-                topLevelPredefAliases
-            }
           val inheritedTypes =
             state match {
               case inDefState: InDefState =>
@@ -5037,9 +5021,7 @@ object TypedExprRecursionCheck {
             fnname,
             typedArgs,
             sourceArgs,
-            inheritedLowerableAliases,
             expr.getType,
-            inheritedPredefAliases,
             inheritedTypes
           )
           checkForIllegalBinds(state, fnname :: nameArgs, body.tag.region) {
@@ -5066,26 +5048,16 @@ object TypedExprRecursionCheck {
 
     def checkTopLevelLet(
         currentPackage: PackageName,
+        top: TopLevel,
         name: Bindable,
         rec: RecursionKind,
         expr: TypedExpr[Declaration],
-        sourceArgs: Option[NonEmptyList[NonEmptyList[Pattern.Parsed]]],
-        topLevelLowerableAliases: TopLevelLowerableAliases,
-        topLevelPredefAliases: TopLevelPredefAliases,
-        types: TypeContext
+        sourceArgs: Option[NonEmptyList[NonEmptyList[Pattern.Parsed]]]
     ): Res[Unit] = {
       val shouldCheckAsDef = sourceArgs.nonEmpty || rec.isRecursive
       if (shouldCheckAsDef)
-        checkDef(
-          currentPackage,
-          TopLevel(types),
-          name,
-          expr,
-          sourceArgs,
-          topLevelLowerableAliases,
-          topLevelPredefAliases
-        )
-      else checkExprV(currentPackage, TopLevel(types), expr)
+        checkDef(currentPackage, top, name, expr, sourceArgs)
+      else checkExprV(currentPackage, top, expr)
     }
   }
 }
