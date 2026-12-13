@@ -16,7 +16,7 @@ object Dependencies {
   lazy val jawnParser = Def.setting("org.typelevel" %% "jawn-parser" % "1.8.0")
   lazy val jawnAst = Def.setting("org.typelevel" %% "jawn-ast" % "1.8.0")
   lazy val jacksonYaml = Def.setting(
-    "com.fasterxml.jackson.dataformat" % "jackson-dataformat-yaml" % "2.23.0"
+    "com.fasterxml.jackson.dataformat" % "jackson-dataformat-yaml" % "2.23.1"
   )
   lazy val jna = Def.setting("net.java.dev.jna" % "jna" % "5.19.1")
   // SDK shipped with the pinned GraalVM Java 23.0.2 builder.
