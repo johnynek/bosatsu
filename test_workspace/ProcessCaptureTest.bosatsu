@@ -41,11 +41,15 @@ def failure(cmd, input, bounds, check):
 def settings():
   (
     dir <- create_temp_dir(None, "bosatsu_command").await()
+    dir_text <- (match path_to_String(dir):
+      case Some(text): pure(text)
+      case None: raise_error(InvalidArgument("test directory cannot be passed in argv"))
+    ).await()
     names <- env_names.await()
     before <- get_env("HOME").await()
     cmd = Command(
       "/bin/sh",
-      ["-c", "test \"$PWD\" -ef \"$1\" && test -z \"\${HOME+x}\" && test \"\${BLANK+x}$BLANK\" = x && printf '%s|%s|%s' \"$MARK\" \"$2\" \"$3\"", "test", path_to_String(dir), "", "two words $*"],
+      ["-c", "test \"$PWD\" -ef \"$1\" && test -z \"\${HOME+x}\" && test \"\${BLANK+x}$BLANK\" = x && printf '%s|%s|%s' \"$MARK\" \"$2\" \"$3\"", "test", dir_text, "", "two words $*"],
       InDirectory(dir),
       EditEnv({"MARK": Some("child"), "HOME": None, "BLANK": Some("")}),
     )

@@ -627,25 +627,35 @@ static int bsts_core_close_start(BSTS_Prog_Suspended *suspended)
       bsts_core_fs_request_resume);
 }
 
+// Only for NUL-terminated OS arguments. The caller must check for NULL
+// (EINVAL for embedded NUL, ENOMEM for allocation failure) and free the
+// returned copy on success. Neither String nor a byte slice is a C string.
+static char *bsts_copy_os_arg(const void *data, size_t len)
+{
+  if (len && memchr(data, 0, len))
+  {
+    errno = EINVAL;
+    return NULL;
+  }
+  char *out = malloc(len + 1);
+  if (!out)
+  {
+    errno = ENOMEM;
+    return NULL;
+  }
+  if (len)
+  {
+    memcpy(out, data, len);
+  }
+  out[len] = '\0';
+  return out;
+}
+
+// Same ownership and error contract as bsts_copy_os_arg.
 static char *bsts_string_to_cstr(BValue str)
 {
   BSTS_String_View view = bsts_string_view_ref(&str);
-  char *out = (char *)malloc(view.len + 1);
-  if (!out)
-  {
-#ifdef ENOMEM
-    errno = ENOMEM;
-#else
-    errno = 0;
-#endif
-    return NULL;
-  }
-  if (view.len > 0)
-  {
-    memcpy(out, view.bytes, view.len);
-  }
-  out[view.len] = '\0';
-  return out;
+  return bsts_copy_os_arg(view.bytes, view.len);
 }
 
 static void bsts_core_free_spawn_request_strings(BSTS_Core_Spawn_Request *request)
@@ -693,17 +703,6 @@ static int bsts_core_list_length(BValue list, int *out)
   }
 }
 
-static char *bsts_core_argument(BValue str)
-{
-  BSTS_String_View view = bsts_string_view_ref(&str);
-  if (view.len && memchr(view.bytes, 0, view.len) != NULL)
-  {
-    errno = EINVAL;
-    return NULL;
-  }
-  return bsts_string_to_cstr(str);
-}
-
 static int bsts_core_process_args_to_argv(
     BValue cmd_value,
     BValue args_value,
@@ -715,7 +714,7 @@ static int bsts_core_process_args_to_argv(
     return 0;
   }
 
-  request->cmd = bsts_core_argument(cmd_value);
+  request->cmd = bsts_string_to_cstr(cmd_value);
   if (request->cmd == NULL)
   {
     return 0;
@@ -728,7 +727,7 @@ static int bsts_core_process_args_to_argv(
     return 0;
   }
 
-  request->argv[0] = bsts_core_argument(cmd_value);
+  request->argv[0] = bsts_string_to_cstr(cmd_value);
   if (request->argv[0] == NULL)
   {
     return 0;
@@ -737,7 +736,7 @@ static int bsts_core_process_args_to_argv(
   BValue cursor = args_value;
   for (int i = 1; i < request->argc; i++)
   {
-    request->argv[i] = bsts_core_argument(get_enum_index(cursor, 0));
+    request->argv[i] = bsts_string_to_cstr(get_enum_index(cursor, 0));
     if (request->argv[i] == NULL)
     {
       return 0;
@@ -935,19 +934,30 @@ static int bsts_core_decode_stdio_config(
   return 1;
 }
 
+// Same ownership and error contract as bsts_copy_os_arg. Reject empty
+// paths too, and use only the bytes inside the slice.
 static char *bsts_path_to_cstr(BValue path)
 {
-  // Struct-1 values are represented as identity in C codegen.
-  return bsts_string_to_cstr(path);
+  BSTS_Bytes *bytes = bsts_bytes_unbox(path);
+  if (bytes->len <= 0)
+  {
+    errno = EINVAL;
+    return NULL;
+  }
+  return bsts_copy_os_arg(bytes->data + bytes->offset, (size_t)bytes->len);
 }
 
-// path must be UTF-8. Callers check bytes from the OS first and raise
-// InvalidUtf8 when they are not: a Path must name the file it came from, and
-// one with U+FFFD in place of the bad bytes names a different file, or none.
 static BValue bsts_path_from_cstr(const char *path)
 {
   size_t len = strlen(path);
-  return bsts_string_from_utf8_bytes_copy(len, path);
+  // These paths came from a successful OS call and fit in a Bytes value.
+  uint8_t *data = GC_malloc_atomic(len);
+  if (!data)
+  {
+    abort();
+  }
+  memcpy(data, path, len);
+  return bsts_bytes_wrap(data, 0, (int)len);
 }
 
 static int bsts_int_arg_positive(BValue value, int *out)
@@ -1148,16 +1158,16 @@ static char *bsts_make_temp_template(
   return template;
 }
 
-// Whether a template from bsts_make_temp_template, and so the path mkstemp,
-// mkstemps or mkdtemp makes from it, is UTF-8. Those calls replace the
-// XXXXXX with bytes from POSIX's portable filename character set, which is
-// ASCII, and change no other byte, so checking the template lets us raise
-// InvalidUtf8 before we create anything. The
-// prefix, the suffix and a given dir come from Strings and are UTF-8; only a
-// default dir from TMPDIR, TMP or TEMP can fail this.
-static int bsts_temp_template_valid_utf8(const char *template_path)
+// POSIX names can contain arbitrary bytes. On Windows restrict the
+// current path representation to Unicode, including the default temp dir.
+static int bsts_os_path_supported(const char *path)
 {
-  return bsts_utf8_is_valid(template_path, strlen(template_path));
+#ifdef _WIN32
+  return bsts_utf8_is_valid(path, strlen(path));
+#else
+  (void)path;
+  return 1;
+#endif
 }
 
 static int bsts_join_path(char **out_path, const char *base, const char *name)
@@ -1166,7 +1176,12 @@ static int bsts_join_path(char **out_path, const char *base, const char *name)
   size_t name_len = strlen(name);
   int need_sep = (base_len > 0 && base[base_len - 1] != '/');
   size_t total = base_len + (size_t)(need_sep ? 1 : 0) + name_len;
-  // Returned buffer is malloc-owned by caller; list_dir frees each successful join.
+  if (total > INT_MAX)
+  {
+    errno = ENAMETOOLONG;
+    return 0;
+  }
+  // The caller frees the joined path.
   char *joined = (char *)malloc(total + 1);
   if (!joined)
   {
@@ -2138,7 +2153,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         bsts_ioerror_from_errno_default(errno, context));
   }
 
-  if (!bsts_temp_template_valid_utf8(template_path))
+  if (!bsts_os_path_supported(template_path))
   {
     bsts_contextf(
         context,
@@ -2326,7 +2341,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
         bsts_ioerror_from_errno_default(errno, context));
   }
 
-  if (!bsts_temp_template_valid_utf8(template_path))
+  if (!bsts_os_path_supported(template_path))
   {
     bsts_contextf(
         context,
@@ -2445,10 +2460,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
       continue;
     }
 
-    // path came from a String, so it is UTF-8, and the child path joined
-    // below is UTF-8 exactly when name is. bsts_path_from_cstr explains why
-    // we raise rather than replace.
-    if (!bsts_utf8_is_valid(name, strlen(name)))
+    if (!bsts_os_path_supported(name))
     {
       // name points into req, so build the context before the cleanup
       char context[1024];
@@ -2879,7 +2891,7 @@ static int bsts_core_prepare_command(BSTS_Core_Spawn_Request *req, BValue comman
     return errno == EINVAL ? UV_EINVAL : UV_ENOMEM;
   _Bool has_cwd;
   if (!bsts_option_path(get_struct_index(command, 2), &has_cwd, &req->cwd))
-    return UV_ENOMEM;
+    return errno == EINVAL ? UV_EINVAL : UV_ENOMEM;
   return bsts_core_child_env(req, get_variant(get_struct_index(command, 3)), get_struct_index(command, 4));
 }
 
@@ -3548,7 +3560,7 @@ static BValue bsts_capture_effect(BValue args)
   return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(c), bsts_capture_start);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_capture__prepared(BValue cmd, BValue input, BValue limits)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__capture__prepared(BValue cmd, BValue input, BValue limits)
 {
   return bsts_prog_effect3(cmd, input, limits, bsts_capture_effect);
 }
@@ -3910,7 +3922,11 @@ static BValue bsts_core_sleep_effect(BValue duration)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_path__sep()
 {
+#ifdef _WIN32
+  static const BSTS_String sep = BSTS_STATIC_STRING_INIT(1, "\\");
+#else
   static const BSTS_String sep = BSTS_STATIC_STRING_INIT(1, "/");
+#endif
   return BSTS_VALUE_FROM_PTR(&sep);
 }
 
@@ -3969,47 +3985,47 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_close(BValue h)
   return bsts_prog_effect1(h, bsts_core_close_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(BValue path, BValue mode)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(BValue path, BValue mode)
 {
   return bsts_prog_effect2(path, mode, bsts_core_open_file_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__file(BValue dir, BValue prefix, BValue suffix)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__file(BValue dir, BValue prefix, BValue suffix)
 {
   return bsts_prog_effect3(dir, prefix, suffix, bsts_core_create_temp_file_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__dir(BValue dir, BValue prefix)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(BValue dir, BValue prefix)
 {
   return bsts_prog_effect2(dir, prefix, bsts_core_create_temp_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_list__dir(BValue path)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(BValue path)
 {
   return bsts_prog_effect1(path, bsts_core_list_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_stat(BValue path)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(BValue path)
 {
   return bsts_prog_effect1(path, bsts_core_stat_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_mkdir(BValue path, BValue recursive)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(BValue path, BValue recursive)
 {
   return bsts_prog_effect2(path, recursive, bsts_core_mkdir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_mkdir__with__mode(BValue path, BValue recursive, BValue mode)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir__with__mode(BValue path, BValue recursive, BValue mode)
 {
   return bsts_prog_effect3(path, recursive, mode, bsts_core_mkdir_with_mode_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_remove(BValue path, BValue recursive)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(BValue path, BValue recursive)
 {
   return bsts_prog_effect2(path, recursive, bsts_core_remove_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_rename(BValue from, BValue to)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__rename(BValue from, BValue to)
 {
   return bsts_prog_effect2(from, to, bsts_core_rename_effect);
 }
@@ -4030,7 +4046,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_env__names()
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_env_names_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn__prepared(BValue cmd, BValue stdio)
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__spawn__prepared(BValue cmd, BValue stdio)
 {
   return bsts_prog_effect2(cmd, stdio, bsts_core_spawn_effect);
 }

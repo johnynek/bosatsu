@@ -12,7 +12,7 @@ from Bosatsu/IO/Core import (
   Symlink,
   Other,
   string_to_Path,
-  path_to_String,
+  path_display,
   duration_to_nanos,
   list_dir,
   stat,
@@ -29,13 +29,13 @@ def file_kind_to_String(kind: FileKind) -> String:
 
 def render_file_stat(path: Path, fs: FileStat) -> String:
   FileStat { kind, size_bytes, ... } = fs
-  "[${file_kind_to_String(kind)}] ${path_to_String(path)} (${int_to_String(size_bytes)} bytes)"
+  "[${file_kind_to_String(kind)}] ${path_display(path)} (${int_to_String(size_bytes)} bytes)"
 
 def render_entry(path: Path) -> Prog[IOError, String]:
   stat(path).await(result ->
     match result:
       case Some(fs): pure(render_file_stat(path, fs))
-      case None: pure("[missing] ${path_to_String(path)}")
+      case None: pure("[missing] ${path_display(path)}")
   )
 
 def print_entries(paths: List[Path]) -> Prog[IOError, Unit]:
@@ -59,7 +59,7 @@ run_ls: Prog[IOError, Unit] =
       (
         start <- now_mono.await()
         entries <- list_dir(current_dir).await()
-        _ <- println("listing ${path_to_String(current_dir)}").await()
+        _ <- println("listing ${path_display(current_dir)}").await()
         _ <- print_entries(entries).await()
         end <- now_mono.await()
         elapsed = elapsed_nanos(start, end)

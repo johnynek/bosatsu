@@ -273,6 +273,7 @@ struct WorkflowJobsLibPublishDryRun(
 struct WorkflowJobs(
   typedAstCompatibility: WorkflowJobsTypedAstCompatibility,
   test: WorkflowJobsTest,
+  testCli: WorkflowJobsNeedsRunStrategyStepsTimeout,
   treeSitter: WorkflowJobsTestJS,
   proofChecks: WorkflowJobsNeedsRunStepsTimeout,
   testPY: WorkflowJobsTestPY,
@@ -346,6 +347,18 @@ workflow =
               "",
             ])),
           },
+        ],
+        java_strategy_17,
+        60,
+      ),
+      # The CLI acceptance tests are slow and largely uncached, so they run
+      # beside the other jobs once the sbt tests pass instead of on `test`.
+      WorkflowJobsNeedsRunStrategyStepsTimeout(
+        needs_test,
+        runner_ubuntu_latest,
+        java_strategy_17,
+        [
+          *java_matrix_bootstrap_steps,
           Step {
             name: Set("run CLI acceptance tests"),
             env: Set(sbt_remote_cache_env),
@@ -377,8 +390,7 @@ workflow =
             ])),
           },
         ],
-        java_strategy_17,
-        60,
+        timeout_minutes_default,
       ),
       WorkflowJobsTestJS(
         needs_test,

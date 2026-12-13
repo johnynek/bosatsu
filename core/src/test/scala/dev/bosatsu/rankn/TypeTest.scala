@@ -820,7 +820,9 @@ class TypeTest extends munit.ScalaCheckSuite {
 
   test("dropUnusedPrefixBinders keeps the type and drops every unused binder of its prefix") {
     forAll(NTypeGen.genDepth03) { t =>
-      val dropped = Type.dropUnusedPrefixBinders(t).getOrElse(t)
+      val pruned = Type.dropUnusedPrefixBinders(t)
+      assertEquals(Type.hasUnusedPrefixBinders(t), pruned.nonEmpty, t.show)
+      val dropped = pruned.getOrElse(t)
       assert(dropped.sameAs(t), s"${t.show} became ${dropped.show}")
       val (blocks, body) = Type.prefix(dropped)
       val used = Type.freeBoundTyVars(body :: Nil).toSet
@@ -841,6 +843,7 @@ class TypeTest extends munit.ScalaCheckSuite {
       )
     )
     // the unused u split one block in two
+    assert(Type.hasUnusedPrefixBinders(split))
     assertEquals(Type.dropUnusedPrefixBinders(split).map(Type.prefix(_)._1.length), Some(1))
     val used = Type.exists(NonEmptyList.one((a, Kind.Type)), Type.TyVar(a))
     assertEquals(Type.dropUnusedPrefixBinders(used), None)

@@ -51,39 +51,39 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn1(PredefImpl.prog_core_close(_))
       )
       .add(
-        IoCore.external("open_file"),
+        IoCore.external("native_open_file"),
         FfiCall.Fn2(PredefImpl.prog_core_open_file(_, _))
       )
       .add(
-        IoCore.external("create_temp_file"),
+        IoCore.external("native_create_temp_file"),
         FfiCall.Fn3(PredefImpl.prog_core_create_temp_file(_, _, _))
       )
       .add(
-        IoCore.external("create_temp_dir"),
+        IoCore.external("native_create_temp_dir"),
         FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
       )
       .add(
-        IoCore.external("list_dir"),
+        IoCore.external("native_list_dir"),
         FfiCall.Fn1(PredefImpl.prog_core_list_dir(_))
       )
       .add(
-        IoCore.external("stat"),
+        IoCore.external("native_stat"),
         FfiCall.Fn1(PredefImpl.prog_core_stat(_))
       )
       .add(
-        IoCore.external("mkdir"),
+        IoCore.external("native_mkdir"),
         FfiCall.Fn2(PredefImpl.prog_core_mkdir(_, _))
       )
       .add(
-        IoCore.external("mkdir_with_mode"),
+        IoCore.external("native_mkdir_with_mode"),
         FfiCall.Fn3(PredefImpl.prog_core_mkdir_with_mode(_, _, _))
       )
       .add(
-        IoCore.external("remove"),
+        IoCore.external("native_remove"),
         FfiCall.Fn2(PredefImpl.prog_core_remove(_, _))
       )
       .add(
-        IoCore.external("rename"),
+        IoCore.external("native_rename"),
         FfiCall.Fn2(PredefImpl.prog_core_rename(_, _))
       )
       .add(
@@ -92,11 +92,11 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(IoCore.external("env_names"), FfiCall.Const(JvmCommands.envNames))
       .add(
-        IoCore.external("spawn_prepared"),
+        IoCore.external("native_spawn_prepared"),
         FfiCall.Fn2(JvmCommands.spawnPrepared(_, _))
       )
       .add(
-        IoCore.external("capture_prepared"),
+        IoCore.external("native_capture_prepared"),
         FfiCall.Fn3(JvmCommands.capturePrepared(_, _, _))
       )
       .add(

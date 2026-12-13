@@ -3805,42 +3805,50 @@ class ToolAndLibCommandTest extends FunSuite {
   }
 
   test("eval --run handles list_dir path newtype representation") {
+    val bytesSrc =
+      """package Bosatsu/IO/Bytes
+|
+|export Bytes, utf8_bytes_from_String, size_Bytes
+|
+|external type Bytes
+|external def utf8_bytes_from_String(s: String) -> Bytes
+|external def size_Bytes(bytes: Bytes) -> Int
+|""".stripMargin
     val ioCoreSrc =
       """package Bosatsu/IO/Core
 |
 |from Bosatsu/Prog import Prog
 |from Bosatsu/IO/Error import IOError
+|from Bosatsu/IO/Bytes import Bytes, utf8_bytes_from_String
 |
-|export Path, string_to_Path, path_to_String, list_dir
-|exposes Bosatsu/IO/Error, Bosatsu/Prog
+|export Path, current_dir, path_to_Bytes, list_dir
+|exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
 |
-|struct Path(to_String: String)
+|struct Path(bytes: Bytes)
 |
-|def string_to_Path(raw: String) -> Path:
-|  Path(raw)
+|current_dir = Path(utf8_bytes_from_String("."))
 |
-|def path_to_String(path: Path) -> String:
-|  Path { to_String } = path
-|  to_String
+|def path_to_Bytes(path: Path) -> Bytes:
+|  Path(bytes) = path
+|  bytes
 |
-|external def list_dir(path: Path) -> Prog[IOError, List[Path]]
+|external def native_list_dir(path: Path) -> Prog[IOError, List[Path]]
+|def list_dir(path: Path) -> Prog[IOError, List[Path]]:
+|  native_list_dir(path)
 |""".stripMargin
 
     val appSrc =
       """package MyLib/ListDirPathRepr
 |
-|from Bosatsu/Prog import Prog, Main, await, pure, recover
-|from Bosatsu/IO/Error import IOError
-|from Bosatsu/IO/Core import Path, string_to_Path, path_to_String, list_dir
+|from Bosatsu/Prog import Main, await, pure, recover
+|from Bosatsu/IO/Bytes import size_Bytes
+|from Bosatsu/IO/Core import current_dir, path_to_Bytes, list_dir
 |
 |main = Main(_ -> (
-|  paths <- list_dir(string_to_Path(".")).await()
+|  paths <- list_dir(current_dir).await()
 |  match paths:
-|    case [h, *_]:
-|      _ = cmp_String(path_to_String(h), path_to_String(h))
-|      pure(0)
-|    case []:
-|      pure(1)
+|    case [h, *_] if cmp_Int(size_Bytes(path_to_Bytes(h)), 0) matches GT: pure(0)
+|    case _: pure(1)
 |).recover(_ -> pure(1)))
 |""".stripMargin
 
@@ -3848,7 +3856,7 @@ class ToolAndLibCommandTest extends FunSuite {
       Chain("repo", "src", "MyLib", "ListDirPathRepr.bosatsu"),
       appSrc,
       ioCoreSrc
-    )
+    ) :+ (Chain("repo", "src", "Bosatsu", "IO", "Bytes.bosatsu") -> bytesSrc)
 
     val result = for {
       s0 <- stateFromFiles(files)
