@@ -14,8 +14,8 @@ The target API is a minimal core IO surface adapted to Bosatsu style and impleme
 
 ## Decision Summary
 1. Add a new package `Bosatsu/IO/Core` in `core_alpha` containing the file/process/env/time primitives and related IO types.
-2. Keep `Bosatsu/Prog` as the single effect boundary; every effectful operation returns `Prog[IOError, a]`.
-3. Keep `Bosatsu/IO/Error::IOError` as the shared error channel.
+2. Keep `Bosatsu/Prog` as the single effect boundary.
+3. Use `Bosatsu/IO/Error::IOError` for primitive IO. Managed capture embeds IO errors in `RunError` so callers can distinguish launch failures and recover partial output.
 4. Keep `argv` at the `Main` boundary (`Main(args -> ...)`) and do not duplicate it in `Bosatsu/IO/Core`.
 5. Represent `Path` as an opaque Bosatsu `struct Path(to_String: String)` and export `path_sep` + path helpers.
 6. Represent `Instant`/`Duration` as opaque Bosatsu structs backed by nanosecond `Int` fields.
@@ -64,6 +64,13 @@ export (
   StdioConfig(),
   SpawnResult(),
   StopResult(),
+  Environment(),
+  Command(),
+  CaptureLimits(),
+  Completed(),
+  Partial(),
+  FailureReason(),
+  RunError(),
   stdin,
   stdout,
   stderr,
@@ -78,6 +85,9 @@ export (
   remove,
   rename,
   get_env,
+  env_names,
+  spawn_command,
+  run_capture,
   spawn,
   wait,
   terminate,
@@ -143,6 +153,33 @@ enum StopResult:
   StopSent
   AlreadyExited
 
+enum Environment:
+  InheritEnv
+  EditEnv(changes: Dict[String, Option[String]])
+  ReplaceEnv(values: Dict[String, String])
+
+struct Command(program: String, args: List[String], cwd: Option[Path], env: Environment)
+
+struct CaptureLimits(
+  timeout: Option[Duration],
+  idle_timeout: Option[Duration],
+  stop_grace: Duration,
+  max_output_bytes: Int,
+)
+
+struct Completed(exit_code: Int, stdout: Bytes, stderr: Bytes)
+struct Partial(exit_code: Option[Int], stdout: Bytes, stderr: Bytes)
+
+enum FailureReason:
+  DeadlineExpired
+  IdleExpired
+  OutputLimitExceeded
+  CommunicationFailed(error: IOError)
+
+enum RunError:
+  StartFailed(error: IOError)
+  RunFailed(reason: FailureReason, captured: Partial)
+
 external stdin: Handle
 external stdout: Handle
 external stderr: Handle
@@ -158,6 +195,9 @@ external def mkdir(path: Path, recursive: Bool) -> Prog[IOError, Unit]
 external def remove(path: Path, recursive: Bool) -> Prog[IOError, Unit]
 external def rename(from: Path, to: Path) -> Prog[IOError, Unit]
 external def get_env(name: String) -> Prog[IOError, Option[String]]
+external env_names: Prog[IOError, List[String]]
+def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
+def run_capture(cmd: Command, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
 external def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 external def wait(p: Process) -> Prog[IOError, Int]
 external def terminate(p: Process) -> Prog[IOError, StopResult]
@@ -178,6 +218,63 @@ external now_mono: Prog[IOError, Duration]
 external def sleep(d: Duration) -> Prog[IOError, Unit]
 ```
 
+## Running commands
+
+For a command with finite input and output, use `run_capture`. This example
+asks Git for a NUL-delimited status report in a particular checkout and
+keeps diagnostics separate from the binary report.
+
+```bosatsu
+from Bosatsu/IO/Core import (
+  Command, EditEnv, CaptureLimits, duration_from_nanos, run_capture,
+)
+
+def git_status(checkout):
+  cmd = Command(
+    "git", ["status", "--porcelain=v1", "-z"], Some(checkout),
+    EditEnv({"GIT_DIR": None, "GIT_TERMINAL_PROMPT": Some("0")}),
+  )
+  second = duration_from_nanos(1000000000)
+  limits = CaptureLimits(Some(duration_from_nanos(30000000000)), None, second, 8388608)
+  run_capture(cmd, None, limits)
+```
+
+The program receives literal arguments. Use an absolute program path if
+executable selection matters. Lookup of a bare name follows the host
+runtime and may use the parent's search path even with a child `PATH`.
+The working directory defaults to the parent's. `InheritEnv` takes the
+parent environment, `EditEnv` applies changes to a copy, and `ReplaceEnv`
+starts with an empty environment. Hosts can supply required variables.
+`Some("")` sets an empty value and `None` removes the name. Use `env_names`
+to select names by prefix without reading their values. Order is unspecified.
+An empty program, empty names, names containing `=`, and embedded NULs in
+launch strings are invalid.
+
+`run_capture` owns all three streams. It writes the supplied bytes, closes
+stdin (immediately for `None`), and drains stdout and stderr concurrently.
+Successful capture requires complete communication and a final status.
+A nonzero exit is a `Completed` value. Decode bytes only if the command's
+protocol calls for text.
+
+* The combined output limit is inclusive, from 0 through 2147483647 bytes.
+  Overflow fails the run and retains at most the limit across both streams.
+* Both optional timeouts must be positive. The total budget covers launch,
+  input, both outputs and exit. The idle budget resets on observed output
+  bytes from either stream. Both use monotonic time. Native launch can
+  block and timer precision varies by backend.
+* `StartFailed` reports invalid settings or launch failure. `RunFailed`
+  preserves partial output and any observed status. The command may have
+  made changes already. On failure the runtime requests termination of the
+  direct child, allows the nonnegative `stop_grace` for exit, then forces
+  termination if needed and reaps it. Cleanup takes additional time.
+  Descendants may survive or hold pipes open. Use a finite timeout if
+  waiting indefinitely for EOF would be unacceptable.
+
+For explicit control of handles, pass a `Command` to `spawn_command`.
+`spawn` and `with_process` retain their inherited settings. JVM, Python
+and libuv support these commands. The Scala.js evaluator reports
+`Unsupported` for process operations.
+
 ## Spawned-process lifecycle
 
 `terminate` and `kill` operate only on the direct child represented by the
@@ -196,6 +293,10 @@ observe the same recorded, normalized integer status after exit, so repeated
 At the low level, a `spawn` caller owns every handle returned for
 `Stdio.Pipe` and must close it. Lifecycle operations do not close or drain
 those handles. A handle supplied in `Stdio.UseHandle` remains caller-owned.
+Supply a readable handle for stdin and writable handles for stdout and
+stderr. Avoid concurrent use until `wait` finishes. The JVM can copy bytes
+through pipes, so buffered input may advance beyond what the child reads.
+`Null` delivers EOF on stdin and discards output.
 
 For ordinary scoped cleanup, use the Bosatsu-level `with_process` composition
 rather than treating it as an external operation:
@@ -375,7 +476,7 @@ order should keep using the low-level API.
 2. Represent opaque runtime handles/processes as `alloc_external(...)` payloads (`Path`/`Instant`/`Duration` stay Bosatsu struct values).
 3. Implement using POSIX APIs first (same approach as current IO/Error errno mapping):
    1. Files/dirs/stat/remove/rename/path ops: `open/fopen`, `readdir`, `lstat`, `mkdir`, `unlink/rmdir`, `rename`
-   2. Spawn/wait/pipes: `fork/execvp/pipe/waitpid` (or `posix_spawn` variant)
+   2. Process handling uses `uv_spawn`, exit callbacks, nonblocking capture streams and a libuv timer.
    3. Wall clock: `clock_gettime(CLOCK_REALTIME, ...)`
    4. Monotonic clock: `clock_gettime(CLOCK_MONOTONIC, ...)`
    5. Sleep: `nanosleep`

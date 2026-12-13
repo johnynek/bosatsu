@@ -380,7 +380,7 @@ def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
       [],
       StdioConfig(UseHandle(handle), Pipe, Pipe),
       duration_from_nanos(1000000),
-      _ -> pure(31),
+      err -> raise_error(err),
       _ -> pure(31),
     ).await()
     close_ok <- recover(

@@ -11,6 +11,12 @@ _Static_assert(sizeof(BValue) == 8, "Bosatsu requires a 64-bit platform (BValue 
 typedef uint32_t ENUM_TAG;
 #include "bosatsu_decls_generated.h"
 
+// First-class single-field constructors (e.g. Duration) are boxed as
+// functions. Their values use the same erased representation as direct calls.
+static inline BValue alloc_struct1(BValue value) {
+  return value;
+}
+
 #define BSTS_BVALUE_NULL ((BValue)0)
 
 static inline BValue bsts_bvalue_from_ptr(const void* ptr) {
