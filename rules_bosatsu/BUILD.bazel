@@ -1,0 +1,7 @@
+package(default_visibility = ["//visibility:public"])
+
+# Rules that run the Bosatsu compiler declare this toolchain type and read
+# BosatsuCompilerInfo from ctx.toolchains[...].bosatsu_compiler.
+toolchain_type(name = "compiler_toolchain_type")
+
+exports_files(["extensions.bzl"])

@@ -1,0 +1,62 @@
+load(":toolchain.bzl", "bosatsu_exec_env")
+
+# The compiler toolchain reaches these targets through exec-configured
+# attributes, so each select() below matches the execution platform.
+
+config_setting(
+    name = "linux_aarch64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+config_setting(
+    name = "linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+config_setting(
+    name = "macos_aarch64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+config_setting(
+    name = "macos_x86_64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+# The JDK that runs the compiler jar.
+alias(
+    name = "pinned_jre",
+    actual = select(
+        {
+            ":linux_aarch64": "@remotejdk17_linux_aarch64//:jdk",
+            ":linux_x86_64": "@remotejdk17_linux//:jdk",
+            ":macos_aarch64": "@remotejdk17_macos_aarch64//:jdk",
+            ":macos_x86_64": "@remotejdk17_macos//:jdk",
+        },
+        no_match_error = "rules_bosatsu pins a JDK for Linux and macOS execution platforms on x86_64 and aarch64 only",
+    ),
+    visibility = ["//visibility:public"],
+)
+
+# Java decodes file names with the platform locale, and the default action
+# environment has none. These are the UTF-8 locales rules_java uses.
+bosatsu_exec_env(
+    name = "exec_env",
+    env = select({
+        "@platforms//os:macos": {"LC_CTYPE": "en_US.UTF-8"},
+        "//conditions:default": {"LC_CTYPE": "C.UTF-8"},
+    }),
+    visibility = ["//visibility:public"],
+)

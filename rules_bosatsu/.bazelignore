@@ -1,0 +1,3 @@
+# Fixture workspaces that scripts/test_bazel_rules.py copies into its own
+# temporary workspaces. They are not packages of this module.
+tests
