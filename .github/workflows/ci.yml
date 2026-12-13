@@ -390,6 +390,41 @@ jobs:
       - name: "run c valgrind checks"
         run: "./scripts/test_c_valgrind.sh"
     timeout-minutes: 90
+  bazelRules:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        java:
+          - '17'
+    steps:
+      - uses: "actions/checkout@v2.1.0"
+      - uses: ./.github/actions/setup-sbt-ci
+        with:
+          java-version: ${{ matrix.java }}
+      - name: "build assembly"
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: 'sbt "cli/assembly"'
+      # The launcher pinned in scripts/container_setup.sh; .bazelversion selects Bazel.
+      - name: "install pinned bazelisk"
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/bazelisk" \
+            "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64"
+          printf '%s  %s\n' 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1 "$RUNNER_TEMP/bazelisk" | sha256sum --check --status
+          chmod 0755 "$RUNNER_TEMP/bazelisk"
+          # Bazel's linux-sandbox needs unprivileged user namespaces, which
+          # Ubuntu's AppArmor policy can restrict.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: "qualify the rules_bosatsu compiler toolchain"
+        run: |
+          set -euo pipefail
+          jar_path="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
+          python3 scripts/test_bazel_rules.py --jar "$jar_path" --bazel "$RUNNER_TEMP/bazelisk"
+    timeout-minutes: 30
   testCMacOS:
     needs: test
     runs-on: macos-latest

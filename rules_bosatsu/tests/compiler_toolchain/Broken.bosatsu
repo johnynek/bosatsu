@@ -1,0 +1,5 @@
+package Smoke/Broken
+
+export answer
+
+answer: Int = "forty-two"

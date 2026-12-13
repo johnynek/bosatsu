@@ -1,0 +1,23 @@
+"""Hermetic Bazel rules for Bosatsu."""
+
+module(
+    name = "rules_bosatsu",
+    version = "0.0.0",
+    bazel_compatibility = [">=9.2.0"],
+)
+
+bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "rules_java", version = "10.0.0")
+
+# The compiler jar targets Java 17. The toolchain pins the JDK that runs it
+# instead of following the build's Java runtime flags, because Bazel 9.2.0
+# runs tools on remotejdk_11 by default. The same JDKs run the helper that
+# verifies local toolchain files during repository resolution.
+java_toolchains = use_extension("@rules_java//java:extensions.bzl", "toolchains")
+use_repo(
+    java_toolchains,
+    "remotejdk17_linux",
+    "remotejdk17_linux_aarch64",
+    "remotejdk17_macos",
+    "remotejdk17_macos_aarch64",
+)

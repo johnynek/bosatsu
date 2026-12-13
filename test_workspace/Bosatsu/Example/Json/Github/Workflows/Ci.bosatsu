@@ -155,6 +155,34 @@ single_assertion_emit_c_tests_step = Step {
   ])),
 }
 
+# The launcher pinned in scripts/container_setup.sh; .bazelversion selects Bazel.
+install_bazelisk_step = Step {
+  name: Set("install pinned bazelisk"),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "curl --fail --location --retry 3 --output \"$RUNNER_TEMP/bazelisk\" \\",
+    "  \"https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64\"",
+    "printf '%s  %s\\n' 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1 \"$RUNNER_TEMP/bazelisk\" | sha256sum --check --status",
+    "chmod 0755 \"$RUNNER_TEMP/bazelisk\"",
+    "# Bazel's linux-sandbox needs unprivileged user namespaces, which",
+    "# Ubuntu's AppArmor policy can restrict.",
+    "if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then",
+    "  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
+    "fi",
+    "",
+  ])),
+}
+
+qualify_bazel_rules_step = Step {
+  name: Set("qualify the rules_bosatsu compiler toolchain"),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "jar_path=\"$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)\"",
+    "python3 scripts/test_bazel_rules.py --jar \"$jar_path\" --bazel \"$RUNNER_TEMP/bazelisk\"",
+    "",
+  ])),
+}
+
 struct WorkflowJobsTypedAstCompatibilityPermissions(contents: String)
 
 struct WorkflowJobsTypedAstCompatibility(
@@ -242,6 +270,7 @@ struct WorkflowJobs(
   testC: WorkflowJobsNeedsRunStrategyStepsTimeout,
   `testC-sanitizers`: WorkflowJobsNeedsRunStrategyStepsTimeout,
   `testC-valgrind`: WorkflowJobsNeedsRunStrategyStepsTimeout,
+  bazelRules: WorkflowJobsNeedsRunStrategyStepsTimeout,
   testCMacOS: WorkflowJobsNeedsRunStrategyStepsTimeout,
   libPublishDryRun: WorkflowJobsLibPublishDryRun,
 )
@@ -569,6 +598,18 @@ workflow =
           },
         ],
         90,
+      ),
+      WorkflowJobsNeedsRunStrategyStepsTimeout(
+        needs_test,
+        runner_ubuntu_latest,
+        java_strategy_17,
+        [
+          *java_matrix_bootstrap_steps,
+          build_assembly_step,
+          install_bazelisk_step,
+          qualify_bazel_rules_step,
+        ],
+        30,
       ),
       WorkflowJobsNeedsRunStrategyStepsTimeout(
         needs_test,

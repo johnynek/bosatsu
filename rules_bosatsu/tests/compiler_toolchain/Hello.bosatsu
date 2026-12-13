@@ -1,0 +1,7 @@
+package Smoke/Hello
+
+export greeting, answer
+
+greeting = "hello"
+
+answer = add(40, 2)

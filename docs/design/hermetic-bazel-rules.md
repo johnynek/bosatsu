@@ -279,7 +279,7 @@ Verification returns an `Output.AtomicDoc`, reported through `PlatformIO.writeDo
 
 ### Local toolchain inputs
 
-A compiler-only workspace can select an unreleased jar with this MODULE declaration. The pinned JRE comes from the compiler toolchain.
+A compiler-only workspace can select an unreleased jar with this MODULE declaration. The pinned JRE comes from the compiler toolchain: rules_java's JDK 17 for the execution platform, selected by the toolchain itself rather than by `--tool_java_runtime_version`, which Bazel 9.2.0 defaults to `remotejdk_11`. The release jar needs Java 17. [Toolchain rule](../../rules_bosatsu/private/toolchain.bzl) · [JRE selection](../../rules_bosatsu/private/BUILD.bazel)
 
 ```starlark
 bosatsu.toolchain(
@@ -302,13 +302,13 @@ bosatsu.toolchain(
 )
 ```
 
-The full declaration replaces the jar-only tag. The pinned manifest supplies all three expected artifact digests. Register `@bosatsu_toolchains//:runtime` and the target C toolchain when building native targets. For a catalog release, `version` selects the manifest and supplies default download locations. Any explicit artifact pin must equal the manifest entry. The standalone jar-only form remains sufficient for groups using implicit Predef. A request for core or native code with that form must identify the missing release manifest.
+The full declaration replaces the jar-only tag. The pinned manifest supplies all three expected artifact digests. Register `@bosatsu_toolchains//:runtime` and the target C toolchain when building native targets. For a catalog release, `version` selects the manifest and supplies default download locations. `version` can be combined with local manifest and jar inputs to supply pre-provisioned copies of a catalog release. Any explicit artifact pin must equal the manifest entry. The standalone jar-only form remains sufficient for groups using implicit Predef. A request for core or native code with that form must identify the missing release manifest. Stage 1 accepts the `version`, manifest and jar attributes; `core_library` and `c_runtime_archive` (and their `_path` forms) arrive with stages 2a and 3. Only the root module's tag is used, and it must declare exactly one. [Extension](../../rules_bosatsu/extensions.bzl) · [Catalog](../../rules_bosatsu/private/catalog.bzl)
 
 Labels identify individual source files declared, for example, with `exports_files`. For provisioned files outside the workspace use `release_manifest_path`, `compiler_jar_path`, `core_library_path` or `c_runtime_archive_path` with an absolute path. For each input choose a label or a path. Preserve the same digest checks for both forms. The files must exist when repository resolution starts.
 
 Give the manifest, jar, core and runtime separate repository inputs with stable labels. Compiler-only registration can read the manifest when supplied and select the jar entry without fetching core, runtime, GC, libuv or target C tools. Materialize the core projection only when requested. This separation also applies to local paths.
 
-**Verification.** For remote artifacts use the repository downloader with the expected SHA-256. For a local label or path, resolve and `watch` the selected source file in a repository rule. Invoke an independently pinned repository-host helper through `repository_ctx.execute`. Ship that helper with the rules for each supported host so it is available before analysis, including on a provisioned offline machine. It streams the file once, copies and hashes the same bytes into a temporary file in the generated repository, compares the expected SHA-256, and renames the verified snapshot into place only on success. A missing file or mismatch aborts resolution, reports the path and, on mismatch, both digests. Extract only the verified snapshot. This path uses neither a downloader nor a cached copy of the artifact, even with a warm repository cache. [Local file watching and execution](https://bazel.build/rules/lib/builtins/repository_ctx#execute) · [Bazel 9.2.0 download-disable check](https://github.com/bazelbuild/bazel/blob/9.2.0/src/main/java/com/google/devtools/build/lib/bazel/repository/downloader/DownloadManager.java#L303)
+**Verification.** For remote artifacts use the repository downloader with the expected SHA-256. For a local label or path, resolve and `watch` the selected source file in a repository rule. Invoke an independently pinned repository-host helper through `repository_ctx.execute`. Ship that helper with the rules for each supported host so it is available before analysis, including on a provisioned offline machine. The rules ship [`HashCopy.java`](../../rules_bosatsu/private/HashCopy.java) and run it as a single-file program on the rules_java JDK 17 pinned for the host (Linux or macOS, x86_64 or aarch64); after prefetch that JDK comes from the repository cache. The helper streams the file once, copies and hashes the same bytes into a temporary file in the generated repository, compares the expected SHA-256, and renames the verified snapshot into place only on success. A missing file or mismatch aborts resolution, reports the path and, on mismatch, both digests. Extract only the verified snapshot. This path uses neither a downloader nor a cached copy of the artifact, even with a warm repository cache. When a manifest is selected, Starlark reads only its schema version and compiler pin. After the jar matches that pin, the compiler repository runs the jar's `tool verify-toolchain --manifest … --compiler-jar …`, so the compiler's own reader checks the whole manifest before any build uses it. [Local file watching and execution](https://bazel.build/rules/lib/builtins/repository_ctx#execute) · [Bazel 9.2.0 download-disable check](https://github.com/bazelbuild/bazel/blob/9.2.0/src/main/java/com/google/devtools/build/lib/bazel/repository/downloader/DownloadManager.java#L303)
 
 The runtime input is the release-format tarball containing `c_runtime/`, including headers, sources and `deps.json`. Hash the compressed file, then unpack the verified snapshot. Build the runtime, GC and libuv for the target with the same rules in both modes. Give the jar, core library and runtime separate canonical labels and stable exec paths. The compiler action uses the verified jar, exec JRE and required interface files. Native actions use the verified runtime sources and target toolchain. Absolute host paths and the method of acquisition stay out of action arguments and generated manifests, including worker startup flags. Remote executors receive declared inputs from Bazel.
 
@@ -1062,7 +1062,7 @@ semantically correct. [Mixed fixture inputs](../../test_workspace/inspect_librar
 
 ### Commands and action registration
 
-The execution toolchain supplies a launcher for the pinned JRE and jar, including their runfiles. Its effective command is `java -jar bosatsu.jar`, forwarding argv intact. Implement these three invocations in the same released jar:
+The compiler toolchain runs the pinned JRE's `java` directly as the action executable, with `-jar bosatsu.jar` as its first arguments and argv forwarded intact. No shell launcher is involved, so actions need no shell or `PATH`, and Bazel starts a worker with exactly the command below. Both the JDK and the jar are declared as action tools, so a changed jar restarts the worker. Implement these three invocations in the same released jar:
 
 ```sh
 # Standalone or Make: explicit file command, ordinary diagnostics and exit status.
@@ -1095,37 +1095,53 @@ The one-shot dispatcher reads exactly one `@file` argument as strict UTF-8. It s
 
 `BazelWorker.Operation` is the shared registry for one-shot and persistent worker dispatch. It currently registers `headers`, `compile-packages`, `validate-graph`, and `emit-c`. Later inspection and verification commands join this registry after their implementations land. The dispatcher rejects legacy, publishing, fetching, and process-executing operations, and it does not expose filesystem inference cache options. The ordinary interactive CLI retains its existing commands.
 
-For example, the Starlark action below receives a source list and a list of interface files from the group's direct `deps` (or one narrowed file for each such dep). `label_map` names the declaring Bazel labels for these files and `tc.driver` is the toolchain's `FilesToRunProvider`.
+For example, the Starlark action below receives a source list and a list of interface files from the group's direct `deps` (or one narrowed file for each such dep). `label_map` names the declaring Bazel labels for these files. [`run_bosatsu_tool`](../../rules_bosatsu/private/actions.bzl) reads `BosatsuCompilerInfo` from the resolved toolchain and registers the action below.
 
 ```starlark
-args = ctx.actions.args()
-args.add("compile-packages")
+args = bosatsu_tool_args(ctx, "compile-packages")
 args.add("--error-unused-interfaces")
 args.add("--interface-labels", label_map)
 args.add_all(srcs, before_each = "--src")
 args.add_all(direct_ifaces, before_each = "--direct-interface")
 args.add("--packages-out", impl)
 args.add("--sig-out", sig)
+run_bosatsu_tool(
+    ctx,
+    args = args,
+    inputs = depset(srcs + direct_ifaces + [label_map]),
+    outputs = [impl, sig],
+    mnemonic = "BosatsuCompile",
+    progress_message = "Compiling Bosatsu group %{label}",
+)
+
+# Inside run_bosatsu_tool, with compiler = ctx.toolchains[...].bosatsu_compiler:
+launch = ctx.actions.args()
+launch.add_all(compiler.jvm_flags)
+launch.add("-jar", compiler.compiler_jar)
+launch.add_all(["tool", "bazel-worker"])
 args.set_param_file_format("multiline")
 args.use_param_file("@%s", use_always = True)
 ctx.actions.run(
-    executable = tc.driver,
-    toolchain = "@rules_bosatsu//:compiler_toolchain_type",
-    inputs = depset(srcs + direct_ifaces + [label_map]),
-    outputs = [impl, sig],
-    arguments = ["tool", "bazel-worker", args],
-    mnemonic = "BosatsuCompile",
+    executable = compiler.java_executable,
+    arguments = [launch, args],
+    inputs = inputs,
+    tools = compiler.tools,
+    outputs = outputs,
+    env = compiler.env,
+    mnemonic = mnemonic,
+    progress_message = progress_message,
     execution_requirements = {
-        "supports-workers": "1",
         "requires-worker-protocol": "json",
+        "supports-workers": "1",
     },
+    toolchain = "@rules_bosatsu//:compiler_toolchain_type",
     use_default_shell_env = False,
 )
 ```
 
-Declare that toolchain type on the rule. Start singleplex and enable workers first on expensive group compiles. Other pure commands can use the same dispatcher. Share a `worker-key-mnemonic` for compatible actions only if measurement shows that separate mnemonic pools would fragment warm JVMs. Bound worker count, heap and compiler parallelism together against the execution machine. The ordinary action still works on a remote executor that starts a fresh process. [Creating workers](https://bazel.build/remote/creating) · [Persistent worker keys and sandboxing](https://bazel.build/remote/persistent) · [Args](https://bazel.build/rules/lib/builtins/Args#use_param_file) · [Action toolchains](https://bazel.build/rules/lib/builtins/actions#run)
+The operation and its arguments must share the one `Args` object that uses the params file: Bazel writes only that object's arguments to the file, and a worker needs the flagfile to be the final argument. `compiler.env` sets a UTF-8 `LC_CTYPE` for the execution platform (the locales rules_java uses) so Java decodes non-ASCII file names. Declare that toolchain type on the rule. Start singleplex and enable workers first on expensive group compiles. Other pure commands can use the same dispatcher. Share a `worker-key-mnemonic` for compatible actions only if measurement shows that separate mnemonic pools would fragment warm JVMs. Bound worker count, heap and compiler parallelism together against the execution machine. The ordinary action still works on a remote executor that starts a fresh process. [Creating workers](https://bazel.build/remote/creating) · [Persistent worker keys and sandboxing](https://bazel.build/remote/persistent) · [Args](https://bazel.build/rules/lib/builtins/Args#use_param_file) · [Action toolchains](https://bazel.build/rules/lib/builtins/actions#run)
 
-The JVM file runner loads the jar’s bundled JNA bridge when replacing a changed, existing POSIX output. Point `-Djna.tmpdir` at a writable, private directory under the worker’s scratch root when launching the JVM. Use the action scratch directory for a one-shot invocation. This keeps native library extraction local to that process. Building into an empty output directory and retaining byte-identical outputs both bypass the bridge. Exercise a local rebuild with an empty `PATH` and a read-only home during toolchain qualification.
+The JVM file runner loads the jar’s bundled JNA bridge when replacing a changed, existing POSIX output. Point `-Djna.tmpdir` at a writable, private directory under the worker’s scratch root when launching the JVM. Use the action scratch directory for a one-shot invocation. This keeps native library extraction local to that process. Building into an empty output directory and retaining byte-identical outputs both bypass the bridge. Exercise a local rebuild with an empty `PATH` and a read-only home during toolchain qualification. Bazel deletes an action's declared outputs before running it, so the stage 1 toolchain passes no `-Djna.tmpdir`; add one through `jvm_flags` if a rule action ever writes over an existing file.
 
 ### Wire protocol
 
@@ -1220,7 +1236,7 @@ Change **Complete?** to **Yes** when the implementation has landed and its accep
 | 0p. Compiler/core/runtime compatibility | Yes | Add `tool verify-toolchain` against a detached manifest. Verify only requested components, with an additional archive check for jars advertising a runtime hash. | The command and JVM/Scala.js suites cover the manifest schema, exact requested-component reads, core identity/source checks, runtime stamp states and failure-safe stamp publication. `scripts/test_bazel_worker.py` exercises the exact candidate jar for matched compiler-only, binary core, source core and native requests, plus independently mismatched compiler/core/runtime bytes and invalid core/source replacements; each case compares direct and one-shot worker results. |
 | 0q. CLI cutover and artifact qualification | Yes — [#2618](https://github.com/johnynek/bosatsu/issues/2618) · [PR #2619](https://github.com/johnynek/bosatsu/pull/2619) | Exercise the candidate deploy jar through its file CLI and worker entry points. Migrate CI, sanitizer and Valgrind callers when retiring superseded commands. Have release/CI generate and pin the manifest after building the jar, core and runtime archive. | Round-trip the manifest against the staged files. Run the same native program using `Bosatsu/Prog` and a `ProgTest` using a core external against the exact tuple that will be distributed. Hand off the jar alone for compiler-only CI or the manifest and three local files for full CI. |
 | Optional after 0e. Narrow interfaces | No | Add `tool select-interfaces` as a separate cache optimization. The packages rule can ship with whole direct signatures. | Compare raw and narrowed builds on the X/Sibling/Y fixture. Both enforce the same strict deps on the original declarations. Measure action misses after unrelated edits to a wide provider. |
-| 1. JVM compiler toolchain | No | Register the pinned jar and exec JRE. Support release-manifest selection and the local jar-only form. | Resolve a valid local jar with downloads disabled and an empty artifact cache. Reject an altered manifest or substituted jar. Run the compiler directly on a Predef-only group with core and runtime files absent. [Stage 1](#1-register-the-jvm-compiler-toolchain) |
+| 1. JVM compiler toolchain | Yes | Register the pinned jar and exec JRE. Support release-manifest selection and the local jar-only form. [rules_bosatsu](../../rules_bosatsu/README.md) · [Extension](../../rules_bosatsu/extensions.bzl) · [Repository rules](../../rules_bosatsu/private/repositories.bzl) · [Toolchain](../../rules_bosatsu/private/toolchain.bzl) | Resolve a valid local jar with downloads disabled and an empty artifact cache. Reject an altered manifest or substituted jar. Run the compiler directly on a Predef-only group with core and runtime files absent. Run `sbt "cli/assembly"`, then `python3 scripts/test_bazel_rules.py --jar <candidate-assembly-jar>` (the `bazelRules` CI job). [Stage 1](#1-register-the-jvm-compiler-toolchain) · [Bazel harness](../../scripts/test_bazel_rules.py) · [Fixture](../../rules_bosatsu/tests/compiler_toolchain/BUILD.bazel) · [PR #2635](https://github.com/johnynek/bosatsu/pull/2635) |
 | 2a. Package compilation | No | Build `bosatsu_packages` and expose `@bosatsu_toolchains//:core` through the standard library provider. | Produce both artifacts with the compiler alone. Compile a group importing `Bosatsu/Prog` against the matched core interface with the runtime unavailable. Reject a same-version core with the wrong digest and an unused core dep. Exercise the wide-signature and chain checks. [Stage 2](#2-compile-with-bosatsu_packages) |
 | 2b. Package caching and Gazelle | No | Enforce strict dependencies and generate local BUILD rules. | Check cache hits after private edits and verify Gazelle generates the same BUILD files on its second run. [Stage 2](#2-compile-with-bosatsu_packages) |
 | 3. Native runtime and toolchain | No | Build the runtime, GC and libuv with pinned target tools. Gate native composition on the verified manifest components. | Resolve local and catalog inputs. Fail before link for a swapped core or archive, a jar/runtime BLAKE3 disagreement or a conflicting core carried by an import. Cover matched core source mode, fixed-jar cache hits and rebuilt-jar invalidation. [Stage 3](#3-add-the-c-runtime-and-target-c-toolchain) |
@@ -1234,6 +1250,22 @@ The producer-only commands `library-interface`, `assemble-library`, `history` an
 ### 1. Register the JVM compiler toolchain
 
 Pin the release manifest in the catalog and register its verified compiler jar, exec JRE and worker-capable launcher. Accept local label/path overrides and a jar-only declaration. Exercise missing files, manifest tampering, in-place replacement with a warm cache and a separately SHA-valid jar from a different release. CI must build a Predef-only group without resolving core, the runtime or target tools. Equivalent verified compiler bytes at stable paths yield the same declared inputs.
+
+**Implemented.** The `rules_bosatsu` module lives in [`rules_bosatsu/`](../../rules_bosatsu/README.md). Its catalog pins v0.0.71 by the SHA-256 of `bosatsu-toolchain.json` (`d3db48e6…`, as published in `bosatsu-toolchain.json.sha256`); the verified manifest pins the jar. The `bosatsu` extension creates `bosatsu_toolchain_manifest` (only when a manifest is selected), `bosatsu_compiler` and the `bosatsu_toolchains` hub. The jar always lands at `bosatsu.jar` in the same repository, so catalog downloads and staged copies give the same action key. `@bosatsu_toolchains//:compiler` pairs that jar with rules_java's JDK 17 for the execution platform, selected through an exec-configured `select()`. The toolchain cannot rely on `--tool_java_runtime_version`, which defaults to `remotejdk_11` in Bazel 9.2.0. Compiler-only resolution creates no core or runtime repository and configures no C toolchain.
+
+[`scripts/test_bazel_rules.py`](../../scripts/test_bazel_rules.py) runs with Bazel 9.2.0 and `--ignore_all_rc_files`, and shares one repository cache across its cases. The first build fetches the Bazel modules, the JDK and the catalog release; every later build uses a fresh output base with `--repository_disable_download`. The harness checks that:
+
+- the catalog jar compiles the Predef-only fixture; neither the core library nor the runtime archive enters the repository cache, and no C toolchain is configured;
+- `MODULE.bazel.lock` records the manifest pin, `--lockfile_mode=error` accepts it unchanged and rejects a changed tag;
+- the candidate jar, by path and by label, compiles offline without entering the repository cache, with identical bytes from a persistent worker and a sandboxed one-shot action;
+- a type error comes back as a Bazel diagnostic, and the same worker process then compiles an edited source;
+- replacing a watched jar in place fails with both digests, and restoring it recovers;
+- a missing jar, by label or by path, fails; by path, it fails even though the repository cache holds bytes with its expected digest;
+- staged copies of the release, by label, by path and alongside `version`, give the catalog build's outputs and action key, and hit its disk cache entry;
+- a tampered manifest (with and without `version`), manifests that the jar's `tool verify-toolchain` rejects (an unknown field, an invalid core version, an invalid source package) or that lack a version 1 compiler pin, and the candidate jar paired with the release manifest (with or without its own pin) are rejected;
+- invalid tag combinations fail with specific messages.
+
+Linux CI runs the harness; macOS aarch64 was checked locally.
 
 ### 2. Compile with bosatsu_packages
 
