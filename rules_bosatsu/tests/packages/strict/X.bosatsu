@@ -1,0 +1,10 @@
+package Strict/X
+
+from Strict/Private import enabled
+from Strict/Y import token
+
+export shared
+exposes Strict/Y
+
+shared = if enabled: token
+         else: token

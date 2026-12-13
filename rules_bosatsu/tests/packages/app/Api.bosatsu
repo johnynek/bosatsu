@@ -1,0 +1,16 @@
+package Demo/Api
+
+from Demo/Types import Point, origin
+
+export shift, start, x_of
+exposes Demo/Types
+
+def shift(p: Point, dx: Int) -> Point:
+  Point(x, y) = p
+  Point(add(x, dx), y)
+
+def x_of(p: Point) -> Int:
+  Point(x, _) = p
+  x
+
+start = shift(origin, 1)

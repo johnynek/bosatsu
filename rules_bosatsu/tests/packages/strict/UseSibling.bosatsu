@@ -1,0 +1,5 @@
+package Strict/UseSibling
+
+from Strict/Sibling import number
+
+main = number

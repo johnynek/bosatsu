@@ -1,0 +1,5 @@
+package Demo/Main
+
+from Bosatsu/Prog import Main, pure
+
+main = Main(_ -> pure(7))

@@ -1,0 +1,5 @@
+package Strict/UseX
+
+from Strict/X import shared
+
+main = [shared]

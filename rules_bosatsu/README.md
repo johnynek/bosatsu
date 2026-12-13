@@ -1,9 +1,10 @@
 # rules_bosatsu
 
 Hermetic Bazel rules for Bosatsu. This module is being built in stages; see
-the [design and tracker](../docs/design/hermetic-bazel-rules.md). Stage 1, the
-JVM compiler toolchain, is in place. `bosatsu_packages`, the C runtime,
-`bosatsu_test`, `bosatsu_binary` and `bosatsu_import` come next.
+the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
+compiler toolchain (stage 1) and package compilation with `bosatsu_packages`
+(stage 2a) are in place. Group graph checks, the C runtime, `bosatsu_test`,
+`bosatsu_binary` and `bosatsu_import` come next.
 
 ## Selecting the compiler
 
@@ -41,10 +42,48 @@ bosatsu.toolchain(
 )
 ```
 
-`version` can also be combined with `release_manifest` and `compiler_jar` (or
-their `_path` forms) to supply pre-provisioned copies of a catalog release.
-Every explicit pin must agree with the catalog and the manifest. Only the root
-module's tag is used.
+`version` can also be combined with `release_manifest`, `compiler_jar` and
+`core_library` (or their `_path` forms) to supply pre-provisioned copies of a
+catalog release. Every explicit pin must agree with the catalog and the
+manifest. Only the root module's tag is used.
+
+## Compiling packages
+
+```starlark
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+bosatsu_packages(name = "types", srcs = ["Types.bosatsu"])
+
+bosatsu_packages(
+    name = "api",
+    srcs = ["Api.bosatsu"],  # imports and exposes Demo/Types
+    deps = [":types"],
+)
+
+bosatsu_packages(
+    name = "main",
+    srcs = ["Main.bosatsu"],  # imports Demo/Api and Bosatsu/Prog
+    deps = [":api", ":types", "@bosatsu_toolchains//:core"],
+)
+```
+
+Each group compiles to `<name>.bosatsu_package` (typed implementations) and
+`<name>.bosatsig` (public interfaces). Dependent groups read only the
+signature, so an edit that leaves a group's signature bytes unchanged leaves
+its dependents' compile actions unchanged. `deps` must supply
+exactly the providers of the packages the sources import, plus every package
+those providers expose, transitively: `:main` needs `:types` because
+`Demo/Api` exposes `Demo/Types`. A missing provider fails with the import
+route; an unused one fails with its file and label. Bosatsu/Predef is
+implicit.
+
+`@bosatsu_toolchains//:core` is the release manifest's core library. Its
+compile view is the library's exported interface, projected by
+`tool inspect-library` after the library's name, version and SHA-256 are
+checked. The catalog downloads core; `core_library` or `core_library_path`
+supplies a local copy, which a local release manifest requires. Core is
+fetched only when a group depends on it, and the C runtime is never needed to
+compile. A toolchain selected by a jar alone has no core.
 
 ## Verification
 
@@ -81,5 +120,6 @@ python3 scripts/test_bazel_rules.py --jar "$(ls -1t target/out/jvm/scala-*/compi
 ```
 
 The script builds throwaway workspaces with `bazel --ignore_all_rc_files`.
-It needs network access for its first build and runs every later build with
-`--repository_disable_download`.
+It needs network access for its first build and its first core build, and
+runs every other build with `--repository_disable_download`. Its fixtures live
+in [`tests/`](tests).

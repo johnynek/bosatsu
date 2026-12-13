@@ -1,0 +1,10 @@
+package Strict/Y
+
+from Strict/Leaf import Leaf, leaf
+
+export Token(), token
+exposes Strict/Leaf
+
+struct Token(value: Leaf)
+
+token = Token(leaf)
