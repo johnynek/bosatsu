@@ -7,7 +7,8 @@ import java.util.Comparator
 
 class PredefIoCoreTest extends munit.FunSuite {
 
-  private val createNewOpenMode: Value = SumValue(3, UnitValue)
+  private val createNewOpenMode: Value =
+    SumValue(5, ProductValue.single(SumValue(0, UnitValue)))
   private val ioErrAlreadyExists = 2
   private val ioErrInvalidArgument = 12
 
@@ -98,29 +99,40 @@ class PredefIoCoreTest extends munit.FunSuite {
     }
   }
 
-  test("list_dir and rename distinguish invalid bytes from a real replacement character") {
+  test(
+    "list_dir and rename distinguish invalid bytes from a real replacement character"
+  ) {
     if (Platform.detectOs() eq OsPlatformId.Linux) {
       val dir = Files.createTempDirectory("bosatsu-path-")
       try {
         val base = bytesValue(dir.toString)
         val prefix = Bytes.fromUTF8String(dir.toString + "/x").copyToArray
-        val raw = PredefImpl.pathValue(Bytes.unsafeFromArray(prefix :+ (-1).toByte))
+        val raw =
+          PredefImpl.pathValue(Bytes.unsafeFromArray(prefix :+ (-1).toByte))
         val unicode = bytesValue(dir.toString + "/x�")
         List(raw, unicode).foreach { child =>
-          val handle = expectRight(runProg(PredefImpl.prog_core_open_file(child, createNewOpenMode)))
+          val handle = expectRight(
+            runProg(PredefImpl.prog_core_open_file(child, createNewOpenMode))
+          )
           val _ = expectRight(runProg(PredefImpl.prog_core_close(handle)))
         }
         val found = expectRight(runProg(PredefImpl.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
         val moved = bytesValue(dir.toString + "/moved")
-        val _ = expectRight(runProg(PredefImpl.prog_core_rename(raw, moved)))
+        val _ = expectRight(
+          runProg(
+            PredefImpl.prog_core_rename(raw, moved, SumValue(1, UnitValue))
+          )
+        )
         assert(Files.exists(dir.resolve("x�")))
         assert(Files.exists(dir.resolve("moved")))
       } finally deleteTree(dir)
     }
   }
 
-  test("byte reads and writes on captured stdio see exactly the program's bytes") {
+  test(
+    "byte reads and writes on captured stdio see exactly the program's bytes"
+  ) {
     val readTwo = PredefImpl.runProg(
       PredefImpl.prog_core_read_bytes(PredefImpl.core_stdin, VInt(2)),
       stdin = "abc"
@@ -178,7 +190,7 @@ class PredefIoCoreTest extends munit.FunSuite {
     try {
       val path = bytesValue(tempDir.resolve("data.bin").toString)
       val writer = expectRight(
-        runProg(PredefImpl.prog_core_open_file(path, SumValue(1, UnitValue)))
+        runProg(PredefImpl.prog_core_open_file(path, createNewOpenMode))
       )
       val _ = expectRight(
         runProg(PredefImpl.prog_core_write_bytes(writer, bytesValue("bytes ☃")))

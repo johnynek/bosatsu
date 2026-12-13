@@ -1,138 +1,231 @@
 package dev.bosatsu
 
-import dev.bosatsu.ReservedPackage.IoCore
+import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoFile}
 
 private[bosatsu] object PredefIoCorePlatform {
+  private def remove(path: Value, directory: Value): Value =
+    if (System.getProperty("os.name") != "Mac OS X")
+      PredefImpl.prog_core_remove(path, directory)
+    else
+      PredefImpl.prog_effect2(
+        path,
+        directory,
+        (p, d) => {
+          import Value.{ExternalValue, UnitValue}
+          val result = p match {
+            case ExternalValue(b: PredefImpl.BytesValue) =>
+              PredefImpl.asBool(d).flatMap { flag =>
+                try {
+                  val name = java.util.Arrays.copyOfRange(
+                    b.data.unsafeReadOnlyView,
+                    b.offset,
+                    b.offset + b.len
+                  )
+                  DarwinRemove.remove(name, flag)
+                  Right(UnitValue)
+                } catch {
+                  case scala.util.control.NonFatal(t) =>
+                    Left(PredefImpl.ioerror_from_throwable("remove", t))
+                }
+              }
+            case _ => Left(PredefImpl.ioerror_invalid_argument("remove"))
+          }
+          result.fold(PredefImpl.prog_raise_error, PredefImpl.prog_pure)
+        }
+      )
+
   def addIoCoreExternals(externals: Externals): Externals =
     externals
       .add(
-        IoCore.external("path_sep"),
+        IoPath.external("path_sep"),
         FfiCall.Const(PredefImpl.core_path_sep)
       )
-      .add(IoCore.external("stdin"), FfiCall.Const(PredefImpl.core_stdin))
       .add(
-        IoCore.external("stdout"),
+        IoHandle.external("stdin"),
+        FfiCall.Const(PredefImpl.core_stdin)
+      )
+      .add(
+        IoHandle.external("stdout"),
         FfiCall.Const(PredefImpl.core_stdout)
       )
       .add(
-        IoCore.external("stderr"),
+        IoHandle.external("stderr"),
         FfiCall.Const(PredefImpl.core_stderr)
       )
       .add(
-        IoCore.external("read_utf8"),
+        IoHandle.external("read_utf8"),
         FfiCall.Fn2(PredefImpl.prog_core_read_utf8(_, _))
       )
       .add(
-        IoCore.external("write_utf8"),
+        IoHandle.external("write_utf8"),
         FfiCall.Fn2(PredefImpl.prog_core_write_utf8(_, _))
       )
       .add(
-        IoCore.external("read_bytes"),
+        IoHandle.external("read_bytes"),
         FfiCall.Fn2(PredefImpl.prog_core_read_bytes(_, _))
       )
       .add(
-        IoCore.external("write_bytes"),
+        IoHandle.external("write_bytes"),
         FfiCall.Fn2(PredefImpl.prog_core_write_bytes(_, _))
       )
       .add(
-        IoCore.external("read_all_bytes"),
+        IoHandle.external("read_all_bytes"),
         FfiCall.Fn2(PredefImpl.prog_core_read_all_bytes(_, _))
       )
       .add(
-        IoCore.external("copy_bytes"),
+        IoHandle.external("copy_bytes"),
         FfiCall.Fn4(PredefImpl.prog_core_copy_bytes(_, _, _, _))
       )
       .add(
-        IoCore.external("flush"),
+        IoHandle.external("flush"),
         FfiCall.Fn1(PredefImpl.prog_core_flush(_))
       )
       .add(
-        IoCore.external("close"),
+        IoHandle.external("close"),
         FfiCall.Fn1(PredefImpl.prog_core_close(_))
       )
       .add(
-        IoCore.external("native_open_file"),
+        IoFile.external("native_open_file"),
         FfiCall.Fn2(PredefImpl.prog_core_open_file(_, _))
       )
       .add(
-        IoCore.external("native_create_temp_file"),
-        FfiCall.Fn3(PredefImpl.prog_core_create_temp_file(_, _, _))
+        IoFile.external("native_open_at"),
+        FfiCall.Fn3(PredefImpl.prog_core_open_at(_, _, _))
       )
       .add(
-        IoCore.external("native_create_temp_dir"),
-        FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
-      )
-      .add(
-        IoCore.external("native_list_dir"),
-        FfiCall.Fn1(PredefImpl.prog_core_list_dir(_))
-      )
-      .add(
-        IoCore.external("native_stat"),
+        IoFile.external("native_stat"),
         FfiCall.Fn1(PredefImpl.prog_core_stat(_))
       )
       .add(
-        IoCore.external("native_mkdir"),
-        FfiCall.Fn2(PredefImpl.prog_core_mkdir(_, _))
+        IoFile.external("native_stat_at"),
+        FfiCall.Fn2(PredefImpl.prog_core_stat_at(_, _))
       )
       .add(
-        IoCore.external("native_mkdir_with_mode"),
-        FfiCall.Fn3(PredefImpl.prog_core_mkdir_with_mode(_, _, _))
+        IoFile.external("stat_handle"),
+        FfiCall.Fn1(PredefImpl.prog_core_stat_handle(_))
       )
       .add(
-        IoCore.external("native_remove"),
-        FfiCall.Fn2(PredefImpl.prog_core_remove(_, _))
+        IoFile.external("same_file"),
+        FfiCall.Fn2(PredefImpl.prog_core_same_file(_, _))
       )
       .add(
-        IoCore.external("native_rename"),
-        FfiCall.Fn2(PredefImpl.prog_core_rename(_, _))
+        IoFile.external("set_mode"),
+        FfiCall.Fn2(PredefImpl.prog_core_set_mode(_, _))
       )
       .add(
-        IoCore.external("get_env"),
+        IoFile.external("seek"),
+        FfiCall.Fn2(PredefImpl.prog_core_seek(_, _))
+      )
+      .add(
+        IoFile.external("truncate"),
+        FfiCall.Fn2(PredefImpl.prog_core_truncate(_, _))
+      )
+      .add(
+        IoFile.external("sync"),
+        FfiCall.Fn1(PredefImpl.prog_core_sync(_))
+      )
+      .add(
+        IoFile.external("native_open_dir"),
+        FfiCall.Fn1(PredefImpl.prog_core_open_dir(_))
+      )
+      .add(
+        IoFile.external("native_open_dir_at"),
+        FfiCall.Fn2(PredefImpl.prog_core_open_dir_at(_, _))
+      )
+      .add(
+        IoFile.external("list_dir"),
+        FfiCall.Fn1(PredefImpl.prog_core_list_dir(_))
+      )
+      .add(
+        IoFile.external("list_dir_at"),
+        FfiCall.Fn1(PredefImpl.prog_core_list_dir_at(_))
+      )
+      .add(
+        IoFile.external("native_create_dir"),
+        FfiCall.Fn2(PredefImpl.prog_core_create_dir(_, _))
+      )
+      .add(
+        IoFile.external("native_create_dir_at"),
+        FfiCall.Fn3(PredefImpl.prog_core_create_dir_at(_, _, _))
+      )
+      .add(
+        IoFile.external("native_remove"),
+        FfiCall.Fn2(remove(_, _))
+      )
+      .add(
+        IoFile.external("native_remove_at"),
+        FfiCall.Fn3(PredefImpl.prog_core_remove_at(_, _, _))
+      )
+      .add(
+        IoFile.external("native_rename"),
+        FfiCall.Fn3(PredefImpl.prog_core_rename(_, _, _))
+      )
+      .add(
+        IoFile.external("native_rename_at"),
+        FfiCall.Fn3(PredefImpl.prog_core_rename_at(_, _, _))
+      )
+      .add(
+        IoFile.external("create_temp_file"),
+        FfiCall.Fn3(PredefImpl.prog_core_create_temp_file(_, _, _))
+      )
+      .add(
+        IoFile.external("create_temp_dir"),
+        FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
+      )
+      .add(
+        IoFile.external("native_stage"),
+        FfiCall.Fn2(PredefImpl.prog_core_stage(_, _))
+      )
+      .add(
+        IoProcess.external("get_env"),
         FfiCall.Fn1(PredefImpl.prog_core_get_env(_))
       )
-      .add(IoCore.external("env_names"), FfiCall.Const(JvmCommands.envNames))
       .add(
-        IoCore.external("native_spawn_prepared"),
+        IoProcess.external("env_names"),
+        FfiCall.Const(JvmCommands.envNames)
+      )
+      .add(
+        IoProcess.external("native_spawn_prepared"),
         FfiCall.Fn2(JvmCommands.spawnPrepared(_, _))
       )
       .add(
-        IoCore.external("native_capture_prepared"),
+        IoProcess.external("native_capture_prepared"),
         FfiCall.Fn3(JvmCommands.capturePrepared(_, _, _))
       )
       .add(
-        IoCore.external("spawn"),
+        IoProcess.external("spawn"),
         FfiCall.Fn3(JvmCommands.spawn(_, _, _))
       )
       .add(
-        IoCore.external("wait"),
+        IoProcess.external("wait"),
         FfiCall.Fn1(PredefImpl.prog_core_wait(_))
       )
       .add(
-        IoCore.external("terminate"),
+        IoProcess.external("terminate"),
         FfiCall.Fn1(PredefImpl.prog_core_terminate(_))
       )
       .add(
-        IoCore.external("kill"),
+        IoProcess.external("kill"),
         FfiCall.Fn1(PredefImpl.prog_core_kill(_))
       )
       .add(
-        IoCore.external("poll"),
+        IoProcess.external("poll"),
         FfiCall.Fn1(PredefImpl.prog_core_poll(_))
       )
       .add(
-        IoCore.external("wait_timeout"),
+        IoProcess.external("wait_timeout"),
         FfiCall.Fn2(PredefImpl.prog_core_wait_timeout(_, _))
       )
       .add(
-        IoCore.external("now_wall"),
+        IoTime.external("now_wall"),
         FfiCall.Const(PredefImpl.prog_core_now_wall)
       )
       .add(
-        IoCore.external("now_mono"),
+        IoTime.external("now_mono"),
         FfiCall.Const(PredefImpl.prog_core_now_mono)
       )
       .add(
-        IoCore.external("sleep"),
+        IoTime.external("sleep"),
         FfiCall.Fn1(PredefImpl.prog_core_sleep(_))
       )
 }

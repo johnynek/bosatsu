@@ -11,7 +11,6 @@ import dev.bosatsu.ReservedPackage.{
   Prog as ProgPackage
 }
 import java.io.{
-  BufferedInputStream,
   BufferedOutputStream,
   BufferedWriter,
   ByteArrayOutputStream,
@@ -27,16 +26,17 @@ import java.lang.ProcessBuilder.Redirect
 import java.lang.Process as JProcess
 import java.math.BigInteger
 import java.nio.{ByteBuffer, CharBuffer}
+import java.nio.channels.{Channels, FileChannel, SeekableByteChannel}
 import java.nio.charset.{CharacterCodingException, StandardCharsets}
 import java.nio.file.attribute.{
-  BasicFileAttributes,
+  BasicFileAttributes, BasicFileAttributeView, FileAttribute, PosixFileAttributeView, PosixFilePermissions,
   FileTime,
   PosixFileAttributes,
   PosixFilePermission
 }
 import java.nio.file.{
   AccessDeniedException,
-  DirectoryNotEmptyException,
+  DirectoryNotEmptyException, DirectoryStream, SecureDirectoryStream, StandardCopyOption,
   FileAlreadyExistsException,
   Files,
   InvalidPathException,
@@ -1681,40 +1681,56 @@ object PredefImpl {
   private val OneMillionBI = BigInteger.valueOf(1000000L)
   private val LongMaxBI = BigInteger.valueOf(Long.MaxValue)
   private val PosixModeMask = 4095
-  private val PosixPermissionMask = 511
-  private val PosixSpecialBitsMask = PosixModeMask ^ PosixPermissionMask
-  private val OwnerWriteExecuteMask = 192
   private val UnixStatAttributeView =
     "unix:size,lastModifiedTime,isRegularFile,isDirectory,isSymbolicLink,mode"
 
-  private sealed trait HandleValue derives CanEqual
+  sealed private trait HandleValue derives CanEqual
   private case object HandleStdin extends HandleValue
   private case object HandleStdout extends HandleValue
   private case object HandleStderr extends HandleValue
-  // A blocked operation on an arbitrary borrowed pipe cannot be cancelled
-  // without closing the caller's descriptor. Only bridge regular files.
-  private enum Backing derives CanEqual {
-    case RegularFile, Stream
-  }
-
-  private def fileBacking(path: JPath): Backing =
-    if (Files.isRegularFile(path)) Backing.RegularFile else Backing.Stream
-
-  private final case class ReaderHandle(
-      input: PushbackInputStream,
-      backing: Backing,
+  final private case class DirectoryHandle(
+      stream: SecureDirectoryStream[JPath],
       var closed: Boolean
   ) extends HandleValue
-  private final case class WriterHandle(
+  final private class ChannelHandle(
+      val channel: SeekableByteChannel,
+      val readable: Boolean,
+      val writable: Boolean
+  ) extends HandleValue {
+    final private class Input
+        extends PushbackInputStream(Channels.newInputStream(channel), 3) {
+      def pending: Int = buf.length - pos
+    }
+    private var in = new Input
+    private val out = Channels.newOutputStream(channel)
+    def input: PushbackInputStream = in
+    def logicalPosition: Long = channel.position() - in.pending
+    def seek(offset: Long): Unit = {
+      val _ = channel.position(offset)
+      in = new Input
+    }
+    def output: OutputStream = {
+      if (in.pending > 0) seek(logicalPosition)
+      out
+    }
+    def borrowable: Boolean =
+      try { val _ = channel.position(); true }
+      catch { case NonFatal(_) => false }
+  }
+
+  final private case class ReaderHandle(
+      input: PushbackInputStream,
+      var closed: Boolean
+  ) extends HandleValue
+  final private case class WriterHandle(
       writer: Writer,
       output: OutputStream,
-      backing: Backing,
       var closed: Boolean
   ) extends HandleValue
 
   // java.lang.Process already retains its final status. The copy tasks for
   // borrowed handles must also finish before wait returns the handle to use.
-  private final class ProcessValue(
+  final private class ProcessValue(
       process: JProcess,
       copies: List[FutureTask[Unit]]
   ) {
@@ -1757,11 +1773,13 @@ object PredefImpl {
 
     def waitForExitCodeTimeout(nanos: BigInteger): Either[Value, Option[Int]] =
       if (nanos.signum <= 0) pollExitCode()
-      else observe("wait_timeout") {
-        val budget = nanos.min(LongMaxBI).longValue
-        if (process.waitFor(budget, TimeUnit.NANOSECONDS)) Some(process.exitValue())
-        else None
-      }
+      else
+        observe("wait_timeout") {
+          val budget = nanos.min(LongMaxBI).longValue
+          if (process.waitFor(budget, TimeUnit.NANOSECONDS))
+            Some(process.exitValue())
+          else None
+        }
 
     // Do not hold a lock across waitFor or close a pipe that a copy task
     // might be blocked writing. The parent owns the returned pipe handles.
@@ -1843,10 +1861,15 @@ object PredefImpl {
   ): Value =
     SumValue(
       IOErrorTagOther,
-      ProductValue.fromList(Str(hostText(context)) :: VInt(code) :: Str(hostText(message)) :: Nil)
+      ProductValue.fromList(
+        Str(hostText(context)) :: VInt(code) :: Str(hostText(message)) :: Nil
+      )
     )
 
-  private[bosatsu] def ioerror_from_throwable(context: String, t: Throwable): Value =
+  private[bosatsu] def ioerror_from_throwable(
+      context: String,
+      t: Throwable
+  ): Value =
     t match {
       case _: NoSuchFileException =>
         ioerror_known(IOErrorTagNotFound, context)
@@ -1901,21 +1924,23 @@ object PredefImpl {
   private def asHandleValue(v: Value): Either[Value, HandleValue] =
     v match {
       case ExternalValue(h: HandleValue) => Right(h)
-      case _ =>
+      case _                             =>
         Left(ioerror_invalid_argument("expected Handle"))
     }
 
   private def asProcessValue(v: Value): Either[Value, ProcessValue] =
     v match {
       case ExternalValue(p: ProcessValue) => Right(p)
-      case _ =>
+      case _                              =>
         Left(ioerror_invalid_argument("expected Process"))
     }
 
   private[bosatsu] def asBool(v: Value): Either[Value, Boolean] =
     v match {
-      case s: SumValue if s.variant == 1 && (s.value == UnitValue) => Right(true)
-      case s: SumValue if s.variant == 0 && (s.value == UnitValue) => Right(false)
+      case s: SumValue if s.variant == 1 && (s.value == UnitValue) =>
+        Right(true)
+      case s: SumValue if s.variant == 0 && (s.value == UnitValue) =>
+        Right(false)
       case _ =>
         Left(ioerror_invalid_argument("expected Bool"))
     }
@@ -1946,7 +1971,7 @@ object PredefImpl {
   private def asOpenModeTag(v: Value, context: => String): Either[Value, Int] =
     v match {
       case s: SumValue =>
-        if ((s.variant >= 0) && (s.variant <= 3)) Right(s.variant)
+        if ((s.variant >= 0) && (s.variant <= 5)) Right(s.variant)
         else Left(ioerror_invalid_argument(context))
       case _ =>
         Left(ioerror_invalid_argument(context))
@@ -1954,7 +1979,7 @@ object PredefImpl {
 
   private def asDurationNanos(v: Value): Either[Value, BigInteger] =
     v match {
-      case VInt(i) => Right(i)
+      case VInt(i)                                 => Right(i)
       case p: ProductValue if p.values.length == 1 =>
         p.get(0) match {
           case VInt(i) => Right(i)
@@ -1996,23 +2021,26 @@ object PredefImpl {
       inline context: => String
   ): Either[Value, Option[JPath]] =
     value match {
-      case VOption(None)           => Right(None)
-      case VOption(Some(pathValue)) => asJavaPath(pathValue, context).map(Some(_))
-      case _                       => Left(ioerror_invalid_argument(context))
+      case VOption(None)            => Right(None)
+      case VOption(Some(pathValue)) =>
+        asJavaPath(pathValue, context).map(Some(_))
+      case _ => Left(ioerror_invalid_argument(context))
     }
 
   private def openModeName(modeTag: Int): String =
     modeTag match {
       case 0 => "Read"
-      case 1 => "WriteTruncate"
-      case 2 => "Append"
-      case 3 => "CreateNew"
+      case 1 => "WriteExisting"
+      case 2 => "ReadWriteExisting"
+      case 3 => "AppendExisting"
+      case 4 => "AppendOrCreate"
+      case 5 => "CreateNew"
       case _ => s"Unknown($modeTag)"
     }
 
   private def openModePreview(modeValue: Value): String =
     modeValue match {
-      case s: SumValue if s.variant >= 0 && s.variant <= 3 =>
+      case s: SumValue if s.variant >= 0 && s.variant <= 5 =>
         openModeName(s.variant)
       case s: SumValue =>
         s"Unknown(${s.variant})"
@@ -2031,7 +2059,10 @@ object PredefImpl {
       case VOption(None) =>
         "<default-temp-dir>"
       case VOption(Some(pathValue)) =>
-        asJavaPath(pathValue, "invalid path").fold(_ => "<invalid Path>", _.toString)
+        asJavaPath(pathValue, "invalid path").fold(
+          _ => "<invalid Path>",
+          _.toString
+        )
       case _ =>
         "<invalid Path option>"
     }
@@ -2040,7 +2071,8 @@ object PredefImpl {
     dirOpt match {
       case Some(path) => path.toString
       case None       =>
-        Option(System.getProperty("java.io.tmpdir")).getOrElse("<default-temp-dir>")
+        Option(System.getProperty("java.io.tmpdir"))
+          .getOrElse("<default-temp-dir>")
     }
 
   private def optionValue(v: Option[Value]): Value =
@@ -2082,7 +2114,8 @@ object PredefImpl {
         Right(Some(chars.flip().toString))
       }
     } catch {
-      case NonFatal(t) => Left(ioerror_from_throwable("reading utf8 from handle", t))
+      case NonFatal(t) =>
+        Left(ioerror_from_throwable("reading utf8 from handle", t))
     }
 
   private def readFromInputStream(
@@ -2124,14 +2157,18 @@ object PredefImpl {
       context: String
   ): Either[Value, Unit] =
     try {
-      if (bytes.len > 0) output.write(bytes.data.unsafeReadOnlyView, bytes.offset, bytes.len)
+      if (bytes.len > 0)
+        output.write(bytes.data.unsafeReadOnlyView, bytes.offset, bytes.len)
       Right(())
     } catch {
       case NonFatal(t) =>
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def flushWriter(writer: Writer, context: String): Either[Value, Unit] =
+  private def flushWriter(
+      writer: Writer,
+      context: String
+  ): Either[Value, Unit] =
     try {
       writer.flush()
       Right(())
@@ -2140,7 +2177,10 @@ object PredefImpl {
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def closeReader(reader: InputStream, context: String): Either[Value, Unit] =
+  private def closeReader(
+      reader: InputStream,
+      context: String
+  ): Either[Value, Unit] =
     try {
       reader.close()
       Right(())
@@ -2149,7 +2189,10 @@ object PredefImpl {
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def closeWriter(writer: Writer, context: String): Either[Value, Unit] =
+  private def closeWriter(
+      writer: Writer,
+      context: String
+  ): Either[Value, Unit] =
     try {
       writer.close()
       Right(())
@@ -2212,12 +2255,23 @@ object PredefImpl {
               "reading bytes from stdin"
             )
         }
-      case ReaderHandle(_, _, true) =>
-        Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
-      case ReaderHandle(input, _, false) =>
+      case f: ChannelHandle if f.readable && f.channel.isOpen =>
+        readFromInputStream(f.input, maxBytes, "reading bytes from file")
+      case _: DirectoryHandle | _: ChannelHandle =>
+        Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading file"))
+      case ReaderHandle(_, true) =>
+        Left(
+          ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle")
+        )
+      case ReaderHandle(input, false) =>
         readFromInputStream(input, maxBytes, "reading bytes from handle")
-      case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
-        Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
+      case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+        Left(
+          ioerror_known(
+            IOErrorTagBadFileDescriptor,
+            "reading from write-only handle"
+          )
+        )
     }
 
   // Captured output decodes leniently with `new String`, not the strict
@@ -2243,7 +2297,11 @@ object PredefImpl {
           case None =>
             try {
               if (bytes.len > 0)
-                System.out.write(bytes.data.unsafeReadOnlyView, bytes.offset, bytes.len)
+                System.out.write(
+                  bytes.data.unsafeReadOnlyView,
+                  bytes.offset,
+                  bytes.len
+                )
               Right(())
             } catch {
               case NonFatal(t) =>
@@ -2265,19 +2323,36 @@ object PredefImpl {
           case None =>
             try {
               if (bytes.len > 0)
-                System.err.write(bytes.data.unsafeReadOnlyView, bytes.offset, bytes.len)
+                System.err.write(
+                  bytes.data.unsafeReadOnlyView,
+                  bytes.offset,
+                  bytes.len
+                )
               Right(())
             } catch {
               case NonFatal(t) =>
                 Left(ioerror_from_throwable("writing bytes to stderr", t))
             }
         }
-      case WriterHandle(_, _, _, true) =>
-        Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
-      case WriterHandle(_, output, _, false) =>
+      case f: ChannelHandle if f.writable && f.channel.isOpen =>
+        attempt("writing bytes") {
+          writeToOutputStream(f.output, bytes, "writing bytes to file")
+        }.flatten
+      case _: DirectoryHandle | _: ChannelHandle =>
+        Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing file"))
+      case WriterHandle(_, _, true) =>
+        Left(
+          ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle")
+        )
+      case WriterHandle(_, output, false) =>
         writeToOutputStream(output, bytes, "writing bytes to handle")
-      case HandleStdin | ReaderHandle(_, _, _) =>
-        Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
+      case HandleStdin | ReaderHandle(_, _) =>
+        Left(
+          ioerror_known(
+            IOErrorTagBadFileDescriptor,
+            "writing to read-only handle"
+          )
+        )
     }
 
   private def core_read_bytes_impl(
@@ -2301,7 +2376,7 @@ object PredefImpl {
       handle <- asHandleValue(handleValue)
       bytes <- bytesValue match {
         case ExternalValue(_: BytesValue) => Right(asBytes(bytesValue))
-        case _ =>
+        case _                            =>
           Left(ioerror_invalid_argument("expected Bytes for write_bytes"))
       }
       _ <- core_write_bytes_to_handle(handle, bytes)
@@ -2330,7 +2405,11 @@ object PredefImpl {
               done = true
             case Right(Some(chunk)) =>
               if (chunk.len > 0)
-                out.write(chunk.data.unsafeReadOnlyView, chunk.offset, chunk.len)
+                out.write(
+                  chunk.data.unsafeReadOnlyView,
+                  chunk.offset,
+                  chunk.len
+                )
           }
         }
 
@@ -2364,7 +2443,7 @@ object PredefImpl {
       _ <- maxTotal match {
         case Some(i) if i.signum < 0 =>
           Left(ioerror_invalid_argument("copy_bytes max_total must be >= 0"))
-        case _                       => Right(())
+        case _ => Right(())
       }
       copied <- {
         maxTotal match {
@@ -2424,7 +2503,7 @@ object PredefImpl {
       handle <- asHandleValue(handleValue)
       maxCharsBI <- maxCharsValue match {
         case VInt(i) => Right(i)
-        case _       => Left(ioerror_invalid_argument("expected Int for max_chars"))
+        case _ => Left(ioerror_invalid_argument("expected Int for max_chars"))
       }
       maxChars <- {
         if (maxCharsBI.signum <= 0)
@@ -2443,12 +2522,26 @@ object PredefImpl {
               systemStdinRead.set(true)
               readHandleUtf8(systemStdinBytes, maxChars)
           }
-        case ReaderHandle(input, _, closed) =>
+        case f: ChannelHandle if f.readable && f.channel.isOpen =>
+          readHandleUtf8(f.input, maxChars)
+        case _: DirectoryHandle | _: ChannelHandle =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading file"))
+        case ReaderHandle(input, closed) =>
           if (closed)
-            Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
+            Left(
+              ioerror_known(
+                IOErrorTagBadFileDescriptor,
+                "reading closed handle"
+              )
+            )
           else readHandleUtf8(input, maxChars)
-        case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
-          Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
+        case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+          Left(
+            ioerror_known(
+              IOErrorTagBadFileDescriptor,
+              "reading from write-only handle"
+            )
+          )
       }
     } yield result
 
@@ -2460,7 +2553,8 @@ object PredefImpl {
       handle <- asHandleValue(handleValue)
       text <- textValue match {
         case Str(s) => Right(s)
-        case _      => Left(ioerror_invalid_argument("expected String for write_utf8"))
+        case _      =>
+          Left(ioerror_invalid_argument("expected String for write_utf8"))
       }
       _ <- handle match {
         case HandleStdout =>
@@ -2491,12 +2585,28 @@ object PredefImpl {
                   Left(ioerror_from_throwable("writing to stderr", t))
               }
           }
-        case WriterHandle(writer, _, _, closed) =>
+        case f: ChannelHandle if f.writable && f.channel.isOpen =>
+          attempt("writing utf8") {
+            f.output.write(text.getBytes(StandardCharsets.UTF_8))
+          }
+        case _: DirectoryHandle | _: ChannelHandle =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing file"))
+        case WriterHandle(writer, _, closed) =>
           if (closed)
-            Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
+            Left(
+              ioerror_known(
+                IOErrorTagBadFileDescriptor,
+                "writing closed handle"
+              )
+            )
           else writeToWriter(writer, text, "writing utf8 to handle")
-        case HandleStdin | ReaderHandle(_, _, _) =>
-          Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
+        case HandleStdin | ReaderHandle(_, _) =>
+          Left(
+            ioerror_known(
+              IOErrorTagBadFileDescriptor,
+              "writing to read-only handle"
+            )
+          )
       }
     } yield ()
 
@@ -2528,11 +2638,19 @@ object PredefImpl {
                   Left(ioerror_from_throwable("flushing stderr", t))
               }
           }
-        case WriterHandle(writer, _, _, closed) =>
+        case WriterHandle(writer, _, closed) =>
           if (closed)
-            Left(ioerror_known(IOErrorTagBadFileDescriptor, "flushing closed handle"))
+            Left(
+              ioerror_known(
+                IOErrorTagBadFileDescriptor,
+                "flushing closed handle"
+              )
+            )
           else flushWriter(writer, "flushing handle")
-        case HandleStdin | ReaderHandle(_, _, _) =>
+        case f: ChannelHandle if f.channel.isOpen  => Right(())
+        case _: DirectoryHandle | _: ChannelHandle =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "flushing file"))
+        case HandleStdin | ReaderHandle(_, _) =>
           Right(())
       }
     } yield ()
@@ -2543,12 +2661,18 @@ object PredefImpl {
       _ <- handle match {
         case HandleStdin | HandleStdout | HandleStderr =>
           Right(())
-        case rh @ ReaderHandle(reader, _, closed) =>
-          if (closed) Right(())
-          else closeReader(reader, "closing handle").map { _ =>
-            rh.closed = true
+        case f: ChannelHandle   => attempt("closing file")(f.channel.close())
+        case d: DirectoryHandle =>
+          attempt("closing directory") {
+            if (!d.closed) { d.closed = true; d.stream.close() }
           }
-        case wh @ WriterHandle(writer, _, _, closed) =>
+        case rh @ ReaderHandle(reader, closed) =>
+          if (closed) Right(())
+          else
+            closeReader(reader, "closing handle").map { _ =>
+              rh.closed = true
+            }
+        case wh @ WriterHandle(writer, _, closed) =>
           if (closed) Right(())
           else {
             // A failed final flush still closes the underlying stream.
@@ -2584,7 +2708,9 @@ object PredefImpl {
       fileKindValue(kindTag) ::
         VInt(BigInteger.valueOf(size)) ::
         instantValueFromNanos(instantToNanos(mtime.toInstant)) ::
-        optionValue(posixModeBits.map(bits => VInt(BigInteger.valueOf(bits.toLong)))) :: Nil
+        optionValue(
+          posixModeBits.map(bits => VInt(BigInteger.valueOf(bits.toLong)))
+        ) :: Nil
     )
 
   private def basicFileStatValue(attrs: BasicFileAttributes): Value =
@@ -2600,7 +2726,10 @@ object PredefImpl {
   ): Value = {
     val kindTag =
       fileKindTag(
-        attrs.get("isSymbolicLink").asInstanceOf[java.lang.Boolean].booleanValue,
+        attrs
+          .get("isSymbolicLink")
+          .asInstanceOf[java.lang.Boolean]
+          .booleanValue,
         attrs.get("isRegularFile").asInstanceOf[java.lang.Boolean].booleanValue,
         attrs.get("isDirectory").asInstanceOf[java.lang.Boolean].booleanValue
       )
@@ -2666,218 +2795,6 @@ object PredefImpl {
     )
   }
 
-  private def asPosixModeBits(
-      value: Value,
-      context: String
-  ): Either[Value, Int] =
-    asInt(value, context).flatMap { bi =>
-      if (bi.signum < 0 || bi.compareTo(BigInteger.valueOf(PosixModeMask.toLong)) > 0)
-        Left(ioerror_invalid_argument(context))
-      else Right(bi.intValue)
-    }
-
-  private def readCurrentPosixMode(
-      path: JPath,
-      context: String
-  ): Either[Value, Int] =
-    try {
-      val attrs = Files.readAttributes(
-        path,
-        classOf[PosixFileAttributes],
-        LinkOption.NOFOLLOW_LINKS
-      )
-      Right(posixPermissionsToModeBits(attrs.permissions()))
-    } catch {
-      case _: UnsupportedOperationException =>
-        Left(ioerror_known(IOErrorTagUnsupported, context))
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
-  private def readCurrentMode(
-      path: JPath,
-      context: String
-  ): Either[Value, Int] =
-    try {
-      val attrs = Files.readAttributes(path, "unix:mode", LinkOption.NOFOLLOW_LINKS)
-      Right(attrs.get("mode").asInstanceOf[java.lang.Integer].intValue & PosixModeMask)
-    } catch {
-      case _: UnsupportedOperationException =>
-        // Some stores expose PosixFileAttributeView without the wider unix view.
-        readCurrentPosixMode(path, context)
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
-  private def setCurrentPosixMode(
-      path: JPath,
-      modeBits: Int,
-      context: String
-  ): Either[Value, Unit] =
-    if ((modeBits & PosixSpecialBitsMask) != 0)
-      Left(
-        ioerror_known(
-          IOErrorTagUnsupported,
-          s"$context: Posix view does not expose special permission bits"
-        )
-      )
-    else
-      try {
-        val _ = Files.setPosixFilePermissions(
-          path,
-          modeBitsToPosixPermissions(modeBits)
-        )
-        Right(())
-      } catch {
-        case _: UnsupportedOperationException =>
-          Left(ioerror_known(IOErrorTagUnsupported, context))
-        case NonFatal(t) =>
-          Left(ioerror_from_throwable(context, t))
-      }
-
-  private def setCurrentMode(
-      path: JPath,
-      modeBits: Int,
-      context: String
-  ): Either[Value, Unit] =
-    try {
-      val _ = Files.setAttribute(
-        path,
-        "unix:mode",
-        Integer.valueOf(modeBits & PosixModeMask),
-        LinkOption.NOFOLLOW_LINKS
-      )
-      Right(())
-    } catch {
-      case _: UnsupportedOperationException =>
-        // Fall back to the narrower POSIX permission view when unix mode bits
-        // are unavailable on the host file store.
-        setCurrentPosixMode(path, modeBits, context)
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
-  private def ensureExistingDirectory(
-      path: JPath,
-      context: String,
-      leaf: Boolean
-  ): Either[Value, Unit] =
-    try {
-      // mkdir -p should treat a symlinked directory component as traversable.
-      if (Files.isDirectory(path)) Right(())
-      else if (leaf) Left(ioerror_known(IOErrorTagAlreadyExists, context))
-      else Left(ioerror_known(IOErrorTagNotDirectory, context))
-    } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
-  private def createDirectoryRecursiveWithMode(
-      path: JPath,
-      modeBits: Int,
-      context: String
-  ): Either[Value, Unit] = {
-    val root = Option(path.getRoot)
-    val nameCount = path.getNameCount
-
-    if (nameCount == 0) {
-      root match {
-        case Some(_) => ensureExistingDirectory(path, context, leaf = true)
-        case None    => Right(())
-      }
-    } else {
-      var current: JPath = root.orNull
-      var index = 0
-      while (index < nameCount) {
-        val next = path.getName(index)
-        current =
-          if (current eq null) next
-          else current.resolve(next)
-        val isLeaf = index == (nameCount - 1)
-        val created =
-          try {
-            Files.createDirectory(current)
-            true
-          } catch {
-            case _: FileAlreadyExistsException =>
-              ensureExistingDirectory(current, context, leaf = isLeaf) match {
-                case Right(_)  => false
-                case Left(err) => return Left(err)
-              }
-            case NonFatal(t) =>
-              return Left(ioerror_from_throwable(context, t))
-          }
-
-        if (created) {
-          if (isLeaf)
-            setCurrentMode(current, modeBits, context) match {
-              case Right(_)  => ()
-              case Left(err) => return Left(err)
-            }
-          else
-            // Newly created parents need owner write/execute preserved after umask.
-            readCurrentMode(current, context) match {
-              case Right(existingBits) =>
-                val repairedBits = existingBits | OwnerWriteExecuteMask
-                if (repairedBits != existingBits)
-                  setCurrentMode(current, repairedBits, context) match {
-                    case Right(_)  => ()
-                    case Left(err) => return Left(err)
-                  }
-              case Left(err) =>
-                return Left(err)
-            }
-        }
-
-        index = index + 1
-      }
-
-      Right(())
-    }
-  }
-
-  private def removePathRecursive(path: JPath): Either[Value, Unit] =
-    try {
-      val attrs = Files.readAttributes(
-        path,
-        classOf[BasicFileAttributes],
-        LinkOption.NOFOLLOW_LINKS
-      )
-      if (attrs.isDirectory && !attrs.isSymbolicLink) {
-        val directory = Files.newDirectoryStream(path)
-        try {
-          val iterator = directory.iterator()
-          while (iterator.hasNext) {
-            removePathRecursive(iterator.next()) match {
-              case Left(err) => return Left(err)
-              case Right(_)  => ()
-            }
-          }
-        } finally {
-          directory.close()
-        }
-        Files.delete(path)
-      } else {
-        Files.delete(path)
-      }
-      Right(())
-    } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(s"removing path: ${path.toString}", t))
-    }
-
-  private def openWriter(path: JPath, options: Array[OpenOption]): Value = {
-    val output = new BufferedOutputStream(Files.newOutputStream(path, options*))
-    ExternalValue(
-      WriterHandle(
-        new BufferedWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8)),
-        output,
-        fileBacking(path),
-        closed = false
-      )
-    )
-  }
-
   private enum StdioMode derives CanEqual {
     case Inherit, Pipe, Null
     case Feed(source: InputStream)
@@ -2892,23 +2809,55 @@ object PredefImpl {
       case s: SumValue if s.variant == 3 =>
         asHandleValue(s.value.get(0)).flatMap {
           case HandleStdin if index == 0 =>
-            if (systemStdinRead.get() || currentProgRuntime.value.exists(_.stdinOffset > 0))
-              Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow previously read stdin"))
+            if (
+              systemStdinRead
+                .get() || currentProgRuntime.value.exists(_.stdinOffset > 0)
+            )
+              Left(
+                ioerror_known(
+                  IOErrorTagUnsupported,
+                  "cannot borrow previously read stdin"
+                )
+              )
             else Right(StdioMode.Inherit)
           case HandleStdout if index == 1 => Right(StdioMode.Inherit)
           case HandleStderr if index == 2 => Right(StdioMode.Inherit)
           case HandleStdout if index == 2 => Right(StdioMode.Drain(System.out))
           case HandleStderr if index == 1 => Right(StdioMode.Drain(System.err))
-          case ReaderHandle(in, Backing.RegularFile, false) if index == 0 =>
-            Right(StdioMode.Feed(in))
-          case WriterHandle(writer, out, Backing.RegularFile, false) if index != 0 =>
-            flushWriter(writer, "preparing process output").map(_ => StdioMode.Drain(out))
-          case ReaderHandle(_, Backing.Stream, false) if index == 0 =>
-            Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file stdin"))
-          case WriterHandle(_, _, Backing.Stream, false) if index != 0 =>
-            Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file output"))
+          case f: ChannelHandle if f.channel.isOpen && !f.borrowable =>
+            Left(
+              ioerror_known(
+                IOErrorTagUnsupported,
+                "cannot borrow non-seekable handle"
+              )
+            )
+          case f: ChannelHandle
+              if f.readable && f.channel.isOpen && index == 0 =>
+            Right(StdioMode.Feed(f.input))
+          case f: ChannelHandle
+              if f.writable && f.channel.isOpen && index != 0 =>
+            attempt("preparing process output")(StdioMode.Drain(f.output))
+          case ReaderHandle(_, false) if index == 0 =>
+            Left(
+              ioerror_known(
+                IOErrorTagUnsupported,
+                "cannot borrow non-file stdin"
+              )
+            )
+          case WriterHandle(_, _, false) if index != 0 =>
+            Left(
+              ioerror_known(
+                IOErrorTagUnsupported,
+                "cannot borrow non-file output"
+              )
+            )
           case _ =>
-            Left(ioerror_known(IOErrorTagBadFileDescriptor, "invalid process stdio handle"))
+            Left(
+              ioerror_known(
+                IOErrorTagBadFileDescriptor,
+                "invalid process stdio handle"
+              )
+            )
         }
       case _ => Left(ioerror_invalid_argument("invalid Stdio value"))
     }
@@ -2936,7 +2885,7 @@ object PredefImpl {
             prog_pure(
               optionValue(result.map(Str(_)))
             )
-          case Left(err)     =>
+          case Left(err) =>
             prog_raise_error(err)
         }
     )
@@ -2960,7 +2909,7 @@ object PredefImpl {
         core_read_bytes_impl(h, n) match {
           case Right(result) =>
             prog_pure(optionValue(result.map(bytesValue)))
-          case Left(err)     =>
+          case Left(err) =>
             prog_raise_error(err)
         }
     )
@@ -2984,7 +2933,7 @@ object PredefImpl {
         core_read_all_bytes_impl(h, c) match {
           case Right(result) =>
             prog_pure(bytesValue(result))
-          case Left(err)     =>
+          case Left(err) =>
             prog_raise_error(err)
         }
     )
@@ -3028,71 +2977,381 @@ object PredefImpl {
         }
     )
 
-  def prog_core_open_file(path: Value, mode: Value): Value =
-    prog_effect2(
-      path,
-      mode,
-      (pathValue, modeValue) => {
-        val invalidPathContext =
-          s"open_file(path=<invalid Path>, mode=${openModePreview(modeValue)}): invalid path"
-        val result = for {
-          javaPath <- asJavaPath(pathValue, invalidPathContext)
-          modeTag <- asOpenModeTag(
-            modeValue,
-            s"open_file(path=${javaPath.toString}, mode=<invalid OpenMode>): invalid OpenMode value"
-          )
-          handle <- {
-            val openContext =
-              s"open_file(path=${javaPath.toString}, mode=${openModeName(modeTag)})"
-            try {
-              modeTag match {
-                case 0 =>
-                  val input = new BufferedInputStream(Files.newInputStream(javaPath))
-                  Right(
-                    ExternalValue(
-                      ReaderHandle(
-                        new PushbackInputStream(input, 3),
-                        fileBacking(javaPath),
-                        closed = false
-                      )
-                    )
-                  )
-                case 1 =>
-                  val options: Array[OpenOption] = Array(
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.TRUNCATE_EXISTING,
-                    StandardOpenOption.WRITE
-                  )
-                  Right(openWriter(javaPath, options))
-                case 2 =>
-                  val options: Array[OpenOption] = Array(
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.APPEND,
-                    StandardOpenOption.WRITE
-                  )
-                  Right(openWriter(javaPath, options))
-                case 3 =>
-                  val options: Array[OpenOption] = Array(
-                    StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE
-                  )
-                  Right(openWriter(javaPath, options))
-                case _ =>
-                  Left(ioerror_invalid_argument(s"$openContext: invalid OpenMode value"))
-              }
-            } catch {
-              case NonFatal(t) =>
-                Left(ioerror_from_throwable(s"$openContext: opening file failed", t))
-            }
-          }
-        } yield handle
+  private def attempt[A](context: String)(run: => A): Either[Value, A] =
+    try Right(run)
+    catch {
+      case _: UnsupportedOperationException =>
+        Left(ioerror_known(IOErrorTagUnsupported, context))
+      case NonFatal(t) => Left(ioerror_from_throwable(context, t))
+    }
 
-        result match {
-          case Right(handleOut) => prog_pure(handleOut)
-          case Left(err)        => prog_raise_error(err)
-        }
-      }
+  private def fileEffect(context: String)(run: => Either[Value, Value]): Value =
+    prog_effect(
+      UnitValue,
+      _ => attempt(context)(run).flatten.fold(prog_raise_error, prog_pure)
     )
+
+  private def directory(
+      value: Value
+  ): Either[Value, SecureDirectoryStream[JPath]] =
+    asHandleValue(value).flatMap {
+      case d: DirectoryHandle if !d.closed => Right(d.stream)
+      case _: DirectoryHandle              =>
+        Left(ioerror_known(IOErrorTagBadFileDescriptor, "closed directory"))
+      case f: ChannelHandle if !f.channel.isOpen =>
+        Left(ioerror_known(IOErrorTagBadFileDescriptor, "closed file"))
+      case _ =>
+        Left(ioerror_known(IOErrorTagNotDirectory, "expected directory handle"))
+    }
+
+  private def secure(
+      stream: DirectoryStream[JPath]
+  ): SecureDirectoryStream[JPath] =
+    stream match {
+      case d: SecureDirectoryStream[JPath] => d
+      case other                           =>
+        other.close()
+        throw new UnsupportedOperationException(
+          "secure directory stream required"
+        )
+    }
+
+  private def withParent[A](
+      path: JPath
+  )(use: (SecureDirectoryStream[JPath], JPath) => A): A = {
+    val abs = path.toAbsolutePath
+    val base = Option(abs.getParent).getOrElse(abs)
+    val name = Option(abs.getFileName).getOrElse(JPath.of("."))
+    val parent = secure(Files.newDirectoryStream(base))
+    try use(parent, name)
+    finally parent.close()
+  }
+
+  def prog_core_open_dir(path: Value): Value =
+    fileEffect("open_dir") {
+      asJavaPath(path, "open_dir").map(p =>
+        withParent(p)((dir, name) =>
+          ExternalValue(
+            DirectoryHandle(
+              dir.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS),
+              false
+            )
+          )
+        )
+      )
+    }
+
+  def prog_core_open_dir_at(parent: Value, name: Value): Value =
+    fileEffect("open_dir_at") {
+      for {
+        dir <- directory(parent)
+        p <- asJavaPath(name, "open_dir_at")
+      } yield ExternalValue(
+        DirectoryHandle(
+          dir.newDirectoryStream(p, LinkOption.NOFOLLOW_LINKS),
+          false
+        )
+      )
+    }
+
+  def prog_core_list_dir_at(parent: Value): Value =
+    fileEffect("list_dir_at") {
+      directory(parent).map { d =>
+        val stream =
+          d.newDirectoryStream(JPath.of("."), LinkOption.NOFOLLOW_LINKS)
+        try {
+          val names = List.newBuilder[Bytes]
+          val it = stream.iterator()
+          while (it.hasNext)
+            names += JvmPathBytes.fromPath(it.next().getFileName)
+          Value.VList(
+            names.result().sortWith(Bytes.bytesInstances.lt).map(pathValue)
+          )
+        } finally stream.close()
+      }
+    }
+
+  private def creationAttrs(
+      mode: Value,
+      isDir: Boolean
+  ): Array[FileAttribute[?]] = {
+    val bits = mode.asSum.variant match {
+      case 0 => if (isDir) 448 else 384
+      case 1 => return Array.empty
+      case _ =>
+        mode.asSum.value.get(0) match {
+          case VInt(b) if b.signum >= 0 && b.bitLength <= 9 => b.intValue
+          case _                                            =>
+            throw new UnsupportedOperationException("special creation bits")
+        }
+    }
+    Array(
+      PosixFilePermissions.asFileAttribute(modeBitsToPosixPermissions(bits))
+    )
+  }
+
+  private val privateMode = SumValue(0, UnitValue)
+
+  private def channelHandle(
+      path: JPath,
+      parent: Option[SecureDirectoryStream[JPath]],
+      tag: Int,
+      attrs: Array[FileAttribute[?]],
+      temporary: Boolean
+  ): Value = {
+    val flags = new java.util.HashSet[OpenOption]()
+    def add(flag: OpenOption): Unit = { val _ = flags.add(flag) }
+    add(LinkOption.NOFOLLOW_LINKS)
+    val readable = tag == 0 || tag == 2 || temporary
+    if (readable) add(StandardOpenOption.READ)
+    if (tag != 0) add(StandardOpenOption.WRITE)
+    if (tag == 3 || tag == 4) add(StandardOpenOption.APPEND)
+    if (tag == 4) add(StandardOpenOption.CREATE)
+    if (tag == 5) add(StandardOpenOption.CREATE_NEW)
+    val channel = parent match {
+      case Some(d) => d.newByteChannel(path, flags, attrs*)
+      case None    => Files.newByteChannel(path, flags, attrs*)
+    }
+    ExternalValue(new ChannelHandle(channel, readable, tag != 0))
+  }
+
+  private def openChannel(
+      parent: Option[SecureDirectoryStream[JPath]],
+      path: Value,
+      mode: Value
+  ): Either[Value, Value] =
+    for {
+      p <- asJavaPath(
+        path,
+        s"open_file(path=<invalid Path>, mode=${openModePreview(mode)}): invalid path"
+      )
+      tag <- asOpenModeTag(
+        mode,
+        s"open_file(path=$p, mode=<invalid OpenMode>): invalid OpenMode value"
+      )
+      opened <- attempt(
+        s"open_file(path=$p, mode=${openModeName(tag)}): opening file failed"
+      ) {
+        val attrs: Array[FileAttribute[?]] =
+          if (tag >= 4) creationAttrs(mode.asSum.value.get(0), false)
+          else Array.empty
+        channelHandle(p, parent, tag, attrs, false)
+      }
+    } yield opened
+
+  def prog_core_open_file(path: Value, mode: Value): Value =
+    fileEffect("open_file")(openChannel(None, path, mode))
+
+  def prog_core_open_at(parent: Value, name: Value, mode: Value): Value =
+    fileEffect("open_at")(
+      directory(parent).flatMap(d => openChannel(Some(d), name, mode))
+    )
+
+  private def exclusiveTemp(
+      base: Either[JPath, SecureDirectoryStream[JPath]],
+      prefix: String,
+      suffix: String,
+      permissions: Value
+  ): Value = {
+    val attrs = creationAttrs(permissions, false)
+    var attempts = 0
+    while (attempts < 128) {
+      val name = prefix + java.util.UUID.randomUUID().toString + suffix
+      val p = base.fold(_.resolve(name), _ => JPath.of(name))
+      val encoded = pathValue(JvmPathBytes.fromPath(p))
+      try {
+        val h = channelHandle(p, base.toOption, 5, attrs, base.isLeft)
+        return Value.Tuple(encoded, h)
+      } catch { case _: FileAlreadyExistsException => attempts += 1 }
+    }
+    throw new FileAlreadyExistsException("temporary name collisions")
+  }
+
+  def prog_core_stage(parent: Value, mode: Value): Value =
+    fileEffect("stage")(
+      directory(parent).map(d => exclusiveTemp(Right(d), ".bosatsu-", "", mode))
+    )
+
+  def prog_core_create_dir(path: Value, mode: Value): Value =
+    fileEffect("create_dir")(asJavaPath(path, "create_dir").map { p =>
+      val _ = Files.createDirectory(p, creationAttrs(mode, true)*)
+      UnitValue
+    })
+
+  // SecureDirectoryStream has no mkdir operation. Rebuilding the name
+  // from a saved path would race with replacement of a parent directory.
+  def prog_core_create_dir_at(
+      parent: Value,
+      @scala.annotation.unused name: Value,
+      @scala.annotation.unused mode: Value
+  ): Value =
+    fileEffect("create_dir_at") {
+      directory(parent).flatMap(_ =>
+        Left(ioerror_known(IOErrorTagUnsupported, "create_dir_at"))
+      )
+    }
+
+  private def deleteEntry(
+      dir: SecureDirectoryStream[JPath],
+      name: JPath,
+      isDir: Boolean
+  ): Value = {
+    if (isDir) dir.deleteDirectory(name) else dir.deleteFile(name)
+    UnitValue
+  }
+
+  def prog_core_remove(path: Value, isDir: Value): Value =
+    fileEffect("remove") {
+      for {
+        p <- asJavaPath(path, "remove"); flag <- asBool(isDir)
+      } yield withParent(p)((dir, name) => deleteEntry(dir, name, flag))
+    }
+
+  def prog_core_remove_at(parent: Value, name: Value, isDir: Value): Value =
+    fileEffect("remove_at") {
+      for {
+        d <- directory(parent); p <- asJavaPath(name, "remove_at");
+        flag <- asBool(isDir)
+      } yield deleteEntry(d, p, flag)
+    }
+
+  def prog_core_rename(from: Value, to: Value, mode: Value): Value =
+    fileEffect("rename") {
+      if (mode.asSum.variant == 0)
+        Left(ioerror_known(IOErrorTagUnsupported, "exclusive rename"))
+      else
+        for {
+          a <- asJavaPath(from, "rename"); b <- asJavaPath(to, "rename")
+        } yield {
+          val _ = Files.move(a, b, StandardCopyOption.ATOMIC_MOVE)
+          UnitValue
+        }
+    }
+
+  def prog_core_rename_at(from: Value, to: Value, mode: Value): Value =
+    fileEffect("rename_at") {
+      for {
+        a <- directory(from.asProduct.get(0))
+        b <- directory(to.asProduct.get(0))
+        src <- asJavaPath(from.asProduct.get(1), "rename_at")
+        dst <- asJavaPath(to.asProduct.get(1), "rename_at")
+        _ <-
+          if (mode.asSum.variant == 0)
+            Left(ioerror_known(IOErrorTagUnsupported, "exclusive rename"))
+          else Right(a.move(src, b, dst))
+      } yield UnitValue
+    }
+
+  private def dirAttributes(
+      d: SecureDirectoryStream[JPath]
+  ): BasicFileAttributes =
+    d.getFileAttributeView(classOf[BasicFileAttributeView]).readAttributes()
+
+  def prog_core_stat_at(parent: Value, name: Value): Value =
+    fileEffect("stat_at") {
+      for { d <- directory(parent); p <- asJavaPath(name, "stat_at") } yield {
+        try {
+          val view = d.getFileAttributeView(
+            p,
+            classOf[PosixFileAttributeView],
+            LinkOption.NOFOLLOW_LINKS
+          )
+          val attrs =
+            if (view eq null)
+              basicFileStatValue(
+                d.getFileAttributeView(
+                  p,
+                  classOf[BasicFileAttributeView],
+                  LinkOption.NOFOLLOW_LINKS
+                ).readAttributes()
+              )
+            else posixFileStatValue(view.readAttributes())
+          optionValue(Some(attrs))
+        } catch { case _: NoSuchFileException => optionValue(None) }
+      }
+    }
+
+  private def onResource(h: Value, op: String)(
+      run: HandleValue => Value
+  ): Value =
+    fileEffect(op)(asHandleValue(h).flatMap {
+      case d: DirectoryHandle if d.closed =>
+        Left(ioerror_known(IOErrorTagBadFileDescriptor, op))
+      case f: ChannelHandle if !f.channel.isOpen =>
+        Left(ioerror_known(IOErrorTagBadFileDescriptor, op))
+      case handle => Right(run(handle))
+    })
+
+  // Java NIO exposes attributes of an open directory but no equivalent
+  // for a FileChannel. Never re-resolve a saved name to emulate fstat.
+  def prog_core_stat_handle(h: Value): Value = onResource(h, "stat_handle") {
+    case d: DirectoryHandle =>
+      val v = d.stream.getFileAttributeView(classOf[PosixFileAttributeView])
+      if (v eq null) basicFileStatValue(dirAttributes(d.stream))
+      else posixFileStatValue(v.readAttributes())
+    case _ => throw new UnsupportedOperationException
+  }
+
+  def prog_core_same_file(left: Value, right: Value): Value =
+    fileEffect("same_file") {
+      def key(h: Value): Either[Value, Object] = asHandleValue(h).flatMap {
+        case d: DirectoryHandle if !d.closed =>
+          Option(dirAttributes(d.stream).fileKey())
+            .toRight(ioerror_known(IOErrorTagUnsupported, "file identity"))
+        case _: DirectoryHandle =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "same_file"))
+        case f: ChannelHandle if !f.channel.isOpen =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "same_file"))
+        case _ => Left(ioerror_known(IOErrorTagUnsupported, "same_file"))
+      }
+      for { a <- key(left); b <- key(right) } yield bool(a.equals(b))
+    }
+
+  def prog_core_set_mode(h: Value, mode: Value): Value =
+    onResource(h, "set_mode") {
+      case d: DirectoryHandle =>
+        val v = d.stream.getFileAttributeView(classOf[PosixFileAttributeView])
+        if (v eq null) throw new UnsupportedOperationException
+        mode match {
+          case VInt(b) if b.signum >= 0 && b.bitLength <= 9 =>
+            v.setPermissions(modeBitsToPosixPermissions(b.intValue))
+          case _ => throw new UnsupportedOperationException
+        }
+        UnitValue
+      case _ => throw new UnsupportedOperationException
+    }
+
+  private def filePosition(h: Value, n: Value, truncating: Boolean): Value =
+    onResource(h, if (truncating) "truncate" else "seek") {
+      case f: ChannelHandle =>
+        n match {
+          case VInt(b) if b.signum >= 0 && b.bitLength <= 63 =>
+            val pos = b.longValue
+            if (truncating) {
+              if (!f.writable)
+                throw new java.nio.channels.NonWritableChannelException()
+              val old = f.logicalPosition
+              if (pos > f.channel.size())
+                throw new UnsupportedOperationException
+              val _ = f.channel.truncate(pos)
+              f.seek(old)
+            } else f.seek(pos)
+            UnitValue
+          case _ => throw new IllegalArgumentException
+        }
+      case _ => throw new UnsupportedOperationException
+    }
+
+  def prog_core_seek(h: Value, n: Value): Value = filePosition(h, n, false)
+  def prog_core_truncate(h: Value, n: Value): Value = filePosition(h, n, true)
+  def prog_core_sync(h: Value): Value = onResource(h, "sync") {
+    case f: ChannelHandle =>
+      f.channel match {
+        case file: FileChannel => file.force(true); UnitValue
+        case _                 => throw new UnsupportedOperationException
+      }
+    case _ => throw new UnsupportedOperationException
+  }
 
   def prog_core_create_temp_file(
       dir: Value,
@@ -3120,55 +3379,33 @@ object PredefImpl {
             suffixValue,
             s"create_temp_file(dir=$dirPreview, prefix=$rawPrefix, suffix=<invalid String>): invalid temp file suffix"
           )
-          callContext = s"create_temp_file(dir=${resolvedTempDirPreview(dirOpt)}, prefix=$rawPrefix, suffix=$rawSuffix)"
+          callContext =
+            s"create_temp_file(dir=${resolvedTempDirPreview(dirOpt)}, prefix=$rawPrefix, suffix=$rawSuffix)"
           _ <-
             if (isValidTempNamePart(rawPrefix)) Right(())
-            else Left(ioerror_invalid_argument(s"$callContext: invalid temp file prefix"))
+            else
+              Left(
+                ioerror_invalid_argument(
+                  s"$callContext: invalid temp file prefix"
+                )
+              )
           _ <-
             if (isValidTempNamePart(rawSuffix)) Right(())
-            else Left(ioerror_invalid_argument(s"$callContext: invalid temp file suffix"))
-          tempPath <- {
-            try {
-              val created =
-                dirOpt match {
-                  case Some(base) =>
-                    Files.createTempFile(
-                      base,
-                      normalizeTempPrefix(rawPrefix),
-                      rawSuffix
-                    )
-                  case None       =>
-                    Files.createTempFile(
-                      normalizeTempPrefix(rawPrefix),
-                      rawSuffix
-                    )
-                }
-              Right(created)
-            } catch {
-              case NonFatal(t) =>
-                Left(ioerror_from_throwable(s"$callContext: Files.createTempFile failed", t))
-            }
-          }
-          tempFile <- {
-            try {
-              val pathOut = pathValue(JvmPathBytes.fromPath(tempPath))
-              val handleOut = openWriter(tempPath, Array(StandardOpenOption.WRITE))
-              Right(Value.Tuple(pathOut, handleOut))
-            } catch {
-              case NonFatal(t) =>
-                try {
-                  Files.deleteIfExists(tempPath)
-                  ()
-                } catch {
-                  case NonFatal(_) => ()
-                }
-                Left(
-                  ioerror_from_throwable(
-                    s"$callContext: opening created temp file path=${tempPath.toString} failed",
-                    t
-                  )
+            else
+              Left(
+                ioerror_invalid_argument(
+                  s"$callContext: invalid temp file suffix"
                 )
-            }
+              )
+          tempFile <- attempt(s"$callContext: creating temp file failed") {
+            val base =
+              dirOpt.getOrElse(JPath.of(System.getProperty("java.io.tmpdir")))
+            exclusiveTemp(
+              Left(base),
+              normalizeTempPrefix(rawPrefix),
+              rawSuffix,
+              privateMode
+            )
           }
         } yield tempFile
 
@@ -3198,23 +3435,41 @@ object PredefImpl {
             prefixValue,
             s"create_temp_dir(dir=$dirPreview, prefix=<invalid String>): invalid temp dir prefix"
           )
-          callContext = s"create_temp_dir(dir=${resolvedTempDirPreview(dirOpt)}, prefix=$rawPrefix)"
+          callContext =
+            s"create_temp_dir(dir=${resolvedTempDirPreview(dirOpt)}, prefix=$rawPrefix)"
           _ <-
             if (isValidTempNamePart(rawPrefix)) Right(())
-            else Left(ioerror_invalid_argument(s"$callContext: invalid temp dir prefix"))
+            else
+              Left(
+                ioerror_invalid_argument(
+                  s"$callContext: invalid temp dir prefix"
+                )
+              )
           tempPath <- {
             try {
               val created =
                 dirOpt match {
                   case Some(base) =>
-                    Files.createTempDirectory(base, normalizeTempPrefix(rawPrefix))
-                  case None       =>
-                    Files.createTempDirectory(normalizeTempPrefix(rawPrefix))
+                    Files.createTempDirectory(
+                      base,
+                      normalizeTempPrefix(rawPrefix),
+                      creationAttrs(privateMode, true)*
+                    )
+                  case None =>
+                    Files.createTempDirectory(
+                      normalizeTempPrefix(rawPrefix),
+                      creationAttrs(privateMode, true)*
+                    )
                 }
               Right(created)
             } catch {
               case NonFatal(t) =>
-                Left(ioerror_from_throwable(s"$callContext: Files.createTempDirectory failed", t))
+                Left(
+                  ioerror_from_throwable(
+                    s"$callContext: Files.createTempDirectory failed",
+                    t
+                  )
+                )
             }
           }
           pathOut <-
@@ -3249,7 +3504,12 @@ object PredefImpl {
                 val builder = List.newBuilder[Bytes]
                 while (iterator.hasNext)
                   builder += JvmPathBytes.child(base, iterator.next())
-                Right(builder.result().sortWith(Bytes.bytesInstances.lt).map(PredefImpl.pathValue))
+                Right(
+                  builder
+                    .result()
+                    .sortWith(Bytes.bytesInstances.lt)
+                    .map(PredefImpl.pathValue)
+                )
               } finally {
                 stream.close()
               }
@@ -3273,169 +3533,45 @@ object PredefImpl {
       pathValue => {
         val result = for {
           javaPath <- asJavaPath(pathValue, "invalid path for stat")
-          statValue <- {
+          statValue <- attempt("stat") {
             try {
-              val attrs =
-                Files.readAttributes(
-                  javaPath,
-                  UnixStatAttributeView,
-                  LinkOption.NOFOLLOW_LINKS
-                )
-              Right(Some(unixFileStatValue(attrs)))
-            } catch {
-              case _: UnsupportedOperationException =>
-                try {
-                  val attrs = Files.readAttributes(
-                    javaPath,
-                    classOf[PosixFileAttributes],
-                    LinkOption.NOFOLLOW_LINKS
-                  )
-                  Right(Some(posixFileStatValue(attrs)))
-                } catch {
-                  case _: UnsupportedOperationException =>
-                    val attrs = Files.readAttributes(
+              val st =
+                try
+                  unixFileStatValue(
+                    Files.readAttributes(
                       javaPath,
-                      classOf[BasicFileAttributes],
+                      UnixStatAttributeView,
                       LinkOption.NOFOLLOW_LINKS
                     )
-                    Right(Some(basicFileStatValue(attrs)))
-                  case _: NoSuchFileException =>
-                    Right(None)
-                  case NonFatal(t)            =>
-                    Left(ioerror_from_throwable("stat", t))
+                  )
+                catch {
+                  case _: UnsupportedOperationException =>
+                    try
+                      posixFileStatValue(
+                        Files.readAttributes(
+                          javaPath,
+                          classOf[PosixFileAttributes],
+                          LinkOption.NOFOLLOW_LINKS
+                        )
+                      )
+                    catch {
+                      case _: UnsupportedOperationException =>
+                        basicFileStatValue(
+                          Files.readAttributes(
+                            javaPath,
+                            classOf[BasicFileAttributes],
+                            LinkOption.NOFOLLOW_LINKS
+                          )
+                        )
+                    }
                 }
-              case _: NoSuchFileException =>
-                Right(None)
-              case NonFatal(t)            =>
-                Left(ioerror_from_throwable("stat", t))
-            }
+              Some(st)
+            } catch { case _: NoSuchFileException => None }
           }
         } yield optionValue(statValue)
 
         result match {
-          case Right(v)   => prog_pure(v)
-          case Left(err)  => prog_raise_error(err)
-        }
-      }
-    )
-
-  def prog_core_mkdir(path: Value, recursive: Value): Value =
-    prog_effect2(
-      path,
-      recursive,
-      (pathValue, recursiveValue) => {
-        val result = for {
-          javaPath <- asJavaPath(pathValue, "invalid path for mkdir")
-          recursiveFlag <- asBool(recursiveValue)
-          _ <- {
-            try {
-              if (recursiveFlag) Files.createDirectories(javaPath)
-              else Files.createDirectory(javaPath)
-              Right(())
-            } catch {
-              case NonFatal(t) =>
-                Left(ioerror_from_throwable("mkdir", t))
-            }
-          }
-        } yield ()
-
-        result match {
-          case Right(_)  => prog_pure(UnitValue)
-          case Left(err) => prog_raise_error(err)
-        }
-      }
-    )
-
-  def prog_core_mkdir_with_mode(
-      path: Value,
-      recursive: Value,
-      mode: Value
-  ): Value =
-    prog_effect3(
-      path,
-      recursive,
-      mode,
-      (pathValue, recursiveValue, modeValue) => {
-        val result = for {
-          javaPath <- asJavaPath(pathValue, "invalid path for mkdir_with_mode")
-          recursiveFlag <- asBool(recursiveValue)
-          modeBits <- asPosixModeBits(
-            modeValue,
-            "invalid PosixMode for mkdir_with_mode"
-          )
-          callContext =
-            s"mkdir_with_mode(path=${javaPath.toString}, recursive=$recursiveFlag)"
-          _ <- {
-            if (recursiveFlag)
-              createDirectoryRecursiveWithMode(javaPath, modeBits, callContext)
-            else
-              try {
-                Files.createDirectory(javaPath)
-                setCurrentMode(javaPath, modeBits, callContext)
-              } catch {
-                case NonFatal(t) =>
-                  Left(ioerror_from_throwable(callContext, t))
-              }
-          }
-        } yield ()
-
-        result match {
-          case Right(_)  => prog_pure(UnitValue)
-          case Left(err) => prog_raise_error(err)
-        }
-      }
-    )
-
-  def prog_core_remove(path: Value, recursive: Value): Value =
-    prog_effect2(
-      path,
-      recursive,
-      (pathValue, recursiveValue) => {
-        val result = for {
-          javaPath <- asJavaPath(pathValue, "invalid path for remove")
-          recursiveFlag <- asBool(recursiveValue)
-          _ <- {
-            if (recursiveFlag) removePathRecursive(javaPath)
-            else {
-              try {
-                Files.delete(javaPath)
-                Right(())
-              } catch {
-                case NonFatal(t) =>
-                  Left(ioerror_from_throwable("remove", t))
-              }
-            }
-          }
-        } yield ()
-
-        result match {
-          case Right(_)  => prog_pure(UnitValue)
-          case Left(err) => prog_raise_error(err)
-        }
-      }
-    )
-
-  def prog_core_rename(from: Value, to: Value): Value =
-    prog_effect2(
-      from,
-      to,
-      (fromValue, toValue) => {
-        val result = for {
-          fromPath <- asJavaPath(fromValue, "invalid source path for rename")
-          toPath <- asJavaPath(toValue, "invalid destination path for rename")
-          _ <- {
-            try {
-              Files.move(fromPath, toPath)
-              Right(())
-            } catch {
-              case NonFatal(t) =>
-                Left(ioerror_from_throwable("rename", t))
-            }
-          }
-        } yield ()
-
-        result match {
-          case Right(_)  => prog_pure(UnitValue)
+          case Right(v)  => prog_pure(v)
           case Left(err) => prog_raise_error(err)
         }
       }
@@ -3498,7 +3634,6 @@ object PredefImpl {
               case StdioMode.Pipe =>
                 Some(ReaderHandle(
                   new PushbackInputStream(stream, 3),
-                  Backing.Stream,
                   closed = false
                 ))
               case StdioMode.Drain(target) =>
@@ -3552,7 +3687,6 @@ object PredefImpl {
                 Some(WriterHandle(
                   new BufferedWriter(new OutputStreamWriter(pipe, StandardCharsets.UTF_8)),
                   pipe,
-                  Backing.Stream,
                   closed = false
                 ))
               case StdioMode.Feed(source) =>

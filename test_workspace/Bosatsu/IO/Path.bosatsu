@@ -1,0 +1,468 @@
+package Bosatsu/IO/Path
+
+from Bosatsu/IO/Bytes import (
+  Bytes, from_List_Int, size_Bytes, find_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes,
+  starts_with_Bytes, ends_with_Bytes, concat_all_Bytes,
+  utf8_bytes_from_String, utf8_bytes_to_String,
+)
+from Bosatsu/Char import (
+  string_to_Char_List,
+  from_digit,
+  int_to_Char,
+  char_to_Int,
+  is_ascii_alpha,
+  to_ascii_lower_case,
+)
+
+export (
+  Path,
+  path_sep,
+  string_to_Path,
+  string_to_portable_Path,
+  bytes_to_Path,
+  path_to_Bytes,
+  path_display,
+  cmp_Path,
+  path_to_String,
+  path_join,
+  path_parent,
+  path_file_name,
+  is_file_name,
+)
+exposes Bosatsu/IO/Bytes
+
+# The host separator is exactly "\\" on Windows and "/" on POSIX.
+# Stored paths use "/" as their separator on both. On POSIX a backslash
+# is a literal byte in a file name.
+external path_sep: String
+
+# Opaque outside this package because constructor is not exported.
+# POSIX paths contain arbitrary non-NUL bytes. Windows paths use the
+# supported Unicode subset of Win32 syntax, with slash separators.
+struct Path(bytes: Bytes)
+
+andb = and
+
+orb = or
+
+def starts_with_slash(s: String) -> Bool:
+  s matches "/${_}" | "/"
+
+def is_drive_prefix(component: String) -> Bool:
+  match component:
+    case "$.{drive}:": is_ascii_alpha(drive)
+    case _: False
+
+def is_drive_absolute(s: String) -> Bool:
+  match s:
+    case "$.{drive}:/${_}": is_ascii_alpha(drive)
+    case _: False
+
+def is_drive_relative(s: String) -> Bool:
+  match s:
+    case "$.{drive}:${rest}" if is_ascii_alpha(drive):
+      starts_with_slash(rest) matches False
+    case _: False
+
+def has_control_char(chars: List[Char]) -> Bool:
+  loop chars:
+    case []: False
+    case [h, *t]:
+      cp = char_to_Int(h)
+      if cmp_Int(cp, 32) matches LT:
+        True
+      else:
+        has_control_char(t)
+
+def replace_backslashes(chars: List[Char]) -> List[Char]:
+  recur chars:
+    case []: []
+    case [h, *t]:
+      h1 = if char_to_Int(h) matches 92:
+        .'/'
+      else:
+        h
+      [h1, *replace_backslashes(t)]
+
+def chars_to_String(chars: List[Char]) -> String:
+  concat_String(["$.{c}" for c in chars])
+
+def normalize_separators(s: String) -> String:
+  match s.partition_String("\\"):
+    case None: s
+    case Some(_):
+      chars_to_String(replace_backslashes(string_to_Char_List(s)))
+
+def is_forbidden_component_char(c: Char) -> Bool:
+  match char_to_Int(c):
+    case 60 | 62 | 58 | 34 | 124 | 63 | 42: True
+    case _: False
+
+def has_forbidden_component_char(chars: List[Char]) -> Bool:
+  loop chars:
+    case []: False
+    case [h, *t]:
+      if is_forbidden_component_char(h):
+        True
+      else:
+        has_forbidden_component_char(t)
+
+def split_slash(path: String) -> List[String]:
+  def loop(chars: List[Char], rev_current: List[Char], rev_parts: List[String]) -> List[String]:
+    loop chars:
+      case []:
+        [chars_to_String(rev_current.reverse()), *rev_parts].reverse()
+      case [h, *t]:
+        if char_to_Int(h) matches 47:
+          part = chars_to_String(rev_current.reverse())
+          loop(t, [], [part, *rev_parts])
+        else:
+          loop(t, [h, *rev_current], rev_parts)
+
+  loop(string_to_Char_List(path), [], [])
+
+def lower_ascii(s: String) -> String:
+  chars_to_String([to_ascii_lower_case(c) for c in string_to_Char_List(s)])
+
+def is_reserved_device(component: String) -> Bool:
+  base = match component.partition_String("."):
+    case Some((head, _)): head
+    case None: component
+
+  lowered = lower_ascii(base)
+  if lowered matches "con":
+    True
+  elif lowered matches "prn":
+    True
+  elif lowered matches "aux":
+    True
+  elif lowered matches "nul":
+    True
+  elif lowered matches "com1":
+    True
+  elif lowered matches "com2":
+    True
+  elif lowered matches "com3":
+    True
+  elif lowered matches "com4":
+    True
+  elif lowered matches "com5":
+    True
+  elif lowered matches "com6":
+    True
+  elif lowered matches "com7":
+    True
+  elif lowered matches "com8":
+    True
+  elif lowered matches "com9":
+    True
+  elif lowered matches "lpt1":
+    True
+  elif lowered matches "lpt2":
+    True
+  elif lowered matches "lpt3":
+    True
+  elif lowered matches "lpt4":
+    True
+  elif lowered matches "lpt5":
+    True
+  elif lowered matches "lpt6":
+    True
+  elif lowered matches "lpt7":
+    True
+  elif lowered matches "lpt8":
+    True
+  elif lowered matches "lpt9":
+    True
+  else:
+    False
+
+def has_trailing_space_or_dot(component: String) -> Bool:
+  match component:
+    case "${_} " | "${_}.": True
+    case _: False
+
+def valid_component(component: String) -> Bool:
+  if component matches "":
+    True
+  elif component matches "." | "..":
+    True
+  elif is_drive_prefix(component):
+    True
+  else:
+    andb(
+      has_forbidden_component_char(string_to_Char_List(component)) matches False,
+      andb(
+        has_trailing_space_or_dot(component) matches False,
+        is_reserved_device(component) matches False
+      )
+    )
+
+def valid_components_from_parts(parts: List[String]) -> Bool:
+  loop parts:
+    case []: True
+    case [h, *t]:
+      if valid_component(h):
+        valid_components_from_parts(t)
+      else:
+        False
+
+def valid_components(path: String) -> Bool:
+  valid_components_from_parts(split_slash(path))
+
+def is_unc_with_server_share(s: String) -> Bool:
+  match s:
+    case "//${rest}":
+      match rest.partition_String("/"):
+        case Some((server, share_rest)):
+          if server matches "":
+            False
+          else:
+            match share_rest.partition_String("/"):
+              case Some((share, _)):
+                if share matches "":
+                  False
+                else:
+                  True
+              case None:
+                if share_rest matches "":
+                  False
+                else:
+                  True
+        case None:
+          False
+    case _:
+      False
+
+def is_unc_root(s: String) -> Bool:
+  split_slash(s) matches ["", "", _, _]
+
+def has_device_namespace_prefix(s: String) -> Bool:
+  match s:
+    case "//?/${_}" | "//./${_}": True
+    case _: False
+
+# Treat both slash and backslash as separators on every host. Return None
+# for empty input, ASCII controls below 32, device namespaces, drive-relative
+# paths, incomplete UNC paths, or forbidden components (reserved device
+# names, forbidden characters or a trailing space or dot, except "." and "..").
+def string_to_portable_Path(s: String) -> Option[Path]:
+  if s matches "":
+    None
+  else:
+    normalized = normalize_separators(s)
+    if has_control_char(string_to_Char_List(normalized)):
+      None
+    elif has_device_namespace_prefix(normalized):
+      None
+    elif is_drive_relative(normalized):
+      None
+    elif andb(
+      normalized matches "//${_}",
+      is_unc_with_server_share(normalized) matches False
+    ):
+      None
+    elif valid_components(normalized) matches False:
+      None
+    else:
+      Some(Path(utf8_bytes_from_String(normalized)))
+
+slash = utf8_bytes_from_String("/")
+nul = utf8_bytes_from_String("\u0000")
+
+# On POSIX return None only for empty input or an embedded NUL.
+# On Windows also return None for invalid UTF-8 or a path rejected by
+# string_to_portable_Path. No filesystem access is involved.
+def bytes_to_Path(bytes: Bytes) -> Option[Path]:
+  if path_sep matches "\\":
+    match utf8_bytes_to_String(bytes):
+      case None: None
+      case Some(s): string_to_portable_Path(s)
+  elif size_Bytes(bytes) matches 0:
+    None
+  elif find_Bytes(bytes, nul, 0) matches -1:
+    Some(Path(bytes))
+  else:
+    None
+
+# On POSIX encode as UTF-8 and return None only for empty input or NUL.
+# On Windows use string_to_portable_Path and its rejection rules.
+def string_to_Path(s: String) -> Option[Path]:
+  if path_sep matches "\\":
+    string_to_portable_Path(s)
+  else:
+    bytes_to_Path(utf8_bytes_from_String(s))
+
+def path_to_Bytes(path: Path) -> Bytes:
+  Path { bytes } = path
+  bytes
+
+# Return None exactly when the stored bytes are not valid UTF-8.
+def path_to_String(path: Path) -> Option[String]:
+  utf8_bytes_to_String(path_to_Bytes(path))
+
+def hex_digit(d: Int) -> String:
+  match from_digit(d, 16):
+    case Some(c): char_to_String(c)
+    case None: "0"
+
+def escape_byte(b: Int) -> String:
+  "\\x${hex_digit(b.div(16))}${hex_digit(b.mod_Int(16))}"
+
+def display_char(c: Char) -> String:
+  cp = char_to_Int(c)
+  if cp matches 92:
+    "\\\\"
+  elif orb(cmp_Int(cp, 32) matches LT, cp matches 127):
+    escape_byte(cp)
+  else:
+    char_to_String(c)
+
+# For diagnostics only. Even valid text can contain a newline or the
+# literal characters '\xff'. Escape controls and backslashes so these
+# stay on one line and a literal '\xff' is distinct from the byte 255.
+def path_display(path: Path) -> String:
+  match path_to_String(path):
+    case Some(text):
+      concat_String([display_char(c) for c in string_to_Char_List(text)])
+    case None:
+      def append(acc: List[String], b: Int) -> List[String]:
+        piece = match int_to_Char(b):
+          case Some(c) if cmp_Int(b, 128) matches LT: display_char(c)
+          case _: escape_byte(b)
+        [piece, *acc]
+      concat_String(foldl_Bytes(path_to_Bytes(path), [], append).reverse())
+
+def cmp_Path(left: Path, right: Path) -> Comparison:
+  cmp_Bytes(path_to_Bytes(left), path_to_Bytes(right))
+
+def is_absolute(path: Path) -> Bool:
+  if starts_with_Bytes(path_to_Bytes(path), slash):
+    True
+  elif path_sep matches "\\":
+    match path_to_String(path):
+      case Some(s): is_drive_absolute(s)
+      case None: False
+  else:
+    False
+
+def path_join(base: Path, child: Path) -> Path:
+  if is_absolute(child):
+    child
+  else:
+    bs = path_to_Bytes(base)
+    cs = path_to_Bytes(child)
+    if ends_with_Bytes(bs, slash):
+      Path(concat_all_Bytes([bs, cs]))
+    else:
+      Path(concat_all_Bytes([bs, slash, cs]))
+
+# Scan for the last nonempty component, without interpreting its bytes.
+def last_component(path: Path) -> Option[(Int, Int)]:
+  def step(state: (Int, Int, Int), b: Int) -> (Int, Int, Int):
+    (i, start, end) = state
+    if b matches 47:
+      (i.add(1), start, end)
+    elif i.eq_Int(end):
+      (i.add(1), start, i.add(1))
+    else:
+      (i.add(1), i, i.add(1))
+  bytes = path_to_Bytes(path)
+  (_, start, end) = foldl_Bytes(bytes, (0, 0, 0), step)
+  if end matches 0:
+    None
+  elif path_sep matches "\\":
+    match utf8_bytes_to_String(slice_Bytes(bytes, 0, end)):
+      case Some(s) if orb(is_drive_prefix(s), is_unc_root(s)): None
+      case _: Some((start, end))
+  else:
+    Some((start, end))
+
+# Drop the last nonempty component. Return None for roots and for a
+# single relative component, including "." or "..". This is a lexical operation.
+# "../foo" has parent ".." and "foo/.." has parent "foo". There is no IO
+# to resolve symlinks or determine a canonical parent.
+def path_parent(path: Path) -> Option[Path]:
+  bytes = path_to_Bytes(path)
+  match last_component(path):
+    case None | Some((0, _)): None
+    case Some((1, _)): Some(Path(slash))
+    case Some((start, _)):
+      parent = slice_Bytes(bytes, 0, start.sub(1))
+      if path_sep matches "\\":
+        match utf8_bytes_to_String(parent):
+          case Some(s) if is_drive_prefix(s): Some(Path(slice_Bytes(bytes, 0, start)))
+          case _: Some(Path(parent))
+      elif last_component(Path(parent)) matches None:
+        # Keep the root spelling. POSIX can give exactly two leading
+        # slashes a different meaning from one or three.
+        Some(Path(slice_Bytes(bytes, 0, start)))
+      else:
+        Some(Path(parent))
+
+# Return the last nonempty component, including "." or "..", or None
+# for a root. The component need not contain valid UTF-8.
+def path_file_name(path: Path) -> Option[Path]:
+  match last_component(path):
+    case None: None
+    case Some((start, end)):
+      Some(Path(slice_Bytes(path_to_Bytes(path), start, end)))
+
+
+# Validate the whole input. Taking its basename would accept "../child".
+def is_file_name(path: Path) -> Bool:
+  bytes = path_to_Bytes(path)
+  if find_Bytes(bytes, slash, 0) matches -1:
+    match path_to_String(path):
+      case Some(".") | Some(".."): False
+      case Some(name) if path_sep matches "\\": is_drive_prefix(name) matches False
+      case _: True
+  else: False
+
+
+def path_tests() -> Test:
+  common = [
+    Assertion(is_file_name(Path(utf8_bytes_from_String("."))) matches False, "dot"),
+    Assertion(is_file_name(Path(utf8_bytes_from_String(".."))) matches False, "parent"),
+    Assertion(is_file_name(Path(utf8_bytes_from_String("a/"))) matches False, "trailing slash"),
+    Assertion(is_file_name(Path(utf8_bytes_from_String("../x"))) matches False, "multiple components"),
+    Assertion(string_to_Path("") matches None, "empty path"),
+    Assertion(bytes_to_Path(from_List_Int([97, 0, 98])) matches None, "no byte path truncation"),
+    Assertion(string_to_Path("🙂") matches Some(p) if path_to_String(p) matches Some("🙂"), "Unicode round trip"),
+    Assertion(string_to_Path("a\u0000b") matches None, "no NUL truncation"),
+    Assertion(string_to_portable_Path("NUL.txt") matches None, "portable device names"),
+    Assertion(path_file_name(Path(slash)) matches None, "root has no file name"),
+    Assertion(path_parent(Path(slash)) matches None, "root has no parent"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("foo"))) matches None, "single relative component"),
+    Assertion(path_parent(Path(utf8_bytes_from_String(".."))) matches None, "single dot-dot"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("../foo"))) matches Some(p) if path_to_String(p) matches Some(".."), "preserve dot-dot parent"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("foo/.."))) matches Some(p) if path_to_String(p) matches Some("foo"), "lexical parent"),
+  ]
+  bad = from_List_Int([120, 255])
+  specific = if path_sep matches "\\":
+    [Assertion(bytes_to_Path(bad) matches None, "unsupported Win32 encoding")]
+  else:
+    match (bytes_to_Path(bad), string_to_Path("a\\b"), string_to_Path("NUL.txt")):
+      case (Some(name), Some(base), Some(_)):
+        child = path_join(base, name)
+        [
+          Assertion(is_file_name(name), "non-UTF-8 file name"),
+          Assertion(path_to_String(base) matches Some("a\\b"), "literal POSIX backslash"),
+          Assertion(path_display(name) matches "x\\xff", "display non-UTF-8 byte"),
+          Assertion(path_display(Path(utf8_bytes_from_String("x\\xff"))) matches "x\\\\xff", "escape a literal backslash"),
+          Assertion(path_display(Path(utf8_bytes_from_String("a\nb"))) matches "a\\x0ab", "escape newlines"),
+          Assertion(path_to_String(child) matches None, "invalid bytes stay out of String"),
+          Assertion(path_to_String(Path(from_List_Int([237, 160, 128]))) matches None, "reject encoded surrogate"),
+          Assertion(path_to_String(Path(from_List_Int([192, 175]))) matches None, "reject overlong slash"),
+          Assertion(path_parent(Path(utf8_bytes_from_String("//x"))) matches Some(p) if path_to_String(p) matches Some("//"), "double slash root"),
+          Assertion(path_parent(Path(utf8_bytes_from_String("///x"))) matches Some(p) if path_to_String(p) matches Some("///"), "triple slash root"),
+          Assertion(path_display(child) matches "a\\\\b/x\\xff", "display escapes raw bytes"),
+          Assertion(path_file_name(child) matches Some(n) if cmp_Path(n, name) matches EQ, "preserve file name bytes"),
+          Assertion(path_parent(child) matches Some(p) if cmp_Path(p, base) matches EQ, "preserve parent bytes"),
+          Assertion(cmp_Path(name, Path(from_List_Int([120, 254]))) matches GT, "unsigned byte order"),
+        ]
+      case _: [Assertion(False, "POSIX path construction")]
+  TestSuite("native paths", [*common, *specific])
+
+
+tests = path_tests()

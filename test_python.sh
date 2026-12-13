@@ -34,7 +34,13 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input_dir test_workspace \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
   --input test_workspace/Bosatsu/Collection/Array.bosatsu \
-  --input test_workspace/Bosatsu/IO/Core.bosatsu \
+  --input test_workspace/Bosatsu/Eval.bosatsu \
+  --input test_workspace/Bosatsu/Lazy.bosatsu \
+  --input test_workspace/Bosatsu/IO/Path.bosatsu \
+  --input test_workspace/Bosatsu/IO/Handle.bosatsu \
+  --input test_workspace/Bosatsu/IO/Time.bosatsu \
+  --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
@@ -78,6 +84,30 @@ if os.name == "posix":
         assert ok and isinstance(file[0], ProgExt._BosatsuBytes)
         assert ProgExt._run_prog_value(ProgExt.close_handle(file[1]))[0]
 
+        # Rename the opened directory and substitute a symlink at the old
+        # spelling. Every relative operation must stay with the descriptor.
+        original = os.path.join(d, "original")
+        moved = os.path.join(d, "moved")
+        os.mkdir(original)
+        name = ProgExt._BosatsuBytes(b"child")
+        base = ProgExt._BosatsuBytes(os.fsencode(original))
+        run = ProgExt._run_prog_value
+        ok, directory = run(ProgExt.native_open_dir(base))
+        assert ok
+        try:
+            os.rename(original, moved)
+            os.symlink(d, original)
+            ok, child = run(ProgExt.native_open_at(directory, name, (5, (0,))))
+            assert ok
+            assert run(ProgExt.close_handle(child))[0]
+            assert os.path.isfile(os.path.join(moved, "child"))
+            assert not os.path.exists(os.path.join(d, "child"))
+            assert not run(ProgExt.native_open_dir(base))[0]
+            os.symlink("child", os.path.join(moved, "link"))
+            assert not run(ProgExt.native_open_at(directory, ProgExt._BosatsuBytes(b"link"), (0,)))[0]
+        finally:
+            assert run(ProgExt.close_handle(directory))[0]
+
 timeout_max = getattr(threading, "TIMEOUT_MAX", float("inf"))
 assert ProgExt._timeout_seconds_from_nanos(1) == 1e-9
 assert ProgExt._timeout_seconds_from_nanos(1_000_001) > 0.001
@@ -89,4 +119,4 @@ else:
 PY
 
 PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -c "import Bosatsu.IO.ProcessWaitMain as ProcessWaitMain; import ProgExt; raise SystemExit(ProgExt.run(ProcessWaitMain.main))"
-PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -m unittest -v ProcessCaptureTest
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -m unittest -v ProcessCaptureTest Bosatsu.IO.Error Bosatsu.IO.Path Bosatsu.IO.File

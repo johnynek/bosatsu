@@ -12,7 +12,7 @@ import io
 import math
 import os
 import select
-import shutil
+import secrets
 import stat as _stat
 import struct as _struct
 import subprocess
@@ -134,7 +134,6 @@ _IOERR_BROKEN_PIPE = 18
 _IOERR_UNSUPPORTED = 19
 _IOERR_OTHER = 20
 _POSIX_MODE_MASK = 0o7777
-_OWNER_WRITE_EXECUTE_MASK = 0o300
 
 def _safe_text(text: str) -> str:
     # Host strings may contain surrogateescape code points. They must never
@@ -528,62 +527,6 @@ def _stat_posix_mode_bits(st):
         return None
     return _stat.S_IMODE(st.st_mode) & _POSIX_MODE_MASK
 
-def _split_normalized_path(path_s):
-    slash = b"/" if isinstance(path_s, bytes) else "/"
-    drive, tail = os.path.splitdrive(path_s)
-    root = drive + slash if tail.startswith(slash) else drive
-    return root, [part for part in tail.split(slash) if part]
-
-def _raise_existing_path_error(path_s: str, leaf: bool):
-    if leaf:
-        raise FileExistsError(_errno.EEXIST, os.strerror(_errno.EEXIST), path_s)
-    raise NotADirectoryError(_errno.ENOTDIR, os.strerror(_errno.ENOTDIR), path_s)
-
-def _ensure_directory_at_path(path_s: str, leaf: bool):
-    # mkdir -p should keep traversing through symlinked directory components.
-    if os.path.isdir(path_s):
-        return os.stat(path_s)
-    _raise_existing_path_error(path_s, leaf)
-
-def _set_directory_mode(path_s: str, mode_bits: int):
-    os.chmod(path_s, mode_bits & _POSIX_MODE_MASK)
-
-def _repair_parent_directory_mode(path_s: str):
-    st = os.lstat(path_s)
-    current_bits = _stat.S_IMODE(st.st_mode) & _POSIX_MODE_MASK
-    repaired_bits = current_bits | _OWNER_WRITE_EXECUTE_MASK
-    if repaired_bits != current_bits:
-        os.chmod(path_s, repaired_bits)
-
-def _mkdir_recursive(path_s: str, leaf_mode_bits=None):
-    root, parts = _split_normalized_path(path_s)
-    if len(parts) == 0:
-        if root:
-            _ensure_directory_at_path(path_s, True)
-        return
-
-    current = root
-    last_index = len(parts) - 1
-    for idx, part in enumerate(parts):
-        current = os.path.join(current, part)
-        is_leaf = idx == last_index
-        created = False
-        try:
-            if leaf_mode_bits is None or not is_leaf:
-                os.mkdir(current)
-            else:
-                os.mkdir(current, leaf_mode_bits)
-            created = True
-        except FileExistsError:
-            _ensure_directory_at_path(current, is_leaf)
-
-        if created and leaf_mode_bits is not None:
-            if is_leaf:
-                _set_directory_mode(current, leaf_mode_bits)
-            else:
-                # Parent directories need owner write/execute after umask masking.
-                _repair_parent_directory_mode(current)
-
 def _as_handle(value):
     if isinstance(value, _CoreHandle):
         return value
@@ -595,17 +538,6 @@ def _open_mode_tag(mode):
     if isinstance(mode, tuple) and len(mode) >= 1:
         return mode[0]
     raise ValueError(f"invalid OpenMode value: {mode!r}")
-
-def _open_mode_name(mode_tag: int) -> str:
-    if mode_tag == 0:
-        return "Read"
-    if mode_tag == 1:
-        return "WriteTruncate"
-    if mode_tag == 2:
-        return "Append"
-    if mode_tag == 3:
-        return "CreateNew"
-    return f"Unknown({mode_tag})"
 
 def _string_preview(value) -> str:
     if isinstance(value, str):
@@ -1045,7 +977,7 @@ def utf8_Char_at(bytes_value, idx):
 
     return _some(_struct.pack(">I", codepoint).decode("utf-32-be"))
 
-# Bosatsu/IO/Core externals
+# Bosatsu/IO/Handle externals
 path_sep = os.sep
 stdin_handle = _CoreHandle(sys.stdin, readable=True, writable=False, closeable=False)
 stdout_handle = _CoreHandle(sys.stdout, readable=False, writable=True, closeable=False)
@@ -1110,6 +1042,9 @@ def write_utf8(handle, text):
         if not h.writable:
             return raise_error(_bad_file_descriptor("writing to non-writable handle"))
         try:
+            if isinstance(h.stream, io.FileIO):
+                ok, err = _write_bytes_all(h, _BosatsuBytes(text.encode("utf-8")), "writing utf8")
+                return _pure_unit if ok else raise_error(err)
             try:
                 h.stream.write(text)
             except TypeError:
@@ -1354,38 +1289,119 @@ def close_handle(handle):
 
     return effect(fn)
 
-def open_file(path, mode):
+# Directory descriptors are closeable, but have no stream operations.
+class _Directory:
+    def __init__(self, fd):
+        self.fd = fd
+        self.closed = False
+
+    def fileno(self):
+        return self.fd
+
+    def close(self):
+        self.closed = True
+        os.close(self.fd)
+
+def _file_effect(context, run):
     def fn():
         try:
-            path_s = _native_path(path)
-            mode_tag = _open_mode_tag(mode)
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
-
-        mode_name = _open_mode_name(mode_tag)
-        call_context = f"open_file(path={path_s}, mode={mode_name})"
-        try:
-            if mode_tag == 0:
-                # Popen inherits the descriptor, bypassing Python read-ahead.
-                stream = open(path_s, "rb", buffering=0)
-                return pure(_CoreHandle(stream, readable=True, writable=False, closeable=True))
-            if mode_tag == 1:
-                stream = open(path_s, "w", encoding="utf-8", newline="")
-                return pure(_CoreHandle(stream, readable=False, writable=True, closeable=True))
-            if mode_tag == 2:
-                stream = open(path_s, "a", encoding="utf-8", newline="")
-                return pure(_CoreHandle(stream, readable=False, writable=True, closeable=True))
-            if mode_tag == 3:
-                stream = open(path_s, "x", encoding="utf-8", newline="")
-                return pure(_CoreHandle(stream, readable=False, writable=True, closeable=True))
-            return raise_error(_invalid_argument(f"{call_context}: invalid OpenMode value"))
+            result = run()
+            return _pure_unit if result is None else pure(result)
+        except (NotImplementedError, io.UnsupportedOperation):
+            return raise_error(_unsupported(context))
         except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, f"{call_context}: opening file failed"))
-
+            return raise_error(_ioerror_from_errno(exc.errno, context))
+        except UnicodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, context))
+        except (ValueError, OverflowError):
+            return raise_error(_invalid_argument(context))
     return effect(fn)
+
+def _fd(h):
+    if h.closed:
+        raise OSError(_errno.EBADF, "closed handle")
+    return h.stream.fileno()
+
+def _parent_fd(parent):
+    if parent is None:
+        return None
+    fd = _fd(parent)
+    if not isinstance(parent.stream, _Directory):
+        raise NotADirectoryError(_errno.ENOTDIR, "expected directory")
+    return fd
+
+def _creation_bits(permissions, directory):
+    tag = _open_mode_tag(permissions)
+    if tag == 1:
+        return 0o777 if directory else 0o666
+    if os.name != "posix":
+        raise NotImplementedError
+    if tag == 0:
+        return 0o700 if directory else 0o600
+    bits = _to_posix_mode_bits(permissions[1])
+    if bits > 0o777:
+        raise NotImplementedError
+    return bits
+
+def _opened(fd, readable, writable):
+    try:
+        stream = os.fdopen(fd, "r+b" if readable and writable else ("rb" if readable else "wb"), buffering=0)
+    except (OSError, ValueError):
+        os.close(fd)
+        raise
+    return _CoreHandle(stream, readable, writable, True)
+
+def _open_file(parent, path, mode):
+    tag = _open_mode_tag(mode)
+    flags = (os.O_RDONLY, os.O_WRONLY, os.O_RDWR, os.O_WRONLY | os.O_APPEND,
+             os.O_WRONLY | os.O_APPEND | os.O_CREAT, os.O_WRONLY | os.O_CREAT | os.O_EXCL)[tag]
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise NotImplementedError
+    bits = _creation_bits(mode[1], False) if tag >= 4 else 0
+    fd = os.open(_native_path(path), flags | os.O_NOFOLLOW, bits, dir_fd=_parent_fd(parent))
+    return _opened(fd, tag in (0, 2), tag != 0)
+
+def open_file(path, mode):
+    return _file_effect("open_file", lambda: _open_file(None, path, mode))
+
+def native_open_at(parent, name, mode):
+    return _file_effect("open_at", lambda: _open_file(parent, name, mode))
+
+def _dir_path(path):
+    raw = _native_path(path)
+    return (raw.rstrip(b"/") or raw) if isinstance(raw, bytes) else raw
+
+def _open_dir(parent, path):
+    if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+        raise NotImplementedError
+    fd = os.open(_dir_path(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                 dir_fd=_parent_fd(parent))
+    return _CoreHandle(_Directory(fd), False, False, True)
+
+def native_open_dir(path):
+    return _file_effect("open_dir", lambda: _open_dir(None, path))
+
+def native_open_dir_at(parent, name):
+    return _file_effect("open_dir_at", lambda: _open_dir(parent, name))
+
+def native_stage(parent, mode):
+    def stage():
+        fd = _parent_fd(parent)
+        bits = _creation_bits(mode, False)
+        for _ in range(128):
+            name = b".bosatsu-" + secrets.token_hex(16).encode("ascii")
+            try:
+                out = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, bits, dir_fd=fd)
+            except FileExistsError:
+                continue
+            return (_BosatsuBytes(name), _opened(out, False, True))
+        raise FileExistsError(_errno.EEXIST, "temporary name collisions")
+    return _file_effect("staging replacement", stage)
 
 def native_create_temp_file(dir_opt, prefix, suffix):
     def fn():
+        if os.name != "posix":
+            return raise_error(_unsupported("private temporary creation"))
         prefix_preview = _string_preview(prefix)
         suffix_preview = _string_preview(suffix)
         ok_dir, dir_path = _as_optional_path(dir_opt)
@@ -1439,8 +1455,8 @@ def native_create_temp_file(dir_opt, prefix, suffix):
 
         try:
             path_out = _BosatsuBytes(_path_bytes(path_s))
-            stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
-            handle = _CoreHandle(stream, readable=False, writable=True, closeable=True)
+            stream = os.fdopen(fd, "r+b", buffering=0)
+            handle = _CoreHandle(stream, readable=True, writable=True, closeable=True)
             return pure((path_out, handle))
         except (OSError, UnicodeError) as exc:
             try:
@@ -1464,6 +1480,8 @@ def native_create_temp_file(dir_opt, prefix, suffix):
 
 def native_create_temp_dir(dir_opt, prefix):
     def fn():
+        if os.name != "posix":
+            return raise_error(_unsupported("private temporary creation"))
         prefix_preview = _string_preview(prefix)
         ok_dir, dir_path = _as_optional_path(dir_opt)
         if not ok_dir:
@@ -1523,110 +1541,101 @@ def list_dir(path):
 
     return effect(fn)
 
+def list_dir_at(parent):
+    def entries():
+        if os.listdir not in os.supports_fd:
+            raise NotImplementedError
+        names = sorted(_path_bytes(n) for n in os.listdir(_parent_fd(parent)))
+        return py_to_bosatsu_list([_BosatsuBytes(n) for n in names])
+    return _file_effect("list_dir_at", entries)
+
+def _file_stat(st):
+    bits = _stat_posix_mode_bits(st)
+    return (_kind_from_lstat(st), st.st_size, st.st_mtime_ns, _none if bits is None else _some(bits))
+
+def _entry_stat(parent, path):
+    try:
+        return _some(_file_stat(os.stat(_dir_path(path), dir_fd=_parent_fd(parent), follow_symlinks=False)))
+    except FileNotFoundError:
+        return _none
+
 def stat_path(path):
-    def fn():
-        try:
-            path_s = _native_path(path)
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
+    return _file_effect("stat", lambda: _entry_stat(None, path))
 
-        try:
-            st = os.lstat(path_s)
-        except FileNotFoundError:
-            return pure(_none)
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, f"stating path: {path_s}"))
+def native_stat_at(parent, name):
+    return _file_effect("stat_at", lambda: _entry_stat(parent, name))
 
-        kind = _kind_from_lstat(st)
-        mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000)))
-        posix_mode_bits = _stat_posix_mode_bits(st)
-        file_stat = (kind, int(st.st_size), int(mtime_ns), _none if posix_mode_bits is None else _some(int(posix_mode_bits)))
-        return pure(_some(file_stat))
+def stat_handle(h):
+    return _file_effect("stat_handle", lambda: _file_stat(os.fstat(_fd(h))))
 
-    return effect(fn)
+def same_file(left, right):
+    return _file_effect("same_file", lambda: int(os.path.samestat(os.fstat(_fd(left)), os.fstat(_fd(right)))))
 
-def mkdir_path(path, recursive):
-    def fn():
-        try:
-            path_s = _native_path(path)
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
+def set_mode(h, mode):
+    def run():
+        if not hasattr(os, "fchmod"):
+            raise NotImplementedError
+        os.fchmod(_fd(h), _to_posix_mode_bits(mode))
+    return _file_effect("set_mode", run)
 
-        try:
-            if _to_bool(recursive):
-                _mkdir_recursive(path_s)
-            else:
-                os.mkdir(path_s)
-            return _pure_unit
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, f"creating directory: {path_s}"))
+def _offset(n):
+    if not 0 <= n < (1 << 63):
+        raise ValueError("invalid offset")
+    return n
 
-    return effect(fn)
+def seek(h, offset):
+    def run():
+        fd = _fd(h)
+        if not isinstance(h.stream, io.FileIO):
+            raise NotImplementedError
+        os.lseek(fd, _offset(offset), os.SEEK_SET)
+    return _file_effect("seek", run)
 
-def mkdir_with_mode(path, recursive, mode):
-    def fn():
-        try:
-            path_s = _native_path(path)
-            mode_bits = _to_posix_mode_bits(mode)
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
+def truncate(h, size):
+    return _file_effect("truncate", lambda: os.ftruncate(_fd(h), _offset(size)))
 
-        call_context = f"creating directory with mode: {path_s}"
-        if os.name == "nt":
-            return raise_error(_unsupported(call_context))
+def sync(h):
+    def run():
+        fd = _fd(h)
+        if h.writable:
+            h.stream.flush()
+        os.fsync(fd)
+    return _file_effect("sync", run)
 
-        try:
-            if _to_bool(recursive):
-                _mkdir_recursive(path_s, mode_bits)
-            else:
-                os.mkdir(path_s, mode_bits)
-                _set_directory_mode(path_s, mode_bits)
-            return _pure_unit
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, call_context))
+def native_create_dir(path, mode):
+    return _file_effect("create_dir", lambda: os.mkdir(_dir_path(path), _creation_bits(mode, True)))
 
-    return effect(fn)
+def native_create_dir_at(parent, name, mode):
+    return _file_effect("create_dir_at", lambda:
+        os.mkdir(_native_path(name), _creation_bits(mode, True), dir_fd=_parent_fd(parent)))
 
-def remove_path(path, recursive):
-    def fn():
-        try:
-            path_s = _native_path(path)
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
+def _remove(parent, path, directory):
+    operation = os.rmdir if _to_bool(directory) else os.unlink
+    operation(_dir_path(path), dir_fd=_parent_fd(parent))
 
-        recursive_flag = _to_bool(recursive)
-        try:
-            if recursive_flag:
-                if os.path.isdir(path_s) and not os.path.islink(path_s):
-                    shutil.rmtree(path_s)
-                else:
-                    os.remove(path_s)
-            else:
-                if os.path.isdir(path_s) and not os.path.islink(path_s):
-                    os.rmdir(path_s)
-                else:
-                    os.remove(path_s)
-            return _pure_unit
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, f"removing path: {path_s}"))
+def remove_path(path, directory):
+    return _file_effect("remove", lambda: _remove(None, path, directory))
 
-    return effect(fn)
+def native_remove_at(parent, name, directory):
+    return _file_effect("remove_at", lambda: _remove(parent, name, directory))
 
-def rename_path(path_from, path_to):
-    def fn():
-        try:
-            from_s = _native_path(path_from)
-            to_s = _native_path(path_to)
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
+def _rename(src, dst, mode):
+    source = _parent_fd(src[0])
+    target = _parent_fd(dst[0])
+    if _open_mode_tag(mode) == 0:
+        # os.rename is exclusive on Windows only.
+        if os.name != "nt":
+            raise NotImplementedError
+        operation = os.rename
+    else:
+        operation = os.replace
+    operation(_native_path(src[1]), _native_path(dst[1]), src_dir_fd=source, dst_dir_fd=target)
 
-        try:
-            os.rename(from_s, to_s)
-            return _pure_unit
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, f"renaming path: {from_s} -> {to_s}"))
+def rename_path(src, dst, mode):
+    return _file_effect("rename", lambda: _rename((None, src), (None, dst), mode))
 
-    return effect(fn)
+def native_rename_at(src, dst, mode):
+    return _file_effect("rename_at", lambda: _rename(src, dst, mode))
 
 def get_env(name):
     def fn():

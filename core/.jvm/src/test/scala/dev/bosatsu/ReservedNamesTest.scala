@@ -386,17 +386,17 @@ class ReservedNamesTest extends munit.FunSuite {
     val src =
       """package dev.bosatsu.example
         |import dev.bosatsu.ReservedPackage
-        |import dev.bosatsu.ReservedPackage.IoCore
+        |import dev.bosatsu.ReservedPackage.IoPath
         |import dev.bosatsu.ReservedPackage.{Array as ArrayPackage, Prog}
         |import dev.bosatsu.codegen.clang.RuntimeIdent
         |
         |val a = ReservedPackage.Json.typeName("Json")
-        |val b = IoCore.external("path_sep")
+        |val b = IoPath.external("path_sep")
         |val c = ArrayPackage
         |  .value("size_Array")
         |val d = Prog.name
         |val e = RuntimeIdent("bsts_integer_cmp")
-        |// IoCore.external(notALiteral) in a comment is ignored
+        |// IoPath.external(notALiteral) in a comment is ignored
         |""".stripMargin
     val result = ReservedNamesScan.scan("x.scala", src)
     assertEquals(result.errors, Nil)
@@ -404,7 +404,7 @@ class ReservedNamesTest extends munit.FunSuite {
       result.uses.toSet,
       Set(
         Use("Json", "typeName", "Json", 7),
-        Use("IoCore", "external", "path_sep", 8),
+        Use("IoPath", "external", "path_sep", 8),
         Use("Array", "value", "size_Array", 9)
       )
     )

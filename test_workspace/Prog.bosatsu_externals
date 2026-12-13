@@ -12,8 +12,10 @@
     swap: ProgExt.swap,
     apply_fix: ProgExt.apply_fix
   },
-  Bosatsu/IO/Core: {
-    path_sep: ProgExt.path_sep,
+  Bosatsu/IO/Path: {
+    path_sep: ProgExt.path_sep
+  },
+  Bosatsu/IO/Handle: {
     stdin: ProgExt.stdin_handle,
     stdout: ProgExt.stdout_handle,
     stderr: ProgExt.stderr_handle,
@@ -24,16 +26,14 @@
     read_all_bytes: ProgExt.read_all_bytes,
     copy_bytes: ProgExt.copy_bytes,
     flush: ProgExt.flush_handle,
-    close: ProgExt.close_handle,
-    native_open_file: ProgExt.open_file,
-    native_create_temp_file: ProgExt.native_create_temp_file,
-    native_create_temp_dir: ProgExt.native_create_temp_dir,
-    native_list_dir: ProgExt.list_dir,
-    native_stat: ProgExt.stat_path,
-    native_mkdir: ProgExt.mkdir_path,
-    native_mkdir_with_mode: ProgExt.mkdir_with_mode,
-    native_remove: ProgExt.remove_path,
-    native_rename: ProgExt.rename_path,
+    close: ProgExt.close_handle
+  },
+  Bosatsu/IO/Time: {
+    now_wall: ProgExt.now_wall,
+    now_mono: ProgExt.now_mono,
+    sleep: ProgExt.sleep_for
+  },
+  Bosatsu/IO/Process: {
     get_env: ProgExt.get_env,
     env_names: ProgExt.env_names,
     native_spawn_prepared: ProgExt.spawn_prepared,
@@ -43,10 +43,32 @@
     terminate: ProgExt.terminate_process,
     kill: ProgExt.kill_process,
     poll: ProgExt.poll_process,
-    wait_timeout: ProgExt.wait_timeout_process,
-    now_wall: ProgExt.now_wall,
-    now_mono: ProgExt.now_mono,
-    sleep: ProgExt.sleep_for
+    wait_timeout: ProgExt.wait_timeout_process
+  },
+  Bosatsu/IO/File: {
+    native_open_file: ProgExt.open_file,
+    native_open_at: ProgExt.native_open_at,
+    native_stat: ProgExt.stat_path,
+    native_stat_at: ProgExt.native_stat_at,
+    stat_handle: ProgExt.stat_handle,
+    same_file: ProgExt.same_file,
+    set_mode: ProgExt.set_mode,
+    seek: ProgExt.seek,
+    truncate: ProgExt.truncate,
+    sync: ProgExt.sync,
+    native_open_dir: ProgExt.native_open_dir,
+    native_open_dir_at: ProgExt.native_open_dir_at,
+    list_dir: ProgExt.list_dir,
+    list_dir_at: ProgExt.list_dir_at,
+    native_create_dir: ProgExt.native_create_dir,
+    native_create_dir_at: ProgExt.native_create_dir_at,
+    native_remove: ProgExt.remove_path,
+    native_remove_at: ProgExt.native_remove_at,
+    native_rename: ProgExt.rename_path,
+    native_rename_at: ProgExt.native_rename_at,
+    create_temp_file: ProgExt.native_create_temp_file,
+    create_temp_dir: ProgExt.native_create_temp_dir,
+    native_stage: ProgExt.native_stage
   },
   Bosatsu/IO/Bytes: {
     empty_Bytes: ProgExt.empty_Bytes,

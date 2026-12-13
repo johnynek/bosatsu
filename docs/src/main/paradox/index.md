@@ -12,6 +12,7 @@
 * [Debugging with eval](debugging_with_eval.md)
 * [Inspecting compiled output with show](debugging_with_show.md)
 * [Compiling to Python](transpile_python.md)
+* [Files and directories](files_and_directories.md)
 * [Core Alpha API](generated/core_alpha/index.md)
 @@@
 

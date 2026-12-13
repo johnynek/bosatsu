@@ -1,63 +1,38 @@
 package Bosatsu/IO/CreateModeMain
 
-from Bosatsu/Prog import Prog, Main, pure, await, recover
-from Bosatsu/IO/Error import IOError
-from Bosatsu/IO/Core import (
-  Path,
-  Handle,
-  TempFile,
-  CreateNew,
-  string_to_Path,
-  open_file,
-  create_temp_file,
-  create_temp_dir,
-  write_utf8,
-  close,
-  remove,
+from Bosatsu/Prog import Prog, Main, pure, await, recover, raise_error
+from Bosatsu/IO/Error import IOError, AlreadyExists
+from Bosatsu/IO/Path import string_to_Path, path_join
+from Bosatsu/IO/Handle import write_utf8
+from Bosatsu/IO/File import (
+  TempFile, Private, with_new_file, with_temp_file,
+  create_temp_dir, remove_file, remove_dir,
 )
 from Bosatsu/IO/Std import println, show_error
 
-andb = and
-
-def create_new_success(path: Path) -> Prog[IOError, Bool]:
-  recover(
-    (
-      h <- open_file(path, CreateNew).await()
-      _ <- close(h).await()
-      pure(True)
-    ),
-    _ -> pure(False)
-  )
-
 run_test: Prog[IOError, Int] =
   match string_to_Path("create_new_lock"):
-    case Some(lock_path):
+    case Some(name):
       (
-        _ <- recover(remove(lock_path, False), _ -> pure(())).await()
-        first <- create_new_success(lock_path).await()
-        second <- create_new_success(lock_path).await()
-        _ <- remove(lock_path, False).await()
-        _ <- create_temp_dir(None, "bosatsu_create_mode").await()
-        temp_file <- create_temp_file(None, "bos", ".tmp").await()
-        TempFile(_, handle) = temp_file
-        _ <- write_utf8(handle, "hello-temp").await()
-        _ <- close(handle).await()
-        success = andb(first, second matches False)
-        status = if success:
-          "ok"
-        else:
-          "fail"
-        exit_code = if success:
-          0
-        else:
-          1
+        root <- create_temp_dir(None, "bosatsu_create_mode").await()
+        path = path_join(root, name)
+        _ <- with_new_file(path, Private, _ -> pure(())).await()
+        exclusive <- recover(
+          with_new_file(path, Private, _ -> pure(False)),
+          err -> match err:
+            case AlreadyExists(_): pure(True)
+            case _: raise_error(err)
+        ).await()
+        _ <- remove_file(path).await()
+        _ <- with_temp_file(Some(root), "bos", ".tmp", file -> (
+          TempFile(_, handle) = file
+          write_utf8(handle, "hello-temp")
+        )).await()
+        _ <- remove_dir(root).await()
+        status = "ok" if exclusive else "fail"
         _ <- println("create_mode_test:${status}").await()
-        pure(exit_code)
+        pure(0 if exclusive else 1)
       )
-    case None:
-      (
-        _ <- println("create_mode_test:fail").await()
-        pure(1)
-      )
+    case None: pure(1)
 
 main = Main(_ -> show_error(run_test, 1))

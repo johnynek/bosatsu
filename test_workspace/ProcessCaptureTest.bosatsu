@@ -1,15 +1,45 @@
 package ProcessCaptureTest
 
 from Bosatsu/Prog import ProgTest, pure, await, recover, raise_error, new_var, get, set
-from Bosatsu/IO/Core import (
-  Command, InheritCwd, InDirectory, InheritEnv, EditEnv, ReplaceEnv, CaptureLimits, Completed,
-  StartFailed, RunFailed, LaunchFailed, CleanupFailed, DeadlineExpired, IdleExpired, OutputLimitExceeded,
-  CommunicationFailed, Partial, run_capture, spawn_command, env_names, get_env,
-  StdioConfig, Null, UseHandle, SpawnResult, spawn, wait, poll, duration_from_nanos,
-  Pipe, with_command, terminate, AlreadyExited, wait_timeout, read_bytes, read_utf8,
-  create_temp_dir, create_temp_file, TempFile, remove, close, open_file, Read,
-  write_bytes, read_all_bytes, path_to_String,
+from Bosatsu/IO/Process import (
+  Command,
+  InheritCwd,
+  InDirectory,
+  InheritEnv,
+  EditEnv,
+  ReplaceEnv,
+  CaptureLimits,
+  Completed,
+  StartFailed,
+  RunFailed,
+  LaunchFailed,
+  CleanupFailed,
+  DeadlineExpired,
+  IdleExpired,
+  OutputLimitExceeded,
+  CommunicationFailed,
+  Partial,
+  run_capture,
+  spawn_command,
+  env_names,
+  get_env,
+  StdioConfig,
+  Null,
+  UseHandle,
+  SpawnResult,
+  spawn,
+  wait,
+  poll,
+  Pipe,
+  with_command,
+  terminate,
+  AlreadyExited,
+  wait_timeout,
 )
+from Bosatsu/IO/Time import duration_from_nanos
+from Bosatsu/IO/Handle import read_bytes, read_utf8, close, write_bytes, read_all_bytes
+from Bosatsu/IO/File import create_temp_dir, create_temp_file, TempFile, remove_file, remove_dir, open_file, Read
+from Bosatsu/IO/Path import path_to_String
 from Bosatsu/IO/Bytes import (
   utf8_bytes_from_String, utf8_bytes_to_String, size_Bytes, from_List_Int,
   concat_all_Bytes, slice_Bytes, starts_with_Bytes, ends_with_Bytes,
@@ -66,7 +96,7 @@ def settings():
     stable <- poll(child).await()
     scoped <- with_command(cmd, StdioConfig(Null, Null, Null), ms(100),
       raise_scope_error, SpawnResult(p, ...) -> wait(p)).await()
-    _ <- remove(dir, True).await()
+    _ <- remove_dir(dir).await()
     missing_dir <- failure(cmd, None, limits, e -> e matches StartFailed(NotFound(_))).await()
     unchanged = match (before, after):
       case (Some(x), Some(y)): cmp_String(x, y) matches EQ
@@ -166,7 +196,7 @@ def borrowed_suffix(reader, n):
         case _: raise_error(InvalidArgument("expected child stdout"))
     ).await()
     _ <- close(source).await()
-    _ <- remove(path, False).await()
+    _ <- remove_file(path).await()
     pure((prefix, result))
   )
 
@@ -190,8 +220,8 @@ def borrowed_handles():
     result <- open_file(dst, Read).await()
     data <- read_all_bytes(result, 8).await()
     _ <- close(result).await()
-    _ <- remove(src, False).await()
-    _ <- remove(dst, False).await()
+    _ <- remove_file(src).await()
+    _ <- remove_file(dst).await()
     pure(TestSuite("borrowed handles", [
       Assertion(text matches (Some("a"), (0, Some("ébcdef"))), "borrow after a text read"),
       Assertion(binary matches (Some(_), (0, Some("ébcdef"))), "borrow after a binary read"),
@@ -211,7 +241,7 @@ def ignored_file(data):
     status <- wait(child).await()
     later <- poll(child).await()
     _ <- close(file).await()
-    _ <- remove(path, False).await()
+    _ <- remove_file(path).await()
     pure(Assertion((status, later) matches (0, Some(0)), "ignored borrowed input preserves exit status"))
   )
 
@@ -243,13 +273,15 @@ def late_input(data):
       "    if Path('done').exists() and Path('done').read_text(): break\n",
       "    time.sleep(0.01)\n",
       "print(Path('done').read_text())\n",
+      "Path('release').unlink()\n",
+      "Path('done').unlink()\n",
     ])
     python = script -> Command("python3", ["-c", script], InDirectory(dir), InheritEnv)
     timed <- failure(python(reader), Some(data), CaptureLimits(Some(ms(1000)), None, ms(0), 64), e ->
       e matches RunFailed(DeadlineExpired, Partial(Some(_), _, _))
     ).await()
     Completed(status, out, _) <- capture(python(check), None).await()
-    _ <- remove(dir, True).await()
+    _ <- remove_dir(dir).await()
     pure(Assertion((timed, status, utf8_bytes_to_String(out)) matches (True, 0, Some("ok\n")), "no writes after capture returns"))
   )
 

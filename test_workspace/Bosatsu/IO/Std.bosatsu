@@ -2,7 +2,7 @@ package Bosatsu/IO/Std
 
 from Bosatsu/Prog import Prog, pure, recover, ignore_err, await, recursive
 from Bosatsu/IO/Error import IOError, error_to_String
-from Bosatsu/IO/Core import stdin, stdout, stderr, read_utf8, write_utf8, flush
+from Bosatsu/IO/Handle import stdin, stdout, stderr, read_utf8, write_utf8, flush
 
 export (
   println,
