@@ -3,7 +3,7 @@ package Bosatsu/IO/Core
 from Bosatsu/Prog import Prog, ProgTest, pure, raise_error, recover, await, map
 from Bosatsu/IO/Error import IOError, AlreadyExists, InvalidArgument, Unsupported, error_to_String
 from Bosatsu/IO/Bytes import (
-  Bytes, from_List_Int, size_Bytes, find_Bytes, get_Bytes, slice_Bytes, foldl_Bytes,
+  Bytes, from_List_Int, size_Bytes, find_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes,
   starts_with_Bytes, ends_with_Bytes, concat_all_Bytes,
   utf8_bytes_from_String, utf8_bytes_to_String,
 )
@@ -93,6 +93,9 @@ export (
 )
 exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
 
+# The host separator is exactly "\\" on Windows and "/" on POSIX.
+# Stored paths use "/" as their separator on both. On POSIX a backslash
+# is a literal byte in a file name.
 external path_sep: String
 
 # Opaque outside this package because constructor is not exported.
@@ -208,8 +211,8 @@ external def copy_bytes(src: Handle, dst: Handle, chunk_size: Int, max_total: Op
 external def flush(h: Handle) -> Prog[IOError, Unit]
 external def close(h: Handle) -> Prog[IOError, Unit]
 
-# Give byte-backed paths distinct external names. In particular the C
-# runtime must never interpret a core_alpha 9 String as a Bytes struct.
+# Keep a distinct external name for byte paths so a mismatched C runtime
+# cannot read a Bytes value as a String or vice versa.
 external def native_open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
 def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]:
   native_open_file(path, mode)
@@ -654,6 +657,10 @@ def has_device_namespace_prefix(s: String) -> Bool:
     case "//?/${_}" | "//./${_}": True
     case _: False
 
+# Treat both slash and backslash as separators on every host. Return None
+# for empty input, ASCII controls below 32, device namespaces, drive-relative
+# paths, incomplete UNC paths, or forbidden components (reserved device
+# names, forbidden characters or a trailing space or dot, except "." and "..").
 def string_to_portable_Path(s: String) -> Option[Path]:
   if s matches "":
     None
@@ -678,6 +685,9 @@ def string_to_portable_Path(s: String) -> Option[Path]:
 slash = utf8_bytes_from_String("/")
 nul = utf8_bytes_from_String("\u0000")
 
+# On POSIX return None only for empty input or an embedded NUL.
+# On Windows also return None for invalid UTF-8 or a path rejected by
+# string_to_portable_Path. No filesystem access is involved.
 def bytes_to_Path(bytes: Bytes) -> Option[Path]:
   if path_sep matches "\\":
     match utf8_bytes_to_String(bytes):
@@ -690,6 +700,8 @@ def bytes_to_Path(bytes: Bytes) -> Option[Path]:
   else:
     None
 
+# On POSIX encode as UTF-8 and return None only for empty input or NUL.
+# On Windows use string_to_portable_Path and its rejection rules.
 def string_to_Path(s: String) -> Option[Path]:
   if path_sep matches "\\":
     string_to_portable_Path(s)
@@ -700,6 +712,7 @@ def path_to_Bytes(path: Path) -> Bytes:
   Path { bytes } = path
   bytes
 
+# Return None exactly when the stored bytes are not valid UTF-8.
 def path_to_String(path: Path) -> Option[String]:
   utf8_bytes_to_String(path_to_Bytes(path))
 
@@ -720,8 +733,9 @@ def display_char(c: Char) -> String:
   else:
     char_to_String(c)
 
-# For diagnostics only. Escape the escape character too, so a literal
-# backslash followed by xff is distinct from the byte 255.
+# For diagnostics only. Even valid text can contain a newline or the
+# literal characters '\xff'. Escape controls and backslashes so these
+# stay on one line and a literal '\xff' is distinct from the byte 255.
 def path_display(path: Path) -> String:
   match path_to_String(path):
     case Some(text):
@@ -735,18 +749,7 @@ def path_display(path: Path) -> String:
       concat_String(foldl_Bytes(path_to_Bytes(path), [], append).reverse())
 
 def cmp_Path(left: Path, right: Path) -> Comparison:
-  l = path_to_Bytes(left)
-  r = path_to_Bytes(right)
-  def step(state: (Int, Comparison), b: Int) -> (Int, Comparison):
-    match state:
-      case (i, EQ):
-        match get_Bytes(r, i):
-          case None: (i, GT)
-          case Some(other): (i.add(1), cmp_Int(b, other))
-      case _: state
-  match foldl_Bytes(l, (0, EQ), step):
-    case (_, EQ): cmp_Int(size_Bytes(l), size_Bytes(r))
-    case (_, cmp): cmp
+  cmp_Bytes(path_to_Bytes(left), path_to_Bytes(right))
 
 def is_absolute(path: Path) -> Bool:
   if starts_with_Bytes(path_to_Bytes(path), slash):
@@ -790,6 +793,10 @@ def last_component(path: Path) -> Option[(Int, Int)]:
   else:
     Some((start, end))
 
+# Drop the last nonempty component. Return None for roots and for a
+# single relative component, including "." or "..". This is a lexical operation.
+# "../foo" has parent ".." and "foo/.." has parent "foo". There is no IO
+# to resolve symlinks or determine a canonical parent.
 def path_parent(path: Path) -> Option[Path]:
   bytes = path_to_Bytes(path)
   match last_component(path):
@@ -808,6 +815,8 @@ def path_parent(path: Path) -> Option[Path]:
       else:
         Some(Path(parent))
 
+# Return the last nonempty component, including "." or "..", or None
+# for a root. The component need not contain valid UTF-8.
 def path_file_name(path: Path) -> Option[Path]:
   match last_component(path):
     case None: None
@@ -874,6 +883,10 @@ def path_tests() -> Test:
     Assertion(string_to_portable_Path("NUL.txt") matches None, "portable device names"),
     Assertion(path_file_name(Path(slash)) matches None, "root has no file name"),
     Assertion(path_parent(Path(slash)) matches None, "root has no parent"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("foo"))) matches None, "single relative component"),
+    Assertion(path_parent(Path(utf8_bytes_from_String(".."))) matches None, "single dot-dot"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("../foo"))) matches Some(p) if path_to_String(p) matches Some(".."), "preserve dot-dot parent"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("foo/.."))) matches Some(p) if path_to_String(p) matches Some("foo"), "lexical parent"),
   ]
   bad = from_List_Int([120, 255])
   specific = if path_sep matches "\\":
@@ -884,6 +897,9 @@ def path_tests() -> Test:
         child = path_join(base, name)
         [
           Assertion(path_to_String(base) matches Some("a\\b"), "literal POSIX backslash"),
+          Assertion(path_display(name) matches "x\\xff", "display non-UTF-8 byte"),
+          Assertion(path_display(Path(utf8_bytes_from_String("x\\xff"))) matches "x\\\\xff", "escape a literal backslash"),
+          Assertion(path_display(Path(utf8_bytes_from_String("a\nb"))) matches "a\\x0ab", "escape newlines"),
           Assertion(path_to_String(child) matches None, "invalid bytes stay out of String"),
           Assertion(path_to_String(Path(from_List_Int([237, 160, 128]))) matches None, "reject encoded surrogate"),
           Assertion(path_to_String(Path(from_List_Int([192, 175]))) matches None, "reject overlong slash"),

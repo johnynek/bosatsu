@@ -30,18 +30,24 @@ object Bytes {
 
       def hash(bytes: Bytes): Int = bytes.contentHashCode
 
-      /** Lexicographic order of unsigned bytes, with shorter prefixes first. */
-      def compare(left: Bytes, right: Bytes): Int = {
-        val limit = math.min(left.length, right.length)
-        var index = 0
-        while (index < limit) {
-          val diff = (left(index) & 0xff) - (right(index) & 0xff)
-          if (diff != 0) return diff
-          index += 1
-        }
-        left.length - right.length
-      }
+      def compare(left: Bytes, right: Bytes): Int =
+        compareSlices(left, 0, left.length, right, 0, right.length)
     }
+
+  /** Lexicographic order of unsigned bytes, with shorter prefixes first. */
+  private[bosatsu] def compareSlices(
+      left: Bytes, leftOffset: Int, leftLength: Int,
+      right: Bytes, rightOffset: Int, rightLength: Int
+  ): Int = {
+    val limit = math.min(leftLength, rightLength)
+    var i = 0
+    while (i < limit) {
+      val diff = (left(leftOffset + i) & 255) - (right(rightOffset + i) & 255)
+      if (diff != 0) return diff
+      i += 1
+    }
+    leftLength - rightLength
+  }
 
   /** Render binary content as lowercase hexadecimal. */
   given Show[Bytes] = Show.show { bytes =>

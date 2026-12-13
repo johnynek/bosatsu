@@ -484,13 +484,6 @@ def _native_path(path_value):
         if not raw or 0 in raw:
             raise ValueError("empty path or embedded NUL")
         return raw.decode("utf-8") if os.name == "nt" else raw
-    if isinstance(path_value, str):
-        if "\0" in path_value:
-            raise ValueError("embedded NUL")
-        return path_value
-    if isinstance(path_value, tuple) and len(path_value) >= 1 and isinstance(path_value[0], str):
-        # Backward-compatible shape; current transpiler represents struct-1 as identity.
-        return _native_path(path_value[0])
     raise ValueError(f"invalid Path value: {path_value!r}")
 
 def _path_bytes(path) -> bytes:
@@ -499,10 +492,6 @@ def _path_bytes(path) -> bytes:
     if os.name == "nt":
         return path.replace("\\", "/").encode("utf-8")
     return os.fsencode(path)
-
-def _path_value(path, native):
-    raw = _path_bytes(path)
-    return _BosatsuBytes(raw) if native else raw.decode("utf-8")
 
 def _to_duration_nanos(duration_value):
     if isinstance(duration_value, int):
@@ -856,6 +845,15 @@ def to_Array_Int(bytes_value):
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
     view = _bytes_view_slice(b)
     return (tuple(view), 0, len(view))
+
+def cmp_Bytes(left: _BosatsuBytes, right: _BosatsuBytes):
+    lhs = _bytes_view_slice(left)
+    rhs = _bytes_view_slice(right)
+    if lhs < rhs:
+        return 0
+    if lhs > rhs:
+        return 2
+    return 1
 
 def size_Bytes(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
@@ -1387,9 +1385,6 @@ def open_file(path, mode):
     return effect(fn)
 
 def native_create_temp_file(dir_opt, prefix, suffix):
-    return create_temp_file(dir_opt, prefix, suffix, native=True)
-
-def create_temp_file(dir_opt, prefix, suffix, native=False):
     def fn():
         prefix_preview = _string_preview(prefix)
         suffix_preview = _string_preview(suffix)
@@ -1428,7 +1423,7 @@ def create_temp_file(dir_opt, prefix, suffix, native=False):
 
         temp_prefix = _normalize_temp_prefix(prefix_s)
         temp_suffix = suffix_s
-        if native and os.name != "nt":
+        if os.name != "nt":
             temp_prefix = temp_prefix.encode("utf-8")
             temp_suffix = suffix_s.encode("utf-8")
         try:
@@ -1443,7 +1438,7 @@ def create_temp_file(dir_opt, prefix, suffix, native=False):
             return raise_error(_ioerror_from_errno(exc.errno, f"{call_context}: tempfile.mkstemp failed"))
 
         try:
-            path_out = _path_value(path_s, native)
+            path_out = _BosatsuBytes(_path_bytes(path_s))
             stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
             handle = _CoreHandle(stream, readable=False, writable=True, closeable=True)
             return pure((path_out, handle))
@@ -1468,9 +1463,6 @@ def create_temp_file(dir_opt, prefix, suffix, native=False):
     return effect(fn)
 
 def native_create_temp_dir(dir_opt, prefix):
-    return create_temp_dir(dir_opt, prefix, native=True)
-
-def create_temp_dir(dir_opt, prefix, native=False):
     def fn():
         prefix_preview = _string_preview(prefix)
         ok_dir, dir_path = _as_optional_path(dir_opt)
@@ -1495,7 +1487,7 @@ def create_temp_dir(dir_opt, prefix, native=False):
             return raise_error(_invalid_argument(f"{call_context}: invalid temp dir prefix"))
 
         temp_prefix = _normalize_temp_prefix(prefix_s)
-        if native and os.name != "nt":
+        if os.name != "nt":
             temp_prefix = temp_prefix.encode("utf-8")
         try:
             path_s = tempfile.mkdtemp(
@@ -1503,7 +1495,7 @@ def create_temp_dir(dir_opt, prefix, native=False):
                 dir=dir_path
             )
             try:
-                return pure(_path_value(path_s, native))
+                return pure(_BosatsuBytes(_path_bytes(path_s)))
             except UnicodeError:
                 os.rmdir(path_s)
                 return raise_error(_ioerr(_IOERR_INVALID_UTF8, call_context))
@@ -1522,9 +1514,8 @@ def list_dir(path):
             return raise_error(_invalid_argument(str(exc)))
 
         try:
-            native = isinstance(path, _BosatsuBytes)
             names = sorted(_path_bytes(os.path.join(path_s, n)) for n in os.listdir(path_s))
-            return pure(py_to_bosatsu_list([_path_value(n, native) for n in names]))
+            return pure(py_to_bosatsu_list([_BosatsuBytes(n) for n in names]))
         except UnicodeError:
             return raise_error(_ioerr(_IOERR_INVALID_UTF8, "listing directory"))
         except OSError as exc:

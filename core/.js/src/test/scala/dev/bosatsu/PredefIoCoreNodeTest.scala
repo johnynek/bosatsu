@@ -45,16 +45,14 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         fail(s"expected IOError sum value, found: $other")
     }
 
+  private def bytesValue(text: String): Value =
+    PredefImpl.pathValue(Bytes.fromUTF8String(text))
+
   private def asPath(pathValue: Value): String =
     pathValue match {
-      case Str(path) => path
-      case p: ProductValue if p.values.length == 1 =>
-        p.get(0) match {
-          case Str(path) => path
-          case other     => fail(s"expected Path string field, found: $other")
-        }
-      case other =>
-        fail(s"expected Path value, found: $other")
+      case ExternalValue(b: PredefImpl.BytesValue) =>
+        b.data.decodeUtf8Slice(b.offset, b.len).fold(_ => fail("invalid test path"), identity)
+      case other => fail(s"expected Path value, found: $other")
     }
 
   private def asTuple2(value: Value): (Value, Value) =
@@ -120,8 +118,6 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         val base = PredefImpl.pathValue(Bytes.fromUTF8String(dir))
         val found = expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
-        val legacy = expectLeft(runProg(PredefIoCorePlatform.prog_core_list_dir(Str(dir))))
-        assertEquals(ioErrorTagAndContext(legacy)._1, 13)
         val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_remove(raw, False)))
         assert(exists(dir + "/x�"))
         assertEquals(expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base))), VList(List(unicode)))
@@ -135,14 +131,14 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val path = pathJoin(tempDir, "lock")
       val handle = expectRight(
         runProg(
-          PredefIoCorePlatform.prog_core_open_file(Str(path), createNewOpenMode)
+          PredefIoCorePlatform.prog_core_open_file(bytesValue(path), createNewOpenMode)
         )
       )
       val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(handle)))
 
       val alreadyExistsErr = expectLeft(
         runProg(
-          PredefIoCorePlatform.prog_core_open_file(Str(path), createNewOpenMode)
+          PredefIoCorePlatform.prog_core_open_file(bytesValue(path), createNewOpenMode)
         )
       )
       val (alreadyExistsTag, alreadyExistsContext) =
@@ -158,7 +154,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val invalidModeErr = expectLeft(
         runProg(
           PredefIoCorePlatform.prog_core_open_file(
-            Str(pathJoin(tempDir, "lock2")),
+            bytesValue(pathJoin(tempDir, "lock2")),
             SumValue(99, UnitValue)
           )
         )
@@ -175,7 +171,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val invalidPathErr = expectLeft(
         runProg(
           PredefIoCorePlatform.prog_core_open_file(
-            Str("\u0000bad-path"),
+            bytesValue("\u0000bad-path"),
             createNewOpenMode
           )
         )
@@ -210,7 +206,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val explicitResult = expectRight(
         runProg(
           PredefIoCorePlatform.prog_core_create_temp_file(
-            VOption.some(Str(tempDir)),
+            VOption.some(bytesValue(tempDir)),
             Str("bo"),
             Str(".tmp")
           )
@@ -327,7 +323,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val badDirPathErr = expectLeft(
         runProg(
           PredefIoCorePlatform.prog_core_create_temp_file(
-            VOption.some(Str("\u0000bad-dir")),
+            VOption.some(bytesValue("\u0000bad-dir")),
             Str("abc"),
             Str(".tmp")
           )
@@ -357,7 +353,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val explicitResult = expectRight(
         runProg(
           PredefIoCorePlatform.prog_core_create_temp_dir(
-            VOption.some(Str(tempDir)),
+            VOption.some(bytesValue(tempDir)),
             Str("xy")
           )
         )
@@ -431,7 +427,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val badDirPathErr = expectLeft(
         runProg(
           PredefIoCorePlatform.prog_core_create_temp_dir(
-            VOption.some(Str("\u0000bad-dir")),
+            VOption.some(bytesValue("\u0000bad-dir")),
             Str("abc")
           )
         )
@@ -456,7 +452,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       PredefIoCorePlatform.withNodeRuntimeForTest(false) {
         runProg(
           PredefIoCorePlatform.prog_core_open_file(
-            Str("foo"),
+            bytesValue("foo"),
             createNewOpenMode
           )
         )

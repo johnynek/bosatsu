@@ -50,55 +50,17 @@ private[bosatsu] object PredefIoCorePlatform {
         IoCore.external("close"),
         FfiCall.Fn1(PredefImpl.prog_core_close(_))
       )
-      // core_alpha <= 9 uses String paths. Temp outputs need an explicit ABI
-      // flag because the supplied directory may be None.
-      .add(
-        IoCore.external("open_file"),
-        FfiCall.Fn2(PredefImpl.prog_core_open_file(_, _))
-      )
-      .add(
-        IoCore.external("create_temp_file"),
-        FfiCall.Fn3(PredefImpl.prog_core_create_temp_file(_, _, _))
-      )
-      .add(
-        IoCore.external("create_temp_dir"),
-        FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
-      )
-      .add(
-        IoCore.external("list_dir"),
-        FfiCall.Fn1(PredefImpl.prog_core_list_dir(_))
-      )
-      .add(
-        IoCore.external("stat"),
-        FfiCall.Fn1(PredefImpl.prog_core_stat(_))
-      )
-      .add(
-        IoCore.external("mkdir"),
-        FfiCall.Fn2(PredefImpl.prog_core_mkdir(_, _))
-      )
-      .add(
-        IoCore.external("mkdir_with_mode"),
-        FfiCall.Fn3(PredefImpl.prog_core_mkdir_with_mode(_, _, _))
-      )
-      .add(
-        IoCore.external("remove"),
-        FfiCall.Fn2(PredefImpl.prog_core_remove(_, _))
-      )
-      .add(
-        IoCore.external("rename"),
-        FfiCall.Fn2(PredefImpl.prog_core_rename(_, _))
-      )
       .add(
         IoCore.external("native_open_file"),
         FfiCall.Fn2(PredefImpl.prog_core_open_file(_, _))
       )
       .add(
         IoCore.external("native_create_temp_file"),
-        FfiCall.Fn3(PredefImpl.prog_core_create_temp_file(_, _, _, true))
+        FfiCall.Fn3(PredefImpl.prog_core_create_temp_file(_, _, _))
       )
       .add(
         IoCore.external("native_create_temp_dir"),
-        FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _, true))
+        FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
       )
       .add(
         IoCore.external("native_list_dir"),

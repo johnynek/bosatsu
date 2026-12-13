@@ -45,7 +45,6 @@ import java.nio.file.{
   NotDirectoryException,
   OpenOption,
   Path => JPath,
-  Paths,
   StandardOpenOption
 }
 import java.util.{EnumSet, Locale}
@@ -88,6 +87,10 @@ object Predef {
       .add(
         IoBytesPackage.external("to_Array_Int"),
         FfiCall.Fn1(PredefImpl.to_Array_Int(_))
+      )
+      .add(
+        IoBytesPackage.external("cmp_Bytes"),
+        FfiCall.Fn2(PredefImpl.cmp_Bytes(_, _))
       )
       .add(
         IoBytesPackage.external("size_Bytes"),
@@ -1811,10 +1814,6 @@ object PredefImpl {
   def pathValue(bytes: Bytes): Value =
     ExternalValue(BytesValue(bytes, 0, bytes.length))
 
-  private def tempPathValue(path: JPath, native: Boolean): Value =
-    if (native) pathValue(JvmPathBytes.fromPath(path))
-    else Str(JvmPathBytes.text(path))
-
   private def normalizeTempPrefix(prefix: String): String = {
     val base =
       if (prefix.isEmpty) "tmp"
@@ -1885,20 +1884,6 @@ object PredefImpl {
         )
     }
 
-  private def asPathString(path: Value): Either[Value, String] =
-    path match {
-      case Str(s) =>
-        Right(s)
-      case p: ProductValue if p.values.length == 1 =>
-        p.get(0) match {
-          case Str(s) => Right(s)
-          case _ =>
-            Left(ioerror_invalid_argument("invalid Path value"))
-        }
-      case _ =>
-        Left(ioerror_invalid_argument("invalid Path value"))
-    }
-
   private inline def asJavaPath(
       path: Value,
       inline context: => String
@@ -1907,7 +1892,7 @@ object PredefImpl {
       path match {
         case ExternalValue(b: BytesValue) if b.len > 0 =>
           Right(JvmPathBytes.toPath(b))
-        case _ => asPathString(path).map(Paths.get(_))
+        case _ => Left(ioerror_invalid_argument(context))
       }
     } catch {
       case NonFatal(t) => Left(ioerror_from_throwable(context, t))
@@ -2046,7 +2031,7 @@ object PredefImpl {
       case VOption(None) =>
         "<default-temp-dir>"
       case VOption(Some(pathValue)) =>
-        asPathString(pathValue).toOption.getOrElse("<invalid Path>")
+        asJavaPath(pathValue, "invalid path").fold(_ => "<invalid Path>", _.toString)
       case _ =>
         "<invalid Path option>"
     }
@@ -3114,14 +3099,6 @@ object PredefImpl {
       prefix: Value,
       suffix: Value
   ): Value =
-    prog_core_create_temp_file(dir, prefix, suffix, native = false)
-
-  def prog_core_create_temp_file(
-      dir: Value,
-      prefix: Value,
-      suffix: Value,
-      native: Boolean
-  ): Value =
     prog_effect3(
       dir,
       prefix,
@@ -3174,7 +3151,7 @@ object PredefImpl {
           }
           tempFile <- {
             try {
-              val pathOut = tempPathValue(tempPath, native)
+              val pathOut = pathValue(JvmPathBytes.fromPath(tempPath))
               val handleOut = openWriter(tempPath, Array(StandardOpenOption.WRITE))
               Right(Value.Tuple(pathOut, handleOut))
             } catch {
@@ -3205,13 +3182,6 @@ object PredefImpl {
   def prog_core_create_temp_dir(
       dir: Value,
       prefix: Value
-  ): Value =
-    prog_core_create_temp_dir(dir, prefix, native = false)
-
-  def prog_core_create_temp_dir(
-      dir: Value,
-      prefix: Value,
-      native: Boolean
   ): Value =
     prog_effect2(
       dir,
@@ -3248,7 +3218,7 @@ object PredefImpl {
             }
           }
           pathOut <-
-            try Right(tempPathValue(tempPath, native))
+            try Right(pathValue(JvmPathBytes.fromPath(tempPath)))
             catch {
               case NonFatal(t) =>
                 try { val _ = Files.deleteIfExists(tempPath) }
@@ -3275,18 +3245,11 @@ object PredefImpl {
               val stream = Files.list(javaPath)
               try {
                 val iterator = stream.iterator()
-                pathValue match {
-                  case ExternalValue(base: BytesValue) =>
-                    val builder = List.newBuilder[Bytes]
-                    while (iterator.hasNext)
-                      builder += JvmPathBytes.child(base, iterator.next())
-                    Right(builder.result().sortWith(Bytes.bytesInstances.lt).map(PredefImpl.pathValue))
-                  case _ =>
-                    val builder = List.newBuilder[String]
-                    while (iterator.hasNext)
-                      builder += JvmPathBytes.text(iterator.next())
-                    Right(builder.result().sorted.map(Str(_)))
-                }
+                val base = asBytes(pathValue)
+                val builder = List.newBuilder[Bytes]
+                while (iterator.hasNext)
+                  builder += JvmPathBytes.child(base, iterator.next())
+                Right(builder.result().sortWith(Bytes.bytesInstances.lt).map(PredefImpl.pathValue))
               } finally {
                 stream.close()
               }
@@ -4059,6 +4022,14 @@ object PredefImpl {
       }
       ExternalValue(ArrayValue(data, 0, bytes.len))
     }
+  }
+
+  def cmp_Bytes(left: Value, right: Value): Value = {
+    val a = asBytes(left)
+    val b = asBytes(right)
+    Value.Comparison.fromInt(
+      Bytes.compareSlices(a.data, a.offset, a.len, b.data, b.offset, b.len)
+    )
   }
 
   def size_Bytes(bytesValue: Value): Value =

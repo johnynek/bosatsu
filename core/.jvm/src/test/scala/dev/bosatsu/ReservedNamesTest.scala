@@ -287,16 +287,7 @@ class ReservedNamesTest extends munit.FunSuite {
     }
 
   private lazy val namesByReserved: Map[ReservedPackage.Reserved, BosatsuSourceNames] =
-    ReservedPackage.all.iterator.map { r =>
-      val names = sourceNames(r.source)
-      // core_alpha 9 binaries still call the String-path externals. Each
-      // legacy name must have a public wrapper and a byte-path external.
-      val legacy =
-        if (r eq ReservedPackage.IoCore)
-          names.exportedValues.filter(n => names.externals.contains("native_" + n))
-        else Nil
-      (r, names.copy(externals = names.externals ++ legacy))
-    }.toMap
+    ReservedPackage.all.iterator.map(r => (r, sourceNames(r.source))).toMap
 
   private lazy val headerIdents: Set[String] = {
     val stream = Files.list(Paths.get("c_runtime"))

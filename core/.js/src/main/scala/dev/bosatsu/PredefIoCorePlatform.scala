@@ -237,10 +237,6 @@ private[bosatsu] object PredefIoCorePlatform {
                 else "/"
       new PathBuffer(nodeBuffer.concat(js.Array(raw, nodeBuffer.from(sep), name)))
     }
-
-    def result(native: Boolean): Value =
-      if (native) PredefImpl.pathValue(bytes)
-      else Str(toString)
   }
 
   private def defaultTempDir: PathBuffer = {
@@ -253,12 +249,6 @@ private[bosatsu] object PredefIoCorePlatform {
     path match {
       case ExternalValue(b: PredefImpl.BytesValue) if b.len > 0 =>
         Right(new PathBuffer(bufferFromBytes(b)))
-      case Str(s) => Right(new PathBuffer(nodeBuffer.from(s)))
-      case p: ProductValue if p.values.length == 1 =>
-        p.get(0) match {
-          case Str(s) => Right(new PathBuffer(nodeBuffer.from(s)))
-          case _      => Left(ioerror_invalid_argument("invalid Path value"))
-        }
       case _ => Left(ioerror_invalid_argument("invalid Path value"))
     }
 
@@ -850,8 +840,7 @@ private[bosatsu] object PredefIoCorePlatform {
       dirOpt: Option[PathBuffer],
       rawPrefix: String,
       rawSuffix: String,
-      callContext: String,
-      native: Boolean
+      callContext: String
   ): Either[Value, Value] = {
     val baseDir = dirOpt.getOrElse(defaultTempDir)
     val prefix = normalizeTempPrefix(rawPrefix)
@@ -863,7 +852,7 @@ private[bosatsu] object PredefIoCorePlatform {
         baseDir.child(nodeBuffer.from(candidateName))
       try {
         val fd = nodeFs.openSync(candidatePath.raw, "wx").asInstanceOf[Int]
-        val pathOut = candidatePath.result(native)
+        val pathOut = PredefImpl.pathValue(candidatePath.bytes)
         val handleOut =
           ExternalValue(NodeFileHandle(fd, readable = false, writable = true))
         return Right(Value.Tuple(pathOut, handleOut))
@@ -895,8 +884,7 @@ private[bosatsu] object PredefIoCorePlatform {
   private def core_create_temp_file_impl(
       dir: Value,
       prefix: Value,
-      suffix: Value,
-      native: Boolean
+      suffix: Value
   ): Either[Value, Value] = {
     val prefixPreview = stringPreview(prefix)
     val suffixPreview = stringPreview(suffix)
@@ -923,14 +911,13 @@ private[bosatsu] object PredefIoCorePlatform {
       _ <-
         if (isValidTempNamePart(rawSuffix)) Right(())
         else Left(ioerror_invalid_argument(s"$callContext: invalid temp file suffix"))
-      tempFile <- createTempFileNode(dirOpt, rawPrefix, rawSuffix, callContext, native)
+      tempFile <- createTempFileNode(dirOpt, rawPrefix, rawSuffix, callContext)
     } yield tempFile
   }
 
   private def core_create_temp_dir_impl(
       dir: Value,
-      prefix: Value,
-      native: Boolean
+      prefix: Value
   ): Either[Value, Value] = {
     val prefixPreview = stringPreview(prefix)
     val dirPreview = optionalPathPreview(dir)
@@ -953,7 +940,7 @@ private[bosatsu] object PredefIoCorePlatform {
         val seed = base.child(nodeBuffer.from(normalizeTempPrefix(rawPrefix)))
         try {
           val created = nodeFs.mkdtempSync(seed.raw, js.Dynamic.literal(encoding = "buffer"))
-          Right(new PathBuffer(created).result(native))
+          Right(PredefImpl.pathValue(new PathBuffer(created).bytes))
         } catch {
           case t: Throwable =>
             Left(ioerror_from_throwable(s"$callContext: Files.createTempDirectory failed", t))
@@ -971,22 +958,9 @@ private[bosatsu] object PredefIoCorePlatform {
             .asInstanceOf[js.Array[js.Dynamic]]
           val paths = arr.iterator.map(name => pathBuffer.child(name).bytes)
             .toList.sortWith(Bytes.bytesInstances.lt)
-          val native = path match {
-            case ExternalValue(_: PredefImpl.BytesValue) => true
-            case _                                       => false
-          }
-          if (native && !isNodeWindows)
-            Right(Value.VList(paths.map(PredefImpl.pathValue)))
-          else {
-            val checked = paths.foldLeft[Either[Value, List[Value]]](Right(Nil)) {
-              (acc, bytes) =>
-                for {
-                  tail <- acc
-                  text <- bytes.decodeUtf8.left.map(_ => ioerror_invalid_utf8("listing directory"))
-                } yield (if (native) PredefImpl.pathValue(bytes) else Str(text)) :: tail
-            }
-            checked.map(xs => Value.VList(xs.reverse))
-          }
+          if (isNodeWindows && paths.exists(_.decodeUtf8.isLeft))
+            Left(ioerror_invalid_utf8("listing directory"))
+          else Right(Value.VList(paths.map(PredefImpl.pathValue)))
         } catch {
           case t: Throwable =>
             Left(ioerror_from_throwable("list_dir", t))
@@ -1411,14 +1385,6 @@ private[bosatsu] object PredefIoCorePlatform {
       prefix: Value,
       suffix: Value
   ): Value =
-    prog_core_create_temp_file(dir, prefix, suffix, native = false)
-
-  def prog_core_create_temp_file(
-      dir: Value,
-      prefix: Value,
-      suffix: Value,
-      native: Boolean
-  ): Value =
     if (!isNodeRuntime) unsupportedProg("create_temp_file")
     else
       prog_effect3(
@@ -1426,23 +1392,20 @@ private[bosatsu] object PredefIoCorePlatform {
         prefix,
         suffix,
         (d, p, s) =>
-          core_create_temp_file_impl(d, p, s, native) match {
+          core_create_temp_file_impl(d, p, s) match {
             case Right(tempFile) => PredefImpl.prog_pure(tempFile)
             case Left(err)       => PredefImpl.prog_raise_error(err)
           }
       )
 
   def prog_core_create_temp_dir(dir: Value, prefix: Value): Value =
-    prog_core_create_temp_dir(dir, prefix, native = false)
-
-  def prog_core_create_temp_dir(dir: Value, prefix: Value, native: Boolean): Value =
     if (!isNodeRuntime) unsupportedProg("create_temp_dir")
     else
       prog_effect2(
         dir,
         prefix,
         (d, p) =>
-          core_create_temp_dir_impl(d, p, native) match {
+          core_create_temp_dir_impl(d, p) match {
             case Right(pathOut) => PredefImpl.prog_pure(pathOut)
             case Left(err)      => PredefImpl.prog_raise_error(err)
           }
@@ -1647,34 +1610,14 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(IoCore.external("flush"), FfiCall.Fn1(prog_core_flush(_)))
       .add(IoCore.external("close"), FfiCall.Fn1(prog_core_close(_)))
-      // core_alpha <= 9 uses String paths. Temp outputs need an explicit ABI
-      // flag because the supplied directory may be None.
-      .add(IoCore.external("open_file"), FfiCall.Fn2(prog_core_open_file(_, _)))
-      .add(
-        IoCore.external("create_temp_file"),
-        FfiCall.Fn3(prog_core_create_temp_file(_, _, _))
-      )
-      .add(
-        IoCore.external("create_temp_dir"),
-        FfiCall.Fn2(prog_core_create_temp_dir(_, _))
-      )
-      .add(IoCore.external("list_dir"), FfiCall.Fn1(prog_core_list_dir(_)))
-      .add(IoCore.external("stat"), FfiCall.Fn1(prog_core_stat(_)))
-      .add(IoCore.external("mkdir"), FfiCall.Fn2(prog_core_mkdir(_, _)))
-      .add(
-        IoCore.external("mkdir_with_mode"),
-        FfiCall.Fn3(prog_core_mkdir_with_mode(_, _, _))
-      )
-      .add(IoCore.external("remove"), FfiCall.Fn2(prog_core_remove(_, _)))
-      .add(IoCore.external("rename"), FfiCall.Fn2(prog_core_rename(_, _)))
       .add(IoCore.external("native_open_file"), FfiCall.Fn2(prog_core_open_file(_, _)))
       .add(
         IoCore.external("native_create_temp_file"),
-        FfiCall.Fn3(prog_core_create_temp_file(_, _, _, true))
+        FfiCall.Fn3(prog_core_create_temp_file(_, _, _))
       )
       .add(
         IoCore.external("native_create_temp_dir"),
-        FfiCall.Fn2(prog_core_create_temp_dir(_, _, true))
+        FfiCall.Fn2(prog_core_create_temp_dir(_, _))
       )
       .add(IoCore.external("native_list_dir"), FfiCall.Fn1(prog_core_list_dir(_)))
       .add(IoCore.external("native_stat"), FfiCall.Fn1(prog_core_stat(_)))

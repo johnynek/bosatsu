@@ -36,7 +36,7 @@ The target API is a minimal core IO surface adapted to Bosatsu style and impleme
 3. C runtime: new `c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core.c` and `.h`, plus `c_runtime/Makefile`
 
 ## Bosatsu API Shape (adapted)
-Naming follows current stdlib style (`snake_case`), except where a type name appears in the identifier (`string_to_Path`, `path_to_String`). Path operations wrap versioned externals so older compiled libraries can keep their original representation.
+Naming follows current stdlib style (`snake_case`), except where a type name appears in the identifier (`string_to_Path`, `path_to_String`). Path operations use distinct external names for the byte representation.
 
 ```bosatsu
 package Bosatsu/IO/Core
@@ -416,7 +416,8 @@ file operation intact for subsequent IO. The constructor is hidden.
   still supplies the semantics of a constructed path.
 - `path_to_Bytes` returns the stored spelling. `path_to_String` decodes it as
   strict UTF-8 and returns `None` on invalid input. No decoder runs implicitly
-  when opening a file. `cmp_Path` compares unsigned bytes lexicographically.
+  when opening a file. `cmp_Path` calls `Bosatsu/IO/Bytes`'s `cmp_Bytes` to
+  compare unsigned bytes lexicographically, with shorter prefixes first.
   This orders spellings and makes no claim about filesystem identity.
 - `path_join`, `path_parent` and `path_file_name` work lexically. An absolute
   child replaces the base. They keep dot and dot-dot components and never
@@ -438,10 +439,16 @@ def in_directory(dir: Path, file: Path) -> Option[Path]:
     case Some(name): Some(path_join(dir, name))
 ```
 
-The public IO operations keep their types. Rebuild with a matching runtime.
-The new `native_*` external names distinguish byte-backed paths from the
-String ABI used by existing libraries. The legacy directory listing reports
-`InvalidUtf8` when a name cannot safely become a String.
+The public IO operations keep their types. Rebuild with the matching
+compiler, runtime and `core_alpha`. Alpha releases do not support mixing
+versions of the library and runtime.
+
+The C backend erases types to `BValue`. When an argument or result changes
+representation incompatibly, give the external a fresh C symbol, even if
+the change is inside a record or an option. For example, `native_open_file`
+replaces `open_file` for byte paths. A future incompatible change could
+use `native_open_file_v2`. This lets the linker reject a mismatched runtime
+before either side interprets the other's values.
 
 C passes NUL-terminated copies of byte slices to libuv. Python uses bytes
 on POSIX and Node uses Buffer paths and byte directory listings. The JVM

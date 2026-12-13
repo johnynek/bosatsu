@@ -1102,10 +1102,6 @@ static char io_core_dir_rename_from_path[PATH_MAX];
 static char io_core_dir_rename_to_path[PATH_MAX];
 static char io_core_dir_temp_created_path[PATH_MAX];
 
-static BValue io_core_path_value(const char* path) {
-  return bsts_string_from_utf8_bytes_copy(strlen(path), path);
-}
-
 static BValue io_core_bytes_value(const uint8_t* data, int len) {
   uint8_t* owned = NULL;
   if (len > 0) {
@@ -1117,6 +1113,10 @@ static BValue io_core_bytes_value(const uint8_t* data, int len) {
     memcpy(owned, data, (size_t)len);
   }
   return bsts_bytes_wrap(owned, 0, len);
+}
+
+static BValue io_core_path_value(const char* path) {
+  return io_core_bytes_value((const uint8_t*)path, (int)strlen(path));
 }
 
 static void io_core_test_unlink(const char* path) {
@@ -1526,7 +1526,8 @@ static void assert_path_list_equals(BValue list, const char** expected, size_t e
       printf("%s\nexpected path list item at index: %zu\n", message, idx);
       exit(1);
     }
-    assert_string_equals(get_enum_index(cursor, 0), expected[idx], message);
+    assert_bytes_equal(get_enum_index(cursor, 0), (const uint8_t*)expected[idx],
+                       (int)strlen(expected[idx]), message);
     cursor = get_enum_index(cursor, 1);
   }
   if (get_variant(cursor) != 0) {
@@ -1564,14 +1565,14 @@ static int stat_mode_bits_from_option(BValue stat_opt) {
 
 static BValue io_core_open_missing_read_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
       io_core_path_value(io_core_file_missing_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_create_new_existing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
       io_core_path_value(io_core_file_existing_path),
       alloc_enum0(3));
 }
@@ -1591,7 +1592,7 @@ static BValue io_core_close_first_fn(BValue handle) {
 static BValue io_core_close_twice_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_close_path),
           alloc_enum0(1)),
       alloc_boxed_pure_fn1(io_core_close_first_fn));
@@ -1614,7 +1615,7 @@ static BValue io_core_close_before_read_fn(BValue handle) {
 static BValue io_core_read_closed_handle_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_closed_read_path),
           alloc_enum0(1)),
       alloc_boxed_pure_fn1(io_core_close_before_read_fn));
@@ -1649,7 +1650,7 @@ static BValue io_core_write_utf8_opened_fn(BValue handle) {
 static BValue io_core_write_utf8_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_utf8_path),
           alloc_enum0(1)),
       alloc_boxed_pure_fn1(io_core_write_utf8_opened_fn));
@@ -1684,7 +1685,7 @@ static BValue io_core_read_utf8_test_fn(BValue handle) {
 static BValue io_core_read_utf8_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_utf8_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_utf8_test_fn));
@@ -1715,7 +1716,7 @@ static BValue io_core_write_bytes_opened_fn(BValue handle) {
 static BValue io_core_write_bytes_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_bytes_path),
           alloc_enum0(1)),
       alloc_boxed_pure_fn1(io_core_write_bytes_opened_fn));
@@ -1760,7 +1761,7 @@ static BValue io_core_read_bytes_test_fn(BValue handle) {
 static BValue io_core_read_bytes_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_bytes_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_bytes_test_fn));
@@ -1786,7 +1787,7 @@ static BValue io_core_read_all_bytes_test_fn(BValue handle) {
 static BValue io_core_read_all_bytes_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_bytes_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_all_bytes_test_fn));
@@ -1807,7 +1808,7 @@ static BValue io_core_read_all_empty_test_fn(BValue handle) {
 static BValue io_core_read_all_empty_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_empty_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_all_empty_test_fn));
@@ -1839,7 +1840,7 @@ static BValue io_core_copy_bytes_run_fn(BValue* slots, BValue dst) {
 static BValue io_core_copy_bytes_open_dst_fn(BValue src) {
   BValue slots[1] = { src };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_copy_dst_path),
           alloc_enum0(1)),
       alloc_closure1(1, slots, io_core_copy_bytes_run_fn));
@@ -1848,7 +1849,7 @@ static BValue io_core_copy_bytes_open_dst_fn(BValue src) {
 static BValue io_core_copy_bytes_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_copy_src_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_copy_bytes_open_dst_fn));
@@ -1880,7 +1881,7 @@ static BValue io_core_copy_bytes_limit_run_fn(BValue* slots, BValue dst) {
 static BValue io_core_copy_bytes_limit_open_dst_fn(BValue src) {
   BValue slots[1] = { src };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_copy_limit_dst_path),
           alloc_enum0(1)),
       alloc_closure1(1, slots, io_core_copy_bytes_limit_run_fn));
@@ -1889,7 +1890,7 @@ static BValue io_core_copy_bytes_limit_open_dst_fn(BValue src) {
 static BValue io_core_copy_bytes_limit_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_copy_src_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_copy_bytes_limit_open_dst_fn));
@@ -1905,7 +1906,7 @@ static BValue io_core_invalid_utf8_read_test_fn(BValue handle) {
 static BValue io_core_invalid_utf8_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_invalid_utf8_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_invalid_utf8_read_test_fn));
@@ -1962,7 +1963,7 @@ static BValue io_core_read_utf8_split_test_fn(BValue arg) {
   (void)arg;
   io_core_utf8_split_len = 0;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_utf8_split_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_utf8_split_opened_fn));
@@ -1995,7 +1996,7 @@ static BValue io_core_read_utf8_truncated_test_fn(BValue arg) {
   io_core_utf8_split_len = 0;
   io_core_utf8_split_saw_invalid = 0;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_utf8_split_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_utf8_truncated_opened_fn));
@@ -2050,7 +2051,7 @@ static BValue io_core_utf8_then_bytes_opened_fn(BValue handle) {
 static BValue io_core_utf8_then_bytes_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_utf8_split_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_utf8_then_bytes_opened_fn));
@@ -2101,7 +2102,7 @@ static BValue io_core_write_only_read_test_fn(BValue handle) {
 static BValue io_core_read_from_write_only_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_write_only_path),
           alloc_enum0(1)),
       alloc_boxed_pure_fn1(io_core_write_only_read_test_fn));
@@ -2116,7 +2117,7 @@ static BValue io_core_read_only_write_test_fn(BValue handle) {
 static BValue io_core_write_to_read_only_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_open__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
           io_core_path_value(io_core_file_read_only_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_only_write_test_fn));
@@ -2130,26 +2131,24 @@ static BValue io_core_temp_file_close_fn(BValue* slots, BValue arg) {
 static BValue io_core_temp_file_assert_fn(BValue temp_file) {
   BValue path = get_struct_index(temp_file, 0);
   BValue handle = get_struct_index(temp_file, 1);
-  BSTS_String_View view = bsts_string_view_ref(&path);
+  BSTS_Bytes* view = bsts_bytes_unbox(path);
+  const uint8_t* data = view->data + view->offset;
+  size_t len = (size_t)view->len;
   size_t name_start = 0;
-  for (size_t idx = 0; idx < view.len; idx++) {
-    if (view.bytes[idx] == '/') {
+  for (size_t idx = 0; idx < len; idx++) {
+    if (data[idx] == '/') {
       name_start = idx + 1;
     }
   }
   static const char prefix[] = "bosatsu_test_";
   assert(
-      view.len >= name_start + (sizeof(prefix) - 1) + 4 &&
-          memcmp(view.bytes + name_start, prefix, sizeof(prefix) - 1) == 0 &&
-          memcmp(view.bytes + view.len - 4, ".tmp", 4) == 0,
+      len >= name_start + (sizeof(prefix) - 1) + 4 &&
+          memcmp(data + name_start, prefix, sizeof(prefix) - 1) == 0 &&
+          memcmp(data + len - 4, ".tmp", 4) == 0,
       "IO/Core create_temp_file should preserve requested prefix and suffix");
-  char* path_copy = (char*)malloc(view.len + 1);
-  assert(path_copy != NULL, "allocating temp path copy should succeed");
-  memcpy(path_copy, view.bytes, view.len);
-  path_copy[view.len] = '\0';
-  strncpy(io_core_file_temp_created_path, path_copy, sizeof(io_core_file_temp_created_path) - 1);
-  io_core_file_temp_created_path[sizeof(io_core_file_temp_created_path) - 1] = '\0';
-  free(path_copy);
+  assert(len < sizeof(io_core_file_temp_created_path), "temp path should fit in test buffer");
+  memcpy(io_core_file_temp_created_path, data, len);
+  io_core_file_temp_created_path[len] = '\0';
 
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
@@ -2162,7 +2161,7 @@ static BValue io_core_temp_file_assert_fn(BValue temp_file) {
 static BValue io_core_create_temp_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__file(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__file(
           alloc_enum0(0),
           bsts_string_from_utf8_bytes_static(13, "bosatsu_test_"),
           bsts_string_from_utf8_bytes_static(4, ".tmp")),
@@ -2170,32 +2169,30 @@ static BValue io_core_create_temp_file_test_fn(BValue arg) {
 }
 
 static BValue io_core_create_temp_dir_assert_fn(BValue path) {
-  BSTS_String_View view = bsts_string_view_ref(&path);
+  BSTS_Bytes* view = bsts_bytes_unbox(path);
+  const uint8_t* data = view->data + view->offset;
+  size_t len = (size_t)view->len;
   size_t name_start = 0;
-  for (size_t idx = 0; idx < view.len; idx++) {
-    if (view.bytes[idx] == '/') {
+  for (size_t idx = 0; idx < len; idx++) {
+    if (data[idx] == '/') {
       name_start = idx + 1;
     }
   }
   static const char prefix[] = "bosatsu_test_dir_";
   assert(
-      view.len >= name_start + (sizeof(prefix) - 1) &&
-          memcmp(view.bytes + name_start, prefix, sizeof(prefix) - 1) == 0,
+      len >= name_start + (sizeof(prefix) - 1) &&
+          memcmp(data + name_start, prefix, sizeof(prefix) - 1) == 0,
       "IO/Core create_temp_dir should preserve requested prefix");
-  char* path_copy = (char*)malloc(view.len + 1);
-  assert(path_copy != NULL, "allocating temp dir path copy should succeed");
-  memcpy(path_copy, view.bytes, view.len);
-  path_copy[view.len] = '\0';
-  strncpy(io_core_dir_temp_created_path, path_copy, sizeof(io_core_dir_temp_created_path) - 1);
-  io_core_dir_temp_created_path[sizeof(io_core_dir_temp_created_path) - 1] = '\0';
-  free(path_copy);
+  assert(len < sizeof(io_core_dir_temp_created_path), "temp path should fit in test buffer");
+  memcpy(io_core_dir_temp_created_path, data, len);
+  io_core_dir_temp_created_path[len] = '\0';
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
 static BValue io_core_create_temp_dir_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__dir(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(
           alloc_enum0(0),
           bsts_string_from_utf8_bytes_static(17, "bosatsu_test_dir_")),
       alloc_boxed_pure_fn1(io_core_create_temp_dir_assert_fn));
@@ -2203,61 +2200,61 @@ static BValue io_core_create_temp_dir_test_fn(BValue arg) {
 
 static BValue io_core_create_temp_dir_invalid_prefix_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__dir(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(
       alloc_enum0(0),
       bsts_string_from_utf8_bytes_static(4, "bad/"));
 }
 
 static BValue io_core_list_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_list__dir(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(
       io_core_path_value(io_core_dir_missing_path));
 }
 
 static BValue io_core_mkdir_existing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_mkdir(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(
       io_core_path_value(io_core_dir_mkdir_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_remove_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_remove(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
       io_core_path_value(io_core_dir_missing_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_rename_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_rename(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__rename(
       io_core_path_value(io_core_dir_missing_path),
       io_core_path_value(io_core_dir_rename_to_path));
 }
 
 static BValue io_core_stat_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_stat(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
       io_core_path_value(io_core_dir_missing_path));
 }
 
 static BValue io_core_mkdir_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_mkdir(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(
       io_core_path_value(io_core_dir_mkdir_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_mkdir_recursive_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_mkdir(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(
       io_core_path_value(io_core_dir_mkdir_nested_path),
       alloc_enum0(1));
 }
 
 static BValue io_core_mkdir_with_mode_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_mkdir__with__mode(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir__with__mode(
       io_core_path_value(io_core_dir_mode_path),
       alloc_enum0(0),
       bsts_integer_from_int(0700));
@@ -2279,7 +2276,7 @@ static BValue io_core_list_dir_assert_fn(BValue list) {
 static BValue io_core_list_dir_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_list__dir(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(
           io_core_path_value(io_core_dir_list_path)),
       alloc_boxed_pure_fn1(io_core_list_dir_assert_fn));
 }
@@ -2292,7 +2289,7 @@ static BValue io_core_stat_file_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_stat(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
           io_core_path_value(io_core_dir_stat_file_path)),
       alloc_boxed_pure_fn1(io_core_stat_file_assert_fn));
 }
@@ -2305,7 +2302,7 @@ static BValue io_core_stat_dir_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_dir_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_stat(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
           io_core_path_value(io_core_dir_list_path)),
       alloc_boxed_pure_fn1(io_core_stat_dir_assert_fn));
 }
@@ -2318,7 +2315,7 @@ static BValue io_core_stat_symlink_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_symlink_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_stat(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
           io_core_path_value(io_core_dir_stat_symlink_path)),
       alloc_boxed_pure_fn1(io_core_stat_symlink_assert_fn));
 }
@@ -2335,35 +2332,35 @@ static BValue io_core_stat_mode_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_mode_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_stat(
+      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
           io_core_path_value(io_core_dir_mode_path)),
       alloc_boxed_pure_fn1(io_core_stat_mode_assert_fn));
 }
 
 static BValue io_core_remove_file_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_remove(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
       io_core_path_value(io_core_dir_remove_file_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_remove_nonempty_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_remove(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
       io_core_path_value(io_core_dir_remove_nonempty_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_remove_recursive_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_remove(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
       io_core_path_value(io_core_dir_remove_tree_path),
       alloc_enum0(1));
 }
 
 static BValue io_core_rename_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_rename(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__rename(
       io_core_path_value(io_core_dir_rename_from_path),
       io_core_path_value(io_core_dir_rename_to_path));
 }
@@ -4949,35 +4946,26 @@ static BValue os_bytes_get_env_test_fn(BValue arg) {
 
 static BValue os_bytes_list_dir_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_list__dir(io_core_path_value(os_bytes_dir_path));
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(io_core_path_value(os_bytes_dir_path));
 }
 
-static BValue os_bytes_native_list_dir_test_fn(BValue arg) {
+static BValue os_nul_name_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(
-      bsts_bytes_wrap((uint8_t*)os_bytes_dir_path, 0, (int)strlen(os_bytes_dir_path)));
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+      bsts_string_from_utf8_bytes_static(6, "HOME\0x"));
 }
 
-static BValue os_bytes_create_temp_file_test_fn(BValue arg) {
+static BValue os_nul_path_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__file(
-      alloc_enum0(0),
-      bsts_string_from_utf8_bytes_static(13, "bosatsu_test_"),
-      bsts_string_from_utf8_bytes_static(4, ".tmp"));
-}
-
-static BValue os_bytes_create_temp_dir_test_fn(BValue arg) {
-  (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__dir(
-      alloc_enum0(0),
-      bsts_string_from_utf8_bytes_static(17, "bosatsu_test_dir_"));
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
+      io_core_bytes_value((const uint8_t*)"/tmp\0x", 6));
 }
 
 static BValue os_bytes_long_prefix_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__dir(
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(
       alloc_enum1(1, io_core_path_value("/tmp")),
-      io_core_path_value(os_bytes_long_prefix));
+      bsts_string_from_utf8_bytes_copy(strlen(os_bytes_long_prefix), os_bytes_long_prefix));
 }
 
 // main for argv {"prog", "a F1 80 80 E1 80 C2 b"}: one U+FFFD for each
@@ -4994,6 +4982,13 @@ static BValue os_bytes_main_fn(BValue args) {
 }
 
 static void test_os_bytes_not_utf8(void) {
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_nul_name_test_fn)),
+      12, "get_env must reject an embedded NUL without truncating the name");
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_nul_path_test_fn)),
+      12, "stat must reject an embedded NUL without truncating the path");
+
   // get_env, with the value in its 256-byte stack buffer and on the heap.
   // 0xff never appears in UTF-8.
   static const char env_context[] = "get_env(BOSATSU_C_RUNTIME_TEST_ENV_NOT_UTF8): value is not UTF-8";
@@ -5030,53 +5025,41 @@ static void test_os_bytes_not_utf8(void) {
   }
   else {
     assert(fclose(child) == 0, "closing the file whose name is not UTF-8 should succeed");
-    char list_context[PATH_MAX + 64];
-    snprintf(
-        list_context,
-        sizeof(list_context),
-        "listing directory %s: entry name is not UTF-8: a" FFFD "b",
-        os_bytes_dir_path);
-    assert_prog_error_context(
+    BValue listed = assert_prog_success(
         bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_list_dir_test_fn)),
-        13,
-        list_context,
-        "IO/Core list_dir should raise InvalidUtf8 for an entry name that is not UTF-8");
-    BSTS_Prog_Test_Result listed =
-        bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_native_list_dir_test_fn));
-    assert(!listed.is_error && get_variant(listed.value) == 1,
-        "native list_dir must preserve a non-UTF-8 entry");
-    assert_bytes_equal(get_enum_index(listed.value, 0), (const uint8_t*)child_path,
-        (int)strlen(child_path), "list_dir changed a filename byte");
+        "list_dir must preserve a non-UTF-8 entry");
+    const char* expected[] = { child_path };
+    assert_path_list_equals(listed, expected, 1, "list_dir changed a filename byte");
     io_core_test_unlink(child_path);
+
+    // The default temp directory can itself contain non-UTF-8 bytes.
+    io_core_test_mkdir(child_path);
+    const char* old_tmpdir = getenv("TMPDIR");
+    char* saved_tmpdir = old_tmpdir ? strdup(old_tmpdir) : NULL;
+    assert(old_tmpdir == NULL || saved_tmpdir != NULL, "saving TMPDIR should succeed");
+    assert_uv_ok(uv_os_setenv("TMPDIR", child_path), "setting TMPDIR failed");
+    (void)assert_prog_success(
+        bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_create_temp_file_test_fn)),
+        "create_temp_file should accept a non-UTF-8 TMPDIR");
+    (void)assert_prog_success(
+        bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_create_temp_dir_test_fn)),
+        "create_temp_dir should accept a non-UTF-8 TMPDIR");
+    assert(strncmp(io_core_file_temp_created_path, child_path, strlen(child_path)) == 0,
+           "create_temp_file changed TMPDIR bytes");
+    assert(strncmp(io_core_dir_temp_created_path, child_path, strlen(child_path)) == 0,
+           "create_temp_dir changed TMPDIR bytes");
+    if (saved_tmpdir) {
+      assert_uv_ok(uv_os_setenv("TMPDIR", saved_tmpdir), "restoring TMPDIR failed");
+      free(saved_tmpdir);
+    }
+    else {
+      (void)uv_os_unsetenv("TMPDIR");
+    }
+    io_core_test_unlink(io_core_file_temp_created_path);
+    io_core_test_rmdir(io_core_dir_temp_created_path);
+    io_core_test_rmdir(child_path);
   }
   io_core_test_rmdir(os_bytes_dir_path);
-
-  // create_temp_file and create_temp_dir under a TMPDIR that is not UTF-8.
-  // InvalidUtf8, rather than NotFound for the missing directory, shows that
-  // the check comes before anything is created.
-  const char* old_tmpdir = getenv("TMPDIR");
-  char* saved_tmpdir = old_tmpdir ? strdup(old_tmpdir) : NULL;
-  assert(old_tmpdir == NULL || saved_tmpdir != NULL, "saving TMPDIR should succeed");
-  assert_uv_ok(uv_os_setenv("TMPDIR", "/nonexistent-bosatsu-\xff"), "uv_os_setenv TMPDIR failed");
-  assert_prog_error_context(
-      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_create_temp_file_test_fn)),
-      13,
-      "create_temp_file(dir=/nonexistent-bosatsu-" FFFD ", prefix=bosatsu_test_, suffix=.tmp): "
-      "temp path template=/nonexistent-bosatsu-" FFFD "/bosatsu_test_XXXXXX.tmp is not UTF-8",
-      "IO/Core create_temp_file should raise InvalidUtf8 for a TMPDIR that is not UTF-8");
-  assert_prog_error_context(
-      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_create_temp_dir_test_fn)),
-      13,
-      "create_temp_dir(dir=/nonexistent-bosatsu-" FFFD ", prefix=bosatsu_test_dir_): "
-      "temp path template=/nonexistent-bosatsu-" FFFD "/bosatsu_test_dir_XXXXXX is not UTF-8",
-      "IO/Core create_temp_dir should raise InvalidUtf8 for a TMPDIR that is not UTF-8");
-  if (saved_tmpdir) {
-    assert_uv_ok(uv_os_setenv("TMPDIR", saved_tmpdir), "restoring TMPDIR failed");
-    free(saved_tmpdir);
-  }
-  else {
-    (void)uv_os_unsetenv("TMPDIR");
-  }
 
   // An IOError context longer than the buffer it is formatted into is cut
   // off, here inside a prefix of 2-byte code points too long for a file name.
