@@ -1,0 +1,30 @@
+package Bosatsu/IO/Time
+
+from Bosatsu/Prog import Prog
+from Bosatsu/IO/Error import IOError
+
+export (
+  Instant,
+  Duration,
+  duration_from_nanos,
+  duration_to_nanos,
+  now_wall,
+  now_mono,
+  sleep,
+)
+exposes Bosatsu/IO/Error, Bosatsu/Prog
+
+# Opaque outside this package because constructors are not exported.
+struct Instant(epoch_nanos: Int)
+struct Duration(to_nanos: Int)
+
+external now_wall: Prog[IOError, Instant]
+external now_mono: Prog[IOError, Duration]
+external def sleep(d: Duration) -> Prog[IOError, Unit]
+
+def duration_to_nanos(d: Duration) -> Int:
+  Duration { to_nanos } = d
+  to_nanos
+
+def duration_from_nanos(nanos: Int) -> Duration:
+  Duration(nanos)

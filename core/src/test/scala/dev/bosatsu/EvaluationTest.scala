@@ -4228,7 +4228,7 @@ tests = ProgTest(_ -> (
     runBosatsuTest(List(progPack, progVarPack), "ProgVarEval", 7)
   }
 
-  // IO/Core uses Bytes operations on native paths. Exercise the actual
+  // IO/Path uses Bytes operations on native paths. Exercise the actual
   // workspace package and its dependencies in every IO evaluation test.
   private lazy val ioPackages = List(
     Predef.loadFileInCompile("test_workspace/Prog.bosatsu"),
@@ -4244,7 +4244,13 @@ tests = ProgTest(_ -> (
     Predef.loadFileInCompile("test_workspace/BinNat.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Bytes.bosatsu"),
-    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Core.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Path.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Time.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Handle.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/File.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Process.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Std.bosatsu")
   )
 
@@ -4317,7 +4323,9 @@ main = Main(args -> (
   if (Platform.isScalaJvm)
     test("process wait is stable and idempotent in JVM evaluation") {
       val processWaitPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/ProcessWaitMain.bosatsu")
+        Predef.loadFileInCompile(
+          "test_workspace/Bosatsu/IO/ProcessWaitMain.bosatsu"
+        )
 
       testInferred(
         ioPackages :+ processWaitPack,
@@ -4335,7 +4343,7 @@ main = Main(args -> (
           run.result match {
             case Right(VInt(i)) =>
               assertEquals(i.intValue, 0, s"stderr: ${run.stderr}")
-            case other          =>
+            case other =>
               fail(s"unexpected prog result: $other; stderr: ${run.stderr}")
           }
         }
@@ -4343,22 +4351,21 @@ main = Main(args -> (
     }
 
   if (Platform.isScalaJvm)
-    test("mkdir_with_mode and stat externals are registered for JVM evaluation") {
+    test("create_dir and stat externals are registered for JVM evaluation") {
       val mkdirEvalPack = """
 package MkdirWithModeEval
 
 from Bosatsu/Prog import Main, Prog, pure, recover, await
 from Bosatsu/IO/Error import IOError, Unsupported
-from Bosatsu/IO/Core import (
-  Path,
+from Bosatsu/IO/Path import Path, string_to_Path, path_join
+from Bosatsu/IO/File import (
   PosixMode,
   FileStat,
-  string_to_Path,
-  path_join,
   create_temp_dir,
   stat,
-  mkdir_with_mode,
-  remove,
+  create_dir,
+  WithMode,
+  remove_dir,
   posix_mode,
   posix_mode_to_Int,
 )
@@ -4381,7 +4388,7 @@ def is_unsupported_error(err: IOError) -> Bool:
 def mkdir_unsupported(path: Path, mode: PosixMode) -> Prog[IOError, Bool]:
   recover(
     (
-      _ <- mkdir_with_mode(path, False, mode).await()
+      _ <- create_dir(path, WithMode(mode)).await()
       pure(False)
     ),
     err -> pure(is_unsupported_error(err))
@@ -4397,10 +4404,11 @@ main = Main(_ ->
           leaf = path_join(root, leaf_name)
           exit_code <- (if stat_has_mode(root_stat):
             (
-              _ <- mkdir_with_mode(leaf, False, mode).await()
+              _ <- create_dir(leaf, WithMode(mode)).await()
               leaf_stat <- stat(leaf).await()
-              _ <- remove(root, True).await()
-              exit_code = if stat_mode_bits(leaf_stat).eq_Int(488):
+              _ <- remove_dir(leaf).await()
+              _ <- remove_dir(root).await()
+              exit_code = if stat_mode_bits(leaf_stat).and_Int(488).eq_Int(stat_mode_bits(leaf_stat)):
                 0
               else:
                 1
@@ -4409,7 +4417,7 @@ main = Main(_ ->
           else:
             (
               unsupported <- mkdir_unsupported(leaf, mode).await()
-              _ <- remove(root, True).await()
+              _ <- remove_dir(root).await()
               exit_code = if unsupported:
                 0
               else:

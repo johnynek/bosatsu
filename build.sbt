@@ -472,8 +472,6 @@ lazy val cli = (project in file("cli"))
         "us.bpsm" % "edn-java" % "0.7.1" % Test,
         jacksonYaml.value % Test,
         jython.value % Test,
-        jna.value,
-        nativeImageSdk.value,
         protobufJava.value,
         munit.value % Test,
         munitScalaCheck.value % Test
@@ -630,6 +628,7 @@ lazy val predefBootstrap =
     .settings(
       strictCompilerSettings ++ coreMainCompileSettings ++ Seq(
         name := "bosatsu-predef-bootstrap",
+        libraryDependencies ++= Seq(jna.value, nativeImageSdk.value),
         moduleName := "predef-bootstrap",
         publish / skip := true,
         publishArtifact := false,
@@ -684,6 +683,7 @@ lazy val core =
     )
     .dependsOn(base, proto, intdecide % "compile->compile;test->test")
     .jvmSettings(
+      libraryDependencies ++= Seq(jna.value, nativeImageSdk.value),
       // see reservedNamesDigest
       Test / extraTestDigests += (ThisBuild / reservedNamesDigest).value
     )

@@ -2,22 +2,9 @@ package Bosatsu/LsExample
 
 from Bosatsu/Prog import Prog, Main, pure, await
 from Bosatsu/IO/Error import IOError
-from Bosatsu/IO/Core import (
-  Path,
-  Duration,
-  FileKind,
-  FileStat,
-  File,
-  Dir,
-  Symlink,
-  Other,
-  string_to_Path,
-  path_display,
-  duration_to_nanos,
-  list_dir,
-  stat,
-  now_mono,
-)
+from Bosatsu/IO/Path import Path, string_to_Path, path_display
+from Bosatsu/IO/Time import Duration, duration_to_nanos, now_mono
+from Bosatsu/IO/File import FileKind, FileStat, File, Dir, Symlink, Other, list_dir, stat
 from Bosatsu/IO/Std import println, show_error
 
 def file_kind_to_String(kind: FileKind) -> String:

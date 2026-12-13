@@ -3082,7 +3082,7 @@ class ToolAndLibCommandTest extends FunSuite {
 
   test("tool eval --run reads stdin for IO/Std read_line and read_all_stdin") {
     val ioCoreSrc =
-      """package Bosatsu/IO/Core
+      """package Bosatsu/IO/Handle
 |
 |from Bosatsu/Prog import Prog
 |from Bosatsu/IO/Error import IOError
@@ -3102,7 +3102,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |from Bosatsu/Prog import Prog, pure, await, recursive
 |from Bosatsu/IO/Error import IOError
-|from Bosatsu/IO/Core import stdin, stdout, read_utf8, write_utf8, flush
+|from Bosatsu/IO/Handle import stdin, stdout, read_utf8, write_utf8, flush
 |
 |export (println, read_line, read_all_stdin)
 |exposes Bosatsu/IO/Error, Bosatsu/Prog
@@ -3179,7 +3179,7 @@ class ToolAndLibCommandTest extends FunSuite {
     val files = List(
       Chain("src", "Bosatsu", "Prog.bosatsu") -> minimalProgModuleSrc,
       Chain("src", "Bosatsu", "IO", "Error.bosatsu") -> minimalIoErrorModuleSrc,
-      Chain("src", "Bosatsu", "IO", "Core.bosatsu") -> ioCoreSrc,
+      Chain("src", "Bosatsu", "IO", "Handle.bosatsu") -> ioCoreSrc,
       Chain("src", "Bosatsu", "IO", "Std.bosatsu") -> ioStdSrc,
       Chain("src", "Tool", "StdinEcho.bosatsu") -> appSrc
     )
@@ -3199,7 +3199,7 @@ class ToolAndLibCommandTest extends FunSuite {
             "--input",
             "src/Bosatsu/IO/Error.bosatsu",
             "--input",
-            "src/Bosatsu/IO/Core.bosatsu",
+            "src/Bosatsu/IO/Handle.bosatsu",
             "--input",
             "src/Bosatsu/IO/Std.bosatsu",
             "--input",
@@ -3215,7 +3215,10 @@ class ToolAndLibCommandTest extends FunSuite {
         fail(err.getMessage)
       case Right((state, out, exitCode)) =>
         assertEquals(exitCode, ExitCode.Success)
-        assertEquals(state.stdOut.render(200), "line=alpha\nrest=beta\ngamma\n\n")
+        assertEquals(
+          state.stdOut.render(200),
+          "line=alpha\nrest=beta\ngamma\n\n"
+        )
         out match {
           case Output.RunMainResult(_) => ()
           case other                   => fail(s"unexpected output: $other")
@@ -3405,9 +3408,11 @@ class ToolAndLibCommandTest extends FunSuite {
       )
     ) match {
       case Left(err) =>
-        val msg = module.mainExceptionToString(err).getOrElse(
-          fail(s"expected CliException, found: $err")
-        )
+        val msg = module
+          .mainExceptionToString(err)
+          .getOrElse(
+            fail(s"expected CliException, found: $err")
+          )
         assert(msg.contains("trailing args require --run"), msg)
       case Right(other) =>
         fail(s"expected error, found output: $other")
@@ -3490,7 +3495,7 @@ class ToolAndLibCommandTest extends FunSuite {
 
   test("eval --run reads stdin for IO/Std read_line and read_all_stdin") {
     val ioCoreSrc =
-      """package Bosatsu/IO/Core
+      """package Bosatsu/IO/Handle
 |
 |from Bosatsu/Prog import Prog
 |from Bosatsu/IO/Error import IOError
@@ -3510,7 +3515,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |from Bosatsu/Prog import Prog, pure, await, recursive
 |from Bosatsu/IO/Error import IOError
-|from Bosatsu/IO/Core import stdin, stdout, read_utf8, write_utf8, flush
+|from Bosatsu/IO/Handle import stdin, stdout, read_utf8, write_utf8, flush
 |
 |export (println, read_line, read_all_stdin)
 |exposes Bosatsu/IO/Error, Bosatsu/Prog
@@ -3586,8 +3591,14 @@ class ToolAndLibCommandTest extends FunSuite {
     val files =
       coreLibFiles(appSrc) ++ List(
         Chain("repo", "src", "Bosatsu", "Prog.bosatsu") -> minimalProgModuleSrc,
-        Chain("repo", "src", "Bosatsu", "IO", "Error.bosatsu") -> minimalIoErrorModuleSrc,
-        Chain("repo", "src", "Bosatsu", "IO", "Core.bosatsu") -> ioCoreSrc,
+        Chain(
+          "repo",
+          "src",
+          "Bosatsu",
+          "IO",
+          "Error.bosatsu"
+        ) -> minimalIoErrorModuleSrc,
+        Chain("repo", "src", "Bosatsu", "IO", "Handle.bosatsu") -> ioCoreSrc,
         Chain("repo", "src", "Bosatsu", "IO", "Std.bosatsu") -> ioStdSrc
       )
 
@@ -3613,7 +3624,10 @@ class ToolAndLibCommandTest extends FunSuite {
         fail(err.getMessage)
       case Right((state, out, exitCode)) =>
         assertEquals(exitCode, ExitCode.Success)
-        assertEquals(state.stdOut.render(200), "line=alpha\nrest=beta\ngamma\n\n")
+        assertEquals(
+          state.stdOut.render(200),
+          "line=alpha\nrest=beta\ngamma\n\n"
+        )
         out match {
           case Output.RunMainResult(_) => ()
           case other                   => fail(s"unexpected output: $other")
@@ -3668,7 +3682,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |""".stripMargin
 
     val ioCoreSrc =
-      """package Bosatsu/IO/Core
+      """package Bosatsu/IO/Time
 |
 |from Bosatsu/Prog import Prog
 |from Bosatsu/IO/Error import IOError
@@ -3690,7 +3704,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |from Bosatsu/Prog import Prog, Main, await, pure, recover
 |from Bosatsu/IO/Error import IOError
-|from Bosatsu/IO/Core import Duration, now_mono, duration_to_nanos
+|from Bosatsu/IO/Time import Duration, now_mono, duration_to_nanos
 |
 |main = Main(_ -> (
 |  d <- now_mono.await()
@@ -3700,7 +3714,11 @@ class ToolAndLibCommandTest extends FunSuite {
 
     val libs = Libraries(SortedMap(Name("core_alpha") -> "src"))
     val conf =
-      LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
+      LibConfig.init(
+        Name("core_alpha"),
+        "https://example.com",
+        Version(0, 0, 1)
+      )
     val files = List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
       Chain("repo", "src", "core_alpha_conf.json") -> renderJson(conf),
@@ -3740,7 +3758,7 @@ class ToolAndLibCommandTest extends FunSuite {
 
   test("eval --run handles now_wall instant newtype representation") {
     val ioCoreSrc =
-      """package Bosatsu/IO/Core
+      """package Bosatsu/IO/Time
 |
 |from Bosatsu/Prog import Prog
 |from Bosatsu/IO/Error import IOError
@@ -3762,7 +3780,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |from Bosatsu/Prog import Prog, Main, await, pure, recover
 |from Bosatsu/IO/Error import IOError
-|from Bosatsu/IO/Core import Instant, now_wall, instant_to_nanos
+|from Bosatsu/IO/Time import Instant, now_wall, instant_to_nanos
 |
 |main = Main(_ -> (
 |  i <- now_wall.await()
@@ -3815,7 +3833,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |external def size_Bytes(bytes: Bytes) -> Int
 |""".stripMargin
     val ioCoreSrc =
-      """package Bosatsu/IO/Core
+      """package Bosatsu/IO/File
 |
 |from Bosatsu/Prog import Prog
 |from Bosatsu/IO/Error import IOError
@@ -3832,9 +3850,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |  Path(bytes) = path
 |  bytes
 |
-|external def native_list_dir(path: Path) -> Prog[IOError, List[Path]]
-|def list_dir(path: Path) -> Prog[IOError, List[Path]]:
-|  native_list_dir(path)
+|external def list_dir(path: Path) -> Prog[IOError, List[Path]]
 |""".stripMargin
 
     val appSrc =
@@ -3842,7 +3858,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |from Bosatsu/Prog import Main, await, pure, recover
 |from Bosatsu/IO/Bytes import size_Bytes
-|from Bosatsu/IO/Core import current_dir, path_to_Bytes, list_dir
+|from Bosatsu/IO/File import current_dir, path_to_Bytes, list_dir
 |
 |main = Main(_ -> (
 |  paths <- list_dir(current_dir).await()
