@@ -49,6 +49,7 @@ private[bosatsu] object PredefIoCorePlatform {
       fd: Int,
       readable: Boolean,
       writable: Boolean,
+      append: Boolean = false,
       var closed: Boolean = false
   ) extends NodeHandle {
     // Use positioned IO after an explicit seek. Ordinary sequential IO
@@ -935,7 +936,9 @@ private[bosatsu] object PredefIoCorePlatform {
               .openSync(p.raw, flags | c.O_NOFOLLOW.asInstanceOf[Int], bits)
               .asInstanceOf[Int]
             Right(
-              ExternalValue(NodeFileHandle(fd, tag == 0 || tag == 2, tag != 0))
+              ExternalValue(
+                NodeFileHandle(fd, tag == 0 || tag == 2, tag != 0, append = tag == 3 || tag == 4)
+              )
             )
           } catch {
             case t: Throwable =>
@@ -1535,7 +1538,9 @@ private[bosatsu] object PredefIoCorePlatform {
           else Right(())
       } yield {
         if (truncate) { val _ = nodeFs.ftruncateSync(f.fd, offset.doubleValue) }
-        else f.position = offset.doubleValue
+        // Append handles are write-only. Keep kernel append semantics
+        // even on systems where pwrite ignores O_APPEND.
+        else if (!f.append) f.position = offset.doubleValue
         UnitValue
       }
     }

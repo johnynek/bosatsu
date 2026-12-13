@@ -363,6 +363,21 @@ def tree_test(root: Path, sub: Path, name: Path) -> Prog[IOError, Test]:
       )
   )
 
+def handle_test(h: Handle, path: Path, dst: Path) -> Prog[IOError, Test]:
+  recover((
+    old <- with_file(dst, Read, other -> same_file(h, other)).await()
+    fresh <- with_file(path, Read, other -> same_file(h, other)).await()
+    _ <- set_mode(h, PosixMode(384)).await()
+    info <- stat_handle(h).await()
+    pure(TestSuite("open object", [
+      Assertion((old, fresh) matches (True, False), "identity follows the open file across a rename"),
+      Assertion(private_bits(Some(info)), "set and observe mode through the handle"),
+    ]))
+  ), err -> match err:
+    case Unsupported(_): pure(TestSuite("no file descriptor metadata", []))
+    case _: raise_error(err)
+  )
+
 def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) -> Prog[IOError, Test]:
   path = path_join(root, name)
   dst = path_join(root, moved)
@@ -371,15 +386,22 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
     exclusive <- expect_error(create_file(path, Private), e -> e matches AlreadyExists(_)).await()
     metadata <- stat(path).await()
     # A path replacement must not change the object modified by truncate.
-    _ <- with_file(path, ReadWriteExisting, h -> (
+    identity <- with_file(path, ReadWriteExisting, h -> (
       _ <- rename(path, dst, ReplaceExisting).await()
       _ <- with_new_file(path, Private, fresh -> write_utf8(fresh, "fresh")).await()
       _ <- truncate(h, 3).await()
       _ <- seek(h, 0).await()
-      write_utf8(h, "old")
+      _ <- write_utf8(h, "old").await()
+      _ <- sync(h).await()
+      handle_test(h, path, dst)
     )).await()
     original <- read_text(dst).await()
     fresh <- read_text(path).await()
+    _ <- with_file(dst, AppendExisting, h -> (
+      _ <- seek(h, 0).await()
+      write_utf8(h, "!")
+    )).await()
+    appended <- read_text(dst).await()
     _ <- remove_file(dst).await()
     escaped <- with_file(path, Read, h -> pure(h)).await()
     closed <- expect_error(read_utf8(escaped, 1), e -> e matches BadFileDescriptor(_)).await()
@@ -427,6 +449,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       Assertion(private_bits(metadata), "private file mode"),
       Assertion(private_bits(child), "private directory with trailing slash"),
       Assertion((original, fresh) matches (Some("old"), Some("fresh")), "open handle survives rename"),
+      Assertion(appended matches Some("old!"), "seeking cannot turn append into overwrite"),
       Assertion(closed, "scoped handle is closed"),
       Assertion(roundtrip matches (_, Some("temp"), True), "temporary handle supports read back and is private"),
       Assertion(unicode matches (Some("🙂"), Some("z"), True), "strict reads preserve whole Unicode scalars"),
@@ -434,6 +457,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       Assertion(dual, "callback error and cleanup error both survive"),
       Assertion(invalid, "reject a multi-component child before any IO"),
       Assertion(wrong_kind, "a file cannot be used as a directory"),
+      identity,
       replacement,
       tree,
     ]))

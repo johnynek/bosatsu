@@ -38,7 +38,7 @@ from Bosatsu/IO/Process import (
 )
 from Bosatsu/IO/Time import duration_from_nanos
 from Bosatsu/IO/Handle import read_bytes, read_utf8, close, write_bytes, read_all_bytes
-from Bosatsu/IO/File import create_temp_dir, create_temp_file, TempFile, remove_file, remove_dir, open_file, Read
+from Bosatsu/IO/File import create_temp_dir, with_temp_file, TempFile, remove_dir, seek
 from Bosatsu/IO/Path import path_to_String
 from Bosatsu/IO/Bytes import (
   utf8_bytes_from_String, utf8_bytes_to_String, size_Bytes, from_List_Int,
@@ -177,11 +177,10 @@ def borrowed_pipe():
   )
 
 def borrowed_suffix(reader, n):
-  (
-    TempFile(path, w) <- create_temp_file(None, "bosatsu_prefix", "").await()
-    _ <- write_bytes(w, utf8_bytes_from_String("aébcdef")).await()
-    _ <- close(w).await()
-    source <- open_file(path, Read).await()
+  with_temp_file(None, "bosatsu_prefix", "", file -> (
+    TempFile(_, source) = file
+    _ <- write_bytes(source, utf8_bytes_from_String("aébcdef")).await()
+    _ <- seek(source, 0).await()
     prefix <- reader(source, n).await()
     result <- with_command(
       Command("cat", [], InheritCwd, InheritEnv), StdioConfig(UseHandle(source), Pipe, Null),
@@ -195,10 +194,8 @@ def borrowed_suffix(reader, n):
           )
         case _: raise_error(InvalidArgument("expected child stdout"))
     ).await()
-    _ <- close(source).await()
-    _ <- remove_file(path).await()
     pure((prefix, result))
-  )
+  ))
 
 def borrowed_handles():
   (
@@ -206,22 +203,21 @@ def borrowed_handles():
     binary <- borrowed_suffix(read_bytes, 1).await()
     # A short read can leave the first byte of é in the UTF-8 decoder.
     split <- borrowed_suffix(read_utf8, 2).await()
-    TempFile(src, w) <- create_temp_file(None, "bosatsu_input", "").await()
-    message = utf8_bytes_from_String("copy")
-    _ <- write_bytes(w, message).await()
-    _ <- close(w).await()
-    input <- open_file(src, Read).await()
-    TempFile(dst, output) <- create_temp_file(None, "bosatsu_output", "").await()
-    SpawnResult(child, a, b, c) <- spawn("/bin/cat", [], StdioConfig(UseHandle(input), UseHandle(output), Null)).await()
-    code <- wait(child).await()
-    _ <- close(input).await()
-    _ <- write_bytes(output, message).await()
-    _ <- close(output).await()
-    result <- open_file(dst, Read).await()
-    data <- read_all_bytes(result, 8).await()
-    _ <- close(result).await()
-    _ <- remove_file(src).await()
-    _ <- remove_file(dst).await()
+    (code, a, b, c, data) <- with_temp_file(None, "bosatsu_input", "", src ->
+      with_temp_file(None, "bosatsu_output", "", dst -> (
+        TempFile(_, input) = src
+        TempFile(_, output) = dst
+        message = utf8_bytes_from_String("copy")
+        _ <- write_bytes(input, message).await()
+        _ <- seek(input, 0).await()
+        SpawnResult(child, a, b, c) <- spawn("/bin/cat", [], StdioConfig(UseHandle(input), UseHandle(output), Null)).await()
+        code <- wait(child).await()
+        _ <- write_bytes(output, message).await()
+        _ <- seek(output, 0).await()
+        data <- read_all_bytes(output, 8).await()
+        pure((code, a, b, c, data))
+      ))
+    ).await()
     pure(TestSuite("borrowed handles", [
       Assertion(text matches (Some("a"), (0, Some("ébcdef"))), "borrow after a text read"),
       Assertion(binary matches (Some(_), (0, Some("ébcdef"))), "borrow after a binary read"),
@@ -232,18 +228,15 @@ def borrowed_handles():
   )
 
 def ignored_file(data):
-  (
-    TempFile(path, w) <- create_temp_file(None, "bosatsu_unused", "").await()
-    _ <- write_bytes(w, data).await()
-    _ <- close(w).await()
-    file <- open_file(path, Read).await()
+  with_temp_file(None, "bosatsu_unused", "", tmp -> (
+    TempFile(_, file) = tmp
+    _ <- write_bytes(file, data).await()
+    _ <- seek(file, 0).await()
     SpawnResult(child, ...) <- spawn("true", [], StdioConfig(UseHandle(file), Null, Null)).await()
     status <- wait(child).await()
     later <- poll(child).await()
-    _ <- close(file).await()
-    _ <- remove_file(path).await()
     pure(Assertion((status, later) matches (0, Some(0)), "ignored borrowed input preserves exit status"))
-  )
+  ))
 
 # A descendant retains all three descriptors. It starts reading only after
 # run_capture returns. Exactly the bytes already buffered should be readable.
