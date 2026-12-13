@@ -1,0 +1,33 @@
+# The Bosatsu C runtime from the verified runtime archive, with BDWGC and
+# libuv built from the sources its deps.json selects.
+#
+# :runtime holds what the archive's Makefile archives as bosatsu_platform.a:
+# bosatsu_runtime.c and every external implementation, bosatsu_ext_*.c.
+# :runtime_test runs the archive's own test.c against it.
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+_INTERNAL_HEADERS = glob(["*_internal.h"])
+
+cc_library(
+    name = "runtime",
+    srcs = glob(["bosatsu_runtime.c", "bosatsu_ext_*.c"]) + _INTERNAL_HEADERS,
+    hdrs = glob(["*.h"], exclude = _INTERNAL_HEADERS),
+    includes = ["."],
+    linkopts = ["-lm"],
+    linkstatic = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//bdwgc:gc",
+        "//libuv",
+    ],
+)
+
+cc_test(
+    name = "runtime_test",
+    size = "small",
+    srcs = ["test.c"] + _INTERNAL_HEADERS,
+    visibility = ["//visibility:public"],
+    deps = [":runtime"],
+)

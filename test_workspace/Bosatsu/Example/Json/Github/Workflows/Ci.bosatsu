@@ -173,6 +173,19 @@ install_bazelisk_step = Step {
   ])),
 }
 
+# The same launcher for macos-latest, which runs on Apple silicon.
+install_bazelisk_macos_step = Step {
+  name: Set("install pinned bazelisk"),
+  run: Set(cat_lines([
+    "set -euo pipefail",
+    "curl --fail --location --retry 3 --output \"$RUNNER_TEMP/bazelisk\" \\",
+    "  \"https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-darwin-arm64\"",
+    "printf '%s  %s\\n' c3e737c6728970d967a9b0a06d1314fe1b829224f13ffc2360b9b97dae8db0d8 \"$RUNNER_TEMP/bazelisk\" | shasum -a 256 --check --status",
+    "chmod 0755 \"$RUNNER_TEMP/bazelisk\"",
+    "",
+  ])),
+}
+
 qualify_bazel_rules_step = Step {
   name: Set("qualify rules_bosatsu with Bazel"),
   run: Set(cat_lines([
@@ -271,6 +284,7 @@ struct WorkflowJobs(
   `testC-sanitizers`: WorkflowJobsNeedsRunStrategyStepsTimeout,
   `testC-valgrind`: WorkflowJobsNeedsRunStrategyStepsTimeout,
   bazelRules: WorkflowJobsNeedsRunStrategyStepsTimeout,
+  bazelRulesMacOS: WorkflowJobsNeedsRunStrategyStepsTimeout,
   testCMacOS: WorkflowJobsNeedsRunStrategyStepsTimeout,
   libPublishDryRun: WorkflowJobsLibPublishDryRun,
 )
@@ -610,6 +624,18 @@ workflow =
           qualify_bazel_rules_step,
         ],
         30,
+      ),
+      WorkflowJobsNeedsRunStrategyStepsTimeout(
+        needs_test,
+        runner_macos_latest,
+        java_strategy_17,
+        [
+          *java_matrix_bootstrap_steps,
+          build_assembly_step,
+          install_bazelisk_macos_step,
+          qualify_bazel_rules_step,
+        ],
+        45,
       ),
       WorkflowJobsNeedsRunStrategyStepsTimeout(
         needs_test,

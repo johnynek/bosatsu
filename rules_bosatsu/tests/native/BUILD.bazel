@@ -1,0 +1,10 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+# A C program on the toolchain's runtime, as Bosatsu's native targets will
+# be: it calls BDWGC, libuv and the runtime directly.
+cc_test(
+    name = "smoke",
+    size = "small",
+    srcs = ["smoke.c"],
+    deps = ["@bosatsu_toolchains//:runtime"],
+)

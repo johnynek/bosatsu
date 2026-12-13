@@ -425,6 +425,36 @@ jobs:
           jar_path="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
           python3 scripts/test_bazel_rules.py --jar "$jar_path" --bazel "$RUNNER_TEMP/bazelisk"
     timeout-minutes: 30
+  bazelRulesMacOS:
+    needs: test
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        java:
+          - '17'
+    steps:
+      - uses: "actions/checkout@v2.1.0"
+      - uses: ./.github/actions/setup-sbt-ci
+        with:
+          java-version: ${{ matrix.java }}
+      - name: "build assembly"
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: 'sbt "cli/assembly"'
+      # The same launcher for macos-latest, which runs on Apple silicon.
+      - name: "install pinned bazelisk"
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/bazelisk" \
+            "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-darwin-arm64"
+          printf '%s  %s\n' c3e737c6728970d967a9b0a06d1314fe1b829224f13ffc2360b9b97dae8db0d8 "$RUNNER_TEMP/bazelisk" | shasum -a 256 --check --status
+          chmod 0755 "$RUNNER_TEMP/bazelisk"
+      - name: "qualify rules_bosatsu with Bazel"
+        run: |
+          set -euo pipefail
+          jar_path="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
+          python3 scripts/test_bazel_rules.py --jar "$jar_path" --bazel "$RUNNER_TEMP/bazelisk"
+    timeout-minutes: 45
   testCMacOS:
     needs: test
     runs-on: macos-latest

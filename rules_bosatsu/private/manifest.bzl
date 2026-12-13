@@ -1,7 +1,8 @@
 """Reads pins from a version 1 Bosatsu toolchain manifest.
 
 Starlark reads only what it needs before running anything: the schema version,
-the compiler jar's SHA-256 and the core library's identity and SHA-256. Once
+the compiler jar's SHA-256, the core library's identity and SHA-256 and the C
+runtime archive's SHA-256. Once
 the jar matches its pin, the compiler repository runs the jar's own
 `tool verify-toolchain` on the manifest, so the full schema is checked by the
 same reader that later stages use.
@@ -75,3 +76,15 @@ def manifest_compiler_sha256(content, source):
       The `compiler.sha256` digest.
     """
     return _digest(_decode(content, source), "compiler", source)
+
+def manifest_c_runtime_sha256(content, source):
+    """Returns the C runtime archive's SHA-256 from a version 1 manifest.
+
+    Args:
+      content: the manifest text, already authenticated by its SHA-256.
+      source: where the bytes came from, for diagnostics.
+
+    Returns:
+      The `c_runtime.sha256` digest.
+    """
+    return _digest(_decode(content, source), "c_runtime", source)

@@ -1,0 +1,80 @@
+# Thread-safe BDWGC for the C runtime repository, as a static library.
+#
+# The runtime's deps.json selects the `bdwgc-cmake-static` recipe with
+# threadsafe = true, which runs upstream's CMake with -DBUILD_SHARED_LIBS=OFF
+# and -Denable_threads=ON. This target compiles the same collector as one
+# translation unit, extra/gc.c, with the definitions that CMake configuration
+# adds on Linux and macOS. Consumers get GC_THREADS, as the recipe requires.
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "getsect",
+    hdrs = ["darwin/mach-o/getsect.h"],
+    strip_include_prefix = "darwin",
+)
+
+cc_library(
+    name = "gc",
+    srcs = ["extra/gc.c"],
+    hdrs = glob(["include/*.h"]),
+    # extra/gc.c includes every other collector source.
+    additional_compiler_inputs = glob([
+        "*.c",
+        "include/private/*.h",
+    ]),
+    # Upstream's CMake build turns off strict aliasing too.
+    copts = [
+        "-fno-strict-aliasing",
+        "-w",
+    ],
+    defines = ["GC_THREADS"],
+    implementation_deps = select({
+        # Toolchains that ship macOS libSystem headers without
+        # <mach-o/getsect.h>, such as zig's, get a declaration-only copy.
+        "@platforms//os:macos": [":getsect"],
+        "//conditions:default": [],
+    }),
+    includes = ["include"],
+    linkopts = ["-pthread"] + select({
+        "@platforms//os:linux": ["-ldl"],
+        "//conditions:default": [],
+    }),
+    linkstatic = True,
+    local_defines = [
+        "ALL_INTERIOR_POINTERS",
+        "ENABLE_DISCLAIM",
+        "GC_ATOMIC_UNCOLLECTABLE",
+        "GC_BUILTIN_ATOMIC",
+        "GC_ENABLE_SUSPEND_THREAD",
+        "GC_GCJ_SUPPORT",
+        "HANDLE_FORK",
+        "HAVE_DLADDR",
+        "JAVA_FINALIZATION",
+        "NO_EXECUTE_PERMISSION",
+        "PARALLEL_MARK",
+        "THREAD_LOCAL_ALLOC",
+        "USE_MMAP",
+        "USE_MUNMAP",
+        "_REENTRANT",
+    ] + select(
+        {
+            "@platforms//os:linux": [
+                "HAVE_DL_ITERATE_PHDR",
+                "HAVE_PTHREAD_SETNAME_NP_WITH_TID",
+            ],
+            "@platforms//os:macos": [
+                # The recipe's macOS flag.
+                "NO_DESC_CATCH_EXCEPTION_RAISE",
+                # Incremental collection is the only user of the Mach
+                # exception headers that zig's libSystem headers lack. The
+                # runtime never enables it, so leave it out on every
+                # toolchain.
+                "GC_DISABLE_INCREMENTAL",
+                "HAVE_PTHREAD_SETNAME_NP_WITHOUT_TID",
+            ],
+        },
+        no_match_error = "rules_bosatsu builds BDWGC for Linux and macOS targets only",
+    ),
+    visibility = ["//visibility:public"],
+)

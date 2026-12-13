@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Qualify rules_bosatsu (stages 1, 2a and 2b) with real Bazel.
+"""Qualify rules_bosatsu (stages 1, 2a, 2b and 3) with real Bazel.
 
 Each case writes a throwaway workspace that depends on ./rules_bosatsu through
 local_path_override and builds fixtures from rules_bosatsu/tests. Every
 command runs as `bazel --ignore_all_rc_files`, so no user or CI bazelrc can
 change the result. All cases share one repository cache. Only the first build
 downloads the Bazel modules, the pinned JDK and the catalog release, and only
-the first core build downloads core; every other build uses a fresh output
-base and --repository_disable_download.
+the first core build downloads core, and only the first native build
+downloads the C runtime, its BDWGC and libuv sources and the zig C toolchain;
+every other build uses a fresh output base and --repository_disable_download.
 
 1. Catalog: `version = "0.0.71"` fetches the pinned manifest and the jar it
    names and compiles a Predef-only group. The core library and C runtime the
@@ -38,24 +39,38 @@ base and --repository_disable_download.
    while an interface edit recompiles every group that reads the interface,
    directly or through `exposes`. Reverted edits and a fresh output base are
    served from the disk cache with the same bytes.
-7. Invalid toolchain tags fail with specific messages.
+7. Native: with hermetic_cc_toolchain registered and C toolchain detection
+   off, the catalog runtime builds and a C test using BDWGC, libuv and the
+   runtime passes, as does the archive's own test. Every header comes from
+   the zig toolchain or the pinned sources. Changing a C define recompiles C
+   but no Bosatsu group, a cross-build for another Linux architecture gives
+   a binary for it, and both C tests also pass optimized. Staged archives by path and label hit the catalog
+   build's cache. A substituted archive, a manifest pinning an archive the
+   jar's embedded digest disagrees with, an archive selecting C sources the
+   catalog does not pin, and a missing or unsupplied archive are rejected,
+   while a Predef-only group still builds without the archive and recompiles
+   under a different jar.
+8. Invalid toolchain tags fail with specific messages.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
-catalog jar (a local `sbt cli/assembly` does, because the release embeds its
-runtime archive digest).
+catalog jar and embed no runtime archive digest, as a plain `sbt cli/assembly`
+does; release builds embed one.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 REPO = Path(__file__).resolve().parent.parent
@@ -64,6 +79,7 @@ FIXTURE = RULES / "tests" / "compiler_toolchain"
 PACKAGES = RULES / "tests" / "packages"
 PACKAGES_LAYOUT = {name: PACKAGES / name for name in ("app", "prog", "strict")}
 CACHE_LAYOUT = {"cache": PACKAGES / "cache"}
+NATIVE_LAYOUT = {"app": FIXTURE, "native": RULES / "tests" / "native"}
 CATALOG = RULES / "private" / "catalog.bzl"
 BAZEL_VERSION = (REPO / ".bazelversion").read_text().strip()
 
@@ -73,6 +89,8 @@ OUTPUTS = ("hello.bosatsu_package", "hello.bosatsig")
 COMPILE = "BosatsuCompile"
 INSPECT = "BosatsuInspectLibrary"
 CORE = "core.bosatsu_lib"
+C_RUNTIME = "bosatsu-c-runtime.tar.gz"
+CPP_COMPILE = "CppCompile"
 
 MODULE_TEMPLATE = """\
 module(name = "rules_bosatsu_fixture")
@@ -84,6 +102,18 @@ bosatsu = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu")
 {tags}use_repo(bosatsu, "bosatsu_toolchains")
 
 register_toolchains("@bosatsu_toolchains//:compiler")
+{c_toolchain}"""
+
+# The pinned C toolchain for native workspaces. It needs no C compiler, SDK or
+# sysroot from the host.
+C_TOOLCHAIN_MODULE = """
+bazel_dep(name = "rules_cc", version = "0.2.30")
+bazel_dep(name = "hermetic_cc_toolchain", version = "4.3.0")
+
+zig = use_extension("@hermetic_cc_toolchain//toolchain:ext.bzl", "toolchains")
+use_repo(zig, "zig_sdk")
+
+register_toolchains("@zig_sdk//toolchain/...")
 """
 
 
@@ -139,8 +169,12 @@ class Bazel:
         self.online = True
 
     def workspace(self, name: str, tags: str, staged: dict[str, Path] | None = None,
-                  layout: dict[str, Path] | None = None) -> "Workspace":
-        """Writes a workspace whose packages copy the fixture directories in `layout`."""
+                  layout: dict[str, Path] | None = None, c_toolchain: bool = False) -> "Workspace":
+        """Writes a workspace whose packages copy the fixture directories in `layout`.
+
+        With c_toolchain, the workspace registers the pinned zig C toolchain,
+        and its commands turn off Bazel's detection of a host C toolchain.
+        """
         root = self.work / name
         if root.exists():
             shutil.rmtree(root)
@@ -148,7 +182,7 @@ class Bazel:
         for package, fixture in (layout or {"app": FIXTURE}).items():
             shutil.copytree(fixture, ws / package)
         (ws / ".bazelversion").write_text(BAZEL_VERSION + "\n")
-        workspace = Workspace(self, ws, root / "output-base")
+        workspace = Workspace(self, ws, root / "output-base", c_toolchain)
         workspace.set_tags(tags)
         if staged:
             (ws / "staged").mkdir()
@@ -168,16 +202,19 @@ class Bazel:
 
 
 class Workspace:
-    def __init__(self, bazel: Bazel, root: Path, output_base: Path) -> None:
+    def __init__(self, bazel: Bazel, root: Path, output_base: Path, c_toolchain: bool = False) -> None:
         self.bazel = bazel
         self.root = root
         self.output_base = output_base
+        self.c_toolchain = c_toolchain
         self.stdout = ""
 
     def set_tags(self, tags: str) -> None:
-        (self.root / "MODULE.bazel").write_text(
-            MODULE_TEMPLATE.format(rules=json.dumps(str(RULES)), tags=tags)
-        )
+        (self.root / "MODULE.bazel").write_text(MODULE_TEMPLATE.format(
+            rules=json.dumps(str(RULES)),
+            tags=tags,
+            c_toolchain=C_TOOLCHAIN_MODULE if self.c_toolchain else "",
+        ))
 
     def run(self, command: str, *args: str, ok: bool = True, expect: tuple[str, ...] = ()) -> str:
         self.bazel.output_bases[self.output_base] = self.root
@@ -189,6 +226,16 @@ class Workspace:
         ]
         if not self.bazel.online:
             flags.append("--repository_disable_download")
+        if self.c_toolchain:
+            # zig keeps its own cache, by default under $HOME; keep it in the
+            # work directory and let sandboxed compiles write to it.
+            zig_cache = self.bazel.work / "zig-cache"
+            zig_cache.mkdir(exist_ok=True)
+            flags += [
+                "--repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1",
+                f"--repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX={zig_cache}",
+                f"--sandbox_writable_path={zig_cache}",
+            ]
         result = subprocess.run(
             [
                 self.bazel.executable,
@@ -213,6 +260,9 @@ class Workspace:
 
     def build(self, *args: str, ok: bool = True, expect: tuple[str, ...] = ()) -> str:
         return self.run("build", *args, ok=ok, expect=expect)
+
+    def test(self, *args: str) -> str:
+        return self.run("test", "--test_output=errors", *args)
 
     def outputs(self) -> dict[str, bytes]:
         return {name: (self.root / "bazel-bin" / "app" / name).read_bytes() for name in OUTPUTS}
@@ -692,6 +742,161 @@ def cache_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
     print("ok: reverted edits and fresh output bases are served from the disk cache")
 
 
+def c_dependency_sha256s() -> list[str]:
+    """The SHA-256 of each upstream C source archive in the catalog."""
+    digests = re.findall(r'"blake3:[0-9a-f]{64}": "([0-9a-f]{64})"', CATALOG.read_text())
+    check(len(digests) >= 2, f"no C dependency pins found in {CATALOG}")
+    return digests
+
+
+def cross_target() -> tuple[str, int]:
+    """A zig platform this host cannot run, with its ELF e_machine value."""
+    if sys.platform.startswith("linux") and platform.machine().lower() in ("x86_64", "amd64"):
+        return "linux_arm64", 0xB7
+    return "linux_amd64", 0x3E
+
+
+def rewrite_runtime(source: Path, dest: Path, edit=None) -> Path:
+    """Repacks a runtime archive, optionally editing c_runtime/deps.json, so its bytes differ."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(source, "r:gz") as old, tarfile.open(dest, "w:gz", compresslevel=1) as new:
+        for member in old.getmembers():
+            data = old.extractfile(member).read() if member.isfile() else None
+            if data is not None and edit and member.name.endswith("c_runtime/deps.json"):
+                data = edit(data)
+                member.size = len(data)
+            new.addfile(member, io.BytesIO(data) if data is not None else None)
+    return dest
+
+
+def write_manifest(path: Path, manifest: dict) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, indent=2, sort_keys=True))
+    return path
+
+
+def native_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: str,
+                 candidate: Path, candidate_sha256: str) -> None:
+    runtime = release["manifest_json"]["c_runtime"]
+    # A cache of their own, empty at the start, so the first build runs
+    # every C compile and leaves its dependency file: Bazel does not restore
+    # those from a cache.
+    disk_cache = bazel.work / "native-disk-cache"
+    if disk_cache.exists():
+        remove_tree(disk_cache)
+
+    # The only build that may download the runtime, its C sources and the
+    # C toolchain.
+    bazel.online = True
+    ws = bazel.workspace("native-catalog", tag(version=version), layout=NATIVE_LAYOUT, c_toolchain=True)
+    ws.test("//native:smoke", "@bosatsu_toolchains//:runtime_test", "//app:hello", f"--disk_cache={disk_cache}")
+    bazel.online = False
+    for digest in [runtime["sha256"], *c_dependency_sha256s()]:
+        check(in_repository_cache(bazel, digest), f"{digest} did not come through the downloader")
+    check(not list(ws.output_base.glob("external/*+local_config_cc")), "a native build configured a host C toolchain")
+    # Each compile's dependency file lists every header it read. Run this
+    # before any other configuration writes to the same output directory.
+    depfiles = sorted(ws.output_base.glob("execroot/_main/bazel-out/*/bin/**/_objs/**/*.d"))
+    names = {"/".join(depfile.parts[-3:]) for depfile in depfiles}
+    for wanted in ("_objs/gc/gc.d", "_objs/libuv/core.d", "_objs/runtime/bosatsu_runtime.d", "_objs/smoke/smoke.d"):
+        check(wanted in names, f"no dependency file {wanted} among {sorted(names)}")
+    host_headers = sorted({
+        path
+        for depfile in depfiles
+        for path in depfile.read_text().replace("\\\n", " ").split()
+        if path.startswith("/")
+    })
+    check(not host_headers, f"native compiles read files outside Bazel's inputs: {host_headers[:10]}")
+    staged_runtime = release["manifest"].parent / C_RUNTIME
+    shutil.copy2(bazel.repository_cache / "content_addressable" / "sha256" / runtime["sha256"] / "file", staged_runtime)
+    print("ok: the catalog runtime, BDWGC and libuv build with the pinned zig toolchain; both C tests pass")
+
+    # Keep --disk_cache: dropping it would discard what the last build took
+    # from the cache and rerun those actions.
+    log = ws.root.parent / "execution-define.json"
+    ws.build("//native:smoke", "//app:hello", "--copt=-DRULES_BOSATSU_HARNESS=1",
+             f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
+    ran = {spawn.get("mnemonic") for spawn in json_objects(log.read_text()) if spawn.get("cacheHit") is not True}
+    check(CPP_COMPILE in ran and COMPILE not in ran,
+          f"changing a C define ran {sorted(m for m in ran if m)}; expected C compiles and no {COMPILE}")
+    target, machine = cross_target()
+    ws.build("//native:smoke", f"--platforms=@zig_sdk//platform:{target}")
+    header = (ws.root / "bazel-bin" / "native" / "smoke").read_bytes()[:20]
+    check(header[:4] == b"\x7fELF" and int.from_bytes(header[18:20], "little") == machine,
+          f"the {target} cross-build did not produce an ELF binary for it: {header!r}")
+    # The release recipe builds optimized; aliasing or timing bugs show there.
+    ws.test("--compilation_mode=opt", "//native:smoke", "@bosatsu_toolchains//:runtime_test")
+    print(f"ok: a C define change recompiles no Bosatsu group; a {target} cross-build produces its binary; "
+          "both C tests pass optimized")
+
+    staged = {"release_manifest_path": str(release["manifest"]), "manifest_sha256": manifest_sha256,
+              "compiler_jar_path": str(release["jar"])}
+    for name, tags, staged_files in [
+        ("runtime-path", tag(version=version, c_runtime_archive_path=str(staged_runtime)), None),
+        ("runtime-label", tag(c_runtime_archive="//staged:" + C_RUNTIME, **staged), {C_RUNTIME: staged_runtime}),
+    ]:
+        ws = bazel.workspace(name, tags, staged=staged_files, layout=NATIVE_LAYOUT, c_toolchain=True)
+        log = ws.root.parent / "execution.json"
+        ws.test("//native:smoke", f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
+        compiles = [spawn for spawn in json_objects(log.read_text()) if spawn.get("mnemonic") == CPP_COMPILE]
+        missed = sorted({spawn.get("targetLabel", "") for spawn in compiles if spawn.get("cacheHit") is not True})
+        check(compiles and not missed, f"{name} recompiled C the catalog build had cached: {missed}")
+    print("ok: staged runtime archives, with the catalog or a local manifest, reuse the catalog build's C objects")
+
+    # The rejections share one output base, so the C toolchain is set up once.
+    inputs = bazel.work / "runtime-inputs"
+    swapped = rewrite_runtime(staged_runtime, inputs / "swapped" / C_RUNTIME)
+    unknown = "blake3:" + "0" * 64
+    unpinned = rewrite_runtime(staged_runtime, inputs / "unpinned" / C_RUNTIME, edit=lambda data: re.sub(
+        rb'"blake3:433979d1[0-9a-f]{56}"', f'"{unknown}"'.encode(), data,
+    ))
+    # A manifest can pin any archive, but a release jar embeds the BLAKE3 of
+    # the archive it was built with and rejects any other.
+    disagreeing = write_manifest(inputs / "disagreeing" / MANIFEST, dict(
+        release["manifest_json"], c_runtime=dict(runtime, sha256=sha256(swapped)),
+    ))
+    # The candidate embeds no runtime digest, so it accepts the archive its
+    # manifest pins, and deps.json is read next.
+    candidate_manifest = write_manifest(inputs / "unpinned" / MANIFEST, dict(
+        release["manifest_json"],
+        compiler=dict(release["manifest_json"]["compiler"], sha256=candidate_sha256),
+        c_runtime=dict(runtime, sha256=sha256(unpinned)),
+    ))
+    missing = inputs / "absent" / C_RUNTIME
+    ws = bazel.workspace("runtime-rejected", tag(version=version, c_runtime_archive_path=str(missing)),
+                         layout=NATIVE_LAYOUT, c_toolchain=True)
+    ws.build("//app:hello")
+    check("bosatsu_c_runtime" not in ws.rules_bosatsu_repositories(), "a Predef-only build fetched the C runtime")
+    # A jar built for another runtime, under its own manifest, misses the
+    # compile the release jar just ran: every compile reads the jar.
+    log = ws.root.parent / "execution-jar.json"
+    ws.set_tags(tag(release_manifest_path=str(candidate_manifest), manifest_sha256=sha256(candidate_manifest),
+                    compiler_jar_path=str(candidate)))
+    ws.build("//app:hello", f"--execution_log_json_file={log}")
+    check(len(ws.compile_spawns(log)) == 1, "a different compiler jar reused the release jar's compile")
+    for tags, expect in [
+        (tag(version=version, c_runtime_archive_path=str(missing)),
+         (f"missing C runtime archive: no file at {missing}",)),
+        (tag(version=version, c_runtime_archive_path=str(swapped)),
+         (f"C runtime archive SHA-256 mismatch for {swapped}: expected {runtime['sha256']}, found {sha256(swapped)}",)),
+        (tag(release_manifest_path=str(disagreeing), manifest_sha256=sha256(disagreeing),
+             compiler_jar_path=str(release["jar"]), c_runtime_archive_path=str(swapped)),
+         (f"the compiler's tool verify-toolchain rejected the C runtime archive {swapped}: ",
+          "runtime archive hash mismatch for ", ": advertised blake3:")),
+        (tag(release_manifest_path=str(candidate_manifest), manifest_sha256=sha256(candidate_manifest),
+             compiler_jar_path=str(candidate), c_runtime_archive_path=str(unpinned)),
+         (f'the C runtime archive {unpinned} selects libuv 1.52.1 by "{unknown}", which rules_bosatsu does not pin',)),
+        (tag(**staged),
+         (f"the release manifest selects the C runtime archive {runtime['sha256']}, "
+          "but neither c_runtime_archive nor c_runtime_archive_path supplies it",)),
+        (tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256),
+         ("@bosatsu_toolchains//:runtime needs a release manifest",)),
+    ]:
+        ws.set_tags(tags)
+        ws.build("//native:smoke", ok=False, expect=expect)
+    print("ok: missing, swapped, disagreeing, unpinned and unsupplied runtime archives are rejected; "
+          "Predef-only groups never fetch the runtime; another jar recompiles them")
+
 def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
     hex_a = "a" * 64
     ws = bazel.workspace("tags", tag(version="0.0.0-unknown"))
@@ -718,6 +923,12 @@ def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
          "core_library needs a release manifest to pin it"),
         (tag(version=version, core_library="//staged:" + CORE, core_library_path="/abs/" + CORE),
          "set core_library or core_library_path, not both"),
+        (tag(compiler_jar_path="/abs/bosatsu.jar", compiler_sha256=hex_a, c_runtime_archive_path="/abs/" + C_RUNTIME),
+         "c_runtime_archive needs a release manifest to pin it"),
+        (tag(version=version, c_runtime_archive="//staged:" + C_RUNTIME, c_runtime_archive_path="/abs/" + C_RUNTIME),
+         "set c_runtime_archive or c_runtime_archive_path, not both"),
+        (tag(version=version, c_runtime_archive_path="relative/" + C_RUNTIME),
+         f"c_runtime_archive_path must be an absolute path, got \"relative/{C_RUNTIME}\""),
         (tag(version=version) + tag(version=version),
          "the root module must declare exactly one bosatsu.toolchain tag, found 2"),
     ]:
@@ -763,6 +974,8 @@ def main() -> None:
         packages_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()
         cache_cases(bazel, candidate, candidate_sha256)
+        bazel.shutdown()
+        native_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()
         tag_cases(bazel, args.version, manifest_sha256)
     except Failure as failure:
