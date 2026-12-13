@@ -3,7 +3,7 @@
 Hermetic Bazel rules for Bosatsu. This module is being built in stages; see
 the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
 compiler toolchain (stage 1) and package compilation with `bosatsu_packages`
-(stage 2a) are in place. The C runtime, `bosatsu_test`, `bosatsu_binary` and
+(stages 2a and 2b) are in place. The C runtime, `bosatsu_test`, `bosatsu_binary` and
 `bosatsu_import` come next. Graph-wide checks, such as one package supplied by
 two groups, happen when a test or binary composes its groups, not per group.
 
@@ -70,8 +70,9 @@ bosatsu_packages(
 
 Each group compiles to `<name>.bosatsu_package` (typed implementations) and
 `<name>.bosatsig` (public interfaces). Dependent groups read only the
-signature, so an edit that leaves a group's signature bytes unchanged leaves
-its dependents' compile actions unchanged. `deps` must supply
+signature, so an edit that leaves a group's signature bytes unchanged, such as
+a body edit that keeps every exported type, recompiles only that group. The harness checks this
+with execution logs. `deps` must supply
 exactly the providers of the packages the sources import, plus every package
 those providers expose, transitively: `:main` needs `:types` because
 `Demo/Api` exposes `Demo/Types`. A missing provider fails with the import

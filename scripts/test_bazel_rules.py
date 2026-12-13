@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify rules_bosatsu (stages 1 and 2a) with real Bazel.
+"""Qualify rules_bosatsu (stages 1, 2a and 2b) with real Bazel.
 
 Each case writes a throwaway workspace that depends on ./rules_bosatsu through
 local_path_override and builds fixtures from rules_bosatsu/tests. Every
@@ -33,7 +33,12 @@ base and --repository_disable_download.
    Bosatsu/Prog group compiles against core's projected interface without
    fetching the runtime; an unused core edge, a substituted core and a core
    the toolchain cannot supply are rejected.
-6. Invalid toolchain tags fail with specific messages.
+6. Cache: execution logs show that a body edit recompiles only its own group,
+   including an edit to a package another package in the same group imports,
+   while an interface edit recompiles every group that reads the interface,
+   directly or through `exposes`. Reverted edits and a fresh output base are
+   served from the disk cache with the same bytes.
+7. Invalid toolchain tags fail with specific messages.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar (a local `sbt cli/assembly` does, because the release embeds its
@@ -58,6 +63,7 @@ RULES = REPO / "rules_bosatsu"
 FIXTURE = RULES / "tests" / "compiler_toolchain"
 PACKAGES = RULES / "tests" / "packages"
 PACKAGES_LAYOUT = {name: PACKAGES / name for name in ("app", "prog", "strict")}
+CACHE_LAYOUT = {"cache": PACKAGES / "cache"}
 CATALOG = RULES / "private" / "catalog.bzl"
 BAZEL_VERSION = (REPO / ".bazelversion").read_text().strip()
 
@@ -595,6 +601,97 @@ def packages_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: s
     print("ok: staged copies of core give the catalog's bytes; a substituted core or a missing one is rejected")
 
 
+# Groups in the cache fixture. :mid holds two packages, and :top reads :base
+# only because Cache/Mid exposes Cache/Base.
+CACHE_GROUPS = ("base", "mid", "side", "top")
+
+# Edits to the cache fixture as (file, [(old, new), ...]). Each keeps every
+# group well typed.
+BODY_EDIT = ("Base.bosatsu", [("  add(i, 1)", "  add(1, i)")])
+GROUP_BODY_EDIT = ("MidUtil.bosatsu", [("  add(i, i)", "  add(i, add(i, 0))")])
+TYPE_EDIT = ("Base.bosatsu", [
+    ("struct Box(v: Int)", "struct Box(v: Int, w: Int)"),
+    ("Box(offset(i))", "Box(offset(i), 0)"),
+    ("Box(v) = b", "Box(v, _) = b"),
+])
+EXPORT_EDIT = ("Base.bosatsu", [("export Box(), get, make", "export Box(), extra, get, make\n\nextra = 5")])
+
+
+def cache_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
+    jar_only = tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256)
+    disk_cache = bazel.work / "cache-cases-disk-cache"
+    if disk_cache.exists():
+        remove_tree(disk_cache)
+    every = {f"//cache:{name}" for name in CACHE_GROUPS}
+    groups = sorted(every)
+
+    def build(ws: Workspace) -> tuple[set[str], set[str]]:
+        """Builds every group and returns the labels whose compiles ran and those the disk cache served."""
+        log = ws.root.parent / "execution.json"
+        ws.build("//cache:all", f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
+        spawns = json_objects(log.read_text())
+        mnemonics = {spawn.get("mnemonic") for spawn in spawns}
+        check(mnemonics <= {COMPILE}, f"a group build ran {sorted(mnemonics - {COMPILE})} actions")
+        return ({s["targetLabel"] for s in spawns if not s.get("cacheHit")},
+                {s["targetLabel"] for s in spawns if s.get("cacheHit")})
+
+    def expect(ws: Workspace, what: str, ran: set[str], hit: set[str]) -> None:
+        actual = build(ws)
+        check(actual == (ran, hit),
+              f"{what}: expected compiles {sorted(ran)} to run and {sorted(hit)} to hit the disk cache, "
+              f"but {sorted(actual[0])} ran and {sorted(actual[1])} hit")
+
+    def edit(ws: Workspace, change: tuple[str, list[tuple[str, str]]]):
+        """Applies an edit and returns a function that restores the file."""
+        path = ws.root / "cache" / change[0]
+        original = path.read_text()
+        text = original
+        for old, new in change[1]:
+            check(text.count(old) == 1, f"the cache fixture's {change[0]} no longer contains {old!r} once")
+            text = text.replace(old, new)
+        path.write_text(text)
+        return lambda: path.write_text(original)
+
+    ws = bazel.workspace("cache", jar_only, layout=CACHE_LAYOUT)
+    expect(ws, "a cold build", every, set())
+    cold = ws.group_outputs(groups)
+    expect(ws, "a no-op build", set(), set())
+
+    # A body edit recompiles its own group, whose signature bytes stay the
+    # same, so no dependent compile runs. Reverting it is a disk cache hit.
+    for change, group in [(BODY_EDIT, "base"), (GROUP_BODY_EDIT, "mid")]:
+        what = f"a body edit to {change[0]}"
+        restore = edit(ws, change)
+        expect(ws, what, {f"//cache:{group}"}, set())
+        edited = ws.group_outputs(groups)
+        check(edited[f"cache/{group}.bosatsig"] == cold[f"cache/{group}.bosatsig"], f"{what} changed {group}.bosatsig")
+        check(edited[f"cache/{group}.bosatsu_package"] != cold[f"cache/{group}.bosatsu_package"],
+              f"{what} left {group}.bosatsu_package unchanged")
+        restore()
+        expect(ws, f"reverting {what}", set(), {f"//cache:{group}"})
+        check(ws.group_outputs(groups) == cold, f"reverting {what} left outputs that differ from the cold build")
+
+    # An interface edit recompiles every group that reads the interface: :top
+    # imports only Cache/Mid, but Cache/Mid exposes Cache/Base. Whole
+    # signatures are inputs, so an unused new export does the same until the
+    # optional select-interfaces narrowing exists.
+    for change, what in [(TYPE_EDIT, "an edit to an exposed type"), (EXPORT_EDIT, "a new unused export")]:
+        restore = edit(ws, change)
+        expect(ws, what, every, set())
+        check(ws.group_outputs(groups)["cache/base.bosatsig"] != cold["cache/base.bosatsig"],
+              f"{what} left base.bosatsig unchanged")
+        restore()
+        expect(ws, f"reverting {what}", set(), every)
+        check(ws.group_outputs(groups) == cold, f"reverting {what} left outputs that differ from the cold build")
+
+    # Another output base with the same disk cache compiles nothing.
+    fresh = bazel.workspace("cache-fresh", jar_only, layout=CACHE_LAYOUT)
+    expect(fresh, "a cold build in a fresh output base", set(), every)
+    check(fresh.group_outputs(groups) == cold, "the disk cache served different bytes from the cold build")
+    print("ok: body edits recompile only their group; interface edits recompile exactly their readers")
+    print("ok: reverted edits and fresh output bases are served from the disk cache")
+
+
 def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
     hex_a = "a" * 64
     ws = bazel.workspace("tags", tag(version="0.0.0-unknown"))
@@ -664,6 +761,8 @@ def main() -> None:
         local_manifest_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()
         packages_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
+        bazel.shutdown()
+        cache_cases(bazel, candidate, candidate_sha256)
         bazel.shutdown()
         tag_cases(bazel, args.version, manifest_sha256)
     except Failure as failure:
