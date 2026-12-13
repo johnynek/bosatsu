@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-d113c86e*
+0.0.0+1-747a5eca*
 </div>
 </div>
 <div class="nav-toc">
@@ -80,7 +80,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-d113c86e*
+0.0.0+1-747a5eca*
 </div>
 </div>
 <div class="nav-toc">
@@ -134,7 +134,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li>Keep <code>Bosatsu/Prog</code> as the single effect boundary.</li>
   <li>Use <code>Bosatsu/IO/Error::IOError</code> for primitive IO. Managed capture embeds IO errors in <code>RunError</code> so callers can distinguish launch failures and recover partial output.</li>
   <li>Keep <code>argv</code> at the <code>Main</code> boundary (<code>Main(args -&gt; ...)</code>) and do not duplicate it in <code>Bosatsu/IO/Core</code>.</li>
-  <li>Represent <code>Path</code> as an opaque Bosatsu <code>struct Path(to_String: String)</code> and export <code>path_sep</code> + path helpers.</li>
+  <li>Represent <code>Path</code> as an opaque Bosatsu <code>struct Path(bytes: Bytes)</code> and export <code>path_sep</code> + path helpers.</li>
   <li>Represent <code>Instant</code>/<code>Duration</code> as opaque Bosatsu structs backed by nanosecond <code>Int</code> fields.</li>
   <li>Keep <code>Bosatsu/IO/Std</code> source-compatible and add <code>read_line</code> and <code>read_all_stdin</code>.</li>
   <li>Do not add direct <code>exit</code> to <code>Bosatsu/IO/Core</code>; model termination with <code>Main</code> return codes and explicit result types.</li>
@@ -156,17 +156,23 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li>C runtime: new <code>c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core.c</code> and <code>.h</code>, plus <code>c_runtime/Makefile</code></li>
 </ol>
 <h2><a href="#bosatsu-api-shape-adapted-" name="bosatsu-api-shape-adapted-" class="anchor"><span class="anchor-link"></span></a>Bosatsu API Shape (adapted)</h2>
-<p>Naming follows current stdlib style (<code>snake_case</code>), except where a type name appears in the identifier (<code>string_to_Path</code>, <code>path_to_String</code>). <code>Bosatsu/IO/Core</code> exports externals directly (no duplicated <code>*_impl</code> wrappers).</p>
+<p>Naming follows current stdlib style (<code>snake_case</code>), except where a type name appears in the identifier (<code>string_to_Path</code>, <code>path_to_String</code>). Path operations use distinct external names for the byte representation.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Bosatsu/IO/Core
 
 from Bosatsu/Prog import Prog
 from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Bytes import Bytes
 
 export (
   Path,
   path_sep,
   string_to_Path,
+  string_to_portable_Path,
+  bytes_to_Path,
+  path_to_Bytes,
   path_to_String,
+  path_display,
+  cmp_Path,
   path_join,
   path_parent,
   path_file_name,
@@ -224,16 +230,18 @@ export (
 external path_sep: String
 
 # Opaque in public API because constructor is not exported.
-struct Path(to_String: String)
+struct Path(bytes: Bytes)
 
-# Lift/projection helpers stay in Bosatsu so callers only depend on Path.
-# `None` means the input is not a valid cross-platform path in the
-# portable profile described below.
 def string_to_Path(s: String) -&gt; Option[Path]
-def path_to_String(path: Path) -&gt; String
+def string_to_portable_Path(s: String) -&gt; Option[Path]
+def bytes_to_Path(bytes: Bytes) -&gt; Option[Path]
+def path_to_Bytes(path: Path) -&gt; Bytes
+def path_to_String(path: Path) -&gt; Option[String]
+def path_display(path: Path) -&gt; String
+def cmp_Path(left: Path, right: Path) -&gt; Comparison
 def path_join(base: Path, child: Path) -&gt; Path
 def path_parent(path: Path) -&gt; Option[Path]
-def path_file_name(path: Path) -&gt; Option[String]
+def path_file_name(path: Path) -&gt; Option[Path]
 
 external type Handle
 external type Process
@@ -317,12 +325,12 @@ external def read_text(h: Handle, max_chars: Int) -&gt; Prog[IOError, Option[Str
 external def write_text(h: Handle, s: String) -&gt; Prog[IOError, Unit]
 external def flush(h: Handle) -&gt; Prog[IOError, Unit]
 external def close(h: Handle) -&gt; Prog[IOError, Unit]
-external def open_file(path: Path, mode: OpenMode) -&gt; Prog[IOError, Handle]
-external def list_dir(path: Path) -&gt; Prog[IOError, List[Path]]
-external def stat(path: Path) -&gt; Prog[IOError, Option[FileStat]]
-external def mkdir(path: Path, recursive: Bool) -&gt; Prog[IOError, Unit]
-external def remove(path: Path, recursive: Bool) -&gt; Prog[IOError, Unit]
-external def rename(from: Path, to: Path) -&gt; Prog[IOError, Unit]
+def open_file(path: Path, mode: OpenMode) -&gt; Prog[IOError, Handle]
+def list_dir(path: Path) -&gt; Prog[IOError, List[Path]]
+def stat(path: Path) -&gt; Prog[IOError, Option[FileStat]]
+def mkdir(path: Path, recursive: Bool) -&gt; Prog[IOError, Unit]
+def remove(path: Path, recursive: Bool) -&gt; Prog[IOError, Unit]
+def rename(from: Path, to: Path) -&gt; Prog[IOError, Unit]
 external def get_env(name: String) -&gt; Prog[IOError, Option[String]]
 external env_names: Prog[IOError, List[String]]
 def spawn_command(cmd: Command, stdio: StdioConfig) -&gt; Prog[IOError, SpawnResult]
@@ -409,53 +417,27 @@ def diff_status(checkout: Path) -&gt; Prog[DiffError, Int]:
 </code></pre>
 <p><code>with_command</code> calls <code>on_error(LaunchFailed(err))</code> when it cannot start the command. A <code>CleanupFailed(err)</code> means <code>use</code> already succeeded. Retrying then can repeat the command&rsquo;s effects. If <code>use</code> fails, cleanup still runs and the original callback error wins. The older <code>with_process</code> uses <code>InheritCwd</code> and <code>InheritEnv</code> and passes the underlying <code>IOError</code> for either phase.</p>
 <p>When <code>use</code> returns, the scope observes or stops the direct child, waits up to the grace duration before escalating to <code>kill</code>, attempts a final <code>wait</code>, then closes returned pipes. Negative grace is equivalent to zero. Stopping the child first prevents an implicit flush to a full pipe from blocking termination. If the child needs input, flush or close its stdin during <code>use</code>. Close it before waiting when the child needs EOF. The scope does not drain output or close caller-supplied <code>UseHandle</code> resources.</p>
-<h2><a href="#path-representation-tradeoff" name="path-representation-tradeoff" class="anchor"><span class="anchor-link"></span></a>Path representation tradeoff</h2>
-<ol>
-  <li>Chosen shape: native <code>struct Path(to_String: String)</code> with hidden constructor, plus <code>path_sep</code> and helper APIs.</li>
-  <li>Advantage: callers manipulate <code>Path</code> values without runtime-specific wrapper allocation.</li>
-  <li>Cost: runtime implementations still convert <code>Path.to_String</code> to platform-native path objects at IO call boundaries.</li>
-  <li>Alternative considered: <code>external type Path</code> parsed once per value. That can reduce repeated conversion but increases runtime payload complexity and portability risk.</li>
-  <li>Follow-up option: if profiling shows conversion overhead, keep the same surface API and switch internals to <code>external type Path</code>.</li>
-</ol>
-<h2><a href="#path-parsing-and-cross-platform-behavior" name="path-parsing-and-cross-platform-behavior" class="anchor"><span class="anchor-link"></span></a>Path parsing and cross-platform behavior</h2>
-<ol>
-  <li><code>string_to_Path: String -&gt; Option[Path]</code> is intentionally partial because not every <code>String</code> can be used as a path on every target runtime.</li>
-  <li>POSIX baseline: pathnames are slash-separated byte sequences; <code>NUL</code> is not allowed, slash is the separator, null pathname is invalid, and exactly two leading slashes have implementation-defined meaning.</li>
-  <li>Java baseline (<code>java.nio.file.FileSystem.getPath</code>): parsing is implementation-dependent, uses platform path rules, and throws <code>InvalidPathException</code> for rejected strings (for example, <code>NUL</code> on UNIX).</li>
-  <li>Python baseline (<code>pathlib</code>): <code>PurePath</code> parsing is lexical (no filesystem access), while concrete IO operations apply host filesystem validation later.</li>
-  <li>To get deterministic behavior across macOS, Linux/Unix, and Windows, <code>string_to_Path</code> uses a Bosatsu-level portable parser instead of delegating directly to host-native parsing.</li>
-  <li>Parsing policy:</li>
-  <li>Accept separators <code>/</code> and <code>\</code> in input; normalize stored <code>Path.to_String</code> to <code>/</code>.</li>
-  <li>Accept roots in these forms: relative (<code>a/b</code>), POSIX absolute (<code>/a/b</code>), Windows drive absolute (<code>C:/a/b</code>), UNC (<code>//server/share/a</code>).</li>
-  <li>Reject Windows drive-relative form (<code>C:tmp/file</code>) because meaning depends on per-drive current directory.</li>
-  <li>Reject Windows device namespace prefixes (<code>\\\\?\\</code>, <code>\\\\.\\</code>) in v1.</li>
-  <li>Reject ambiguous POSIX-like paths that start with exactly <code>//</code> unless they parse as UNC with non-empty server/share components.</li>
-  <li>Reject strings containing <code>NUL</code> (<code>\\u0000</code>) or control characters <code>\\u0001..\\u001F</code>.</li>
-  <li>Reject path components containing Windows-reserved characters <code>&lt; &gt; : &quot; | ? *</code> (except the drive colon in <code>C:/...</code>).</li>
-  <li>Reject Windows reserved device names as components (case-insensitive): <code>CON</code>, <code>PRN</code>, <code>AUX</code>, <code>NUL</code>, <code>COM1..COM9</code>, <code>LPT1..LPT9</code> (including with extensions like <code>NUL.txt</code>).</li>
-  <li>Reject components with trailing space or trailing dot to avoid Windows shell/API mismatch.</li>
-  <li>Keep <code>.</code> and <code>..</code> as lexical components; do not resolve symlinks or normalize away <code>..</code> at parse time.</li>
-  <li>Do not enforce <code>PATH_MAX</code>/<code>NAME_MAX</code> at parse time; those checks remain runtime/filesystem specific.</li>
-  <li><code>path_join(base: Path, child: Path) -&gt; Path</code> stays total because both inputs are already validated <code>Path</code> values.</li>
-  <li>Why <code>Option[Path]</code> instead of total <code>String -&gt; Path</code>: parsing failure is expected for non-portable or malformed inputs, and callers can handle <code>None</code> without exceptions in pure code.</li>
-  <li>Representative rejected inputs:</li>
-  <li><code>&quot;&quot;</code> (empty string)</li>
-  <li><code>&quot;a\u0000b&quot;</code></li>
-  <li><code>&quot;C:tmp\\x&quot;</code></li>
-  <li><code>&quot;foo/&lt;bar&gt;&quot;</code></li>
-  <li><code>&quot;NUL.txt&quot;</code></li>
-  <li><code>&quot;dir/ends-with-dot.&quot;</code></li>
-  <li>Representative accepted flow:</li>
-  <li><code>string_to_Path(&quot;src&quot;) -&gt; Some(child)</code></li>
-  <li><code>string_to_Path(&quot;/tmp&quot;) -&gt; Some(base)</code></li>
-  <li><code>path_join(base, child) -&gt; /tmp/src</code></li>
-  <li><code>path_join</code>, <code>path_parent</code>, and <code>path_file_name</code> are lexical Bosatsu helpers (not externals); runtime-specific path handling is required only at IO call boundaries such as <code>open_file</code>, <code>stat</code>, and <code>list_dir</code>.</li>
-  <li>References:</li>
-  <li>POSIX pathname definition and resolution: <a href="https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap03.html#tag_03_271">https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap03.html#tag_03_271</a>, <a href="https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap04.html#tag_04_11">https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap04.html#tag_04_11</a></li>
-  <li>Java parsing contract (<code>FileSystem.getPath</code>): <a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html#getPath(java.lang.String,java.lang.String...)">https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html#getPath(java.lang.String,java.lang.String...)</a></li>
-  <li>Python <code>pathlib</code> lexical behavior and flavor differences: <a href="https://docs.python.org/3/library/pathlib.html">https://docs.python.org/3/library/pathlib.html</a></li>
-  <li>Windows naming constraints: <a href="https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file">https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file</a></li>
-</ol>
+<h2><a href="#native-paths-and-unicode-in-core-alpha-10" name="native-paths-and-unicode-in-core-alpha-10" class="anchor"><span class="anchor-link"></span></a>Native paths and Unicode in core_alpha 10</h2>
+<p>A file name can contain bytes that do not form a Unicode string. For example, on Linux the names with bytes <code>78 ff</code> and <code>78 ef bf bd</code> can identify two different files. Replacing the first invalid byte with U+FFFD would send a later <code>remove</code> to the second file. A literal backslash in a POSIX filename presents the same problem if a runtime turns it into a slash.</p>
+<p><code>Path</code> privately wraps <code>Bytes</code>. Keep each path from <code>list_dir</code> or a temporary file operation intact for subsequent IO. The constructor is hidden.</p>
+<ul>
+  <li>On POSIX, <code>bytes_to_Path</code> takes the original bytes and <code>string_to_Path</code> uses  UTF-8. Both reject empty paths and embedded NUL. Only slash separates  components. Names such as <code>NUL.txt</code>, newlines and literal backslashes are  valid inputs. A filesystem may impose further restrictions during IO.</li>
+  <li>On Windows, these constructors accept the existing portable profile in  Unicode, normalizing separators to slash. The byte interface uses strict  UTF-8. Ill-formed UTF-16 names are outside this profile. A backend that  cannot return a name losslessly must report an IO error.</li>
+  <li><code>string_to_portable_Path</code> opts into the previous parser on any host. It  accepts relative names, slash roots, absolute drive paths and UNC shares.  It rejects drive-relative paths, device namespaces, control characters,  reserved names and characters, and trailing spaces or dots. The host  still supplies the semantics of a constructed path.</li>
+  <li><code>path_to_Bytes</code> returns the stored spelling. <code>path_to_String</code> decodes it as  strict UTF-8 and returns <code>None</code> on invalid input. No decoder runs implicitly  when opening a file. <code>cmp_Path</code> calls <code>Bosatsu/IO/Bytes</code>&rsquo;s <code>cmp_Bytes</code> to  compare unsigned bytes lexicographically, with shorter prefixes first.  This orders spellings and makes no claim about filesystem identity.</li>
+  <li><code>path_join</code>, <code>path_parent</code> and <code>path_file_name</code> work lexically. An absolute  child replaces the base. They keep dot and dot-dot components and never  follow symlinks. <code>path_file_name</code> returns a single-component path, so  <code>None</code> means there is no component, even for names that fail decoding.</li>
+</ul>
+<h3><a href="#migrating-from-core-alpha-9" name="migrating-from-core-alpha-9" class="anchor"><span class="anchor-link"></span></a>Migrating from core_alpha 9</h3>
+<p>For logging, replace <code>path_to_String(p)</code> with <code>path_display(p)</code>. It escapes backslashes and ASCII controls. When the path contains invalid UTF-8 it also prints non-ASCII bytes as <code>\xhh</code>. Never parse this display text for IO. For text processing, handle the optional result explicitly. For moving a file to another directory, use the returned component directly.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def in_directory(dir: Path, file: Path) -&gt; Option[Path]:
+  match path_file_name(file):
+    case None: None
+    case Some(name): Some(path_join(dir, name))
+</code></pre>
+<p>The public IO operations keep their types. Rebuild with the matching compiler, runtime and <code>core_alpha</code>. Alpha releases do not support mixing versions of the library and runtime.</p>
+<p>The C backend erases types to <code>BValue</code>. When an argument or result changes representation incompatibly, give the external a fresh C symbol, even if the change is inside a record or an option. For example, <code>native_open_file</code> replaces <code>open_file</code> for byte paths. A future incompatible change could use <code>native_open_file_v2</code>. This lets the linker reject a mismatched runtime before either side interprets the other&rsquo;s values.</p>
+<p>C passes NUL-terminated copies of byte slices to libuv. Python uses bytes on POSIX and Node uses Buffer paths and byte directory listings. The JVM checks that each entry round-trips through the default filesystem provider. For names that lose information through Java text it uses a percent-quoted file URI and verifies the recovered bytes against the original path.</p>
+<p>A child working directory uses the same <code>Path</code> as file IO. C and Python can pass its bytes directly on POSIX. Java&rsquo;s <code>ProcessBuilder</code> requires a <code>File</code>. If converting to it changes the directory, the JVM reports <code>InvalidUtf8</code> before launching the command. Executable names, arguments and environment edits remain Unicode strings.</p>
 <h2><a href="#current-program-exit-tradeoff" name="current-program-exit-tradeoff" class="anchor"><span class="anchor-link"></span></a>Current-program exit tradeoff</h2>
 <ol>
   <li>This design intentionally omits direct <code>exit</code> for the current Bosatsu program from <code>Bosatsu/IO/Core</code>; it does support stopping a spawned direct child through the lifecycle API above.</li>
@@ -493,7 +475,7 @@ def diff_status(checkout: Path) -&gt; Prog[DiffError, Int]:
 <h2><a href="#type-mapping-in-bosatsu-predef-core-alpha" name="type-mapping-in-bosatsu-predef-core-alpha" class="anchor"><span class="anchor-link"></span></a>Type mapping in Bosatsu / Predef / core_alpha</h2>
 <ol>
   <li><code>String</code>, <code>Int</code>, <code>Bool</code>, <code>List[a]</code>, <code>Option[a]</code>, <code>Unit</code> map to existing <code>Bosatsu/Predef</code> builtins.</li>
-  <li><code>Path</code> maps to opaque <code>struct Path(to_String: String)</code> in <code>Bosatsu/IO/Core</code> with helpers (<code>string_to_Path</code>, <code>path_to_String</code>, <code>path_join</code>, <code>path_parent</code>, <code>path_file_name</code>) and external <code>path_sep</code>.</li>
+  <li><code>Path</code> maps to opaque <code>struct Path(bytes: Bytes)</code> in <code>Bosatsu/IO/Core</code> with helpers (<code>string_to_Path</code>, <code>path_to_String</code>, <code>path_join</code>, <code>path_parent</code>, <code>path_file_name</code>) and external <code>path_sep</code>.</li>
   <li><code>Int64 sizeBytes</code> maps to <code>Int</code> (Bosatsu <code>Int</code> is arbitrary precision; runtimes convert native 64-bit values).</li>
   <li><code>Instant</code> maps to opaque <code>struct Instant(epoch_nanos: Int)</code>.</li>
   <li><code>Duration</code> maps to opaque <code>struct Duration(to_nanos: Int)</code>.</li>
@@ -506,7 +488,7 @@ def diff_status(checkout: Path) -&gt; Prog[DiffError, Int]:
 <ol>
   <li><code>read_text</code> returns <code>None</code> only for EOF; otherwise <code>Some(chunk)</code> where chunk length is <code>1..max_chars</code>.</li>
   <li><code>read_text(max_chars &lt;= 0)</code> returns <code>InvalidArgument</code>.</li>
-  <li><code>list_dir</code> returns child paths sorted by <code>path_to_String</code> for deterministic behavior.</li>
+  <li><code>list_dir</code> returns child paths sorted by <code>cmp_Path</code> for deterministic behavior.</li>
   <li><code>stat</code> returns <code>None</code> for missing path, <code>Some(FileStat(...))</code> otherwise.</li>
   <li><code>stat.kind</code> is <code>Symlink</code> when path itself is a symlink (<code>lstat</code>-style classification).</li>
   <li><code>remove(recursive = true)</code> removes directory trees without following symlinks.</li>
@@ -537,7 +519,7 @@ def diff_status(checkout: Path) -&gt; Prog[DiffError, Int]:
   <li>Files: <code>java.nio.file.Files</code> + <code>java.io</code> streams</li>
   <li>Process: <code>ProcessBuilder</code> + redirected streams</li>
   <li>Env: <code>System.getenv</code></li>
-  <li>Path conversion: convert <code>Path.to_String</code> to <code>java.nio.file.Path</code> at each filesystem call</li>
+  <li>Path conversion: convert path bytes to <code>java.nio.file.Path</code> at each filesystem call</li>
   <li>Wall clock: <code>java.time.Instant.now()</code> converted to epoch nanoseconds</li>
   <li>Monotonic clock: <code>System.nanoTime()</code></li>
   <li>Sleep: <code>Thread.sleep</code>/<code>LockSupport.parkNanos</code> from duration nanoseconds</li>
@@ -679,7 +661,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d113c86e-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-747a5eca-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

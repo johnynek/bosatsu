@@ -12,15 +12,16 @@ public dependencies: [`Bosatsu/Collection/Array`](../Collection/Array.html)
 ## Index
 
 - Types: [`Bytes`](#type-bytes)
-- Values: [`concat_all_Bytes`](#value-concat-all-bytes), [`empty_Bytes`](#value-empty-bytes),
-[`ends_with_Bytes`](#value-ends-with-bytes), [`find_Bytes`](#value-find-bytes),
-[`foldl_Bytes`](#value-foldl-bytes), [`from_Array_Int`](#value-from-array-int),
-[`from_List_Int`](#value-from-list-int), [`get_Bytes`](#value-get-bytes),
-[`get_map_Bytes`](#value-get-map-bytes), [`get_or_Bytes`](#value-get-or-bytes),
-[`index_in_range_Bytes`](#value-index-in-range-bytes), [`size_Bytes`](#value-size-bytes),
-[`slice_Bytes`](#value-slice-bytes), [`starts_with_Bytes`](#value-starts-with-bytes),
-[`to_Array_Int`](#value-to-array-int), [`to_List_Int`](#value-to-list-int),
-[`utf8_Char_at`](#value-utf8-char-at), [`utf8_bytes_from_String`](#value-utf8-bytes-from-string),
+- Values: [`cmp_Bytes`](#value-cmp-bytes), [`concat_all_Bytes`](#value-concat-all-bytes),
+[`empty_Bytes`](#value-empty-bytes), [`ends_with_Bytes`](#value-ends-with-bytes),
+[`find_Bytes`](#value-find-bytes), [`foldl_Bytes`](#value-foldl-bytes),
+[`from_Array_Int`](#value-from-array-int), [`from_List_Int`](#value-from-list-int),
+[`get_Bytes`](#value-get-bytes), [`get_map_Bytes`](#value-get-map-bytes),
+[`get_or_Bytes`](#value-get-or-bytes), [`index_in_range_Bytes`](#value-index-in-range-bytes),
+[`size_Bytes`](#value-size-bytes), [`slice_Bytes`](#value-slice-bytes),
+[`starts_with_Bytes`](#value-starts-with-bytes), [`to_Array_Int`](#value-to-array-int),
+[`to_List_Int`](#value-to-list-int), [`utf8_Char_at`](#value-utf8-char-at),
+[`utf8_bytes_from_String`](#value-utf8-bytes-from-string),
 [`utf8_bytes_to_String`](#value-utf8-bytes-to-string)
 
 ## Types
@@ -34,6 +35,18 @@ type Bytes
 ```
 
 ## Values
+
+<a id="value-cmp-bytes"></a>
+
+### `cmp_Bytes`
+
+Compare unsigned bytes lexicographically. A proper prefix sorts first.
+
+references: [`Bytes`](#type-bytes), [`Comparison`](../Predef.html#type-comparison)
+
+```bosatsu
+def cmp_Bytes(left: Bytes, right: Bytes) -> Comparison
+```
 
 <a id="value-concat-all-bytes"></a>
 
