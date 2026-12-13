@@ -1,0 +1,6 @@
+package Demo/Both
+
+from Demo/Left import left
+from Demo/Right import right
+
+checks = Assertion(eq_Int(add(left, right), 2), "left and right")

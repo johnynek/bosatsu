@@ -1,0 +1,7 @@
+package Demo/Ordering
+
+from Bosatsu/Prog import ProgTest, pure
+
+first = ProgTest(_ -> pure(Assertion(True, "a ProgTest")))
+
+second = Assertion(True, "a plain Test after the ProgTest")

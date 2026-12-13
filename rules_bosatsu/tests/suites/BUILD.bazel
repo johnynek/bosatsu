@@ -1,0 +1,157 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages", "bosatsu_test")
+
+# A plain Test that calls a private helper.
+bosatsu_packages(
+    name = "math",
+    srcs = ["Math.bosatsu"],
+)
+
+bosatsu_test(
+    name = "math_test",
+    size = "small",
+    packages = ":math",
+)
+
+# Imports Demo/Math and has no tests of its own.
+bosatsu_packages(
+    name = "use",
+    srcs = ["Use.bosatsu"],
+    deps = [":math"],
+)
+
+# Fails to build: :use has no test entries, and those of :math do not count.
+bosatsu_test(
+    name = "use_test",
+    packages = ":use",
+    tags = ["manual"],
+)
+
+# One test runs every package in its group that has a test entry: a private
+# ProgTest on core's Prog externals and a plain TestSuite. Demo/Words has no
+# test entry and is skipped. This group uses nothing that changed between
+# core_alpha 9 and 10, so it also runs against the published core and runtime.
+bosatsu_packages(
+    name = "prog",
+    srcs = [
+        "Counter.bosatsu",
+        "Parity.bosatsu",
+        "Words.bosatsu",
+    ],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_test(
+    name = "prog_test",
+    size = "small",
+    packages = ":prog",
+)
+
+# A ProgTest on core_alpha 10's file API that finds its data file in the
+# runfiles. It cannot open it: runfiles are symlinks, and open_file does not
+# follow a final symlink.
+bosatsu_packages(
+    name = "files",
+    srcs = ["Greeting.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_test(
+    name = "files_test",
+    size = "small",
+    data = ["greeting.txt"],
+    packages = ":files",
+)
+
+# Builds, but the test fails: its assertion is false.
+bosatsu_packages(
+    name = "failing",
+    srcs = ["Failing.bosatsu"],
+)
+
+bosatsu_test(
+    name = "failing_test",
+    size = "small",
+    packages = ":failing",
+    tags = ["manual"],
+)
+
+# Fails to build: a plain Test follows a ProgTest.
+bosatsu_packages(
+    name = "ordering",
+    srcs = ["Ordering.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_test(
+    name = "ordering_test",
+    packages = ":ordering",
+    tags = ["manual"],
+)
+
+# Two groups supply Demo/Dup to each test root below: the same file in
+# :dup_a and :dup_b, and two files declaring the package in :dup_a and
+# :dup_other. No group compile sees both: Demo/Left and Demo/Right export
+# Ints, so the roots read only their signatures. Only C emission, which reads
+# every implementation, finds the conflict.
+bosatsu_packages(
+    name = "dup_a",
+    srcs = ["Dup.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "dup_b",
+    srcs = ["Dup.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "dup_other",
+    srcs = ["DupOther.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "left",
+    srcs = ["Left.bosatsu"],
+    deps = [":dup_a"],
+)
+
+bosatsu_packages(
+    name = "right_same_file",
+    srcs = ["Right.bosatsu"],
+    deps = [":dup_b"],
+)
+
+bosatsu_packages(
+    name = "right_same_package",
+    srcs = ["Right.bosatsu"],
+    deps = [":dup_other"],
+)
+
+bosatsu_packages(
+    name = "same_file",
+    srcs = ["Both.bosatsu"],
+    deps = [
+        ":left",
+        ":right_same_file",
+    ],
+)
+
+bosatsu_packages(
+    name = "same_package",
+    srcs = ["Both.bosatsu"],
+    deps = [
+        ":left",
+        ":right_same_package",
+    ],
+)
+
+bosatsu_test(
+    name = "same_file_test",
+    packages = ":same_file",
+    tags = ["manual"],
+)
+
+bosatsu_test(
+    name = "same_package_test",
+    packages = ":same_package",
+    tags = ["manual"],
+)

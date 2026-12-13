@@ -1,0 +1,11 @@
+package Demo/Counter
+
+from Bosatsu/Prog import ProgTest, await, get, map, modify, new_var
+
+def bump_twice(start: Int):
+  counter <- new_var(start).await()
+  _ <- modify(counter, n -> add(n, 1)).await()
+  _ <- modify(counter, n -> add(n, 1)).await()
+  get(counter)
+
+checks = ProgTest(_ -> bump_twice(40).map(n -> Assertion(n matches 42, "a private Prog helper counts with a Var")))

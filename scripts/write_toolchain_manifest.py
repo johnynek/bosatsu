@@ -7,6 +7,8 @@ version come from the library bytes, never from a file name or a config.
 The manifest holds no digest of itself. Its SHA-256 is printed on stdout;
 that value is the pin a consumer must check before trusting the manifest.
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json

@@ -214,9 +214,9 @@ private[bosatsu] object LocalRuntimeManifest {
         )
       )
       packages <- readPackages(from)
+      // Empty when every bundle was compiled without a scope map, for example
+      // against the selected toolchain core's interface.
       scopeMaps <- from.field[List[RawScopeMap]]("scope_maps")
-      _ <- Either.cond(scopeMaps.nonEmpty, (),
-        ("expected at least one bundle scope map", from.j, from.path.key("scope_maps")))
       dependencyContext <- from.field[String]("dependency_context")(using BuildManifest.nonEmpty)
       toolchainManifest <- from.field[String]("toolchain_manifest")(using BuildManifest.nonEmpty)
       externals <- from.field[List[RawExternal]]("externals")

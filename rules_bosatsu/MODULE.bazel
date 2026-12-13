@@ -22,3 +22,8 @@ use_repo(
     "remotejdk17_macos",
     "remotejdk17_macos_aarch64",
 )
+
+# bosatsu_test links with @bosatsu_toolchains//:runtime. The root module's
+# tag selects the toolchain; this module declares none.
+bosatsu = use_extension("//:extensions.bzl", "bosatsu")
+use_repo(bosatsu, "bosatsu_toolchains")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify rules_bosatsu (stages 1, 2a, 2b and 3) with real Bazel.
+"""Qualify rules_bosatsu (stages 1, 2a, 2b, 3 and 4) with real Bazel.
 
 Each case writes a throwaway workspace that depends on ./rules_bosatsu through
 local_path_override and builds fixtures from rules_bosatsu/tests. Every
@@ -50,7 +50,27 @@ every other build uses a fresh output base and --repository_disable_download.
    catalog does not pin, and a missing or unsupplied archive are rejected,
    while a Predef-only group still builds without the archive and recompiles
    under a different jar.
-8. Invalid toolchain tags fail with specific messages.
+8. bosatsu_test. Against the catalog core and runtime, under a local
+   manifest that substitutes the candidate jar, a plain Test and a group
+   that uses only what core_alpha 9 and 10 share pass. Then the candidate
+   jar publishes core_alpha from test_workspace, and with that core and an
+   archive of c_runtime, as a release of this checkout would pin them:
+   targeted and wildcard runs pass a private plain Test, a group whose
+   packages hold a private ProgTest calling core's Prog externals, a plain
+   TestSuite and no test at all, and a ProgTest that stats its data file in
+   the runfiles and writes and reads a temporary file through
+   Bosatsu/IO/File. A false assertion fails its test
+   with its message. A testless group, a plain Test after a ProgTest, and a
+   package that two groups supply (the same file twice, or two files) fail
+   C emission, naming the labels.
+   Worker and sandboxed emission give the same C. A private assertion edit
+   recompiles only its group, and a data edit reruns only the test. On 5-
+   and 10-group chains emission reads exactly one implementation per group,
+   and building the groups runs only compiles. A jar-only toolchain cannot
+   build a test. A workspace at another path takes every Bosatsu and C
+   action from the disk cache, and a build under another output directory
+   name gives the same Bosatsu outputs, which record no paths.
+9. Invalid toolchain tags fail with specific messages.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar and embed no runtime archive digest, as a plain `sbt cli/assembly`
@@ -80,6 +100,7 @@ PACKAGES = RULES / "tests" / "packages"
 PACKAGES_LAYOUT = {name: PACKAGES / name for name in ("app", "prog", "strict")}
 CACHE_LAYOUT = {"cache": PACKAGES / "cache"}
 NATIVE_LAYOUT = {"app": FIXTURE, "native": RULES / "tests" / "native"}
+SUITES_LAYOUT = {"suites": RULES / "tests" / "suites"}
 CATALOG = RULES / "private" / "catalog.bzl"
 BAZEL_VERSION = (REPO / ".bazelversion").read_text().strip()
 
@@ -91,6 +112,9 @@ INSPECT = "BosatsuInspectLibrary"
 CORE = "core.bosatsu_lib"
 C_RUNTIME = "bosatsu-c-runtime.tar.gz"
 CPP_COMPILE = "CppCompile"
+EMIT = "BosatsuEmitC"
+# The shorter of the two chains whose emission inputs are compared.
+CHAIN = 5
 
 MODULE_TEMPLATE = """\
 module(name = "rules_bosatsu_fixture")
@@ -897,6 +921,293 @@ def native_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: str
     print("ok: missing, swapped, disagreeing, unpinned and unsupplied runtime archives are rejected; "
           "Predef-only groups never fetch the runtime; another jar recompiles them")
 
+def write_chain(ws: Workspace, length: int) -> None:
+    """Writes //chain: groups c0 to c{length-1}, each importing the one before, and a test of the last."""
+    package = ws.root / "chain"
+    if package.exists():
+        shutil.rmtree(package)
+    package.mkdir()
+    build = ['load("@rules_bosatsu//:defs.bzl", "bosatsu_packages", "bosatsu_test")\n']
+    for i in range(length):
+        last = i == length - 1
+        source = f"package Chain/C{i}\n\n"
+        if i:
+            source += f"from Chain/C{i - 1} import v{i - 1}\n\n"
+        source += f"export v{i}\n\nv{i} = {f'add(v{i - 1}, 1)' if i else '0'}\n"
+        if last:
+            source += f'\nchecks = Assertion(eq_Int(v{i}, {i}), "the chain has {length} links")\n'
+        (package / f"C{i}.bosatsu").write_text(source)
+        deps = f'    deps = [":c{i - 1}"],\n' if i else ""
+        build.append(f'\nbosatsu_packages(\n    name = "c{i}",\n    srcs = ["C{i}.bosatsu"],\n{deps})\n')
+    build.append(f'\nbosatsu_test(\n    name = "chain_test",\n    size = "small",\n    packages = ":c{length - 1}",\n)\n')
+    (package / "BUILD.bazel").write_text("".join(build))
+
+
+# What the relocation cases compare: compile, core projection and C emission
+# outputs, by path under bazel-bin.
+CORE_OUTPUTS = "external/rules_bosatsu++bosatsu+bosatsu_core/"
+RELOCATED_OUTPUTS = (
+    "suites/math.bosatsu_package", "suites/math.bosatsig", "suites/prog.bosatsu_package", "suites/prog.bosatsig",
+    "suites/math_test.c", "suites/prog_test.c", CORE_OUTPUTS + "core.bosatsig", CORE_OUTPUTS + "core.exposures.json",
+)
+
+
+def relocation_cases(bazel: Bazel, tags: str) -> None:
+    """Checks that no action depends on where the workspace or its outputs live.
+
+    Remote caches and executors share action results between machines, so an
+    action's key and its outputs must not hold an absolute path, and outputs
+    should not hold the configuration's output directory either.
+    """
+    disk_cache = bazel.work / "relocation-disk-cache"
+    if disk_cache.exists():
+        remove_tree(disk_cache)
+    targets = ("//suites:math_test", "//suites:prog_test")
+    built = {}
+    for name in ("relocation-a", "relocation-b"):
+        ws = bazel.workspace(name, tags, layout=SUITES_LAYOUT, c_toolchain=True)
+        log = ws.root.parent / "execution.json"
+        # A cache hit leaves intermediate outputs in the cache unless asked for.
+        ws.build(*targets, f"--disk_cache={disk_cache}", "--remote_download_outputs=all",
+                 f"--execution_log_json_file={log}")
+        spawns = json_objects(log.read_text())
+        built[name] = {path: (ws.root / "bazel-bin" / path).read_bytes()
+                       for path in RELOCATED_OUTPUTS + ("suites/math_test", "suites/prog_test")}
+    # The second workspace has another execution root, output base and
+    # sandbox, so any absolute path in a command line, environment or
+    # generated input file would miss the cache.
+    mnemonics = {s.get("mnemonic") for s in spawns}
+    missed = sorted({(s.get("mnemonic", ""), s.get("targetLabel", "")) for s in spawns if not s.get("cacheHit")})
+    check({COMPILE, INSPECT, EMIT, CPP_COMPILE, "CppLink"} <= mnemonics,
+          f"the relocated build ran only {sorted(m for m in mnemonics if m)}")
+    check(not missed, f"a workspace at another path missed the disk cache for {missed}")
+    check(built["relocation-a"] == built["relocation-b"], "a workspace at another path built different bytes")
+
+    # Another output directory name changes every exec path the actions read,
+    # but the outputs must not record them. Only the C is built.
+    log = ws.root.parent / "execution-suffix.json"
+    ws.build(*targets, "--output_groups=bosatsu_c", "--platform_suffix=relocated",
+             f"--execution_log_json_file={log}")
+    ran = {s.get("mnemonic") for s in json_objects(log.read_text()) if not s.get("cacheHit")}
+    check({COMPILE, INSPECT, EMIT} <= ran, f"the relocated configuration ran only {sorted(m for m in ran if m)}")
+    moved = list((ws.root / "bazel-out").glob("*-relocated/bin"))
+    check(len(moved) == 1, f"expected one *-relocated output directory, found {moved}")
+    forbidden = [b"bazel-out", str(bazel.work).encode(), str(bazel.work.resolve()).encode()]
+    for path in RELOCATED_OUTPUTS:
+        data = (moved[0] / path).read_bytes()
+        check(data == built["relocation-a"][path], f"{path} depends on the output directory's name")
+        found = [text.decode() for text in forbidden if text in data]
+        check(not found, f"{path} records {found}")
+    print("ok: a relocated workspace takes every Bosatsu and C action from the disk cache; another output "
+          "directory gives the same Bosatsu outputs, which record no paths")
+
+
+UNRELEASED_URI_BASE = "https://example.invalid/unreleased/"
+
+
+def checkout_files(*paths: str) -> list[str]:
+    """Tracked and new files under paths, but not ignored ones such as build outputs."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths],
+        cwd=REPO, capture_output=True, text=True, check=True,
+    ).stdout.split("\0")
+    return sorted({name for name in listed if name and (REPO / name).is_file()})
+
+
+def checkout_toolchain(bazel: Bazel, candidate: Path) -> str:
+    """Builds the toolchain a release of this checkout would publish.
+
+    As the release workflow does, the candidate jar publishes core_alpha from
+    test_workspace, c_runtime is archived as it is, and
+    scripts/write_toolchain_manifest.py pins the three. Returns the tag that
+    selects them as local files. Publishing fetches the previous core_alpha
+    to check its version, and runs on a copy because it advances the
+    library's version in its config.
+    """
+    out = bazel.work / "checkout-toolchain"
+    if out.exists():
+        remove_tree(out)
+    (out / "lib").mkdir(parents=True)
+    runtime = out / "bosatsu-c-runtime-checkout.tar.gz"
+    with tarfile.open(runtime, "w:gz") as archive:
+        for name in checkout_files("c_runtime"):
+            archive.add(REPO / name, arcname=name, recursive=False)
+    copy = out / "repo"
+    for name in checkout_files("bosatsu_libs.json", "test_workspace"):
+        (copy / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO / name, copy / name)
+    git_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
+                             check=True).stdout.strip()
+    env = dict(os.environ, REPO_ROOT=str(copy), OUTDIR=str(out / "lib"), BOSATSU_JAR=str(candidate),
+               URI_BASE=UNRELEASED_URI_BASE, GIT_SHA=git_sha)
+    published = subprocess.run(["bash", str(REPO / "scripts" / "publish_bosatsu_libs.sh")],
+                               cwd=copy, env=env, capture_output=True, text=True)
+    check(published.returncode == 0,
+          f"the candidate jar could not publish core_alpha:\n{published.stdout}{published.stderr}")
+    cores = sorted((out / "lib").glob("core_alpha-*.bosatsu_lib"))
+    check(len(cores) == 1, f"expected one core_alpha library, found {cores}")
+    manifest = out / MANIFEST
+    written = subprocess.run([
+        sys.executable, str(REPO / "scripts" / "write_toolchain_manifest.py"),
+        "--compiler-jar", str(candidate), "--core-library", str(cores[0]), "--runtime-archive", str(runtime),
+        "--core-source", str(REPO / "test_workspace" / "Prog.bosatsu"),
+        "--uri-base", UNRELEASED_URI_BASE, "--out", str(manifest),
+    ], capture_output=True, text=True)
+    check(written.returncode == 0, f"could not write the checkout manifest:\n{written.stdout}{written.stderr}")
+    print(f"ok: built the checkout's toolchain: {cores[0].name} and its C runtime archive")
+    return tag(release_manifest_path=str(manifest), manifest_sha256=sha256(manifest),
+               compiler_jar_path=str(candidate), core_library_path=str(cores[0]),
+               c_runtime_archive_path=str(runtime))
+
+
+def published_test_cases(bazel: Bazel, release: dict, version: str, candidate: Path, candidate_sha256: str) -> None:
+    """Runs tests against the catalog release's core and C runtime.
+
+    bosatsu_test needs a compiler newer than the catalog's, so the candidate
+    jar stands in for it; it embeds no runtime digest and accepts the
+    catalog's archive. The tests use only what core_alpha 9 and 10 share.
+    The core and runtime are the copies earlier cases staged, so this runs
+    offline.
+    """
+    manifest = write_manifest(bazel.work / "published-test-inputs" / MANIFEST, dict(
+        release["manifest_json"],
+        compiler=dict(release["manifest_json"]["compiler"], sha256=candidate_sha256),
+    ))
+    tags = tag(release_manifest_path=str(manifest), manifest_sha256=sha256(manifest),
+               compiler_jar_path=str(candidate),
+               core_library_path=str(release["manifest"].parent / CORE),
+               c_runtime_archive_path=str(release["manifest"].parent / C_RUNTIME))
+    ws = bazel.workspace("published-tests", tags, layout=SUITES_LAYOUT, c_toolchain=True)
+    output = ws.test("//suites:math_test", "//suites:prog_test")
+    for target in ("//suites:math_test", "//suites:prog_test"):
+        check(re.search(rf"^{re.escape(target)}\s.*PASSED", output, re.M), f"{target} did not pass:\n{output}")
+    prog_log = (ws.root / "bazel-testlogs" / "suites" / "prog_test" / "test.log").read_text()
+    check(all(text in prog_log for text in ("Demo/Counter", "Demo/Parity", "3 tests, ")) and "failure" not in prog_log,
+          f"unexpected //suites:prog_test log:\n{prog_log}")
+    print(f"ok: bosatsu_test runs Test and ProgTest suites against the published {version} core and "
+          "C runtime")
+
+
+def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) -> None:
+    # The checkout's own compiler, core and C runtime, so tests follow
+    # changes that the published core and runtime do not have yet.
+    ws = bazel.workspace("tests", tags, layout=SUITES_LAYOUT, c_toolchain=True)
+
+    passing = ("//suites:math_test", "//suites:prog_test", "//suites:files_test")
+    output = ws.test(f"--strategy={EMIT}=worker", "//suites:math_test")
+    check("//suites:math_test" in output and "PASSED" in output, f"//suites:math_test did not pass:\n{output}")
+    output = ws.test("//suites/...")
+    for target in passing:
+        check(re.search(rf"^{re.escape(target)}\s.*PASSED", output, re.M), f"{target} did not pass:\n{output}")
+    check(not re.search(r"(failing|ordering|use|same_\w+)_test", output), f"`bazel test //suites/...` ran a manual test:\n{output}")
+    logs = ws.root / "bazel-testlogs" / "suites"
+    math_log = (logs / "math_test" / "test.log").read_text()
+    check("Demo/Math" in math_log and "1 test, " in math_log, f"unexpected //suites:math_test log:\n{math_log}")
+    # The runner prints each package it runs; Demo/Words has no tests.
+    prog_log = (logs / "prog_test" / "test.log").read_text()
+    check(all(text in prog_log for text in ("Demo/Counter", "Demo/Parity", "3 tests, "))
+          and "Demo/Words" not in prog_log and "failure" not in prog_log,
+          f"unexpected //suites:prog_test log:\n{prog_log}")
+    files_log = (logs / "files_test" / "test.log").read_text()
+    check("Demo/Greeting" in files_log and "2 tests, " in files_log and "failure" not in files_log,
+          f"unexpected //suites:files_test log:\n{files_log}")
+    runfiles = (ws.root / "bazel-bin" / "suites" / "files_test.runfiles_manifest").read_text()
+    check("_main/suites/greeting.txt " in runfiles, f"greeting.txt is not in the runfiles:\n{runfiles}")
+    print("ok: targeted and wildcard bazel test run private Test and ProgTest suites, in every package of a "
+          "group that has one, including core's Prog and file externals, with data in the runfiles")
+
+    ws.run("test", "--test_output=errors", "//suites:failing_test", ok=False)
+    failing_log = (logs / "failing_test" / "test.log").read_text()
+    check("failure: private_answer(41) is 43" in failing_log and "1 failed" in failing_log,
+          f"unexpected //suites:failing_test log:\n{failing_log}")
+    ws.build("//suites:use", "//suites:same_file", "//suites:same_package")
+    for target, expect in [
+        ("//suites:use_test", ("no tests found in ", "(//suites:use)")),
+        ("//suites:ordering_test", ("Demo/Ordering: found top-level Test value(s) after ProgTest first: second",)),
+        ("//suites:same_file_test",
+         ("duplicate implementation of Demo/Dup in ", "(//suites:dup_a)", "(//suites:dup_b)")),
+        ("//suites:same_package_test",
+         ("duplicate implementation of Demo/Dup in ", "(//suites:dup_a)", "(//suites:dup_other)")),
+    ]:
+        ws.build(target, ok=False, expect=expect)
+    print("ok: a failing assertion fails its test; a testless group, a plain Test after a ProgTest and a package "
+          "two groups supply fail C emission, naming the groups")
+
+    # A worker and a sandboxed action emit the same C. Only the C is built.
+    emitted = {}
+    for strategy in ("worker", "sandboxed"):
+        other = bazel.workspace(f"tests-emit-{strategy}", tags, layout=SUITES_LAYOUT, c_toolchain=True)
+        log = other.root.parent / "execution.json"
+        other.build("--output_groups=bosatsu_c", f"--strategy={EMIT}={strategy}", *passing,
+                    f"--execution_log_json_file={log}")
+        runners = [s.get("runner", "") for s in json_objects(log.read_text()) if s.get("mnemonic") == EMIT]
+        check(len(runners) == len(passing) and all(("worker" in r) == (strategy == "worker") for r in runners),
+              f"{strategy} emission ran with runners {runners}")
+        emitted[strategy] = {t: (other.root / "bazel-bin" / "suites" / (t.split(":")[1] + ".c")).read_bytes()
+                             for t in passing}
+    check(emitted["worker"] == emitted["sandboxed"], "worker and sandboxed emission produced different C")
+    print("ok: worker and sandboxed C emission produce the same bytes")
+
+    # A private assertion edit recompiles its own group and re-emits the
+    # test, but the signature is unchanged, so no dependent group compiles.
+    math = ws.root / "suites" / "Math.bosatsu"
+    signature = (ws.root / "bazel-bin" / "suites" / "math.bosatsig").read_bytes()
+    original = math.read_text()
+    math.write_text(original.replace("eq_Int(twice(3), 6)", "eq_Int(twice(4), 8)"))
+    log = ws.root.parent / "execution-assertion.json"
+    ws.test("//suites:math_test", "//suites:use", f"--execution_log_json_file={log}")
+    spawns = json_objects(log.read_text())
+    compiled = sorted(s["targetLabel"] for s in spawns if s.get("mnemonic") == COMPILE)
+    emitted_for = sorted(s["targetLabel"] for s in spawns if s.get("mnemonic") == EMIT)
+    check(compiled == ["//suites:math"] and emitted_for == ["//suites:math_test"],
+          f"a private assertion edit compiled {compiled} and emitted C for {emitted_for}")
+    check((ws.root / "bazel-bin" / "suites" / "math.bosatsig").read_bytes() == signature,
+          "a private assertion edit changed math.bosatsig")
+    math.write_text(original)
+
+    # A data edit reruns the test that reads it and nothing else.
+    greeting = ws.root / "suites" / "greeting.txt"
+    greeting.write_text("hello again from the runfiles\n")
+    log = ws.root.parent / "execution-data.json"
+    ws.test("//suites:files_test", f"--execution_log_json_file={log}")
+    # Bazel writes test.xml with a second TestRunner spawn when the test
+    # itself does not.
+    spawns = json_objects(log.read_text())
+    ran = sorted({(s.get("mnemonic", ""), s.get("targetLabel", "")) for s in spawns})
+    runs = [s for s in spawns if "suites/files_test" in s.get("commandArgs", [])]
+    check(ran == [("TestRunner", "//suites:files_test")] and len(runs) == 1,
+          f"a data-only edit ran {ran}, running the test {len(runs)} times")
+    print("ok: a private assertion edit recompiles only its group; a data edit reruns only the test")
+
+    # Emission reads one implementation per group and no signatures, so its
+    # inputs grow by exactly the added groups. Building groups emits nothing.
+    counts = {}
+    for length in (CHAIN, 2 * CHAIN):
+        write_chain(ws, length)
+        inputs = ws.action_inputs("//chain:chain_test", EMIT)
+        bundles = [path for path in inputs if path.endswith(".bosatsu_package")]
+        check(len(bundles) == length, f"the {length}-group test reads {len(bundles)} implementations: {bundles}")
+        check(not [path for path in inputs if path.endswith(".bosatsig")], f"emission read signatures: {inputs}")
+        counts[length] = len(inputs)
+        log = ws.root.parent / f"execution-chain-{length}.json"
+        ws.build(f"//chain:c{length - 1}", f"--execution_log_json_file={log}")
+        mnemonics = {s.get("mnemonic") for s in json_objects(log.read_text())}
+        check(mnemonics == {COMPILE}, f"building the {length}-group chain ran {sorted(mnemonics)}")
+        ws.test("//chain:chain_test")
+    check(counts[2 * CHAIN] - counts[CHAIN] == CHAIN,
+          f"emission inputs grew from {counts[CHAIN]} to {counts[2 * CHAIN]} for {CHAIN} more groups")
+    print(f"ok: C emission inputs grow linearly ({counts[CHAIN]} for {CHAIN} groups, {counts[2 * CHAIN]} for "
+          f"{2 * CHAIN}); group builds run only compiles")
+
+    relocation_cases(bazel, tags)
+
+    # bosatsu_test links with the runtime, which a jar-only toolchain lacks.
+    ws.set_tags(tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256))
+    ws.build("//suites:math_test", ok=False, expect=("@bosatsu_toolchains//:runtime needs a release manifest",))
+    ws.build("//suites:math")
+    print("ok: a jar-only toolchain compiles groups but cannot build a bosatsu_test")
+
+
 def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
     hex_a = "a" * 64
     ws = bazel.workspace("tags", tag(version="0.0.0-unknown"))
@@ -976,6 +1287,10 @@ def main() -> None:
         cache_cases(bazel, candidate, candidate_sha256)
         bazel.shutdown()
         native_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
+        bazel.shutdown()
+        published_test_cases(bazel, release, args.version, candidate, candidate_sha256)
+        bazel.shutdown()
+        test_cases(bazel, checkout_toolchain(bazel, candidate), candidate, candidate_sha256)
         bazel.shutdown()
         tag_cases(bazel, args.version, manifest_sha256)
     except Failure as failure:
