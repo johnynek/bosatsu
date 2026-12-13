@@ -1,0 +1,5 @@
+package Demo/Plain
+
+export answer
+
+answer = add(40, 2)

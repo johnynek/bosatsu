@@ -1,0 +1,7 @@
+package Strict/Leaf
+
+export Leaf(), leaf
+
+struct Leaf(n: Int)
+
+leaf = Leaf(1)

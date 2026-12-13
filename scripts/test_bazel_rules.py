@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Qualify the rules_bosatsu compiler toolchain (stage 1) with real Bazel.
+"""Qualify rules_bosatsu (stages 1 and 2a) with real Bazel.
 
 Each case writes a throwaway workspace that depends on ./rules_bosatsu through
-local_path_override and builds the fixture in rules_bosatsu/tests. Every
+local_path_override and builds fixtures from rules_bosatsu/tests. Every
 command runs as `bazel --ignore_all_rc_files`, so no user or CI bazelrc can
 change the result. All cases share one repository cache. Only the first build
-downloads anything (Bazel modules, the pinned JDK and the catalog release);
-every later build uses a fresh output base and --repository_disable_download.
+downloads the Bazel modules, the pinned JDK and the catalog release, and only
+the first core build downloads core; every other build uses a fresh output
+base and --repository_disable_download.
 
 1. Catalog: `version = "0.0.71"` fetches the pinned manifest and the jar it
    names and compiles a Predef-only group. The core library and C runtime the
@@ -26,7 +27,13 @@ every later build uses a fresh output base and --repository_disable_download.
    hit the disk cache the catalog build filled. A tampered manifest (with and
    without `version`), manifests the compiler's `tool verify-toolchain`
    rejects and a jar from another build are rejected.
-5. Invalid toolchain tags fail with specific messages.
+5. bosatsu_packages: with the jar alone, groups compile from signatures, the
+   same in a worker and in sandboxed actions, and the 0e strict-interface
+   matrix passes and fails as specified. With a release manifest a
+   Bosatsu/Prog group compiles against core's projected interface without
+   fetching the runtime; an unused core edge, a substituted core and a core
+   the toolchain cannot supply are rejected.
+6. Invalid toolchain tags fail with specific messages.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar (a local `sbt cli/assembly` does, because the release embeds its
@@ -49,6 +56,8 @@ import tempfile
 REPO = Path(__file__).resolve().parent.parent
 RULES = REPO / "rules_bosatsu"
 FIXTURE = RULES / "tests" / "compiler_toolchain"
+PACKAGES = RULES / "tests" / "packages"
+PACKAGES_LAYOUT = {name: PACKAGES / name for name in ("app", "prog", "strict")}
 CATALOG = RULES / "private" / "catalog.bzl"
 BAZEL_VERSION = (REPO / ".bazelversion").read_text().strip()
 
@@ -56,6 +65,8 @@ MANIFEST = "bosatsu-toolchain.json"
 JAR = "bosatsu.jar"
 OUTPUTS = ("hello.bosatsu_package", "hello.bosatsig")
 COMPILE = "BosatsuCompile"
+INSPECT = "BosatsuInspectLibrary"
+CORE = "core.bosatsu_lib"
 
 MODULE_TEMPLATE = """\
 module(name = "rules_bosatsu_fixture")
@@ -93,7 +104,7 @@ def tag(**attrs: str) -> str:
 
 
 def catalog_pins() -> dict[str, str]:
-    pins = dict(re.findall(r'_release\("([^"]+)", "([0-9a-f]{64})"\)', CATALOG.read_text()))
+    pins = dict(re.findall(r'_release\(\s*"([^"]+)",\s*"([0-9a-f]{64})"', CATALOG.read_text()))
     check(bool(pins), f"no releases found in {CATALOG}")
     return pins
 
@@ -121,14 +132,15 @@ class Bazel:
         self.output_bases: dict[Path, Path] = {}
         self.online = True
 
-    def workspace(self, name: str, tags: str, staged: dict[str, Path] | None = None) -> "Workspace":
+    def workspace(self, name: str, tags: str, staged: dict[str, Path] | None = None,
+                  layout: dict[str, Path] | None = None) -> "Workspace":
+        """Writes a workspace whose packages copy the fixture directories in `layout`."""
         root = self.work / name
         if root.exists():
             shutil.rmtree(root)
         ws = root / "ws"
-        (ws / "app").mkdir(parents=True)
-        for source in FIXTURE.iterdir():
-            shutil.copy2(source, ws / "app" / source.name)
+        for package, fixture in (layout or {"app": FIXTURE}).items():
+            shutil.copytree(fixture, ws / package)
         (ws / ".bazelversion").write_text(BAZEL_VERSION + "\n")
         workspace = Workspace(self, ws, root / "output-base")
         workspace.set_tags(tags)
@@ -213,6 +225,48 @@ class Workspace:
     def compile_spawns(self, log: Path) -> list[dict]:
         return [s for s in json_objects(log.read_text()) if s.get("mnemonic") == COMPILE]
 
+    def group_outputs(self, targets: list[str]) -> dict[str, bytes]:
+        """The implementation and signature bytes of each //package:name group."""
+        outputs = {}
+        for target in targets:
+            package, name = target[2:].split(":")
+            for suffix in (".bosatsu_package", ".bosatsig"):
+                path = self.root / "bazel-bin" / package / (name + suffix)
+                outputs[f"{package}/{name}{suffix}"] = path.read_bytes()
+        return outputs
+
+    def action_inputs(self, query: str, mnemonic: str) -> list[str]:
+        """The exec paths of the inputs of the one action that the aquery expression selects."""
+        self.run("aquery", f'mnemonic("{mnemonic}", {query})', "--output=jsonproto")
+        data = json.loads(self.stdout)
+        actions = data.get("actions", [])
+        check(len(actions) == 1, f"expected one {mnemonic} action for {query}, found {len(actions)}")
+        fragments = {f["id"]: f for f in data.get("pathFragments", [])}
+        artifacts = {a["id"]: a["pathFragmentId"] for a in data.get("artifacts", [])}
+        depsets = {d["id"]: d for d in data.get("depSetOfFiles", [])}
+
+        def path(fragment: int) -> str:
+            parts = []
+            while fragment:
+                parts.append(fragments[fragment]["label"])
+                fragment = fragments[fragment].get("parentId", 0)
+            return "/".join(reversed(parts))
+
+        found, pending, seen = set(), list(actions[0].get("inputDepSetIds", [])), set()
+        while pending:
+            depset_id = pending.pop()
+            if depset_id in seen:
+                continue
+            seen.add(depset_id)
+            found.update(depsets[depset_id].get("directArtifactIds", []))
+            pending.extend(depsets[depset_id].get("transitiveDepSetIds", []))
+        return sorted(path(artifacts[artifact]) for artifact in found)
+
+    def rules_bosatsu_repositories(self) -> list[str]:
+        """The repositories the bosatsu extension created in this output base."""
+        return sorted(path.name.rsplit("+", 1)[1]
+                      for path in self.output_base.glob("external/rules_bosatsu++bosatsu+*") if path.is_dir())
+
 
 def remove_tree(path: Path) -> None:
     """Deletes a tree that includes Bazel output bases, which hold read-only directories."""
@@ -242,8 +296,7 @@ def catalog_cases(bazel: Bazel, version: str, manifest_sha256: str) -> dict:
     for component in ("core", "c_runtime"):
         digest = manifest[component]["sha256"]
         check(not in_repository_cache(bazel, digest), f"the {component} artifact was downloaded for a compiler-only build")
-    created = sorted(path.name.rsplit("+", 1)[1] for path in ws.output_base.glob("external/rules_bosatsu++bosatsu+*")
-                     if path.is_dir())
+    created = ws.rules_bosatsu_repositories()
     check(created == ["bosatsu_compiler", "bosatsu_toolchain_manifest", "bosatsu_toolchains"],
           f"a compiler-only build created the rules_bosatsu repositories {created}")
     # local_config_cc is the autoconfigured C toolchain; its *_toolchains
@@ -440,6 +493,108 @@ def local_manifest_cases(bazel: Bazel, release: dict, version: str, manifest_sha
     print("ok: tampered or invalid manifests and jars from other builds are rejected")
 
 
+# Non-manual groups in the packages fixture; //app:all and //strict:all build exactly these.
+GOOD_GROUPS = [
+    "//app:api", "//app:consumer", "//app:ext", "//app:types",
+    "//strict:leaf", "//strict:private", "//strict:use_sibling", "//strict:use_x", "//strict:wide", "//strict:y",
+]
+
+# Manual groups that must fail, with text their diagnostic must contain. The
+# matrix is step 0e's, run through bosatsu_packages and its label map.
+FAILING_GROUPS = [
+    ("//app:consumer_missing_types", ("missing interface: Demo/Consumer -> Demo/Api -> Demo/Types",)),
+    ("//strict:use_sibling_extra_y", ("unused direct interfaces: ", "strict/y.bosatsig (//strict:y)")),
+    ("//strict:use_x_missing_y", ("missing interface: Strict/UseX -> Strict/X -> Strict/Y [",)),
+    ("//strict:use_x_missing_leaf", ("missing interface: Strict/UseX -> Strict/X -> Strict/Y -> Strict/Leaf",)),
+    ("//strict:use_x_private", ("unused direct interfaces: ", "strict/private.bosatsig (//strict:private)")),
+]
+
+
+def packages_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: str,
+                   candidate: Path, candidate_sha256: str) -> None:
+    jar_only = tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256)
+    results = {}
+    for strategy in ("worker", "sandboxed"):
+        ws = bazel.workspace(f"packages-{strategy}", jar_only, layout=PACKAGES_LAYOUT)
+        log = ws.root.parent / "execution.json"
+        ws.build("//app:all", "//strict:all", f"--strategy={COMPILE}={strategy}", f"--execution_log_json_file={log}")
+        runners = [spawn.get("runner", "") for spawn in ws.compile_spawns(log)]
+        check(len(runners) == len(GOOD_GROUPS), f"expected {len(GOOD_GROUPS)} compiles, found {runners}")
+        check(all(("worker" in runner) == (strategy == "worker") for runner in runners),
+              f"{strategy} builds ran with runners {runners}")
+        results[strategy] = ws.group_outputs(GOOD_GROUPS)
+    check(results["worker"] == results["sandboxed"], "worker and sandboxed group compiles produced different bytes")
+    check(all(results["worker"].values()), "a group produced an empty output")
+
+    # The last workspace selected the jar alone: nothing beyond the compiler
+    # was resolved, and dependent compiles read signatures only.
+    check(ws.rules_bosatsu_repositories() == ["bosatsu_compiler", "bosatsu_toolchains"],
+          f"a jar-only build created {ws.rules_bosatsu_repositories()}")
+    check(not list(ws.output_base.glob("external/*+local_config_cc")), "a packages build configured a C toolchain")
+    inputs = ws.action_inputs("//app:consumer", COMPILE)
+    check(not [path for path in inputs if path.endswith(".bosatsu_package")],
+          f"//app:consumer read an implementation bundle: {inputs}")
+    for wanted in ("app/Consumer.bosatsu", "app/api.bosatsig", "app/types.bosatsig"):
+        check(any(path.endswith(wanted) for path in inputs), f"//app:consumer does not read {wanted}: {inputs}")
+    for target, expect in FAILING_GROUPS:
+        ws.build(target, ok=False, expect=expect)
+    ws.build("//prog:main", ok=False, expect=("@bosatsu_toolchains//:core needs a release manifest",))
+    print("ok: bosatsu_packages builds groups from signatures alone and enforces the 0e strict-interface matrix")
+
+    # The catalog toolchain supplies core. This is the only build that may
+    # download it; the runtime archive must stay unfetched.
+    bazel.online = True
+    ws = bazel.workspace("packages-catalog", tag(version=version), layout=PACKAGES_LAYOUT)
+    ws.build("//prog:main")
+    bazel.online = False
+    core = release["manifest_json"]["core"]
+    runtime = release["manifest_json"]["c_runtime"]
+    check(in_repository_cache(bazel, core["sha256"]), "the core library did not come through the downloader")
+    check(not in_repository_cache(bazel, runtime["sha256"]), "a packages build downloaded the C runtime")
+    inputs = ws.action_inputs("//prog:main", COMPILE)
+    check(any(path.endswith("bosatsu_core/core.bosatsig") for path in inputs),
+          f"//prog:main does not read the core interface: {inputs}")
+    check(not [path for path in inputs if path.endswith(".bosatsu_lib")], f"//prog:main read the core artifact: {inputs}")
+    inspect = ws.action_inputs("deps(//prog:main)", INSPECT)
+    check(any(path.endswith("bosatsu_core/" + CORE) for path in inspect), f"core projection inputs: {inspect}")
+    ws.build("//prog:plain_unused_core", ok=False,
+             expect=("unused direct interfaces: ", "core.bosatsig (@bosatsu_toolchains//:core)"))
+    expected = ws.group_outputs(["//prog:main"])
+    staged_core = release["manifest"].parent / CORE
+    shutil.copy2(ws.external_file("bosatsu_core", CORE), staged_core)
+    check(sha256(staged_core) == core["sha256"], "the materialized core does not match the manifest")
+    print("ok: the catalog core compiles a Bosatsu/Prog group from its interface alone; an unused core edge fails")
+
+    staged = {"release_manifest_path": str(release["manifest"]), "manifest_sha256": manifest_sha256,
+              "compiler_jar_path": str(release["jar"])}
+    # The catalog build ran its actions as workers; the first staged build
+    # runs them sandboxed, so the comparison also covers both strategies.
+    for name, tags, flags in [
+        ("core-path", tag(version=version, core_library_path=str(staged_core)),
+         [f"--strategy={COMPILE}=sandboxed", f"--strategy={INSPECT}=sandboxed"]),
+        ("core-local-manifest", tag(core_library_path=str(staged_core), **staged), []),
+    ]:
+        ws = bazel.workspace(name, tags, layout=PACKAGES_LAYOUT)
+        ws.build("//prog:main", *flags)
+        check(ws.group_outputs(["//prog:main"]) == expected, f"{name} compiled //prog:main to different bytes")
+
+    tampered = bazel.work / "tampered-core" / CORE
+    tampered.parent.mkdir(exist_ok=True)
+    tampered.write_bytes(staged_core.read_bytes() + b"\0")
+    ws = bazel.workspace("core-tampered", tag(version=version, core_library_path=str(tampered)),
+                         layout=PACKAGES_LAYOUT)
+    ws.build("//prog:main", ok=False, expect=(
+        f"core library SHA-256 mismatch for {tampered}: expected {core['sha256']}, found {sha256(tampered)}",
+    ))
+    ws = bazel.workspace("core-unsupplied", tag(**staged), layout=PACKAGES_LAYOUT)
+    ws.build("//app:consumer")
+    ws.build("//prog:main", ok=False, expect=(
+        f"the release manifest selects core {core['library_name']} {core['version']}, "
+        "but neither core_library nor core_library_path supplies it",
+    ))
+    print("ok: staged copies of core give the catalog's bytes; a substituted core or a missing one is rejected")
+
+
 def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
     hex_a = "a" * 64
     ws = bazel.workspace("tags", tag(version="0.0.0-unknown"))
@@ -462,6 +617,10 @@ def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
          "a local release manifest needs manifest_sha256"),
         (tag(release_manifest_path="/abs/" + MANIFEST, manifest_sha256=hex_a),
          "a local release manifest needs compiler_jar or compiler_jar_path"),
+        (tag(compiler_jar_path="/abs/bosatsu.jar", compiler_sha256=hex_a, core_library_path="/abs/" + CORE),
+         "core_library needs a release manifest to pin it"),
+        (tag(version=version, core_library="//staged:" + CORE, core_library_path="/abs/" + CORE),
+         "set core_library or core_library_path, not both"),
         (tag(version=version) + tag(version=version),
          "the root module must declare exactly one bosatsu.toolchain tag, found 2"),
     ]:
@@ -504,6 +663,8 @@ def main() -> None:
         bazel.shutdown()
         local_manifest_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()
+        packages_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
+        bazel.shutdown()
         tag_cases(bazel, args.version, manifest_sha256)
     except Failure as failure:
         print(f"FAIL: {failure}", file=sys.stderr)
@@ -511,7 +672,7 @@ def main() -> None:
         sys.exit(1)
     finally:
         bazel.shutdown()
-    print("all rules_bosatsu compiler toolchain checks passed")
+    print("all rules_bosatsu checks passed")
     if not args.work_dir:
         remove_tree(work)
 

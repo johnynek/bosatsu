@@ -14,10 +14,11 @@ Each verified file lands at the same path in the same repository however it
 was acquired, so identical bytes give identical action inputs.
 """
 
-load(":manifest.bzl", "manifest_compiler_sha256")
+load(":manifest.bzl", "manifest_compiler_sha256", "manifest_core")
 
 MANIFEST_FILE = "bosatsu-toolchain.json"
 COMPILER_FILE = "bosatsu.jar"
+CORE_FILE = "core.bosatsu_lib"
 
 # The JDKs pinned in MODULE.bazel, keyed by the host that runs repository
 # rules. Only the selected one is fetched.
@@ -170,7 +171,51 @@ bosatsu_compiler_repository = repository_rule(
     ),
 )
 
+_CORE_BUILD = """\
+load("@rules_bosatsu//private:library.bzl", "bosatsu_toolchain_core")
+
+bosatsu_toolchain_core(
+    name = "core",
+    display_label = "@bosatsu_toolchains//:core",
+    library = "{file}",
+    library_name = {name},
+    sha256 = "{sha256}",
+    version = {version},
+    visibility = ["//visibility:public"],
+)
+"""
+
+def _core_repository_impl(rctx):
+    core = manifest_core(rctx.read(rctx.attr.manifest), rctx.attr.manifest_source)
+    if not (rctx.attr.local_label or rctx.attr.local_path or rctx.attr.urls):
+        fail(("bosatsu.toolchain: the release manifest selects core {} {}, but neither core_library " +
+              "nor core_library_path supplies it; a local manifest's URIs are descriptive and are never fetched").format(
+            core["name"],
+            core["version"],
+        ))
+    _fetch_verified(rctx, CORE_FILE, core["sha256"], "core library")
+    rctx.file("BUILD.bazel", _CORE_BUILD.format(
+        file = CORE_FILE,
+        name = json.encode(core["name"]),
+        sha256 = core["sha256"],
+        version = json.encode(core["version"]),
+    ))
+
+bosatsu_core_repository = repository_rule(
+    implementation = _core_repository_impl,
+    doc = "The core library named by the release manifest, verified against its pin. Fetched only when a group depends on @bosatsu_toolchains//:core.",
+    attrs = dict(
+        _COMMON_ATTRS,
+        manifest = attr.label(mandatory = True, doc = "The verified release manifest."),
+        manifest_source = attr.string(
+            mandatory = True,
+            doc = "Where the manifest came from, as the tag named it, for diagnostics.",
+        ),
+    ),
+)
+
 _HUB_BUILD = """\
+load("@rules_bosatsu//private:library.bzl", "bosatsu_missing_core")
 load("@rules_bosatsu//private:toolchain.bzl", "bosatsu_compiler_toolchain")
 
 bosatsu_compiler_toolchain(
@@ -185,16 +230,20 @@ toolchain(
     toolchain_type = "@rules_bosatsu//:compiler_toolchain_type",
     visibility = ["//visibility:public"],
 )
+
+{core}
 """
 
 def _toolchains_hub_impl(rctx):
     manifest = ""
+    core = 'bosatsu_missing_core(\n    name = "core",\n    visibility = ["//visibility:public"],\n)\n'
     if rctx.attr.has_manifest:
         manifest = '    release_manifest = "@bosatsu_toolchain_manifest//:{}",\n'.format(MANIFEST_FILE)
-    rctx.file("BUILD.bazel", _HUB_BUILD.format(compiler = COMPILER_FILE, manifest = manifest))
+        core = 'alias(\n    name = "core",\n    actual = "@bosatsu_core//:core",\n    visibility = ["//visibility:public"],\n)\n'
+    rctx.file("BUILD.bazel", _HUB_BUILD.format(compiler = COMPILER_FILE, core = core, manifest = manifest))
 
 bosatsu_toolchains_hub = repository_rule(
     implementation = _toolchains_hub_impl,
-    doc = "Defines @bosatsu_toolchains//:compiler from the verified repositories.",
+    doc = "Defines @bosatsu_toolchains//:compiler and :core from the verified repositories.",
     attrs = {"has_manifest": attr.bool()},
 )

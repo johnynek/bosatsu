@@ -1,0 +1,5 @@
+package Demo/Ext
+
+export triple
+
+external def triple(i: Int) -> Int

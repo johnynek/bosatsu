@@ -1,0 +1,18 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+# Groups that use the toolchain's core library. Building them needs a
+# toolchain selected through a release manifest.
+
+bosatsu_packages(
+    name = "main",
+    srcs = ["Main.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+# Fails: Plain imports nothing from core.
+bosatsu_packages(
+    name = "plain_unused_core",
+    srcs = ["Plain.bosatsu"],
+    tags = ["manual"],
+    deps = ["@bosatsu_toolchains//:core"],
+)

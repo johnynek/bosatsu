@@ -1,0 +1,40 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+# This package needs only the compiler toolchain.
+
+bosatsu_packages(
+    name = "types",
+    srcs = ["Types.bosatsu"],
+)
+
+# Demo/Api exposes Demo/Types, so every group importing Demo/Api also needs
+# :types, even when it imports nothing from Demo/Types itself.
+bosatsu_packages(
+    name = "api",
+    srcs = ["Api.bosatsu"],
+    deps = [":types"],
+)
+
+bosatsu_packages(
+    name = "consumer",
+    srcs = ["Consumer.bosatsu"],
+    deps = [
+        ":api",
+        ":types",
+    ],
+)
+
+# Fails: the exposed group is missing.
+bosatsu_packages(
+    name = "consumer_missing_types",
+    srcs = ["Consumer.bosatsu"],
+    tags = ["manual"],
+    deps = [":api"],
+)
+
+# A group with an external declaration; native bindings come later, at
+# binary assembly.
+bosatsu_packages(
+    name = "ext",
+    srcs = ["Ext.bosatsu"],
+)

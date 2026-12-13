@@ -1,0 +1,5 @@
+package Strict/Private
+
+export enabled
+
+enabled = True

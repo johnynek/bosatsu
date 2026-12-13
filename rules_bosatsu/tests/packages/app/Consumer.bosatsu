@@ -1,0 +1,7 @@
+package Demo/Consumer
+
+from Demo/Api import shift, start, x_of
+
+export moved_x
+
+moved_x = x_of(shift(start, 2))

@@ -1,15 +1,15 @@
-load(":smoke.bzl", "compile_smoke")
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
 
 # A group that uses only the implicit Predef, so it needs the compiler and
 # nothing else from the toolchain release.
-compile_smoke(
+bosatsu_packages(
     name = "hello",
     srcs = ["Hello.bosatsu"],
 )
 
 # A type error. The harness checks that the diagnostic reaches the Bazel
 # output and that the worker still serves the next request.
-compile_smoke(
+bosatsu_packages(
     name = "broken",
     srcs = ["Broken.bosatsu"],
 )

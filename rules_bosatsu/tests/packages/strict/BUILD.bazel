@@ -1,0 +1,91 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+# The strict-interface matrix from step 0e. :wide holds X and Sibling in one
+# signature. X imports Private privately and exposes Y, and Y exposes Leaf.
+# Sibling exposes nothing. Targets tagged manual must fail.
+
+bosatsu_packages(
+    name = "leaf",
+    srcs = ["Leaf.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "y",
+    srcs = ["Y.bosatsu"],
+    deps = [":leaf"],
+)
+
+bosatsu_packages(
+    name = "private",
+    srcs = ["Private.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "wide",
+    srcs = [
+        "Sibling.bosatsu",
+        "X.bosatsu",
+    ],
+    deps = [
+        ":leaf",
+        ":private",
+        ":y",
+    ],
+)
+
+# Sibling exposes nothing, so the wide signature alone is enough.
+bosatsu_packages(
+    name = "use_sibling",
+    srcs = ["UseSibling.bosatsu"],
+    deps = [":wide"],
+)
+
+bosatsu_packages(
+    name = "use_sibling_extra_y",
+    srcs = ["UseSibling.bosatsu"],
+    tags = ["manual"],
+    deps = [
+        ":wide",
+        ":y",
+    ],
+)
+
+bosatsu_packages(
+    name = "use_x_missing_y",
+    srcs = ["UseX.bosatsu"],
+    tags = ["manual"],
+    deps = [":wide"],
+)
+
+bosatsu_packages(
+    name = "use_x_missing_leaf",
+    srcs = ["UseX.bosatsu"],
+    tags = ["manual"],
+    deps = [
+        ":wide",
+        ":y",
+    ],
+)
+
+# X exposes Y and Y exposes Leaf; X's private import of Private stays out.
+bosatsu_packages(
+    name = "use_x",
+    srcs = ["UseX.bosatsu"],
+    deps = [
+        ":leaf",
+        ":wide",
+        ":y",
+    ],
+)
+
+bosatsu_packages(
+    name = "use_x_private",
+    srcs = ["UseX.bosatsu"],
+    tags = ["manual"],
+    deps = [
+        ":leaf",
+        ":private",
+        ":wide",
+        ":y",
+    ],
+)

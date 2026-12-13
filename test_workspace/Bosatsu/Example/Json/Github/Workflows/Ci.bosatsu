@@ -174,7 +174,7 @@ install_bazelisk_step = Step {
 }
 
 qualify_bazel_rules_step = Step {
-  name: Set("qualify the rules_bosatsu compiler toolchain"),
+  name: Set("qualify rules_bosatsu with Bazel"),
   run: Set(cat_lines([
     "set -euo pipefail",
     "jar_path=\"$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)\"",
