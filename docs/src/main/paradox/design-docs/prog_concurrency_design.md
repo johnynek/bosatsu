@@ -190,7 +190,7 @@ waiting for any one of them.
 ### Bound the lifetime of a child
 
 Consider this unsafe use of the private primitive with the
-[scoped file API proposed in #2647](https://github.com/johnynek/bosatsu/pull/2647).
+[scoped file API in core_alpha 10](../files_and_directories.html).
 
 ```bosatsu
 with_file(path, Read, h -> (
@@ -205,7 +205,7 @@ it has left `with_file`.
 
 In the safe version, `both_io` owns both executions. Even if the other
 branch fails first, the file stays open until its reader has stopped.
-The IO library chooses how to combine errors once, using the proposed
+The IO helper chooses how to combine errors once, using the existing
 `MultipleErrors` constructor. Application code only supplies the work.
 
 ```bosatsu
@@ -321,7 +321,7 @@ The same rule applies to partially constructed pipes and spawned processes.
 Using a raw acquisition with a later manual close leaves the interval in
 between unprotected. Teach and use scoped operations by default.
 
-The proposed `replace_file` illustrates a harder case. It stages a file,
+`replace_file` illustrates a harder case. It stages a file,
 writes it, flushes, closes and finally renames the staging entry. Protect
 the transition from owning the staging file to publishing it.
 
@@ -627,11 +627,12 @@ the API provides a typed way to do so.
    a waiter, repeated joins, a wait cycle through a `Var` and an escaped
    reference to a completed child.
 5. **Resource safety.** Implement `bracket`, protected ownership transfer
-   and cancellation internally. Migrate all scoped file, temporary,
-   replacement and process helpers present at that point. Inject
-   cancellation at every transition, especially after acquire, during
-   close and on both sides of rename. Verify cleanup counts, error order,
-   `map_err` during unwind, child reaping and absence of leaked work.
+   and cancellation internally. Migrate `with_handle`, `with_file`,
+   `with_new_file`, `with_dir`, `with_temp_file`, `replace_file`,
+   `replace_file_at`, `with_command` and `with_process`. Inject cancellation
+   at every transition, especially after acquire, during close and on both
+   sides of rename. Verify cleanup counts, error order, `map_err` during
+   unwind, child reaping and absence of leaked work.
 6. **Public cancellation.** Only after step 5, expose `with_fiber`,
    `join`, `request_cancel`, `cancel`, `both` and `race`. Test cancellation
    before start, during a join, during running compute, during cleanup
