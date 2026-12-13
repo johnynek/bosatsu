@@ -222,6 +222,26 @@ static BValue prog_runner_recover_fn(BValue arg) {
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(11));
 }
 
+#if !defined(_WIN32)
+static void prog_runner_custom_signal(int signo) {
+  (void)signo;
+}
+
+static BValue prog_runner_signal_effect_fn(BValue arg) {
+  struct sigaction action;
+  assert(sigaction(SIGPIPE, NULL, &action) == 0 && action.sa_handler == prog_runner_custom_signal,
+      "Prog should preserve a host's existing handler");
+  assert(sigaction(SIGXFSZ, NULL, &action) == 0 &&
+      action.sa_handler != SIG_DFL && action.sa_handler != SIG_IGN,
+      "Prog should catch default fatal write signals without ignoring them in children");
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static BValue prog_runner_signal_test_fn(BValue arg) {
+  return alloc_enum2(5, arg, alloc_boxed_pure_fn1(prog_runner_signal_effect_fn));
+}
+#endif
+
 static BValue prog_runner_sync_effect_success_fn(BValue arg) {
   return ___bsts_g_Bosatsu_l_Prog_l_pure(
       bsts_integer_add(arg, bsts_integer_from_int(2)));
@@ -4457,6 +4477,22 @@ void test_prog_runner_loop() {
   assert_child_aborts(
       call_prog_async_unref,
       "Prog runner should reject unreferenced unfinished suspended work");
+#endif
+
+#if !defined(_WIN32)
+  struct sigaction saved_pipe, saved_size, current;
+  struct sigaction action = { .sa_handler = prog_runner_custom_signal };
+  sigemptyset(&action.sa_mask);
+  assert(sigaction(SIGPIPE, &action, &saved_pipe) == 0, "set custom SIGPIPE handler");
+  action.sa_handler = SIG_DFL;
+  assert(sigaction(SIGXFSZ, &action, &saved_size) == 0, "set default SIGXFSZ handler");
+  (void)assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_signal_test_fn)),
+      "Prog should scope write signal handling to the running loop");
+  assert(sigaction(SIGPIPE, &saved_pipe, &current) == 0 && current.sa_handler == prog_runner_custom_signal,
+      "Prog should leave the custom SIGPIPE handler intact");
+  assert(sigaction(SIGXFSZ, &saved_size, &current) == 0 && current.sa_handler == SIG_DFL,
+      "Prog should restore the default SIGXFSZ handler");
 #endif
 
   BValue main_success = alloc_boxed_pure_fn1(prog_runner_main_success_fn);

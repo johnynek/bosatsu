@@ -1,7 +1,7 @@
 package Bosatsu/IO/Path
 
 from Bosatsu/IO/Bytes import (
-  Bytes, from_List_Int, size_Bytes, find_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes,
+  Bytes, from_List_Int, size_Bytes, find_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes, get_Bytes,
   starts_with_Bytes, ends_with_Bytes, concat_all_Bytes,
   utf8_bytes_from_String, utf8_bytes_to_String,
 )
@@ -359,16 +359,21 @@ def path_join(base: Path, child: Path) -> Path:
 
 # Scan for the last nonempty component, without interpreting its bytes.
 def last_component(path: Path) -> Option[(Int, Int)]:
-  def step(state: (Int, Int, Int), b: Int) -> (Int, Int, Int):
-    (i, start, end) = state
-    if b matches 47:
-      (i.add(1), start, end)
-    elif i.eq_Int(end):
-      (i.add(1), start, i.add(1))
-    else:
-      (i.add(1), i, i.add(1))
+  # Repeated path_parent calls validate an entire directory walk. Stop
+  # at the preceding slash so we do not rescan every prefix of the path.
   bytes = path_to_Bytes(path)
-  (_, start, end) = foldl_Bytes(bytes, (0, 0, 0), step)
+  def scan(i: Int, end: Int) -> (Int, Int):
+    loop i:
+      if cmp_Int(i, 0) matches (LT | EQ):
+        (0, end)
+      else:
+        match get_Bytes(bytes, i.sub(1)):
+          case Some(47):
+            if end matches 0: scan(i.sub(1), 0)
+            else: (i, end)
+          case _: scan(i.sub(1), i if end matches 0 else end)
+
+  (start, end) = scan(size_Bytes(bytes), 0)
   if end matches 0:
     None
   elif path_sep matches "\\":
@@ -422,6 +427,8 @@ def is_file_name(path: Path) -> Bool:
 
 def path_tests() -> Test:
   common = [
+    Assertion(path_file_name(Path(utf8_bytes_from_String("a//b///"))) matches Some(p) if path_to_String(p) matches Some("b"), "ignore trailing separators"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("a//b///"))) matches Some(p) if path_to_String(p) matches Some("a/"), "preserve repeated separators in a parent"),
     Assertion(is_file_name(Path(utf8_bytes_from_String("."))) matches False, "dot"),
     Assertion(is_file_name(Path(utf8_bytes_from_String(".."))) matches False, "parent"),
     Assertion(is_file_name(Path(utf8_bytes_from_String("a/"))) matches False, "trailing slash"),

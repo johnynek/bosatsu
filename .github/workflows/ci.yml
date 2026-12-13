@@ -112,10 +112,8 @@ jobs:
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: 'sbt "cli/assembly"'
-      - name: "generate python code"
-        run: "./bosatsuj tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu python --outdir pyout --externals test_workspace/Prog.bosatsu_externals --evaluators test_workspace/Prog.bosatsu_eval"
-      - name: "run python tests"
-        run: "PYTHONPATH=$PYTHONPATH:$(pwd)/test_workspace:$(pwd)/pyout python3 -m unittest discover pyout -v --pattern \"*.py\""
+      - name: "generate Python code and run runtime and workspace tests"
+        run: ./test_python.sh
     strategy:
       matrix:
         java:

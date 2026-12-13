@@ -547,7 +547,8 @@ def _string_preview(value) -> str:
 def _resolved_temp_dir_preview(dir_path: Optional[str]) -> str:
     if dir_path is not None and len(dir_path) > 0:
         return dir_path
-    return tempfile.gettempdir()
+    # Resolving the host default can fail. Let the guarded creation do it.
+    return "<default-temp-dir>"
 
 def _stdio_tag(stdio):
     if isinstance(stdio, tuple) and len(stdio) >= 1:
@@ -986,7 +987,7 @@ stderr_handle = _CoreHandle(sys.stderr, readable=False, writable=True, closeable
 def read_utf8(handle, max_chars):
     def fn():
         if max_chars <= 0:
-            return raise_error(_invalid_argument(f"read_utf8 max_chars must be > 0, got {max_chars}"))
+            return raise_error(_invalid_argument("read_utf8 max_chars must be > 0"))
         h = _as_handle(handle)
         if h is None:
             return raise_error(_bad_file_descriptor("read_utf8 on non-handle value"))
@@ -996,18 +997,27 @@ def read_utf8(handle, max_chars):
             return raise_error(_bad_file_descriptor("reading from non-readable handle"))
 
         try:
-            if isinstance(h.stream, io.FileIO):
+            stream = _binary_reader_stream(h)
+            if not isinstance(stream, io.FileIO):
+                h.buffered_read = True
+            if not isinstance(stream, io.TextIOBase):
                 # File handles share a single byte position with the child.
                 # Finish a split UTF-8 scalar without reading the next one.
                 decoder = codecs.getincrementaldecoder("utf-8")()
-                data = h.stream.read(min(max_chars, 8192))
+                # read1 can return available pipe data without waiting for
+                # a full request. Keep text and byte reads on one cursor.
+                read = getattr(stream, "read1", stream.read)
+                data = read(min(max_chars, 8192))
+                if data is None:
+                    return raise_error(_ioerr(_IOERR_WOULD_BLOCK, "reading utf8"))
                 chunk = decoder.decode(data, final=not data)
                 while decoder.getstate()[0]:
-                    data = h.stream.read(1)
+                    data = read(1)
+                    if data is None:
+                        return raise_error(_ioerr(_IOERR_WOULD_BLOCK, "reading utf8"))
                     chunk += decoder.decode(data, final=not data)
             else:
-                h.buffered_read = True
-                chunk = h.stream.read(min(max_chars, 65536))
+                chunk = stream.read(min(max_chars, 65536))
                 if isinstance(chunk, str):
                     chunk.encode("utf-8")
         except UnicodeError:
@@ -1042,14 +1052,12 @@ def write_utf8(handle, text):
         if not h.writable:
             return raise_error(_bad_file_descriptor("writing to non-writable handle"))
         try:
-            if isinstance(h.stream, io.FileIO):
-                ok, err = _write_bytes_all(h, _BosatsuBytes(text.encode("utf-8")), "writing utf8")
-                return _pure_unit if ok else raise_error(err)
-            try:
+            # Do not mix a TextIOWrapper's private buffer with byte writes.
+            if isinstance(_binary_writer_stream(h), io.TextIOBase):
                 h.stream.write(text)
-            except TypeError:
-                h.stream.write(text.encode("utf-8"))
-            return _pure_unit
+                return _pure_unit
+            ok, err = _write_bytes_all(h, _BosatsuBytes(text.encode("utf-8")), "writing utf8")
+            return _pure_unit if ok else raise_error(err)
         except UnicodeError:
             return raise_error(_ioerr(_IOERR_INVALID_UTF8, "encoding text for handle"))
         except OSError as exc:
@@ -1080,12 +1088,14 @@ def _read_bytes_once(handle: _CoreHandle, max_bytes: int, context: str):
     if not isinstance(stream, io.FileIO):
         handle.buffered_read = True
     try:
-        chunk = stream.read(max_bytes)
+        # Short reads are allowed. Bosatsu Int has no Py_ssize_t bound.
+        read = getattr(stream, "read1", stream.read)
+        chunk = read(min(max_bytes, 65536))
     except OSError as exc:
         return (False, _ioerror_from_errno(exc.errno, context))
 
     if chunk is None:
-        return (True, None)
+        return (False, _ioerr(_IOERR_WOULD_BLOCK, context))
     if isinstance(chunk, str):
         chunk = chunk.encode("utf-8")
     if not isinstance(chunk, (bytes, bytearray, memoryview)):
@@ -1111,7 +1121,7 @@ def _write_bytes_all(handle: _CoreHandle, bytes_value: _BosatsuBytes, context: s
             return (False, _ioerror_from_errno(exc.errno, context))
 
         if wrote is None:
-            wrote = total - offset
+            return (False, _ioerr(_IOERR_WOULD_BLOCK, context))
         wrote_i = int(wrote)
         if wrote_i <= 0:
             return (False, _ioerr(_IOERR_BROKEN_PIPE, context))
@@ -1123,7 +1133,7 @@ def read_bytes(handle, max_bytes):
     def fn():
         max_bytes_i = int(max_bytes)
         if max_bytes_i <= 0:
-            return raise_error(_invalid_argument(f"read_bytes max_bytes must be > 0, got {max_bytes_i}"))
+            return raise_error(_invalid_argument("read_bytes max_bytes must be > 0"))
 
         h = _as_handle(handle)
         if h is None:
@@ -1167,7 +1177,7 @@ def read_all_bytes(handle, chunk_size):
     def fn():
         chunk_size_i = int(chunk_size)
         if chunk_size_i <= 0:
-            return raise_error(_invalid_argument(f"read_all_bytes chunk_size must be > 0, got {chunk_size_i}"))
+            return raise_error(_invalid_argument("read_all_bytes chunk_size must be > 0"))
 
         h = _as_handle(handle)
         if h is None:
@@ -1196,13 +1206,13 @@ def copy_bytes(src, dst, chunk_size, max_total):
     def fn():
         chunk_size_i = int(chunk_size)
         if chunk_size_i <= 0:
-            return raise_error(_invalid_argument(f"copy_bytes chunk_size must be > 0, got {chunk_size_i}"))
+            return raise_error(_invalid_argument("copy_bytes chunk_size must be > 0"))
 
         ok_opt, max_total_i = _as_optional_int(max_total)
         if not ok_opt:
             return raise_error(_invalid_argument("copy_bytes max_total must be Option[Int]"))
         if max_total_i is not None and max_total_i < 0:
-            return raise_error(_invalid_argument(f"copy_bytes max_total must be >= 0, got {max_total_i}"))
+            return raise_error(_invalid_argument("copy_bytes max_total must be >= 0"))
         if max_total_i == 0:
             return pure(0)
 
@@ -1727,8 +1737,7 @@ def _spawn(cmd, args, stdio, cwd, env):
             stdin=stdin_arg,
             stdout=stdout_arg,
             stderr=stderr_arg,
-            text=True,
-            encoding="utf-8",
+            text=False,
         )
     except ValueError:
         return raise_error(_invalid_argument("invalid command"))
@@ -1979,6 +1988,8 @@ def wait_timeout_process(proc_value, duration):
         try:
             code = _wait_timeout_core_process(proc_value, nanos)
             return pure(_none if code is None else _some(code))
+        except (OverflowError, ValueError):
+            return raise_error(_invalid_argument("wait timeout exceeds host range"))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "waiting on process with timeout"))
 
@@ -1991,10 +2002,12 @@ def sleep_for(duration):
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
         if nanos < 0:
-            return raise_error(_invalid_argument(f"sleep duration must be >= 0, got {nanos}"))
+            return raise_error(_invalid_argument("sleep duration must be >= 0"))
         try:
             time.sleep(nanos / 1_000_000_000.0)
             return _pure_unit
+        except (OverflowError, ValueError):
+            return raise_error(_invalid_argument("sleep duration exceeds host range"))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "sleep"))
 

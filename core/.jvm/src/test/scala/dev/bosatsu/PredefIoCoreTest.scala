@@ -11,6 +11,11 @@ class PredefIoCoreTest extends munit.FunSuite {
     SumValue(5, ProductValue.single(SumValue(0, UnitValue)))
   private val ioErrAlreadyExists = 2
   private val ioErrInvalidArgument = 12
+  private val ioErrBadFileDescriptor = 14
+  private val ioErrUnsupported = 19
+
+  private def assertIoError(prog: Value, tag: Int): Unit =
+    assertEquals(ioErrorTagAndContext(expectLeft(runProg(prog)))._1, tag)
 
   private def runProg(prog: Value): Either[Value, Value] =
     PredefImpl.runProg(prog).result
@@ -88,6 +93,10 @@ class PredefIoCoreTest extends munit.FunSuite {
       val _ = intercept[CharacterCodingException](JvmPathBytes.text(p))
       val relative = JvmPathBytes.toPath(PredefImpl.BytesValue(raw, 2, 4))
       assertEquals(relative, p.getFileName)
+      assertEquals(
+        JvmPathBytes.fileNameBytes(relative).copyToArray.toList,
+        List[Byte](120, 37, 43, -1)
+      )
 
       // ProcessBuilder only accepts a File. Reject the unrepresentable
       // directory before trying to start a process in a different one.
@@ -118,6 +127,15 @@ class PredefIoCoreTest extends munit.FunSuite {
         }
         val found = expectRight(runProg(PredefImpl.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
+        val parent = expectRight(runProg(PredefImpl.prog_core_open_dir(base)))
+        try {
+          val names = expectRight(runProg(PredefImpl.prog_core_list_dir_at(parent)))
+          val name = PredefImpl.pathValue(Bytes.unsafeFromArray(Array[Byte](120, -1)))
+          assertEquals(names, VList(List(bytesValue("x�"), name)))
+          val _ = expectRight(runProg(PredefImpl.prog_core_stat_at(parent, name)))
+        } finally {
+          val _ = expectRight(runProg(PredefImpl.prog_core_close(parent)))
+        }
         val moved = bytesValue(dir.toString + "/moved")
         val _ = expectRight(
           runProg(
@@ -164,7 +182,7 @@ class PredefIoCoreTest extends munit.FunSuite {
     assertEquals(euro.result, Right(VOption.some(Str("€"))))
 
     // Outside a program run there is no captured stdin to read from.
-    assertEquals(PredefImpl.runtimeReadBytes(1), None)
+    assertEquals(PredefImpl.runtimeStdin, None)
   }
 
   test("read_utf8 never splits a surrogate pair across Bosatsu strings") {
@@ -206,6 +224,139 @@ class PredefIoCoreTest extends munit.FunSuite {
       )
       val _ = expectRight(runProg(PredefImpl.prog_core_close(reader)))
     } finally deleteTree(tempDir)
+  }
+
+  test("file operations preserve the logical position and reject stale handles") {
+    val file = Files.createTempFile("bosatsu-cursor-", ".txt")
+    try {
+      val _ = Files.writeString(file, "a€z")
+      val path = bytesValue(file.toString)
+      val h = expectRight(
+        runProg(PredefImpl.prog_core_open_file(path, SumValue(2, UnitValue)))
+      )
+      val huge = VInt(BigInt(1) << 100)
+      try {
+        // The decoder has seen the first byte of € but has returned only a.
+        // Writing must overwrite that byte as well as the two continuations.
+        assertEquals(
+          runProg(PredefImpl.prog_core_read_utf8(h, VInt(2))),
+          Right(VOption.some(Str("a")))
+        )
+        val _ = expectRight(runProg(PredefImpl.prog_core_write_utf8(h, Str("123"))))
+        assertEquals(Files.readString(file), "a123z")
+        assertIoError(PredefImpl.prog_core_seek(h, huge), ioErrInvalidArgument)
+        assertIoError(PredefImpl.prog_core_truncate(h, VInt(-1)), ioErrInvalidArgument)
+        assertIoError(PredefImpl.prog_core_truncate(h, VInt(6)), ioErrUnsupported)
+        val _ = expectRight(runProg(PredefImpl.prog_core_truncate(h, VInt(2))))
+        // A successful truncate must leave the logical offset at four.
+        val _ = expectRight(runProg(PredefImpl.prog_core_write_bytes(h, bytesValue("!"))))
+        val _ = expectRight(runProg(PredefImpl.prog_core_seek(h, VInt.Zero)))
+        assertEquals(
+          runProg(PredefImpl.prog_core_read_bytes(h, huge)),
+          Right(VOption.some(bytesValue("a1\u0000\u0000!")))
+        )
+        assertIoError(PredefImpl.prog_core_stat_handle(h), ioErrUnsupported)
+        assertIoError(PredefImpl.prog_core_set_mode(h, VInt(384)), ioErrUnsupported)
+        assertIoError(PredefImpl.prog_core_same_file(h, h), ioErrUnsupported)
+      } finally {
+        val _ = expectRight(runProg(PredefImpl.prog_core_close(h)))
+      }
+      val _ = expectRight(runProg(PredefImpl.prog_core_close(h)))
+      List(
+        PredefImpl.prog_core_read_bytes(h, VInt.One),
+        PredefImpl.prog_core_write_bytes(h, bytesValue("!")),
+        PredefImpl.prog_core_write_utf8(h, Str("!")),
+        PredefImpl.prog_core_seek(h, VInt.Zero),
+        PredefImpl.prog_core_truncate(h, VInt.Zero),
+        PredefImpl.prog_core_sync(h),
+        PredefImpl.prog_core_stat_handle(h),
+        PredefImpl.prog_core_set_mode(h, VInt(384)),
+        PredefImpl.prog_core_same_file(h, h),
+        PredefImpl.prog_core_list_dir_at(h)
+      ).foreach(assertIoError(_, ioErrBadFileDescriptor))
+      val reader = expectRight(
+        runProg(PredefImpl.prog_core_open_file(path, SumValue(0, UnitValue)))
+      )
+      try assertIoError(PredefImpl.prog_core_truncate(reader, VInt.Zero), ioErrBadFileDescriptor)
+      finally {
+        val _ = expectRight(runProg(PredefImpl.prog_core_close(reader)))
+      }
+      assertEquals(Files.size(file), 5L)
+    } finally Files.delete(file)
+  }
+
+  test("directory operations stay on the opened parent after path replacement") {
+    val root = Files.createTempDirectory("bosatsu-parent-")
+    try {
+      val path = Files.createDirectory(root.resolve("parent"))
+      val name = bytesValue("child")
+      val _ = Files.createDirectory(path.resolve("child"))
+      runProg(PredefImpl.prog_core_open_dir(bytesValue(path.toString))) match {
+        case Left(error) =>
+          assertEquals(ioErrorTagAndContext(error)._1, ioErrUnsupported)
+        case Right(parent) =>
+          try {
+            val moved = Files.move(path, root.resolve("moved"))
+            val _ = Files.createDirectory(path)
+            val _ = Files.writeString(path.resolve("child"), "unrelated")
+            val child = expectRight(
+              runProg(PredefImpl.prog_core_open_dir_at(parent, name))
+            )
+            try {
+              assertEquals(
+                runProg(PredefImpl.prog_core_same_file(parent, child)),
+                Right(False)
+              )
+              assertEquals(
+                runProg(PredefImpl.prog_core_same_file(child, child)),
+                Right(True)
+              )
+              val _ = expectRight(runProg(PredefImpl.prog_core_stat_handle(child)))
+              val _ = expectRight(runProg(PredefImpl.prog_core_set_mode(child, VInt(448))))
+              assertIoError(
+                PredefImpl.prog_core_create_dir_at(child, bytesValue("new"), SumValue(0, UnitValue)),
+                ioErrUnsupported
+              )
+              assertEquals(
+                runProg(PredefImpl.prog_core_list_dir_at(child)),
+                Right(VList(Nil))
+              )
+              assertIoError(
+                PredefImpl.prog_core_read_utf8(child, VInt.One),
+                ioErrBadFileDescriptor
+              )
+              assertIoError(
+                PredefImpl.prog_core_seek(child, VInt.Zero),
+                ioErrUnsupported
+              )
+              assertIoError(PredefImpl.prog_core_sync(child), ioErrUnsupported)
+            } finally {
+              val _ = expectRight(runProg(PredefImpl.prog_core_close(child)))
+            }
+            assertIoError(
+              PredefImpl.prog_core_same_file(child, parent),
+              ioErrBadFileDescriptor
+            )
+            assertIoError(
+              PredefImpl.prog_core_stat_handle(child),
+              ioErrBadFileDescriptor
+            )
+            val _ = expectRight(runProg(PredefImpl.prog_core_remove_at(parent, name, True)))
+            assertEquals(
+              runProg(PredefImpl.prog_core_stat_at(parent, name)),
+              Right(VOption.none)
+            )
+            assert(!Files.exists(moved.resolve("child")))
+            assertEquals(Files.readString(path.resolve("child")), "unrelated")
+          } finally {
+            val _ = expectRight(runProg(PredefImpl.prog_core_close(parent)))
+          }
+          assertIoError(
+            PredefImpl.prog_core_list_dir_at(parent),
+            ioErrBadFileDescriptor
+          )
+      }
+    } finally deleteTree(root)
   }
 
   test("prog_core_open_file CreateNew is atomic and returns context-rich errors") {

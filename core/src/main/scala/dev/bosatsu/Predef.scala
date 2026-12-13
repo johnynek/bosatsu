@@ -12,15 +12,13 @@ import dev.bosatsu.ReservedPackage.{
 }
 import java.io.{
   BufferedOutputStream,
-  BufferedWriter,
+  ByteArrayInputStream,
   ByteArrayOutputStream,
   EOFException,
   IOException,
   InputStream,
   OutputStream,
-  OutputStreamWriter,
-  PushbackInputStream,
-  Writer
+  PushbackInputStream
 }
 import java.lang.ProcessBuilder.Redirect
 import java.lang.Process as JProcess
@@ -1344,12 +1342,15 @@ object PredefImpl {
   final private case class ProgStackRecover(fn: Value, tail: ProgStack)
       extends ProgStack
 
-  // `stdin` stays Array[Byte], not Bytes: this is a mutable read cursor whose
-  // input is always fresh UTF-8 storage. Reads copy ranges out of it.
-  final case class ProgRuntimeState(
-      stdin: Array[Byte],
-      var stdinOffset: Int,
-      stdinStream: Option[InputStream],
+  // Capture the stream at the start of each evaluation. A later System.setIn
+  // must not reuse this run's pushback bytes or its read state.
+  private final class ProgramInput(val stream: InputStream) {
+    val used = new AtomicBoolean(false)
+    lazy val cursor = new PushbackInputStream(stream, 3)
+  }
+
+  private final case class ProgRuntimeState(
+      input: Option[ProgramInput],
       stdout: StringBuilder,
       stderr: StringBuilder
   )
@@ -1537,116 +1538,11 @@ object PredefImpl {
       codePoint.map(cp => new String(Character.toChars(cp)))
     }
 
-  private def runtimeRead(
-      runtime: ProgRuntimeState,
-      count: Int
-  ): Bytes = {
-    runtime.stdinStream match {
-      case Some(stream) =>
-        if (count <= 0) Bytes.empty
-        else {
-          systemStdinRead.set(true)
-          val buffer = new Array[Byte](count)
-          val readCount = stream.read(buffer, 0, count)
-          if (readCount <= 0) Bytes.empty
-          else if (readCount == count) Bytes.unsafeFromArray(buffer)
-          else Bytes.unsafeFromArray(java.util.Arrays.copyOf(buffer, readCount))
-        }
-      case None =>
-        val remaining = runtime.stdin.length - runtime.stdinOffset
-        if (count <= 0 || remaining <= 0) Bytes.empty
-        else {
-          val toRead = if (count <= remaining) count else remaining
-          val out = java.util.Arrays.copyOfRange(
-            runtime.stdin,
-            runtime.stdinOffset,
-            runtime.stdinOffset + toRead
-          )
-          runtime.stdinOffset = runtime.stdinOffset + toRead
-          Bytes.unsafeFromArray(out)
-        }
-    }
-  }
+  private def programInput: Option[ProgramInput] =
+    currentProgRuntime.value.flatMap(_.input)
 
-  private def runtimeReadOne(runtime: ProgRuntimeState): Option[Byte] =
-    runtime.stdinStream match {
-      case Some(stream) =>
-        val value = stream.read()
-        if (value < 0) None else Some(value.toByte)
-      case None =>
-        val remaining = runtime.stdin.length - runtime.stdinOffset
-        if (remaining <= 0) None
-        else {
-          val b = runtime.stdin(runtime.stdinOffset)
-          runtime.stdinOffset = runtime.stdinOffset + 1
-          Some(b)
-        }
-    }
-
-  private def read_utf8_chunk(
-      runtime: ProgRuntimeState,
-      requestedRaw: BigInteger
-  ): Either[Value, String] =
-    if (requestedRaw.signum < 0) {
-      Left(
-        ioerror_invalid_argument(
-          s"read_stdin_utf8_bytes negative argument: ${requestedRaw.toString}"
-        )
-      )
-    } else {
-      val requested =
-        if (requestedRaw.signum == 0) 1
-        else if (requestedRaw.compareTo(MaxIntBI) > 0) Int.MaxValue
-        else requestedRaw.intValue
-
-      val initial = runtimeRead(runtime, requested)
-      if (initial.length == 0) Right("")
-      else
-        initial.decodeUtf8 match {
-          case Right(s) => Right(s)
-          case Left(_)  =>
-            if (initial.length < requested)
-              Left(
-                ioerror_invalid_utf8("decoding bytes from stdin")
-              )
-            else {
-              val bytes = new java.io.ByteArrayOutputStream(initial.length + 4)
-              bytes.write(initial.unsafeReadOnlyView)
-              var extras = 0
-              var done = false
-              var result: Option[String] = None
-
-              while (!done && extras < 4) {
-                runtimeReadOne(runtime) match {
-                  case None       => done = true
-                  case Some(byte) =>
-                    bytes.write(byte.toInt & 0xff)
-                    extras = extras + 1
-                    Bytes.unsafeFromArray(bytes.toByteArray).decodeUtf8 match {
-                      case Right(valid) =>
-                        result = Some(valid)
-                        done = true
-                      case Left(_) => ()
-                    }
-                }
-              }
-
-              result match {
-                case Some(valid) => Right(valid)
-                case None        =>
-                  Left(ioerror_invalid_utf8("decoding bytes from stdin"))
-              }
-            }
-        }
-    }
-
-  private[bosatsu] def runtimeReadBytes(count: Int): Option[Bytes] =
-    currentProgRuntime.value.map(runtimeRead(_, count))
-
-  private[bosatsu] def runtimeReadUtf8Chunk(
-      requestedRaw: BigInteger
-  ): Option[Either[Value, String]] =
-    currentProgRuntime.value.map(read_utf8_chunk(_, requestedRaw))
+  private[bosatsu] def runtimeStdin: Option[InputStream] =
+    programInput.map(_.stream)
 
   private[bosatsu] def runtimeAppendStdout(text: String): Boolean =
     currentProgRuntime.value match {
@@ -1723,7 +1619,6 @@ object PredefImpl {
       var closed: Boolean
   ) extends HandleValue
   final private case class WriterHandle(
-      writer: Writer,
       output: OutputStream,
       var closed: Boolean
   ) extends HandleValue
@@ -1801,8 +1696,13 @@ object PredefImpl {
   val core_stderr: Value = ExternalValue(HandleStderr)
 
   // System.in can hold unread bytes that an inherited descriptor bypasses.
-  private val systemStdinRead = new AtomicBoolean(false)
-  private lazy val systemStdinBytes = new PushbackInputStream(System.in, 3)
+  private lazy val defaultStdin = new ProgramInput(System.in)
+  private def stdinInput: ProgramInput = programInput.getOrElse(defaultStdin)
+  private def stdinBytes: PushbackInputStream = {
+    val in = stdinInput
+    in.used.set(true)
+    in.cursor
+  }
 
   // Host strings can contain isolated UTF-16 surrogates. Only diagnostic
   // text and argv (which has no error channel) may replace them.
@@ -1997,14 +1897,17 @@ object PredefImpl {
       case _       => Left(ioerror_invalid_argument(context))
     }
 
+  // A requested upper bound can be an arbitrary Bosatsu Int. A short
+  // read is legal, so never size a host array from the unbounded hint.
+  private[bosatsu] val maxReadChunk: BigInteger = BigInteger.valueOf(65536L)
+
   private def asPositiveIntBounded(
       value: Value,
       context: String
   ): Either[Value, Int] =
     asInt(value, context).flatMap { bi =>
       if (bi.signum <= 0) Left(ioerror_invalid_argument(context))
-      else if (bi.compareTo(MaxIntBI) > 0) Right(Int.MaxValue)
-      else Right(bi.intValue)
+      else Right(bi.min(maxReadChunk).intValue)
     }
 
   private def asOptionInt(
@@ -2139,19 +2042,6 @@ object PredefImpl {
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def writeToWriter(
-      writer: Writer,
-      text: String,
-      context: String
-  ): Either[Value, Unit] =
-    try {
-      writer.write(text)
-      Right(())
-    } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
   private def writeToOutputStream(
       output: OutputStream,
       bytes: BytesValue,
@@ -2166,36 +2056,12 @@ object PredefImpl {
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def flushWriter(
-      writer: Writer,
-      context: String
-  ): Either[Value, Unit] =
-    try {
-      writer.flush()
-      Right(())
-    } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
   private def closeReader(
       reader: InputStream,
       context: String
   ): Either[Value, Unit] =
     try {
       reader.close()
-      Right(())
-    } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
-  private def closeWriter(
-      writer: Writer,
-      context: String
-  ): Either[Value, Unit] =
-    try {
-      writer.close()
       Right(())
     } catch {
       case NonFatal(t) =>
@@ -2243,19 +2109,7 @@ object PredefImpl {
   ): Either[Value, Option[BytesValue]] =
     handle match {
       case HandleStdin =>
-        currentProgRuntime.value match {
-          case Some(runtime) =>
-            val read = runtimeRead(runtime, maxBytes)
-            if (read.length == 0) Right(None)
-            else Right(Some(BytesValue(read, 0, read.length)))
-          case None =>
-            systemStdinRead.set(true)
-            readFromInputStream(
-              systemStdinBytes,
-              maxBytes,
-              "reading bytes from stdin"
-            )
-        }
+        readFromInputStream(stdinBytes, maxBytes, "reading bytes from stdin")
       case f: ChannelHandle if f.readable && f.channel.isOpen =>
         readFromInputStream(f.input, maxBytes, "reading bytes from file")
       case _: DirectoryHandle | _: ChannelHandle =>
@@ -2266,7 +2120,7 @@ object PredefImpl {
         )
       case ReaderHandle(input, false) =>
         readFromInputStream(input, maxBytes, "reading bytes from handle")
-      case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+      case HandleStdout | HandleStderr | WriterHandle(_, _) =>
         Left(
           ioerror_known(
             IOErrorTagBadFileDescriptor,
@@ -2341,11 +2195,11 @@ object PredefImpl {
         }.flatten
       case _: DirectoryHandle | _: ChannelHandle =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing file"))
-      case WriterHandle(_, _, true) =>
+      case WriterHandle(_, true) =>
         Left(
           ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle")
         )
-      case WriterHandle(_, output, false) =>
+      case WriterHandle(output, false) =>
         writeToOutputStream(output, bytes, "writing bytes to handle")
       case HandleStdin | ReaderHandle(_, _) =>
         Left(
@@ -2514,15 +2368,7 @@ object PredefImpl {
       }
       result <- handle match {
         case HandleStdin =>
-          currentProgRuntime.value match {
-            case Some(runtime) =>
-              read_utf8_chunk(runtime, maxCharsBI).map { chunk =>
-                if (chunk.isEmpty) None else Some(chunk)
-              }
-            case None =>
-              systemStdinRead.set(true)
-              readHandleUtf8(systemStdinBytes, maxChars)
-          }
+          readHandleUtf8(stdinBytes, maxChars)
         case f: ChannelHandle if f.readable && f.channel.isOpen =>
           readHandleUtf8(f.input, maxChars)
         case _: DirectoryHandle | _: ChannelHandle =>
@@ -2536,7 +2382,7 @@ object PredefImpl {
               )
             )
           else readHandleUtf8(input, maxChars)
-        case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+        case HandleStdout | HandleStderr | WriterHandle(_, _) =>
           Left(
             ioerror_known(
               IOErrorTagBadFileDescriptor,
@@ -2592,7 +2438,7 @@ object PredefImpl {
           }
         case _: DirectoryHandle | _: ChannelHandle =>
           Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing file"))
-        case WriterHandle(writer, _, closed) =>
+        case WriterHandle(output, closed) =>
           if (closed)
             Left(
               ioerror_known(
@@ -2600,7 +2446,11 @@ object PredefImpl {
                 "writing closed handle"
               )
             )
-          else writeToWriter(writer, text, "writing utf8 to handle")
+          // Share the pipe buffer with write_bytes so alternating text and
+          // binary writes cannot overtake one another before flush.
+          else attempt("writing utf8 to handle") {
+            output.write(text.getBytes(StandardCharsets.UTF_8))
+          }
         case HandleStdin | ReaderHandle(_, _) =>
           Left(
             ioerror_known(
@@ -2639,7 +2489,7 @@ object PredefImpl {
                   Left(ioerror_from_throwable("flushing stderr", t))
               }
           }
-        case WriterHandle(writer, _, closed) =>
+        case WriterHandle(output, closed) =>
           if (closed)
             Left(
               ioerror_known(
@@ -2647,7 +2497,7 @@ object PredefImpl {
                 "flushing closed handle"
               )
             )
-          else flushWriter(writer, "flushing handle")
+          else attempt("flushing handle")(output.flush())
         case f: ChannelHandle if f.channel.isOpen  => Right(())
         case _: DirectoryHandle | _: ChannelHandle =>
           Left(ioerror_known(IOErrorTagBadFileDescriptor, "flushing file"))
@@ -2673,12 +2523,12 @@ object PredefImpl {
             closeReader(reader, "closing handle").map { _ =>
               rh.closed = true
             }
-        case wh @ WriterHandle(writer, _, closed) =>
+        case wh @ WriterHandle(output, closed) =>
           if (closed) Right(())
           else {
             // A failed final flush still closes the underlying stream.
             wh.closed = true
-            closeWriter(writer, "closing handle")
+            attempt("closing handle")(output.close())
           }
       }
     } yield ()
@@ -2725,20 +2575,22 @@ object PredefImpl {
   private def unixFileStatValue(
       attrs: java.util.Map[String, AnyRef]
   ): Value = {
-    val kindTag =
-      fileKindTag(
-        attrs
-          .get("isSymbolicLink")
-          .asInstanceOf[java.lang.Boolean]
-          .booleanValue,
-        attrs.get("isRegularFile").asInstanceOf[java.lang.Boolean].booleanValue,
-        attrs.get("isDirectory").asInstanceOf[java.lang.Boolean].booleanValue
-      )
-    val size = attrs.get("size").asInstanceOf[java.lang.Long].longValue
-    val mtime = attrs.get("lastModifiedTime").asInstanceOf[FileTime]
-    val modeBits =
-      attrs.get("mode").asInstanceOf[java.lang.Integer].intValue & PosixModeMask
-    fileStatValue(kindTag, size, mtime, Some(modeBits))
+    // The provider returns one heterogeneous snapshot. Validate it at
+    // the boundary and let stat use its typed fallback on other providers.
+    (attrs.get("isSymbolicLink"), attrs.get("isRegularFile"),
+      attrs.get("isDirectory"), attrs.get("size"),
+      attrs.get("lastModifiedTime"), attrs.get("mode")) match {
+      case (link: java.lang.Boolean, regular: java.lang.Boolean,
+          directory: java.lang.Boolean, size: java.lang.Long,
+          mtime: FileTime, mode: java.lang.Integer) =>
+        fileStatValue(
+          fileKindTag(link.booleanValue, regular.booleanValue, directory.booleanValue),
+          size.longValue,
+          mtime,
+          Some(mode.intValue & PosixModeMask)
+        )
+      case _ => throw new UnsupportedOperationException("incomplete Unix file attributes")
+    }
   }
 
   private def posixPermissionsToModeBits(
@@ -2810,10 +2662,7 @@ object PredefImpl {
       case s: SumValue if s.variant == 3 =>
         asHandleValue(s.value.get(0)).flatMap {
           case HandleStdin if index == 0 =>
-            if (
-              systemStdinRead
-                .get() || currentProgRuntime.value.exists(_.stdinOffset > 0)
-            )
+            if (stdinInput.used.get())
               Left(
                 ioerror_known(
                   IOErrorTagUnsupported,
@@ -2845,7 +2694,7 @@ object PredefImpl {
                 "cannot borrow non-file stdin"
               )
             )
-          case WriterHandle(_, _, false) if index != 0 =>
+          case WriterHandle(_, false) if index != 0 =>
             Left(
               ioerror_known(
                 IOErrorTagUnsupported,
@@ -3064,7 +2913,7 @@ object PredefImpl {
           val names = List.newBuilder[Bytes]
           val it = stream.iterator()
           while (it.hasNext)
-            names += JvmPathBytes.fromPath(it.next().getFileName)
+            names += JvmPathBytes.fileNameBytes(it.next())
           Value.VList(
             names.result().sortWith(Bytes.bytesInstances.lt).map(pathValue)
           )
@@ -3072,13 +2921,15 @@ object PredefImpl {
       }
     }
 
+  private type PermissionAttribute = FileAttribute[java.util.Set[PosixFilePermission]]
+
   private def creationAttrs(
       mode: Value,
       isDir: Boolean
-  ): Array[FileAttribute[?]] = {
+  ): List[PermissionAttribute] = {
     val bits = mode.asSum.variant match {
       case 0 => if (isDir) 448 else 384
-      case 1 => return Array.empty
+      case 1 => return Nil
       case _ =>
         mode.asSum.value.get(0) match {
           case VInt(b) if b.signum >= 0 && b.bitLength <= 9 => b.intValue
@@ -3086,9 +2937,7 @@ object PredefImpl {
             throw new UnsupportedOperationException("special creation bits")
         }
     }
-    Array(
-      PosixFilePermissions.asFileAttribute(modeBitsToPosixPermissions(bits))
-    )
+    List(PosixFilePermissions.asFileAttribute(modeBitsToPosixPermissions(bits)))
   }
 
   private val privateMode = SumValue(0, UnitValue)
@@ -3097,7 +2946,7 @@ object PredefImpl {
       path: JPath,
       parent: Option[SecureDirectoryStream[JPath]],
       tag: Int,
-      attrs: Array[FileAttribute[?]],
+      attrs: List[PermissionAttribute],
       temporary: Boolean
   ): Value = {
     val flags = new java.util.HashSet[OpenOption]()
@@ -3133,9 +2982,9 @@ object PredefImpl {
       opened <- attempt(
         s"open_file(path=$p, mode=${openModeName(tag)}): opening file failed"
       ) {
-        val attrs: Array[FileAttribute[?]] =
+        val attrs: List[PermissionAttribute] =
           if (tag >= 4) creationAttrs(mode.asSum.value.get(0), false)
-          else Array.empty
+          else Nil
         channelHandle(p, parent, tag, attrs, false)
       }
     } yield opened
@@ -3680,11 +3529,7 @@ object PredefImpl {
                   }
                   override def close(): Unit = stream.close()
                 })
-                Some(WriterHandle(
-                  new BufferedWriter(new OutputStreamWriter(pipe, StandardCharsets.UTF_8)),
-                  pipe,
-                  closed = false
-                ))
+                Some(WriterHandle(pipe, closed = false))
               case StdioMode.Feed(source) =>
                 bridge {
                   // A child is free to ignore or close its borrowed stdin.
@@ -3936,9 +3781,9 @@ object PredefImpl {
   ): ProgRunResult = {
     val runtime =
       ProgRuntimeState(
-        stdin = stdin.getBytes(StandardCharsets.UTF_8),
-        stdinOffset = 0,
-        stdinStream = None,
+        input = Some(new ProgramInput(
+          new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8))
+        )),
         stdout = new StringBuilder,
         stderr = new StringBuilder
       )
@@ -3951,9 +3796,7 @@ object PredefImpl {
   ): ProgRunResult = {
     val runtime =
       ProgRuntimeState(
-        stdin = Array.emptyByteArray,
-        stdinOffset = 0,
-        stdinStream = Some(System.in),
+        input = Option(System.in).map(new ProgramInput(_)),
         stdout = new StringBuilder,
         stderr = new StringBuilder
       )

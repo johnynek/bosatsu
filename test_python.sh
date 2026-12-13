@@ -124,6 +124,22 @@ if os.name == "posix":
         finally:
             assert run(ProgExt.close_handle(directory))[0]
 
+# Arbitrary Bosatsu Int inputs and a missing temp directory must stay
+# inside the IO error channel even when the host conversion would fail.
+run = ProgExt._run_prog_value
+huge = 10 ** 10000
+with tempfile.TemporaryFile(buffering=0) as stream:
+    handle = ProgExt._CoreHandle(stream, True, True, True)
+    assert run(ProgExt.read_bytes(handle, huge)) == (True, ProgExt._none)
+    assert run(ProgExt.read_all_bytes(handle, huge))[0]
+    assert run(ProgExt.copy_bytes(handle, handle, huge, ProgExt._none))[0]
+    assert not run(ProgExt.read_utf8(handle, -huge))[0]
+assert not run(ProgExt.sleep_for(huge))[0]
+if os.name == "posix":
+    with patch.object(tempfile, "gettempdir", side_effect=FileNotFoundError(2, "no temp directory")), \
+         patch.object(tempfile, "mkstemp", side_effect=FileNotFoundError(2, "no temp directory")):
+        assert not run(ProgExt.native_create_temp_file(ProgExt._none, "tmp", ""))[0]
+
 timeout_max = getattr(threading, "TIMEOUT_MAX", float("inf"))
 assert ProgExt._timeout_seconds_from_nanos(1) == 1e-9
 assert ProgExt._timeout_seconds_from_nanos(1_000_001) > 0.001
@@ -135,4 +151,4 @@ else:
 PY
 
 PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -c "import Bosatsu.IO.ProcessWaitMain as ProcessWaitMain; import ProgExt; raise SystemExit(ProgExt.run(ProcessWaitMain.main))"
-PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -m unittest -v ProcessCaptureTest Bosatsu.IO.Error Bosatsu.IO.Path Bosatsu.IO.File
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"

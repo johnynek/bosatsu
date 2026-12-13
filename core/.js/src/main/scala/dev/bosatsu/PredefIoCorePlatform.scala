@@ -5,7 +5,8 @@ import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoFile}
 import java.math.BigInteger
 import scala.scalajs.js
 import scala.scalajs.js.JavaScriptException
-import scala.scalajs.js.typedarray.Uint8Array
+import scala.scalajs.js.annotation.{JSGlobal, JSName}
+import scala.scalajs.js.typedarray.{ArrayBuffer, Uint8Array}
 import scala.util.Try
 
 private[bosatsu] object PredefIoCorePlatform {
@@ -49,25 +50,101 @@ private[bosatsu] object PredefIoCorePlatform {
       fd: Int,
       readable: Boolean,
       writable: Boolean,
-      append: Boolean = false,
-      var closed: Boolean = false
+      append: Boolean
   ) extends NodeHandle {
+    var closed: Boolean = false
     // Use positioned IO after an explicit seek. Ordinary sequential IO
     // keeps the host cursor, including on non-seekable files.
     var position: js.UndefOr[Double] = js.undefined
     def advance(n: Int): Unit = position.foreach(p => position = p + n)
   }
 
-  private lazy val nodeFs: js.Dynamic =
-    js.Dynamic.global.require("fs")
-  private lazy val nodePath: js.Dynamic =
-    js.Dynamic.global.require("path")
-  private lazy val nodeOs: js.Dynamic =
-    js.Dynamic.global.require("os")
-  private lazy val nodeProcess: js.Dynamic =
-    js.Dynamic.global.process
-  private lazy val nodeBuffer: js.Dynamic =
-    js.Dynamic.global.Buffer
+  // This module also runs in browsers. Keep require lazy, behind
+  // isNodeRuntime, and describe each Node boundary with its concrete types.
+  @js.native
+  private trait OpenFlags extends js.Object {
+    val O_RDONLY: Int = js.native
+    val O_WRONLY: Int = js.native
+    val O_RDWR: Int = js.native
+    val O_CREAT: Int = js.native
+    val O_EXCL: Int = js.native
+    val O_APPEND: Int = js.native
+    val O_DIRECTORY: js.UndefOr[Int] = js.native
+    val O_NOFOLLOW: js.UndefOr[Int] = js.native
+  }
+
+  @js.native
+  private trait FileStats extends js.Object {
+    def isSymbolicLink(): Boolean = js.native
+    def isFile(): Boolean = js.native
+    def isDirectory(): Boolean = js.native
+    val dev: js.BigInt = js.native
+    val ino: js.BigInt = js.native
+    val mode: js.BigInt = js.native
+    val mtimeNs: js.BigInt = js.native
+    val size: js.BigInt = js.native
+  }
+
+  @js.native
+  private trait FileSystem extends js.Object {
+    val constants: OpenFlags = js.native
+    def openSync(path: Uint8Array, flags: Int, bits: Int): Int = js.native
+    def openSync(path: Uint8Array, flags: String, bits: Int): Int = js.native
+    def openSync(path: Uint8Array, flags: Int): Int = js.native
+    def closeSync(fd: Int): Unit = js.native
+    def readSync(fd: Int, buffer: Uint8Array, start: Int, length: Int, pos: js.UndefOr[Double]): Int = js.native
+    def writeSync(fd: Int, buffer: Uint8Array, start: Int, length: Int, pos: js.UndefOr[Double]): Int = js.native
+    def readdirSync(dir: Uint8Array, options: js.Object): js.Array[Uint8Array] = js.native
+    def mkdtempSync(prefix: Uint8Array, options: js.Object): Uint8Array = js.native
+    def lstatSync(path: Uint8Array, options: js.Object): FileStats = js.native
+    def fstatSync(fd: Int, options: js.Object): FileStats = js.native
+    def fchmodSync(fd: Int, mode: Int): Unit = js.native
+    def ftruncateSync(fd: Int, size: Double): Unit = js.native
+    def fsyncSync(fd: Int): Unit = js.native
+    def mkdirSync(path: Uint8Array, mode: Int): Unit = js.native
+    def rmdirSync(path: Uint8Array): Unit = js.native
+    def unlinkSync(path: Uint8Array): Unit = js.native
+    def renameSync(from: Uint8Array, to: Uint8Array): Unit = js.native
+  }
+
+  @js.native
+  @JSGlobal("Buffer")
+  private object NodeBuffer extends js.Object {
+    def from(text: String): Uint8Array = js.native
+    def from(buffer: ArrayBuffer, offset: Int, length: Int): Uint8Array = js.native
+    def concat(chunks: js.Array[Uint8Array]): Uint8Array = js.native
+    def alloc(length: Int): Uint8Array = js.native
+  }
+
+  @js.native
+  private trait NodeOs extends js.Object {
+    def tmpdir(): String = js.native
+  }
+
+  @js.native
+  private trait RandomBytes extends js.Object {
+    @JSName("toString") def hex(encoding: "hex"): String = js.native
+  }
+
+  @js.native
+  private trait Crypto extends js.Object {
+    def randomBytes(count: Int): RandomBytes = js.native
+  }
+
+  @js.native @JSGlobal("require")
+  private def requireFs(module: "fs"): FileSystem = js.native
+  @js.native @JSGlobal("require")
+  private def requireOs(module: "os"): NodeOs = js.native
+  @js.native @JSGlobal("require")
+  private def requireCrypto(module: "crypto"): Crypto = js.native
+  @js.native @JSGlobal("Reflect.get")
+  private def fieldOf(value: Any, key: String): Any = js.native
+
+  private lazy val nodeFs = requireFs("fs")
+  private lazy val nodeOs = requireOs("os")
+  private lazy val nodeCrypto = requireCrypto("crypto")
+  private lazy val nodeProcess: js.Dynamic = js.Dynamic.global.process
+  private val exactStats = js.Dynamic.literal(bigint = true)
 
   private def isNodeRuntime: Boolean =
     nodeRuntimeOverride.getOrElse {
@@ -84,14 +161,6 @@ private[bosatsu] object PredefIoCorePlatform {
       case Some(value) => VOption.some(value)
       case None        => VOption.none
     }
-
-  private def runtimeReadBytes(count: Int): Option[Bytes] =
-    PredefImpl.runtimeReadBytes(count)
-
-  private def runtimeReadUtf8Chunk(
-      requestedRaw: BigInteger
-  ): Option[Either[Value, String]] =
-    PredefImpl.runtimeReadUtf8Chunk(requestedRaw)
 
   private def runtimeAppendStdout(text: String): Boolean =
     PredefImpl.runtimeAppendStdout(text)
@@ -119,10 +188,11 @@ private[bosatsu] object PredefIoCorePlatform {
     )
 
   private def jsField(value: Any, field: String): Option[Any] = {
-    val dynamic = value.asInstanceOf[js.Dynamic]
-    val raw = dynamic.selectDynamic(field)
-    if (js.isUndefined(raw) || raw == null) None
-    else Some(raw.asInstanceOf[Any])
+    if (js.typeOf(value) != "object" || Option(value).isEmpty) None
+    else {
+      val raw = fieldOf(value, field)
+      if (js.isUndefined(raw)) None else Option(raw)
+    }
   }
 
   private def intFromAny(value: Any): Option[Int] =
@@ -138,7 +208,7 @@ private[bosatsu] object PredefIoCorePlatform {
   private def ioerror_from_js(context: String, err: Any): Value = {
     val code = jsField(err, "code").map(_.toString)
     val errno = jsField(err, "errno").flatMap(intFromAny).getOrElse(0)
-    val message = jsField(err, "message").map(_.toString).getOrElse(err.toString)
+    val message = jsField(err, "message").map(_.toString).getOrElse(String.valueOf(err))
 
     code match {
       case Some("ENOENT")                         => ioerror_known(IOErrorTagNotFound, context)
@@ -232,34 +302,34 @@ private[bosatsu] object PredefIoCorePlatform {
 
   // Never pass the diagnostic rendering to fs. path.join accepts strings
   // only and also normalizes "..", which may cross a symlink.
-  final private class PathBuffer(val raw: js.Dynamic) {
+  final private class PathBuffer(val raw: Uint8Array) {
     override def toString: String = raw.toString
-    def length: Int = raw.length.asInstanceOf[Int]
+    def length: Int = raw.length
     def bytes: Bytes = bytesFromBuffer(raw, length).data
     // Trailing slashes otherwise cause a final symlink to be followed.
-    def entry: js.Dynamic = {
+    def entry: Uint8Array = {
       var end = length
       while (
-        end > 0 && raw.selectDynamic((end - 1).toString).asInstanceOf[Int] == 47
+        end > 0 && raw(end - 1).toInt == 47
       )
         end -= 1
       if (end == 0 || end == length) raw else raw.subarray(0, end)
     }
 
-    def child(name: js.Dynamic): PathBuffer = {
+    def child(name: Uint8Array): PathBuffer = {
       val sep =
-        if (raw.lastIndexOf(47).asInstanceOf[Int] == length - 1) ""
+        if (length > 0 && raw(length - 1).toInt == 47) ""
         else "/"
       new PathBuffer(
-        nodeBuffer.concat(js.Array(raw, nodeBuffer.from(sep), name))
+        NodeBuffer.concat(js.Array(raw, NodeBuffer.from(sep), name))
       )
     }
   }
 
   private def defaultTempDir: PathBuffer = {
-    val dir = nodeOs.tmpdir().asInstanceOf[String]
+    val dir = nodeOs.tmpdir()
     val normalized = if (isNodeWindows) dir.replace('\\', '/') else dir
-    new PathBuffer(nodeBuffer.from(normalized))
+    new PathBuffer(NodeBuffer.from(normalized))
   }
 
   private def asPathBuffer(path: Value): Either[Value, PathBuffer] =
@@ -337,8 +407,7 @@ private[bosatsu] object PredefIoCorePlatform {
   ): Either[Value, Int] =
     asInt(value, context).flatMap { bi =>
       if (bi.signum <= 0) Left(ioerror_invalid_argument(context))
-      else if (bi.compareTo(MaxIntBI) > 0) Right(Int.MaxValue)
-      else Right(bi.intValue)
+      else Right(bi.min(PredefImpl.maxReadChunk).intValue)
     }
 
   private def asOptionInt(
@@ -364,7 +433,7 @@ private[bosatsu] object PredefIoCorePlatform {
     }
 
   private def isNodeWindows: Boolean =
-    isNodeRuntime && (nodeProcess.platform.asInstanceOf[String] == "win32")
+    isNodeRuntime && (nodeProcess.platform.toString == "win32")
 
   private def bytesValue(bytes: PredefImpl.BytesValue): Value =
     if (bytes.len == 0) PredefImpl.emptyBytes
@@ -372,17 +441,17 @@ private[bosatsu] object PredefIoCorePlatform {
 
   // Buffer.from(arrayBuffer, byteOffset, length) shares the fresh copy's
   // memory, so the only copy is the one JsBytes makes.
-  private def bufferFromBytes(bytes: PredefImpl.BytesValue): js.Dynamic = {
+  private def bufferFromBytes(bytes: PredefImpl.BytesValue): Uint8Array = {
     val view = JsBytes.toUint8Array(bytes.data, bytes.offset, bytes.len)
-    nodeBuffer.from(view.buffer, view.byteOffset, view.length)
+    NodeBuffer.from(view.buffer, view.byteOffset, view.length)
   }
 
   private def bytesFromBuffer(
-      buffer: js.Dynamic,
+      buffer: Uint8Array,
       length: Int
   ): PredefImpl.BytesValue = {
     val bytes = JsBytes.fromUint8Array(
-      buffer.asInstanceOf[Uint8Array].subarray(0, length)
+      buffer.subarray(0, length)
     )
     PredefImpl.BytesValue(bytes, 0, bytes.length)
   }
@@ -455,24 +524,24 @@ private[bosatsu] object PredefIoCorePlatform {
   ): Either[Value, Option[PredefImpl.BytesValue]] =
     handle match {
       case HandleStdin =>
-        runtimeReadBytes(maxBytes) match {
-          case Some(read) =>
-            // During runProgMain, stdin is captured in the in-memory runtime buffers.
-            if (read.length == 0) Right(None)
-            else Right(Some(PredefImpl.BytesValue(read, 0, read.length)))
-          case None =>
-            try {
-              val buffer = nodeBuffer.alloc(maxBytes)
-              val count =
-                nodeFs
-                  .readSync(0, buffer, 0, maxBytes, js.undefined)
-                  .asInstanceOf[Int]
+        try {
+          // Scala.js has no System.in by default. Honor an injected stream
+          // when present, otherwise read the Node process's descriptor.
+          PredefImpl.runtimeStdin match {
+            case Some(stream) =>
+              val buffer = new Array[Byte](maxBytes)
+              val count = stream.read(buffer, 0, maxBytes)
+              if (count <= 0) Right(None)
+              else Right(Some(PredefImpl.BytesValue(Bytes.unsafeFromArray(buffer), 0, count)))
+            case None =>
+              val buffer = NodeBuffer.alloc(maxBytes)
+              val count = nodeFs.readSync(0, buffer, 0, maxBytes, js.undefined)
               if (count <= 0) Right(None)
               else Right(Some(bytesFromBuffer(buffer, count)))
-            } catch {
-              case t: Throwable =>
-                Left(ioerror_from_throwable("reading bytes from stdin", t))
-            }
+          }
+        } catch {
+          case t: Throwable =>
+            Left(ioerror_from_throwable("reading bytes from stdin", t))
         }
       case HandleStdout | HandleStderr =>
         Left(
@@ -495,7 +564,7 @@ private[bosatsu] object PredefIoCorePlatform {
           )
         else {
           try {
-            val buffer = nodeBuffer.alloc(maxBytes)
+            val buffer = NodeBuffer.alloc(maxBytes)
             val count =
               nodeFs
                 .readSync(
@@ -505,7 +574,6 @@ private[bosatsu] object PredefIoCorePlatform {
                   maxBytes,
                   fileHandle.position
                 )
-                .asInstanceOf[Int]
             fileHandle.advance(count)
             if (count <= 0) Right(None)
             else Right(Some(bytesFromBuffer(buffer, count)))
@@ -518,16 +586,12 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def writeNodeBuffer(
       handle: NodeHandle,
-      buffer: js.Dynamic,
+      buffer: Uint8Array,
       context: String
   ): Either[Value, Unit] =
     handle match {
       case HandleStdout =>
-        val asText =
-          buffer
-            .asInstanceOf[js.Dynamic]
-            .applyDynamic("toString")("utf8")
-            .asInstanceOf[String]
+        val asText = buffer.toString
         if (runtimeAppendStdout(asText)) Right(())
         else {
           try {
@@ -539,11 +603,7 @@ private[bosatsu] object PredefIoCorePlatform {
           }
         }
       case HandleStderr =>
-        val asText =
-          buffer
-            .asInstanceOf[js.Dynamic]
-            .applyDynamic("toString")("utf8")
-            .asInstanceOf[String]
+        val asText = buffer.toString
         if (runtimeAppendStderr(asText)) Right(())
         else {
           try {
@@ -574,7 +634,7 @@ private[bosatsu] object PredefIoCorePlatform {
             )
           )
         else {
-          val total = buffer.length.asInstanceOf[Int]
+          val total = buffer.length
           try {
             var written = 0
             while (written < total) {
@@ -587,7 +647,6 @@ private[bosatsu] object PredefIoCorePlatform {
                     total - written,
                     fileHandle.position
                   )
-                  .asInstanceOf[Int]
               if (count <= 0) {
                 return Left(ioerror_known(IOErrorTagBrokenPipe, context))
               }
@@ -622,10 +681,7 @@ private[bosatsu] object PredefIoCorePlatform {
     for {
       handle <- asHandleValue(handleValue)
       bytes <- bytesValue0 match {
-        case ExternalValue(_: PredefImpl.BytesValue) =>
-          Right(
-            bytesValue0.asExternal.toAny.asInstanceOf[PredefImpl.BytesValue]
-          )
+        case ExternalValue(data: PredefImpl.BytesValue) => Right(data)
         case _ =>
           Left(ioerror_invalid_argument("expected Bytes for write_bytes"))
       }
@@ -705,16 +761,7 @@ private[bosatsu] object PredefIoCorePlatform {
         maxCharsValue,
         "read_utf8 max_chars must be > 0"
       )
-      out <- handle match {
-        case HandleStdin =>
-          runtimeReadUtf8Chunk(
-            BigInteger.valueOf(limit.min(8192).toLong)
-          ) match {
-            case Some(result) => result.map(s => Option.when(s.nonEmpty)(s))
-            case None         => readNodeUtf8(handle, limit)
-          }
-        case _ => readNodeUtf8(handle, limit)
-      }
+      out <- readNodeUtf8(handle, limit)
     } yield out
 
   private def core_write_utf8_impl(
@@ -726,7 +773,7 @@ private[bosatsu] object PredefIoCorePlatform {
       text <- asString(textValue, "expected String for write_utf8")
       _ <- writeNodeBuffer(
         handle,
-        nodeBuffer.from(text, "utf8"),
+        NodeBuffer.from(text),
         "writing utf8 to handle"
       )
     } yield ()
@@ -921,20 +968,19 @@ private[bosatsu] object PredefIoCorePlatform {
         else
           try {
             val c = nodeFs.constants
-            val write = c.O_WRONLY.asInstanceOf[Int]
-            val append = c.O_APPEND.asInstanceOf[Int]
-            val create = c.O_CREAT.asInstanceOf[Int]
+            val write = c.O_WRONLY
+            val append = c.O_APPEND
+            val create = c.O_CREAT
             val flags = tag match {
-              case 0 => c.O_RDONLY.asInstanceOf[Int]
+              case 0 => c.O_RDONLY
               case 1 => write
-              case 2 => c.O_RDWR.asInstanceOf[Int]
+              case 2 => c.O_RDWR
               case 3 => write | append
               case 4 => write | append | create
-              case _ => write | create | c.O_EXCL.asInstanceOf[Int]
+              case _ => write | create | c.O_EXCL
             }
             val fd = nodeFs
-              .openSync(p.raw, flags | c.O_NOFOLLOW.asInstanceOf[Int], bits)
-              .asInstanceOf[Int]
+              .openSync(p.raw, flags | c.O_NOFOLLOW.get, bits)
             Right(
               ExternalValue(
                 NodeFileHandle(fd, tag == 0 || tag == 2, tag != 0, append = tag == 3 || tag == 4)
@@ -952,11 +998,7 @@ private[bosatsu] object PredefIoCorePlatform {
     } yield h
 
   private def randomTempChunk(): String =
-    js.Dynamic.global
-      .require("crypto")
-      .randomBytes(16)
-      .applyDynamic("toString")("hex")
-      .asInstanceOf[String]
+    nodeCrypto.randomBytes(16).hex("hex")
 
   private def createTempFileNode(
       dirOpt: Option[PathBuffer],
@@ -972,13 +1014,13 @@ private[bosatsu] object PredefIoCorePlatform {
       try {
         val candidateName = s"${prefix}${randomTempChunk()}$rawSuffix"
         val candidatePath =
-          baseDir.child(nodeBuffer.from(candidateName))
+          baseDir.child(NodeBuffer.from(candidateName))
         if (isNodeWindows) return unsupported("private temporary file")
         val fd =
-          nodeFs.openSync(candidatePath.raw, "wx+", 384).asInstanceOf[Int]
+          nodeFs.openSync(candidatePath.raw, "wx+", 384)
         val pathOut = PredefImpl.pathValue(candidatePath.bytes)
         val handleOut =
-          ExternalValue(NodeFileHandle(fd, readable = true, writable = true))
+          ExternalValue(NodeFileHandle(fd, readable = true, writable = true, append = false))
         return Right(Value.Tuple(pathOut, handleOut))
       } catch {
         case t: Throwable =>
@@ -1073,7 +1115,7 @@ private[bosatsu] object PredefIoCorePlatform {
             )
         out <- {
           val base = dirOpt.getOrElse(defaultTempDir)
-          val seed = base.child(nodeBuffer.from(normalizeTempPrefix(rawPrefix)))
+          val seed = base.child(NodeBuffer.from(normalizeTempPrefix(rawPrefix)))
           try {
             val created = nodeFs.mkdtempSync(
               seed.raw,
@@ -1105,7 +1147,6 @@ private[bosatsu] object PredefIoCorePlatform {
               pathBuffer.raw,
               js.Dynamic.literal(encoding = "buffer")
             )
-            .asInstanceOf[js.Array[js.Dynamic]]
           val paths = arr.iterator
             .map(name => pathBuffer.child(name).bytes)
             .toList
@@ -1120,39 +1161,20 @@ private[bosatsu] object PredefIoCorePlatform {
       }
     } yield entries
 
-  private def nodeStatValue(attrs: js.Dynamic): Value = {
-    val isSym = attrs.isSymbolicLink().asInstanceOf[Boolean]
-    val isFile = attrs.isFile().asInstanceOf[Boolean]
-    val isDir = attrs.isDirectory().asInstanceOf[Boolean]
-    val kindTag = if (isSym) 2 else if (isFile) 0 else if (isDir) 1 else 3
-    val sizeLong =
-      jsField(attrs, "size") match {
-        case Some(d: Double) => d.toLong
-        case Some(i: Int)    => i.toLong
-        case Some(other)     => Try(other.toString.toLong).getOrElse(0L)
-        case None            => 0L
-      }
-    val sizeBI = BigInteger.valueOf(sizeLong)
-    val mtimeRaw =
-      jsField(attrs, "mtimeMs") match {
-        case Some(d: Double) => d
-        case Some(i: Int)    => i.toDouble
-        case Some(other)     => Try(other.toString.toDouble).getOrElse(0d)
-        case None            => 0d
-      }
-    val mtimeNanos =
-      BigInteger.valueOf(js.Math.floor(mtimeRaw * 1000000d).toLong)
-    val posixMode =
-      if (isNodeWindows) None
-      else
-        jsField(attrs, "mode").map(mode =>
-          VInt(BigInteger.valueOf(mode.toString.toLong & PosixModeMask.toLong))
-        )
-
+  private def nodeStatValue(attrs: FileStats): Value = {
+    val kindTag =
+      if (attrs.isSymbolicLink()) 2
+      else if (attrs.isFile()) 0
+      else if (attrs.isDirectory()) 1
+      else 3
+    // Preserve nanoseconds and large sizes. Number would round both.
+    val posixMode = Option.unless(isNodeWindows)(
+      VInt(BigInteger.valueOf(attrs.mode.toString.toLong & PosixModeMask.toLong))
+    )
     ProductValue.fromList(
       fileKindValue(kindTag) ::
-        VInt(sizeBI) ::
-        instantValueFromNanos(mtimeNanos) ::
+        VInt(new BigInteger(attrs.size.toString)) ::
+        instantValueFromNanos(new BigInteger(attrs.mtimeNs.toString)) ::
         optionValue(posixMode) :: Nil
     )
   }
@@ -1164,7 +1186,7 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       stat <- {
         try {
-          val attrs = nodeFs.lstatSync(pathBuffer.entry)
+          val attrs = nodeFs.lstatSync(pathBuffer.entry, exactStats)
           val statValue = nodeStatValue(attrs)
           Right(optionValue(Some(statValue)))
         } catch {
@@ -1225,7 +1247,7 @@ private[bosatsu] object PredefIoCorePlatform {
     }
 
   val core_path_sep: Value =
-    if (isNodeRuntime) Str(nodePath.sep.asInstanceOf[String])
+    if (isNodeWindows) Str("\\")
     else Str("/")
 
   val core_stdin: Value = ExternalValue(HandleStdin)
@@ -1450,10 +1472,9 @@ private[bosatsu] object PredefIoCorePlatform {
         val fd = nodeFs
           .openSync(
             p.entry,
-            c.O_DIRECTORY.asInstanceOf[Int] | c.O_NOFOLLOW.asInstanceOf[Int]
+            c.O_DIRECTORY.get | c.O_NOFOLLOW.get
           )
-          .asInstanceOf[Int]
-        Right(ExternalValue(NodeFileHandle(fd, false, false)))
+        Right(ExternalValue(NodeFileHandle(fd, false, false, append = false)))
       }
     }
   }
@@ -1505,14 +1526,14 @@ private[bosatsu] object PredefIoCorePlatform {
 
   def prog_core_stat_handle(h: Value): Value =
     fileEffect("stat_handle")(
-      file(h).map(f => nodeStatValue(nodeFs.fstatSync(f.fd)))
+      file(h).map(f => nodeStatValue(nodeFs.fstatSync(f.fd, exactStats)))
     )
 
   def prog_core_same_file(left: Value, right: Value): Value =
     fileEffect("same_file") {
       for { a <- file(left); b <- file(right) } yield {
         def key(f: NodeFileHandle): (String, String) = {
-          val st = nodeFs.fstatSync(f.fd, js.Dynamic.literal(bigint = true))
+          val st = nodeFs.fstatSync(f.fd, exactStats)
           (st.dev.toString, st.ino.toString)
         }
         if (key(a) == key(b)) True else False

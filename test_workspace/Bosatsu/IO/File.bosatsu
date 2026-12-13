@@ -649,6 +649,13 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       write_utf8(h, "!")
     )).await()
     appended <- read_text(dst).await()
+    # Both names already exist. No backend may emulate NoReplace by
+    # checking one name and then performing an overwriting move.
+    collision <- expect_error(rename(path, dst, NoReplace), err ->
+      err matches (AlreadyExists(_) | Unsupported(_))
+    ).await()
+    src_after <- read_text(path).await()
+    dst_after <- read_text(dst).await()
     _ <- remove_file(dst).await()
     escaped <- with_file(path, Read, h -> pure(h)).await()
     closed <- expect_error(read_utf8(escaped, 1), e -> e matches BadFileDescriptor(_)).await()
@@ -694,6 +701,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
     _ <- remove_dir(root).await()
     pure(TestSuite("file IO", [
       Assertion(exclusive, "exclusive creation"),
+      Assertion((collision, src_after, dst_after) matches (True, Some("fresh"), Some("old!")), "exclusive rename cannot overwrite an existing file"),
       Assertion(private_bits(metadata), "private file mode"),
       Assertion(private_bits(child), "private directory with trailing slash"),
       Assertion((original, fresh) matches (Some("old"), Some("fresh")), "open handle survives rename"),

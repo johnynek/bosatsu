@@ -142,3 +142,13 @@ cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/create_mode_exe" \
 
 create_mode_output=$("$tmp_dir/create_mode_exe")
 check_create_mode_output "$create_mode_output"
+
+# Limit only the child. Capture diagnostics through a pipe so they do not
+# themselves hit the limit. show_error must return 1, even with SIGXFSZ
+# set to the default disposition (a signal exit has a different status).
+limited_status=0
+limited_output=$(ulimit -f 0 && TMPDIR="$tmp_dir" "$tmp_dir/create_mode_exe" 2>&1) || limited_status=$?
+[ "$limited_status" -eq 1 ] && [ -n "$limited_output" ] || {
+  echo "expected a recoverable file size error, got $limited_status: $limited_output" >&2
+  exit 1
+}

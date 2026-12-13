@@ -38,7 +38,6 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
   tool_test_workspace_cmd,
   tool_test_workspace_node_cmd,
   transpile_c_cmd,
-  transpile_python_cmd,
   sbt_ci_coverage_step,
   sbt_ci_matrix_inputs,
   timeout_minutes_default,
@@ -436,8 +435,7 @@ workflow =
             }),
           },
           build_assembly_step,
-          Step { name: Set("generate python code"), run: Set(transpile_python_cmd) },
-          Step { name: Set("run python tests"), run: Set(run_python_tests_cmd) },
+          Step { name: Set("generate Python code and run runtime and workspace tests"), run: Set(run_python_tests_cmd) },
         ],
         WorkflowJobsTestPYStrategy(
           WorkflowJobsTestPYStrategyMatrix(

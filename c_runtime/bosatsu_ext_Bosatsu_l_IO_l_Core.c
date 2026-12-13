@@ -884,17 +884,18 @@ static BValue bsts_path_from_cstr(const char *path)
   return bsts_bytes_wrap(data, 0, (int)len);
 }
 
-static int bsts_int_arg_positive(BValue value, int *out)
+static int bsts_read_chunk_size(BValue value, int *out)
 {
   BValue zero = bsts_integer_from_int(0);
   if (bsts_integer_cmp(value, zero) <= 0)
   {
     return 0;
   }
-  BValue max_int = bsts_integer_from_int(INT_MAX);
-  if (bsts_integer_cmp(value, max_int) > 0)
+  // A short read is legal. Do not allocate gigabytes for a large hint.
+  const int max_chunk = 65536;
+  if (bsts_integer_cmp(value, bsts_integer_from_int(max_chunk)) > 0)
   {
-    *out = INT_MAX;
+    *out = max_chunk;
   }
   else
   {
@@ -1188,7 +1189,7 @@ static BValue bsts_core_read_utf8_effect(BValue pair)
   }
 
   int max_chars = 0;
-  if (!bsts_int_arg_positive(max_chars_value, &max_chars))
+  if (!bsts_read_chunk_size(max_chars_value, &max_chars))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("read_utf8 max_chars must be > 0"));
@@ -1304,7 +1305,7 @@ static BValue bsts_core_read_bytes_effect(BValue pair)
   }
 
   int max_bytes = 0;
-  if (!bsts_int_arg_positive(max_bytes_value, &max_bytes))
+  if (!bsts_read_chunk_size(max_bytes_value, &max_bytes))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("read_bytes max_bytes must be > 0"));
@@ -1403,7 +1404,7 @@ static BValue bsts_core_read_all_bytes_effect(BValue pair)
   }
 
   int chunk_size = 0;
-  if (!bsts_int_arg_positive(chunk_size_value, &chunk_size))
+  if (!bsts_read_chunk_size(chunk_size_value, &chunk_size))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("read_all_bytes chunk_size must be > 0"));
@@ -1531,7 +1532,7 @@ static BValue bsts_core_copy_bytes_effect(BValue args4)
   }
 
   int chunk_size = 0;
-  if (!bsts_int_arg_positive(chunk_size_value, &chunk_size))
+  if (!bsts_read_chunk_size(chunk_size_value, &chunk_size))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("copy_bytes chunk_size must be > 0"));
@@ -3252,8 +3253,8 @@ static void bsts_capture_read(uv_stream_t *stream, ssize_t count, const uv_buf_t
   }
 }
 
-// A nonblocking socketpair lets us suppress SIGPIPE per write. Changing
-// signal disposition globally would affect other children and the host.
+// A nonblocking socketpair lets us suppress SIGPIPE per write. This
+// also avoids invoking an embedding application's custom signal handler.
 static void bsts_capture_write(uv_poll_t *poll, int status, int events)
 {
   (void)events;

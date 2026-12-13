@@ -37,14 +37,14 @@ from Bosatsu/IO/Process import (
   wait_timeout,
 )
 from Bosatsu/IO/Time import duration_from_nanos
-from Bosatsu/IO/Handle import read_bytes, read_utf8, close, write_bytes, read_all_bytes
+from Bosatsu/IO/Handle import read_bytes, read_utf8, close, flush, write_utf8, write_bytes, read_all_bytes
 from Bosatsu/IO/File import create_temp_dir, with_temp_file, TempFile, remove_dir, seek
 from Bosatsu/IO/Path import path_to_String
 from Bosatsu/IO/Bytes import (
   utf8_bytes_from_String, utf8_bytes_to_String, size_Bytes, from_List_Int,
   concat_all_Bytes, slice_Bytes, starts_with_Bytes, ends_with_Bytes,
 )
-from Bosatsu/IO/Error import InvalidArgument, NotFound, Unsupported, error_to_String
+from Bosatsu/IO/Error import InvalidArgument, NotFound, Unsupported, BrokenPipe, error_to_String
 
 ms = millis -> duration_from_nanos(mul(millis, 1000000))
 limits = CaptureLimits(Some(ms(15000)), None, ms(100), 3000000)
@@ -197,8 +197,48 @@ def borrowed_suffix(reader, n):
     pure((prefix, result))
   ))
 
+# All readers have exited. A synchronous write or a buffered flush must
+# return a recoverable error, including when the host defaults to SIGPIPE.
+def closed_pipe():
+  (
+    SpawnResult(child, input, _, _) <- spawn("true", [], StdioConfig(Pipe, Null, Null)).await()
+    _ <- wait(child).await()
+    match input:
+      case Some(h):
+        (
+          broken <- recover((
+            _ <- write_utf8(h, "x").await()
+            _ <- flush(h).await()
+            pure(False)
+          ), err -> pure(err matches BrokenPipe(_))).await()
+          _ <- recover(close(h), _ -> pure(())).await()
+          pure(Assertion(broken, "writing to an exited child returns BrokenPipe"))
+        )
+      case None: pure(Assertion(False, "expected child input pipe"))
+  )
+
+# Mixing text and bytes must use one ordered stream in both directions.
+def mixed_pipe():
+  with_command(
+    Command("cat", [], InheritCwd, InheritEnv), StdioConfig(Pipe, Pipe, Null),
+    ms(100), raise_scope_error, child -> match child:
+      case SpawnResult(proc, Some(input), Some(output), _):
+        (
+          _ <- write_utf8(input, "é").await()
+          _ <- write_bytes(input, utf8_bytes_from_String("tail")).await()
+          _ <- close(input).await()
+          first <- read_utf8(output, 1).await()
+          tail <- read_all_bytes(output, 8).await()
+          status <- wait(proc).await()
+          pure(Assertion((status, first, utf8_bytes_to_String(tail)) matches (0, Some("é"), Some("tail")), "text and bytes share a pipe cursor"))
+        )
+      case _: raise_error(InvalidArgument("expected child pipes"))
+  )
+
 def borrowed_handles():
   (
+    mixed <- mixed_pipe().await()
+    closed <- closed_pipe().await()
     text <- borrowed_suffix(read_utf8, 1).await()
     binary <- borrowed_suffix(read_bytes, 1).await()
     # A short read can leave the first byte of é in the UTF-8 decoder.
@@ -219,6 +259,8 @@ def borrowed_handles():
       ))
     ).await()
     pure(TestSuite("borrowed handles", [
+      mixed,
+      closed,
       Assertion(text matches (Some("a"), (0, Some("ébcdef"))), "borrow after a text read"),
       Assertion(binary matches (Some(_), (0, Some("ébcdef"))), "borrow after a binary read"),
       Assertion(split matches (Some("a"), (0, Some("ébcdef"))) | (Some("aé"), (0, Some("bcdef"))), "preserve a split UTF-8 scalar"),
