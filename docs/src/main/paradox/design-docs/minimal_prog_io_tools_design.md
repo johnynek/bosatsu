@@ -64,6 +64,7 @@ export (
   StdioConfig(),
   SpawnResult(),
   StopResult(),
+  WorkingDirectory(),
   Environment(),
   Command(),
   CaptureLimits(),
@@ -94,6 +95,7 @@ export (
   kill,
   poll,
   wait_timeout,
+  with_command,
   with_process,
   now_wall,
   now_mono,
@@ -153,12 +155,16 @@ enum StopResult:
   StopSent
   AlreadyExited
 
+enum WorkingDirectory:
+  InheritCwd
+  InDirectory(path: Path)
+
 enum Environment:
   InheritEnv
   EditEnv(changes: Dict[String, Option[String]])
   ReplaceEnv(values: Dict[String, String])
 
-struct Command(program: String, args: List[String], cwd: Option[Path], env: Environment)
+struct Command(program: String, args: List[String], cwd: WorkingDirectory, env: Environment)
 
 struct CaptureLimits(
   timeout: Option[Duration],
@@ -204,6 +210,13 @@ external def terminate(p: Process) -> Prog[IOError, StopResult]
 external def kill(p: Process) -> Prog[IOError, StopResult]
 external def poll(p: Process) -> Prog[IOError, Option[Int]]
 external def wait_timeout(p: Process, d: Duration) -> Prog[IOError, Option[Int]]
+def with_command[e, a](
+  cmd: Command,
+  stdio: StdioConfig,
+  grace: Duration,
+  on_error: IOError -> Prog[e, a],
+  use: SpawnResult -> Prog[e, a],
+) -> Prog[e, a]
 def with_process[e, a](
   cmd: String,
   args: List[String],
@@ -226,12 +239,12 @@ keeps diagnostics separate from the binary report.
 
 ```bosatsu
 from Bosatsu/IO/Core import (
-  Command, EditEnv, CaptureLimits, duration_from_nanos, run_capture,
+  Command, InDirectory, EditEnv, CaptureLimits, duration_from_nanos, run_capture,
 )
 
 def git_status(checkout):
   cmd = Command(
-    "git", ["status", "--porcelain=v1", "-z"], Some(checkout),
+    "git", ["status", "--porcelain=v1", "-z"], InDirectory(checkout),
     EditEnv({"GIT_DIR": None, "GIT_TERMINAL_PROMPT": Some("0")}),
   )
   second = duration_from_nanos(1000000000)
@@ -242,7 +255,12 @@ def git_status(checkout):
 The program receives literal arguments. Use an absolute program path if
 executable selection matters. Lookup of a bare name follows the host
 runtime and may use the parent's search path even with a child `PATH`.
-The working directory defaults to the parent's. `InheritEnv` takes the
+Choose `InheritCwd` to use the parent's working directory or
+`InDirectory(path)` for an explicit directory. When parsing a directory
+with `string_to_Path`, handle `None` before constructing the command.
+A failed parse cannot silently select the parent directory.
+
+`InheritEnv` takes the
 parent environment, `EditEnv` applies changes to a copy, and `ReplaceEnv`
 starts with an empty environment. Hosts can supply required variables.
 `Some("")` sets an empty value and `None` removes the name. Use `env_names`
@@ -267,10 +285,13 @@ protocol calls for text.
   made changes already. On failure the runtime requests termination of the
   direct child, allows the nonnegative `stop_grace` for exit, then forces
   termination if needed and reaps it. Cleanup takes additional time.
-  Descendants may survive or hold pipes open. Use a finite timeout if
+  Descendants may survive or hold pipes open. When capture returns, the
+  runtime has stopped sending input. Bytes already in the pipe can still
+  be read. Use a finite timeout if
   waiting indefinitely for EOF would be unacceptable.
 
-For explicit control of handles, pass a `Command` to `spawn_command`.
+For scoped access to handles, use `with_command`. Use `spawn_command`
+when the caller will manage the lifetime of the child and its pipes.
 `spawn` and `with_process` retain their inherited settings. JVM, Python
 and libuv support these commands. The Scala.js evaluator reports
 `Unsupported` for process operations.
@@ -294,37 +315,42 @@ At the low level, a `spawn` caller owns every handle returned for
 `Stdio.Pipe` and must close it. Lifecycle operations do not close or drain
 those handles. A handle supplied in `Stdio.UseHandle` remains caller-owned.
 Supply a readable handle for stdin and writable handles for stdout and
-stderr. Avoid concurrent use until `wait` finishes. The JVM can copy bytes
-through pipes, so buffered input may advance beyond what the child reads.
+stderr. Avoid concurrent use until `wait` finishes. The JVM copies regular
+files through pipes, so buffered input may advance beyond what the child
+reads. JVM borrowing of another process's pipe returns `Unsupported`
+before launch. A child that ignores borrowed stdin retains its exit status.
+On the JVM, capture and borrowed file input require POSIX FIFOs, a writable
+temporary directory and the system `mkfifo` utility. FIFO names are removed
+after launch. Input and output bytes stay in memory.
 `Null` delivers EOF on stdin and discards output.
 
-For ordinary scoped cleanup, use the Bosatsu-level `with_process` composition
-rather than treating it as an external operation:
+For example, a caller interested only in the status can discard output
+without opening pipes it would have to drain.
 
 ```bosatsu
 from Bosatsu/Prog import Prog, raise_error
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Core import (
-  Pipe,
+  Command, InDirectory, InheritEnv, Null, Path,
   StdioConfig,
   SpawnResult,
   duration_from_nanos,
   wait,
-  with_process,
+  with_command,
 )
 
-def run_version() -> Prog[IOError, Int]:
-  with_process(
-    "tool",
-    ["--version"],
-    StdioConfig(Pipe, Pipe, Pipe),
+def diff_status(checkout: Path) -> Prog[IOError, Int]:
+  with_command(
+    Command("git", ["diff", "--quiet"], InDirectory(checkout), InheritEnv),
+    StdioConfig(Null, Null, Null),
     duration_from_nanos(1000000000),
     err -> raise_error(err),
     SpawnResult(proc, ...) -> wait(proc),
   )
 ```
 
-After a successful spawn, `with_process` runs `use`; whether `use` succeeds
+`with_process` delegates to `with_command` with `InheritCwd` and `InheritEnv`.
+After a successful spawn, `with_command` runs `use`. Whether `use` succeeds
 or fails, it closes returned stdin first, observes or stops the direct child,
 waits for the grace duration before escalating to `kill` when necessary,
 attempts a final `wait`, then closes returned stdout and stderr. It closes only

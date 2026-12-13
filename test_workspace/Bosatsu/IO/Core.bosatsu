@@ -35,6 +35,7 @@ export (
   StdioConfig(),
   SpawnResult(),
   StopResult(),
+  WorkingDirectory(),
   Environment(),
   Command(),
   CaptureLimits(),
@@ -72,6 +73,7 @@ export (
   kill,
   poll,
   wait_timeout,
+  with_command,
   with_process,
   now_wall,
   now_mono,
@@ -127,12 +129,17 @@ enum StopResult:
   StopSent
   AlreadyExited
 
+# A failed string_to_Path must never select the caller's working directory.
+enum WorkingDirectory:
+  InheritCwd
+  InDirectory(path: Path)
+
 enum Environment:
   InheritEnv
   EditEnv(changes: Dict[String, Option[String]])
   ReplaceEnv(values: Dict[String, String])
 
-struct Command(program: String, args: List[String], cwd: Option[Path], env: Environment)
+struct Command(program: String, args: List[String], cwd: WorkingDirectory, env: Environment)
 
 struct CaptureLimits(
   timeout: Option[Duration],
@@ -226,7 +233,10 @@ def valid_edits(edits: List[(String, Option[String])]) -> Bool:
       else: valid_edits(rest)
 
 def prepare_command(cmd: Command) -> Option[PreparedCommand]:
-  Command(program, args, cwd, env) = cmd
+  Command(program, args, directory, env) = cmd
+  cwd = match directory:
+    case InheritCwd: None
+    case InDirectory(path): Some(path)
   (replace, edits) = match env:
     case InheritEnv: (False, [])
     case EditEnv(changes): (False, items(changes))
@@ -326,16 +336,17 @@ def cleanup_process(spawned: SpawnResult, grace: Duration) -> forall e. Prog[e, 
     close_optional(after_stdout, stderr)
   )
 
-def with_process[e, a](
-  cmd: String,
-  args: List[String],
+# Clean up all returned pipes and the direct child on both success and
+# failure. Handles borrowed through UseHandle remain caller-owned.
+def with_command[e, a](
+  cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
   on_error: IOError -> Prog[e, a],
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
   (
     start <- recover(
-      spawn(cmd, args, stdio).map(spawned -> Spawned(spawned)),
+      spawn_command(cmd, stdio).map(spawned -> Spawned(spawned)),
       err -> on_error(err).map(value -> SpawnErrorValue(value))
     ).await()
     match start:
@@ -355,6 +366,15 @@ def with_process[e, a](
             case None: pure(value)
         )
   )
+
+def with_process[e, a](
+  cmd: String,
+  args: List[String],
+  stdio: StdioConfig,
+  grace: Duration,
+  on_error: IOError -> Prog[e, a],
+  use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
+  with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, on_error, use)
 
 def duration_to_nanos(d: Duration) -> Int:
   Duration { to_nanos } = d

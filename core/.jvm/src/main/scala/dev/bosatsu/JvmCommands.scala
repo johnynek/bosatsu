@@ -1,9 +1,11 @@
 package dev.bosatsu
 
-import java.io.{ByteArrayOutputStream, InputStream}
+import java.io.ByteArrayOutputStream
 import java.lang.Process as JProcess
 import java.math.BigInteger
-import java.util.concurrent.{CountDownLatch, TimeUnit}
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
@@ -64,12 +66,12 @@ private[bosatsu] object JvmCommands {
 
   def spawn(program: Value, args: Value, stdio: Value): Value =
     prog_effect3(program, args, stdio, (p, a, s) =>
-      result(launch(command(p, a).flatMap(startProcess(_, s))))
+      result(launch(command(p, a).flatMap(startProcess(_, s, CommandPipes.withBorrowedInput))))
     )
 
   def spawnPrepared(cmd: Value, stdio: Value): Value =
     prog_effect2(cmd, stdio, (c, s) =>
-      result(launch(prepared(c).flatMap(startProcess(_, s))))
+      result(launch(prepared(c).flatMap(startProcess(_, s, CommandPipes.withBorrowedInput))))
     )
 
   private def nanos(v: BigInteger): Long =
@@ -93,13 +95,14 @@ private[bosatsu] object JvmCommands {
                 case ExternalValue(b: BytesValue) => b
                 case _ => throw new IllegalArgumentException("invalid input")
               }
-              (capture, bytes, builder.start())
+              val (child, pipes) = CommandPipes.capture(builder)
+              (capture, bytes, child, pipes)
             }
           case _ => Left(ioerror_invalid_argument("invalid capture"))
         }
       } match {
         case Left(err) => prog_raise_error(SumValue(0, ProductValue.single(err)))
-        case Right((capture, bytes, child)) => capture.run(child, bytes)
+        case Right((capture, bytes, child, pipes)) => capture.run(child, bytes, pipes)
       }
     })
 
@@ -125,7 +128,8 @@ private[bosatsu] object JvmCommands {
   ) {
     private val out = new ByteArrayOutputStream()
     private val err = new ByteArrayOutputStream()
-    private val finished = new CountDownLatch(3)
+    private var workers = List.empty[Thread]
+    private var finished = 0
     private var progress = started
     private var failure = Option.empty[Failure]
 
@@ -154,21 +158,25 @@ private[bosatsu] object JvmCommands {
         try body
         catch { case NonFatal(t) => fail(Failure.Communication(t)) }
         finally {
-          finished.countDown()
-          synchronized { notifyAll() }
+          synchronized {
+            finished += 1
+            notifyAll()
+          }
         }
       }, "bosatsu-capture")
       worker.setDaemon(true)
+      workers = worker :: workers
       worker.start()
     }
 
-    private def drain(stream: InputStream, dest: ByteArrayOutputStream): Unit =
+    private def drain(stream: FileChannel, dest: ByteArrayOutputStream): Unit =
       pump {
         try {
           val buf = new Array[Byte](16384)
-          var count = stream.read(buf)
+          val buffer = ByteBuffer.wrap(buf)
+          var count = stream.read(buffer)
           while (count >= 0 && append(dest, buf, count))
-            count = stream.read(buf)
+            count = stream.read(buffer.clear())
         } finally stream.close()
       }
 
@@ -181,7 +189,7 @@ private[bosatsu] object JvmCommands {
         val idleLeft = idle.fold(Long.MaxValue)(_ - (now - progress))
         if (wallLeft <= 0) fail(Failure.Deadline)
         else if (idleLeft <= 0) fail(Failure.Idle)
-        else if (!child.isAlive && finished.getCount == 0L) done = true
+        else if (!child.isAlive && finished == workers.size) done = true
         else TimeUnit.NANOSECONDS.timedWait(this, wallLeft.min(idleLeft))
       }
       failure.isEmpty
@@ -190,22 +198,32 @@ private[bosatsu] object JvmCommands {
     private def bytes(dest: ByteArrayOutputStream): Value =
       ExternalValue(BytesValue(Bytes.unsafeFromArray(dest.toByteArray), 0, dest.size()))
 
-    def run(child: JProcess, input: Option[BytesValue]): Value = {
+    def run(
+        child: JProcess,
+        input: Option[BytesValue],
+        pipes: CommandPipes.CapturePipes
+    ): Value = {
       var interrupted = false
       try {
-        drain(child.getInputStream, out)
-        drain(child.getErrorStream, err)
+        drain(pipes.output, out)
+        drain(pipes.error, err)
         pump {
-          val stream = child.getOutputStream
           try input.foreach { b =>
-            stream.write(b.data.unsafeReadOnlyView, b.offset, b.len)
-          } finally stream.close()
+            val buf = ByteBuffer.wrap(b.data.unsafeReadOnlyView, b.offset, b.len)
+            // Bound NIO's temporary direct buffer even for large inputs.
+            val end = buf.limit()
+            while (buf.position() < end) {
+              val _ = buf.limit(buf.position() + (end - buf.position()).min(16384))
+              val _ = pipes.input.write(buf)
+            }
+          } finally pipes.input.close()
         }
-        if (!supervise(child) && child.isAlive) {
-          // Process.destroy also closes stdin synchronously and can block
-          // behind a writer. Signal through ProcessHandle instead.
-          val _ = child.toHandle.destroy()
-          val _ = child.waitFor(grace, TimeUnit.NANOSECONDS)
+        if (!supervise(child)) {
+          pipes.close()
+          if (child.isAlive) {
+            child.destroy()
+            val _ = child.waitFor(grace, TimeUnit.NANOSECONDS)
+          }
         }
       } catch {
         case e: InterruptedException =>
@@ -213,15 +231,22 @@ private[bosatsu] object JvmCommands {
           fail(Failure.Communication(e))
         case NonFatal(t) => fail(Failure.Communication(t))
       } finally {
-        if (child.isAlive) { val _ = child.toHandle.destroyForcibly() }
-        try {
-          val _ = child.waitFor()
-          // A descendant can retain a pipe after the direct child exits.
-          val _ = finished.await(100, TimeUnit.MILLISECONDS)
-        } catch {
-          case e: InterruptedException =>
-            interrupted = true
-            fail(Failure.Communication(e))
+        // Closing channels interrupts pending reads and writes even if a
+        // descendant still has a descriptor. Join before exposing a result.
+        try pipes.close()
+        catch { case NonFatal(t) => fail(Failure.Communication(t)) }
+        if (child.isAlive) { val _ = child.destroyForcibly() }
+        var joined = false
+        while (!joined) {
+          try {
+            val _ = child.waitFor()
+            workers.foreach(_.join())
+            joined = true
+          } catch {
+            case e: InterruptedException =>
+              interrupted = true
+              fail(Failure.Communication(e))
+          }
         }
         if (interrupted) Thread.currentThread().interrupt()
       }

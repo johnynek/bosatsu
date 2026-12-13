@@ -16,6 +16,7 @@ import java.io.{
   BufferedReader,
   BufferedWriter,
   ByteArrayOutputStream,
+  IOException,
   InputStream,
   InputStreamReader,
   OutputStream,
@@ -48,7 +49,7 @@ import java.nio.file.{
   StandardOpenOption
 }
 import java.util.{EnumSet, Locale}
-import java.util.concurrent.{ExecutionException, FutureTask, TimeUnit, TimeoutException}
+import java.util.concurrent.{ExecutionException, FutureTask, TimeUnit}
 import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
 import scala.util.DynamicVariable
@@ -1686,15 +1687,26 @@ object PredefImpl {
   private case object HandleStdin extends HandleValue
   private case object HandleStdout extends HandleValue
   private case object HandleStderr extends HandleValue
+  // A blocked operation on an arbitrary borrowed pipe cannot be cancelled
+  // without closing the caller's descriptor. Only bridge regular files.
+  private enum Backing derives CanEqual {
+    case RegularFile, Stream
+  }
+
+  private def fileBacking(path: JPath): Backing =
+    if (Files.isRegularFile(path)) Backing.RegularFile else Backing.Stream
+
   private final case class ReaderHandle(
       reader: Reader,
-      input: Option[InputStream],
-      var closed: Boolean = false
+      input: InputStream,
+      backing: Backing,
+      var closed: Boolean
   ) extends HandleValue
   private final case class WriterHandle(
       writer: Writer,
-      output: Option[OutputStream],
-      var closed: Boolean = false
+      output: OutputStream,
+      backing: Backing,
+      var closed: Boolean
   ) extends HandleValue
 
   // java.lang.Process already retains its final status. The copy tasks for
@@ -1714,10 +1726,10 @@ object PredefImpl {
 
     // A failed redirection must not return ownership of the other handles
     // to the caller while their copy tasks are still writing.
-    private def finishCopies(join: FutureTask[Unit] => Unit): Unit = {
+    private def finishCopies(): Unit = {
       var failure = Option.empty[Throwable]
       copies.foreach { task =>
-        try join(task)
+        try task.get()
         catch {
           case e: ExecutionException =>
             if (failure.isEmpty) failure = Some(Option(e.getCause).getOrElse(e))
@@ -1729,29 +1741,23 @@ object PredefImpl {
     def waitForExitCode(): Either[Value, Int] =
       observe("wait") {
         val code = process.waitFor()
-        finishCopies(_.get())
+        finishCopies()
         code
       }
 
+    // The direct child owns the status. A pipe copy cannot make an exited
+    // process appear to be running. wait also returns ownership of handles.
     def pollExitCode(): Either[Value, Option[Int]] =
-      if (process.isAlive || !copies.forall(_.isDone)) Right(None)
-      else waitForExitCode().map(Some(_))
+      observe("poll") {
+        if (process.isAlive) None else Some(process.exitValue())
+      }
 
     def waitForExitCodeTimeout(nanos: BigInteger): Either[Value, Option[Int]] =
       if (nanos.signum <= 0) pollExitCode()
       else observe("wait_timeout") {
         val budget = nanos.min(LongMaxBI).longValue
-        val start = System.nanoTime()
-        if (!process.waitFor(budget, TimeUnit.NANOSECONDS)) None
-        else
-          try {
-            finishCopies { task =>
-              task.get(budget - (System.nanoTime() - start), TimeUnit.NANOSECONDS)
-            }
-            Some(process.exitValue())
-          } catch {
-            case _: TimeoutException => None
-          }
+        if (process.waitFor(budget, TimeUnit.NANOSECONDS)) Some(process.exitValue())
+        else None
       }
 
     // Do not hold a lock across waitFor or close a pipe that a copy task
@@ -2172,18 +2178,11 @@ object PredefImpl {
               "reading bytes from stdin"
             )
         }
-      case ReaderHandle(_, _, true) =>
+      case ReaderHandle(_, _, _, true) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
-      case ReaderHandle(_, Some(input), false) =>
+      case ReaderHandle(_, input, _, false) =>
         readFromInputStream(input, maxBytes, "reading bytes from handle")
-      case ReaderHandle(_, None, false) =>
-        Left(
-          ioerror_known(
-            IOErrorTagBadFileDescriptor,
-            "reading bytes from non-binary handle"
-          )
-        )
-      case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+      case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
     }
 
@@ -2239,18 +2238,11 @@ object PredefImpl {
                 Left(ioerror_from_throwable("writing bytes to stderr", t))
             }
         }
-      case WriterHandle(_, _, true) =>
+      case WriterHandle(_, _, _, true) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
-      case WriterHandle(_, Some(output), false) =>
+      case WriterHandle(_, output, _, false) =>
         writeToOutputStream(output, bytes, "writing bytes to handle")
-      case WriterHandle(_, None, false) =>
-        Left(
-          ioerror_known(
-            IOErrorTagBadFileDescriptor,
-            "writing bytes to non-binary handle"
-          )
-        )
-      case HandleStdin | ReaderHandle(_, _, _) =>
+      case HandleStdin | ReaderHandle(_, _, _, _) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
     }
 
@@ -2416,11 +2408,11 @@ object PredefImpl {
             case None =>
               readFromReader(systemStdinReader, maxChars, "reading from stdin")
           }
-        case ReaderHandle(reader, _, closed) =>
+        case ReaderHandle(reader, _, _, closed) =>
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
           else readFromReader(reader, maxChars, "reading utf8 from handle")
-        case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+        case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
           Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
       }
     } yield result
@@ -2464,11 +2456,11 @@ object PredefImpl {
                   Left(ioerror_from_throwable("writing to stderr", t))
               }
           }
-        case WriterHandle(writer, _, closed) =>
+        case WriterHandle(writer, _, _, closed) =>
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
           else writeToWriter(writer, text, "writing utf8 to handle")
-        case HandleStdin | ReaderHandle(_, _, _) =>
+        case HandleStdin | ReaderHandle(_, _, _, _) =>
           Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
       }
     } yield ()
@@ -2501,11 +2493,11 @@ object PredefImpl {
                   Left(ioerror_from_throwable("flushing stderr", t))
               }
           }
-        case WriterHandle(writer, _, closed) =>
+        case WriterHandle(writer, _, _, closed) =>
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "flushing closed handle"))
           else flushWriter(writer, "flushing handle")
-        case HandleStdin | ReaderHandle(_, _, _) =>
+        case HandleStdin | ReaderHandle(_, _, _, _) =>
           Right(())
       }
     } yield ()
@@ -2516,12 +2508,12 @@ object PredefImpl {
       _ <- handle match {
         case HandleStdin | HandleStdout | HandleStderr =>
           Right(())
-        case rh @ ReaderHandle(reader, _, closed) =>
+        case rh @ ReaderHandle(reader, _, _, closed) =>
           if (closed) Right(())
           else closeReader(reader, "closing handle").map { _ =>
             rh.closed = true
           }
-        case wh @ WriterHandle(writer, _, closed) =>
+        case wh @ WriterHandle(writer, _, _, closed) =>
           if (closed) Right(())
           else closeWriter(writer, "closing handle").map { _ =>
             wh.closed = true
@@ -2837,6 +2829,18 @@ object PredefImpl {
         Left(ioerror_from_throwable(s"removing path: ${path.toString}", t))
     }
 
+  private def openWriter(path: JPath, options: Array[OpenOption]): Value = {
+    val output = new BufferedOutputStream(Files.newOutputStream(path, options*))
+    ExternalValue(
+      WriterHandle(
+        new BufferedWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8)),
+        output,
+        fileBacking(path),
+        closed = false
+      )
+    )
+  }
+
   private enum StdioMode derives CanEqual {
     case Inherit, Pipe, Null
     case Feed(source: InputStream)
@@ -2855,10 +2859,14 @@ object PredefImpl {
           case HandleStderr if index == 2 => Right(StdioMode.Inherit)
           case HandleStdout if index == 2 => Right(StdioMode.Drain(System.out))
           case HandleStderr if index == 1 => Right(StdioMode.Drain(System.err))
-          case ReaderHandle(_, Some(in), false) if index == 0 =>
+          case ReaderHandle(_, in, Backing.RegularFile, false) if index == 0 =>
             Right(StdioMode.Feed(in))
-          case WriterHandle(writer, Some(out), false) if index != 0 =>
+          case WriterHandle(writer, out, Backing.RegularFile, false) if index != 0 =>
             flushWriter(writer, "preparing process output").map(_ => StdioMode.Drain(out))
+          case ReaderHandle(_, _, Backing.Stream, false) if index == 0 =>
+            Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file stdin"))
+          case WriterHandle(_, _, Backing.Stream, false) if index != 0 =>
+            Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file output"))
           case _ =>
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "invalid process stdio handle"))
         }
@@ -2999,15 +3007,16 @@ object PredefImpl {
             try {
               modeTag match {
                 case 0 =>
-                  val input =
-                    new BufferedInputStream(Files.newInputStream(javaPath))
+                  val input = new BufferedInputStream(Files.newInputStream(javaPath))
                   Right(
                     ExternalValue(
                       ReaderHandle(
                         new BufferedReader(
                           new InputStreamReader(input, StandardCharsets.UTF_8)
                         ),
-                        Some(input)
+                        input,
+                        fileBacking(javaPath),
+                        closed = false
                       )
                     )
                   )
@@ -3017,59 +3026,20 @@ object PredefImpl {
                     StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE
                   )
-                  val output =
-                    new BufferedOutputStream(
-                      Files.newOutputStream(javaPath, options*)
-                    )
-                  Right(
-                    ExternalValue(
-                      WriterHandle(
-                        new BufferedWriter(
-                          new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                        ),
-                        Some(output)
-                      )
-                    )
-                  )
+                  Right(openWriter(javaPath, options))
                 case 2 =>
                   val options: Array[OpenOption] = Array(
                     StandardOpenOption.CREATE,
                     StandardOpenOption.APPEND,
                     StandardOpenOption.WRITE
                   )
-                  val output =
-                    new BufferedOutputStream(
-                      Files.newOutputStream(javaPath, options*)
-                    )
-                  Right(
-                    ExternalValue(
-                      WriterHandle(
-                        new BufferedWriter(
-                          new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                        ),
-                        Some(output)
-                      )
-                    )
-                  )
+                  Right(openWriter(javaPath, options))
                 case 3 =>
                   val options: Array[OpenOption] = Array(
                     StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.WRITE
                   )
-                  val output =
-                    new BufferedOutputStream(
-                      Files.newOutputStream(javaPath, options*)
-                    )
-                  Right(
-                    ExternalValue(
-                      WriterHandle(
-                        new BufferedWriter(
-                          new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                        ),
-                        Some(output)
-                      )
-                    )
-                  )
+                  Right(openWriter(javaPath, options))
                 case _ =>
                   Left(ioerror_invalid_argument(s"$openContext: invalid OpenMode value"))
               }
@@ -3144,20 +3114,8 @@ object PredefImpl {
           }
           tempFile <- {
             try {
-              val output =
-                new BufferedOutputStream(
-                  Files.newOutputStream(tempPath, StandardOpenOption.WRITE)
-                )
               val pathOut = pathValueFromString(tempPath.toString)
-              val handleOut =
-                ExternalValue(
-                  WriterHandle(
-                    new BufferedWriter(
-                      new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                    ),
-                    Some(output)
-                  )
-                )
+              val handleOut = openWriter(tempPath, Array(StandardOpenOption.WRITE))
               Right(Value.Tuple(pathOut, handleOut))
             } catch {
               case NonFatal(t) =>
@@ -3453,7 +3411,8 @@ object PredefImpl {
 
   private[bosatsu] def startProcess(
       builder: ProcessBuilder,
-      stdio: Value
+      stdio: Value,
+      withBorrowedInput: ProcessBuilder => (JProcess, OutputStream)
   ): Either[Value, Value] = stdio match {
     case Value.Tuple(List(in, out, err)) =>
       for {
@@ -3473,7 +3432,12 @@ object PredefImpl {
           })
           val _ = builder.redirectOutput(redirect(output))
           val _ = builder.redirectError(redirect(error))
-          val process = builder.start()
+          val (process, stream) = input match {
+            case StdioMode.Feed(_) => withBorrowedInput(builder)
+            case _ =>
+              val child = builder.start()
+              (child, child.getOutputStream)
+          }
           val copies = List.newBuilder[FutureTask[Unit]]
           def bridge(copy: => Unit): Unit = {
             val task = new FutureTask[Unit](() => copy)
@@ -3488,12 +3452,35 @@ object PredefImpl {
               case StdioMode.Pipe =>
                 Some(ReaderHandle(
                   new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8)),
-                  Some(stream)
+                  stream,
+                  Backing.Stream,
+                  closed = false
                 ))
               case StdioMode.Drain(target) =>
                 bridge {
                   try {
-                    val _ = stream.transferTo(target)
+                    // Stop at the direct child's exit, including any bytes
+                    // already waiting. A descendant may keep the pipe open.
+                    val buf = new Array[Byte](16384)
+                    def drainAvailable(): Boolean = {
+                      var left = stream.available()
+                      val hadData = left > 0
+                      while (left > 0) {
+                        val n = stream.read(buf, 0, left.min(buf.length))
+                        if (n <= 0) left = 0
+                        else {
+                          target.write(buf, 0, n)
+                          left -= n
+                        }
+                      }
+                      hadData
+                    }
+                    while (process.isAlive) {
+                      if (!drainAvailable()) {
+                        val _ = process.waitFor(5, TimeUnit.MILLISECONDS)
+                      }
+                    }
+                    val _ = drainAvailable()
                     target.flush()
                   } finally stream.close()
                 }
@@ -3504,17 +3491,29 @@ object PredefImpl {
           try {
             val stdout = reader(output, process.getInputStream)
             val stderr = reader(error, process.getErrorStream)
-            val stream = process.getOutputStream
             val stdin = input match {
               case StdioMode.Pipe =>
                 Some(WriterHandle(
                   new BufferedWriter(new OutputStreamWriter(stream, StandardCharsets.UTF_8)),
-                  Some(stream)
+                  stream,
+                  Backing.Stream,
+                  closed = false
                 ))
               case StdioMode.Feed(source) =>
                 bridge {
-                  try { val _ = source.transferTo(stream) }
-                  finally stream.close()
+                  // A child is free to ignore or close its borrowed stdin.
+                  // Only errors reading the caller's file are copy failures.
+                  try {
+                    val buf = new Array[Byte](16384)
+                    var feeding = process.isAlive
+                    while (feeding) {
+                      val n = source.read(buf)
+                      if (n < 0) feeding = false
+                      else
+                        try stream.write(buf, 0, n)
+                        catch { case _: IOException => feeding = false }
+                    }
+                  } finally stream.close()
                 }
                 None
               case StdioMode.Null =>

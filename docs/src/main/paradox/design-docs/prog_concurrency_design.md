@@ -159,7 +159,7 @@ wait_timeout(p: Process, d: Duration) -> Prog[IOError, Option[Int]]
 To keep all backends aligned, this design commits to the following shared semantics:
 
 1. `spawn` uses argv semantics, not shell semantics. `cmd` is the program to execute and `args` are literal argument strings.
-2. `spawn` inherits the host working directory and environment. `spawn_command` and `run_capture` take child-specific settings in a `Command`.
+2. `spawn` and `with_process` inherit the host working directory and environment. `spawn_command`, `with_command` and `run_capture` take child-specific settings in a `Command`.
 3. `spawn` raises `IOError` only if process creation or requested stdio setup fails. A child process exiting non-zero is observed only through `wait`.
 4. `SpawnResult.stdin`, `SpawnResult.stdout`, and `SpawnResult.stderr` are `Some(handle)` exactly when the corresponding `Stdio` entry was `Pipe`. For `Inherit`, `Null`, and `UseHandle`, the returned field is `None`.
 5. `UseHandle(handle)` validates direction at runtime: `stdin` requires a readable handle; `stdout` and `stderr` require writable handles. Closed or invalid handles raise `IOError`.
