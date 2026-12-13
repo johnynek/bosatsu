@@ -183,8 +183,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               // their exact scopes (library keys give version-qualified names).
               // Each may emit an accessor, a static cache and an initializer at
               // file scope.
-              val generatedValueSymbols = allValues.keysIterator.flatMap { case (k, p, b) =>
-                Iterator(generatedName(k, p, b), staticValueIdent(k, p, b), constructorIdent(k, p, b))
+              val generatedValueSymbols = allValues.iterator.flatMap { case ((k, p, b), (_, ident)) =>
+                Iterator(ident, staticValueIdent(k, p, b), constructorIdent(k, p, b))
                   .map(_.name)
               }.toSet
 
@@ -373,7 +373,14 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       .flatMap(_.iterator)
       .flatMap { case (k, p, vs) =>
         vs.iterator.map { case (b, e) =>
-          (k, p, b) -> (e, generatedName(k, p, b))
+          // A library can replace an external with a Bosatsu wrapper
+          // while the runtime header still declares the old symbol for
+          // earlier releases. Keep the ABI name for external calls only.
+          val ident =
+            if (Predef.jvmExternals.toMap.contains((p, b)))
+              Code.Ident(Idents.escape("___bsts_w_", fullName(k, p, b)))
+            else generatedName(k, p, b)
+          (k, p, b) -> (e, ident)
         }
       }
       .toMap

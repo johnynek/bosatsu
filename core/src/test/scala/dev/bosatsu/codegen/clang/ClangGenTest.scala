@@ -277,6 +277,28 @@ main = foldr_local
     }
   }
 
+  test("a Bosatsu wrapper cannot redeclare a legacy runtime symbol") {
+    val pm = typeCheckPackage("""package Bosatsu/IO/Core
+
+external def native_open_file(n: Int) -> Int
+
+def open_file(n: Int) -> Int:
+  native_open_file(n).add(1)
+
+main = open_file
+""")
+    val code = Par.withEC {
+      ClangGen(pm).renderMain(
+        PackageName.parts("Bosatsu", "IO", "Core"),
+        Identifier.Name("open_file"),
+        Code.Ident("run_main")
+      )
+    }
+    val rendered = code.fold(err => fail(err.toString), _.render(120))
+    assert(rendered.contains("___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file"), rendered)
+    assert(!rendered.contains("___bsts_g_Bosatsu_l_IO_l_Core_l_open__file"), rendered)
+  }
+
   test("guarded middle list search lowers to a scan loop in C") {
     val pm = typeCheckPackage("""package Test
 
