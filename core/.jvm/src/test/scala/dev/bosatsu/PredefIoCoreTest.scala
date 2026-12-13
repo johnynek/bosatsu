@@ -1,7 +1,8 @@
 package dev.bosatsu
 
 import Value._
-import java.nio.file.{Files, Path => JPath, Paths}
+import java.nio.charset.CharacterCodingException
+import java.nio.file.{Files, Path => JPath}
 import java.util.Comparator
 
 class PredefIoCoreTest extends munit.FunSuite {
@@ -43,14 +44,8 @@ class PredefIoCoreTest extends munit.FunSuite {
 
   private def asPath(pathValue: Value): JPath =
     pathValue match {
-      case Str(path) => Paths.get(path)
-      case p: ProductValue if p.values.length == 1 =>
-        p.get(0) match {
-          case Str(path) => Paths.get(path)
-          case other     => fail(s"expected Path string field, found: $other")
-        }
-      case other =>
-        fail(s"expected Path value, found: $other")
+      case ExternalValue(b: PredefImpl.BytesValue) => JvmPathBytes.toPath(b)
+      case other => fail(s"expected Path value, found: $other")
     }
 
   private def asTuple2(value: Value): (Value, Value) =
@@ -73,9 +68,56 @@ class PredefIoCoreTest extends munit.FunSuite {
       } finally walk.close()
     }
 
-  private def bytesValue(text: String): Value = {
-    val bytes = Bytes.fromUTF8String(text)
-    ExternalValue(PredefImpl.BytesValue(bytes, 0, bytes.length))
+  private def bytesValue(text: String): Value =
+    PredefImpl.pathValue(Bytes.fromUTF8String(text))
+
+  test("host text keeps scalar values and repairs unpaired surrogates") {
+    val malformed = "a\ud800🙂\udc80b"
+    assert(!PredefImpl.isUnicode(malformed))
+    assertEquals(PredefImpl.hostText(malformed), "a�🙂�b")
+  }
+
+  test("Unix byte paths survive URI escaping, slices, and display collisions") {
+    if (Platform.detectOs() ne OsPlatformId.Windows) {
+      val raw = Bytes.unsafeFromArray(
+        Array[Byte](0, 47, 120, 37, 43, -1, 0)
+      )
+      val p = JvmPathBytes.toPath(PredefImpl.BytesValue(raw, 1, 5))
+      assertEquals(JvmPathBytes.fromPath(p).copyToArray.toList, List[Byte](47, 120, 37, 43, -1))
+      val _ = intercept[CharacterCodingException](JvmPathBytes.text(p))
+      val relative = JvmPathBytes.toPath(PredefImpl.BytesValue(raw, 2, 4))
+      assertEquals(relative, p.getFileName)
+
+      // ProcessBuilder only accepts a File. Reject the unrepresentable
+      // directory before trying to start a process in a different one.
+      val cwd = VOption.some(ExternalValue(PredefImpl.BytesValue(raw, 1, 5)))
+      val command = Value.Tuple(Str("/missing"), VList.VNil, cwd, False, VList.VNil)
+      val stdio = Value.Tuple(UnitValue, UnitValue, UnitValue)
+      val err = expectLeft(runProg(JvmCommands.spawnPrepared(command, stdio)))
+      assertEquals(ioErrorTagAndContext(err)._1, 13)
+    }
+  }
+
+  test("list_dir and rename distinguish invalid bytes from a real replacement character") {
+    if (Platform.detectOs() eq OsPlatformId.Linux) {
+      val dir = Files.createTempDirectory("bosatsu-path-")
+      try {
+        val base = bytesValue(dir.toString)
+        val prefix = Bytes.fromUTF8String(dir.toString + "/x").copyToArray
+        val raw = PredefImpl.pathValue(Bytes.unsafeFromArray(prefix :+ (-1).toByte))
+        val unicode = bytesValue(dir.toString + "/x�")
+        List(raw, unicode).foreach { child =>
+          val handle = expectRight(runProg(PredefImpl.prog_core_open_file(child, createNewOpenMode)))
+          val _ = expectRight(runProg(PredefImpl.prog_core_close(handle)))
+        }
+        val found = expectRight(runProg(PredefImpl.prog_core_list_dir(base)))
+        assertEquals(found, VList(List(unicode, raw)))
+        val moved = bytesValue(dir.toString + "/moved")
+        val _ = expectRight(runProg(PredefImpl.prog_core_rename(raw, moved)))
+        assert(Files.exists(dir.resolve("x�")))
+        assert(Files.exists(dir.resolve("moved")))
+      } finally deleteTree(dir)
+    }
   }
 
   test("byte reads and writes on captured stdio see exactly the program's bytes") {
@@ -113,10 +155,28 @@ class PredefIoCoreTest extends munit.FunSuite {
     assertEquals(PredefImpl.runtimeReadBytes(1), None)
   }
 
+  test("read_utf8 never splits a surrogate pair across Bosatsu strings") {
+    val file = Files.createTempFile("bosatsu-utf8-", ".txt")
+    try {
+      val _ = Files.writeString(file, "🙂z")
+      val reader = expectRight(runProg(
+        PredefImpl.prog_core_open_file(bytesValue(file.toString), SumValue(0, UnitValue))
+      ))
+      try {
+        def one = runProg(PredefImpl.prog_core_read_utf8(reader, VInt(1)))
+        assertEquals(one, Right(VOption.some(Str("🙂"))))
+        assertEquals(one, Right(VOption.some(Str("z"))))
+        assertEquals(one, Right(VOption.none))
+      } finally {
+        val _ = expectRight(runProg(PredefImpl.prog_core_close(reader)))
+      }
+    } finally Files.delete(file)
+  }
+
   test("byte writes and reads through file handles round trip") {
     val tempDir = Files.createTempDirectory("bosatsu-file-bytes")
     try {
-      val path = Str(tempDir.resolve("data.bin").toString)
+      val path = bytesValue(tempDir.resolve("data.bin").toString)
       val writer = expectRight(
         runProg(PredefImpl.prog_core_open_file(path, SumValue(1, UnitValue)))
       )
@@ -142,14 +202,14 @@ class PredefIoCoreTest extends munit.FunSuite {
       val path = tempDir.resolve("lock")
       val handle = expectRight(
         runProg(
-          PredefImpl.prog_core_open_file(Str(path.toString), createNewOpenMode)
+          PredefImpl.prog_core_open_file(bytesValue(path.toString), createNewOpenMode)
         )
       )
       val _ = expectRight(runProg(PredefImpl.prog_core_close(handle)))
 
       val alreadyExistsErr = expectLeft(
         runProg(
-          PredefImpl.prog_core_open_file(Str(path.toString), createNewOpenMode)
+          PredefImpl.prog_core_open_file(bytesValue(path.toString), createNewOpenMode)
         )
       )
       val (alreadyExistsTag, alreadyExistsContext) =
@@ -165,7 +225,7 @@ class PredefIoCoreTest extends munit.FunSuite {
       val invalidModeErr = expectLeft(
         runProg(
           PredefImpl.prog_core_open_file(
-            Str(tempDir.resolve("lock2").toString),
+            bytesValue(tempDir.resolve("lock2").toString),
             SumValue(99, UnitValue)
           )
         )
@@ -182,7 +242,7 @@ class PredefIoCoreTest extends munit.FunSuite {
       val invalidPathErr = expectLeft(
         runProg(
           PredefImpl.prog_core_open_file(
-            Str("\u0000bad-path"),
+            bytesValue("\u0000bad-path"),
             createNewOpenMode
           )
         )
@@ -216,7 +276,7 @@ class PredefIoCoreTest extends munit.FunSuite {
       val explicitResult = expectRight(
         runProg(
           PredefImpl.prog_core_create_temp_file(
-            VOption.some(Str(tempDir.toString)),
+            VOption.some(bytesValue(tempDir.toString)),
             Str("bo"),
             Str(".tmp")
           )
@@ -333,7 +393,7 @@ class PredefIoCoreTest extends munit.FunSuite {
       val badDirPathErr = expectLeft(
         runProg(
           PredefImpl.prog_core_create_temp_file(
-            VOption.some(Str("\u0000bad-dir")),
+            VOption.some(bytesValue("\u0000bad-dir")),
             Str("abc"),
             Str(".tmp")
           )
@@ -362,7 +422,7 @@ class PredefIoCoreTest extends munit.FunSuite {
       val explicitResult = expectRight(
         runProg(
           PredefImpl.prog_core_create_temp_dir(
-            VOption.some(Str(tempDir.toString)),
+            VOption.some(bytesValue(tempDir.toString)),
             Str("xy")
           )
         )
@@ -436,7 +496,7 @@ class PredefIoCoreTest extends munit.FunSuite {
       val badDirPathErr = expectLeft(
         runProg(
           PredefImpl.prog_core_create_temp_dir(
-            VOption.some(Str("\u0000bad-dir")),
+            VOption.some(bytesValue("\u0000bad-dir")),
             Str("abc")
           )
         )

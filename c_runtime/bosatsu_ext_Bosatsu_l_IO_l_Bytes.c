@@ -279,6 +279,20 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_to__Array__Int(BValue bytes)
   return bsts_array_wrap(data, 0, b->len);
 }
 
+BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_cmp__Bytes(BValue left, BValue right)
+{
+  BSTS_Bytes *a = bsts_bytes_unbox(left);
+  BSTS_Bytes *b = bsts_bytes_unbox(right);
+  int len = a->len < b->len ? a->len : b->len;
+  // Empty slices may have NULL data. memcmp returns a sign, not an enum tag.
+  int cmp = len ? memcmp(a->data + a->offset, b->data + b->offset, (size_t)len) : 0;
+  if (cmp == 0)
+  {
+    cmp = a->len - b->len;
+  }
+  return alloc_enum0(cmp < 0 ? 0 : cmp > 0 ? 2 : 1);
+}
+
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_size__Bytes(BValue bytes)
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);

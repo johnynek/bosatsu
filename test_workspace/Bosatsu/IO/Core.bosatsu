@@ -2,9 +2,15 @@ package Bosatsu/IO/Core
 
 from Bosatsu/Prog import Prog, ProgTest, pure, raise_error, recover, await, map
 from Bosatsu/IO/Error import IOError, AlreadyExists, InvalidArgument, Unsupported, error_to_String
-from Bosatsu/IO/Bytes import Bytes
+from Bosatsu/IO/Bytes import (
+  Bytes, from_List_Int, size_Bytes, find_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes,
+  starts_with_Bytes, ends_with_Bytes, concat_all_Bytes,
+  utf8_bytes_from_String, utf8_bytes_to_String,
+)
 from Bosatsu/Char import (
   string_to_Char_List,
+  from_digit,
+  int_to_Char,
   char_to_Int,
   is_ascii_alpha,
   to_ascii_lower_case,
@@ -14,6 +20,11 @@ export (
   Path,
   path_sep,
   string_to_Path,
+  string_to_portable_Path,
+  bytes_to_Path,
+  path_to_Bytes,
+  path_display,
+  cmp_Path,
   path_to_String,
   path_join,
   path_parent,
@@ -82,10 +93,15 @@ export (
 )
 exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
 
+# The host separator is exactly "\\" on Windows and "/" on POSIX.
+# Stored paths use "/" as their separator on both. On POSIX a backslash
+# is a literal byte in a file name.
 external path_sep: String
 
 # Opaque outside this package because constructor is not exported.
-struct Path(to_String: String)
+# POSIX paths contain arbitrary non-NUL bytes. Windows paths use the
+# supported Unicode subset of Win32 syntax, with slash separators.
+struct Path(bytes: Bytes)
 
 external type Handle
 external type Process
@@ -194,19 +210,49 @@ external def read_all_bytes(h: Handle, chunk_size: Int) -> Prog[IOError, Bytes]
 external def copy_bytes(src: Handle, dst: Handle, chunk_size: Int, max_total: Option[Int]) -> Prog[IOError, Int]
 external def flush(h: Handle) -> Prog[IOError, Unit]
 external def close(h: Handle) -> Prog[IOError, Unit]
-external def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
-external def create_temp_file(dir: Option[Path], prefix: String, suffix: String) -> Prog[IOError, TempFile]
-external def create_temp_dir(dir: Option[Path], prefix: String) -> Prog[IOError, Path]
-external def list_dir(path: Path) -> Prog[IOError, List[Path]]
-external def stat(path: Path) -> Prog[IOError, Option[FileStat]]
-external def mkdir(path: Path, recursive: Bool) -> Prog[IOError, Unit]
-external def mkdir_with_mode(path: Path, recursive: Bool, mode: PosixMode) -> Prog[IOError, Unit]
-external def remove(path: Path, recursive: Bool) -> Prog[IOError, Unit]
-external def rename(from: Path, to: Path) -> Prog[IOError, Unit]
+
+# Keep a distinct external name for byte paths so a mismatched C runtime
+# cannot read a Bytes value as a String or vice versa.
+external def native_open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
+def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]:
+  native_open_file(path, mode)
+
+external def native_create_temp_file(dir: Option[Path], prefix: String, suffix: String) -> Prog[IOError, TempFile]
+def create_temp_file(dir: Option[Path], prefix: String, suffix: String) -> Prog[IOError, TempFile]:
+  native_create_temp_file(dir, prefix, suffix)
+
+external def native_create_temp_dir(dir: Option[Path], prefix: String) -> Prog[IOError, Path]
+def create_temp_dir(dir: Option[Path], prefix: String) -> Prog[IOError, Path]:
+  native_create_temp_dir(dir, prefix)
+
+external def native_list_dir(path: Path) -> Prog[IOError, List[Path]]
+def list_dir(path: Path) -> Prog[IOError, List[Path]]:
+  native_list_dir(path)
+
+external def native_stat(path: Path) -> Prog[IOError, Option[FileStat]]
+def stat(path: Path) -> Prog[IOError, Option[FileStat]]:
+  native_stat(path)
+
+external def native_mkdir(path: Path, recursive: Bool) -> Prog[IOError, Unit]
+def mkdir(path: Path, recursive: Bool) -> Prog[IOError, Unit]:
+  native_mkdir(path, recursive)
+
+external def native_mkdir_with_mode(path: Path, recursive: Bool, mode: PosixMode) -> Prog[IOError, Unit]
+def mkdir_with_mode(path: Path, recursive: Bool, mode: PosixMode) -> Prog[IOError, Unit]:
+  native_mkdir_with_mode(path, recursive, mode)
+
+external def native_remove(path: Path, recursive: Bool) -> Prog[IOError, Unit]
+def remove(path: Path, recursive: Bool) -> Prog[IOError, Unit]:
+  native_remove(path, recursive)
+
+external def native_rename(from: Path, to: Path) -> Prog[IOError, Unit]
+def rename(from: Path, to: Path) -> Prog[IOError, Unit]:
+  native_rename(from, to)
+
 external def get_env(name: String) -> Prog[IOError, Option[String]]
 external env_names: Prog[IOError, List[String]]
-external def spawn_prepared(cmd: PreparedCommand, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
-external def capture_prepared(cmd: PreparedCommand, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
+external def native_spawn_prepared(cmd: PreparedCommand, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
+external def native_capture_prepared(cmd: PreparedCommand, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
 external def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 external def wait(p: Process) -> Prog[IOError, Int]
 external def terminate(p: Process) -> Prog[IOError, StopResult]
@@ -256,7 +302,7 @@ invalid_command = InvalidArgument("invalid program, argument or environment")
 def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult]:
   match prepare_command(cmd):
     case None: raise_error(invalid_command)
-    case Some(prepared): spawn_prepared(prepared, stdio)
+    case Some(prepared): native_spawn_prepared(prepared, stdio)
 
 def valid_timeout(timeout: Option[Duration]) -> Bool:
   match timeout:
@@ -282,7 +328,7 @@ def run_capture(cmd: Command, input: Option[Bytes], limits: CaptureLimits) -> Pr
     case None: raise_error(StartFailed(invalid_command))
     case Some(prepared):
       match prepare_limits(limits):
-        case Some(bounds): capture_prepared(prepared, input, bounds)
+        case Some(bounds): native_capture_prepared(prepared, input, bounds)
         case None: raise_error(StartFailed(InvalidArgument("invalid capture limits")))
 
 def first_error(current: Option[IOError], next: IOError) -> Option[IOError]:
@@ -417,9 +463,6 @@ orb = or
 def starts_with_slash(s: String) -> Bool:
   s matches "/${_}" | "/"
 
-def ends_with_slash(s: String) -> Bool:
-  s matches "${_}/"
-
 def is_drive_prefix(component: String) -> Bool:
   match component:
     case "$.{drive}:": is_ascii_alpha(drive)
@@ -434,11 +477,6 @@ def is_drive_relative(s: String) -> Bool:
   match s:
     case "$.{drive}:${rest}" if is_ascii_alpha(drive):
       starts_with_slash(rest) matches False
-    case _: False
-
-def is_drive_root(s: String) -> Bool:
-  match s:
-    case "$.{drive}:/": is_ascii_alpha(drive)
     case _: False
 
 def has_control_char(chars: List[Char]) -> Bool:
@@ -619,7 +657,11 @@ def has_device_namespace_prefix(s: String) -> Bool:
     case "//?/${_}" | "//./${_}": True
     case _: False
 
-def normalize_for_path(s: String) -> Option[String]:
+# Treat both slash and backslash as separators on every host. Return None
+# for empty input, ASCII controls below 32, device namespaces, drive-relative
+# paths, incomplete UNC paths, or forbidden components (reserved device
+# names, forbidden characters or a trailing space or dot, except "." and "..").
+def string_to_portable_Path(s: String) -> Option[Path]:
   if s matches "":
     None
   else:
@@ -638,89 +680,148 @@ def normalize_for_path(s: String) -> Option[String]:
     elif valid_components(normalized) matches False:
       None
     else:
-      Some(normalized)
+      Some(Path(utf8_bytes_from_String(normalized)))
 
+slash = utf8_bytes_from_String("/")
+nul = utf8_bytes_from_String("\u0000")
+
+# On POSIX return None only for empty input or an embedded NUL.
+# On Windows also return None for invalid UTF-8 or a path rejected by
+# string_to_portable_Path. No filesystem access is involved.
+def bytes_to_Path(bytes: Bytes) -> Option[Path]:
+  if path_sep matches "\\":
+    match utf8_bytes_to_String(bytes):
+      case None: None
+      case Some(s): string_to_portable_Path(s)
+  elif size_Bytes(bytes) matches 0:
+    None
+  elif find_Bytes(bytes, nul, 0) matches -1:
+    Some(Path(bytes))
+  else:
+    None
+
+# On POSIX encode as UTF-8 and return None only for empty input or NUL.
+# On Windows use string_to_portable_Path and its rejection rules.
 def string_to_Path(s: String) -> Option[Path]:
-  match normalize_for_path(s):
-    case Some(normalized): Some(Path(normalized))
-    case None: None
+  if path_sep matches "\\":
+    string_to_portable_Path(s)
+  else:
+    bytes_to_Path(utf8_bytes_from_String(s))
 
-def path_to_String(path: Path) -> String:
-  Path { to_String } = path
-  to_String
+def path_to_Bytes(path: Path) -> Bytes:
+  Path { bytes } = path
+  bytes
+
+# Return None exactly when the stored bytes are not valid UTF-8.
+def path_to_String(path: Path) -> Option[String]:
+  utf8_bytes_to_String(path_to_Bytes(path))
+
+def hex_digit(d: Int) -> String:
+  match from_digit(d, 16):
+    case Some(c): char_to_String(c)
+    case None: "0"
+
+def escape_byte(b: Int) -> String:
+  "\\x${hex_digit(b.div(16))}${hex_digit(b.mod_Int(16))}"
+
+def display_char(c: Char) -> String:
+  cp = char_to_Int(c)
+  if cp matches 92:
+    "\\\\"
+  elif orb(cmp_Int(cp, 32) matches LT, cp matches 127):
+    escape_byte(cp)
+  else:
+    char_to_String(c)
+
+# For diagnostics only. Even valid text can contain a newline or the
+# literal characters '\xff'. Escape controls and backslashes so these
+# stay on one line and a literal '\xff' is distinct from the byte 255.
+def path_display(path: Path) -> String:
+  match path_to_String(path):
+    case Some(text):
+      concat_String([display_char(c) for c in string_to_Char_List(text)])
+    case None:
+      def append(acc: List[String], b: Int) -> List[String]:
+        piece = match int_to_Char(b):
+          case Some(c) if cmp_Int(b, 128) matches LT: display_char(c)
+          case _: escape_byte(b)
+        [piece, *acc]
+      concat_String(foldl_Bytes(path_to_Bytes(path), [], append).reverse())
+
+def cmp_Path(left: Path, right: Path) -> Comparison:
+  cmp_Bytes(path_to_Bytes(left), path_to_Bytes(right))
 
 def is_absolute(path: Path) -> Bool:
-  s = path_to_String(path)
-  orb(starts_with_slash(s), orb(is_drive_absolute(s), is_unc_with_server_share(s)))
+  if starts_with_Bytes(path_to_Bytes(path), slash):
+    True
+  elif path_sep matches "\\":
+    match path_to_String(path):
+      case Some(s): is_drive_absolute(s)
+      case None: False
+  else:
+    False
 
 def path_join(base: Path, child: Path) -> Path:
   if is_absolute(child):
     child
   else:
-    bs = path_to_String(base)
-    cs = path_to_String(child)
-    if ends_with_slash(bs):
-      Path("${bs}${cs}")
+    bs = path_to_Bytes(base)
+    cs = path_to_Bytes(child)
+    if ends_with_Bytes(bs, slash):
+      Path(concat_all_Bytes([bs, cs]))
     else:
-      Path("${bs}/${cs}")
+      Path(concat_all_Bytes([bs, slash, cs]))
 
-def is_root_path(s: String) -> Bool:
-  if s matches "/":
-    True
-  elif is_drive_root(s):
-    True
-  elif andb(is_unc_with_server_share(s), is_unc_root(s)):
-    True
+# Scan for the last nonempty component, without interpreting its bytes.
+def last_component(path: Path) -> Option[(Int, Int)]:
+  def step(state: (Int, Int, Int), b: Int) -> (Int, Int, Int):
+    (i, start, end) = state
+    if b matches 47:
+      (i.add(1), start, end)
+    elif i.eq_Int(end):
+      (i.add(1), start, i.add(1))
+    else:
+      (i.add(1), i, i.add(1))
+  bytes = path_to_Bytes(path)
+  (_, start, end) = foldl_Bytes(bytes, (0, 0, 0), step)
+  if end matches 0:
+    None
+  elif path_sep matches "\\":
+    match utf8_bytes_to_String(slice_Bytes(bytes, 0, end)):
+      case Some(s) if orb(is_drive_prefix(s), is_unc_root(s)): None
+      case _: Some((start, end))
   else:
-    False
+    Some((start, end))
 
-def drop_trailing_slash_non_root(s: String) -> String:
-  if is_root_path(s):
-    s
-  else:
-    def drop_leading_slashes(chars: List[Char]) -> List[Char]:
-      loop chars:
-        case []: []
-        case [h, *t]:
-          if char_to_Int(h) matches 47:
-            drop_leading_slashes(t)
-          else:
-            chars
-
-    chars_to_String(drop_leading_slashes(string_to_Char_List(s).reverse()).reverse())
-
+# Drop the last nonempty component. Return None for roots and for a
+# single relative component, including "." or "..". This is a lexical operation.
+# "../foo" has parent ".." and "foo/.." has parent "foo". There is no IO
+# to resolve symlinks or determine a canonical parent.
 def path_parent(path: Path) -> Option[Path]:
-  s0 = drop_trailing_slash_non_root(path_to_String(path))
-  if is_root_path(s0):
-    None
-  else:
-    match s0.rpartition_String("/"):
-      case Some((left, _)):
-        if left matches "":
-          if starts_with_slash(s0):
-            Some(Path("/"))
-          else:
-            None
-        elif is_drive_prefix(left):
-          Some(Path("${left}/"))
-        else:
-          string_to_Path(left)
-      case None:
-        None
+  bytes = path_to_Bytes(path)
+  match last_component(path):
+    case None | Some((0, _)): None
+    case Some((1, _)): Some(Path(slash))
+    case Some((start, _)):
+      parent = slice_Bytes(bytes, 0, start.sub(1))
+      if path_sep matches "\\":
+        match utf8_bytes_to_String(parent):
+          case Some(s) if is_drive_prefix(s): Some(Path(slice_Bytes(bytes, 0, start)))
+          case _: Some(Path(parent))
+      elif last_component(Path(parent)) matches None:
+        # Keep the root spelling. POSIX can give exactly two leading
+        # slashes a different meaning from one or three.
+        Some(Path(slice_Bytes(bytes, 0, start)))
+      else:
+        Some(Path(parent))
 
-def path_file_name(path: Path) -> Option[String]:
-  s0 = drop_trailing_slash_non_root(path_to_String(path))
-  if is_root_path(s0):
-    None
-  else:
-    match s0.rpartition_String("/"):
-      case Some((_, name)):
-        if name matches "":
-          None
-        else:
-          Some(name)
-      case None:
-        Some(s0)
+# Return the last nonempty component, including "." or "..", or None
+# for a root. The component need not contain valid UTF-8.
+def path_file_name(path: Path) -> Option[Path]:
+  match last_component(path):
+    case None: None
+    case Some((start, end)):
+      Some(Path(slice_Bytes(path_to_Bytes(path), start, end)))
 
 def stat_posix_mode_bits(stat_res: Option[FileStat]) -> Option[Int]:
   match stat_res:
@@ -773,10 +874,83 @@ def failed_tests(err: IOError) -> Test:
     Assertion(False, error_to_String(err))
   ])
 
+def path_tests() -> Test:
+  common = [
+    Assertion(string_to_Path("") matches None, "empty path"),
+    Assertion(bytes_to_Path(from_List_Int([97, 0, 98])) matches None, "no byte path truncation"),
+    Assertion(string_to_Path("🙂") matches Some(p) if path_to_String(p) matches Some("🙂"), "Unicode round trip"),
+    Assertion(string_to_Path("a\u0000b") matches None, "no NUL truncation"),
+    Assertion(string_to_portable_Path("NUL.txt") matches None, "portable device names"),
+    Assertion(path_file_name(Path(slash)) matches None, "root has no file name"),
+    Assertion(path_parent(Path(slash)) matches None, "root has no parent"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("foo"))) matches None, "single relative component"),
+    Assertion(path_parent(Path(utf8_bytes_from_String(".."))) matches None, "single dot-dot"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("../foo"))) matches Some(p) if path_to_String(p) matches Some(".."), "preserve dot-dot parent"),
+    Assertion(path_parent(Path(utf8_bytes_from_String("foo/.."))) matches Some(p) if path_to_String(p) matches Some("foo"), "lexical parent"),
+  ]
+  bad = from_List_Int([120, 255])
+  specific = if path_sep matches "\\":
+    [Assertion(bytes_to_Path(bad) matches None, "unsupported Win32 encoding")]
+  else:
+    match (bytes_to_Path(bad), string_to_Path("a\\b"), string_to_Path("NUL.txt")):
+      case (Some(name), Some(base), Some(_)):
+        child = path_join(base, name)
+        [
+          Assertion(path_to_String(base) matches Some("a\\b"), "literal POSIX backslash"),
+          Assertion(path_display(name) matches "x\\xff", "display non-UTF-8 byte"),
+          Assertion(path_display(Path(utf8_bytes_from_String("x\\xff"))) matches "x\\\\xff", "escape a literal backslash"),
+          Assertion(path_display(Path(utf8_bytes_from_String("a\nb"))) matches "a\\x0ab", "escape newlines"),
+          Assertion(path_to_String(child) matches None, "invalid bytes stay out of String"),
+          Assertion(path_to_String(Path(from_List_Int([237, 160, 128]))) matches None, "reject encoded surrogate"),
+          Assertion(path_to_String(Path(from_List_Int([192, 175]))) matches None, "reject overlong slash"),
+          Assertion(path_parent(Path(utf8_bytes_from_String("//x"))) matches Some(p) if path_to_String(p) matches Some("//"), "double slash root"),
+          Assertion(path_parent(Path(utf8_bytes_from_String("///x"))) matches Some(p) if path_to_String(p) matches Some("///"), "triple slash root"),
+          Assertion(path_display(child) matches "a\\\\b/x\\xff", "display escapes raw bytes"),
+          Assertion(path_file_name(child) matches Some(n) if cmp_Path(n, name) matches EQ, "preserve file name bytes"),
+          Assertion(path_parent(child) matches Some(p) if cmp_Path(p, base) matches EQ, "preserve parent bytes"),
+          Assertion(cmp_Path(name, Path(from_List_Int([120, 254]))) matches GT, "unsigned byte order"),
+        ]
+      case _: [Assertion(False, "POSIX path construction")]
+  TestSuite("native paths", [*common, *specific])
+
+# A POSIX backslash is part of one name. Rewriting it as a slash
+# would make the last rename move the wrong file.
+def path_io_tests(root: Path) -> Prog[IOError, Test]:
+  if path_sep matches "\\":
+    pure(TestSuite("Win32", [
+      Assertion(string_to_Path("C:\\foo") matches Some(p) if path_to_String(p) matches Some("C:/foo"), "drive separator"),
+    ]))
+  else:
+    (
+      a = path_join(root, Path(utf8_bytes_from_String("a")))
+      nested = path_join(a, Path(utf8_bytes_from_String("b")))
+      flat = path_join(root, Path(utf8_bytes_from_String("a\\b")))
+      moved = path_join(root, Path(utf8_bytes_from_String("moved")))
+      _ <- mkdir(a, False).await()
+      h1 <- open_file(nested, CreateNew).await()
+      _ <- close(h1).await()
+      h2 <- open_file(flat, CreateNew).await()
+      _ <- close(h2).await()
+      entries <- list_dir(root).await()
+      match entries:
+        case [_, found]:
+          (
+            _ <- rename(found, moved).await()
+            remaining <- stat(nested).await()
+            _ <- remove(moved, False).await()
+            pure(TestSuite("POSIX directory entries", [
+              Assertion(cmp_Path(found, flat) matches EQ, "list_dir preserves backslash"),
+              Assertion(remaining matches Some(_), "rename leaves a/b untouched"),
+            ]))
+          )
+        case _: pure(Assertion(False, "expected two entries"))
+    )
+
 tests = ProgTest(_ ->
   recover((
     root <- create_temp_dir(None, "bosatsu_mkdir_mode").await()
-    existing_leaf = path_join(root, Path("existing"))
+    io_tests <- path_io_tests(root).await()
+    existing_leaf = path_join(root, Path(utf8_bytes_from_String("existing")))
     _ <- mkdir(existing_leaf, True).await()
     _ <- mkdir(existing_leaf, True).await()
     existing_stat <- stat(existing_leaf).await()
@@ -786,9 +960,9 @@ tests = ProgTest(_ ->
         leaf_mode = PosixMode(488)
         stable_mode = PosixMode(448)
         requested_existing_mode = PosixMode(493)
-        parent_dir = path_join(root, Path("parents"))
-        recursive_leaf = path_join(parent_dir, Path("leaf"))
-        stable_leaf = path_join(root, Path("stable"))
+        parent_dir = path_join(root, Path(utf8_bytes_from_String("parents")))
+        recursive_leaf = path_join(parent_dir, Path(utf8_bytes_from_String("leaf")))
+        stable_leaf = path_join(root, Path(utf8_bytes_from_String("stable")))
         _ <- mkdir_with_mode(recursive_leaf, True, leaf_mode).await()
         recursive_leaf_stat <- stat(recursive_leaf).await()
         parent_stat <- stat(parent_dir).await()
@@ -798,6 +972,8 @@ tests = ProgTest(_ ->
         _ <- mkdir_with_mode(stable_leaf, True, requested_existing_mode).await()
         stable_after <- stat(stable_leaf).await()
         pure(TestSuite("Bosatsu/IO/Core tests", [
+          path_tests(),
+          io_tests,
           Assertion(stat_is_dir(existing_stat), "mkdir(path, True) succeeds when the leaf already exists"),
           Assertion(root_has_posix_mode(root_stat), "stat exposes posix_mode when the host supports it"),
           Assertion(mode_bits_eq(stat_posix_mode_bits(recursive_leaf_stat), 488), "mkdir_with_mode sets the requested leaf mode"),
@@ -809,9 +985,11 @@ tests = ProgTest(_ ->
       )
     else:
       (
-        unsupported_leaf = path_join(root, Path("unsupported"))
+        unsupported_leaf = path_join(root, Path(utf8_bytes_from_String("unsupported")))
         unsupported <- mkdir_with_mode_unsupported(unsupported_leaf, False, PosixMode(488)).await()
         pure(TestSuite("Bosatsu/IO/Core tests", [
+          path_tests(),
+          io_tests,
           Assertion(stat_is_dir(existing_stat), "mkdir(path, True) succeeds when the leaf already exists"),
           Assertion(root_has_posix_mode(root_stat) matches False, "stat returns posix_mode = None when unsupported"),
           Assertion(unsupported, "mkdir_with_mode returns Unsupported when the host cannot honor exact modes"),

@@ -18,6 +18,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_from__List__Int(BValue ints);
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_from__Array__Int(BValue ints);
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_to__List__Int(BValue bytes);
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_to__Array__Int(BValue bytes);
+BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_cmp__Bytes(BValue left, BValue right);
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_size__Bytes(BValue bytes);
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_get__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn);
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BValue default_fn);
