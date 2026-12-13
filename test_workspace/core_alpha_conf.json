@@ -1,14 +1,14 @@
 {
   "name": "core_alpha",
   "repo_uri": "https://github.com/johnynek/bosatsu.git",
-  "next_version": "9.0.2",
+  "next_version": "9.0.3",
   "previous": {
-    "version": "9.0.1",
+    "version": "9.0.2",
     "hashes": [
-      "blake3:098f5eff00611599b54b5e6bce8b7696c8fdf89f4e99f8bfbbec521764ed8927"
+      "blake3:8fc1f5f98a3589ffc96f8d995d5e77bbb0a60c4aa1f31240ed462066839ff752"
     ],
     "uris": [
-      "https://github.com/johnynek/bosatsu/releases/download/v0.0.69/core_alpha-v9.0.1.bosatsu_lib"
+      "https://github.com/johnynek/bosatsu/releases/download/v0.0.71/core_alpha-v9.0.2.bosatsu_lib"
     ]
   },
   "exported_packages": [
