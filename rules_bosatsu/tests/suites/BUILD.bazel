@@ -26,13 +26,17 @@ bosatsu_test(
     tags = ["manual"],
 )
 
-# Two ProgTests on the toolchain core: private Prog helpers, and a data file
-# read from the runfiles through Bosatsu/IO/Core.
+# One test runs every package in its group that has a test entry: two
+# ProgTests on the toolchain core (private Prog helpers, and a data file read
+# from the runfiles through Bosatsu/IO/Core) and a plain TestSuite. Demo/Words
+# has no test entry and is skipped.
 bosatsu_packages(
     name = "prog",
     srcs = [
         "Counter.bosatsu",
         "Greeting.bosatsu",
+        "Parity.bosatsu",
+        "Words.bosatsu",
     ],
     deps = ["@bosatsu_toolchains//:core"],
 )

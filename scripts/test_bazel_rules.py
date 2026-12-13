@@ -52,8 +52,9 @@ every other build uses a fresh output base and --repository_disable_download.
    under a different jar.
 8. bosatsu_test, with the candidate jar under a local manifest that pins the
    catalog core and runtime: targeted and wildcard runs pass a private
-   plain Test and two private ProgTests, one calling core's Prog externals
-   and one reading a data file from its runfiles through Bosatsu/IO/Core. A
+   plain Test, and a group whose packages hold two private ProgTests (one
+   calling core's Prog externals, one reading a data file from its runfiles
+   through Bosatsu/IO/Core), a plain TestSuite and no test at all. A
    false assertion fails its test with its message. A testless group, a
    plain Test after a ProgTest, and a package that two groups supply (the
    same file twice, or two files) fail C emission, naming the labels.
@@ -61,7 +62,9 @@ every other build uses a fresh output base and --repository_disable_download.
    recompiles only its group, and a data edit reruns only the test. On 5-
    and 10-group chains emission reads exactly one implementation per group,
    and building the groups runs only compiles. A jar-only toolchain cannot
-   build a test.
+   build a test. A workspace at another path takes every Bosatsu and C
+   action from the disk cache, and a build under another output directory
+   name gives the same Bosatsu outputs, which record no paths.
 9. Invalid toolchain tags fail with specific messages.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
@@ -935,6 +938,65 @@ def write_chain(ws: Workspace, length: int) -> None:
     (package / "BUILD.bazel").write_text("".join(build))
 
 
+# What the relocation cases compare: compile, core projection and C emission
+# outputs, by path under bazel-bin.
+CORE_OUTPUTS = "external/rules_bosatsu++bosatsu+bosatsu_core/"
+RELOCATED_OUTPUTS = (
+    "suites/math.bosatsu_package", "suites/math.bosatsig", "suites/prog.bosatsu_package", "suites/prog.bosatsig",
+    "suites/math_test.c", "suites/prog_test.c", CORE_OUTPUTS + "core.bosatsig", CORE_OUTPUTS + "core.exposures.json",
+)
+
+
+def relocation_cases(bazel: Bazel, tags: str) -> None:
+    """Checks that no action depends on where the workspace or its outputs live.
+
+    Remote caches and executors share action results between machines, so an
+    action's key and its outputs must not hold an absolute path, and outputs
+    should not hold the configuration's output directory either.
+    """
+    disk_cache = bazel.work / "relocation-disk-cache"
+    if disk_cache.exists():
+        remove_tree(disk_cache)
+    targets = ("//suites:math_test", "//suites:prog_test")
+    built = {}
+    for name in ("relocation-a", "relocation-b"):
+        ws = bazel.workspace(name, tags, layout=SUITES_LAYOUT, c_toolchain=True)
+        log = ws.root.parent / "execution.json"
+        # A cache hit leaves intermediate outputs in the cache unless asked for.
+        ws.build(*targets, f"--disk_cache={disk_cache}", "--remote_download_outputs=all",
+                 f"--execution_log_json_file={log}")
+        spawns = json_objects(log.read_text())
+        built[name] = {path: (ws.root / "bazel-bin" / path).read_bytes()
+                       for path in RELOCATED_OUTPUTS + ("suites/math_test", "suites/prog_test")}
+    # The second workspace has another execution root, output base and
+    # sandbox, so any absolute path in a command line, environment or
+    # generated input file would miss the cache.
+    mnemonics = {s.get("mnemonic") for s in spawns}
+    missed = sorted({(s.get("mnemonic", ""), s.get("targetLabel", "")) for s in spawns if not s.get("cacheHit")})
+    check({COMPILE, INSPECT, EMIT, CPP_COMPILE, "CppLink"} <= mnemonics,
+          f"the relocated build ran only {sorted(m for m in mnemonics if m)}")
+    check(not missed, f"a workspace at another path missed the disk cache for {missed}")
+    check(built["relocation-a"] == built["relocation-b"], "a workspace at another path built different bytes")
+
+    # Another output directory name changes every exec path the actions read,
+    # but the outputs must not record them. Only the C is built.
+    log = ws.root.parent / "execution-suffix.json"
+    ws.build(*targets, "--output_groups=bosatsu_c", "--platform_suffix=relocated",
+             f"--execution_log_json_file={log}")
+    ran = {s.get("mnemonic") for s in json_objects(log.read_text()) if not s.get("cacheHit")}
+    check({COMPILE, INSPECT, EMIT} <= ran, f"the relocated configuration ran only {sorted(m for m in ran if m)}")
+    moved = list((ws.root / "bazel-out").glob("*-relocated/bin"))
+    check(len(moved) == 1, f"expected one *-relocated output directory, found {moved}")
+    forbidden = [b"bazel-out", str(bazel.work).encode(), str(bazel.work.resolve()).encode()]
+    for path in RELOCATED_OUTPUTS:
+        data = (moved[0] / path).read_bytes()
+        check(data == built["relocation-a"][path], f"{path} depends on the output directory's name")
+        found = [text.decode() for text in forbidden if text in data]
+        check(not found, f"{path} records {found}")
+    print("ok: a relocated workspace takes every Bosatsu and C action from the disk cache; another output "
+          "directory gives the same Bosatsu outputs, which record no paths")
+
+
 def test_cases(bazel: Bazel, release: dict, candidate: Path, candidate_sha256: str) -> None:
     # The candidate jar emits C for tests; the catalog core and runtime come
     # from the copies the packages and native cases staged, so this runs
@@ -960,13 +1022,15 @@ def test_cases(bazel: Bazel, release: dict, candidate: Path, candidate_sha256: s
     logs = ws.root / "bazel-testlogs" / "suites"
     math_log = (logs / "math_test" / "test.log").read_text()
     check("Demo/Math" in math_log and "1 test, " in math_log, f"unexpected //suites:math_test log:\n{math_log}")
+    # The runner prints each package it runs; Demo/Words has no tests.
     prog_log = (logs / "prog_test" / "test.log").read_text()
-    check(all(text in prog_log for text in ("Demo/Counter", "Demo/Greeting", "2 tests, ")) and "failure" not in prog_log,
+    check(all(text in prog_log for text in ("Demo/Counter", "Demo/Greeting", "Demo/Parity", "4 tests, "))
+          and "Demo/Words" not in prog_log and "failure" not in prog_log,
           f"unexpected //suites:prog_test log:\n{prog_log}")
     runfiles = (ws.root / "bazel-bin" / "suites" / "prog_test.runfiles_manifest").read_text()
     check("_main/suites/greeting.txt " in runfiles, f"greeting.txt is not in the runfiles:\n{runfiles}")
-    print("ok: targeted and wildcard bazel test run private Test and ProgTest suites, "
-          "including core's Prog and IO externals reading a runfile")
+    print("ok: targeted and wildcard bazel test run private Test and ProgTest suites, in every package of a "
+          "group that has one, including core's Prog and IO externals reading a runfile")
 
     ws.run("test", "--test_output=errors", "//suites:failing_test", ok=False)
     failing_log = (logs / "failing_test" / "test.log").read_text()
@@ -1050,6 +1114,8 @@ def test_cases(bazel: Bazel, release: dict, candidate: Path, candidate_sha256: s
           f"emission inputs grew from {counts[CHAIN]} to {counts[2 * CHAIN]} for {CHAIN} more groups")
     print(f"ok: C emission inputs grow linearly ({counts[CHAIN]} for {CHAIN} groups, {counts[2 * CHAIN]} for "
           f"{2 * CHAIN}); group builds run only compiles")
+
+    relocation_cases(bazel, tags)
 
     # bosatsu_test links with the runtime, which a jar-only toolchain lacks.
     ws.set_tags(tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256))

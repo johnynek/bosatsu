@@ -1,0 +1,9 @@
+package Demo/Parity
+
+def is_even(n: Int) -> Bool:
+  mod_Int(n, 2) matches 0
+
+checks = TestSuite("parity", [
+  Assertion(is_even(4), "4 is even"),
+  Assertion(is_even(7) matches False, "7 is odd"),
+])

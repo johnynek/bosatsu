@@ -1,0 +1,6 @@
+package Demo/Words
+
+export greeting
+
+# No test entry: the runner skips this package.
+greeting = "hello"
