@@ -31,6 +31,7 @@ check_create_mode_output() {
 cp c_runtime/*.h "$tmp_dir"/
 cp c_runtime/bosatsu_runtime.c "$tmp_dir"/
 cp c_runtime/bosatsu_ext_Bosatsu_l_Predef.c "$tmp_dir"/
+cp c_runtime/bosatsu_ext_Bosatsu_l_Eval.c c_runtime/bosatsu_ext_Bosatsu_l_Lazy.c "$tmp_dir"/
 cp c_runtime/bosatsu_ext_Bosatsu_l_Prog.c "$tmp_dir"/
 cp c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core.c "$tmp_dir"/
 cp c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Bytes.c "$tmp_dir"/
@@ -52,6 +53,11 @@ if [ -z "$GC_CFLAGS$GC_LIBS" ]; then
   fi
 fi
 
+GC_CFLAGS="$GC_CFLAGS $(pkg-config --cflags libuv)"
+GC_LIBS="$GC_LIBS $(pkg-config --libs libuv)"
+for pkg in Eval Lazy; do
+  cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.o"
+done
 cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_runtime.c" -o "$tmp_dir/bosatsu_runtime.o"
 cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o"
 cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.o"
@@ -64,6 +70,7 @@ cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/test_exe" \
   "$tmp_dir/output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o" \
+  "$tmp_dir/bosatsu_ext_Bosatsu_l_Eval.o" "$tmp_dir/bosatsu_ext_Bosatsu_l_Lazy.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Core.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Bytes.o" \
@@ -77,7 +84,13 @@ cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/test_exe" \
   --input_dir test_workspace \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
   --input test_workspace/Bosatsu/Collection/Array.bosatsu \
-  --input test_workspace/Bosatsu/IO/Core.bosatsu \
+  --input test_workspace/Bosatsu/Eval.bosatsu \
+  --input test_workspace/Bosatsu/Lazy.bosatsu \
+  --input test_workspace/Bosatsu/IO/Path.bosatsu \
+  --input test_workspace/Bosatsu/IO/Handle.bosatsu \
+  --input test_workspace/Bosatsu/IO/Time.bosatsu \
+  --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   c --main Bosatsu/LsExample --outdir "$tmp_dir"
@@ -87,6 +100,7 @@ cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/ls_exe" \
   "$tmp_dir/ls_output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o" \
+  "$tmp_dir/bosatsu_ext_Bosatsu_l_Eval.o" "$tmp_dir/bosatsu_ext_Bosatsu_l_Lazy.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Core.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Bytes.o" \
@@ -101,7 +115,13 @@ check_ls_output "$ls_output"
   --input_dir test_workspace \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
   --input test_workspace/Bosatsu/Collection/Array.bosatsu \
-  --input test_workspace/Bosatsu/IO/Core.bosatsu \
+  --input test_workspace/Bosatsu/Eval.bosatsu \
+  --input test_workspace/Bosatsu/Lazy.bosatsu \
+  --input test_workspace/Bosatsu/IO/Path.bosatsu \
+  --input test_workspace/Bosatsu/IO/Handle.bosatsu \
+  --input test_workspace/Bosatsu/IO/Time.bosatsu \
+  --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
@@ -112,6 +132,7 @@ cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/create_mode_exe" \
   "$tmp_dir/create_mode_output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o" \
+  "$tmp_dir/bosatsu_ext_Bosatsu_l_Eval.o" "$tmp_dir/bosatsu_ext_Bosatsu_l_Lazy.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Core.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Bytes.o" \
@@ -121,3 +142,13 @@ cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/create_mode_exe" \
 
 create_mode_output=$("$tmp_dir/create_mode_exe")
 check_create_mode_output "$create_mode_output"
+
+# Limit only the child. Capture diagnostics through a pipe so they do not
+# themselves hit the limit. show_error must return 1, even with SIGXFSZ
+# set to the default disposition (a signal exit has a different status).
+limited_status=0
+limited_output=$(ulimit -f 0 && TMPDIR="$tmp_dir" "$tmp_dir/create_mode_exe" 2>&1) || limited_status=$?
+[ "$limited_status" -eq 1 ] && [ -n "$limited_output" ] || {
+  echo "expected a recoverable file size error, got $limited_status: $limited_output" >&2
+  exit 1
+}

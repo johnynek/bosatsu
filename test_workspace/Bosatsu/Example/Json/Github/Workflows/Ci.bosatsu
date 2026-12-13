@@ -38,7 +38,6 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
   tool_test_workspace_cmd,
   tool_test_workspace_node_cmd,
   transpile_c_cmd,
-  transpile_python_cmd,
   sbt_ci_coverage_step,
   sbt_ci_matrix_inputs,
   timeout_minutes_default,
@@ -136,7 +135,7 @@ staged_emit_c_suite_step = Step {
 
 workspace_emit_c_tests_step = Step {
   name: Set("run workspace tests emitted from compiled package bundles"),
-  run: Set("python3 scripts/emit_c_tests.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/IO/Core.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm"),
+  run: Set("python3 scripts/emit_c_tests.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/Eval.bosatsu --src test_workspace/Bosatsu/Lazy.bosatsu --src test_workspace/Bosatsu/IO/Path.bosatsu --src test_workspace/Bosatsu/IO/Handle.bosatsu --src test_workspace/Bosatsu/IO/Time.bosatsu --src test_workspace/Bosatsu/IO/Process.bosatsu --src test_workspace/Bosatsu/IO/File.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm"),
 }
 
 single_assertion_emit_c_tests_step = Step {
@@ -436,8 +435,7 @@ workflow =
             }),
           },
           build_assembly_step,
-          Step { name: Set("generate python code"), run: Set(transpile_python_cmd) },
-          Step { name: Set("run python tests"), run: Set(run_python_tests_cmd) },
+          Step { name: Set("generate Python code and run runtime and workspace tests"), run: Set(run_python_tests_cmd) },
         ],
         WorkflowJobsTestPYStrategy(
           WorkflowJobsTestPYStrategyMatrix(

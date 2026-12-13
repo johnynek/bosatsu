@@ -5,7 +5,8 @@ import scala.scalajs.js
 
 class PredefIoCoreNodeTest extends munit.FunSuite {
 
-  private val createNewOpenMode: Value = SumValue(3, UnitValue)
+  private val createNewOpenMode: Value =
+    SumValue(5, ProductValue.single(SumValue(0, UnitValue)))
   private val ioErrAlreadyExists = 2
   private val ioErrInvalidArgument = 12
   private val ioErrUnsupported = 19
@@ -109,29 +110,45 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val dir = mkTempDir("bosatsu-path-")
       try {
         val prefix = Bytes.fromUTF8String(dir + "/x").copyToArray
-        val raw = PredefImpl.pathValue(Bytes.unsafeFromArray(prefix :+ (-1).toByte))
+        val raw =
+          PredefImpl.pathValue(Bytes.unsafeFromArray(prefix :+ (-1).toByte))
         val unicode = PredefImpl.pathValue(Bytes.fromUTF8String(dir + "/x�"))
         List(raw, unicode).foreach { child =>
-          val h = expectRight(runProg(PredefIoCorePlatform.prog_core_open_file(child, createNewOpenMode)))
+          val h = expectRight(
+            runProg(
+              PredefIoCorePlatform.prog_core_open_file(child, createNewOpenMode)
+            )
+          )
           val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(h)))
         }
         val base = PredefImpl.pathValue(Bytes.fromUTF8String(dir))
-        val found = expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base)))
+        val found =
+          expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
-        val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_remove(raw, False)))
+        val _ = expectRight(
+          runProg(PredefIoCorePlatform.prog_core_remove(raw, False))
+        )
         assert(exists(dir + "/x�"))
-        assertEquals(expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base))), VList(List(unicode)))
+        assertEquals(
+          expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base))),
+          VList(List(unicode))
+        )
       } finally deleteTree(dir)
     }
   }
 
-  test("prog_core_open_file CreateNew is atomic and returns context-rich errors") {
+  test(
+    "prog_core_open_file CreateNew is atomic and returns context-rich errors"
+  ) {
     val tempDir = mkTempDir("bosatsu-open-file-")
     try {
       val path = pathJoin(tempDir, "lock")
       val handle = expectRight(
         runProg(
-          PredefIoCorePlatform.prog_core_open_file(bytesValue(path), createNewOpenMode)
+          PredefIoCorePlatform.prog_core_open_file(
+            bytesValue(path),
+            createNewOpenMode
+          )
         )
       )
       val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(handle)))

@@ -33,10 +33,30 @@ object ReservedPackage {
         extends Reserved("test_workspace/Bosatsu/Lazy.bosatsu", "Bosatsu/Lazy")
     case Eval
         extends Reserved("test_workspace/Bosatsu/Eval.bosatsu", "Bosatsu/Eval")
-    case IoCore
+    case IoPath
         extends Reserved(
-          "test_workspace/Bosatsu/IO/Core.bosatsu",
-          "Bosatsu/IO/Core"
+          "test_workspace/Bosatsu/IO/Path.bosatsu",
+          "Bosatsu/IO/Path"
+        )
+    case IoHandle
+        extends Reserved(
+          "test_workspace/Bosatsu/IO/Handle.bosatsu",
+          "Bosatsu/IO/Handle"
+        )
+    case IoTime
+        extends Reserved(
+          "test_workspace/Bosatsu/IO/Time.bosatsu",
+          "Bosatsu/IO/Time"
+        )
+    case IoProcess
+        extends Reserved(
+          "test_workspace/Bosatsu/IO/Process.bosatsu",
+          "Bosatsu/IO/Process"
+        )
+    case IoFile
+        extends Reserved(
+          "test_workspace/Bosatsu/IO/File.bosatsu",
+          "Bosatsu/IO/File"
         )
     case IoBytes
         extends Reserved(
@@ -65,7 +85,7 @@ object ReservedPackage {
     def typeName(n: String): TypeName = TypeName(Constructor(n))
   }
 
-  export Reserved.{Prog, Int64, Float64, Lazy, Eval, IoCore, IoBytes, Array, Json}
+  export Reserved.{Prog, Int64, Float64, Lazy, Eval, IoPath, IoHandle, IoTime, IoProcess, IoFile, IoBytes, Array, Json}
 
   /** Every reserved package above */
   val all: List[Reserved] = Reserved.values.toList

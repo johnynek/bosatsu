@@ -42,7 +42,7 @@ private[bosatsu] object JvmPathBytes {
     if (windows) str.replace('\\', '/') else str
   }
 
-  def child(base: PredefImpl.BytesValue, entry: Path): Bytes = {
+  def fileNameBytes(entry: Path): Bytes = {
     val name = entry.getFileName
     val str = name.toString
     val bytes =
@@ -53,11 +53,19 @@ private[bosatsu] object JvmPathBytes {
     // component so the result retains the caller's exact directory.
     var start = bytes.length
     while (start > 0 && bytes(start - 1) != 47) start -= 1
+    if (start == 0) bytes
+    else Bytes.unsafeFromArray(
+      java.util.Arrays.copyOfRange(bytes.unsafeReadOnlyView, start, bytes.length)
+    )
+  }
+
+  def child(base: PredefImpl.BytesValue, entry: Path): Bytes = {
+    val bytes = fileNameBytes(entry)
     val prefix = base.len + (if (base.data(base.offset + base.len - 1) == 47) 0 else 1)
-    val result = new Array[Byte](prefix + bytes.length - start)
+    val result = new Array[Byte](prefix + bytes.length)
     System.arraycopy(base.data.unsafeReadOnlyView, base.offset, result, 0, base.len)
     if (prefix > base.len) result(base.len) = 47
-    System.arraycopy(bytes.unsafeReadOnlyView, start, result, prefix, bytes.length - start)
+    System.arraycopy(bytes.unsafeReadOnlyView, 0, result, prefix, bytes.length)
     Bytes.unsafeFromArray(result)
   }
 

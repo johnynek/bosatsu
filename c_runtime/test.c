@@ -222,6 +222,26 @@ static BValue prog_runner_recover_fn(BValue arg) {
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(11));
 }
 
+#if !defined(_WIN32)
+static void prog_runner_custom_signal(int signo) {
+  (void)signo;
+}
+
+static BValue prog_runner_signal_effect_fn(BValue arg) {
+  struct sigaction action;
+  assert(sigaction(SIGPIPE, NULL, &action) == 0 && action.sa_handler == prog_runner_custom_signal,
+      "Prog should preserve a host's existing handler");
+  assert(sigaction(SIGXFSZ, NULL, &action) == 0 &&
+      action.sa_handler != SIG_DFL && action.sa_handler != SIG_IGN,
+      "Prog should catch default fatal write signals without ignoring them in children");
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static BValue prog_runner_signal_test_fn(BValue arg) {
+  return alloc_enum2(5, arg, alloc_boxed_pure_fn1(prog_runner_signal_effect_fn));
+}
+#endif
+
 static BValue prog_runner_sync_effect_success_fn(BValue arg) {
   return ___bsts_g_Bosatsu_l_Prog_l_pure(
       bsts_integer_add(arg, bsts_integer_from_int(2)));
@@ -523,7 +543,7 @@ static BValue prog_runner_recover_after_pure_test_fn(BValue arg) {
 
 static BValue io_core_now_wall_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_now__wall();
+  return ___bsts_g_Bosatsu_l_IO_l_Time_l_now__wall();
 }
 
 static BValue io_core_now_mono_second_fn(BValue *slots, BValue second) {
@@ -537,38 +557,38 @@ static BValue io_core_now_mono_second_fn(BValue *slots, BValue second) {
 static BValue io_core_now_mono_first_fn(BValue first) {
   BValue slots[1] = { first };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_now__mono(),
+      ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono(),
       alloc_closure1(1, slots, io_core_now_mono_second_fn));
 }
 
 static BValue io_core_now_mono_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_now__mono(),
+      ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono(),
       alloc_boxed_pure_fn1(io_core_now_mono_first_fn));
 }
 
 static BValue io_core_get_env_present_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
       bsts_string_from_utf8_bytes_static(26, "BOSATSU_C_RUNTIME_TEST_ENV"));
 }
 
 static BValue io_core_get_env_empty_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
       bsts_string_from_utf8_bytes_static(32, "BOSATSU_C_RUNTIME_TEST_ENV_EMPTY"));
 }
 
 static BValue io_core_get_env_long_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
       bsts_string_from_utf8_bytes_static(31, "BOSATSU_C_RUNTIME_TEST_ENV_LONG"));
 }
 
 static BValue io_core_get_env_absent_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
       bsts_string_from_utf8_bytes_static(33, "BOSATSU_C_RUNTIME_TEST_ENV_ABSENT"));
 }
 
@@ -583,7 +603,7 @@ static BValue io_core_sleep_zero_after_fn(BValue arg) {
 static BValue io_core_sleep_zero_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_sleep(bsts_integer_from_int(0)),
+      ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(0)),
       alloc_boxed_pure_fn1(io_core_sleep_zero_after_fn));
 }
 
@@ -596,7 +616,7 @@ static BValue io_core_sleep_positive_after_fn(BValue arg) {
 static BValue io_core_sleep_positive_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_sleep(bsts_integer_from_int(2000000)),
+      ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(2000000)),
       alloc_boxed_pure_fn1(io_core_sleep_positive_after_fn));
 }
 
@@ -610,7 +630,7 @@ static BValue io_core_sleep_repeat_second_fn(BValue arg) {
   (void)arg;
   io_core_sleep_continuations += 1;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_sleep(bsts_integer_from_int(0)),
+      ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(0)),
       alloc_boxed_pure_fn1(io_core_sleep_repeat_third_fn));
 }
 
@@ -618,14 +638,14 @@ static BValue io_core_sleep_repeat_first_fn(BValue arg) {
   (void)arg;
   io_core_sleep_continuations += 1;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_sleep(bsts_integer_from_int(1000000)),
+      ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(1000000)),
       alloc_boxed_pure_fn1(io_core_sleep_repeat_second_fn));
 }
 
 static BValue io_core_sleep_repeat_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_sleep(bsts_integer_from_int(0)),
+      ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(0)),
       alloc_boxed_pure_fn1(io_core_sleep_repeat_first_fn));
 }
 
@@ -646,14 +666,14 @@ static BValue io_core_null_stdio_config(void) {
 }
 
 static BValue io_core_wait_spawned_process_fn(BValue spawn_result) {
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(get_struct_index(spawn_result, 0));
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(get_struct_index(spawn_result, 0));
 }
 
 static BValue io_core_spawn_wait_shell_exit(int exit_code) {
   char script[32];
   snprintf(script, sizeof(script), "exit %d", exit_code);
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", script),
           io_core_null_stdio_config()),
@@ -683,7 +703,7 @@ static BValue io_core_spawn_wait_repeated_first_fn(BValue* slots, BValue first) 
       "IO/Core repeated wait should preserve the expected child exit code on first wait");
   BValue next_slots[1] = { first };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_closure1(1, next_slots, io_core_spawn_wait_repeated_second_fn));
 }
 
@@ -691,7 +711,7 @@ static BValue io_core_spawn_wait_repeated_process_fn(BValue* slots, BValue spawn
   BValue process = get_struct_index(spawn_result, 0);
   BValue next_slots[2] = { process, slots[0] };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(process),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(process),
       alloc_closure1(2, next_slots, io_core_spawn_wait_repeated_first_fn));
 }
 
@@ -700,7 +720,7 @@ static BValue io_core_spawn_wait_repeated_shell_exit(int exit_code) {
   snprintf(script, sizeof(script), "exit %d", exit_code);
   BValue slots[1] = { bsts_integer_from_int(exit_code) };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", script),
           io_core_null_stdio_config()),
@@ -740,7 +760,7 @@ static BValue io_core_spawn_stable_status_wait_timeout_fn(BValue* slots, BValue 
       bsts_integer_cmp(get_enum_index(opt, 0), slots[1]) == 0,
       "IO/Core wait_timeout after recorded exit should return the cached child status");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_closure1(2, slots, io_core_spawn_stable_status_final_wait_fn));
 }
 
@@ -753,7 +773,7 @@ static BValue io_core_spawn_stable_status_second_poll_fn(BValue* slots, BValue o
       bsts_integer_cmp(get_enum_index(opt, 0), slots[1]) == 0,
       "IO/Core repeated poll after recorded exit should return the cached child status");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait__timeout(slots[0], bsts_integer_from_int(0)),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(slots[0], bsts_integer_from_int(0)),
       alloc_closure1(2, slots, io_core_spawn_stable_status_wait_timeout_fn));
 }
 
@@ -766,14 +786,14 @@ static BValue io_core_spawn_stable_status_first_poll_fn(BValue* slots, BValue op
       bsts_integer_cmp(get_enum_index(opt, 0), slots[1]) == 0,
       "IO/Core poll after recorded exit should return the cached child status");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_poll(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_poll(slots[0]),
       alloc_closure1(2, slots, io_core_spawn_stable_status_second_poll_fn));
 }
 
 static BValue io_core_spawn_assert_stable_status(BValue process, BValue status) {
   BValue slots[2] = { process, status };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_poll(process),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_poll(process),
       alloc_closure1(2, slots, io_core_spawn_stable_status_first_poll_fn));
 }
 
@@ -787,7 +807,7 @@ static BValue io_core_spawn_poll_after_wait_fn(BValue* slots, BValue status) {
 static BValue io_core_spawn_poll_before_wait_fn(BValue* slots, BValue opt) {
   assert_option_none(opt, "IO/Core poll before exit should return None");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_closure1(1, slots, io_core_spawn_poll_after_wait_fn));
 }
 
@@ -795,14 +815,14 @@ static BValue io_core_spawn_poll_process_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   BValue slots[1] = { process };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_poll(process),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_poll(process),
       alloc_closure1(1, slots, io_core_spawn_poll_before_wait_fn));
 }
 
 static BValue io_core_spawn_poll_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 3"),
           io_core_null_stdio_config()),
@@ -819,7 +839,7 @@ static BValue io_core_spawn_wait_timeout_wait_fn(BValue* slots, BValue status) {
 static BValue io_core_spawn_wait_timeout_none_fn(BValue* slots, BValue opt) {
   assert_option_none(opt, "IO/Core wait_timeout should return None when the timer wins");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_closure1(1, slots, io_core_spawn_wait_timeout_wait_fn));
 }
 
@@ -827,14 +847,14 @@ static BValue io_core_spawn_wait_timeout_process_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   BValue slots[1] = { process };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait__timeout(process, bsts_integer_from_int(1000000)),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(process, bsts_integer_from_int(1000000)),
       alloc_closure1(1, slots, io_core_spawn_wait_timeout_none_fn));
 }
 
 static BValue io_core_spawn_wait_timeout_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 4"),
           io_core_null_stdio_config()),
@@ -846,7 +866,7 @@ static BValue io_core_spawn_wait_timeout_nonpositive_kill_fn(BValue* slots, BVal
 static BValue io_core_spawn_wait_timeout_zero_fn(BValue* slots, BValue opt) {
   assert_option_none(opt, "IO/Core zero wait_timeout should return None for a running child");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait__timeout(slots[0], bsts_integer_from_int(-1000000)),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(slots[0], bsts_integer_from_int(-1000000)),
       alloc_closure1(1, slots, io_core_spawn_wait_timeout_nonpositive_kill_fn));
 }
 
@@ -855,13 +875,13 @@ static BValue io_core_spawn_wait_timeout_zero_wait_fn(BValue* slots, BValue stop
       stop_result,
       0,
       "IO/Core kill after non-positive wait_timeout should return StopSent");
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]);
 }
 
 static BValue io_core_spawn_wait_timeout_nonpositive_kill_fn(BValue* slots, BValue opt) {
   assert_option_none(opt, "IO/Core non-positive wait_timeout should return None for a running child");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_kill(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(slots[0]),
       alloc_closure1(1, slots, io_core_spawn_wait_timeout_zero_wait_fn));
 }
 
@@ -869,14 +889,14 @@ static BValue io_core_spawn_wait_timeout_zero_process_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   BValue slots[1] = { process };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait__timeout(process, bsts_integer_from_int(0)),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(process, bsts_integer_from_int(0)),
       alloc_closure1(1, slots, io_core_spawn_wait_timeout_zero_fn));
 }
 
 static BValue io_core_spawn_wait_timeout_zero_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 10"),
           io_core_null_stdio_config()),
@@ -896,7 +916,7 @@ static BValue io_core_spawn_terminate_sent_fn(BValue* slots, BValue stop_result)
       0,
       "IO/Core terminate should return StopSent for a running child");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_closure1(1, slots, io_core_spawn_stop_wait_fn));
 }
 
@@ -904,14 +924,14 @@ static BValue io_core_spawn_terminate_process_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   BValue slots[1] = { process };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_terminate(process),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_terminate(process),
       alloc_closure1(1, slots, io_core_spawn_terminate_sent_fn));
 }
 
 static BValue io_core_spawn_terminate_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 10"),
           io_core_null_stdio_config()),
@@ -924,7 +944,7 @@ static BValue io_core_spawn_kill_sent_fn(BValue* slots, BValue stop_result) {
       0,
       "IO/Core kill should return StopSent for a running child");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_closure1(1, slots, io_core_spawn_stop_wait_fn));
 }
 
@@ -932,14 +952,14 @@ static BValue io_core_spawn_kill_process_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   BValue slots[1] = { process };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_kill(process),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(process),
       alloc_closure1(1, slots, io_core_spawn_kill_sent_fn));
 }
 
 static BValue io_core_spawn_kill_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 10"),
           io_core_null_stdio_config()),
@@ -960,7 +980,7 @@ static BValue io_core_spawn_already_exited_kill_fn(BValue* slots, BValue stop_re
       1,
       "IO/Core terminate after recorded exit should return AlreadyExited");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_kill(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(slots[0]),
       alloc_closure1(2, slots, io_core_spawn_already_exited_final_wait_fn));
 }
 
@@ -970,7 +990,7 @@ static BValue io_core_spawn_already_exited_wait_fn(BValue* slots, BValue status)
       "IO/Core already-exited stop test should first record zero child status");
   BValue next_slots[2] = { slots[0], status };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_terminate(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_terminate(slots[0]),
       alloc_closure1(2, next_slots, io_core_spawn_already_exited_kill_fn));
 }
 
@@ -978,14 +998,14 @@ static BValue io_core_spawn_already_exited_process_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   BValue slots[1] = { process };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(process),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(process),
       alloc_closure1(1, slots, io_core_spawn_already_exited_wait_fn));
 }
 
 static BValue io_core_spawn_already_exited_stop_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "exit 0"),
           io_core_null_stdio_config()),
@@ -1001,7 +1021,7 @@ static BValue io_core_spawn_drop_process_after_fn(BValue spawn_result) {
 static BValue io_core_spawn_drop_process_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 0"),
           io_core_null_stdio_config()),
@@ -1011,7 +1031,7 @@ static BValue io_core_spawn_drop_process_test_fn(BValue arg) {
 static BValue io_core_wait_after_gc_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   GC_gcollect();
-  BValue wait = ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(process);
+  BValue wait = ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(process);
   GC_reachable_here(spawn_result);
   return wait;
 }
@@ -1019,7 +1039,7 @@ static BValue io_core_wait_after_gc_fn(BValue spawn_result) {
 static BValue io_core_spawn_wait_after_gc_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 5"),
           io_core_null_stdio_config()),
@@ -1029,7 +1049,7 @@ static BValue io_core_spawn_wait_after_gc_test_fn(BValue arg) {
 static BValue io_core_spawn_missing_test_fn(BValue arg) {
   (void)arg;
   const char *missing = "/tmp/bosatsu-missing-command-2358";
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
       bsts_string_from_utf8_bytes_static(strlen(missing), missing),
       alloc_enum0(0),
       io_core_null_stdio_config());
@@ -1064,7 +1084,7 @@ static BValue io_core_spawn_missing_recover_after_gc_test_fn(BValue arg) {
 
 static BValue io_core_wait_invalid_process_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(bsts_integer_from_int(42));
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(bsts_integer_from_int(42));
 }
 
 static char io_core_file_missing_path[PATH_MAX];
@@ -1203,7 +1223,7 @@ static void io_core_assert_some_handle(BValue opt, const char* message) {
 
 static BValue io_core_spawn_pipe_stdout_wait_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]);
 }
 
 static BValue io_core_spawn_pipe_stdout_close_fn(BValue* slots, BValue arg) {
@@ -1214,7 +1234,7 @@ static BValue io_core_spawn_pipe_stdout_close_fn(BValue* slots, BValue arg) {
       (int)sizeof(expected),
       "IO/Core spawn should expose piped stdout bytes through a returned handle");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[1]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[1]),
       alloc_closure1(2, slots, io_core_spawn_pipe_stdout_wait_fn));
 }
 
@@ -1225,14 +1245,14 @@ static BValue io_core_spawn_pipe_stdout_read_fn(BValue spawn_result) {
       get_struct_index(spawn_result, 0),
       get_enum_index(stdout_opt, 0)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(slots[1], bsts_integer_from_int(16)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(slots[1], bsts_integer_from_int(16)),
       alloc_closure1(2, slots, io_core_spawn_pipe_stdout_close_fn));
 }
 
 static BValue io_core_spawn_pipe_stdout_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "printf 'out\\n'"),
           alloc_struct3(alloc_enum0(2), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1241,7 +1261,7 @@ static BValue io_core_spawn_pipe_stdout_test_fn(BValue arg) {
 
 static BValue io_core_spawn_pipe_stderr_wait_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]);
 }
 
 static BValue io_core_spawn_pipe_stderr_close_fn(BValue* slots, BValue arg) {
@@ -1252,7 +1272,7 @@ static BValue io_core_spawn_pipe_stderr_close_fn(BValue* slots, BValue arg) {
       (int)sizeof(expected),
       "IO/Core spawn should expose piped stderr bytes through a returned handle");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[1]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[1]),
       alloc_closure1(2, slots, io_core_spawn_pipe_stderr_wait_fn));
 }
 
@@ -1263,14 +1283,14 @@ static BValue io_core_spawn_pipe_stderr_read_fn(BValue spawn_result) {
       get_struct_index(spawn_result, 0),
       get_enum_index(stderr_opt, 0)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(slots[1], bsts_integer_from_int(16)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(slots[1], bsts_integer_from_int(16)),
       alloc_closure1(2, slots, io_core_spawn_pipe_stderr_close_fn));
 }
 
 static BValue io_core_spawn_pipe_stderr_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "printf 'err\\n' >&2"),
           alloc_struct3(alloc_enum0(2), alloc_enum0(2), io_core_stdio_pipe())),
@@ -1279,7 +1299,7 @@ static BValue io_core_spawn_pipe_stderr_test_fn(BValue arg) {
 
 static BValue io_core_spawn_pipe_stdin_wait_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]);
 }
 
 static BValue io_core_spawn_pipe_stdin_close_stdout_fn(BValue* slots, BValue arg) {
@@ -1290,21 +1310,21 @@ static BValue io_core_spawn_pipe_stdin_close_stdout_fn(BValue* slots, BValue arg
       (int)sizeof(expected),
       "IO/Core spawn should allow writing child stdin and reading child stdout");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[2]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[2]),
       alloc_closure1(3, slots, io_core_spawn_pipe_stdin_wait_fn));
 }
 
 static BValue io_core_spawn_pipe_stdin_read_stdout_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(slots[2], bsts_integer_from_int(16)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(slots[2], bsts_integer_from_int(16)),
       alloc_closure1(3, slots, io_core_spawn_pipe_stdin_close_stdout_fn));
 }
 
 static BValue io_core_spawn_pipe_stdin_close_stdin_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[1]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[1]),
       alloc_closure1(3, slots, io_core_spawn_pipe_stdin_read_stdout_fn));
 }
 
@@ -1319,7 +1339,7 @@ static BValue io_core_spawn_pipe_stdin_write_fn(BValue spawn_result) {
       get_enum_index(stdout_opt, 0)};
   static const uint8_t payload[] = {'r', 'o', 'u', 'n', 'd', '\n'};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_write__bytes(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(
           slots[1],
           io_core_bytes_value(payload, (int)sizeof(payload))),
       alloc_closure1(3, slots, io_core_spawn_pipe_stdin_close_stdin_fn));
@@ -1328,7 +1348,7 @@ static BValue io_core_spawn_pipe_stdin_write_fn(BValue spawn_result) {
 static BValue io_core_spawn_pipe_stdin_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "cat"),
           alloc_struct3(io_core_stdio_pipe(), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1337,7 +1357,7 @@ static BValue io_core_spawn_pipe_stdin_test_fn(BValue arg) {
 
 static BValue io_core_spawn_low_level_pipe_owner_wait_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]);
 }
 
 static BValue io_core_spawn_low_level_pipe_owner_close_stdout_fn(BValue* slots, BValue arg) {
@@ -1348,21 +1368,21 @@ static BValue io_core_spawn_low_level_pipe_owner_close_stdout_fn(BValue* slots, 
       (int)sizeof(expected),
       "IO/Core low-level process operations should not close or drain returned stdio pipes");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[2]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[2]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_wait_fn));
 }
 
 static BValue io_core_spawn_low_level_pipe_owner_read_stdout_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(slots[2], bsts_integer_from_int(16)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(slots[2], bsts_integer_from_int(16)),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_close_stdout_fn));
 }
 
 static BValue io_core_spawn_low_level_pipe_owner_close_stdin_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[1]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[1]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_read_stdout_fn));
 }
 
@@ -1373,7 +1393,7 @@ static BValue io_core_spawn_low_level_pipe_owner_write_fn(BValue* slots, BValue 
       "IO/Core terminate before stdio use should return StopSent for the running child");
   static const uint8_t payload[] = {'r', 'o', 'u', 'n', 'd', '\n'};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_write__bytes(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(
           slots[1],
           io_core_bytes_value(payload, (int)sizeof(payload))),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_close_stdin_fn));
@@ -1384,7 +1404,7 @@ static BValue io_core_spawn_low_level_pipe_owner_timeout_fn(BValue* slots, BValu
       opt,
       "IO/Core wait_timeout before stdio use should not consume or close returned pipes");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_terminate(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_terminate(slots[0]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_write_fn));
 }
 
@@ -1393,7 +1413,7 @@ static BValue io_core_spawn_low_level_pipe_owner_poll_fn(BValue* slots, BValue o
       opt,
       "IO/Core poll before stdio use should not consume or close returned pipes");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait__timeout(slots[0], bsts_integer_from_int(0)),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(slots[0], bsts_integer_from_int(0)),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_timeout_fn));
 }
 
@@ -1405,7 +1425,7 @@ static BValue io_core_spawn_low_level_pipe_owner_ready_fn(BValue* slots, BValue 
       (int)sizeof(expected),
       "IO/Core low-level pipe ownership test child should install its TERM trap before stop");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_poll(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_poll(slots[0]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_poll_fn));
 }
 
@@ -1419,14 +1439,14 @@ static BValue io_core_spawn_low_level_pipe_owner_fn(BValue spawn_result) {
       get_enum_index(stdin_opt, 0),
       get_enum_index(stdout_opt, 0)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(slots[2], bsts_integer_from_int(6)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(slots[2], bsts_integer_from_int(6)),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_ready_fn));
 }
 
 static BValue io_core_spawn_low_level_pipe_owner_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "trap '' TERM; printf 'ready\\n'; cat"),
           alloc_struct3(io_core_stdio_pipe(), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1444,21 +1464,21 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_done_fn(BValue* slots, BVa
 static BValue io_core_spawn_low_level_pipe_owner_kill_wait_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_kill_done_fn));
 }
 
 static BValue io_core_spawn_low_level_pipe_owner_kill_close_stdout_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[2]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[2]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_kill_wait_fn));
 }
 
 static BValue io_core_spawn_low_level_pipe_owner_kill_close_stdin_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[1]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[1]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_kill_close_stdout_fn));
 }
 
@@ -1468,7 +1488,7 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_write_fn(BValue* slots, BV
       0,
       "IO/Core kill before stdio close should return StopSent for the running child");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_write__bytes(slots[1], io_core_bytes_value(NULL, 0)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(slots[1], io_core_bytes_value(NULL, 0)),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_kill_close_stdin_fn));
 }
 
@@ -1480,7 +1500,7 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_ready_fn(BValue* slots, BV
       (int)sizeof(expected),
       "IO/Core low-level pipe ownership kill child should be running before stop");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_kill(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(slots[0]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_kill_write_fn));
 }
 
@@ -1494,14 +1514,14 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_fn(BValue spawn_result) {
       get_enum_index(stdin_opt, 0),
       get_enum_index(stdout_opt, 0)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(slots[2], bsts_integer_from_int(6)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(slots[2], bsts_integer_from_int(6)),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_kill_ready_fn));
 }
 
 static BValue io_core_spawn_low_level_pipe_owner_kill_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "printf 'ready\\n'; sleep 10"),
           alloc_struct3(io_core_stdio_pipe(), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1510,11 +1530,11 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_test_fn(BValue arg) {
 
 static BValue io_core_spawn_existing_handle_invalid_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
       bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
       io_core_string_list2("-c", "exit 0"),
       alloc_struct3(
-          io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Core_l_stdout()),
+          io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
           alloc_enum0(2),
           alloc_enum0(2)));
 }
@@ -1565,42 +1585,42 @@ static int stat_mode_bits_from_option(BValue stat_opt) {
 
 static BValue io_core_open_missing_read_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
       io_core_path_value(io_core_file_missing_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_create_new_existing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
       io_core_path_value(io_core_file_existing_path),
-      alloc_enum0(3));
+      alloc_enum1(5, alloc_enum0(0)));
 }
 
 static BValue io_core_close_again_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_close_first_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(handle),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(handle),
       alloc_closure1(1, slots, io_core_close_again_fn));
 }
 
 static BValue io_core_close_twice_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_close_path),
-          alloc_enum0(1)),
+          alloc_enum1(5, alloc_enum0(0))),
       alloc_boxed_pure_fn1(io_core_close_first_fn));
 }
 
 static BValue io_core_read_after_close_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(
       slots[0],
       bsts_integer_from_int(1));
 }
@@ -1608,35 +1628,35 @@ static BValue io_core_read_after_close_fn(BValue* slots, BValue arg) {
 static BValue io_core_close_before_read_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(handle),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(handle),
       alloc_closure1(1, slots, io_core_read_after_close_fn));
 }
 
 static BValue io_core_read_closed_handle_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_closed_read_path),
-          alloc_enum0(1)),
+          alloc_enum1(5, alloc_enum0(0))),
       alloc_boxed_pure_fn1(io_core_close_before_read_fn));
 }
 
 static BValue io_core_close_slot0_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_write_utf8_flush_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_flush(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(slots[0]),
       alloc_closure1(1, slots, io_core_close_slot0_fn));
 }
 
 static BValue io_core_write_utf8_close_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_write__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
           slots[0],
           bsts_string_from_utf8_bytes_static(8, "hello-\xc2\xb5")),
       alloc_closure1(1, slots, io_core_write_utf8_flush_fn));
@@ -1650,15 +1670,15 @@ static BValue io_core_write_utf8_opened_fn(BValue handle) {
 static BValue io_core_write_utf8_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_utf8_path),
-          alloc_enum0(1)),
+          alloc_enum1(5, alloc_enum0(0))),
       alloc_boxed_pure_fn1(io_core_write_utf8_opened_fn));
 }
 
 static BValue io_core_read_utf8_eof_assert_fn(BValue* slots, BValue arg) {
   assert_option_none(arg, "IO/Core read_utf8 should return None at EOF");
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_read_utf8_after_some_fn(BValue* slots, BValue arg) {
@@ -1671,21 +1691,21 @@ static BValue io_core_read_utf8_after_some_fn(BValue* slots, BValue arg) {
       "hello-\xc2\xb5",
       "IO/Core read_utf8 should preserve UTF-8 text");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(slots[0], bsts_integer_from_int(32)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(slots[0], bsts_integer_from_int(32)),
       alloc_closure1(1, slots, io_core_read_utf8_eof_assert_fn));
 }
 
 static BValue io_core_read_utf8_test_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(handle, bsts_integer_from_int(32)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(handle, bsts_integer_from_int(32)),
       alloc_closure1(1, slots, io_core_read_utf8_after_some_fn));
 }
 
 static BValue io_core_read_utf8_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_utf8_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_utf8_test_fn));
@@ -1694,7 +1714,7 @@ static BValue io_core_read_utf8_file_test_fn(BValue arg) {
 static BValue io_core_write_bytes_flush_fn(BValue* slots, BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_flush(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(slots[0]),
       alloc_closure1(1, slots, io_core_close_slot0_fn));
 }
 
@@ -1702,7 +1722,7 @@ static BValue io_core_write_bytes_close_fn(BValue* slots, BValue arg) {
   (void)arg;
   static const uint8_t payload[] = {0, 1, 2, 253, 254, 255};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_write__bytes(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(
           slots[0],
           io_core_bytes_value(payload, (int)sizeof(payload))),
       alloc_closure1(1, slots, io_core_write_bytes_flush_fn));
@@ -1716,15 +1736,15 @@ static BValue io_core_write_bytes_opened_fn(BValue handle) {
 static BValue io_core_write_bytes_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_bytes_path),
-          alloc_enum0(1)),
+          alloc_enum1(5, alloc_enum0(0))),
       alloc_boxed_pure_fn1(io_core_write_bytes_opened_fn));
 }
 
 static BValue io_core_read_bytes_eof_assert_fn(BValue* slots, BValue arg) {
   assert_option_none(arg, "IO/Core read_bytes should return None at EOF");
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_read_bytes_second_assert_fn(BValue* slots, BValue arg) {
@@ -1735,7 +1755,7 @@ static BValue io_core_read_bytes_second_assert_fn(BValue* slots, BValue arg) {
       (int)sizeof(expected),
       "IO/Core read_bytes should return the remaining bytes");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(slots[0], bsts_integer_from_int(4)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(slots[0], bsts_integer_from_int(4)),
       alloc_closure1(1, slots, io_core_read_bytes_eof_assert_fn));
 }
 
@@ -1747,21 +1767,21 @@ static BValue io_core_read_bytes_first_assert_fn(BValue* slots, BValue arg) {
       (int)sizeof(expected),
       "IO/Core read_bytes should return a bounded prefix");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(slots[0], bsts_integer_from_int(4)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(slots[0], bsts_integer_from_int(4)),
       alloc_closure1(1, slots, io_core_read_bytes_second_assert_fn));
 }
 
 static BValue io_core_read_bytes_test_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(handle, bsts_integer_from_int(3)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(handle, bsts_integer_from_int(3)),
       alloc_closure1(1, slots, io_core_read_bytes_first_assert_fn));
 }
 
 static BValue io_core_read_bytes_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_bytes_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_bytes_test_fn));
@@ -1774,20 +1794,20 @@ static BValue io_core_read_all_bytes_assert_fn(BValue* slots, BValue arg) {
       expected,
       (int)sizeof(expected),
       "IO/Core read_all_bytes should preserve byte ordering across chunks");
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_read_all_bytes_test_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(handle, bsts_integer_from_int(2)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(handle, bsts_integer_from_int(2)),
       alloc_closure1(1, slots, io_core_read_all_bytes_assert_fn));
 }
 
 static BValue io_core_read_all_bytes_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_bytes_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_all_bytes_test_fn));
@@ -1795,20 +1815,20 @@ static BValue io_core_read_all_bytes_file_test_fn(BValue arg) {
 
 static BValue io_core_read_all_empty_assert_fn(BValue* slots, BValue arg) {
   assert_bytes_equal(arg, NULL, 0, "IO/Core read_all_bytes should return empty bytes for an empty file");
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_read_all_empty_test_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(handle, bsts_integer_from_int(8)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(handle, bsts_integer_from_int(8)),
       alloc_closure1(1, slots, io_core_read_all_empty_assert_fn));
 }
 
 static BValue io_core_read_all_empty_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_empty_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_all_empty_test_fn));
@@ -1816,20 +1836,20 @@ static BValue io_core_read_all_empty_file_test_fn(BValue arg) {
 
 static BValue io_core_copy_bytes_close_dst_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[1]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[1]);
 }
 
 static BValue io_core_copy_bytes_close_src_fn(BValue* slots, BValue arg) {
   assert_int_string(arg, "9", "IO/Core copy_bytes without a limit should return the copied byte count");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]),
       alloc_closure1(2, slots, io_core_copy_bytes_close_dst_fn));
 }
 
 static BValue io_core_copy_bytes_run_fn(BValue* slots, BValue dst) {
   BValue next_slots[2] = { slots[0], dst };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_copy__bytes(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_copy__bytes(
           slots[0],
           dst,
           bsts_integer_from_int(4),
@@ -1840,16 +1860,16 @@ static BValue io_core_copy_bytes_run_fn(BValue* slots, BValue dst) {
 static BValue io_core_copy_bytes_open_dst_fn(BValue src) {
   BValue slots[1] = { src };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_copy_dst_path),
-          alloc_enum0(1)),
+          alloc_enum1(5, alloc_enum0(0))),
       alloc_closure1(1, slots, io_core_copy_bytes_run_fn));
 }
 
 static BValue io_core_copy_bytes_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_copy_src_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_copy_bytes_open_dst_fn));
@@ -1857,20 +1877,20 @@ static BValue io_core_copy_bytes_test_fn(BValue arg) {
 
 static BValue io_core_copy_bytes_limit_close_dst_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[1]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[1]);
 }
 
 static BValue io_core_copy_bytes_limit_close_src_fn(BValue* slots, BValue arg) {
   assert_int_string(arg, "5", "IO/Core copy_bytes with a finite limit should return the limited count");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]),
       alloc_closure1(2, slots, io_core_copy_bytes_limit_close_dst_fn));
 }
 
 static BValue io_core_copy_bytes_limit_run_fn(BValue* slots, BValue dst) {
   BValue next_slots[2] = { slots[0], dst };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_copy__bytes(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_copy__bytes(
           slots[0],
           dst,
           bsts_integer_from_int(3),
@@ -1881,16 +1901,16 @@ static BValue io_core_copy_bytes_limit_run_fn(BValue* slots, BValue dst) {
 static BValue io_core_copy_bytes_limit_open_dst_fn(BValue src) {
   BValue slots[1] = { src };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_copy_limit_dst_path),
-          alloc_enum0(1)),
+          alloc_enum1(5, alloc_enum0(0))),
       alloc_closure1(1, slots, io_core_copy_bytes_limit_run_fn));
 }
 
 static BValue io_core_copy_bytes_limit_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_copy_src_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_copy_bytes_limit_open_dst_fn));
@@ -1899,14 +1919,14 @@ static BValue io_core_copy_bytes_limit_test_fn(BValue arg) {
 static BValue io_core_invalid_utf8_read_test_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(handle, bsts_integer_from_int(4)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(handle, bsts_integer_from_int(4)),
       alloc_closure1(1, slots, io_core_close_slot0_fn));
 }
 
 static BValue io_core_invalid_utf8_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_invalid_utf8_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_invalid_utf8_read_test_fn));
@@ -1923,7 +1943,7 @@ static BValue io_core_read_utf8_split_chunk_fn(BValue* slots, BValue arg);
 
 static BValue io_core_read_utf8_split_next(BValue* slots) {
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
           slots[0],
           bsts_integer_from_int(io_core_utf8_split_max)),
       alloc_closure1(1, slots, io_core_read_utf8_split_chunk_fn));
@@ -1932,7 +1952,7 @@ static BValue io_core_read_utf8_split_next(BValue* slots) {
 // Checks and appends a chunk, then reads the next one, until EOF.
 static BValue io_core_read_utf8_split_chunk_fn(BValue* slots, BValue arg) {
   if (get_variant(arg) == 0) {
-    return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+    return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
   }
   BValue chunk = get_enum_index(arg, 0);
   BSTS_String_View view = bsts_string_view_ref(&chunk);
@@ -1963,7 +1983,7 @@ static BValue io_core_read_utf8_split_test_fn(BValue arg) {
   (void)arg;
   io_core_utf8_split_len = 0;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_utf8_split_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_utf8_split_opened_fn));
@@ -1978,7 +1998,7 @@ static BValue io_core_read_utf8_truncated_error_fn(BValue* slots, BValue err) {
       "IO/Core read_utf8 should raise InvalidUtf8 when the input ends inside a code point");
   io_core_utf8_split_saw_invalid = 1;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
           slots[0],
           bsts_integer_from_int(io_core_utf8_split_max)),
       alloc_closure1(1, slots, io_core_read_utf8_eof_assert_fn));
@@ -1996,7 +2016,7 @@ static BValue io_core_read_utf8_truncated_test_fn(BValue arg) {
   io_core_utf8_split_len = 0;
   io_core_utf8_split_saw_invalid = 0;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_utf8_split_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_utf8_truncated_opened_fn));
@@ -2011,7 +2031,7 @@ static BValue io_core_utf8_then_bytes_rest_fn(BValue* slots, BValue arg) {
       expected,
       (int)sizeof(expected),
       "IO/Core read_all_bytes after read_utf8 should return the held back byte, then the rest");
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_utf8_then_bytes_first_fn(BValue* slots, BValue arg) {
@@ -2022,7 +2042,7 @@ static BValue io_core_utf8_then_bytes_first_fn(BValue* slots, BValue arg) {
       (int)sizeof(expected),
       "IO/Core read_bytes after read_utf8 should return the first held back byte");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(slots[0], bsts_integer_from_int(8)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(slots[0], bsts_integer_from_int(8)),
       alloc_closure1(1, slots, io_core_utf8_then_bytes_rest_fn));
 }
 
@@ -2037,21 +2057,21 @@ static void assert_option_string_equals(BValue opt, const char* expected, const 
 static BValue io_core_utf8_then_bytes_text_fn(BValue* slots, BValue arg) {
   assert_option_string_equals(arg, "a", "IO/Core read_utf8 should return only the whole code points it read");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(slots[0], bsts_integer_from_int(1)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(slots[0], bsts_integer_from_int(1)),
       alloc_closure1(1, slots, io_core_utf8_then_bytes_first_fn));
 }
 
 static BValue io_core_utf8_then_bytes_opened_fn(BValue handle) {
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(handle, bsts_integer_from_int(3)),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(handle, bsts_integer_from_int(3)),
       alloc_closure1(1, slots, io_core_utf8_then_bytes_text_fn));
 }
 
 static BValue io_core_utf8_then_bytes_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_utf8_split_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_utf8_then_bytes_opened_fn));
@@ -2071,8 +2091,8 @@ static BValue io_core_stdin_utf8_second_fn(BValue arg) {
       "\xe4\xb8\xad",
       "IO/Core read_utf8 on a new stdin handle should finish the code point an earlier one held back");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(
-          ___bsts_g_Bosatsu_l_IO_l_Core_l_stdin(),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(),
           bsts_integer_from_int(3)),
       alloc_boxed_pure_fn1(io_core_stdin_utf8_eof_fn));
 }
@@ -2080,8 +2100,8 @@ static BValue io_core_stdin_utf8_second_fn(BValue arg) {
 static BValue io_core_stdin_utf8_first_fn(BValue arg) {
   assert_option_string_equals(arg, "a", "IO/Core read_utf8 on stdin should return only the whole code points it read");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(
-          ___bsts_g_Bosatsu_l_IO_l_Core_l_stdin(),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(),
           bsts_integer_from_int(3)),
       alloc_boxed_pure_fn1(io_core_stdin_utf8_second_fn));
 }
@@ -2089,27 +2109,27 @@ static BValue io_core_stdin_utf8_first_fn(BValue arg) {
 static BValue io_core_stdin_utf8_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(
-          ___bsts_g_Bosatsu_l_IO_l_Core_l_stdin(),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(),
           bsts_integer_from_int(3)),
       alloc_boxed_pure_fn1(io_core_stdin_utf8_first_fn));
 }
 
 static BValue io_core_write_only_read_test_fn(BValue handle) {
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(handle, bsts_integer_from_int(1));
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(handle, bsts_integer_from_int(1));
 }
 
 static BValue io_core_read_from_write_only_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_write_only_path),
-          alloc_enum0(1)),
+          alloc_enum1(5, alloc_enum0(0))),
       alloc_boxed_pure_fn1(io_core_write_only_read_test_fn));
 }
 
 static BValue io_core_read_only_write_test_fn(BValue handle) {
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_write__bytes(
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(
       handle,
       bsts_bytes_empty());
 }
@@ -2117,7 +2137,7 @@ static BValue io_core_read_only_write_test_fn(BValue handle) {
 static BValue io_core_write_to_read_only_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_core_file_read_only_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_only_write_test_fn));
@@ -2125,7 +2145,7 @@ static BValue io_core_write_to_read_only_test_fn(BValue arg) {
 
 static BValue io_core_temp_file_close_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_close(slots[0]);
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
 }
 
 static BValue io_core_temp_file_assert_fn(BValue temp_file) {
@@ -2152,7 +2172,7 @@ static BValue io_core_temp_file_assert_fn(BValue temp_file) {
 
   BValue slots[1] = { handle };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_write__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
           handle,
           bsts_string_from_utf8_bytes_static(4, "temp")),
       alloc_closure1(1, slots, io_core_temp_file_close_fn));
@@ -2161,7 +2181,7 @@ static BValue io_core_temp_file_assert_fn(BValue temp_file) {
 static BValue io_core_create_temp_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__file(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(
           alloc_enum0(0),
           bsts_string_from_utf8_bytes_static(13, "bosatsu_test_"),
           bsts_string_from_utf8_bytes_static(4, ".tmp")),
@@ -2192,7 +2212,7 @@ static BValue io_core_create_temp_dir_assert_fn(BValue path) {
 static BValue io_core_create_temp_dir_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(
           alloc_enum0(0),
           bsts_string_from_utf8_bytes_static(17, "bosatsu_test_dir_")),
       alloc_boxed_pure_fn1(io_core_create_temp_dir_assert_fn));
@@ -2200,64 +2220,63 @@ static BValue io_core_create_temp_dir_test_fn(BValue arg) {
 
 static BValue io_core_create_temp_dir_invalid_prefix_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(
       alloc_enum0(0),
       bsts_string_from_utf8_bytes_static(4, "bad/"));
 }
 
 static BValue io_core_list_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir(
       io_core_path_value(io_core_dir_missing_path));
 }
 
 static BValue io_core_mkdir_existing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(
       io_core_path_value(io_core_dir_mkdir_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_remove_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_missing_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_rename_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__rename(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(
       io_core_path_value(io_core_dir_missing_path),
-      io_core_path_value(io_core_dir_rename_to_path));
+      io_core_path_value(io_core_dir_rename_to_path), alloc_enum0(1));
 }
 
 static BValue io_core_stat_missing_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(
       io_core_path_value(io_core_dir_missing_path));
 }
 
 static BValue io_core_mkdir_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(
       io_core_path_value(io_core_dir_mkdir_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_mkdir_recursive_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(
       io_core_path_value(io_core_dir_mkdir_nested_path),
       alloc_enum0(1));
 }
 
 static BValue io_core_mkdir_with_mode_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir__with__mode(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(
       io_core_path_value(io_core_dir_mode_path),
-      alloc_enum0(0),
-      bsts_integer_from_int(0700));
+      alloc_enum1(2, bsts_integer_from_int(0700)));
 }
 
 static BValue io_core_list_dir_assert_fn(BValue list) {
@@ -2276,7 +2295,7 @@ static BValue io_core_list_dir_assert_fn(BValue list) {
 static BValue io_core_list_dir_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir(
           io_core_path_value(io_core_dir_list_path)),
       alloc_boxed_pure_fn1(io_core_list_dir_assert_fn));
 }
@@ -2289,7 +2308,7 @@ static BValue io_core_stat_file_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(
           io_core_path_value(io_core_dir_stat_file_path)),
       alloc_boxed_pure_fn1(io_core_stat_file_assert_fn));
 }
@@ -2302,7 +2321,7 @@ static BValue io_core_stat_dir_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_dir_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(
           io_core_path_value(io_core_dir_list_path)),
       alloc_boxed_pure_fn1(io_core_stat_dir_assert_fn));
 }
@@ -2315,7 +2334,7 @@ static BValue io_core_stat_symlink_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_symlink_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(
           io_core_path_value(io_core_dir_stat_symlink_path)),
       alloc_boxed_pure_fn1(io_core_stat_symlink_assert_fn));
 }
@@ -2332,37 +2351,37 @@ static BValue io_core_stat_mode_assert_fn(BValue stat_opt) {
 static BValue io_core_stat_mode_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(
           io_core_path_value(io_core_dir_mode_path)),
       alloc_boxed_pure_fn1(io_core_stat_mode_assert_fn));
 }
 
 static BValue io_core_remove_file_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_remove_file_path),
       alloc_enum0(0));
 }
 
 static BValue io_core_remove_nonempty_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_remove_nonempty_path),
-      alloc_enum0(0));
+      alloc_enum0(1));
 }
 
 static BValue io_core_remove_recursive_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_remove_tree_path),
       alloc_enum0(1));
 }
 
 static BValue io_core_rename_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__rename(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(
       io_core_path_value(io_core_dir_rename_from_path),
-      io_core_path_value(io_core_dir_rename_to_path));
+      io_core_path_value(io_core_dir_rename_to_path), alloc_enum0(1));
 }
 
 #if !defined(_WIN32)
@@ -4270,9 +4289,9 @@ void test_io_core_libuv_effects() {
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_mkdir_existing_test_fn)),
       2,
       "IO/Core mkdir should map an existing path to AlreadyExists");
-  (void)assert_prog_success(
+  assert_prog_error_variant(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_mkdir_recursive_test_fn)),
-      "IO/Core recursive mkdir should create parent directories");
+      0, "create_dir requires an existing parent");
   (void)assert_prog_success(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_mkdir_with_mode_test_fn)),
       "IO/Core mkdir_with_mode should create a directory with requested mode bits");
@@ -4298,12 +4317,12 @@ void test_io_core_libuv_effects() {
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_remove_nonempty_test_fn)),
       5,
       "IO/Core non-recursive remove should reject non-empty directories");
-  (void)assert_prog_success(
+  assert_prog_error_variant(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_remove_recursive_test_fn)),
-      "IO/Core recursive remove should delete nested trees");
-  assert(
-      !io_core_test_path_exists(io_core_dir_remove_tree_path),
-      "IO/Core recursive remove should remove the tree root");
+      5, "remove_dir does not recurse");
+  io_core_test_unlink(io_core_dir_remove_tree_file_path);
+  io_core_test_rmdir(io_core_dir_remove_tree_child_path);
+  io_core_test_rmdir(io_core_dir_remove_tree_path);
   (void)assert_prog_success(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_rename_test_fn)),
       "IO/Core rename should move a path");
@@ -4458,6 +4477,22 @@ void test_prog_runner_loop() {
   assert_child_aborts(
       call_prog_async_unref,
       "Prog runner should reject unreferenced unfinished suspended work");
+#endif
+
+#if !defined(_WIN32)
+  struct sigaction saved_pipe, saved_size, current;
+  struct sigaction action = { .sa_handler = prog_runner_custom_signal };
+  sigemptyset(&action.sa_mask);
+  assert(sigaction(SIGPIPE, &action, &saved_pipe) == 0, "set custom SIGPIPE handler");
+  action.sa_handler = SIG_DFL;
+  assert(sigaction(SIGXFSZ, &action, &saved_size) == 0, "set default SIGXFSZ handler");
+  (void)assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_signal_test_fn)),
+      "Prog should scope write signal handling to the running loop");
+  assert(sigaction(SIGPIPE, &saved_pipe, &current) == 0 && current.sa_handler == prog_runner_custom_signal,
+      "Prog should leave the custom SIGPIPE handler intact");
+  assert(sigaction(SIGXFSZ, &saved_size, &current) == 0 && current.sa_handler == SIG_DFL,
+      "Prog should restore the default SIGXFSZ handler");
 #endif
 
   BValue main_success = alloc_boxed_pure_fn1(prog_runner_main_success_fn);
@@ -4940,30 +4975,30 @@ static void assert_prog_error_context(
 
 static BValue os_bytes_get_env_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
       bsts_string_from_utf8_bytes_static(sizeof(os_bytes_env_name) - 1, os_bytes_env_name));
 }
 
 static BValue os_bytes_list_dir_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(io_core_path_value(os_bytes_dir_path));
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir(io_core_path_value(os_bytes_dir_path));
 }
 
 static BValue os_nul_name_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
       bsts_string_from_utf8_bytes_static(6, "HOME\0x"));
 }
 
 static BValue os_nul_path_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(
       io_core_bytes_value((const uint8_t*)"/tmp\0x", 6));
 }
 
 static BValue os_bytes_long_prefix_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(
       alloc_enum1(1, io_core_path_value("/tmp")),
       bsts_string_from_utf8_bytes_copy(strlen(os_bytes_long_prefix), os_bytes_long_prefix));
 }

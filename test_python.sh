@@ -34,7 +34,13 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input_dir test_workspace \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
   --input test_workspace/Bosatsu/Collection/Array.bosatsu \
-  --input test_workspace/Bosatsu/IO/Core.bosatsu \
+  --input test_workspace/Bosatsu/Eval.bosatsu \
+  --input test_workspace/Bosatsu/Lazy.bosatsu \
+  --input test_workspace/Bosatsu/IO/Path.bosatsu \
+  --input test_workspace/Bosatsu/IO/Handle.bosatsu \
+  --input test_workspace/Bosatsu/IO/Time.bosatsu \
+  --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
@@ -54,6 +60,7 @@ import math
 import threading
 
 import ProgExt
+import Bosatsu.IO.File as FileIO
 
 import os
 import tempfile
@@ -72,11 +79,66 @@ if os.name == "posix":
         ok, err = ProgExt._run_prog_value(ProgExt.get_env("BOSATSU_TEST"))
         assert not ok and err[0] == ProgExt._IOERR_INVALID_UTF8
     assert ProgExt._safe_text("\udcff🙂") == "\ufffd🙂"
+    # Use a relative path so an OS alias for the temp directory cannot
+    # cause the strict walk to fail before it reaches our symlink.
+    with tempfile.TemporaryDirectory(dir=".") as parent:
+        real = os.path.join(parent, "real")
+        link = os.path.join(parent, "link")
+        os.mkdir(real)
+        os.symlink("real", link)
+        child = ProgExt._BosatsuBytes(os.fsencode(os.path.join(link, "child")))
+        run = ProgExt._run_prog_value
+        private = (0,)
+        assert not run(FileIO.ensure_dirs_no_follow(child, private))[0]
+        assert not os.path.exists(os.path.join(real, "child"))
+        assert run(FileIO.ensure_dirs(child, private))[0]
+        assert os.path.isdir(os.path.join(real, "child"))
+
     with tempfile.TemporaryDirectory() as d:
         root = ProgExt._BosatsuBytes(os.fsencode(d))
         ok, file = ProgExt._run_prog_value(ProgExt.native_create_temp_file(ProgExt._some(root), "tmp", ".txt"))
         assert ok and isinstance(file[0], ProgExt._BosatsuBytes)
         assert ProgExt._run_prog_value(ProgExt.close_handle(file[1]))[0]
+
+        # Rename the opened directory and substitute a symlink at the old
+        # spelling. Every relative operation must stay with the descriptor.
+        original = os.path.join(d, "original")
+        moved = os.path.join(d, "moved")
+        os.mkdir(original)
+        name = ProgExt._BosatsuBytes(b"child")
+        base = ProgExt._BosatsuBytes(os.fsencode(original))
+        run = ProgExt._run_prog_value
+        ok, directory = run(ProgExt.native_open_dir(base))
+        assert ok
+        try:
+            os.rename(original, moved)
+            os.symlink(d, original)
+            ok, child = run(ProgExt.native_open_at(directory, name, (5, (0,))))
+            assert ok
+            assert run(ProgExt.close_handle(child))[0]
+            assert os.path.isfile(os.path.join(moved, "child"))
+            assert not os.path.exists(os.path.join(d, "child"))
+            assert not run(ProgExt.native_open_dir(base))[0]
+            os.symlink("child", os.path.join(moved, "link"))
+            assert not run(ProgExt.native_open_at(directory, ProgExt._BosatsuBytes(b"link"), (0,)))[0]
+        finally:
+            assert run(ProgExt.close_handle(directory))[0]
+
+# Arbitrary Bosatsu Int inputs and a missing temp directory must stay
+# inside the IO error channel even when the host conversion would fail.
+run = ProgExt._run_prog_value
+huge = 10 ** 10000
+with tempfile.TemporaryFile(buffering=0) as stream:
+    handle = ProgExt._CoreHandle(stream, True, True, True)
+    assert run(ProgExt.read_bytes(handle, huge)) == (True, ProgExt._none)
+    assert run(ProgExt.read_all_bytes(handle, huge))[0]
+    assert run(ProgExt.copy_bytes(handle, handle, huge, ProgExt._none))[0]
+    assert not run(ProgExt.read_utf8(handle, -huge))[0]
+assert not run(ProgExt.sleep_for(huge))[0]
+if os.name == "posix":
+    with patch.object(tempfile, "gettempdir", side_effect=FileNotFoundError(2, "no temp directory")), \
+         patch.object(tempfile, "mkstemp", side_effect=FileNotFoundError(2, "no temp directory")):
+        assert not run(ProgExt.native_create_temp_file(ProgExt._none, "tmp", ""))[0]
 
 timeout_max = getattr(threading, "TIMEOUT_MAX", float("inf"))
 assert ProgExt._timeout_seconds_from_nanos(1) == 1e-9
@@ -89,4 +151,4 @@ else:
 PY
 
 PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -c "import Bosatsu.IO.ProcessWaitMain as ProcessWaitMain; import ProgExt; raise SystemExit(ProgExt.run(ProcessWaitMain.main))"
-PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -m unittest -v ProcessCaptureTest
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"

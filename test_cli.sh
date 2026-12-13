@@ -34,7 +34,13 @@ time ./bosatsuj tool test \
   --input_dir test_workspace \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
   --input test_workspace/Bosatsu/Collection/Array.bosatsu \
-  --input test_workspace/Bosatsu/IO/Core.bosatsu \
+  --input test_workspace/Bosatsu/Eval.bosatsu \
+  --input test_workspace/Bosatsu/Lazy.bosatsu \
+  --input test_workspace/Bosatsu/IO/Path.bosatsu \
+  --input test_workspace/Bosatsu/IO/Handle.bosatsu \
+  --input test_workspace/Bosatsu/IO/Time.bosatsu \
+  --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu
 
