@@ -2,6 +2,10 @@
 #include "bosatsu_ext_Bosatsu_l_Prog_internal.h"
 
 #include <gc.h>
+#if !defined(_WIN32)
+#include <pthread.h>
+#include <signal.h>
+#endif
 #include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -609,6 +613,48 @@ static void bsts_prog_start_cb(uv_idle_t *handle)
   uv_close((uv_handle_t *)handle, bsts_prog_start_close_cb);
 }
 
+#if !defined(_WIN32)
+// Writes can raise a fatal signal in addition to returning EPIPE or EFBIG.
+// Darwin may deliver it to a different thread, so masking the writing thread
+// is insufficient. Catch only default dispositions while Prog loops run.
+// A caught handler (unlike SIG_IGN) resets on exec, preserving child behavior.
+static void bsts_prog_write_signal(int signo)
+{
+  (void)signo;
+}
+
+static pthread_mutex_t bsts_signal_lock = PTHREAD_MUTEX_INITIALIZER;
+static size_t bsts_active_loops;
+static const int bsts_write_signals[] = { SIGPIPE, SIGXFSZ };
+enum { BSTS_WRITE_SIGNAL_COUNT = sizeof(bsts_write_signals) / sizeof(bsts_write_signals[0]) };
+static struct sigaction bsts_saved_actions[BSTS_WRITE_SIGNAL_COUNT];
+
+static void bsts_prog_write_signals(_Bool entering)
+{
+  pthread_mutex_lock(&bsts_signal_lock);
+  // Nested and concurrent loops share the process dispositions. Never hold
+  // the lock while evaluating user code or waiting for an IO operation.
+  if (entering) ++bsts_active_loops;
+  else --bsts_active_loops;
+  if (bsts_active_loops == (entering ? 1U : 0U))
+  {
+    struct sigaction action = { .sa_handler = bsts_prog_write_signal, .sa_flags = SA_RESTART };
+    sigemptyset(&action.sa_mask);
+    for (size_t i = 0; i < BSTS_WRITE_SIGNAL_COUNT; ++i)
+    {
+      int signo = bsts_write_signals[i];
+      struct sigaction current;
+      if (sigaction(signo, NULL, &current) != 0) continue;
+      if (entering && current.sa_handler == SIG_DFL)
+        sigaction(signo, &action, &bsts_saved_actions[i]);
+      else if (!entering && current.sa_handler == bsts_prog_write_signal)
+        sigaction(signo, &bsts_saved_actions[i], NULL);
+    }
+  }
+  pthread_mutex_unlock(&bsts_signal_lock);
+}
+#endif
+
 static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 {
   BSTS_Prog_Runtime runtime = {
@@ -638,7 +684,13 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 
   if (runtime.runtime_status == 0)
   {
+#if !defined(_WIN32)
+    bsts_prog_write_signals(1);
+#endif
     runtime.runtime_status = uv_run(&runtime.loop, UV_RUN_DEFAULT);
+#if !defined(_WIN32)
+    bsts_prog_write_signals(0);
+#endif
   }
   else
   {

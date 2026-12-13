@@ -54,7 +54,6 @@ enum
 };
 
 #define BSTS_POSIX_MODE_MASK 07777
-#define BSTS_OWNER_WRITE_EXECUTE_MASK 0300
 #define BSTS_UV_IO_CHUNK_MAX ((unsigned int)INT_MAX)
 
 typedef enum
@@ -62,7 +61,8 @@ typedef enum
   BSTS_HANDLE_STDIN = 0,
   BSTS_HANDLE_STDOUT = 1,
   BSTS_HANDLE_STDERR = 2,
-  BSTS_HANDLE_FILE = 3
+  BSTS_HANDLE_FILE = 3,
+  BSTS_HANDLE_DIR = 4
 } BSTS_Handle_Kind;
 
 // A code point is at most 4 bytes, so an incomplete one is at most 3.
@@ -420,6 +420,13 @@ static void bsts_core_fs_request_resume(uv_fs_t *req)
   ssize_t result = req->result;
   uv_fs_req_cleanup(req);
 
+  // A failed close can still release the descriptor. Never retry on a reused fd.
+  if (request->mark_closed && request->handle != NULL)
+  {
+    request->handle->closed = 1;
+    request->handle->file = -1;
+  }
+
   if (result < 0)
   {
     bsts_Bosatsu_Prog_suspended_error(
@@ -428,25 +435,7 @@ static void bsts_core_fs_request_resume(uv_fs_t *req)
     return;
   }
 
-  if (request->mark_closed && request->handle != NULL)
-  {
-    request->handle->closed = 1;
-    request->handle->file = -1;
-  }
   bsts_Bosatsu_Prog_suspended_success(request->suspended, request->success);
-}
-
-static ssize_t bsts_core_uv_fs_cleanup_result(uv_fs_t *req, const char *context)
-{
-  ssize_t result = req->result;
-  uv_fs_req_cleanup(req);
-  if (result < 0)
-  {
-    errno = -((int)result);
-    (void)context;
-    return -1;
-  }
-  return result;
 }
 
 static ssize_t bsts_core_uv_fs_cleanup_start_result(int start, uv_fs_t *req, const char *context)
@@ -505,8 +494,24 @@ static ssize_t bsts_core_handle_read(BSTS_Core_Handle *handle, void *data, size_
   return (ssize_t)count;
 }
 
-static int bsts_core_uv_write_all(uv_file file, const void *data, size_t len, const char *context)
+// An incomplete UTF-8 character belongs to the next read. Restore the
+// logical cursor before mutating a seekable read/write file.
+static int bsts_core_rewind_pending(BSTS_Core_Handle *handle)
 {
+  if (handle->kind == BSTS_HANDLE_FILE && handle->utf8_pending.len)
+  {
+    if (lseek(handle->file, -(off_t)handle->utf8_pending.len, SEEK_CUR) == (off_t)-1)
+      return -1;
+    handle->utf8_pending.len = 0;
+  }
+  return 0;
+}
+
+static int bsts_core_uv_write_all(BSTS_Core_Handle *handle, const void *data, size_t len, const char *context)
+{
+  if (bsts_core_rewind_pending(handle) < 0)
+    return -1;
+  uv_file file = handle->file;
   const char *cursor = (const char *)data;
   size_t remaining = len;
   while (remaining > 0U)
@@ -532,87 +537,6 @@ static int bsts_core_uv_write_all(uv_file file, const void *data, size_t len, co
     remaining -= (size_t)wrote;
   }
   return 0;
-}
-
-static int bsts_core_uv_fs_simple(uv_fs_t *req, const char *context)
-{
-  ssize_t result = bsts_core_uv_fs_cleanup_result(req, context);
-  if (result < 0)
-  {
-    return -1;
-  }
-  return 0;
-}
-
-static int bsts_core_uv_stat_path(const char *path, uv_stat_t *out, int follow)
-{
-  uv_fs_t req;
-  int start = follow
-      ? uv_fs_stat(NULL, &req, path, NULL)
-      : uv_fs_lstat(NULL, &req, path, NULL);
-  if (start < 0)
-  {
-    return bsts_core_uv_fs_cleanup_start_result(start, &req, "stating path");
-  }
-
-  *out = *uv_fs_get_statbuf(&req);
-  uv_fs_req_cleanup(&req);
-  return 0;
-}
-
-static int bsts_core_uv_mkdir_path(const char *path, int mode_bits)
-{
-  uv_fs_t req;
-  int start = uv_fs_mkdir(NULL, &req, path, mode_bits, NULL);
-  if (start < 0)
-  {
-    return bsts_core_uv_fs_cleanup_start_result(start, &req, "creating directory");
-  }
-  return bsts_core_uv_fs_simple(&req, "creating directory");
-}
-
-static int bsts_core_uv_chmod_path(const char *path, int mode_bits)
-{
-  uv_fs_t req;
-  int start = uv_fs_chmod(NULL, &req, path, mode_bits, NULL);
-  if (start < 0)
-  {
-    return bsts_core_uv_fs_cleanup_start_result(start, &req, "setting path mode");
-  }
-  return bsts_core_uv_fs_simple(&req, "setting path mode");
-}
-
-static int bsts_core_uv_unlink_path(const char *path)
-{
-  uv_fs_t req;
-  int start = uv_fs_unlink(NULL, &req, path, NULL);
-  if (start < 0)
-  {
-    return bsts_core_uv_fs_cleanup_start_result(start, &req, "removing file path");
-  }
-  return bsts_core_uv_fs_simple(&req, "removing file path");
-}
-
-static int bsts_core_uv_rmdir_path(const char *path)
-{
-  uv_fs_t req;
-  int start = uv_fs_rmdir(NULL, &req, path, NULL);
-  if (start < 0)
-  {
-    return bsts_core_uv_fs_cleanup_start_result(start, &req, "removing directory path");
-  }
-  return bsts_core_uv_fs_simple(&req, "removing directory path");
-}
-
-static int bsts_core_uv_rename_path(const char *from, const char *to)
-{
-  uv_fs_t req;
-  int start = uv_fs_rename(NULL, &req, from, to, NULL);
-  if (start < 0)
-  {
-    return bsts_core_uv_fs_cleanup_start_result(start, &req, "renaming path");
-  }
-  return bsts_core_uv_fs_simple(&req, "renaming path");
 }
 
 static int bsts_core_close_start(BSTS_Prog_Suspended *suspended)
@@ -960,17 +884,18 @@ static BValue bsts_path_from_cstr(const char *path)
   return bsts_bytes_wrap(data, 0, (int)len);
 }
 
-static int bsts_int_arg_positive(BValue value, int *out)
+static int bsts_read_chunk_size(BValue value, int *out)
 {
   BValue zero = bsts_integer_from_int(0);
   if (bsts_integer_cmp(value, zero) <= 0)
   {
     return 0;
   }
-  BValue max_int = bsts_integer_from_int(INT_MAX);
-  if (bsts_integer_cmp(value, max_int) > 0)
+  // A short read is legal. Do not allocate gigabytes for a large hint.
+  const int max_chunk = 65536;
+  if (bsts_integer_cmp(value, bsts_integer_from_int(max_chunk)) > 0)
   {
-    *out = INT_MAX;
+    *out = max_chunk;
   }
   else
   {
@@ -1221,23 +1146,6 @@ static void bsts_contextf(char *out, size_t out_size, const char *fmt, ...)
   }
 }
 
-static const char *bsts_open_mode_name(ENUM_TAG mode_tag)
-{
-  switch (mode_tag)
-  {
-  case 0:
-    return "Read";
-  case 1:
-    return "WriteTruncate";
-  case 2:
-    return "Append";
-  case 3:
-    return "CreateNew";
-  default:
-    return "Unknown";
-  }
-}
-
 static int bsts_cmp_cstr(const void *left, const void *right)
 {
   const char *l = *(const char *const *)left;
@@ -1263,177 +1171,6 @@ static int bsts_posix_mode_arg(BValue value, int *out)
   return 1;
 }
 
-static int bsts_existing_directory(const char *path, int leaf)
-{
-  uv_stat_t st;
-  /* mkdir -p should accept symlinked directory components while walking. */
-  if (bsts_core_uv_stat_path(path, &st, 1) != 0)
-  {
-    return -1;
-  }
-
-  if (S_ISDIR(st.st_mode))
-  {
-    return 0;
-  }
-
-  errno = leaf ? EEXIST : ENOTDIR;
-  return -1;
-}
-
-static int bsts_set_mode_bits(const char *path, int mode_bits)
-{
-  return bsts_core_uv_chmod_path(path, mode_bits & BSTS_POSIX_MODE_MASK);
-}
-
-static int bsts_repair_parent_mode(const char *path)
-{
-  uv_stat_t st;
-  if (bsts_core_uv_stat_path(path, &st, 0) != 0)
-  {
-    return -1;
-  }
-
-  int current_bits = (int)(st.st_mode & BSTS_POSIX_MODE_MASK);
-  int repaired_bits = current_bits | BSTS_OWNER_WRITE_EXECUTE_MASK;
-  if (repaired_bits == current_bits)
-  {
-    return 0;
-  }
-
-  return bsts_set_mode_bits(path, repaired_bits);
-}
-
-static int bsts_mkdirs_with_mode(const char *path, int leaf_mode_bits, int apply_mode)
-{
-  char *copy = strdup(path);
-  if (!copy)
-  {
-#ifdef ENOMEM
-    errno = ENOMEM;
-#else
-    errno = 0;
-#endif
-    return -1;
-  }
-
-  size_t len = strlen(copy);
-  if (len == 0)
-  {
-    free(copy);
-    errno = EINVAL;
-    return -1;
-  }
-
-  for (char *p = copy + 1; *p; p++)
-  {
-    if (*p == '/')
-    {
-      *p = '\0';
-      if (strlen(copy) > 0)
-      {
-        if (bsts_core_uv_mkdir_path(copy, 0777) != 0)
-        {
-          if (errno != EEXIST || bsts_existing_directory(copy, 0) != 0)
-          {
-            free(copy);
-            return -1;
-          }
-        }
-        else if (apply_mode && bsts_repair_parent_mode(copy) != 0)
-        {
-          /* Keep newly created parents traversable after umask masking. */
-          free(copy);
-          return -1;
-        }
-      }
-      *p = '/';
-    }
-  }
-
-  if (bsts_core_uv_mkdir_path(copy, apply_mode ? leaf_mode_bits : 0777) != 0)
-  {
-    if (errno != EEXIST || bsts_existing_directory(copy, 1) != 0)
-    {
-      free(copy);
-      return -1;
-    }
-  }
-  else if (apply_mode && bsts_set_mode_bits(copy, leaf_mode_bits) != 0)
-  {
-    free(copy);
-    return -1;
-  }
-
-  free(copy);
-  return 0;
-}
-
-static int bsts_remove_recursive_impl(const char *path)
-{
-  uv_stat_t st;
-  if (bsts_core_uv_stat_path(path, &st, 0) != 0)
-  {
-    return -1;
-  }
-
-  if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode))
-  {
-    uv_fs_t req;
-    int scan_start = uv_fs_scandir(NULL, &req, path, 0, NULL);
-    if (scan_start < 0)
-    {
-      ssize_t cleanup_result = bsts_core_uv_fs_cleanup_start_result(scan_start, &req, "scanning directory");
-      return (cleanup_result < 0) ? -1 : 0;
-    }
-    if (req.result < 0)
-    {
-      ssize_t status = bsts_core_uv_fs_cleanup_start_result(scan_start, &req, "scanning directory");
-      (void)status;
-      return -1;
-    }
-
-    uv_dirent_t entry;
-    int next_status = 0;
-    while ((next_status = uv_fs_scandir_next(&req, &entry)) != UV_EOF)
-    {
-      if (next_status < 0)
-      {
-        errno = -next_status;
-        uv_fs_req_cleanup(&req);
-        return -1;
-      }
-
-      const char *name = entry.name;
-      if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-      {
-        continue;
-      }
-
-      char *child = NULL;
-      if (!bsts_join_path(&child, path, name))
-      {
-        uv_fs_req_cleanup(&req);
-        return -1;
-      }
-
-      if (bsts_remove_recursive_impl(child) != 0)
-      {
-        free(child);
-        uv_fs_req_cleanup(&req);
-        return -1;
-      }
-      free(child);
-    }
-
-    uv_fs_req_cleanup(&req);
-
-    return bsts_core_uv_rmdir_path(path);
-  }
-
-  return bsts_core_uv_unlink_path(path);
-}
-
 static BValue bsts_core_read_utf8_effect(BValue pair)
 {
   BValue handle_value = get_struct_index(pair, 0);
@@ -1452,7 +1189,7 @@ static BValue bsts_core_read_utf8_effect(BValue pair)
   }
 
   int max_chars = 0;
-  if (!bsts_int_arg_positive(max_chars_value, &max_chars))
+  if (!bsts_read_chunk_size(max_chars_value, &max_chars))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("read_utf8 max_chars must be > 0"));
@@ -1540,7 +1277,7 @@ static BValue bsts_core_write_utf8_effect(BValue pair)
   errno = 0;
   if (view.len > 0)
   {
-    if (bsts_core_uv_write_all(handle->file, view.bytes, view.len, "writing utf8") != 0)
+    if (bsts_core_uv_write_all(handle, view.bytes, view.len, "writing utf8") != 0)
     {
       return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_errno_default(errno, "writing utf8"));
@@ -1568,7 +1305,7 @@ static BValue bsts_core_read_bytes_effect(BValue pair)
   }
 
   int max_bytes = 0;
-  if (!bsts_int_arg_positive(max_bytes_value, &max_bytes))
+  if (!bsts_read_chunk_size(max_bytes_value, &max_bytes))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("read_bytes max_bytes must be > 0"));
@@ -1636,7 +1373,7 @@ static BValue bsts_core_write_bytes_effect(BValue pair)
   if (bytes->len > 0)
   {
     if (bsts_core_uv_write_all(
-            handle->file,
+            handle,
             bytes->data + bytes->offset,
             (size_t)bytes->len,
             "writing bytes") != 0)
@@ -1667,7 +1404,7 @@ static BValue bsts_core_read_all_bytes_effect(BValue pair)
   }
 
   int chunk_size = 0;
-  if (!bsts_int_arg_positive(chunk_size_value, &chunk_size))
+  if (!bsts_read_chunk_size(chunk_size_value, &chunk_size))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("read_all_bytes chunk_size must be > 0"));
@@ -1795,7 +1532,7 @@ static BValue bsts_core_copy_bytes_effect(BValue args4)
   }
 
   int chunk_size = 0;
-  if (!bsts_int_arg_positive(chunk_size_value, &chunk_size))
+  if (!bsts_read_chunk_size(chunk_size_value, &chunk_size))
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument("copy_bytes chunk_size must be > 0"));
@@ -1859,7 +1596,7 @@ static BValue bsts_core_copy_bytes_effect(BValue args4)
     }
 
     errno = 0;
-    if (bsts_core_uv_write_all(dst->file, buf, (size_t)read_count, "writing bytes") != 0)
+    if (bsts_core_uv_write_all(dst, buf, (size_t)read_count, "writing bytes") != 0)
     {
       free(buf);
       return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
@@ -1935,89 +1672,180 @@ static BValue bsts_core_close_effect(BValue handle_value)
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
+// File and directory operations use the descriptor from the original open.
+// AT_FDCWD is reserved for ordinary paths, never an emulation of *_at.
+static BValue file_ok(BValue value)
+{
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(value);
+}
+
+static BValue file_error(int err, const char *context)
+{
+  BValue error = (err == ENOTSUP || err == ENOSYS)
+      ? bsts_ioerror_unsupported(context)
+      : bsts_ioerror_from_errno_default(err, context);
+  return ___bsts_g_Bosatsu_l_Prog_l_raise__error(error);
+}
+
+static BValue file_result(int rc, const char *context)
+{
+  return rc < 0 ? file_error(errno, context) : file_ok(bsts_unit_value());
+}
+
+static int dir_fd(BValue value)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(value);
+  if (h->closed || h->kind != BSTS_HANDLE_DIR)
+  {
+    errno = h->closed ? EBADF : ENOTDIR;
+    return -1;
+  }
+  return h->file;
+}
+
+static int creation_bits(BValue mode, int directory)
+{
+  switch (get_variant(mode))
+  {
+  case 0: return directory ? 0700 : 0600;
+  case 1: return directory ? 0777 : 0666;
+  case 2:
+  {
+    int bits;
+    if (bsts_posix_mode_arg(get_enum_index(mode, 0), &bits) && bits <= 0777)
+      return bits;
+    errno = ENOTSUP;
+    return -1;
+  }
+  default: errno = EINVAL; return -1;
+  }
+}
+
+static char *entry_path(BValue path)
+{
+  char *str = bsts_path_to_cstr(path);
+  if (str)
+  {
+    size_t len = strlen(str);
+    size_t root = strspn(str, "/");
+    while (len > root && str[len - 1] == '/')
+      str[--len] = 0;
+  }
+  return str;
+}
+
+static BValue open_entry(int parent, BValue name, BValue mode, int directory)
+{
+  if (parent == -1) return file_error(errno, "open_at");
+  int flags = O_CLOEXEC | O_NOFOLLOW, readable = 0, writable = 0, bits = 0;
+  if (directory) flags |= O_RDONLY | O_DIRECTORY;
+  else
+  {
+    switch (get_variant(mode))
+    {
+    case 0: flags |= O_RDONLY; readable = 1; break;
+    case 1: flags |= O_WRONLY; writable = 1; break;
+    case 2: flags |= O_RDWR; readable = writable = 1; break;
+    case 3: flags |= O_WRONLY | O_APPEND; writable = 1; break;
+    case 4:
+    case 5:
+      bits = creation_bits(get_enum_index(mode, 0), 0);
+      if (bits < 0) return file_error(errno, "file permissions");
+      flags |= O_WRONLY | O_CREAT | (get_variant(mode) == 4 ? O_APPEND : O_EXCL);
+      writable = 1;
+      break;
+    default: return file_error(EINVAL, "open mode");
+    }
+  }
+  char *path = directory ? entry_path(name) : bsts_path_to_cstr(name);
+  if (!path) return file_error(errno, "open path");
+  int fd = openat(parent, path, flags, (mode_t)bits);
+  int err = errno;
+  free(path);
+  if (fd < 0) return file_error(err, directory ? "open_dir" : "open_file");
+  return file_ok(bsts_core_make_handle(directory ? BSTS_HANDLE_DIR : BSTS_HANDLE_FILE,
+      fd, NULL, readable, writable, 1));
+}
+
 static BValue bsts_core_open_file_effect(BValue pair)
 {
-  BValue path_value = get_struct_index(pair, 0);
-  BValue mode_value = get_struct_index(pair, 1);
+  return open_entry(AT_FDCWD, get_struct_index(pair, 0), get_struct_index(pair, 1), 0);
+}
 
-  char context[512];
-  char *path = bsts_path_to_cstr(path_value);
-  if (!path)
+static BValue bsts_core_open_at_effect(BValue args)
+{
+  return open_entry(dir_fd(get_struct_index(args, 0)), get_struct_index(args, 1), get_struct_index(args, 2), 0);
+}
+
+static BValue bsts_core_open_dir_effect(BValue path)
+{
+  return open_entry(AT_FDCWD, path, 0, 1);
+}
+
+static BValue bsts_core_open_dir_at_effect(BValue pair)
+{
+  return open_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1), 0, 1);
+}
+
+static BValue bsts_core_stage_name_effect(BValue unit)
+{
+  (void)unit;
+  unsigned char bytes[16];
+  int rc = uv_random(NULL, NULL, bytes, sizeof(bytes), 0, NULL);
+  if (rc < 0) return file_error(-rc, "temporary name");
+  char name[sizeof(".bosatsu-") + 2 * sizeof(bytes)] = ".bosatsu-";
+  for (size_t i = 0; i < sizeof(bytes); ++i)
+    snprintf(name + sizeof(".bosatsu-") - 1 + i * 2, 3, "%02x", (unsigned int)bytes[i]);
+  return file_ok(bsts_path_from_cstr(name));
+}
+
+static BValue bsts_core_list_dir_at_effect(BValue parent)
+{
+  int fd = dir_fd(parent);
+  if (fd < 0) return file_error(errno, "list_dir_at");
+  // A dup would share the directory offset across multiple listings.
+  int scan = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (scan < 0) return file_error(errno, "opening directory stream");
+  DIR *dir = fdopendir(scan);
+  if (!dir)
   {
-    bsts_contextf(
-        context,
-        sizeof(context),
-        "open_file(path=<invalid Path>)");
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, context));
+    int err = errno;
+    close(scan);
+    return file_error(err, "opening directory stream");
   }
-
-  ENUM_TAG mode_tag = get_variant(mode_value);
-  const char *mode_name = bsts_open_mode_name(mode_tag);
-  int open_flags = 0;
-  int readable = 0;
-  int writable = 0;
-
-  switch (mode_tag)
+  char **names = NULL;
+  size_t count = 0, capacity = 0;
+  int err = 0;
+  for (;;)
   {
-  case 0: // Read
-    open_flags = O_RDONLY;
-    readable = 1;
-    break;
-  case 1: // WriteTruncate
-    open_flags = O_WRONLY | O_CREAT | O_TRUNC;
-    writable = 1;
-    break;
-  case 2: // Append
-    open_flags = O_WRONLY | O_CREAT | O_APPEND;
-    writable = 1;
-    break;
-  case 3: // CreateNew
-    open_flags = O_WRONLY | O_CREAT | O_EXCL;
-    writable = 1;
-    break;
-  default:
-    bsts_contextf(
-        context,
-        sizeof(context),
-        "open_file(path=%s, mode_tag=%d): invalid OpenMode value",
-        path,
-        mode_tag);
-    free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument(context));
+    errno = 0;
+    struct dirent *entry = readdir(dir);
+    if (!entry) { err = errno; break; }
+    const char *name = entry->d_name;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    if (count == capacity)
+    {
+      if (capacity > SIZE_MAX / sizeof(char *) / 2) { err = ENOMEM; break; }
+      capacity = capacity ? capacity * 2 : 16;
+      char **next = realloc(names, capacity * sizeof(char *));
+      if (!next) { err = ENOMEM; break; }
+      names = next;
+    }
+    names[count] = strdup(name);
+    if (!names[count]) { err = ENOMEM; break; }
+    count++;
   }
-
-  errno = 0;
-  bsts_contextf(
-      context,
-      sizeof(context),
-      "open_file(path=%s, mode=%s): uv_fs_open failed",
-      path,
-      mode_name);
-  uv_fs_t req;
-  int start = uv_fs_open(NULL, &req, path, open_flags, 0666, NULL);
-  if (start < 0)
+  if (closedir(dir) != 0 && !err) err = errno;
+  if (!err && count > 1) qsort(names, count, sizeof(char *), bsts_cmp_cstr);
+  BValue result = alloc_enum0(0);
+  while (count)
   {
-    ssize_t result = bsts_core_uv_fs_cleanup_start_result(start, &req, context);
-    (void)result;
-    BValue err = bsts_ioerror_from_uv(start, context);
-    free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
+    char *name = names[--count];
+    if (!err) result = alloc_enum2(1, bsts_path_from_cstr(name), result);
+    free(name);
   }
-  ssize_t fd = bsts_core_uv_fs_cleanup_result(&req, context);
-  if (fd < 0 || fd > (ssize_t)INT_MAX)
-  {
-    BValue err = (fd > (ssize_t)INT_MAX)
-        ? bsts_ioerror_invalid_argument("open_file returned an unsupported file descriptor")
-        : bsts_ioerror_from_errno_default(errno, context);
-    free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
-  }
-
-  free(path);
-  BValue handle = bsts_core_make_handle(BSTS_HANDLE_FILE, (uv_file)fd, NULL, readable, writable, 1);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(handle);
+  free(names);
+  return err ? file_error(err, "list_dir_at") : file_ok(result);
 }
 
 static BValue bsts_core_create_temp_file_effect(BValue args3)
@@ -2206,6 +2034,14 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
 #endif
   }
 
+  if (fd >= 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
+  {
+    int saved = errno;
+    close(fd);
+    unlink(template_path);
+    fd = -1;
+    errno = saved;
+  }
   if (fd < 0)
   {
     bsts_contextf(
@@ -2229,7 +2065,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
   }
 
   BValue path_out = bsts_path_from_cstr(template_path);
-  BValue handle_out = bsts_core_make_handle(BSTS_HANDLE_FILE, (uv_file)fd, NULL, 0, 1, 1);
+  BValue handle_out = bsts_core_make_handle(BSTS_HANDLE_FILE, (uv_file)fd, NULL, 1, 1, 1);
   BValue out = alloc_struct2(path_out, handle_out);
 
   // mkstemp/mkstemps provide the compatibility name contract; the returned handle is uv_file-backed.
@@ -2539,32 +2375,8 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
   return ___bsts_g_Bosatsu_l_Prog_l_pure(result);
 }
 
-static BValue bsts_core_stat_effect(BValue path_value)
+static BValue file_stat_value(struct stat st)
 {
-  char *path = bsts_path_to_cstr(path_value);
-  if (!path)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "stating path"));
-  }
-
-  uv_stat_t st;
-  errno = 0;
-  if (bsts_core_uv_stat_path(path, &st, 0) != 0)
-  {
-    int err = errno;
-    free(path);
-#ifdef ENOENT
-    if (err == ENOENT)
-    {
-      return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
-    }
-#endif
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(err, "stating path"));
-  }
-  free(path);
-
   int kind_tag;
   if (S_ISREG(st.st_mode))
   {
@@ -2586,8 +2398,13 @@ static BValue bsts_core_stat_effect(BValue path_value)
   BValue kind = alloc_enum0((ENUM_TAG)kind_tag);
   BValue size_bytes = bsts_integer_from_int64((int64_t)st.st_size);
 
-  int64_t sec = (int64_t)st.st_mtim.tv_sec;
-  long nsec = st.st_mtim.tv_nsec;
+#if defined(__APPLE__)
+  struct timespec mt = st.st_mtimespec;
+#else
+  struct timespec mt = st.st_mtim;
+#endif
+  int64_t sec = (int64_t)mt.tv_sec;
+  long nsec = mt.tv_nsec;
 
   BValue sec_i = bsts_integer_from_int64(sec);
   BValue billion = bsts_integer_from_int(1000000000);
@@ -2597,163 +2414,179 @@ static BValue bsts_core_stat_effect(BValue path_value)
       bsts_integer_from_int((int32_t)(st.st_mode & BSTS_POSIX_MODE_MASK)));
 
   BValue stat_value = alloc_struct4(kind, size_bytes, mtime, posix_mode);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(stat_value));
+  return stat_value;
 }
 
-static BValue bsts_core_mkdir_effect(BValue pair)
+static BValue stat_entry(int fd, BValue name)
 {
-  BValue path_value = get_struct_index(pair, 0);
-  BValue recursive_value = get_struct_index(pair, 1);
-
-  char *path = bsts_path_to_cstr(path_value);
-  if (!path)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "creating directory"));
-  }
-
-  int recursive = (get_variant(recursive_value) == 1);
-  errno = 0;
-  int status = recursive
-      ? bsts_mkdirs_with_mode(path, 0, 0)
-      : bsts_core_uv_mkdir_path(path, 0777);
-  if (status != 0)
-  {
-    BValue err = bsts_ioerror_from_errno_default(errno, "creating directory");
-    free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
-  }
-
+  if (fd == -1) return file_error(errno, "stat_at");
+  char *path = entry_path(name);
+  if (!path) return file_error(errno, "stat");
+  struct stat st;
+  int rc = fstatat(fd, path, &st, AT_SYMLINK_NOFOLLOW);
+  int err = errno;
   free(path);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  if (rc == 0) return file_ok(bsts_option_some(file_stat_value(st)));
+  return err == ENOENT ? file_ok(bsts_option_none()) : file_error(err, "stat");
 }
 
-static BValue bsts_core_mkdir_with_mode_effect(BValue args)
+static BValue bsts_core_stat_effect(BValue path)
 {
-  BValue path_value = get_struct_index(args, 0);
-  BValue recursive_value = get_struct_index(args, 1);
-  BValue mode_value = get_struct_index(args, 2);
+  return stat_entry(AT_FDCWD, path);
+}
 
-  char *path = bsts_path_to_cstr(path_value);
-  if (!path)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "creating directory with mode"));
-  }
+static BValue bsts_core_stat_at_effect(BValue pair)
+{
+  return stat_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1));
+}
 
-  int mode_bits = 0;
-  if (!bsts_posix_mode_arg(mode_value, &mode_bits))
-  {
-    free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("invalid PosixMode for mkdir_with_mode"));
-  }
+static int handle_stat(BValue value, struct stat *st)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(value);
+  if (h->closed) { errno = EBADF; return -1; }
+  return fstat(h->file, st);
+}
 
-  int recursive = (get_variant(recursive_value) == 1);
-  errno = 0;
-  int status = -1;
-  if (recursive)
-  {
-    status = bsts_mkdirs_with_mode(path, mode_bits, 1);
-  }
-  else
-  {
-    status = bsts_core_uv_mkdir_path(path, mode_bits);
-    if (status == 0)
-    {
-      /* chmod repairs umask-masked mode bits to match the existing contract. */
-      status = bsts_set_mode_bits(path, mode_bits);
-    }
-  }
+static BValue bsts_core_stat_handle_effect(BValue handle)
+{
+  struct stat st;
+  if (handle_stat(handle, &st) < 0) return file_error(errno, "stat_handle");
+  return file_ok(file_stat_value(st));
+}
 
-  if (status != 0)
-  {
-    BValue err =
-        bsts_ioerror_from_errno_default(errno, "creating directory with mode");
-    free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
-  }
+static BValue bsts_core_same_file_effect(BValue pair)
+{
+  struct stat a, b;
+  if (handle_stat(get_struct_index(pair, 0), &a) < 0 ||
+      handle_stat(get_struct_index(pair, 1), &b) < 0)
+    return file_error(errno, "same_file");
+  return file_ok(alloc_enum0(a.st_dev == b.st_dev && a.st_ino == b.st_ino));
+}
 
+static BValue bsts_core_set_mode_effect(BValue pair)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(get_struct_index(pair, 0));
+  if (h->closed) return file_error(EBADF, "set_mode");
+  int bits;
+  if (!bsts_posix_mode_arg(get_struct_index(pair, 1), &bits)) return file_error(EINVAL, "set_mode");
+  return file_result(fchmod(h->file, (mode_t)bits), "set_mode");
+}
+
+static BValue file_position(BValue pair, int truncate_file)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(get_struct_index(pair, 0));
+  if (h->closed || (truncate_file && !h->writable)) return file_error(EBADF, "file position");
+  if (h->kind != BSTS_HANDLE_FILE) return file_error(ENOTSUP, "file position");
+  BValue n = get_struct_index(pair, 1);
+  if (bsts_integer_cmp(n, bsts_integer_from_int(0)) < 0 ||
+      bsts_integer_cmp(n, bsts_integer_from_int64(INT64_MAX)) > 0)
+    return file_error(EINVAL, "file position");
+  int64_t offset = (int64_t)bsts_integer_to_low_uint64(n);
+  if ((off_t)offset != offset) return file_error(EINVAL, "file position");
+  if (truncate_file)
+  {
+    if (bsts_core_rewind_pending(h) < 0) return file_error(errno, "truncate");
+    return file_result(ftruncate(h->file, (off_t)offset), "truncate");
+  }
+  if (lseek(h->file, (off_t)offset, SEEK_SET) < 0) return file_error(errno, "seek");
+  h->utf8_pending.len = 0;
+  return file_ok(bsts_unit_value());
+}
+
+static BValue bsts_core_seek_effect(BValue pair) { return file_position(pair, 0); }
+static BValue bsts_core_truncate_effect(BValue pair) { return file_position(pair, 1); }
+
+static BValue bsts_core_sync_effect(BValue value)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(value);
+  return h->closed ? file_error(EBADF, "sync") : file_result(fsync(h->file), "sync");
+}
+
+static BValue create_directory(int parent, BValue name, BValue mode)
+{
+  if (parent == -1) return file_error(errno, "create_dir_at");
+  int bits = creation_bits(mode, 1);
+  if (bits < 0) return file_error(errno, "directory permissions");
+  char *path = entry_path(name);
+  if (!path) return file_error(errno, "create_dir");
+  int rc = mkdirat(parent, path, (mode_t)bits);
+  int err = errno;
   free(path);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  return rc < 0 ? file_error(err, "create_dir") : file_ok(bsts_unit_value());
+}
+
+static BValue bsts_core_create_dir_effect(BValue pair)
+{
+  return create_directory(AT_FDCWD, get_struct_index(pair, 0), get_struct_index(pair, 1));
+}
+
+static BValue bsts_core_create_dir_at_effect(BValue args)
+{
+  return create_directory(dir_fd(get_struct_index(args, 0)), get_struct_index(args, 1), get_struct_index(args, 2));
+}
+
+static BValue remove_entry(int parent, BValue name, BValue directory)
+{
+  if (parent == -1) return file_error(errno, "remove_at");
+  char *path = entry_path(name);
+  if (!path) return file_error(errno, "remove");
+  int rc = unlinkat(parent, path, get_variant(directory) ? AT_REMOVEDIR : 0);
+  int err = errno;
+  free(path);
+  return rc < 0 ? file_error(err, "remove") : file_ok(bsts_unit_value());
 }
 
 static BValue bsts_core_remove_effect(BValue pair)
 {
-  BValue path_value = get_struct_index(pair, 0);
-  BValue recursive_value = get_struct_index(pair, 1);
-
-  char *path = bsts_path_to_cstr(path_value);
-  if (!path)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "removing path"));
-  }
-
-  int recursive = (get_variant(recursive_value) == 1);
-  errno = 0;
-  int status = recursive ? bsts_remove_recursive_impl(path) : -1;
-
-  if (!recursive)
-  {
-    uv_stat_t st;
-    if (bsts_core_uv_stat_path(path, &st, 0) != 0)
-    {
-      status = -1;
-    }
-    else if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode))
-    {
-      status = bsts_core_uv_rmdir_path(path);
-    }
-    else
-    {
-      status = bsts_core_uv_unlink_path(path);
-    }
-  }
-
-  if (status != 0)
-  {
-    BValue err = bsts_ioerror_from_errno_default(errno, "removing path");
-    free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
-  }
-
-  free(path);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  return remove_entry(AT_FDCWD, get_struct_index(pair, 0), get_struct_index(pair, 1));
 }
 
-static BValue bsts_core_rename_effect(BValue pair)
+static BValue bsts_core_remove_at_effect(BValue args)
 {
-  BValue from_value = get_struct_index(pair, 0);
-  BValue to_value = get_struct_index(pair, 1);
+  return remove_entry(dir_fd(get_struct_index(args, 0)), get_struct_index(args, 1), get_struct_index(args, 2));
+}
 
-  char *from = bsts_path_to_cstr(from_value);
-  if (!from)
+static BValue rename_entry(int from_fd, BValue src, int to_fd, BValue dst, BValue mode)
+{
+  char *a = bsts_path_to_cstr(src);
+  if (!a) return file_error(errno, "rename source");
+  char *b = bsts_path_to_cstr(dst);
+  if (!b) { int err = errno; free(a); return file_error(err, "rename target"); }
+  int rc;
+  if (get_variant(mode) == 1)
+    rc = renameat(from_fd, a, to_fd, b);
+  else
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "renaming path"));
+#if defined(__APPLE__) && defined(RENAME_EXCL)
+    rc = renameatx_np(from_fd, a, to_fd, b, RENAME_EXCL);
+#elif defined(__linux__) && defined(SYS_renameat2)
+    // RENAME_NOREPLACE is 1 in the Linux syscall ABI.
+    rc = (int)syscall(SYS_renameat2, from_fd, a, to_fd, b, 1U);
+#else
+    errno = ENOTSUP;
+    rc = -1;
+#endif
   }
+  int err = errno;
+  free(a);
+  free(b);
+  return rc < 0 ? file_error(err, "rename") : file_ok(bsts_unit_value());
+}
 
-  char *to = bsts_path_to_cstr(to_value);
-  if (!to)
-  {
-    free(from);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "renaming path"));
-  }
+static BValue bsts_core_rename_effect(BValue args)
+{
+  return rename_entry(AT_FDCWD, get_struct_index(args, 0), AT_FDCWD,
+      get_struct_index(args, 1), get_struct_index(args, 2));
+}
 
-  errno = 0;
-  if (bsts_core_uv_rename_path(from, to) != 0)
-  {
-    BValue err = bsts_ioerror_from_errno_default(errno, "renaming path");
-    free(from);
-    free(to);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
-  }
-
-  free(from);
-  free(to);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+static BValue bsts_core_rename_at_effect(BValue args)
+{
+  BValue a = get_struct_index(args, 0), b = get_struct_index(args, 1);
+  int source = dir_fd(get_struct_index(a, 0));
+  if (source < 0) return file_error(errno, "rename source");
+  int target = dir_fd(get_struct_index(b, 0));
+  if (target < 0) return file_error(errno, "rename target");
+  return rename_entry(source, get_struct_index(a, 1), target, get_struct_index(b, 1), get_struct_index(args, 2));
 }
 
 // get_env's result for the variable name, which is set to value. A value that
@@ -3420,8 +3253,8 @@ static void bsts_capture_read(uv_stream_t *stream, ssize_t count, const uv_buf_t
   }
 }
 
-// A nonblocking socketpair lets us suppress SIGPIPE per write. Changing
-// signal disposition globally would affect other children and the host.
+// A nonblocking socketpair lets us suppress SIGPIPE per write. This
+// also avoids invoking an embedding application's custom signal handler.
 static void bsts_capture_write(uv_poll_t *poll, int status, int events)
 {
   (void)events;
@@ -3560,7 +3393,7 @@ static BValue bsts_capture_effect(BValue args)
   return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(c), bsts_capture_start);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__capture__prepared(BValue cmd, BValue input, BValue limits)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_native__capture__prepared(BValue cmd, BValue input, BValue limits)
 {
   return bsts_prog_effect3(cmd, input, limits, bsts_capture_effect);
 }
@@ -3920,7 +3753,7 @@ static BValue bsts_core_sleep_effect(BValue duration)
   return suspended;
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_path__sep()
+BValue ___bsts_g_Bosatsu_l_IO_l_Path_l_path__sep()
 {
 #ifdef _WIN32
   static const BSTS_String sep = BSTS_STATIC_STRING_INIT(1, "\\");
@@ -3930,133 +3763,203 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_path__sep()
   return BSTS_VALUE_FROM_PTR(&sep);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_stdin()
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin()
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDIN, (uv_file)fileno(stdin), stdin, 1, 0, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_stdout()
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDOUT, (uv_file)fileno(stdout), stdout, 0, 1, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_stderr()
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr()
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDERR, (uv_file)fileno(stderr), stderr, 0, 1, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_read__utf8(BValue h, BValue max_chars)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(BValue h, BValue max_chars)
 {
   return bsts_prog_effect2(h, max_chars, bsts_core_read_utf8_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_write__utf8(BValue h, BValue s)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(BValue h, BValue s)
 {
   return bsts_prog_effect2(h, s, bsts_core_write_utf8_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_read__bytes(BValue h, BValue max_bytes)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(BValue h, BValue max_bytes)
 {
   return bsts_prog_effect2(h, max_bytes, bsts_core_read_bytes_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_write__bytes(BValue h, BValue bytes)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(BValue h, BValue bytes)
 {
   return bsts_prog_effect2(h, bytes, bsts_core_write_bytes_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_read__all__bytes(BValue h, BValue chunk_size)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(BValue h, BValue chunk_size)
 {
   return bsts_prog_effect2(h, chunk_size, bsts_core_read_all_bytes_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_copy__bytes(BValue src, BValue dst, BValue chunk_size, BValue max_total)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_copy__bytes(BValue src, BValue dst, BValue chunk_size, BValue max_total)
 {
   return bsts_prog_effect4(src, dst, chunk_size, max_total, bsts_core_copy_bytes_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_flush(BValue h)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(BValue h)
 {
   return bsts_prog_effect1(h, bsts_core_flush_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_close(BValue h)
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(BValue h)
 {
   return bsts_prog_effect1(h, bsts_core_close_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__open__file(BValue path, BValue mode)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
 {
-  return bsts_prog_effect2(path, mode, bsts_core_open_file_effect);
+  return bsts_prog_effect2(a, b, bsts_core_open_file_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__file(BValue dir, BValue prefix, BValue suffix)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(dir, prefix, suffix, bsts_core_create_temp_file_effect);
+  return bsts_prog_effect3(a, b, c, bsts_core_open_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__create__temp__dir(BValue dir, BValue prefix)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(BValue a)
 {
-  return bsts_prog_effect2(dir, prefix, bsts_core_create_temp_dir_effect);
+  return bsts_prog_effect1(a, bsts_core_stat_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(BValue path)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
 {
-  return bsts_prog_effect1(path, bsts_core_list_dir_effect);
+  return bsts_prog_effect2(a, b, bsts_core_stat_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__stat(BValue path)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(BValue a)
 {
-  return bsts_prog_effect1(path, bsts_core_stat_effect);
+  return bsts_prog_effect1(a, bsts_core_stat_handle_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir(BValue path, BValue recursive)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_same__file(BValue a, BValue b)
 {
-  return bsts_prog_effect2(path, recursive, bsts_core_mkdir_effect);
+  return bsts_prog_effect2(a, b, bsts_core_same_file_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__mkdir__with__mode(BValue path, BValue recursive, BValue mode)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mode(BValue a, BValue b)
 {
-  return bsts_prog_effect3(path, recursive, mode, bsts_core_mkdir_with_mode_effect);
+  return bsts_prog_effect2(a, b, bsts_core_set_mode_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(BValue path, BValue recursive)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_seek(BValue a, BValue b)
 {
-  return bsts_prog_effect2(path, recursive, bsts_core_remove_effect);
+  return bsts_prog_effect2(a, b, bsts_core_seek_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__rename(BValue from, BValue to)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_truncate(BValue a, BValue b)
 {
-  return bsts_prog_effect2(from, to, bsts_core_rename_effect);
+  return bsts_prog_effect2(a, b, bsts_core_truncate_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(BValue name)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_sync(BValue a)
+{
+  return bsts_prog_effect1(a, bsts_core_sync_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(BValue a)
+{
+  return bsts_prog_effect1(a, bsts_core_open_dir_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir__at(BValue a, BValue b)
+{
+  return bsts_prog_effect2(a, b, bsts_core_open_dir_at_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir(BValue a)
+{
+  return bsts_prog_effect1(a, bsts_core_list_dir_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir__at(BValue a)
+{
+  return bsts_prog_effect1(a, bsts_core_list_dir_at_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(BValue a, BValue b)
+{
+  return bsts_prog_effect2(a, b, bsts_core_create_dir_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir__at(BValue a, BValue b, BValue c)
+{
+  return bsts_prog_effect3(a, b, c, bsts_core_create_dir_at_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(BValue a, BValue b)
+{
+  return bsts_prog_effect2(a, b, bsts_core_remove_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove__at(BValue a, BValue b, BValue c)
+{
+  return bsts_prog_effect3(a, b, c, bsts_core_remove_at_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue c)
+{
+  return bsts_prog_effect3(a, b, c, bsts_core_rename_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c)
+{
+  return bsts_prog_effect3(a, b, c, bsts_core_rename_at_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c)
+{
+  return bsts_prog_effect3(a, b, c, bsts_core_create_temp_file_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
+{
+  return bsts_prog_effect2(a, b, bsts_core_create_temp_dir_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_stage_name_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(BValue name)
 {
   return bsts_prog_effect1(name, bsts_core_get_env_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(BValue cmd, BValue args, BValue stdio)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(BValue cmd, BValue args, BValue stdio)
 {
   BValue command = alloc_struct5(cmd, args, bsts_option_none(), alloc_enum0(0), alloc_enum0(0));
   return bsts_prog_effect2(command, stdio, bsts_core_spawn_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_env__names()
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_env__names()
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_env_names_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__spawn__prepared(BValue cmd, BValue stdio)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_native__spawn__prepared(BValue cmd, BValue stdio)
 {
   return bsts_prog_effect2(cmd, stdio, bsts_core_spawn_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(BValue process)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(BValue process)
 {
   return bsts_prog_effect1(process, bsts_core_wait_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_terminate(BValue process)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_terminate(BValue process)
 {
 #ifdef SIGTERM
   int signal_number = SIGTERM;
@@ -4069,7 +3972,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_terminate(BValue process)
       bsts_core_stop_process_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_kill(BValue process)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(BValue process)
 {
 #ifdef SIGKILL
   int signal_number = SIGKILL;
@@ -4084,27 +3987,27 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_kill(BValue process)
       bsts_core_stop_process_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_poll(BValue process)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_poll(BValue process)
 {
   return bsts_prog_effect1(process, bsts_core_poll_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_wait__timeout(BValue process, BValue duration)
+BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(BValue process, BValue duration)
 {
   return bsts_prog_effect2(process, duration, bsts_core_wait_timeout_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_now__wall()
+BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__wall()
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_wall_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_now__mono()
+BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono()
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_mono_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_sleep(BValue duration)
+BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
 {
   return bsts_prog_effect1(duration, bsts_core_sleep_effect);
 }

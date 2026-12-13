@@ -1,20 +1,50 @@
 package ProcessCaptureTest
 
 from Bosatsu/Prog import ProgTest, pure, await, recover, raise_error, new_var, get, set
-from Bosatsu/IO/Core import (
-  Command, InheritCwd, InDirectory, InheritEnv, EditEnv, ReplaceEnv, CaptureLimits, Completed,
-  StartFailed, RunFailed, LaunchFailed, CleanupFailed, DeadlineExpired, IdleExpired, OutputLimitExceeded,
-  CommunicationFailed, Partial, run_capture, spawn_command, env_names, get_env,
-  StdioConfig, Null, UseHandle, SpawnResult, spawn, wait, poll, duration_from_nanos,
-  Pipe, with_command, terminate, AlreadyExited, wait_timeout, read_bytes, read_utf8,
-  create_temp_dir, create_temp_file, TempFile, remove, close, open_file, Read,
-  write_bytes, read_all_bytes, path_to_String,
+from Bosatsu/IO/Process import (
+  Command,
+  InheritCwd,
+  InDirectory,
+  InheritEnv,
+  EditEnv,
+  ReplaceEnv,
+  CaptureLimits,
+  Completed,
+  StartFailed,
+  RunFailed,
+  LaunchFailed,
+  CleanupFailed,
+  DeadlineExpired,
+  IdleExpired,
+  OutputLimitExceeded,
+  CommunicationFailed,
+  Partial,
+  run_capture,
+  spawn_command,
+  env_names,
+  get_env,
+  StdioConfig,
+  Null,
+  UseHandle,
+  SpawnResult,
+  spawn,
+  wait,
+  poll,
+  Pipe,
+  with_command,
+  terminate,
+  AlreadyExited,
+  wait_timeout,
 )
+from Bosatsu/IO/Time import duration_from_nanos
+from Bosatsu/IO/Handle import read_bytes, read_utf8, close, flush, write_utf8, write_bytes, read_all_bytes
+from Bosatsu/IO/File import create_temp_dir, with_temp_file, TempFile, remove_dir, seek
+from Bosatsu/IO/Path import path_to_String
 from Bosatsu/IO/Bytes import (
   utf8_bytes_from_String, utf8_bytes_to_String, size_Bytes, from_List_Int,
   concat_all_Bytes, slice_Bytes, starts_with_Bytes, ends_with_Bytes,
 )
-from Bosatsu/IO/Error import InvalidArgument, NotFound, Unsupported, error_to_String
+from Bosatsu/IO/Error import InvalidArgument, NotFound, Unsupported, BrokenPipe, error_to_String
 
 ms = millis -> duration_from_nanos(mul(millis, 1000000))
 limits = CaptureLimits(Some(ms(15000)), None, ms(100), 3000000)
@@ -66,7 +96,7 @@ def settings():
     stable <- poll(child).await()
     scoped <- with_command(cmd, StdioConfig(Null, Null, Null), ms(100),
       raise_scope_error, SpawnResult(p, ...) -> wait(p)).await()
-    _ <- remove(dir, True).await()
+    _ <- remove_dir(dir).await()
     missing_dir <- failure(cmd, None, limits, e -> e matches StartFailed(NotFound(_))).await()
     unchanged = match (before, after):
       case (Some(x), Some(y)): cmp_String(x, y) matches EQ
@@ -147,11 +177,10 @@ def borrowed_pipe():
   )
 
 def borrowed_suffix(reader, n):
-  (
-    TempFile(path, w) <- create_temp_file(None, "bosatsu_prefix", "").await()
-    _ <- write_bytes(w, utf8_bytes_from_String("aébcdef")).await()
-    _ <- close(w).await()
-    source <- open_file(path, Read).await()
+  with_temp_file(None, "bosatsu_prefix", "", file -> (
+    TempFile(_, source) = file
+    _ <- write_bytes(source, utf8_bytes_from_String("aébcdef")).await()
+    _ <- seek(source, 0).await()
     prefix <- reader(source, n).await()
     result <- with_command(
       Command("cat", [], InheritCwd, InheritEnv), StdioConfig(UseHandle(source), Pipe, Null),
@@ -165,34 +194,73 @@ def borrowed_suffix(reader, n):
           )
         case _: raise_error(InvalidArgument("expected child stdout"))
     ).await()
-    _ <- close(source).await()
-    _ <- remove(path, False).await()
     pure((prefix, result))
+  ))
+
+# All readers have exited. A synchronous write or a buffered flush must
+# return a recoverable error, including when the host defaults to SIGPIPE.
+def closed_pipe():
+  (
+    SpawnResult(child, input, _, _) <- spawn("true", [], StdioConfig(Pipe, Null, Null)).await()
+    _ <- wait(child).await()
+    match input:
+      case Some(h):
+        (
+          broken <- recover((
+            _ <- write_utf8(h, "x").await()
+            _ <- flush(h).await()
+            pure(False)
+          ), err -> pure(err matches BrokenPipe(_))).await()
+          _ <- recover(close(h), _ -> pure(())).await()
+          pure(Assertion(broken, "writing to an exited child returns BrokenPipe"))
+        )
+      case None: pure(Assertion(False, "expected child input pipe"))
+  )
+
+# Mixing text and bytes must use one ordered stream in both directions.
+def mixed_pipe():
+  with_command(
+    Command("cat", [], InheritCwd, InheritEnv), StdioConfig(Pipe, Pipe, Null),
+    ms(100), raise_scope_error, child -> match child:
+      case SpawnResult(proc, Some(input), Some(output), _):
+        (
+          _ <- write_utf8(input, "é").await()
+          _ <- write_bytes(input, utf8_bytes_from_String("tail")).await()
+          _ <- close(input).await()
+          first <- read_utf8(output, 1).await()
+          tail <- read_all_bytes(output, 8).await()
+          status <- wait(proc).await()
+          pure(Assertion((status, first, utf8_bytes_to_String(tail)) matches (0, Some("é"), Some("tail")), "text and bytes share a pipe cursor"))
+        )
+      case _: raise_error(InvalidArgument("expected child pipes"))
   )
 
 def borrowed_handles():
   (
+    mixed <- mixed_pipe().await()
+    closed <- closed_pipe().await()
     text <- borrowed_suffix(read_utf8, 1).await()
     binary <- borrowed_suffix(read_bytes, 1).await()
     # A short read can leave the first byte of é in the UTF-8 decoder.
     split <- borrowed_suffix(read_utf8, 2).await()
-    TempFile(src, w) <- create_temp_file(None, "bosatsu_input", "").await()
-    message = utf8_bytes_from_String("copy")
-    _ <- write_bytes(w, message).await()
-    _ <- close(w).await()
-    input <- open_file(src, Read).await()
-    TempFile(dst, output) <- create_temp_file(None, "bosatsu_output", "").await()
-    SpawnResult(child, a, b, c) <- spawn("/bin/cat", [], StdioConfig(UseHandle(input), UseHandle(output), Null)).await()
-    code <- wait(child).await()
-    _ <- close(input).await()
-    _ <- write_bytes(output, message).await()
-    _ <- close(output).await()
-    result <- open_file(dst, Read).await()
-    data <- read_all_bytes(result, 8).await()
-    _ <- close(result).await()
-    _ <- remove(src, False).await()
-    _ <- remove(dst, False).await()
+    (code, a, b, c, data) <- with_temp_file(None, "bosatsu_input", "", src ->
+      with_temp_file(None, "bosatsu_output", "", dst -> (
+        TempFile(_, input) = src
+        TempFile(_, output) = dst
+        message = utf8_bytes_from_String("copy")
+        _ <- write_bytes(input, message).await()
+        _ <- seek(input, 0).await()
+        SpawnResult(child, a, b, c) <- spawn("/bin/cat", [], StdioConfig(UseHandle(input), UseHandle(output), Null)).await()
+        code <- wait(child).await()
+        _ <- write_bytes(output, message).await()
+        _ <- seek(output, 0).await()
+        data <- read_all_bytes(output, 8).await()
+        pure((code, a, b, c, data))
+      ))
+    ).await()
     pure(TestSuite("borrowed handles", [
+      mixed,
+      closed,
       Assertion(text matches (Some("a"), (0, Some("ébcdef"))), "borrow after a text read"),
       Assertion(binary matches (Some(_), (0, Some("ébcdef"))), "borrow after a binary read"),
       Assertion(split matches (Some("a"), (0, Some("ébcdef"))) | (Some("aé"), (0, Some("bcdef"))), "preserve a split UTF-8 scalar"),
@@ -202,18 +270,15 @@ def borrowed_handles():
   )
 
 def ignored_file(data):
-  (
-    TempFile(path, w) <- create_temp_file(None, "bosatsu_unused", "").await()
-    _ <- write_bytes(w, data).await()
-    _ <- close(w).await()
-    file <- open_file(path, Read).await()
+  with_temp_file(None, "bosatsu_unused", "", tmp -> (
+    TempFile(_, file) = tmp
+    _ <- write_bytes(file, data).await()
+    _ <- seek(file, 0).await()
     SpawnResult(child, ...) <- spawn("true", [], StdioConfig(UseHandle(file), Null, Null)).await()
     status <- wait(child).await()
     later <- poll(child).await()
-    _ <- close(file).await()
-    _ <- remove(path, False).await()
     pure(Assertion((status, later) matches (0, Some(0)), "ignored borrowed input preserves exit status"))
-  )
+  ))
 
 # A descendant retains all three descriptors. It starts reading only after
 # run_capture returns. Exactly the bytes already buffered should be readable.
@@ -243,13 +308,15 @@ def late_input(data):
       "    if Path('done').exists() and Path('done').read_text(): break\n",
       "    time.sleep(0.01)\n",
       "print(Path('done').read_text())\n",
+      "Path('release').unlink()\n",
+      "Path('done').unlink()\n",
     ])
     python = script -> Command("python3", ["-c", script], InDirectory(dir), InheritEnv)
     timed <- failure(python(reader), Some(data), CaptureLimits(Some(ms(1000)), None, ms(0), 64), e ->
       e matches RunFailed(DeadlineExpired, Partial(Some(_), _, _))
     ).await()
     Completed(status, out, _) <- capture(python(check), None).await()
-    _ <- remove(dir, True).await()
+    _ <- remove_dir(dir).await()
     pure(Assertion((timed, status, utf8_bytes_to_String(out)) matches (True, 0, Some("ok\n")), "no writes after capture returns"))
   )
 

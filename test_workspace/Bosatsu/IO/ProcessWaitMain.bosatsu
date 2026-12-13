@@ -14,18 +14,14 @@ from Bosatsu/Prog import (
 )
 from Bosatsu/IO/Error import IOError, InvalidArgument
 from Bosatsu/IO/Std import show_error
-from Bosatsu/IO/Core import (
-  Handle,
+from Bosatsu/IO/Handle import Handle, read_utf8, write_utf8, flush, close
+from Bosatsu/IO/Process import (
   Process,
   StdioConfig,
   Pipe,
   UseHandle,
-  TempFile,
-  Read,
   SpawnResult,
   StopResult,
-  Duration,
-  duration_from_nanos,
   Command,
   InheritCwd,
   InheritEnv,
@@ -33,12 +29,6 @@ from Bosatsu/IO/Core import (
   with_command,
   StopSent,
   AlreadyExited,
-  read_utf8,
-  write_utf8,
-  flush,
-  close,
-  create_temp_file,
-  open_file,
   spawn,
   wait,
   terminate,
@@ -47,6 +37,8 @@ from Bosatsu/IO/Core import (
   wait_timeout,
   with_process,
 )
+from Bosatsu/IO/File import TempFile, create_temp_file, remove_file
+from Bosatsu/IO/Time import Duration, duration_from_nanos
 
 def stop_result_eq(left: StopResult, right: StopResult) -> Bool:
   match (left, right):
@@ -378,9 +370,7 @@ def with_process_returned_handle_close_case() -> Prog[IOError, Bool]:
 
 def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
   (
-    TempFile(path, write_handle) <- create_temp_file(None, "bosatsu_with_process", ".tmp").await()
-    _ <- close(write_handle).await()
-    handle <- open_file(path, Read).await()
+    TempFile(path, handle) <- create_temp_file(None, "bosatsu_with_process", ".tmp").await()
     result <- with_process(
       "true",
       [],
@@ -396,6 +386,7 @@ def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
       ),
       _ -> pure(False)
     ).await()
+    _ <- remove_file(path).await()
     pure(and(result.eq_Int(31), close_ok))
   )
 

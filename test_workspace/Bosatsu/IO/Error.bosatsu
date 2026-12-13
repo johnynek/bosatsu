@@ -1,7 +1,13 @@
 package Bosatsu/IO/Error
 
-export IOError(), error_to_String
+from Bosatsu/Eval import Eval, done, defer, eval, flat_map
 
+export IOError(), error_to_String, first_error, flatten_errors
+
+# Unsupported means the requested operation or guarantee is unavailable.
+# Choose a weaker operation up front only when its guarantees suffice.
+# Effects can already have happened, including in a callback or cleanup.
+# MultipleErrors preserves both failures in the order they occurred.
 enum IOError:
   NotFound(context: String)
   AccessDenied(context: String)
@@ -24,8 +30,28 @@ enum IOError:
   BrokenPipe(context: String)
   Unsupported(context: String)
   Other(context: String, code: Int, message: String)
+  MultipleErrors(context: String, first: IOError, second: IOError)
 
-def error_to_String(err: IOError) -> String:
+def first_error(err: IOError) -> IOError:
+  loop err:
+    case MultipleErrors(_, first, _): first_error(first)
+    case _: err
+
+# Prepend the right subtree first so ordering is preserved without
+# appending lists. Eval trampolines descent through either branch.
+def prepend_errors(err: IOError, tail: List[IOError]) -> Eval[(IOError, List[IOError])]:
+  recur err:
+    case MultipleErrors(_, first, second):
+      (
+        (head, rest) <- defer(_ -> prepend_errors(second, tail)).flat_map()
+        defer(_ -> prepend_errors(first, [head, *rest]))
+      )
+    case _: done((err, tail))
+
+def flatten_errors(err: IOError) -> (IOError, List[IOError]):
+  eval(prepend_errors(err, []))
+
+def message_for(err: IOError) -> String:
   def add_context(msg: String, context: String) -> String:
     match context:
       case "": msg
@@ -54,3 +80,30 @@ def error_to_String(err: IOError) -> String:
     case Unsupported(context): add_context("unsupported", context)
     case Other(context, code, message):
       add_context("other(${int_to_String(code)}): ${message}", context)
+    case MultipleErrors(context, _, _): add_context("multiple errors", context)
+
+def render(err: IOError, acc: List[String]) -> Eval[List[String]]:
+  recur err:
+    case MultipleErrors(context, first, second):
+      (
+        left <- defer(_ -> render(first, [" [", context, *acc])).flat_map()
+        right <- defer(_ -> render(second, [", ", *left])).flat_map()
+        done(["]", *right])
+      )
+    case _: done([message_for(err), *acc])
+
+def error_to_String(err: IOError) -> String:
+  concat_String(eval(render(err, [])).reverse())
+
+example = MultipleErrors("write", NoSpace("file"),
+  MultipleErrors("close", AccessDenied("dir"), Interrupted("sync")))
+def deep_error() -> IOError:
+  range(4096).foldl_List(NotFound("first"), (acc, _) -> MultipleErrors("cleanup", acc, Interrupted("")))
+
+tests = TestSuite("compound IO errors", [
+  Assertion(flatten_errors(deep_error()) matches (NotFound("first"), rest) if length_List(rest).eq_Int(4096), "deeply nested errors"),
+  Assertion(first_error(example) matches NoSpace("file"), "primary error"),
+  Assertion(flatten_errors(NotFound("x")) matches (NotFound("x"), []), "one leaf"),
+  Assertion(flatten_errors(example) matches (NoSpace("file"), [AccessDenied("dir"), Interrupted("sync")]), "ordered leaves"),
+  Assertion(error_to_String(example) matches "write [no space left on device: file, close [access denied: dir, interrupted: sync]]", "nested contexts"),
+])

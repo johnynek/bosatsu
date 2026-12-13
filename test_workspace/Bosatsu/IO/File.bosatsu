@@ -1,0 +1,731 @@
+package Bosatsu/IO/File
+
+from Bosatsu/IO/Path import (
+  Path, path_sep, path_file_name, path_parent, is_file_name, string_to_Path,
+  path_to_Bytes, path_to_String, path_join, cmp_Path,
+)
+from Bosatsu/IO/Bytes import ends_with_Bytes, utf8_bytes_from_String, from_List_Int
+from Bosatsu/IO/Time import Instant
+from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
+from Bosatsu/IO/Handle import Handle, with_handle, flush, read_utf8, write_utf8, write_bytes
+from Bosatsu/Prog import ProgTest, Prog, recover, raise_error, pure, recursive, await
+
+export (
+  PosixMode, posix_mode, posix_mode_to_Int,
+  CreationMode(), OpenMode(), RenameMode(), FileKind(), FileStat(), TempFile(),
+  open_file, open_at, create_file, create_file_at, with_file, with_new_file,
+  stat, stat_at, stat_handle, same_file, set_mode, seek, truncate, sync,
+  open_dir, open_dir_at, with_dir, list_dir, list_dir_at,
+  create_dir, create_dir_at, ensure_dirs, ensure_dirs_no_follow,
+  remove_file, remove_file_at, remove_dir, remove_dir_at, remove_tree, remove_tree_at,
+  rename, rename_at, create_temp_file, create_temp_dir, with_temp_file,
+  replace_file, replace_file_at,
+)
+exposes Bosatsu/IO/Error, Bosatsu/IO/Handle, Bosatsu/IO/Path, Bosatsu/IO/Time, Bosatsu/Prog
+
+struct PosixMode(bits: Int)
+
+def posix_mode(bits: Int) -> Option[PosixMode]:
+  Some(PosixMode(bits)) if bits.and_Int(4095).eq_Int(bits) else None
+
+def posix_mode_to_Int(mode: PosixMode) -> Int:
+  PosixMode(bits) = mode
+  bits
+
+# Apply permissions at creation. On POSIX, Private requests 0600 for
+# files or 0700 for directories. The host can restrict access further.
+# If a policy is unsupported, DefaultPermissions accepts host defaults.
+# Do not make this substitution when private access is required.
+enum CreationMode:
+  Private
+  DefaultPermissions
+  WithMode(mode: PosixMode)
+
+enum OpenMode:
+  Read
+  WriteExisting
+  ReadWriteExisting
+  AppendExisting
+  AppendOrCreate(permissions: CreationMode)
+  CreateNew(permissions: CreationMode)
+
+enum RenameMode:
+  NoReplace
+  ReplaceExisting
+
+enum FileKind:
+  File
+  Dir
+  Symlink
+  Other
+
+struct FileStat(kind: FileKind, size_bytes: Int, mtime: Instant, posix_mode: Option[PosixMode])
+struct TempFile(path: Path, handle: Handle)
+
+struct Child(dir: Handle, name: Path)
+
+external def native_open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
+external def native_open_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]
+external def native_stat(path: Path) -> Prog[IOError, Option[FileStat]]
+external def native_stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]
+
+# Read metadata from the open object. If unsupported (including regular
+# files on the JVM), use `stat(path)` for a snapshot of the current entry.
+# A concurrent rename can make that snapshot describe a different object.
+external def stat_handle(h: Handle) -> Prog[IOError, FileStat]
+
+# Compare the identities of two open objects. If unsupported, reuse one
+# handle for both operations. For a spelling comparison only, use
+# `cmp_Path`. No portable comparison of paths establishes file identity.
+external def same_file(left: Handle, right: Handle) -> Prog[IOError, Bool]
+
+# Change the mode of this open object. If unsupported, choose `Private`
+# or `WithMode` at creation on POSIX. There is no portable way to change
+# permissions on an existing object without risking a different lookup.
+external def set_mode(h: Handle, mode: PosixMode) -> Prog[IOError, Unit]
+
+# Set an absolute byte offset on a seekable file. If unsupported, consume
+# bytes sequentially with `read_bytes`. To revisit data, keep the bytes
+# you need. Streams have no portable rewind operation.
+external def seek(h: Handle, offset: Int) -> Prog[IOError, Unit]
+
+# Change the length of a writable file while preserving the cursor. The
+# JVM supports shrinking only. If extension is unsupported, sequential
+# `write_bytes` can add data at EOF when you control the file and cursor.
+# For fresh output use `with_new_file`, which creates a different object.
+external def truncate(h: Handle, size: Int) -> Prog[IOError, Unit]
+
+# Request filesystem synchronization. Directory sync can be unsupported.
+# For a writable stream, `flush` drains runtime buffers only. There is no
+# portable substitute for durable storage or directory synchronization.
+external def sync(h: Handle) -> Prog[IOError, Unit]
+
+external def native_open_dir(path: Path) -> Prog[IOError, Handle]
+external def native_open_dir_at(dir: Handle, name: Path) -> Prog[IOError, Handle]
+
+# List joined paths in native spelling order. This is the portable
+# directory listing operation. Entries may change before a later lookup.
+# On hosts without filesystem IO, take a list of paths as input.
+external def list_dir(path: Path) -> Prog[IOError, List[Path]]
+
+# List bare names relative to an open directory. If unsupported, use
+# `list_dir(base)` with the original trusted path. It resolves the base
+# again and returns joined paths instead of bare names.
+external def list_dir_at(dir: Handle) -> Prog[IOError, List[Path]]
+external def native_create_dir(path: Path, permissions: CreationMode) -> Prog[IOError, Unit]
+external def native_create_dir_at(dir: Handle, name: Path, permissions: CreationMode) -> Prog[IOError, Unit]
+external def native_remove(path: Path, directory: Bool) -> Prog[IOError, Unit]
+external def native_remove_at(dir: Handle, name: Path, directory: Bool) -> Prog[IOError, Unit]
+external def native_rename(src: Path, dst: Path, mode: RenameMode) -> Prog[IOError, Unit]
+external def native_rename_at(src: Child, dst: Child, mode: RenameMode) -> Prog[IOError, Unit]
+
+# Create a private file and return its original read/write handle.
+# If suffixes are unsupported, pass an empty suffix. If private creation
+# is unsupported, keep sensitive data in memory. For non-sensitive output
+# use `create_file(path, DefaultPermissions)` with a caller-chosen name.
+external def create_temp_file(dir: Option[Path], prefix: String, suffix: String) -> Prog[IOError, TempFile]
+
+# Create a private temporary directory. If unsupported, use
+# `create_dir(path, DefaultPermissions)` for a caller-chosen name only
+# when the host defaults are acceptable. This gives no privacy guarantee.
+external def create_temp_dir(dir: Option[Path], prefix: String) -> Prog[IOError, Path]
+
+# Generate a fresh candidate on each execution. Only exclusive creation reserves it.
+external native_stage_name: Prog[IOError, Path]
+
+invalid_name = InvalidArgument("expected one ordinary file name")
+slash = utf8_bytes_from_String("/")
+
+def checked[a](name: Path, action: Prog[IOError, a]) -> Prog[IOError, a]:
+  action if is_file_name(name) else raise_error(invalid_name)
+
+def valid_leaf(path: Path) -> Bool:
+  path_file_name(path) matches Some(name) if is_file_name(name)
+
+def file_target(path: Path) -> Bool:
+  if ends_with_Bytes(path_to_Bytes(path), slash): False
+  else: valid_leaf(path)
+
+# Open a file without following a final symlink. If a creation mode
+# is unsupported, use `DefaultPermissions` only when host defaults are
+# acceptable. If no-follow opens are unavailable, `stat(path)` still
+# inspects the entry. There is no safe check-then-open substitute.
+def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]:
+  native_open_file(path, mode) if file_target(path) else raise_error(invalid_name)
+
+# Open one child through a directory handle. If unsupported, use
+# `open_file(path_join(base, name), mode)` only with a trusted stable
+# base and a validated name. Ancestors are resolved again.
+def open_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]:
+  checked(name, native_open_at(dir, name, mode))
+
+# Create exclusively. If the requested permissions are unsupported,
+# `create_file(path, DefaultPermissions)` retains exclusivity but uses
+# host defaults. Keep the error if privacy or no-follow open is required.
+def create_file(path: Path, permissions: CreationMode) -> Prog[IOError, Handle]:
+  open_file(path, CreateNew(permissions))
+
+# Create one child exclusively. If unsupported, use
+# `create_file(path_join(base, name), permissions)` for a validated name
+# under a trusted stable base. The parent can change between lookups.
+def create_file_at(dir: Handle, name: Path, permissions: CreationMode) -> Prog[IOError, Handle]:
+  open_at(dir, name, CreateNew(permissions))
+
+# Open, lend and close a file. For unsupported creation permissions,
+# choose `DefaultPermissions` only if appropriate. There is no portable
+# substitute for no-follow open. Never replay a callback on failure.
+def with_file[a](path: Path, mode: OpenMode, use: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
+  with_handle(open_file(path, mode), use)
+
+# Create exclusively and close after use. If the creation mode is
+# unsupported, `with_new_file(path, DefaultPermissions, use)` accepts
+# host defaults. An error from use or cleanup can leave a file behind.
+def with_new_file[a](path: Path, permissions: CreationMode, use: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
+  with_handle(create_file(path, permissions), use)
+
+# Inspect the current entry, including a final symlink. Missing entries
+# yield `None`. This portable snapshot cannot guarantee a later lookup
+# will resolve to the same object. Without filesystem IO, functions such
+# as `path_file_name` can inspect the spelling only.
+def stat(path: Path) -> Prog[IOError, Option[FileStat]]:
+  native_stat(path)
+
+# Inspect one child relative to an open directory. If unsupported, use
+# `stat(path_join(base, name))` for a validated name under a trusted
+# stable base. The lookup can observe a different parent.
+def stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]:
+  checked(name, native_stat_at(dir, name))
+
+# Open a directory without following a final symlink. If directory
+# handles are unsupported, use `list_dir(path)` to enumerate by name
+# or `stat(path)` to inspect the entry. Neither pins the directory.
+def open_dir(path: Path) -> Prog[IOError, Handle]:
+  native_open_dir(path)
+
+# Open one child directory. If unsupported, use
+# `list_dir(path_join(base, name))` to enumerate a validated child
+# under a trusted stable base. Path lookup can follow symlinks.
+def open_dir_at(dir: Handle, name: Path) -> Prog[IOError, Handle]:
+  checked(name, native_open_dir_at(dir, name))
+
+# Lend a directory handle and close it on either result. If opening
+# directories is unsupported, use `list_dir(path)` on a trusted path
+# and work with the returned paths. This gives up stable parent identity.
+def with_dir[a](path: Path, use: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
+  with_handle(open_dir(path), use)
+
+# Create one directory. An existing entry is an error. If the mode is
+# unsupported, `create_dir(path, DefaultPermissions)` accepts host
+# defaults. This is unsuitable when private access is required.
+def create_dir(path: Path, permissions: CreationMode) -> Prog[IOError, Unit]:
+  native_create_dir(path, permissions) if valid_leaf(path) else raise_error(invalid_name)
+
+# Create one child in the open directory. If unsupported, use
+# `create_dir(path_join(base, name), permissions)` for a validated name
+# under a trusted stable base. Parent lookup can follow symlinks.
+def create_dir_at(dir: Handle, name: Path, permissions: CreationMode) -> Prog[IOError, Unit]:
+  checked(name, native_create_dir_at(dir, name, permissions))
+
+# Unlink a file or symlink. If typed removal is unsupported, leave the
+# entry in place. `stat(path)` can inspect it but cannot authorize a
+# later deletion safely.
+def remove_file(path: Path) -> Prog[IOError, Unit]:
+  native_remove(path, False) if file_target(path) else raise_error(invalid_name)
+
+# Unlink one child. If unsupported, use `remove_file(path_join(base, name))`
+# only for a validated name and trusted stable base. It resolves the
+# parent again. If typed removal is unavailable, leave the entry intact.
+def remove_file_at(dir: Handle, name: Path) -> Prog[IOError, Unit]:
+  checked(name, native_remove_at(dir, name, False))
+
+# Remove an empty directory. If typed removal is unsupported, leave it
+# in place. Use `list_dir(path)` to report its contents. Listing first
+# cannot make a later untyped deletion safe.
+def remove_dir(path: Path) -> Prog[IOError, Unit]:
+  native_remove(path, True) if valid_leaf(path) else raise_error(invalid_name)
+
+# Remove one empty child directory. If unsupported, use
+# `remove_dir(path_join(base, name))` for a validated name under a
+# trusted stable base. It resolves the parent again.
+def remove_dir_at(dir: Handle, name: Path) -> Prog[IOError, Unit]:
+  checked(name, native_remove_at(dir, name, True))
+
+# Move an entry atomically. If `NoReplace` is unsupported, use
+# `create_file(dst, permissions)` to reserve fresh output exclusively
+# when a move is unnecessary. Choose `ReplaceExisting` only if overwriting
+# is acceptable. There is no portable atomic move without overwrite.
+def rename(src: Path, dst: Path, mode: RenameMode) -> Prog[IOError, Unit]:
+  if and(file_target(src), file_target(dst)): native_rename(src, dst, mode)
+  else: raise_error(invalid_name)
+
+# Move an entry between open parents. If unsupported and overwriting
+# is acceptable, use `rename(src, dst, ReplaceExisting)` on a single
+# filesystem with trusted stable parents and validated names. For
+# exclusive new output choose `create_file`. Never emulate `NoReplace`
+# with an existence check.
+def rename_at(src_dir: Handle, src_name: Path, dst_dir: Handle, dst_name: Path, mode: RenameMode) -> Prog[IOError, Unit]:
+  checked(src_name, checked(dst_name, native_rename_at(Child(src_dir, src_name), Child(dst_dir, dst_name), mode)))
+
+def in_parent[a](path: Path, use: (Handle, Path) -> Prog[IOError, a]) -> Prog[IOError, a]:
+  parent = match path_parent(path):
+    case None: string_to_Path(".")
+    case some: some
+  match (parent, path_file_name(path)):
+    case (Some(base), Some(name)) if is_file_name(name):
+      with_dir(base, dir -> use(dir, name))
+    case _: raise_error(invalid_name)
+
+# Only errors from the action trigger cleanup. Keep both failures in order.
+def on_failure[a](action: Prog[IOError, a], cleanup: Prog[IOError, Unit]) -> Prog[IOError, a]:
+  recover(action, first -> (
+    _ <- recover(cleanup, second ->
+      raise_error(MultipleErrors("temporary file cleanup", first, second))
+    ).await()
+    raise_error(first)
+  ))
+
+# Close and unlink a private temporary file after use. Control its name
+# until cleanup. Pass an empty suffix if suffixes are unsupported.
+# If private creation or typed removal is unavailable, keep intermediate
+# data in `Bytes`. No portable disk alternative guarantees private access.
+def with_temp_file[a](dir: Option[Path], prefix: String, suffix: String, use: TempFile -> Prog[IOError, a]) -> Prog[IOError, a]:
+  (
+    file <- create_temp_file(dir, prefix, suffix).await()
+    TempFile(path, h) = file
+    cleanup = remove_file(path)
+    result <- on_failure(with_handle(pure(h), _ -> use(file)), cleanup).await()
+    _ <- cleanup.await()
+    pure(result)
+  )
+
+# Retry only an exclusive create that lost a name collision. Never retry
+# publication or run the caller's writer twice.
+def stage(target: Path, create: Path -> Prog[IOError, Handle]) -> Prog[IOError, TempFile]:
+  recursive(next -> attempts ->
+    if attempts matches 0: raise_error(AlreadyExists("temporary name collisions"))
+    else:
+      (
+        tmp <- native_stage_name.await()
+        if cmp_Path(tmp, target) matches EQ: next(attempts.sub(1))
+        else:
+          recover((
+            h <- create(tmp).await()
+            pure(TempFile(tmp, h))
+          ), err -> match err:
+            case AlreadyExists(_): next(attempts.sub(1))
+            case _: raise_error(err)
+          )
+      )
+  )(128)
+
+def publish[a](
+  acquire: Prog[IOError, TempFile],
+  write: Handle -> Prog[IOError, a],
+  commit: Path -> Prog[IOError, Unit],
+  discard: Path -> Prog[IOError, Unit]
+) -> Prog[IOError, a]:
+  (
+    TempFile(tmp, h) <- acquire.await()
+    on_failure((
+      result <- with_handle(pure(h), out -> (
+        value <- write(out).await()
+        _ <- flush(out).await()
+        pure(value)
+      )).await()
+      _ <- commit(tmp).await()
+      pure(result)
+    ), discard(tmp))
+  )
+
+# Publish after writing, flushing and closing in the open directory.
+# Protect the staging entry. Publication alone does not ensure crash
+# durability. If relative IO is unsupported, use
+# `replace_file(path_join(base, name), permissions, write)` only with a
+# validated name and a trusted stable base. Choose before running the writer.
+def replace_file_at[a](dir: Handle, name: Path, permissions: CreationMode, write: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
+  checked(name, publish(
+    stage(name, tmp -> create_file_at(dir, tmp, permissions)),
+    write,
+    tmp -> rename_at(dir, tmp, dir, name, ReplaceExisting),
+    tmp -> remove_file_at(dir, tmp)
+  ))
+
+# Stage beside the destination, then atomically replace its entry.
+# Keep the parent path stable and control the staging name throughout.
+# If atomic replacement is unsupported, `with_new_file` can write a fresh
+# name, visible during writing. Never retry a writer automatically.
+# Use `replace_file_at` to pin the directory across operations.
+# Atomic replacement alone does not ensure crash durability.
+def replace_file[a](path: Path, permissions: CreationMode, write: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
+  parent = path_parent(path)
+  def sibling(tmp: Path) -> Path:
+    match parent:
+      case Some(base): path_join(base, tmp)
+      case None: tmp
+
+  match path_file_name(path):
+    case Some(name) if file_target(path):
+      publish(
+        stage(name, tmp -> create_file(sibling(tmp), permissions)),
+        write,
+        tmp -> rename(sibling(tmp), path, ReplaceExisting),
+        tmp -> remove_file(sibling(tmp))
+      )
+    case _: raise_error(invalid_name)
+
+# The effect interpreter trampolines both descent and cleanup. Validate
+# the entire set of components before creating the first directory.
+def directory_parts(path: Path) -> Prog[IOError, (Path, List[Path])]:
+  recursive(next -> state -> (
+    (current, names) = state
+    match path_file_name(current):
+      case None: pure((current, names))
+      case Some(name):
+        match string_to_Path("."):
+          case Some(dot):
+            parent = match path_parent(current):
+              case Some(p): p
+              case None: dot
+            if is_file_name(name):
+              next((parent, [name, *names]))
+            elif path_to_String(name) matches Some("."):
+              if path_parent(current) matches None: pure((dot, names))
+              else: next((parent, names))
+            else: raise_error(invalid_name)
+          case None: raise_error(invalid_name)
+  ))((path, []))
+
+# Resolve an existing directory through ordinary path lookup, including
+# a final symlink. Appending "." forces lookup of a directory through
+# the link while stat on the original name observes the link itself.
+def existing_dir(path: Path) -> Prog[IOError, Unit]:
+  match string_to_Path("."):
+    case Some(dot):
+      (
+        info <- stat(path_join(path, dot)).await()
+        match info:
+          case Some(FileStat { kind: Dir, ... }): pure(())
+          case None: raise_error(NotFound("ensure_dirs"))
+          case _: raise_error(NotDirectory("ensure_dirs"))
+      )
+    case None: raise_error(invalid_name)
+
+# Create missing directories by ordinary path lookup, following directory
+# symlinks. Use trusted paths only. Existing permissions stay unchanged.
+# If the mode is unsupported, `ensure_dirs(path, DefaultPermissions)`
+# accepts host defaults. Use `ensure_dirs_no_follow` to reject symlinks.
+def ensure_dirs(path: Path, permissions: CreationMode) -> Prog[IOError, Unit]:
+  (
+    (base, names) <- directory_parts(path).await()
+    match names:
+      case []: existing_dir(base)
+      case _:
+        recursive(next -> state -> (
+          (dir, remaining) = state
+          match remaining:
+            case []: pure(())
+            case [name, *rest]:
+              (
+                child = path_join(dir, name)
+                _ <- recover(create_dir(child, permissions), err -> match err:
+                  case AlreadyExists(_): existing_dir(child)
+                  case _: raise_error(err)
+                ).await()
+                next((child, rest))
+              )
+        ))((base, names))
+  )
+
+# Create missing directories through open parents without following
+# symlinks. If unsupported, use `ensure_dirs(path, permissions)` only
+# when the whole path is trusted and following links is acceptable.
+# Both operations reject parent traversal and can leave partial progress.
+def ensure_dirs_no_follow(path: Path, permissions: CreationMode) -> Prog[IOError, Unit]:
+  (
+    (base, names) <- directory_parts(path).await()
+    with_dir(base, root ->
+      recursive(next -> state -> (
+        (dir, remaining) = state
+        match remaining:
+          case []: pure(())
+          case [name, *rest]:
+            (
+              acquire = recover(open_dir_at(dir, name), err -> match err:
+                case NotFound(_):
+                  (
+                    _ <- recover(create_dir_at(dir, name, permissions), create_error ->
+                      match create_error:
+                        case AlreadyExists(_): pure(())
+                        case _: raise_error(create_error)
+                    ).await()
+                    open_dir_at(dir, name)
+                  )
+                case _: raise_error(err)
+              )
+              with_handle(acquire, child -> next((child, rest)))
+            )
+      ))((root, names))
+    )
+  )
+
+# Remove a directory tree relative to an open parent without descending
+# through symlinks. If unsupported, use `remove_dir` for a known empty
+# directory under a trusted stable path. No portable recursive substitute
+# has this safety property. A failure can leave a partially removed tree.
+def remove_tree_at(dir: Handle, name: Path) -> Prog[IOError, Unit]:
+  def clear(root: Handle, top: Handle) -> Prog[IOError, Unit]:
+    recursive(next -> current -> (
+      unsafe <- same_file(current, root).await()
+      if unsafe: raise_error(InvalidArgument("refusing to remove filesystem root"))
+      else:
+        (
+          entries <- list_dir_at(current).await()
+          recursive(more -> remaining ->
+            match remaining:
+              case []: pure(())
+              case [entry, *rest]:
+                (
+                  metadata <- stat_at(current, entry).await()
+                  _ <- (match metadata:
+                    case Some(FileStat { kind: Dir, ... }):
+                      (
+                        _ <- with_handle(open_dir_at(current, entry), next).await()
+                        remove_dir_at(current, entry)
+                      )
+                    case _: remove_file_at(current, entry)
+                  ).await()
+                  more(rest)
+                )
+          )(entries)
+        )
+    ))(top)
+
+  checked(name, (
+    _ <- (match string_to_Path("/"):
+      case Some(root) if path_sep matches "/":
+        with_dir(root, fs_root -> with_handle(open_dir_at(dir, name), child -> clear(fs_root, child)))
+      case _: raise_error(Unsupported("root identity check"))
+    ).await()
+    remove_dir_at(dir, name)
+  ))
+
+# Remove a directory and its contents without descending through links.
+# If unsupported, use `remove_dir(path)` for an empty directory or
+# `remove_file` for known individual files under trusted stable paths.
+# There is no safe portable recursive fallback. Partial removal is possible.
+def remove_tree(path: Path) -> Prog[IOError, Unit]:
+  in_parent(path, remove_tree_at)
+
+# Cross-backend contract tests. Only the explicit Unsupported result may
+# skip an operation whose primitive is unavailable on the current host.
+def expect_error[a](action: Prog[IOError, a], check: IOError -> Bool) -> Prog[IOError, Bool]:
+  recover((
+    _ <- action.await()
+    pure(False)
+  ), err -> pure(check(err)))
+
+def private_bits(metadata: Option[FileStat]) -> Bool:
+  match metadata:
+    case Some(FileStat { posix_mode: Some(PosixMode(bits)), ... }): bits.and_Int(63).eq_Int(0)
+    case Some(_): True
+    case None: False
+
+def read_text(path: Path) -> Prog[IOError, Option[String]]:
+  with_file(path, Read, h -> read_utf8(h, 128))
+
+def replacement_test(root: Path, path: Path, marker: Path) -> Prog[IOError, Test]:
+  (
+    _ <- replace_file(path, Private, h -> write_utf8(h, "updated")).await()
+    failed <- expect_error(replace_file(path, Private, h -> (
+      _ <- write_utf8(h, "partial").await()
+      # An automatic retry would fail the second exclusive creation.
+      _ <- with_new_file(marker, Private, _ -> pure(())).await()
+      raise_error(Unsupported("writer"))
+    )), err -> err matches Unsupported("writer")).await()
+    _ <- remove_file(marker).await()
+    text <- read_text(path).await()
+    names <- list_dir(root).await()
+    pure(TestSuite("atomic replacement", [
+      Assertion(failed, "propagate Unsupported from a writer without replaying it"),
+      Assertion(text matches Some("updated"), "failed writer leaves the last version intact"),
+      Assertion(names matches [entry] if cmp_Path(entry, path) matches EQ, "no temporary names left"),
+    ]))
+  )
+
+def relative_replacement_test(dir: Handle, name: Path, path: Path) -> Prog[IOError, Test]:
+  recover((
+    _ <- replace_file_at(dir, name, Private, h -> write_utf8(h, "relative")).await()
+    text <- read_text(path).await()
+    names <- list_dir_at(dir).await()
+    pure(TestSuite("directory-relative replacement", [
+      Assertion(text matches Some("relative"), "write through an open directory"),
+      Assertion(names matches [entry] if cmp_Path(entry, name) matches EQ, "no temporary names left"),
+    ]))
+  ), err -> match err:
+    case Unsupported(_): pure(TestSuite("no relative operations", []))
+    case _: raise_error(err)
+  )
+
+def tree_test(root: Path, sub: Path, name: Path, bad: Path) -> Prog[IOError, Test]:
+  top = path_join(root, sub)
+  nested = path_join(top, sub)
+  (
+    rejected <- expect_error(ensure_dirs(path_join(top, bad), Private), e -> e matches InvalidArgument(_)).await()
+    missing <- stat(top).await()
+    blocked <- expect_error(ensure_dirs(path_join(root, name), Private), e -> match e:
+      case Unsupported(_): False
+      case _: True
+    ).await()
+    _ <- ensure_dirs(nested, Private).await()
+    _ <- ensure_dirs(nested, DefaultPermissions).await()
+    preserved <- stat(nested).await()
+    _ <- remove_dir(nested).await()
+    _ <- remove_dir(top).await()
+    supported <- recover((
+      _ <- ensure_dirs_no_follow(nested, Private).await()
+      pure(True)
+    ), err -> match err:
+      case Unsupported(_): pure(False)
+      case _: raise_error(err)
+    ).await()
+    strict <- (if supported:
+      (
+        _ <- ensure_dirs_no_follow(nested, Private).await()
+        _ <- with_new_file(path_join(nested, name), Private, h -> write_utf8(h, "child")).await()
+        _ <- remove_tree(top).await()
+        info <- stat(top).await()
+        pure(Assertion(info matches None, "ensure_dirs_no_follow is idempotent and remove_tree removes its descendants"))
+      )
+    else:
+      (
+        info <- stat(top).await()
+        pure(Assertion(info matches None, "unsupported directory creation leaves the tree untouched"))
+      )
+    ).await()
+    pure(TestSuite("directory creation", [
+      Assertion(and(rejected, missing matches None), "reject parent traversal before creating any directory"),
+      Assertion(blocked, "an existing file cannot satisfy ensure_dirs"),
+      Assertion(private_bits(preserved), "ensure_dirs preserves permissions on an existing directory"),
+      strict,
+    ]))
+  )
+
+def handle_test(h: Handle, path: Path, dst: Path) -> Prog[IOError, Test]:
+  recover((
+    old <- with_file(dst, Read, other -> same_file(h, other)).await()
+    fresh <- with_file(path, Read, other -> same_file(h, other)).await()
+    _ <- set_mode(h, PosixMode(384)).await()
+    info <- stat_handle(h).await()
+    pure(TestSuite("open object", [
+      Assertion((old, fresh) matches (True, False), "identity follows the open file across a rename"),
+      Assertion(private_bits(Some(info)), "set and observe mode through the handle"),
+    ]))
+  ), err -> match err:
+    case Unsupported(_): pure(TestSuite("no file descriptor metadata", []))
+    case _: raise_error(err)
+  )
+
+def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) -> Prog[IOError, Test]:
+  path = path_join(root, name)
+  dst = path_join(root, moved)
+  (
+    _ <- with_new_file(path, Private, h -> write_utf8(h, "original")).await()
+    exclusive <- expect_error(create_file(path, Private), e -> e matches AlreadyExists(_)).await()
+    metadata <- stat(path).await()
+    # A path replacement must not change the object modified by truncate.
+    identity <- with_file(path, ReadWriteExisting, h -> (
+      _ <- rename(path, dst, ReplaceExisting).await()
+      _ <- with_new_file(path, Private, fresh -> write_utf8(fresh, "fresh")).await()
+      _ <- truncate(h, 3).await()
+      _ <- seek(h, 0).await()
+      _ <- write_utf8(h, "old").await()
+      _ <- sync(h).await()
+      handle_test(h, path, dst)
+    )).await()
+    original <- read_text(dst).await()
+    fresh <- read_text(path).await()
+    _ <- with_file(dst, AppendExisting, h -> (
+      _ <- seek(h, 0).await()
+      write_utf8(h, "!")
+    )).await()
+    appended <- read_text(dst).await()
+    # Both names already exist. No backend may emulate NoReplace by
+    # checking one name and then performing an overwriting move.
+    collision <- expect_error(rename(path, dst, NoReplace), err ->
+      err matches (AlreadyExists(_) | Unsupported(_))
+    ).await()
+    src_after <- read_text(path).await()
+    dst_after <- read_text(dst).await()
+    _ <- remove_file(dst).await()
+    escaped <- with_file(path, Read, h -> pure(h)).await()
+    closed <- expect_error(read_utf8(escaped, 1), e -> e matches BadFileDescriptor(_)).await()
+    roundtrip <- with_temp_file(Some(root), "tmp", ".bin", file -> (
+      TempFile(tmp, h) = file
+      _ <- write_utf8(h, "temp").await()
+      _ <- seek(h, 0).await()
+      content <- read_utf8(h, 4).await()
+      tmp_info <- stat(tmp).await()
+      pure((tmp, content, private_bits(tmp_info)))
+    )).await()
+    unicode <- with_temp_file(Some(root), "text", "", file -> (
+      TempFile(_, h) = file
+      _ <- write_utf8(h, "🙂z").await()
+      _ <- write_bytes(h, from_List_Int([255])).await()
+      _ <- seek(h, 0).await()
+      first <- read_utf8(h, 1).await()
+      second <- read_utf8(h, 1).await()
+      invalid <- expect_error(read_utf8(h, 1), err -> err matches InvalidUtf8(_)).await()
+      pure((first, second, invalid))
+    )).await()
+    (temp_path, _, _) = roundtrip
+    removed <- stat(temp_path).await()
+    dual <- expect_error(with_temp_file(Some(root), "fail", "", file -> (
+      TempFile(tmp, _) = file
+      _ <- remove_file(tmp).await()
+      raise_error(InvalidArgument("callback"))
+    )), e -> e matches MultipleErrors(_, InvalidArgument("callback"), NotFound(_))).await()
+    _ <- create_dir(path_join(root, sub), Private).await()
+    child <- stat(path_join(root, sub)).await()
+    _ <- remove_dir(path_join(root, sub)).await()
+    invalid <- expect_error(open_at(escaped, bad, Read), e -> e matches InvalidArgument(_)).await()
+    wrong_kind <- with_file(path, Read, h ->
+      expect_error(open_at(h, name, Read), e -> e matches NotDirectory(_))
+    ).await()
+    replacement <- replacement_test(root, path, dst).await()
+    relative <- recover(with_dir(root, dir -> relative_replacement_test(dir, name, path)), err -> match err:
+      case Unsupported(_): pure(TestSuite("no directory handles", []))
+      case _: raise_error(err)
+    ).await()
+    tree <- tree_test(root, sub, name, bad).await()
+    _ <- remove_file(path).await()
+    _ <- remove_dir(root).await()
+    pure(TestSuite("file IO", [
+      Assertion(exclusive, "exclusive creation"),
+      Assertion((collision, src_after, dst_after) matches (True, Some("fresh"), Some("old!")), "exclusive rename cannot overwrite an existing file"),
+      Assertion(private_bits(metadata), "private file mode"),
+      Assertion(private_bits(child), "private directory with trailing slash"),
+      Assertion((original, fresh) matches (Some("old"), Some("fresh")), "open handle survives rename"),
+      Assertion(appended matches Some("old!"), "seeking cannot turn append into overwrite"),
+      Assertion(closed, "scoped handle is closed"),
+      Assertion(roundtrip matches (_, Some("temp"), True), "temporary handle supports read back and is private"),
+      Assertion(unicode matches (Some("🙂"), Some("z"), True), "strict reads preserve whole Unicode scalars"),
+      Assertion(removed matches None, "scoped temporary cleanup"),
+      Assertion(dual, "callback error and cleanup error both survive"),
+      Assertion(invalid, "reject a multi-component child before any IO"),
+      Assertion(wrong_kind, "a file cannot be used as a directory"),
+      identity,
+      replacement,
+      relative,
+      tree,
+    ]))
+  )
+
+tests = ProgTest(_ ->
+  match (string_to_Path("."), string_to_Path("original"), string_to_Path("moved"), string_to_Path("../outside"), string_to_Path("child/")):
+    case (Some(base), Some(name), Some(moved), Some(bad), Some(sub)):
+      recover((
+        root <- create_temp_dir(Some(base), "bosatsu_file").await()
+        run_file_tests(root, name, moved, bad, sub)
+      ), err -> pure(Assertion(False, error_to_String(err))))
+    case _: pure(Assertion(False, "valid test paths"))
+)
