@@ -1,0 +1,37 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+# The cache cases edit these sources and check which compile actions run. A
+# body edit must recompile only its own group; an interface edit recompiles
+# every group that reads the interface, including through an `exposes` edge.
+
+bosatsu_packages(
+    name = "base",
+    srcs = ["Base.bosatsu"],
+)
+
+# Two packages in one group: Cache/Mid imports Cache/MidUtil without a dep.
+bosatsu_packages(
+    name = "mid",
+    srcs = [
+        "Mid.bosatsu",
+        "MidUtil.bosatsu",
+    ],
+    deps = [":base"],
+)
+
+bosatsu_packages(
+    name = "side",
+    srcs = ["Side.bosatsu"],
+    deps = [":base"],
+)
+
+# Cache/Top imports only Cache/Mid, which exposes Cache/Base, so :top reads
+# :base's interface too.
+bosatsu_packages(
+    name = "top",
+    srcs = ["Top.bosatsu"],
+    deps = [
+        ":base",
+        ":mid",
+    ],
+)

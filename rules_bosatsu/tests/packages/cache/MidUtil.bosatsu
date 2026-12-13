@@ -1,0 +1,6 @@
+package Cache/MidUtil
+
+export double
+
+def double(i: Int) -> Int:
+  add(i, i)

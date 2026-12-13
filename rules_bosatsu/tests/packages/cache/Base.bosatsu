@@ -1,0 +1,15 @@
+package Cache/Base
+
+export Box(), get, make
+
+struct Box(v: Int)
+
+def offset(i: Int) -> Int:
+  add(i, 1)
+
+def make(i: Int) -> Box:
+  Box(offset(i))
+
+def get(b: Box) -> Int:
+  Box(v) = b
+  v

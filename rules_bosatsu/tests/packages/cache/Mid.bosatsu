@@ -1,0 +1,15 @@
+package Cache/Mid
+
+from Cache/Base import Box, get, make
+from Cache/MidUtil import double
+
+export doubled, start, value
+exposes Cache/Base
+
+def doubled(b: Box) -> Box:
+  make(double(get(b)))
+
+def value(b: Box) -> Int:
+  get(b)
+
+start = make(1)

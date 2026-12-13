@@ -1,0 +1,7 @@
+package Cache/Top
+
+from Cache/Mid import doubled, start, value
+
+export answer
+
+answer = value(doubled(start))

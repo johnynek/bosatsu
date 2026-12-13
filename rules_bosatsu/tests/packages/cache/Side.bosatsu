@@ -1,0 +1,7 @@
+package Cache/Side
+
+from Cache/Base import get, make
+
+export side
+
+side = get(make(3))
