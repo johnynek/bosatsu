@@ -4228,28 +4228,28 @@ tests = ProgTest(_ -> (
     runBosatsuTest(List(progPack, progVarPack), "ProgVarEval", 7)
   }
 
+  // IO/Core uses Bytes operations on native paths. Exercise the actual
+  // workspace package and its dependencies in every IO evaluation test.
+  private lazy val ioPackages = List(
+    Predef.loadFileInCompile("test_workspace/Prog.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Char.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Collection/Array.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/List.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Option.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Properties.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Float64.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Int64.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Rand.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Nat.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/BinNat.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Bytes.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Core.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Std.bosatsu")
+  )
+
   if (Platform.isScalaJvm)
     test("prog and io/std externals evaluate and run recursively") {
-      // These fixtures are embedded at compile time so exposes-header updates
-      // in test_workspace must flow through this source file as well.
-      val progPack = Predef.loadFileInCompile("test_workspace/Prog.bosatsu")
-      val charPack = Predef.loadFileInCompile("test_workspace/Char.bosatsu")
-      val ioErrorPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu")
-      val bytesPack = """
-package Bosatsu/IO/Bytes
-
-export (
-  Bytes,
-)
-
-external type Bytes
-"""
-      val ioCorePack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Core.bosatsu")
-      val ioStdPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Std.bosatsu")
-
       val progRunPack = """
 package ProgRun
 
@@ -4284,15 +4284,7 @@ main = Main(args -> (
 """
 
       testInferred(
-        List(
-          progPack,
-          charPack,
-          ioErrorPack,
-          bytesPack,
-          ioCorePack,
-          ioStdPack,
-          progRunPack
-        ),
+        ioPackages :+ progRunPack,
         "ProgRun",
         { (pm, mainPack) =>
           val ev =
@@ -4324,36 +4316,11 @@ main = Main(args -> (
 
   if (Platform.isScalaJvm)
     test("process wait is stable and idempotent in JVM evaluation") {
-      val progPack = Predef.loadFileInCompile("test_workspace/Prog.bosatsu")
-      val charPack = Predef.loadFileInCompile("test_workspace/Char.bosatsu")
-      val ioErrorPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu")
-      val bytesPack = """
-package Bosatsu/IO/Bytes
-
-export (
-  Bytes,
-)
-
-external type Bytes
-"""
-      val ioCorePack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Core.bosatsu")
-      val ioStdPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Std.bosatsu")
       val processWaitPack =
         Predef.loadFileInCompile("test_workspace/Bosatsu/IO/ProcessWaitMain.bosatsu")
 
       testInferred(
-        List(
-          progPack,
-          charPack,
-          ioErrorPack,
-          bytesPack,
-          ioCorePack,
-          ioStdPack,
-          processWaitPack
-        ),
+        ioPackages :+ processWaitPack,
         "Bosatsu/IO/ProcessWaitMain",
         { (pm, mainPack) =>
           val ev =
@@ -4377,28 +4344,6 @@ external type Bytes
 
   if (Platform.isScalaJvm)
     test("mkdir_with_mode and stat externals are registered for JVM evaluation") {
-      val progPack = Predef.loadFileInCompile("test_workspace/Prog.bosatsu")
-      val charPack = Predef.loadFileInCompile("test_workspace/Char.bosatsu")
-      // Keep this call site recompiling when the Bosatsu Array test workspace changes test helpers.
-      val arrayPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/Collection/Array.bosatsu")
-      val listPack = Predef.loadFileInCompile("test_workspace/List.bosatsu")
-      val optionPack = Predef.loadFileInCompile("test_workspace/Option.bosatsu")
-      val propertiesPack =
-        Predef.loadFileInCompile("test_workspace/Properties.bosatsu")
-      val float64Pack = Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
-      val int64Pack = Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
-      val randPack = Predef.loadFileInCompile("test_workspace/Rand.bosatsu")
-      val natPack = Predef.loadFileInCompile("test_workspace/Nat.bosatsu")
-      val binNatPack =
-        Predef.loadFileInCompile("test_workspace/BinNat.bosatsu")
-      val ioErrorPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu")
-      val bytesPack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Bytes.bosatsu")
-      val ioCorePack =
-        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Core.bosatsu")
-
       val mkdirEvalPack = """
 package MkdirWithModeEval
 
@@ -4481,23 +4426,7 @@ main = Main(_ ->
 """
 
       testInferred(
-        List(
-          progPack,
-          charPack,
-          arrayPack,
-          listPack,
-          optionPack,
-          propertiesPack,
-          float64Pack,
-          int64Pack,
-          randPack,
-          natPack,
-          binNatPack,
-          ioErrorPack,
-          bytesPack,
-          ioCorePack,
-          mkdirEvalPack
-        ),
+        ioPackages :+ mkdirEvalPack,
         "MkdirWithModeEval",
         { (pm, mainPack) =>
           val ev =

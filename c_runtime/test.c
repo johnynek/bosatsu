@@ -4952,6 +4952,12 @@ static BValue os_bytes_list_dir_test_fn(BValue arg) {
   return ___bsts_g_Bosatsu_l_IO_l_Core_l_list__dir(io_core_path_value(os_bytes_dir_path));
 }
 
+static BValue os_bytes_native_list_dir_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Core_l_native__list__dir(
+      bsts_bytes_wrap((uint8_t*)os_bytes_dir_path, 0, (int)strlen(os_bytes_dir_path)));
+}
+
 static BValue os_bytes_create_temp_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_Core_l_create__temp__file(
@@ -5035,6 +5041,12 @@ static void test_os_bytes_not_utf8(void) {
         13,
         list_context,
         "IO/Core list_dir should raise InvalidUtf8 for an entry name that is not UTF-8");
+    BSTS_Prog_Test_Result listed =
+        bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(os_bytes_native_list_dir_test_fn));
+    assert(!listed.is_error && get_variant(listed.value) == 1,
+        "native list_dir must preserve a non-UTF-8 entry");
+    assert_bytes_equal(get_enum_index(listed.value, 0), (const uint8_t*)child_path,
+        (int)strlen(child_path), "list_dir changed a filename byte");
     io_core_test_unlink(child_path);
   }
   io_core_test_rmdir(os_bytes_dir_path);

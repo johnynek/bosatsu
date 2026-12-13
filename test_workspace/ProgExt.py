@@ -133,11 +133,16 @@ _IOERR_OTHER = 20
 _POSIX_MODE_MASK = 0o7777
 _OWNER_WRITE_EXECUTE_MASK = 0o300
 
+def _safe_text(text: str) -> str:
+    # Host strings may contain surrogateescape code points. They must never
+    # escape into Bosatsu, including through IOError payloads and argv.
+    return "".join("\ufffd" if 0xd800 <= ord(c) <= 0xdfff else c for c in text)
+
 def _ioerr(tag: int, context: str):
-    return (tag, context)
+    return (tag, _safe_text(context))
 
 def _ioerror_other(context: str, code: int, message: str):
-    return (_IOERR_OTHER, context, code, message)
+    return (_IOERR_OTHER, _safe_text(context), code, _safe_text(message))
 
 def _ioerror_from_errno(err: Optional[int], context: str):
     if err is None:
@@ -346,7 +351,7 @@ def _as_optional_path(value):
             return (True, None)
         if tag == 1 and len(value) >= 2:
             try:
-                return (True, _to_path_string(value[1]))
+                return (True, _native_path(value[1]))
             except ValueError:
                 return (False, None)
     return (False, None)
@@ -469,16 +474,31 @@ def _bad_file_descriptor(context: str):
 def _unsupported(context: str):
     return _ioerr(_IOERR_UNSUPPORTED, context)
 
-def _to_path_string(path_value):
+def _native_path(path_value):
+    if isinstance(path_value, _BosatsuBytes):
+        raw = _bytes_view_slice(path_value)
+        if not raw or 0 in raw:
+            raise ValueError("empty path or embedded NUL")
+        return raw.decode("utf-8") if os.name == "nt" else raw
     if isinstance(path_value, str):
+        if "\0" in path_value:
+            raise ValueError("embedded NUL")
         return path_value
     if isinstance(path_value, tuple) and len(path_value) >= 1 and isinstance(path_value[0], str):
         # Backward-compatible shape; current transpiler represents struct-1 as identity.
-        return path_value[0]
+        return _native_path(path_value[0])
     raise ValueError(f"invalid Path value: {path_value!r}")
 
-def _normalize_path(path: str) -> str:
-    return path.replace("\\", "/")
+def _path_bytes(path) -> bytes:
+    if isinstance(path, bytes):
+        return path
+    if os.name == "nt":
+        return path.replace("\\", "/").encode("utf-8")
+    return os.fsencode(path)
+
+def _path_value(path, native):
+    raw = _path_bytes(path)
+    return _BosatsuBytes(raw) if native else raw.decode("utf-8")
 
 def _to_duration_nanos(duration_value):
     if isinstance(duration_value, int):
@@ -515,25 +535,11 @@ def _stat_posix_mode_bits(st):
         return None
     return _stat.S_IMODE(st.st_mode) & _POSIX_MODE_MASK
 
-def _join_normalized_path(base: str, child: str) -> str:
-    if base == "":
-        return child
-    if base.endswith("/"):
-        return base + child
-    return base + "/" + child
-
-def _split_normalized_path(path_s: str):
+def _split_normalized_path(path_s):
+    slash = b"/" if isinstance(path_s, bytes) else "/"
     drive, tail = os.path.splitdrive(path_s)
-    absolute = tail.startswith("/")
-    root = ""
-    if drive:
-        root = drive + ("/" if absolute else "")
-    elif absolute:
-        root = "/"
-
-    without_root = tail[1:] if absolute else tail
-    parts = [part for part in without_root.split("/") if part != ""]
-    return (root, parts)
+    root = drive + slash if tail.startswith(slash) else drive
+    return root, [part for part in tail.split(slash) if part]
 
 def _raise_existing_path_error(path_s: str, leaf: bool):
     if leaf:
@@ -559,14 +565,14 @@ def _repair_parent_directory_mode(path_s: str):
 def _mkdir_recursive(path_s: str, leaf_mode_bits=None):
     root, parts = _split_normalized_path(path_s)
     if len(parts) == 0:
-        if root != "":
+        if root:
             _ensure_directory_at_path(path_s, True)
         return
 
     current = root
     last_index = len(parts) - 1
     for idx, part in enumerate(parts):
-        current = _join_normalized_path(current, part)
+        current = os.path.join(current, part)
         is_leaf = idx == last_index
         created = False
         try:
@@ -1056,7 +1062,11 @@ def read_utf8(handle, max_chars):
             return raise_error(_bad_file_descriptor("reading from non-readable handle"))
 
         try:
-            chunk = h.stream.read(max_chars)
+            chunk = h.stream.read(min(max_chars, 65536))
+            if isinstance(chunk, str):
+                chunk.encode("utf-8")
+        except UnicodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, "decoding text from handle"))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "reading utf8"))
 
@@ -1092,6 +1102,8 @@ def write_utf8(handle, text):
             except TypeError:
                 h.stream.write(text.encode("utf-8"))
             return _pure_unit
+        except UnicodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, "encoding text for handle"))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "writing utf8"))
 
@@ -1325,7 +1337,7 @@ def close_handle(handle):
 def open_file(path, mode):
     def fn():
         try:
-            path_s = _to_path_string(path)
+            path_s = _native_path(path)
             mode_tag = _open_mode_tag(mode)
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
@@ -1351,7 +1363,10 @@ def open_file(path, mode):
 
     return effect(fn)
 
-def create_temp_file(dir_opt, prefix, suffix):
+def native_create_temp_file(dir_opt, prefix, suffix):
+    return create_temp_file(dir_opt, prefix, suffix, native=True)
+
+def create_temp_file(dir_opt, prefix, suffix, native=False):
     def fn():
         prefix_preview = _string_preview(prefix)
         suffix_preview = _string_preview(suffix)
@@ -1388,20 +1403,28 @@ def create_temp_file(dir_opt, prefix, suffix):
         if not _is_valid_temp_name_part(suffix_s):
             return raise_error(_invalid_argument(f"{call_context}: invalid temp file suffix"))
 
+        temp_prefix = _normalize_temp_prefix(prefix_s)
+        temp_suffix = suffix_s
+        if native and os.name != "nt":
+            temp_prefix = temp_prefix.encode("utf-8")
+            temp_suffix = suffix_s.encode("utf-8")
         try:
             fd, path_s = tempfile.mkstemp(
-                suffix=suffix_s,
-                prefix=_normalize_temp_prefix(prefix_s),
+                suffix=temp_suffix,
+                prefix=temp_prefix,
                 dir=dir_path
             )
+        except UnicodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, call_context))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, f"{call_context}: tempfile.mkstemp failed"))
 
         try:
+            path_out = _path_value(path_s, native)
             stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
             handle = _CoreHandle(stream, readable=False, writable=True, closeable=True)
-            return pure((_normalize_path(path_s), handle))
-        except OSError as exc:
+            return pure((path_out, handle))
+        except (OSError, UnicodeError) as exc:
             try:
                 os.close(fd)
             except OSError:
@@ -1410,16 +1433,21 @@ def create_temp_file(dir_opt, prefix, suffix):
                 os.unlink(path_s)
             except OSError:
                 pass
+            if isinstance(exc, UnicodeError):
+                return raise_error(_ioerr(_IOERR_INVALID_UTF8, call_context))
             return raise_error(
                 _ioerror_from_errno(
                     exc.errno,
-                    f"{call_context}: os.fdopen(path={_normalize_path(path_s)}) failed"
+                    f"{call_context}: os.fdopen(path={path_s}) failed"
                 )
             )
 
     return effect(fn)
 
-def create_temp_dir(dir_opt, prefix):
+def native_create_temp_dir(dir_opt, prefix):
+    return create_temp_dir(dir_opt, prefix, native=True)
+
+def create_temp_dir(dir_opt, prefix, native=False):
     def fn():
         prefix_preview = _string_preview(prefix)
         ok_dir, dir_path = _as_optional_path(dir_opt)
@@ -1443,12 +1471,21 @@ def create_temp_dir(dir_opt, prefix):
         if not _is_valid_temp_name_part(prefix_s):
             return raise_error(_invalid_argument(f"{call_context}: invalid temp dir prefix"))
 
+        temp_prefix = _normalize_temp_prefix(prefix_s)
+        if native and os.name != "nt":
+            temp_prefix = temp_prefix.encode("utf-8")
         try:
             path_s = tempfile.mkdtemp(
-                prefix=_normalize_temp_prefix(prefix_s),
+                prefix=temp_prefix,
                 dir=dir_path
             )
-            return pure(_normalize_path(path_s))
+            try:
+                return pure(_path_value(path_s, native))
+            except UnicodeError:
+                os.rmdir(path_s)
+                return raise_error(_ioerr(_IOERR_INVALID_UTF8, call_context))
+        except UnicodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, call_context))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, f"{call_context}: tempfile.mkdtemp failed"))
 
@@ -1457,17 +1494,16 @@ def create_temp_dir(dir_opt, prefix):
 def list_dir(path):
     def fn():
         try:
-            path_s = _to_path_string(path)
+            path_s = _native_path(path)
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
 
         try:
-            children = []
-            for name in os.listdir(path_s):
-                child = _normalize_path(os.path.join(path_s, name))
-                children.append(child)
-            children.sort()
-            return pure(py_to_bosatsu_list(children))
+            native = isinstance(path, _BosatsuBytes)
+            names = sorted(_path_bytes(os.path.join(path_s, n)) for n in os.listdir(path_s))
+            return pure(py_to_bosatsu_list([_path_value(n, native) for n in names]))
+        except UnicodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, "listing directory"))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, f"listing directory: {path_s}"))
 
@@ -1476,7 +1512,7 @@ def list_dir(path):
 def stat_path(path):
     def fn():
         try:
-            path_s = _to_path_string(path)
+            path_s = _native_path(path)
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
 
@@ -1498,7 +1534,7 @@ def stat_path(path):
 def mkdir_path(path, recursive):
     def fn():
         try:
-            path_s = _to_path_string(path)
+            path_s = _native_path(path)
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
 
@@ -1516,7 +1552,7 @@ def mkdir_path(path, recursive):
 def mkdir_with_mode(path, recursive, mode):
     def fn():
         try:
-            path_s = _to_path_string(path)
+            path_s = _native_path(path)
             mode_bits = _to_posix_mode_bits(mode)
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
@@ -1540,7 +1576,7 @@ def mkdir_with_mode(path, recursive, mode):
 def remove_path(path, recursive):
     def fn():
         try:
-            path_s = _to_path_string(path)
+            path_s = _native_path(path)
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
 
@@ -1565,8 +1601,8 @@ def remove_path(path, recursive):
 def rename_path(path_from, path_to):
     def fn():
         try:
-            from_s = _to_path_string(path_from)
-            to_s = _to_path_string(path_to)
+            from_s = _native_path(path_from)
+            to_s = _native_path(path_to)
         except ValueError as exc:
             return raise_error(_invalid_argument(str(exc)))
 
@@ -1580,10 +1616,16 @@ def rename_path(path_from, path_to):
 
 def get_env(name):
     def fn():
-        value = os.environ.get(name)
-        if value is None:
-            return pure(_none)
-        return pure(_some(value))
+        try:
+            value = os.environ.get(name)
+            if value is None:
+                return pure(_none)
+            value.encode("utf-8")
+            return pure(_some(value))
+        except UnicodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, "reading environment"))
+        except ValueError:
+            return raise_error(_invalid_argument("invalid environment name"))
 
     return effect(fn)
 
@@ -1913,7 +1955,7 @@ def step_fix(arg, fixfn):
   return fixfn(fixed)(arg)
 
 def _prog_from_args(fn_value, args):
-  bosatsu_args = py_to_bosatsu_list(args)
+  bosatsu_args = py_to_bosatsu_list([_safe_text(arg) for arg in args])
   if callable(fn_value):
     return fn_value(bosatsu_args)
   if isinstance(fn_value, tuple) and len(fn_value) > 0 and callable(fn_value[0]):

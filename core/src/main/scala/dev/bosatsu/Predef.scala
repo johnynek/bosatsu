@@ -1361,7 +1361,7 @@ object PredefImpl {
     fn.asFn(NonEmptyList(arg, Nil))
 
   private def ioerror_known(tag: Int, context: String): Value =
-    SumValue(tag, ProductValue.single(Str(context)))
+    SumValue(tag, ProductValue.single(Str(hostText(context))))
 
   private def ioerror_invalid_argument(context: String): Value =
     ioerror_known(IOErrorTagInvalidArgument, context)
@@ -1800,12 +1800,37 @@ object PredefImpl {
     new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))
   private lazy val systemStdinBytes: InputStream = System.in
 
-  private def normalizePathString(raw: String): String =
-    raw.replace('\\', '/')
+  // Host strings can contain isolated UTF-16 surrogates. Only diagnostic
+  // text and argv (which has no error channel) may replace them.
+  def isUnicode(text: String): Boolean = {
+    var i = 0
+    while (i < text.length) {
+      val cp = text.codePointAt(i)
+      if (cp >= 0xd800 && cp <= 0xdfff) return false
+      i += Character.charCount(cp)
+    }
+    true
+  }
 
-  private def pathValueFromString(raw: String): Value =
-    // Path is a struct-1 and represented as identity at runtime.
-    Str(normalizePathString(raw))
+  def hostText(text: String): String =
+    if (isUnicode(text)) text
+    else {
+      val result = new java.lang.StringBuilder
+      var i = 0
+      while (i < text.length) {
+        val cp = text.codePointAt(i)
+        result.appendCodePoint(if (cp >= 0xd800 && cp <= 0xdfff) 0xfffd else cp)
+        i += Character.charCount(cp)
+      }
+      result.toString
+    }
+
+  def pathValue(bytes: Bytes): Value =
+    ExternalValue(BytesValue(bytes, 0, bytes.length))
+
+  private def tempPathValue(path: JPath, native: Boolean): Value =
+    if (native) pathValue(JvmPathBytes.fromPath(path))
+    else Str(JvmPathBytes.text(path))
 
   private def normalizeTempPrefix(prefix: String): String = {
     val base =
@@ -1836,7 +1861,7 @@ object PredefImpl {
   ): Value =
     SumValue(
       IOErrorTagOther,
-      ProductValue.fromList(Str(context) :: VInt(code) :: Str(message) :: Nil)
+      ProductValue.fromList(Str(hostText(context)) :: VInt(code) :: Str(hostText(message)) :: Nil)
     )
 
   private def ioerror_from_throwable(context: String, t: Throwable): Value =
@@ -1895,12 +1920,14 @@ object PredefImpl {
       path: Value,
       inline context: => String
   ): Either[Value, JPath] =
-    asPathString(path).flatMap { raw =>
-      try Right(Paths.get(raw))
-      catch {
-        case _: InvalidPathException =>
-          Left(ioerror_invalid_argument(context))
+    try {
+      path match {
+        case ExternalValue(b: BytesValue) if b.len > 0 =>
+          Right(JvmPathBytes.toPath(b))
+        case _ => asPathString(path).map(Paths.get(_))
       }
+    } catch {
+      case NonFatal(t) => Left(ioerror_from_throwable(context, t))
     }
 
   private def asHandleValue(v: Value): Either[Value, HandleValue] =
@@ -2060,10 +2087,25 @@ object PredefImpl {
       context: String
   ): Either[Value, Option[String]] =
     try {
-      val buffer = new Array[Char](maxChars)
-      val count = reader.read(buffer, 0, maxChars)
+      // A Reader counts UTF-16 code units. A Bosatsu String must end
+      // between scalar values even for a one-character request.
+      val limit = math.min(maxChars, 65536)
+      val buffer = new Array[Char](limit + 1)
+      val count = reader.read(buffer, 0, limit)
       if (count <= 0) Right(None)
-      else Right(Some(new String(buffer, 0, count)))
+      else {
+        val size =
+          if (Character.isHighSurrogate(buffer(count - 1))) {
+            val low = reader.read()
+            if (low < 0 || !Character.isLowSurrogate(low.toChar))
+              throw new CharacterCodingException
+            buffer(count) = low.toChar
+            count + 1
+          } else count
+        val str = new String(buffer, 0, size)
+        if (isUnicode(str)) Right(Some(str))
+        else Left(ioerror_invalid_utf8(context))
+      }
     } catch {
       case NonFatal(t) =>
         Left(ioerror_from_throwable(context, t))
@@ -3109,6 +3151,14 @@ object PredefImpl {
       prefix: Value,
       suffix: Value
   ): Value =
+    prog_core_create_temp_file(dir, prefix, suffix, native = false)
+
+  def prog_core_create_temp_file(
+      dir: Value,
+      prefix: Value,
+      suffix: Value,
+      native: Boolean
+  ): Value =
     prog_effect3(
       dir,
       prefix,
@@ -3161,11 +3211,11 @@ object PredefImpl {
           }
           tempFile <- {
             try {
+              val pathOut = tempPathValue(tempPath, native)
               val output =
                 new BufferedOutputStream(
                   Files.newOutputStream(tempPath, StandardOpenOption.WRITE)
                 )
-              val pathOut = pathValueFromString(tempPath.toString)
               val handleOut =
                 ExternalValue(
                   WriterHandle(
@@ -3205,6 +3255,13 @@ object PredefImpl {
       dir: Value,
       prefix: Value
   ): Value =
+    prog_core_create_temp_dir(dir, prefix, native = false)
+
+  def prog_core_create_temp_dir(
+      dir: Value,
+      prefix: Value,
+      native: Boolean
+  ): Value =
     prog_effect2(
       dir,
       prefix,
@@ -3239,7 +3296,15 @@ object PredefImpl {
                 Left(ioerror_from_throwable(s"$callContext: Files.createTempDirectory failed", t))
             }
           }
-        } yield pathValueFromString(tempPath.toString)
+          pathOut <-
+            try Right(tempPathValue(tempPath, native))
+            catch {
+              case NonFatal(t) =>
+                try { val _ = Files.deleteIfExists(tempPath) }
+                catch { case NonFatal(_) => () }
+                Left(ioerror_from_throwable(callContext, t))
+            }
+        } yield pathOut
 
         result match {
           case Right(pathOut) => prog_pure(pathOut)
@@ -3259,12 +3324,18 @@ object PredefImpl {
               val stream = Files.list(javaPath)
               try {
                 val iterator = stream.iterator()
-                val builder = List.newBuilder[String]
-                while (iterator.hasNext) {
-                  builder += normalizePathString(iterator.next().toString)
+                pathValue match {
+                  case ExternalValue(base: BytesValue) =>
+                    val builder = List.newBuilder[Bytes]
+                    while (iterator.hasNext)
+                      builder += JvmPathBytes.child(base, iterator.next())
+                    Right(builder.result().sortWith(Bytes.bytesInstances.lt).map(PredefImpl.pathValue))
+                  case _ =>
+                    val builder = List.newBuilder[String]
+                    while (iterator.hasNext)
+                      builder += JvmPathBytes.text(iterator.next())
+                    Right(builder.result().sorted.map(Str(_)))
                 }
-                // Path is a struct-1 and represented as identity at runtime.
-                Right(builder.result().sorted.map(Str(_)))
               } finally {
                 stream.close()
               }
@@ -3462,7 +3533,11 @@ object PredefImpl {
       n =>
         n match {
           case Str(s) =>
-            prog_pure(optionValue(Option(System.getenv(s)).map(Str(_))))
+            Option(System.getenv(s)) match {
+              case Some(text) if !isUnicode(text) =>
+                prog_raise_error(ioerror_invalid_utf8("reading environment"))
+              case value => prog_pure(optionValue(value.map(Str(_))))
+            }
           case _      =>
             prog_raise_error(ioerror_invalid_argument("get_env expects String"))
         }
@@ -3833,7 +3908,7 @@ object PredefImpl {
     }
 
   private def runProgFnWithArgs(value: Value, args: List[String]): Value = {
-    val argList = VList(args.map(Str(_)))
+    val argList = VList(args.map(s => Str(hostText(s))))
     unwrapSingleFieldStruct(value) match {
       case fn: FnValue => callFn1(fn, argList)
       case other       => other

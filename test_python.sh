@@ -55,6 +55,29 @@ import threading
 
 import ProgExt
 
+import os
+import tempfile
+from unittest.mock import patch
+
+# Exercise the POSIX bytes API even on filesystems that reject byte FF.
+if os.name == "posix":
+    root = ProgExt._BosatsuBytes(b"./")
+    with patch.object(os, "listdir", return_value=[b"x\xff", b"x\xef\xbf\xbd"]):
+        ok, entries = ProgExt._run_prog_value(ProgExt.list_dir(root))
+        assert ok
+        children = ProgExt._bosatsu_list_to_pylist(entries)
+        assert [ProgExt._bytes_view_slice(c) for c in children] == [b"./x\xef\xbf\xbd", b"./x\xff"]
+        assert ProgExt.utf8_bytes_to_String(children[-1]) == ProgExt._none
+    with patch.dict(os.environ, {"BOSATSU_TEST": os.fsdecode(b"\xff")}):
+        ok, err = ProgExt._run_prog_value(ProgExt.get_env("BOSATSU_TEST"))
+        assert not ok and err[0] == ProgExt._IOERR_INVALID_UTF8
+    assert ProgExt._safe_text("\udcff🙂") == "\ufffd🙂"
+    with tempfile.TemporaryDirectory() as d:
+        root = ProgExt._BosatsuBytes(os.fsencode(d))
+        ok, file = ProgExt._run_prog_value(ProgExt.native_create_temp_file(ProgExt._some(root), "tmp", ".txt"))
+        assert ok and isinstance(file[0], ProgExt._BosatsuBytes)
+        assert ProgExt._run_prog_value(ProgExt.close_handle(file[1]))[0]
+
 timeout_max = getattr(threading, "TIMEOUT_MAX", float("inf"))
 assert ProgExt._timeout_seconds_from_nanos(1) == 1e-9
 assert ProgExt._timeout_seconds_from_nanos(1_000_001) > 0.001

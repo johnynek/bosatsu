@@ -106,6 +106,29 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
+  test("native paths are passed to Node as buffers, including invalid UTF-8") {
+    if (js.Dynamic.global.process.platform.toString == "linux") {
+      val dir = mkTempDir("bosatsu-path-")
+      try {
+        val prefix = Bytes.fromUTF8String(dir + "/x").copyToArray
+        val raw = PredefImpl.pathValue(Bytes.unsafeFromArray(prefix :+ (-1).toByte))
+        val unicode = PredefImpl.pathValue(Bytes.fromUTF8String(dir + "/x�"))
+        List(raw, unicode).foreach { child =>
+          val h = expectRight(runProg(PredefIoCorePlatform.prog_core_open_file(child, createNewOpenMode)))
+          val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(h)))
+        }
+        val base = PredefImpl.pathValue(Bytes.fromUTF8String(dir))
+        val found = expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base)))
+        assertEquals(found, VList(List(unicode, raw)))
+        val legacy = expectLeft(runProg(PredefIoCorePlatform.prog_core_list_dir(Str(dir))))
+        assertEquals(ioErrorTagAndContext(legacy)._1, 13)
+        val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_remove(raw, False)))
+        assert(exists(dir + "/x�"))
+        assertEquals(expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base))), VList(List(unicode)))
+      } finally deleteTree(dir)
+    }
+  }
+
   test("prog_core_open_file CreateNew is atomic and returns context-rich errors") {
     val tempDir = mkTempDir("bosatsu-open-file-")
     try {
