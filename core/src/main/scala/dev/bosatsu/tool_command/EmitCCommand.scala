@@ -8,7 +8,7 @@ import dev.bosatsu.{Identifier, Kind, Package, PackageName, Par, PlatformIO, Reg
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.codegen.clang.{ClangGen, ClangTranspiler, Code}
 import dev.bosatsu.rankn.{Type, TypeEnv}
-import dev.bosatsu.tool.{CliException, LocalRuntime, LocalRuntimeManifest, MixedCompilationSource, MixedScopeKey, Output, PackageBindings}
+import dev.bosatsu.tool.{CliException, InterfaceLabels, LocalRuntime, LocalRuntimeManifest, MixedCompilationSource, MixedScopeKey, Output, PackageBindings}
 import org.typelevel.paiges.Doc
 import scala.collection.immutable.{SortedMap, SortedSet}
 
@@ -98,7 +98,25 @@ object EmitCCommand {
         ))
       }
     }
-    gen.ExternalResolver.nativeBindings(bindings)
+    // The toolchain manifest pairs its core with one C runtime, which
+    // implements every core external under the standard header and C name,
+    // as it does Predef's. An explicit provider for a core symbol still wins.
+    val explicit = bindings.iterator.map(_._1).toSet
+    val coreBindings = mixed.core.toList.flatMap { core =>
+      val key = MixedScopeKey.Library(core.identity)
+      gen.ExternalResolver.stdExternals.names.iterator
+        .filter { case (scope, _, _) => scope == key }
+        .flatMap { case (_, packageName, names) =>
+          names.iterator.map(name => (key, packageName, name)).filterNot(explicit).map { external =>
+            external -> gen.ExternalResolver.NativeBinding(
+              core.runtimeSha256,
+              gen.ExternalResolver.stdExtFileName(packageName),
+              None
+            )
+          }
+        }
+    }
+    gen.ExternalResolver.nativeBindings(bindings ::: coreBindings)
   }
 
   private def hasDeclaredExternal[P](
@@ -139,13 +157,15 @@ object EmitCCommand {
     } yield Output.TranspileOut((out -> program) :: headerDocs)
   }
 
-  private def renderTests[P: Show](
+  private def renderTests[P](
       scope: LocalRuntime[P],
       selected: P,
       members: NonEmptyList[PackageName],
       headers: List[(String, P)],
-      out: P
+      out: P,
+      pathShow: Show[P]
   )(using Par.EC): Either[Throwable, Output[P]] = {
+    given Show[P] = pathShow
     // Membership comes from the implementation file itself. The declaration
     // order inside each decoded package determines its private test entry.
     val discovered = members.toList.flatMap { pn =>
@@ -268,12 +288,20 @@ object EmitCCommand {
         Opts.option[P]("runtime-manifest", "local runtime graph JSON"),
         modeOpts,
         Opts.option[P]("out", "generated C translation unit"),
-        Opts.options[P]("extern-header-out", "generated external declaration header (repeatable)").orEmpty
-      ).mapN { (file, mode, out, headerPaths) =>
+        Opts.options[P]("extern-header-out", "generated external declaration header (repeatable)").orEmpty,
+        Opts.option[P](
+          "implementation-labels",
+          "JSON map from each runtime manifest bundle to the build label diagnostics print"
+        ).orNone
+      ).mapN { (file, mode, out, headerPaths, labelsFile) =>
         platform.withEC {
           val selected = mode.fold(identity, _._1)
           for {
             manifest <- LocalRuntimeManifest.read(platform, file)
+            labels <- labelsFile.traverse(
+              InterfaceLabels.readImplementations(platform, _, manifest.packages.toList)
+            )
+            labeled = LocalRuntime.labeledShow(showPath, labels.getOrElse(Map.empty[P, String]))
             _ <- moduleIOMonad.raiseUnless(manifest.packages.exists(pathOrdering.equiv(_, selected)))(
               mode match {
                 case Left(_) =>
@@ -286,15 +314,15 @@ object EmitCCommand {
             _ <- moduleIOMonad.raiseWhen(SortedSet.from(outputs).size != outputs.size)(
               CliException.Basic("emit-c requires distinct C and header output paths"))
             headers = headerPaths.map(path => OutputPathChecks.fileName(platform, path) -> path)
-            scope <- LocalRuntime.load(platform, manifest)
-            inputs = SortedSet.from(manifest.packages.toList :+ file) ++
+            scope <- LocalRuntime.load(platform, manifest, labels.getOrElse(Map.empty[P, String]))
+            inputs = SortedSet.from(manifest.packages.toList ::: (file :: labelsFile.toList)) ++
               scope.mixed.fold(SortedSet.empty[P](using pathOrdering))(_.declaredInputs)
             _ <- outputs.find(inputs).traverse_(p =>
               moduleIOMonad.raiseError[Unit](CliException.Basic(show"output $p is also a runtime input")))
             _ <- OutputPathChecks.checkOutputFiles(platform, inputs.toList, outputs)
             rendered = mode match {
               case Left(selectedBundle) =>
-                renderTests(scope, selectedBundle, scope.members(selectedBundle), headers, out)
+                renderTests(scope, selectedBundle, scope.members(selectedBundle), headers, out, labeled)
               case Right((selectedBundle, main)) =>
                 renderMain(scope, scope.members(selectedBundle), main, headers, out)
             }

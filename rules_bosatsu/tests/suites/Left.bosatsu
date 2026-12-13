@@ -1,0 +1,7 @@
+package Demo/Left
+
+from Demo/Dup import value
+
+export left
+
+left = value

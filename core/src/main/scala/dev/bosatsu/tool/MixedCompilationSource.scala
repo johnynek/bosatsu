@@ -222,6 +222,21 @@ private[bosatsu] object MixedCompilationSource {
     SortedMap.from(resolution)
   }
 
+  /** The owner of a package that a loose member compiled without a scope map
+    * imports: Predef, another loose bundle, or else the selected toolchain
+    * core. The loader has already rejected a loose bundle that duplicates a
+    * core package, so at most one of these applies.
+    */
+  private def unscopedOwner[P](
+      mixed: LocalRuntime.CheckedMixed[P],
+      packageName: PackageName
+  ): Option[ScopeKey] =
+    if (packageName.isPredef) Some(PredefKey)
+    else if (mixed.localImplementations.contains(packageName)) Some(LooseMember(packageName))
+    else mixed.core.map(_.identity).filter { identity =>
+      mixed.decodedLibraries.get(identity).exists(_.publicPackageNames.contains(packageName))
+    }.map(LibraryKey(_))
+
   private def checkedOwner(
       owners: SortedMap[PackageName, ScopeKey],
       member: PackageName,
@@ -242,9 +257,10 @@ private[bosatsu] object MixedCompilationSource {
   ): Option[TypeEnv[Kind.Arg]] = {
     val key = if (mixed.memberContexts.contains(member))
       checkedOwner(checkedMemberResolution(mixed, member), member, packageName)
-    else if (packageName.isPredef) PredefKey
-    else if (mixed.localImplementations.contains(packageName)) LooseMember(packageName)
-    else return None
+    else unscopedOwner(mixed, packageName) match {
+      case Some(owner) => owner
+      case None => return None
+    }
 
     key match {
       case LooseMember(name) => mixed.localImplementations.get(name).map(_.types)
@@ -305,13 +321,10 @@ private[bosatsu] object MixedCompilationSource {
                 LooseMember(member)
               else if (memberResolutions.get(member).isDefined)
                 checkedOwner(memberResolutions(member), member, dependency)
-              else if (dependency.isPredef) PredefKey
-              else if (mixed.localImplementations.contains(dependency))
-                LooseMember(dependency)
               else
-                throw CliException.Basic(
+                unscopedOwner(mixed, dependency).getOrElse(throw CliException.Basic(
                   show"missing loose implementation for dependency $dependency used by $member"
-                )
+                ))
             case LibraryKey(identity) =>
               libraryProvider(mixed, identity, dependency)
             case PredefKey if dependency.isPredef => PredefKey

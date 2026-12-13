@@ -3,10 +3,10 @@
 Hermetic Bazel rules for Bosatsu. This module is being built in stages; see
 the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
 compiler toolchain (stage 1), package compilation with `bosatsu_packages`
-(stages 2a and 2b) and the C runtime (stage 3) are in place. `bosatsu_test`,
-`bosatsu_binary` and `bosatsu_import` come next. Graph-wide checks, such as
-one package supplied by two groups, happen when a test or binary composes its
-groups, not per group.
+(stages 2a and 2b), the C runtime (stage 3) and `bosatsu_test` (stage 4) are
+in place. `bosatsu_binary` and `bosatsu_import` come next. Graph-wide checks,
+such as one package supplied by two groups, happen when a test or binary
+composes its groups, not per group.
 
 ## Selecting the compiler
 
@@ -151,6 +151,45 @@ collection, which the runtime never enables. The libuv BUILD file is derived
 from the Bazel Central Registry's libuv 1.48.0 overlay (Apache License 2.0),
 updated for 1.52.1. All three live in [`private/c_runtime`](private/c_runtime).
 
+## Testing Bosatsu code
+
+```starlark
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages", "bosatsu_test")
+
+bosatsu_packages(name = "math", srcs = ["Math.bosatsu"])
+
+bosatsu_test(
+    name = "math_test",
+    data = ["golden.txt"],
+    packages = ":math",
+)
+```
+
+`bosatsu_test` runs the tests in one group, so assertions can live beside the
+private functions they check. In each package of the group, `tool emit-c
+--test-packages` selects the last test entry: the last `ProgTest` if there is
+one, otherwise the last `Test`. A plain `Test` after a `ProgTest` is an error.
+Packages without an entry are skipped, but a group with no entries at all
+fails to build. Tests in a dependency group run under that group's own
+`bosatsu_test`. The target C toolchain compiles the emitted runner and links
+it with `@bosatsu_toolchains//:runtime`, so the toolchain needs a release
+manifest. A test runs in its runfiles directory, where `data` files sit at
+their workspace paths.
+
+The test's emission action is where its groups meet. It reads the
+implementation of every group the test reaches, one file per group and no
+signatures, and fails if two groups supply the same package, naming both
+labels. A group build never checks the graph. When the reached groups use
+core, emission links core from the release manifest's verified library and
+binds its externals to the matched runtime. Editing a private assertion
+recompiles only its group and the test's C; editing `data` reruns only the
+test.
+
+`bosatsu_test` needs a compiler newer than 0.0.71: its emission reads a
+label map with `--implementation-labels` and links groups compiled against
+core's interface. Until the catalog has such a release, select an unreleased
+toolchain with its manifest, as the harness does.
+
 ## Verification
 
 Downloads go through Bazel's downloader with the expected SHA-256. Local files
@@ -181,7 +220,9 @@ Rules declare `@rules_bosatsu//:compiler_toolchain_type` and use
 [`private/actions.bzl`](private/actions.bzl). `run_bosatsu_tool` runs
 `java -jar bosatsu.jar tool bazel-worker @params` with the operation and its
 arguments in a multiline params file, so the action works both one-shot and
-as a persistent JSON worker.
+as a persistent JSON worker. [`private/native.bzl`](private/native.bzl) emits
+C for a composition root and links it with the runtime; `bosatsu_binary` will
+share it with `bosatsu_test`.
 
 ## Testing
 
@@ -194,4 +235,5 @@ The script builds throwaway workspaces with `bazel --ignore_all_rc_files`.
 It needs network access for its first build, its first core build and its
 first native build, which also downloads the zig toolchain, and runs every
 other build with `--repository_disable_download`. Its fixtures live in
-[`tests/`](tests).
+[`tests/`](tests). The `bosatsu_test` cases run the candidate jar under a
+local manifest that pins the catalog's core and runtime.

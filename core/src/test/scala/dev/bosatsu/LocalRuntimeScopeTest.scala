@@ -1491,6 +1491,67 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     rejects(load(manifest, files*), "toolchain core identity mismatch", "core_alpha 2.0.0")
   }
 
+  test("bundles without scope maps bind core imports to the selected toolchain core") {
+    val coreIdentity: LibraryIdentity = Name("core_alpha") -> Version(1, 0, 0)
+    val coreLib = compilePackage(
+      "package Core/Lib\nexport value, ext\nvalue = 41\nexternal def ext(x: Int) -> Int\n",
+      Nil
+    )
+    val coreBytes = Bytes.fromMessage(proto.Library(
+      name = coreIdentity._1.name,
+      descriptor = Some(proto.LibDescriptor(version = Some(coreIdentity._2.toProto))),
+      exportedIfaces = List(ProtoConverter.interfaceToProto(Package.interfaceOf(coreLib)).get),
+      internalPackages = List(ProtoConverter.packageToProto(coreLib).get)
+    )).copyToArray
+    val coreSha256 = Algo.hashBytes[Algo.Sha256](coreBytes).hex
+    val runtimeSha256 = "1" * 64
+    val toolchain = Json.JObject(jsonObject(minimalToolchain).items.map {
+      case ("core", _) => "core" -> Json.JObject(List(
+        "library_name" -> Json.JString(coreIdentity._1.name),
+        "version" -> Json.JString(coreIdentity._2.render),
+        "uri" -> Json.JString("unused"),
+        "sha256" -> Json.JString(coreSha256)
+      ))
+      case ("c_runtime", _) => "c_runtime" -> Json.JObject(List(
+        "uri" -> Json.JString("unused"), "sha256" -> Json.JString(runtimeSha256)
+      ))
+      case pair => pair
+    }).render
+    val use = PackageName.parts("Demo/Use")
+    val consumer = compilePackage(
+      "package Demo/Use\nfrom Core/Lib import value, ext\nexport use\nuse = ext(value)\n",
+      List(Package.interfaceOf(coreLib))
+    )
+    def runtime(packages: List[String], core: Boolean): String = {
+      val base = jsonObject(mixedRuntimeJson(packages, Nil, "deps.json"))
+      Json.JObject(base.items ::: (if (core) List("core_library" -> Json.JString("core.lib")) else Nil)).render
+    }
+    val files = List(
+      "deps.json" -> MemoryMain.FileContent.Str("{\"schema_version\":1,\"libraries\":[]}"),
+      "toolchain.json" -> MemoryMain.FileContent.Str(toolchain),
+      "core.lib" -> MemoryMain.FileContent.Bytes(Bytes.copyFromArray(coreBytes)),
+      "use.pkg" -> bundle(ProtoConverter.packageToProto(consumer).get),
+      "dup.pkg" -> bundle(ProtoConverter.packageToProto(coreLib).get)
+    )
+
+    val linked = checked(load(runtime(List("use.pkg"), core = true), files*))
+    val mixed = linked.mixed.get
+    assertEquals(mixed.core.map(_.identity), Some(coreIdentity))
+    assertEquals(mixed.core.map(_.runtimeSha256.hex), Some(runtimeSha256))
+    assertEquals(mixed.localImplementations.keySet, SortedSet(use))
+    assert(MixedCompilationSource.typeEnvForMember(mixed, use, PackageName.parts("Core/Lib")).nonEmpty)
+    Par.withEC {
+      import MixedCompilationSource.compilationSource
+      val namespace = CompilationSource.namespace(mixed)
+      assertEquals(namespace.depFor(MixedScopeKey.LooseMember(use), PackageName.parts("Core/Lib")),
+        MixedScopeKey.Library(coreIdentity))
+    }
+
+    rejects(load(runtime(List("use.pkg"), core = false), files*), "Demo/Use", "Core/Lib")
+    rejects(load(runtime(List("dup.pkg", "use.pkg"), core = true), files*),
+      "Core/Lib is supplied by both dup.pkg and the toolchain core core_alpha 1.0.0")
+  }
+
   test("mixed loader rejects a scope-map association for a bundle without scoped requirements") {
     val json = mixedRuntimeJson(
       List("plain.pkg"),

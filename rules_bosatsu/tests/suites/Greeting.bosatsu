@@ -1,0 +1,24 @@
+package Demo/Greeting
+
+from Bosatsu/Prog import ProgTest, await, ignore_err, map, pure
+from Bosatsu/IO/Core import Read, close, open_file, read_utf8, string_to_Path
+
+# Reads the test's data file from its runfiles; Bazel runs a test in its
+# workspace's runfiles directory.
+def read_greeting(path):
+  handle <- open_file(path, Read).await()
+  text <- read_utf8(handle, 1024).await()
+  close(handle).map(_ -> text)
+
+def greeting_test(text: Option[String]) -> Test:
+  match text:
+    case Some(t): Assertion(t matches "hello${_}", "suites/greeting.txt starts with hello")
+    case None: Assertion(False, "suites/greeting.txt is empty")
+
+def check_greeting(_):
+  match string_to_Path("suites/greeting.txt"):
+    case Some(path):
+      ignore_err(read_greeting(path).map(greeting_test), Assertion(False, "cannot read suites/greeting.txt"))
+    case None: pure(Assertion(False, "invalid path"))
+
+checks = ProgTest(check_greeting)

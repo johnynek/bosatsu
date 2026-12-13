@@ -1,0 +1,5 @@
+package Demo/Dup
+
+export value
+
+value = 2

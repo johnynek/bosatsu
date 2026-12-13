@@ -2566,4 +2566,195 @@ class EmitCCommandTest extends FileCommandFixtures {
       }
     }
   }
+
+  // A toolchain core assembled from compiled sources, as the release
+  // assembles core_alpha. Groups compile against its projected interface with
+  // no scope map, the way bosatsu_packages compiles against
+  // @bosatsu_toolchains//:core, and link to it through core_library.
+  private val coreUtil =
+    """package Core/Util
+      |export double
+      |def double(n: Int) -> Int: add(n, n)
+      |""".stripMargin
+  private val coreSuite =
+    """package Demo/CoreSuite
+      |from Bosatsu/Prog import ProgTest, pure
+      |from Core/Util import double
+      |def private_check(n): n matches 6
+      |checks = ProgTest(_ -> pure(Assertion(private_check(double(3)), "core suite")))
+      |""".stripMargin
+  private val coreMain =
+    """package Demo/CoreMain
+      |from Bosatsu/Prog import Main, pure
+      |from Core/Util import double
+      |main = Main(_ -> pure(double(21)))
+      |""".stripMargin
+
+  /** Writes core_alpha 1.0.0 to `library` and its projected interface to
+    * core.sig, and returns the library's SHA-256.
+    */
+  private def toolchainCore(
+      root: Path,
+      runner: FileCommandRunner,
+      progSource: String,
+      library: String
+  ): IO[String] =
+    for {
+      _ <- compile(runner, root, "core-src",
+        List("CoreProg.bosatsu" -> progSource, "CoreUtil.bosatsu" -> coreUtil), Nil)
+      bytes <- IO.blocking {
+        val packages = proto.Packages.parseFrom(Files.readAllBytes(root.resolve("core-src.pkg")))
+        val interfaces = proto.Interfaces.parseFrom(Files.readAllBytes(root.resolve("core-src.sig")))
+        val bytes = proto.Library(
+          name = "core_alpha",
+          descriptor = Some(proto.LibDescriptor(version = Some(proto.Version(major = 1L)))),
+          exportedIfaces = interfaces.interfaces,
+          internalPackages = packages.packages
+        ).toByteArray
+        Files.write(root.resolve(library), bytes)
+        bytes
+      }
+      sha256 = Algo.hashBytes[Algo.Sha256](bytes).hex
+      _ <- write(root, "dependencies.json", emptyDependencyContext)
+      inspected <- runner.run(root, List(
+        "inspect-library", "--input", library, "--expected-name", "core_alpha",
+        "--expected-version", "1.0.0", "--expected-hash", s"sha256:$sha256",
+        "--dependency-context", "dependencies.json",
+        "--sig-out", "core.sig", "--exposures-out", "core-index.json"
+      ))
+      _ = success(inspected)
+      runtimeDigest = Algo.hashBytes[Algo.Sha256]("runtime".getBytes(StandardCharsets.UTF_8)).hex
+      _ <- write(root, "toolchain.json", Json.JObject(List(
+        "schema_version" -> Json.JNumberStr("1"),
+        "compiler" -> Json.JObject(List(
+          "uri" -> Json.JString("unused"), "sha256" -> Json.JString(runtimeDigest)
+        )),
+        "core" -> Json.JObject(List(
+          "library_name" -> Json.JString("core_alpha"),
+          "version" -> Json.JString("1.0.0"),
+          "uri" -> Json.JString("unused"), "sha256" -> Json.JString(sha256)
+        )),
+        "c_runtime" -> Json.JObject(List(
+          "uri" -> Json.JString("unused"), "sha256" -> Json.JString(runtimeDigest)
+        ))
+      )).render)
+    } yield sha256
+
+  private def coreRuntime(packages: List[String], coreLibrary: Option[String]): String =
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("2"),
+      "kind" -> Json.JString("mixed"),
+      "packages" -> Json.JArray(packages.map(Json.JString(_)).toVector),
+      "scope_maps" -> Json.JArray(Vector.empty),
+      "dependency_context" -> Json.JString("dependencies.json"),
+      "toolchain_manifest" -> Json.JString("toolchain.json"),
+      "externals" -> Json.JArray(Vector.empty)
+    ) ::: coreLibrary.toList.map(path => "core_library" -> Json.JString(path))).render
+
+  test("groups compiled against the toolchain core interface link to its library and runtime") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- toolchainCore(root, runner, importedProgApi, "core.bosatsu_lib")
+        _ <- compile(runner, root, "suite", List("CoreSuite.bosatsu" -> coreSuite), List("core"))
+        _ <- compile(runner, root, "main", List("CoreMain.bosatsu" -> coreMain), List("core"))
+        _ <- write(root, "runtime.json",
+          coreRuntime(List("main.pkg", "suite.pkg"), Some("core.bosatsu_lib")))
+        tests <- emit(runner, root, "suite.pkg", "tests.c")
+        _ = success(tests)
+        program <- emitProgram(runner, root, "main.pkg", "Demo/CoreMain", "program.c")
+        _ = success(program)
+        testC <- read(root, "tests.c")
+        programC <- read(root, "program.c")
+        _ = List(testC, programC).foreach { c =>
+          // Core externals use the matched runtime's standard header and
+          // symbols; core values are never emitted as loose packages.
+          assert(c.contains("#include \"" + progHeader + "\""), c)
+          assert(c.contains("___bsts_g_Bosatsu_l_Prog_l_pure("), c)
+          assert(!c.contains("___bsts_g_Core_l_Util"), c)
+        }
+        _ = assert(testC.contains("core suite"), testC)
+        withoutCore <- IO.blocking(Files.delete(root.resolve("tests.c"))) *>
+          write(root, "runtime.json", coreRuntime(List("suite.pkg"), None)) *>
+          emit(runner, root, "suite.pkg", "tests.c")
+        _ = failure(withoutCore)
+        _ = assert(withoutCore.stderr.contains("Bosatsu/Prog"), withoutCore.stderr)
+        _ = assert(!Files.exists(root.resolve("tests.c")))
+      } yield ()
+    }
+  }
+
+  test("a loose bundle cannot supply a package the selected toolchain core exports") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- toolchainCore(root, runner, importedProgApi, "core.bosatsu_lib")
+        _ <- compile(runner, root, "suite", List("CoreSuite.bosatsu" -> coreSuite), List("core"))
+        _ <- compile(runner, root, "prog", List("Prog.bosatsu" -> importedProgApi), Nil)
+        _ <- write(root, "runtime.json",
+          coreRuntime(List("prog.pkg", "suite.pkg"), Some("core.bosatsu_lib")))
+        result <- emit(runner, root, "suite.pkg", "tests.c")
+        _ = failure(result)
+        _ = assert(result.stderr.contains(
+          "Bosatsu/Prog is supplied by both prog.pkg and the toolchain core core_alpha 1.0.0"
+        ), result.stderr)
+      } yield ()
+    }
+  }
+
+  test("a group compiled against another core interface is stale against the selected core") {
+    withRunner { (root, runner) =>
+      val widened = importedProgApi.replace("export Prog,", "export extra, Prog,") + "extra = 1\n"
+      for {
+        _ <- toolchainCore(root, runner, importedProgApi, "old-core.bosatsu_lib")
+        _ <- compile(runner, root, "suite", List("CoreSuite.bosatsu" -> coreSuite), List("core"))
+        // The selected core exports one more value from Bosatsu/Prog.
+        _ <- toolchainCore(root, runner, widened, "core.bosatsu_lib")
+        _ <- write(root, "runtime.json", coreRuntime(List("suite.pkg"), Some("core.bosatsu_lib")))
+        result <- emit(runner, root, "suite.pkg", "tests.c")
+        _ = failure(result)
+        _ = assert(result.stderr.contains("stale interface for Bosatsu/Prog in suite.pkg"), result.stderr)
+      } yield ()
+    }
+  }
+
+  test("implementation labels name both owners of a duplicate package and the searched bundle") {
+    withRunner { (root, runner) =>
+      val dup = "package Demo/Dup\nexport value\nvalue = 1\n"
+      def labels(entries: (String, String)*): String = Json.JObject(List(
+        "schema_version" -> Json.JNumberStr("1"),
+        "implementations" -> Json.JArray(entries.toVector.map { case (path, label) =>
+          Json.JObject(List("path" -> Json.JString(path), "label" -> Json.JString(label)))
+        })
+      )).render
+      def emitLabeled(selected: String) =
+        runner.run(root, List("emit-c", "--runtime-manifest", "runtime.json",
+          "--implementation-labels", "labels.json", "--test-packages", selected, "--out", "tests.c"))
+      for {
+        _ <- compile(runner, root, "one", List("One.bosatsu" -> dup), Nil)
+        _ <- compile(runner, root, "two", List("Two.bosatsu" -> dup), Nil)
+        _ <- compile(runner, root, "empty", List("NoTests.bosatsu" -> noTests), Nil)
+        _ <- manifest(root, List("one.pkg", "two.pkg"), Nil)
+        _ <- write(root, "labels.json", labels("one.pkg" -> "//dup:one", "two.pkg" -> "//dup:two"))
+        duplicate <- emitLabeled("one.pkg")
+        _ = failure(duplicate)
+        _ = assert(duplicate.stderr.contains(
+          "duplicate implementation of Demo/Dup in one.pkg (//dup:one) and two.pkg (//dup:two)"
+        ), duplicate.stderr)
+        _ <- write(root, "labels.json", labels("one.pkg" -> "//dup:one"))
+        missing <- emitLabeled("one.pkg")
+        _ = failure(missing)
+        _ = assert(missing.stderr.contains(
+          "invalid implementation label map labels.json: missing labels for: two.pkg"
+        ), missing.stderr)
+        _ <- manifest(root, List("empty.pkg"), Nil)
+        _ <- write(root, "labels.json", labels("empty.pkg" -> "//pkg:empty"))
+        empty <- emitLabeled("empty.pkg")
+        _ = failure(empty)
+        _ = assert(empty.stderr.contains("no tests found in empty.pkg (//pkg:empty)"), empty.stderr)
+        aliased <- runner.run(root, List("emit-c", "--runtime-manifest", "runtime.json",
+          "--implementation-labels", "labels.json", "--test-packages", "empty.pkg", "--out", "labels.json"))
+        _ = failure(aliased)
+        _ = assert(aliased.stderr.contains("output labels.json is also a runtime input"), aliased.stderr)
+      } yield ()
+    }
+  }
 }

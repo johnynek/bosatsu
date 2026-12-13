@@ -4,7 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.{Order, Show}
 import cats.data.NonEmptyList
 import cats.syntax.all._
-import dev.bosatsu.{Identifier, Kind, Package, PackageMap, PackageName, PackageSignatures, PlatformIO, ProtoConverter, Referant}
+import dev.bosatsu.{ExportedName, Identifier, Kind, Package, PackageMap, PackageName, PackageSignatures, PlatformIO, ProtoConverter, Referant}
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.library.{DecodedLibrary, LibraryIdentity, libraryIdentityOrdering}
@@ -44,8 +44,17 @@ private[bosatsu] object LocalRuntime {
       sourceOrigins: SortedMap[PackageName, HashValue[Algo.Sha256]],
       externals: SortedMap[PackageOwner, SortedSet[Identifier.Bindable]],
       nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
-      declaredInputs: SortedSet[P]
+      declaredInputs: SortedSet[P],
+      core: Option[CoreScope] = None
   )
+
+  /** The toolchain core selected by `core_library`. Bundles compiled without
+    * a scope map bind every import that no loose bundle supplies to this
+    * library, after their recorded interface digests match its exports. The
+    * toolchain manifest's C runtime implements its externals under their
+    * standard C names; `runtimeSha256` identifies that implementation.
+    */
+  final case class CoreScope(identity: LibraryIdentity, runtimeSha256: HashValue[Algo.Sha256])
 
   private final case class Bundle[P](
       path: P,
@@ -54,8 +63,18 @@ private[bosatsu] object LocalRuntime {
       scopedRequirements: Option[List[PackageSignatures.MemberRequirements]]
   )
 
-  def load[F[_], P](platform: PlatformIO[F, P], manifest: LocalRuntimeManifest[P]): F[LocalRuntime[P]] = {
-    import platform.{moduleIOMonad, showPath}
+  /** Renders a declared bundle with its build label, when one was supplied. */
+  def labeledShow[P](base: Show[P], labels: Map[P, String]): Show[P] =
+    if (labels.isEmpty) base
+    else Show.show(path => labels.get(path).fold(base.show(path))(label => s"${base.show(path)} ($label)"))
+
+  def load[F[_], P](
+      platform: PlatformIO[F, P],
+      manifest: LocalRuntimeManifest[P],
+      labels: Map[P, String] = Map.empty[P, String]
+  ): F[LocalRuntime[P]] = {
+    import platform.moduleIOMonad
+    given Show[P] = labeledShow(platform.showPath, labels)
     given Order[P] = Order.fromOrdering(using platform.pathOrdering)
     manifest.mixed match {
       case Some(mixed) => loadMixed(platform, manifest, mixed)
@@ -73,14 +92,13 @@ private[bosatsu] object LocalRuntime {
     }
   }
 
-  private def loadMixed[F[_], P: Order](
+  private def loadMixed[F[_], P: Order: Show](
       platform: PlatformIO[F, P],
       manifest: LocalRuntimeManifest[P],
       mixed: LocalRuntimeManifest.Mixed[P]
   ): F[LocalRuntime[P]] = {
     import platform.{moduleIOMonad, pathOrdering}
     import platform.canPromiseF
-    given cats.Show[P] = platform.showPath
     for {
       bundles <- manifest.packages.traverse { path =>
         platform.readPackageBundle(path)
@@ -97,6 +115,7 @@ private[bosatsu] object LocalRuntime {
       toolchain <- ToolchainManifest.read(platform, mixed.toolchainManifest)
       nativeProviders <- verifyNativeProviders(platform, mixed.nativeProviders)
       coreIdentity = mixed.coreLibrary.map(_ => toolchain.core.libraryName -> toolchain.core.version)
+      coreScope = coreIdentity.map(CoreScope(_, toolchain.cRuntime.sha256))
       verifiedContext = mixed.coreLibrary.fold(dependencyContext) { corePath =>
         dependencyContext.copy(libraries = dependencyContext.libraries :+
           LibraryInspection.DeclaredLibraryFile(
@@ -142,11 +161,12 @@ private[bosatsu] object LocalRuntime {
         localSignatures,
         sourceOrigins,
         nativeProviders,
+        coreScope,
         verifiedContext.libraries.map(_.path) ::: mixed.coreLibrary.toList :::
           mixed.runtimeArchive.toList ::: mixed.matchedSources.map(_.source),
         mixed.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
           List(mixed.dependencyContext, mixed.toolchainManifest),
-        platform.showPath.show(_)
+        Show[P].show(_)
       )).flatMap(moduleIOMonad.fromTry)
     } yield result
   }
@@ -285,6 +305,7 @@ private[bosatsu] object LocalRuntime {
       localSignatures: SortedMap[P, proto.Interfaces],
       origins: SortedMap[PackageName, HashValue[Algo.Sha256]],
       nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
+      core: Option[CoreScope],
       declaredLibraryPaths: List[P],
       otherDeclaredInputs: List[P],
       pathText: P => String
@@ -300,6 +321,29 @@ private[bosatsu] object LocalRuntime {
       val name = PackageName.parse(ProtoConverter.pname(wire)).get
       name -> wire
     }.toMap
+
+    // Bundles compiled without a scope map name no owners. Each import that no
+    // loose bundle supplies binds to the selected toolchain core, which must
+    // be the only provider of its exported packages in this program.
+    val coreInterfaces: SortedMap[PackageName, Package.Interface] = core.fold(
+      SortedMap.empty[PackageName, Package.Interface]
+    ) { scope =>
+      val library = imported.decodedLibraries.getOrElse(scope.identity,
+        throw CliException.Basic(
+          show"missing authenticated toolchain core ${scope.identity._1.name} ${scope.identity._2.render}"
+        ))
+      SortedMap.from(library.interfaces.iterator.map(iface => iface.name -> iface))
+    }
+    core.foreach { scope =>
+      bundles.foreach { bundle =>
+        bundle.members.toList.find(coreInterfaces.contains).foreach { name =>
+          throw CliException.Basic(
+            show"$name is supplied by both ${bundle.path} and the toolchain core " +
+              show"${scope.identity._1.name} ${scope.identity._2.render}"
+          )
+        }
+      }
+    }
 
     val checkedMaps = mutable.TreeMap.empty[P, PackageBindings.CheckedScopeMap[P]]
 
@@ -388,7 +432,8 @@ private[bosatsu] object LocalRuntime {
       bundle.scopedRequirements match {
         case None =>
           ProtoConverter.validateStandalonePackageBundles(List(bundle.wireBundle)).get
-          val interfaces = local.valuesIterator.map(Package.interfaceOf).toList
+          val interfaces = local.valuesIterator.map(Package.interfaceOf).toList ++
+            coreInterfaces.valuesIterator
           val decoded = ProtoConverter.packagesFromProto(Nil, bundle.wireBundle.packages, interfaces)
             .recover { case error =>
               throw CliException.Basic(show"invalid local implementation graph in $bundlePath: ${error.getMessage}")
@@ -493,11 +538,16 @@ private[bosatsu] object LocalRuntime {
     checkRequirements(
       NonEmptyList.fromList(bundles.map(bundle => bundle.path -> bundle.wireBundle)).get,
       members,
-      allPackages
+      allPackages,
+      coreInterfaces
     )
     val legacyImplementations = bundles.filter(_.scopedRequirements.isEmpty)
       .flatMap(bundle => bundle.members.toList.flatMap(local.get))
-    checkImports(allPackages, legacyImplementations)
+    checkImports(
+      exportTags(allPackages.toMap.iterator.map { case (name, pack) => name -> pack.exports } ++
+        coreInterfaces.iterator.map { case (name, iface) => name -> iface.exports }),
+      legacyImplementations
+    )
 
     manifest.externals.foreach { case (owner, symbols) =>
       val pack = (owner.scope match {
@@ -534,7 +584,8 @@ private[bosatsu] object LocalRuntime {
       origins,
       manifest.externals,
       nativeProviders,
-      declared
+      declared,
+      core
     )
     new LocalRuntime(
       allPackages,
@@ -640,10 +691,20 @@ private[bosatsu] object LocalRuntime {
   // Imported type definitions can already be rebound to the implementation by
   // the codec. Check their original export names and owners here.
   private def checkImports(packages: PackageMap.Compiled): Unit =
-    checkImports(packages, packages.toMap.valuesIterator.toList)
+    checkImports(
+      exportTags(packages.toMap.iterator.map { case (name, pack) => name -> pack.exports }),
+      packages.toMap.valuesIterator.toList
+    )
+
+  private type ExportTags = Map[PackageName, Map[Identifier, List[Referant[Kind.Arg]]]]
+
+  private def exportTags(
+      providers: Iterator[(PackageName, List[ExportedName[Referant[Kind.Arg]]])]
+  ): ExportTags =
+    providers.map { case (name, exports) => name -> exports.groupMap(_.name)(_.tag) }.toMap
 
   private def checkImports(
-      packages: PackageMap.Compiled,
+      exports: ExportTags,
       implementations: Iterable[Package.Compiled]
   ): Unit = {
     def matches(a: Referant[Kind.Arg], b: Referant[Kind.Arg]): Boolean =
@@ -656,7 +717,6 @@ private[bosatsu] object LocalRuntime {
         case _ => false
       }
 
-    val exports = packages.toMap.map { case (pn, pack) => pn -> pack.exports.groupMap(_.name)(_.tag) }
     implementations.foreach { pack =>
       pack.imports.foreach { imp =>
         val provider = imp.pack.name
@@ -672,10 +732,15 @@ private[bosatsu] object LocalRuntime {
     }
   }
 
+  /** `core` holds the exported interfaces of the selected toolchain core, if
+    * any. No loose bundle supplies those packages, so a requirement on one is
+    * checked against the core's own interface.
+    */
   private def checkRequirements[P: Show](
       bundles: NonEmptyList[(P, proto.Packages)],
       members: SortedMap[P, NonEmptyList[PackageName]],
-      packages: PackageMap.Compiled
+      packages: PackageMap.Compiled,
+      core: SortedMap[PackageName, Package.Interface] = SortedMap.empty[PackageName, Package.Interface]
   ): Unit = {
     // Cache only inside this graph load. Several callers can share a wide
     // provider and the next worker request can replace the bytes at its path.
@@ -708,7 +773,7 @@ private[bosatsu] object LocalRuntime {
                 local,
                 imports.map(_.pack.name).toList,
                 records,
-                packages,
+                pn => packages.toMap.get(pn).map(Package.interfaceOf).orElse(core.get(pn)),
                 verified
               )
             case PackageSignatures.ParsedBuildRequirements.Scoped(_) =>
@@ -727,7 +792,7 @@ private[bosatsu] object LocalRuntime {
       local: Set[PackageName],
       imports: List[PackageName],
       requirements: List[PackageSignatures.InterfaceDigest],
-      packages: PackageMap.Compiled,
+      interfaceOf: PackageName => Option[Package.Interface],
       verified: mutable.Map[PackageName, (String, List[PackageName])]
   ): Unit = {
     val recorded = mutable.Set.empty[PackageName]
@@ -738,9 +803,8 @@ private[bosatsu] object LocalRuntime {
       if (pn.isPredef || local(pn) || !recorded.add(pn))
         throw CliException.Basic(show"unexpected or repeated interface requirement $pn in $file")
       val (digest, exposed) = verified.getOrElseUpdate(pn, {
-        val pack = packages.toMap.getOrElse(pn,
+        val iface = interfaceOf(pn).getOrElse(
           throw CliException.Basic(show"missing implementation of $pn required by $file"))
-        val iface = Package.interfaceOf(pack)
         (PackageSignatures.interfaceDigest(iface).get.blake3, iface.exposedDepPackages)
       })
       if (digest != req.blake3)

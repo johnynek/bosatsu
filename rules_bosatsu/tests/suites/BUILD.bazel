@@ -1,0 +1,139 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages", "bosatsu_test")
+
+# A plain Test that calls a private helper.
+bosatsu_packages(
+    name = "math",
+    srcs = ["Math.bosatsu"],
+)
+
+bosatsu_test(
+    name = "math_test",
+    size = "small",
+    packages = ":math",
+)
+
+# Imports Demo/Math and has no tests of its own.
+bosatsu_packages(
+    name = "use",
+    srcs = ["Use.bosatsu"],
+    deps = [":math"],
+)
+
+# Fails to build: :use has no test entries, and those of :math do not count.
+bosatsu_test(
+    name = "use_test",
+    packages = ":use",
+    tags = ["manual"],
+)
+
+# Two ProgTests on the toolchain core: private Prog helpers, and a data file
+# read from the runfiles through Bosatsu/IO/Core.
+bosatsu_packages(
+    name = "prog",
+    srcs = [
+        "Counter.bosatsu",
+        "Greeting.bosatsu",
+    ],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_test(
+    name = "prog_test",
+    size = "small",
+    data = ["greeting.txt"],
+    packages = ":prog",
+)
+
+# Builds, but the test fails: its assertion is false.
+bosatsu_packages(
+    name = "failing",
+    srcs = ["Failing.bosatsu"],
+)
+
+bosatsu_test(
+    name = "failing_test",
+    size = "small",
+    packages = ":failing",
+    tags = ["manual"],
+)
+
+# Fails to build: a plain Test follows a ProgTest.
+bosatsu_packages(
+    name = "ordering",
+    srcs = ["Ordering.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_test(
+    name = "ordering_test",
+    packages = ":ordering",
+    tags = ["manual"],
+)
+
+# Two groups supply Demo/Dup to each test root below: the same file in
+# :dup_a and :dup_b, and two files declaring the package in :dup_a and
+# :dup_other. No group compile sees both: Demo/Left and Demo/Right export
+# Ints, so the roots read only their signatures. Only C emission, which reads
+# every implementation, finds the conflict.
+bosatsu_packages(
+    name = "dup_a",
+    srcs = ["Dup.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "dup_b",
+    srcs = ["Dup.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "dup_other",
+    srcs = ["DupOther.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "left",
+    srcs = ["Left.bosatsu"],
+    deps = [":dup_a"],
+)
+
+bosatsu_packages(
+    name = "right_same_file",
+    srcs = ["Right.bosatsu"],
+    deps = [":dup_b"],
+)
+
+bosatsu_packages(
+    name = "right_same_package",
+    srcs = ["Right.bosatsu"],
+    deps = [":dup_other"],
+)
+
+bosatsu_packages(
+    name = "same_file",
+    srcs = ["Both.bosatsu"],
+    deps = [
+        ":left",
+        ":right_same_file",
+    ],
+)
+
+bosatsu_packages(
+    name = "same_package",
+    srcs = ["Both.bosatsu"],
+    deps = [
+        ":left",
+        ":right_same_package",
+    ],
+)
+
+bosatsu_test(
+    name = "same_file_test",
+    packages = ":same_file",
+    tags = ["manual"],
+)
+
+bosatsu_test(
+    name = "same_package_test",
+    packages = ":same_package",
+    tags = ["manual"],
+)

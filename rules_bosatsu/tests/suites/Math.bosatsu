@@ -1,0 +1,10 @@
+package Demo/Math
+
+export answer
+
+answer = 42
+
+def twice(n: Int) -> Int:
+  add(n, n)
+
+checks = Assertion(eq_Int(twice(3), 6), "twice a private value")

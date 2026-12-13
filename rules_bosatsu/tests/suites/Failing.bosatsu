@@ -1,0 +1,6 @@
+package Demo/Failing
+
+def private_answer(n: Int) -> Int:
+  add(n, 1)
+
+checks = Assertion(eq_Int(private_answer(41), 43), "private_answer(41) is 43")

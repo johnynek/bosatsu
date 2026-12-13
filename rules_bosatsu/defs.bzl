@@ -6,7 +6,9 @@ load(
     _BosatsuLibraryInfo = "BosatsuLibraryInfo",
     _BosatsuPackagesInfo = "BosatsuPackagesInfo",
 )
+load("//private:test.bzl", _bosatsu_test = "bosatsu_test")
 
 bosatsu_packages = _bosatsu_packages
+bosatsu_test = _bosatsu_test
 BosatsuLibraryInfo = _BosatsuLibraryInfo
 BosatsuPackagesInfo = _BosatsuPackagesInfo
