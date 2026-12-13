@@ -305,14 +305,15 @@ class InferSubtypeProofTest extends munit.FunSuite {
         assertEquals(witnesses.toList, List(Type.StrType: Type))
       case proof => fail(s"expected a witness for a alone, got $proof")
     }
-    // An unused binder of a later block is left where it is: it is opened
-    // as a rigid name when the proof gets to it, which needs no witness.
+    // Dropping the unused forall lets the two existential blocks pack together.
     check(
       "List[forall t1. (String, (Int, t1)) -> Int]",
       "exists a. forall u: -* -> 👻* -> *. exists b. List[forall t1. (a, (b, t1)) -> Int]"
     ) match {
-      case ExistsRight(witnesses, _) => assertEquals(witnesses.toList, List(Type.StrType: Type))
-      case proof                     => fail(s"expected a witness for a first, got $proof")
+      case Trans(middle, ExistsRight(witnesses, _), Same) =>
+        assertEquals(middle, parse("exists a, b. List[forall t1. (a, (b, t1)) -> Int]"))
+        assertEquals(witnesses.toList, List(Type.StrType: Type, Type.IntType: Type))
+      case proof => fail(s"expected both witnesses in one pack, got $proof")
     }
     // both sides at once
     check(

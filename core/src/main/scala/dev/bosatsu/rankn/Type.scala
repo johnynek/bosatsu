@@ -2293,6 +2293,34 @@ object Type {
     quantifyPrefix(usedBlocks(blocks, free), body)
   }
 
+  /** Check for unused binders when the type's normal form is already needed.
+    * Normalization can only shorten the prefix by dropping binders, and can
+    * only merge blocks after a drop. Comparing the prefixes avoids walking
+    * the bodies again for types with every binder used.
+    */
+  private[rankn] def hasUnusedPrefixBinders(t: Type): Boolean = {
+    @annotation.tailrec
+    def shortened(written: Type, normalized: Type): Boolean =
+      written match {
+        case ForAll(ws, in) =>
+          normalized match {
+            case ForAll(ns, body) => ws.length != ns.length || shortened(in, body)
+            case _                => true
+          }
+        case Exists(ws, in) =>
+          normalized match {
+            case Exists(ns, body) => ws.length != ns.length || shortened(in, body)
+            case _                => true
+          }
+        case _: (Leaf | TyApply) => false
+      }
+
+    t match {
+      case _: (ForAll | Exists) => shortened(t, t.normalize)
+      case _                     => false
+    }
+  }
+
   /** t without the binders of its prefix that its body does not use, which
     * is the same type, or None when every binder is used. Unlike normalize,
     * this renames nothing. An unused binder can split a block in two:
