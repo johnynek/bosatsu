@@ -186,7 +186,7 @@ bosatsu_toolchain_core(
 """
 
 def _core_repository_impl(rctx):
-    core = manifest_core(rctx.read(rctx.attr.manifest), str(rctx.attr.manifest))
+    core = manifest_core(rctx.read(rctx.attr.manifest), rctx.attr.manifest_source)
     if not (rctx.attr.local_label or rctx.attr.local_path or rctx.attr.urls):
         fail(("bosatsu.toolchain: the release manifest selects core {} {}, but neither core_library " +
               "nor core_library_path supplies it; a local manifest's URIs are descriptive and are never fetched").format(
@@ -207,6 +207,10 @@ bosatsu_core_repository = repository_rule(
     attrs = dict(
         _COMMON_ATTRS,
         manifest = attr.label(mandatory = True, doc = "The verified release manifest."),
+        manifest_source = attr.string(
+            mandatory = True,
+            doc = "Where the manifest came from, as the tag named it, for diagnostics.",
+        ),
     ),
 )
 

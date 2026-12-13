@@ -142,6 +142,9 @@ def _bosatsu_impl(mctx):
             local_label = core_label,
             local_path = core_path,
             manifest = "@bosatsu_toolchain_manifest//:" + MANIFEST_FILE,
+            # Report a malformed core entry against the file the tag named,
+            # not this extension's copy of it.
+            manifest_source = manifest_path or (str(manifest_label) if manifest_label else release["manifest_urls"][0]),
             urls = [] if local_core or release == None else release["core_urls"],
         )
     bosatsu_toolchains_hub(name = "bosatsu_toolchains", has_manifest = has_manifest)

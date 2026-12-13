@@ -94,10 +94,12 @@ pinned for the host. Local files never pass through the downloader or the
 repository cache, so a missing or replaced file fails resolution and names the
 file, the expected digest and the actual digest.
 
-With a release manifest, Starlark reads only its schema version and the
-compiler pin. Once the jar matches that pin, the repository rule runs the jar's
-own `tool verify-toolchain` on the manifest, so the whole manifest is checked
-by the compiler's reader at fetch time. This costs one JVM start per fetch.
+With a release manifest, Starlark reads only its schema version, the compiler
+pin and, when a group uses core, the core library's name, version and pin.
+Once the jar matches its pin, the repository rule runs the jar's own
+`tool verify-toolchain` on the manifest, so the whole manifest is checked by
+the compiler's reader at fetch time. This costs one JVM start per fetch. Every
+core action runs that compiler, so none can run before the check passes.
 
 The compiler runs on a pinned JDK 17 for the execution platform (Linux or
 macOS, x86_64 or aarch64), not on the JDK chosen by

@@ -82,7 +82,8 @@ bosatsu_packages = rule(
 Source headers name the packages; Bosatsu/Predef is implicit. `deps` must
 supply exactly the interfaces the group needs: the providers of every package
 its sources import, plus every package those providers expose, transitively.
-A missing provider or an unused one fails the build and names its label.
+A missing provider fails the build with its import route; an unused one
+fails with its file and label.
 Dependent groups compile against the signature alone.
 """,
     attrs = {
