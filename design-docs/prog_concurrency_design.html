@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-1cd559e8*
+0.0.0+1-4f2c4a9e*
 </div>
 </div>
 <div class="nav-toc">
@@ -80,7 +80,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-1cd559e8*
+0.0.0+1-4f2c4a9e*
 </div>
 </div>
 <div class="nav-toc">
@@ -266,7 +266,7 @@ wait_timeout(p: Process, d: Duration) -&gt; Prog[IOError, Option[Int]]
 <p>To keep all backends aligned, this design commits to the following shared semantics:</p>
 <ol>
   <li><code>spawn</code> uses argv semantics, not shell semantics. <code>cmd</code> is the program to execute and <code>args</code> are literal argument strings.</li>
-  <li><code>spawn</code> inherits the current working directory and environment of the host runtime unless a future Bosatsu API adds explicit <code>cwd</code> or <code>env</code> fields.</li>
+  <li><code>spawn</code> and <code>with_process</code> inherit the host working directory and environment. <code>spawn_command</code>, <code>with_command</code> and <code>run_capture</code> take child-specific settings in a <code>Command</code>.</li>
   <li><code>spawn</code> raises <code>IOError</code> only if process creation or requested stdio setup fails. A child process exiting non-zero is observed only through <code>wait</code>.</li>
   <li><code>SpawnResult.stdin</code>, <code>SpawnResult.stdout</code>, and <code>SpawnResult.stderr</code> are <code>Some(handle)</code> exactly when the corresponding <code>Stdio</code> entry was <code>Pipe</code>. For <code>Inherit</code>, <code>Null</code>, and <code>UseHandle</code>, the returned field is <code>None</code>.</li>
   <li><code>UseHandle(handle)</code> validates direction at runtime: <code>stdin</code> requires a readable handle; <code>stdout</code> and <code>stderr</code> require writable handles. Closed or invalid handles raise <code>IOError</code>.</li>
@@ -1753,7 +1753,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-1cd559e8-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-4f2c4a9e-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

@@ -11,30 +11,90 @@ public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html), [`Bosatsu/IO/Error`](Erro
 
 ## Index
 
-- Types: [`Duration`](#type-duration), [`FileKind`](#type-filekind), [`FileStat`](#type-filestat),
+- Types: [`CaptureLimits`](#type-capturelimits), [`Command`](#type-command),
+[`CommandScopeError`](#type-commandscopeerror), [`Completed`](#type-completed),
+[`Duration`](#type-duration), [`Environment`](#type-environment),
+[`FailureReason`](#type-failurereason), [`FileKind`](#type-filekind), [`FileStat`](#type-filestat),
 [`Handle`](#type-handle), [`Instant`](#type-instant), [`OpenMode`](#type-openmode),
-[`Path`](#type-path), [`PosixMode`](#type-posixmode), [`Process`](#type-process),
-[`SpawnResult`](#type-spawnresult), [`Stdio`](#type-stdio), [`StdioConfig`](#type-stdioconfig),
-[`StopResult`](#type-stopresult), [`TempFile`](#type-tempfile)
+[`Partial`](#type-partial), [`Path`](#type-path), [`PosixMode`](#type-posixmode),
+[`Process`](#type-process), [`RunError`](#type-runerror), [`SpawnResult`](#type-spawnresult),
+[`Stdio`](#type-stdio), [`StdioConfig`](#type-stdioconfig), [`StopResult`](#type-stopresult),
+[`TempFile`](#type-tempfile), [`WorkingDirectory`](#type-workingdirectory)
 - Values: [`close`](#value-close), [`copy_bytes`](#value-copy-bytes),
 [`create_temp_dir`](#value-create-temp-dir), [`create_temp_file`](#value-create-temp-file),
 [`duration_from_nanos`](#value-duration-from-nanos),
-[`duration_to_nanos`](#value-duration-to-nanos), [`flush`](#value-flush),
-[`get_env`](#value-get-env), [`kill`](#value-kill), [`list_dir`](#value-list-dir),
-[`mkdir`](#value-mkdir), [`mkdir_with_mode`](#value-mkdir-with-mode), [`now_mono`](#value-now-mono),
-[`now_wall`](#value-now-wall), [`open_file`](#value-open-file),
+[`duration_to_nanos`](#value-duration-to-nanos), [`env_names`](#value-env-names),
+[`flush`](#value-flush), [`get_env`](#value-get-env), [`kill`](#value-kill),
+[`list_dir`](#value-list-dir), [`mkdir`](#value-mkdir), [`mkdir_with_mode`](#value-mkdir-with-mode),
+[`now_mono`](#value-now-mono), [`now_wall`](#value-now-wall), [`open_file`](#value-open-file),
 [`path_file_name`](#value-path-file-name), [`path_join`](#value-path-join),
 [`path_parent`](#value-path-parent), [`path_sep`](#value-path-sep),
 [`path_to_String`](#value-path-to-string), [`poll`](#value-poll), [`posix_mode`](#value-posix-mode),
 [`posix_mode_to_Int`](#value-posix-mode-to-int), [`read_all_bytes`](#value-read-all-bytes),
 [`read_bytes`](#value-read-bytes), [`read_utf8`](#value-read-utf8), [`remove`](#value-remove),
-[`rename`](#value-rename), [`sleep`](#value-sleep), [`spawn`](#value-spawn), [`stat`](#value-stat),
+[`rename`](#value-rename), [`run_capture`](#value-run-capture), [`sleep`](#value-sleep),
+[`spawn`](#value-spawn), [`spawn_command`](#value-spawn-command), [`stat`](#value-stat),
 [`stderr`](#value-stderr), [`stdin`](#value-stdin), [`stdout`](#value-stdout),
 [`string_to_Path`](#value-string-to-path), [`terminate`](#value-terminate), [`wait`](#value-wait),
-[`wait_timeout`](#value-wait-timeout), [`with_process`](#value-with-process),
-[`write_bytes`](#value-write-bytes), [`write_utf8`](#value-write-utf8)
+[`wait_timeout`](#value-wait-timeout), [`with_command`](#value-with-command),
+[`with_process`](#value-with-process), [`write_bytes`](#value-write-bytes),
+[`write_utf8`](#value-write-utf8)
 
 ## Types
+
+<a id="type-capturelimits"></a>
+
+### `CaptureLimits`
+
+```bosatsu
+type CaptureLimits
+```
+
+#### Constructors
+
+- CaptureLimits(
+      timeout: Option[Duration],
+      idle_timeout: Option[Duration],
+      stop_grace: Duration,
+      max_output_bytes: Int
+  )
+
+<a id="type-command"></a>
+
+### `Command`
+
+```bosatsu
+type Command
+```
+
+#### Constructors
+
+- `Command(program: String, args: List[String], cwd: WorkingDirectory, env: Environment)`
+
+<a id="type-commandscopeerror"></a>
+
+### `CommandScopeError`
+
+```bosatsu
+type CommandScopeError
+```
+
+#### Constructors
+
+- `CleanupFailed(error: Bosatsu/IO/Error::IOError)`
+- `LaunchFailed(error: Bosatsu/IO/Error::IOError)`
+
+<a id="type-completed"></a>
+
+### `Completed`
+
+```bosatsu
+type Completed
+```
+
+#### Constructors
+
+- `Completed(exit_code: Int, stdout: Bosatsu/IO/Bytes::Bytes, stderr: Bosatsu/IO/Bytes::Bytes)`
 
 <a id="type-duration"></a>
 
@@ -43,6 +103,35 @@ public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html), [`Bosatsu/IO/Error`](Erro
 ```bosatsu
 type Duration
 ```
+
+<a id="type-environment"></a>
+
+### `Environment`
+
+```bosatsu
+type Environment
+```
+
+#### Constructors
+
+- `EditEnv(changes: Dict[String, Option[String]])`
+- `InheritEnv`
+- `ReplaceEnv(values: Dict[String, String])`
+
+<a id="type-failurereason"></a>
+
+### `FailureReason`
+
+```bosatsu
+type FailureReason
+```
+
+#### Constructors
+
+- `CommunicationFailed(error: Bosatsu/IO/Error::IOError)`
+- `DeadlineExpired`
+- `IdleExpired`
+- `OutputLimitExceeded`
 
 <a id="type-filekind"></a>
 
@@ -104,6 +193,18 @@ type OpenMode
 - `Read`
 - `WriteTruncate`
 
+<a id="type-partial"></a>
+
+### `Partial`
+
+```bosatsu
+type Partial
+```
+
+#### Constructors
+
+- `Partial(exit_code: Option[Int], stdout: Bosatsu/IO/Bytes::Bytes, stderr: Bosatsu/IO/Bytes::Bytes)`
+
 <a id="type-path"></a>
 
 ### `Path`
@@ -129,6 +230,19 @@ type PosixMode
 ```bosatsu
 type Process
 ```
+
+<a id="type-runerror"></a>
+
+### `RunError`
+
+```bosatsu
+type RunError
+```
+
+#### Constructors
+
+- `RunFailed(reason: FailureReason, captured: Partial)`
+- `StartFailed(error: Bosatsu/IO/Error::IOError)`
 
 <a id="type-spawnresult"></a>
 
@@ -194,6 +308,21 @@ type TempFile
 
 - `TempFile(path: Path, handle: Handle)`
 
+<a id="type-workingdirectory"></a>
+
+### `WorkingDirectory`
+
+A failed string_to_Path must never select the caller's working directory.
+
+```bosatsu
+type WorkingDirectory
+```
+
+#### Constructors
+
+- `InDirectory(path: Path)`
+- `InheritCwd`
+
 ## Values
 
 <a id="value-close"></a>
@@ -254,6 +383,16 @@ references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
 def duration_to_nanos(d: Duration) -> Int
+```
+
+<a id="value-env-names"></a>
+
+### `env_names`
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list), [`String`](../Predef.html#type-string)
+
+```bosatsu
+env_names: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[String]]
 ```
 
 <a id="value-flush"></a>
@@ -476,6 +615,19 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Pr
 def rename(from: Path, to: Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ```
 
+<a id="value-run-capture"></a>
+
+### `run_capture`
+
+None sends EOF. The byte limit is shared by stdout and stderr. A nonzero
+exit is a Completed result, provided both streams were captured completely.
+
+references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CaptureLimits`](#type-capturelimits), [`Command`](#type-command), [`Completed`](#type-completed), [`Option`](../Predef.html#type-option), [`RunError`](#type-runerror)
+
+```bosatsu
+def run_capture(cmd: Command, input: Option[Bosatsu/IO/Bytes::Bytes], limits: CaptureLimits) -> Bosatsu/Prog::Prog[RunError, Completed]
+```
+
 <a id="value-sleep"></a>
 
 ### `sleep`
@@ -494,6 +646,16 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Pr
 
 ```bosatsu
 def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, SpawnResult]
+```
+
+<a id="value-spawn-command"></a>
+
+### `spawn_command`
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Command`](#type-command), [`SpawnResult`](#type-spawnresult), [`StdioConfig`](#type-stdioconfig)
+
+```bosatsu
+def spawn_command(cmd: Command, stdio: StdioConfig) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, SpawnResult]
 ```
 
 <a id="value-stat"></a>
@@ -574,6 +736,25 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Pr
 
 ```bosatsu
 def wait_timeout(p: Process, d: Duration) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[Int]]
+```
+
+<a id="value-with-command"></a>
+
+### `with_command`
+
+Clean up all returned pipes and the direct child on both success and
+failure. Handles borrowed through UseHandle remain caller-owned.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Command`](#type-command), [`CommandScopeError`](#type-commandscopeerror), [`Duration`](#type-duration), [`SpawnResult`](#type-spawnresult), [`StdioConfig`](#type-stdioconfig)
+
+```bosatsu
+def with_command[a, b](
+    cmd: Command,
+    stdio: StdioConfig,
+    grace: Duration,
+    on_error: CommandScopeError -> Bosatsu/Prog::Prog[a, b],
+    use: SpawnResult -> Bosatsu/Prog::Prog[a, b]
+) -> Bosatsu/Prog::Prog[a, b]
 ```
 
 <a id="value-with-process"></a>
