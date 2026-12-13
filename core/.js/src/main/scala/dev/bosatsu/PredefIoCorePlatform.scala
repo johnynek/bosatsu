@@ -95,7 +95,7 @@ private[bosatsu] object PredefIoCorePlatform {
     PredefImpl.runtimeAppendStderr(text)
 
   private def ioerror_known(tag: Int, context: String): Value =
-    SumValue(tag, ProductValue.single(Str(context)))
+    SumValue(tag, ProductValue.single(Str(PredefImpl.hostText(context))))
 
   private def ioerror_invalid_argument(context: String): Value =
     ioerror_known(IOErrorTagInvalidArgument, context)
@@ -110,7 +110,7 @@ private[bosatsu] object PredefIoCorePlatform {
   ): Value =
     SumValue(
       IOErrorTagOther,
-      ProductValue.fromList(Str(context) :: VInt(code) :: Str(message) :: Nil)
+      ProductValue.fromList(Str(PredefImpl.hostText(context)) :: VInt(code) :: Str(PredefImpl.hostText(message)) :: Nil)
     )
 
   private def jsField(value: Any, field: String): Option[Any] = {
@@ -225,26 +225,40 @@ private[bosatsu] object PredefIoCorePlatform {
       ioerror_known(IOErrorTagUnsupported, browserUnsupportedContext(op))
     )
 
-  private def asPathString(path: Value): Either[Value, String] =
+  // Never pass the diagnostic rendering to fs. path.join accepts strings
+  // only and also normalizes "..", which may cross a symlink.
+  private final class PathBuffer(val raw: js.Dynamic) {
+    override def toString: String = raw.toString
+    def length: Int = raw.length.asInstanceOf[Int]
+    def bytes: Bytes = bytesFromBuffer(raw, length).data
+
+    def child(name: js.Dynamic): PathBuffer = {
+      val sep = if (raw.lastIndexOf(47).asInstanceOf[Int] == length - 1) ""
+                else "/"
+      new PathBuffer(nodeBuffer.concat(js.Array(raw, nodeBuffer.from(sep), name)))
+    }
+  }
+
+  private def defaultTempDir: PathBuffer = {
+    val dir = nodeOs.tmpdir().asInstanceOf[String]
+    val normalized = if (isNodeWindows) dir.replace('\\', '/') else dir
+    new PathBuffer(nodeBuffer.from(normalized))
+  }
+
+  private def asPathBuffer(path: Value): Either[Value, PathBuffer] =
     path match {
-      case Str(s) =>
-        Right(s)
-      case p: ProductValue if p.values.length == 1 =>
-        p.get(0) match {
-          case Str(s) => Right(s)
-          case _      => Left(ioerror_invalid_argument("invalid Path value"))
-        }
-      case _ =>
-        Left(ioerror_invalid_argument("invalid Path value"))
+      case ExternalValue(b: PredefImpl.BytesValue) if b.len > 0 =>
+        Right(new PathBuffer(bufferFromBytes(b)))
+      case _ => Left(ioerror_invalid_argument("invalid Path value"))
     }
 
-  private def asOptionPathString(
+  private def asOptionPathBuffer(
       value: Value,
       context: String
-  ): Either[Value, Option[String]] =
+  ): Either[Value, Option[PathBuffer]] =
     value match {
       case VOption(None)             => Right(None)
-      case VOption(Some(pathValue))  => asPathString(pathValue).map(Some(_)).left.map(_ => ioerror_invalid_argument(context))
+      case VOption(Some(pathValue))  => asPathBuffer(pathValue).map(Some(_)).left.map(_ => ioerror_invalid_argument(context))
       case _                         => Left(ioerror_invalid_argument(context))
     }
 
@@ -322,14 +336,8 @@ private[bosatsu] object PredefIoCorePlatform {
         Left(ioerror_invalid_argument("invalid Duration value"))
     }
 
-  private def normalizePathString(raw: String): String =
-    raw.replace('\\', '/')
-
   private def isNodeWindows: Boolean =
     isNodeRuntime && (nodeProcess.platform.asInstanceOf[String] == "win32")
-
-  private def pathValueFromString(raw: String): Value =
-    Str(normalizePathString(raw))
 
   private def bytesValue(bytes: PredefImpl.BytesValue): Value =
     if (bytes.len == 0) PredefImpl.emptyBytes
@@ -377,13 +385,13 @@ private[bosatsu] object PredefIoCorePlatform {
       case VOption(None) =>
         "<default-temp-dir>"
       case VOption(Some(pathValue)) =>
-        asPathString(pathValue).toOption.getOrElse("<invalid Path>")
+        asPathBuffer(pathValue).toOption.map(_.toString).getOrElse("<invalid Path>")
       case _ =>
         "<invalid Path option>"
     }
 
-  private def resolvedTempDirPreview(dirOpt: Option[String]): String =
-    dirOpt.getOrElse(nodeOs.tmpdir().asInstanceOf[String])
+  private def resolvedTempDirPreview(dirOpt: Option[PathBuffer]): String =
+    dirOpt.getOrElse(defaultTempDir).toString
 
   private def normalizeTempPrefix(prefix: String): String = {
     val base = if (prefix.isEmpty) "tmp" else prefix
@@ -789,14 +797,14 @@ private[bosatsu] object PredefIoCorePlatform {
       s"open_file(path=<invalid Path>, mode=${openModePreview(mode)}): invalid path"
 
     for {
-      pathStr <- asPathString(path).left.map(_ => ioerror_invalid_argument(invalidPathContext))
+      pathBuffer <- asPathBuffer(path).left.map(_ => ioerror_invalid_argument(invalidPathContext))
       modeTag <- asOpenModeTag(
         mode,
-        s"open_file(path=$pathStr, mode=<invalid OpenMode>): invalid OpenMode value"
+        s"open_file(path=$pathBuffer, mode=<invalid OpenMode>): invalid OpenMode value"
       )
       out <- {
         val openContext =
-          s"open_file(path=$pathStr, mode=${openModeName(modeTag)})"
+          s"open_file(path=$pathBuffer, mode=${openModeName(modeTag)})"
         val flags =
           modeTag match {
             case 0 => "r"
@@ -809,7 +817,7 @@ private[bosatsu] object PredefIoCorePlatform {
           Left(ioerror_invalid_argument(s"$openContext: invalid OpenMode value"))
         else {
           try {
-            val fd = nodeFs.openSync(pathStr, flags).asInstanceOf[Int]
+            val fd = nodeFs.openSync(pathBuffer.raw, flags).asInstanceOf[Int]
             val handle =
               if (modeTag == 0) NodeFileHandle(fd, readable = true, writable = false)
               else NodeFileHandle(fd, readable = false, writable = true)
@@ -829,22 +837,22 @@ private[bosatsu] object PredefIoCorePlatform {
   }
 
   private def createTempFileNode(
-      dirOpt: Option[String],
+      dirOpt: Option[PathBuffer],
       rawPrefix: String,
       rawSuffix: String,
       callContext: String
   ): Either[Value, Value] = {
-    val baseDir = dirOpt.getOrElse(nodeOs.tmpdir().asInstanceOf[String])
+    val baseDir = dirOpt.getOrElse(defaultTempDir)
     val prefix = normalizeTempPrefix(rawPrefix)
     var attempts = 0
 
     while (attempts < 128) {
       val candidateName = s"${prefix}${randomTempChunk()}$rawSuffix"
       val candidatePath =
-        nodePath.join(baseDir, candidateName).asInstanceOf[String]
+        baseDir.child(nodeBuffer.from(candidateName))
       try {
-        val fd = nodeFs.openSync(candidatePath, "wx").asInstanceOf[Int]
-        val pathOut = pathValueFromString(candidatePath)
+        val fd = nodeFs.openSync(candidatePath.raw, "wx").asInstanceOf[Int]
+        val pathOut = PredefImpl.pathValue(candidatePath.bytes)
         val handleOut =
           ExternalValue(NodeFileHandle(fd, readable = false, writable = true))
         return Right(Value.Tuple(pathOut, handleOut))
@@ -883,7 +891,7 @@ private[bosatsu] object PredefIoCorePlatform {
     val dirPreview = optionalPathPreview(dir)
 
     for {
-      dirOpt <- asOptionPathString(
+      dirOpt <- asOptionPathBuffer(
         dir,
         s"create_temp_file(dir=<invalid Path option>, prefix=$prefixPreview, suffix=$suffixPreview): invalid temp file dir"
       )
@@ -915,7 +923,7 @@ private[bosatsu] object PredefIoCorePlatform {
     val dirPreview = optionalPathPreview(dir)
 
     for {
-      dirOpt <- asOptionPathString(
+      dirOpt <- asOptionPathBuffer(
         dir,
         s"create_temp_dir(dir=<invalid Path option>, prefix=$prefixPreview): invalid temp dir"
       )
@@ -928,11 +936,11 @@ private[bosatsu] object PredefIoCorePlatform {
         if (isValidTempNamePart(rawPrefix)) Right(())
         else Left(ioerror_invalid_argument(s"$callContext: invalid temp dir prefix"))
       out <- {
-        val base = dirOpt.getOrElse(nodeOs.tmpdir().asInstanceOf[String])
-        val seed = nodePath.join(base, normalizeTempPrefix(rawPrefix)).asInstanceOf[String]
+        val base = dirOpt.getOrElse(defaultTempDir)
+        val seed = base.child(nodeBuffer.from(normalizeTempPrefix(rawPrefix)))
         try {
-          val created = nodeFs.mkdtempSync(seed).asInstanceOf[String]
-          Right(pathValueFromString(created))
+          val created = nodeFs.mkdtempSync(seed.raw, js.Dynamic.literal(encoding = "buffer"))
+          Right(PredefImpl.pathValue(new PathBuffer(created).bytes))
         } catch {
           case t: Throwable =>
             Left(ioerror_from_throwable(s"$callContext: Files.createTempDirectory failed", t))
@@ -943,18 +951,16 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def core_list_dir_impl(path: Value): Either[Value, Value] =
     for {
-      pathStr <- asPathString(path).left.map(_ => ioerror_invalid_argument("invalid path for list_dir"))
+      pathBuffer <- asPathBuffer(path).left.map(_ => ioerror_invalid_argument("invalid path for list_dir"))
       entries <- {
         try {
-          val arr = nodeFs.readdirSync(pathStr).asInstanceOf[js.Array[Any]]
-          val list = arr.iterator
-            .map(_.toString)
-            .map(name => normalizePathString(nodePath.join(pathStr, name).asInstanceOf[String]))
-            .toList
-            .sorted
-            // Path is a struct-1 and represented as identity at runtime.
-            .map(Str(_))
-          Right(Value.VList(list))
+          val arr = nodeFs.readdirSync(pathBuffer.raw, js.Dynamic.literal(encoding = "buffer"))
+            .asInstanceOf[js.Array[js.Dynamic]]
+          val paths = arr.iterator.map(name => pathBuffer.child(name).bytes)
+            .toList.sortWith(Bytes.bytesInstances.lt)
+          if (isNodeWindows && paths.exists(_.decodeUtf8.isLeft))
+            Left(ioerror_invalid_utf8("listing directory"))
+          else Right(Value.VList(paths.map(PredefImpl.pathValue)))
         } catch {
           case t: Throwable =>
             Left(ioerror_from_throwable("list_dir", t))
@@ -996,35 +1002,14 @@ private[bosatsu] object PredefIoCorePlatform {
     )
   }
 
-  private def appendNormalizedPath(base: String, child: String): String =
-    if (base.isEmpty) child
-    else if (base.endsWith("/")) s"$base$child"
-    else s"$base/$child"
-
-  private def splitNormalizedPath(pathStr: String): (String, List[String]) = {
-    val withoutRoot =
-      if (pathStr.startsWith("/")) pathStr.drop(1)
-      else pathStr
-    val root =
-      if (pathStr.startsWith("/")) "/"
-      else ""
-    val parts =
-      withoutRoot
-        .split("/", -1)
-        .iterator
-        .filter(_.nonEmpty)
-        .toList
-    (root, parts)
-  }
-
   private def ensureNodeDirectoryExists(
-      currentPath: String,
+      currentPath: PathBuffer,
       context: String,
       leaf: Boolean
   ): Either[Value, Unit] =
     try {
       // mkdir -p should accept symlinked directory components during traversal.
-      val attrs = nodeFs.statSync(currentPath)
+      val attrs = nodeFs.statSync(currentPath.raw)
       if (attrs.isDirectory().asInstanceOf[Boolean]) Right(())
       else if (leaf) Left(ioerror_known(IOErrorTagAlreadyExists, context))
       else Left(ioerror_known(IOErrorTagNotDirectory, context))
@@ -1034,12 +1019,12 @@ private[bosatsu] object PredefIoCorePlatform {
     }
 
   private def setNodeMode(
-      currentPath: String,
+      currentPath: PathBuffer,
       modeBits: Int,
       context: String
   ): Either[Value, Unit] =
     try {
-      val _ = nodeFs.chmodSync(currentPath, modeBits & PosixModeMask)
+      val _ = nodeFs.chmodSync(currentPath.raw, modeBits & PosixModeMask)
       Right(())
     } catch {
       case t: Throwable =>
@@ -1047,11 +1032,11 @@ private[bosatsu] object PredefIoCorePlatform {
     }
 
   private def readNodeMode(
-      currentPath: String,
+      currentPath: PathBuffer,
       context: String
   ): Either[Value, Int] =
     try {
-      val attrs = nodeFs.lstatSync(currentPath)
+      val attrs = nodeFs.lstatSync(currentPath.raw)
       jsField(attrs, "mode") match {
         case Some(modeAny) => Right(modeAny.toString.toInt & PosixModeMask)
         case None          => Left(ioerror_known(IOErrorTagUnsupported, context))
@@ -1062,23 +1047,23 @@ private[bosatsu] object PredefIoCorePlatform {
     }
 
   private def mkdirWithModeRecursive(
-      pathStr: String,
+      pathBuffer: PathBuffer,
       modeBits: Int,
       context: String
   ): Either[Value, Unit] = {
-    val (root, parts) = splitNormalizedPath(pathStr)
-    if (parts.isEmpty) {
-      if (root.nonEmpty) ensureNodeDirectoryExists(pathStr, context, leaf = true)
-      else Right(())
-    } else {
-      var current = root
-      var idx = 0
-      while (idx < parts.length) {
-        current = appendNormalizedPath(current, parts(idx))
-        val isLeaf = idx == (parts.length - 1)
+    val data = pathBuffer.bytes
+    var idx = 0
+    while (idx < data.length && data(idx) == 47) idx += 1
+    if (idx == data.length) ensureNodeDirectoryExists(pathBuffer, context, leaf = true)
+    else {
+      while (idx < data.length) {
+        while (idx < data.length && data(idx) != 47) idx += 1
+        val current = new PathBuffer(pathBuffer.raw.subarray(0, idx))
+        while (idx < data.length && data(idx) == 47) idx += 1
+        val isLeaf = idx == data.length
         val created =
           try {
-            val _ = nodeFs.mkdirSync(current)
+            val _ = nodeFs.mkdirSync(current.raw)
             true
           } catch {
             case t: Throwable =>
@@ -1114,8 +1099,6 @@ private[bosatsu] object PredefIoCorePlatform {
                 return Left(err)
             }
         }
-
-        idx = idx + 1
       }
 
       Right(())
@@ -1124,10 +1107,10 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def core_stat_impl(path: Value): Either[Value, Value] =
     for {
-      pathStr <- asPathString(path).left.map(_ => ioerror_invalid_argument("invalid path for stat"))
+      pathBuffer <- asPathBuffer(path).left.map(_ => ioerror_invalid_argument("invalid path for stat"))
       stat <- {
         try {
-          val attrs = nodeFs.lstatSync(pathStr)
+          val attrs = nodeFs.lstatSync(pathBuffer.raw)
           val statValue = nodeStatValue(attrs)
           Right(optionValue(Some(statValue)))
         } catch {
@@ -1145,12 +1128,12 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def core_mkdir_impl(path: Value, recursive: Value): Either[Value, Unit] =
     for {
-      pathStr <- asPathString(path).left.map(_ => ioerror_invalid_argument("invalid path for mkdir"))
+      pathBuffer <- asPathBuffer(path).left.map(_ => ioerror_invalid_argument("invalid path for mkdir"))
       recursiveFlag <- asBool(recursive)
       _ <- {
         try {
           val opts = js.Dynamic.literal(recursive = recursiveFlag)
-          val _ = nodeFs.mkdirSync(pathStr, opts)
+          val _ = nodeFs.mkdirSync(pathBuffer.raw, opts)
           Right(())
         } catch {
           case t: Throwable =>
@@ -1165,19 +1148,19 @@ private[bosatsu] object PredefIoCorePlatform {
       mode: Value
   ): Either[Value, Unit] =
     for {
-      pathStr <- asPathString(path).left.map(_ => ioerror_invalid_argument("invalid path for mkdir_with_mode"))
+      pathBuffer <- asPathBuffer(path).left.map(_ => ioerror_invalid_argument("invalid path for mkdir_with_mode"))
       recursiveFlag <- asBool(recursive)
       modeBits <- asPosixModeBits(mode, "invalid PosixMode for mkdir_with_mode")
-      callContext = s"mkdir_with_mode(path=$pathStr, recursive=$recursiveFlag)"
+      callContext = s"mkdir_with_mode(path=$pathBuffer, recursive=$recursiveFlag)"
       _ <-
         if (isNodeWindows)
           Left(ioerror_known(IOErrorTagUnsupported, callContext))
         else if (recursiveFlag)
-          mkdirWithModeRecursive(pathStr, modeBits, callContext)
+          mkdirWithModeRecursive(pathBuffer, modeBits, callContext)
         else
           try {
-            val _ = nodeFs.mkdirSync(pathStr)
-            setNodeMode(pathStr, modeBits, callContext)
+            val _ = nodeFs.mkdirSync(pathBuffer.raw)
+            setNodeMode(pathBuffer, modeBits, callContext)
           } catch {
             case t: Throwable =>
               Left(ioerror_from_throwable(callContext, t))
@@ -1186,12 +1169,12 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def core_remove_impl(path: Value, recursive: Value): Either[Value, Unit] =
     for {
-      pathStr <- asPathString(path).left.map(_ => ioerror_invalid_argument("invalid path for remove"))
+      pathBuffer <- asPathBuffer(path).left.map(_ => ioerror_invalid_argument("invalid path for remove"))
       recursiveFlag <- asBool(recursive)
       _ <- {
         try {
           val opts = js.Dynamic.literal(recursive = recursiveFlag, force = false)
-          val _ = nodeFs.rmSync(pathStr, opts)
+          val _ = nodeFs.rmSync(pathBuffer.raw, opts)
           Right(())
         } catch {
           case t: Throwable =>
@@ -1202,11 +1185,11 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def core_rename_impl(from: Value, to: Value): Either[Value, Unit] =
     for {
-      fromPath <- asPathString(from).left.map(_ => ioerror_invalid_argument("invalid source path for rename"))
-      toPath <- asPathString(to).left.map(_ => ioerror_invalid_argument("invalid destination path for rename"))
+      fromPath <- asPathBuffer(from).left.map(_ => ioerror_invalid_argument("invalid source path for rename"))
+      toPath <- asPathBuffer(to).left.map(_ => ioerror_invalid_argument("invalid destination path for rename"))
       _ <- {
         try {
-          val _ = nodeFs.renameSync(fromPath, toPath)
+          val _ = nodeFs.renameSync(fromPath.raw, toPath.raw)
           Right(())
         } catch {
           case t: Throwable =>
@@ -1223,6 +1206,8 @@ private[bosatsu] object PredefIoCorePlatform {
         if (js.isUndefined(raw) || raw == null) None
         else Some(raw.toString)
       }
+      _ <- if (value.forall(PredefImpl.isUnicode)) Right(())
+           else Left(ioerror_invalid_utf8("reading environment"))
     } yield value
 
   private def nowWallEpochNanos(): BigInteger =
@@ -1625,32 +1610,32 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(IoCore.external("flush"), FfiCall.Fn1(prog_core_flush(_)))
       .add(IoCore.external("close"), FfiCall.Fn1(prog_core_close(_)))
-      .add(IoCore.external("open_file"), FfiCall.Fn2(prog_core_open_file(_, _)))
+      .add(IoCore.external("native_open_file"), FfiCall.Fn2(prog_core_open_file(_, _)))
       .add(
-        IoCore.external("create_temp_file"),
+        IoCore.external("native_create_temp_file"),
         FfiCall.Fn3(prog_core_create_temp_file(_, _, _))
       )
       .add(
-        IoCore.external("create_temp_dir"),
+        IoCore.external("native_create_temp_dir"),
         FfiCall.Fn2(prog_core_create_temp_dir(_, _))
       )
-      .add(IoCore.external("list_dir"), FfiCall.Fn1(prog_core_list_dir(_)))
-      .add(IoCore.external("stat"), FfiCall.Fn1(prog_core_stat(_)))
-      .add(IoCore.external("mkdir"), FfiCall.Fn2(prog_core_mkdir(_, _)))
+      .add(IoCore.external("native_list_dir"), FfiCall.Fn1(prog_core_list_dir(_)))
+      .add(IoCore.external("native_stat"), FfiCall.Fn1(prog_core_stat(_)))
+      .add(IoCore.external("native_mkdir"), FfiCall.Fn2(prog_core_mkdir(_, _)))
       .add(
-        IoCore.external("mkdir_with_mode"),
+        IoCore.external("native_mkdir_with_mode"),
         FfiCall.Fn3(prog_core_mkdir_with_mode(_, _, _))
       )
-      .add(IoCore.external("remove"), FfiCall.Fn2(prog_core_remove(_, _)))
-      .add(IoCore.external("rename"), FfiCall.Fn2(prog_core_rename(_, _)))
+      .add(IoCore.external("native_remove"), FfiCall.Fn2(prog_core_remove(_, _)))
+      .add(IoCore.external("native_rename"), FfiCall.Fn2(prog_core_rename(_, _)))
       .add(IoCore.external("get_env"), FfiCall.Fn1(prog_core_get_env(_)))
       .add(IoCore.external("env_names"), FfiCall.Const(unsupportedProg("env_names")))
       .add(
-        IoCore.external("spawn_prepared"),
+        IoCore.external("native_spawn_prepared"),
         FfiCall.Fn2((_, _) => unsupportedProg("spawn_command"))
       )
       .add(
-        IoCore.external("capture_prepared"),
+        IoCore.external("native_capture_prepared"),
         FfiCall.Fn3((_, _, _) =>
           PredefImpl.prog_raise_error(
             SumValue(

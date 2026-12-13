@@ -3633,57 +3633,23 @@ object Infer {
           }
       }
 
-      // The judgment without the unused binders that would need a witness:
-      // those of a forall at the root of the left, which is instantiated,
-      // and of an existential at the root of the right, which is packed,
-      // each with a type for every binder of that block. Nothing constrains
-      // the type for a binder the body does not use, and a proof has to
-      // name one. No type in scope need have the binder's kind (every kind
-      // has a type, but not always one in scope): closeSubtype then has
-      // nothing to put for it and fails, and the annotation the proof was
-      // for is left without one.
-      //
-      // The type without those binders is the same type, so the proof goes
-      // through it instead: Rebase restates the left as `l1`, and for the
-      // right `r1 <: r` is Same. None when neither root block has an unused
-      // binder, and the rules below then apply to the two types as written.
-      //
-      // Only the root block is looked at. A binder of a later block gets
-      // its witness, if it needs one, when the proof reaches that block,
-      // and dropping it here would change which rule applies now:
-      // `forall a. exists u. T` with `u` unused is a forall over an
-      // existential, which is instantiated before the right is packed, and
-      // `forall a. T` is not. A judgment the first order proves is not
-      // always proved the other way (SubtypeHuntRegressionTest has one).
-      //
-      // A binder that is used only under phantom arguments is not dropped,
-      // and nothing constrains its witness either. closeSubtype still looks
-      // in scope for a type of its kind, and has no proof where none is
-      // there (InferSubtypeProofTest, "a witness nothing constrains is
-      // filled in by its kind").
+      // Remove unused binders before choosing the order of quantifier rules.
+      // In `forall a. exists u. T`, a vacuous `exists u` would otherwise make
+      // us specialize `a` before packing the right, while `forall a. T`
+      // can specialize it using a skolem introduced by that pack's premise.
+      // Rebase restates the left and Trans composes with Same on the right.
       def withoutUnusedBinders(l: Type, r: Type): Option[Infer[SubtypeProof.Draft]] = {
-        // the binders of the block that `in` uses, when it does not use all
-        def used(vars: NonEmptyList[(Type.Var.Bound, Kind)], in: Type): Option[List[(Type.Var.Bound, Kind)]] = {
-          val free = Type.freeBoundTyVars(in :: Nil).toSet
-          val kept = vars.toList.filter { case (b, _) => free(b) }
-          Option.when(kept.length < vars.length)(kept)
-        }
-        val l1 = l match {
-          case Type.ForAll(vars, in) => used(vars, in).map(Type.forAll(_, in))
-          case _                     => None
-        }
-        val r1 = r match {
-          case Type.Exists(vars, in) => used(vars, in).map(Type.exists(_, in))
-          case _                     => None
-        }
-        (l1, r1) match {
-          case (None, None) => None
-          case _            =>
-            Some(sub(l1.getOrElse(l), r1.getOrElse(r)).map { proof =>
-              val toRight = r1.fold(proof)(Trans(_, proof, Same))
-              l1.fold(toRight)(Rebase(_, toRight))
-            })
-        }
+        def drop(tpe: Type): Option[Type] =
+          if (Type.hasUnusedPrefixBinders(tpe)) Type.dropUnusedPrefixBinders(tpe)
+          else None
+        val l1 = drop(l)
+        val r1 = drop(r)
+        if (l1.isEmpty && r1.isEmpty) None
+        else
+          Some(sub(l1.getOrElse(l), r1.getOrElse(r)).map { proof =>
+            val toRight = r1.fold(proof)(Trans(_, proof, Same))
+            l1.fold(toRight)(Rebase(_, toRight))
+          })
       }
 
       for {
@@ -3694,21 +3660,19 @@ object Infer {
         l = if (same) l0 else env.normalizeAliasHead(l0)
         r = if (same) r0 else env.normalizeAliasHead(r0)
         proof <-
-          if (l.sameAs(r) || env.sameThroughPrefixAliases(l, r)) pure(Same)
-          else withoutUnusedBinders(l, r) match {
-            case Some(restated) => restated
-            case None => (l, r) match {
-            case (_, Type.ForAll(vars, body)) =>
-              withRigids(vars, body, existential = false)(sub(l, _))(ForallRight(_, _))
-            case (Type.Exists(vars, body), _) =>
-              withRigids(vars, body, existential = true)(sub(_, r))(ExistsLeft(_, _))
-            // The two cases above took a forall on the right and an
-            // existential on the left. Naming what is left lets the compiler
-            // check that the cases below are all there are.
-            case (l: (Type.ForAll | Type.Leaf | Type.TyApply), r: Type.Rho) =>
-              exactSubtype(l, r, leftRegion, rightRegion) match {
-                case Some(exact) => exact
-                case None =>
+          if (same || (env.aliases.nonEmpty && (l.sameAs(r) || env.sameThroughPrefixAliases(l, r))))
+            pure(Same)
+          else withoutUnusedBinders(l, r).getOrElse {
+            (l, r) match {
+              case (_, Type.ForAll(vars, body)) =>
+                withRigids(vars, body, existential = false)(sub(l, _))(ForallRight(_, _))
+              case (Type.Exists(vars, body), _) =>
+                withRigids(vars, body, existential = true)(sub(_, r))(ExistsLeft(_, _))
+              // The two cases above took a forall on the right and an
+              // existential on the left. Naming what is left lets the compiler
+              // check that the cases below are all there are.
+              case (l: (Type.ForAll | Type.Leaf | Type.TyApply), r: Type.Rho) =>
+                exactSubtypeOr(l, r, leftRegion, rightRegion, env) {
                   val lifted = Type.covariantForall(r, env.getKindOpt, inspectForall(env)).flatMap { path =>
                     Type.liftForall(r, path, env.getKindOpt, inspectForall(env)).map((path, _))
                   }
@@ -3747,7 +3711,7 @@ object Infer {
                         unifyTau(Type.Tau(l), Type.Tau(r), leftRegion, rightRegion, direction).as(Same)
                     }
                   }
-              }
+                }
             }
           }
       } yield proof
@@ -3842,20 +3806,27 @@ object Infer {
       } yield pair
     }
 
-    /** SubtypeProof.exact, with the witnesses it chose validated. None means
-      * that shortcut did not apply, and the other rules can still prove the
-      * judgment.
+    /** Try the exact match and validate its witnesses without changing any
+      * inference state. If it picks an ill-kinded witness from a phantom
+      * argument, the ordinary rules can still prove the judgment. Restore
+      * state if that attempt fails and we report the original kind error.
       */
-    private def exactSubtype(
+    private def exactSubtypeOr(
         left: Type,
         right: Type,
         leftRegion: Region,
-        rightRegion: Region
-    ): Option[Infer[SubtypeProof.Draft]] =
-      SubtypeProof.exact(left, right).map { case (inst, proof) =>
-        // validateSubs also rejects solutions still naming solver binders.
-        validateSubs(inst.subs.toList, leftRegion, rightRegion, Map.empty)
-          .parProductR(validateSubs(inst.toSubs.toList, rightRegion, leftRegion, Map.empty)).as(proof)
+        rightRegion: Region,
+        env: Env
+    )(ordinary: => Infer[SubtypeProof.Draft]): Infer[SubtypeProof.Draft] =
+      SubtypeProof.exact(left, right) match {
+        case Some((inst, proof)) =>
+          val errors = substitutionKindErrors(inst.subs, leftRegion, rightRegion, Nil, env) ++
+            substitutionKindErrors(inst.toSubs, rightRegion, leftRegion, Nil, env)
+          errors.reduceOption(Error.Combine(_, _)) match {
+            case Some(err) => ordinary.recoverWithReset(_ => fail(err))
+            case None      => pure(proof)
+          }
+        case None => ordinary
       }
 
     /** deriveSubtype, with one more way to pack an existential at the root
@@ -4821,32 +4792,34 @@ object Infer {
       }
     }
 
-    def validateSubs(
-        list: List[(Type.Var.Bound, (Kind, Type))],
+    private def substitutionKindErrors(
+        subs: Iterable[(Type.Var.Bound, (Kind, Type))],
         left: Region,
         right: Region,
-        knownBoundKinds: Map[Type.Var.Bound, Kind] = Map.empty
-    ): Infer[Unit] =
-      list.parTraverse_ { case (boundVar, (kind, tpe)) =>
+        knownBoundKinds: List[(Type.Var.Bound, Kind)],
+        env: Env
+    ): Iterator[Error] =
+      subs.iterator.flatMap { case (boundVar, (kind, tpe)) =>
         val tpeInScope =
           if (knownBoundKinds.isEmpty) tpe
-          else Type.forAll(knownBoundKinds.toList, tpe)
-        kindOf(tpeInScope, right).flatMap { k =>
-          if (Kind.leftSubsumesRight(kind, k)) {
-            unit
-          } else {
-            fail(
-              Error.KindMismatch(
-                Type.TyVar(boundVar),
-                kind,
-                tpe,
-                k,
-                left,
-                right
-              )
-            )
-          }
+          else Type.forAll(knownBoundKinds, tpe)
+        env.getKind(tpeInScope, right) match {
+          case Right(k) if Kind.leftSubsumesRight(kind, k) => None
+          case Right(k) => Some(Error.KindMismatch(Type.TyVar(boundVar), kind, tpe, k, left, right))
+          case Left(err) => Some(err)
         }
+      }
+
+    def validateSubs(
+        subs: Iterable[(Type.Var.Bound, (Kind, Type))],
+        left: Region,
+        right: Region,
+        knownBoundKinds: Map[Type.Var.Bound, Kind]
+    ): Infer[Unit] =
+      if (subs.isEmpty) unit
+      else GetEnv.mapEither { env =>
+        substitutionKindErrors(subs, left, right, knownBoundKinds.toList, env)
+          .reduceOption(Error.Combine(_, _)).toLeft(())
       }
 
     private def functionNameHint[A](
@@ -4954,7 +4927,7 @@ object Infer {
           case Some((fnTe, inT, instantiation, proof)) =>
             val regTe = region(tag)
             val validKinds: Infer[Unit] =
-              validateSubs(instantiation.subs.toList, region(fn), regTe)
+              validateSubs(instantiation.subs, region(fn), regTe, Map.empty)
             val instNoKind = instantiation.subs.iterator
               .map { case (k, (_, t)) => (k, t) }
               .toMap[Type.Var, Type]
@@ -5211,7 +5184,7 @@ object Infer {
                       // instantiate matches shapes only: each solution must
                       // also have the kind its type parameter declares
                       validateSubs(
-                        instantiation.subs.toList,
+                        instantiation.subs,
                         region(fn),
                         region(tag),
                         instEnv
@@ -5831,7 +5804,7 @@ object Infer {
       val regTe = region(tag)
       val fnName = functionNameHint(fn)
       val validKinds: Infer[Unit] =
-        validateSubs(plan.solved.toList, region(fn), regTe)
+        validateSubs(plan.solved, region(fn), regTe, Map.empty)
       // the type parameters with no guess become metas
       val unsolvedMetas: Infer[List[(Type.Var, Type)]] =
         plan.params
@@ -6376,7 +6349,7 @@ object Infer {
                             } match {
                             case Some((instantiation, proof)) =>
                               val validKinds =
-                                validateSubs(instantiation.subs.toList, region(term), region(tag))
+                                validateSubs(instantiation.subs, region(term), region(tag), Map.empty)
                               val specialize =
                                 provedAnnotation(TypedExpr.Domain.RhoDom)(rho, proof)
                               val annotated = specialize(te)

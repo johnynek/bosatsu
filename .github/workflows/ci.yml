@@ -22,6 +22,25 @@ jobs:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           sbt "intdecideJVM/test; coreJVM/test; cli/test; doc; paradox"
+    strategy:
+      matrix:
+        java:
+          - '17'
+    timeout-minutes: 60
+  # The CLI acceptance tests are slow and largely uncached, so they run beside
+  # the other jobs once the sbt tests pass instead of on `test`.
+  testCli:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        java:
+          - '17'
+    steps:
+      - uses: "actions/checkout@v2.1.0"
+      - uses: ./.github/actions/setup-sbt-ci
+        with:
+          java-version: ${{ matrix.java }}
       - name: "run CLI acceptance tests"
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
@@ -48,11 +67,7 @@ jobs:
             --input test_workspace/Bosatsu/Proto/Wire.bosatsu \
             --input_all_subdir "$generated_dir" \
             --pub_dep "$dep_path"
-    strategy:
-      matrix:
-        java:
-          - '17'
-    timeout-minutes: 60
+    timeout-minutes: 30
   treeSitter:
     needs: test
     runs-on: ubuntu-latest

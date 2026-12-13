@@ -17,7 +17,7 @@ The target API is a minimal core IO surface adapted to Bosatsu style and impleme
 2. Keep `Bosatsu/Prog` as the single effect boundary.
 3. Use `Bosatsu/IO/Error::IOError` for primitive IO. Managed capture embeds IO errors in `RunError` so callers can distinguish launch failures and recover partial output.
 4. Keep `argv` at the `Main` boundary (`Main(args -> ...)`) and do not duplicate it in `Bosatsu/IO/Core`.
-5. Represent `Path` as an opaque Bosatsu `struct Path(to_String: String)` and export `path_sep` + path helpers.
+5. Represent `Path` as an opaque Bosatsu `struct Path(bytes: Bytes)` and export `path_sep` + path helpers.
 6. Represent `Instant`/`Duration` as opaque Bosatsu structs backed by nanosecond `Int` fields.
 7. Keep `Bosatsu/IO/Std` source-compatible and add `read_line` and `read_all_stdin`.
 8. Do not add direct `exit` to `Bosatsu/IO/Core`; model termination with `Main` return codes and explicit result types.
@@ -36,19 +36,25 @@ The target API is a minimal core IO surface adapted to Bosatsu style and impleme
 3. C runtime: new `c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core.c` and `.h`, plus `c_runtime/Makefile`
 
 ## Bosatsu API Shape (adapted)
-Naming follows current stdlib style (`snake_case`), except where a type name appears in the identifier (`string_to_Path`, `path_to_String`). `Bosatsu/IO/Core` exports externals directly (no duplicated `*_impl` wrappers).
+Naming follows current stdlib style (`snake_case`), except where a type name appears in the identifier (`string_to_Path`, `path_to_String`). Path operations use distinct external names for the byte representation.
 
 ```bosatsu
 package Bosatsu/IO/Core
 
 from Bosatsu/Prog import Prog
 from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Bytes import Bytes
 
 export (
   Path,
   path_sep,
   string_to_Path,
+  string_to_portable_Path,
+  bytes_to_Path,
+  path_to_Bytes,
   path_to_String,
+  path_display,
+  cmp_Path,
   path_join,
   path_parent,
   path_file_name,
@@ -106,16 +112,18 @@ export (
 external path_sep: String
 
 # Opaque in public API because constructor is not exported.
-struct Path(to_String: String)
+struct Path(bytes: Bytes)
 
-# Lift/projection helpers stay in Bosatsu so callers only depend on Path.
-# `None` means the input is not a valid cross-platform path in the
-# portable profile described below.
 def string_to_Path(s: String) -> Option[Path]
-def path_to_String(path: Path) -> String
+def string_to_portable_Path(s: String) -> Option[Path]
+def bytes_to_Path(bytes: Bytes) -> Option[Path]
+def path_to_Bytes(path: Path) -> Bytes
+def path_to_String(path: Path) -> Option[String]
+def path_display(path: Path) -> String
+def cmp_Path(left: Path, right: Path) -> Comparison
 def path_join(base: Path, child: Path) -> Path
 def path_parent(path: Path) -> Option[Path]
-def path_file_name(path: Path) -> Option[String]
+def path_file_name(path: Path) -> Option[Path]
 
 external type Handle
 external type Process
@@ -199,12 +207,12 @@ external def read_text(h: Handle, max_chars: Int) -> Prog[IOError, Option[String
 external def write_text(h: Handle, s: String) -> Prog[IOError, Unit]
 external def flush(h: Handle) -> Prog[IOError, Unit]
 external def close(h: Handle) -> Prog[IOError, Unit]
-external def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
-external def list_dir(path: Path) -> Prog[IOError, List[Path]]
-external def stat(path: Path) -> Prog[IOError, Option[FileStat]]
-external def mkdir(path: Path, recursive: Bool) -> Prog[IOError, Unit]
-external def remove(path: Path, recursive: Bool) -> Prog[IOError, Unit]
-external def rename(from: Path, to: Path) -> Prog[IOError, Unit]
+def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
+def list_dir(path: Path) -> Prog[IOError, List[Path]]
+def stat(path: Path) -> Prog[IOError, Option[FileStat]]
+def mkdir(path: Path, recursive: Bool) -> Prog[IOError, Unit]
+def remove(path: Path, recursive: Bool) -> Prog[IOError, Unit]
+def rename(from: Path, to: Path) -> Prog[IOError, Unit]
 external def get_env(name: String) -> Prog[IOError, Option[String]]
 external env_names: Prog[IOError, List[String]]
 def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
@@ -382,50 +390,77 @@ termination. If the child needs input, flush or close its stdin during
 `use`. Close it before waiting when the child needs EOF. The scope does
 not drain output or close caller-supplied `UseHandle` resources.
 
-## Path representation tradeoff
-1. Chosen shape: native `struct Path(to_String: String)` with hidden constructor, plus `path_sep` and helper APIs.
-2. Advantage: callers manipulate `Path` values without runtime-specific wrapper allocation.
-3. Cost: runtime implementations still convert `Path.to_String` to platform-native path objects at IO call boundaries.
-4. Alternative considered: `external type Path` parsed once per value. That can reduce repeated conversion but increases runtime payload complexity and portability risk.
-5. Follow-up option: if profiling shows conversion overhead, keep the same surface API and switch internals to `external type Path`.
+## Native paths and Unicode in core_alpha 10
 
-## Path parsing and cross-platform behavior
-1. `string_to_Path: String -> Option[Path]` is intentionally partial because not every `String` can be used as a path on every target runtime.
-2. POSIX baseline: pathnames are slash-separated byte sequences; `NUL` is not allowed, slash is the separator, null pathname is invalid, and exactly two leading slashes have implementation-defined meaning.
-3. Java baseline (`java.nio.file.FileSystem.getPath`): parsing is implementation-dependent, uses platform path rules, and throws `InvalidPathException` for rejected strings (for example, `NUL` on UNIX).
-4. Python baseline (`pathlib`): `PurePath` parsing is lexical (no filesystem access), while concrete IO operations apply host filesystem validation later.
-5. To get deterministic behavior across macOS, Linux/Unix, and Windows, `string_to_Path` uses a Bosatsu-level portable parser instead of delegating directly to host-native parsing.
-6. Parsing policy:
-   1. Accept separators `/` and `\` in input; normalize stored `Path.to_String` to `/`.
-   2. Accept roots in these forms: relative (`a/b`), POSIX absolute (`/a/b`), Windows drive absolute (`C:/a/b`), UNC (`//server/share/a`).
-   3. Reject Windows drive-relative form (`C:tmp/file`) because meaning depends on per-drive current directory.
-   4. Reject Windows device namespace prefixes (`\\\\?\\`, `\\\\.\\`) in v1.
-   5. Reject ambiguous POSIX-like paths that start with exactly `//` unless they parse as UNC with non-empty server/share components.
-   6. Reject strings containing `NUL` (`\\u0000`) or control characters `\\u0001..\\u001F`.
-   7. Reject path components containing Windows-reserved characters `< > : " | ? *` (except the drive colon in `C:/...`).
-   8. Reject Windows reserved device names as components (case-insensitive): `CON`, `PRN`, `AUX`, `NUL`, `COM1..COM9`, `LPT1..LPT9` (including with extensions like `NUL.txt`).
-   9. Reject components with trailing space or trailing dot to avoid Windows shell/API mismatch.
-   10. Keep `.` and `..` as lexical components; do not resolve symlinks or normalize away `..` at parse time.
-   11. Do not enforce `PATH_MAX`/`NAME_MAX` at parse time; those checks remain runtime/filesystem specific.
-7. `path_join(base: Path, child: Path) -> Path` stays total because both inputs are already validated `Path` values.
-8. Why `Option[Path]` instead of total `String -> Path`: parsing failure is expected for non-portable or malformed inputs, and callers can handle `None` without exceptions in pure code.
-9. Representative rejected inputs:
-   1. `""` (empty string)
-   2. `"a\u0000b"`
-   3. `"C:tmp\\x"`
-   4. `"foo/<bar>"`
-   5. `"NUL.txt"`
-   6. `"dir/ends-with-dot."`
-10. Representative accepted flow:
-   1. `string_to_Path("src") -> Some(child)`
-   2. `string_to_Path("/tmp") -> Some(base)`
-   3. `path_join(base, child) -> /tmp/src`
-11. `path_join`, `path_parent`, and `path_file_name` are lexical Bosatsu helpers (not externals); runtime-specific path handling is required only at IO call boundaries such as `open_file`, `stat`, and `list_dir`.
-12. References:
-   1. POSIX pathname definition and resolution: <https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap03.html#tag_03_271>, <https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap04.html#tag_04_11>
-   2. Java parsing contract (`FileSystem.getPath`): <https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html#getPath(java.lang.String,java.lang.String...)>
-   3. Python `pathlib` lexical behavior and flavor differences: <https://docs.python.org/3/library/pathlib.html>
-   4. Windows naming constraints: <https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file>
+A file name can contain bytes that do not form a Unicode string. For example,
+on Linux the names with bytes `78 ff` and `78 ef bf bd` can identify two different
+files. Replacing the first invalid byte with U+FFFD would send a later
+`remove` to the second file. A literal backslash in a POSIX filename presents
+the same problem if a runtime turns it into a slash.
+
+`Path` privately wraps `Bytes`. Keep each path from `list_dir` or a temporary
+file operation intact for subsequent IO. The constructor is hidden.
+
+- On POSIX, `bytes_to_Path` takes the original bytes and `string_to_Path` uses
+  UTF-8. Both reject empty paths and embedded NUL. Only slash separates
+  components. Names such as `NUL.txt`, newlines and literal backslashes are
+  valid inputs. A filesystem may impose further restrictions during IO.
+- On Windows, these constructors accept the existing portable profile in
+  Unicode, normalizing separators to slash. The byte interface uses strict
+  UTF-8. Ill-formed UTF-16 names are outside this profile. A backend that
+  cannot return a name losslessly must report an IO error.
+- `string_to_portable_Path` opts into the previous parser on any host. It
+  accepts relative names, slash roots, absolute drive paths and UNC shares.
+  It rejects drive-relative paths, device namespaces, control characters,
+  reserved names and characters, and trailing spaces or dots. The host
+  still supplies the semantics of a constructed path.
+- `path_to_Bytes` returns the stored spelling. `path_to_String` decodes it as
+  strict UTF-8 and returns `None` on invalid input. No decoder runs implicitly
+  when opening a file. `cmp_Path` calls `Bosatsu/IO/Bytes`'s `cmp_Bytes` to
+  compare unsigned bytes lexicographically, with shorter prefixes first.
+  This orders spellings and makes no claim about filesystem identity.
+- `path_join`, `path_parent` and `path_file_name` work lexically. An absolute
+  child replaces the base. They keep dot and dot-dot components and never
+  follow symlinks. `path_file_name` returns a single-component path, so
+  `None` means there is no component, even for names that fail decoding.
+
+### Migrating from core_alpha 9
+
+For logging, replace `path_to_String(p)` with `path_display(p)`. It escapes
+backslashes and ASCII controls. When the path contains invalid UTF-8 it
+also prints non-ASCII bytes as `\xhh`. Never parse this display text for IO.
+For text processing, handle the optional result explicitly. For moving a
+file to another directory, use the returned component directly.
+
+```bosatsu
+def in_directory(dir: Path, file: Path) -> Option[Path]:
+  match path_file_name(file):
+    case None: None
+    case Some(name): Some(path_join(dir, name))
+```
+
+The public IO operations keep their types. Rebuild with the matching
+compiler, runtime and `core_alpha`. Alpha releases do not support mixing
+versions of the library and runtime.
+
+The C backend erases types to `BValue`. When an argument or result changes
+representation incompatibly, give the external a fresh C symbol, even if
+the change is inside a record or an option. For example, `native_open_file`
+replaces `open_file` for byte paths. A future incompatible change could
+use `native_open_file_v2`. This lets the linker reject a mismatched runtime
+before either side interprets the other's values.
+
+C passes NUL-terminated copies of byte slices to libuv. Python uses bytes
+on POSIX and Node uses Buffer paths and byte directory listings. The JVM
+checks that each entry round-trips through the default filesystem provider.
+For names that lose information through Java text it uses a percent-quoted
+file URI and verifies the recovered bytes against the original path.
+
+A child working directory uses the same `Path` as file IO. C and Python
+can pass its bytes directly on POSIX. Java's `ProcessBuilder` requires a
+`File`. If converting to it changes the directory, the JVM reports
+`InvalidUtf8` before launching the command. Executable names, arguments
+and environment edits remain Unicode strings.
 
 ## Current-program exit tradeoff
 1. This design intentionally omits direct `exit` for the current Bosatsu program from `Bosatsu/IO/Core`; it does support stopping a spawned direct child through the lifecycle API above.
@@ -461,7 +496,7 @@ not drain output or close caller-supplied `UseHandle` resources.
 
 ## Type mapping in Bosatsu / Predef / core_alpha
 1. `String`, `Int`, `Bool`, `List[a]`, `Option[a]`, `Unit` map to existing `Bosatsu/Predef` builtins.
-2. `Path` maps to opaque `struct Path(to_String: String)` in `Bosatsu/IO/Core` with helpers (`string_to_Path`, `path_to_String`, `path_join`, `path_parent`, `path_file_name`) and external `path_sep`.
+2. `Path` maps to opaque `struct Path(bytes: Bytes)` in `Bosatsu/IO/Core` with helpers (`string_to_Path`, `path_to_String`, `path_join`, `path_parent`, `path_file_name`) and external `path_sep`.
 3. `Int64 sizeBytes` maps to `Int` (Bosatsu `Int` is arbitrary precision; runtimes convert native 64-bit values).
 4. `Instant` maps to opaque `struct Instant(epoch_nanos: Int)`.
 5. `Duration` maps to opaque `struct Duration(to_nanos: Int)`.
@@ -473,7 +508,7 @@ not drain output or close caller-supplied `UseHandle` resources.
 ## Runtime semantics (shared contract)
 1. `read_text` returns `None` only for EOF; otherwise `Some(chunk)` where chunk length is `1..max_chars`.
 2. `read_text(max_chars <= 0)` returns `InvalidArgument`.
-3. `list_dir` returns child paths sorted by `path_to_String` for deterministic behavior.
+3. `list_dir` returns child paths sorted by `cmp_Path` for deterministic behavior.
 4. `stat` returns `None` for missing path, `Some(FileStat(...))` otherwise.
 5. `stat.kind` is `Symlink` when path itself is a symlink (`lstat`-style classification).
 6. `remove(recursive = true)` removes directory trees without following symlinks.
@@ -503,7 +538,7 @@ not drain output or close caller-supplied `UseHandle` resources.
    1. Files: `java.nio.file.Files` + `java.io` streams
    2. Process: `ProcessBuilder` + redirected streams
    3. Env: `System.getenv`
-   4. Path conversion: convert `Path.to_String` to `java.nio.file.Path` at each filesystem call
+   4. Path conversion: convert path bytes to `java.nio.file.Path` at each filesystem call
    5. Wall clock: `java.time.Instant.now()` converted to epoch nanoseconds
    6. Monotonic clock: `System.nanoTime()`
    7. Sleep: `Thread.sleep`/`LockSupport.parkNanos` from duration nanoseconds

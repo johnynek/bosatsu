@@ -21,8 +21,11 @@ private[bosatsu] object JvmCommands {
     prog_effect(
       UnitValue,
       _ =>
-        try prog_pure(VList(System.getenv().keySet().asScala.toList.sorted.map(Str(_))))
-        catch {
+        try {
+          val names = System.getenv().keySet().asScala.toList
+          if (!names.forall(isUnicode)) throw new java.nio.charset.CharacterCodingException
+          prog_pure(VList(names.sorted.map(Str(_))))
+        } catch {
           case NonFatal(t) => prog_raise_error(ioerror_from_throwable("env_names", t))
         }
     )
@@ -44,7 +47,14 @@ private[bosatsu] object JvmCommands {
           dir <- asOptionJavaPath(cwd, "command cwd")
           clear <- asBool(replace)
         } yield {
-          dir.foreach { d => val _ = builder.directory(d.toFile) }
+          dir.foreach { d =>
+            // ProcessBuilder accepts a File and may replace undecodable
+            // bytes. Refuse to launch in a different working directory.
+            val file = d.toFile
+            if (!file.toPath.equals(d) || !isUnicode(file.getPath))
+              throw new java.nio.charset.CharacterCodingException
+            val _ = builder.directory(file)
+          }
           if (clear || edits.nonEmpty) {
             val env = builder.environment()
             if (clear) env.clear()

@@ -11,6 +11,7 @@ export (
   to_List_Int,
   to_Array_Int,
   size_Bytes,
+  cmp_Bytes,
   get_map_Bytes,
   get_or_Bytes,
   get_Bytes,
@@ -35,6 +36,10 @@ external def from_Array_Int(ints: Array[Int]) -> Bytes
 external def to_List_Int(bytes: Bytes) -> List[Int]
 external def to_Array_Int(bytes: Bytes) -> Array[Int]
 external def size_Bytes(bytes: Bytes) -> Int
+
+# Compare unsigned bytes lexicographically. A proper prefix sorts first.
+external def cmp_Bytes(left: Bytes, right: Bytes) -> Comparison
+
 external def get_map_Bytes[a](bytes: Bytes, idx: Int, default: () -> a, fn: Int -> a) -> a
 external def get_or_Bytes(bytes: Bytes, idx: Int, default: () -> Int) -> Int
 external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int) -> a) -> a
@@ -73,6 +78,13 @@ utf8_sample = utf8_bytes_from_String("Aé🙂")
 long_utf8 = utf8_bytes_from_String("ASCII, then é, 中文, and 🙂: longer than 32 bytes")
 
 tests = TestSuite("Bytes tests", [
+  Assertion(cmp_Bytes(empty_Bytes, empty_Bytes) matches EQ, "empty values compare equal"),
+  Assertion(cmp_Bytes(empty_Bytes, base) matches LT, "empty prefix"),
+  Assertion(cmp_Bytes(base, slice_Bytes(base, 0, 4)) matches GT, "proper prefix"),
+  Assertion(cmp_Bytes(slice_Bytes(base, 2, 4), needle) matches EQ, "equal slices"),
+  Assertion(cmp_Bytes(needle, slice_Bytes(base, 3, 5)) matches LT, "right offset"),
+  Assertion(cmp_Bytes(from_List_Int([0, 255]), from_List_Int([0, 127])) matches GT, "unsigned after NUL"),
+  Assertion(cmp_Bytes(from_List_Int([128, 0]), from_List_Int([127, 255])) matches GT, "first difference wins"),
   Assertion(size_Bytes(empty_Bytes) matches 0, "empty size"),
   Assertion(eq_int_list(to_List_Int(empty_Bytes), []), "empty to list"),
   Assertion(eq_int_list(to_List_Int(norm_bytes), norm_expected), "from_List_Int normalizes low bits"),
