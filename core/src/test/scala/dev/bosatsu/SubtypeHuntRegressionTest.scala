@@ -22,6 +22,12 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
       case other                     => fail(s"expected a type error, got ${other.kind}:\n$other")
     }
 
+  test("an unused existential in an alternating parameter annotation is vacuous") {
+    accepted(
+      "def use[f: * -> *](_: exists a. forall b. exists c. forall d. exists e. f[(a, b, c, d)]) -> Int: 0\n"
+    )
+  }
+
   // Naming the hidden type of an opened package avoided only the free type
   // variables of the tree, and the substitution does not rename the binders
   // of a Generic, so the name was captured by one. With binders named a and
@@ -642,16 +648,15 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
         |  take(v)
         |""".stripMargin
     )
-    // Only the root block's unused binders are dropped. Here t6 is unused
-    // in a later block of the left: dropping it would leave a plain forall,
-    // which the exact matcher takes first, and that gives t1 the witness Box
-    // from under the phantom argument, of the wrong kind. As a forall over
-    // an existential it is instantiated first and the judgment is proved.
-    accepted(
-      """def use(k: (forall t0. exists t1: -* -> *. Ph[t1[Ph[t0]]]) -> Int) -> ((forall t7. exists t6. Ph[G[t7]]) -> Int):
-        |  k
-        |""".stripMargin
-    )
+    // The exact matcher can give t1 a witness of the wrong kind from under
+    // the phantom argument. The ordinary rules can still prove the judgment.
+    List("", "exists t6. ").foreach { unused =>
+      accepted(
+        s"""def use(k: (forall t0. exists t1: -* -> *. Ph[t1[Ph[t0]]]) -> Int) -> ((forall t7. ${unused}Ph[G[t7]]) -> Int):
+           |  k
+           |""".stripMargin
+      )
+    }
     // a binder that is used still needs its witness, and a wrong one fails
     rejected(
       """def use(take: (exists t3: * -> *. List[forall t1. t3[t1] -> Int]) -> Int, v: List[forall t1. (String, t1) -> Int]) -> Int:
