@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+
+<head>
+<title>Files and directories in core_alpha 10 · Bosatsu Documentation</title>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="description" content='paradox docs'/>
+<link rel="canonical" href="https://github.com/johnynek/bosatsufiles_and_directories.html"/>
+<link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="lib/jquery/jquery.min.js"></script>
+<script type="text/javascript" src="js/page.js"></script>
+<script type="text/javascript" src="js/warnOldVersion.js"></script>
+<script type="text/javascript" src="js/groups.js"></script>
+<script type="text/javascript" src="js/snippets.js"></script>
+<link rel="stylesheet" type="text/css" href="lib/foundation/dist/foundation.min.css"/>
+<link rel="stylesheet" type="text/css" href="css/page.css"/>
+
+<!--
+<link rel="shortcut icon" href="images/favicon.ico" />
+-->
+</head>
+
+<body>
+<div class="off-canvas-wrapper">
+<div class="off-canvas-wrapper-inner" data-off-canvas-wrapper>
+
+<div class="off-canvas position-left" id="off-canvas-menu" data-off-canvas>
+<nav class="off-canvas-nav">
+<div class="nav-home">
+<a href="index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-acf22be6*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="files_and_directories.html" class="active page">Files and directories in core_alpha 10</a></li>
+  <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="off-canvas-content" data-off-canvas-content>
+
+<header class="site-header expanded row">
+<div class="small-12 column">
+<a href="#" class="off-canvas-toggle hide-for-medium" data-toggle="off-canvas-menu"><svg class="svg-icon svg-icon-menu" version="1.1" id="Menu" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 20 20" enable-background="new 0 0 20 20" xml:space="preserve"> <path class="svg-icon-menu-path" fill="#53CDEC" d="M16.4,9H3.6C3.048,9,3,9.447,3,10c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,9.447,16.952,9,16.4,9z M16.4,13
+H3.6C3.048,13,3,13.447,3,14c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,13.447,16.952,13,16.4,13z M3.6,7H16.4
+C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.048,7,3.6,7z"/></svg>
+</a>
+<div class="title"><a href="index.html">Bosatsu Documentation</a></div>
+
+<!--
+<a href="https://www.example.com" class="logo show-for-medium">logo</a>
+-->
+</div>
+</header>
+
+<div class="expanded row">
+
+<div class="medium-3 large-2 show-for-medium column">
+<nav class="site-nav">
+<div class="nav-home">
+<a href="index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-acf22be6*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="files_and_directories.html" class="active page">Files and directories in core_alpha 10</a></li>
+  <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="small-12 medium-9 large-10 column">
+<section class="site-content">
+
+<span id="version-warning"></span>
+
+<div class="page-header row">
+<div class="medium-12 show-for-medium column">
+<div class="nav-breadcrumbs">
+<ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li>Files and directories in core_alpha 10</li>
+</ul>
+</div>
+</div>
+</div>
+
+<div class="page-content row">
+<div class="small-12 large-9 column" id="docs">
+<h1><a href="#files-and-directories-in-core-alpha-10" name="files-and-directories-in-core-alpha-10" class="anchor"><span class="anchor-link"></span></a>Files and directories in core_alpha 10</h1>
+<p>Use <code>with_file</code> to read an existing file, <code>with_new_file</code> to create a file exclusively, and <code>replace_file</code> to publish a new version in a trusted directory. Each helper owns the handle and closes it when the callback finishes, including on error.</p>
+<pre class="prettyprint"><code class="language-bosatsu"># Read an existing file and close it on success or error.
+with_file(input, Read, h -&gt; read_all_bytes(h, 65536))
+
+# Create a new private file. An existing entry is an error.
+with_new_file(output, Private, h -&gt; write_bytes(h, data))
+
+# Publish a complete new version in a trusted directory.
+replace_file(config, Private, h -&gt; write_utf8(h, text))
+
+# Open one directory, then work on one child without rebuilding a path.
+with_dir(root, dir -&gt;
+  with_handle(open_at(dir, name, Read), h -&gt; (
+    info &lt;- stat_handle(h).await()
+    data &lt;- read_all_bytes(h, 65536).await()
+    pure((info, data))
+  ))
+)
+</code></pre>
+<p>The last example observes the same opened file twice. Its contents can still change.</p>
+<h2><a href="#migrating-from-bosatsu-io-core" name="migrating-from-bosatsu-io-core" class="anchor"><span class="anchor-link"></span></a>Migrating from Bosatsu/IO/Core</h2>
+<p>Use a matching core_alpha library, compiler and runtime. The five packages below replace <code>Bosatsu/IO/Core</code>. Their C symbols include the new package names, so an incompatible runtime fails at link time.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Package </th>
+      <th>Exports </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Bosatsu/IO/Path</code> </td>
+      <td>Native paths, conversions, comparison and lexical operations </td>
+    </tr>
+    <tr>
+      <td><code>Bosatsu/IO/Handle</code> </td>
+      <td>Open resources, streams, byte and UTF-8 IO, closing and <code>with_handle</code> </td>
+    </tr>
+    <tr>
+      <td><code>Bosatsu/IO/File</code> </td>
+      <td>Files, directories, modes, metadata, temporary files and replacement </td>
+    </tr>
+    <tr>
+      <td><code>Bosatsu/IO/Process</code> </td>
+      <td>Commands, environment, child processes, pipes and capture </td>
+    </tr>
+    <tr>
+      <td><code>Bosatsu/IO/Time</code> </td>
+      <td>Instants, durations, clocks and sleep </td>
+    </tr>
+  </tbody>
+</table>
+<p><code>Bosatsu/IO/Bytes</code>, <code>Bosatsu/IO/Error</code>, <code>Bosatsu/IO/Std</code> and <code>Bosatsu/Prog</code> keep their package names.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Old call </th>
+      <th>v10 spelling </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>open_file(p, CreateNew)</code> </td>
+      <td><code>create_file(p, Private)</code> or <code>create_file(p, DefaultPermissions)</code> </td>
+    </tr>
+    <tr>
+      <td><code>open_file(p, Append)</code> </td>
+      <td><code>open_file(p, AppendOrCreate(policy))</code> or <code>AppendExisting</code> </td>
+    </tr>
+    <tr>
+      <td><code>open_file(p, WriteTruncate)</code> </td>
+      <td>Choose in-place <code>WriteExisting</code> then <code>truncate(h, 0)</code>, exclusive creation, or <code>replace_file</code>. These have different identity and missing-file behavior </td>
+    </tr>
+    <tr>
+      <td><code>mkdir(p, False)</code> and <code>mkdir(p, True)</code> </td>
+      <td><code>create_dir(p, policy)</code> and <code>ensure_dirs(p, policy)</code> on trusted paths. Choose <code>ensure_dirs_no_follow(p, policy)</code> to reject symlinks </td>
+    </tr>
+    <tr>
+      <td><code>mkdir_with_mode(p, recursive, m)</code> </td>
+      <td>Select the directory operation above with <code>WithMode(m)</code>. Permissions can be reduced by the host </td>
+    </tr>
+    <tr>
+      <td><code>remove(p, recursive)</code> </td>
+      <td>Select <code>remove_file</code>, <code>remove_dir</code> or <code>remove_tree</code> by intent </td>
+    </tr>
+    <tr>
+      <td><code>rename(a, b)</code> </td>
+      <td><code>rename(a, b, NoReplace)</code> or <code>rename(a, b, ReplaceExisting)</code> </td>
+    </tr>
+  </tbody>
+</table>
+<h2><a href="#paths-and-names" name="paths-and-names" class="anchor"><span class="anchor-link"></span></a>Paths and names</h2>
+<p>POSIX paths store nonempty, NUL-free bytes, including names that contain invalid UTF-8. Windows uses the supported Unicode profile with normalized separators. <code>string_to_Path</code>, <code>string_to_portable_Path</code> and <code>bytes_to_Path</code> validate their input. <code>path_to_Bytes</code> preserves the stored spelling. <code>path_to_String</code> returns <code>None</code> if the bytes cannot be decoded as UTF-8. Use <code>path_display</code> only in diagnostics. A display string may identify a different file if passed back to the OS.</p>
+<p><code>cmp_Path</code> compares spellings. An absolute child passed to <code>path_join</code> replaces the base. Neither function establishes identity or containment. Use <code>path_parent</code> and <code>path_file_name</code> to split a path lexically.</p>
+<p>A name argument to an <code>_at</code> operation must satisfy <code>is_file_name</code>. This checks the entire path for a single ordinary component, rejecting roots, separators, trailing separators, <code>.</code>, <code>..</code> and Windows drive prefixes. A backslash is an ordinary byte on POSIX. Both names to <code>rename_at</code> are checked before mutation. Invalid names yield <code>InvalidArgument</code> and a file used as a parent yields <code>NotDirectory</code>. Extracting the basename first would silently accept inputs such as <code>../child</code>.</p>
+<h2><a href="#creation-and-access" name="creation-and-access" class="anchor"><span class="anchor-link"></span></a>Creation and access</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Creation policy </th>
+      <th>POSIX file </th>
+      <th>POSIX directory </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Private</code> </td>
+      <td>0600 </td>
+      <td>0700 </td>
+    </tr>
+    <tr>
+      <td><code>DefaultPermissions</code> </td>
+      <td>0666 </td>
+      <td>0777 </td>
+    </tr>
+    <tr>
+      <td><code>WithMode(m)</code> </td>
+      <td>requested ordinary access bits </td>
+      <td>requested ordinary access bits </td>
+    </tr>
+  </tbody>
+</table>
+<p>Apply the policy in the creation operation. The ordinary access bits are a ceiling. A restrictive mask or inherited access policy can reduce access. Creation never changes the process mask or applies permissions in a second step. Keep special bits representable in metadata. Reject unsupported special-bit creation requests before creation. On Windows, <code>Private</code> requires an owner-restricted native policy or returns <code>Unsupported</code>. <code>DefaultPermissions</code> opts in to the host defaults. An existing object keeps its permissions.</p>
+<p>Use <code>open_file(path, mode)</code> or <code>open_at(dir, name, mode)</code> for a handle you own. <code>create_file</code> and <code>create_file_at</code> select <code>CreateNew</code>. Opening a file or directory rejects a final symlink. Ordinary lookup can follow ancestor links. For untrusted descent, start at a trusted directory and call <code>open_dir_at</code> once per component.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Mode </th>
+      <th>Missing entry </th>
+      <th>Existing regular file </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Read</code> </td>
+      <td>NotFound </td>
+      <td>Read from start </td>
+    </tr>
+    <tr>
+      <td><code>WriteExisting</code> </td>
+      <td>NotFound </td>
+      <td>Write from start, no initial truncation </td>
+    </tr>
+    <tr>
+      <td><code>ReadWriteExisting</code> </td>
+      <td>NotFound </td>
+      <td>Read and write, no initial truncation </td>
+    </tr>
+    <tr>
+      <td><code>AppendExisting</code> </td>
+      <td>NotFound </td>
+      <td>Append writes </td>
+    </tr>
+    <tr>
+      <td><code>AppendOrCreate(p)</code> </td>
+      <td>Create with p </td>
+      <td>Append writes </td>
+    </tr>
+    <tr>
+      <td><code>CreateNew(p)</code> </td>
+      <td>Create exclusively with p </td>
+      <td>AlreadyExists </td>
+    </tr>
+  </tbody>
+</table>
+<p>No mode truncates on open. A failed write through <code>with_new_file</code> can leave a partial new file. Use <code>replace_file</code> when readers need to see a complete version.</p>
+<h2><a href="#working-with-an-open-object" name="working-with-an-open-object" class="anchor"><span class="anchor-link"></span></a>Working with an open object</h2>
+<p><code>with_handle(acquire, use)</code> acquires an owned handle on each execution. It lends that handle to the callback and closes it afterward. The callback must leave closing to the owner. Repeated close is harmless. A retained handle used after closure yields <code>BadFileDescriptor</code>.</p>
+<p>If both use and cleanup fail, the result is <code>MultipleErrors(context, first, second)</code>. The use error comes first. Further failures may nest.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def first_error(err: IOError) -&gt; IOError
+def flatten_errors(err: IOError) -&gt; (IOError, List[IOError])
+def error_to_String(err: IOError) -&gt; String
+</code></pre>
+<p>The pair contains the first leaf and all remaining leaves in order. A single error gives <code>(err, [])</code>. Rendering retains the context of each composite. Flattening and rendering use a trampoline for deeply nested values.</p>
+<p><code>stat</code> and <code>stat_at</code> observe the current entry, including a final symlink, and return <code>None</code> for a missing name. Another process can replace that entry immediately. <code>stat_handle</code>, <code>set_mode</code> and <code>same_file</code> use the open object even if it has moved. A handle preserves identity while other writers can still modify the contents.</p>
+<p><code>seek</code> takes an absolute byte offset. <code>truncate</code> sets the size and preserves the offset. Reads can be short. <code>None</code> signals end of input and malformed text produces <code>InvalidUtf8</code>. <code>flush</code> drains runtime buffers. <code>sync</code> requests filesystem synchronization.</p>
+<h2><a href="#directory-operations" name="directory-operations" class="anchor"><span class="anchor-link"></span></a>Directory operations</h2>
+<ul>
+  <li><code>with_dir</code> scopes an <code>open_dir</code> handle. Relative operations keep using the opened directory even if it moves. A child name can still be replaced.</li>
+  <li><code>list_dir</code> returns joined paths. <code>list_dir_at</code> returns bare names. Both omit the dot entries and sort by native spelling.</li>
+  <li><code>create_dir</code> and <code>create_dir_at</code> fail on existing entries. Subsequent opens can observe a different object if someone can modify the parent.</li>
+  <li><code>ensure_dirs</code> creates missing directories along a trusted path. It follows directory symlinks, including a link at the last component. <code>ensure_dirs_no_follow</code> walks through open directories and rejects symlinks. Both reject <code>..</code> before creating anything and leave existing permissions unchanged. Both can create some directories before an IO error. An existing directory may be public even when you request <code>Private</code>.</li>
+  <li><code>remove_file</code> unlinks a non-directory entry, including a symlink. <code>remove_dir</code> removes an empty directory. <code>remove_tree</code> requires a directory root, rejects filesystem roots and descends through opened directories without following links. The corresponding <code>_at</code> functions use an open parent. Recursive operations can make partial progress before failure and provide no isolation from concurrent changes or mounts.</li>
+  <li><code>rename</code> and <code>rename_at</code> take <code>NoReplace</code> or <code>ReplaceExisting</code>. Both operate atomically on directory entries. An unavailable atomic operation returns an error. There is no preliminary existence check or cross-device copy fallback.</li>
+</ul>
+<h2><a href="#temporary-files-and-publication" name="temporary-files-and-publication" class="anchor"><span class="anchor-link"></span></a>Temporary files and publication</h2>
+<p><code>create_temp_dir</code> returns a private directory path. <code>create_temp_file</code> returns a path and the original private read/write handle. The caller owns cleanup. Use <code>with_temp_file</code> for scoped cleanup, and <code>seek(h, 0)</code> to read the contents back. Passing <code>None</code> as the directory selects the host temporary directory.</p>
+<p><strong>Use a directory where other parties cannot swap the temporary entry.</strong> This applies to name-based cleanup and publication, including when you hold an open directory handle.</p>
+<p><code>replace_file</code> looks up the parent path again for publication and any cleanup. Keep the whole parent path stable throughout the call. <code>replace_file_at</code> uses the same open parent even if it moves. Both stage a fresh file in that directory with the requested creation policy, run the writer, flush, close and atomically rename. Failure before publication triggers cleanup. The old destination stays visible until publication. A symlink at the destination is replaced as an entry. Existing readers can keep using the old file. The new file has its own metadata. Atomic visibility alone provides neither crash durability nor coordination between writers.</p>
+<h2><a href="#choosing-a-portable-operation" name="choosing-a-portable-operation" class="anchor"><span class="anchor-link"></span></a>Choosing a portable operation</h2>
+<p>The ordinary path operations below are implemented by C, the JVM, Node and Python on their usual local POSIX filesystems. Use a trusted, stable base directory, ordinary files, and a single filesystem for atomic moves. Permissions, read-only mounts, concurrent changes and provider restrictions can still cause IO errors. A browser has no host filesystem. For code that also runs there, pass data as <code>Bytes</code> or <code>String</code>.</p>
+<p><strong>Choose the operation before starting IO.</strong> An <code>Unsupported</code> error may come from the callback, publication or cleanup after earlier effects succeeded. Retrying a weaker operation could run a writer twice. Propagate the error whenever the stronger guarantee is necessary.</p>
+<table>
+  <thead>
+    <tr>
+      <th>When you need </th>
+      <th>Portable choice </th>
+      <th>What you give up </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Directory creation without following links </td>
+      <td><code>ensure_dirs(p, policy)</code> on a trusted path </td>
+      <td>Directory symlinks are followed </td>
+    </tr>
+    <tr>
+      <td>Access relative to an open parent </td>
+      <td>Validate with <code>is_file_name</code>, then use <code>path_join(base, name)</code> and the path operation </td>
+      <td>Each lookup can see a different parent </td>
+    </tr>
+    <tr>
+      <td>Atomic publication through an open parent </td>
+      <td><code>replace_file(p, policy, write)</code> in a trusted, stable directory </td>
+      <td>The parent is resolved by path. Publication still needs an atomic same-directory rename </td>
+    </tr>
+    <tr>
+      <td>Information about an open file </td>
+      <td><code>stat(p)</code> </td>
+      <td>A snapshot of the current entry may describe another object </td>
+    </tr>
+    <tr>
+      <td>Two operations on the same file </td>
+      <td>Pass the same handle to both </td>
+      <td>This cannot test two independently opened handles for identity </td>
+    </tr>
+    <tr>
+      <td>Exclusive output when <code>NoReplace</code> is unavailable </td>
+      <td><code>with_new_file(p, policy, write)</code> </td>
+      <td>The new file is visible while writing and may be incomplete on failure </td>
+    </tr>
+    <tr>
+      <td>Recursive deletion </td>
+      <td>Remove known files with <code>remove_file</code> and empty directories with <code>remove_dir</code> where typed removal is supported </td>
+      <td>There is no portable recursive walk with the same protection against symlink races </td>
+    </tr>
+  </tbody>
+</table>
+<p>Use <code>DefaultPermissions</code> only for data that may use the host defaults. If private creation is unavailable, keep sensitive content in memory or report the error. Creating first and changing permissions afterward can expose the contents.</p>
+<h2><a href="#backend-availability" name="backend-availability" class="anchor"><span class="anchor-link"></span></a>Backend availability</h2>
+<p>No runtime reconstructs a path from a directory handle to emulate relative IO.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Backend </th>
+      <th>Restrictions </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>C on POSIX </td>
+      <td>Exclusive rename needs OS support such as Linux <code>renameat2</code> or macOS <code>renameatx_np</code>. Filesystems can impose additional restrictions. </td>
+    </tr>
+    <tr>
+      <td>Python on POSIX </td>
+      <td>Relative operations require the corresponding descriptor support in Python. Atomic <code>NoReplace</code> is unavailable. </td>
+    </tr>
+    <tr>
+      <td>JVM </td>
+      <td>Directory handles, relative IO, <code>replace_file_at</code> and tree removal require <code>SecureDirectoryStream</code>. Even then, <code>create_dir_at</code> and creating missing components with <code>ensure_dirs_no_follow</code> are unavailable. Regular files lack <code>stat_handle</code>, <code>same_file</code> and <code>set_mode</code>. Directory sync, extending with <code>truncate</code>, and <code>NoReplace</code> are unavailable. </td>
+    </tr>
+    <tr>
+      <td>Node on POSIX </td>
+      <td>The evaluator can operate on directory descriptors but lacks child lookup through them. This rules out the <code>_at</code> operations, <code>ensure_dirs_no_follow</code> and <code>remove_tree</code>. No atomic <code>NoReplace</code>. Offsets must fit a safe JavaScript integer. </td>
+    </tr>
+  </tbody>
+</table>
+<p>On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. JVM providers without either implementation can return <code>Unsupported</code> for typed removal, including temporary cleanup. Windows backends may also lack private creation, no-follow opens or POSIX mode support.</p>
+<div class="source-github">
+The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/master/docs/src/main/paradox/files_and_directories.md">here</a>.
+</div>
+
+<div class="nav-next">
+<p><strong>Next:</strong> <a href="generated/core_alpha/index.html">Core Alpha API</a></p>
+</div>
+</div>
+<div class="large-3 show-for-large column" data-sticky-container>
+<nav class="sidebar sticky" data-sticky data-anchor="docs" data-sticky-on="large">
+<div class="page-nav">
+<div class="nav-title">On this page:</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="files_and_directories.html#files-and-directories-in-core-alpha-10" class="header">Files and directories in core_alpha 10</a></li>
+</ul>
+</div>
+</div>
+</nav>
+</div>
+</div>
+
+</section>
+</div>
+
+</div>
+
+<footer class="site-footer">
+
+<section class="site-footer-nav">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 medium-4 large-3 text-center column">
+<div class="nav-links">
+<ul>
+<!-- <li><a href="https://www.example.com/products/">Products</a> -->
+</ul>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+</section>
+
+<section class="site-footer-base">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 text-center large-9 column">
+
+<!--
+<div class="copyright">
+<span class="text">&copy; 2026</span>
+<a href="https://www.example.com" class="logo">logo</a>
+</div>
+-->
+</div>
+
+</div>
+</div>
+</div>
+</section>
+</footer>
+
+</div>
+</div>
+</div>
+</body>
+
+<script type="text/javascript" src="lib/foundation/dist/foundation.min.js"></script>
+<script type="text/javascript">jQuery(document).foundation();</script>
+<script type="text/javascript" src="js/magellan.js"></script>
+
+<style type="text/css">@import "lib/prettify/prettify.css";</style>
+<script type="text/javascript" src="lib/prettify/prettify.js"></script>
+<script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
+<script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-acf22be6-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+
+
+</html>

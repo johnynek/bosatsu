@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-cfaecb4d*
+0.0.0+1-acf22be6*
 </div>
 </div>
 <div class="nav-toc">
@@ -48,6 +48,7 @@
   <li><a href="../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
   <li><a href="../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
   <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -80,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-cfaecb4d*
+0.0.0+1-acf22be6*
 </div>
 </div>
 <div class="nav-toc">
@@ -96,6 +97,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><a href="../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
   <li><a href="../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
   <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -123,7 +125,8 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#minimal-io-functions-for-basic-tools-core-alpha-prog-" name="minimal-io-functions-for-basic-tools-core-alpha-prog-" class="anchor"><span class="anchor-link"></span></a>Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</h1>
-<p>Status: proposed<br/>Date: 2026-02-20<br/>Issue: <a href="https://github.com/johnynek/bosatsu/issues/1744">https://github.com/johnynek/bosatsu/issues/1744</a><br/>PR: <a href="https://github.com/johnynek/bosatsu/pull/1745">https://github.com/johnynek/bosatsu/pull/1745</a></p>
+<p>This document records the original IO design. See <a href="../files_and_directories.html">Files and directories</a> for the core_alpha 10 API.</p>
+<p>Date: 2026-02-20<br/>Issue: <a href="https://github.com/johnynek/bosatsu/issues/1744">https://github.com/johnynek/bosatsu/issues/1744</a><br/>PR: <a href="https://github.com/johnynek/bosatsu/pull/1745">https://github.com/johnynek/bosatsu/pull/1745</a></p>
 <h2><a href="#problem" name="problem" class="anchor"><span class="anchor-link"></span></a>Problem</h2>
 <p><code>core_alpha</code> currently exposes only <code>Bosatsu/IO/Std</code> (<code>print</code>, <code>println</code>, stderr variants, and <code>read_stdin_utf8_bytes</code>).</p>
 <p>That is enough for simple CLI output/input, but not enough for basic tool-building tasks (files, directories, process spawning, env lookup, and time/sleep).</p>
@@ -661,7 +664,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-cfaecb4d-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-acf22be6-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

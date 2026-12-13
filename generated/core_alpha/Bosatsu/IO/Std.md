@@ -23,6 +23,7 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.
 ### `print`
 
 Write text to standard output.
+Without host streams, return the text to the caller.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`String`](../Predef.html#type-string), [`Unit`](../Predef.html#type-unit)
 
@@ -35,6 +36,7 @@ def print(str: String) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ### `print_err`
 
 Write text to standard error.
+Without stderr, return the diagnostic to the caller.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`String`](../Predef.html#type-string), [`Unit`](../Predef.html#type-unit)
 
@@ -47,6 +49,7 @@ def print_err(str: String) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ### `print_errln`
 
 Write a string plus newline to standard error.
+Without stderr, return the diagnostic with its newline to the caller.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`String`](../Predef.html#type-string), [`Unit`](../Predef.html#type-unit)
 
@@ -59,6 +62,7 @@ def print_errln(str: String) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()
 ### `println`
 
 Write a string plus newline to standard output.
+Without host streams, return the text with its newline to the caller.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`String`](../Predef.html#type-string), [`Unit`](../Predef.html#type-unit)
 
@@ -71,6 +75,7 @@ def println(str: String) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ### `read_all_stdin`
 
 Read all UTF-8 text from stdin until EOF.
+Without stdin, accept a String as input.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`String`](../Predef.html#type-string)
 
@@ -84,6 +89,7 @@ read_all_stdin: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, String]
 
 Read a single line from stdin.
 Returns None only if EOF is reached before reading any characters.
+Without stdin, split a supplied String with partition_String.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string)
 
@@ -96,7 +102,8 @@ read_line: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
 ### `read_stdin_utf8_bytes`
 
 Read UTF-8 text from standard input.
-n=0 behaves like n=1; empty string indicates EOF.
+Zero behaves like one. An empty string indicates EOF.
+Without stdin, pass a String to the reader directly.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int), [`String`](../Predef.html#type-string)
 

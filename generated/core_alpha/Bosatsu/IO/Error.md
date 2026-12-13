@@ -10,13 +10,19 @@ source code:
 ## Index
 
 - Types: [`IOError`](#type-ioerror)
-- Values: [`error_to_String`](#value-error-to-string)
+- Values: [`error_to_String`](#value-error-to-string), [`first_error`](#value-first-error),
+[`flatten_errors`](#value-flatten-errors)
 
 ## Types
 
 <a id="type-ioerror"></a>
 
 ### `IOError`
+
+Unsupported means the requested operation or guarantee is unavailable.
+Choose a weaker operation up front only when its guarantees suffice.
+Effects can already have happened, including in a callback or cleanup.
+MultipleErrors preserves both failures in the order they occurred.
 
 ```bosatsu
 type IOError
@@ -33,6 +39,7 @@ type IOError
 - `InvalidArgument(context: String)`
 - `InvalidUtf8(context: String)`
 - `IsDirectory(context: String)`
+- `MultipleErrors(context: String, first: IOError, second: IOError)`
 - `NameTooLong(context: String)`
 - `NoSpace(context: String)`
 - `NotDirectory(context: String)`
@@ -56,4 +63,24 @@ references: [`IOError`](#type-ioerror), [`String`](../Predef.html#type-string)
 
 ```bosatsu
 def error_to_String(err: IOError) -> String
+```
+
+<a id="value-first-error"></a>
+
+### `first_error`
+
+references: [`IOError`](#type-ioerror)
+
+```bosatsu
+def first_error(err: IOError) -> IOError
+```
+
+<a id="value-flatten-errors"></a>
+
+### `flatten_errors`
+
+references: [`IOError`](#type-ioerror), [`List`](../Predef.html#type-list), [`Tuple2`](../Predef.html#type-tuple2)
+
+```bosatsu
+def flatten_errors(err: IOError) -> (IOError, List[IOError])
 ```

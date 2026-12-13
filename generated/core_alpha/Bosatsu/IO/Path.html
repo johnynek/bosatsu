@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+
+<head>
+<title>Bosatsu/IO/Path · Bosatsu Documentation</title>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="description" content='paradox docs'/>
+<link rel="canonical" href="https://github.com/johnynek/bosatsugenerated/core_alpha/Bosatsu/IO/Path.html"/>
+<link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="../../../../lib/jquery/jquery.min.js"></script>
+<script type="text/javascript" src="../../../../js/page.js"></script>
+<script type="text/javascript" src="../../../../js/warnOldVersion.js"></script>
+<script type="text/javascript" src="../../../../js/groups.js"></script>
+<script type="text/javascript" src="../../../../js/snippets.js"></script>
+<link rel="stylesheet" type="text/css" href="../../../../lib/foundation/dist/foundation.min.css"/>
+<link rel="stylesheet" type="text/css" href="../../../../css/page.css"/>
+
+<!--
+<link rel="shortcut icon" href="../../../../images/favicon.ico" />
+-->
+</head>
+
+<body>
+<div class="off-canvas-wrapper">
+<div class="off-canvas-wrapper-inner" data-off-canvas-wrapper>
+
+<div class="off-canvas position-left" id="off-canvas-menu" data-off-canvas>
+<nav class="off-canvas-nav">
+<div class="nav-home">
+<a href="../../../../index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-acf22be6*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="../../../../getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="../../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="../../../../language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="../../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="../../../../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="../../../../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="../../../../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="../../../../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="off-canvas-content" data-off-canvas-content>
+
+<header class="site-header expanded row">
+<div class="small-12 column">
+<a href="#" class="off-canvas-toggle hide-for-medium" data-toggle="off-canvas-menu"><svg class="svg-icon svg-icon-menu" version="1.1" id="Menu" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 20 20" enable-background="new 0 0 20 20" xml:space="preserve"> <path class="svg-icon-menu-path" fill="#53CDEC" d="M16.4,9H3.6C3.048,9,3,9.447,3,10c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,9.447,16.952,9,16.4,9z M16.4,13
+H3.6C3.048,13,3,13.447,3,14c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,13.447,16.952,13,16.4,13z M3.6,7H16.4
+C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.048,7,3.6,7z"/></svg>
+</a>
+<div class="title"><a href="../../../../index.html">Bosatsu Documentation</a></div>
+
+<!--
+<a href="https://www.example.com" class="logo show-for-medium">logo</a>
+-->
+</div>
+</header>
+
+<div class="expanded row">
+
+<div class="medium-3 large-2 show-for-medium column">
+<nav class="site-nav">
+<div class="nav-home">
+<a href="../../../../index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-acf22be6*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="../../../../getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="../../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="../../../../language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="../../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="../../../../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="../../../../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="../../../../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="../../../../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="small-12 medium-9 large-10 column">
+<section class="site-content">
+
+<span id="version-warning"></span>
+
+<div class="page-header row">
+<div class="medium-12 show-for-medium column">
+<div class="nav-breadcrumbs">
+<ul>
+  <li><a href="../../../../index.html">Bosatsu Documentation</a></li>
+  <li><a href="../../../../generated/core_alpha/index.html">Core Alpha API</a></li>
+  <li><code>Bosatsu/IO/Path</code></li>
+</ul>
+</div>
+</div>
+</div>
+
+<div class="page-content row">
+<div class="small-12 large-9 column" id="docs">
+<h1><a href="#bosatsu-io-path" name="bosatsu-io-path" class="anchor"><span class="anchor-link"></span></a><code>Bosatsu/IO/Path</code></h1>
+<p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/IO/Path.bosatsu"><code>test_workspace/Bosatsu/IO/Path.bosatsu</code></a></p>
+<p>public dependencies: <a href="Bytes.html"><code>Bosatsu/IO/Bytes</code></a></p>
+<h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
+<ul>
+  <li>Types: <a href="#type-path"><code>Path</code></a></li>
+  <li>Values: <a href="#value-bytes-to-path"><code>bytes_to_Path</code></a>, <a href="#value-cmp-path"><code>cmp_Path</code></a>, <a href="#value-is-file-name"><code>is_file_name</code></a>, <a href="#value-path-display"><code>path_display</code></a>, <a href="#value-path-file-name"><code>path_file_name</code></a>, <a href="#value-path-join"><code>path_join</code></a>, <a href="#value-path-parent"><code>path_parent</code></a>, <a href="#value-path-sep"><code>path_sep</code></a>, <a href="#value-path-to-bytes"><code>path_to_Bytes</code></a>, <a href="#value-path-to-string"><code>path_to_String</code></a>, <a href="#value-string-to-path"><code>string_to_Path</code></a>, <a href="#value-string-to-portable-path"><code>string_to_portable_Path</code></a></li>
+</ul>
+<h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
+<a id="type-path"></a>
+<h3><a href="#path" name="path" class="anchor"><span class="anchor-link"></span></a><code>Path</code></h3>
+<p>Opaque outside this package because constructor is not exported. POSIX paths contain arbitrary non-NUL bytes. Windows paths use the supported Unicode subset of Win32 syntax, with slash separators.</p>
+<pre class="prettyprint"><code class="language-bosatsu">type Path
+</code></pre>
+<h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
+<a id="value-bytes-to-path"></a>
+<h3><a href="#bytes-to-path" name="bytes-to-path" class="anchor"><span class="anchor-link"></span></a><code>bytes_to_Path</code></h3>
+<p>On POSIX return None only for empty input or an embedded NUL. On Windows also return None for invalid UTF-8 or a path rejected by string_to_portable_Path. No filesystem access is involved.</p>
+<p>references: <a href="Bytes.html#type-bytes"><code>Bosatsu/IO/Bytes::Bytes</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def bytes_to_Path(bytes: Bosatsu/IO/Bytes::Bytes) -&gt; Option[Path]
+</code></pre>
+<a id="value-cmp-path"></a>
+<h3><a href="#cmp-path" name="cmp-path" class="anchor"><span class="anchor-link"></span></a><code>cmp_Path</code></h3>
+<p>references: <a href="../Predef.html#type-comparison"><code>Comparison</code></a>, <a href="#type-path"><code>Path</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def cmp_Path(left: Path, right: Path) -&gt; Comparison
+</code></pre>
+<a id="value-is-file-name"></a>
+<h3><a href="#is-file-name" name="is-file-name" class="anchor"><span class="anchor-link"></span></a><code>is_file_name</code></h3>
+<p>Validate the whole input. Taking its basename would accept &ldquo;../child&rdquo;.</p>
+<p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-path"><code>Path</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def is_file_name(path: Path) -&gt; Bool
+</code></pre>
+<a id="value-path-display"></a>
+<h3><a href="#path-display" name="path-display" class="anchor"><span class="anchor-link"></span></a><code>path_display</code></h3>
+<p>For diagnostics only. Even valid text can contain a newline or the literal characters &lsquo;\xff&rsquo;. Escape controls and backslashes so these stay on one line and a literal &lsquo;\xff&rsquo; is distinct from the byte 255.</p>
+<p>references: <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def path_display(path: Path) -&gt; String
+</code></pre>
+<a id="value-path-file-name"></a>
+<h3><a href="#path-file-name" name="path-file-name" class="anchor"><span class="anchor-link"></span></a><code>path_file_name</code></h3>
+<p>Return the last nonempty component, including &ldquo;.&rdquo; or &ldquo;..&rdquo;, or None for a root. The component need not contain valid UTF-8.</p>
+<p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def path_file_name(path: Path) -&gt; Option[Path]
+</code></pre>
+<a id="value-path-join"></a>
+<h3><a href="#path-join" name="path-join" class="anchor"><span class="anchor-link"></span></a><code>path_join</code></h3>
+<p>references: <a href="#type-path"><code>Path</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def path_join(base: Path, child: Path) -&gt; Path
+</code></pre>
+<a id="value-path-parent"></a>
+<h3><a href="#path-parent" name="path-parent" class="anchor"><span class="anchor-link"></span></a><code>path_parent</code></h3>
+<p>Drop the last nonempty component. Return None for roots and for a single relative component, including &ldquo;.&rdquo; or &ldquo;..&rdquo;. This is a lexical operation. &ldquo;../foo&rdquo; has parent &ldquo;..&rdquo; and &ldquo;foo/..&rdquo; has parent &ldquo;foo&rdquo;. There is no IO to resolve symlinks or determine a canonical parent.</p>
+<p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def path_parent(path: Path) -&gt; Option[Path]
+</code></pre>
+<a id="value-path-sep"></a>
+<h3><a href="#path-sep" name="path-sep" class="anchor"><span class="anchor-link"></span></a><code>path_sep</code></h3>
+<p>The host separator is exactly &ldquo;\&rdquo; on Windows and &ldquo;/&rdquo; on POSIX. Stored paths use &ldquo;/&rdquo; as their separator on both. On POSIX a backslash is a literal byte in a file name.</p>
+<p>references: <a href="../Predef.html#type-string"><code>String</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">path_sep: String
+</code></pre>
+<a id="value-path-to-bytes"></a>
+<h3><a href="#path-to-bytes" name="path-to-bytes" class="anchor"><span class="anchor-link"></span></a><code>path_to_Bytes</code></h3>
+<p>references: <a href="Bytes.html#type-bytes"><code>Bosatsu/IO/Bytes::Bytes</code></a>, <a href="#type-path"><code>Path</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def path_to_Bytes(path: Path) -&gt; Bosatsu/IO/Bytes::Bytes
+</code></pre>
+<a id="value-path-to-string"></a>
+<h3><a href="#path-to-string" name="path-to-string" class="anchor"><span class="anchor-link"></span></a><code>path_to_String</code></h3>
+<p>Return None exactly when the stored bytes are not valid UTF-8.</p>
+<p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def path_to_String(path: Path) -&gt; Option[String]
+</code></pre>
+<a id="value-string-to-path"></a>
+<h3><a href="#string-to-path" name="string-to-path" class="anchor"><span class="anchor-link"></span></a><code>string_to_Path</code></h3>
+<p>On POSIX encode as UTF-8 and return None only for empty input or NUL. On Windows use string_to_portable_Path and its rejection rules.</p>
+<p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def string_to_Path(s: String) -&gt; Option[Path]
+</code></pre>
+<a id="value-string-to-portable-path"></a>
+<h3><a href="#string-to-portable-path" name="string-to-portable-path" class="anchor"><span class="anchor-link"></span></a><code>string_to_portable_Path</code></h3>
+<p>Treat both slash and backslash as separators on every host. Return None for empty input, ASCII controls below 32, device namespaces, drive-relative paths, incomplete UNC paths, or forbidden components (reserved device names, forbidden characters or a trailing space or dot, except &ldquo;.&rdquo; and &ldquo;..&rdquo;).</p>
+<p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def string_to_portable_Path(s: String) -&gt; Option[Path]
+</code></pre>
+<div class="nav-next">
+<p><strong>Next:</strong> <a href="../../../../generated/core_alpha/Bosatsu/IO/Process.html"><code>Bosatsu/IO/Process</code></a></p>
+</div>
+</div>
+<div class="large-3 show-for-large column" data-sticky-container>
+<nav class="sidebar sticky" data-sticky data-anchor="docs" data-sticky-on="large">
+<div class="page-nav">
+<div class="nav-title">On this page:</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Path.html#bosatsu-io-path" class="header"><code>Bosatsu/IO/Path</code></a></li>
+</ul>
+</div>
+</div>
+</nav>
+</div>
+</div>
+
+</section>
+</div>
+
+</div>
+
+<footer class="site-footer">
+
+<section class="site-footer-nav">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 medium-4 large-3 text-center column">
+<div class="nav-links">
+<ul>
+<!-- <li><a href="https://www.example.com/products/">Products</a> -->
+</ul>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+</section>
+
+<section class="site-footer-base">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 text-center large-9 column">
+
+<!--
+<div class="copyright">
+<span class="text">&copy; 2026</span>
+<a href="https://www.example.com" class="logo">logo</a>
+</div>
+-->
+</div>
+
+</div>
+</div>
+</div>
+</section>
+</footer>
+
+</div>
+</div>
+</div>
+</body>
+
+<script type="text/javascript" src="../../../../lib/foundation/dist/foundation.min.js"></script>
+<script type="text/javascript">jQuery(document).foundation();</script>
+<script type="text/javascript" src="../../../../js/magellan.js"></script>
+
+<style type="text/css">@import "../../../../lib/prettify/prettify.css";</style>
+<script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
+<script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
+<script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-acf22be6-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+
+
+</html>

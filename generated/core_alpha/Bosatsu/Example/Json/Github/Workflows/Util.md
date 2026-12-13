@@ -65,8 +65,7 @@ public dependencies: [`Bosatsu/Json`](../../../../Json.html)
 [`timeout_minutes_default`](#value-timeout-minutes-default),
 [`tool_test_workspace_cmd`](#value-tool-test-workspace-cmd),
 [`tool_test_workspace_node_cmd`](#value-tool-test-workspace-node-cmd),
-[`transpile_c_cmd`](#value-transpile-c-cmd), [`transpile_python_cmd`](#value-transpile-python-cmd),
-[`upload_artifact_step`](#value-upload-artifact-step),
+[`transpile_c_cmd`](#value-transpile-c-cmd), [`upload_artifact_step`](#value-upload-artifact-step),
 [`verify_graalvm_native_image_pin_cmd`](#value-verify-graalvm-native-image-pin-cmd)
 
 ## Types
@@ -844,16 +843,6 @@ references: [`String`](../../../../Predef.html#type-string)
 
 ```bosatsu
 transpile_c_cmd: String
-```
-
-<a id="value-transpile-python-cmd"></a>
-
-### `transpile_python_cmd`
-
-references: [`String`](../../../../Predef.html#type-string)
-
-```bosatsu
-transpile_python_cmd: String
 ```
 
 <a id="value-upload-artifact-step"></a>
