@@ -24,6 +24,14 @@ core library. The catalog supplies its download location; `core_library` or
 `core_library_path` supplies a local copy, which a local manifest requires.
 The core library is fetched only when a group depends on that target.
 
+Likewise `@bosatsu_toolchains//:runtime` is a `cc_library` holding the
+manifest's C runtime archive, built with the BDWGC and libuv sources its
+`deps.json` selects; `c_runtime_archive` or `c_runtime_archive_path` supplies
+a local copy. The compiler jar checks the archive too, and
+`@bosatsu_toolchains//:runtime_test` runs the archive's own test. Neither is
+fetched until a target depends on it. The rules use whatever C toolchain the
+build registers.
+
 Any explicit `compiler_sha256` must equal the selected manifest's entry. Local
 files must exist when repository resolution starts. Labels name files in the
 workspace; `_path` attributes take absolute paths.
@@ -33,7 +41,9 @@ load("//private:catalog.bzl", "RELEASES")
 load("//private:manifest.bzl", "check_sha256")
 load(
     "//private:repositories.bzl",
+    "COMPILER_FILE",
     "MANIFEST_FILE",
+    "bosatsu_c_runtime_repository",
     "bosatsu_compiler_repository",
     "bosatsu_core_repository",
     "bosatsu_manifest_repository",
@@ -43,6 +53,8 @@ load(
 _toolchain = tag_class(
     doc = "Selects the Bosatsu compiler. Only the root module's tag is used.",
     attrs = {
+        "c_runtime_archive": attr.label(doc = "A workspace file holding the manifest's C runtime archive."),
+        "c_runtime_archive_path": attr.string(doc = "An absolute path to the manifest's C runtime archive."),
         "compiler_jar": attr.label(doc = "A workspace file holding the compiler deploy jar."),
         "compiler_jar_path": attr.string(doc = "An absolute path to the compiler deploy jar."),
         "compiler_sha256": attr.string(doc = "The jar's SHA-256 as 64 lowercase hex digits."),
@@ -84,9 +96,11 @@ def _bosatsu_impl(mctx):
     manifest_label, manifest_path = _local(tag, "release_manifest", "release_manifest_path")
     jar_label, jar_path = _local(tag, "compiler_jar", "compiler_jar_path")
     core_label, core_path = _local(tag, "core_library", "core_library_path")
+    runtime_label, runtime_path = _local(tag, "c_runtime_archive", "c_runtime_archive_path")
     local_manifest = manifest_label or manifest_path
     local_jar = jar_label or jar_path
     local_core = core_label or core_path
+    local_runtime = runtime_label or runtime_path
     manifest_sha256 = _pin(tag, "manifest_sha256")
     compiler_sha256 = _pin(tag, "compiler_sha256")
 
@@ -118,8 +132,9 @@ def _bosatsu_impl(mctx):
         _fail("compiler_jar needs compiler_sha256 when no release manifest is selected")
 
     has_manifest = release != None or bool(local_manifest)
-    if local_core and not has_manifest:
-        _fail("core_library needs a release manifest to pin it; set version, release_manifest or release_manifest_path")
+    for attr_name, local in (("core_library", local_core), ("c_runtime_archive", local_runtime)):
+        if local and not has_manifest:
+            _fail("{} needs a release manifest to pin it; set version, release_manifest or release_manifest_path".format(attr_name))
     if has_manifest:
         bosatsu_manifest_repository(
             name = "bosatsu_toolchain_manifest",
@@ -137,15 +152,25 @@ def _bosatsu_impl(mctx):
         urls = [] if local_jar else release["compiler_urls"],
     )
     if has_manifest:
+        # Report a malformed manifest entry against the file the tag named,
+        # not this extension's copy of it.
+        manifest_source = manifest_path or (str(manifest_label) if manifest_label else release["manifest_urls"][0])
         bosatsu_core_repository(
             name = "bosatsu_core",
             local_label = core_label,
             local_path = core_path,
             manifest = "@bosatsu_toolchain_manifest//:" + MANIFEST_FILE,
-            # Report a malformed core entry against the file the tag named,
-            # not this extension's copy of it.
-            manifest_source = manifest_path or (str(manifest_label) if manifest_label else release["manifest_urls"][0]),
+            manifest_source = manifest_source,
             urls = [] if local_core or release == None else release["core_urls"],
+        )
+        bosatsu_c_runtime_repository(
+            name = "bosatsu_c_runtime",
+            compiler_jar = "@bosatsu_compiler//:" + COMPILER_FILE,
+            local_label = runtime_label,
+            local_path = runtime_path,
+            manifest = "@bosatsu_toolchain_manifest//:" + MANIFEST_FILE,
+            manifest_source = manifest_source,
+            urls = [] if local_runtime or release == None else release["c_runtime_urls"],
         )
     bosatsu_toolchains_hub(name = "bosatsu_toolchains", has_manifest = has_manifest)
 

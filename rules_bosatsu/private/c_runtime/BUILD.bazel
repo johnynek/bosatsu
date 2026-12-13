@@ -1,0 +1,9 @@
+# Files the C runtime repository copies next to the sources it fetches. See
+# bosatsu_c_runtime_repository in ../repositories.bzl.
+
+exports_files([
+    "bdwgc.BUILD.bazel",
+    "getsect.h",
+    "libuv.BUILD.bazel",
+    "runtime.BUILD.bazel",
+])

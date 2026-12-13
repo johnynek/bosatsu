@@ -8,17 +8,21 @@ fails resolution even when the cache holds the expected bytes.
 
 When a release manifest is selected, the compiler jar is checked against the
 manifest's pin first, and only then run: its `tool verify-toolchain` checks the
-whole manifest with the compiler's own reader.
+whole manifest with the compiler's own reader. The C runtime archive goes
+through the same command, which also checks the runtime digest that a release
+jar embeds.
 
 Each verified file lands at the same path in the same repository however it
 was acquired, so identical bytes give identical action inputs.
 """
 
-load(":manifest.bzl", "manifest_compiler_sha256", "manifest_core")
+load(":catalog.bzl", "C_DEPENDENCY_SHA256")
+load(":manifest.bzl", "manifest_c_runtime_sha256", "manifest_compiler_sha256", "manifest_core")
 
 MANIFEST_FILE = "bosatsu-toolchain.json"
 COMPILER_FILE = "bosatsu.jar"
 CORE_FILE = "core.bosatsu_lib"
+C_RUNTIME_FILE = "bosatsu-c-runtime.tar.gz"
 
 # The JDKs pinned in MODULE.bazel, keyed by the host that runs repository
 # rules. Only the selected one is fetched.
@@ -121,9 +125,8 @@ bosatsu_manifest_repository = repository_rule(
 
 _VERIFIED_STAMP = "verify-toolchain.ok"
 
-def _verify_manifest(rctx, manifest):
+def _verify_toolchain(rctx, manifest, jar, subject, extra_args):
     """Runs the verified jar's `tool verify-toolchain` on the manifest that pinned it."""
-    jar = rctx.path(COMPILER_FILE)
     stamp = rctx.path(_VERIFIED_STAMP)
     result = rctx.execute(
         [
@@ -136,13 +139,12 @@ def _verify_manifest(rctx, manifest):
             manifest,
             "--compiler-jar",
             jar,
-            "--out",
-            stamp,
-        ],
+        ] + extra_args + ["--out", stamp],
         environment = _java_env(rctx),
     )
     if result.return_code != 0:
-        fail("the compiler's tool verify-toolchain rejected the release manifest: {}".format(
+        fail("the compiler's tool verify-toolchain rejected the {}: {}".format(
+            subject,
             (result.stderr or result.stdout).strip(),
         ))
     rctx.delete(stamp)
@@ -158,7 +160,7 @@ def _compiler_repository_impl(rctx):
         expected = listed
     _fetch_verified(rctx, COMPILER_FILE, expected, "compiler jar")
     if manifest != None:
-        _verify_manifest(rctx, manifest)
+        _verify_toolchain(rctx, manifest, rctx.path(COMPILER_FILE), "release manifest", [])
     rctx.file("BUILD.bazel", _exports_build(COMPILER_FILE))
 
 bosatsu_compiler_repository = repository_rule(
@@ -214,9 +216,113 @@ bosatsu_core_repository = repository_rule(
     ),
 )
 
+# The C dependencies a runtime's deps.json must select. Each BUILD template
+# reproduces one recipe (at recipe_version 1) for one upstream version, so a
+# runtime that moves to another version needs its template updated first.
+_C_DEPENDENCIES = {
+    "bdwgc": struct(build = Label("//private/c_runtime:bdwgc.BUILD.bazel"), recipe = "bdwgc-cmake-static", version = "8.2.8"),
+    "libuv": struct(build = Label("//private/c_runtime:libuv.BUILD.bazel"), recipe = "libuv-cmake-static", version = "1.52.1"),
+}
+
+def _c_dependencies(content, source):
+    """Reads c_runtime/deps.json and pins each dependency through the catalog.
+
+    Args:
+      content: deps.json from the verified runtime archive.
+      source: where the archive came from, for diagnostics.
+
+    Returns:
+      A dict from dependency name to its URLs, SHA-256, archive subdirectory
+      and BUILD template.
+    """
+
+    def invalid(message):
+        fail("invalid c_runtime/deps.json in the C runtime archive {}: {}".format(source, message))
+
+    deps = json.decode(content, default = None)
+    if type(deps) != "dict" or deps.get("schema_version") != 1 or deps.get("recipe_version") != 1:
+        invalid("expected a JSON object with schema_version 1 and recipe_version 1, which the BUILD files reproduce")
+    entries = deps.get("dependencies")
+    if type(entries) != "list":
+        invalid("dependencies must be a list")
+    found = {}
+    for entry in entries:
+        name = entry.get("name") if type(entry) == "dict" else None
+        known = _C_DEPENDENCIES.get(name) if type(name) == "string" else None
+        if known == None:
+            invalid("unknown dependency {}; rules_bosatsu builds {}".format(repr(name), " and ".join(sorted(_C_DEPENDENCIES))))
+        if name in found:
+            invalid("{} is listed twice".format(name))
+        if entry.get("recipe") != known.recipe or entry.get("version") != known.version:
+            invalid("{} is {} {}, but rules_bosatsu's BUILD file builds {} {}".format(
+                name,
+                repr(entry.get("recipe")),
+                repr(entry.get("version")),
+                known.recipe,
+                known.version,
+            ))
+        options = entry.get("options", {})
+        if type(options) != "dict" or options.get("threadsafe", True) != True:
+            invalid("{} options must leave threadsafe true, got {}".format(name, repr(options)))
+        urls = entry.get("uris")
+        if type(urls) != "list" or not urls or [u for u in urls if type(u) != "string" or not u]:
+            invalid("{}.uris must be a nonempty list of strings".format(name))
+        subdir = entry.get("source_subdir")
+        if type(subdir) != "string" or not subdir:
+            invalid("{}.source_subdir must be a nonempty string".format(name))
+        digest = entry.get("hash")
+        sha256 = C_DEPENDENCY_SHA256[name].get(digest) if type(digest) == "string" else None
+        if sha256 == None:
+            fail(("the C runtime archive {} selects {} {} by {}, which rules_bosatsu does not pin; " +
+                  "add the SHA-256 of the same source archive to C_DEPENDENCY_SHA256 in " +
+                  "rules_bosatsu/private/catalog.bzl").format(source, name, entry.get("version"), repr(digest)))
+        found[name] = struct(build = known.build, sha256 = sha256, strip_prefix = subdir, urls = urls)
+    missing = sorted([name for name in _C_DEPENDENCIES if name not in found])
+    if missing:
+        invalid("missing {}".format(" and ".join(missing)))
+    return found
+
+def _c_runtime_repository_impl(rctx):
+    manifest = rctx.path(rctx.attr.manifest)
+    expected = manifest_c_runtime_sha256(rctx.read(manifest), rctx.attr.manifest_source)
+    if not (rctx.attr.local_label or rctx.attr.local_path or rctx.attr.urls):
+        fail(("bosatsu.toolchain: the release manifest selects the C runtime archive {}, but neither " +
+              "c_runtime_archive nor c_runtime_archive_path supplies it; a local manifest's URIs are " +
+              "descriptive and are never fetched").format(expected))
+    source = _fetch_verified(rctx, C_RUNTIME_FILE, expected, "C runtime archive")
+    _verify_toolchain(
+        rctx,
+        manifest,
+        rctx.path(rctx.attr.compiler_jar),
+        "C runtime archive " + source,
+        ["--runtime-archive", rctx.path(C_RUNTIME_FILE)],
+    )
+    rctx.extract(C_RUNTIME_FILE, strip_prefix = "c_runtime")
+    rctx.delete(C_RUNTIME_FILE)
+    for name, dep in _c_dependencies(rctx.read("deps.json"), source).items():
+        rctx.download_and_extract(url = dep.urls, sha256 = dep.sha256, strip_prefix = dep.strip_prefix, output = name)
+        rctx.file(name + "/BUILD.bazel", rctx.read(dep.build))
+    rctx.file("bdwgc/darwin/mach-o/getsect.h", rctx.read(Label("//private/c_runtime:getsect.h")))
+    rctx.file("BUILD.bazel", rctx.read(Label("//private/c_runtime:runtime.BUILD.bazel")))
+
+bosatsu_c_runtime_repository = repository_rule(
+    implementation = _c_runtime_repository_impl,
+    doc = ("The C runtime archive named by the release manifest, verified against its pin and the " +
+           "compiler, with the BDWGC and libuv sources its deps.json selects. Fetched only when a " +
+           "target depends on @bosatsu_toolchains//:runtime."),
+    attrs = dict(
+        _COMMON_ATTRS,
+        compiler_jar = attr.label(mandatory = True, doc = "The verified compiler jar, which checks the archive."),
+        manifest = attr.label(mandatory = True, doc = "The verified release manifest."),
+        manifest_source = attr.string(
+            mandatory = True,
+            doc = "Where the manifest came from, as the tag named it, for diagnostics.",
+        ),
+    ),
+)
+
 _HUB_BUILD = """\
-load("@rules_bosatsu//private:library.bzl", "bosatsu_missing_core")
-load("@rules_bosatsu//private:toolchain.bzl", "bosatsu_compiler_toolchain")
+{loads}load("@rules_bosatsu//private:toolchain.bzl", "bosatsu_compiler_toolchain")
 
 bosatsu_compiler_toolchain(
     name = "compiler_toolchain",
@@ -231,19 +337,52 @@ toolchain(
     visibility = ["//visibility:public"],
 )
 
-{core}
+{pinned}"""
+
+_MISSING = """\
+{rule}(
+    name = "{name}",
+    visibility = ["//visibility:public"],
+)
+"""
+
+_ALIAS = """\
+alias(
+    name = "{name}",
+    actual = "{actual}",
+    visibility = ["//visibility:public"],
+)
 """
 
 def _toolchains_hub_impl(rctx):
-    manifest = ""
-    core = 'bosatsu_missing_core(\n    name = "core",\n    visibility = ["//visibility:public"],\n)\n'
     if rctx.attr.has_manifest:
+        loads = ""
         manifest = '    release_manifest = "@bosatsu_toolchain_manifest//:{}",\n'.format(MANIFEST_FILE)
-        core = 'alias(\n    name = "core",\n    actual = "@bosatsu_core//:core",\n    visibility = ["//visibility:public"],\n)\n'
-    rctx.file("BUILD.bazel", _HUB_BUILD.format(compiler = COMPILER_FILE, core = core, manifest = manifest))
+        pinned = [
+            _ALIAS.format(name = "core", actual = "@bosatsu_core//:core"),
+            _ALIAS.format(name = "runtime", actual = "@bosatsu_c_runtime//:runtime"),
+            # `bazel test` runs a test_suite's tests but not an alias's.
+            'test_suite(\n    name = "runtime_test",\n    tests = ["@bosatsu_c_runtime//:runtime_test"],\n    visibility = ["//visibility:public"],\n)\n',
+        ]
+    else:
+        # Only this form loads the stand-ins, so a manifest build never loads
+        # rules_cc until a target reaches the runtime.
+        loads = ('load("@rules_bosatsu//private:library.bzl", "bosatsu_missing_core")\n' +
+                 'load("@rules_bosatsu//private:runtime.bzl", "bosatsu_missing_runtime")\n')
+        manifest = ""
+        pinned = [
+            _MISSING.format(name = "core", rule = "bosatsu_missing_core"),
+            _MISSING.format(name = "runtime", rule = "bosatsu_missing_runtime"),
+        ]
+    rctx.file("BUILD.bazel", _HUB_BUILD.format(
+        compiler = COMPILER_FILE,
+        loads = loads,
+        manifest = manifest,
+        pinned = "\n".join(pinned),
+    ))
 
 bosatsu_toolchains_hub = repository_rule(
     implementation = _toolchains_hub_impl,
-    doc = "Defines @bosatsu_toolchains//:compiler and :core from the verified repositories.",
+    doc = "Defines @bosatsu_toolchains//:compiler, :core, :runtime and :runtime_test from the verified repositories.",
     attrs = {"has_manifest": attr.bool()},
 )

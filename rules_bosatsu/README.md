@@ -2,10 +2,11 @@
 
 Hermetic Bazel rules for Bosatsu. This module is being built in stages; see
 the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
-compiler toolchain (stage 1) and package compilation with `bosatsu_packages`
-(stages 2a and 2b) are in place. The C runtime, `bosatsu_test`, `bosatsu_binary` and
-`bosatsu_import` come next. Graph-wide checks, such as one package supplied by
-two groups, happen when a test or binary composes its groups, not per group.
+compiler toolchain (stage 1), package compilation with `bosatsu_packages`
+(stages 2a and 2b) and the C runtime (stage 3) are in place. `bosatsu_test`,
+`bosatsu_binary` and `bosatsu_import` come next. Graph-wide checks, such as
+one package supplied by two groups, happen when a test or binary composes its
+groups, not per group.
 
 ## Selecting the compiler
 
@@ -43,9 +44,9 @@ bosatsu.toolchain(
 )
 ```
 
-`version` can also be combined with `release_manifest`, `compiler_jar` and
-`core_library` (or their `_path` forms) to supply pre-provisioned copies of a
-catalog release. Every explicit pin must agree with the catalog and the
+`version` can also be combined with `release_manifest`, `compiler_jar`,
+`core_library` and `c_runtime_archive` (or their `_path` forms) to supply
+pre-provisioned copies of a catalog release. Every explicit pin must agree with the catalog and the
 manifest. Only the root module's tag is used.
 
 ## Compiling packages
@@ -71,8 +72,8 @@ bosatsu_packages(
 Each group compiles to `<name>.bosatsu_package` (typed implementations) and
 `<name>.bosatsig` (public interfaces). Dependent groups read only the
 signature, so an edit that leaves a group's signature bytes unchanged, such as
-a body edit that keeps every exported type, recompiles only that group. The harness checks this
-with execution logs. `deps` must supply
+a body edit that keeps every exported type, recompiles only that group. The
+harness checks this with execution logs. `deps` must supply
 exactly the providers of the packages the sources import, plus every package
 those providers expose, transitively: `:main` needs `:types` because
 `Demo/Api` exposes `Demo/Types`. A missing provider fails with the import
@@ -86,6 +87,69 @@ checked. The catalog downloads core; `core_library` or `core_library_path`
 supplies a local copy, which a local release manifest requires. Core is
 fetched only when a group depends on it, and the C runtime is never needed to
 compile. A toolchain selected by a jar alone has no core.
+
+## The C runtime
+
+`@bosatsu_toolchains//:runtime` is a `cc_library` holding the release
+manifest's C runtime: `bosatsu_runtime.c` and every external implementation in
+the runtime archive, with BDWGC and libuv built from source. The archive's
+`c_runtime/deps.json` selects those sources by BLAKE3 digest, and
+[the catalog](private/catalog.bzl) gives the SHA-256 of the same bytes for
+Bazel's downloader. The archive and both sources land in one repository,
+verified and cached. The catalog downloads the archive; `c_runtime_archive` or
+`c_runtime_archive_path` supplies a local copy, which a local release manifest
+requires. Nothing is fetched until a target depends on the runtime, so
+compiling Bosatsu never needs the archive or a C toolchain.
+
+```starlark
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "smoke",
+    srcs = ["smoke.c"],
+    deps = ["@bosatsu_toolchains//:runtime"],
+)
+```
+
+`bazel test @bosatsu_toolchains//:runtime_test` runs the archive's own
+`test.c` against the runtime, which qualifies a C toolchain.
+
+The rules use whatever C toolchain the build registers. For a hermetic build,
+register [hermetic_cc_toolchain](https://github.com/uber/hermetic_cc_toolchain),
+whose zig compiler brings its own libc headers for Linux and macOS and needs
+no host compiler or SDK, and turn off Bazel's detection of a host toolchain:
+
+```starlark
+# MODULE.bazel
+bazel_dep(name = "hermetic_cc_toolchain", version = "4.3.0")
+
+zig = use_extension("@hermetic_cc_toolchain//toolchain:ext.bzl", "toolchains")
+use_repo(zig, "zig_sdk")
+
+register_toolchains("@zig_sdk//toolchain/...")
+```
+
+```sh
+# .bazelrc
+common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
+# zig writes a cache that sandboxed compiles must be able to reach.
+common --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/var/tmp/zig-cache
+common --sandbox_writable_path=/var/tmp/zig-cache
+```
+
+The test harness uses exactly these settings, with the cache in its work
+directory. With these toolchains, `--platforms=@zig_sdk//platform:linux_amd64`
+cross-builds from any supported host.
+
+The runtime, BDWGC and libuv are static libraries, so programs link them
+statically. BDWGC builds as one translation unit, `extra/gc.c`, with the
+definitions its CMake build uses for the recipe `deps.json` names: threads,
+parallel marking and thread-local allocation. Consumers get `GC_THREADS`.
+zig's macOS headers lack `<mach-o/getsect.h>` and the Mach exception headers,
+so BDWGC gets a declaration-only `getsect.h` and builds without incremental
+collection, which the runtime never enables. The libuv BUILD file is derived
+from the Bazel Central Registry's libuv 1.48.0 overlay (Apache License 2.0),
+updated for 1.52.1. All three live in [`private/c_runtime`](private/c_runtime).
 
 ## Verification
 
@@ -101,7 +165,10 @@ pin and, when a group uses core, the core library's name, version and pin.
 Once the jar matches its pin, the repository rule runs the jar's own
 `tool verify-toolchain` on the manifest, so the whole manifest is checked by
 the compiler's reader at fetch time. This costs one JVM start per fetch. Every
-core action runs that compiler, so none can run before the check passes.
+core action runs that compiler, so none can run before the check passes. The C
+runtime archive goes through the same command with `--runtime-archive`. Besides
+the manifest's SHA-256, a release jar embeds the BLAKE3 digest of the archive
+it was built with and rejects any other.
 
 The compiler runs on a pinned JDK 17 for the execution platform (Linux or
 macOS, x86_64 or aarch64), not on the JDK chosen by
@@ -124,6 +191,7 @@ python3 scripts/test_bazel_rules.py --jar "$(ls -1t target/out/jvm/scala-*/compi
 ```
 
 The script builds throwaway workspaces with `bazel --ignore_all_rc_files`.
-It needs network access for its first build and its first core build, and
-runs every other build with `--repository_disable_download`. Its fixtures live
-in [`tests/`](tests).
+It needs network access for its first build, its first core build and its
+first native build, which also downloads the zig toolchain, and runs every
+other build with `--repository_disable_download`. Its fixtures live in
+[`tests/`](tests).
