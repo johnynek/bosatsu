@@ -73,7 +73,7 @@ private[bosatsu] object CommandPipes {
         val _ = builder.redirectError(dir.resolve("err").toFile)
       }
       val parent = prepare(ends)
-      val child = builder.start()
+      val child = JvmCommands.startChild(builder)
       launched = true
       (child, parent)
     } finally {

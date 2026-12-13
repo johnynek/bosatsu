@@ -333,12 +333,10 @@ static inline BValue bsts_ioerror_bad_fd(const char *context)
   return bsts_ioerror_known(BSTS_IOERR_BadFileDescriptor, context);
 }
 
-#if !defined(__APPLE__) && !defined(__linux__)
 static inline BValue bsts_ioerror_unsupported(const char *context)
 {
   return bsts_ioerror_known(BSTS_IOERR_Unsupported, context);
 }
-#endif
 
 static BValue bsts_prog_effect1(BValue a, BValue (*fn)(BValue))
 {
@@ -874,6 +872,22 @@ static int bsts_core_spawn_use_handle_for_stdio(
   {
     *error = bsts_ioerror_bad_fd("spawn output handle must be writable");
     return 0;
+  }
+  if (index == 0)
+  {
+    // read_utf8 can retain the beginning of a multibyte scalar. Restore
+    // those bytes to the cursor inherited by the child, or refuse a pipe
+    // whose pending bytes would otherwise be silently skipped.
+    BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
+    if (pending->len)
+    {
+      if (lseek(handle->file, -(off_t)pending->len, SEEK_CUR) == (off_t)-1)
+      {
+        *error = bsts_ioerror_unsupported("cannot borrow stdin with pending UTF-8 bytes");
+        return 0;
+      }
+      pending->len = 0;
+    }
   }
 
   request->stdio_flags[index] = UV_INHERIT_FD;

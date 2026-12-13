@@ -72,6 +72,7 @@ export (
   Partial(),
   FailureReason(),
   RunError(),
+  CommandScopeError(),
   stdin,
   stdout,
   stderr,
@@ -186,6 +187,10 @@ enum RunError:
   StartFailed(error: IOError)
   RunFailed(reason: FailureReason, captured: Partial)
 
+enum CommandScopeError:
+  LaunchFailed(error: IOError)
+  CleanupFailed(error: IOError)
+
 external stdin: Handle
 external stdout: Handle
 external stderr: Handle
@@ -214,7 +219,7 @@ def with_command[e, a](
   cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
-  on_error: IOError -> Prog[e, a],
+  on_error: CommandScopeError -> Prog[e, a],
   use: SpawnResult -> Prog[e, a],
 ) -> Prog[e, a]
 def with_process[e, a](
@@ -283,8 +288,9 @@ protocol calls for text.
 * `StartFailed` reports invalid settings or launch failure. `RunFailed`
   preserves partial output and any observed status. The command may have
   made changes already. On failure the runtime requests termination of the
-  direct child, allows the nonnegative `stop_grace` for exit, then forces
-  termination if needed and reaps it. Cleanup takes additional time.
+  direct child, allows `stop_grace` for exit, then forces termination if
+  needed and reaps it. Zero and negative grace both mean immediate
+  escalation. Cleanup takes additional time.
   Descendants may survive or hold pipes open. When capture returns, the
   runtime has stopped sending input. Bytes already in the pipe can still
   be read. Use a finite timeout if
@@ -292,6 +298,10 @@ protocol calls for text.
 
 For scoped access to handles, use `with_command`. Use `spawn_command`
 when the caller will manage the lifetime of the child and its pipes.
+An absent executable or missing working directory gives `NotFound` when
+the host can establish that it is missing. On the JVM the runtime checks
+for absence after a failed launch because Java can report only a generic
+I/O error. Other launch errors can retain the host's generic error.
 `spawn` and `with_process` retain their inherited settings. JVM, Python
 and libuv support these commands. The Scala.js evaluator reports
 `Unsupported` for process operations.
@@ -315,10 +325,14 @@ At the low level, a `spawn` caller owns every handle returned for
 `Stdio.Pipe` and must close it. Lifecycle operations do not close or drain
 those handles. A handle supplied in `Stdio.UseHandle` remains caller-owned.
 Supply a readable handle for stdin and writable handles for stdout and
-stderr. Avoid concurrent use until `wait` finishes. The JVM copies regular
-files through pipes, so buffered input may advance beyond what the child
-reads. JVM borrowing of another process's pipe returns `Unsupported`
-before launch. A child that ignores borrowed stdin retains its exit status.
+stderr. Avoid concurrent use until `wait` finishes. A child borrowing a
+regular file as stdin starts at the caller's logical byte position, even
+after a text read. The JVM copies regular files through pipes, so the
+position after `wait` can advance beyond what the child consumed.
+If a stream cannot be borrowed safely, the operation fails with
+`Unsupported` before launch. This includes other processes' pipes on
+the JVM and previously read buffered stdin on the JVM and Python.
+A child that ignores borrowed stdin retains its exit status.
 On the JVM, capture and borrowed file input require POSIX FIFOs, a writable
 temporary directory and the system `mkfifo` utility. FIFO names are removed
 after launch. Input and output bytes stay in memory.
@@ -328,10 +342,11 @@ For example, a caller interested only in the status can discard output
 without opening pipes it would have to drain.
 
 ```bosatsu
-from Bosatsu/Prog import Prog, raise_error
+from Bosatsu/Prog import Prog, raise_error, map_err
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Core import (
   Command, InDirectory, InheritEnv, Null, Path,
+  CommandScopeError,
   StdioConfig,
   SpawnResult,
   duration_from_nanos,
@@ -339,24 +354,33 @@ from Bosatsu/IO/Core import (
   with_command,
 )
 
-def diff_status(checkout: Path) -> Prog[IOError, Int]:
+enum DiffError:
+  ScopeFailed(error: CommandScopeError)
+  WaitFailed(error: IOError)
+
+def diff_status(checkout: Path) -> Prog[DiffError, Int]:
   with_command(
     Command("git", ["diff", "--quiet"], InDirectory(checkout), InheritEnv),
     StdioConfig(Null, Null, Null),
     duration_from_nanos(1000000000),
-    err -> raise_error(err),
-    SpawnResult(proc, ...) -> wait(proc),
+    err -> raise_error(ScopeFailed(err)),
+    SpawnResult(proc, ...) -> wait(proc).map_err(WaitFailed),
   )
 ```
 
-`with_process` delegates to `with_command` with `InheritCwd` and `InheritEnv`.
-After a successful spawn, `with_command` runs `use`. Whether `use` succeeds
-or fails, it closes returned stdin first, observes or stops the direct child,
-waits for the grace duration before escalating to `kill` when necessary,
-attempts a final `wait`, then closes returned stdout and stderr. It closes only
-pipe handles returned in `SpawnResult`, never caller-supplied `UseHandle`
-resources, and does not drain output. Callers needing a custom drain or close
-order should keep using the low-level API.
+`with_command` calls `on_error(LaunchFailed(err))` when it cannot start the
+command. A `CleanupFailed(err)` means `use` already succeeded. Retrying then
+can repeat the command's effects. If `use` fails, cleanup still runs and the
+original callback error wins. The older `with_process` uses `InheritCwd` and
+`InheritEnv` and passes the underlying `IOError` for either phase.
+
+When `use` returns, the scope observes or stops the direct child, waits up
+to the grace duration before escalating to `kill`, attempts a final `wait`,
+then closes returned pipes. Negative grace is equivalent to zero. Stopping
+the child first prevents an implicit flush to a full pipe from blocking
+termination. If the child needs input, flush or close its stdin during
+`use`. Close it before waiting when the child needs EOF. The scope does
+not drain output or close caller-supplied `UseHandle` resources.
 
 ## Path representation tradeoff
 1. Chosen shape: native `struct Path(to_String: String)` with hidden constructor, plus `path_sep` and helper APIs.

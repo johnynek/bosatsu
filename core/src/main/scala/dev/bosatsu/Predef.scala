@@ -13,20 +13,20 @@ import dev.bosatsu.ReservedPackage.{
 import java.io.{
   BufferedInputStream,
   BufferedOutputStream,
-  BufferedReader,
   BufferedWriter,
   ByteArrayOutputStream,
+  EOFException,
   IOException,
   InputStream,
-  InputStreamReader,
   OutputStream,
   OutputStreamWriter,
-  Reader,
+  PushbackInputStream,
   Writer
 }
 import java.lang.ProcessBuilder.Redirect
 import java.lang.Process as JProcess
 import java.math.BigInteger
+import java.nio.{ByteBuffer, CharBuffer}
 import java.nio.charset.{CharacterCodingException, StandardCharsets}
 import java.nio.file.attribute.{
   BasicFileAttributes,
@@ -50,7 +50,7 @@ import java.nio.file.{
 }
 import java.util.{EnumSet, Locale}
 import java.util.concurrent.{ExecutionException, FutureTask, TimeUnit}
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.util.control.NonFatal
 import scala.util.DynamicVariable
 object Predef {
@@ -1542,6 +1542,7 @@ object PredefImpl {
       case Some(stream) =>
         if (count <= 0) Bytes.empty
         else {
+          systemStdinRead.set(true)
           val buffer = new Array[Byte](count)
           val readCount = stream.read(buffer, 0, count)
           if (readCount <= 0) Bytes.empty
@@ -1697,8 +1698,7 @@ object PredefImpl {
     if (Files.isRegularFile(path)) Backing.RegularFile else Backing.Stream
 
   private final case class ReaderHandle(
-      reader: Reader,
-      input: InputStream,
+      input: PushbackInputStream,
       backing: Backing,
       var closed: Boolean
   ) extends HandleValue
@@ -1779,9 +1779,9 @@ object PredefImpl {
   val core_stdout: Value = ExternalValue(HandleStdout)
   val core_stderr: Value = ExternalValue(HandleStderr)
 
-  private lazy val systemStdinReader: BufferedReader =
-    new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))
-  private lazy val systemStdinBytes: InputStream = System.in
+  // System.in can hold unread bytes that an inherited descriptor bypasses.
+  private val systemStdinRead = new AtomicBoolean(false)
+  private lazy val systemStdinBytes = new PushbackInputStream(System.in, 3)
 
   private def normalizePathString(raw: String): String =
     raw.replace('\\', '/')
@@ -2037,19 +2037,40 @@ object PredefImpl {
       case None        => VOption.none
     }
 
-  private def readFromReader(
-      reader: Reader,
-      maxChars: Int,
-      context: String
+  // A separate Reader could retain decoded characters invisible to read_bytes
+  // and UseHandle. Share one byte cursor, putting back at most the incomplete
+  // UTF-8 suffix. Like the C runtime, only block for more if no scalar is ready.
+  private def readHandleUtf8(
+      input: PushbackInputStream,
+      maxChars: Int
   ): Either[Value, Option[String]] =
     try {
-      val buffer = new Array[Char](maxChars)
-      val count = reader.read(buffer, 0, maxChars)
-      if (count <= 0) Right(None)
-      else Right(Some(new String(buffer, 0, count)))
+      val limit = maxChars.min(8192)
+      val bytes = ByteBuffer.allocate(limit + 3)
+      val chars = CharBuffer.allocate(bytes.capacity())
+      val decoder = StandardCharsets.UTF_8.newDecoder()
+      var count = input.read(bytes.array(), 0, limit)
+      if (count < 0) Right(None)
+      else {
+        var more = true
+        while (more) {
+          val _ = bytes.limit(count)
+          val result = decoder.decode(bytes, chars, false)
+          if (result.isError) result.throwException()
+          if (chars.position() > 0) {
+            input.unread(bytes.array(), bytes.position(), bytes.remaining())
+            more = false
+          } else {
+            val next = input.read()
+            if (next < 0) throw new CharacterCodingException()
+            bytes.array()(count) = next.toByte
+            count += 1
+          }
+        }
+        Right(Some(chars.flip().toString))
+      }
     } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
+      case NonFatal(t) => Left(ioerror_from_throwable("reading utf8 from handle", t))
     }
 
   private def readFromInputStream(
@@ -2107,7 +2128,7 @@ object PredefImpl {
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def closeReader(reader: Reader, context: String): Either[Value, Unit] =
+  private def closeReader(reader: InputStream, context: String): Either[Value, Unit] =
     try {
       reader.close()
       Right(())
@@ -2172,15 +2193,16 @@ object PredefImpl {
             if (read.length == 0) Right(None)
             else Right(Some(BytesValue(read, 0, read.length)))
           case None =>
+            systemStdinRead.set(true)
             readFromInputStream(
               systemStdinBytes,
               maxBytes,
               "reading bytes from stdin"
             )
         }
-      case ReaderHandle(_, _, _, true) =>
+      case ReaderHandle(_, _, true) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
-      case ReaderHandle(_, input, _, false) =>
+      case ReaderHandle(input, _, false) =>
         readFromInputStream(input, maxBytes, "reading bytes from handle")
       case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
@@ -2242,7 +2264,7 @@ object PredefImpl {
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
       case WriterHandle(_, output, _, false) =>
         writeToOutputStream(output, bytes, "writing bytes to handle")
-      case HandleStdin | ReaderHandle(_, _, _, _) =>
+      case HandleStdin | ReaderHandle(_, _, _) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
     }
 
@@ -2406,12 +2428,13 @@ object PredefImpl {
                 if (chunk.isEmpty) None else Some(chunk)
               }
             case None =>
-              readFromReader(systemStdinReader, maxChars, "reading from stdin")
+              systemStdinRead.set(true)
+              readHandleUtf8(systemStdinBytes, maxChars)
           }
-        case ReaderHandle(reader, _, _, closed) =>
+        case ReaderHandle(input, _, closed) =>
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
-          else readFromReader(reader, maxChars, "reading utf8 from handle")
+          else readHandleUtf8(input, maxChars)
         case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
           Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
       }
@@ -2460,7 +2483,7 @@ object PredefImpl {
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
           else writeToWriter(writer, text, "writing utf8 to handle")
-        case HandleStdin | ReaderHandle(_, _, _, _) =>
+        case HandleStdin | ReaderHandle(_, _, _) =>
           Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
       }
     } yield ()
@@ -2497,7 +2520,7 @@ object PredefImpl {
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "flushing closed handle"))
           else flushWriter(writer, "flushing handle")
-        case HandleStdin | ReaderHandle(_, _, _, _) =>
+        case HandleStdin | ReaderHandle(_, _, _) =>
           Right(())
       }
     } yield ()
@@ -2508,15 +2531,17 @@ object PredefImpl {
       _ <- handle match {
         case HandleStdin | HandleStdout | HandleStderr =>
           Right(())
-        case rh @ ReaderHandle(reader, _, _, closed) =>
+        case rh @ ReaderHandle(reader, _, closed) =>
           if (closed) Right(())
           else closeReader(reader, "closing handle").map { _ =>
             rh.closed = true
           }
         case wh @ WriterHandle(writer, _, _, closed) =>
           if (closed) Right(())
-          else closeWriter(writer, "closing handle").map { _ =>
+          else {
+            // A failed final flush still closes the underlying stream.
             wh.closed = true
+            closeWriter(writer, "closing handle")
           }
       }
     } yield ()
@@ -2854,16 +2879,19 @@ object PredefImpl {
       case s: SumValue if s.variant == 2 => Right(StdioMode.Null)
       case s: SumValue if s.variant == 3 =>
         asHandleValue(s.value.get(0)).flatMap {
-          case HandleStdin if index == 0 => Right(StdioMode.Inherit)
+          case HandleStdin if index == 0 =>
+            if (systemStdinRead.get() || currentProgRuntime.value.exists(_.stdinOffset > 0))
+              Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow previously read stdin"))
+            else Right(StdioMode.Inherit)
           case HandleStdout if index == 1 => Right(StdioMode.Inherit)
           case HandleStderr if index == 2 => Right(StdioMode.Inherit)
           case HandleStdout if index == 2 => Right(StdioMode.Drain(System.out))
           case HandleStderr if index == 1 => Right(StdioMode.Drain(System.err))
-          case ReaderHandle(_, in, Backing.RegularFile, false) if index == 0 =>
+          case ReaderHandle(in, Backing.RegularFile, false) if index == 0 =>
             Right(StdioMode.Feed(in))
           case WriterHandle(writer, out, Backing.RegularFile, false) if index != 0 =>
             flushWriter(writer, "preparing process output").map(_ => StdioMode.Drain(out))
-          case ReaderHandle(_, _, Backing.Stream, false) if index == 0 =>
+          case ReaderHandle(_, Backing.Stream, false) if index == 0 =>
             Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file stdin"))
           case WriterHandle(_, _, Backing.Stream, false) if index != 0 =>
             Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file output"))
@@ -3011,10 +3039,7 @@ object PredefImpl {
                   Right(
                     ExternalValue(
                       ReaderHandle(
-                        new BufferedReader(
-                          new InputStreamReader(input, StandardCharsets.UTF_8)
-                        ),
-                        input,
+                        new PushbackInputStream(input, 3),
                         fileBacking(javaPath),
                         closed = false
                       )
@@ -3412,7 +3437,7 @@ object PredefImpl {
   private[bosatsu] def startProcess(
       builder: ProcessBuilder,
       stdio: Value,
-      withBorrowedInput: ProcessBuilder => (JProcess, OutputStream)
+      start: (ProcessBuilder, Boolean) => (JProcess, OutputStream)
   ): Either[Value, Value] = stdio match {
     case Value.Tuple(List(in, out, err)) =>
       for {
@@ -3432,12 +3457,10 @@ object PredefImpl {
           })
           val _ = builder.redirectOutput(redirect(output))
           val _ = builder.redirectError(redirect(error))
-          val (process, stream) = input match {
-            case StdioMode.Feed(_) => withBorrowedInput(builder)
-            case _ =>
-              val child = builder.start()
-              (child, child.getOutputStream)
-          }
+          val (process, stream) = start(builder, input match {
+            case StdioMode.Feed(_) => true
+            case _                 => false
+          })
           val copies = List.newBuilder[FutureTask[Unit]]
           def bridge(copy: => Unit): Unit = {
             val task = new FutureTask[Unit](() => copy)
@@ -3451,8 +3474,7 @@ object PredefImpl {
             mode match {
               case StdioMode.Pipe =>
                 Some(ReaderHandle(
-                  new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8)),
-                  stream,
+                  new PushbackInputStream(stream, 3),
                   Backing.Stream,
                   closed = false
                 ))
@@ -3493,9 +3515,20 @@ object PredefImpl {
             val stderr = reader(error, process.getErrorStream)
             val stdin = input match {
               case StdioMode.Pipe =>
+                // Keep pending writes in our buffer. A descendant might still
+                // hold the read end after wait, so never flush to an exited child.
+                val pipe = new BufferedOutputStream(new OutputStream {
+                  override def write(b: Int): Unit = write(Array(b.toByte), 0, 1)
+                  override def write(buf: Array[Byte], off: Int, len: Int): Unit = {
+                    if (!process.isAlive) throw new EOFException("child exited")
+                    stream.write(buf, off, len)
+                    stream.flush()
+                  }
+                  override def close(): Unit = stream.close()
+                })
                 Some(WriterHandle(
-                  new BufferedWriter(new OutputStreamWriter(stream, StandardCharsets.UTF_8)),
-                  stream,
+                  new BufferedWriter(new OutputStreamWriter(pipe, StandardCharsets.UTF_8)),
+                  pipe,
                   Backing.Stream,
                   closed = false
                 ))

@@ -6,7 +6,9 @@
 # ApplyFix(a, f) => (4, a, f)
 # Effect(f) => (5, f)
 
+import codecs
 import errno as _errno
+import io
 import math
 import os
 import select
@@ -384,7 +386,7 @@ def _array_to_pylist(value):
         raise ValueError(f"invalid Array value: {value!r}") from exc
 
 class _CoreHandle:
-    __slots__ = ("stream", "readable", "writable", "closeable", "closed")
+    __slots__ = ("stream", "readable", "writable", "closeable", "closed", "buffered_read", "child")
 
     def __init__(self, stream, readable: bool, writable: bool, closeable: bool):
         self.stream = stream
@@ -392,6 +394,8 @@ class _CoreHandle:
         self.writable = writable
         self.closeable = closeable
         self.closed = False
+        self.buffered_read = False
+        self.child = None
 
 class _CoreProcess:
     __slots__ = ("process", "exit_code", "lock")
@@ -1056,7 +1060,20 @@ def read_utf8(handle, max_chars):
             return raise_error(_bad_file_descriptor("reading from non-readable handle"))
 
         try:
-            chunk = h.stream.read(max_chars)
+            if isinstance(h.stream, io.FileIO):
+                # File handles share a single byte position with the child.
+                # Finish a split UTF-8 scalar without reading the next one.
+                decoder = codecs.getincrementaldecoder("utf-8")()
+                data = h.stream.read(min(max_chars, 8192))
+                chunk = decoder.decode(data, final=not data)
+                while decoder.getstate()[0]:
+                    data = h.stream.read(1)
+                    chunk += decoder.decode(data, final=not data)
+            else:
+                h.buffered_read = True
+                chunk = h.stream.read(max_chars)
+        except UnicodeDecodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, "decoding bytes from handle"))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "reading utf8"))
 
@@ -1117,6 +1134,8 @@ def _read_bytes_once(handle: _CoreHandle, max_bytes: int, context: str):
     stream = _binary_reader_stream(handle)
     if stream is None:
         return (False, _bad_file_descriptor("reading from non-binary handle"))
+    if not isinstance(stream, io.FileIO):
+        handle.buffered_read = True
     try:
         chunk = stream.read(max_bytes)
     except OSError as exc:
@@ -1314,11 +1333,16 @@ def close_handle(handle):
             h.closed = True
             return _pure_unit
         try:
+            # At scope exit the direct child has been reaped. A descendant
+            # can still own a full pipe. Never block flushing to that pipe.
+            if h.child is not None and h.child.poll() is not None and os.name == "posix":
+                os.set_blocking(h.stream.fileno(), False)
             h.stream.close()
-            h.closed = True
             return _pure_unit
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "closing handle"))
+        finally:
+            h.closed = h.stream.closed
 
     return effect(fn)
 
@@ -1334,7 +1358,8 @@ def open_file(path, mode):
         call_context = f"open_file(path={path_s}, mode={mode_name})"
         try:
             if mode_tag == 0:
-                stream = open(path_s, "r", encoding="utf-8", newline="")
+                # Popen inherits the descriptor, bypassing Python read-ahead.
+                stream = open(path_s, "rb", buffering=0)
                 return pure(_CoreHandle(stream, readable=True, writable=False, closeable=True))
             if mode_tag == 1:
                 stream = open(path_s, "w", encoding="utf-8", newline="")
@@ -1605,6 +1630,8 @@ def _stdio_to_popen_arg(stdio, stream_name: str):
             raise ValueError(f"closed handle for {stream_name}")
         if stream_name == "stdin" and (not h.readable):
             raise ValueError("stdin handle must be readable")
+        if stream_name == "stdin" and h.buffered_read:
+            raise io.UnsupportedOperation("cannot borrow a previously read buffered stream")
         if stream_name != "stdin" and (not h.writable):
             raise ValueError(f"{stream_name} handle must be writable")
         if stream_name != "stdin":
@@ -1653,6 +1680,8 @@ def _spawn(cmd, args, stdio, cwd, env):
         stdin_arg, stdin_mode = _stdio_to_popen_arg(stdio[0], "stdin")
         stdout_arg, stdout_mode = _stdio_to_popen_arg(stdio[1], "stdout")
         stderr_arg, stderr_mode = _stdio_to_popen_arg(stdio[2], "stderr")
+    except io.UnsupportedOperation as exc:
+        return raise_error(_unsupported(str(exc)))
     except ValueError as exc:
         return raise_error(_invalid_argument(str(exc)))
     except OSError as exc:
@@ -1680,7 +1709,9 @@ def _spawn(cmd, args, stdio, cwd, env):
     spawn_stderr = _none
 
     if stdin_mode == "pipe" and proc.stdin is not None:
-        spawn_stdin = _some(_CoreHandle(proc.stdin, readable=False, writable=True, closeable=True))
+        sink = _CoreHandle(proc.stdin, readable=False, writable=True, closeable=True)
+        sink.child = proc
+        spawn_stdin = _some(sink)
     if stdout_mode == "pipe" and proc.stdout is not None:
         spawn_stdout = _some(_CoreHandle(proc.stdout, readable=True, writable=False, closeable=True))
     if stderr_mode == "pipe" and proc.stderr is not None:

@@ -1,10 +1,11 @@
 package dev.bosatsu
 
-import java.io.ByteArrayOutputStream
+import java.io.{ByteArrayOutputStream, File, IOException, OutputStream}
 import java.lang.Process as JProcess
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.{Files, NoSuchFileException, Path}
 import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
@@ -64,14 +65,45 @@ private[bosatsu] object JvmCommands {
     try fn
     catch { case NonFatal(t) => Left(ioerror_from_throwable("spawn", t)) }
 
+  // ProcessBuilder wraps even ENOENT in a plain IOException. Only refine
+  // that failure when the filesystem confirms absence. Never preflight a
+  // successful exec, parse a localized message or change executable lookup.
+  private def missingTarget(builder: ProcessBuilder): Boolean = {
+    val cwd = Option(builder.directory()).fold(Path.of(""))(_.toPath)
+    val program = builder.command().get(0)
+    def absent(path: Path): Boolean = Files.notExists(path)
+    if (absent(cwd)) true
+    else if (program.contains(File.separator)) absent(cwd.resolve(program))
+    else
+      Option(System.getenv("PATH")).exists { path =>
+        path.split(File.pathSeparator, -1).forall { dir =>
+          absent(cwd.resolve(dir).resolve(program))
+        }
+      }
+  }
+
+  def startChild(builder: ProcessBuilder): JProcess =
+    try builder.start()
+    catch {
+      case e: IOException if missingTarget(builder) =>
+        throw new NoSuchFileException(builder.command().get(0)).initCause(e)
+    }
+
+  private def start(builder: ProcessBuilder, borrow: Boolean): (JProcess, OutputStream) =
+    if (borrow) CommandPipes.withBorrowedInput(builder)
+    else {
+      val child = startChild(builder)
+      (child, child.getOutputStream)
+    }
+
   def spawn(program: Value, args: Value, stdio: Value): Value =
     prog_effect3(program, args, stdio, (p, a, s) =>
-      result(launch(command(p, a).flatMap(startProcess(_, s, CommandPipes.withBorrowedInput))))
+      result(launch(command(p, a).flatMap(startProcess(_, s, start))))
     )
 
   def spawnPrepared(cmd: Value, stdio: Value): Value =
     prog_effect2(cmd, stdio, (c, s) =>
-      result(launch(prepared(c).flatMap(startProcess(_, s, CommandPipes.withBorrowedInput))))
+      result(launch(prepared(c).flatMap(startProcess(_, s, start))))
     )
 
   private def nanos(v: BigInteger): Long =

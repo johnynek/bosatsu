@@ -43,6 +43,7 @@ export (
   Partial(),
   FailureReason(),
   RunError(),
+  CommandScopeError(),
   stdin,
   stdout,
   stderr,
@@ -161,6 +162,10 @@ enum RunError:
   StartFailed(error: IOError)
   RunFailed(reason: FailureReason, captured: Partial)
 
+enum CommandScopeError:
+  LaunchFailed(error: IOError)
+  CleanupFailed(error: IOError)
+
 # Keep Dict's representation private to Bosatsu. Runtimes apply this list
 # to a child-local copy of the environment or to an empty environment.
 struct PreparedCommand(
@@ -258,13 +263,17 @@ def valid_timeout(timeout: Option[Duration]) -> Bool:
     case None: True
     case Some(Duration(nanos)): cmp_Int(nanos, 0) matches GT
 
-def valid_limits(limits: CaptureLimits) -> Bool:
-  CaptureLimits(total, idle, Duration(grace), cap) = limits
-  if cmp_Int(cap, 2147483647) matches GT: False
-  elif cmp_Int(cap, 0) matches LT: False
-  elif cmp_Int(grace, 0) matches LT: False
-  elif valid_timeout(total): valid_timeout(idle)
-  else: False
+def stop_grace(d: Duration) -> Duration:
+  Duration(nanos) = d
+  Duration(0) if cmp_Int(nanos, 0) matches LT else d
+
+def prepare_limits(limits: CaptureLimits) -> Option[CaptureLimits]:
+  CaptureLimits(total, idle, grace, cap) = limits
+  if cmp_Int(cap, 2147483647) matches GT: None
+  elif cmp_Int(cap, 0) matches LT: None
+  elif and(valid_timeout(total), valid_timeout(idle)):
+    Some(CaptureLimits(total, idle, stop_grace(grace), cap))
+  else: None
 
 # None sends EOF. The byte limit is shared by stdout and stderr. A nonzero
 # exit is a Completed result, provided both streams were captured completely.
@@ -272,10 +281,9 @@ def run_capture(cmd: Command, input: Option[Bytes], limits: CaptureLimits) -> Pr
   match prepare_command(cmd):
     case None: raise_error(StartFailed(invalid_command))
     case Some(prepared):
-      if valid_limits(limits):
-        capture_prepared(prepared, input, limits)
-      else:
-        raise_error(StartFailed(InvalidArgument("invalid capture limits")))
+      match prepare_limits(limits):
+        case Some(bounds): capture_prepared(prepared, input, bounds)
+        case None: raise_error(StartFailed(InvalidArgument("invalid capture limits")))
 
 def first_error(current: Option[IOError], next: IOError) -> Option[IOError]:
   match current:
@@ -326,13 +334,15 @@ def stop_running(proc: Process, grace: Duration, current: Option[IOError]) -> fo
 def cleanup_process(spawned: SpawnResult, grace: Duration) -> forall e. Prog[e, Option[IOError]]:
   SpawnResult { proc, stdin, stdout, stderr } = spawned
   (
-    after_stdin <- close_optional(None, stdin).await()
-    CleanupStatus(after_poll, poll_status) <- keep_first_status(after_stdin, poll(proc)).await()
+    # Closing stdin may flush to a full pipe. Never let that prevent
+    # termination. A caller needing delivery or EOF must close it during use.
+    CleanupStatus(after_poll, poll_status) <- keep_first_status(None, poll(proc)).await()
     after_wait <- (match poll_status:
       case Some(_): keep_first_unit(after_poll, wait(proc).map(_ -> ()))
-      case None: stop_running(proc, grace, after_poll)
+      case None: stop_running(proc, stop_grace(grace), after_poll)
     ).await()
-    after_stdout <- close_optional(after_wait, stdout).await()
+    after_stdin <- close_optional(after_wait, stdin).await()
+    after_stdout <- close_optional(after_stdin, stdout).await()
     close_optional(after_stdout, stderr)
   )
 
@@ -342,12 +352,12 @@ def with_command[e, a](
   cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
-  on_error: IOError -> Prog[e, a],
+  on_error: CommandScopeError -> Prog[e, a],
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
   (
     start <- recover(
       spawn_command(cmd, stdio).map(spawned -> Spawned(spawned)),
-      err -> on_error(err).map(value -> SpawnErrorValue(value))
+      err -> on_error(LaunchFailed(err)).map(value -> SpawnErrorValue(value))
     ).await()
     match start:
       case SpawnErrorValue(value): pure(value)
@@ -362,7 +372,7 @@ def with_command[e, a](
           ).await()
           cleanup_error <- cleanup_process(spawned, grace).await()
           match cleanup_error:
-            case Some(err): on_error(err)
+            case Some(err): on_error(CleanupFailed(err))
             case None: pure(value)
         )
   )
@@ -374,7 +384,11 @@ def with_process[e, a](
   grace: Duration,
   on_error: IOError -> Prog[e, a],
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
-  with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, on_error, use)
+  def handle_error(err):
+    match err:
+      case LaunchFailed(e) | CleanupFailed(e): on_error(e)
+
+  with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, handle_error, use)
 
 def duration_to_nanos(d: Duration) -> Int:
   Duration { to_nanos } = d
