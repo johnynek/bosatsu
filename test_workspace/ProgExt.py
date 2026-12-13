@@ -6,9 +6,12 @@
 # ApplyFix(a, f) => (4, a, f)
 # Effect(f) => (5, f)
 
+import codecs
 import errno as _errno
+import io
 import math
 import os
+import select
 import shutil
 import stat as _stat
 import struct as _struct
@@ -383,7 +386,7 @@ def _array_to_pylist(value):
         raise ValueError(f"invalid Array value: {value!r}") from exc
 
 class _CoreHandle:
-    __slots__ = ("stream", "readable", "writable", "closeable", "closed")
+    __slots__ = ("stream", "readable", "writable", "closeable", "closed", "buffered_read", "child")
 
     def __init__(self, stream, readable: bool, writable: bool, closeable: bool):
         self.stream = stream
@@ -391,6 +394,8 @@ class _CoreHandle:
         self.writable = writable
         self.closeable = closeable
         self.closed = False
+        self.buffered_read = False
+        self.child = None
 
 class _CoreProcess:
     __slots__ = ("process", "exit_code", "lock")
@@ -412,10 +417,11 @@ def _record_process_exit_code(proc_value, code):
     return proc_value.exit_code
 
 def _wait_core_process(proc_value):
+    # Popen retains the exit code. Do not hold the lock needed by a
+    # concurrent terminate/kill while waiting for the child to exit.
+    code = proc_value.process.wait()
     with proc_value.lock:
-        if proc_value.exit_code is not None:
-            return proc_value.exit_code
-        return _record_process_exit_code(proc_value, proc_value.process.wait())
+        return _record_process_exit_code(proc_value, code)
 
 def _poll_core_process(proc_value):
     with proc_value.lock:
@@ -439,15 +445,13 @@ def _timeout_seconds_from_nanos(nanos: int):
     return max(float(nanos) / 1_000_000_000.0, 1e-9)
 
 def _wait_timeout_core_process(proc_value, nanos: int):
+    if nanos <= 0:
+        return _poll_core_process(proc_value)
+    try:
+        code = proc_value.process.wait(timeout=_timeout_seconds_from_nanos(nanos))
+    except subprocess.TimeoutExpired:
+        return None
     with proc_value.lock:
-        if proc_value.exit_code is not None:
-            return proc_value.exit_code
-        if nanos <= 0:
-            return _poll_core_process(proc_value)
-        try:
-            code = proc_value.process.wait(timeout=_timeout_seconds_from_nanos(nanos))
-        except subprocess.TimeoutExpired:
-            return None
         return _record_process_exit_code(proc_value, code)
 
 def _stop_core_process(proc_value, force: bool):
@@ -1056,7 +1060,20 @@ def read_utf8(handle, max_chars):
             return raise_error(_bad_file_descriptor("reading from non-readable handle"))
 
         try:
-            chunk = h.stream.read(max_chars)
+            if isinstance(h.stream, io.FileIO):
+                # File handles share a single byte position with the child.
+                # Finish a split UTF-8 scalar without reading the next one.
+                decoder = codecs.getincrementaldecoder("utf-8")()
+                data = h.stream.read(min(max_chars, 8192))
+                chunk = decoder.decode(data, final=not data)
+                while decoder.getstate()[0]:
+                    data = h.stream.read(1)
+                    chunk += decoder.decode(data, final=not data)
+            else:
+                h.buffered_read = True
+                chunk = h.stream.read(max_chars)
+        except UnicodeDecodeError:
+            return raise_error(_ioerr(_IOERR_INVALID_UTF8, "decoding bytes from handle"))
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "reading utf8"))
 
@@ -1117,6 +1134,8 @@ def _read_bytes_once(handle: _CoreHandle, max_bytes: int, context: str):
     stream = _binary_reader_stream(handle)
     if stream is None:
         return (False, _bad_file_descriptor("reading from non-binary handle"))
+    if not isinstance(stream, io.FileIO):
+        handle.buffered_read = True
     try:
         chunk = stream.read(max_bytes)
     except OSError as exc:
@@ -1314,11 +1333,16 @@ def close_handle(handle):
             h.closed = True
             return _pure_unit
         try:
+            # At scope exit the direct child has been reaped. A descendant
+            # can still own a full pipe. Never block flushing to that pipe.
+            if h.child is not None and h.child.poll() is not None and os.name == "posix":
+                os.set_blocking(h.stream.fileno(), False)
             h.stream.close()
-            h.closed = True
             return _pure_unit
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "closing handle"))
+        finally:
+            h.closed = h.stream.closed
 
     return effect(fn)
 
@@ -1334,7 +1358,8 @@ def open_file(path, mode):
         call_context = f"open_file(path={path_s}, mode={mode_name})"
         try:
             if mode_tag == 0:
-                stream = open(path_s, "r", encoding="utf-8", newline="")
+                # Popen inherits the descriptor, bypassing Python read-ahead.
+                stream = open(path_s, "rb", buffering=0)
                 return pure(_CoreHandle(stream, readable=True, writable=False, closeable=True))
             if mode_tag == 1:
                 stream = open(path_s, "w", encoding="utf-8", newline="")
@@ -1605,51 +1630,262 @@ def _stdio_to_popen_arg(stdio, stream_name: str):
             raise ValueError(f"closed handle for {stream_name}")
         if stream_name == "stdin" and (not h.readable):
             raise ValueError("stdin handle must be readable")
+        if stream_name == "stdin" and h.buffered_read:
+            raise io.UnsupportedOperation("cannot borrow a previously read buffered stream")
         if stream_name != "stdin" and (not h.writable):
             raise ValueError(f"{stream_name} handle must be writable")
+        if stream_name != "stdin":
+            h.stream.flush()
         return (h.stream, None)
     raise ValueError(f"unknown Stdio tag: {tag}")
 
-def spawn_process(cmd, args, stdio):
+def _env_names():
+    names = sorted(os.environ)
+    try:
+        for name in names:
+            name.encode("utf-8")
+    except UnicodeEncodeError:
+        return raise_error(_ioerr(_IOERR_INVALID_UTF8, "env_names"))
+    return pure(py_to_bosatsu_list(names))
+
+env_names = effect(_env_names)
+
+def _child_settings(prepared):
+    program, args, cwd, replace, edits = prepared
+    env = {} if _to_bool(replace) else None
+    for key, value in _bosatsu_list_to_pylist(edits):
+        if env is None:
+            env = os.environ.copy()
+        if value[0] == 0:
+            env.pop(key, None)
+        else:
+            env[key] = value[1]
+    return program, args, _to_path_string(cwd[1]) if cwd[0] else None, env
+
+def spawn_prepared(prepared, stdio):
     def fn():
-        if not isinstance(stdio, tuple) or len(stdio) < 3:
-            return raise_error(_invalid_argument("invalid StdioConfig value"))
+        program, args, cwd, env = _child_settings(prepared)
+        return _spawn(program, args, stdio, cwd, env)
+    return effect(fn)
 
-        try:
-            py_args = [str(a) for a in _bosatsu_list_to_pylist(args)]
-            stdin_arg, stdin_mode = _stdio_to_popen_arg(stdio[0], "stdin")
-            stdout_arg, stdout_mode = _stdio_to_popen_arg(stdio[1], "stdout")
-            stderr_arg, stderr_mode = _stdio_to_popen_arg(stdio[2], "stderr")
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
+def spawn_process(cmd, args, stdio):
+    return effect(lambda: _spawn(cmd, args, stdio, None, None))
 
+def _spawn(cmd, args, stdio, cwd, env):
+    if not isinstance(stdio, tuple) or len(stdio) < 3:
+        return raise_error(_invalid_argument("invalid StdioConfig value"))
+
+    try:
+        py_args = [str(a) for a in _bosatsu_list_to_pylist(args)]
+        stdin_arg, stdin_mode = _stdio_to_popen_arg(stdio[0], "stdin")
+        stdout_arg, stdout_mode = _stdio_to_popen_arg(stdio[1], "stdout")
+        stderr_arg, stderr_mode = _stdio_to_popen_arg(stdio[2], "stderr")
+    except io.UnsupportedOperation as exc:
+        return raise_error(_unsupported(str(exc)))
+    except ValueError as exc:
+        return raise_error(_invalid_argument(str(exc)))
+    except OSError as exc:
+        return raise_error(_ioerror_from_errno(exc.errno, "preparing process stdio"))
+
+    try:
+        proc = subprocess.Popen(
+            [cmd, *py_args],
+            cwd=cwd,
+            env=env,
+            stdin=stdin_arg,
+            stdout=stdout_arg,
+            stderr=stderr_arg,
+            text=True,
+            encoding="utf-8",
+        )
+    except ValueError:
+        return raise_error(_invalid_argument("invalid command"))
+    except OSError as exc:
+        return raise_error(_ioerror_from_errno(exc.errno, f"spawning process: {cmd}"))
+
+    process_value = _CoreProcess(proc)
+    spawn_stdin = _none
+    spawn_stdout = _none
+    spawn_stderr = _none
+
+    if stdin_mode == "pipe" and proc.stdin is not None:
+        sink = _CoreHandle(proc.stdin, readable=False, writable=True, closeable=True)
+        sink.child = proc
+        spawn_stdin = _some(sink)
+    if stdout_mode == "pipe" and proc.stdout is not None:
+        spawn_stdout = _some(_CoreHandle(proc.stdout, readable=True, writable=False, closeable=True))
+    if stderr_mode == "pipe" and proc.stderr is not None:
+        spawn_stderr = _some(_CoreHandle(proc.stderr, readable=True, writable=False, closeable=True))
+
+    # SpawnResult(proc, stdin, stdout, stderr)
+    return pure((process_value, spawn_stdin, spawn_stdout, spawn_stderr))
+
+# FailureReason tags. RunError distinguishes failure to launch from a
+# communication failure after launch, even if the child then exits zero.
+_DEADLINE_EXPIRED = (0,)
+_IDLE_EXPIRED = (1,)
+_OUTPUT_LIMIT = (2,)
+
+def _communication_error(exc):
+    return (3, _ioerror_from_errno(getattr(exc, "errno", None), "communicating with child"))
+
+def _capture_child(proc, input_value, limits, started):
+    total, idle, grace, cap = limits
+    deadline = started + total[1] if total[0] else None
+    last_output = started
+    stdout, stderr = bytearray(), bytearray()
+    changed = threading.Condition()
+    failure = None
+    pending = 0
+    threads = []
+
+    def fail(reason):
+        nonlocal failure
+        with changed:
+            if failure is None:
+                failure = reason
+            changed.notify_all()
+
+    # A grandchild can retain the other end of a pipe indefinitely.
+    # Where supported, keep reads and writes interruptible even after the
+    # direct child exits. Windows subprocess pipes need blocking workers.
+    def readiness(stream, writing):
+        if not hasattr(select, "poll"):
+            return lambda: True
+        os.set_blocking(stream.fileno(), False)
+        poller = select.poll()
+        poller.register(stream, select.POLLOUT if writing else select.POLLIN)
+
+        def ready():
+            while True:
+                with changed:
+                    if failure is not None:
+                        return False
+                if poller.poll(50):
+                    return True
+        return ready
+
+    # Binary, unbuffered pipes let a short read reset the idle timeout
+    # immediately, even when a child has not written a whole line.
+    def drain(stream, dest):
+        nonlocal last_output
+        ready = readiness(stream, False)
+        while ready():
+            chunk = stream.read(16384)
+            if chunk is None:
+                continue
+            if not chunk:
+                return
+            with changed:
+                last_output = time.monotonic_ns()
+                remaining = cap - len(stdout) - len(stderr)
+                dest.extend(chunk[:remaining])
+                if len(chunk) > remaining:
+                    fail(_OUTPUT_LIMIT)
+                if failure is not None:
+                    return
+
+    def feed(stream):
+        value = input_value[1]
+        data = memoryview(value.data)[value.offset:value.offset + value.length]
+        ready = readiness(stream, True)
+        while data and ready():
+            n = stream.write(data)
+            if n is None:
+                continue
+            if not n:
+                raise BrokenPipeError(_errno.EPIPE, "child stdin closed")
+            data = data[n:]
+
+    def start(stream, action):
+        nonlocal pending
+        def worker():
+            nonlocal pending
+            try:
+                with stream:
+                    action(stream)
+            except (OSError, ValueError) as exc:
+                fail(_communication_error(exc))
+            finally:
+                with changed:
+                    pending -= 1
+                    changed.notify_all()
+        thread = threading.Thread(target=worker, daemon=True)
+        with changed:
+            pending += 1
+            thread.start()
+            threads.append(thread)
+
+    try:
+        start(proc.stdout, lambda s: drain(s, stdout))
+        start(proc.stderr, lambda s: drain(s, stderr))
+        if proc.stdin is not None:
+            start(proc.stdin, feed)
+        with changed:
+            while failure is None:
+                now = time.monotonic_ns()
+                if not pending and proc.poll() is not None:
+                    break
+                if deadline is not None and now >= deadline:
+                    fail(_DEADLINE_EXPIRED)
+                    break
+                if idle[0] and now - last_output >= idle[1]:
+                    fail(_IDLE_EXPIRED)
+                    break
+                # EOF can precede exit. Poll for process completion only
+                # after all workers have signalled completion.
+                remaining = 50_000_000 if not pending else 1_000_000_000
+                if deadline is not None:
+                    remaining = min(remaining, deadline - now)
+                if idle[0]:
+                    remaining = min(remaining, last_output + idle[1] - now)
+                changed.wait(remaining / 1_000_000_000)
+        if failure is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=_timeout_seconds_from_nanos(grace))
+            except subprocess.TimeoutExpired:
+                pass
+    except (OSError, ValueError, RuntimeError) as exc:
+        fail(_communication_error(exc))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        # Do not wait indefinitely for a descendant holding a pipe open.
+        until = time.monotonic() + 0.1
+        for thread in threads:
+            thread.join(max(0.0, until - time.monotonic()))
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
+
+    code = _normalize_process_exit_code(proc.returncode)
+    with changed:
+        outputs = (_BosatsuBytes(stdout), _BosatsuBytes(stderr))
+        if failure is not None:
+            return raise_error((1, failure, (_some(code), *outputs)))
+        return pure((code, *outputs))
+
+def capture_prepared(prepared, input_value, limits):
+    def fn():
+        started = time.monotonic_ns()
+        cmd, args, cwd, env = _child_settings(prepared)
         try:
             proc = subprocess.Popen(
-                [cmd, *py_args],
-                stdin=stdin_arg,
-                stdout=stdout_arg,
-                stderr=stderr_arg,
-                text=True,
-                encoding="utf-8",
+                [cmd, *_bosatsu_list_to_pylist(args)],
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.PIPE if input_value[0] else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
             )
         except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, f"spawning process: {cmd}"))
-
-        process_value = _CoreProcess(proc)
-        spawn_stdin = _none
-        spawn_stdout = _none
-        spawn_stderr = _none
-
-        if stdin_mode == "pipe" and proc.stdin is not None:
-            spawn_stdin = _some(_CoreHandle(proc.stdin, readable=False, writable=True, closeable=True))
-        if stdout_mode == "pipe" and proc.stdout is not None:
-            spawn_stdout = _some(_CoreHandle(proc.stdout, readable=True, writable=False, closeable=True))
-        if stderr_mode == "pipe" and proc.stderr is not None:
-            spawn_stderr = _some(_CoreHandle(proc.stderr, readable=True, writable=False, closeable=True))
-
-        # SpawnResult(proc, stdin, stdout, stderr)
-        return pure((process_value, spawn_stdin, spawn_stdout, spawn_stderr))
-
+            return raise_error((0, _ioerror_from_errno(exc.errno, "spawning process")))
+        except ValueError:
+            return raise_error((0, _invalid_argument("invalid command")))
+        return _capture_child(proc, input_value, limits, started)
     return effect(fn)
 
 def wait_process(proc_value):

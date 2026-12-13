@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <signal.h>
 #if defined(__linux__)
@@ -135,11 +136,13 @@ static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value);
 
 typedef struct
 {
-  BValue args3;
+  BValue args;
   BSTS_Prog_Suspended *suspended;
   BSTS_Core_Process *process;
   char *cmd;
   char **argv;
+  char *cwd;
+  char **env;
   int argc;
   unsigned int stdio_flags[3];
   uv_file stdio_fds[3];
@@ -330,12 +333,10 @@ static inline BValue bsts_ioerror_bad_fd(const char *context)
   return bsts_ioerror_known(BSTS_IOERR_BadFileDescriptor, context);
 }
 
-#if !defined(__APPLE__) && !defined(__linux__)
 static inline BValue bsts_ioerror_unsupported(const char *context)
 {
   return bsts_ioerror_known(BSTS_IOERR_Unsupported, context);
 }
-#endif
 
 static BValue bsts_prog_effect1(BValue a, BValue (*fn)(BValue))
 {
@@ -658,6 +659,15 @@ static void bsts_core_free_spawn_request_strings(BSTS_Core_Spawn_Request *reques
     free(request->argv);
     request->argv = NULL;
   }
+  free(request->cwd);
+  request->cwd = NULL;
+  if (request->env != NULL)
+  {
+    for (size_t i = 0; request->env[i] != NULL; i++)
+      free(request->env[i]);
+    free(request->env);
+    request->env = NULL;
+  }
   free(request->cmd);
   request->cmd = NULL;
 }
@@ -683,6 +693,17 @@ static int bsts_core_list_length(BValue list, int *out)
   }
 }
 
+static char *bsts_core_argument(BValue str)
+{
+  BSTS_String_View view = bsts_string_view_ref(&str);
+  if (view.len && memchr(view.bytes, 0, view.len) != NULL)
+  {
+    errno = EINVAL;
+    return NULL;
+  }
+  return bsts_string_to_cstr(str);
+}
+
 static int bsts_core_process_args_to_argv(
     BValue cmd_value,
     BValue args_value,
@@ -694,7 +715,7 @@ static int bsts_core_process_args_to_argv(
     return 0;
   }
 
-  request->cmd = bsts_string_to_cstr(cmd_value);
+  request->cmd = bsts_core_argument(cmd_value);
   if (request->cmd == NULL)
   {
     return 0;
@@ -707,7 +728,7 @@ static int bsts_core_process_args_to_argv(
     return 0;
   }
 
-  request->argv[0] = bsts_string_to_cstr(cmd_value);
+  request->argv[0] = bsts_core_argument(cmd_value);
   if (request->argv[0] == NULL)
   {
     return 0;
@@ -716,7 +737,7 @@ static int bsts_core_process_args_to_argv(
   BValue cursor = args_value;
   for (int i = 1; i < request->argc; i++)
   {
-    request->argv[i] = bsts_string_to_cstr(get_enum_index(cursor, 0));
+    request->argv[i] = bsts_core_argument(get_enum_index(cursor, 0));
     if (request->argv[i] == NULL)
     {
       return 0;
@@ -851,6 +872,22 @@ static int bsts_core_spawn_use_handle_for_stdio(
   {
     *error = bsts_ioerror_bad_fd("spawn output handle must be writable");
     return 0;
+  }
+  if (index == 0)
+  {
+    // read_utf8 can retain the beginning of a multibyte scalar. Restore
+    // those bytes to the cursor inherited by the child, or refuse a pipe
+    // whose pending bytes would otherwise be silently skipped.
+    BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
+    if (pending->len)
+    {
+      if (lseek(handle->file, -(off_t)pending->len, SEEK_CUR) == (off_t)-1)
+      {
+        *error = bsts_ioerror_unsupported("cannot borrow stdin with pending UTF-8 bytes");
+        return 0;
+      }
+      pending->len = 0;
+    }
   }
 
   request->stdio_flags[index] = UV_INHERIT_FD;
@@ -2725,6 +2762,127 @@ static BValue bsts_core_env_value_result(const char *name, const char *value)
       bsts_option_some(bsts_string_from_utf8_bytes_copy(len, value)));
 }
 
+static BValue bsts_core_env_names_effect(BValue unit)
+{
+  (void)unit;
+  uv_env_item_t *items;
+  int count;
+  int rc = uv_os_environ(&items, &count);
+  if (rc < 0)
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "env_names"));
+
+  BValue names = alloc_enum0(0);
+  for (int i = count; i > 0; i--)
+  {
+    const char *name = items[i - 1].name;
+    size_t len = strlen(name);
+    if (!bsts_utf8_is_valid(name, len))
+    {
+      uv_os_free_environ(items, count);
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_invalid_utf8("env_names"));
+    }
+    names = alloc_enum2(1, bsts_string_from_utf8_bytes_copy(len, name), names);
+  }
+  uv_os_free_environ(items, count);
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(names);
+}
+
+static char *bsts_core_env_entry(const char *name, size_t n, const char *value, size_t len)
+{
+  char *entry = malloc(n + len + 2);
+  if (entry != NULL)
+  {
+    memcpy(entry, name, n);
+    entry[n] = '=';
+    if (len)
+      memcpy(entry + n + 1, value, len);
+    entry[n + len + 1] = 0;
+  }
+  return entry;
+}
+
+// Keep inherited values as native bytes. Only user-supplied edits pass
+// through Bosatsu strings. An allocated empty array means replace with {}.
+static int bsts_core_child_env(BSTS_Core_Spawn_Request *req, int replace, BValue edits)
+{
+  int len;
+  if (!bsts_core_list_length(edits, &len))
+    return UV_EINVAL;
+  if (!replace && len == 0)
+    return 0;
+
+  uv_env_item_t *items = NULL;
+  int count = 0;
+  if (!replace)
+  {
+    int rc = uv_os_environ(&items, &count);
+    if (rc < 0)
+      return rc;
+  }
+
+  int result = UV_ENOMEM;
+  size_t used = 0;
+  req->env = calloc((size_t)count + len + 1, sizeof(char *));
+  if (req->env == NULL)
+    goto done;
+  for (int i = 0; i < count; i++)
+  {
+    char *name = items[i].name;
+    char *value = items[i].value;
+    req->env[used] = bsts_core_env_entry(name, strlen(name), value, strlen(value));
+    if (req->env[used] == NULL)
+      goto done;
+    used++;
+  }
+
+  for (; get_variant(edits) == 1; edits = get_enum_index(edits, 1))
+  {
+    BValue edit = get_enum_index(edits, 0);
+    BValue key = get_struct_index(edit, 0);
+    BValue opt = get_struct_index(edit, 1);
+    BSTS_String_View name = bsts_string_view_ref(&key);
+    if (!replace)
+    {
+      for (size_t i = 0; i < used; )
+      {
+        char *item = req->env[i];
+        if (strncmp(item, name.bytes, name.len) == 0 && item[name.len] == '=')
+        {
+          free(item);
+          req->env[i] = req->env[--used];
+          req->env[used] = NULL;
+        }
+        else i++;
+      }
+    }
+    if (get_variant(opt) == 1)
+    {
+      BValue value = get_enum_index(opt, 0);
+      BSTS_String_View val = bsts_string_view_ref(&value);
+      req->env[used] = bsts_core_env_entry(name.bytes, name.len, val.bytes, val.len);
+      if (req->env[used] == NULL)
+        goto done;
+      used++;
+    }
+  }
+  result = 0;
+done:
+  if (items != NULL)
+    uv_os_free_environ(items, count);
+  return result;
+}
+
+static int bsts_core_prepare_command(BSTS_Core_Spawn_Request *req, BValue command)
+{
+  errno = 0;
+  if (!bsts_core_process_args_to_argv(get_struct_index(command, 0), get_struct_index(command, 1), req))
+    return errno == EINVAL ? UV_EINVAL : UV_ENOMEM;
+  _Bool has_cwd;
+  if (!bsts_option_path(get_struct_index(command, 2), &has_cwd, &req->cwd))
+    return UV_ENOMEM;
+  return bsts_core_child_env(req, get_variant(get_struct_index(command, 3)), get_struct_index(command, 4));
+}
+
 static BValue bsts_core_get_env_effect(BValue name_value)
 {
   char *name = bsts_string_to_cstr(name_value);
@@ -2796,14 +2954,14 @@ static BSTS_Core_Process *bsts_core_unbox_process(BValue process_value)
   return process;
 }
 
+static BValue bsts_core_exit_code(int status, int signal_number)
+{
+  return bsts_integer_from_int(signal_number ? 128 + signal_number : status);
+}
+
 static BValue bsts_core_process_exit_value(BSTS_Core_Process *process)
 {
-  int code = process->exit_code;
-  if (process->term_signal != 0)
-  {
-    code = 128 + process->term_signal;
-  }
-  return bsts_integer_from_int(code);
+  return bsts_core_exit_code(process->exit_code, process->term_signal);
 }
 
 static BValue bsts_core_stop_sent(void)
@@ -2958,6 +3116,8 @@ static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
   options.exit_cb = bsts_core_process_exit_cb;
   options.file = request->cmd;
   options.args = request->argv;
+  options.cwd = request->cwd;
+  options.env = request->env;
   options.stdio_count = 3;
   options.stdio = stdio;
 
@@ -2986,11 +3146,10 @@ static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
   return 0;
 }
 
-static BValue bsts_core_spawn_effect(BValue args3)
+static BValue bsts_core_spawn_effect(BValue pair)
 {
-  BValue cmd_value = get_struct_index(args3, 0);
-  BValue args_value = get_struct_index(args3, 1);
-  BValue stdio_value = get_struct_index(args3, 2);
+  BValue command = get_struct_index(pair, 0);
+  BValue stdio_value = get_struct_index(pair, 1);
 
   BSTS_Core_Spawn_Request *request =
       (BSTS_Core_Spawn_Request *)GC_malloc(sizeof(BSTS_Core_Spawn_Request));
@@ -3000,7 +3159,7 @@ static BValue bsts_core_spawn_effect(BValue args3)
     abort();
   }
   memset(request, 0, sizeof(*request));
-  request->args3 = args3;
+  request->args = pair;
   for (int i = 0; i < 3; i++)
   {
     request->stdio_fds[i] = -1;
@@ -3020,12 +3179,12 @@ static BValue bsts_core_spawn_effect(BValue args3)
   process->magic = BSTS_CORE_PROCESS_MAGIC;
   request->process = process;
 
-  errno = 0;
-  if (!bsts_core_process_args_to_argv(cmd_value, args_value, request))
+  int rc = bsts_core_prepare_command(request, command);
+  if (rc < 0)
   {
     bsts_core_free_spawn_request_strings(request);
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "building process arguments"));
+        bsts_ioerror_from_uv(rc, "building process arguments"));
   }
 
   BValue stdio_error = bsts_unit_value();
@@ -3040,8 +3199,358 @@ static BValue bsts_core_spawn_effect(BValue args3)
   BValue suspended = bsts_Bosatsu_Prog_suspend(
       BSTS_VALUE_FROM_PTR(request),
       bsts_core_spawn_start);
-  GC_reachable_here(args3);
+  GC_reachable_here(pair);
   return suspended;
+}
+
+// RunError and FailureReason tags in Bosatsu/IO/Core.
+enum
+{
+  BSTS_RUN_StartFailed = 0,
+  BSTS_RUN_RunFailed = 1
+};
+
+enum
+{
+  BSTS_CAPTURE_DeadlineExpired = 0,
+  BSTS_CAPTURE_IdleExpired = 1,
+  BSTS_CAPTURE_OutputLimitExceeded = 2,
+  BSTS_CAPTURE_CommunicationFailed = 3
+};
+
+// A suspended capture owns its process, pipes and timer until the last
+// close callback. No callback blocks the Prog loop waiting for another pipe.
+typedef struct
+{
+  uint8_t *data;
+  int size;
+  int capacity;
+} BSTS_Capture_Buffer;
+
+typedef struct
+{
+  BSTS_Prog_Suspended *suspended;
+  BValue args;
+  uv_process_t process;
+  uv_timer_t timer;
+  uv_pipe_t outputs[2];
+  uv_poll_t writer;
+  int input_fd;
+  int sent;
+  int handles;
+  int started;
+  int exited;
+  int failed;
+  BValue status;
+  BValue failure;
+  uint64_t start;
+  uint64_t progress;
+  uint64_t total;
+  uint64_t idle;
+  uint64_t grace;
+  int remaining;
+  BSTS_Capture_Buffer buffers[2];
+  char scratch[16384];
+} BSTS_Capture;
+
+static BValue bsts_capture_bytes(BSTS_Capture_Buffer *buf)
+{
+  return buf->size ? bsts_bytes_wrap(buf->data, 0, buf->size) : bsts_bytes_empty();
+}
+
+static void bsts_capture_closed(uv_handle_t *handle)
+{
+  BSTS_Capture *c = handle->data;
+  if (handle == (uv_handle_t *)&c->writer)
+  {
+    close(c->input_fd);
+    c->input_fd = -1;
+  }
+  // The timer is always the first handle opened and last one closed.
+  if (--c->handles == 1)
+  {
+    uv_close((uv_handle_t *)&c->timer, bsts_capture_closed);
+    return;
+  }
+  if (c->handles != 0)
+    return;
+
+  if (!c->started)
+  {
+    bsts_Bosatsu_Prog_suspended_error(c->suspended, alloc_enum1(BSTS_RUN_StartFailed, c->failure));
+    return;
+  }
+  BValue out = bsts_capture_bytes(&c->buffers[0]);
+  BValue err = bsts_capture_bytes(&c->buffers[1]);
+  if (c->failed)
+  {
+    BValue partial = alloc_struct3(bsts_option_some(c->status), out, err);
+    bsts_Bosatsu_Prog_suspended_error(c->suspended, alloc_enum2(BSTS_RUN_RunFailed, c->failure, partial));
+  }
+  else
+    bsts_Bosatsu_Prog_suspended_success(c->suspended, alloc_struct3(c->status, out, err));
+}
+
+static void bsts_capture_close_io(BSTS_Capture *c)
+{
+  for (int i = 0; i < 2; i++)
+  {
+    uv_handle_t *pipe = (uv_handle_t *)&c->outputs[i];
+    if (pipe->data && !uv_is_closing(pipe))
+      uv_close(pipe, bsts_capture_closed);
+  }
+  uv_handle_t *writer = (uv_handle_t *)&c->writer;
+  if (writer->data && !uv_is_closing(writer))
+    uv_close(writer, bsts_capture_closed);
+}
+
+static void bsts_capture_kill(uv_timer_t *timer)
+{
+  BSTS_Capture *c = timer->data;
+  if (!c->exited)
+    uv_process_kill(&c->process, SIGKILL);
+}
+
+static void bsts_capture_fail(BSTS_Capture *c, BValue reason)
+{
+  if (c->failed)
+    return;
+  c->failed = 1;
+  c->failure = reason;
+  uv_timer_stop(&c->timer);
+  bsts_capture_close_io(c);
+  if (!c->exited)
+  {
+    uv_process_kill(&c->process, SIGTERM);
+    if (!c->grace || uv_timer_start(&c->timer, bsts_capture_kill, c->grace, 0) < 0)
+      bsts_capture_kill(&c->timer);
+  }
+}
+
+static void bsts_capture_io_error(BSTS_Capture *c, int rc)
+{
+  BValue error = bsts_ioerror_from_uv(rc, "communicating with child");
+  bsts_capture_fail(c, alloc_enum1(BSTS_CAPTURE_CommunicationFailed, error));
+}
+
+static void bsts_capture_timeout(uv_timer_t *timer)
+{
+  BSTS_Capture *c = timer->data;
+  uint64_t now = uv_now(timer->loop);
+  uint64_t elapsed = now - c->start;
+  uint64_t silent = now - c->progress;
+  if (elapsed >= c->total)
+    bsts_capture_fail(c, alloc_enum0(BSTS_CAPTURE_DeadlineExpired));
+  else if (silent >= c->idle)
+    bsts_capture_fail(c, alloc_enum0(BSTS_CAPTURE_IdleExpired));
+  else
+  {
+    // Recent output may have moved the idle deadline since we armed it.
+    uint64_t next = c->total - elapsed;
+    if (c->idle - silent < next)
+      next = c->idle - silent;
+    int rc = uv_timer_start(timer, bsts_capture_timeout, next, 0);
+    if (rc < 0)
+      bsts_capture_io_error(c, rc);
+  }
+}
+
+static void bsts_capture_exit(uv_process_t *proc, int64_t status, int signal_number)
+{
+  BSTS_Capture *c = proc->data;
+  c->exited = 1;
+  c->status = bsts_core_exit_code((int)status, signal_number);
+  uv_close((uv_handle_t *)proc, bsts_capture_closed);
+}
+
+static void bsts_capture_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf)
+{
+  (void)suggested;
+  BSTS_Capture *c = handle->data;
+  *buf = uv_buf_init(c->scratch, sizeof(c->scratch));
+}
+
+static void bsts_capture_read(uv_stream_t *stream, ssize_t count, const uv_buf_t *buf)
+{
+  BSTS_Capture *c = stream->data;
+  if (count == UV_EOF)
+    uv_close((uv_handle_t *)stream, bsts_capture_closed);
+  else if (count < 0)
+    bsts_capture_io_error(c, (int)count);
+  else if (count > 0)
+  {
+    c->progress = uv_now(stream->loop);
+    BSTS_Capture_Buffer *dest = &c->buffers[stream == (uv_stream_t *)&c->outputs[1]];
+    int keep = count > c->remaining ? c->remaining : (int)count;
+    int needed = dest->size + keep;
+    if (needed > dest->capacity)
+    {
+      int capacity = dest->capacity > INT_MAX / 2 ? INT_MAX : 2 * dest->capacity;
+      if (capacity < needed)
+        capacity = needed;
+      uint8_t *data = GC_malloc_atomic((size_t)capacity);
+      if (!data)
+      {
+        bsts_capture_io_error(c, UV_ENOMEM);
+        return;
+      }
+      if (dest->size)
+        memcpy(data, dest->data, (size_t)dest->size);
+      dest->data = data;
+      dest->capacity = capacity;
+    }
+    if (keep)
+      memcpy(dest->data + dest->size, buf->base, (size_t)keep);
+    dest->size = needed;
+    c->remaining -= keep;
+    if (count > keep)
+      bsts_capture_fail(c, alloc_enum0(BSTS_CAPTURE_OutputLimitExceeded));
+  }
+}
+
+// A nonblocking socketpair lets us suppress SIGPIPE per write. Changing
+// signal disposition globally would affect other children and the host.
+static void bsts_capture_write(uv_poll_t *poll, int status, int events)
+{
+  (void)events;
+  BSTS_Capture *c = poll->data;
+  if (status < 0)
+  {
+    bsts_capture_io_error(c, status);
+    return;
+  }
+  BValue input = get_struct_index(c->args, 1);
+  BSTS_Bytes *bytes = bsts_bytes_unbox(get_enum_index(input, 0));
+  ssize_t sent = send(c->input_fd, bytes->data + bytes->offset + c->sent,
+                      (size_t)(bytes->len - c->sent), MSG_NOSIGNAL);
+  if (sent < 0)
+  {
+    if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+      bsts_capture_io_error(c, uv_translate_sys_error(errno));
+    return;
+  }
+  c->sent += (int)sent;
+  if (c->sent == bytes->len)
+    uv_close((uv_handle_t *)poll, bsts_capture_closed);
+}
+
+static uint64_t bsts_capture_limit(BValue option)
+{
+  return get_variant(option) ? bsts_timeout_millis_from_nanos_value(get_enum_index(option, 0)) : UINT64_MAX;
+}
+
+static int bsts_capture_start(BSTS_Prog_Suspended *suspended)
+{
+  BSTS_Capture *c = BSTS_PTR(BSTS_Capture, bsts_Bosatsu_Prog_suspended_request(suspended));
+  uv_loop_t *loop = bsts_Bosatsu_Prog_suspended_loop(suspended);
+  c->suspended = suspended;
+  uv_update_time(loop);
+  c->start = c->progress = uv_now(loop);
+  BValue limits = get_struct_index(c->args, 2);
+  c->total = bsts_capture_limit(get_struct_index(limits, 0));
+  c->idle = bsts_capture_limit(get_struct_index(limits, 1));
+  c->grace = bsts_timeout_millis_from_nanos_value(get_struct_index(limits, 2));
+  c->remaining = bsts_integer_to_int32(get_struct_index(limits, 3));
+
+  BSTS_Core_Spawn_Request command = {0};
+  uv_stdio_container_t stdio[3] = {0};
+  uv_os_sock_t fds[2] = {-1, -1};
+  int rc = bsts_core_prepare_command(&command, get_struct_index(c->args, 0));
+  if (rc < 0)
+    goto done;
+  rc = uv_timer_init(loop, &c->timer);
+  if (rc < 0)
+    goto done;
+  c->timer.data = c;
+  c->handles++;
+  for (int i = 0; i < 2; i++)
+  {
+    rc = uv_pipe_init(loop, &c->outputs[i], 0);
+    if (rc < 0)
+      goto done;
+    c->outputs[i].data = c;
+    c->handles++;
+    stdio[i + 1].flags = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
+    stdio[i + 1].data.stream = (uv_stream_t *)&c->outputs[i];
+  }
+
+  BValue input = get_struct_index(c->args, 1);
+  if (get_variant(input) && bsts_bytes_unbox(get_enum_index(input, 0))->len)
+  {
+    rc = uv_socketpair(SOCK_STREAM, 0, fds, UV_NONBLOCK_PIPE, 0);
+    if (rc < 0)
+      goto done;
+    rc = uv_poll_init_socket(loop, &c->writer, fds[0]);
+    if (rc < 0)
+    {
+      close(fds[0]);
+      goto done;
+    }
+    c->input_fd = fds[0];
+    c->writer.data = c;
+    c->handles++;
+    stdio[0].flags = UV_INHERIT_FD;
+    stdio[0].data.fd = fds[1];
+  }
+
+  uv_process_options_t opts = {0};
+  opts.exit_cb = bsts_capture_exit;
+  opts.file = command.cmd;
+  opts.args = command.argv;
+  opts.cwd = command.cwd;
+  opts.env = command.env;
+  opts.stdio_count = 3;
+  opts.stdio = stdio;
+  c->process.data = c;
+  rc = uv_spawn(loop, &c->process, &opts);
+  c->handles++;
+  if (rc < 0)
+    uv_close((uv_handle_t *)&c->process, bsts_capture_closed);
+
+done:
+  if (fds[1] >= 0)
+    close(fds[1]);
+  bsts_core_free_spawn_request_strings(&command);
+  if (rc < 0)
+  {
+    c->failure = bsts_ioerror_from_uv(rc, "spawning process");
+    bsts_capture_close_io(c);
+    if (c->handles == 1)
+      uv_close((uv_handle_t *)&c->timer, bsts_capture_closed);
+    else if (!c->handles)
+      bsts_Bosatsu_Prog_suspended_error(suspended, alloc_enum1(BSTS_RUN_StartFailed, c->failure));
+    return 0;
+  }
+
+  c->started = 1;
+  for (int i = 0; i < 2 && !rc; i++)
+    rc = uv_read_start((uv_stream_t *)&c->outputs[i], bsts_capture_alloc, bsts_capture_read);
+  if (!rc && c->writer.data)
+    rc = uv_poll_start(&c->writer, UV_WRITABLE, bsts_capture_write);
+  if (rc < 0)
+    bsts_capture_io_error(c, rc);
+  else if (c->total != UINT64_MAX || c->idle != UINT64_MAX)
+  {
+    uv_update_time(loop);
+    bsts_capture_timeout(&c->timer);
+  }
+  return 0;
+}
+
+static BValue bsts_capture_effect(BValue args)
+{
+  BSTS_Capture *c = GC_malloc(sizeof(BSTS_Capture));
+  if (c == NULL)
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        alloc_enum1(BSTS_RUN_StartFailed, bsts_ioerror_from_uv(UV_ENOMEM, "allocating capture")));
+  memset(c, 0, sizeof(*c));
+  c->args = args;
+  return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(c), bsts_capture_start);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_capture__prepared(BValue cmd, BValue input, BValue limits)
+{
+  return bsts_prog_effect3(cmd, input, limits, bsts_capture_effect);
 }
 
 static int bsts_core_wait_start(BSTS_Prog_Suspended *suspended)
@@ -3512,7 +4021,18 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(BValue name)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(BValue cmd, BValue args, BValue stdio)
 {
-  return bsts_prog_effect3(cmd, args, stdio, bsts_core_spawn_effect);
+  BValue command = alloc_struct5(cmd, args, bsts_option_none(), alloc_enum0(0), alloc_enum0(0));
+  return bsts_prog_effect2(command, stdio, bsts_core_spawn_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_env__names()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_env_names_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn__prepared(BValue cmd, BValue stdio)
+{
+  return bsts_prog_effect2(cmd, stdio, bsts_core_spawn_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(BValue process)

@@ -66,3 +66,4 @@ else:
 PY
 
 PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -c "import Bosatsu.IO.ProcessWaitMain as ProcessWaitMain; import ProgExt; raise SystemExit(ProgExt.run(ProcessWaitMain.main))"
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -m unittest -v ProcessCaptureTest
