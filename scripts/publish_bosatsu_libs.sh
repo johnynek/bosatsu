@@ -94,13 +94,14 @@ else
     --repo_root "$REPO_ROOT"
 fi
 
-# Add --cas_dir/--color here if you want to override defaults
+# Add --cas_dir/--color here if you want to override defaults. The guarded
+# expansion keeps an empty array working under `set -u` in bash 3.2 (macOS).
 bosatsu publish \
   --repo_root "$REPO_ROOT" \
   --outdir "$OUTDIR" \
   --git_sha "$GIT_SHA" \
   --uri-base "$URI_BASE" \
-  "${PUBLISH_ARGS[@]}"
+  ${PUBLISH_ARGS[@]+"${PUBLISH_ARGS[@]}"}
 
 echo
 echo "Generated .bosatsu_lib files:"

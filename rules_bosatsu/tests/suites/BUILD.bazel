@@ -26,15 +26,14 @@ bosatsu_test(
     tags = ["manual"],
 )
 
-# One test runs every package in its group that has a test entry: two
-# ProgTests on the toolchain core (private Prog helpers, and a data file read
-# from the runfiles through Bosatsu/IO/Core) and a plain TestSuite. Demo/Words
-# has no test entry and is skipped.
+# One test runs every package in its group that has a test entry: a private
+# ProgTest on core's Prog externals and a plain TestSuite. Demo/Words has no
+# test entry and is skipped. This group uses nothing that changed between
+# core_alpha 9 and 10, so it also runs against the published core and runtime.
 bosatsu_packages(
     name = "prog",
     srcs = [
         "Counter.bosatsu",
-        "Greeting.bosatsu",
         "Parity.bosatsu",
         "Words.bosatsu",
     ],
@@ -44,8 +43,23 @@ bosatsu_packages(
 bosatsu_test(
     name = "prog_test",
     size = "small",
-    data = ["greeting.txt"],
     packages = ":prog",
+)
+
+# A ProgTest on core_alpha 10's file API that finds its data file in the
+# runfiles. It cannot open it: runfiles are symlinks, and open_file does not
+# follow a final symlink.
+bosatsu_packages(
+    name = "files",
+    srcs = ["Greeting.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_test(
+    name = "files_test",
+    size = "small",
+    data = ["greeting.txt"],
+    packages = ":files",
 )
 
 # Builds, but the test fails: its assertion is false.

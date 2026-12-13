@@ -174,7 +174,9 @@ fails to build. Tests in a dependency group run under that group's own
 `bosatsu_test`. The target C toolchain compiles the emitted runner and links
 it with `@bosatsu_toolchains//:runtime`, so the toolchain needs a release
 manifest. A test runs in its runfiles directory, where `data` files sit at
-their workspace paths.
+their workspace paths. Bazel stages them as symlinks, and core_alpha 10's
+`open_file` does not follow a final symlink, so a test can find its `data`
+files with `stat` but cannot open them yet.
 
 The test's emission action is where its groups meet. It reads the
 implementation of every group the test reaches, one file per group and no
@@ -235,5 +237,12 @@ The script builds throwaway workspaces with `bazel --ignore_all_rc_files`.
 It needs network access for its first build, its first core build and its
 first native build, which also downloads the zig toolchain, and runs every
 other build with `--repository_disable_download`. Its fixtures live in
-[`tests/`](tests). The `bosatsu_test` cases run the candidate jar under a
-local manifest that pins the catalog's core and runtime.
+[`tests/`](tests). The `bosatsu_test` cases first run tests that use only
+what the catalog's core shares with this checkout's under a local manifest
+that pins the catalog's core and runtime and the candidate jar. The rest run
+under the toolchain a release of this checkout would publish: the candidate
+jar, the core library it publishes from `test_workspace` and an archive of
+`c_runtime`, built the way the release workflow builds them. A breaking
+change to core or the runtime therefore needs only the fixtures that use it
+to follow it, and the catalog check keeps the rules working with a published
+release.
