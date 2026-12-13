@@ -14,8 +14,8 @@ The target API is a minimal core IO surface adapted to Bosatsu style and impleme
 
 ## Decision Summary
 1. Add a new package `Bosatsu/IO/Core` in `core_alpha` containing the file/process/env/time primitives and related IO types.
-2. Keep `Bosatsu/Prog` as the single effect boundary; every effectful operation returns `Prog[IOError, a]`.
-3. Keep `Bosatsu/IO/Error::IOError` as the shared error channel.
+2. Keep `Bosatsu/Prog` as the single effect boundary.
+3. Use `Bosatsu/IO/Error::IOError` for primitive IO. Managed capture embeds IO errors in `RunError` so callers can distinguish launch failures and recover partial output.
 4. Keep `argv` at the `Main` boundary (`Main(args -> ...)`) and do not duplicate it in `Bosatsu/IO/Core`.
 5. Represent `Path` as an opaque Bosatsu `struct Path(to_String: String)` and export `path_sep` + path helpers.
 6. Represent `Instant`/`Duration` as opaque Bosatsu structs backed by nanosecond `Int` fields.
@@ -64,6 +64,15 @@ export (
   StdioConfig(),
   SpawnResult(),
   StopResult(),
+  WorkingDirectory(),
+  Environment(),
+  Command(),
+  CaptureLimits(),
+  Completed(),
+  Partial(),
+  FailureReason(),
+  RunError(),
+  CommandScopeError(),
   stdin,
   stdout,
   stderr,
@@ -78,12 +87,16 @@ export (
   remove,
   rename,
   get_env,
+  env_names,
+  spawn_command,
+  run_capture,
   spawn,
   wait,
   terminate,
   kill,
   poll,
   wait_timeout,
+  with_command,
   with_process,
   now_wall,
   now_mono,
@@ -143,6 +156,41 @@ enum StopResult:
   StopSent
   AlreadyExited
 
+enum WorkingDirectory:
+  InheritCwd
+  InDirectory(path: Path)
+
+enum Environment:
+  InheritEnv
+  EditEnv(changes: Dict[String, Option[String]])
+  ReplaceEnv(values: Dict[String, String])
+
+struct Command(program: String, args: List[String], cwd: WorkingDirectory, env: Environment)
+
+struct CaptureLimits(
+  timeout: Option[Duration],
+  idle_timeout: Option[Duration],
+  stop_grace: Duration,
+  max_output_bytes: Int,
+)
+
+struct Completed(exit_code: Int, stdout: Bytes, stderr: Bytes)
+struct Partial(exit_code: Option[Int], stdout: Bytes, stderr: Bytes)
+
+enum FailureReason:
+  DeadlineExpired
+  IdleExpired
+  OutputLimitExceeded
+  CommunicationFailed(error: IOError)
+
+enum RunError:
+  StartFailed(error: IOError)
+  RunFailed(reason: FailureReason, captured: Partial)
+
+enum CommandScopeError:
+  LaunchFailed(error: IOError)
+  CleanupFailed(error: IOError)
+
 external stdin: Handle
 external stdout: Handle
 external stderr: Handle
@@ -158,12 +206,22 @@ external def mkdir(path: Path, recursive: Bool) -> Prog[IOError, Unit]
 external def remove(path: Path, recursive: Bool) -> Prog[IOError, Unit]
 external def rename(from: Path, to: Path) -> Prog[IOError, Unit]
 external def get_env(name: String) -> Prog[IOError, Option[String]]
+external env_names: Prog[IOError, List[String]]
+def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
+def run_capture(cmd: Command, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
 external def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 external def wait(p: Process) -> Prog[IOError, Int]
 external def terminate(p: Process) -> Prog[IOError, StopResult]
 external def kill(p: Process) -> Prog[IOError, StopResult]
 external def poll(p: Process) -> Prog[IOError, Option[Int]]
 external def wait_timeout(p: Process, d: Duration) -> Prog[IOError, Option[Int]]
+def with_command[e, a](
+  cmd: Command,
+  stdio: StdioConfig,
+  grace: Duration,
+  on_error: CommandScopeError -> Prog[e, a],
+  use: SpawnResult -> Prog[e, a],
+) -> Prog[e, a]
 def with_process[e, a](
   cmd: String,
   args: List[String],
@@ -177,6 +235,76 @@ external now_wall: Prog[IOError, Instant]
 external now_mono: Prog[IOError, Duration]
 external def sleep(d: Duration) -> Prog[IOError, Unit]
 ```
+
+## Running commands
+
+For a command with finite input and output, use `run_capture`. This example
+asks Git for a NUL-delimited status report in a particular checkout and
+keeps diagnostics separate from the binary report.
+
+```bosatsu
+from Bosatsu/IO/Core import (
+  Command, InDirectory, EditEnv, CaptureLimits, duration_from_nanos, run_capture,
+)
+
+def git_status(checkout):
+  cmd = Command(
+    "git", ["status", "--porcelain=v1", "-z"], InDirectory(checkout),
+    EditEnv({"GIT_DIR": None, "GIT_TERMINAL_PROMPT": Some("0")}),
+  )
+  second = duration_from_nanos(1000000000)
+  limits = CaptureLimits(Some(duration_from_nanos(30000000000)), None, second, 8388608)
+  run_capture(cmd, None, limits)
+```
+
+The program receives literal arguments. Use an absolute program path if
+executable selection matters. Lookup of a bare name follows the host
+runtime and may use the parent's search path even with a child `PATH`.
+Choose `InheritCwd` to use the parent's working directory or
+`InDirectory(path)` for an explicit directory. When parsing a directory
+with `string_to_Path`, handle `None` before constructing the command.
+A failed parse cannot silently select the parent directory.
+
+`InheritEnv` takes the
+parent environment, `EditEnv` applies changes to a copy, and `ReplaceEnv`
+starts with an empty environment. Hosts can supply required variables.
+`Some("")` sets an empty value and `None` removes the name. Use `env_names`
+to select names by prefix without reading their values. Order is unspecified.
+An empty program, empty names, names containing `=`, and embedded NULs in
+launch strings are invalid.
+
+`run_capture` owns all three streams. It writes the supplied bytes, closes
+stdin (immediately for `None`), and drains stdout and stderr concurrently.
+Successful capture requires complete communication and a final status.
+A nonzero exit is a `Completed` value. Decode bytes only if the command's
+protocol calls for text.
+
+* The combined output limit is inclusive, from 0 through 2147483647 bytes.
+  Overflow fails the run and retains at most the limit across both streams.
+* Both optional timeouts must be positive. The total budget covers launch,
+  input, both outputs and exit. The idle budget resets on observed output
+  bytes from either stream. Both use monotonic time. Native launch can
+  block and timer precision varies by backend.
+* `StartFailed` reports invalid settings or launch failure. `RunFailed`
+  preserves partial output and any observed status. The command may have
+  made changes already. On failure the runtime requests termination of the
+  direct child, allows `stop_grace` for exit, then forces termination if
+  needed and reaps it. Zero and negative grace both mean immediate
+  escalation. Cleanup takes additional time.
+  Descendants may survive or hold pipes open. When capture returns, the
+  runtime has stopped sending input. Bytes already in the pipe can still
+  be read. Use a finite timeout if
+  waiting indefinitely for EOF would be unacceptable.
+
+For scoped access to handles, use `with_command`. Use `spawn_command`
+when the caller will manage the lifetime of the child and its pipes.
+An absent executable or missing working directory gives `NotFound` when
+the host can establish that it is missing. On the JVM the runtime checks
+for absence after a failed launch because Java can report only a generic
+I/O error. Other launch errors can retain the host's generic error.
+`spawn` and `with_process` retain their inherited settings. JVM, Python
+and libuv support these commands. The Scala.js evaluator reports
+`Unsupported` for process operations.
 
 ## Spawned-process lifecycle
 
@@ -196,40 +324,63 @@ observe the same recorded, normalized integer status after exit, so repeated
 At the low level, a `spawn` caller owns every handle returned for
 `Stdio.Pipe` and must close it. Lifecycle operations do not close or drain
 those handles. A handle supplied in `Stdio.UseHandle` remains caller-owned.
+Supply a readable handle for stdin and writable handles for stdout and
+stderr. Avoid concurrent use until `wait` finishes. A child borrowing a
+regular file as stdin starts at the caller's logical byte position, even
+after a text read. The JVM copies regular files through pipes, so the
+position after `wait` can advance beyond what the child consumed.
+If a stream cannot be borrowed safely, the operation fails with
+`Unsupported` before launch. This includes other processes' pipes on
+the JVM and previously read buffered stdin on the JVM and Python.
+A child that ignores borrowed stdin retains its exit status.
+On the JVM, capture and borrowed file input require POSIX FIFOs, a writable
+temporary directory and the system `mkfifo` utility. FIFO names are removed
+after launch. Input and output bytes stay in memory.
+`Null` delivers EOF on stdin and discards output.
 
-For ordinary scoped cleanup, use the Bosatsu-level `with_process` composition
-rather than treating it as an external operation:
+For example, a caller interested only in the status can discard output
+without opening pipes it would have to drain.
 
 ```bosatsu
-from Bosatsu/Prog import Prog, raise_error
+from Bosatsu/Prog import Prog, raise_error, map_err
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Core import (
-  Pipe,
+  Command, InDirectory, InheritEnv, Null, Path,
+  CommandScopeError,
   StdioConfig,
   SpawnResult,
   duration_from_nanos,
   wait,
-  with_process,
+  with_command,
 )
 
-def run_version() -> Prog[IOError, Int]:
-  with_process(
-    "tool",
-    ["--version"],
-    StdioConfig(Pipe, Pipe, Pipe),
+enum DiffError:
+  ScopeFailed(error: CommandScopeError)
+  WaitFailed(error: IOError)
+
+def diff_status(checkout: Path) -> Prog[DiffError, Int]:
+  with_command(
+    Command("git", ["diff", "--quiet"], InDirectory(checkout), InheritEnv),
+    StdioConfig(Null, Null, Null),
     duration_from_nanos(1000000000),
-    err -> raise_error(err),
-    SpawnResult(proc, ...) -> wait(proc),
+    err -> raise_error(ScopeFailed(err)),
+    SpawnResult(proc, ...) -> wait(proc).map_err(WaitFailed),
   )
 ```
 
-After a successful spawn, `with_process` runs `use`; whether `use` succeeds
-or fails, it closes returned stdin first, observes or stops the direct child,
-waits for the grace duration before escalating to `kill` when necessary,
-attempts a final `wait`, then closes returned stdout and stderr. It closes only
-pipe handles returned in `SpawnResult`, never caller-supplied `UseHandle`
-resources, and does not drain output. Callers needing a custom drain or close
-order should keep using the low-level API.
+`with_command` calls `on_error(LaunchFailed(err))` when it cannot start the
+command. A `CleanupFailed(err)` means `use` already succeeded. Retrying then
+can repeat the command's effects. If `use` fails, cleanup still runs and the
+original callback error wins. The older `with_process` uses `InheritCwd` and
+`InheritEnv` and passes the underlying `IOError` for either phase.
+
+When `use` returns, the scope observes or stops the direct child, waits up
+to the grace duration before escalating to `kill`, attempts a final `wait`,
+then closes returned pipes. Negative grace is equivalent to zero. Stopping
+the child first prevents an implicit flush to a full pipe from blocking
+termination. If the child needs input, flush or close its stdin during
+`use`. Close it before waiting when the child needs EOF. The scope does
+not drain output or close caller-supplied `UseHandle` resources.
 
 ## Path representation tradeoff
 1. Chosen shape: native `struct Path(to_String: String)` with hidden constructor, plus `path_sep` and helper APIs.
@@ -375,7 +526,7 @@ order should keep using the low-level API.
 2. Represent opaque runtime handles/processes as `alloc_external(...)` payloads (`Path`/`Instant`/`Duration` stay Bosatsu struct values).
 3. Implement using POSIX APIs first (same approach as current IO/Error errno mapping):
    1. Files/dirs/stat/remove/rename/path ops: `open/fopen`, `readdir`, `lstat`, `mkdir`, `unlink/rmdir`, `rename`
-   2. Spawn/wait/pipes: `fork/execvp/pipe/waitpid` (or `posix_spawn` variant)
+   2. Process handling uses `uv_spawn`, exit callbacks, nonblocking capture streams and a libuv timer.
    3. Wall clock: `clock_gettime(CLOCK_REALTIME, ...)`
    4. Monotonic clock: `clock_gettime(CLOCK_MONOTONIC, ...)`
    5. Sleep: `nanosleep`

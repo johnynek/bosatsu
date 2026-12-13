@@ -1,0 +1,351 @@
+package ProcessCaptureTest
+
+from Bosatsu/Prog import ProgTest, pure, await, recover, raise_error, new_var, get, set
+from Bosatsu/IO/Core import (
+  Command, InheritCwd, InDirectory, InheritEnv, EditEnv, ReplaceEnv, CaptureLimits, Completed,
+  StartFailed, RunFailed, LaunchFailed, CleanupFailed, DeadlineExpired, IdleExpired, OutputLimitExceeded,
+  CommunicationFailed, Partial, run_capture, spawn_command, env_names, get_env,
+  StdioConfig, Null, UseHandle, SpawnResult, spawn, wait, poll, duration_from_nanos,
+  Pipe, with_command, terminate, AlreadyExited, wait_timeout, read_bytes, read_utf8,
+  create_temp_dir, create_temp_file, TempFile, remove, close, open_file, Read,
+  write_bytes, read_all_bytes, path_to_String,
+)
+from Bosatsu/IO/Bytes import (
+  utf8_bytes_from_String, utf8_bytes_to_String, size_Bytes, from_List_Int,
+  concat_all_Bytes, slice_Bytes, starts_with_Bytes, ends_with_Bytes,
+)
+from Bosatsu/IO/Error import InvalidArgument, NotFound, Unsupported, error_to_String
+
+ms = millis -> duration_from_nanos(mul(millis, 1000000))
+limits = CaptureLimits(Some(ms(15000)), None, ms(100), 3000000)
+shell = script -> Command("/bin/sh", ["-c", script], InheritCwd, InheritEnv)
+
+def raise_scope_error(error):
+  match error:
+    case LaunchFailed(e) | CleanupFailed(e): raise_error(e)
+
+def capture(cmd, input):
+  run_capture(cmd, input, limits).recover(err ->
+    match err:
+      case StartFailed(e): raise_error(e)
+      case RunFailed(CommunicationFailed(e), _): raise_error(e)
+      case RunFailed(_, _): raise_error(InvalidArgument("unexpected capture failure"))
+  )
+
+def failure(cmd, input, bounds, check):
+  recover((
+    _ <- run_capture(cmd, input, bounds).await()
+    pure(False)
+  ), err -> pure(check(err)))
+
+def settings():
+  (
+    dir <- create_temp_dir(None, "bosatsu_command").await()
+    names <- env_names.await()
+    before <- get_env("HOME").await()
+    cmd = Command(
+      "/bin/sh",
+      ["-c", "test \"$PWD\" -ef \"$1\" && test -z \"\${HOME+x}\" && test \"\${BLANK+x}$BLANK\" = x && printf '%s|%s|%s' \"$MARK\" \"$2\" \"$3\"", "test", path_to_String(dir), "", "two words $*"],
+      InDirectory(dir),
+      EditEnv({"MARK": Some("child"), "HOME": None, "BLANK": Some("")}),
+    )
+    Completed(status, out, _) <- capture(cmd, None).await()
+    after <- get_env("HOME").await()
+    isolated = Command(
+      "/bin/sh",
+      ["-c", "test -z \"$HOME\" && test \"$MARK\" = child && ! read answer"],
+      InDirectory(dir),
+      ReplaceEnv({"MARK": "child"}),
+    )
+    SpawnResult(child, a, b, c) <- spawn_command(isolated, StdioConfig(Null, Null, Null)).await()
+    code <- wait(child).await()
+    stable <- poll(child).await()
+    scoped <- with_command(cmd, StdioConfig(Null, Null, Null), ms(100),
+      raise_scope_error, SpawnResult(p, ...) -> wait(p)).await()
+    _ <- remove(dir, True).await()
+    missing_dir <- failure(cmd, None, limits, e -> e matches StartFailed(NotFound(_))).await()
+    unchanged = match (before, after):
+      case (Some(x), Some(y)): cmp_String(x, y) matches EQ
+      case (None, None): True
+      case _: False
+    listed = match (before, names matches [*_, "HOME", *_]):
+      case (Some(_), True) | (None, False): True
+      case _: False
+    pure(TestSuite("child settings", [
+      Assertion(listed, "enumerate environment names"),
+      Assertion(status matches 0, "cwd and environment edits"),
+      Assertion(utf8_bytes_to_String(out) matches Some("child||two words $*"), "literal argv"),
+      Assertion(unchanged, "parent environment unchanged"),
+      Assertion((a, b, c) matches (None, None, None), "no borrowed pipes"),
+      Assertion((code, stable) matches (0, Some(0)), "replacement environment, EOF and stable status"),
+      Assertion(scoped matches 0, "scoped command honors working directory and edits"),
+      Assertion(missing_dir, "a missing working directory fails at launch"),
+    ]))
+  )
+
+def scoped_failure():
+  (
+    ref <- new_var(None).await()
+    failed <- recover(with_command(
+      shell("exec sleep 10"), StdioConfig(Null, Pipe, Null), ms(-1),
+      raise_scope_error,
+      spawned -> (
+        _ <- set(ref, Some(spawned)).await()
+        raise_error(InvalidArgument("use failed"))
+      )
+    ), e -> pure(e matches InvalidArgument("use failed"))).await()
+    saved <- get(ref).await()
+    match saved:
+      case Some(SpawnResult(proc, _, Some(out), _)):
+        (
+          stopped <- terminate(proc).await()
+          closed <- recover((
+            _ <- read_bytes(out, 1).await()
+            pure(False)
+          ), _ -> pure(True)).await()
+          pure(Assertion((failed, stopped, closed) matches (True, AlreadyExited, True), "with_command preserves use error, reaps and closes"))
+        )
+      case _: pure(Assertion(False, "with_command did not supply the expected pipe"))
+  )
+
+def borrowed_pipe():
+  (
+    SpawnResult(producer, input, output, _) <- spawn("cat", [], StdioConfig(Pipe, Pipe, Null)).await()
+    match (input, output):
+      case (Some(feed), Some(source)):
+        (
+          # A backend without safe descriptor borrowing must reject before
+          # launch. Successful borrowing cannot require the producer's EOF.
+          consumer <- recover((
+            SpawnResult(child, ...) <- spawn("true", [], StdioConfig(UseHandle(source), Null, Null)).await()
+            pure(Some(child))
+          ), e ->
+            match e:
+              case Unsupported(_): pure(None)
+              case _: raise_error(e)
+          ).await()
+          stable <- (match consumer:
+            case None: pure(True)
+            case Some(child):
+              (
+                early <- wait_timeout(child, ms(1000)).await()
+                stopped <- terminate(child).await()
+                status <- poll(child).await()
+                pure((early, stopped, status) matches (Some(0), AlreadyExited, Some(0)))
+              )
+          ).await()
+          _ <- close(feed).await()
+          _ <- wait(producer).await()
+          _ <- close(source).await()
+          pure(Assertion(stable, "borrowed pipe does not hide child exit"))
+        )
+      case _: pure(Assertion(False, "expected producer pipes"))
+  )
+
+def borrowed_suffix(reader, n):
+  (
+    TempFile(path, w) <- create_temp_file(None, "bosatsu_prefix", "").await()
+    _ <- write_bytes(w, utf8_bytes_from_String("aébcdef")).await()
+    _ <- close(w).await()
+    source <- open_file(path, Read).await()
+    prefix <- reader(source, n).await()
+    result <- with_command(
+      Command("cat", [], InheritCwd, InheritEnv), StdioConfig(UseHandle(source), Pipe, Null),
+      ms(100), raise_scope_error,
+      child -> match child:
+        case SpawnResult(proc, _, Some(out), _):
+          (
+            data <- read_all_bytes(out, 8).await()
+            code <- wait(proc).await()
+            pure((code, utf8_bytes_to_String(data)))
+          )
+        case _: raise_error(InvalidArgument("expected child stdout"))
+    ).await()
+    _ <- close(source).await()
+    _ <- remove(path, False).await()
+    pure((prefix, result))
+  )
+
+def borrowed_handles():
+  (
+    text <- borrowed_suffix(read_utf8, 1).await()
+    binary <- borrowed_suffix(read_bytes, 1).await()
+    # A short read can leave the first byte of é in the UTF-8 decoder.
+    split <- borrowed_suffix(read_utf8, 2).await()
+    TempFile(src, w) <- create_temp_file(None, "bosatsu_input", "").await()
+    message = utf8_bytes_from_String("copy")
+    _ <- write_bytes(w, message).await()
+    _ <- close(w).await()
+    input <- open_file(src, Read).await()
+    TempFile(dst, output) <- create_temp_file(None, "bosatsu_output", "").await()
+    SpawnResult(child, a, b, c) <- spawn("/bin/cat", [], StdioConfig(UseHandle(input), UseHandle(output), Null)).await()
+    code <- wait(child).await()
+    _ <- close(input).await()
+    _ <- write_bytes(output, message).await()
+    _ <- close(output).await()
+    result <- open_file(dst, Read).await()
+    data <- read_all_bytes(result, 8).await()
+    _ <- close(result).await()
+    _ <- remove(src, False).await()
+    _ <- remove(dst, False).await()
+    pure(TestSuite("borrowed handles", [
+      Assertion(text matches (Some("a"), (0, Some("ébcdef"))), "borrow after a text read"),
+      Assertion(binary matches (Some(_), (0, Some("ébcdef"))), "borrow after a binary read"),
+      Assertion(split matches (Some("a"), (0, Some("ébcdef"))) | (Some("aé"), (0, Some("bcdef"))), "preserve a split UTF-8 scalar"),
+      Assertion((code, a, b, c) matches (0, None, None, None), "redirection succeeds"),
+      Assertion(utf8_bytes_to_String(data) matches Some("copycopy"), "wait finishes copying and leaves caller handle open"),
+    ]))
+  )
+
+def ignored_file(data):
+  (
+    TempFile(path, w) <- create_temp_file(None, "bosatsu_unused", "").await()
+    _ <- write_bytes(w, data).await()
+    _ <- close(w).await()
+    file <- open_file(path, Read).await()
+    SpawnResult(child, ...) <- spawn("true", [], StdioConfig(UseHandle(file), Null, Null)).await()
+    status <- wait(child).await()
+    later <- poll(child).await()
+    _ <- close(file).await()
+    _ <- remove(path, False).await()
+    pure(Assertion((status, later) matches (0, Some(0)), "ignored borrowed input preserves exit status"))
+  )
+
+# A descendant retains all three descriptors. It starts reading only after
+# run_capture returns. Exactly the bytes already buffered should be readable.
+def late_input(data):
+  (
+    dir <- create_temp_dir(None, "bosatsu_late_reader").await()
+    reader = concat_String([
+      "import array,fcntl,os,sys,termios,time\n",
+      "from pathlib import Path\n",
+      "if os.fork():\n",
+      "    time.sleep(10)\n",
+      "    sys.exit(0)\n",
+      "for _ in range(500):\n",
+      "    if Path('release').exists(): break\n",
+      "    time.sleep(0.01)\n",
+      "else: sys.exit(1)\n",
+      "n=array.array('i',[0])\n",
+      "fcntl.ioctl(0,termios.FIONREAD,n,True)\n",
+      "size=len(sys.stdin.buffer.read())\n",
+      "Path('done').write_text('ok' if size==n[0] else 'late')\n",
+    ])
+    check = concat_String([
+      "import time\n",
+      "from pathlib import Path\n",
+      "Path('release').touch()\n",
+      "for _ in range(500):\n",
+      "    if Path('done').exists() and Path('done').read_text(): break\n",
+      "    time.sleep(0.01)\n",
+      "print(Path('done').read_text())\n",
+    ])
+    python = script -> Command("python3", ["-c", script], InDirectory(dir), InheritEnv)
+    timed <- failure(python(reader), Some(data), CaptureLimits(Some(ms(1000)), None, ms(0), 64), e ->
+      e matches RunFailed(DeadlineExpired, Partial(Some(_), _, _))
+    ).await()
+    Completed(status, out, _) <- capture(python(check), None).await()
+    _ <- remove(dir, True).await()
+    pure(Assertion((timed, status, utf8_bytes_to_String(out)) matches (True, 0, Some("ok\n")), "no writes after capture returns"))
+  )
+
+def exchange():
+  (
+    chunk = from_List_Int([0, 255, 13, 10])
+    block = concat_all_Bytes(replicate_List(chunk, 1024))
+    data = concat_all_Bytes(replicate_List(block, 256))
+    ignored <- ignored_file(data).await()
+    late <- late_input(data).await()
+    cmd = Command("python3", ["-c", "import sys; b=bytes([0,255,13,10])*262144; sys.stderr.buffer.write(b); sys.stdout.buffer.write(b); sys.exit(7 if sys.stdin.buffer.read()==b else 8)"], InheritCwd, InheritEnv)
+    padded = concat_all_Bytes([chunk, data, chunk])
+    Completed(code, out, err) <- capture(cmd, Some(slice_Bytes(padded, 4, 1048580))).await()
+    blocked <- failure(shell("exec sleep 10"), Some(data), CaptureLimits(Some(ms(300)), None, ms(0), 0), e ->
+      e matches RunFailed(DeadlineExpired, Partial(Some(_), _, _))
+    ).await()
+    closed <- failure(shell("exec 0<&-; exec sleep 10"), Some(data), limits, e ->
+      e matches RunFailed(CommunicationFailed(_), Partial(Some(_), _, _))
+    ).await()
+    pure(TestSuite("simultaneous binary IO", [
+      ignored,
+      late,
+      Assertion(code matches 7, "complete input and EOF, nonzero status"),
+      Assertion(and(size_Bytes(out) matches 1048576, starts_with_Bytes(out, data)), "exact stdout"),
+      Assertion(ends_with_Bytes(err, data), "binary stderr"),
+      Assertion(blocked, "deadline while blocked writing stdin"),
+      Assertion(closed, "incomplete input is a communication failure"),
+    ]))
+  )
+
+def failures():
+  (
+    absent = Command("/missing/bosatsu-command", [], InheritCwd, InheritEnv)
+    missing <- failure(absent, None, limits, e -> e matches StartFailed(NotFound(_))).await()
+    launch <- with_command(
+      Command("bosatsu-no-such-command-2636", [], InheritCwd, InheritEnv),
+      StdioConfig(Null, Null, Null), ms(0),
+      e -> pure(e matches LaunchFailed(NotFound(_))), _ -> pure(False)
+    ).await()
+    invalid <- failure(Command("true", ["x\u0000y"], InheritCwd, InheritEnv), None, limits, e -> e matches StartFailed(InvalidArgument(_))).await()
+    bad_env <- failure(Command("true", [], InheritCwd, ReplaceEnv({"A=B": ""})), None, limits, e -> e matches StartFailed(InvalidArgument(_))).await()
+    invalid_limits <- failure(shell("exit 1"), None, CaptureLimits(Some(ms(0)), None, ms(0), 0), e ->
+      e matches StartFailed(InvalidArgument(_))
+    ).await()
+    negative_grace <- failure(shell("trap '' TERM; exec sleep 10"), None,
+      CaptureLimits(Some(ms(300)), None, duration_from_nanos(-18446744073709551617), 0),
+      e -> e matches RunFailed(DeadlineExpired, Partial(Some(_), _, _))
+    ).await()
+    exact <- recover((
+      Completed(status, out, err) <- run_capture(shell("printf abc; printf de >&2"), None, CaptureLimits(None, None, ms(0), 5)).await()
+      pure((status, size_Bytes(out), size_Bytes(err)) matches (0, 3, 2))
+    ), _ -> pure(False)).await()
+    overflow <- failure(shell("printf 123; printf 456 >&2"), None, CaptureLimits(Some(ms(5000)), None, ms(0), 5), e ->
+      match e:
+        case RunFailed(OutputLimitExceeded, Partial(_, out, err)): add(size_Bytes(out), size_Bytes(err)) matches 5
+        case _: False
+    ).await()
+    deadline <- failure(shell("exec 1>&- 2>&-; exec sleep 10"), None, CaptureLimits(Some(ms(300)), None, ms(0), 10), e -> e matches RunFailed(DeadlineExpired, _)).await()
+    # Allow both readers to start before the direct child exits. The
+    # background job retains its output pipes beyond the deadline.
+    leftover <- failure(shell("sleep 2 & sleep 0.2; exit 3"), None, CaptureLimits(Some(ms(800)), None, ms(30), 10), e ->
+      e matches RunFailed(DeadlineExpired, Partial(Some(3), _, _))
+    ).await()
+    idle <- failure(shell("printf ready; trap '' TERM; exec sleep 10"), None, CaptureLimits(Some(ms(5000)), Some(ms(500)), ms(30), 10), e ->
+      match e:
+        case RunFailed(IdleExpired, Partial(Some(_), out, _)): utf8_bytes_to_String(out) matches Some("ready")
+        case _: False
+    ).await()
+    pure(TestSuite("capture errors", [
+      Assertion(missing, "missing executable"),
+      Assertion(launch, "scoped missing executable is a launch failure"),
+      Assertion(negative_grace, "negative grace allows immediate escalation"),
+      Assertion(invalid, "reject embedded NUL"),
+      Assertion(bad_env, "reject invalid environment name"),
+      Assertion(invalid_limits, "reject invalid bounds before launch"),
+      Assertion(exact, "exact combined byte limit succeeds"),
+      Assertion(overflow, "combined byte limit and partial streams"),
+      Assertion(deadline, "deadline after EOF"),
+      Assertion(leftover, "deadline after direct child exits"),
+      Assertion(idle, "idle timeout preserves output and reaps child"),
+    ]))
+  )
+
+tests = ProgTest(_ -> recover((
+  # Scala.js does not have a subprocess backend.
+  supported <- recover(env_names.await(_ -> pure(True)), err ->
+    match err:
+      case Unsupported(_): pure(False)
+      case _: raise_error(err)
+  ).await()
+  if supported:
+    (
+      config <- settings().await()
+      scoped <- scoped_failure().await()
+      pipe <- borrowed_pipe().await()
+      handles <- borrowed_handles().await()
+      binary <- exchange().await()
+      errors <- failures().await()
+      pure(TestSuite("commands", [config, scoped, pipe, handles, binary, errors]))
+    )
+  else:
+    pure(TestSuite("processes unsupported", []))
+), err -> pure(Assertion(False, error_to_String(err)))))

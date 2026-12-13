@@ -1644,6 +1644,22 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(IoCore.external("remove"), FfiCall.Fn2(prog_core_remove(_, _)))
       .add(IoCore.external("rename"), FfiCall.Fn2(prog_core_rename(_, _)))
       .add(IoCore.external("get_env"), FfiCall.Fn1(prog_core_get_env(_)))
+      .add(IoCore.external("env_names"), FfiCall.Const(unsupportedProg("env_names")))
+      .add(
+        IoCore.external("spawn_prepared"),
+        FfiCall.Fn2((_, _) => unsupportedProg("spawn_command"))
+      )
+      .add(
+        IoCore.external("capture_prepared"),
+        FfiCall.Fn3((_, _, _) =>
+          PredefImpl.prog_raise_error(
+            SumValue(
+              0,
+              ProductValue.single(ioerror_known(IOErrorTagUnsupported, "run_capture"))
+            )
+          )
+        )
+      )
       .add(IoCore.external("spawn"), FfiCall.Fn3(prog_core_spawn(_, _, _)))
       .add(IoCore.external("wait"), FfiCall.Fn1(prog_core_wait(_)))
       .add(IoCore.external("terminate"), FfiCall.Fn1(prog_core_terminate(_)))

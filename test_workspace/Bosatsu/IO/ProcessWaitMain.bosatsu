@@ -26,10 +26,16 @@ from Bosatsu/IO/Core import (
   StopResult,
   Duration,
   duration_from_nanos,
+  Command,
+  InheritCwd,
+  InheritEnv,
+  CleanupFailed,
+  with_command,
   StopSent,
   AlreadyExited,
   read_utf8,
   write_utf8,
+  flush,
   close,
   create_temp_file,
   open_file,
@@ -380,7 +386,7 @@ def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
       [],
       StdioConfig(UseHandle(handle), Pipe, Pipe),
       duration_from_nanos(1000000),
-      _ -> pure(31),
+      err -> raise_error(err),
       _ -> pure(31),
     ).await()
     close_ok <- recover(
@@ -391,6 +397,64 @@ def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
       _ -> pure(False)
     ).await()
     pure(and(result.eq_Int(31), close_ok))
+  )
+
+# The JVM and Python buffer writes to process stdin. Fill the pipe, then
+# leave one byte buffered when the callback returns. Closing before stopping
+# would block until the child exits normally. Measure the capacity on this
+# host rather than assuming a particular pipe size.
+def buffered_cleanup_case(fail_use: Bool) -> Prog[IOError, Bool]:
+  script = concat_String([
+    "import fcntl, os, time\n",
+    "if hasattr(fcntl, 'F_GETPIPE_SZ'):\n",
+    "    capacity = fcntl.fcntl(0, fcntl.F_GETPIPE_SZ)\n",
+    "else:\n",
+    "    r, w = os.pipe()\n",
+    "    os.set_blocking(w, False)\n",
+    "    capacity = 0\n",
+    "    try:\n",
+    "        while True: capacity += os.write(w, bytes(4096))\n",
+    "    except BlockingIOError: pass\n",
+    "    os.close(w)\n",
+    "    os.close(r)\n",
+    "os.write(1, ('%010d' % capacity).encode())\n",
+    "time.sleep(5)\n",
+  ])
+  (
+    saved <- new_var(None).await()
+    ok <- recover(with_command(
+      Command("python3", ["-c", script], InheritCwd, InheritEnv),
+      StdioConfig(Pipe, Pipe, Pipe), duration_from_nanos(-1),
+      err -> pure(and(not(fail_use), err matches CleanupFailed(_))),
+      spawned -> match spawned:
+        case SpawnResult(proc, Some(input), Some(output), _):
+          (
+            size <- read_utf8(output, 10).await()
+            match size:
+              case Some(s):
+                match string_to_Int(s):
+                  case Some(n):
+                    (
+                      _ <- write_utf8(input, concat_String(replicate_List("x", n))).await()
+                      _ <- flush(input).await()
+                      _ <- write_utf8(input, "x").await()
+                      _ <- set(saved, Some(proc)).await()
+                      if fail_use: raise_error(InvalidArgument("callback"))
+                      else: pure(False)
+                    )
+                  case None: pure(False)
+              case None: pure(False)
+          )
+        case _: pure(False)
+    ), err -> pure(and(fail_use, err matches InvalidArgument("callback")))).await()
+    result <- get(saved).await()
+    match result:
+      case Some(child):
+        (
+          status <- poll(child).await()
+          pure(and(ok, status matches Some(code) if is_nonzero(code)))
+        )
+      case None: pure(False)
   )
 
 run_test: Prog[IOError, Int] =
@@ -410,6 +474,8 @@ run_test: Prog[IOError, Int] =
     with_process_kill_escalation_ok <- with_process_kill_escalation_case().await()
     with_process_returned_handle_close_ok <- with_process_returned_handle_close_case().await()
     with_process_caller_owned_handle_ok <- with_process_caller_owned_handle_case().await()
+    cleanup_ok <- buffered_cleanup_case(False).await()
+    cleanup_on_error_ok <- buffered_cleanup_case(True).await()
     low_level_ok = and(
       zero_ok,
       and(
@@ -448,7 +514,7 @@ run_test: Prog[IOError, Int] =
         ),
       ),
     )
-    pure(0 if and(low_level_ok, with_process_ok) else 1)
+    pure(0 if and(and(low_level_ok, with_process_ok), and(cleanup_ok, cleanup_on_error_ok)) else 1)
   )
 
 main = Main(_ -> show_error(run_test, 1))
