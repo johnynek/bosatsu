@@ -3,8 +3,9 @@
 Hermetic Bazel rules for Bosatsu. This module is being built in stages; see
 the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
 compiler toolchain (stage 1) and package compilation with `bosatsu_packages`
-(stage 2a) are in place. Group graph checks, the C runtime, `bosatsu_test`,
-`bosatsu_binary` and `bosatsu_import` come next.
+(stage 2a) are in place. The C runtime, `bosatsu_test`, `bosatsu_binary` and
+`bosatsu_import` come next. Graph-wide checks, such as one package supplied by
+two groups, happen when a test or binary composes its groups, not per group.
 
 ## Selecting the compiler
 
