@@ -173,8 +173,8 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
       )
       .add(
-        IoFile.external("native_stage"),
-        FfiCall.Fn2(PredefImpl.prog_core_stage(_, _))
+        IoFile.external("native_stage_name"),
+        FfiCall.Const(PredefImpl.prog_core_stage_name)
       )
       .add(
         IoProcess.external("get_env"),

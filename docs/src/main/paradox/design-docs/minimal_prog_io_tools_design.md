@@ -1,6 +1,6 @@
 # Minimal IO Functions for Basic Tools (`core_alpha` + `Prog`)
 
-This document records the original IO design. See [Files and directories](../files_and_directories.md) for the core_alpha 10 API.
+This document records the original IO design. See [Files and directories](../files_and_directories.html) for the core_alpha 10 API.
 
 Date: 2026-02-20  
 Issue: <https://github.com/johnynek/bosatsu/issues/1744>  

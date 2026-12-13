@@ -110,15 +110,43 @@ enum WithProcessStart[a]:
 
 struct CleanupStatus(cleanup_errors: Option[IOError], status: Option[Int])
 
+# Read one environment variable by name. Hosts without an environment
+# can pass configuration as an explicit argument instead.
 external def get_env(name: String) -> Prog[IOError, Option[String]]
+
+# List environment variable names. When enumeration is unsupported
+# (as in the Node evaluator), use `get_env(name)` for each known key.
+# This cannot discover unknown keys.
 external env_names: Prog[IOError, List[String]]
 external def native_spawn_prepared(cmd: PreparedCommand, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 external def native_capture_prepared(cmd: PreparedCommand, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
+
+# Start a child with inherited working directory and environment.
+# If borrowing a handle is unsupported, choose `Pipe` and transfer data
+# explicitly, or `Inherit` for the parent's streams. The Scala.js evaluator
+# cannot spawn children. For portable code, accept the result as input.
 external def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
+
+# Block until the child exits. This is the basic wait on every backend
+# that can spawn. Scala.js has no child process support or substitute.
 external def wait(p: Process) -> Prog[IOError, Int]
+
+# Request termination. If signaling is unsupported and the protocol
+# treats EOF as a stop request, close the child's input pipe. Waiting
+# for a cooperative exit can block indefinitely.
 external def terminate(p: Process) -> Prog[IOError, StopResult]
+
+# Request forced termination. There is no portable way to force exit
+# on a host without signaling. Closing the child's input pipe can ask
+# a cooperative child to exit if its protocol recognizes EOF.
 external def kill(p: Process) -> Prog[IOError, StopResult]
+
+# Check for an exit without blocking. Where polling is unsupported,
+# `wait` suffices if blocking is acceptable and a child was started.
 external def poll(p: Process) -> Prog[IOError, Option[Int]]
+
+# Wait for at most the given duration. If a bounded wait is unsupported,
+# use `wait` only if an unbounded wait is acceptable.
 external def wait_timeout(p: Process, d: Duration) -> Prog[IOError, Option[Int]]
 
 def has_nul(value: String) -> Bool:
@@ -157,6 +185,9 @@ def prepare_command(cmd: Command) -> Option[PreparedCommand]:
 
 invalid_command = InvalidArgument("invalid program, argument or environment")
 
+# Start a configured child. Choose `Pipe` instead of an unsupported
+# `UseHandle` and arrange to service the pipe. With inherited settings
+# `spawn` is sufficient. Neither launches children on Scala.js.
 def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult]:
   match prepare_command(cmd):
     case None: raise_error(invalid_command)
@@ -181,6 +212,8 @@ def prepare_limits(limits: CaptureLimits) -> Option[CaptureLimits]:
 
 # None sends EOF. The byte limit is shared by stdout and stderr. A nonzero
 # exit is a Completed result, provided both streams were captured completely.
+# Scala.js reports `StartFailed(Unsupported(...))`. Accept precomputed
+# `Bytes` for portable processing. No stream helper can run a command there.
 def run_capture(cmd: Command, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]:
   match prepare_command(cmd):
     case None: raise_error(StartFailed(invalid_command))
@@ -252,6 +285,9 @@ def cleanup_process(spawned: SpawnResult, grace: Duration) -> forall e. Prog[e, 
 
 # Clean up all returned pipes and the direct child on both success and
 # failure. Handles borrowed through UseHandle remain caller-owned.
+# If borrowing is unsupported, choose `Pipe` up front and service it
+# explicitly. Scala.js callers must supply input without spawning.
+# Do not restart the command after a cleanup error.
 def with_command[e, a](
   cmd: Command,
   stdio: StdioConfig,
@@ -281,6 +317,9 @@ def with_command[e, a](
         )
   )
 
+# Scope a child with inherited working directory and environment.
+# Use `Pipe` for explicit transfers when `UseHandle` is unsupported.
+# Scala.js cannot launch a child. Supply the data directly there.
 def with_process[e, a](
   cmd: String,
   args: List[String],

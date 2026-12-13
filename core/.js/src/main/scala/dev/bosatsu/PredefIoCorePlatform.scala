@@ -1497,8 +1497,11 @@ private[bosatsu] object PredefIoCorePlatform {
       @scala.annotation.unused dst: Value,
       @scala.annotation.unused mode: Value
   ): Value = relative(src.asProduct.get(0), "rename_at")
-  def prog_core_stage(dir: Value, @scala.annotation.unused mode: Value): Value =
-    relative(dir, "stage")
+  val prog_core_stage_name: Value =
+    fileEffect("stage name") {
+      val name = ".bosatsu-" + randomTempChunk()
+      Right(PredefImpl.pathValue(Bytes.fromUTF8String(name)))
+    }
 
   def prog_core_stat_handle(h: Value): Value =
     fileEffect("stat_handle")(
@@ -1821,8 +1824,8 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn2(prog_core_create_temp_dir(_, _))
       )
       .add(
-        IoFile.external("native_stage"),
-        FfiCall.Fn2(prog_core_stage(_, _))
+        IoFile.external("native_stage_name"),
+        FfiCall.Const(prog_core_stage_name)
       )
       .add(
         IoProcess.external("get_env"),

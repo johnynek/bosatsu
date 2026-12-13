@@ -22,4 +22,4 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b);
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage(BValue a, BValue b);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name();

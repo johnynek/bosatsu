@@ -1891,7 +1891,8 @@ object PredefImpl {
         ioerror_known(IOErrorTagBrokenPipe, context)
       case _: java.io.InterruptedIOException =>
         ioerror_known(IOErrorTagInterrupted, context)
-      case _: UnsupportedOperationException =>
+      case _: UnsupportedOperationException |
+          _: java.nio.file.AtomicMoveNotSupportedException =>
         ioerror_known(IOErrorTagUnsupported, context)
       case _: InvalidPathException =>
         ioerror_invalid_argument(context)
@@ -3148,29 +3149,29 @@ object PredefImpl {
     )
 
   private def exclusiveTemp(
-      base: Either[JPath, SecureDirectoryStream[JPath]],
+      base: JPath,
       prefix: String,
-      suffix: String,
-      permissions: Value
+      suffix: String
   ): Value = {
-    val attrs = creationAttrs(permissions, false)
+    val attrs = creationAttrs(privateMode, false)
     var attempts = 0
     while (attempts < 128) {
       val name = prefix + java.util.UUID.randomUUID().toString + suffix
-      val p = base.fold(_.resolve(name), _ => JPath.of(name))
+      val p = base.resolve(name)
       val encoded = pathValue(JvmPathBytes.fromPath(p))
       try {
-        val h = channelHandle(p, base.toOption, 5, attrs, base.isLeft)
+        val h = channelHandle(p, None, 5, attrs, temporary = true)
         return Value.Tuple(encoded, h)
       } catch { case _: FileAlreadyExistsException => attempts += 1 }
     }
     throw new FileAlreadyExistsException("temporary name collisions")
   }
 
-  def prog_core_stage(parent: Value, mode: Value): Value =
-    fileEffect("stage")(
-      directory(parent).map(d => exclusiveTemp(Right(d), ".bosatsu-", "", mode))
-    )
+  def prog_core_stage_name: Value =
+    fileEffect("stage name") {
+      val name = ".bosatsu-" + java.util.UUID.randomUUID().toString
+      Right(pathValue(Bytes.fromUTF8String(name)))
+    }
 
   def prog_core_create_dir(path: Value, mode: Value): Value =
     fileEffect("create_dir")(asJavaPath(path, "create_dir").map { p =>
@@ -3400,12 +3401,7 @@ object PredefImpl {
           tempFile <- attempt(s"$callContext: creating temp file failed") {
             val base =
               dirOpt.getOrElse(JPath.of(System.getProperty("java.io.tmpdir")))
-            exclusiveTemp(
-              Left(base),
-              normalizeTempPrefix(rawPrefix),
-              rawSuffix,
-              privateMode
-            )
+            exclusiveTemp(base, normalizeTempPrefix(rawPrefix), rawSuffix)
           }
         } yield tempFile
 

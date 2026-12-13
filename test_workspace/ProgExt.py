@@ -1384,19 +1384,8 @@ def native_open_dir(path):
 def native_open_dir_at(parent, name):
     return _file_effect("open_dir_at", lambda: _open_dir(parent, name))
 
-def native_stage(parent, mode):
-    def stage():
-        fd = _parent_fd(parent)
-        bits = _creation_bits(mode, False)
-        for _ in range(128):
-            name = b".bosatsu-" + secrets.token_hex(16).encode("ascii")
-            try:
-                out = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, bits, dir_fd=fd)
-            except FileExistsError:
-                continue
-            return (_BosatsuBytes(name), _opened(out, False, True))
-        raise FileExistsError(_errno.EEXIST, "temporary name collisions")
-    return _file_effect("staging replacement", stage)
+native_stage_name = _file_effect("stage name", lambda:
+    _BosatsuBytes(b".bosatsu-" + secrets.token_hex(16).encode("ascii")))
 
 def native_create_temp_file(dir_opt, prefix, suffix):
     def fn():

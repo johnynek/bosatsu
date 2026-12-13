@@ -4,6 +4,10 @@ from Bosatsu/Eval import Eval, done, defer, eval, flat_map
 
 export IOError(), error_to_String, first_error, flatten_errors
 
+# Unsupported means the requested operation or guarantee is unavailable.
+# Choose a weaker operation up front only when its guarantees suffice.
+# Effects can already have happened, including in a callback or cleanup.
+# MultipleErrors preserves both failures in the order they occurred.
 enum IOError:
   NotFound(context: String)
   AccessDenied(context: String)

@@ -27,16 +27,42 @@ external stdin: Handle
 external stdout: Handle
 external stderr: Handle
 
+# Read up to max_chars Unicode scalars. If host streams are unsupported,
+# decode a complete in-memory buffer with `utf8_bytes_to_String`.
 external def read_utf8(h: Handle, max_chars: Int) -> Prog[IOError, Option[String]]
+
+# Write UTF-8. Without host streams, return `utf8_bytes_from_String(s)`
+# to the caller for delivery.
 external def write_utf8(h: Handle, s: String) -> Prog[IOError, Unit]
+
+# Read at most max_bytes. On hosts without streams, accept `Bytes`
+# as input and use `slice_Bytes` to select a range.
 external def read_bytes(h: Handle, max_bytes: Int) -> Prog[IOError, Option[Bytes]]
+
+# Write bytes. Without host streams, return the bytes to the caller
+# or collect chunks with `concat_all_Bytes`.
 external def write_bytes(h: Handle, bytes: Bytes) -> Prog[IOError, Unit]
+
+# Read to EOF. Without host streams, accept the input as `Bytes`,
+# or use `concat_all_Bytes` on chunks already in memory.
 external def read_all_bytes(h: Handle, chunk_size: Int) -> Prog[IOError, Bytes]
+
+# Transfer up to max_total bytes, or to EOF for None. Without streams,
+# pass the original `Bytes` or a bounded `slice_Bytes` to the recipient.
 external def copy_bytes(src: Handle, dst: Handle, chunk_size: Int, max_total: Option[Int]) -> Prog[IOError, Int]
+
+# Drain runtime buffers. Without streams, pass buffered bytes directly
+# to the caller. There is no portable way to flush an unsupported device.
 external def flush(h: Handle) -> Prog[IOError, Unit]
+
+# Release an owned handle. Repeated close is harmless. Without host
+# streams, use in-memory values that need no close. Never ignore a
+# close failure on a real resource.
 external def close(h: Handle) -> Prog[IOError, Unit]
 
 # Acquire ownership once per execution. A callback only borrows the handle.
+# If the host lacks streams, work directly with `Bytes`. An unsupported
+# operation in the callback or cleanup may follow successful effects.
 def with_handle[a](
   acquire: Prog[IOError, Handle],
   use: Handle -> Prog[IOError, a]

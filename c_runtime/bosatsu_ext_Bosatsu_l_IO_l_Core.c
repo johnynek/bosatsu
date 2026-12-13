@@ -1786,29 +1786,16 @@ static BValue bsts_core_open_dir_at_effect(BValue pair)
   return open_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1), 0, 1);
 }
 
-static BValue bsts_core_stage_effect(BValue pair)
+static BValue bsts_core_stage_name_effect(BValue unit)
 {
-  int parent = dir_fd(get_struct_index(pair, 0));
-  if (parent < 0) return file_error(errno, "staging directory");
-  int bits = creation_bits(get_struct_index(pair, 1), 0);
-  if (bits < 0) return file_error(errno, "staging permissions");
-  for (int attempt = 0; attempt < 128; ++attempt)
-  {
-    unsigned char bytes[16];
-    int rc = uv_random(NULL, NULL, bytes, sizeof(bytes), 0, NULL);
-    if (rc < 0) return file_error(-rc, "temporary name");
-    char name[42] = ".bosatsu-";
-    for (size_t i = 0; i < sizeof(bytes); ++i)
-      snprintf(name + 9 + i * 2, 3, "%02x", (unsigned int)bytes[i]);
-    int fd = openat(parent, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (mode_t)bits);
-    if (fd >= 0)
-    {
-      BValue handle = bsts_core_make_handle(BSTS_HANDLE_FILE, fd, NULL, 0, 1, 1);
-      return file_ok(alloc_struct2(bsts_path_from_cstr(name), handle));
-    }
-    if (errno != EEXIST) return file_error(errno, "staging file");
-  }
-  return file_error(EEXIST, "temporary name collisions");
+  (void)unit;
+  unsigned char bytes[16];
+  int rc = uv_random(NULL, NULL, bytes, sizeof(bytes), 0, NULL);
+  if (rc < 0) return file_error(-rc, "temporary name");
+  char name[sizeof(".bosatsu-") + 2 * sizeof(bytes)] = ".bosatsu-";
+  for (size_t i = 0; i < sizeof(bytes); ++i)
+    snprintf(name + sizeof(".bosatsu-") - 1 + i * 2, 3, "%02x", (unsigned int)bytes[i]);
+  return file_ok(bsts_path_from_cstr(name));
 }
 
 static BValue bsts_core_list_dir_at_effect(BValue parent)
@@ -3940,9 +3927,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
   return bsts_prog_effect2(a, b, bsts_core_create_temp_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage(BValue a, BValue b)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name()
 {
-  return bsts_prog_effect2(a, b, bsts_core_stage_effect);
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_stage_name_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(BValue name)

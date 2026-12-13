@@ -60,6 +60,7 @@ import math
 import threading
 
 import ProgExt
+import Bosatsu.IO.File as FileIO
 
 import os
 import tempfile
@@ -78,6 +79,21 @@ if os.name == "posix":
         ok, err = ProgExt._run_prog_value(ProgExt.get_env("BOSATSU_TEST"))
         assert not ok and err[0] == ProgExt._IOERR_INVALID_UTF8
     assert ProgExt._safe_text("\udcff🙂") == "\ufffd🙂"
+    # Use a relative path so an OS alias for the temp directory cannot
+    # cause the strict walk to fail before it reaches our symlink.
+    with tempfile.TemporaryDirectory(dir=".") as parent:
+        real = os.path.join(parent, "real")
+        link = os.path.join(parent, "link")
+        os.mkdir(real)
+        os.symlink("real", link)
+        child = ProgExt._BosatsuBytes(os.fsencode(os.path.join(link, "child")))
+        run = ProgExt._run_prog_value
+        private = (0,)
+        assert not run(FileIO.ensure_dirs_no_follow(child, private))[0]
+        assert not os.path.exists(os.path.join(real, "child"))
+        assert run(FileIO.ensure_dirs(child, private))[0]
+        assert os.path.isdir(os.path.join(real, "child"))
+
     with tempfile.TemporaryDirectory() as d:
         root = ProgExt._BosatsuBytes(os.fsencode(d))
         ok, file = ProgExt._run_prog_value(ProgExt.native_create_temp_file(ProgExt._some(root), "tmp", ".txt"))

@@ -43,7 +43,7 @@ Use a matching core_alpha library, compiler and runtime. The five packages below
 | `open_file(p, CreateNew)` | `create_file(p, Private)` or `create_file(p, DefaultPermissions)` |
 | `open_file(p, Append)` | `open_file(p, AppendOrCreate(policy))` or `AppendExisting` |
 | `open_file(p, WriteTruncate)` | Choose in-place `WriteExisting` then `truncate(h, 0)`, exclusive creation, or `replace_file`. These have different identity and missing-file behavior |
-| `mkdir(p, False)` and `mkdir(p, True)` | `create_dir(p, policy)` and `ensure_dirs(p, policy)` |
+| `mkdir(p, False)` and `mkdir(p, True)` | `create_dir(p, policy)` and `ensure_dirs(p, policy)` on trusted paths. Choose `ensure_dirs_no_follow(p, policy)` to reject symlinks |
 | `mkdir_with_mode(p, recursive, m)` | Select the directory operation above with `WithMode(m)`. Permissions can be reduced by the host |
 | `remove(p, recursive)` | Select `remove_file`, `remove_dir` or `remove_tree` by intent |
 | `rename(a, b)` | `rename(a, b, NoReplace)` or `rename(a, b, ReplaceExisting)` |
@@ -101,7 +101,8 @@ The pair contains the first leaf and all remaining leaves in order. A single err
 
 - `with_dir` scopes an `open_dir` handle. Relative operations keep using the opened directory even if it moves. A child name can still be replaced.
 - `list_dir` returns joined paths. `list_dir_at` returns bare names. Both omit the dot entries and sort by native spelling.
-- `create_dir` and `create_dir_at` fail on existing entries. Subsequent opens can observe a different object if someone can modify the parent. `ensure_dirs` creates missing components without crossing symlinks or changing existing permissions. It rejects `..` before creating anything. An existing directory may be public.
+- `create_dir` and `create_dir_at` fail on existing entries. Subsequent opens can observe a different object if someone can modify the parent.
+- `ensure_dirs` creates missing directories along a trusted path. It follows directory symlinks, including a link at the last component. `ensure_dirs_no_follow` walks through open directories and rejects symlinks. Both reject `..` before creating anything and leave existing permissions unchanged. Both can create some directories before an IO error. An existing directory may be public even when you request `Private`.
 - `remove_file` unlinks a non-directory entry, including a symlink. `remove_dir` removes an empty directory. `remove_tree` requires a directory root, rejects filesystem roots and descends through opened directories without following links. The corresponding `_at` functions use an open parent. Recursive operations can make partial progress before failure and provide no isolation from concurrent changes or mounts.
 - `rename` and `rename_at` take `NoReplace` or `ReplaceExisting`. Both operate atomically on directory entries. An unavailable atomic operation returns an error. There is no preliminary existence check or cross-device copy fallback.
 
@@ -111,17 +112,35 @@ The pair contains the first leaf and all remaining leaves in order. A single err
 
 **Use a directory where other parties cannot swap the temporary entry.** This applies to name-based cleanup and publication, including when you hold an open directory handle.
 
-`replace_file` opens the parent once. `replace_file_at` takes an existing directory handle. Both stage a fresh file in that directory with the requested creation policy, run the writer, flush, close and atomically rename. Failure before publication triggers cleanup. The old destination stays visible until publication. A symlink at the destination is replaced as an entry. Existing readers can keep using the old file. The new file has its own metadata. Atomic visibility alone provides neither crash durability nor coordination between writers.
+`replace_file` looks up the parent path again for publication and any cleanup. Keep the whole parent path stable throughout the call. `replace_file_at` uses the same open parent even if it moves. Both stage a fresh file in that directory with the requested creation policy, run the writer, flush, close and atomically rename. Failure before publication triggers cleanup. The old destination stays visible until publication. A symlink at the destination is replaced as an entry. Existing readers can keep using the old file. The new file has its own metadata. Atomic visibility alone provides neither crash durability nor coordination between writers.
+
+## Choosing a portable operation
+
+The ordinary path operations below are implemented by C, the JVM, Node and Python on their usual local POSIX filesystems. Use a trusted, stable base directory, ordinary files, and a single filesystem for atomic moves. Permissions, read-only mounts, concurrent changes and provider restrictions can still cause IO errors. A browser has no host filesystem. For code that also runs there, pass data as `Bytes` or `String`.
+
+**Choose the operation before starting IO.** An `Unsupported` error may come from the callback, publication or cleanup after earlier effects succeeded. Retrying a weaker operation could run a writer twice. Propagate the error whenever the stronger guarantee is necessary.
+
+| When you need | Portable choice | What you give up |
+|---|---|---|
+| Directory creation without following links | `ensure_dirs(p, policy)` on a trusted path | Directory symlinks are followed |
+| Access relative to an open parent | Validate with `is_file_name`, then use `path_join(base, name)` and the path operation | Each lookup can see a different parent |
+| Atomic publication through an open parent | `replace_file(p, policy, write)` in a trusted, stable directory | The parent is resolved by path. Publication still needs an atomic same-directory rename |
+| Information about an open file | `stat(p)` | A snapshot of the current entry may describe another object |
+| Two operations on the same file | Pass the same handle to both | This cannot test two independently opened handles for identity |
+| Exclusive output when `NoReplace` is unavailable | `with_new_file(p, policy, write)` | The new file is visible while writing and may be incomplete on failure |
+| Recursive deletion | Remove known files with `remove_file` and empty directories with `remove_dir` where typed removal is supported | There is no portable recursive walk with the same protection against symlink races |
+
+Use `DefaultPermissions` only for data that may use the host defaults. If private creation is unavailable, keep sensitive content in memory or report the error. Creating first and changing permissions afterward can expose the contents.
 
 ## Backend availability
 
-Operations return `Unsupported` when a required guarantee is unavailable. No runtime reconstructs a path from a directory handle to emulate relative IO.
+No runtime reconstructs a path from a directory handle to emulate relative IO.
 
 | Backend | Restrictions |
 |---|---|
 | C on POSIX | Exclusive rename needs OS support such as Linux `renameat2` or macOS `renameatx_np`. Filesystems can impose additional restrictions. |
 | Python on POSIX | Relative operations require the corresponding descriptor support in Python. Atomic `NoReplace` is unavailable. |
-| JVM | The provider must supply `SecureDirectoryStream` for directory handles, relative IO, replacement and tree removal. Even then, `create_dir_at` and creating missing components with `ensure_dirs` are unavailable. Regular files lack `stat_handle`, `same_file` and `set_mode`. Directory sync, extending with `truncate`, and `NoReplace` are unavailable. |
-| Node on POSIX | Can open directory descriptors and operate on the descriptors themselves. Child lookup relative to a descriptor is unavailable, including `list_dir_at`, creation, removal, rename and staging. Consequently `ensure_dirs` for ordinary paths, `remove_tree`, `replace_file` and their relative forms are unavailable. No atomic `NoReplace`. Offsets must fit a safe JavaScript integer. |
+| JVM | Directory handles, relative IO, `replace_file_at` and tree removal require `SecureDirectoryStream`. Even then, `create_dir_at` and creating missing components with `ensure_dirs_no_follow` are unavailable. Regular files lack `stat_handle`, `same_file` and `set_mode`. Directory sync, extending with `truncate`, and `NoReplace` are unavailable. |
+| Node on POSIX | The evaluator can operate on directory descriptors but lacks child lookup through them. This rules out the `_at` operations, `ensure_dirs_no_follow` and `remove_tree`. No atomic `NoReplace`. Offsets must fit a safe JavaScript integer. |
 
-On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. Windows backends may also lack private creation, no-follow opens or POSIX mode support.
+On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. JVM providers without either implementation can return `Unsupported` for typed removal, including temporary cleanup. Windows backends may also lack private creation, no-follow opens or POSIX mode support.

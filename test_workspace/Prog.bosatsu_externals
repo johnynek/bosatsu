@@ -68,7 +68,7 @@
     native_rename_at: ProgExt.native_rename_at,
     create_temp_file: ProgExt.native_create_temp_file,
     create_temp_dir: ProgExt.native_create_temp_dir,
-    native_stage: ProgExt.native_stage
+    native_stage_name: ProgExt.native_stage_name
   },
   Bosatsu/IO/Bytes: {
     empty_Bytes: ProgExt.empty_Bytes,
