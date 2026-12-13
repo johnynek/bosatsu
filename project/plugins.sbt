@@ -21,4 +21,4 @@ addRemoteCachePlugin
 // sbt-protoc above (0.10.x), and whose scalapb-runtime uses the protobuf-java in
 // Dependencies.protobufJava (4.x): sbt fails the build on the first mismatch,
 // and the second one only shows up at run time.
-libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0-alpha.8"
+libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0"
