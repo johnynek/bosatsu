@@ -95,6 +95,14 @@ class PredefIoCoreTest extends munit.FunSuite {
       val _ = intercept[CharacterCodingException](JvmPathBytes.text(p))
       val relative = JvmPathBytes.toPath(PredefImpl.BytesValue(raw, 2, 4))
       assertEquals(relative, p.getFileName)
+
+      // ProcessBuilder only accepts a File. Reject the unrepresentable
+      // directory before trying to start a process in a different one.
+      val cwd = VOption.some(ExternalValue(PredefImpl.BytesValue(raw, 1, 5)))
+      val command = Value.Tuple(Str("/missing"), VList.VNil, cwd, False, VList.VNil)
+      val stdio = Value.Tuple(UnitValue, UnitValue, UnitValue)
+      val err = expectLeft(runProg(JvmCommands.spawnPrepared(command, stdio)))
+      assertEquals(ioErrorTagAndContext(err)._1, 13)
     }
   }
 

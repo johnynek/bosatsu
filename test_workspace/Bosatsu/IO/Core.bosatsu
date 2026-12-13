@@ -1,7 +1,7 @@
 package Bosatsu/IO/Core
 
 from Bosatsu/Prog import Prog, ProgTest, pure, raise_error, recover, await, map
-from Bosatsu/IO/Error import IOError, AlreadyExists, Unsupported, error_to_String
+from Bosatsu/IO/Error import IOError, AlreadyExists, InvalidArgument, Unsupported, error_to_String
 from Bosatsu/IO/Bytes import (
   Bytes, from_List_Int, size_Bytes, find_Bytes, get_Bytes, slice_Bytes, foldl_Bytes,
   starts_with_Bytes, ends_with_Bytes, concat_all_Bytes,
@@ -46,6 +46,15 @@ export (
   StdioConfig(),
   SpawnResult(),
   StopResult(),
+  WorkingDirectory(),
+  Environment(),
+  Command(),
+  CaptureLimits(),
+  Completed(),
+  Partial(),
+  FailureReason(),
+  RunError(),
+  CommandScopeError(),
   stdin,
   stdout,
   stderr,
@@ -67,12 +76,16 @@ export (
   remove,
   rename,
   get_env,
+  env_names,
+  spawn_command,
+  run_capture,
   spawn,
   wait,
   terminate,
   kill,
   poll,
   wait_timeout,
+  with_command,
   with_process,
   now_wall,
   now_mono,
@@ -129,6 +142,52 @@ struct SpawnResult(
 enum StopResult:
   StopSent
   AlreadyExited
+
+# A failed string_to_Path must never select the caller's working directory.
+enum WorkingDirectory:
+  InheritCwd
+  InDirectory(path: Path)
+
+enum Environment:
+  InheritEnv
+  EditEnv(changes: Dict[String, Option[String]])
+  ReplaceEnv(values: Dict[String, String])
+
+struct Command(program: String, args: List[String], cwd: WorkingDirectory, env: Environment)
+
+struct CaptureLimits(
+  timeout: Option[Duration],
+  idle_timeout: Option[Duration],
+  stop_grace: Duration,
+  max_output_bytes: Int,
+)
+
+struct Completed(exit_code: Int, stdout: Bytes, stderr: Bytes)
+struct Partial(exit_code: Option[Int], stdout: Bytes, stderr: Bytes)
+
+enum FailureReason:
+  DeadlineExpired
+  IdleExpired
+  OutputLimitExceeded
+  CommunicationFailed(error: IOError)
+
+enum RunError:
+  StartFailed(error: IOError)
+  RunFailed(reason: FailureReason, captured: Partial)
+
+enum CommandScopeError:
+  LaunchFailed(error: IOError)
+  CleanupFailed(error: IOError)
+
+# Keep Dict's representation private to Bosatsu. Runtimes apply this list
+# to a child-local copy of the environment or to an empty environment.
+struct PreparedCommand(
+  program: String,
+  args: List[String],
+  cwd: Option[Path],
+  replace: Bool,
+  edits: List[(String, Option[String])],
+)
 
 enum WithProcessStart[a]:
   Spawned(spawned: SpawnResult)
@@ -188,6 +247,9 @@ def rename(from: Path, to: Path) -> Prog[IOError, Unit]:
   native_rename(from, to)
 
 external def get_env(name: String) -> Prog[IOError, Option[String]]
+external env_names: Prog[IOError, List[String]]
+external def native_spawn_prepared(cmd: PreparedCommand, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
+external def native_capture_prepared(cmd: PreparedCommand, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
 external def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 external def wait(p: Process) -> Prog[IOError, Int]
 external def terminate(p: Process) -> Prog[IOError, StopResult]
@@ -197,6 +259,74 @@ external def wait_timeout(p: Process, d: Duration) -> Prog[IOError, Option[Int]]
 external now_wall: Prog[IOError, Instant]
 external now_mono: Prog[IOError, Duration]
 external def sleep(d: Duration) -> Prog[IOError, Unit]
+
+def has_nul(value: String) -> Bool:
+  value.partition_String("\u0000") matches Some(_)
+
+def valid_args(args: List[String]) -> Bool:
+  loop args:
+    case []: True
+    case [arg, *rest]:
+      if has_nul(arg): False
+      else: valid_args(rest)
+
+def valid_edits(edits: List[(String, Option[String])]) -> Bool:
+  loop edits:
+    case []: True
+    case [(name, value), *rest]:
+      if name matches "": False
+      elif has_nul(name): False
+      elif name.partition_String("=") matches Some(_): False
+      elif value matches Some(v) if has_nul(v): False
+      else: valid_edits(rest)
+
+def prepare_command(cmd: Command) -> Option[PreparedCommand]:
+  Command(program, args, directory, env) = cmd
+  cwd = match directory:
+    case InheritCwd: None
+    case InDirectory(path): Some(path)
+  (replace, edits) = match env:
+    case InheritEnv: (False, [])
+    case EditEnv(changes): (False, items(changes))
+    case ReplaceEnv(values): (True, [(k, Some(v)) for (k, v) in items(values)])
+  if program matches "": None
+  elif valid_args([program, *args]) matches False: None
+  elif valid_edits(edits): Some(PreparedCommand(program, args, cwd, replace, edits))
+  else: None
+
+invalid_command = InvalidArgument("invalid program, argument or environment")
+
+def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult]:
+  match prepare_command(cmd):
+    case None: raise_error(invalid_command)
+    case Some(prepared): native_spawn_prepared(prepared, stdio)
+
+def valid_timeout(timeout: Option[Duration]) -> Bool:
+  match timeout:
+    case None: True
+    case Some(Duration(nanos)): cmp_Int(nanos, 0) matches GT
+
+def stop_grace(d: Duration) -> Duration:
+  Duration(nanos) = d
+  Duration(0) if cmp_Int(nanos, 0) matches LT else d
+
+def prepare_limits(limits: CaptureLimits) -> Option[CaptureLimits]:
+  CaptureLimits(total, idle, grace, cap) = limits
+  if cmp_Int(cap, 2147483647) matches GT: None
+  elif cmp_Int(cap, 0) matches LT: None
+  elif and(valid_timeout(total), valid_timeout(idle)):
+    Some(CaptureLimits(total, idle, stop_grace(grace), cap))
+  else: None
+
+# None sends EOF. The byte limit is shared by stdout and stderr. A nonzero
+# exit is a Completed result, provided both streams were captured completely.
+def run_capture(cmd: Command, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]:
+  match prepare_command(cmd):
+    case None: raise_error(StartFailed(invalid_command))
+    case Some(prepared):
+      match prepare_limits(limits):
+        case Some(bounds): native_capture_prepared(prepared, input, bounds)
+        case None: raise_error(StartFailed(InvalidArgument("invalid capture limits")))
 
 def first_error(current: Option[IOError], next: IOError) -> Option[IOError]:
   match current:
@@ -247,27 +377,30 @@ def stop_running(proc: Process, grace: Duration, current: Option[IOError]) -> fo
 def cleanup_process(spawned: SpawnResult, grace: Duration) -> forall e. Prog[e, Option[IOError]]:
   SpawnResult { proc, stdin, stdout, stderr } = spawned
   (
-    after_stdin <- close_optional(None, stdin).await()
-    CleanupStatus(after_poll, poll_status) <- keep_first_status(after_stdin, poll(proc)).await()
+    # Closing stdin may flush to a full pipe. Never let that prevent
+    # termination. A caller needing delivery or EOF must close it during use.
+    CleanupStatus(after_poll, poll_status) <- keep_first_status(None, poll(proc)).await()
     after_wait <- (match poll_status:
       case Some(_): keep_first_unit(after_poll, wait(proc).map(_ -> ()))
-      case None: stop_running(proc, grace, after_poll)
+      case None: stop_running(proc, stop_grace(grace), after_poll)
     ).await()
-    after_stdout <- close_optional(after_wait, stdout).await()
+    after_stdin <- close_optional(after_wait, stdin).await()
+    after_stdout <- close_optional(after_stdin, stdout).await()
     close_optional(after_stdout, stderr)
   )
 
-def with_process[e, a](
-  cmd: String,
-  args: List[String],
+# Clean up all returned pipes and the direct child on both success and
+# failure. Handles borrowed through UseHandle remain caller-owned.
+def with_command[e, a](
+  cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
-  on_error: IOError -> Prog[e, a],
+  on_error: CommandScopeError -> Prog[e, a],
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
   (
     start <- recover(
-      spawn(cmd, args, stdio).map(spawned -> Spawned(spawned)),
-      err -> on_error(err).map(value -> SpawnErrorValue(value))
+      spawn_command(cmd, stdio).map(spawned -> Spawned(spawned)),
+      err -> on_error(LaunchFailed(err)).map(value -> SpawnErrorValue(value))
     ).await()
     match start:
       case SpawnErrorValue(value): pure(value)
@@ -282,10 +415,23 @@ def with_process[e, a](
           ).await()
           cleanup_error <- cleanup_process(spawned, grace).await()
           match cleanup_error:
-            case Some(err): on_error(err)
+            case Some(err): on_error(CleanupFailed(err))
             case None: pure(value)
         )
   )
+
+def with_process[e, a](
+  cmd: String,
+  args: List[String],
+  stdio: StdioConfig,
+  grace: Duration,
+  on_error: IOError -> Prog[e, a],
+  use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
+  def handle_error(err):
+    match err:
+      case LaunchFailed(e) | CleanupFailed(e): on_error(e)
+
+  with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, handle_error, use)
 
 def duration_to_nanos(d: Duration) -> Int:
   Duration { to_nanos } = d

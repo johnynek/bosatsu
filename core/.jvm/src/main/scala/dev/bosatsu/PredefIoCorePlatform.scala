@@ -128,9 +128,18 @@ private[bosatsu] object PredefIoCorePlatform {
         IoCore.external("get_env"),
         FfiCall.Fn1(PredefImpl.prog_core_get_env(_))
       )
+      .add(IoCore.external("env_names"), FfiCall.Const(JvmCommands.envNames))
+      .add(
+        IoCore.external("native_spawn_prepared"),
+        FfiCall.Fn2(JvmCommands.spawnPrepared(_, _))
+      )
+      .add(
+        IoCore.external("native_capture_prepared"),
+        FfiCall.Fn3(JvmCommands.capturePrepared(_, _, _))
+      )
       .add(
         IoCore.external("spawn"),
-        FfiCall.Fn3(PredefImpl.prog_core_spawn(_, _, _))
+        FfiCall.Fn3(JvmCommands.spawn(_, _, _))
       )
       .add(
         IoCore.external("wait"),

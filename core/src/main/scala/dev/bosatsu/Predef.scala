@@ -13,17 +13,20 @@ import dev.bosatsu.ReservedPackage.{
 import java.io.{
   BufferedInputStream,
   BufferedOutputStream,
-  BufferedReader,
   BufferedWriter,
   ByteArrayOutputStream,
+  EOFException,
+  IOException,
   InputStream,
-  InputStreamReader,
   OutputStream,
   OutputStreamWriter,
-  Reader,
+  PushbackInputStream,
   Writer
 }
+import java.lang.ProcessBuilder.Redirect
+import java.lang.Process as JProcess
 import java.math.BigInteger
+import java.nio.{ByteBuffer, CharBuffer}
 import java.nio.charset.{CharacterCodingException, StandardCharsets}
 import java.nio.file.attribute.{
   BasicFileAttributes,
@@ -46,8 +49,8 @@ import java.nio.file.{
   StandardOpenOption
 }
 import java.util.{EnumSet, Locale}
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.{ExecutionException, FutureTask, TimeUnit}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.util.control.NonFatal
 import scala.util.DynamicVariable
 object Predef {
@@ -1363,13 +1366,13 @@ object PredefImpl {
   private def ioerror_known(tag: Int, context: String): Value =
     SumValue(tag, ProductValue.single(Str(hostText(context))))
 
-  private def ioerror_invalid_argument(context: String): Value =
+  private[bosatsu] def ioerror_invalid_argument(context: String): Value =
     ioerror_known(IOErrorTagInvalidArgument, context)
 
   private def ioerror_invalid_utf8(context: String): Value =
     ioerror_known(IOErrorTagInvalidUtf8, context)
 
-  private def prog_effect(arg: Value, fn: Value => Value): Value =
+  private[bosatsu] def prog_effect(arg: Value, fn: Value => Value): Value =
     SumValue(
       ProgTagEffect,
       ProductValue.fromList(
@@ -1539,6 +1542,7 @@ object PredefImpl {
       case Some(stream) =>
         if (count <= 0) Bytes.empty
         else {
+          systemStdinRead.set(true)
           val buffer = new Array[Byte](count)
           val readCount = stream.read(buffer, 0, count)
           if (readCount <= 0) Bytes.empty
@@ -1684,106 +1688,85 @@ object PredefImpl {
   private case object HandleStdin extends HandleValue
   private case object HandleStdout extends HandleValue
   private case object HandleStderr extends HandleValue
+  // A blocked operation on an arbitrary borrowed pipe cannot be cancelled
+  // without closing the caller's descriptor. Only bridge regular files.
+  private enum Backing derives CanEqual {
+    case RegularFile, Stream
+  }
+
+  private def fileBacking(path: JPath): Backing =
+    if (Files.isRegularFile(path)) Backing.RegularFile else Backing.Stream
+
   private final case class ReaderHandle(
-      reader: Reader,
-      input: Option[InputStream],
-      var closed: Boolean = false
+      input: PushbackInputStream,
+      backing: Backing,
+      var closed: Boolean
   ) extends HandleValue
   private final case class WriterHandle(
       writer: Writer,
-      output: Option[OutputStream],
-      var closed: Boolean = false
+      output: OutputStream,
+      backing: Backing,
+      var closed: Boolean
   ) extends HandleValue
 
-  private final class ProcessValue(val process: java.lang.Process) {
-    // All cachedExitCode access is behind this object's synchronized methods;
-    // no code reads or writes it outside that monitor, so AtomicReference is
-    // not needed for visibility or compare-and-set semantics here.
-    private var cachedExitCode: Option[Int] = None
-
-    // Several operations can be the first to observe exit. Centralize the
-    // write-once cache so wait, poll, and timeout all return the same code.
-    private def recordExitCode(code: Int): Int = {
-      cachedExitCode match {
-        case Some(cached) => cached
-        case None         =>
-          cachedExitCode = Some(code)
-          code
+  // java.lang.Process already retains its final status. The copy tasks for
+  // borrowed handles must also finish before wait returns the handle to use.
+  private final class ProcessValue(
+      process: JProcess,
+      copies: List[FutureTask[Unit]]
+  ) {
+    private def observe[A](context: String)(fn: => A): Either[Value, A] =
+      try Right(fn)
+      catch {
+        case _: InterruptedException =>
+          Thread.currentThread().interrupt()
+          Left(ioerror_known(IOErrorTagInterrupted, s"$context interrupted"))
+        case NonFatal(t) => Left(ioerror_from_throwable(context, t))
       }
+
+    // A failed redirection must not return ownership of the other handles
+    // to the caller while their copy tasks are still writing.
+    private def finishCopies(): Unit = {
+      var failure = Option.empty[Throwable]
+      copies.foreach { task =>
+        try task.get()
+        catch {
+          case e: ExecutionException =>
+            if (failure.isEmpty) failure = Some(Option(e.getCause).getOrElse(e))
+        }
+      }
+      failure.foreach(throw _)
     }
 
     def waitForExitCode(): Either[Value, Int] =
-      synchronized {
-        cachedExitCode match {
-          case Some(code) => Right(code)
-          case None       =>
-            try {
-              Right(recordExitCode(process.waitFor()))
-            } catch {
-              case _: InterruptedException =>
-                Thread.currentThread().interrupt()
-                Left(ioerror_known(IOErrorTagInterrupted, "wait interrupted"))
-              case NonFatal(t)             =>
-                Left(ioerror_from_throwable("wait", t))
-            }
-        }
+      observe("wait") {
+        val code = process.waitFor()
+        finishCopies()
+        code
       }
 
+    // The direct child owns the status. A pipe copy cannot make an exited
+    // process appear to be running. wait also returns ownership of handles.
     def pollExitCode(): Either[Value, Option[Int]] =
-      synchronized {
-        cachedExitCode match {
-          case some @ Some(_) => Right(some)
-          case None           =>
-            try {
-              Right(Some(recordExitCode(process.exitValue())))
-            } catch {
-              case _: IllegalThreadStateException => Right(None)
-              case NonFatal(t)                    =>
-                Left(ioerror_from_throwable("poll", t))
-            }
-        }
+      observe("poll") {
+        if (process.isAlive) None else Some(process.exitValue())
       }
 
     def waitForExitCodeTimeout(nanos: BigInteger): Either[Value, Option[Int]] =
-      synchronized {
-        cachedExitCode match {
-          case some @ Some(_) => Right(some)
-          case None           =>
-            if (nanos.signum <= 0) pollExitCode()
-            else {
-              val timeout =
-                if (nanos.compareTo(LongMaxBI) > 0) Long.MaxValue
-                else nanos.longValue
-              try {
-                if (process.waitFor(timeout, TimeUnit.NANOSECONDS))
-                  Right(Some(recordExitCode(process.exitValue())))
-                else Right(None)
-              } catch {
-                case _: InterruptedException =>
-                  Thread.currentThread().interrupt()
-                  Left(ioerror_known(IOErrorTagInterrupted, "wait interrupted"))
-                case NonFatal(t)             =>
-                  Left(ioerror_from_throwable("wait_timeout", t))
-              }
-            }
-        }
+      if (nanos.signum <= 0) pollExitCode()
+      else observe("wait_timeout") {
+        val budget = nanos.min(LongMaxBI).longValue
+        if (process.waitFor(budget, TimeUnit.NANOSECONDS)) Some(process.exitValue())
+        else None
       }
 
+    // Do not hold a lock across waitFor or close a pipe that a copy task
+    // might be blocked writing. The parent owns the returned pipe handles.
     def stopProcess(force: Boolean): Either[Value, Boolean] =
-      synchronized {
-        pollExitCode() match {
-          case Left(err)      => Left(err)
-          case Right(Some(_)) => Right(false)
-          case Right(None)    =>
-            try {
-              if (force) process.destroyForcibly()
-              else process.destroy()
-              Right(true)
-            } catch {
-              case NonFatal(t) =>
-                Left(ioerror_from_throwable(if (force) "kill" else "terminate", t))
-            }
-        }
+      observe(if (force) "kill" else "terminate") {
+        if (!process.isAlive) false
+        else if (force) process.toHandle.destroyForcibly()
+        else process.toHandle.destroy()
       }
   }
 
@@ -1796,9 +1779,9 @@ object PredefImpl {
   val core_stdout: Value = ExternalValue(HandleStdout)
   val core_stderr: Value = ExternalValue(HandleStderr)
 
-  private lazy val systemStdinReader: BufferedReader =
-    new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))
-  private lazy val systemStdinBytes: InputStream = System.in
+  // System.in can hold unread bytes that an inherited descriptor bypasses.
+  private val systemStdinRead = new AtomicBoolean(false)
+  private lazy val systemStdinBytes = new PushbackInputStream(System.in, 3)
 
   // Host strings can contain isolated UTF-16 surrogates. Only diagnostic
   // text and argv (which has no error channel) may replace them.
@@ -1864,7 +1847,7 @@ object PredefImpl {
       ProductValue.fromList(Str(hostText(context)) :: VInt(code) :: Str(hostText(message)) :: Nil)
     )
 
-  private def ioerror_from_throwable(context: String, t: Throwable): Value =
+  private[bosatsu] def ioerror_from_throwable(context: String, t: Throwable): Value =
     t match {
       case _: NoSuchFileException =>
         ioerror_known(IOErrorTagNotFound, context)
@@ -1944,7 +1927,7 @@ object PredefImpl {
         Left(ioerror_invalid_argument("expected Process"))
     }
 
-  private def asBool(v: Value): Either[Value, Boolean] =
+  private[bosatsu] def asBool(v: Value): Either[Value, Boolean] =
     v match {
       case s: SumValue if s.variant == 1 && (s.value == UnitValue) => Right(true)
       case s: SumValue if s.variant == 0 && (s.value == UnitValue) => Right(false)
@@ -1952,7 +1935,7 @@ object PredefImpl {
         Left(ioerror_invalid_argument("expected Bool"))
     }
 
-  private def asStringList(v: Value): Either[Value, List[String]] =
+  private[bosatsu] def asStringList(v: Value): Either[Value, List[String]] =
     Value.VList.unapply(v) match {
       case None =>
         Left(ioerror_invalid_argument("expected List[String]"))
@@ -2023,7 +2006,7 @@ object PredefImpl {
       case _                      => Left(ioerror_invalid_argument(context))
     }
 
-  private inline def asOptionJavaPath(
+  private[bosatsu] inline def asOptionJavaPath(
       value: Value,
       inline context: => String
   ): Either[Value, Option[JPath]] =
@@ -2081,34 +2064,40 @@ object PredefImpl {
       case None        => VOption.none
     }
 
-  private def readFromReader(
-      reader: Reader,
-      maxChars: Int,
-      context: String
+  // A separate Reader could retain decoded characters invisible to read_bytes
+  // and UseHandle. Share one byte cursor, putting back at most the incomplete
+  // UTF-8 suffix. Like the C runtime, only block for more if no scalar is ready.
+  private def readHandleUtf8(
+      input: PushbackInputStream,
+      maxChars: Int
   ): Either[Value, Option[String]] =
     try {
-      // A Reader counts UTF-16 code units. A Bosatsu String must end
-      // between scalar values even for a one-character request.
-      val limit = math.min(maxChars, 65536)
-      val buffer = new Array[Char](limit + 1)
-      val count = reader.read(buffer, 0, limit)
-      if (count <= 0) Right(None)
+      val limit = maxChars.min(8192)
+      val bytes = ByteBuffer.allocate(limit + 3)
+      val chars = CharBuffer.allocate(bytes.capacity())
+      val decoder = StandardCharsets.UTF_8.newDecoder()
+      var count = input.read(bytes.array(), 0, limit)
+      if (count < 0) Right(None)
       else {
-        val size =
-          if (Character.isHighSurrogate(buffer(count - 1))) {
-            val low = reader.read()
-            if (low < 0 || !Character.isLowSurrogate(low.toChar))
-              throw new CharacterCodingException
-            buffer(count) = low.toChar
-            count + 1
-          } else count
-        val str = new String(buffer, 0, size)
-        if (isUnicode(str)) Right(Some(str))
-        else Left(ioerror_invalid_utf8(context))
+        var more = true
+        while (more) {
+          val _ = bytes.limit(count)
+          val result = decoder.decode(bytes, chars, false)
+          if (result.isError) result.throwException()
+          if (chars.position() > 0) {
+            input.unread(bytes.array(), bytes.position(), bytes.remaining())
+            more = false
+          } else {
+            val next = input.read()
+            if (next < 0) throw new CharacterCodingException()
+            bytes.array()(count) = next.toByte
+            count += 1
+          }
+        }
+        Right(Some(chars.flip().toString))
       }
     } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
+      case NonFatal(t) => Left(ioerror_from_throwable("reading utf8 from handle", t))
     }
 
   private def readFromInputStream(
@@ -2166,7 +2155,7 @@ object PredefImpl {
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def closeReader(reader: Reader, context: String): Either[Value, Unit] =
+  private def closeReader(reader: InputStream, context: String): Either[Value, Unit] =
     try {
       reader.close()
       Right(())
@@ -2184,7 +2173,7 @@ object PredefImpl {
         Left(ioerror_from_throwable(context, t))
     }
 
-  private def prog_effect2(
+  private[bosatsu] def prog_effect2(
       a: Value,
       b: Value,
       fn: (Value, Value) => Value
@@ -2199,7 +2188,7 @@ object PredefImpl {
       }
     )
 
-  private def prog_effect3(
+  private[bosatsu] def prog_effect3(
       a: Value,
       b: Value,
       c: Value,
@@ -2231,6 +2220,7 @@ object PredefImpl {
             if (read.length == 0) Right(None)
             else Right(Some(BytesValue(read, 0, read.length)))
           case None =>
+            systemStdinRead.set(true)
             readFromInputStream(
               systemStdinBytes,
               maxBytes,
@@ -2239,16 +2229,9 @@ object PredefImpl {
         }
       case ReaderHandle(_, _, true) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
-      case ReaderHandle(_, Some(input), false) =>
+      case ReaderHandle(input, _, false) =>
         readFromInputStream(input, maxBytes, "reading bytes from handle")
-      case ReaderHandle(_, None, false) =>
-        Left(
-          ioerror_known(
-            IOErrorTagBadFileDescriptor,
-            "reading bytes from non-binary handle"
-          )
-        )
-      case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+      case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
     }
 
@@ -2304,17 +2287,10 @@ object PredefImpl {
                 Left(ioerror_from_throwable("writing bytes to stderr", t))
             }
         }
-      case WriterHandle(_, _, true) =>
+      case WriterHandle(_, _, _, true) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
-      case WriterHandle(_, Some(output), false) =>
+      case WriterHandle(_, output, _, false) =>
         writeToOutputStream(output, bytes, "writing bytes to handle")
-      case WriterHandle(_, None, false) =>
-        Left(
-          ioerror_known(
-            IOErrorTagBadFileDescriptor,
-            "writing bytes to non-binary handle"
-          )
-        )
       case HandleStdin | ReaderHandle(_, _, _) =>
         Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
     }
@@ -2479,13 +2455,14 @@ object PredefImpl {
                 if (chunk.isEmpty) None else Some(chunk)
               }
             case None =>
-              readFromReader(systemStdinReader, maxChars, "reading from stdin")
+              systemStdinRead.set(true)
+              readHandleUtf8(systemStdinBytes, maxChars)
           }
-        case ReaderHandle(reader, _, closed) =>
+        case ReaderHandle(input, _, closed) =>
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading closed handle"))
-          else readFromReader(reader, maxChars, "reading utf8 from handle")
-        case HandleStdout | HandleStderr | WriterHandle(_, _, _) =>
+          else readHandleUtf8(input, maxChars)
+        case HandleStdout | HandleStderr | WriterHandle(_, _, _, _) =>
           Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
       }
     } yield result
@@ -2529,7 +2506,7 @@ object PredefImpl {
                   Left(ioerror_from_throwable("writing to stderr", t))
               }
           }
-        case WriterHandle(writer, _, closed) =>
+        case WriterHandle(writer, _, _, closed) =>
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing closed handle"))
           else writeToWriter(writer, text, "writing utf8 to handle")
@@ -2566,7 +2543,7 @@ object PredefImpl {
                   Left(ioerror_from_throwable("flushing stderr", t))
               }
           }
-        case WriterHandle(writer, _, closed) =>
+        case WriterHandle(writer, _, _, closed) =>
           if (closed)
             Left(ioerror_known(IOErrorTagBadFileDescriptor, "flushing closed handle"))
           else flushWriter(writer, "flushing handle")
@@ -2586,10 +2563,12 @@ object PredefImpl {
           else closeReader(reader, "closing handle").map { _ =>
             rh.closed = true
           }
-        case wh @ WriterHandle(writer, _, closed) =>
+        case wh @ WriterHandle(writer, _, _, closed) =>
           if (closed) Right(())
-          else closeWriter(writer, "closing handle").map { _ =>
+          else {
+            // A failed final flush still closes the underlying stream.
             wh.closed = true
+            closeWriter(writer, "closing handle")
           }
       }
     } yield ()
@@ -2902,26 +2881,51 @@ object PredefImpl {
         Left(ioerror_from_throwable(s"removing path: ${path.toString}", t))
     }
 
-  private def stdioMode(
-      value: Value,
-      streamName: String
-  ): Either[Value, Int] =
+  private def openWriter(path: JPath, options: Array[OpenOption]): Value = {
+    val output = new BufferedOutputStream(Files.newOutputStream(path, options*))
+    ExternalValue(
+      WriterHandle(
+        new BufferedWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8)),
+        output,
+        fileBacking(path),
+        closed = false
+      )
+    )
+  }
+
+  private enum StdioMode derives CanEqual {
+    case Inherit, Pipe, Null
+    case Feed(source: InputStream)
+    case Drain(target: OutputStream)
+  }
+
+  private def stdioMode(value: Value, index: Int): Either[Value, StdioMode] =
     value match {
-      case s: SumValue =>
-        s.variant match {
-          case 0 | 1 | 2 => Right(s.variant)
-          case 3          =>
-            Left(
-              ioerror_known(
-                IOErrorTagUnsupported,
-                s"spawn ${streamName}: UseHandle is unsupported in JVM evaluator"
-              )
-            )
-          case _          =>
-            Left(ioerror_invalid_argument(s"invalid Stdio value for ${streamName}"))
+      case s: SumValue if s.variant == 0 => Right(StdioMode.Inherit)
+      case s: SumValue if s.variant == 1 => Right(StdioMode.Pipe)
+      case s: SumValue if s.variant == 2 => Right(StdioMode.Null)
+      case s: SumValue if s.variant == 3 =>
+        asHandleValue(s.value.get(0)).flatMap {
+          case HandleStdin if index == 0 =>
+            if (systemStdinRead.get() || currentProgRuntime.value.exists(_.stdinOffset > 0))
+              Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow previously read stdin"))
+            else Right(StdioMode.Inherit)
+          case HandleStdout if index == 1 => Right(StdioMode.Inherit)
+          case HandleStderr if index == 2 => Right(StdioMode.Inherit)
+          case HandleStdout if index == 2 => Right(StdioMode.Drain(System.out))
+          case HandleStderr if index == 1 => Right(StdioMode.Drain(System.err))
+          case ReaderHandle(in, Backing.RegularFile, false) if index == 0 =>
+            Right(StdioMode.Feed(in))
+          case WriterHandle(writer, out, Backing.RegularFile, false) if index != 0 =>
+            flushWriter(writer, "preparing process output").map(_ => StdioMode.Drain(out))
+          case ReaderHandle(_, Backing.Stream, false) if index == 0 =>
+            Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file stdin"))
+          case WriterHandle(_, _, Backing.Stream, false) if index != 0 =>
+            Left(ioerror_known(IOErrorTagUnsupported, "cannot borrow non-file output"))
+          case _ =>
+            Left(ioerror_known(IOErrorTagBadFileDescriptor, "invalid process stdio handle"))
         }
-      case _ =>
-        Left(ioerror_invalid_argument(s"invalid Stdio value for ${streamName}"))
+      case _ => Left(ioerror_invalid_argument("invalid Stdio value"))
     }
 
   private def spawnResultValue(
@@ -3058,15 +3062,13 @@ object PredefImpl {
             try {
               modeTag match {
                 case 0 =>
-                  val input =
-                    new BufferedInputStream(Files.newInputStream(javaPath))
+                  val input = new BufferedInputStream(Files.newInputStream(javaPath))
                   Right(
                     ExternalValue(
                       ReaderHandle(
-                        new BufferedReader(
-                          new InputStreamReader(input, StandardCharsets.UTF_8)
-                        ),
-                        Some(input)
+                        new PushbackInputStream(input, 3),
+                        fileBacking(javaPath),
+                        closed = false
                       )
                     )
                   )
@@ -3076,59 +3078,20 @@ object PredefImpl {
                     StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE
                   )
-                  val output =
-                    new BufferedOutputStream(
-                      Files.newOutputStream(javaPath, options*)
-                    )
-                  Right(
-                    ExternalValue(
-                      WriterHandle(
-                        new BufferedWriter(
-                          new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                        ),
-                        Some(output)
-                      )
-                    )
-                  )
+                  Right(openWriter(javaPath, options))
                 case 2 =>
                   val options: Array[OpenOption] = Array(
                     StandardOpenOption.CREATE,
                     StandardOpenOption.APPEND,
                     StandardOpenOption.WRITE
                   )
-                  val output =
-                    new BufferedOutputStream(
-                      Files.newOutputStream(javaPath, options*)
-                    )
-                  Right(
-                    ExternalValue(
-                      WriterHandle(
-                        new BufferedWriter(
-                          new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                        ),
-                        Some(output)
-                      )
-                    )
-                  )
+                  Right(openWriter(javaPath, options))
                 case 3 =>
                   val options: Array[OpenOption] = Array(
                     StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.WRITE
                   )
-                  val output =
-                    new BufferedOutputStream(
-                      Files.newOutputStream(javaPath, options*)
-                    )
-                  Right(
-                    ExternalValue(
-                      WriterHandle(
-                        new BufferedWriter(
-                          new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                        ),
-                        Some(output)
-                      )
-                    )
-                  )
+                  Right(openWriter(javaPath, options))
                 case _ =>
                   Left(ioerror_invalid_argument(s"$openContext: invalid OpenMode value"))
               }
@@ -3212,19 +3175,7 @@ object PredefImpl {
           tempFile <- {
             try {
               val pathOut = tempPathValue(tempPath, native)
-              val output =
-                new BufferedOutputStream(
-                  Files.newOutputStream(tempPath, StandardOpenOption.WRITE)
-                )
-              val handleOut =
-                ExternalValue(
-                  WriterHandle(
-                    new BufferedWriter(
-                      new OutputStreamWriter(output, StandardCharsets.UTF_8)
-                    ),
-                    Some(output)
-                  )
-                )
+              val handleOut = openWriter(tempPath, Array(StandardOpenOption.WRITE))
               Right(Value.Tuple(pathOut, handleOut))
             } catch {
               case NonFatal(t) =>
@@ -3543,119 +3494,137 @@ object PredefImpl {
         }
     )
 
-  def prog_core_spawn(cmd: Value, args: Value, stdio: Value): Value =
-    prog_effect3(
-      cmd,
-      args,
-      stdio,
-      (cmdValue, argsValue, stdioValue) => {
-        val result = for {
-          cmdStr <- cmdValue match {
-            case Str(s) => Right(s)
-            case _      => Left(ioerror_invalid_argument("spawn command must be String"))
+  private[bosatsu] def startProcess(
+      builder: ProcessBuilder,
+      stdio: Value,
+      start: (ProcessBuilder, Boolean) => (JProcess, OutputStream)
+  ): Either[Value, Value] = stdio match {
+    case Value.Tuple(List(in, out, err)) =>
+      for {
+        input <- stdioMode(in, 0)
+        output <- stdioMode(out, 1)
+        error <- stdioMode(err, 2)
+        result <- {
+          def redirect(mode: StdioMode): Redirect = mode match {
+            case StdioMode.Inherit => Redirect.INHERIT
+            case StdioMode.Null    => Redirect.DISCARD
+            case _                 => Redirect.PIPE
           }
-          argList <- asStringList(argsValue)
-          stdioModes <- stdioValue match {
-            case p: ProductValue if p.values.length == 3 =>
-              for {
-                inMode <- stdioMode(p.get(0), "stdin")
-                outMode <- stdioMode(p.get(1), "stdout")
-                errMode <- stdioMode(p.get(2), "stderr")
-              } yield (inMode, outMode, errMode)
-            case _ =>
-              Left(ioerror_invalid_argument("invalid StdioConfig value"))
+          // DISCARD is output-only. A closed writer supplies immediate EOF.
+          val _ = builder.redirectInput(input match {
+            case StdioMode.Inherit => Redirect.INHERIT
+            case _                 => Redirect.PIPE
+          })
+          val _ = builder.redirectOutput(redirect(output))
+          val _ = builder.redirectError(redirect(error))
+          val (process, stream) = start(builder, input match {
+            case StdioMode.Feed(_) => true
+            case _                 => false
+          })
+          val copies = List.newBuilder[FutureTask[Unit]]
+          def bridge(copy: => Unit): Unit = {
+            val task = new FutureTask[Unit](() => copy)
+            val thread = new Thread(task, "bosatsu-stdio")
+            thread.setDaemon(true)
+            copies += task
+            thread.start()
           }
-          spawnResult <- {
-            val (stdinMode, stdoutMode, stderrMode) = stdioModes
-            try {
-              val command = new java.util.ArrayList[String]()
-              command.add(cmdStr)
-              argList.foreach(command.add)
-              val pb = new java.lang.ProcessBuilder(command)
 
-              stdinMode match {
-                case 0 => pb.redirectInput(java.lang.ProcessBuilder.Redirect.INHERIT)
-                case 1 => pb.redirectInput(java.lang.ProcessBuilder.Redirect.PIPE)
-                case 2 => pb.redirectInput(java.lang.ProcessBuilder.Redirect.DISCARD)
-                case _ => ()
-              }
-              stdoutMode match {
-                case 0 => pb.redirectOutput(java.lang.ProcessBuilder.Redirect.INHERIT)
-                case 1 => pb.redirectOutput(java.lang.ProcessBuilder.Redirect.PIPE)
-                case 2 => pb.redirectOutput(java.lang.ProcessBuilder.Redirect.DISCARD)
-                case _ => ()
-              }
-              stderrMode match {
-                case 0 => pb.redirectError(java.lang.ProcessBuilder.Redirect.INHERIT)
-                case 1 => pb.redirectError(java.lang.ProcessBuilder.Redirect.PIPE)
-                case 2 => pb.redirectError(java.lang.ProcessBuilder.Redirect.DISCARD)
-                case _ => ()
-              }
-
-              val process = pb.start()
-              val processValue = ProcessValue(process)
-              val stdinHandle =
-                if (stdinMode == 1) {
-                  val processStdin = process.getOutputStream
-                  Some(
-                    WriterHandle(
-                      new BufferedWriter(
-                        new OutputStreamWriter(
-                          processStdin,
-                          StandardCharsets.UTF_8
-                        )
-                      ),
-                      Some(processStdin)
-                    )
-                  )
-                } else None
-              val stdoutHandle =
-                if (stdoutMode == 1) {
-                  val processStdout = process.getInputStream
-                  Some(
-                    ReaderHandle(
-                      new BufferedReader(
-                        new InputStreamReader(
-                          processStdout,
-                          StandardCharsets.UTF_8
-                        )
-                      ),
-                      Some(processStdout)
-                    )
-                  )
-                } else None
-              val stderrHandle =
-                if (stderrMode == 1) {
-                  val processStderr = process.getErrorStream
-                  Some(
-                    ReaderHandle(
-                      new BufferedReader(
-                        new InputStreamReader(
-                          processStderr,
-                          StandardCharsets.UTF_8
-                        )
-                      ),
-                      Some(processStderr)
-                    )
-                  )
-                } else None
-
-              Right(
-                spawnResultValue(processValue, stdinHandle, stdoutHandle, stderrHandle)
-              )
-            } catch {
-              case NonFatal(t) =>
-                Left(ioerror_from_throwable("spawn", t))
+          def reader(mode: StdioMode, stream: InputStream): Option[HandleValue] =
+            mode match {
+              case StdioMode.Pipe =>
+                Some(ReaderHandle(
+                  new PushbackInputStream(stream, 3),
+                  Backing.Stream,
+                  closed = false
+                ))
+              case StdioMode.Drain(target) =>
+                bridge {
+                  try {
+                    // Stop at the direct child's exit, including any bytes
+                    // already waiting. A descendant may keep the pipe open.
+                    val buf = new Array[Byte](16384)
+                    def drainAvailable(): Boolean = {
+                      var left = stream.available()
+                      val hadData = left > 0
+                      while (left > 0) {
+                        val n = stream.read(buf, 0, left.min(buf.length))
+                        if (n <= 0) left = 0
+                        else {
+                          target.write(buf, 0, n)
+                          left -= n
+                        }
+                      }
+                      hadData
+                    }
+                    while (process.isAlive) {
+                      if (!drainAvailable()) {
+                        val _ = process.waitFor(5, TimeUnit.MILLISECONDS)
+                      }
+                    }
+                    val _ = drainAvailable()
+                    target.flush()
+                  } finally stream.close()
+                }
+                None
+              case _ => None
             }
-          }
-        } yield spawnResult
 
-        result match {
-          case Right(v)   => prog_pure(v)
-          case Left(err)  => prog_raise_error(err)
+          try {
+            val stdout = reader(output, process.getInputStream)
+            val stderr = reader(error, process.getErrorStream)
+            val stdin = input match {
+              case StdioMode.Pipe =>
+                // Keep pending writes in our buffer. A descendant might still
+                // hold the read end after wait, so never flush to an exited child.
+                val pipe = new BufferedOutputStream(new OutputStream {
+                  override def write(b: Int): Unit = write(Array(b.toByte), 0, 1)
+                  override def write(buf: Array[Byte], off: Int, len: Int): Unit = {
+                    if (!process.isAlive) throw new EOFException("child exited")
+                    stream.write(buf, off, len)
+                    stream.flush()
+                  }
+                  override def close(): Unit = stream.close()
+                })
+                Some(WriterHandle(
+                  new BufferedWriter(new OutputStreamWriter(pipe, StandardCharsets.UTF_8)),
+                  pipe,
+                  Backing.Stream,
+                  closed = false
+                ))
+              case StdioMode.Feed(source) =>
+                bridge {
+                  // A child is free to ignore or close its borrowed stdin.
+                  // Only errors reading the caller's file are copy failures.
+                  try {
+                    val buf = new Array[Byte](16384)
+                    var feeding = process.isAlive
+                    while (feeding) {
+                      val n = source.read(buf)
+                      if (n < 0) feeding = false
+                      else
+                        try stream.write(buf, 0, n)
+                        catch { case _: IOException => feeding = false }
+                    }
+                  } finally stream.close()
+                }
+                None
+              case StdioMode.Null =>
+                stream.close()
+                None
+              case _ => None
+            }
+            Right(spawnResultValue(ProcessValue(process, copies.result()), stdin, stdout, stderr))
+          } catch {
+            case NonFatal(t) =>
+              val _ = process.toHandle.destroyForcibly()
+              val _ = process.waitFor()
+              Left(ioerror_from_throwable("redirecting process", t))
+          }
         }
-      }
-    )
+      } yield result
+    case _ => Left(ioerror_invalid_argument("invalid StdioConfig"))
+  }
 
   def prog_core_wait(process: Value): Value =
     prog_effect(

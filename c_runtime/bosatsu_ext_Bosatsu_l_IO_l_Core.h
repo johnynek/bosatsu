@@ -34,6 +34,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__remove(BValue path, BValue recurs
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_rename(BValue from, BValue to);
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__rename(BValue from, BValue to);
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_get__env(BValue name);
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_env__names();
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__spawn__prepared(BValue cmd, BValue stdio);
+BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_native__capture__prepared(BValue cmd, BValue input, BValue limits);
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_spawn(BValue cmd, BValue args, BValue stdio);
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_wait(BValue process);
 BValue ___bsts_g_Bosatsu_l_IO_l_Core_l_terminate(BValue process);
