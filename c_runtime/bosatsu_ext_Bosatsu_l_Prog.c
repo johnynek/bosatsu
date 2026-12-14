@@ -65,6 +65,7 @@ struct BSTS_Prog_Suspended {
   BSTS_Prog_Runtime *runtime;
   BSTS_Prog_Fiber *fiber;
   BValue request;
+  BSTS_Prog_Cancel_Wait cancel;
 };
 
 #if !defined(_WIN32)
@@ -304,6 +305,7 @@ struct BSTS_Prog_Runtime {
   BSTS_Prog_Fiber root;
   BSTS_Prog_Test_Result result;
   int runtime_status;
+  void *io_state;
 #if !defined(_WIN32)
   BSTS_Prog_IO io;
 #endif
@@ -359,6 +361,30 @@ BValue bsts_Bosatsu_Prog_suspended_request(BSTS_Prog_Suspended *suspended)
 uv_loop_t *bsts_Bosatsu_Prog_suspended_loop(BSTS_Prog_Suspended *suspended)
 {
   return &suspended->runtime->loop;
+}
+
+void **bsts_Bosatsu_Prog_io_state(BSTS_Prog_Suspended *suspended)
+{
+  return &suspended->runtime->io_state;
+}
+
+void bsts_Bosatsu_Prog_suspended_on_cancel(BSTS_Prog_Suspended *suspended, BSTS_Prog_Cancel_Wait cancel)
+{
+  suspended->cancel = cancel;
+}
+
+_Bool bsts_Bosatsu_Prog_cancel_root_wait(uv_loop_t *loop)
+{
+  BSTS_Prog_Runtime *runtime = loop->data;
+  BSTS_Prog_Suspended *suspended = runtime->root.waiting;
+  if (suspended == NULL || suspended->cancel == NULL)
+  {
+    return 0;
+  }
+  BSTS_Prog_Cancel_Wait cancel = suspended->cancel;
+  suspended->cancel = NULL;
+  cancel(suspended);
+  return 1;
 }
 
 void bsts_Bosatsu_Prog_suspended_result(BSTS_Prog_Suspended *suspended, BValue result)
@@ -652,6 +678,7 @@ static void bsts_prog_runtime_suspend(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fibe
   suspended->runtime = runtime;
   suspended->fiber = fiber;
   suspended->request = suspend_request->request;
+  suspended->cancel = NULL;
   // Install the rooted token before invoking a starter that can complete
   // inline. Ownership in ProgRoot tracks the root until delivery, while
   // the continuation stack stays with the parked fiber.
@@ -802,6 +829,7 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
     return bsts_prog_result(1, prog);
   }
 
+  runtime.loop.data = &runtime;
   runtime.runtime_status = uv_idle_init(&runtime.loop, &runtime.ready);
   if (runtime.runtime_status == 0)
   {

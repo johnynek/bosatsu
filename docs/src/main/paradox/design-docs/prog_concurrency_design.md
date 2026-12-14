@@ -48,15 +48,12 @@ reaped, even after the root produces its result. For a raw `spawn`, the
 runner waits for the child's exit. `with_command` owns shutdown and cleans
 up the child when its scope exits.
 
-A process still has one pending wait slot. Blocking reads and writes
-can occupy the single IO worker, so pipe and terminal readiness must be
-in place before running multiple fibers. The Scala and Python
-interpreters still execute a single program synchronously.
-
-For example, start a child that echoes stdin to stdout. One fiber reads its
-output. Another writes its input. If the first read ties up the only IO worker, the second fiber
-cannot write. This must work even with a single CPU
-worker.
+The C runtime has one root fiber. Stream IO parks on libuv readiness
+and issues bounded nonblocking transfers. A private withdrawal hook
+can remove a stalled stream or process wait while preserving the
+handle and child. Process waits have independent registrations and
+deadlines. A child borrows its `UseHandle` resources until exit. The
+Scala and Python interpreters still execute one program synchronously.
 
 ## Programming model
 
