@@ -208,10 +208,12 @@ bosatsu_binary(
 `packages` group. `bazel run //app:demo` runs it, and the program exits with
 the `Int` its `Main` returns. `Main` receives the program's path followed by
 its arguments: the target's `args`, which Bazel splits like a shell command
-line, then any given after `--`, as in `bazel run //app:demo -- a "b c"`. As for a test, `tool emit-c` reads the
-implementation of every group the program reaches and fails if two supply
-the same package, and the target C toolchain links the C with
-`@bosatsu_toolchains//:runtime`. `data` files reach the program's runfiles.
+line, then any given after `--`, as in `bazel run //app:demo -- a "b c"`.
+
+As for a test, `tool emit-c` reads the implementation of every group the
+program reaches and fails if two supply the same package, and the target C
+toolchain links the C with `@bosatsu_toolchains//:runtime`. `data` files
+reach the program's runfiles.
 A program and a `bosatsu_test` of the same group share its one compile.
 Like `bosatsu_test`, it needs a compiler newer than 0.0.71.
 
