@@ -46,9 +46,8 @@ bosatsu_test(
     packages = ":prog",
 )
 
-# A ProgTest on core_alpha 10's file API that finds its data file in the
-# runfiles. It cannot open it: runfiles are symlinks, and open_file does not
-# follow a final symlink.
+# A ProgTest that reads a data file from its runfiles with core_alpha 10's
+# file API. Runfiles are symlinks, so it opens with with_file_follow.
 bosatsu_packages(
     name = "files",
     srcs = ["Greeting.bosatsu"],

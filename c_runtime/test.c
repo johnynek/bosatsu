@@ -1094,6 +1094,9 @@ static char io_core_file_existing_path[PATH_MAX];
 static char io_core_file_close_path[PATH_MAX];
 static char io_core_file_closed_read_path[PATH_MAX];
 static char io_core_file_utf8_path[PATH_MAX];
+static char io_core_file_utf8_link_path[PATH_MAX];
+static char io_core_file_made_path[PATH_MAX];
+static char io_core_file_made_link_path[PATH_MAX];
 static char io_core_file_bytes_path[PATH_MAX];
 static char io_core_file_empty_path[PATH_MAX];
 static char io_core_file_copy_src_path[PATH_MAX];
@@ -1711,6 +1714,42 @@ static BValue io_core_read_utf8_file_test_fn(BValue arg) {
           io_core_path_value(io_core_file_utf8_path),
           alloc_enum0(0)),
       alloc_boxed_pure_fn1(io_core_read_utf8_test_fn));
+}
+
+static BValue io_core_open_follow_link_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(
+          io_core_path_value(io_core_file_utf8_link_path),
+          alloc_enum0(0)),
+      alloc_boxed_pure_fn1(io_core_read_utf8_test_fn));
+}
+
+static BValue io_core_open_link_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
+      io_core_path_value(io_core_file_utf8_link_path),
+      alloc_enum0(0));
+}
+
+static BValue io_core_create_new_follow_link_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(
+      io_core_path_value(io_core_file_utf8_link_path),
+      alloc_enum1(5, alloc_enum0(0)));
+}
+
+static BValue io_core_close_handle_fn(BValue handle) {
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(handle);
+}
+
+static BValue io_core_append_or_create_follow_test_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(
+          io_core_path_value(io_core_file_made_link_path),
+          alloc_enum1(4, alloc_enum0(0))),
+      alloc_boxed_pure_fn1(io_core_close_handle_fn));
 }
 
 static BValue io_core_write_bytes_flush_fn(BValue* slots, BValue arg) {
@@ -3903,6 +3942,21 @@ void test_io_core_libuv_effects() {
       "/tmp/bosatsu-c-runtime-utf8-%ld.txt",
       pid);
   snprintf(
+      io_core_file_utf8_link_path,
+      sizeof(io_core_file_utf8_link_path),
+      "/tmp/bosatsu-c-runtime-utf8-link-%ld.txt",
+      pid);
+  snprintf(
+      io_core_file_made_path,
+      sizeof(io_core_file_made_path),
+      "/tmp/bosatsu-c-runtime-made-%ld.txt",
+      pid);
+  snprintf(
+      io_core_file_made_link_path,
+      sizeof(io_core_file_made_link_path),
+      "/tmp/bosatsu-c-runtime-made-link-%ld.txt",
+      pid);
+  snprintf(
       io_core_file_bytes_path,
       sizeof(io_core_file_bytes_path),
       "/tmp/bosatsu-c-runtime-bytes-%ld.bin",
@@ -4045,6 +4099,9 @@ void test_io_core_libuv_effects() {
   io_core_test_unlink(io_core_file_close_path);
   io_core_test_unlink(io_core_file_closed_read_path);
   io_core_test_unlink(io_core_file_utf8_path);
+  io_core_test_unlink(io_core_file_utf8_link_path);
+  io_core_test_unlink(io_core_file_made_path);
+  io_core_test_unlink(io_core_file_made_link_path);
   io_core_test_unlink(io_core_file_bytes_path);
   io_core_test_unlink(io_core_file_empty_path);
   io_core_test_unlink(io_core_file_copy_src_path);
@@ -4131,6 +4188,24 @@ void test_io_core_libuv_effects() {
   (void)assert_prog_success(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_read_utf8_file_test_fn)),
       "IO/Core read_utf8 should read text then return EOF");
+  assert(symlink(io_core_file_utf8_path, io_core_file_utf8_link_path) == 0, "creating IO/File symlink fixture should succeed");
+  (void)assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_open_follow_link_test_fn)),
+      "IO/File open_file_follow should read through a final symlink");
+  // ELOOP has no IOError variant of its own, so it is Other (20).
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_open_link_test_fn)),
+      20,
+      "IO/File open_file should reject a final symlink");
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_create_new_follow_link_test_fn)),
+      2,
+      "IO/File open_file_follow CreateNew should fail on an existing link");
+  assert(symlink(io_core_file_made_path, io_core_file_made_link_path) == 0, "creating a dangling IO/File symlink fixture should succeed");
+  (void)assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_append_or_create_follow_test_fn)),
+      "IO/File open_file_follow AppendOrCreate should open through a dangling link");
+  assert(io_core_test_path_exists(io_core_file_made_path), "IO/File open_file_follow AppendOrCreate should create the link target");
   (void)assert_prog_success(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_write_bytes_test_fn)),
       "IO/Core write_bytes and flush should succeed on a writable runtime-owned handle");
@@ -4331,6 +4406,9 @@ void test_io_core_libuv_effects() {
   io_core_test_unlink(io_core_file_close_path);
   io_core_test_unlink(io_core_file_closed_read_path);
   io_core_test_unlink(io_core_file_utf8_path);
+  io_core_test_unlink(io_core_file_utf8_link_path);
+  io_core_test_unlink(io_core_file_made_path);
+  io_core_test_unlink(io_core_file_made_link_path);
   io_core_test_unlink(io_core_file_bytes_path);
   io_core_test_unlink(io_core_file_empty_path);
   io_core_test_unlink(io_core_file_copy_src_path);

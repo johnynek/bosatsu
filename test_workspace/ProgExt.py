@@ -1361,21 +1361,27 @@ def _opened(fd, readable, writable):
         raise
     return _CoreHandle(stream, readable, writable, True)
 
-def _open_file(parent, path, mode):
+def _open_file(parent, path, mode, follow):
+    # follow resolves a final symlink by ordinary lookup, for trusted paths.
     tag = _open_mode_tag(mode)
     flags = (os.O_RDONLY, os.O_WRONLY, os.O_RDWR, os.O_WRONLY | os.O_APPEND,
              os.O_WRONLY | os.O_APPEND | os.O_CREAT, os.O_WRONLY | os.O_CREAT | os.O_EXCL)[tag]
-    if not hasattr(os, "O_NOFOLLOW"):
-        raise NotImplementedError
+    if not follow:
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise NotImplementedError
+        flags |= os.O_NOFOLLOW
     bits = _creation_bits(mode[1], False) if tag >= 4 else 0
-    fd = os.open(_native_path(path), flags | os.O_NOFOLLOW, bits, dir_fd=_parent_fd(parent))
+    fd = os.open(_native_path(path), flags, bits, dir_fd=_parent_fd(parent))
     return _opened(fd, tag in (0, 2), tag != 0)
 
 def open_file(path, mode):
-    return _file_effect("open_file", lambda: _open_file(None, path, mode))
+    return _file_effect("open_file", lambda: _open_file(None, path, mode, False))
+
+def open_file_follow(path, mode):
+    return _file_effect("open_file_follow", lambda: _open_file(None, path, mode, True))
 
 def native_open_at(parent, name, mode):
-    return _file_effect("open_at", lambda: _open_file(parent, name, mode))
+    return _file_effect("open_at", lambda: _open_file(parent, name, mode, False))
 
 def _dir_path(path):
     raw = _native_path(path)
