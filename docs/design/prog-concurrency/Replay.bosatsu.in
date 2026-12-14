@@ -1,0 +1,109 @@
+package Proposal/Replay
+
+# check.py inserts the guide's types and library functions at these markers.
+# Each test supplies the published values and the interruption boundary.
+# TYPES
+
+struct Plan(first: Int, cut: String)
+struct Step[e: +*, a: +*](events: List[Int], out: Outcome[e, a])
+struct Prog[e: +*, a: +*](run: Plan -> Step[e, a])
+
+def execute(Prog(run), plan): run(plan)
+
+def prepend(events, Step(more, out)): Step(events.concat(more), out)
+
+def pure(x): Prog(_ -> Step([], Succeeded(x)))
+
+def leaf(id, out): Prog(_ -> Step([id], out))
+
+def await[e, a, b](p: Prog[e, a], fn: a -> Prog[e, b]) -> Prog[e, b]:
+  Prog(plan -> (
+    Step(events, result) = execute(p, plan)
+    match result:
+      case Succeeded(x): prepend(events, execute(fn(x), plan))
+      case Errored(e): Step(events, Errored(e))
+      case Canceled: Step(events, Canceled)
+  ))
+
+def map(p, fn): await(p, x -> pure(fn(x)))
+
+def recover[e, f, a](p: Prog[e, a], fn: e -> Prog[f, a]) -> Prog[f, a]:
+  Prog(plan -> (
+    Step(events, result) = execute(p, plan)
+    match result:
+      case Succeeded(x): Step(events, Succeeded(x))
+      case Errored(e): prepend(events, execute(fn(e), plan))
+      case Canceled: Step(events, Canceled)
+  ))
+
+# Only scripted leaves are started. Their single event identifies the
+# child, and their result includes any cancellation or cleanup failure.
+def start[e, a](p: Prog[e, a]) -> forall f. Prog[f, Owned[e, a]]:
+  Prog(plan -> (
+    Step(events, out) = execute(p, plan)
+    match events:
+      case [id]: Step(events, Succeeded(Owned(Fiber(id, out))))
+      case _: Step([0], Canceled)
+  ))
+
+def join_either[e, a, b](
+  left: Owned[e, a], right: Owned[e, b]
+) -> forall f. Prog[f, First[e, a, b]]:
+  Owned(Fiber(i, l)) = left
+  Owned(Fiber(j, r)) = right
+  Prog(Plan(first, cut) ->
+    if eq_Int(i, j): Step([add(3, i)], Succeeded(LeftFirst(l)))
+    elif eq_String(cut, "afterFirst"): Step([3], Canceled)
+    elif eq_Int(i, first): Step([3], Succeeded(LeftFirst(l)))
+    else: Step([3], Succeeded(RightFirst(r)))
+  )
+
+def request_cancel[e, a](child: Owned[e, a]) -> forall f. Prog[f, Unit]:
+  Owned(Fiber(id, _)) = child
+  leaf(add(id, 5), Succeeded(()))
+
+def wait_fiber[e, a](fiber: Fiber[e, a], mode: WaitMode) -> Prog[JoinError, Outcome[e, a]]:
+  Fiber(_, out) = fiber
+  match mode:
+    case Observe: leaf(10, Succeeded(out))
+    case CancelAndWait: leaf(11, Succeeded(out))
+
+def scoped[e, r, x, y, a](
+  acquire: Prog[e, r],
+  use: r -> Prog[e, x],
+  settle: r -> forall f. Prog[f, y],
+  finish: (Outcome[e, x], y) -> Outcome[e, a]
+) -> Prog[e, a]:
+  Prog(plan -> (
+    Plan(_, cut) = plan
+    if eq_String(cut, "before"): Step([], Canceled)
+    else:
+      Step(begin, acquired) = execute(acquire, plan)
+      match acquired:
+        case Errored(err): Step(begin, Errored(err))
+        case Canceled: Step(begin, Canceled)
+        case Succeeded(resource):
+          Step(work, body) = if eq_String(cut, "skip"): Step([], Canceled)
+                             else: execute(use(resource), plan)
+          Step(end, settled) = execute(settle(resource), plan)
+          handoff = match body:
+            case Succeeded(_) if eq_String(cut, "finish"): Canceled
+            case _: body
+          match settled:
+            case Succeeded(value): Step(begin.concat(work).concat(end), finish(handoff, value))
+            # Impossible for a masked, infallible settlement. Event 0 fails every test.
+            case _: Step([0], Canceled)
+  ))
+
+# DEFINITIONS
+
+def combine(x, y): add(mul(10, x), y)
+
+cached: Fiber[Int, Int] = Fiber(1, Errored(2))
+plan_default = Plan(1, "none")
+
+tests = TestSuite("Concurrent", [
+  Assertion(execute(join(cached), plan_default) matches Step([10], Succeeded(Errored(2))), "join observes"),
+  Assertion(execute(cancel(cached), plan_default) matches Step([11], Succeeded(Errored(2))), "cancel waits"),
+  # CASES
+])

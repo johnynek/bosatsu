@@ -1,0 +1,248 @@
+# Checking Prog concurrency with TLA+
+
+These finite models exercise the [concurrency proposal](../../src/main/paradox/design-docs/prog_concurrency_design.md).
+A transition represents one logical decision, such as registering a wait
+or accepting a completion. Each backend must implement that decision
+atomically with respect to other transitions. For C, make the libuv loop
+the sole writer of fiber state.
+
+## Reproduce the checks
+
+Use Python 3 and a JDK (tested with Java 21). From the repository root,
+download the jar from the [TLA+ tools v1.7.4 release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4)
+or supply a local copy. The runner checks the pinned SHA-256 before
+starting TLC. It uses temporary directories and performs no downloads.
+
+```sh
+tools_dir=$(mktemp -d)
+curl -fsSL https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar \
+  -o "$tools_dir/tla2tools.jar"
+sbt cli/assembly
+python3 docs/design/prog-concurrency/check.py "$tools_dir/tla2tools.jar" \
+  --bosatsu ./bosatsuj --mutations
+```
+
+For TLC alone, omit the assembly step and `--bosatsu ./bosatsuj`.
+Omit `--mutations` for the ordinary checks. Use `--traces` to print the
+TLC counterexamples too. The runner uses one worker, fingerprint index
+zero, breadth-first exploration and TLC's default deadlock check. The
+`.cfg` beside each module selects its invariants and temporal properties.
+
+| Module | Distinct states | Bounds and environment |
+| --- | ---: | --- |
+| [ProgPair](ProgPair.tla) | 24,846 | One parent, two reservations, three pair policies, one resource per child, optional parent cancellation and failure before activation. |
+| [ProgScope](ProgScope.tla) | 155 | One bracket or single child, inherited mask on or off, one cancellation request and distinct body and cleanup errors. |
+| [ProgJoins](ProgJoins.tla) | 28,142 | Five fibers in a fixed tree. Each may try one join or cancel on any fiber, including itself. |
+| [ProgCleanup](ProgCleanup.tla) | 4,808 | Nested directory and staged file, up to two cancellation requests, all 128 failure assignments for seven operations. |
+| [ProgHandle](ProgHandle.tla) | 120 | One reader, two close callers, one delayed readiness event and one reuse of the descriptor number. |
+| [ProgLoop](ProgLoop.tla) | 923 | One job on each of two workers, an optional continually yielding fiber, a FIFO ready queue, coalesced or failed notifications and a drain budget of one. |
+
+The counts are for separate graphs. TLC found no invariant violation,
+deadlock or fair nonterminating behavior at these bounds. There is no
+state constraint, depth cutoff or simulation. The models abstract from
+payloads, physical time and memory layout. They do not verify the runtime
+code, all interactions between these protocols or arbitrary user programs.
+
+## Comparing the proposal with TLC
+
+With `--bosatsu`, [replay.py](replay.py) extracts the seven library blocks
+from the proposal and checks them together against the real
+`Bosatsu/Prog`. A separate package must fail to import `Owned`, `start`,
+`join_either`, `request_cancel`, `wait_fiber` and `scoped`. Otherwise an
+application could bypass the ownership and cycle checks.
+The runner then puts the same Bosatsu definitions, including the
+nested functions in `run_pair`, into [a test interpreter](Replay.bosatsu.in).
+The interpreter supplies scripted leaves, binds, recovery and the external
+scope and fiber operations. The definitions decide whom to wait for, when
+to stop, how to clean up and what to return.
+
+The `Replay` predicates write terminal observations to TLC's user file.
+After removing duplicates we expect 147 pair and 40 single-scope cases.
+Each supplies a policy, cancellation boundary, publication order and
+component outcomes. The assertions compare the full sequence of completed
+calls and the final outcome. Distinct values identify each child. Combining
+errors 1 and 2 yields 12 or 21, so order and duplication are observable.
+
+| Event | Operation |
+| --- | --- |
+| 1, 2 | Reserve left or right. A bracket uses 1 for acquisition. |
+| 3 | Complete the wait for either child. |
+| 4, 5 | Join left or right by passing the same child twice. |
+| 6, 7 | Signal left or right. |
+| 8, 9 | Run the single-scope body or bracket release. |
+
+For example, after a successful right publication, `both` must still
+join the left. Its normal trace is `1 2 3 4 6 7 4 5`. A right failure
+instead leads to `1 2 3 6 7 4 5`. Both signal each child before either
+protected join. Canceling a parked wait omits that unfinished call.
+The fixture also checks that public `join` and `cancel` use the correct
+wait modes.
+
+Replay checks the observable policy for these inputs. It abstracts away
+the time spent parked, invalidated notifications and repeated schedules
+with identical observations. TLC checks those transitions separately.
+Startup faults produce no library result and are checked only in TLC.
+The fixture cannot validate a backend's implementation of `scoped`,
+masking through arbitrary `recover` frames or asynchronous interruption.
+
+## Reading the properties
+
+`TypeOK` checks the domain of the modeled state. Invariants must hold
+after every step, including when no further progress is made. Properties
+such as `RejectIsAtomic` constrain a transition. `P ~> Q` means that every
+time `P` holds, `Q` holds then or eventually. `Completes` requires eventual
+arrival at a terminal state.
+
+Only a terminal state gets an explicit self-loop in `Next`. This lets
+TLC distinguish completion from a state with no enabled action.
+`ProgressPossible` also asks whether ordinary progress is enabled without
+a rescue such as an optional cancellation from outside. This catches
+stalls that a deadlock check alone can miss.
+
+The five finite-work models use weak fairness of `Advance`. Once
+continuously enabled, that action must eventually take a step. Each
+non-stuttering step consumes bounded work or moves a phase forward.
+For example, each turn through the cleanup stack consumes a release or
+settles the single rename attempt. No fairness assumption forces a
+caller to request cancellation or an operation to succeed.
+
+The loop model admits infinitely many turns by a busy fiber. It requires
+weak fairness separately for running the FIFO head, draining completions
+and each worker's post and notification. Otherwise a scheduler could
+take steps forever and still leave a finalizer parked.
+
+### Waiting and ownership
+
+`ProgJoins` includes both mandatory parent-to-child edges and public
+waits. Arbitrary targets cover aliases that escape through `Var`. The
+graph even allows targets a particular application cannot construct.
+`Acyclic` independently checks that every nonempty subset of live
+vertices has a vertex with no outgoing edge within that subset.
+`RejectIsAtomic` requires a rejected attempt to leave both the wait
+registrations and cancellation signals unchanged. `CheckWait` separately
+expands the target's dependencies to check every rejection. It also
+checks registration and the signal for an accepted request. The model
+uses interruptible public waits. Masked owner joins are in `ProgPair`.
+
+For example, let 2 own 4 and 3 own 5. If 4 joins 3, admitting
+`cancel(2)` from 5 would create the cycle `2 -> 4 -> 3 -> 5 -> 2`.
+Reject the request with `CyclicJoin` before signaling 2. Checking only
+the immediate parent or searching to a fixed depth is insufficient.
+
+The cycle argument extends to a finite graph of any size. A fresh child
+has no outgoing edges. Removing an edge cannot create a cycle. Adding
+`u -> v` creates one exactly when a path from `v` back to `u` already
+exists, including a path of length zero. Check that condition and commit
+the edge as a single operation. If validation spans turns, revalidate
+before committing. Thus a finite set of fibers cannot be blocked solely
+on one another's joins. A sink can still be blocked on external work.
+
+`ProgPair` models the waits in `run_pair`. The initial wait, optional
+second wait and two protected settlement joins each have their own
+registration token. Both cached and delayed completions can resume a
+wait. A stale notification can outlive its registration. `first` records
+publication history independently of the stamp comparison used by the
+waiter. Delayed notifications can arrive in either order. `ValidWait`
+checks selection, signaling and the outer release boundary. `NoRestart`
+keeps published outcomes immutable and prevents a signaled child from
+entering a new body. `ReleaseSafety` and `CleanupEntered` together check
+exactly one release for each acquired child resource.
+
+`CorrectResult` tracks the identities of failed children. Normally the
+first error comes first. When the parent is canceled, failures are
+reported in argument order. `both_outcomes` hands back the two cached
+outcomes on normal delivery. Failures within one child are collapsed to
+one error here. The cleanup model checks ordering within a resource
+scope separately. Before activation either reservation or installation
+of the pair frame can fail. No child can run in this interval. Otherwise
+the scope would need to call `settle` without its required pair. Runtime
+faults after activation require separate tests.
+
+A blocked input may stay unready forever in `race` when its peer can
+finish, and in `both` when its peer must fail. For `both_outcomes`,
+both bodies must be able to finish. The model allows cancellation in
+all these cases. It does not assume a timeout or fabricate EOF to make
+an otherwise stuck program terminate.
+
+### Resource obligations
+
+`ProgScope` checks the contract shared by `bracket` and `with_fiber`.
+`Handoff` checks the complete call order and the priority of errors over
+cancellation. A pending request inside an enclosing release leaves the
+inner body protected. A cleanly stopped child preserves the body result.
+`Settles` requires every successful acquisition to reach settlement.
+
+In `ProgCleanup`, successful callbacks create obligations even before
+the corresponding `arm` step. Cancellation can arrive in that gap.
+`CleanupOrder` reconstructs the required release sequence from callback
+history independently of the actual stack. `ReleasesEntered` checks that
+each obligation is eventually entered or discharged by successful rename.
+`NoReplay` and `FailureOrder` forbid replay and loss of failures.
+`NoNewWorkAfterCancel` still permits completion of an in-flight rename.
+
+The general rule is to register once under the mask, pop exactly one
+obligation when entering its release and settle it before popping the
+next. Only confirmed publication can disarm unlink. An error from one
+release must leave the remaining obligations intact. Successful cleanup
+cannot be guaranteed when the host refuses an operation. Entry, a single
+attempt and reporting the result are the obligations under our control.
+
+`ProgHandle` covers a readiness wait with no native operation in flight.
+Close may withdraw it, even if the peer never produces input. An event
+already queued can still arrive after descriptor reuse. `NoResurrection`
+checks that it cannot change the retired read or the replacement read.
+`RejectLateRead` also covers the interval between marking the handle
+closing and withdrawing the waiter.
+`SafeClose` checks at most one native submission and agreement of close
+callers. Submitted OS operations instead retain their request and buffers
+until they settle. Descriptor reuse never authorizes freeing a live request.
+
+### Progress on libuv and other hosts
+
+`ProgLoop` separates queue publication from notification. `Conservation`
+counts each posted result once across the mailbox, ready queue and
+delivery history. `Deliveries` checks eventual service, including restart
+from an empty ready queue. `Reported` requires the supervisor to observe
+each failed notification, even if the mailbox drained before the worker
+tried to signal. The adapter must pass these faults to the typed runner
+boundary.
+
+| Logical requirement | C implementation obligation and test |
+| --- | --- |
+| Fair dispatch | Use a bounded FIFO turn on the [libuv loop](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/design.rst). Keep idle processing active while ready work remains. Saturate the ready queue and check a timer and worker completion still run. |
+| Reliable completion | Publish under synchronization before notifying. Retain a referenced wakeup or fallback timer through delivery, including after the last worker stops. Force coalescing, notification loss and a partial drain. |
+| Safe cancellation | Invalidate the wait token before reusing it. A [canceled libuv request](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/request.rst#L64-L76) can still require a callback. Inject cancellation before submission, on callback and during release. |
+| Independent progress | Keep CPU work off the loop and the IO pool. Use detachable readiness waits for pipes. Exercise a saturated compute worker, a full pipe and a child that never reads. |
+
+JVM and Python need the same separation of blocking work and scheduler
+progress. Node must yield to the host event loop. A long local pure call
+can delay all callbacks. No backend can guarantee these premises for a
+nonreturning thunk, an indefinitely blocked masked acquisition or a
+finalizer waiting for a peer that needs that very finalizer to run.
+A program that polls shared state forever can also evade the join graph.
+
+## Counterexamples
+
+The [runner](check.py) makes sixteen one-site changes to temporary TLA+
+copies. It requires a trace and the expected failed check for each change.
+With `--bosatsu` it also changes just the Bosatsu settlement code to
+signal the left child twice and requires a failing replay assertion.
+
+| Deliberate fault | What TLC detects |
+| --- | --- |
+| Choose by notification delivery order | A later publication can win `join_either`. |
+| Ignore a right-hand failure | A blocked left input needs an outside cancellation to rescue `both`. |
+| Resume a new wait with a stale token | Settlement can proceed before the required child publishes. |
+| Run the left child during acquisition | No complete pair exists to settle if the second reservation fails. |
+| Ignore the inherited mask | Cancellation can skip a protected nested body. |
+| Reject every wait | A valid join is reported as cyclic. |
+| Drop an accepted cancellation | The caller parks without signaling the target. |
+| Reject only self-joins | A child can wait for an ancestor that must join it. |
+| Stop cycle detection after two hops | A longer cycle can span both branches of the ownership tree. |
+| Signal before rejecting cancel | The target has already received a stop request despite `CyclicJoin`. |
+| Skip registration on cancellation | A successfully acquired staging file misses its release. |
+| Wait for a silent peer during close | Both close callers are parked and the reader cannot make progress without outside help. |
+| Accept readiness after close wins | A queued event can return success instead of `BadFileDescriptor`. |
+| Leave idle processing stopped | An empty ready queue receives work that cannot run. |
+| Check signal failures only with queued results | A late failure goes unreported at shutdown. |
+| Lose the last worker notification without a timer | Posted results can remain stuck while the loop sleeps. |

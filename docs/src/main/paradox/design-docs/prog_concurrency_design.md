@@ -1,1647 +1,1126 @@
 # Prog Concurrency API Design
 
-Status: proposed  
-Date: 2026-03-21
+**Status** Proposed. Updated 2026-12-13.
 
-## Problem
-`Bosatsu/Prog` currently has a synchronous execution model on every backend in this repository:
+A Bosatsu program should be able to hash two inputs in parallel, wait for a
+child process while draining its pipes, and stop work without leaking an open
+file. The caller should usually be able to express this without managing a
+thread, a pool, or the lifetime of a fiber.
 
-1. JVM evaluator: `run_prog` steps one `Prog` value inline.
-2. Python runtime: `ProgExt.run` steps one `Prog` value inline.
-3. C runtime: `bsts_Bosatsu_Prog_run` steps one `Prog` value inline.
+The safety requirement is the same for every backend. **Out of memory is the
+only permitted runtime crash.** Every other failure must have a typed
+representation and a handler. The rollout below treats this as a release
+criterion. Today's runtimes still have paths that violate it.
 
-That is enough for sequencing effects, but it leaves two missing pieces:
+## Decisions
 
-1. We cannot start a child `Prog` and later join or cancel it.
-2. We cannot move expensive pure work off the main thread, IO thread, or future event-loop thread.
+- Keep `Prog[e, a]` as the effect boundary. Constructing a program, including
+  a concurrent one, performs no work.
+- Put the new operations in `Bosatsu/Prog/Concurrent`. Prefer operations that
+  own their children. Keep unrestricted `start` private.
+- Implement `both_outcomes`, `both`, `race`, `with_fiber` and `bracket`
+  in Bosatsu. Share one private `join_either` for waiting on owned children.
+  Each backend supplies the same seven operations marked `external` below.
+- Use one libuv loop per C program run and a separate, bounded pool for pure
+  computation. The loop schedules fibers and owns IO state.
 
-For a future libuv-backed C runtime, the second point is required: CPU-heavy work must not run on the event loop. For JVM and Python, the same API should still make sense even if the concrete scheduler is different.
+- Make acquisition, finalization and child ownership safe under cancellation
+  **before** exposing concurrent children. Even a runner failure can force
+  a scope to stop work.
+- Keep the same outcome and resource semantics on JVM, Python and Node.
+  Available parallelism can differ. Correctness must never require two CPUs.
 
-## Decision Summary
-1. Add `JoinHandle` and `JoinResult` to `Bosatsu/Prog`.
-2. Add `start`, `join`, `cancel`, and `compute` to `Bosatsu/Prog`.
-3. Make `join` return the child outcome as a value, not through the caller's `Prog` error channel.
-4. Define cancellation as cooperative and best-effort across all backends.
-5. Treat `compute` as the standard "shift CPU work off the main scheduler" primitive.
-6. Do not add `race`, `par_map`, `poll`, masking, or finalizers in this first API.
+## What exists today
 
-## Proposed API
+`Bosatsu/Prog` already provides a stack-based interpreter, typed errors,
+`recover`, `recursive` and atomic `Var` operations. The C runtime already runs
+`Main` and `ProgTest` on libuv. Timers and process waits can suspend. There
+is still one current program, continuation stack and resume slot per run.
+A completion callback can re-enter the interpreter directly.
+
+The current C stream helpers call `uv_fs_read` and `uv_fs_write` with null
+callbacks, which [run synchronously](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/fs.rst).
+A process has one pending wait slot. The Scala and Python interpreters
+execute a single program synchronously. Adding a second continuation to any
+of these runners alone would leave programs vulnerable to starvation.
+
+For example, start a child that echoes stdin to stdout. One fiber reads its
+output. Another writes its input. If the first read blocks the only loop
+thread, the second fiber never runs. This must work even with a single CPU
+worker.
+
+## Programming model
+
+A **fiber** is one execution of a `Prog`. It owns a continuation and may be
+parked without occupying a thread. A **compute job** evaluates a pure
+function. It can use a different CPU while the loop handles IO. A fiber can
+submit many jobs over its lifetime.
+
+### Running two programs
+
+The examples below use this proposed package. Only the names in `export`
+are public. The implementation sections show how the library can share
+scheduling primitives across all backends.
 
 ```bosatsu
-package Bosatsu/Prog
+package Bosatsu/Prog/Concurrent
+
+from Bosatsu/Prog import Prog, await, map, pure, recover
 
 export (
-  ...,
-  JoinHandle,
-  JoinResult(),
-  start,
-  join,
-  cancel,
-  compute,
+  Outcome(), compute, cede, both_outcomes, both, race,
+  Fiber, JoinError(), join, cancel, with_fiber, bracket
 )
+exposes Bosatsu/Prog
 
-external type JoinHandle[err: +*, a: +*]
-
-enum JoinResult[err: +*, a: +*]:
-  Succeeded(value: a)
-  Errored(error: err)
+enum Outcome[e: +*, a: +*]:
   Canceled
+  Errored(error: e)
+  Succeeded(value: a)
 
-external def start[err, a](prog: Prog[err, a]) -> forall f. Prog[f, JoinHandle[err, a]]
-external def join[err, a](handle: JoinHandle[err, a]) -> forall f. Prog[f, JoinResult[err, a]]
-external def cancel[err, a](handle: JoinHandle[err, a]) -> forall f. Prog[f, Unit]
-
-# Run a pure, potentially expensive computation on the backend's compute pool
-# or worker threads rather than the main scheduler thread.
-external def compute[a](thunk: Unit -> a) -> forall err. Prog[err, a]
+external def compute[a](thunk: Unit -> a) -> forall e. Prog[e, a]
+external cede: forall e. Prog[e, Unit]
 ```
 
-## Why `join` Returns `JoinResult[err, a]`
-The sketched type
+`compute(_ -> hash(bytes))` defers the hash until execution. The calling
+fiber waits for the value. `pure(hash(bytes))` evaluates the hash before
+`pure` is called. Wrapping that expression in `start` is too late to move
+the work. If a thunk returns a `Prog`, the worker has produced a description
+of effects. Only the interpreter can execute them.
+
+`cede` puts the caller at the back of the ready queue and gives the scheduler
+a chance to run other fibers and service IO. It makes no promise about which
+fiber runs next.
+
+`both_outcomes` starts both programs and waits for both, even when one
+fails. Results are in argument order. A failure on the left cannot hide a
+failure on the right.
+
+On normal return the caller sees both outcomes separately. If the parent is
+canceled, there is no caller to receive that pair. The shared error type
+and combiner let the scope report failures encountered while stopping
+children. Use `map_err` to bring different child error types into one
+application error type. If cancellation interrupts the scope, propagate
+one outstanding failure directly or combine two in argument order. Decide
+between delivering the pair and unwinding in one scheduler transition.
+Keep the child errors in the scope until this handoff.
+
+Use `both` when both values are required and `race` when the first
+result is enough. Both accept `combine_errors: (e, e) -> e`. An IO
+wrapper can supply the same combining function at every call site.
+
+- `both` returns a pair in argument order. If either child fails first,
+  ask the other to stop. Joining the left child first would hang if the
+  left never completed and the right had already failed.
+- `race` selects the first **published** outcome, including an error.
+  The parent requests cancellation of the loser when it resumes. The loser
+  can still run and even finish in between. For example, if the right child
+  succeeds and then the left succeeds before the parent runs, return the
+  right value.
+- Wait for both children to finish cleanup. A loser error overrides a
+  winning success. Combine two failures in publication order, including
+  a failure during cleanup. A cleanly canceled loser adds no error.
+- On parent cancellation before handoff, stop both children. Return no
+  success. Propagate one failure or combine two in argument order, even
+  if the right child published first. With no errors, continue canceling.
+
+See [Implementing the pair operations](#implementing-the-pair-operations)
+for the Bosatsu definitions.
+
+For example, each branch can read an input and then move its expensive
+transformation to a compute worker. A slow read on one branch does not
+prevent the other branch from computing.
 
 ```bosatsu
-join(h: JoinHandle[e, a]) -> Prog[e, JoinResult[a]]
+def transform_pair[e, a, b](
+  left: Prog[e, a], right: Prog[e, a],
+  transform: a -> b, combine_errors: (e, e) -> e
+) -> Prog[e, (b, b)]:
+  def run(input: Prog[e, a]) -> Prog[e, b]:
+    value <- input.await()
+    compute(_ -> transform(value))
+
+  both(run(left), run(right), combine_errors)
 ```
 
-mixes two different concerns:
+### Low-level operations and ownership
 
-1. did `join` itself fail?
-2. what happened in the child fiber?
-
-For this API, the important failure is the child outcome, not a second effect-level error channel for `join`. Returning `JoinResult[err, a]` makes the contract simpler:
-
-1. `join` itself is total in the typed `Prog` error channel.
-2. child success, child error, and cancellation all live in one value.
-3. repeated `join` calls can deterministically return the same terminal value.
-
-This is the closest Bosatsu analogue to cats-effect's `Outcome`, but simplified because Bosatsu does not yet have finalizers or a need to return `Prog` inside the success case.
-
-## Semantics
-
-### `start`
-1. `start(p)` is still lazy like every other `Prog` constructor; nothing happens until the returned `Prog` is executed.
-2. Once executed, the backend creates a child task and returns a `JoinHandle` immediately.
-3. The child may already be running, queued, or even completed by the time the parent receives the handle. That race is allowed.
-4. `JoinHandle` is opaque and may be shared freely.
-
-### `join`
-1. `join(h)` waits until `h` reaches a terminal state.
-2. The terminal states are `Succeeded(a)`, `Errored(e)`, and `Canceled`.
-3. `join` is idempotent: every successful call returns the same terminal `JoinResult`.
-4. Multiple fibers may join the same handle.
-
-### `cancel`
-1. `cancel(h)` is idempotent.
-2. If the child is already complete, `cancel` is a no-op.
-3. Otherwise, `cancel` records a cancellation request.
-4. Backends should stop scheduling the child at the next cancellation checkpoint.
-5. If a backend can interrupt a blocked operation, it should do so. If it cannot, work may continue in the background and its result is discarded.
-6. If cancellation wins the race against completion, `join(h)` returns `Canceled`.
-
-### Cancellation checkpoints
-Cancellation is not preemptive in the middle of arbitrary pure code. The shared contract is:
-
-1. before entering a backend effect, the runtime may observe cancellation
-2. after resuming from a backend wait, the runtime may observe cancellation
-3. `compute` is a cancellation boundary
-4. long pure Bosatsu loops are not required to notice cancellation until they reach an effect boundary
-
-This is the only semantics that works across JVM threads, Python threads, and libuv worker tasks without unsafe thread killing.
-
-### `compute`
-1. `compute(thunk)` runs `thunk(())` away from the main scheduler thread.
-2. `compute` is for pure, CPU-bound work.
-3. If the caller wants background compute, use `start(compute(thunk))`.
-4. `compute` does not promise parallel speedup on Python because of the GIL, but it still gives a portable "not on the main/event-loop thread" guarantee.
-5. On libuv, `compute` is the standard way to keep the event loop responsive while doing CPU work.
-6. This "pure only" restriction is not optional. Bosatsu functions are pure and do not throw exceptions, so a value of type `Unit -> a` has no typed failure mode. If a later API is needed for shifting blocking effectful work, that should be a separate combinator over `Prog`, not a broader meaning for `compute`.
-
-## Example Usage
+There are two kinds of waits. Inside a scope the parent must eventually
+join its own children. Outside that implementation, an arbitrary `Fiber`
+might refer to the waiter itself. Keep those cases distinct in the types.
 
 ```bosatsu
-from Bosatsu/Prog import await, compute, join, start, JoinResult()
+external type Fiber[e: +*, a: +*]
 
-background_hash =
-  handle <- compute(() -> expensive_hash(input_bytes)).start()
-  join(handle)
+enum JoinError:
+  CyclicJoin
+
+# Private. Only the owning scope keeps this wrapper.
+struct Owned[e: +*, a: +*](fiber: Fiber[e, a])
+
+enum First[e: +*, a: +*, b: +*]:
+  LeftFirst(result: Outcome[e, a])
+  RightFirst(result: Outcome[e, b])
+
+external def start[e, a](p: Prog[e, a]) -> forall f. Prog[f, Owned[e, a]]
+
+external def join_either[e, a, b](
+  left: Owned[e, a], right: Owned[e, b]
+) -> forall f. Prog[f, First[e, a, b]]
+
+def join_owned[e, a](child: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
+  join_either(child, child).map(first -> match first:
+    case LeftFirst(out) | RightFirst(out): out
+  )
 ```
 
-The result is a `Prog` returning a `JoinResult`, because child completion, child error, and cancellation are all explicit values. Higher combinators such as `race` or `par_map2` can be layered on top once the base semantics are stable.
+Executing `start(p)` reserves a fresh child in the current masked
+acquisition. It returns an `Owned` handle but leaves the child parked.
+Only `scoped` can make the child runnable, after installing the settlement
+frame and all mandatory ownership edges. A nested scope commits only its
+own reservations. Either child can finish before the parent first waits.
 
-## Shared Runtime Shape
-Backends should implement `JoinHandle` with a small shared state machine:
+Keep `Owned` and its constructor private to this package. Only the parent
+uses this wrapper, and only in the registering scope. During acquisition
+the library may reserve children and assemble the result. Waiting on a
+reservation would deadlock. Pass just the `Fiber` to user callbacks after
+activation. Each `start` reserves a distinct execution, even for the same
+`Prog`.
 
-1. `Running(cancel_requested, waiters...)`
-2. `Succeeded(a)`
-3. `Errored(e)`
-4. `Canceled`
+`join_either` waits for the first published outcome of its two children.
+It leaves both outcomes available for subsequent joins and never stops
+either child. Passing the same child twice is a single wait that returns
+`LeftFirst`. This also implements `join_owned`. The owned waits cannot
+create cycles because registration already installed the mandatory parent
+edges. Hence the error channel `forall f`. No conversion from `JoinError`
+to an arbitrary application error is necessary.
 
-`waiters` here means backend-owned continuations, condition variables, promises, or event-loop callbacks. The Bosatsu surface does not expose this representation.
-
-No new public `Prog` tag is required for the API itself. On JVM and Python, the new operations can still be exposed as ordinary `Prog` externals. A libuv runtime will likely need richer internal scheduler machinery, but that can stay behind the same Bosatsu API.
-
-## Shared `Bosatsu/IO/Core` Process Contract
-The existing `Bosatsu/IO/Core` API already commits us to a specific process model:
+### Waiting on a borrowed fiber
 
 ```bosatsu
-enum StopResult:
-  StopSent
-  AlreadyExited
+enum WaitMode:
+  Observe
+  CancelAndWait
 
-spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
-wait(p: Process) -> Prog[IOError, Int]
-terminate(p: Process) -> Prog[IOError, StopResult]
-kill(p: Process) -> Prog[IOError, StopResult]
-poll(p: Process) -> Prog[IOError, Option[Int]]
-wait_timeout(p: Process, d: Duration) -> Prog[IOError, Option[Int]]
+external def wait_fiber[e, a](
+  fiber: Fiber[e, a], mode: WaitMode
+) -> Prog[JoinError, Outcome[e, a]]
+
+# Private. Only the scope can signal without waiting.
+external def request_cancel[e, a](child: Owned[e, a]) -> forall f. Prog[f, Unit]
+
+def join[e, a](fiber: Fiber[e, a]) -> Prog[JoinError, Outcome[e, a]]:
+  wait_fiber(fiber, Observe)
+
+def cancel[e, a](fiber: Fiber[e, a]) -> Prog[JoinError, Outcome[e, a]]:
+  wait_fiber(fiber, CancelAndWait)
 ```
 
-To keep all backends aligned, this design commits to the following shared semantics:
+`wait_fiber` and `WaitMode` stay private. Public `join` and `cancel` share
+the checked wait operation. Keep `request_cancel` private and require
+`Owned`. A caller holding an arbitrary `Fiber` cannot bypass cycle
+validation by sending a signal and then trying to join.
 
-1. `spawn` uses argv semantics, not shell semantics. `cmd` is the program to execute and `args` are literal argument strings.
-2. `spawn` and `with_process` inherit the host working directory and environment. `spawn_command`, `with_command` and `run_capture` take child-specific settings in a `Command`.
-3. `spawn` raises `IOError` only if process creation or requested stdio setup fails. A child process exiting non-zero is observed only through `wait`.
-4. `SpawnResult.stdin`, `SpawnResult.stdout`, and `SpawnResult.stderr` are `Some(handle)` exactly when the corresponding `Stdio` entry was `Pipe`. For `Inherit`, `Null`, and `UseHandle`, the returned field is `None`.
-5. `UseHandle(handle)` validates direction at runtime: `stdin` requires a readable handle; `stdout` and `stderr` require writable handles. Closed or invalid handles raise `IOError`.
-6. `wait(p)` is idempotent and may be called multiple times or concurrently. `wait`, `poll`, and `wait_timeout` observe the same cached normalized exit code; `poll` is nonblocking, and `wait_timeout` returning `None` does not consume the eventual result.
-7. `terminate(p)` and `kill(p)` control only that direct child. They return `StopSent` when a request is issued and `AlreadyExited` after status is recorded; `terminate` is the backend's best available normal stop and `kill` its best available forceful stop, neither promising graceful application shutdown.
-8. The process API exposes no raw signals, process ids, or process-tree/descendant controls. Its lifecycle operations do not implicitly close or drain pipe handles returned from `spawn`; if the caller requested `Pipe`, those returned handles remain ordinary Bosatsu handles with their own lifetime, while `UseHandle` resources remain caller-owned.
-9. Canceling a Bosatsu fiber blocked in `wait(p)` only cancels that wait. It does not invoke the separate direct-child `terminate(p)` or `kill(p)` APIs.
-10. If a backend has to emulate `UseHandle` with internal copy tasks rather than native OS-level stdio inheritance, `wait(p)` must not complete until those backend-owned bridge tasks have also settled. Otherwise `wait` could return before the requested redirection is actually complete.
-11. `wait(p)` returns a single `Int`, so this API intentionally collapses normal exit and signal termination into one value. On POSIX backends that expose signal termination separately or as negative codes, Bosatsu should normalize signal termination to `128 + signal_number`.
-12. If Bosatsu later needs to distinguish ordinary exit from signal termination, that should be a new structured `ExitStatus` API rather than a silent change to `wait`.
+A valid join parks the waiter and returns the child's immutable outcome.
+Multiple simultaneous or subsequent joins see the same outcome. Child
+errors are values, independent of the waiter's error channel. Canceling a
+waiter removes only its own registration.
 
-## Backend Notes
+Why give public `join` a small error type? A `Var` can carry a fiber back to
+itself, or two fibers can try to join each other. Check for cycles before
+parking. Include mandatory scope-exit waits in the graph from the moment
+a child is registered. Reject an edge that would close a cycle. The
+attempted join fails without changing the target's outcome. Internal
+joins on an owner's own children can be infallible because the ownership
+edges are already present.
 
-### Scala (`MatchlessToValue` + cats-effect)
-1. The Scala-side implementation should live in `MatchlessToValue`, not in the current synchronous `PredefImpl.run_prog` loop.
-2. Assume the interpreter runs in a cats-effect `F[_]`, with the needed capabilities supplied by cats-effect typeclasses rather than JVM-specific thread primitives.
-3. `start` should use cats-effect fiber spawning over the interpreted child `Prog`, and `JoinHandle` should wrap that fiber or a small cats-effect state object built from `Ref`/`Deferred`.
-4. `join` should wait on the cats-effect fiber and translate its terminal state into Bosatsu `JoinResult`.
-5. `cancel` should delegate to cats-effect fiber cancellation, which already has the right cooperative semantics for this API.
-6. `compute` should also be interpreted inside `MatchlessToValue` on top of cats-effect. On JVM and Scala Native that can run on the cats-effect scheduler in the normal way. On Scala.js, cats-effect still gives portable fiber concurrency and cancellation, but it does not by itself create a background CPU thread; if we need literal off-main-thread CPU execution there, that is a later Web Worker integration problem.
-7. The current Scala evaluator stack is not concurrency-safe as written. `MatchlessToValue` has mutable interpreter state, and `tool/Output.scala` explicitly notes that `MatchlessToValue` is not currently thread-safe. A real implementation needs to make interpreter state instance-local and safe for multiple in-flight fibers before we rely on concurrent `start`/`join` within one process.
-8. Shared Scala process support should not be hard-wired directly to `java.lang.ProcessBuilder`, because Scala.js does not have that API.
-9. `ProgRuntime[F]` should instead carry a process backend, with distinct implementations for JVM, `bosatsu_node` under Node.js, and browser-oriented Scala.js.
-10. Browser Scala.js should fail `spawn` and `wait` with `Unsupported`.
-11. `bosatsu_node` should provide a Node-specific implementation over Node `child_process`, not pretend that generic browser Scala.js can run OS processes.
-12. `fs2.io.process.ProcessBuilder` is still relevant as an existing cross-JVM/Node API already used in this repository, but Bosatsu should not make its process semantics depend directly on fs2's `Resource` lifecycle or pipe-only process model.
+A live fiber belongs to one run. Host adapters must reject a live handle
+from another run with a typed boundary error before exposing it to Bosatsu.
+
+The internal `request_cancel` is idempotent and returns without waiting.
+Public `cancel` waits and reports the actual outcome. Completion may have won the race.
+For a live target, validate the wait edge, register the waiter and request
+cancellation in one scheduler transition. A rejected `cancel` has no side
+effects. Requesting first and joining afterwards could cancel the caller
+itself before it can receive `CyclicJoin`. Once accepted, canceling the
+waiter detaches it and leaves the request in effect.
+
+When stopping a group, request cancellation of **every** child before
+waiting for any one of them.
+
+### Bound the lifetime of a child
+
+Consider this unsafe use of the private primitive with the
+[scoped file API in core_alpha 10](../files_and_directories.html).
+
+```bosatsu
+with_file(path, Read, h -> (
+  Owned(child) <- start(read_all_bytes(h, 4096)).await()
+  pure(child)
+))
+```
+
+If a public `start` made a child runnable without a matching settlement
+frame, the file could close before the first read. Attaching the child
+to the parent fiber's lifetime is insufficient. The parent can continue
+long after it has left `with_file`.
+
+In the safe version, `both_io` owns both executions. Even if the other
+branch fails first, the file stays open until its reader has stopped.
+The IO helper chooses how to combine errors once, using the existing
+`MultipleErrors` constructor. Application code only supplies the work.
+
+```bosatsu
+def both_io[a, b](
+  left: Prog[IOError, a], right: Prog[IOError, b]
+) -> Prog[IOError, (a, b)]:
+  both(left, right, (first, second) ->
+    MultipleErrors("concurrent IO", first, second)
+  )
+
+def read_while[b](
+  path: Path, other: Prog[IOError, b]
+) -> Prog[IOError, (Bytes, b)]:
+  with_file(path, Read, h ->
+    both_io(read_all_bytes(h, 4096), other)
+  )
+```
+
+Use `with_fiber` when the caller needs to join or cancel a child directly.
+Its implementation follows the same resource rules as `with_file`.
+
+## Cancellation and resources
+
+Cancellation is a request to stop at a safe point. A request may arrive
+before a child starts, while a callback is running, or during cleanup.
+Check at scheduling boundaries, before starting an effect, on resumption
+and at `cede`. A pure function can run to completion without checking.
+There is no promise of bounded cancellation latency.
+
+### The prerequisite for public cancellation
+
+Ordinary `recover` handles a typed error. It cannot protect the gap between
+a successful acquisition and installing cleanup. The interpreter must own
+a stack of finalizers and know when delivery of cancellation is masked.
+Masking records the request and defers delivery until the protected work
+has finished. Keep that mechanism internal and expose a resource combinator.
+
+Use a single private primitive, `scoped`. It protects acquisition and
+settlement, then applies a pure function to decide what the enclosing
+program observes. Since `settle` must work for every error type `f`, it
+cannot raise an application error of its own. Carry cleanup failures
+in its result `y` so the library can combine them. For example, `bracket`
+turns a failed release into `Errored` and `with_fiber` uses the child's
+own outcome.
+
+```bosatsu
+external def scoped[e, r, x, y, a](
+  acquire: Prog[e, r],
+  use: r -> Prog[e, x],
+  settle: r -> forall f. Prog[f, y],
+  finish: (Outcome[e, x], y) -> Outcome[e, a]
+) -> Prog[e, a]
+
+def include_error[e, a, b](
+  body: Outcome[e, a], other: Outcome[e, b], combine: (e, e) -> e
+) -> Outcome[e, a]:
+  match other:
+    case Errored(second):
+      match body:
+        case Errored(first): Errored(combine(first, second))
+        case _: Errored(second)
+    case _: body
+
+def stopped[e, a, b, c](
+  first: Outcome[e, a], second: Outcome[e, b], combine: (e, e) -> e
+) -> Outcome[e, c]:
+  include_error(include_error(Canceled, first, combine), second, combine)
+
+def bracket[e, r, a](
+  acquire: Prog[e, r],
+  use: r -> Prog[e, a],
+  release: r -> Prog[e, Unit],
+  combine_errors: (e, e) -> e
+) -> Prog[e, a]:
+  def settle(resource: r) -> forall f. Prog[f, Outcome[e, Unit]]:
+    recover(release(resource).map(Succeeded), err -> pure(Errored(err)))
+
+  scoped(acquire, use, settle, (body, cleanup) ->
+    include_error(body, cleanup, combine_errors)
+  )
+```
+
+`include_error` preserves the body result unless the other operation
+failed. `stopped` uses the same rule to report child errors when no
+successful result can be delivered. Only the library can call `scoped`.
+Each use must preserve outstanding errors and propagate cancellation.
+
+1. If cancellation is already deliverable, skip acquisition. Otherwise protect
+   acquisition through registration of the finalizer. A failed acquisition
+   owns its partial cleanup. A successful one must install exactly one
+   release before unmasking, even if a cancellation request is pending.
+   Commit any reserved children with this frame in one scheduler step.
+   Discard uncommitted reservations on acquisition failure or a runner
+   fault. No child code has run and no child outcome is owed.
+2. Restore the caller's previous mask for the body. If a request is now
+   deliverable, skip the body and proceed directly to release. An inner
+   bracket inside an outer acquisition or release must preserve that
+   protection, including across suspension.
+3. Unwind scopes in nesting order. Each child scope stops and joins its
+   children before the enclosing resource is released. Protect each
+   release against repeated cancellation. One failing release cannot skip
+   the remaining releases.
+4. Run `settle` exactly once under the mask. After it returns, decide
+   between delivery and cancellation and apply `finish` as one protected
+   handoff. If cancellation is now deliverable, replace a successful
+   body outcome with `Canceled` before calling `finish`. Preserve a body
+   error. Interpret the result as success, typed failure or cancellation
+   at this scope. Only the outermost fiber exit publishes to joiners.
+
+| Body exit | Release succeeds | Release fails with `close_err` |
+| --- | --- | --- |
+| Success | Return the value | Raise `close_err` |
+| Failure `err` | Raise `err` | Raise `combine_errors(err, close_err)` |
+| Cancellation | Continue canceling | Raise `close_err` at this bracket |
+
+The table describes the exit from one bracket. If a request arrives
+during a successful release, honor it before the next unprotected step.
+A pending request wins over an unpublished success. Failure takes
+precedence over cancellation. Once the loop publishes the outcome,
+further requests leave it unchanged. While masked, defer propagation to
+owned children as well. Children start with their own unmasked state so
+a `race` inside a release can still stop its loser.
+
+The last row matters for type safety. Consider a file bracket returning
+`Prog[IOError, a]` inside `map_err` to an application error. A close failure
+must pass through that conversion, even during cancellation. Publishing the
+raw `IOError` directly as the outer fiber's error would violate its type.
+
+Distinguish a pending request from cancellation already being delivered.
+Inside a protected acquisition or release, `recover` works as usual.
+For example, a recovered acquisition must still deliver its resource
+to the frame that registers the release.
+
+Once cancellation starts unwinding, it skips ordinary `recover` frames
+unless a real failure crosses one. In that case run the handler with
+cancellation masked, including its internal binds and finalizers. On a
+successful return, resume cancellation and skip the success continuations
+outside the handler. An unhandled failure finishes the fiber as `Errored`.
+Clean cancellation finishes it as `Canceled`.
+
+### Implementing a child scope
+
+```bosatsu
+def with_fiber[e, a, b](
+  child: Prog[e, a],
+  use: Fiber[e, a] -> Prog[e, b],
+  combine_errors: (e, e) -> e
+) -> Prog[e, b]:
+  def stop(owned: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
+    (
+      _ <- request_cancel(owned).await()
+      join_owned(owned)
+    )
+
+  scoped(start(child), Owned(fiber) -> use(fiber), stop, (body, out) ->
+    include_error(body, out, combine_errors)
+  )
+```
+
+The callback borrows the fiber. On every exit, the scope requests
+cancellation of unfinished work and joins the child before returning.
+Even if the handle escapes through the callback result or a `Var`, the
+execution has ended. Nest the child scope **inside** the scope of any
+resource it borrows. Handles still need runtime checks because aliases can
+escape.
+
+The scope accounts for child errors when the callback exits. An earlier
+child failure does not interrupt the callback. Use `both` for fail-fast
+behavior. A failed child fails the scope even if the callback never called
+`join`. Joining observes the result and never consumes it. To handle a
+child failure locally, apply `recover` to the child before starting it.
+If both body and child fail, combine body error first, then child error.
+A child canceled cleanly on scope exit leaves the callback result intact.
+
+### Implementing the pair operations
+
+Two nested calls to `with_fiber` would stop and join one child before
+signaling the other. They would also raise failures that `both_outcomes`
+needs to return as data. Instead, acquire both children in a single
+`scoped` region. Its `settle` function needs the complete pair. A failure
+during the second reservation leaves no pair to pass to it. Discard any
+reservations before unwinding outer scopes. After activation, use the
+normal signal-and-join sequence even if the parent never enters `wait_for`.
+
+In `run_pair`, `stop` decides whether the first completion ends the wait.
+Returning from `wait_for` starts protected settlement. On normal handoff,
+`decide` receives the first publication and both final outcomes. On
+cancellation, `finish` combines the child errors in argument order.
+
+```bosatsu
+def run_pair[e, a, b, c](
+  left: Prog[e, a], right: Prog[e, b],
+  stop: First[e, a, b] -> Bool,
+  decide: (First[e, a, b], Outcome[e, a], Outcome[e, b]) -> Outcome[e, c],
+  combine: (e, e) -> e
+) -> Prog[e, c]:
+  acquire: Prog[e, (Owned[e, a], Owned[e, b])] = (
+    l <- start(left).await()
+    r <- start(right).await()
+    pure((l, r))
+  )
+
+  def wait_for(pair: (Owned[e, a], Owned[e, b])) -> Prog[e, First[e, a, b]]:
+    (l, r) = pair
+    (
+      first <- join_either(l, r).await()
+      if stop(first): pure(first)
+      else:
+        match first:
+          case LeftFirst(_): join_owned(r).map(_ -> first)
+          case RightFirst(_): join_owned(l).map(_ -> first)
+    )
+
+  def settle(
+    pair: (Owned[e, a], Owned[e, b])
+  ) -> forall f. Prog[f, (Outcome[e, a], Outcome[e, b])]:
+    (l, r) = pair
+    (
+      _ <- request_cancel(l).await()
+      _ <- request_cancel(r).await()
+      lo <- join_owned(l).await()
+      ro <- join_owned(r).await()
+      pure((lo, ro))
+    )
+
+  def finish(
+    body: Outcome[e, First[e, a, b]], outs: (Outcome[e, a], Outcome[e, b])
+  ) -> Outcome[e, c]:
+    (lo, ro) = outs
+    match body:
+      case Succeeded(first): decide(first, lo, ro)
+      case Canceled: stopped(lo, ro, combine)
+      case Errored(err):
+        include_error(include_error(Errored(err), lo, combine), ro, combine)
+
+  scoped(acquire, wait_for, settle, finish)
+```
+
+Signaling a finished child is harmless. The final joins read cached
+outcomes for completed children. This makes the same cleanup path work
+when the parent is interrupted before either child finishes, while
+waiting for the second, or after both results are available.
+
+```bosatsu
+def both_outcomes[e, a, b](
+  left: Prog[e, a], right: Prog[e, b], combine_errors: (e, e) -> e
+) -> Prog[e, (Outcome[e, a], Outcome[e, b])]:
+  run_pair(left, right, _ -> False,
+    (_, l, r) -> Succeeded((l, r)), combine_errors)
+
+def both[e, a, b](
+  left: Prog[e, a], right: Prog[e, b], combine_errors: (e, e) -> e
+) -> Prog[e, (a, b)]:
+  def stop(first):
+    match first:
+      case LeftFirst(Succeeded(_)) | RightFirst(Succeeded(_)): False
+      case _: True
+
+  def decide(first, l, r):
+    match (l, r):
+      case (Succeeded(x), Succeeded(y)): Succeeded((x, y))
+      case _:
+        match first:
+          case LeftFirst(_): stopped(l, r, combine_errors)
+          case RightFirst(_): stopped(r, l, combine_errors)
+
+  run_pair(left, right, stop, decide, combine_errors)
+
+def race[e, a](
+  left: Prog[e, a], right: Prog[e, a], combine_errors: (e, e) -> e
+) -> Prog[e, a]:
+  def decide(first, l, r):
+    match first:
+      case LeftFirst(winner): include_error(winner, r, combine_errors)
+      case RightFirst(winner): include_error(winner, l, combine_errors)
+
+  run_pair(left, right, _ -> True, decide, combine_errors)
+```
+
+The three policies share all their scheduling and cleanup code. For
+`both`, a successful first completion means keep waiting. For `race`, any
+first completion ends the wait. For `both_outcomes`, wait for both on
+every normal path. Only `finish` chooses between returning the results
+and reporting outstanding errors on cancellation.
+
+### Ownership across a callback
+
+A cancellation race is also a resource ownership race. An open request
+can succeed after cancellation. Keep the descriptor with the request
+until ownership transfers to a scope or caller. If delivery loses, close
+it exactly once. Apply the same rule to partly constructed pipes and
+spawned processes. A cleanup failure follows the operation's typed error
+path through the enclosing handlers.
+
+Racing two raw opens is unsafe even if both succeed. The losing value
+can be discarded after the request has delivered it to the child. The
+scheduler cannot inspect an arbitrary `a` for handles or know which were
+shared through a `Var`. Race two scoped uses instead. For raw operations,
+track owned handles and processes from acquisition until explicit release
+or reaping. At run exit, stop and reap remaining owned children and close
+remaining owned handles, reporting teardown errors to the runner. Exclude
+borrowed resources. This bounds leaks to the run. Only a scope gives
+prompt cleanup.
+
+`replace_file` illustrates a harder case. It stages a file,
+writes it, flushes, closes and finally renames the staging entry. Protect
+the transition from owning the staging file to publishing it.
+
+- Cancellation before publication closes the handle and removes the owned
+  staging entry. Preserve any errors from the writer, close and removal.
+- Once rename is in flight, settle it and record whether publication
+  succeeded before delivering cancellation. After publication, disarm
+  staging cleanup. Never remove the destination or repeat the write.
+- Cancellation cannot undo effects already visible to other processes.
+
+This requires a protected transition for committing or disarming a
+finalizer in addition to ordinary `bracket`. Keep this facility inside
+the resource implementation. A public general-purpose masking API can wait.
+
+## Failure boundaries
+
+`Prog[e, a]` cannot manufacture an arbitrary `e`. In particular, `Main` and
+`ProgTest` quantify over the error type. Assign every failure a type at the
+boundary that can handle it.
+
+| Event | Representation and required action |
+| --- | --- |
+| File, timer or process request fails, including synchronous submission failure | Resume once with the operation's declared error, such as `IOError` or `RunError`. |
+| A host lacks a requested IO guarantee | Reject the unsupported operation with its declared error. Earlier steps, including a callback, may already have run. Never replay a callback to try a weaker implementation. |
+| Child raises `e` | Store `Errored(e)`. The owning scope must observe it. |
+| Join would create a wait cycle | Return `CyclicJoin` to that waiter. Keep the other fibers runnable. |
+| Compute queue is full | Suspend the submitter. Free capacity admits a waiting job. Saturation needs no error value. |
+| The runtime cannot initialize, maintain or shut down its scheduler | Return a typed runner failure to the host boundary. A failed run cannot be reported as success. |
+
+For the last row, the host runner returns `RunResult[e, a]`. A completed
+run carries `Outcome[e, a]`. A failed run carries a first `RuntimeFailure`,
+a list of subsequent runtime failures and `Option[Outcome[e, a]]` for
+any root result already available. For example, a shutdown failure after
+success retains the result and still fails the run.
+
+Use a discriminated union for the failure cause,
+including `InitializationFailed`, `WorkerFailed`, `NoProgress`,
+`ProtocolViolation` and `ShutdownFailed`. Carry the operation and host
+error information as fields. Render diagnostics from these values.
+
+A failed startup must release partially initialized resources before any
+user code runs. On a fatal runtime fault, record the cause once and stop
+admitting ordinary work. Wake parked scopes for supervised unwind. Keep
+the loop, workers and a path for cleanup submissions available until
+outstanding requests and finalizers settle. If a service is unavailable,
+fail its cleanup requests explicitly and continue with independent releases.
+
+A broken worker cannot supply an `a` or an `e`. Stop dependent work and
+unwind the affected fiber as on cancellation. A fault notification alone
+cannot complete a join. First establish that the worker has stopped using
+its inputs, then settle the fiber's finalizers. Publish the actual unwind
+outcome (`Canceled` or `Errored`) and retain the runner fault separately.
+For example, if one branch of `both_outcomes` failed and the other lost
+its worker, the parent must unwind too. Its protected joins collect both
+outcomes and `finish` propagates the known branch error through the typed
+handlers. Even successful recovery cannot clear the runner fault.
+
+The embedding API returns this typed result. The CLI handles a runner
+failure with a diagnostic and a nonzero exit status. The test runner turns
+it into a failed test. Never reinterpret a `Prog` node as an error payload,
+invent a successful value, or leak a host exception, rejected promise,
+signal or panic. Ordinary application and IO errors stay recoverable
+inside the program.
+
+For example, if a suspended run has no runnable fibers, no external source
+of progress and no pending completion, return a typed scheduler failure.
+A legitimate wait for input can take arbitrarily long. A timeout by itself
+is no proof of deadlock. Replace the current runner's fatal paths for
+unfinished work and duplicate resumes before admitting concurrent programs.
+A late callback for a retired request must safely release its resources
+without resuming anyone. An unexpected duplicate completion is a protocol
+failure to report through the runner.
+
+## C and libuv
+
+### One loop, many continuations
+
+Split `BSTS_Prog_Runtime` in `c_runtime/bosatsu_ext_Bosatsu_l_Prog.c`
+into run-wide state and per-fiber state. The run owns the libuv loop,
+ready queue, root scope, pending requests and worker completions. Each
+fiber owns its current program, continuation and finalizer stacks, child
+scope, cancellation flag, wait registration and joiners.
+
+```text
+                         libuv loop
+               ┌────────────────────────────┐
+               │  ready fibers, IO, timers  │
+               │  scope exit, join waiters  │
+               └──────┬─────────────┬───────┘
+                      │             │
+              filesystem work    pure thunks
+                      │             │
+                 IO pool        bounded CPU pool
+                      │             │
+                 callbacks      completion queue
+                      └──────► loop ◄──────┘
+```
+
+Only the loop changes fiber state. A fiber is ready, running, waiting,
+finalizing or finished. Waiting must retain whether the continuation is
+running a finalizer. Cancellation is an independent flag. A blocked fiber
+with cancellation requested still owns its outstanding request.
+
+- Drain a FIFO ready queue with `uv_idle_t`. Start it on the transition
+  from empty to nonempty and stop it when empty so the loop can sleep.
+- Keep stepping and unwinding stack-safe. Limit interpreter steps per
+  turn **and** total work per loop iteration.
+  Count continuation unwinding as work. Start with 1,024 steps per fiber
+  and tune with timer latency and throughput measurements. A budget cannot
+  interrupt a single pure call. Use `compute` for expensive work.
+- A completion records its result, makes the waiter ready at most once and
+  returns to libuv. Never recursively run the interpreter or `uv_run` from
+  a callback. Handle an immediate submission failure even when there will
+  be no callback.
+- Register a joiner or read the cached outcome in one loop transition.
+  Publish the terminal outcome once and detach the waiter list. Enqueue
+  live waiters in bounded batches. A canceled registration must be
+  skipped even after detachment. Use stack-safe traversal for wait-cycle
+  checks and include this work in the scheduling budget. If validation
+  spans turns, revalidate any changed dependencies before committing the
+  edge. Two concurrent checks must never admit a cycle.
+- At shutdown, stop ordinary admission, settle children and worker jobs, drain
+  callbacks and close handles before releasing the loop or its roots.
+  A wakeup handle must keep the loop live while workers are outstanding
+  without preventing an idle, completed program from exiting.
+
+Keep `Var.update` atomic on every backend. Its pure callback can be
+retried. A successful update commits once and returns the projection of
+that same update.
+
+### Implementing `join_either`
+
+The scheduler records completion order. Bosatsu decides whether to stop
+the sibling. Use the same protocol on every backend, including hosts that
+can finish two fibers on different threads.
+
+1. Give each published terminal outcome a unique, increasing sequence
+   number within the run. Assign it after finalization, in the transition
+   that makes the outcome visible. Use a counter that cannot wrap.
+2. Inspect both outcomes and register the wait in one scheduler transition.
+   If one is ready, return it. If both are ready, return the earlier
+   publication. For identical targets use the single-join path and tag
+   the result `LeftFirst`.
+3. Otherwise link one wait record to both targets. Publishing either
+   makes the waiter eligible once. Claim the record once and unlink both
+   registrations. When wakeups are processed in batches, compare cached
+   publication numbers again. A later publication's shorter waiter list
+   must never let it win.
+4. If the waiter is canceled, retire its registration on both targets
+   and invalidate any queued wakeup. A late callback must not resume
+   a subsequent wait. The owning scope handles child cancellation.
+
+The scheduler needs no polling or helper fibers. Publication wakes the
+parent, which can then stop the sibling or keep waiting for both results.
+
+### Keep computation separate from filesystem work
+
+[Libuv's thread pool](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/threadpool.rst)
+is shared across loops and services filesystem and name resolution
+requests. Filling it with CPU jobs can delay even the file close needed
+to finish another scope. Do not implement `compute` with `uv_queue_work`.
+
+There is a second constraint. In the pinned libuv 1.52.1,
+[pool startup](https://github.com/libuv/libuv/blob/v1.52.1/src/threadpool.c#L209-L226)
+can abort on thread creation failure, including a thread quota. The
+[Unix wakeup path](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/async.c#L200-L240)
+also has fatal branches. Checking a public return code cannot catch an
+abort inside the call. Audit reachable failure paths in both vendored and
+system builds before using them. A non-OOM abort blocks release.
+
+For the pinned build, use a separate bounded IO pool with fallible
+startup. Run synchronous `uv_fs_*` calls or native equivalents there.
+This keeps the libuv loop responsive and avoids implicit pool startup.
+Use libuv's async filesystem path only when the dependency can report
+these failures safely. Audit indirect pool users too.
+
+Use a bounded compute pool shared by fibers, with long-lived workers.
+For both pools use checked thread creation and synchronization. On POSIX,
+check the native thread attributes and creation calls directly because
+[libuv's thread wrapper](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/thread.c#L157-L172)
+can abort on attribute errors. Size the compute pool for the CPU budget.
+Use a mutex and condition variable to wake idle workers. Never create a
+thread per fiber. A full submission queue parks the fiber without blocking
+the loop or requiring an available CPU worker to process its completion.
+
+A compute worker evaluates only `thunk(())`. It never runs a `Prog` continuation,
+mutates a handle or submits more work and waits on the same pool. Capturing
+a `Var` or returning a `Prog` does not execute effects. Audit shared lazy
+values, generated static initialization, pure externals and interpreter
+state before allowing parallel calls. A pure type alone cannot establish
+that a host implementation is thread-safe.
+
+Publish completions from both pools to synchronized queues. A wakeup
+means work is available. [Wakeups can coalesce](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/async.rst).
+Use a checked notification path, such as a nonblocking pipe watched by
+the loop on POSIX. A full pipe already has a notification pending. Keep
+an independent timer until all producers stop and the supervisor has
+drained both results and notification failures. A worker can fail to
+signal **after** a previous wakeup drained its result. Check for faults
+even when the queue is empty. If a budget leaves results queued, schedule
+another turn. Close the channel once producers have stopped and deliveries
+have settled. Use `uv_async_send` only where its failure paths meet the same
+rule.
+
+`compute` promises a deferred pure result. Allow a smaller worker count if
+some threads cannot start. On C, establish a functioning pool before
+accepting a run that requires offloading. If no worker can safely run,
+return a typed initialization failure. Silently evaluating a heavy thunk
+on the libuv loop could prevent all IO and cancellation from progressing.
+A backend that only offers cooperative execution must document that
+capability up front.
+
+### Memory and worker lifetime
+
+Follow the [libuv integration contract](https://github.com/johnynek/bosatsu/blob/main/docs/design/2342-document-the-libuv-c-runtime-integration-contract.md)
+and the [Boehm thread registration API](https://github.com/ivmai/bdwgc/blob/v8.2.8/include/gc.h).
+
+1. Use a thread-safe collector and `GC_THREADS` in runtime and generated
+   C builds. Initialize the collector on the main thread and enable
+   explicit registration before starting workers.
+2. Register each worker with Boehm before touching any `BValue`. Confirm
+   registration before accepting jobs. Unregister only registrations
+   owned by that worker, after its last access to managed data.
+3. Keep queued closures, continuations, native requests and results
+   reachable from GC-scanned roots through completion. A pointer in
+   libuv-owned memory alone is insufficient. Ordinary IO workers
+   should use stable native buffers without traversing the Bosatsu heap.
+4. Canceling queued work can remove it before execution. A running pure
+   thunk finishes safely. Discard its value if cancellation won, then
+   acknowledge completion. Never kill a thread or reclaim its captured
+   values early. Shutdown joins the workers.
+5. A finite worker stack must be safe for every admitted thunk. Deep
+   recursion needs stack-safe lowering or a checked limit that reports a
+   typed runner failure before exhausting the stack. Increasing the stack
+   size alone cannot establish this invariant.
+
+### IO scheduling and cancellation
+
+[Libuv cancellation](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/request.rst#L64-L76)
+can fail once a request starts. A successfully canceled request still
+receives a callback. Keep the request alive until its last callback. Resolve
+the race on the loop using a unique registration for each wait. Treat
+confirmation of the requested cancellation as cancellation. Preserve an
+actual operation failure even if a stop was requested.
+
+| Operation | Action on cancellation |
+| --- | --- |
+| Sleep | Stop and close the timer. Account for its close callback. |
+| Join or process wait | Detach just this waiter and its deadline. Leave the target running. |
+| File request | Attempt cancellation where supported. Settle the actual result, including any returned resource. |
+| Stream read | Remove the read waiter. Stop reading when there is no demand. Preserve buffered bytes for the next reader. |
+| Stream write | Withdraw pending demand. Account for bytes already accepted. Never replay the write. |
+| Rename | Settle the in-flight operation and record whether it committed. Never replay it. |
+| Finalizer or close | Finish once. Keep its error even if cancellation is requested again. |
+
+Dispatch regular files and descriptor-relative operations to the IO pool.
+Retain every referenced handle until the operation settles. Use readiness
+and bounded buffers for pipes and terminals. A blocked pipe must never
+occupy the loop or monopolize a worker pool needed to unblock it.
+
+Consider a managed process that never reads stdin. A sibling fails while
+the writer is blocked on a full pipe. If the scope must join the writer
+before it can stop the process, waiting for the write to drain deadlocks.
+Libuv 1.52.1 cannot cancel a queued `uv_write_t`. Use nonblocking writes
+and cancellable readiness waits on POSIX. Leave the unsent suffix with
+the request until accepted or canceled. On every backend the writer must
+be able to stop without waiting for the peer to read. Stop the direct
+child before closing pipes that might flush during managed cleanup.
+
+Serialize operations that share a file position or decoder. Byte and UTF-8
+reads share one cursor, including any incomplete scalar. Preserve write
+order across text and bytes. Allow independent read and write progress on
+full-duplex streams. Cancellation of one waiter must never close a handle
+borrowed by another.
+
+Move each shared handle from open to closing **before** submitting close.
+Reject new operations with `BadFileDescriptor`. Withdraw outstanding
+readiness waits that have no native IO in flight. Marking the handle
+closing wins against any still-pending readiness wait. From that point
+even a queued notification or cancellation must leave the waiter for
+withdrawal with `BadFileDescriptor`. Waiting for bytes from a silent
+peer here can prevent close forever. Retire the wait registration before
+descriptor reuse. A delayed readiness event must match both the original
+handle and its current wait token to deliver a result.
+
+Settle operations already submitted to the OS before releasing their
+buffers. Issue at most one native close. Coalesce concurrent close callers.
+Do not retry a failed close against a potentially reused descriptor. A
+callback must refer to the original handle and request, even if the OS has
+already reused its descriptor number. Convert broken pipes and file-size
+limit failures to typed errors without changing an executed child's signal
+behavior.
+
+### Processes
+
+Preserve the [existing process lifecycle](minimal_prog_io_tools_design.html#spawned-process-lifecycle)
+for direct children, status and borrowed handles.
+
+- Keep literal argv, per-command environment and working directory, and
+  the distinction between launch failure and a nonzero exit. Use the
+  existing normalized status, including `128 + signal` on POSIX.
+- Replace the single pending wait slot with one shared completion and
+  multiple waiters. `wait`, `poll` and `wait_timeout` agree on the cached
+  result. A timeout removes only that waiter. A backend that copies data
+  on behalf of `UseHandle` must settle those copies before it reports
+  completion.
+- Canceling `wait` never invokes `terminate` or `kill`. Those explicit
+  operations target the direct child. A managed `with_process` or
+  `with_command` scope still performs its own shutdown and reaping on exit.
+- `Pipe` allocates handles for the caller. `UseHandle` borrows a handle
+  with a checked direction. Reserve it before launch and release it after
+  completion or failed launch. Reject conflicting operations through an
+  alias, including close, with `WouldBlock`. Waiting for the child here
+  could prevent the caller from stopping that same child.
+  Managed capture owns its internal pipes and must drain stdout and stderr
+  concurrently, even while supplying input. Canceling `run_capture` also
+  stops and reaps its owned child and closes its internal pipes.
+
+#### Preserve failures in process scopes
+
+Today `with_command` and `with_process` discard cleanup errors if `use`
+fails. Their `on_error` callback can return a successful value and has
+no way to combine an arbitrary body error `e` with the cleanup `IOError`.
+For example, a failed writer and a failed close must both reach the caller.
+
+At the next breaking core_alpha release, replace `on_error` with a pure
+error mapping and `combine_errors: (e, e) -> e`. Use
+`CommandScopeError -> e` for `with_command` and `IOError -> e` for
+`with_process`. Keep `use: SpawnResult -> Prog[e, a]` and the result
+`Prog[e, a]`. This lets both helpers use `bracket` directly. Callers that
+want to recover a value can use `recover` outside the scope.
+
+Map launch and cleanup failures at their respective boundaries. Aggregate
+multiple cleanup failures in execution order with `MultipleErrors` before
+mapping. Combine a body error first, then the mapped cleanup error. A clean
+cancellation followed by a cleanup failure raises the mapped failure.
+`CleanupFailed` will mean cleanup failed after launch, even if `use` never
+ran to completion. Never retry the command on that basis.
+
+Capture has a separate error channel. Extend `RunError` with
+`CaptureCleanupFailed(prior: Option[FailureReason], captured: Partial, error: IOError)`
+so the original timeout, output limit or communication failure and partial
+output survive a cleanup failure. Use `None` when only cleanup failed.
+Combine failures during partial launch in the existing `StartFailed` payload.
+
+## Secondary backends
+
+Use one semantic test suite across backends. Vary worker counts and
+scheduling order. None of the tests should depend on true parallel speedup.
+
+### JVM and Scala.js
+
+Keep expression evaluation in `MatchlessToValue` pure. Move execution of
+program values out of the synchronous `PredefImpl.run_prog` loop into a
+runner parameterized by a Cats Effect `F[_]`. Give each run its own IO
+environment, input cursors, output collection and child registry. Isolate
+mutable evaluation state before running the same closure on two workers.
+
+Use [Cats Effect fibers](https://typelevel.org/cats-effect/docs/typeclasses/spawn)
+and [cancellation masking](https://typelevel.org/cats-effect/docs/typeclasses/monadcancel)
+to implement the contract. Retain the Bosatsu terminal outcome for repeated
+joins. Cats Effect's [cancel](https://typelevel.org/cats-effect/api/3.x/cats/effect/kernel/Fiber.html)
+waits for finalization. Calling it sequentially for each sibling would break
+the request-all-before-waiting rule. Translate host failures at the adapter
+that knows the operation's error type.
+
+Propagate the effectful boundary through `LibraryEvaluation`, `EvalCommand`
+and `TestCommand`. Construct `Output` only after `Main` or `ProgTest`
+completes. On JVM, move blocking host IO off compute threads. On Scala.js,
+return control to the JavaScript event loop, including for timers. Keep
+`Future` or Promise conversion at the outer host boundary.
+
+### Node
+
+Replace synchronous reads and spin waits on the execution path with
+asynchronous Node operations and timers. The first Scala.js implementation
+of `compute` can yield and then evaluate locally. Long pure calls still
+block that event loop. [Node workers](https://nodejs.org/api/worker_threads.html)
+cannot directly receive an arbitrary evaluator closure through
+[structured cloning](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm).
+Do not promise a CPU thread for that backend. Keep unavailable host
+operations typed as `Unsupported`, including process operations where
+the backend lacks them.
 
 ### Python
-1. `start` and `compute` can use `threading.Thread` or a small executor.
-2. `join` can wait on a `threading.Condition` or `Event`.
-3. `cancel` is cooperative only; Python cannot safely kill an arbitrary thread.
-4. `compute` still matters even with the GIL because it keeps the caller's main thread free and works correctly for native code that releases the GIL.
-5. `spawn` should continue to use `subprocess.Popen` with `shell=False`.
-6. `Stdio.Inherit` maps to `None`, `Pipe` to `subprocess.PIPE`, `Null` to `subprocess.DEVNULL`, and `UseHandle` to the existing Python file object carried by the Bosatsu handle.
-7. The Python `Process` runtime object should cache exit code and own one shared waiter result so repeated or concurrent `wait` calls observe the same completion rather than racing independent `Popen.wait()` calls.
-8. On POSIX, Python reports signal termination as a negative return code. Bosatsu should normalize that to `128 + signal_number` before returning from `wait`.
-9. Canceling a Bosatsu fiber blocked in `wait(process)` must not kill the process.
 
-### C with libuv
-1. The current C runtime in this repository is not libuv-based today. It uses a synchronous `Prog` loop, `FILE*`-backed handles, blocking `fread`/`fwrite`, `fopen`, and `nanosleep`, and it still reports `spawn` and `wait` as unsupported.
-2. A real libuv backend should not wrap the existing blocking C runtime in worker threads. If we depend on libuv, the C runtime should use libuv directly for the `Bosatsu/Prog` scheduler and for the `Bosatsu/IO/Core` primitives.
-3. That means the C backend needs a genuine event-loop-driven fiber scheduler, a suspend/resume effect ABI, and a new opaque `Handle` representation built on `uv_file`, `uv_stream_t`, `uv_process_t`, `uv_timer_t`, `uv_fs_t`, and `uv_work_t`.
-4. The detailed plan is specified in the next section.
-
-## Detailed Scala/MatchlessToValue Design
-
-### Core split: pure evaluation stays pure, `Prog` execution becomes `F`
-The important Scala design choice is to keep two layers distinct:
-
-1. `MatchlessToValue` expression evaluation remains pure and produces `Value`.
-2. Executing a `Bosatsu/Prog::Prog[...]` value becomes effectful and runs in cats-effect `F[_]`.
-
-That means we do not try to make the whole Bosatsu evaluator asynchronous. We only make the `Prog` runner asynchronous.
-
-### Recommended API shape
-Keep the current pure API and add an effectful `Prog` runner adjacent to it.
-
-Recommended shape:
-
-```scala
-object MatchlessToValue {
-  def traverse[F[_]: Functor, A](
-      me: F[Expr[A]]
-  )(resolve: (A, PackageName, Identifier) => Eval[Value]): F[Eval[Value]]
-
-  def runProgF[F[_]: cats.effect.kernel.Async](
-      prog: Value,
-      runtime: ProgRuntime[F]
-  ): F[Either[Value, Value]]
-
-  def runProgMainF[F[_]: cats.effect.kernel.Async](
-      main: Value,
-      args: List[String],
-      runtime: ProgRuntime[F]
-  ): F[ProgRunResult]
-
-  def runProgTestF[F[_]: cats.effect.kernel.Async](
-      progTest: Value,
-      args: List[String],
-      runtime: ProgRuntime[F]
-  ): F[Either[Value, Value]]
-}
-```
-
-`ProgRuntime[F]` should own:
-
-1. stdin/stdout/stderr abstractions
-2. file/process/time externals
-3. fiber spawning and cancellation support
-4. any state needed for `Var`, `JoinHandle`, and `compute`
-
-### Why this split matters on Scala.js
-On Scala.js we cannot synchronously block waiting for `IO`.
-
-So the rule should be:
-
-1. core evaluation code never calls `Await.result`
-2. shared Scala core never calls `unsafeRunSync`
-3. `runProgF` returns `F[...]`
-4. only the outermost Scala.js host boundary converts that `F` to `Future`
-
-In other words, Scala.js support is not "special await support inside MatchlessToValue". It is "keep the whole `Prog` execution path inside `IO`, then convert to `Future` only where the JavaScript host needs it".
-
-### What happens at the Scala.js boundary
-The Scala.js adapter should:
-
-1. choose concrete `IO` for `F`
-2. run command/evaluation logic in `IO`
-3. call `unsafeToFuture()` only at the topmost JS integration boundary
-
-That boundary may be:
-
-1. a UI event handler
-2. a Node-facing API
-3. a JS-exported method
-
-Every layer below that boundary stays in `IO`, not `Future`.
-
-### Current code paths that need to change
-The current shared Scala code assumes a synchronous `Prog` runner in a few places.
-
-#### `Output`
-Right now:
-
-1. `Output.EvaluationResult` stores `Eval[Value]`
-2. `Output.RunMainResult` stores `Eval[PredefImpl.ProgRunResult]`
-3. `Output.TestOutput` stores `Option[Eval[Test]]`
-
-That shape can mostly stay if effectful `Prog` execution happens before constructing the output.
-
-#### `EvalCommand`
-Right now `EvalCommand.runOutput` is pure and uses:
-
-1. `result.value.map(...)`
-2. `PredefImpl.runProgMainWithSystemStdin(...)`
-
-For the MatchlessToValue + cats-effect path, `runOutput` should become effectful in the surrounding command `F`:
-
-1. evaluate the main value purely as today
-2. if `--run` is requested, call `MatchlessToValue.runProgMainF`
-3. once the `F[ProgRunResult]` completes, build an ordinary `Output.RunMainResult(Eval.now(result))`
-
-That keeps `Output` simple while moving the actual program execution into `F`.
-
-#### `TestCommand`
-The same pattern applies to `ProgTest`:
-
-1. pure evaluation still discovers and builds the `ProgTest` value
-2. command execution calls `runProgTestF` inside `F`
-3. once the test value is available, build ordinary `Test` output data
-
-#### `LibraryEvaluation` and `Evaluation`
-These types should keep their pure value-evaluation responsibilities.
-
-Add effectful helpers rather than making the whole type effectful:
-
-1. `evaluateMainValue` stays pure
-2. new `runMainF(...)` helpers execute returned `Main` values in `F`
-3. new `runProgTestF(...)` helpers execute returned `ProgTest` values in `F`
-
-This keeps the pure compiler/evaluator pipeline reusable and isolates concurrency to the `Prog` boundary.
-
-### `start`, `join`, and `cancel` in cats-effect
-Inside the Scala runtime, the implementation should directly use cats-effect fibers.
-
-Recommended mapping:
-
-1. `start` -> `Spawn[F].start(runProgF(child, runtime))`
-2. `join` -> wait on the cats-effect fiber and map its result to `JoinResult`
-3. `cancel` -> `fiber.cancel`
-
-If extra bookkeeping is needed for Bosatsu handles or repeated joins, wrap the cats-effect fiber in a small runtime object built from `Ref[F, State]` and `Deferred[F, JoinResult[...]]`.
-
-### `compute` on Scala.js
-This is the one place where Scala.js is materially different.
-
-On JVM and Scala Native:
-
-1. `compute` can run on the cats-effect runtime in the normal way
-2. the runtime can use its normal scheduler/fiber machinery
-
-On Scala.js:
-
-1. `start`, `join`, and `cancel` still work as fiber concurrency
-2. `compute` cannot promise a real background CPU thread in shared code
-3. the shared implementation should therefore be documented as fairness-only on Scala.js: it yields back to the event loop and then evaluates the pure thunk
-4. if Bosatsu later needs actual off-main-thread compute on Scala.js, that is a separate Web Worker integration, not something `MatchlessToValue` can solve by itself
-
-So the portable contract is:
-
-1. on JVM/Native, `compute` may move work to another runtime thread
-2. on Scala.js, `compute` preserves async/fiber structure but does not create real parallel CPU execution
-
-### Process support in `MatchlessToValue`, `bosatsu_node`, and browser Scala.js
-`Bosatsu/IO/Core.spawn` and `wait` need a concrete effectful runtime design too, and this is the one place where JVM and Scala.js cannot share a single host API.
-
-The important design rule is:
-
-1. shared `MatchlessToValue` code depends only on a process capability inside `ProgRuntime[F]`
-2. JVM provides one implementation of that capability
-3. `bosatsu_node` provides a Node-specific Scala.js implementation
-4. browser-oriented Scala.js provides an unsupported implementation
-
-That avoids baking `java.lang.ProcessBuilder` assumptions in to shared Scala code.
-
-#### Why not just use `java.lang.ProcessBuilder` everywhere
-Because Scala.js does not have it.
-
-That means the old JVM-only `Predef` strategy cannot be the shared design for process support once `MatchlessToValue` becomes the primary runtime.
-
-#### What fs2 gives us
-This repository already depends on `fs2-io` on both JVM and Scala.js, and `cliJS` already uses `fs2.io.process.ProcessBuilder` under `bosatsu_node`.
-
-That matters because fs2 demonstrates:
-
-1. there is already a shared Scala API for launching child processes on both JVM and Scala.js
-2. on Scala.js, that fs2 implementation is Node-specific and delegates to Node `child_process.spawn`
-3. so a working Node-backed process layer for `bosatsu_node` is realistic
-
-But fs2 is not a drop-in Bosatsu process runtime contract.
-
-Why not:
-
-1. fs2 `ProcessBuilder` models command, args, cwd, env, and pipe-based stdio only; it does not directly model Bosatsu `StdioConfig`
-2. fs2 `spawn` returns a `Resource`, and releasing that resource kills the child if it is still running
-3. fs2 `Process` stream docs explicitly warn that canceling in-progress stdin/stdout/stderr work may kill the process
-4. on Scala.js, fs2 process support is a Node runtime story, not a browser story
-
-So the right design is:
-
-1. use fs2 as precedent and optional implementation substrate where it fits
-2. keep Bosatsu's own `Process`/`Handle` semantics as the source of truth
-3. make the Node Scala.js runtime explicit rather than pretending all Scala.js targets are equal
-
-#### Preferred platform split
-
-##### JVM
-On JVM, the `ProgRuntime[F]` process backend should continue to use `java.lang.ProcessBuilder` plus cats-effect-managed state.
-
-Recommended JVM runtime object:
-
-1. the underlying `java.lang.Process`
-2. a cached `Deferred[F, Int]` or equivalent shared completion cell for the normalized exit code
-3. optional bridge fibers for `UseHandle(stdin)`, `UseHandle(stdout)`, and `UseHandle(stderr)`
-4. a shared completion result for those bridge fibers so repeated `wait` calls do not rerun cleanup
-
-JVM `spawn`:
-
-1. build a `ProcessBuilder(cmd :: args)` with no shell wrapper
-2. do not override cwd or environment, so the existing Bosatsu API keeps inheriting both
-3. map `Inherit`, `Null`, and `Pipe` directly to `ProcessBuilder.Redirect.INHERIT`, `Redirect.DISCARD`, and `Redirect.PIPE`
-4. for `Pipe`, return Bosatsu `Handle` values around the child streams exactly as the current JVM evaluator does
-5. for `UseHandle`, configure that child stream as `Redirect.PIPE`, then start a cats-effect bridge fiber
-6. `stdin = UseHandle(h)` copies from the supplied readable Bosatsu handle in to the child stdin stream, then closes child stdin on EOF
-7. `stdout = UseHandle(h)` or `stderr = UseHandle(h)` copies from the child stream to the supplied writable Bosatsu handle
-8. if bridge setup fails, fail `spawn` with `IOError`
-9. only literal `Pipe` returns `Some(handle)` in `SpawnResult`
-
-JVM `wait`:
-
-1. if exit code is already cached, return it immediately
-2. otherwise wait on `process.onExit` inside `F` rather than blocking a thread in `waitFor`
-3. normalize the resulting exit code as needed for the shared Bosatsu contract
-4. if the process used `UseHandle` bridges, wait for those bridge fibers to settle before returning success from `wait`
-5. if a bridge fiber failed with an IO-level error, surface that as `Prog[IOError, Int]` failure from `wait`
-6. canceling the Bosatsu wait fiber does not destroy the process
-
-##### `bosatsu_node`
-For `bosatsu_node`, the Scala.js runtime should provide a separate Node-specific process backend.
-
-Recommended Node runtime substrate:
-
-1. use a small Scala.js facade over Node `child_process.spawn`
-2. use Node stream objects directly for child stdin/stdout/stderr
-3. keep the Bosatsu runtime object in Scala, just as on JVM, but back it with Node handles instead of Java process objects
-
-This is better than trying to pretend browser Scala.js can participate, and it is also a better semantic fit than relying on raw fs2 `Resource` lifecycle as the Bosatsu process object.
-
-Node `spawn` should:
-
-1. call Node `child_process.spawn(cmd, args, options)` with no shell wrapper
-2. map Bosatsu `Stdio` directly to Node stdio entries where possible:
-3. `Inherit` -> `inherit`
-4. `Null` -> `ignore`
-5. `Pipe` -> `pipe`
-6. `UseHandle(handle)` -> pass the underlying Node stream or file descriptor when the Bosatsu handle wraps one
-7. if a Bosatsu handle cannot be natively handed to Node for `UseHandle`, fall back to the same bridge-fiber strategy used on JVM
-8. return `Some(handle)` only for literal `Pipe`
-9. cache both normal exit code and signal termination information from the Node child-process events
-
-Node `wait` should:
-
-1. if exit has already been observed, return the cached normalized code immediately
-2. otherwise wait on a shared `Deferred[F, Int]` completed from Node child-process exit events
-3. if Node reports normal exit, return that exit code
-4. if Node reports signal termination, map the signal name through `os.constants.signals` and return `128 + signal_number`
-5. if Node reports an unknown signal name that cannot be mapped, fail `wait` with `IOError`
-6. if `UseHandle` fell back to bridge fibers, wait for those bridge fibers before completing `wait`
-7. canceling the Bosatsu wait fiber does not call `child.kill()`
-
-This gives `bosatsu_node` real process support without requiring impossible browser APIs.
-
-##### Browser Scala.js
-For browser-oriented Scala.js runtimes:
-
-1. `spawn` should fail with `IOError.Unsupported`
-2. `wait` should fail with `IOError.Unsupported`
-3. this should be wired in as an explicit browser runtime choice, not discovered accidentally at runtime after trying to import Node modules
-
-So the policy is:
-
-1. generic shared Scala.js process support: unsupported
-2. `bosatsu_node`: supported through a Node-specific backend
-3. JVM: supported through the JVM backend
-
-### No internal `Future` in shared core
-The shared Scala implementation should not switch to `Future` internally just because Scala.js ends in a `Future`.
-
-Reasons:
-
-1. the rest of the tooling already composes in `F`
-2. cats-effect gives cancellation and fiber semantics that `Future` does not
-3. converting to `Future` too early would throw away the exact semantics we are trying to add for `start`, `join`, and `cancel`
-
-So the design should be:
-
-1. shared core: `Eval` for pure value construction, `F` for `Prog` execution
-2. Scala.js shell: `IO` at the boundary, then `unsafeToFuture()`
-
-### Concrete design choice
-To minimize later ambiguity, this design commits to the following for Scala:
-
-1. keep `MatchlessToValue.traverse` pure
-2. add effectful `runProgF`/`runProgMainF`/`runProgTestF` helpers
-3. do not block anywhere in shared Scala code
-4. do not introduce `Future` into shared evaluator code
-5. on Scala.js, convert `IO` to `Future` only at the outermost host boundary
-6. accept that shared `compute` on Scala.js is fairness-only unless a later Web Worker backend exists
-7. make process support a runtime capability with three explicit cases: JVM supported, `bosatsu_node` supported, browser Scala.js unsupported
-
-## Detailed Python Runtime Design
-
-### Process support in `ProgExt.py`
-The current Python runtime already has the right overall shape for `spawn` and `wait`: it uses `subprocess.Popen`, it returns Bosatsu handles for `Pipe`, and it caches the exit code on the process object.
-
-The design should keep that shape and tighten the concurrency details.
-
-#### `spawn`
-Recommended Python `spawn` behavior:
-
-1. continue to call `subprocess.Popen([cmd, *args], shell=False, stdin=..., stdout=..., stderr=...)`
-2. keep inheriting cwd and environment, because the Bosatsu API does not yet expose either
-3. map `Inherit` to `None`, `Pipe` to `subprocess.PIPE`, `Null` to `subprocess.DEVNULL`, and `UseHandle` to the existing Python stream object stored in the Bosatsu handle
-4. validate readable vs writable directions exactly as the current implementation already does
-5. return `Some(handle)` only for streams configured as `Pipe`
-6. keep the current UTF-8-oriented process pipe behavior; the Python runtime's byte helpers already peel through `.buffer` when present, so one Bosatsu handle can still support both UTF-8 and byte operations
-
-#### `wait`
-For correctness once Bosatsu adds concurrency, the Python `Process` object should carry a little more shared state than it does today:
-
-1. the underlying `subprocess.Popen`
-2. cached normalized exit code
-3. a lock
-4. an `Event` or equivalent shared completion signal
-5. a flag indicating whether a background waiter thread has already been started
-
-Recommended Python `wait` behavior:
-
-1. if the exit code is already cached, return it immediately
-2. otherwise, ensure exactly one daemon waiter thread is started for that process
-3. that waiter thread calls `Popen.wait()`, normalizes the result, stores it, and signals the shared completion event
-4. all Bosatsu `wait(process)` calls block on that one shared completion event rather than issuing their own competing `Popen.wait()` calls
-5. on POSIX, if `Popen.wait()` reports a negative return code, normalize it to `128 + signal_number`
-6. canceling a Bosatsu fiber blocked in `wait(process)` does not kill the external process
-
-This keeps the Python runtime simple, preserves the current `subprocess`-based design, and gives repeated/concurrent `wait` calls a precise shared result model.
-
-## Detailed C/libuv Runtime Design
-
-### Why the current C runtime must change
-Today the C runtime is centered on `c_runtime/bosatsu_ext_Bosatsu_l_Prog.c`, where:
-
-1. `bsts_Bosatsu_Prog_run` is a single synchronous stack machine.
-2. `ProgTagEffect` calls a C callback that must return the next `Prog` immediately.
-3. `Bosatsu/IO/Core` uses blocking stdio and POSIX-style calls in `c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core.c`.
-
-That model cannot support a real libuv backend:
-
-1. `uv_run()` is the central libuv loop and is not reentrant.
-2. libuv handles are long-lived and requests are short-lived objects that complete later in callbacks.
-3. file system requests, timers, process exit, stream reads, and `uv_queue_work()` all complete asynchronously.
-
-So the libuv backend cannot keep the current "effect callback returns the next `Prog` now" contract internally. It needs a scheduler that can suspend a fiber and later resume it from a libuv callback.
-
-### High-level runtime shape
-Keep the public Bosatsu API unchanged and replace the C runtime internals with:
-
-1. `BSTS_Prog_Runtime`
-   - owns one `uv_loop_t`
-   - owns the scheduler queue of ready fibers
-   - owns one `uv_idle_t` used to drain the ready queue
-   - tracks the root fiber result
-   - tracks outstanding child fibers and open runtime-owned handles
-2. `BSTS_Prog_Fiber`
-   - current `Prog` node being evaluated
-   - continuation stack for `flat_map` and `recover`
-   - state: `Ready`, `Running`, `Suspended`, `Done`
-   - cancellation flag
-   - pointer to optional join state
-3. `BSTS_Prog_Join`
-   - terminal result slot: `Succeeded`, `Errored`, `Canceled`, or still running
-   - intrusive list of fibers waiting in `join`
-   - ownership count so the runtime can free it after all waiters and handles are gone
-4. `BSTS_Prog_Request`
-   - heap object used as the baton for each in-flight libuv request
-   - stores the owning fiber
-   - stores request-kind-specific payload such as buffers, paths, offsets, or write data
-   - stores cleanup and cancellation hooks
-
-### Root execution flow
-`bsts_Bosatsu_Prog_run_main` and `bsts_Bosatsu_Prog_run_test` should become:
-
-1. allocate a fresh `uv_loop_t` with `uv_loop_init`
-2. initialize a `BSTS_Prog_Runtime` around that loop
-3. initialize a scheduler `uv_idle_t`
-4. create the root fiber from the Bosatsu `Main` or `ProgTest`
-5. enqueue the root fiber on the ready queue
-6. start the idle handle so ready fibers are drained
-7. call `uv_run(loop, UV_RUN_DEFAULT)`
-8. once the root fiber is terminal, cancel any detached child fibers that are still running
-9. continue draining close callbacks until `uv_loop_alive(loop)` is false
-10. call `uv_loop_close`
-
-This matches libuv's requirement that the loop can only be closed after all handles and requests are closed.
-
-### Scheduler design
-The runtime should use a cooperative fiber scheduler on top of the single libuv loop thread.
-
-#### Ready queue
-1. Fibers that can continue immediately are pushed onto a ready queue.
-2. A single `uv_idle_t` callback drains that queue.
-3. When the queue becomes empty, stop the idle handle.
-4. When the queue transitions from empty to non-empty, start the idle handle again.
-
-Using `uv_idle_t` is important because active idle handles force libuv to poll with zero timeout instead of blocking for I/O. That lets pure Bosatsu fibers continue to make progress without reentering `uv_run()` from inside callbacks.
-
-#### Step budget
-Each time a fiber is scheduled, it should run only up to a fixed step budget, for example 1024 `Prog` nodes, before being re-enqueued.
-
-This prevents one long pure Bosatsu loop from monopolizing the event loop thread and starving timers, process exit callbacks, stream reads, or completed filesystem requests.
-
-#### No direct recursive resume from callbacks
-libuv callbacks should never directly run an entire fiber to completion. They should:
-
-1. write the fiber's next `Prog` value
-2. mark the fiber `Ready`
-3. enqueue it
-4. return
-
-The idle scheduler callback is the only place that drains ready fibers. This avoids callback nesting and respects the fact that `uv_run()` is not reentrant.
-
-### Internal effect ABI
-The current C runtime treats `ProgTagEffect` as:
-
-1. payload argument
-2. pure callback `BValue -> BValue`
-
-That is too weak for libuv because an effect may complete later. The public `Prog` tag can stay the same, but the internal C ABI of the effect payload should change to a start/resume protocol.
-
-Recommended internal shape:
-
-```c
-typedef enum {
-  BSTS_EFFECT_IMMEDIATE,
-  BSTS_EFFECT_PENDING
-} BSTS_Effect_Result_Tag;
-
-typedef struct {
-  BSTS_Effect_Result_Tag tag;
-  BValue next_prog; /* valid only for IMMEDIATE */
-} BSTS_Effect_Result;
-
-typedef BSTS_Effect_Result (*BSTS_Effect_Start)(
-  BSTS_Prog_Runtime *runtime,
-  BSTS_Prog_Fiber *fiber,
-  BValue arg,
-  void *effect_data
-);
-```
-
-Then:
-
-1. `bsts_prog_effect1/2/3/4` create `ProgTagEffect` values holding the effect argument and an opaque effect descriptor.
-2. When the fiber stepper sees `ProgTagEffect`, it calls the descriptor's `start(...)`.
-3. If the result is `BSTS_EFFECT_IMMEDIATE`, evaluation continues in the same fiber activation with `next_prog`.
-4. If the result is `BSTS_EFFECT_PENDING`, the fiber becomes `Suspended` and will only resume from a later libuv callback.
-
-The effect descriptor should also carry:
-
-1. a cancel hook
-2. a cleanup hook
-3. an effect kind tag for debugging
-
-### Fiber semantics in the libuv runtime
-The synchronous `Pure`, `Raise`, `FlatMap`, `Recover`, and `ApplyFix` logic can remain the same as today.
-
-Only the `Effect` case changes:
-
-1. synchronous effects such as `pure`, `raise_error`, `observe`, `new_var`, and most `Var` operations complete immediately
-2. asynchronous effects such as `sleep`, `compute`, stream reads, stream writes, file reads, file writes, `spawn`, and `wait` suspend the current fiber
-3. the completion callback later installs either `prog_pure(value)` or `prog_raise_error(err)` as the fiber's next `Prog` and re-enqueues the fiber
-
-This lets existing Bosatsu code continue to think of `Prog` as one monad, while the C runtime turns that monad into a libuv-managed continuation machine.
-
-### JoinHandle implementation in C
-`start`, `join`, and `cancel` should be implemented directly in the fiber scheduler.
-
-#### C `start`
-1. Create a child `BSTS_Prog_Fiber`.
-2. Create a `BSTS_Prog_Join` state object in `Running`.
-3. Point the child at that join state.
-4. Enqueue the child.
-5. Return the opaque `JoinHandle`.
-
-#### C `join`
-1. If the join state is terminal, return that `JoinResult` immediately.
-2. Otherwise, add the current fiber to the join waiters list and suspend it.
-3. When the child reaches a terminal state, all join waiters are re-enqueued.
-
-#### C `cancel`
-1. Set the child's cancellation flag.
-2. If the child is currently suspended in a request that supports cancellation, invoke its cancel hook.
-3. If the child is ready but not running, leave it in the queue and let the next scheduler checkpoint observe cancellation.
-4. If the child is already terminal, do nothing.
-
-### Cancellation policy for pending libuv work
-Cancellation must be effect-specific.
-
-#### Canceling `compute`
-1. Use `uv_queue_work`.
-2. If `uv_cancel()` succeeds before work starts, the after-work callback reports `UV_ECANCELED` and the fiber becomes `Canceled`.
-3. If work has already started, cancellation becomes best-effort only. The worker thread runs to completion, but the after-work callback checks the fiber cancellation flag and discards the computed value.
-
-#### Filesystem requests
-1. Requests such as `uv_fs_open`, `uv_fs_read`, `uv_fs_write`, `uv_fs_close`, `uv_fs_scandir`, `uv_fs_lstat`, and `uv_fs_rename` should be issued asynchronously with callbacks.
-2. If `uv_cancel()` succeeds, the callback will eventually run with `UV_ECANCELED`.
-3. If the request is already executing, cancellation becomes best-effort only and the callback result is discarded if the fiber is already canceled.
-
-#### Stream reads and writes
-1. `uv_write_t` requests are canceled by `uv_close()` of the underlying handle; libuv reports the write callback with `UV_ECANCELED`.
-2. A pending stream read is canceled by removing the Bosatsu read waiter from the handle's pending-read queue. If the handle has no pending reads and no buffered demand, `uv_read_stop()` may be called.
-3. Canceling a Bosatsu fiber that is waiting on a stream read does not close the stream itself.
-
-#### Canceling `sleep`
-1. Implement `sleep` with a one-shot `uv_timer_t`.
-2. Canceling `sleep` stops the timer and closes the timer handle.
-3. The fiber then resumes as `Canceled`.
-
-#### Canceling `wait(process)`
-1. Canceling a fiber blocked in `Bosatsu/IO/Core::wait` only cancels the Bosatsu wait.
-2. It does not invoke the direct-child `terminate` or `kill` APIs, so it does not stop the external process.
-
-### C `Handle` representation
-The current C runtime stores:
-
-```c
-typedef struct {
-  BSTS_Handle_Kind kind;
-  FILE *file;
-  int readable;
-  int writable;
-  int close_on_close;
-  int closed;
-} BSTS_Core_Handle;
-```
-
-That must be replaced in the libuv backend with an internal union:
-
-```c
-typedef enum {
-  BSTS_HANDLE_FILE,
-  BSTS_HANDLE_STREAM
-} BSTS_Handle_Kind;
-
-typedef struct BSTS_Core_Handle BSTS_Core_Handle;
-
-struct BSTS_Core_Handle {
-  BSTS_Handle_Kind kind;
-  int readable;
-  int writable;
-  int closed;
-  int closing;
-  int eof;
-  int close_on_close;
-
-  union {
-    struct {
-      uv_file fd;
-      int64_t offset;
-      int append_mode;
-    } file;
-    struct {
-      uv_stream_t *stream;
-      ByteQueue read_buffer;
-      PendingRead *reads_head;
-      PendingRead *reads_tail;
-      PendingWrite *writes_head;
-      PendingWrite *writes_tail;
-      size_t buffered_bytes;
-      int read_started;
-      int backpressured;
-    } stream;
-  } as;
-};
-```
-
-The Bosatsu `Handle` surface stays opaque. Only the runtime representation changes.
-
-### Regular files vs streams
-The libuv backend should not force everything through one abstraction internally.
-
-#### Regular-file handles
-Use `uv_file` plus `uv_fs_*` requests:
-
-1. `open_file` -> `uv_fs_open`
-2. `read_bytes` and `read_utf8` -> `uv_fs_read`
-3. `write_bytes` and `write_utf8` -> `uv_fs_write`
-4. `close` -> `uv_fs_close`
-5. `stat` -> `uv_fs_lstat`
-6. `rename` -> `uv_fs_rename`
-7. `mkdir` -> `uv_fs_mkdir`
-8. `list_dir` -> `uv_fs_scandir`
-9. temp paths -> `uv_fs_mkdtemp` and `uv_fs_mkstemp`
-
-Each regular-file handle should track a logical offset:
-
-1. for `Read`, start at `0` and increment after each successful read
-2. for `WriteTruncate`, start at `0`
-3. for `Append`, open with append flags and let the OS append semantics decide the actual write position
-
-#### Stream handles
-Use `uv_stream_t` plus stream requests:
-
-1. stdin/stdout/stderr
-2. process pipes created by `spawn`
-3. any future socket-like handles
-
-For streams:
-
-1. reading is driven by `uv_read_start`
-2. writing is driven by `uv_write`
-3. closing is driven by `uv_close`
-
-### stdin/stdout/stderr under libuv
-Do not keep wrapping C stdio `stdin`, `stdout`, and `stderr` as `FILE*`.
-
-Instead:
-
-1. detect the underlying stdio kind
-2. if it is a TTY, wrap it with `uv_tty_t`
-3. otherwise wrap it with `uv_pipe_t` using the inherited file descriptor
-
-This keeps Bosatsu stdio on libuv-native stream handles, which is required for nonblocking reads and async writes.
-
-### Read semantics
-The Bosatsu surface already has one opaque `Handle`, but the runtime must distinguish file reads from stream reads.
-
-#### `read_bytes`
-For regular files:
-
-1. issue one `uv_fs_read` request for up to `max_bytes`
-2. on `result == 0`, return `None`
-3. otherwise return exactly the bytes read
-4. advance the file offset by the number of bytes read
-
-For streams:
-
-1. maintain a byte queue on the handle
-2. keep `uv_read_start` active while the stream is readable
-3. if buffered bytes are available, satisfy the Bosatsu read immediately
-4. if EOF has already been observed and the buffer is empty, return `None`
-5. otherwise register the fiber as a pending read waiter and suspend it
-
-#### `read_utf8`
-For regular files:
-
-1. issue `uv_fs_read` for a raw byte chunk
-2. decode only complete UTF-8 prefixes
-3. if the returned bytes end mid-code-point, keep the trailing partial bytes in a small per-handle decode buffer and prepend them to the next read
-
-For streams:
-
-1. read raw bytes into the same stream byte queue used by `read_bytes`
-2. decode from that queue only when at least one full UTF-8 code point is available
-3. if the queue ends in a partial code point and EOF has not occurred, wait for more bytes
-4. if EOF occurs with an incomplete trailing sequence, return `InvalidUtf8`
-
-This is stricter and more correct than the current `fread` implementation, which can fail merely because a chunk boundary split a multibyte UTF-8 code point.
-
-### Backpressure for stream reads
-If the libuv backend keeps `uv_read_start` active forever, unread data can accumulate without bound. The runtime should therefore implement explicit buffering thresholds.
-
-Recommended policy:
-
-1. high-water mark: 1 MiB of buffered unread stream data
-2. low-water mark: 256 KiB
-3. once buffered unread data reaches the high-water mark, call `uv_read_stop`
-4. once consumers drain the buffer below the low-water mark, call `uv_read_start` again
-
-This keeps process pipes and stdin responsive without turning unread output into unbounded memory growth.
-
-### Write semantics
-#### `write_bytes` and `write_utf8`
-For regular files:
-
-1. allocate a request baton owning the bytes to write
-2. issue `uv_fs_write`
-3. on success, advance the file offset for non-append files
-4. resume the suspended fiber with `Unit`
-
-For streams:
-
-1. copy or retain the bytes until the `uv_write_t` callback fires
-2. queue writes in order per handle
-3. resume the waiting fiber from the write callback
-
-#### `flush`
-To match the current JVM, Python, and C meanings, `flush` should not mean durable disk sync.
-
-Instead:
-
-1. for regular files, `flush` waits for all prior write requests on that handle to complete
-2. for streams, `flush` waits for all queued `uv_write_t` requests on that handle to complete
-3. no `uv_fs_fsync` is implied by `flush`
-
-If Bosatsu later needs durable sync, that should be a separate explicit file API.
-
-### Closing handles
-#### Closing regular files
-1. mark the handle closed
-2. if there are no in-flight requests, issue `uv_fs_close`
-3. if there are in-flight requests, defer close until the last callback completes
-
-#### Closing streams
-1. mark the handle closed
-2. call `uv_close`
-3. free the libuv stream object only from `close_cb`
-
-This follows libuv's rule that handle memory must stay valid until `close_cb`.
-
-### `Bosatsu/IO/Core` mapping in the libuv backend
-The built-in effectful IO surface should map directly to libuv:
-
-1. `open_file` -> `uv_fs_open`
-2. `create_temp_file` -> `uv_fs_mkstemp`
-3. `create_temp_dir` -> `uv_fs_mkdtemp`
-4. `list_dir` -> `uv_fs_scandir` + `uv_fs_scandir_next`
-5. `stat` -> `uv_fs_lstat`
-6. `mkdir` -> `uv_fs_mkdir`, with Bosatsu-side recursion helper issuing repeated requests
-7. `remove` -> `uv_fs_unlink` or `uv_fs_rmdir`, with recursive tree walk built from `uv_fs_lstat` and `uv_fs_scandir`
-8. `rename` -> `uv_fs_rename`
-9. `get_env` -> `uv_os_getenv`
-10. `spawn` -> `uv_spawn`
-11. `wait` -> process exit callback over `uv_process_t`
-12. `now_wall` -> `uv_clock_gettime(UV_CLOCK_REALTIME, ...)` when available, otherwise existing platform fallback
-13. `now_mono` -> `uv_hrtime()` or `uv_clock_gettime(UV_CLOCK_MONOTONIC, ...)`
-14. `sleep` -> `uv_timer_t`
-
-### Process implementation
-The current C runtime reports `spawn` and `wait` as unsupported. The libuv backend should make them first-class.
-
-Recommended `Process` runtime object:
-
-1. `uv_process_t process`
-2. cached normalized Bosatsu exit code
-3. completion flag
-4. intrusive list of Bosatsu fibers waiting in `wait`
-5. optional wrapped handles for child stdin/stdout/stderr pipes
-
-#### Process `spawn`
-1. build `uv_process_options_t` with argv semantics and no shell wrapper
-2. leave `cwd = NULL` and `env = NULL` so the current Bosatsu API continues to inherit both
-3. map Bosatsu `Stdio` to `uv_stdio_container_t`
-4. `Inherit` maps to `UV_INHERIT_FD` or `UV_INHERIT_STREAM`
-5. `Null` maps to `UV_IGNORE`
-6. `Pipe` creates a fresh `uv_pipe_t` and uses `UV_CREATE_PIPE` plus direction flags from the child-process perspective:
-7. child stdin uses `UV_READABLE_PIPE`
-8. child stdout and child stderr use `UV_WRITABLE_PIPE`
-9. `UseHandle(handle)` should use native inheritance, not a background copy task:
-10. if the Bosatsu handle wraps a `uv_stream_t`, use `UV_INHERIT_STREAM`
-11. if the Bosatsu handle wraps a regular-file descriptor, use `UV_INHERIT_FD`
-12. validate direction before spawning: stdin requires a readable Bosatsu handle; stdout/stderr require writable Bosatsu handles
-13. return `Some(handle)` only for literal `Pipe`; `UseHandle` still returns `None` in `SpawnResult`
-14. if any step fails after allocating temporary `uv_pipe_t` handles, close them and fail `spawn` with `IOError`
-
-#### Process `wait`
-1. if the process has already exited, return the cached exit code immediately
-2. otherwise add the current fiber to the process waiters list and suspend it
-3. in the `uv_exit_cb`, normalize libuv's `(exit_status, term_signal)` pair to the Bosatsu `Int` contract:
-4. if `term_signal == 0`, return `exit_status`
-5. otherwise return `128 + term_signal`
-6. cache that normalized code and wake all waiters
-7. canceling one Bosatsu `wait(process)` removes only that waiter; it does not call `uv_process_kill`
-8. `wait` does not close or drain any returned `Pipe` handles
-9. close the `uv_process_t` handle only after the exit callback
-
-### `compute` implementation
-`compute` should use `uv_queue_work`.
-
-#### Worker-side execution
-1. the work callback evaluates the Bosatsu thunk `Unit -> a`
-2. it stores the resulting `BValue` in the request baton
-3. it does not call libuv APIs other than thread-safe primitives allowed from worker threads
-
-#### Loop-side completion
-1. the after-work callback runs on the libuv loop thread
-2. if status is `UV_ECANCELED`, resume the fiber as canceled
-3. otherwise, if the fiber was canceled while the work was already running, discard the result and mark the fiber canceled
-4. otherwise resume the fiber with `prog_pure(result)`
-
-This gives `compute` the right "off the event loop" behavior without inventing a second scheduler.
-
-### libuv `sleep`
-Implement `sleep` with a one-shot `uv_timer_t`:
-
-1. create timer handle
-2. `uv_timer_start(..., timeout_ms, 0)`
-3. on timer callback, close the timer handle and resume the fiber with `Unit`
-4. on cancellation, stop and close the timer handle and mark the fiber canceled
-
-### `Var` under libuv
-`Var` does not need libuv. The current atomic/CAS implementation can stay:
-
-1. it is already nonblocking
-2. it is already effectful only at `Prog` execution time
-3. it composes with the fiber scheduler without extra event-loop work
-
-### Migration from the current C implementation
-The current files should not be incrementally peppered with `#ifdef LIBUV` until they are unreadable.
-
-Recommended implementation split:
-
-1. keep the current synchronous runtime as a separate backend for environments that do not want libuv
-2. add a libuv runtime implementation in separate files
-3. select the backend at build time
-
-Suggested file layout:
-
-1. `c_runtime/bosatsu_prog_uv.h`
-2. `c_runtime/bosatsu_prog_uv.c`
-3. `c_runtime/bosatsu_ext_Bosatsu_l_Prog_uv.c`
-4. `c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core_uv.c`
-5. `c_runtime/Makefile` or build config changes to link libuv
-
-The existing synchronous files remain the reference implementation for the old backend, but the libuv backend becomes the concurrency-capable one.
-
-### Concrete change from today's C runtime
-The migration is not "add a few libuv calls". It is:
-
-1. replace the single blocking `bsts_Bosatsu_Prog_run` loop with a fiber scheduler on top of `uv_run`
-2. replace `FILE*` handles with a `uv_file`/`uv_stream_t` union
-3. replace blocking `fread`/`fwrite`/`fopen`/`nanosleep` paths with `uv_fs_*`, `uv_read_start`, `uv_write`, `uv_timer_t`, and `uv_spawn`
-4. implement `spawn` and `wait` for real
-5. add request batons, close callbacks, and cleanup paths required by libuv
-6. keep the Bosatsu package surface unchanged
-
-### Chosen policy for the libuv backend
-To minimize later decision churn, this design commits to the following:
-
-1. use libuv directly for all built-in C backend IO and scheduling
-2. do not keep `FILE*` in the libuv backend
-3. do not reinterpret `flush` as `fsync`
-4. do not kill external processes when canceling a Bosatsu fiber blocked in `wait(process)`
-5. do not reenter `uv_run()` from callbacks
-6. use a scheduler step budget for fairness
-7. use `uv_queue_work` for `compute`
-8. use `uv_fs_*` for regular files and `uv_stream_t` operations for streams
-
-### libuv + libgc interaction
-The libuv backend is not just "an event loop dependency". It is a multi-threaded runtime:
-
-1. the event loop itself runs on one thread
-2. `uv_queue_work()` runs callbacks on libuv worker threads
-3. asynchronous filesystem operations also use libuv's global threadpool internally
-
-At the same time, Bosatsu's C runtime allocates nearly all runtime objects with Boehm GC (`GC_malloc`, `GC_malloc_atomic`, etc.), so the libuv backend must be designed as a multithreaded GC client from day one.
-
-#### What libuv guarantees
-Per libuv documentation:
-
-1. libuv provides cross-platform threading and synchronization primitives
-2. libuv has a global threadpool
-3. that threadpool is used for `uv_queue_work()` and for filesystem operations
-
-So if we adopt libuv, the C runtime is definitely multi-threaded even if Bosatsu user code never calls `start`.
-
-#### What libgc requires
-Per bdwgc upstream:
-
-1. the collector is built with multi-threading support enabled by default unless explicitly disabled
-2. multithreaded client code should define `GC_THREADS` before including `gc.h`
-3. threads created by third-party libraries normally require explicit registration with `GC_register_my_thread()`
-4. such explicitly registered threads must later call `GC_unregister_my_thread()`
-
-This is the most important integration constraint in the entire design.
-
-#### Consequence for the Bosatsu libuv backend
-The event-loop thread is easy:
-
-1. initialize Boehm early with `GC_INIT()`
-2. define `GC_THREADS` in runtime source files that use the collector
-3. treat the main/event-loop thread as the implicitly registered main thread
-
-The worker-thread story is the real design point:
-
-1. libuv worker threads are created by libuv, not by Bosatsu code
-2. bdwgc explicitly calls out threads created by third-party libraries as the case that normally requires manual registration
-3. therefore any libuv worker thread that touches GC-managed data must register itself with Boehm first
-
-#### Required runtime rule
-For correctness, the libuv backend should follow this rule:
-
-1. no `uv_work_cb` may allocate GC memory or manipulate pointers to the GC heap unless that worker thread has been explicitly registered with Boehm
-
-That means `compute` cannot be implemented safely by simply calling the Bosatsu thunk on a raw libuv worker thread without GC registration.
-
-#### Recommended implementation strategy
-There are two realistic approaches.
-
-##### Preferred approach
-Register libuv worker threads with Boehm when they first enter Bosatsu-managed work:
-
-1. call `GC_allow_register_threads()` once on the main thread after initialization and before the first worker-thread registration
-2. at the start of a `uv_work_cb` that will touch Bosatsu values, obtain the stack base and call `GC_register_my_thread(...)`
-3. run the Bosatsu work callback
-4. before the worker thread returns to libuv, call `GC_unregister_my_thread()`
-
-This follows the upstream guidance for third-party-created threads and works on Unix and Windows.
-
-##### Conservative fallback
-Keep libuv worker callbacks free of GC heap interaction:
-
-1. worker threads operate only on plain C buffers and POD state
-2. all GC-managed `BValue` creation/publication happens back on the loop thread in the after-work callback
-
-This is easier for filesystem requests that already return plain C data from libuv, but it is too restrictive for `compute`, whose whole job is to evaluate a Bosatsu thunk.
-
-So the fallback is useful for some request batons, but not sufficient as the only model once `compute` exists.
-
-#### Cross-platform libuv + libgc runtime rules
-For every platform, the libuv backend should assume:
-
-1. a thread-safe Boehm build
-2. `GC_THREADS` is defined when compiling libuv-backend runtime sources that include `gc.h`
-3. `GC_INIT()` runs on the main thread before Bosatsu runtime work starts
-4. `GC_allow_register_threads()` is called before the first manual worker-thread registration
-5. any libuv-created worker thread must call `GC_register_my_thread(...)` before touching GC-managed values
-6. that worker thread must later call `GC_unregister_my_thread()`
-7. no reliance on deprecated implicit thread discovery
-
-These are not macOS-specific or Linux-specific rules. They are the shared runtime contract for any Bosatsu backend that combines libuv worker threads with Boehm-managed heap objects.
-
-The doc intentionally chooses explicit registration over implicit discovery because bdwgc documents `GC_use_threads_discovery()` as deprecated/less robust.
-
-### Current platform build plan
-This section is specifically about the platforms Bosatsu uses today.
-
-#### Ubuntu and Debian
-For Linux builds on Ubuntu/Debian, the build should assume:
-
-1. `libuv1-dev`
-2. `libgc-dev`
-3. `pkg-config`
-4. normal C toolchain packages such as `build-essential`
-
-Why this is enough:
-
-1. Ubuntu's `libuv1-dev` package description explicitly includes process/thread management, pipes, and work queues
-2. Debian's `libuv1-dev` file list includes `uv/threadpool.h`, `libuv.pc`, and `libuv-static.pc`
-3. upstream libuv's threadpool and threading APIs are part of the standard library surface, not an optional "concurrency flavor"
-
-So for Ubuntu/Debian, the answer to "is libuv already built with concurrency support?" is effectively yes. We should treat distro `libuv1-dev` as the normal libuv with threadpool/thread APIs available, because that is exactly what the package exposes.
-
-Recommended install line:
-
-```sh
-sudo apt-get update
-sudo apt-get install -y build-essential pkg-config libuv1-dev libgc-dev
-```
-
-Recommended build flag discovery:
-
-```sh
-pkg-config --cflags --libs libuv bdw-gc
-```
-
-Minimum Bosatsu-specific compile setting:
-
-```sh
-CPPFLAGS="-DGC_THREADS $(pkg-config --cflags libuv bdw-gc)"
-LIBS="$(pkg-config --libs libuv bdw-gc) -lm"
-```
-
-#### macOS with Homebrew
-For macOS builds, the build should assume:
-
-1. `brew install libuv bdw-gc pkg-config`
-2. Apple Clang as the compiler
-3. Homebrew bottles for both `libuv` and `bdw-gc` are available on current Apple Silicon and Intel macOS releases
-
-What about Boehm threading support on Homebrew?
-
-1. the Homebrew `bdw-gc` formula builds with CMake and does not pass an option disabling threads
-2. upstream bdwgc states that multi-threading support is enabled by default unless explicitly disabled
-
-So the right conclusion is:
-
-1. Homebrew `bdw-gc` on macOS should be suitable for a multithreaded Bosatsu runtime
-2. the same cross-platform libuv + libgc runtime rules above still apply on macOS
-
-Recommended install line:
-
-```sh
-brew install libuv bdw-gc pkg-config
-```
-
-Recommended build flag discovery:
-
-```sh
-pkg-config --cflags --libs libuv bdw-gc
-```
-
-Minimum Bosatsu-specific compile setting:
-
-```sh
-CPPFLAGS="-DGC_THREADS $(pkg-config --cflags libuv bdw-gc)"
-LIBS="$(pkg-config --libs libuv bdw-gc) -lm"
-```
-
-If `pkg-config` metadata is missing or unreliable on a local Homebrew setup, the build should fall back to explicit prefixes:
-
-```sh
-UV_PREFIX="$(brew --prefix libuv)"
-GC_PREFIX="$(brew --prefix bdw-gc)"
-CPPFLAGS="-DGC_THREADS -I$UV_PREFIX/include -I$GC_PREFIX/include"
-LDFLAGS="-L$UV_PREFIX/lib -L$GC_PREFIX/lib"
-LIBS="-luv -lgc -lm"
-```
-
-This mirrors the fallback style already used by the current `c_runtime/Makefile` for `bdw-gc`.
-
-#### Build-system implication for Bosatsu
-PR 1 should extend the current C build in this style:
-
-1. keep `pkg-config` as the preferred mechanism
-2. add `libuv` discovery alongside `bdw-gc`
-3. add `-DGC_THREADS` to the libuv backend compile flags
-4. preserve explicit Homebrew-prefix fallbacks for macOS
-5. preserve the old backend build target so missing libuv does not break the current runtime
-
-### Future work: Windows support
-Windows should be treated as a later, separate enablement step rather than part of the first libuv rollout.
-
-#### Why Windows is a distinct project
-Windows support adds two independent moving parts:
-
-1. libuv itself uses a different host API surface on Windows
-2. Boehm thread integration is different enough on Windows that we should validate it separately
-
-The good news is that both upstreams support Windows:
-
-1. libuv upstream documents Windows as a first-class platform and says CMake is the supported build method there
-2. bdwgc upstream documents support for recent Windows versions and Win32 threads
-3. vcpkg currently ships both `libuv` and `bdwgc` packages, including Windows triplets
-
-#### Recommended Windows dependency strategy
-When Bosatsu eventually adds Windows C runtime support, prefer:
-
-1. CMake-based C runtime build
-2. MSVC toolchain
-3. vcpkg for dependency acquisition
-
-Recommended future bootstrap:
-
-```powershell
-vcpkg install libuv bdwgc
-cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake
-cmake --build build --config Release
-```
-
-This avoids inventing Bosatsu-specific dependency instructions for Windows in the first pass.
-
-#### Windows-specific validation concerns
-Windows does not change the shared libuv + libgc rules above, but it does need separate validation under the Windows toolchain and host APIs.
-
-#### Windows-specific runtime work items
-A future Windows enablement PR should explicitly cover:
-
-1. build and link of the libuv backend under MSVC
-2. Boehm thread registration on libuv worker threads
-3. stdio handle initialization for Windows console and pipe handles
-4. path and process behavior on Windows via libuv
-5. CI on `windows-latest`
-
-The Windows work should not be merged piecemeal until:
-
-1. dependency acquisition is reproducible
-2. the runtime passes the same basic `Prog`, `IO/Core`, `compute`, and `start`/`join`/`cancel` tests as the Unix targets
-
-### References
-1. libuv event loop: <https://docs.libuv.org/en/v1.x/loop.html>
-2. libuv basics, handles vs requests: <https://docs.libuv.org/en/v1.x/guide/basics.html>
-3. libuv filesystem APIs: <https://docs.libuv.org/en/v1.x/fs.html>
-4. libuv filesystem guide: <https://docs.libuv.org/en/v1.x/guide/filesystem.html>
-5. libuv threadpool and `uv_queue_work`: <https://docs.libuv.org/en/v1.x/threadpool.html>
-6. libuv request cancellation: <https://docs.libuv.org/en/v1.x/request.html>
-7. libuv handle closing: <https://docs.libuv.org/en/v1.x/handle.html>
-8. libuv timers: <https://docs.libuv.org/en/v1.x/timer.html>
-9. libuv processes: <https://docs.libuv.org/en/v1.x/process.html>
-10. libuv threadpool: <https://docs.libuv.org/en/v1.x/threadpool.html>
-11. libuv threading primitives: <https://docs.libuv.org/en/stable/threading.html>
-12. Ubuntu `libuv1-dev` package description: <https://launchpad.net/ubuntu/jammy/%2Bpackage/libuv1-dev>
-13. Debian `libuv1-dev` file list: <https://packages.debian.org/bullseye/amd64/libuv1-dev/filelist>
-14. Homebrew `libuv` formula: <https://formulae.brew.sh/formula/libuv>
-15. Homebrew `bdw-gc` formula: <https://formulae.brew.sh/formula/bdw-gc>
-16. Homebrew `bdw-gc` formula code: <https://github.com/Homebrew/homebrew-core/blob/7c5d67716e44ab8c2ca27d1866c6a0504e17bf23/Formula/b/bdw-gc.rb>
-17. Homebrew `libuv` formula code: <https://github.com/Homebrew/homebrew-core/blob/cbaf449cc66bec68e7d12e7f81712284e94d1b25/Formula/lib/libuv.rb>
-18. bdwgc README: <https://github.com/bdwgc/bdwgc>
-19. bdwgc interface notes: <https://www.hboehm.info/gc/gcinterface.html>
-20. bdwgc simple example and threading notes: <https://www.hboehm.info/gc/simple_example.html>
-21. bdwgc `gc.h` thread registration API: <https://raw.githubusercontent.com/bdwgc/bdwgc/master/include/gc/gc.h>
-22. libuv upstream build instructions: <https://github.com/libuv/libuv>
-23. vcpkg `libuv` package: <https://vcpkg.io/en/package/libuv>
-24. vcpkg `bdwgc` package: <https://vcpkg.io/en/package/bdwgc>
-25. Python `subprocess` documentation: <https://docs.python.org/3/library/subprocess.html>
-26. Java `Process` documentation: <https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/Process.html>
-27. Node `child_process` documentation: <https://nodejs.org/api/child_process.html>
-28. fs2 JVM process sources (`fs2-io_3` 3.13.0): <https://repo1.maven.org/maven2/co/fs2/fs2-io_3/3.13.0/fs2-io_3-3.13.0-sources.jar>
-29. fs2 Scala.js process sources (`fs2-io_sjs1_3` 3.13.0): <https://repo1.maven.org/maven2/co/fs2/fs2-io_sjs1_3/3.13.0/fs2-io_sjs1_3-3.13.0-sources.jar>
-
-## Non-goals
-1. No resource-safe cancellation story in v1. Bosatsu does not yet have `bracket`, masking, or finalizers.
-2. No guarantee of immediate cancellation of pure code.
-3. No scheduler tuning API, priorities, or affinity knobs.
-4. No `race`, `timeout`, `par_map`, or `poll` in the initial surface.
-5. No separate "blocking foreign call offload" API in this design. The built-in C backend should move its own file/process/timer operations to libuv directly, and `compute` remains pure-only.
-
-## Follow-up APIs After This One
-Once the base handle semantics exist, the next useful layer is likely:
-
-1. `poll(handle) -> Prog[f, Option[JoinResult[err, a]]]`
-2. `race(left, right)`
-3. `par_map2`
-4. `yield_now` or `cede` if libuv fairness becomes important for long pure loops
-
-Those should wait until the semantics of `start`, `join`, `cancel`, and `compute` are proven across all backends.
-
-## Staged Rollout And PR Plan
-The rollout should maximize these properties:
-
-1. the repo stays green after every PR
-2. the current synchronous C backend keeps working until libuv parity exists
-3. public Bosatsu surface area grows only when all required backends in this repo can support it
-4. the hardest semantic feature, `cancel`, lands last
-
-### Rollout principles
-1. Add the libuv C backend first, but do not expose new Bosatsu concurrency functions until the libuv backend can already run the current `Bosatsu/IO/Core` API.
-2. Keep the current synchronous C runtime in the tree throughout the migration as a separate backend.
-3. Add internal runtime machinery before exposing public API, both in the libuv C backend and in Scala `MatchlessToValue`.
-4. Keep the current synchronous Scala `Predef` runner available until the effectful `MatchlessToValue` runner has enough parity to take over the command paths that execute `Prog`.
-5. Ship public concurrency in three API slices:
-   1. `compute`
-   2. `JoinHandle` + `JoinResult` + `start` + `join`
-   3. `cancel`
-6. Every PR must have tests targeted to the exact slice it changes.
-
-### PR 1: libuv build plumbing, no behavior change
-Scope:
-
-1. add libuv as an optional C runtime dependency
-2. add separate libuv runtime source files and build targets
-3. keep the existing synchronous C backend as the default/reference backend
-4. add CI or local build coverage that the libuv backend compiles
-
-Do not do yet:
-
-1. no public Bosatsu API changes
-2. no semantic changes to existing runtime behavior
-3. no attempt to port IO functions yet
-
-Acceptance:
-
-1. existing tests stay green on the current default backend
-2. the libuv backend builds successfully as an alternate target
-
-### PR 2: internal libuv `Prog` scheduler, still no public concurrency API
-Scope:
-
-1. add `BSTS_Prog_Runtime`, `BSTS_Prog_Fiber`, ready queue, and `uv_idle_t` scheduler
-2. replace the old single blocking C `Prog` loop in the libuv backend with the new suspend/resume engine
-3. support immediate effects needed for current `Prog` behavior: `pure`, `raise_error`, `flat_map`, `recover`, `apply_fix`, `observe`, and `Var`
-
-Do not do yet:
-
-1. no new Bosatsu exports
-2. no async IO/Core port beyond what is needed to boot the runtime
-3. no `start`, `join`, `cancel`, or `compute`
-
-Acceptance:
-
-1. existing `Prog` and `Var` tests pass on the libuv backend
-2. libuv runtime can run simple `Main` and `ProgTest` values with no concurrency features
-
-### PR 3: libuv time primitives
-Scope:
-
-1. port `now_wall`
-2. port `now_mono`
-3. port `sleep` using `uv_timer_t`
-
-Reason:
-
-1. `sleep` is the first true async effect and validates the suspend/resume machinery before file and process work
-
-Acceptance:
-
-1. current time and sleep behavior matches existing Bosatsu semantics
-2. the repo stays green on the default backend, and libuv-specific tests pass
-
-### PR 4: libuv stream-handle foundation for stdio writes
-Scope:
-
-1. replace `FILE*` stdout/stderr handling in the libuv backend with `uv_stream_t`
-2. implement `write_utf8`
-3. implement `write_bytes`
-4. implement `flush` and `close` for stream handles
-
-Do not do yet:
-
-1. no readable stream buffering yet
-2. no regular-file support yet
-
-Acceptance:
-
-1. Bosatsu stdout/stderr programs work on the libuv backend
-2. flush semantics remain aligned with JVM/Python
-
-### PR 5: libuv stream reads and buffering
-Scope:
-
-1. implement stdin and pipe reading on `uv_stream_t`
-2. implement `read_bytes`
-3. implement `read_utf8`
-4. add per-handle buffering and backpressure thresholds
-
-Do not do yet:
-
-1. no process support yet
-2. no spawned-pipe tests yet; those belong with `spawn` in PR 8
-
-Acceptance:
-
-1. stdin and generic `uv_stream_t` read semantics match Bosatsu expectations
-2. UTF-8 chunking is correct across multibyte boundaries
-
-### PR 6: libuv regular-file operations
-Scope:
-
-1. implement the `uv_file`-based handle branch
-2. port `open_file`
-3. port regular-file `read_bytes`, `read_utf8`, `write_bytes`, `write_utf8`
-4. port `close` and `flush` for regular files
-5. port temp file and temp dir creation
-
-Acceptance:
-
-1. existing file IO Bosatsu programs run on the libuv backend
-2. append/read/write offset behavior is covered by tests
-
-### PR 7: libuv path, stat, directory, and environment functions
-Scope:
-
-1. port `list_dir`
-2. port `stat`
-3. port `mkdir`
-4. port `remove`
-5. port `rename`
-6. port `get_env`
-
-Acceptance:
-
-1. the non-process `Bosatsu/IO/Core` surface is complete on the libuv backend
-2. directory and recursive remove semantics are covered by tests
-
-### PR 8: libuv process support for the existing IO surface
-Scope:
-
-1. implement `spawn`
-2. implement `wait`
-3. implement stdio mapping for `Inherit`, `Null`, `Pipe`, and `UseHandle`
-4. implement child stdio pipe mapping with `uv_process_t` and `uv_pipe_t`
-5. normalize process exit vs signal termination to the Bosatsu `Int` contract
-6. cache process exit status and repeated waits
-
-Acceptance:
-
-1. the existing `Bosatsu/IO/Core` API is now fully implemented on the libuv backend
-2. no new Bosatsu concurrency functions have been exposed yet
-3. `spawn`/`wait` tests cover `Pipe`, `UseHandle`, repeated `wait`, and signal/exit-code normalization
-4. CI includes libuv backend coverage for representative existing IO programs
-
-### PR 9: internal `MatchlessToValue` effectful runner, no public API change
-Scope:
-
-1. add `ProgRuntime[F]` plus `runProgF`/`runProgMainF`/`runProgTestF`
-2. implement current non-process `Prog` semantics in the effectful Scala runner
-3. port the Scala-side time primitives needed by current `Prog` execution
-4. keep the synchronous `Predef` runner available in parallel
-5. add representative parity tests for JVM `Main` and `ProgTest` execution on the new runner
-
-Do not do yet:
-
-1. no public Bosatsu concurrency exports yet
-2. no switch of existing command paths by default yet
-3. no `spawn`/`wait` parity requirement yet
-4. no requirement yet that Scala process support be complete on all hosts
-
-Acceptance:
-
-1. the effectful JVM Scala runner can execute representative `Prog`, `Main`, `ProgTest`, `Var`, and `sleep` programs
-2. no public Bosatsu surface area changes in this PR
-
-### PR 10: `MatchlessToValue` current-surface parity and Scala.js runtime split
-Scope:
-
-1. port the remaining current `Bosatsu/IO/Core` operations exercised by the Scala runtime paths, at minimum stdin/stdout/stderr, file/env/time, and process support
-2. implement JVM `spawn`/`wait` parity on top of the effectful runner, including `UseHandle` bridging and exit normalization
-3. add the explicit Scala.js runtime split:
-   1. `bosatsu_node` process backend over Node `child_process`
-   2. browser Scala.js process backend that reports `Unsupported`
-4. switch the Scala command paths that execute `Prog` to the effectful runner
-5. add tests for JVM parity and the explicit Node/browser process split
-
-Acceptance:
-
-1. existing Scala command and test paths stay green on JVM with the effectful runner
-2. `bosatsu_node` remains supported, with process behavior coming from the Node backend rather than hidden JVM assumptions, and browser Scala.js reports explicit `Unsupported` for `spawn`/`wait`
-3. no public Bosatsu concurrency functions have been exposed yet
-
-### PR 11: switch public `compute` on across all backends
-Scope:
-
-1. add `compute` to `Bosatsu/Prog`
-2. implement it in:
-   1. Scala `MatchlessToValue` + cats-effect on JVM
-   2. Scala.js with the documented fairness-only semantics
-   3. Python runtime
-   4. C libuv backend with `uv_queue_work`
-3. add docs and tests for `compute`
-
-Why this is its own PR:
-
-1. `compute` is useful immediately
-2. it is much simpler than full child-fiber handles
-3. it exercises the core "off the main scheduler" story without adding `JoinHandle`
-
-Acceptance:
-
-1. `compute` works on JVM Scala, Scala.js with the documented limitation, Python, and libuv C
-2. the public API grows by exactly one function in this PR
-
-### PR 12: add `JoinHandle`, `JoinResult`, `start`, and `join`
-Scope:
-
-1. add `JoinHandle` and `JoinResult` to `Bosatsu/Prog`
-2. add `start`
-3. add `join`
-4. implement the feature in:
-   1. Scala `MatchlessToValue` + cats-effect on JVM and Scala.js
-   2. Python runtime
-   3. C libuv backend
-5. add tests for repeated joins, join after completion, join from multiple waiters, and child error propagation
-
-Do not do yet:
-
-1. no public `cancel` yet
-
-Why this split is useful:
-
-1. it keeps child-fiber semantics reviewable without mixing in cancellation
-2. `start` + `join` already enable useful parallel composition
-
-Acceptance:
-
-1. child success and child error semantics match across all backends
-2. repo remains green without having committed to public cancellation yet
-
-### PR 13: add `cancel`
-Scope:
-
-1. add `cancel` to `Bosatsu/Prog`
-2. implement request-specific cancel hooks in all runtimes
-3. add tests for:
-   1. cancel before completion
-   2. cancel after completion
-   3. cancel of `compute`
-   4. cancel of `sleep`
-   5. repeated cancel
-   6. cancel of a blocked `join`
-   7. cancel of a fiber blocked in `wait(process)` on backends that support processes
-
-Why `cancel` is last:
-
-1. it is the most semantics-heavy part
-2. it forces us to define behavior for each pending effect
-3. by this point the scheduler, IO backend, and join handles already exist
-
-Acceptance:
-
-1. `cancel` behavior is documented and tested across Scala, Python, and libuv C
-2. canceling a Bosatsu wait on an external process does not kill that process on the backends that support process APIs
-3. no previously shipped API needs to change shape
-
-### PR 14: optional higher-level Bosatsu combinators
-Only after the base concurrency surface is stable should we add Bosatsu-level helpers such as:
-
-1. `poll`
-2. `race`
-3. `par_map2`
-4. `yield_now` or `cede`
-
-These should stay out of the critical path for the runtime migration.
-
-### PR dependencies and parallel tracks
-The numbering above is the recommended merge order, not a claim that every PR must be developed strictly one after another.
-In the dependency bullets below, `PR A -> PR B` means `PR B` depends on `PR A`, so `PR A` must land first.
-
-Dependencies:
-
-1. `PR 1 -> PR 2`
-2. `PR 2 -> PR 3`
-3. `PR 2 -> PR 4`
-4. `PR 4 -> PR 5`, because readable `uv_stream_t` support should build on the same stream-handle representation introduced for writes
-5. `PR 2 -> PR 6`
-6. `PR 2 -> PR 7`
-7. `(PR 4, PR 5, PR 6) -> PR 8`, because `spawn`/`wait` need stream pipes plus `UseHandle` over already-existing Bosatsu handles, including file-backed handles
-8. `PR 7` is not a narrow technical prerequisite for `spawn` itself, but it should land before or with `PR 8` so PR 8 can honestly be the "libuv reaches current `Bosatsu/IO/Core` parity" milestone
-9. `PR 9 -> PR 10`
-10. `(PR 8, PR 10) -> PR 11`
-11. `PR 11 -> PR 12 -> PR 13 -> PR 14`
-
-Parallelizable work:
-
-1. after `PR 2`, the libuv C track can split into four mostly independent branches:
-   1. `PR 3` for time primitives
-   2. `PR 4 -> PR 5` for stream handles, reads, and buffering
-   3. `PR 6` for regular files
-   4. `PR 7` for path/stat/directory/env
-2. `PR 8` should wait for the stream and file-handle work it depends on, then merge as the parity-closing process PR
-3. the Scala internal migration can run in parallel with most of the libuv parity work:
-   1. `PR 9 -> PR 10`
-4. in practice, that means there are two major pre-public parallel tracks:
-   1. C/libuv parity: `PR 1 -> PR 2 -> {PR 3, PR 4 -> PR 5, PR 6, PR 7} -> PR 8`
-   2. Scala internal migration: `PR 9 -> PR 10`
-5. the public concurrency surface should stay serial even if multiple people are available:
-   1. `PR 11` then `PR 12` then `PR 13`
-6. `PR 14` is intentionally optional and should wait until the base public surface has stabilized
-
-### Why this PR ordering is the safest
-This order keeps the repository working at every stage because:
-
-1. the libuv backend is introduced before we depend on it for public API
-2. the current C backend remains available while libuv reaches parity
-3. the Scala runtime migration happens internally before any public concurrency surface depends on it
-4. public API additions are small and sequential
-5. `cancel` only lands after the simpler pieces are already proven
-
-### Smallest sensible public slices
-To answer the "can we add a few functions at a time?" question directly:
-
-1. yes, and the right slices are still `compute` first, then `start`/`join`, then `cancel`
-2. adding `start` without `join` is not useful enough
-3. adding `cancel` before `start`/`join` would force semantics before the handle model exists
-4. adding all four at once is unnecessary risk
-5. but those public slices should only begin after libuv C parity and the internal Scala runner migration are already in place
+Turn the loop in `ProgExt.py` into a cooperative runner that can park and
+resume a continuation. Use asynchronous waits and isolate blocking host
+calls from the scheduler. A bounded executor can run pure work, with
+[limited CPU parallelism on GIL-enabled builds](https://docs.python.org/3/library/threading.html#gil-and-performance-considerations).
+Marshal completions back to the runner. Convert host exceptions, including
+worker submission errors, into the declared operation or runner failure.
+
+## What the TLA+ models check
+
+The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
+cover six parts of this design separately. TLC explored all reachable
+states at the stated bounds with deadlock detection enabled. A terminal
+state may stutter. A nonterminal state must have a way forward, and a
+fair execution must eventually discharge its obligations.
+
+| Model | Distinct states | Checked obligations |
+| --- | ---: | --- |
+| `ProgPair` | 24,846 | No child runs before the pair is armed. The earliest publication wins. Old wakeups cannot resume later joins. Both children settle before outer release. |
+| `ProgScope` | 155 | A failed acquisition owes no release. A successful scope settles once, respects the inherited mask and preserves body and cleanup failures in order. |
+| `ProgJoins` | 28,142 | Five fibers can attempt arbitrary waits. Ownership and join edges stay acyclic. Rejection leaves signals and wait registrations unchanged. |
+| `ProgCleanup` | 4,808 | Two cancellation requests can interrupt nested acquisition and cleanup. Enter each owed release once, in order, even on failure. Successful rename disarms unlink. |
+| `ProgHandle` | 120 | Two aliases can close a stream with a pending read. Close happens once. Old notifications cannot satisfy a new read after descriptor reuse. |
+| `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
+
+With `--bosatsu`, the checker type-checks the library blocks above against
+`Bosatsu/Prog`. It then runs their definitions with scripted primitives
+against 147 distinct pair observations and 40 single-scope observations
+from TLC. It compares the ordered calls that completed and the returned
+outcome, including error order. For instance, changing only `settle` to
+signal the left child twice fails replay even if TLC still passes.
+
+This checks the library's policy given those primitive results. It leaves
+implementation tests for the interpreter's masks, recovery across error
+types, fatal faults after activation, native callbacks and the scheduler.
+The separate graphs do not exercise every interaction between protocols.
+
+**Safety** applies even if the scheduler stops making progress. For
+example, an acquired resource cannot be released twice. **Liveness**
+requires progress. A successful acquisition must eventually enter its
+release, which can itself return a typed error. The models check both
+entry and settlement. They do not assume that cleanup succeeds.
+
+For the libuv implementation, keep the loop live while requests are
+outstanding, bound work per turn and service each ready fiber, completion
+queue and fallback timer fairly. Every accepted job, protected acquisition
+and finalizer must eventually return or report a failure. A cancellable
+readiness wait must be detachable without peer cooperation. Test these
+assumptions on each backend. The loop model specifically checks that a
+busy fiber cannot starve an already posted completion under weak fairness.
+
+These are bounded checks of protocols. Arbitrary programs can still wait
+forever. For example, `both_outcomes` on a read from a silent peer needs
+data, EOF, failure or cancellation. A loop polling a `Var` can also depend
+on another loop without either calling `join`. No join graph can detect
+all such dependencies. The scheduler must preserve other fibers' progress
+and must never mistake a long wait for proof of deadlock.
+
+### Preventing mistakes at the API boundary
+
+- Prefer `both`, `race` or `both_outcomes`. Their callers get no child
+  handles to leak, forget to join or cancel in the wrong order.
+- Use `with_fiber` for individual control. A `Var` can carry a borrowed
+  fiber to another caller, so even a well-typed `join` or `cancel` must
+  check for cycles. A completed child still has one immutable outcome.
+- Keep resource ownership outside the scopes that borrow it. Prefer IO
+  helpers that supply `MultipleErrors`. A user-supplied combiner can
+  intentionally discard a failure. The library must pass it both errors
+  exactly once in the documented order.
+
+## Rollout and acceptance tests
+
+Keep existing APIs until the explicit process migration in step 5.
+Update its callers, tests and process guide together. Give incompatible
+C entry points new names so stale runtimes fail at link time. Run the C
+tests on Linux and macOS with the pinned dependencies. Exercise both
+vendored and system builds with thread support. Reuse the JVM, Node and
+Python program tests for semantic parity. A platform can report a missing
+capability only where the API provides a typed way to do so.
+
+1. **Internal scheduler.** Split run and fiber state. Keep the public API
+   unchanged. With a deterministic ready queue and a controllable clock,
+   check that a continually ready fiber cannot starve a timer between
+   interpreter steps and a synchronous completion cannot recurse into the
+   runner. Stress deep stacks and large batches of canceled waiters.
+   Inject submission failures, late callbacks and duplicate notifications.
+2. **IO progress.** Make the echo example work whichever fiber runs first.
+   Test simultaneous process waits with independent deadlines, blocked
+   reads, mixed text and byte access, and a close racing descriptor reuse.
+   Check that callbacks cannot act on the replacement descriptor and a
+   borrowed process handle cannot close until the borrow ends.
+3. **Internal compute and yielding.** Implement `compute` and `cede`.
+   Saturate a one-worker CPU pool while filesystem and timer
+   requests complete. Force GC during submission, execution, cancellation
+   and delivery. Fail thread creation partway through each pool. Test
+   lost and coalesced wakeups, deep thunks on small stacks and shutdown
+   with jobs pending.
+4. **Internal fibers.** Implement `start`, `wait_fiber`, `join_either`
+   and `request_cancel`. Include the reservation and activation protocol
+   of `scoped`. Fail each reservation and the commit step. Assert zero
+   child executions, no live registrations and normal outer cleanup.
+   Test simultaneous and repeated joins, a wait
+   cycle through a `Var` and an escaped reference to a completed child.
+   For `join_either`, test both publication orders, identical targets,
+   completion before registration and delayed waiter processing in reverse
+   order. Cancel a pending wait, then test a fresh registration with late
+   notifications from the old wait. Check for stale registrations and
+   duplicate resumptions.
+5. **Resource safety.** Implement `scoped`, protected ownership transfer
+   and cancellation internally. Define `bracket`, `with_fiber` and the
+   pair operations once in Bosatsu. Migrate `with_handle`, `with_file`,
+   `with_new_file`, `with_dir`, `with_temp_file`, `replace_file`,
+   `replace_file_at`, `with_command`, `with_process` and `run_capture`.
+   Inject cancellation after acquire, inside nested releases and on both
+   sides of rename. Check cleanup counts, `map_err` during unwind and
+   error order for simultaneous body and cleanup failures. Force a worker
+   fault while a release needs IO. Cancel a full pipe writer with a
+   nonreading child. Check capture timeout plus failed cleanup. Assert
+   child reaping and zero leaked handles at run exit, including when a
+   raw open loses a race.
+6. **Public concurrency.** Only after step 5, expose `bracket`, `compute`,
+   `cede`, `both_outcomes`, `with_fiber`, `join`, `cancel`, `both` and `race`.
+   Reject `cancel` on the caller's own fiber with `CyclicJoin` and verify
+   no request took effect. Reject imports of `start`, `Owned`, `join_either`,
+   `request_cancel`, `wait_fiber` and `scoped` from an application package.
+   Cancel before start, during a join, during running compute, during
+   cleanup and after completion. Publish the right outcome first and the
+   left second before the parent resumes. Check the winner, loser cleanup
+   and error order. Also fail the right child while the left is parked
+   indefinitely. `both` must signal the left, while `both_outcomes` must
+   wait until the test releases it. Cancel the parent between publication
+   and handoff and verify that both failures survive exactly once.
+   Never use elapsed time alone to establish order.
+
+Compile the library definitions against each backend. Verify that generated
+code needs no host entry point for `join`, `cancel`, `with_fiber`, `bracket`,
+`run_pair`, `both_outcomes`, `both` or `race`. Exercise the pure policies
+with all 108 combinations of three operations, two publication orders,
+three outcomes per child and two parent states (normal or canceled).
+Check both the stop decision and the final result. These synthetic inputs
+include combinations unreachable in the bounded pair model. Also run
+the TLC replay against this guide and repeat the scenarios with each
+backend's real scheduler.
+
+Every step has the same failure test. Inject each non-OOM failure at the
+host boundary and assert the precise typed result, the resources still
+owned, and the absence of uncaught host exceptions or process termination.
+Run signal and crash regressions in subprocesses. A test that merely
+checks for a nonzero exit cannot distinguish a handled error from a crash.
+
+## Design influences
+
+- [Haskell async](https://hackage.haskell.org/package/async/docs/Control-Concurrent-Async.html)
+  supplies the model for `with_fiber` and for making scoped composition
+  the easy path.
+- [Cats Effect](https://typelevel.org/cats-effect/docs/typeclasses/monadcancel)
+  separates cancellation from ordinary errors. Bosatsu stores a successful
+  value directly in `Succeeded`.
+- [Tokio tasks](https://docs.rs/tokio/latest/tokio/task/) distinguish a
+  cancellation request from waiting for termination. Its
+  [blocking work](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html)
+  illustrates why a running pure computation needs a different policy
+  from a pending timer.
+- [Python task groups](https://docs.python.org/3/library/asyncio-task.html#task-groups)
+  demonstrate the value of stopping siblings, waiting for cleanup and
+  preserving multiple failures.
