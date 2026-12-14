@@ -1,0 +1,10 @@
+package Demo/Score
+
+from Bosatsu/Prog import Main, pure
+from Parser import parse_score
+
+# Exits 83. Parser's private Left and Right add 1 and 2 through two
+# releases of Shared/Api, which link into this one program.
+main = Main(_ -> match parse_score:
+  case (public_value, private_value, left, right):
+    pure(public_value.add(private_value).add(left).add(right)))

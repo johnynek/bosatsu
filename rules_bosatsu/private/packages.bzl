@@ -1,7 +1,7 @@
 """The bosatsu_packages rule: compile a group of Bosatsu sources."""
 
 load(":actions.bzl", "bosatsu_tool_args", "run_bosatsu_tool")
-load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label")
+load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label", "library_identity")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
 def _direct_interfaces(deps):
@@ -60,13 +60,27 @@ def _bosatsu_packages_impl(ctx):
             implementation = implementation,
             signature = signature,
             srcs = srcs,
+            transitive_cores = depset(
+                transitive = [library.transitive_cores for library in libraries] +
+                             [group.transitive_cores for group in groups],
+            ),
             transitive_implementations = depset(
                 [implementation],
                 transitive = [group.transitive_implementations for group in groups],
             ),
             transitive_libraries = depset(
-                [library.library for library in libraries],
-                transitive = [group.transitive_libraries for group in groups],
+                transitive = [library.transitive_libraries for library in libraries] +
+                             [group.transitive_libraries for group in groups],
+            ),
+            transitive_library_context = depset(
+                transitive = [library.transitive_library_context for library in libraries] +
+                             [group.transitive_library_context for group in groups],
+            ),
+            # Emission binds the groups' imports to these libraries. The
+            # toolchain core is bound through its own manifest field.
+            transitive_library_roots = depset(
+                [library_identity(library.name, library.version) for library in libraries if not library.toolchain_core],
+                transitive = [group.transitive_library_roots for group in groups],
             ),
         ),
         OutputGroupInfo(

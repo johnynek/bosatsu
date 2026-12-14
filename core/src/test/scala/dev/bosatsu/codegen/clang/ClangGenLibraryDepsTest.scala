@@ -267,6 +267,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
+      Nil,
       HashValue[Algo.Sha256]("0" * 64)
     )
     Par.withEC {
@@ -392,6 +393,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
+      Nil,
       HashValue[Algo.Sha256]("0" * 64)
     )
 
@@ -584,6 +586,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
+      Nil,
       HashValue[Algo.Sha256]("0" * 64)
     )
 

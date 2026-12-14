@@ -1,4 +1,7 @@
-"""Module extension that selects and verifies the Bosatsu compiler.
+"""Module extensions that select the Bosatsu compiler and declare published libraries.
+
+## bosatsu
+
 
 ```starlark
 bosatsu = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu")
@@ -35,6 +38,36 @@ build registers.
 Any explicit `compiler_sha256` must equal the selected manifest's entry. Local
 files must exist when repository resolution starts. Labels name files in the
 workspace; `_path` attributes take absolute paths.
+
+## bosatsu_imports
+
+```starlark
+imports = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu_imports")
+imports.library(
+    name = "common",
+    version = "1.2.0",
+    uris = ["https://releases.example.org/common-v1.2.0.bosatsu_lib"],
+    sha256 = "<SHA-256 of Common 1.2.0>",
+)
+imports.library(
+    name = "parser",
+    version = "3.0.1",
+    uris = ["https://releases.example.org/parser-v3.0.1.bosatsu_lib"],
+    sha256 = "<SHA-256 of Parser 3.0.1>",
+    exports = ["common"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+use_repo(imports, "common", "parser")
+```
+
+Each `library` tag of the root module declares one published release, and
+the extension creates the repository `name` for it. The repository downloads
+the file from `uris` against `sha256` and defines `bosatsu_import` `:lib`,
+whose `exports` and `deps` are the `:lib` targets of the named tags; the
+entry `@bosatsu_toolchains//:core` stands for the toolchain's core library.
+That target's build action reads the library and checks its name, version
+and dependency edges; the extension reads no library. Tags in other modules
+are ignored.
 """
 
 load("//private:catalog.bzl", "RELEASES")
@@ -46,6 +79,7 @@ load(
     "bosatsu_c_runtime_repository",
     "bosatsu_compiler_repository",
     "bosatsu_core_repository",
+    "bosatsu_import_repository",
     "bosatsu_manifest_repository",
     "bosatsu_toolchains_hub",
 )
@@ -178,4 +212,75 @@ bosatsu = module_extension(
     implementation = _bosatsu_impl,
     tag_classes = {"toolchain": _toolchain},
     doc = "Selects, downloads and verifies the Bosatsu compiler toolchain.",
+)
+
+_library = tag_class(
+    doc = "Declares one published Bosatsu library release. Only the root module's tags are used.",
+    attrs = {
+        "deps": attr.string_list(
+            doc = "The releases behind the library's private dependency edges: names of other library tags, or @bosatsu_toolchains//:core.",
+        ),
+        "exports": attr.string_list(
+            doc = "The releases behind its public dependency edges, including legacy unused-transitive-public ones: names of other library tags, or @bosatsu_toolchains//:core.",
+        ),
+        "library_name": attr.string(doc = "The Bosatsu library name the file carries. Defaults to name."),
+        "name": attr.string(doc = "The repository to create, which defines :lib.", mandatory = True),
+        "sha256": attr.string(doc = "The file's SHA-256 as 64 lowercase hex digits.", mandatory = True),
+        "uris": attr.string_list(doc = "Where to download the file.", mandatory = True),
+        "version": attr.string(doc = "The version the file carries, such as 1.2.0.", mandatory = True),
+    },
+)
+
+# An edge to the toolchain's core library, which no library tag declares.
+_CORE = "@bosatsu_toolchains//:core"
+
+def _import_fail(name, message):
+    fail("bosatsu_imports.library {}: {}".format(repr(name), message))
+
+def _edge_labels(tag, attr_name, names):
+    labels = []
+    for entry in getattr(tag, attr_name):
+        if entry == _CORE:
+            labels.append(_CORE)
+        elif entry in names:
+            labels.append("@{}//:lib".format(entry))
+        else:
+            _import_fail(tag.name, "{} entry {} names no library tag and is not {}".format(attr_name, repr(entry), _CORE))
+    return labels
+
+def _bosatsu_imports_impl(mctx):
+    tags = [tag for mod in mctx.modules if mod.is_root for tag in mod.tags.library]
+    names = {}
+    for tag in tags:
+        if tag.name in names:
+            _import_fail(tag.name, "the name is declared twice")
+        names[tag.name] = True
+    for tag in tags:
+        if not tag.version:
+            _import_fail(tag.name, "version must be nonempty")
+        if not tag.uris:
+            _import_fail(tag.name, "uris must be nonempty")
+        bosatsu_import_repository(
+            name = tag.name,
+            deps = _edge_labels(tag, "deps", names),
+            exports = _edge_labels(tag, "exports", names),
+            library_name = tag.library_name or tag.name,
+            sha256 = check_sha256(tag.sha256, "bosatsu_imports.library {}: sha256".format(repr(tag.name))),
+            urls = tag.uris,
+            version = tag.version,
+        )
+
+    # Every repository follows from the tags alone, so the lockfile records
+    # nothing, and each is the root module's direct dependency, so
+    # `bazel mod tidy` keeps use_repo complete.
+    return mctx.extension_metadata(
+        reproducible = True,
+        root_module_direct_deps = "all",
+        root_module_direct_dev_deps = [],
+    )
+
+bosatsu_imports = module_extension(
+    implementation = _bosatsu_imports_impl,
+    tag_classes = {"library": _library},
+    doc = "Declares published Bosatsu libraries, each a bosatsu_import over a file downloaded against its pin.",
 )

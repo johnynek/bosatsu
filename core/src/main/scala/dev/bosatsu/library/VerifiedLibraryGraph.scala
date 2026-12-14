@@ -333,6 +333,17 @@ private[bosatsu] object VerifiedLibraryGraph {
     }
   }
 
+  /** The root's own descriptor edges, each with its visibility and target,
+    * read from the authenticated root alone. No dependency file is read.
+    */
+  private[bosatsu] def directDependencies[P](
+      root: VerifiedLibrarySnapshot[P]
+  ): Either[String, List[(LibraryDependencyVisibility, Identity)]] = {
+    val identity = (root.name, root.version)
+    pendingEdges(root.protoLib, identity, List(identity))
+      .map(_.map(edge => edge.visibility -> edge.target))
+  }
+
   private[bosatsu] def topologicalOrder(
       root: Identity,
       identities: List[Identity],

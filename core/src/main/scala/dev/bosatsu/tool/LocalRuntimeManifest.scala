@@ -4,6 +4,7 @@ import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.{Identifier, Json, PackageName, PlatformIO}
 import dev.bosatsu.hashing.{Algo, HashValue}
+import dev.bosatsu.library.{LibraryIdentity, libraryIdentityOrdering}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 private[bosatsu] final case class LocalRuntimeManifest[P](
@@ -22,6 +23,10 @@ private[bosatsu] object LocalRuntimeManifest {
       externals: SortedMap[PackageBindings.PackageOwner, SortedSet[Identifier.Bindable]],
       nativeProviders: SortedMap[PackageBindings.PackageOwner, NativeProvider[P]],
       coreLibrary: Option[P],
+      // Libraries whose exported packages bundles compiled without a scope
+      // map import directly, besides the selected core. Each needs a file in
+      // the dependency context.
+      libraryRoots: List[LibraryIdentity],
       matchedSources: List[MatchedSource[P]],
       runtimeArchive: Option[P],
       advertisedRuntimeHash: Option[String]
@@ -67,6 +72,7 @@ private[bosatsu] object LocalRuntimeManifest {
         externals: List[RawExternal],
         nativeProviders: List[RawNativeProvider],
         coreLibrary: Option[String],
+        libraryRoots: List[LibraryIdentity],
         matchedSources: List[RawMatchedSource],
         runtimeArchive: Option[String],
         advertisedRuntimeHash: Option[String]
@@ -209,8 +215,8 @@ private[bosatsu] object LocalRuntimeManifest {
         "mixed runtime",
         Set(
           "schema_version", "kind", "packages", "scope_maps", "dependency_context",
-          "toolchain_manifest", "externals", "native_providers", "core_library", "matched_sources",
-          "runtime_archive", "advertised_runtime_hash"
+          "toolchain_manifest", "externals", "native_providers", "core_library", "library_roots",
+          "matched_sources", "runtime_archive", "advertised_runtime_hash"
         )
       )
       packages <- readPackages(from)
@@ -224,6 +230,9 @@ private[bosatsu] object LocalRuntimeManifest {
         using Json.Reader.listReader(using summon[Json.Reader[RawNativeProvider]])
       ).map(_.getOrElse(Nil))
       coreLibrary <- from.optional[String]("core_library")(using BuildManifest.nonEmpty)
+      libraryRoots <- from.optional[List[LibraryIdentity]]("library_roots")(
+        using Json.Reader.listReader(using PackageBindings.identityReader)
+      ).map(_.getOrElse(Nil))
       matchedSources <- from.optional[List[RawMatchedSource]]("matched_sources")(
         using Json.Reader.listReader(using summon[Json.Reader[RawMatchedSource]])
       ).map(_.getOrElse(Nil))
@@ -231,7 +240,7 @@ private[bosatsu] object LocalRuntimeManifest {
       advertisedRuntimeHash <- from.optional[String]("advertised_runtime_hash")(using BuildManifest.nonEmpty)
     } yield RawManifest.Mixed(
       packages, scopeMaps, dependencyContext, toolchainManifest, externals,
-      nativeProviders, coreLibrary, matchedSources, runtimeArchive, advertisedRuntimeHash
+      nativeProviders, coreLibrary, libraryRoots, matchedSources, runtimeArchive, advertisedRuntimeHash
     )
 
   private val reader: Json.Reader[RawManifest] = BuildManifest.obj("runtime manifest") { from =>
@@ -342,7 +351,7 @@ private[bosatsu] object LocalRuntimeManifest {
           } yield LocalRuntimeManifest(packages, bindings, None)
         case RawManifest.Mixed(
               rawPackages, rawScopeMaps, dependencyContext, toolchainManifest,
-              rawExternals, rawNativeProviders, rawCoreLibrary, rawMatchedSources,
+              rawExternals, rawNativeProviders, rawCoreLibrary, libraryRoots, rawMatchedSources,
               runtimeArchive, advertisedRuntimeHash
             ) =>
           for {
@@ -369,6 +378,11 @@ private[bosatsu] object LocalRuntimeManifest {
             nativeProviders <- mixedNativeProviders(platform, rawNativeProviders)
             _ <- validateNativeProviders(externalBindings, nativeProviders)
             corePath <- rawCoreLibrary.traverse(path(_, "core library path"))
+            _ <- Either.cond(
+              SortedSet.from(libraryRoots)(using libraryIdentityOrdering).size == libraryRoots.size,
+              (),
+              "duplicate identity in library_roots"
+            )
             matchedSources <- rawMatchedSources.traverse { matched =>
               for {
                 bundle <- path(matched.bundle, "matched-source bundle path")
@@ -399,7 +413,8 @@ private[bosatsu] object LocalRuntimeManifest {
             SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]],
             Some(Mixed(
               scopeMaps, contextPath, toolchainPath, externalBindings, nativeProviders, corePath,
-              matchedSources, runtimePath, advertisedRuntimeHash
+              libraryRoots.sorted(using libraryIdentityOrdering), matchedSources, runtimePath,
+              advertisedRuntimeHash
             ))
           )
       }

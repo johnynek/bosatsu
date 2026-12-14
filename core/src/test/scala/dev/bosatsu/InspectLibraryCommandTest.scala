@@ -172,6 +172,70 @@ class InspectLibraryCommandTest extends munit.FunSuite {
     assert(text(result._1, "root-descriptor.json").contains("public_child"))
   }
 
+  private val parserPublic = List("public_child@1.0.0", "common@1.0.0", "legacy@1.0.0")
+  private val parserPrivate = List("private_child@1.0.0", "left@1.0.0", "right@1.0.0")
+
+  private def exactArgs(publicDeps: List[String], privateDeps: List[String]): List[String] =
+    signatureOnlyArgs(parser._4) ++ List("--exact-dependencies") ++
+      publicDeps.flatMap(List("--public-dependency", _)) ++
+      privateDeps.flatMap(List("--private-dependency", _))
+
+  test("declared dependency options parse NAME@VERSION and need --exact-dependencies in full mode") {
+    assert(module.run(exactArgs(parserPublic, parserPrivate)).isRight)
+    assert(module.run(exactArgs(Nil, Nil)).isRight)
+    List("parser", "@1.0.0", "common@", "common@one").foreach { bad =>
+      assert(module.run(exactArgs(List(bad), Nil)).isLeft, bad)
+    }
+    val withoutFlag = signatureOnlyArgs(parser._4) ++ List("--public-dependency", "common@1.0.0")
+    assert(module.run(withoutFlag).isLeft)
+    val descriptorsOnly = args("descriptor.json", descriptorOnly = true) ++ List("--exact-dependencies")
+    assert(module.run(descriptorsOnly).isLeft)
+  }
+
+  test("exact dependencies accept the descriptor's edges in any order and change no output") {
+    def signature(command: List[String]): Array[Byte] = {
+      val (state, code) = run(command, fixtureState).fold(error => fail(error.getMessage), identity)
+      assertEquals(code, ExitCode.Success)
+      bytes(state, "signature-only.sig")
+    }
+    val unchecked = signature(signatureOnlyArgs(parser._4))
+    assert(java.util.Arrays.equals(signature(exactArgs(parserPublic, parserPrivate)), unchecked))
+    assert(java.util.Arrays.equals(signature(exactArgs(parserPublic.reverse, parserPrivate.reverse)), unchecked))
+  }
+
+  test("exact dependencies reject missing, unused and misclassified edges before reading dependencies") {
+    def rejected(publicDeps: List[String], privateDeps: List[String]): String = {
+      // Only the root is present: the check runs before the dependency
+      // context or any dependency file is read.
+      val rootOnly = MemoryMain.State.empty.withFile(
+        path(parser._1),
+        MemoryMain.FileContent.Bytes(Bytes.copyFromArray(parser._3))
+      ).get
+      val message = failed(run(exactArgs(publicDeps, privateDeps), rootOnly))
+      assert(message.contains("declared dependencies of parser 1.0.0 do not match its descriptor"), message)
+      message
+    }
+    val missing = rejected(parserPublic, parserPrivate.filterNot(_.startsWith("left")))
+    assert(missing.contains("private dependency left 1.0.0 is not declared"), missing)
+    val unused = rejected(parserPublic :+ "extra@2.0.0", parserPrivate)
+    assert(unused.contains("extra 2.0.0 is declared public but is not a dependency"), unused)
+    val publicAsPrivate = rejected(
+      parserPublic.filterNot(_.startsWith("public_child")),
+      parserPrivate :+ "public_child@1.0.0"
+    )
+    assert(publicAsPrivate.contains("public dependency public_child 1.0.0 is declared private"), publicAsPrivate)
+    // A legacy unused-transitive-public edge is a public edge.
+    val legacyAsPrivate = rejected(parserPublic.filterNot(_.startsWith("common")), parserPrivate :+ "common@1.0.0")
+    assert(legacyAsPrivate.contains("public dependency common 1.0.0 is declared private"), legacyAsPrivate)
+    val both = rejected(parserPublic, parserPrivate :+ "common@1.0.0")
+    assert(both.contains("public dependency common 1.0.0 is declared private and public"), both)
+    // Every mismatch is reported, in identity order.
+    val all = rejected(Nil, List("extra@1.0.0"))
+    val order = List("common 1.0.0", "extra 1.0.0", "left 1.0.0", "legacy 1.0.0", "private_child 1.0.0",
+      "public_child 1.0.0", "right 1.0.0").map(all.indexOf(_))
+    assert(order.forall(_ >= 0) && order == order.sorted, all)
+  }
+
   test("serialized root and dependency versions fail before descriptor or signature output") {
     val invalidVersion = proto.Version(
       major = 1L,

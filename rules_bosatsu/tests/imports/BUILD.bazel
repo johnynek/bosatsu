@@ -1,0 +1,99 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_import", "bosatsu_packages")
+
+# The harness declares the Parser fixture graph from
+# test_workspace/inspect_library as bosatsu_imports tags, one repository per
+# release, served from a local mirror.
+
+bosatsu_packages(
+    name = "score",
+    srcs = ["Score.bosatsu"],
+    deps = [
+        "@bosatsu_toolchains//:core",
+        "@parser//:lib",
+    ],
+)
+
+bosatsu_binary(
+    name = "score_demo",
+    main_package = "Demo/Score",
+    packages = ":score",
+)
+
+bosatsu_packages(
+    name = "child",
+    srcs = ["Child.bosatsu"],
+    deps = [
+        "@bosatsu_toolchains//:core",
+        "@common//:lib",
+        "@public_child//:lib",
+    ],
+)
+
+bosatsu_binary(
+    name = "child_demo",
+    main_package = "Demo/Child",
+    packages = ":child",
+)
+
+# Fails to compile: Public/Child exposes Common/Util, which no dep supplies.
+bosatsu_packages(
+    name = "child_without_common",
+    srcs = ["Child.bosatsu"],
+    deps = [
+        "@bosatsu_toolchains//:core",
+        "@public_child//:lib",
+    ],
+    tags = ["manual"],
+)
+
+# Fails C emission: @common_fork//:lib claims common 1.0.0 with other bytes
+# than the release Public/Child pins. Each import verifies on its own, and
+# the interfaces match, so the group compiles.
+bosatsu_packages(
+    name = "fork",
+    srcs = ["Child.bosatsu"],
+    deps = [
+        "@bosatsu_toolchains//:core",
+        "@common_fork//:lib",
+        "@public_child//:lib",
+    ],
+    tags = ["manual"],
+)
+
+bosatsu_binary(
+    name = "fork_demo",
+    main_package = "Demo/Child",
+    packages = ":fork",
+    tags = ["manual"],
+)
+
+# The vendored form, mixed with the extension's imports. The harness copies
+# public_child-v1.0.0.bosatsu_lib from test_workspace/inspect_library, whose
+# parser-context.json lists the same SHA-256.
+bosatsu_import(
+    name = "vendored_child",
+    exports = [
+        "@common//:lib",
+        "@legacy//:lib",
+    ],
+    library = "public_child-v1.0.0.bosatsu_lib",
+    library_name = "public_child",
+    sha256 = "f1d869c04ba1846326559f9eb1467df173965714164e4cba3c05dd08d74ee068",
+    version = "1.0.0",
+)
+
+bosatsu_packages(
+    name = "vendored",
+    srcs = ["Child.bosatsu"],
+    deps = [
+        "@bosatsu_toolchains//:core",
+        "@common//:lib",
+        ":vendored_child",
+    ],
+)
+
+bosatsu_binary(
+    name = "vendored_demo",
+    main_package = "Demo/Child",
+    packages = ":vendored",
+)

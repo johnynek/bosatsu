@@ -386,3 +386,51 @@ bosatsu_toolchains_hub = repository_rule(
     doc = "Defines @bosatsu_toolchains//:compiler, :core, :runtime and :runtime_test from the verified repositories.",
     attrs = {"has_manifest": attr.bool()},
 )
+
+IMPORT_FILE = "lib.bosatsu_lib"
+
+_IMPORT_BUILD = """\
+load("@rules_bosatsu//:defs.bzl", "bosatsu_import")
+
+bosatsu_import(
+    name = "lib",
+    library = "{file}",
+    library_name = {name},
+    sha256 = "{sha256}",
+    version = {version},
+    exports = {exports},
+    deps = {deps},
+    visibility = ["//visibility:public"],
+)
+"""
+
+def _starlark_list(values):
+    if not values:
+        return "[]"
+    return "[\n" + "".join(["        {},\n".format(json.encode(value)) for value in values]) + "    ]"
+
+def _import_repository_impl(rctx):
+    # The pin is all this rule checks; the bosatsu_import action reads the
+    # file and checks everything else.
+    rctx.download(url = rctx.attr.urls, output = IMPORT_FILE, sha256 = rctx.attr.sha256)
+    rctx.file("BUILD.bazel", _IMPORT_BUILD.format(
+        deps = _starlark_list(rctx.attr.deps),
+        exports = _starlark_list(rctx.attr.exports),
+        file = IMPORT_FILE,
+        name = json.encode(rctx.attr.library_name),
+        sha256 = rctx.attr.sha256,
+        version = json.encode(rctx.attr.version),
+    ))
+
+bosatsu_import_repository = repository_rule(
+    implementation = _import_repository_impl,
+    doc = "One bosatsu_imports.library tag: the file, downloaded against its SHA-256, and a bosatsu_import :lib.",
+    attrs = {
+        "deps": attr.string_list(doc = "Labels of the libraries behind its private edges."),
+        "exports": attr.string_list(doc = "Labels of the libraries behind its public edges."),
+        "library_name": attr.string(mandatory = True),
+        "sha256": attr.string(mandatory = True),
+        "urls": attr.string_list(mandatory = True),
+        "version": attr.string(mandatory = True),
+    },
+)

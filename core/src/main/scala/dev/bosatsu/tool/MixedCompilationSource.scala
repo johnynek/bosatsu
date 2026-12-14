@@ -224,8 +224,9 @@ private[bosatsu] object MixedCompilationSource {
 
   /** The owner of a package that a loose member compiled without a scope map
     * imports: Predef, another loose bundle, or else the selected toolchain
-    * core. The loader has already rejected a loose bundle that duplicates a
-    * core package, so at most one of these applies.
+    * core or a library root. The loader has already rejected a loose bundle
+    * that duplicates one of their packages, and a package two of them export,
+    * so at most one of these applies.
     */
   private def unscopedOwner[P](
       mixed: LocalRuntime.CheckedMixed[P],
@@ -233,7 +234,7 @@ private[bosatsu] object MixedCompilationSource {
   ): Option[ScopeKey] =
     if (packageName.isPredef) Some(PredefKey)
     else if (mixed.localImplementations.contains(packageName)) Some(LooseMember(packageName))
-    else mixed.core.map(_.identity).filter { identity =>
+    else mixed.unscopedLibraries.find { identity =>
       mixed.decodedLibraries.get(identity).exists(_.publicPackageNames.contains(packageName))
     }.map(LibraryKey(_))
 

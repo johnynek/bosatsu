@@ -575,7 +575,7 @@ private[bosatsu] object PackageBindings {
 
   private type Result[A] = BuildManifest.Result[A]
 
-  private val identityReader: Json.Reader[LibraryIdentity] =
+  private[bosatsu] val identityReader: Json.Reader[LibraryIdentity] =
     BuildManifest.obj("library identity") { from =>
       for {
         _ <- BuildManifest.onlyFields(from, "library identity", Set("name", "version"))
