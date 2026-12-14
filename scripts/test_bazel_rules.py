@@ -1597,6 +1597,9 @@ def main() -> None:
     parser.add_argument("--work-dir", type=Path, help="keep workspaces and caches here instead of a temporary directory")
     parser.add_argument("--version", default="0.0.71", help="catalog release to qualify")
     args = parser.parse_args()
+    # A pipe would otherwise buffer every "ok:" line until exit, so a CI log
+    # cut off by a timeout could not show which case was running.
+    sys.stdout.reconfigure(line_buffering=True)
 
     candidate = args.jar.resolve()
     candidate_sha256 = sha256(candidate)
