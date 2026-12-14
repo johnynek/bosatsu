@@ -11,7 +11,6 @@ import dev.bosatsu.graph.Memoize.memoizeDagHashed
 import rankn.{Type, TypeEnv}
 import Pattern._
 import scala.collection.mutable.{HashMap => MutHashMap}
-import java.util.concurrent.ConcurrentHashMap
 
 import Identifier.{Bindable, Constructor}
 import dev.bosatsu.rankn.DefinedType
@@ -810,12 +809,20 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
       // since it tries every order of the next few diffs, so we keep those
       // answers. Patterns are immutable case classes, so == and hashCode are
       // structural. Other relates are cheap, and hashing their arguments costs
-      // more than recomputing them, so they are not cached.
-      private val unionIsTopCache: ConcurrentHashMap[Pattern[Cons, Type], Boolean] =
-        new ConcurrentHashMap()
-      private val unionRelateCache
-          : ConcurrentHashMap[(Pattern[Cons, Type], Pattern[Cons, Type]), Rel] =
-        new ConcurrentHashMap()
+      // more than recomputing them, so they are not cached. These are
+      // immutable maps, like getProd's memo, so get gives an Option: a Java
+      // map's get gives null for a missing key, and coverage instrumentation
+      // unboxed that null into a cached false.
+      private var unionIsTopCache: Map[Pattern[Cons, Type], Boolean] =
+        Map.empty
+      private var unionRelateCache
+          : Map[(Pattern[Cons, Type], Pattern[Cons, Type]), Rel] =
+        Map.empty
+
+      // add key -> value to cache, starting over once it is full
+      private def cached[K, V](cache: Map[K, V], key: K, value: V): Map[K, V] =
+        if (cache.sizeIs >= UnionCacheLimit) Map(key -> value)
+        else cache.updated(key, value)
 
       def topFor(dt: DefinedType[Any]): List[PositionalStruct[Cons, Type]] =
         dt.constructors.map { cf =>
@@ -1024,12 +1031,11 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
         }
 
       private def unionIsTop[T <: Type](union: Union[Cons, T]): Boolean =
-        Option(unionIsTopCache.get(union)) match {
+        unionIsTopCache.get(union) match {
           case Some(res) => res
           case None      =>
             val res = unifyUnion(union :: Nil).exists(isTop)
-            if (unionIsTopCache.size >= UnionCacheLimit) unionIsTopCache.clear()
-            unionIsTopCache.put(union, res): Unit
+            unionIsTopCache = cached(unionIsTopCache, union, res)
             res
         }
 
@@ -1038,7 +1044,7 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
           u: Union[Cons, T]
       ): Rel = {
         val key = (a, u)
-        Option(unionRelateCache.get(key)) match {
+        unionRelateCache.get(key) match {
           case Some(rel) => rel
           case None      =>
             val utop = isTop(u)
@@ -1051,8 +1057,7 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
                 val (ua, ub) = u.split
                 urm.unionRelCompare(Some(a), Some(ua), Some(ub))
               }
-            if (unionRelateCache.size >= UnionCacheLimit) unionRelateCache.clear()
-            unionRelateCache.put(key, rel): Unit
+            unionRelateCache = cached(unionRelateCache, key, rel)
             rel
         }
       }
