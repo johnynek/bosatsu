@@ -46,10 +46,18 @@ typedef enum {
 
 typedef struct BSTS_Prog_Runtime BSTS_Prog_Runtime;
 
+/*
+ * The loop is the sole writer of a fiber's program, stack and wait token.
+ * An effect can park the fiber with its stack intact, and a matching
+ * completion makes it eligible for another turn. See ProgRoot.tla in
+ * docs/design/prog-concurrency for Start, Direct, Check and Resume.
+ * Its Continuation invariant checks token matching, ordered delivery,
+ * and that even an inline completion cannot re-enter its starter.
+ */
 typedef struct {
   BValue prog;
   BValue stack;
-  BSTS_Prog_Suspended *waiting;
+  BSTS_Prog_Suspended *waiting; // roots the native request until publication
   BSTS_Prog_Fiber_State state;
 } BSTS_Prog_Fiber;
 
@@ -66,7 +74,7 @@ typedef struct {
   BValue (*error)(int);
   void (*complete)(BSTS_Prog_Suspended *, BValue);
   BValue result;
-  atomic_bool done;
+  atomic_bool done; // publishes result before the worker gives up the request
 } BSTS_Prog_IO_Request;
 
 typedef struct {
@@ -361,6 +369,9 @@ void bsts_Bosatsu_Prog_suspended_result(BSTS_Prog_Suspended *suspended, BValue r
     return;
   }
 
+  // Consume the token once. Running here would recurse into a starter
+  // that publishes inline. Scheduling an idle turn lets that starter or
+  // the final native callback unwind before the saved stack can run.
   fiber->waiting = NULL;
   fiber->prog = result;
   fiber->state = BSTS_PROG_READY;
@@ -389,6 +400,24 @@ static int bsts_prog_io_notify(uv_os_sock_t socket)
   return sent == 1 ? 0 : sent < 0 ? uv_translate_sys_error(errno) : UV_EIO;
 }
 
+typedef struct {
+  uv_os_sock_t socket;
+  int status;
+} BSTS_Prog_IO_Command;
+
+static void *bsts_prog_io_read_command(void *data)
+{
+  BSTS_Prog_IO_Command *command = data;
+  char byte;
+  ssize_t received;
+  do
+  {
+    received = read(command->socket, &byte, 1);
+  } while (received < 0 && errno == EINTR);
+  command->status = received == 1 ? 0 : received < 0 ? uv_translate_sys_error(errno) : UV_EPIPE;
+  return NULL;
+}
+
 static void *bsts_prog_io_worker(void *data)
 {
   BSTS_Prog_IO *io = data;
@@ -406,24 +435,25 @@ static void *bsts_prog_io_worker(void *data)
 
   // Each byte authorizes exactly one request. The loop keeps ownership of the
   // request root until it observes the worker's published result.
-  char byte;
+  BSTS_Prog_IO_Command command = { .socket = io->sockets[1] };
   for (;;)
   {
-    ssize_t received = read(io->sockets[1], &byte, 1);
-    if (received < 0 && errno == EINTR)
+    // The command read touches only native values. Keep its syscall frames
+    // out of Boehm's conservative stack scan while the worker sleeps.
+    GC_do_blocking(bsts_prog_io_read_command, &command);
+    if (command.status < 0)
     {
-      continue;
-    }
-    if (received != 1)
-    {
-      atomic_store(&io->failure, received < 0 ? uv_translate_sys_error(errno) : UV_EPIPE);
+      atomic_store(&io->failure, command.status);
       break;
     }
 
     BSTS_Prog_IO_Request *request = atomic_load(&io->request);
     request->result = request->work(request->suspended->request);
+    // ProgRoot WorkerPublish and WorkerNotify. The atomic store makes
+    // result visible before either loop callback can consume it. From this
+    // point the worker only touches the notification channel, so the loop
+    // can release the old request root and post a new one before the send.
     atomic_store(&request->done, 1);
-    // If signaling fails, the loop's watchdog still observes the result.
     (void)bsts_prog_io_notify(io->sockets[1]);
   }
 
@@ -446,6 +476,9 @@ static void bsts_prog_io_deliver(BSTS_Prog_IO *io)
   _Bool done = atomic_load(&request->done);
   if (done || failure < 0)
   {
+    // ProgRoot Check claims the current slot once, whether called from
+    // the poll watcher or the watchdog. Clear it before the completion
+    // callback, which can submit the next IO on this same suspension.
     atomic_store(&io->request, NULL);
     uv_timer_stop(&io->watchdog);
     BValue result = done ? request->result : ___bsts_g_Bosatsu_l_Prog_l_raise__error(request->error(failure));
@@ -459,7 +492,8 @@ static void bsts_prog_io_poll(uv_poll_t *poll, int status, int events)
   if (status >= 0 && (events & UV_READABLE))
   {
     char bytes[32];
-    // Notifications can arrive after the watchdog has already delivered.
+    // A notification has no ticket. It only prompts a check of the current
+    // request's done bit, so a late byte cannot complete a newer request.
     (void)recv(io->sockets[0], bytes, sizeof(bytes), MSG_DONTWAIT);
   }
   bsts_prog_io_deliver(io);
@@ -485,6 +519,7 @@ static int bsts_prog_io_init(BSTS_Prog_Runtime *runtime)
   {
     io->poll.data = io;
     status = uv_poll_start(&io->poll, UV_READABLE, bsts_prog_io_poll);
+    // The idle notification channel must not keep a completed run alive.
     uv_unref((uv_handle_t *)&io->poll);
   }
   if (status == 0)
@@ -515,8 +550,10 @@ static void bsts_prog_io_stop(BSTS_Prog_IO *io)
   {
     uv_poll_stop(&io->poll);
     shutdown(io->sockets[0], SHUT_RDWR);
-    // The loop has received the last result. The worker can only be
-    // publishing its last notification or waiting for another request.
+    // ProgRoot Shutdown and Ownership. The referenced watchdog kept
+    // uv_run alive until the accepted request settled. Wake the sleeping
+    // worker and join it before releasing either fd or the loop's stack
+    // storage. The worker may still be sending its last notification.
     pthread_join(io->thread, NULL);
     close(io->sockets[0]);
     close(io->sockets[1]);
@@ -578,7 +615,9 @@ int bsts_Bosatsu_Prog_suspended_submit_io(
   request->complete = complete;
   atomic_init(&request->done, 0);
 
-  // The watchdog keeps the loop alive until the result is delivered.
+  // ProgRoot Completes depends on a returning native call and fair
+  // loop turns. A referenced watchdog keeps the loop alive and delivers
+  // even if the notification is lost or the worker fails during startup.
   uv_update_time(&runtime->loop);
   int status = uv_timer_start(&io->watchdog, bsts_prog_io_watchdog, 10, 10);
   if (status < 0)
@@ -590,6 +629,8 @@ int bsts_Bosatsu_Prog_suspended_submit_io(
   status = bsts_prog_io_notify(io->sockets[0]);
   if (status < 0)
   {
+    // No command byte reached the worker. Remove the request and stop
+    // the watchdog before returning the submission error.
     atomic_store(&io->request, NULL);
     uv_timer_stop(&io->watchdog);
   }
@@ -611,6 +652,9 @@ static void bsts_prog_runtime_suspend(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fibe
   suspended->runtime = runtime;
   suspended->fiber = fiber;
   suspended->request = suspend_request->request;
+  // Install the rooted token before invoking a starter that can complete
+  // inline. Ownership in ProgRoot tracks the root until delivery, while
+  // the continuation stack stays with the parked fiber.
   fiber->waiting = suspended;
   fiber->state = BSTS_PROG_WAITING;
 
@@ -625,7 +669,9 @@ static void bsts_prog_runtime_suspend(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fibe
 
 static void bsts_prog_fiber_step(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber)
 {
-  // Count discarded recovery and flat_map frames as steps too.
+  // Bound each turn so timers and IO still get service while the root
+  // stays ready. Count discarded recovery and flat_map frames too.
+  // ProgLoop models fair turns. The C timer regression checks this budget.
   enum { BSTS_PROG_TURN_STEPS = 1024 };
   fiber->state = BSTS_PROG_RUNNING;
   for (int steps = 0; steps < BSTS_PROG_TURN_STEPS && fiber->state == BSTS_PROG_RUNNING; steps++)
@@ -783,6 +829,9 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
     fprintf(stderr, "bosatsu Prog execution fault: failed to start libuv runner: %s\n", uv_strerror(runtime.runtime_status));
   }
 
+  // All accepted effects settle through their native callbacks before
+  // releasing their request roots. At teardown the worker is joined.
+  // Drain the remaining libuv handle closes before this stack frame ends.
   int close_status = bsts_prog_close_loop(&runtime);
 
   if (runtime.runtime_status != 0 || close_status != 0 || runtime.root.state != BSTS_PROG_FINISHED)

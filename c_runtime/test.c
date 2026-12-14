@@ -20,6 +20,7 @@
 #if !defined(_WIN32)
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -4496,11 +4497,19 @@ static void prog_runner_worker_timer_cb(uv_timer_t *timer) {
   }
 }
 
-static BValue prog_runner_worker_work(BValue arg) {
+static void *prog_runner_worker_read(void *unused) {
+  (void)unused;
   atomic_store(&prog_runner_worker_waiting, 1);
   char byte;
   assert(read(prog_runner_worker_pipe[0], &byte, 1) == 1 && byte == 'w',
       "IO worker should receive the timer's byte");
+  return NULL;
+}
+
+static BValue prog_runner_worker_work(BValue arg) {
+  // This wait creates no managed values. The collector can still trace
+  // arg through the suspended request while the worker has an inactive stack.
+  GC_do_blocking(prog_runner_worker_read, NULL);
   return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
 }
 
@@ -4539,6 +4548,7 @@ static BValue prog_runner_worker_test_fn(BValue arg) {
 }
 
 static struct rlimit prog_runner_original_nofile;
+static unsigned char prog_runner_descriptor_error;
 
 static BValue prog_runner_worker_no_files_effect(BValue arg) {
   (void)arg;
@@ -4546,6 +4556,13 @@ static BValue prog_runner_worker_no_files_effect(BValue arg) {
   struct rlimit limit = prog_runner_original_nofile;
   limit.rlim_cur = 0;
   assert(setrlimit(RLIMIT_NOFILE, &limit) == 0, "inject socketpair descriptor exhaustion");
+  uv_os_sock_t sockets[2];
+  int status = uv_socketpair(SOCK_STREAM, 0, sockets, UV_NONBLOCK_PIPE, 0);
+  // The kernel returns EMFILE. Memcheck can reject the same allocation
+  // with EBADF when a returned descriptor is outside its usable range.
+  assert(status == UV_EMFILE || status == UV_ENFILE || status == UV_EBADF,
+      "descriptor exhaustion should reject the socketpair");
+  prog_runner_descriptor_error = status == UV_EBADF ? 14 : 6;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name();
 }
 
@@ -4570,7 +4587,7 @@ void test_prog_runner_loop() {
   BSTS_Prog_Test_Result no_files =
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_worker_no_files_test_fn));
   assert(setrlimit(RLIMIT_NOFILE, &prog_runner_original_nofile) == 0, "restore descriptor limit");
-  assert_prog_error_variant(no_files, 6, "IO worker startup should report descriptor exhaustion");
+  assert_prog_error_variant(no_files, prog_runner_descriptor_error, "IO worker startup should report the native descriptor error");
 #endif
 
   BValue pure_test = alloc_boxed_pure_fn1(prog_runner_pure_test_fn);

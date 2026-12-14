@@ -86,6 +86,12 @@ MUTATIONS = (
      r'IF fromPoll THEN bell ELSE watchdog /\ published # 0',
      r'IF fromPoll THEN bell ELSE FALSE',
      "Deadlock reached"),
+    ("ProgRoot", "leave a delivered native request rooted",
+     r"rooted' = rooted \ {frame}", "UNCHANGED rooted",
+     "Invariant Ownership is violated"),
+    ("ProgRoot", "close the channel before the last worker send",
+     r'phase = "finished" /\ active = 0 /\ queued = 0', r'phase = "finished" /\ queued = 0',
+     "Invariant Ownership is violated"),
 )
 
 

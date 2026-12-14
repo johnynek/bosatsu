@@ -36,7 +36,7 @@ zero, breadth-first exploration and TLC's default deadlock check. The
 | [ProgCleanup](ProgCleanup.tla) | 4,808 | Nested directory and staged file, up to two cancellation requests, all 128 failure assignments for seven operations. |
 | [ProgHandle](ProgHandle.tla) | 120 | One reader, two close callers, one delayed readiness event and one reuse of the descriptor number. |
 | [ProgLoop](ProgLoop.tla) | 923 | One job on each of two workers, an optional continually yielding fiber, a FIFO ready queue, coalesced or failed notifications and a drain budget of one. |
-| [ProgRoot](ProgRoot.tla) | 186 | One root with an inline effect, two sequential worker requests and a timer. Each submission may fail, and notifications can be delayed or lost. |
+| [ProgRoot](ProgRoot.tla) | 206 | One root with an inline effect, two sequential worker requests and a timer. Each submission may fail, and notifications can be delayed or lost. |
 
 The counts are for separate graphs. TLC found no invariant violation,
 deadlock or fair nonterminating behavior at these bounds. There is no
@@ -220,6 +220,15 @@ result. The model also checks that a failed submission does not enqueue
 work and that shutdown waits for the worker's last send. Liveness assumes
 a returning native operation and eventual scheduler and watchdog turns.
 
+`Ownership` tracks the root's live request explicitly until publication,
+including the queued or executing worker's use of that request. A worker
+that has published the result needs only the channel to send its last
+notification. Shutdown joins the worker before closing the channel, and
+the terminal state owns neither a request root nor a channel.
+These checks cover protocol ownership. The C runtime tests force Boehm
+collection while a worker is parked, and the sanitizer and Memcheck jobs
+exercise actual memory and descriptor lifetimes.
+
 | Logical requirement | C implementation obligation and test |
 | --- | --- |
 | Fair dispatch | Use a bounded FIFO turn on the [libuv loop](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/design.rst). Keep idle processing active while ready work remains. Saturate the ready queue and check a timer and worker completion still run. |
@@ -236,7 +245,7 @@ A program that polls shared state forever can also evade the join graph.
 
 ## Counterexamples
 
-The [runner](check.py) checks 20 mutations in temporary copies. It
+The [runner](check.py) checks 22 mutations in temporary copies. It
 requires a trace and the expected failed check for each change.
 With `--bosatsu` it also changes just the Bosatsu settlement code to
 signal the left child twice and requires a failing replay assertion.
@@ -263,3 +272,5 @@ signal the left child twice and requires a failing replay assertion.
 | Accept a stale callback for the root | A callback resumes the wrong frame. |
 | Use a wakeup as proof the next request completed | A delayed send resumes a request with no published result. |
 | Drop the root IO watchdog | A lost notification leaves the root waiting even though the worker has finished. |
+| Retain a request after delivering its result | A completed wait leaves a live request root. |
+| Close the channel before the worker's final send | Shutdown frees the channel while the worker still owns it. |

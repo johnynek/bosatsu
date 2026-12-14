@@ -983,7 +983,7 @@ fair execution must eventually discharge its obligations.
 | `ProgCleanup` | 4,808 | Two cancellation requests can interrupt nested acquisition and cleanup. Enter each owed release once, in order, even on failure. Successful rename disarms unlink. |
 | `ProgHandle` | 120 | Two aliases can close a stream with a pending read. Close happens once. Old notifications cannot satisfy a new read after descriptor reuse. |
 | `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
-| `ProgRoot` | 186 | A single root resumes its own continuation once, after the starter returns. Delayed or lost worker notifications cannot strand it or deliver a result to a newer wait. |
+| `ProgRoot` | 206 | A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
 `Bosatsu/Prog`. It then runs their definitions with scripted primitives
