@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-48fdc14f*
+0.0.0+1-686914cd*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-48fdc14f*
+0.0.0+1-686914cd*
 </div>
 </div>
 <div class="nav-toc">
@@ -140,8 +140,8 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </ul>
 <h2><a href="#what-exists-today" name="what-exists-today" class="anchor"><span class="anchor-link"></span></a>What exists today</h2>
 <p><code>Bosatsu/Prog</code> already provides a stack-based interpreter, typed errors, <code>recover</code>, <code>recursive</code> and atomic <code>Var</code> operations. The C runtime runs <code>Main</code> and <code>ProgTest</code> on libuv. The root fiber keeps its continuation stack across suspension. Completions schedule a bounded turn, and blocking IO runs on a worker. Process launch also runs there because <a href="https://github.com/libuv/libuv/blob/v1.52.1/src/unix/process.c#L839-L892">libuv&rsquo;s Unix launch can wait for exec</a>. The <code>spawn</code> effect resumes after launch succeeds or fails. The C runner has one root and accepts one worker request at a time. The next launch can start while children from earlier launches are still running. The loop observes exit with <code>waitpid(WNOHANG)</code> and caches the status for <code>wait</code>, <code>wait_timeout</code>, and <code>poll</code>. A referenced watcher keeps the C runner alive until each child is reaped, even after the root produces its result. For a raw <code>spawn</code>, the runner waits for the child&rsquo;s exit. <code>with_command</code> owns shutdown and cleans up the child when its scope exits.</p>
-<p>A process still has one pending wait slot. Blocking reads and writes can occupy the single IO worker, so pipe and terminal readiness must be in place before running multiple fibers. The Scala and Python interpreters still execute a single program synchronously.</p>
-<p>For example, start a child that echoes stdin to stdout. One fiber reads its output. Another writes its input. If the first read ties up the only IO worker, the second fiber cannot write. This must work even with a single CPU worker.</p>
+<p>The C runtime has one root fiber. Stream IO parks on libuv readiness and issues bounded nonblocking transfers. A private withdrawal hook can remove a stalled stream or process wait while preserving the handle and child. Process waits have independent registrations and deadlines. A child borrows its <code>UseHandle</code> resources until exit. The Scala and Python interpreters still execute one program synchronously. Opening a named FIFO and flushing a host C standard stream still use the IO worker. Bosatsu writes use unbuffered descriptor IO.</p>
+<p>An echo child can wait for input before it produces output. When fibers share this loop, a suspended reader must leave the loop free to schedule the writer regardless of which effect starts first.</p>
 <h2><a href="#programming-model" name="programming-model" class="anchor"><span class="anchor-link"></span></a>Programming model</h2>
 <p>A <strong>fiber</strong> is one execution of a <code>Prog</code>. It owns a continuation and may be parked without occupying a thread. A <strong>compute job</strong> evaluates a pure function. It can use a different CPU while the loop handles IO. A fiber can submit many jobs over its lifetime.</p>
 <h3><a href="#running-two-programs" name="running-two-programs" class="anchor"><span class="anchor-link"></span></a>Running two programs</h3>
@@ -616,7 +616,7 @@ def race[e, a](
 <h3><a href="#python" name="python" class="anchor"><span class="anchor-link"></span></a>Python</h3>
 <p>Turn the loop in <code>ProgExt.py</code> into a cooperative runner that can park and resume a continuation. Use asynchronous waits and isolate blocking host calls from the scheduler. A bounded executor can run pure work, with <a href="https://docs.python.org/3/library/threading.html#gil-and-performance-considerations">limited CPU parallelism on GIL-enabled builds</a>. Marshal completions back to the runner. Convert host exceptions, including worker submission errors, into the declared operation or runner failure.</p>
 <h2><a href="#what-the-tla-models-check" name="what-the-tla-models-check" class="anchor"><span class="anchor-link"></span></a>What the TLA+ models check</h2>
-<p>The <a href="https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency">executable models and reproduction instructions</a> check seven bounded protocols. TLC explored all reachable states at the stated bounds with deadlock detection enabled. A terminal state may stutter. A nonterminal state must have a way forward, and a fair execution must eventually discharge its obligations.</p>
+<p>The <a href="https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency">executable models and reproduction instructions</a> check eight bounded protocols. TLC explored all reachable states at the stated bounds with deadlock detection enabled. A terminal state may stutter. A nonterminal state must have a way forward, and a fair execution must eventually discharge its obligations.</p>
 <table>
   <thead>
     <tr>
@@ -660,6 +660,11 @@ def race[e, a](
       <td><code>ProgRoot</code> </td>
       <td align="right">206 </td>
       <td>A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. </td>
+    </tr>
+    <tr>
+      <td><code>ProgNativeWait</code> </td>
+      <td align="right">448 </td>
+      <td>Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. </td>
     </tr>
   </tbody>
 </table>
@@ -775,7 +780,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-48fdc14f-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-686914cd-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
