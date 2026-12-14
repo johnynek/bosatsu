@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 OBSERVATIONS = {"ProgPair": 147, "ProgScope": 40}
-MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop", "ProgRoot")
+MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop", "ProgRoot", "ProgNativeWait")
 
 # These edits only apply to disposable copies. A parsing failure or an
 # arbitrary nonzero status must never pass a counterexample check.
@@ -92,6 +92,16 @@ MUTATIONS = (
     ("ProgRoot", "close the channel before the last worker send",
      r'phase = "finished" /\ active = 0 /\ queued = 0', r'phase = "finished" /\ queued = 0',
      "Invariant Ownership is violated"),
+    ("ProgNativeWait", "forget withdrawal after a partial write",
+     r'IF withdrawnAt >= 0 \/ accepted = 3', 'IF accepted = 3',
+     "Invariant WritePrefix is violated"),
+    ("ProgNativeWait", "withdraw the other process waiter too",
+     '[waiters EXCEPT ![i] = IF timeout THEN "timedout" ELSE "withdrawn"]',
+     '[j \\in Waiters |-> IF waiters[j] = "pending" THEN (IF timeout THEN "timedout" ELSE "withdrawn") ELSE waiters[j]]',
+     "Invariant IndependentWaits is violated"),
+    ("ProgNativeWait", "publish child exit before returning its borrow",
+     "exited' = TRUE /\\ borrowed' = FALSE", "exited' = TRUE /\\ UNCHANGED borrowed",
+     "Invariant IndependentWaits is violated"),
 )
 
 

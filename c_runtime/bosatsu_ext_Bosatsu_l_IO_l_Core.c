@@ -65,6 +65,7 @@ enum
 
 #define BSTS_POSIX_MODE_MASK 07777
 #define BSTS_UV_IO_CHUNK_MAX ((unsigned int)INT_MAX)
+#define BSTS_STREAM_TURN_BYTES (64U * 1024)
 
 typedef enum
 {
@@ -86,22 +87,44 @@ typedef struct
   unsigned char len;
 } BSTS_Core_Utf8_Pending;
 
+typedef struct BSTS_Core_Transfer BSTS_Core_Transfer;
+typedef struct BSTS_Core_IO_Operation BSTS_Core_IO_Operation;
+
+typedef struct
+{
+  BSTS_Core_Utf8_Pending utf8_pending;
+  BSTS_Core_Transfer *reader;
+  BSTS_Core_Transfer *writer;
+  _Bool borrowed;
+} BSTS_Core_Handle_State;
+
+typedef enum
+{
+  BSTS_IO_UNCLASSIFIED,
+  BSTS_IO_FILE,
+  BSTS_IO_STREAM
+} BSTS_Core_IO_Kind;
+
 typedef struct
 {
   BSTS_Handle_Kind kind;
+  BSTS_Core_IO_Kind io_kind;
   uv_file file;
   FILE *stdio_file;
   int readable;
   int writable;
   int close_on_close;
   int closed;
-  // unused for stdin: see bsts_core_utf8_pending
-  BSTS_Core_Utf8_Pending utf8_pending;
+  _Bool close_started;
+  BSTS_Core_IO_Operation *close_waiters;
+  BSTS_Core_Handle_State owned_state;
+  BSTS_Core_Handle_State *state;
 } BSTS_Core_Handle;
 
-// Each reference to stdin builds a new handle, but they all read fd 0, so
-// they share one pending buffer.
-static BSTS_Core_Utf8_Pending bsts_core_stdin_utf8_pending;
+typedef struct
+{
+  BSTS_Core_Handle_State stdio[3];
+} BSTS_Core_Run;
 
 typedef struct
 {
@@ -134,7 +157,8 @@ typedef struct BSTS_Core_Process
   int exit_code;
   int term_signal;
   int exit_error;
-  BSTS_Core_Wait_Request *wait_request;
+  BSTS_Core_Wait_Request *waiters;
+  BSTS_Core_Handle_State *borrows[3];
 } BSTS_Core_Process;
 
 static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value);
@@ -160,6 +184,8 @@ typedef struct
 struct BSTS_Core_Wait_Request
 {
   BSTS_Core_Process *process;
+  BSTS_Core_Wait_Request **previous;
+  BSTS_Core_Wait_Request *next;
   BSTS_Prog_Suspended *suspended;
   uv_timer_t timer;
   uint64_t timeout_millis;
@@ -358,11 +384,40 @@ static BValue bsts_prog_effect3(BValue a, BValue b, BValue c, BValue (*fn)(BValu
   return alloc_enum2(5, alloc_struct3(a, b, c), alloc_boxed_pure_fn1(fn));
 }
 
-typedef struct
+static void bsts_core_bind_handle(BSTS_Prog_Suspended *suspended, BSTS_Core_Handle *handle)
+{
+  if (handle->kind <= BSTS_HANDLE_STDERR)
+  {
+    void **slot = bsts_Bosatsu_Prog_io_state(suspended);
+    if (*slot == NULL)
+    {
+      *slot = GC_malloc(sizeof(BSTS_Core_Run));
+      if (*slot == NULL)
+        abort();
+    }
+    BSTS_Core_Run *run = *slot;
+    handle->state = &run->stdio[handle->kind];
+  }
+}
+
+static BValue bsts_core_busy_error(void)
+{
+  return bsts_ioerror_known(BSTS_IOERR_WouldBlock, "handle is busy");
+}
+
+static _Bool bsts_core_transfer_uses(BSTS_Core_Transfer *transfer, BSTS_Core_Handle *handle);
+static void bsts_core_transfer_close(BSTS_Core_Transfer *transfer, BSTS_Core_Handle *handle);
+
+struct BSTS_Core_IO_Operation
 {
   BValue args;
   BValue (*work)(BValue);
-} BSTS_Core_IO_Operation;
+  BSTS_Core_Handle *handle;
+  BSTS_Prog_Suspended *suspended;
+  BSTS_Core_IO_Operation *next;
+  _Bool closing;
+  _Bool close_attempted;
+};
 
 static BValue bsts_core_io_worker_error(int status)
 {
@@ -375,8 +430,96 @@ static BValue bsts_core_io_work(BValue arg)
   return operation->work(operation->args);
 }
 
+static BValue bsts_core_close_work(BValue arg)
+{
+  BSTS_Core_IO_Operation *operation = BSTS_PTR(BSTS_Core_IO_Operation, arg);
+  operation->close_attempted = 1;
+  return operation->work(operation->args);
+}
+
+static void bsts_core_close_complete(BSTS_Prog_Suspended *suspended, BValue result)
+{
+  BSTS_Core_IO_Operation *operation =
+      BSTS_PTR(BSTS_Core_IO_Operation, bsts_Bosatsu_Prog_suspended_request(suspended));
+  BSTS_Core_Handle *handle = operation->handle;
+  if (operation->close_attempted)
+  {
+    // Even a reported close failure can release the native descriptor.
+    handle->closed = 1;
+    if (handle->close_on_close)
+      handle->file = -1;
+  }
+  BSTS_Core_IO_Operation *waiter = handle->close_waiters;
+  handle->close_waiters = NULL;
+  handle->close_started = 0;
+  while (waiter != NULL)
+  {
+    bsts_Bosatsu_Prog_suspended_result(waiter->suspended, result);
+    waiter = waiter->next;
+  }
+}
+
+static void bsts_core_maybe_close(BSTS_Core_Handle *handle)
+{
+  if (handle == NULL || handle->close_waiters == NULL || handle->close_started)
+    return;
+  BSTS_Core_Handle_State *state = handle->state;
+  if (bsts_core_transfer_uses(state->reader, handle) || bsts_core_transfer_uses(state->writer, handle))
+    return;
+
+  handle->close_started = 1;
+  BSTS_Prog_Suspended *suspended = handle->close_waiters->suspended;
+  int status = bsts_Bosatsu_Prog_suspended_submit_io(
+      suspended, bsts_core_close_work, bsts_core_io_worker_error, bsts_core_close_complete);
+  if (status < 0)
+  {
+    bsts_core_close_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_core_io_worker_error(status)));
+  }
+}
+
 static int bsts_core_io_start(BSTS_Prog_Suspended *suspended)
 {
+  BSTS_Core_IO_Operation *operation =
+      BSTS_PTR(BSTS_Core_IO_Operation, bsts_Bosatsu_Prog_suspended_request(suspended));
+  BSTS_Core_Handle *handle = operation->handle;
+  if (handle != NULL)
+  {
+    bsts_core_bind_handle(suspended, handle);
+    BSTS_Core_Handle_State *state = handle->state;
+    if (operation->closing)
+    {
+      if (handle->closed && handle->close_waiters == NULL)
+      {
+        bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+        return 0;
+      }
+      if (state->borrowed)
+      {
+        bsts_Bosatsu_Prog_suspended_error(suspended, bsts_core_busy_error());
+        return 0;
+      }
+      operation->suspended = suspended;
+      operation->next = handle->close_waiters;
+      handle->close_waiters = operation;
+      if (operation->next == NULL)
+      {
+        bsts_core_transfer_close(state->reader, handle);
+        bsts_core_transfer_close(state->writer, handle);
+        bsts_core_maybe_close(handle);
+      }
+      return 0;
+    }
+    if (handle->closed || handle->close_waiters != NULL)
+    {
+      bsts_Bosatsu_Prog_suspended_error(suspended, bsts_ioerror_bad_fd("handle is closed or closing"));
+      return 0;
+    }
+    if (state->borrowed || state->reader || state->writer)
+    {
+      bsts_Bosatsu_Prog_suspended_error(suspended, bsts_core_busy_error());
+      return 0;
+    }
+  }
   int status = bsts_Bosatsu_Prog_suspended_submit_io(
       suspended, bsts_core_io_work, bsts_core_io_worker_error, bsts_Bosatsu_Prog_suspended_result);
   if (status < 0)
@@ -391,7 +534,7 @@ static BValue bsts_core_io_suspend(BValue arg)
   return bsts_Bosatsu_Prog_suspend(arg, bsts_core_io_start);
 }
 
-static BValue bsts_core_io_effect(BValue args, BValue (*work)(BValue))
+static BValue bsts_core_io_handle_effect(BValue args, BValue (*work)(BValue), BValue handle, _Bool closing)
 {
   BSTS_Core_IO_Operation *operation = GC_malloc(sizeof(*operation));
   if (operation == NULL)
@@ -401,7 +544,14 @@ static BValue bsts_core_io_effect(BValue args, BValue (*work)(BValue))
   }
   operation->args = args;
   operation->work = work;
+  operation->handle = handle ? BSTS_PTR(BSTS_Core_Handle, handle) : NULL;
+  operation->closing = closing;
   return bsts_prog_effect1(BSTS_VALUE_FROM_PTR(operation), bsts_core_io_suspend);
+}
+
+static BValue bsts_core_io_effect(BValue args, BValue (*work)(BValue))
+{
+  return bsts_core_io_handle_effect(args, work, (BValue)0, 0);
 }
 
 static BValue bsts_option_none(void)
@@ -442,15 +592,14 @@ static BValue bsts_core_make_handle(
   h->writable = writable;
   h->close_on_close = close_on_close;
   h->closed = 0;
-  h->utf8_pending.len = 0;
+  h->io_kind = BSTS_IO_UNCLASSIFIED;
+  h->state = &h->owned_state;
   return BSTS_VALUE_FROM_PTR(h);
 }
 
 static BSTS_Core_Utf8_Pending *bsts_core_utf8_pending(BSTS_Core_Handle *handle)
 {
-  return (handle->kind == BSTS_HANDLE_STDIN)
-      ? &bsts_core_stdin_utf8_pending
-      : &handle->utf8_pending;
+  return &handle->state->utf8_pending;
 }
 
 static void bsts_core_utf8_pending_set(BSTS_Core_Utf8_Pending *pending, const char *bytes, size_t len)
@@ -490,73 +639,15 @@ uint64_t bsts_core_test_timeout_millis_from_nanos(BValue nanos_value)
   return bsts_timeout_millis_from_nanos_value(nanos_value);
 }
 
-static ssize_t bsts_core_uv_read(uv_file file, void *data, size_t len, const char *context)
-{
-  uv_buf_t buf = uv_buf_init((char *)data, bsts_core_uv_io_chunk_size(len));
-  uv_fs_t req;
-  int start = uv_fs_read(NULL, &req, file, &buf, 1, -1, NULL);
-  return bsts_core_uv_fs_cleanup_start_result(start, &req, context);
-}
-
-// Reads bytes from a handle as bsts_core_uv_read does, except that the bytes
-// read_utf8 held back come first, so that byte reads after read_utf8 see
-// every byte. Those bytes come back alone, as a short read, so a read never
-// waits for more input while it has bytes to return.
-static ssize_t bsts_core_handle_read(BSTS_Core_Handle *handle, void *data, size_t len, const char *context)
-{
-  BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
-  if (pending->len == 0)
-  {
-    return bsts_core_uv_read(handle->file, data, len, context);
-  }
-  size_t count = (pending->len < len) ? pending->len : len;
-  memcpy(data, pending->bytes, count);
-  memmove(pending->bytes, pending->bytes + count, pending->len - count);
-  pending->len = (unsigned char)(pending->len - count);
-  return (ssize_t)count;
-}
-
 // An incomplete UTF-8 character belongs to the next read. Restore the
 // logical cursor before mutating a seekable read/write file.
 static int bsts_core_rewind_pending(BSTS_Core_Handle *handle)
 {
-  if (handle->kind == BSTS_HANDLE_FILE && handle->utf8_pending.len)
+  if (handle->kind == BSTS_HANDLE_FILE && handle->state->utf8_pending.len)
   {
-    if (lseek(handle->file, -(off_t)handle->utf8_pending.len, SEEK_CUR) == (off_t)-1)
+    if (lseek(handle->file, -(off_t)handle->state->utf8_pending.len, SEEK_CUR) == (off_t)-1)
       return -1;
-    handle->utf8_pending.len = 0;
-  }
-  return 0;
-}
-
-static int bsts_core_uv_write_all(BSTS_Core_Handle *handle, const void *data, size_t len, const char *context)
-{
-  if (bsts_core_rewind_pending(handle) < 0)
-    return -1;
-  uv_file file = handle->file;
-  const char *cursor = (const char *)data;
-  size_t remaining = len;
-  while (remaining > 0U)
-  {
-    uv_buf_t buf = uv_buf_init((char *)cursor, bsts_core_uv_io_chunk_size(remaining));
-    uv_fs_t req;
-    int start = uv_fs_write(NULL, &req, file, &buf, 1, -1, NULL);
-    ssize_t wrote = bsts_core_uv_fs_cleanup_start_result(start, &req, context);
-    if (wrote < 0)
-    {
-      return -1;
-    }
-    if (wrote == 0)
-    {
-#ifdef EIO
-      errno = EIO;
-#else
-      errno = 0;
-#endif
-      return -1;
-    }
-    cursor += wrote;
-    remaining -= (size_t)wrote;
+    handle->state->utf8_pending.len = 0;
   }
   return 0;
 }
@@ -776,6 +867,7 @@ static int bsts_core_spawn_pipe_for_stdio(BSTS_Core_Spawn_Request *request, int 
   request->pipe_parent_fds[index] = parent_fd;
   request->pipe_child_fds[index] = child_fd;
   request->pipe_parent_handles[index] = bsts_core_unbox_handle(handle_value);
+  request->pipe_parent_handles[index]->io_kind = BSTS_IO_STREAM;
   request->stdio_results[index] = bsts_option_some(handle_value);
   request->stdio_flags[index] = UV_INHERIT_FD;
   request->stdio_fds[index] = child_fd;
@@ -1180,443 +1272,617 @@ static int bsts_posix_mode_arg(BValue value, int *out)
   return 1;
 }
 
-static BValue bsts_core_read_utf8_effect(BValue pair)
+typedef enum
 {
-  BValue handle_value = get_struct_index(pair, 0);
-  BValue max_chars_value = get_struct_index(pair, 1);
+  BSTS_READ_UTF8,
+  BSTS_READ_BYTES,
+  BSTS_WRITE_UTF8,
+  BSTS_WRITE_BYTES,
+  BSTS_READ_ALL_BYTES,
+  BSTS_COPY_BYTES
+} BSTS_Core_Transfer_Kind;
 
-  BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
-  if (handle->closed)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from closed handle"));
-  }
-  if (!handle->readable)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from write-only handle"));
-  }
+typedef struct
+{
+  uv_poll_t poll;
+  BSTS_Core_Transfer *transfer;
+  int fd;
+  ssize_t result;
+} BSTS_Core_Ready;
 
-  int max_chars = 0;
-  if (!bsts_read_chunk_size(max_chars_value, &max_chars))
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("read_utf8 max_chars must be > 0"));
-  }
+struct BSTS_Core_Transfer
+{
+  BValue args;
+  BSTS_Core_Transfer_Kind kind;
+  BSTS_Prog_Suspended *suspended;
+  BSTS_Core_Handle *src;
+  BSTS_Core_Handle *dst;
+  BSTS_Core_IO_Kind src_kind;
+  BSTS_Core_IO_Kind dst_kind;
+  BSTS_Core_Ready *ready;
+  BValue error;
+  BValue total;
+  BValue limit;
+  uint8_t *buffer;
+  uint8_t *acc;
+  size_t used;
+  size_t capacity;
+  size_t max_chunk;
+  size_t length;
+  size_t cursor;
+  _Bool bounded;
+  _Bool writing;
+  _Bool withdrawn;
+};
 
-  // buf holds the pending bytes from the last read, then the bytes this one
-  // reads, at most max_chars at a time.
-  char *buf = (char *)malloc((size_t)max_chars + BSTS_CORE_UTF8_PENDING_MAX);
-  if (!buf)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "allocating read buffer"));
-  }
-  BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(handle);
-  size_t len = pending->len;
-  memcpy(buf, pending->bytes, len);
-  pending->len = 0;
+static const char *bsts_core_transfer_context(const BSTS_Core_Transfer *t)
+{
+  if (t->kind == BSTS_READ_UTF8)
+    return "reading utf8";
+  if (t->kind == BSTS_WRITE_UTF8)
+    return "writing utf8";
+  return t->writing ? "writing bytes" : "reading bytes";
+}
 
-  // We read again only while buf holds no whole code point, just the first
-  // 0 to 3 bytes of one. So each code point we return ends in a byte of the
-  // last read, which is at most max_chars bytes, and we return at most
-  // max_chars code points. Each read adds at least one byte, and 4 bytes
-  // finish a code point or are invalid, so there are at most 4 reads.
-  size_t complete_len = 0;
-  while (complete_len == 0)
+static void bsts_core_transfer_finish(BSTS_Core_Transfer *t, BValue value)
+{
+  if (t->src != NULL && t->src->state->reader == t)
+    t->src->state->reader = NULL;
+  if (t->dst != NULL && t->dst->state->writer == t)
+    t->dst->state->writer = NULL;
+  bsts_Bosatsu_Prog_suspended_on_cancel(t->suspended, NULL);
+  if (t->error)
   {
-    errno = 0;
-    ssize_t read_count = bsts_core_uv_read(handle->file, buf + len, (size_t)max_chars, "reading utf8");
-    if (read_count < 0)
+    bsts_Bosatsu_Prog_suspended_error(t->suspended, t->error);
+  }
+  else
+  {
+    bsts_Bosatsu_Prog_suspended_success(t->suspended, value);
+  }
+  bsts_core_maybe_close(t->src);
+  if (t->dst != t->src)
+    bsts_core_maybe_close(t->dst);
+}
+
+static void bsts_core_transfer_abort(BSTS_Core_Transfer *t, BValue error)
+{
+  if (t->kind == BSTS_READ_UTF8)
+  {
+    BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(t->src);
+    bsts_core_utf8_pending_set(pending, (const char *)t->buffer, t->used);
+  }
+  t->error = error;
+  bsts_core_transfer_finish(t, bsts_unit_value());
+}
+
+static void bsts_core_transfer_step(BSTS_Core_Transfer *t);
+
+static BValue bsts_core_transfer_bytes(uint8_t *data, size_t size, size_t capacity)
+{
+  if (size == 0)
+    return bsts_bytes_empty();
+  // A small short read should not keep its entire request buffer alive.
+  if (size < capacity / 2)
+  {
+    data = GC_realloc(data, size);
+    if (data == NULL)
+      abort();
+  }
+  return bsts_bytes_wrap(data, 0, (int)size);
+}
+
+static void bsts_core_transfer_result(BSTS_Core_Transfer *t, ssize_t count)
+{
+  if (count < 0)
+  {
+    bsts_core_transfer_abort(t, bsts_ioerror_from_uv((int)count, bsts_core_transfer_context(t)));
+    return;
+  }
+  if (t->writing)
+  {
+    if (count == 0)
     {
-      // keep the bytes we have, so a read after the error still sees them
-      bsts_core_utf8_pending_set(pending, buf, len);
-      free(buf);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_from_errno_default(errno, "reading utf8"));
+      bsts_core_transfer_abort(t, bsts_ioerror_from_uv(UV_EIO, bsts_core_transfer_context(t)));
+      return;
     }
-    if (read_count == 0)
+    t->cursor += (size_t)count;
+    if (t->cursor == t->length)
     {
-      free(buf);
-      if (len == 0)
+      if (t->kind != BSTS_COPY_BYTES)
       {
-        return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
+        bsts_core_transfer_finish(t, bsts_unit_value());
+        return;
       }
-      // The input ends inside a code point. The error consumes those bytes,
-      // as it consumes invalid bytes below, so the next read returns None.
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_invalid_utf8("decoding bytes from handle: input ends inside a code point"));
+      t->total = bsts_integer_add(t->total, bsts_integer_from_int((int)t->length));
+      t->writing = 0;
     }
-    len += (size_t)read_count;
-    if (!bsts_utf8_is_valid_prefix(buf, len, &complete_len))
-    {
-      free(buf);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_invalid_utf8("decoding bytes from handle"));
-    }
+    bsts_core_transfer_step(t);
+    return;
   }
 
-  // complete_len > 0, so the rest of buf is an incomplete code point, at most
-  // BSTS_CORE_UTF8_PENDING_MAX bytes. Store it before the allocation below,
-  // so nothing touches the handle after it.
-  bsts_core_utf8_pending_set(pending, buf + complete_len, len - complete_len);
-  BValue text = bsts_string_from_utf8_bytes_copy(complete_len, buf);
-  free(buf);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(text));
+  if (t->kind == BSTS_READ_UTF8)
+  {
+    if (count == 0)
+    {
+      if (t->used != 0)
+        t->error = bsts_ioerror_invalid_utf8("decoding bytes from handle: input ends inside a code point");
+      bsts_core_transfer_finish(t, bsts_option_none());
+      return;
+    }
+    t->used += (size_t)count;
+    size_t complete = 0;
+    if (!bsts_utf8_is_valid_prefix((const char *)t->buffer, t->used, &complete))
+    {
+      t->error = bsts_ioerror_invalid_utf8("decoding bytes from handle");
+      bsts_core_transfer_finish(t, bsts_unit_value());
+    }
+    else if (complete != 0)
+    {
+      bsts_core_utf8_pending_set(bsts_core_utf8_pending(t->src),
+          (const char *)t->buffer + complete, t->used - complete);
+      BValue text = bsts_string_from_utf8_bytes_copy(complete, (const char *)t->buffer);
+      bsts_core_transfer_finish(t, bsts_option_some(text));
+    }
+    else
+    {
+      bsts_core_transfer_step(t);
+    }
+    return;
+  }
+
+  if (t->kind == BSTS_READ_BYTES)
+  {
+    BValue result = count == 0
+        ? bsts_option_none()
+        : bsts_option_some(bsts_core_transfer_bytes(t->buffer, (size_t)count, t->max_chunk));
+    bsts_core_transfer_finish(t, result);
+    return;
+  }
+  if (count == 0)
+  {
+    BValue result = t->kind == BSTS_COPY_BYTES ? t->total
+        : bsts_core_transfer_bytes(t->acc, t->used, t->capacity);
+    bsts_core_transfer_finish(t, result);
+    return;
+  }
+  if (t->kind == BSTS_COPY_BYTES)
+  {
+    t->length = (size_t)count;
+    t->cursor = 0;
+    t->writing = 1;
+    bsts_core_transfer_step(t);
+    return;
+  }
+
+  if ((size_t)count > (size_t)INT_MAX - t->used)
+  {
+    bsts_core_transfer_abort(t, bsts_ioerror_invalid_argument("read_all_bytes result too large"));
+    return;
+  }
+  size_t needed = t->used + (size_t)count;
+  if (needed > t->capacity)
+  {
+    size_t grown = t->capacity > INT_MAX / 2 ? INT_MAX : t->capacity * 2;
+    t->capacity = needed > grown ? needed : grown;
+    t->acc = t->acc == NULL ? GC_malloc_atomic(t->capacity) : GC_realloc(t->acc, t->capacity);
+    if (t->acc == NULL)
+      abort();
+  }
+  memcpy(t->acc + t->used, t->buffer, (size_t)count);
+  t->used = needed;
+  bsts_core_transfer_step(t);
 }
 
-static BValue bsts_core_write_utf8_effect(BValue pair)
+static ssize_t bsts_core_transfer_syscall(BSTS_Core_Transfer *t, int fd, size_t amount)
 {
-  BValue handle_value = get_struct_index(pair, 0);
-  BValue text_value = get_struct_index(pair, 1);
-
-  BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
-  if (handle->closed)
+  ssize_t result;
+  if (t->writing)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("writing to closed handle"));
-  }
-  if (!handle->writable)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("writing to read-only handle"));
-  }
-
-  BSTS_String_View view = bsts_string_view_ref(&text_value);
-  errno = 0;
-  if (view.len > 0)
-  {
-    if (bsts_core_uv_write_all(handle, view.bytes, view.len, "writing utf8") != 0)
+    if (t->kind == BSTS_WRITE_UTF8)
     {
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_from_errno_default(errno, "writing utf8"));
+      BValue value = get_struct_index(t->args, 1);
+      BSTS_String_View view = bsts_string_view_ref(&value);
+      result = write(fd, view.bytes + t->cursor, amount);
+      GC_reachable_here(value);
+    }
+    else
+    {
+      result = write(fd, t->buffer + t->cursor, amount);
     }
   }
-
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  else
+  {
+    size_t offset = t->kind == BSTS_READ_UTF8 ? t->used : 0;
+    result = read(fd, t->buffer + offset, amount);
+  }
+  return result < 0 ? uv_translate_sys_error(errno) : result;
 }
 
-static BValue bsts_core_read_bytes_effect(BValue pair)
+static BValue bsts_core_transfer_work(BValue arg)
 {
-  BValue handle_value = get_struct_index(pair, 0);
-  BValue max_bytes_value = get_struct_index(pair, 1);
+  BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, arg);
+  BSTS_Core_Handle *h = t->writing ? t->dst : t->src;
+  ssize_t result = t->writing && t->cursor == 0 && bsts_core_rewind_pending(h) < 0
+      ? uv_translate_sys_error(errno)
+      : bsts_core_transfer_syscall(t, h->file, bsts_core_uv_io_chunk_size(t->length - t->cursor));
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int((int)result));
+}
 
-  BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
-  if (handle->closed)
+static void bsts_core_transfer_work_done(BSTS_Prog_Suspended *suspended, BValue result)
+{
+  BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, bsts_Bosatsu_Prog_suspended_request(suspended));
+  if (get_variant(result) != 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from closed handle"));
+    bsts_core_transfer_abort(t, get_enum_index(result, 0));
   }
-  if (!handle->readable)
+  else
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from write-only handle"));
+    bsts_core_transfer_result(t, bsts_integer_to_int32(get_enum_index(result, 0)));
+  }
+}
+
+static void bsts_core_ready_closed(uv_handle_t *handle)
+{
+  BSTS_Core_Ready *ready = handle->data;
+  BSTS_Core_Transfer *t = ready->transfer;
+  bsts_core_close_fd_if_open(&ready->fd);
+  t->ready = NULL;
+  if (t->error)
+  {
+    bsts_core_transfer_abort(t, t->error);
+  }
+  else
+  {
+    bsts_core_transfer_result(t, ready->result);
+  }
+}
+
+static void bsts_core_ready_stop(BSTS_Core_Ready *ready, ssize_t result)
+{
+  ready->result = result;
+  uv_close((uv_handle_t *)&ready->poll, bsts_core_ready_closed);
+}
+
+static void bsts_core_transfer_cancel(BSTS_Prog_Suspended *suspended)
+{
+  BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, bsts_Bosatsu_Prog_suspended_request(suspended));
+  // A syscall may have accepted a prefix and be closing its watcher. Let
+  // that result settle, then stop before submitting another chunk.
+  t->withdrawn = 1;
+  if (t->ready != NULL && !uv_is_closing((uv_handle_t *)&t->ready->poll))
+  {
+    bsts_core_ready_stop(t->ready, UV_EINTR);
+  }
+}
+
+static _Bool bsts_core_transfer_uses(BSTS_Core_Transfer *t, BSTS_Core_Handle *handle)
+{
+  return t != NULL && (t->src == handle || t->dst == handle);
+}
+
+static void bsts_core_transfer_close(BSTS_Core_Transfer *t, BSTS_Core_Handle *handle)
+{
+  if (bsts_core_transfer_uses(t, handle))
+  {
+    if (t->ready != NULL && uv_is_closing((uv_handle_t *)&t->ready->poll) && t->ready->result < 0)
+      return;
+    t->error = bsts_ioerror_bad_fd("closing handle with pending IO");
+    if (t->ready != NULL && !uv_is_closing((uv_handle_t *)&t->ready->poll))
+      bsts_core_ready_stop(t->ready, UV_EBADF);
+  }
+}
+
+static void bsts_core_ready_poll(uv_poll_t *poll, int status, int events)
+{
+  (void)events;
+  BSTS_Core_Ready *ready = poll->data;
+  BSTS_Core_Transfer *t = ready->transfer;
+  // libuv reports POLLERR as UV_EBADF even for an open pipe whose
+  // readers have gone away. Probe the owned descriptor nonblocking
+  // so the syscall can report EPIPE or the socket's specific error.
+  if (status < 0 && status != UV_EBADF)
+  {
+    bsts_core_ready_stop(ready, status);
+    return;
   }
 
-  int max_bytes = 0;
-  if (!bsts_read_chunk_size(max_bytes_value, &max_bytes))
+  // dup shares file status flags. Restore the caller's flags before yielding
+  // to another request or allowing the descriptor to be borrowed by a child.
+  int flags = fcntl(ready->fd, F_GETFL);
+  if (flags < 0 || fcntl(ready->fd, F_SETFL, flags | O_NONBLOCK) < 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("read_bytes max_bytes must be > 0"));
+    bsts_core_ready_stop(ready, uv_translate_sys_error(errno));
+    return;
   }
+  size_t amount = t->length - t->cursor;
+  ssize_t result = bsts_core_transfer_syscall(t, ready->fd,
+      amount < BSTS_STREAM_TURN_BYTES ? amount : BSTS_STREAM_TURN_BYTES);
+  if (fcntl(ready->fd, F_SETFL, flags) < 0)
+  {
+    bsts_core_ready_stop(ready, uv_translate_sys_error(errno));
+  }
+  else if (result == UV_EAGAIN || result == UV_EINTR)
+  {
+    // libuv already stopped the watcher when reporting POLLERR.
+    if (status < 0)
+      bsts_core_ready_stop(ready, status);
+  }
+  else
+  {
+    bsts_core_ready_stop(ready, result);
+  }
+}
 
-  uint8_t *buf = (uint8_t *)malloc((size_t)max_bytes);
-  if (!buf)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "allocating read buffer"));
-  }
-
-  errno = 0;
-  ssize_t read_count = bsts_core_handle_read(handle, buf, (size_t)max_bytes, "reading bytes");
-  if (read_count == 0)
-  {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
-  }
-  if (read_count < 0)
-  {
-    free(buf);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "reading bytes"));
-  }
-
-  int read_len = (int)read_count;
-  // Keep pair reachable across the GC allocation below: it owns the handle
-  // BValue we unboxed before reading, and the atomic data allocation cannot
-  // contain references back to Bosatsu values.
-  uint8_t *data = (uint8_t *)GC_malloc_atomic((size_t)read_len);
-  if (data == NULL)
-  {
-    free(buf);
-    perror("GC_malloc_atomic failure in bsts_core_read_bytes_effect");
+static void bsts_core_transfer_poll(BSTS_Core_Transfer *t, BSTS_Core_Handle *h)
+{
+  BSTS_Core_Ready *ready = GC_malloc(sizeof(*ready));
+  if (ready == NULL)
     abort();
+  ready->transfer = t;
+  ready->fd = fcntl(h->file, F_DUPFD_CLOEXEC, 3);
+  if (ready->fd < 0)
+  {
+    bsts_core_transfer_abort(t, bsts_ioerror_from_errno_default(errno, "duplicating stream descriptor"));
+    return;
   }
-  memcpy(data, buf, (size_t)read_len);
-  free(buf);
 
-  BValue bytes = bsts_bytes_wrap(data, 0, read_len);
-  GC_reachable_here(pair);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_some(bytes));
+  int flags = fcntl(ready->fd, F_GETFL);
+  int status = flags < 0 ? uv_translate_sys_error(errno)
+      : uv_poll_init(bsts_Bosatsu_Prog_suspended_loop(t->suspended), &ready->poll, ready->fd);
+  if (status < 0)
+  {
+    bsts_core_close_fd_if_open(&ready->fd);
+    bsts_core_transfer_abort(t, bsts_ioerror_from_uv(status, "watching stream readiness"));
+    return;
+  }
+  ready->poll.data = ready;
+  t->ready = ready;
+  // libuv makes the descriptor nonblocking when it initializes the watcher.
+  status = fcntl(ready->fd, F_SETFL, flags) < 0 ? uv_translate_sys_error(errno)
+      : uv_poll_start(&ready->poll, t->writing ? UV_WRITABLE : UV_READABLE, bsts_core_ready_poll);
+  if (status < 0)
+  {
+    bsts_core_ready_stop(ready, status);
+  }
 }
 
-static BValue bsts_core_write_bytes_effect(BValue pair)
+static void bsts_core_transfer_step(BSTS_Core_Transfer *t)
 {
-  BValue handle_value = get_struct_index(pair, 0);
-  BValue bytes_value = get_struct_index(pair, 1);
-
-  BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
-  if (handle->closed)
+  if (t->error)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("writing to closed handle"));
+    bsts_core_transfer_abort(t, t->error);
+    return;
   }
-  if (!handle->writable)
+  if (t->withdrawn)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("writing to read-only handle"));
+    bsts_core_transfer_abort(t, bsts_ioerror_from_uv(UV_EINTR, bsts_core_transfer_context(t)));
+    return;
   }
-
-  BSTS_Bytes *bytes = bsts_bytes_unbox(bytes_value);
-  errno = 0;
-  if (bytes->len > 0)
+  if (!t->writing)
   {
-    if (bsts_core_uv_write_all(
-            handle,
-            bytes->data + bytes->offset,
-            (size_t)bytes->len,
-            "writing bytes") != 0)
+    t->length = t->max_chunk;
+    t->cursor = 0;
+    if (t->bounded)
     {
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_from_errno_default(errno, "writing bytes"));
+      BValue remaining = bsts_integer_add(t->limit, bsts_integer_negate(t->total));
+      if (bsts_integer_cmp(remaining, bsts_integer_from_int(0)) == 0)
+      {
+        bsts_core_transfer_finish(t, t->total);
+        return;
+      }
+      if (bsts_integer_cmp(remaining, bsts_integer_from_int((int)t->max_chunk)) < 0)
+        t->length = (size_t)bsts_integer_to_int32(remaining);
+    }
+
+    BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(t->src);
+    if (t->kind != BSTS_READ_UTF8 && pending->len != 0)
+    {
+      size_t take = pending->len < t->length ? pending->len : t->length;
+      memcpy(t->buffer, pending->bytes, take);
+      memmove(pending->bytes, pending->bytes + take, pending->len - take);
+      pending->len -= (unsigned char)take;
+      bsts_core_transfer_result(t, (ssize_t)take);
+      return;
     }
   }
-
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  BSTS_Core_Handle *h = t->writing ? t->dst : t->src;
+  if (h->io_kind == BSTS_IO_STREAM)
+  {
+    bsts_core_transfer_poll(t, h);
+    return;
+  }
+  int status = bsts_Bosatsu_Prog_suspended_submit_io(
+      t->suspended, bsts_core_transfer_work, bsts_core_io_worker_error, bsts_core_transfer_work_done);
+  if (status < 0)
+    bsts_core_transfer_abort(t, bsts_core_io_worker_error(status));
 }
 
-static BValue bsts_core_read_all_bytes_effect(BValue pair)
+static int bsts_core_transfer_classify(BSTS_Core_Handle *h, BSTS_Core_IO_Kind *kind)
 {
-  BValue handle_value = get_struct_index(pair, 0);
-  BValue chunk_size_value = get_struct_index(pair, 1);
+  if (h == NULL)
+    return 0;
+  *kind = h->io_kind;
+  if (*kind != BSTS_IO_UNCLASSIFIED)
+    return 0;
+  struct stat st;
+  if (fstat(h->file, &st) < 0)
+    return uv_translate_sys_error(errno);
+  *kind = S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) || isatty(h->file)
+      ? BSTS_IO_STREAM : BSTS_IO_FILE;
+  return 0;
+}
 
-  BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
-  if (handle->closed)
+static BValue bsts_core_transfer_setup(BValue arg)
+{
+  BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, arg);
+  int status = bsts_core_transfer_classify(t->src, &t->src_kind);
+  if (status == 0)
+    status = bsts_core_transfer_classify(t->dst, &t->dst_kind);
+  return status < 0
+      ? ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "preparing handle IO"))
+      : ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+}
+
+static void bsts_core_transfer_setup_done(BSTS_Prog_Suspended *suspended, BValue result)
+{
+  BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, bsts_Bosatsu_Prog_suspended_request(suspended));
+  if (get_variant(result) != 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from closed handle"));
+    t->error = get_enum_index(result, 0);
+    bsts_core_transfer_finish(t, bsts_unit_value());
+    return;
   }
-  if (!handle->readable)
+  if (t->src != NULL && t->src_kind != BSTS_IO_UNCLASSIFIED)
+    t->src->io_kind = t->src_kind;
+  if (t->dst != NULL && t->dst_kind != BSTS_IO_UNCLASSIFIED)
+    t->dst->io_kind = t->dst_kind;
+  if (t->error || t->withdrawn)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from write-only handle"));
+    if (!t->error)
+      t->error = bsts_ioerror_from_uv(UV_EINTR, bsts_core_transfer_context(t));
+    bsts_core_transfer_finish(t, bsts_unit_value());
+    return;
+  }
+  if (t->src != NULL)
+  {
+    if (t->src->io_kind == BSTS_IO_STREAM && t->max_chunk > BSTS_STREAM_TURN_BYTES)
+      t->max_chunk = BSTS_STREAM_TURN_BYTES;
+    t->buffer = GC_malloc_atomic(t->max_chunk + (t->kind == BSTS_READ_UTF8 ? BSTS_CORE_UTF8_PENDING_MAX : 0));
+    if (t->buffer == NULL)
+      abort();
+  }
+  if (t->kind == BSTS_READ_UTF8)
+  {
+    BSTS_Core_Utf8_Pending *pending = bsts_core_utf8_pending(t->src);
+    t->used = pending->len;
+    memcpy(t->buffer, pending->bytes, t->used);
+    pending->len = 0;
+  }
+  bsts_core_transfer_step(t);
+}
+
+static BValue bsts_core_transfer_check(BSTS_Prog_Suspended *suspended, BSTS_Core_Handle *h, _Bool reading)
+{
+  if (h == NULL)
+    return (BValue)0;
+  if (h->closed || h->close_waiters != NULL)
+    return bsts_ioerror_bad_fd(reading ? "reading from closed handle" : "writing to closed handle");
+  if (reading ? !h->readable : !h->writable)
+    return bsts_ioerror_bad_fd(reading ? "reading from write-only handle" : "writing to read-only handle");
+  bsts_core_bind_handle(suspended, h);
+  BSTS_Core_Handle_State *state = h->state;
+  if (state->borrowed || (reading ? state->reader != NULL : state->writer != NULL) ||
+      (h->io_kind != BSTS_IO_STREAM && (state->reader || state->writer)))
+    return bsts_core_busy_error();
+  return (BValue)0;
+}
+
+static int bsts_core_transfer_start(BSTS_Prog_Suspended *suspended)
+{
+  BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, bsts_Bosatsu_Prog_suspended_request(suspended));
+  t->suspended = suspended;
+  BValue first = get_struct_index(t->args, 0);
+  t->writing = t->kind == BSTS_WRITE_UTF8 || t->kind == BSTS_WRITE_BYTES;
+  t->src = t->writing ? NULL : bsts_core_unbox_handle(first);
+  if (t->kind == BSTS_COPY_BYTES || t->writing)
+    t->dst = bsts_core_unbox_handle(t->writing ? first : get_struct_index(t->args, 1));
+  BValue error = bsts_core_transfer_check(suspended, t->src, 1);
+  if (!error)
+    error = bsts_core_transfer_check(suspended, t->dst, 0);
+  if (error)
+  {
+    bsts_Bosatsu_Prog_suspended_error(suspended, error);
+    return 0;
   }
 
-  int chunk_size = 0;
-  if (!bsts_read_chunk_size(chunk_size_value, &chunk_size))
+  if (t->writing)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("read_all_bytes chunk_size must be > 0"));
-  }
-
-  uint8_t *chunk_buf = (uint8_t *)malloc((size_t)chunk_size);
-  if (!chunk_buf)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "allocating read buffer"));
-  }
-
-  uint8_t *acc = NULL;
-  size_t total = 0;
-  size_t cap = 0;
-
-  while (1)
-  {
-    errno = 0;
-    ssize_t read_count = bsts_core_handle_read(handle, chunk_buf, (size_t)chunk_size, "reading bytes");
-    if (read_count == 0)
+    BValue value = get_struct_index(t->args, 1);
+    if (t->kind == BSTS_WRITE_UTF8)
     {
-      break;
+      BSTS_String_View view = bsts_string_view_ref(&value);
+      t->length = view.len;
     }
-    if (read_count < 0)
+    else
     {
-      free(chunk_buf);
-      free(acc);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_from_errno_default(errno, "reading bytes"));
+      BSTS_Bytes *bytes = bsts_bytes_unbox(value);
+      t->length = (size_t)bytes->len;
+      t->buffer = bytes->data + bytes->offset;
     }
-
-    if (total > (size_t)INT_MAX - (size_t)read_count)
+    if (t->length == 0)
     {
-      free(chunk_buf);
-      free(acc);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_invalid_argument("read_all_bytes result too large"));
+      bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+      return 0;
     }
-
-    size_t needed = total + (size_t)read_count;
-    if (needed > cap)
+  }
+  else
+  {
+    int chunk = 0;
+    if (!bsts_read_chunk_size(get_struct_index(t->args, t->kind == BSTS_COPY_BYTES ? 2 : 1), &chunk))
     {
-      size_t next_cap = cap == 0 ? needed : cap;
-      while (next_cap < needed)
+      const char *contexts[] = {"read_utf8 max_chars must be > 0", "read_bytes max_bytes must be > 0",
+          NULL, NULL, "read_all_bytes chunk_size must be > 0", "copy_bytes chunk_size must be > 0"};
+      bsts_Bosatsu_Prog_suspended_error(suspended, bsts_ioerror_invalid_argument(contexts[t->kind]));
+      return 0;
+    }
+    t->total = bsts_integer_from_int(0);
+    if (t->kind == BSTS_COPY_BYTES)
+    {
+      if (!bsts_option_int(get_struct_index(t->args, 3), &t->bounded, &t->limit))
       {
-        if (next_cap > (SIZE_MAX / 2))
-        {
-          next_cap = needed;
-          break;
-        }
-        next_cap = next_cap * 2;
+        bsts_Bosatsu_Prog_suspended_error(suspended,
+            bsts_ioerror_invalid_argument("copy_bytes max_total must be Option[Int]"));
+        return 0;
       }
-
-      uint8_t *next = (uint8_t *)realloc(acc, next_cap);
-      if (!next)
+      if (t->bounded && bsts_integer_cmp(t->limit, t->total) <= 0)
       {
-        free(chunk_buf);
-        free(acc);
-        return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-            bsts_ioerror_from_errno_default(errno, "growing read buffer"));
+        if (bsts_integer_cmp(t->limit, t->total) == 0)
+          bsts_Bosatsu_Prog_suspended_success(suspended, t->total);
+        else
+          bsts_Bosatsu_Prog_suspended_error(suspended,
+              bsts_ioerror_invalid_argument("copy_bytes max_total must be >= 0"));
+        return 0;
       }
-      acc = next;
-      cap = next_cap;
     }
-
-    memcpy(acc + total, chunk_buf, (size_t)read_count);
-    total += (size_t)read_count;
+    t->max_chunk = (size_t)chunk;
   }
 
-  free(chunk_buf);
-
-  if (total == 0)
+  if (t->src != NULL)
+    t->src->state->reader = t;
+  if (t->dst != NULL)
+    t->dst->state->writer = t;
+  bsts_Bosatsu_Prog_suspended_on_cancel(suspended, bsts_core_transfer_cancel);
+  if ((t->src != NULL && t->src->io_kind == BSTS_IO_UNCLASSIFIED) ||
+      (t->dst != NULL && t->dst->io_kind == BSTS_IO_UNCLASSIFIED))
   {
-    free(acc);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_bytes_empty());
+    int status = bsts_Bosatsu_Prog_suspended_submit_io(
+        suspended, bsts_core_transfer_setup, bsts_core_io_worker_error, bsts_core_transfer_setup_done);
+    if (status < 0)
+    {
+      t->error = bsts_core_io_worker_error(status);
+      bsts_core_transfer_finish(t, bsts_unit_value());
+    }
   }
-
-  // Keep pair reachable across the GC allocation below: it owns the handle
-  // BValue used for the completed reads, while this atomic buffer stores only
-  // raw byte payload.
-  uint8_t *data = (uint8_t *)GC_malloc_atomic(total);
-  if (data == NULL)
+  else
   {
-    free(acc);
-    perror("GC_malloc_atomic failure in bsts_core_read_all_bytes_effect");
+    bsts_core_transfer_setup_done(suspended, ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()));
+  }
+  return 0;
+}
+
+static BValue bsts_core_transfer_prepare(BValue args)
+{
+  BSTS_Core_Transfer *t = GC_malloc(sizeof(*t));
+  if (t == NULL)
     abort();
-  }
-  memcpy(data, acc, total);
-  free(acc);
-
-  BValue bytes = bsts_bytes_wrap(data, 0, (int)total);
-  GC_reachable_here(pair);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bytes);
+  t->kind = get_variant(get_struct_index(args, 0));
+  t->args = get_struct_index(args, 1);
+  return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(t), bsts_core_transfer_start);
 }
 
-static BValue bsts_core_copy_bytes_effect(BValue args4)
+static BValue bsts_core_transfer(BSTS_Core_Transfer_Kind kind, BValue args)
 {
-  BValue src_value = get_struct_index(args4, 0);
-  BValue dst_value = get_struct_index(args4, 1);
-  BValue chunk_size_value = get_struct_index(args4, 2);
-  BValue max_total_value = get_struct_index(args4, 3);
-
-  BSTS_Core_Handle *src = bsts_core_unbox_handle(src_value);
-  BSTS_Core_Handle *dst = bsts_core_unbox_handle(dst_value);
-  if (src->closed)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from closed handle"));
-  }
-  if (!src->readable)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("reading from write-only handle"));
-  }
-  if (dst->closed)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("writing to closed handle"));
-  }
-  if (!dst->writable)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("writing to read-only handle"));
-  }
-
-  int chunk_size = 0;
-  if (!bsts_read_chunk_size(chunk_size_value, &chunk_size))
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("copy_bytes chunk_size must be > 0"));
-  }
-
-  _Bool has_limit = 0;
-  BValue limit_value = bsts_integer_from_int(0);
-  if (!bsts_option_int(max_total_value, &has_limit, &limit_value))
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("copy_bytes max_total must be Option[Int]"));
-  }
-
-  BValue zero = bsts_integer_from_int(0);
-  if (has_limit && (bsts_integer_cmp(limit_value, zero) < 0))
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("copy_bytes max_total must be >= 0"));
-  }
-  if (has_limit && (bsts_integer_cmp(limit_value, zero) == 0))
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(zero);
-  }
-
-  uint8_t *buf = (uint8_t *)malloc((size_t)chunk_size);
-  if (!buf)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_errno_default(errno, "allocating copy buffer"));
-  }
-
-  BValue copied = zero;
-  BValue chunk_size_int = bsts_integer_from_int(chunk_size);
-  while (1)
-  {
-    int to_read = chunk_size;
-    if (has_limit)
-    {
-      BValue remaining = bsts_integer_add(limit_value, bsts_integer_negate(copied));
-      if (bsts_integer_cmp(remaining, zero) <= 0)
-      {
-        break;
-      }
-      if (bsts_integer_cmp(remaining, chunk_size_int) < 0)
-      {
-        to_read = (int)bsts_integer_to_int32(remaining);
-      }
-    }
-
-    errno = 0;
-    ssize_t read_count = bsts_core_handle_read(src, buf, (size_t)to_read, "reading bytes");
-    if (read_count == 0)
-    {
-      break;
-    }
-    if (read_count < 0)
-    {
-      free(buf);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_from_errno_default(errno, "reading bytes"));
-    }
-
-    errno = 0;
-    if (bsts_core_uv_write_all(dst, buf, (size_t)read_count, "writing bytes") != 0)
-    {
-      free(buf);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-          bsts_ioerror_from_errno_default(errno, "writing bytes"));
-    }
-
-    copied = bsts_integer_add(copied, bsts_integer_from_int((int)read_count));
-  }
-
-  free(buf);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(copied);
+  return bsts_prog_effect2(alloc_enum0(kind), args, bsts_core_transfer_prepare);
 }
 
 static BValue bsts_core_flush_effect(BValue handle_value)
@@ -1651,26 +1917,16 @@ static BValue bsts_core_flush_effect(BValue handle_value)
 static BValue bsts_core_close_effect(BValue handle_value)
 {
   BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
-  if (handle->closed)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
-  }
-
-  handle->closed = 1;
   if (handle->close_on_close)
   {
-    uv_file file = handle->file;
-    handle->file = -1;
     uv_fs_t req;
-    int status = uv_fs_close(NULL, &req, file, NULL);
+    int status = uv_fs_close(NULL, &req, handle->file, NULL);
     uv_fs_req_cleanup(&req);
-    // A failed close can still release the descriptor. Retire it once.
     if (status < 0)
     {
       return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "closing handle"));
     }
   }
-
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
@@ -2497,7 +2753,8 @@ static BValue file_position(BValue pair, int truncate_file)
     return file_result(ftruncate(h->file, (off_t)offset), "truncate");
   }
   if (lseek(h->file, (off_t)offset, SEEK_SET) < 0) return file_error(errno, "seek");
-  h->utf8_pending.len = 0;
+  h->io_kind = BSTS_IO_UNCLASSIFIED;
+  h->state = &h->owned_state;
   return file_ok(bsts_unit_value());
 }
 
@@ -2900,6 +3157,40 @@ static int bsts_child_watch_new(
   return 0;
 }
 
+static void bsts_core_wait_link(BSTS_Core_Wait_Request *request)
+{
+  BSTS_Core_Wait_Request **head = &request->process->waiters;
+  request->previous = head;
+  request->next = *head;
+  if (request->next != NULL)
+    request->next->previous = &request->next;
+  *head = request;
+}
+
+static void bsts_core_wait_unlink(BSTS_Core_Wait_Request *request)
+{
+  if (request->previous != NULL)
+  {
+    *request->previous = request->next;
+    if (request->next != NULL)
+      request->next->previous = request->previous;
+    request->previous = NULL;
+    request->next = NULL;
+  }
+}
+
+static void bsts_core_process_release_borrows(BSTS_Core_Process *process)
+{
+  for (int i = 0; i < 3; i++)
+  {
+    if (process->borrows[i] != NULL)
+    {
+      process->borrows[i]->borrowed = 0;
+      process->borrows[i] = NULL;
+    }
+  }
+}
+
 static void bsts_core_wait_timeout_close_cb(uv_handle_t *handle)
 {
   BSTS_Core_Wait_Request *request = (BSTS_Core_Wait_Request *)handle->data;
@@ -2916,6 +3207,8 @@ static void bsts_core_wait_timeout_close_cb(uv_handle_t *handle)
 static void bsts_core_wait_request_finish(
     BSTS_Core_Wait_Request *request, _Bool is_error, BValue result)
 {
+  bsts_core_wait_unlink(request);
+  bsts_Bosatsu_Prog_suspended_on_cancel(request->suspended, NULL);
   request->process = NULL;
   request->result = result;
   request->result_is_error = is_error;
@@ -2942,10 +3235,10 @@ static void bsts_core_process_exited(void *owner, int error, int status)
   process->exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
   process->term_signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
 
-  BSTS_Core_Wait_Request *request = process->wait_request;
-  process->wait_request = NULL;
-  if (request != NULL)
+  bsts_core_process_release_borrows(process);
+  while (process->waiters != NULL)
   {
+    BSTS_Core_Wait_Request *request = process->waiters;
     BValue result = error < 0
         ? bsts_ioerror_from_uv(error, "waiting for process exit")
         : request->has_timer ? bsts_core_process_exit_option(process) : bsts_core_process_exit_value(process);
@@ -3369,18 +3662,55 @@ static void bsts_core_spawn_complete(BSTS_Prog_Suspended *suspended, BValue resu
     request->process->watch->pid = request->pid;
     bsts_child_watch_refresh(request->process->watch);
   }
-  else if (request->process->watch != NULL)
+  else
   {
-    bsts_child_watch_close(request->process->watch);
-    request->process->watch = NULL;
+    if (request->process->watch != NULL)
+    {
+      bsts_child_watch_close(request->process->watch);
+      request->process->watch = NULL;
+    }
+    bsts_core_process_release_borrows(request->process);
   }
   bsts_Bosatsu_Prog_suspended_result(suspended, result);
+}
+
+static BValue bsts_core_spawn_reserve_borrows(
+    BSTS_Prog_Suspended *suspended, BSTS_Core_Spawn_Request *request)
+{
+  BValue stdio = get_struct_index(request->args, 1);
+  for (int i = 0; i < 3; i++)
+  {
+    BValue mode = get_struct_index(stdio, i);
+    if (get_variant(mode) != 3) // UseHandle
+      continue;
+    BSTS_Core_Handle *h = bsts_core_unbox_handle(get_enum_index(mode, 0));
+    if (h->closed || h->close_waiters != NULL || (i == 0 ? !h->readable : !h->writable))
+      return bsts_ioerror_bad_fd("invalid handle for process stdio");
+    bsts_core_bind_handle(suspended, h);
+    BSTS_Core_Handle_State *state = h->state;
+    _Bool owned = 0;
+    for (int prior = 0; prior < i; prior++)
+      owned |= request->process->borrows[prior] == state;
+    if (owned)
+      continue;
+    if (state->borrowed || state->reader || state->writer)
+      return bsts_core_busy_error();
+    state->borrowed = 1;
+    request->process->borrows[i] = state;
+  }
+  return (BValue)0;
 }
 
 static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_Spawn_Request *request =
       BSTS_PTR(BSTS_Core_Spawn_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
+  BValue borrow_error = bsts_core_spawn_reserve_borrows(suspended, request);
+  if (borrow_error)
+  {
+    bsts_core_spawn_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(borrow_error));
+    return 0;
+  }
   int status = bsts_child_watch_new(bsts_Bosatsu_Prog_suspended_loop(suspended), request->process,
       bsts_core_process_exited, &request->process->watch);
   if (status == 0)
@@ -3841,68 +4171,76 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_native__capture__prepared(BValue cmd, 
   return bsts_prog_effect3(cmd, input, limits, bsts_capture_effect);
 }
 
+static void bsts_core_wait_timeout_timer_cb(uv_timer_t *timer)
+{
+  BSTS_Core_Wait_Request *request = timer->data;
+  bsts_child_watch_refresh(request->process->watch);
+  if (request->process != NULL)
+    bsts_core_wait_request_finish(request, 0, bsts_option_none());
+}
+
+static void bsts_core_wait_cancel(BSTS_Prog_Suspended *suspended)
+{
+  BSTS_Core_Wait_Request *request =
+      BSTS_PTR(BSTS_Core_Wait_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
+  bsts_core_wait_request_finish(request, 1, bsts_ioerror_from_uv(UV_EINTR, "waiting for process exit"));
+}
+
 static int bsts_core_wait_start(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_Wait_Request *request =
       BSTS_PTR(BSTS_Core_Wait_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
   request->suspended = suspended;
-  if (request->process->exited)
+  BSTS_Core_Process *process = request->process;
+  bsts_child_watch_refresh(process->watch);
+  if (process->exited)
   {
-    bsts_Bosatsu_Prog_suspended_success(
-        suspended,
-        bsts_core_process_exit_value(request->process));
+    BValue result = process->exit_error < 0
+        ? bsts_ioerror_from_uv(process->exit_error, "waiting for process exit")
+        : request->timeout_millis ? bsts_core_process_exit_option(process) : bsts_core_process_exit_value(process);
+    bsts_core_wait_request_finish(request, process->exit_error < 0, result);
     return 0;
   }
-  request->process->wait_request = request;
+  if (request->timeout_millis)
+  {
+    int status = uv_timer_init(bsts_Bosatsu_Prog_suspended_loop(suspended), &request->timer);
+    if (status == 0)
+    {
+      request->has_timer = 1;
+      request->timer.data = request;
+      uv_update_time(request->timer.loop);
+      status = uv_timer_start(&request->timer, bsts_core_wait_timeout_timer_cb, request->timeout_millis, 0);
+    }
+    if (status != 0)
+    {
+      bsts_core_wait_request_finish(
+          request, 1, bsts_ioerror_from_uv(status, "starting process wait timeout timer"));
+      return 0;
+    }
+  }
+  bsts_core_wait_link(request);
+  bsts_Bosatsu_Prog_suspended_on_cancel(suspended, bsts_core_wait_cancel);
   return 0;
+}
+
+static BValue bsts_core_wait_suspend(BSTS_Core_Process *process, uint64_t timeout)
+{
+  BSTS_Core_Wait_Request *request = GC_malloc(sizeof(*request));
+  if (request == NULL)
+    abort();
+  request->process = process;
+  request->timeout_millis = timeout;
+  return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(request), bsts_core_wait_start);
 }
 
 static BValue bsts_core_wait_effect(BValue process)
 {
-  BSTS_Core_Process *process_state = bsts_core_unbox_process(process);
-  if (process_state == NULL)
+  BSTS_Core_Process *state = bsts_core_unbox_process(process);
+  if (state == NULL)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("waiting on invalid process"));
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_bad_fd("waiting on invalid process"));
   }
-
-  bsts_child_watch_refresh(process_state->watch);
-  if (process_state->exit_error < 0)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
-  }
-
-  if (process_state->wait_request != NULL)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("process wait already pending"));
-  }
-
-  if (process_state->exited)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(
-        bsts_core_process_exit_value(process_state));
-  }
-
-  BSTS_Core_Wait_Request *request =
-      (BSTS_Core_Wait_Request *)GC_malloc(sizeof(BSTS_Core_Wait_Request));
-  if (request == NULL)
-  {
-    perror("GC_malloc failure in bsts_core_wait_effect");
-    abort();
-  }
-  request->process = process_state;
-  request->suspended = NULL;
-  request->timeout_millis = 0;
-  request->has_timer = 0;
-  request->result = bsts_unit_value();
-  request->result_is_error = 0;
-  BValue suspended = bsts_Bosatsu_Prog_suspend(
-      BSTS_VALUE_FROM_PTR(request),
-      bsts_core_wait_start);
-  GC_reachable_here(process);
-  return suspended;
+  return bsts_core_wait_suspend(state, 0);
 }
 
 static BValue bsts_core_poll_effect(BValue process)
@@ -3964,118 +4302,18 @@ static BValue bsts_core_stop_process_effect(BValue args2)
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_core_stop_sent());
 }
 
-static void bsts_core_wait_timeout_timer_cb(uv_timer_t *timer)
-{
-  BSTS_Core_Wait_Request *request = (BSTS_Core_Wait_Request *)timer->data;
-  bsts_child_watch_refresh(request->process->watch);
-  if (request->process != NULL)
-  {
-    request->process->wait_request = NULL;
-    bsts_core_wait_request_finish(request, 0, bsts_option_none());
-  }
-}
-
-static int bsts_core_wait_timeout_start(BSTS_Prog_Suspended *suspended)
-{
-  BSTS_Core_Wait_Request *request =
-      BSTS_PTR(BSTS_Core_Wait_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
-  request->suspended = suspended;
-
-  if (request->process->exited)
-  {
-    bsts_Bosatsu_Prog_suspended_success(
-        suspended,
-        bsts_core_process_exit_option(request->process));
-    return 0;
-  }
-
-  int timer_result = uv_timer_init(
-      bsts_Bosatsu_Prog_suspended_loop(suspended),
-      &request->timer);
-  if (timer_result != 0)
-  {
-    bsts_Bosatsu_Prog_suspended_error(
-        suspended,
-        bsts_ioerror_from_uv(timer_result, "starting process wait timeout timer"));
-    return 0;
-  }
-
-  request->timer.data = request;
-  request->process->wait_request = request;
-  timer_result = uv_timer_start(
-      &request->timer,
-      bsts_core_wait_timeout_timer_cb,
-      request->timeout_millis,
-      0);
-  if (timer_result != 0)
-  {
-    request->process->wait_request = NULL;
-    request->process = NULL;
-    request->result = bsts_ioerror_from_uv(
-        timer_result,
-        "starting process wait timeout timer");
-    request->result_is_error = 1;
-    uv_close((uv_handle_t *)&request->timer, bsts_core_wait_timeout_close_cb);
-  }
-  return 0;
-}
-
 static BValue bsts_core_wait_timeout_effect(BValue args2)
 {
   BValue process = get_struct_index(args2, 0);
+  BSTS_Core_Process *state = bsts_core_unbox_process(process);
+  if (state == NULL)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_bad_fd("waiting with timeout on invalid process"));
+  }
   BValue duration = get_struct_index(args2, 1);
-  BSTS_Core_Process *process_state = bsts_core_unbox_process(process);
-  if (process_state == NULL)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("waiting with timeout on invalid process"));
-  }
-
-  bsts_child_watch_refresh(process_state->watch);
-  if (process_state->exit_error < 0)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
-  }
-
-  if (process_state->wait_request != NULL)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_bad_fd("process wait already pending"));
-  }
-
-  if (process_state->exited)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(
-        bsts_core_process_exit_option(process_state));
-  }
-
-  BValue zero = bsts_integer_from_int(0);
-  if (bsts_integer_cmp(duration, zero) <= 0)
-  {
-    // This early return does not reach the later keep-alive after suspend.
-    GC_reachable_here(args2);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
-  }
-
-  BSTS_Core_Wait_Request *request =
-      (BSTS_Core_Wait_Request *)GC_malloc(sizeof(BSTS_Core_Wait_Request));
-  if (request == NULL)
-  {
-    perror("GC_malloc failure in bsts_core_wait_timeout_effect");
-    abort();
-  }
-  request->process = process_state;
-  request->suspended = NULL;
-  request->timeout_millis = bsts_timeout_millis_from_nanos_value(duration);
-  request->has_timer = 1;
-  request->result = bsts_unit_value();
-  request->result_is_error = 0;
-  BValue suspended = bsts_Bosatsu_Prog_suspend(
-      BSTS_VALUE_FROM_PTR(request),
-      bsts_core_wait_timeout_start);
-  GC_reachable_here(args2);
-  return suspended;
+  if (bsts_integer_cmp(duration, bsts_integer_from_int(0)) <= 0)
+    return bsts_core_poll_effect(process);
+  return bsts_core_wait_suspend(state, bsts_timeout_millis_from_nanos_value(duration));
 }
 
 static BValue bsts_core_now_wall_effect(BValue unit)
@@ -4248,42 +4486,42 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr()
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(BValue h, BValue max_chars)
 {
-  return bsts_core_io_effect(alloc_struct2(h, max_chars), bsts_core_read_utf8_effect);
+  return bsts_core_transfer(BSTS_READ_UTF8, alloc_struct2(h, max_chars));
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(BValue h, BValue s)
 {
-  return bsts_core_io_effect(alloc_struct2(h, s), bsts_core_write_utf8_effect);
+  return bsts_core_transfer(BSTS_WRITE_UTF8, alloc_struct2(h, s));
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(BValue h, BValue max_bytes)
 {
-  return bsts_core_io_effect(alloc_struct2(h, max_bytes), bsts_core_read_bytes_effect);
+  return bsts_core_transfer(BSTS_READ_BYTES, alloc_struct2(h, max_bytes));
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(BValue h, BValue bytes)
 {
-  return bsts_core_io_effect(alloc_struct2(h, bytes), bsts_core_write_bytes_effect);
+  return bsts_core_transfer(BSTS_WRITE_BYTES, alloc_struct2(h, bytes));
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(BValue h, BValue chunk_size)
 {
-  return bsts_core_io_effect(alloc_struct2(h, chunk_size), bsts_core_read_all_bytes_effect);
+  return bsts_core_transfer(BSTS_READ_ALL_BYTES, alloc_struct2(h, chunk_size));
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_copy__bytes(BValue src, BValue dst, BValue chunk_size, BValue max_total)
 {
-  return bsts_core_io_effect(alloc_struct4(src, dst, chunk_size, max_total), bsts_core_copy_bytes_effect);
+  return bsts_core_transfer(BSTS_COPY_BYTES, alloc_struct4(src, dst, chunk_size, max_total));
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(BValue h)
 {
-  return bsts_core_io_effect(h, bsts_core_flush_effect);
+  return bsts_core_io_handle_effect(h, bsts_core_flush_effect, h, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(BValue h)
 {
-  return bsts_core_io_effect(h, bsts_core_close_effect);
+  return bsts_core_io_handle_effect(h, bsts_core_close_effect, h, 1);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
@@ -4313,7 +4551,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(BValue a)
 {
-  return bsts_core_io_effect(a, bsts_core_stat_handle_effect);
+  return bsts_core_io_handle_effect(a, bsts_core_stat_handle_effect, a, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_same__file(BValue a, BValue b)
@@ -4323,22 +4561,22 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_same__file(BValue a, BValue b)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mode(BValue a, BValue b)
 {
-  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_set_mode_effect);
+  return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_set_mode_effect, a, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_seek(BValue a, BValue b)
 {
-  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_seek_effect);
+  return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_seek_effect, a, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_truncate(BValue a, BValue b)
 {
-  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_truncate_effect);
+  return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_truncate_effect, a, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_sync(BValue a)
 {
-  return bsts_core_io_effect(a, bsts_core_sync_effect);
+  return bsts_core_io_handle_effect(a, bsts_core_sync_effect, a, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(BValue a)

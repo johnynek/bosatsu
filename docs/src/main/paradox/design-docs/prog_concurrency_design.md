@@ -48,15 +48,18 @@ reaped, even after the root produces its result. For a raw `spawn`, the
 runner waits for the child's exit. `with_command` owns shutdown and cleans
 up the child when its scope exits.
 
-A process still has one pending wait slot. Blocking reads and writes
-can occupy the single IO worker, so pipe and terminal readiness must be
-in place before running multiple fibers. The Scala and Python
-interpreters still execute a single program synchronously.
+The C runtime has one root fiber. Stream IO parks on libuv readiness
+and issues bounded nonblocking transfers. A private withdrawal hook
+can remove a stalled stream or process wait while preserving the
+handle and child. Process waits have independent registrations and
+deadlines. A child borrows its `UseHandle` resources until exit. The
+Scala and Python interpreters still execute one program synchronously.
+Opening a named FIFO and flushing a host C standard stream still use
+the IO worker. Bosatsu writes use unbuffered descriptor IO.
 
-For example, start a child that echoes stdin to stdout. One fiber reads its
-output. Another writes its input. If the first read ties up the only IO worker, the second fiber
-cannot write. This must work even with a single CPU
-worker.
+An echo child can wait for input before it produces output. When fibers
+share this loop, a suspended reader must leave the loop free to schedule
+the writer regardless of which effect starts first.
 
 ## Programming model
 
@@ -978,7 +981,7 @@ worker submission errors, into the declared operation or runner failure.
 ## What the TLA+ models check
 
 The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
-check seven bounded protocols. TLC explored all reachable
+check eight bounded protocols. TLC explored all reachable
 states at the stated bounds with deadlock detection enabled. A terminal
 state may stutter. A nonterminal state must have a way forward, and a
 fair execution must eventually discharge its obligations.
@@ -992,6 +995,7 @@ fair execution must eventually discharge its obligations.
 | `ProgHandle` | 120 | Two aliases can close a stream with a pending read. Close happens once. Old notifications cannot satisfy a new read after descriptor reuse. |
 | `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
 | `ProgRoot` | 206 | A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. |
+| `ProgNativeWait` | 448 | Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
 `Bosatsu/Prog`. It then runs their definitions with scripted primitives

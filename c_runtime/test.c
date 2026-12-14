@@ -18,7 +18,9 @@
 #include <stdatomic.h>
 #include <uv.h>
 #if !defined(_WIN32)
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -3754,6 +3756,269 @@ static void assert_uv_ok(int result, const char* message) {
   }
 }
 
+#if !defined(_WIN32)
+static uv_timer_t io_cancel_timer;
+static int io_cancel_read_fd = -1;
+static int io_cancel_attempts;
+static int io_cancel_input_fd;
+
+static void io_cancel_tick(uv_timer_t *timer) {
+  assert(++io_cancel_attempts < 5000, "native wait must become withdrawable");
+  if (io_cancel_read_fd >= 0) {
+    int pending = -1;
+    assert(ioctl(io_cancel_read_fd, FIONREAD, &pending) == 0, "inspect unread fixture bytes");
+    if (pending != 0)
+      return;
+  }
+  if (bsts_Bosatsu_Prog_cancel_root_wait(timer->loop))
+    uv_close((uv_handle_t *)timer, NULL);
+}
+
+static int io_cancel_start(BSTS_Prog_Suspended *suspended) {
+  assert(uv_timer_init(bsts_Bosatsu_Prog_suspended_loop(suspended), &io_cancel_timer) == 0,
+      "initialize native wait test timer");
+  io_cancel_attempts = 0;
+  assert(uv_timer_start(&io_cancel_timer, io_cancel_tick, 0, 1) == 0,
+      "start native wait test timer");
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+  return 0;
+}
+
+static BValue io_cancel_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, io_cancel_start);
+}
+
+static BValue io_cancel_run_target(BValue *slots, BValue arg) {
+  (void)arg;
+  return slots[0];
+}
+
+static BValue io_cancel_next(BValue target) {
+  BValue slots[] = {target};
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(io_cancel_effect)),
+      alloc_closure1(1, slots, io_cancel_run_target));
+}
+
+static BValue io_cancel_full_stdout(BValue arg) {
+  (void)arg;
+  return io_cancel_next(___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(), bsts_string_from_utf8_bytes_static(1, "x")));
+}
+
+static uv_check_t io_cancel_after_poll;
+static uv_timer_t io_cancel_progress_deadline;
+static int io_cancel_progress_read_fd;
+static int io_cancel_progress_prefix;
+
+static void io_cancel_progress_timeout(uv_timer_t *timer) {
+  (void)timer;
+  fputs("write resumed its unsent suffix after cancellation\n", stderr);
+  exit(1);
+}
+
+static void io_cancel_progress_check(uv_check_t *check) {
+  int available = 0;
+  assert(ioctl(io_cancel_progress_read_fd, FIONREAD, &available) == 0, "inspect accepted write prefix");
+  if (available > 0) {
+    io_cancel_progress_prefix = available;
+    assert(bsts_Bosatsu_Prog_cancel_root_wait(check->loop), "withdraw between progress and watcher close");
+    uv_close((uv_handle_t *)check, NULL);
+  }
+}
+
+static int io_cancel_progress_start(BSTS_Prog_Suspended *suspended) {
+  uv_loop_t *loop = bsts_Bosatsu_Prog_suspended_loop(suspended);
+  assert(uv_timer_init(loop, &io_cancel_progress_deadline) == 0, "initialize progress test deadline");
+  assert(uv_timer_start(&io_cancel_progress_deadline, io_cancel_progress_timeout, 5000, 0) == 0,
+      "start progress test deadline");
+  assert(uv_check_init(loop, &io_cancel_after_poll) == 0 &&
+      uv_check_start(&io_cancel_after_poll, io_cancel_progress_check) == 0, "watch after poll and before close");
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+  return 0;
+}
+
+static BValue io_cancel_progress_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, io_cancel_progress_start);
+}
+
+static BValue io_cancel_progress_recover(BValue err) {
+  assert(get_variant(err) == 15, "a partially completed write should report Interrupted");
+  uv_close((uv_handle_t *)&io_cancel_progress_deadline, NULL);
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+}
+
+static BValue io_cancel_partial_stdout(BValue arg) {
+  (void)arg;
+  char payload[128 * 1024];
+  memset(payload, 'w', sizeof(payload));
+  BValue target = ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(), bsts_string_from_utf8_bytes_copy(sizeof(payload), payload));
+  BValue slots[] = {target};
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(io_cancel_progress_effect)),
+      alloc_closure1(1, slots, io_cancel_run_target)),
+      alloc_boxed_pure_fn1(io_cancel_progress_recover));
+}
+
+static BValue io_cancel_resume_utf8(BValue *slots, BValue err) {
+  assert(get_variant(err) == 15, "a withdrawn stream read should report Interrupted");
+  assert(write(io_cancel_input_fd, "\202\254", 2) == 2, "supply the rest of the UTF-8 scalar");
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(slots[0], bsts_integer_from_int(2));
+}
+
+static BValue io_cancel_partial_utf8(BValue arg) {
+  (void)arg;
+  BValue h = ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin();
+  BValue slots[] = {h};
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(
+      io_cancel_next(___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(h, bsts_integer_from_int(2))),
+      alloc_closure1(1, slots, io_cancel_resume_utf8));
+}
+
+static BValue io_cancel_wait_killed(BValue *slots, BValue stopped) {
+  assert(get_variant(stopped) == 0, "cancellation must leave the child alive for an explicit kill");
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]);
+}
+
+static BValue io_cancel_wait_recover(BValue *slots, BValue err) {
+  assert(get_variant(err) == 15, "withdrawing a timed wait should report Interrupted");
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(slots[0]),
+      alloc_closure1(1, slots, io_cancel_wait_killed));
+}
+
+static BValue io_cancel_wait_child(BValue result) {
+  BValue process = get_struct_index(result, 0);
+  BValue slots[] = {process};
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(
+      io_cancel_next(___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(process, bsts_integer_from_int64(10000000000LL))),
+      alloc_closure1(1, slots, io_cancel_wait_recover));
+}
+
+static BValue io_cancel_wait_test(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
+          alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+          io_core_null_stdio_config()),
+      alloc_boxed_pure_fn1(io_cancel_wait_child));
+}
+
+static BValue io_borrow_after_exit(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout());
+}
+
+static BValue io_borrow_wait(BValue *slots, BValue stopped) {
+  assert(get_variant(stopped) == 0, "borrow test should stop a live child");
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
+      alloc_boxed_pure_fn1(io_borrow_after_exit));
+}
+
+static BValue io_borrow_close_failed(BValue *slots, BValue err) {
+  assert(get_variant(err) == 16, "a close through a standard-stream alias should report WouldBlock");
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(___bsts_g_Bosatsu_l_IO_l_Process_l_kill(slots[0]),
+      alloc_closure1(1, slots, io_borrow_wait));
+}
+
+static BValue io_borrow_test_child(BValue result) {
+  BValue slots[] = {get_struct_index(result, 0)};
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
+      alloc_closure1(1, slots, io_borrow_close_failed));
+}
+
+static BValue io_borrow_test(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
+          alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+          alloc_struct3(alloc_enum0(2), io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
+              alloc_enum0(2))),
+      alloc_boxed_pure_fn1(io_borrow_test_child));
+}
+
+static BValue io_borrow_failed_spawn_recover(BValue error) {
+  assert(get_variant(error) == 0, "missing borrowed-handle child should fail to launch");
+  return io_borrow_after_exit(bsts_unit_value());
+}
+
+static BValue io_borrow_failed_spawn_test(BValue arg) {
+  (void)arg;
+  const char *missing = "/dev/bosatsu-missing-executable";
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+          bsts_string_from_utf8_bytes_static(strlen(missing), missing), alloc_enum0(0),
+          alloc_struct3(alloc_enum0(2), io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
+              alloc_enum0(2))),
+      alloc_boxed_pure_fn1(io_borrow_failed_spawn_recover));
+}
+
+static void test_io_native_wait_withdrawal(void) {
+  int fds[2];
+  assert(pipe(fds) == 0, "create full stream fixture");
+  int flags = fcntl(fds[1], F_GETFL);
+  assert(flags >= 0 && fcntl(fds[1], F_SETFL, flags | O_NONBLOCK) == 0, "set fixture nonblocking");
+  char fill[4096] = {0};
+  while (write(fds[1], fill, sizeof(fill)) > 0) {
+  }
+  while (write(fds[1], fill, 1) > 0) {
+  }
+  assert(errno == EAGAIN || errno == EWOULDBLOCK, "fixture pipe should be full");
+  assert(fcntl(fds[1], F_SETFL, flags) == 0, "restore fixture flags");
+  fflush(stdout);
+  int previous = dup(STDOUT_FILENO);
+  assert(previous >= 0 && dup2(fds[1], STDOUT_FILENO) == STDOUT_FILENO, "redirect test stdout");
+  BSTS_Prog_Test_Result write_result = bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_cancel_full_stdout));
+  assert(dup2(previous, STDOUT_FILENO) == STDOUT_FILENO, "restore test stdout");
+  close(previous);
+  int final_flags = fcntl(fds[1], F_GETFL);
+  assert(final_flags >= 0 && (final_flags & O_NONBLOCK) == (flags & O_NONBLOCK),
+      "stdout aliases must retain their blocking mode");
+  close(fds[0]);
+  close(fds[1]);
+  assert_prog_error_variant(write_result, 15, "a full pipe write can be withdrawn without a reader");
+
+  assert(pipe(fds) == 0, "create partially accepted write fixture");
+  io_cancel_progress_read_fd = fds[0];
+  previous = dup(STDOUT_FILENO);
+  assert(previous >= 0 && dup2(fds[1], STDOUT_FILENO) == STDOUT_FILENO, "redirect partial write stdout");
+  BSTS_Prog_Test_Result partial = bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_cancel_partial_stdout));
+  assert(dup2(previous, STDOUT_FILENO) == STDOUT_FILENO, "restore partial write stdout");
+  close(previous);
+  int available;
+  assert(ioctl(fds[0], FIONREAD, &available) == 0 && available == io_cancel_progress_prefix,
+      "withdrawal must keep exactly the accepted prefix");
+  close(fds[0]);
+  close(fds[1]);
+  (void)assert_prog_success(partial, "withdraw a write after progress and before the close callback");
+
+  assert(pipe(fds) == 0 && write(fds[1], "\342", 1) == 1, "create a split UTF-8 stream fixture");
+  io_cancel_read_fd = fds[0];
+  io_cancel_input_fd = fds[1];
+  previous = dup(STDIN_FILENO);
+  assert(previous >= 0 && dup2(fds[0], STDIN_FILENO) == STDIN_FILENO, "redirect test stdin");
+  BSTS_Prog_Test_Result read_result = bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_cancel_partial_utf8));
+  assert(dup2(previous, STDIN_FILENO) == STDIN_FILENO, "restore test stdin");
+  close(previous);
+  close(fds[0]);
+  close(fds[1]);
+  io_cancel_read_fd = -1;
+  BValue text = assert_prog_success(read_result, "read can resume after cancellation");
+  assert(get_variant(text) == 1, "read should return buffered UTF-8");
+  assert_string_equals(get_enum_index(text, 0), "\342\202\254", "withdrawal must preserve the UTF-8 prefix");
+
+  assert_prog_success_int(bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_cancel_wait_test)),
+      "137", "canceling a timed wait must leave the child available for a later wait");
+  (void)assert_prog_success(bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_borrow_test)),
+      "a borrowed handle can be closed after child exit");
+  (void)assert_prog_success(bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_borrow_failed_spawn_test)),
+      "failed spawn must release its borrowed handle");
+}
+#endif
+
 void test_io_core_libuv_effects() {
   BValue wall_test = alloc_boxed_pure_fn1(io_core_now_wall_test_fn);
   BValue wall = assert_prog_success(
@@ -5371,6 +5636,9 @@ int main(int argc, char** argv) {
   test_prog_runner_loop();
   test_io_core_uv_chunk_sizes();
   test_io_core_libuv_effects();
+#if !defined(_WIN32)
+  test_io_native_wait_withdrawal();
+#endif
   test_os_bytes_not_utf8();
   printf("success\n");
   return 0;
