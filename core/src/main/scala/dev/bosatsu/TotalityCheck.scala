@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import cats.Eq
+import cats.{Eq, Order}
 import cats.data.{NonEmptyList, Validated, ValidatedNel}
 import cats.implicits._
 import dev.bosatsu.pattern.{SeqPattern, SeqPart}
@@ -11,6 +11,7 @@ import dev.bosatsu.graph.Memoize.memoizeDagHashed
 import rankn.{Type, TypeEnv}
 import Pattern._
 import scala.collection.mutable.{HashMap => MutHashMap}
+import java.util.concurrent.ConcurrentHashMap
 
 import Identifier.{Bindable, Constructor}
 import dev.bosatsu.rankn.DefinedType
@@ -504,6 +505,10 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
 
   private val topList = WildCard :: Nil
 
+  // each cache in patternSetOps starts over once it holds this many entries,
+  // so its memory stays bounded however long this TotalityCheck lives
+  private val UnionCacheLimit = 4096
+
   def missingBranches(p: Patterns): Patterns =
     patternSetOps.missingBranches(topList, p)
 
@@ -797,6 +802,21 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
         }
       val top: Option[Pattern[Cons, Type]] = Some(WildCard)
 
+      val structuralEq: Eq[Pattern[Cons, Type]] = Order[Pattern[Cons, Type]]
+
+      // isTop and relate on a union run unifyUnion on the whole union, and
+      // relate can also run a nested missingBranches (see deunion). The greedy
+      // search in missingBranches asks about the same few unions many times,
+      // since it tries every order of the next few diffs, so we keep those
+      // answers. Patterns are immutable case classes, so == and hashCode are
+      // structural. Other relates are cheap, and hashing their arguments costs
+      // more than recomputing them, so they are not cached.
+      private val unionIsTopCache: ConcurrentHashMap[Pattern[Cons, Type], Boolean] =
+        new ConcurrentHashMap()
+      private val unionRelateCache
+          : ConcurrentHashMap[(Pattern[Cons, Type], Pattern[Cons, Type]), Rel] =
+        new ConcurrentHashMap()
+
       def topFor(dt: DefinedType[Any]): List[PositionalStruct[Cons, Type]] =
         dt.constructors.map { cf =>
           PositionalStruct(
@@ -1000,9 +1020,42 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
                 dt.isStruct && params.forall(isTop)
               case None => false
             }
-          case union @ Pattern.Union(_, _) =>
-            unifyUnion(union :: Nil).exists(isTop)
+          case union @ Pattern.Union(_, _) => unionIsTop(union)
         }
+
+      private def unionIsTop[T <: Type](union: Union[Cons, T]): Boolean =
+        Option(unionIsTopCache.get(union)) match {
+          case Some(res) => res
+          case None      =>
+            val res = unifyUnion(union :: Nil).exists(isTop)
+            if (unionIsTopCache.size >= UnionCacheLimit) unionIsTopCache.clear()
+            unionIsTopCache.put(union, res): Unit
+            res
+        }
+
+      private def relateToUnion[T <: Type](
+          a: Pattern[Cons, Type],
+          u: Union[Cons, T]
+      ): Rel = {
+        val key = (a, u)
+        Option(unionRelateCache.get(key)) match {
+          case Some(rel) => rel
+          case None      =>
+            val utop = isTop(u)
+            val rel =
+              if (isTop(a)) {
+                if (utop) Rel.Same
+                else Rel.Super
+              } else if (utop) Rel.Sub
+              else {
+                val (ua, ub) = u.split
+                urm.unionRelCompare(Some(a), Some(ua), Some(ub))
+              }
+            if (unionRelateCache.size >= UnionCacheLimit) unionRelateCache.clear()
+            unionRelateCache.put(key, rel): Unit
+            rel
+        }
+      }
 
       override def subset(
           a0: Pattern[Cons, Type],
@@ -1018,16 +1071,7 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
             case (_, Named(_, p))      => loop(a, p)
             case (Annotation(p, _), _) => loop(p, b)
             case (_, Annotation(p, _)) => loop(a, p)
-            case (_, u @ Union(_, _))  =>
-              val utop = isTop(u)
-              if (isTop(a)) {
-                if (utop) Rel.Same
-                else Rel.Super
-              } else if (utop) Rel.Sub
-              else {
-                val (ua, ub) = u.split
-                urm.unionRelCompare(Some(a), Some(ua), Some(ub))
-              }
+            case (_, u @ Union(_, _))  => relateToUnion(a, u)
             case (Union(_, _), _) => loop(b, a).invert
             // All unions have been handled by this point
             case (Literal(Lit.Str(s)), sp @ Pattern.StrPat(_)) =>

@@ -7,6 +7,7 @@ import cats.Functor
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
+import dev.bosatsu.pattern.{SeqPart, SeqPattern}
 import dev.bosatsu.set.{SetOps, SetOpsLaws, Rel}
 
 import rankn._
@@ -910,6 +911,131 @@ enum Either: Left(l), Right(r)
         )
       }
     }
+  }
+
+  // ops, with the given structuralEq, counting the differences asked for and
+  // failing once there are more than maxDifferences, so a blowup fails fast
+  private final class CountingSetOps[A](
+      ops: SetOps[A],
+      eq: Eq[A],
+      maxDifferences: Int
+  ) extends SetOps[A] {
+    private var count = 0
+    def differences: Int = count
+
+    val top: Option[A] = ops.top
+    val structuralEq: Eq[A] = eq
+    def isTop(a: A): Boolean = ops.isTop(a)
+    def intersection(a1: A, a2: A): List[A] = ops.intersection(a1, a2)
+    def relate(a1: A, a2: A): Rel = ops.relate(a1, a2)
+    override def subset(a1: A, a2: A): Boolean = ops.subset(a1, a2)
+    def difference(a1: A, a2: A): List[A] = {
+      count += 1
+      if (count > maxDifferences) {
+        fail(s"more than $maxDifferences differences")
+      }
+      ops.difference(a1, a2)
+    }
+    def unifyUnion(u: List[A]): List[A] = ops.unifyUnion(u)
+  }
+
+  property("structuralEq on patterns is ==") {
+    forAll(genPattern, genPattern) { (p, q) =>
+      // a copy with no shared nodes
+      val p1 = p.mapName(identity)
+      assert(setOps.structuralEq.eqv(p, p1))
+      assertEquals(setOps.structuralEq.eqv(p, q), p == q)
+    }
+  }
+
+  test("missingBranches skips comparing equal candidates") {
+    val top = patterns("[_]")
+    val branches = patterns(
+      "[[True, *_], [False, True, *_], [False, False], [False, False, _, *_], [], [_, True]]"
+    )
+    // never equal, so every comparison of candidates runs both subset checks
+    val compareAll =
+      new CountingSetOps(
+        setOps,
+        Eq.instance[Pat]((_, _) => false),
+        Int.MaxValue
+      )
+    val skipEqual =
+      new CountingSetOps(setOps, setOps.structuralEq, Int.MaxValue)
+
+    val expected = compareAll.missingBranches(top, branches)
+    assertEquals(skipEqual.missingBranches(top, branches), expected)
+    assert(
+      skipEqual.differences < compareAll.differences,
+      s"${skipEqual.differences} vs ${compareAll.differences}"
+    )
+  }
+
+  test("missingBranches stops when closing the missing branches diverges") {
+    // These lists mix strings and lists as items, which no well typed program
+    // does. `_` minus a string leaves strings, and `_` minus a list leaves
+    // lists, so `_` is never recovered: after the first 5 missing branches,
+    // rounds of closing them found 13, 3, 9, 27, 78, ... more, and the later
+    // rounds took minutes. The "missing branches are distinct" law found this
+    // through relate, which runs this missingBranches to check whether the
+    // union covers the list.
+    val (list, branches) =
+      patterns(
+        "[[_, *_], [_, *_, '$.{_}', [m], _], [_, *_, '$.{_}', _], [_, '$.{_}']]"
+      ) match {
+        case h :: t => (h, t)
+        case Nil    => fail("expected patterns")
+      }
+    type ListPat = Pattern.ListPat[(PackageName, Constructor), Type]
+    def toList(p: Pat): ListPat =
+      p match {
+        case lp @ Pattern.ListPat(_) => lp
+        case other                   => fail(s"not a list: ${showPat(other)}")
+      }
+
+    // the SetOps relate uses for lists. Converting to ListPat and back
+    // changes the SeqPattern (AnyElem becomes Lit(WildCard)), and with it how
+    // the search goes, so this has to convert as relate does.
+    val listOps: SetOps[ListPat] =
+      SetOps.imap[SeqPattern[Pat], ListPat](
+        SeqPattern.seqPatternSetOps(using
+          SeqPart.part1SetOps(using setOps),
+          implicitly
+        ),
+        Pattern.ListPat.fromSeqPattern(_),
+        _.toSeqPattern
+      )
+    // this takes about 21000 differences. Closing every round, as before,
+    // passed 100000 in under a second and then ran for many minutes.
+    val counting = new CountingSetOps(listOps, listOps.structuralEq, 100000)
+    val missing =
+      counting.missingBranches(toList(list) :: Nil, branches.map(toList))
+    assert(missing.nonEmpty)
+    assertEquals(missing, missing.distinct)
+
+    assertEquals(
+      setOps.relate(list, Pattern.union(branches.head, branches.tail)),
+      Rel.Super
+    )
+  }
+
+  test("isTop and relate on unions are right after their caches start over") {
+    // a fresh TotalityCheck, so its caches start empty
+    val ops = TotalityCheck(predefTE).patternSetOps
+    def int(i: Int): Pat = Pattern.Literal(Lit.fromInt(i))
+    def check(i: Int): Unit = {
+      val u = Pattern.union(int(i), int(i + 1) :: Nil)
+      assert(!ops.isTop(u))
+      assertEquals(ops.relate(int(i), u), Rel.Sub)
+      assertEquals(ops.relate(int(i + 2), u), Rel.Disjoint)
+    }
+    // more unions than the caches hold, each asked about twice, so the second
+    // answers come from a cache
+    (0 until 5000).foreach { i =>
+      check(i)
+      check(i)
+    }
+    assert(ops.isTop(Pattern.union(int(0), Pattern.WildCard :: Nil)))
   }
 
   property("normalizePattern(p) <:> q == p <:> q") {

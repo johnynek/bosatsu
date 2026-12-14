@@ -1,5 +1,6 @@
 package dev.bosatsu.pattern
 
+import cats.Eq
 import cats.data.NonEmptyList
 import dev.bosatsu.set.{Rel, SetOps}
 import dev.bosatsu.set.Relatable
@@ -129,6 +130,81 @@ object SeqPattern {
       Cat(h, tail)
     }
 
+  /** Find the first pair (i, j), i < j, in lexicographic order, for which
+    * unify returns Some(u). Remove items i and j, put u at the front, and
+    * repeat until no pair unifies. unify must be pure.
+    *
+    * Checking every pair again after each unification costs O(k n^2) for k
+    * unifications of n items, and the unions missingBranches builds can have
+    * a thousand items. This makes the same unifications in the same order but
+    * checks each pair at most once. A new item goes to the front, so the items
+    * after any item only ever shrink: once x failed with every item after it,
+    * that stays true. So the list is always front ::: done ::: todo, where
+    * every item in front and done failed with each item after it, and no item
+    * in todo has been checked against the items after it.
+    */
+  private[pattern] def unifyPairs[A](
+      items: List[A]
+  )(unify: (A, A) => Option[A]): List[A] = {
+    // the first x in xs with unify(item, x) defined: that unification, and the
+    // other items of xs in order
+    def unifyFirst(item: A, xs: List[A]): Option[(A, List[A])] = {
+      @annotation.tailrec
+      def search(rest: List[A], before: List[A]): Option[(A, List[A])] =
+        rest match {
+          case Nil       => None
+          case h :: tail =>
+            unify(item, h) match {
+              case Some(u) => Some((u, before reverse_::: tail))
+              case None    => search(tail, h :: before)
+            }
+        }
+
+      search(xs, Nil)
+    }
+
+    // newest is the last unification: it is first in the list and has not
+    // been checked against the items after it. revDone is done reversed.
+    @annotation.tailrec
+    def loop(
+        newest: Option[A],
+        front: List[A],
+        revDone: List[A],
+        todo: List[A]
+    ): List[A] =
+      newest match {
+        case Some(item) =>
+          unifyFirst(item, front) match {
+            case Some((u, front1)) => loop(Some(u), front1, revDone, todo)
+            case None              =>
+              unifyFirst(item, revDone.reverse) match {
+                case Some((u, done1)) =>
+                  loop(Some(u), front, done1.reverse, todo)
+                case None =>
+                  unifyFirst(item, todo) match {
+                    case Some((u, todo1)) =>
+                      loop(Some(u), front, revDone, todo1)
+                    case None =>
+                      loop(None, item :: front, revDone, todo)
+                  }
+              }
+          }
+        case None =>
+          todo match {
+            case Nil          => front ::: revDone.reverse
+            case item :: rest =>
+              // every item before this one failed with each item after it,
+              // so item and the items after it are the next pairs to check
+              unifyFirst(item, rest) match {
+                case Some((u, rest1)) => loop(Some(u), front, revDone, rest1)
+                case None => loop(None, front, item :: revDone, rest)
+              }
+          }
+      }
+
+    loop(None, Nil, Nil, items)
+  }
+
   val Wild: SeqPattern[Nothing] = Cat(SeqPart.Wildcard, Empty)
   val Any: SeqPattern[Nothing] = Cat(SeqPart.AnyElem, Empty)
 
@@ -153,6 +229,13 @@ object SeqPattern {
   ): SetOps[SeqPattern[A]] =
     new SetOps[SeqPattern[A]] { self =>
       import SeqPart.{SeqPart1, AnyElem, Wildcard}
+
+      // patterns are equal when their parts are, comparing items with ordA.
+      // Some operations here compare items with ==, so this needs ordA.equiv
+      // to hold only for equal items, as it does for the Int and Pattern items
+      // we use.
+      val structuralEq: Eq[SeqPattern[A]] =
+        Eq.instance(ordSeqPattern[A].equiv)
 
       val top: Option[SeqPattern[A]] = Some(Wild)
       def isTop(p: SeqPattern[A]) = p.matchesAny
@@ -226,25 +309,7 @@ object SeqPattern {
             .orElse(o6)
         }
 
-        val items: Array[List[SeqPart[A]]] =
-          union.toArray.map(_.toList)
-
-        val pairs = for {
-          i <- (0 until items.length).iterator
-          j <- ((i + 1) until items.length).iterator
-          pair <- unifyPair(items(i), items(j)).iterator
-        } yield (pair, i, j)
-
-        // stop after the first unification and loop
-        if (pairs.hasNext) {
-          val (pair, i, j) = pairs.next()
-          val rest = items.iterator.zipWithIndex
-            .filter { case (_, idx) => (idx != i) && (idx != j) }
-            .map(_._1)
-            .toList
-          // let's look again
-          unifyUnionList(pair :: rest)
-        } else union
+        SeqPattern.unifyPairs(union)(unifyPair(_, _))
       }
 
       /** return true if p1 <= p2, can give false negatives
