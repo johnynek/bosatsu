@@ -1,6 +1,7 @@
 #include "bosatsu_runtime.h"
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BValue b);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(BValue a);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b);

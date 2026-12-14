@@ -203,6 +203,42 @@ class PredefIoCoreTest extends munit.FunSuite {
     } finally Files.delete(file)
   }
 
+  test("open_file rejects a final symlink and open_file_follow reads through it") {
+    val dir = Files.createTempDirectory("bosatsu-follow-")
+    try {
+      val target = Files.writeString(dir.resolve("data.txt"), "hello")
+      val link = Files.createSymbolicLink(dir.resolve("data-link"), target.getFileName)
+      val linkPath = bytesValue(link.toString)
+      val read = SumValue(0, UnitValue)
+      val _ = expectLeft(runProg(PredefImpl.prog_core_open_file(linkPath, read)))
+      val reader = expectRight(
+        runProg(PredefImpl.prog_core_open_file_follow(linkPath, read))
+      )
+      try
+        assertEquals(
+          runProg(PredefImpl.prog_core_read_utf8(reader, VInt(16))),
+          Right(VOption.some(Str("hello")))
+        )
+      finally {
+        val _ = expectRight(runProg(PredefImpl.prog_core_close(reader)))
+      }
+      assertIoError(
+        PredefImpl.prog_core_open_file_follow(linkPath, createNewOpenMode),
+        ioErrAlreadyExists
+      )
+      val made = dir.resolve("made.txt")
+      val dangling = Files.createSymbolicLink(dir.resolve("made-link"), made.getFileName)
+      val appendOrCreate = SumValue(4, ProductValue.single(SumValue(0, UnitValue)))
+      val appender = expectRight(
+        runProg(
+          PredefImpl.prog_core_open_file_follow(bytesValue(dangling.toString), appendOrCreate)
+        )
+      )
+      val _ = expectRight(runProg(PredefImpl.prog_core_close(appender)))
+      assert(Files.isRegularFile(made), "AppendOrCreate creates a dangling link's target")
+    } finally deleteTree(dir)
+  }
+
   test("byte writes and reads through file handles round trip") {
     val tempDir = Files.createTempDirectory("bosatsu-file-bytes")
     try {

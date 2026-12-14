@@ -2947,11 +2947,12 @@ object PredefImpl {
       parent: Option[SecureDirectoryStream[JPath]],
       tag: Int,
       attrs: List[PermissionAttribute],
-      temporary: Boolean
+      temporary: Boolean,
+      follow: Boolean
   ): Value = {
     val flags = new java.util.HashSet[OpenOption]()
     def add(flag: OpenOption): Unit = { val _ = flags.add(flag) }
-    add(LinkOption.NOFOLLOW_LINKS)
+    if (!follow) add(LinkOption.NOFOLLOW_LINKS)
     val readable = tag == 0 || tag == 2 || temporary
     if (readable) add(StandardOpenOption.READ)
     if (tag != 0) add(StandardOpenOption.WRITE)
@@ -2968,33 +2969,44 @@ object PredefImpl {
   private def openChannel(
       parent: Option[SecureDirectoryStream[JPath]],
       path: Value,
-      mode: Value
-  ): Either[Value, Value] =
+      mode: Value,
+      follow: Boolean
+  ): Either[Value, Value] = {
+    val op = if (follow) "open_file_follow" else "open_file"
     for {
       p <- asJavaPath(
         path,
-        s"open_file(path=<invalid Path>, mode=${openModePreview(mode)}): invalid path"
+        s"$op(path=<invalid Path>, mode=${openModePreview(mode)}): invalid path"
       )
       tag <- asOpenModeTag(
         mode,
-        s"open_file(path=$p, mode=<invalid OpenMode>): invalid OpenMode value"
+        s"$op(path=$p, mode=<invalid OpenMode>): invalid OpenMode value"
       )
       opened <- attempt(
-        s"open_file(path=$p, mode=${openModeName(tag)}): opening file failed"
+        s"$op(path=$p, mode=${openModeName(tag)}): opening file failed"
       ) {
         val attrs: List[PermissionAttribute] =
           if (tag >= 4) creationAttrs(mode.asSum.value.get(0), false)
           else Nil
-        channelHandle(p, parent, tag, attrs, false)
+        channelHandle(p, parent, tag, attrs, temporary = false, follow = follow)
       }
     } yield opened
+  }
 
   def prog_core_open_file(path: Value, mode: Value): Value =
-    fileEffect("open_file")(openChannel(None, path, mode))
+    fileEffect("open_file")(openChannel(None, path, mode, follow = false))
+
+  // Ordinary lookup, following a final symlink, for trusted paths.
+  def prog_core_open_file_follow(path: Value, mode: Value): Value =
+    fileEffect("open_file_follow")(
+      openChannel(None, path, mode, follow = true)
+    )
 
   def prog_core_open_at(parent: Value, name: Value, mode: Value): Value =
     fileEffect("open_at")(
-      directory(parent).flatMap(d => openChannel(Some(d), name, mode))
+      directory(parent).flatMap(d =>
+        openChannel(Some(d), name, mode, follow = false)
+      )
     )
 
   private def exclusiveTemp(
@@ -3009,7 +3021,7 @@ object PredefImpl {
       val p = base.resolve(name)
       val encoded = pathValue(JvmPathBytes.fromPath(p))
       try {
-        val h = channelHandle(p, None, 5, attrs, temporary = true)
+        val h = channelHandle(p, None, 5, attrs, temporary = true, follow = false)
         return Value.Tuple(encoded, h)
       } catch { case _: FileAlreadyExistsException => attempts += 1 }
     }

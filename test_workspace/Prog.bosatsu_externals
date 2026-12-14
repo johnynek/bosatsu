@@ -47,6 +47,7 @@
   },
   Bosatsu/IO/File: {
     native_open_file: ProgExt.open_file,
+    native_open_file_follow: ProgExt.open_file_follow,
     native_open_at: ProgExt.native_open_at,
     native_stat: ProgExt.stat_path,
     native_stat_at: ProgExt.native_stat_at,

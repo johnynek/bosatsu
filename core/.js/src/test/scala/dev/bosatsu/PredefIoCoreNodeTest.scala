@@ -464,6 +464,58 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
+  test("open_file rejects a final symlink and open_file_follow reads through it") {
+    if (js.Dynamic.global.process.platform.toString != "win32") {
+      val dir = mkTempDir("bosatsu-follow-")
+      try {
+        val _ = fs.writeFileSync(pathJoin(dir, "data.txt"), "hello")
+        val _ = fs.symlinkSync("data.txt", pathJoin(dir, "data-link"))
+        val link = bytesValue(pathJoin(dir, "data-link"))
+        val read = SumValue(0, UnitValue)
+        val _ = expectLeft(
+          runProg(PredefIoCorePlatform.prog_core_open_file(link, read))
+        )
+        val reader = expectRight(
+          runProg(PredefIoCorePlatform.prog_core_open_file_follow(link, read))
+        )
+        try
+          assertEquals(
+            runProg(PredefIoCorePlatform.prog_core_read_utf8(reader, VInt(16))),
+            Right(VOption.some(Str("hello")))
+          )
+        finally {
+          val _ = expectRight(
+            runProg(PredefIoCorePlatform.prog_core_close(reader))
+          )
+        }
+        val createNewErr = expectLeft(
+          runProg(
+            PredefIoCorePlatform.prog_core_open_file_follow(link, createNewOpenMode)
+          )
+        )
+        assertEquals(ioErrorTagAndContext(createNewErr)._1, ioErrAlreadyExists)
+        val _ = fs.symlinkSync("made.txt", pathJoin(dir, "made-link"))
+        val appendOrCreate =
+          SumValue(4, ProductValue.single(SumValue(0, UnitValue)))
+        val appender = expectRight(
+          runProg(
+            PredefIoCorePlatform.prog_core_open_file_follow(
+              bytesValue(pathJoin(dir, "made-link")),
+              appendOrCreate
+            )
+          )
+        )
+        val _ = expectRight(
+          runProg(PredefIoCorePlatform.prog_core_close(appender))
+        )
+        assert(
+          exists(pathJoin(dir, "made.txt")),
+          "AppendOrCreate creates a dangling link's target"
+        )
+      } finally deleteTree(dir)
+    }
+  }
+
   test("browser runtime returns IOError.Unsupported instead of missing externals") {
     val result =
       PredefIoCorePlatform.withNodeRuntimeForTest(false) {

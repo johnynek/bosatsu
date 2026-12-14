@@ -174,9 +174,8 @@ fails to build. Tests in a dependency group run under that group's own
 `bosatsu_test`. The target C toolchain compiles the emitted runner and links
 it with `@bosatsu_toolchains//:runtime`, so the toolchain needs a release
 manifest. A test runs in its runfiles directory, where `data` files sit at
-their workspace paths. Bazel stages them as symlinks, and core_alpha 10's
-`open_file` does not follow a final symlink, so a test can find its `data`
-files with `stat` but cannot open them yet.
+their workspace paths. Bazel stages them as symlinks, which `open_file`
+rejects, so read them with `open_file_follow` or `with_file_follow`.
 
 The test's emission action is where its groups meet. It reads the
 implementation of every group the test reaches, one file per group and no
