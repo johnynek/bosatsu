@@ -1410,7 +1410,7 @@ static void bsts_core_transfer_result(BSTS_Core_Transfer *t, ssize_t count)
       return;
     }
     t->used += (size_t)count;
-    size_t complete;
+    size_t complete = 0;
     if (!bsts_utf8_is_valid_prefix((const char *)t->buffer, t->used, &complete))
     {
       t->error = bsts_ioerror_invalid_utf8("decoding bytes from handle");
@@ -1808,7 +1808,7 @@ static int bsts_core_transfer_start(BSTS_Prog_Suspended *suspended)
   }
   else
   {
-    int chunk;
+    int chunk = 0;
     if (!bsts_read_chunk_size(get_struct_index(t->args, t->kind == BSTS_COPY_BYTES ? 2 : 1), &chunk))
     {
       const char *contexts[] = {"read_utf8 max_chars must be > 0", "read_bytes max_bytes must be > 0",

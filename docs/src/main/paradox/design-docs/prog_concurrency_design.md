@@ -54,6 +54,8 @@ can remove a stalled stream or process wait while preserving the
 handle and child. Process waits have independent registrations and
 deadlines. A child borrows its `UseHandle` resources until exit. The
 Scala and Python interpreters still execute one program synchronously.
+Opening a named FIFO and flushing a host C standard stream still use
+the IO worker. Bosatsu writes use unbuffered descriptor IO.
 
 An echo child can wait for input before it produces output. When fibers
 share this loop, a suspended reader must leave the loop free to schedule
