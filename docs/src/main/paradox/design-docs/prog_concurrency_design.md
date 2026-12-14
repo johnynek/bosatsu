@@ -1048,7 +1048,8 @@ missing capability only where the API provides a typed way to do so.
    outstanding request suffice. Existing native IO functions may marshal
    their arguments and results on that GC-registered worker while the root
    is suspended. Keep sleep, process waits and capture readiness on
-   libuv. Launch with POSIX spawn and observe exit with nonblocking
+   libuv. Launch on the worker with an exec error pipe on Linux and POSIX spawn
+   on macOS. The loop observes exit with nonblocking
    `waitpid`, so even the exec handshake happens off the scheduler.
    Check deep unwinding, timer progress during pure turns and blocked IO,
    worker startup failure, and exactly one continuation per request.

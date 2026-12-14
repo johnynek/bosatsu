@@ -693,6 +693,11 @@ static BValue io_core_spawn_wait_nonzero_test_fn(BValue arg) {
   return io_core_spawn_wait_shell_exit(7);
 }
 
+static BValue io_core_spawn_wait_127_test_fn(BValue arg) {
+  (void)arg;
+  return io_core_spawn_wait_shell_exit(127);
+}
+
 static BValue io_core_spawn_wait_repeated_second_fn(BValue* slots, BValue second) {
   assert(
       bsts_integer_cmp(second, slots[0]) == 0,
@@ -3883,9 +3888,13 @@ void test_io_core_libuv_effects() {
       0,
       "IO/Core spawn should map a missing command to NotFound");
   assert_prog_success_int(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_spawn_wait_127_test_fn)),
+      "127",
+      "IO/Core spawn should distinguish a child exit of 127 from an exec error");
+  assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_spawn_missing_recover_after_gc_test_fn)),
       "0",
-      "IO/Core recovered spawn failures should keep initialized libuv process state alive through close");
+      "IO/Core should recover from a failed launch and spawn again after collection");
   assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_spawn_pipe_stdout_test_fn)),
       "0",

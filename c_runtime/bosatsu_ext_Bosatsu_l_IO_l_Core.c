@@ -20,7 +20,11 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <signal.h>
+#if !defined(__linux__)
 #include <spawn.h>
+#else
+#include <pthread.h>
+#endif
 #include <sys/wait.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
@@ -2958,74 +2962,284 @@ static BValue bsts_core_process_spawn_result(BSTS_Core_Spawn_Request *request)
 
 extern char **environ;
 
-static int bsts_core_spawn_path(
-    BSTS_Core_Spawn_Request *request, posix_spawn_file_actions_t *actions, posix_spawnattr_t *attrs)
+typedef struct
 {
-  char **env = request->env == NULL ? environ : request->env;
-  if (strchr(request->cmd, '/') != NULL || request->cmd[0] == '\0')
-  {
-    return posix_spawn(&request->pid, request->cmd, actions, attrs, request->argv, env);
-  }
+  const char *cmd;
+  char **argv;
+  char **env;
+  const char *path;
+  char *candidate;
+} BSTS_Core_Executable;
 
-  const char *path = NULL;
-  if (env != NULL)
+static int bsts_core_prepare_executable(
+    const BSTS_Core_Spawn_Request *request, BSTS_Core_Executable *exec)
+{
+  exec->cmd = request->cmd;
+  exec->argv = request->argv;
+  exec->env = request->env == NULL ? environ : request->env;
+  if (strchr(exec->cmd, '/') != NULL || exec->cmd[0] == '\0')
+    return 0;
+
+  exec->path = "/usr/bin:/bin";
+  for (char **entry = exec->env; entry != NULL && *entry != NULL; entry++)
   {
-    for (char **entry = env; *entry != NULL; entry++)
+    if (strncmp(*entry, "PATH=", 5) == 0)
     {
-      if (strncmp(*entry, "PATH=", 5) == 0)
-      {
-        path = *entry + 5;
-        break;
-      }
+      exec->path = *entry + 5;
+      break;
     }
   }
+  size_t name_len = strlen(exec->cmd);
+  size_t path_len = strlen(exec->path);
+  if (name_len > SIZE_MAX - 2 || path_len > SIZE_MAX - name_len - 2)
+    return ENOMEM;
+  exec->candidate = malloc(path_len + name_len + 2);
+  return exec->candidate == NULL ? ENOMEM : 0;
+}
+
+// The Linux child also calls this after fork. Candidate storage is already
+// allocated, and the Linux attempt uses execve to keep argv literal.
+static int bsts_core_try_executable(
+    const BSTS_Core_Executable *exec, int (*attempt)(const char *, void *), void *context)
+{
+  const char *path = exec->path;
   if (path == NULL)
-  {
-    path = "/usr/bin:/bin";
-  }
+    return attempt(exec->cmd, context);
 
   int seen_access_denied = 0;
-  size_t name_len = strlen(request->cmd);
-  char *candidate = malloc(strlen(path) + name_len + 2);
-  if (candidate == NULL)
-  {
-    return ENOMEM;
-  }
-  int status;
+  size_t name_len = strlen(exec->cmd);
+  char *candidate = exec->candidate;
   for (;;)
   {
     const char *end = strchr(path, ':');
     size_t dir_len = end == NULL ? strlen(path) : (size_t)(end - path);
     memcpy(candidate, path, dir_len);
     if (dir_len != 0)
-    {
       candidate[dir_len++] = '/';
-    }
-    memcpy(candidate + dir_len, request->cmd, name_len + 1);
-    status = posix_spawn(&request->pid, candidate, actions, attrs, request->argv, env);
+    memcpy(candidate + dir_len, exec->cmd, name_len + 1);
+
+    int status = attempt(candidate, context);
     if (status != EACCES && status != ENOENT && status != ENOTDIR)
-    {
-      break;
-    }
+      return status;
     seen_access_denied |= status == EACCES;
     if (end == NULL)
-    {
-      status = seen_access_denied ? EACCES : ENOENT;
-      break;
-    }
+      return seen_access_denied ? EACCES : ENOENT;
     path = end + 1;
   }
-  free(candidate);
-  return status;
 }
 
-static int bsts_core_launch(BSTS_Core_Spawn_Request *request)
+#if defined(__linux__)
+typedef struct
+{
+  const BSTS_Core_Executable *exec;
+  const char *cwd;
+  int stdio_fds[3];
+  pid_t pid;
+  int status;
+} BSTS_Core_Fork_Launch;
+
+static int bsts_core_execve(const char *candidate, void *context)
+{
+  const BSTS_Core_Executable *exec = context;
+  execve(candidate, exec->argv, exec->env);
+  return errno;
+}
+
+static int bsts_core_exec_child(BSTS_Core_Fork_Launch *launch)
+{
+  if (launch->cwd != NULL && chdir(launch->cwd) < 0)
+    return errno;
+
+  for (int i = 0; i < 3; i++)
+  {
+    int fd = launch->stdio_fds[i];
+    if (fd >= 0)
+    {
+      // A self-mapping must clear close-on-exec, as posix_spawn does.
+      if ((fd == i ? fcntl(i, F_SETFD, 0) : dup2(fd, i)) < 0)
+        return errno;
+    }
+    else
+    {
+      fd = open("/dev/null", i == 0 ? O_RDONLY : O_WRONLY);
+      if (fd < 0)
+        return errno;
+      if (fd != i)
+      {
+        int rc = dup2(fd, i);
+        int error = errno;
+        (void)close(fd);
+        if (rc < 0)
+          return error;
+      }
+    }
+  }
+
+  // The worker masked signals before fork. Reset the runtime's handlers
+  // before unmasking in the child, including a possible ignored SIGPIPE.
+  struct sigaction action = { .sa_handler = SIG_DFL };
+  sigset_t empty;
+  sigemptyset(&action.sa_mask);
+  sigemptyset(&empty);
+  for (int sig = 1; sig < NSIG; sig++)
+  {
+    if (sig != SIGKILL && sig != SIGSTOP && sigaction(sig, &action, NULL) < 0 && errno != EINVAL)
+      return errno;
+  }
+  if (sigprocmask(SIG_SETMASK, &empty, NULL) < 0)
+    return errno;
+
+  return bsts_core_try_executable(launch->exec, bsts_core_execve, (void *)launch->exec);
+}
+
+static int bsts_core_read_exec_status(int fd, pid_t pid)
+{
+  // Exec closes the write end. Only the child setup/error path writes an
+  // errno. A real program that exits with 127 still launches successfully.
+  int error;
+  ssize_t got;
+  do
+  {
+    got = read(fd, &error, sizeof(error));
+  } while (got < 0 && errno == EINTR);
+  if (got == 0)
+    return 0;
+
+  if (got != (ssize_t)sizeof(error))
+  {
+    error = got < 0 ? errno : EIO;
+    (void)kill(pid, SIGKILL);
+  }
+  // A failed launch has no Process owner. Reap it before returning the
+  // error. For success, the loop takes ownership and reaps via WNOHANG.
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+  {
+  }
+  return error;
+}
+
+// Close the parent's write end before another C Prog worker forks. This
+// keeps a sibling launch from holding our status pipe open during its setup.
+static pthread_mutex_t bsts_core_fork_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void *bsts_core_fork_launch(void *data)
+{
+  BSTS_Core_Fork_Launch *launch = data;
+  launch->status = pthread_mutex_lock(&bsts_core_fork_lock);
+  if (launch->status != 0)
+    return NULL;
+
+  int fds[2];
+  if (bsts_core_pipe_cloexec(fds) < 0)
+  {
+    launch->status = errno;
+    (void)pthread_mutex_unlock(&bsts_core_fork_lock);
+    return NULL;
+  }
+
+  // The parent can start with closed standard descriptors. Keep the
+  // child's error fd above the range that its stdio setup may replace.
+  if (fds[1] < 3)
+  {
+    int fd = fcntl(fds[1], F_DUPFD_CLOEXEC, 3);
+    launch->status = fd < 0 ? errno : 0;
+    (void)close(fds[1]);
+    fds[1] = fd;
+  }
+
+  sigset_t all, saved;
+  sigfillset(&all);
+  if (launch->status == 0)
+  {
+    launch->status = pthread_sigmask(SIG_SETMASK, &all, &saved);
+    if (launch->status == 0)
+    {
+      launch->pid = fork();
+      if (launch->pid == 0)
+      {
+        // Other threads disappeared at fork. Use only async-signal-safe
+        // calls here, through execve or the errno write and _exit.
+        (void)close(fds[0]);
+        int error = bsts_core_exec_child(launch);
+        while (write(fds[1], &error, sizeof(error)) < 0 && errno == EINTR)
+        {
+        }
+        _exit(127);
+      }
+      launch->status = launch->pid < 0 ? errno : 0;
+      (void)pthread_sigmask(SIG_SETMASK, &saved, NULL);
+    }
+  }
+
+  bsts_core_close_fd_if_open(&fds[1]);
+  (void)pthread_mutex_unlock(&bsts_core_fork_lock);
+  if (launch->status == 0)
+    launch->status = bsts_core_read_exec_status(fds[0], launch->pid);
+  (void)close(fds[0]);
+  return NULL;
+}
+
+static int bsts_core_launch_native(BSTS_Core_Spawn_Request *request, BSTS_Core_Executable *exec)
+{
+  BSTS_Core_Fork_Launch launch = { .exec = exec, .cwd = request->cwd };
+  int owned_fds[3] = {-1, -1, -1};
+  for (int i = 0; i < 3 && launch.status == 0; i++)
+  {
+    launch.stdio_fds[i] = -1;
+    if (request->stdio_flags[i] == UV_INHERIT_FD)
+    {
+      int source = request->stdio_fds[i];
+      // Preserve crossed stdio sources before dup2 overwrites them.
+      // Check self-mappings before the status pipe can reuse a closed fd.
+      if (source != i && source >= 0 && source < 3)
+      {
+        owned_fds[i] = fcntl(source, F_DUPFD_CLOEXEC, 3);
+        source = owned_fds[i];
+        if (source < 0)
+          launch.status = errno;
+      }
+      else if ((source == i || source < 0) && fcntl(source, F_GETFD) < 0)
+      {
+        launch.status = errno;
+      }
+      launch.stdio_fds[i] = source;
+    }
+  }
+
+  // All command data used here is native storage. This worker can sleep
+  // during exec acknowledgement without requiring Boehm to scan it or
+  // deliver suspend signals while the worker has masked signals for fork.
+  if (launch.status == 0)
+    GC_do_blocking(bsts_core_fork_launch, &launch);
+  for (int i = 0; i < 3; i++)
+    bsts_core_close_fd_if_open(&owned_fds[i]);
+  if (launch.status == 0)
+    request->pid = launch.pid;
+  return launch.status;
+}
+#else
+typedef struct
+{
+  BSTS_Core_Spawn_Request *request;
+  const BSTS_Core_Executable *exec;
+  posix_spawn_file_actions_t *actions;
+  posix_spawnattr_t *attrs;
+} BSTS_Core_Posix_Spawn;
+
+static int bsts_core_posix_spawn(const char *candidate, void *context)
+{
+  BSTS_Core_Posix_Spawn *launch = context;
+  return posix_spawn(&launch->request->pid, candidate, launch->actions, launch->attrs,
+      launch->exec->argv, launch->exec->env);
+}
+
+static int bsts_core_launch_native(BSTS_Core_Spawn_Request *request, BSTS_Core_Executable *exec)
 {
   posix_spawn_file_actions_t actions;
   int status = posix_spawn_file_actions_init(&actions);
   if (status != 0)
   {
-    return uv_translate_sys_error(status);
+    return status;
   }
   if (request->cwd != NULL)
   {
@@ -3084,13 +3298,27 @@ static int bsts_core_launch(BSTS_Core_Spawn_Request *request)
       if (status == 0)
         status = posix_spawnattr_setsigmask(&attrs, &mask);
       if (status == 0)
-        status = bsts_core_spawn_path(request, &actions, &attrs);
+      {
+        BSTS_Core_Posix_Spawn launch = { request, exec, &actions, &attrs };
+        status = bsts_core_try_executable(exec, bsts_core_posix_spawn, &launch);
+      }
       posix_spawnattr_destroy(&attrs);
     }
   }
   posix_spawn_file_actions_destroy(&actions);
   for (int i = 0; i < 3; i++)
     bsts_core_close_fd_if_open(&fds[i]);
+  return status;
+}
+#endif
+
+static int bsts_core_launch(BSTS_Core_Spawn_Request *request)
+{
+  BSTS_Core_Executable exec = {0};
+  int status = bsts_core_prepare_executable(request, &exec);
+  if (status == 0)
+    status = bsts_core_launch_native(request, &exec);
+  free(exec.candidate);
   return uv_translate_sys_error(status);
 }
 
