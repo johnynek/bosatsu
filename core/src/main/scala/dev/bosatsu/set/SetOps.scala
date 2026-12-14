@@ -127,7 +127,9 @@ trait SetOps[A] extends Relatable[A] {
     // patterns as the round before it, since then the rounds are not converging
     // (an approximate difference keeps leaving remainders, as with ill-typed
     // patterns), when more than CloseMissingLimit patterns are missing, or after
-    // 8 rounds. lastAdded is how many patterns the previous round added.
+    // 8 rounds. lastAdded is how many patterns the previous round added. The
+    // round that stops us still adds its patterns, so stopping on progress
+    // changes the result only when a later round would have added more.
     //
     // Rounds only add patterns, and the first round runs whenever no pattern
     // is missing yet, so where we stop changes which missing patterns we
