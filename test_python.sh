@@ -93,6 +93,20 @@ if os.name == "posix":
         assert not os.path.exists(os.path.join(real, "child"))
         assert run(FileIO.ensure_dirs(child, private))[0]
         assert os.path.isdir(os.path.join(real, "child"))
+        # Bazel stages test data as symlinks: open_file rejects a final
+        # symlink, and open_file_follow reads through it.
+        target = os.path.join(parent, "data.txt")
+        with open(target, "w") as out:
+            out.write("hello")
+        os.symlink("data.txt", os.path.join(parent, "data-link"))
+        data_link = ProgExt._BosatsuBytes(os.fsencode(os.path.join(parent, "data-link")))
+        assert not run(ProgExt.open_file(data_link, (0,)))[0]
+        ok, handle = run(ProgExt.open_file_follow(data_link, (0,)))
+        assert ok
+        try:
+            assert run(ProgExt.read_utf8(handle, 16)) == (True, ProgExt._some("hello"))
+        finally:
+            assert run(ProgExt.close_handle(handle))[0]
 
     with tempfile.TemporaryDirectory() as d:
         root = ProgExt._BosatsuBytes(os.fsencode(d))

@@ -89,6 +89,10 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn2(PredefImpl.prog_core_open_file(_, _))
       )
       .add(
+        IoFile.external("native_open_file_follow"),
+        FfiCall.Fn2(PredefImpl.prog_core_open_file_follow(_, _))
+      )
+      .add(
         IoFile.external("native_open_at"),
         FfiCall.Fn3(PredefImpl.prog_core_open_at(_, _, _))
       )

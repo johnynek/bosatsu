@@ -1734,10 +1734,11 @@ static char *entry_path(BValue path)
   return str;
 }
 
-static BValue open_entry(int parent, BValue name, BValue mode, int directory)
+// follow resolves a final symlink by ordinary lookup, for trusted paths.
+static BValue open_entry(int parent, BValue name, BValue mode, int directory, int follow)
 {
   if (parent == -1) return file_error(errno, "open_at");
-  int flags = O_CLOEXEC | O_NOFOLLOW, readable = 0, writable = 0, bits = 0;
+  int flags = O_CLOEXEC | (follow ? 0 : O_NOFOLLOW), readable = 0, writable = 0, bits = 0;
   if (directory) flags |= O_RDONLY | O_DIRECTORY;
   else
   {
@@ -1762,29 +1763,34 @@ static BValue open_entry(int parent, BValue name, BValue mode, int directory)
   int fd = openat(parent, path, flags, (mode_t)bits);
   int err = errno;
   free(path);
-  if (fd < 0) return file_error(err, directory ? "open_dir" : "open_file");
+  if (fd < 0) return file_error(err, directory ? "open_dir" : (follow ? "open_file_follow" : "open_file"));
   return file_ok(bsts_core_make_handle(directory ? BSTS_HANDLE_DIR : BSTS_HANDLE_FILE,
       fd, NULL, readable, writable, 1));
 }
 
 static BValue bsts_core_open_file_effect(BValue pair)
 {
-  return open_entry(AT_FDCWD, get_struct_index(pair, 0), get_struct_index(pair, 1), 0);
+  return open_entry(AT_FDCWD, get_struct_index(pair, 0), get_struct_index(pair, 1), 0, 0);
+}
+
+static BValue bsts_core_open_file_follow_effect(BValue pair)
+{
+  return open_entry(AT_FDCWD, get_struct_index(pair, 0), get_struct_index(pair, 1), 0, 1);
 }
 
 static BValue bsts_core_open_at_effect(BValue args)
 {
-  return open_entry(dir_fd(get_struct_index(args, 0)), get_struct_index(args, 1), get_struct_index(args, 2), 0);
+  return open_entry(dir_fd(get_struct_index(args, 0)), get_struct_index(args, 1), get_struct_index(args, 2), 0, 0);
 }
 
 static BValue bsts_core_open_dir_effect(BValue path)
 {
-  return open_entry(AT_FDCWD, path, 0, 1);
+  return open_entry(AT_FDCWD, path, 0, 1, 0);
 }
 
 static BValue bsts_core_open_dir_at_effect(BValue pair)
 {
-  return open_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1), 0, 1);
+  return open_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1), 0, 1, 0);
 }
 
 static BValue bsts_core_stage_name_effect(BValue unit)
@@ -3821,6 +3827,11 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(BValue h)
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
 {
   return bsts_prog_effect2(a, b, bsts_core_open_file_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BValue b)
+{
+  return bsts_prog_effect2(a, b, bsts_core_open_file_follow_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c)

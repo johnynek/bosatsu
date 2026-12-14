@@ -13,7 +13,8 @@ from Bosatsu/Prog import ProgTest, Prog, recover, raise_error, pure, recursive, 
 export (
   PosixMode, posix_mode, posix_mode_to_Int,
   CreationMode(), OpenMode(), RenameMode(), FileKind(), FileStat(), TempFile(),
-  open_file, open_at, create_file, create_file_at, with_file, with_new_file,
+  open_file, open_file_follow, open_at, create_file, create_file_at,
+  with_file, with_file_follow, with_new_file,
   stat, stat_at, stat_handle, same_file, set_mode, seek, truncate, sync,
   open_dir, open_dir_at, with_dir, list_dir, list_dir_at,
   create_dir, create_dir_at, ensure_dirs, ensure_dirs_no_follow,
@@ -65,6 +66,7 @@ struct TempFile(path: Path, handle: Handle)
 struct Child(dir: Handle, name: Path)
 
 external def native_open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
+external def native_open_file_follow(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_open_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_stat(path: Path) -> Prog[IOError, Option[FileStat]]
 external def native_stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]
@@ -148,10 +150,17 @@ def file_target(path: Path) -> Bool:
 
 # Open a file without following a final symlink. If a creation mode
 # is unsupported, use `DefaultPermissions` only when host defaults are
-# acceptable. If no-follow opens are unavailable, `stat(path)` still
-# inspects the entry. There is no safe check-then-open substitute.
+# acceptable. If no-follow opens are unavailable, or the file is a link,
+# use `open_file_follow` on a trusted path. Never check, then open.
 def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]:
   native_open_file(path, mode) if file_target(path) else raise_error(invalid_name)
+
+# Open a file by ordinary path lookup, following symlinks including a
+# final one, as Bazel test data needs. Use trusted paths only: whoever
+# can replace an entry on the path can redirect the open. `CreateNew`
+# still fails on an existing link; `AppendOrCreate` follows a dangling one.
+def open_file_follow(path: Path, mode: OpenMode) -> Prog[IOError, Handle]:
+  native_open_file_follow(path, mode) if file_target(path) else raise_error(invalid_name)
 
 # Open one child through a directory handle. If unsupported, use
 # `open_file(path_join(base, name), mode)` only with a trusted stable
@@ -176,6 +185,11 @@ def create_file_at(dir: Handle, name: Path, permissions: CreationMode) -> Prog[I
 # substitute for no-follow open. Never replay a callback on failure.
 def with_file[a](path: Path, mode: OpenMode, use: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
   with_handle(open_file(path, mode), use)
+
+# Open with `open_file_follow`, lend and close the handle. Use trusted
+# paths only. Never replay a callback on failure.
+def with_file_follow[a](path: Path, mode: OpenMode, use: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
+  with_handle(open_file_follow(path, mode), use)
 
 # Create exclusively and close after use. If the creation mode is
 # unsupported, `with_new_file(path, DefaultPermissions, use)` accepts
@@ -644,6 +658,8 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
     )).await()
     original <- read_text(dst).await()
     fresh <- read_text(path).await()
+    followed <- with_file_follow(path, Read, h -> read_utf8(h, 128)).await()
+    follow_dir <- expect_error(open_file_follow(path_join(root, sub), Read), e -> e matches InvalidArgument(_)).await()
     _ <- with_file(dst, AppendExisting, h -> (
       _ <- seek(h, 0).await()
       write_utf8(h, "!")
@@ -705,6 +721,8 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       Assertion(private_bits(metadata), "private file mode"),
       Assertion(private_bits(child), "private directory with trailing slash"),
       Assertion((original, fresh) matches (Some("old"), Some("fresh")), "open handle survives rename"),
+      Assertion(followed matches Some("fresh"), "a following open reads a regular file"),
+      Assertion(follow_dir, "a following open rejects a directory spelling before any IO"),
       Assertion(appended matches Some("old!"), "seeking cannot turn append into overwrite"),
       Assertion(closed, "scoped handle is closed"),
       Assertion(roundtrip matches (_, Some("temp"), True), "temporary handle supports read back and is private"),

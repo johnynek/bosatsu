@@ -57,9 +57,9 @@ every other build uses a fresh output base and --repository_disable_download.
    archive of c_runtime, as a release of this checkout would pin them:
    targeted and wildcard runs pass a private plain Test, a group whose
    packages hold a private ProgTest calling core's Prog externals, a plain
-   TestSuite and no test at all, and a ProgTest that stats its data file in
-   the runfiles and writes and reads a temporary file through
-   Bosatsu/IO/File. A false assertion fails its test
+   TestSuite and no test at all, and a ProgTest reading a data file from
+   its runfiles through Bosatsu/IO/File's following open. A false
+   assertion fails its test
    with its message. A testless group, a plain Test after a ProgTest, and a
    package that two groups supply (the same file twice, or two files) fail
    C emission, naming the labels.
@@ -1109,12 +1109,12 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
           and "Demo/Words" not in prog_log and "failure" not in prog_log,
           f"unexpected //suites:prog_test log:\n{prog_log}")
     files_log = (logs / "files_test" / "test.log").read_text()
-    check("Demo/Greeting" in files_log and "2 tests, " in files_log and "failure" not in files_log,
+    check("Demo/Greeting" in files_log and "1 test, " in files_log and "failure" not in files_log,
           f"unexpected //suites:files_test log:\n{files_log}")
     runfiles = (ws.root / "bazel-bin" / "suites" / "files_test.runfiles_manifest").read_text()
     check("_main/suites/greeting.txt " in runfiles, f"greeting.txt is not in the runfiles:\n{runfiles}")
     print("ok: targeted and wildcard bazel test run private Test and ProgTest suites, in every package of a "
-          "group that has one, including core's Prog and file externals, with data in the runfiles")
+          "group that has one, including core's Prog and file externals reading a runfile")
 
     ws.run("test", "--test_output=errors", "//suites:failing_test", ok=False)
     failing_log = (logs / "failing_test" / "test.log").read_text()

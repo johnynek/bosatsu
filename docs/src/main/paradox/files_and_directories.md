@@ -68,6 +68,8 @@ Apply the policy in the creation operation. The ordinary access bits are a ceili
 
 Use `open_file(path, mode)` or `open_at(dir, name, mode)` for a handle you own. `create_file` and `create_file_at` select `CreateNew`. Opening a file or directory rejects a final symlink. Ordinary lookup can follow ancestor links. For untrusted descent, start at a trusted directory and call `open_dir_at` once per component.
 
+To open a file that is reached through a symlink, use `open_file_follow(path, mode)` or `with_file_follow(path, mode, use)` on a trusted path. They take the same modes and follow every link, including the last. Anyone who can replace an entry on the path can redirect them. Bazel stages test data and sandbox inputs as symlinks, so tests read their data this way. `CreateNew` still fails on an existing link, while `AppendOrCreate` creates the target of a dangling one. These operations also work on hosts without no-follow opens.
+
 | Mode | Missing entry | Existing regular file |
 |---|---|---|
 | `Read` | NotFound | Read from start |

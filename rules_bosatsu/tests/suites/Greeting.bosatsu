@@ -1,36 +1,22 @@
 package Demo/Greeting
 
-from Bosatsu/Prog import ProgTest, await, pure, recover
-from Bosatsu/IO/Error import error_to_String
-from Bosatsu/IO/File import File, FileStat, Read, Symlink, TempFile, stat, with_file, with_temp_file
-from Bosatsu/IO/Handle import flush, read_utf8, write_utf8
+from Bosatsu/Prog import ProgTest, ignore_err, map, pure
+from Bosatsu/IO/File import Read, with_file_follow
+from Bosatsu/IO/Handle import read_utf8
 from Bosatsu/IO/Path import string_to_Path
 
-# Bazel stages a test's data as symlinks, and core_alpha 10's open_file does
-# not follow a final symlink. So the test only stats its data file, and runs
-# the file externals on a temporary file it writes and reads back.
-def round_trip(file: TempFile):
-  TempFile(path, handle) = file
-  (
-    _ <- write_utf8(handle, "hello from a temporary file").await()
-    _ <- flush(handle).await()
-    with_file(path, Read, h -> read_utf8(h, 1024))
-  )
+# Reads the test's data file from its runfiles, where Bazel runs a test.
+# Bazel stages data as symlinks, so the open must follow them.
+def greeting_test(text: Option[String]) -> Test:
+  match text:
+    case Some(t): Assertion(t matches "hello${_}", "suites/greeting.txt starts with hello")
+    case None: Assertion(False, "suites/greeting.txt is empty")
 
-def check_files(data):
-  checks = (
-    info <- stat(data).await()
-    text <- with_temp_file(None, "greeting", ".txt", round_trip).await()
-    pure(TestSuite("files", [
-      Assertion(info matches Some(FileStat(File | Symlink, _, _, _)), "suites/greeting.txt is in the runfiles"),
-      Assertion(text matches Some("hello from a temporary file"), "a temporary file reads back what was written"),
-    ]))
-  )
-  checks.recover(err -> pure(Assertion(False, error_to_String(err))))
-
-def run(_):
+def check_greeting(_):
   match string_to_Path("suites/greeting.txt"):
-    case Some(data): check_files(data)
+    case Some(path):
+      read = with_file_follow(path, Read, handle -> read_utf8(handle, 1024))
+      ignore_err(read.map(greeting_test), Assertion(False, "cannot read suites/greeting.txt"))
     case None: pure(Assertion(False, "invalid path"))
 
-checks = ProgTest(run)
+checks = ProgTest(check_greeting)

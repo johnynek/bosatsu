@@ -946,24 +946,32 @@ private[bosatsu] object PredefIoCorePlatform {
         }
     }
 
+  // follow resolves a final symlink by ordinary lookup, for trusted paths,
+  // and so needs no O_NOFOLLOW.
   private def core_open_file_impl(
       path: Value,
-      mode: Value
-  ): Either[Value, Value] =
+      mode: Value,
+      follow: Boolean = false
+  ): Either[Value, Value] = {
+    val op = if (follow) "open_file_follow" else "open_file"
     for {
       p <- asPathBuffer(path).left.map(_ =>
         ioerror_invalid_argument(
-          s"open_file(path=<invalid Path>, mode=${openModePreview(mode)}): invalid path"
+          s"$op(path=<invalid Path>, mode=${openModePreview(mode)}): invalid path"
         )
       )
       tag <- asOpenModeTag(
         mode,
-        s"open_file(path=$p, mode=<invalid OpenMode>): invalid OpenMode value"
+        s"$op(path=$p, mode=<invalid OpenMode>): invalid OpenMode value"
       )
       bits <-
         if (tag >= 4) creationBits(mode.asSum.value.get(0), false) else Right(0)
       h <-
-        if (isNodeWindows || js.isUndefined(nodeFs.constants.O_NOFOLLOW))
+        if (
+          !follow && (isNodeWindows || js.isUndefined(
+            nodeFs.constants.O_NOFOLLOW
+          ))
+        )
           Left(ioerror_known(IOErrorTagUnsupported, "no-follow open"))
         else
           try {
@@ -979,8 +987,8 @@ private[bosatsu] object PredefIoCorePlatform {
               case 4 => write | append | create
               case _ => write | create | c.O_EXCL
             }
-            val fd = nodeFs
-              .openSync(p.raw, flags | c.O_NOFOLLOW.get, bits)
+            val noFollow = if (follow) 0 else c.O_NOFOLLOW.get
+            val fd = nodeFs.openSync(p.raw, flags | noFollow, bits)
             Right(
               ExternalValue(
                 NodeFileHandle(fd, tag == 0 || tag == 2, tag != 0, append = tag == 3 || tag == 4)
@@ -990,12 +998,13 @@ private[bosatsu] object PredefIoCorePlatform {
             case t: Throwable =>
               Left(
                 ioerror_from_throwable(
-                  s"open_file(path=$p, mode=${openModeName(tag)}): opening file failed",
+                  s"$op(path=$p, mode=${openModeName(tag)}): opening file failed",
                   t
                 )
               )
           }
     } yield h
+  }
 
   private def randomTempChunk(): String =
     nodeCrypto.randomBytes(16).hex("hex")
@@ -1383,6 +1392,19 @@ private[bosatsu] object PredefIoCorePlatform {
           }
       )
 
+  def prog_core_open_file_follow(path: Value, mode: Value): Value =
+    if (!isNodeRuntime) unsupportedProg("open_file_follow")
+    else
+      prog_effect2(
+        path,
+        mode,
+        (p, m) =>
+          core_open_file_impl(p, m, follow = true) match {
+            case Right(handleOut) => PredefImpl.prog_pure(handleOut)
+            case Left(err)        => PredefImpl.prog_raise_error(err)
+          }
+      )
+
   def prog_core_create_temp_file(
       dir: Value,
       prefix: Value,
@@ -1759,6 +1781,10 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoFile.external("native_open_file"),
         FfiCall.Fn2(prog_core_open_file(_, _))
+      )
+      .add(
+        IoFile.external("native_open_file_follow"),
+        FfiCall.Fn2(prog_core_open_file_follow(_, _))
       )
       .add(
         IoFile.external("native_open_at"),
