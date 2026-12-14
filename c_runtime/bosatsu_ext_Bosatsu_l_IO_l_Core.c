@@ -65,6 +65,7 @@ enum
 
 #define BSTS_POSIX_MODE_MASK 07777
 #define BSTS_UV_IO_CHUNK_MAX ((unsigned int)INT_MAX)
+#define BSTS_STREAM_TURN_BYTES (64U * 1024)
 
 typedef enum
 {
@@ -87,6 +88,7 @@ typedef struct
 } BSTS_Core_Utf8_Pending;
 
 typedef struct BSTS_Core_Transfer BSTS_Core_Transfer;
+typedef struct BSTS_Core_IO_Operation BSTS_Core_IO_Operation;
 
 typedef struct
 {
@@ -113,6 +115,8 @@ typedef struct
   int writable;
   int close_on_close;
   int closed;
+  _Bool close_started;
+  BSTS_Core_IO_Operation *close_waiters;
   BSTS_Core_Handle_State owned_state;
   BSTS_Core_Handle_State *state;
 } BSTS_Core_Handle;
@@ -401,15 +405,19 @@ static BValue bsts_core_busy_error(void)
   return bsts_ioerror_known(BSTS_IOERR_WouldBlock, "handle is busy");
 }
 
+static _Bool bsts_core_transfer_uses(BSTS_Core_Transfer *transfer, BSTS_Core_Handle *handle);
 static void bsts_core_transfer_close(BSTS_Core_Transfer *transfer, BSTS_Core_Handle *handle);
 
-typedef struct
+struct BSTS_Core_IO_Operation
 {
   BValue args;
   BValue (*work)(BValue);
   BSTS_Core_Handle *handle;
+  BSTS_Prog_Suspended *suspended;
+  BSTS_Core_IO_Operation *next;
   _Bool closing;
-} BSTS_Core_IO_Operation;
+  _Bool close_attempted;
+};
 
 static BValue bsts_core_io_worker_error(int status)
 {
@@ -422,6 +430,53 @@ static BValue bsts_core_io_work(BValue arg)
   return operation->work(operation->args);
 }
 
+static BValue bsts_core_close_work(BValue arg)
+{
+  BSTS_Core_IO_Operation *operation = BSTS_PTR(BSTS_Core_IO_Operation, arg);
+  operation->close_attempted = 1;
+  return operation->work(operation->args);
+}
+
+static void bsts_core_close_complete(BSTS_Prog_Suspended *suspended, BValue result)
+{
+  BSTS_Core_IO_Operation *operation =
+      BSTS_PTR(BSTS_Core_IO_Operation, bsts_Bosatsu_Prog_suspended_request(suspended));
+  BSTS_Core_Handle *handle = operation->handle;
+  if (operation->close_attempted)
+  {
+    // Even a reported close failure can release the native descriptor.
+    handle->closed = 1;
+    if (handle->close_on_close)
+      handle->file = -1;
+  }
+  BSTS_Core_IO_Operation *waiter = handle->close_waiters;
+  handle->close_waiters = NULL;
+  handle->close_started = 0;
+  while (waiter != NULL)
+  {
+    bsts_Bosatsu_Prog_suspended_result(waiter->suspended, result);
+    waiter = waiter->next;
+  }
+}
+
+static void bsts_core_maybe_close(BSTS_Core_Handle *handle)
+{
+  if (handle == NULL || handle->close_waiters == NULL || handle->close_started)
+    return;
+  BSTS_Core_Handle_State *state = handle->state;
+  if (bsts_core_transfer_uses(state->reader, handle) || bsts_core_transfer_uses(state->writer, handle))
+    return;
+
+  handle->close_started = 1;
+  BSTS_Prog_Suspended *suspended = handle->close_waiters->suspended;
+  int status = bsts_Bosatsu_Prog_suspended_submit_io(
+      suspended, bsts_core_close_work, bsts_core_io_worker_error, bsts_core_close_complete);
+  if (status < 0)
+  {
+    bsts_core_close_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_core_io_worker_error(status)));
+  }
+}
+
 static int bsts_core_io_start(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_IO_Operation *operation =
@@ -431,15 +486,38 @@ static int bsts_core_io_start(BSTS_Prog_Suspended *suspended)
   {
     bsts_core_bind_handle(suspended, handle);
     BSTS_Core_Handle_State *state = handle->state;
-    if (!handle->closed && (state->borrowed || (!operation->closing && (state->reader || state->writer))))
+    if (operation->closing)
+    {
+      if (handle->closed && handle->close_waiters == NULL)
+      {
+        bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+        return 0;
+      }
+      if (state->borrowed)
+      {
+        bsts_Bosatsu_Prog_suspended_error(suspended, bsts_core_busy_error());
+        return 0;
+      }
+      operation->suspended = suspended;
+      operation->next = handle->close_waiters;
+      handle->close_waiters = operation;
+      if (operation->next == NULL)
+      {
+        bsts_core_transfer_close(state->reader, handle);
+        bsts_core_transfer_close(state->writer, handle);
+        bsts_core_maybe_close(handle);
+      }
+      return 0;
+    }
+    if (handle->closed || handle->close_waiters != NULL)
+    {
+      bsts_Bosatsu_Prog_suspended_error(suspended, bsts_ioerror_bad_fd("handle is closed or closing"));
+      return 0;
+    }
+    if (state->borrowed || state->reader || state->writer)
     {
       bsts_Bosatsu_Prog_suspended_error(suspended, bsts_core_busy_error());
       return 0;
-    }
-    if (operation->closing)
-    {
-      bsts_core_transfer_close(state->reader, handle);
-      bsts_core_transfer_close(state->writer, handle);
     }
   }
   int status = bsts_Bosatsu_Prog_suspended_submit_io(
@@ -1219,6 +1297,8 @@ struct BSTS_Core_Transfer
   BSTS_Prog_Suspended *suspended;
   BSTS_Core_Handle *src;
   BSTS_Core_Handle *dst;
+  BSTS_Core_IO_Kind src_kind;
+  BSTS_Core_IO_Kind dst_kind;
   BSTS_Core_Ready *ready;
   BValue error;
   BValue total;
@@ -1232,6 +1312,7 @@ struct BSTS_Core_Transfer
   size_t cursor;
   _Bool bounded;
   _Bool writing;
+  _Bool withdrawn;
 };
 
 static const char *bsts_core_transfer_context(const BSTS_Core_Transfer *t)
@@ -1258,6 +1339,9 @@ static void bsts_core_transfer_finish(BSTS_Core_Transfer *t, BValue value)
   {
     bsts_Bosatsu_Prog_suspended_success(t->suspended, value);
   }
+  bsts_core_maybe_close(t->src);
+  if (t->dst != t->src)
+    bsts_core_maybe_close(t->dst);
 }
 
 static void bsts_core_transfer_abort(BSTS_Core_Transfer *t, BValue error)
@@ -1272,6 +1356,20 @@ static void bsts_core_transfer_abort(BSTS_Core_Transfer *t, BValue error)
 }
 
 static void bsts_core_transfer_step(BSTS_Core_Transfer *t);
+
+static BValue bsts_core_transfer_bytes(uint8_t *data, size_t size, size_t capacity)
+{
+  if (size == 0)
+    return bsts_bytes_empty();
+  // A small short read should not keep its entire request buffer alive.
+  if (size < capacity / 2)
+  {
+    data = GC_realloc(data, size);
+    if (data == NULL)
+      abort();
+  }
+  return bsts_bytes_wrap(data, 0, (int)size);
+}
 
 static void bsts_core_transfer_result(BSTS_Core_Transfer *t, ssize_t count)
 {
@@ -1336,14 +1434,14 @@ static void bsts_core_transfer_result(BSTS_Core_Transfer *t, ssize_t count)
   {
     BValue result = count == 0
         ? bsts_option_none()
-        : bsts_option_some(bsts_bytes_wrap(t->buffer, 0, (int)count));
+        : bsts_option_some(bsts_core_transfer_bytes(t->buffer, (size_t)count, t->max_chunk));
     bsts_core_transfer_finish(t, result);
     return;
   }
   if (count == 0)
   {
     BValue result = t->kind == BSTS_COPY_BYTES ? t->total
-        : t->used ? bsts_bytes_wrap(t->acc, 0, (int)t->used) : bsts_bytes_empty();
+        : bsts_core_transfer_bytes(t->acc, t->used, t->capacity);
     bsts_core_transfer_finish(t, result);
     return;
   }
@@ -1404,8 +1502,9 @@ static BValue bsts_core_transfer_work(BValue arg)
 {
   BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, arg);
   BSTS_Core_Handle *h = t->writing ? t->dst : t->src;
-  ssize_t result = bsts_core_transfer_syscall(t, h->file,
-      bsts_core_uv_io_chunk_size(t->length - t->cursor));
+  ssize_t result = t->writing && t->cursor == 0 && bsts_core_rewind_pending(h) < 0
+      ? uv_translate_sys_error(errno)
+      : bsts_core_transfer_syscall(t, h->file, bsts_core_uv_io_chunk_size(t->length - t->cursor));
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int((int)result));
 }
 
@@ -1428,7 +1527,6 @@ static void bsts_core_ready_closed(uv_handle_t *handle)
   BSTS_Core_Transfer *t = ready->transfer;
   bsts_core_close_fd_if_open(&ready->fd);
   t->ready = NULL;
-  bsts_Bosatsu_Prog_suspended_on_cancel(t->suspended, NULL);
   if (t->error)
   {
     bsts_core_transfer_abort(t, t->error);
@@ -1448,16 +1546,26 @@ static void bsts_core_ready_stop(BSTS_Core_Ready *ready, ssize_t result)
 static void bsts_core_transfer_cancel(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, bsts_Bosatsu_Prog_suspended_request(suspended));
+  // A syscall may have accepted a prefix and be closing its watcher. Let
+  // that result settle, then stop before submitting another chunk.
+  t->withdrawn = 1;
   if (t->ready != NULL && !uv_is_closing((uv_handle_t *)&t->ready->poll))
   {
     bsts_core_ready_stop(t->ready, UV_EINTR);
   }
 }
 
+static _Bool bsts_core_transfer_uses(BSTS_Core_Transfer *t, BSTS_Core_Handle *handle)
+{
+  return t != NULL && (t->src == handle || t->dst == handle);
+}
+
 static void bsts_core_transfer_close(BSTS_Core_Transfer *t, BSTS_Core_Handle *handle)
 {
-  if (t != NULL && (t->src == handle || t->dst == handle))
+  if (bsts_core_transfer_uses(t, handle))
   {
+    if (t->ready != NULL && uv_is_closing((uv_handle_t *)&t->ready->poll) && t->ready->result < 0)
+      return;
     t->error = bsts_ioerror_bad_fd("closing handle with pending IO");
     if (t->ready != NULL && !uv_is_closing((uv_handle_t *)&t->ready->poll))
       bsts_core_ready_stop(t->ready, UV_EBADF);
@@ -1484,8 +1592,8 @@ static void bsts_core_ready_poll(uv_poll_t *poll, int status, int events)
     return;
   }
   size_t amount = t->length - t->cursor;
-  size_t budget = 64 * 1024;
-  ssize_t result = bsts_core_transfer_syscall(t, ready->fd, amount < budget ? amount : budget);
+  ssize_t result = bsts_core_transfer_syscall(t, ready->fd,
+      amount < BSTS_STREAM_TURN_BYTES ? amount : BSTS_STREAM_TURN_BYTES);
   if (fcntl(ready->fd, F_SETFL, flags) < 0)
   {
     bsts_core_ready_stop(ready, uv_translate_sys_error(errno));
@@ -1527,10 +1635,6 @@ static void bsts_core_transfer_poll(BSTS_Core_Transfer *t, BSTS_Core_Handle *h)
   {
     bsts_core_ready_stop(ready, status);
   }
-  else
-  {
-    bsts_Bosatsu_Prog_suspended_on_cancel(t->suspended, bsts_core_transfer_cancel);
-  }
 }
 
 static void bsts_core_transfer_step(BSTS_Core_Transfer *t)
@@ -1538,6 +1642,11 @@ static void bsts_core_transfer_step(BSTS_Core_Transfer *t)
   if (t->error)
   {
     bsts_core_transfer_abort(t, t->error);
+    return;
+  }
+  if (t->withdrawn)
+  {
+    bsts_core_transfer_abort(t, bsts_ioerror_from_uv(UV_EINTR, bsts_core_transfer_context(t)));
     return;
   }
   if (!t->writing)
@@ -1579,14 +1688,17 @@ static void bsts_core_transfer_step(BSTS_Core_Transfer *t)
     bsts_core_transfer_abort(t, bsts_core_io_worker_error(status));
 }
 
-static int bsts_core_transfer_classify(BSTS_Core_Handle *h)
+static int bsts_core_transfer_classify(BSTS_Core_Handle *h, BSTS_Core_IO_Kind *kind)
 {
-  if (h == NULL || h->io_kind != BSTS_IO_UNCLASSIFIED)
+  if (h == NULL)
+    return 0;
+  *kind = h->io_kind;
+  if (*kind != BSTS_IO_UNCLASSIFIED)
     return 0;
   struct stat st;
   if (fstat(h->file, &st) < 0)
     return uv_translate_sys_error(errno);
-  h->io_kind = S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) || isatty(h->file)
+  *kind = S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) || isatty(h->file)
       ? BSTS_IO_STREAM : BSTS_IO_FILE;
   return 0;
 }
@@ -1594,11 +1706,9 @@ static int bsts_core_transfer_classify(BSTS_Core_Handle *h)
 static BValue bsts_core_transfer_setup(BValue arg)
 {
   BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, arg);
-  int status = bsts_core_transfer_classify(t->src);
+  int status = bsts_core_transfer_classify(t->src, &t->src_kind);
   if (status == 0)
-    status = bsts_core_transfer_classify(t->dst);
-  if (status == 0 && t->dst != NULL && t->dst->io_kind == BSTS_IO_FILE && bsts_core_rewind_pending(t->dst) < 0)
-    status = uv_translate_sys_error(errno);
+    status = bsts_core_transfer_classify(t->dst, &t->dst_kind);
   return status < 0
       ? ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "preparing handle IO"))
       : ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
@@ -1612,6 +1722,25 @@ static void bsts_core_transfer_setup_done(BSTS_Prog_Suspended *suspended, BValue
     t->error = get_enum_index(result, 0);
     bsts_core_transfer_finish(t, bsts_unit_value());
     return;
+  }
+  if (t->src != NULL && t->src_kind != BSTS_IO_UNCLASSIFIED)
+    t->src->io_kind = t->src_kind;
+  if (t->dst != NULL && t->dst_kind != BSTS_IO_UNCLASSIFIED)
+    t->dst->io_kind = t->dst_kind;
+  if (t->error || t->withdrawn)
+  {
+    if (!t->error)
+      t->error = bsts_ioerror_from_uv(UV_EINTR, bsts_core_transfer_context(t));
+    bsts_core_transfer_finish(t, bsts_unit_value());
+    return;
+  }
+  if (t->src != NULL)
+  {
+    if (t->src->io_kind == BSTS_IO_STREAM && t->max_chunk > BSTS_STREAM_TURN_BYTES)
+      t->max_chunk = BSTS_STREAM_TURN_BYTES;
+    t->buffer = GC_malloc_atomic(t->max_chunk + (t->kind == BSTS_READ_UTF8 ? BSTS_CORE_UTF8_PENDING_MAX : 0));
+    if (t->buffer == NULL)
+      abort();
   }
   if (t->kind == BSTS_READ_UTF8)
   {
@@ -1627,7 +1756,7 @@ static BValue bsts_core_transfer_check(BSTS_Prog_Suspended *suspended, BSTS_Core
 {
   if (h == NULL)
     return (BValue)0;
-  if (h->closed)
+  if (h->closed || h->close_waiters != NULL)
     return bsts_ioerror_bad_fd(reading ? "reading from closed handle" : "writing to closed handle");
   if (reading ? !h->readable : !h->writable)
     return bsts_ioerror_bad_fd(reading ? "reading from write-only handle" : "writing to read-only handle");
@@ -1707,17 +1836,15 @@ static int bsts_core_transfer_start(BSTS_Prog_Suspended *suspended)
       }
     }
     t->max_chunk = (size_t)chunk;
-    t->buffer = GC_malloc_atomic(t->max_chunk + (t->kind == BSTS_READ_UTF8 ? BSTS_CORE_UTF8_PENDING_MAX : 0));
-    if (t->buffer == NULL)
-      abort();
   }
 
   if (t->src != NULL)
     t->src->state->reader = t;
   if (t->dst != NULL)
     t->dst->state->writer = t;
+  bsts_Bosatsu_Prog_suspended_on_cancel(suspended, bsts_core_transfer_cancel);
   if ((t->src != NULL && t->src->io_kind == BSTS_IO_UNCLASSIFIED) ||
-      (t->dst != NULL && t->dst->io_kind != BSTS_IO_STREAM))
+      (t->dst != NULL && t->dst->io_kind == BSTS_IO_UNCLASSIFIED))
   {
     int status = bsts_Bosatsu_Prog_suspended_submit_io(
         suspended, bsts_core_transfer_setup, bsts_core_io_worker_error, bsts_core_transfer_setup_done);
@@ -1781,26 +1908,16 @@ static BValue bsts_core_flush_effect(BValue handle_value)
 static BValue bsts_core_close_effect(BValue handle_value)
 {
   BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
-  if (handle->closed)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
-  }
-
-  handle->closed = 1;
   if (handle->close_on_close)
   {
-    uv_file file = handle->file;
-    handle->file = -1;
     uv_fs_t req;
-    int status = uv_fs_close(NULL, &req, file, NULL);
+    int status = uv_fs_close(NULL, &req, handle->file, NULL);
     uv_fs_req_cleanup(&req);
-    // A failed close can still release the descriptor. Retire it once.
     if (status < 0)
     {
       return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "closing handle"));
     }
   }
-
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
@@ -3558,7 +3675,7 @@ static BValue bsts_core_spawn_reserve_borrows(
     if (get_variant(mode) != 3) // UseHandle
       continue;
     BSTS_Core_Handle *h = bsts_core_unbox_handle(get_enum_index(mode, 0));
-    if (h->closed || (i == 0 ? !h->readable : !h->writable))
+    if (h->closed || h->close_waiters != NULL || (i == 0 ? !h->readable : !h->writable))
       return bsts_ioerror_bad_fd("invalid handle for process stdio");
     bsts_core_bind_handle(suspended, h);
     BSTS_Core_Handle_State *state = h->state;
@@ -4082,6 +4199,7 @@ static int bsts_core_wait_start(BSTS_Prog_Suspended *suspended)
     {
       request->has_timer = 1;
       request->timer.data = request;
+      uv_update_time(request->timer.loop);
       status = uv_timer_start(&request->timer, bsts_core_wait_timeout_timer_cb, request->timeout_millis, 0);
     }
     if (status != 0)

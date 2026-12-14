@@ -55,6 +55,10 @@ handle and child. Process waits have independent registrations and
 deadlines. A child borrows its `UseHandle` resources until exit. The
 Scala and Python interpreters still execute one program synchronously.
 
+An echo child can wait for input before it produces output. When fibers
+share this loop, a suspended reader must leave the loop free to schedule
+the writer regardless of which effect starts first.
+
 ## Programming model
 
 A **fiber** is one execution of a `Prog`. It owns a continuation and may be
@@ -975,7 +979,7 @@ worker submission errors, into the declared operation or runner failure.
 ## What the TLA+ models check
 
 The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
-check seven bounded protocols. TLC explored all reachable
+check eight bounded protocols. TLC explored all reachable
 states at the stated bounds with deadlock detection enabled. A terminal
 state may stutter. A nonterminal state must have a way forward, and a
 fair execution must eventually discharge its obligations.
@@ -989,6 +993,7 @@ fair execution must eventually discharge its obligations.
 | `ProgHandle` | 120 | Two aliases can close a stream with a pending read. Close happens once. Old notifications cannot satisfy a new read after descriptor reuse. |
 | `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
 | `ProgRoot` | 206 | A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. |
+| `ProgNativeWait` | 448 | Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
 `Bosatsu/Prog`. It then runs their definitions with scripted primitives

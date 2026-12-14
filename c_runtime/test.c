@@ -3806,6 +3806,61 @@ static BValue io_cancel_full_stdout(BValue arg) {
       ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(), bsts_string_from_utf8_bytes_static(1, "x")));
 }
 
+static uv_check_t io_cancel_after_poll;
+static uv_timer_t io_cancel_progress_deadline;
+static int io_cancel_progress_read_fd;
+static int io_cancel_progress_prefix;
+
+static void io_cancel_progress_timeout(uv_timer_t *timer) {
+  (void)timer;
+  fputs("write resumed its unsent suffix after cancellation\n", stderr);
+  exit(1);
+}
+
+static void io_cancel_progress_check(uv_check_t *check) {
+  int available = 0;
+  assert(ioctl(io_cancel_progress_read_fd, FIONREAD, &available) == 0, "inspect accepted write prefix");
+  if (available > 0) {
+    io_cancel_progress_prefix = available;
+    assert(bsts_Bosatsu_Prog_cancel_root_wait(check->loop), "withdraw between progress and watcher close");
+    uv_close((uv_handle_t *)check, NULL);
+  }
+}
+
+static int io_cancel_progress_start(BSTS_Prog_Suspended *suspended) {
+  uv_loop_t *loop = bsts_Bosatsu_Prog_suspended_loop(suspended);
+  assert(uv_timer_init(loop, &io_cancel_progress_deadline) == 0, "initialize progress test deadline");
+  assert(uv_timer_start(&io_cancel_progress_deadline, io_cancel_progress_timeout, 5000, 0) == 0,
+      "start progress test deadline");
+  assert(uv_check_init(loop, &io_cancel_after_poll) == 0 &&
+      uv_check_start(&io_cancel_after_poll, io_cancel_progress_check) == 0, "watch after poll and before close");
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+  return 0;
+}
+
+static BValue io_cancel_progress_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, io_cancel_progress_start);
+}
+
+static BValue io_cancel_progress_recover(BValue err) {
+  assert(get_variant(err) == 15, "a partially completed write should report Interrupted");
+  uv_close((uv_handle_t *)&io_cancel_progress_deadline, NULL);
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+}
+
+static BValue io_cancel_partial_stdout(BValue arg) {
+  (void)arg;
+  char payload[128 * 1024];
+  memset(payload, 'w', sizeof(payload));
+  BValue target = ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(), bsts_string_from_utf8_bytes_copy(sizeof(payload), payload));
+  BValue slots[] = {target};
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(io_cancel_progress_effect)),
+      alloc_closure1(1, slots, io_cancel_run_target)),
+      alloc_boxed_pure_fn1(io_cancel_progress_recover));
+}
+
 static BValue io_cancel_resume_utf8(BValue *slots, BValue err) {
   assert(get_variant(err) == 15, "a withdrawn stream read should report Interrupted");
   assert(write(io_cancel_input_fd, "\202\254", 2) == 2, "supply the rest of the UTF-8 scalar");
@@ -3885,6 +3940,22 @@ static BValue io_borrow_test(BValue arg) {
       alloc_boxed_pure_fn1(io_borrow_test_child));
 }
 
+static BValue io_borrow_failed_spawn_recover(BValue error) {
+  assert(get_variant(error) == 0, "missing borrowed-handle child should fail to launch");
+  return io_borrow_after_exit(bsts_unit_value());
+}
+
+static BValue io_borrow_failed_spawn_test(BValue arg) {
+  (void)arg;
+  const char *missing = "/dev/bosatsu-missing-executable";
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+          bsts_string_from_utf8_bytes_static(strlen(missing), missing), alloc_enum0(0),
+          alloc_struct3(alloc_enum0(2), io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
+              alloc_enum0(2))),
+      alloc_boxed_pure_fn1(io_borrow_failed_spawn_recover));
+}
+
 static void test_io_native_wait_withdrawal(void) {
   int fds[2];
   assert(pipe(fds) == 0, "create full stream fixture");
@@ -3910,6 +3981,20 @@ static void test_io_native_wait_withdrawal(void) {
   close(fds[1]);
   assert_prog_error_variant(write_result, 15, "a full pipe write can be withdrawn without a reader");
 
+  assert(pipe(fds) == 0, "create partially accepted write fixture");
+  io_cancel_progress_read_fd = fds[0];
+  previous = dup(STDOUT_FILENO);
+  assert(previous >= 0 && dup2(fds[1], STDOUT_FILENO) == STDOUT_FILENO, "redirect partial write stdout");
+  BSTS_Prog_Test_Result partial = bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_cancel_partial_stdout));
+  assert(dup2(previous, STDOUT_FILENO) == STDOUT_FILENO, "restore partial write stdout");
+  close(previous);
+  int available;
+  assert(ioctl(fds[0], FIONREAD, &available) == 0 && available == io_cancel_progress_prefix,
+      "withdrawal must keep exactly the accepted prefix");
+  close(fds[0]);
+  close(fds[1]);
+  (void)assert_prog_success(partial, "withdraw a write after progress and before the close callback");
+
   assert(pipe(fds) == 0 && write(fds[1], "\342", 1) == 1, "create a split UTF-8 stream fixture");
   io_cancel_read_fd = fds[0];
   io_cancel_input_fd = fds[1];
@@ -3929,6 +4014,8 @@ static void test_io_native_wait_withdrawal(void) {
       "137", "canceling a timed wait must leave the child available for a later wait");
   (void)assert_prog_success(bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_borrow_test)),
       "a borrowed handle can be closed after child exit");
+  (void)assert_prog_success(bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_borrow_failed_spawn_test)),
+      "failed spawn must release its borrowed handle");
 }
 #endif
 

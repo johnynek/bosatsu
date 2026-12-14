@@ -376,6 +376,8 @@ void bsts_Bosatsu_Prog_suspended_on_cancel(BSTS_Prog_Suspended *suspended, BSTS_
 _Bool bsts_Bosatsu_Prog_cancel_root_wait(uv_loop_t *loop)
 {
   BSTS_Prog_Runtime *runtime = loop->data;
+  if (runtime == NULL)
+    return 0;
   BSTS_Prog_Suspended *suspended = runtime->root.waiting;
   if (suspended == NULL || suspended->cancel == NULL)
   {

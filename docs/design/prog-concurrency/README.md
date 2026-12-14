@@ -37,6 +37,7 @@ zero, breadth-first exploration and TLC's default deadlock check. The
 | [ProgHandle](ProgHandle.tla) | 120 | One reader, two close callers, one delayed readiness event and one reuse of the descriptor number. |
 | [ProgLoop](ProgLoop.tla) | 923 | One job on each of two workers, an optional continually yielding fiber, a FIFO ready queue, coalesced or failed notifications and a drain budget of one. |
 | [ProgRoot](ProgRoot.tla) | 206 | One root with an inline effect, two sequential worker requests and a timer. Each submission may fail, and notifications can be delayed or lost. |
+| [ProgNativeWait](ProgNativeWait.tla) | 448 | Three write chunks and two process waiters. Withdrawals, watcher close callbacks, deadlines, and child exit can interleave. |
 
 The counts are for separate graphs. TLC found no invariant violation,
 deadlock or fair nonterminating behavior at these bounds. There is no
@@ -232,6 +233,12 @@ These checks cover protocol ownership. The C runtime tests force Boehm
 collection while a worker is parked, and the sanitizer and Memcheck jobs
 exercise actual memory and descriptor lifetimes.
 
+`ProgNativeWait` checks withdrawal between accepting a write prefix and
+closing its readiness watcher. The accepted bytes stay accounted for and
+the unsent suffix stays unsent. A timeout or cancellation of one process
+wait changes only that registration. Child exit returns the borrowed
+descriptor before publishing the status.
+
 | Logical requirement | C implementation obligation and test |
 | --- | --- |
 | Fair dispatch | Use a bounded FIFO turn on the [libuv loop](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/design.rst). Keep idle processing active while ready work remains. Saturate the ready queue and check a timer and worker completion still run. |
@@ -248,7 +255,7 @@ A program that polls shared state forever can also evade the join graph.
 
 ## Counterexamples
 
-The [runner](check.py) checks 22 mutations in temporary copies. It
+The [runner](check.py) checks 25 mutations in temporary copies. It
 requires a trace and the expected failed check for each change.
 With `--bosatsu` it also changes just the Bosatsu settlement code to
 signal the left child twice and requires a failing replay assertion.
@@ -277,3 +284,6 @@ signal the left child twice and requires a failing replay assertion.
 | Drop the root IO watchdog | A lost notification leaves the root waiting even though the worker has finished. |
 | Retain a request after delivering its result | A completed wait leaves a live request root. |
 | Close the channel before the worker's final send | Shutdown frees the channel while the worker still owns it. |
+| Forget withdrawal after partial write progress | The next chunk is accepted after cancellation. |
+| Withdraw the other process waiter | A waiter loses its registration without a request or deadline of its own. |
+| Publish exit while a descriptor is borrowed | A waiter observes completion before it can safely use the handle. |
