@@ -219,6 +219,9 @@ notification only prompts a check of the current request's published
 result. The model also checks that a failed submission does not enqueue
 work and that shutdown waits for the worker's last send. Liveness assumes
 a returning native operation and eventual scheduler and watchdog turns.
+For a spawn request, the native operation ends when launch succeeds or fails.
+The child's lifetime and the reaper's effect on runner shutdown are outside
+this model.
 
 `Ownership` tracks the root's live request explicitly until publication,
 including the queued or executing worker's use of that request. A worker

@@ -814,6 +814,9 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 #if !defined(_WIN32)
     bsts_prog_write_signals(1);
 #endif
+    // The root can reach its result while referenced native handles are
+    // still active. A raw spawn's watcher keeps this run alive until the
+    // child is reaped, even if no continuation called wait.
     int loop_status = uv_run(&runtime.loop, UV_RUN_DEFAULT);
     if (runtime.runtime_status == 0)
     {

@@ -2885,8 +2885,10 @@ static int bsts_child_watch_new(
   watch->pid = 0;
   watch->owner = owner;
   watch->finished = finished;
-  // POSIX waitpid(WNOHANG) works on both runtime targets and avoids changing
-  // the host's SIGCHLD handler. The timer is active only while a child is owned.
+  // Arm the watcher before submitting launch so every returned pid has a
+  // reaper. After a successful launch, keep the watcher referenced until
+  // waitpid(WNOHANG) reaps the child, even if the root drops the Process or
+  // reaches its result first.
   uv_update_time(loop);
   rc = uv_timer_start(&watch->timer, bsts_child_watch_tick, 5, 5);
   if (rc < 0)
@@ -3118,8 +3120,10 @@ static int bsts_core_read_exec_status(int fd, pid_t pid)
   return error;
 }
 
-// Close the parent's write end before another C Prog worker forks. This
-// keeps a sibling launch from holding our status pipe open during its setup.
+// Serialize fork until the parent closes its status writer. Otherwise
+// a sibling launch could inherit that writer and delay our exec acknowledgement.
+// Release the lock before reading the status pipe so each launch waits only
+// for its own child to exec or report a setup error.
 static pthread_mutex_t bsts_core_fork_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void *bsts_core_fork_launch(void *data)
@@ -3352,6 +3356,10 @@ static BValue bsts_core_spawn_work(BValue arg)
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_core_process_spawn_result(request));
 }
 
+// Hand off the launched pid to the loop before resuming spawn. The worker
+// is available for another launch while the earlier child is still running.
+// If the child is still running, an explicit wait parks a separate
+// continuation until the watcher records exit.
 static void bsts_core_spawn_complete(BSTS_Prog_Suspended *suspended, BValue result)
 {
   BSTS_Core_Spawn_Request *request =

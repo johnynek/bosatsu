@@ -38,7 +38,15 @@ criterion. Today's runtimes still have paths that violate it.
 stack across suspension. Completions schedule a bounded turn, and
 blocking IO runs on a worker. Process launch also runs there because
 [libuv's Unix launch can wait for exec](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/process.c#L839-L892).
-Process exit is observed with `waitpid(WNOHANG)` and cached.
+The `spawn` effect resumes after launch succeeds or fails. The C runner
+has one root and accepts one worker request at a time. The next launch
+can start while children from earlier launches are still running. The
+loop observes exit with
+`waitpid(WNOHANG)` and caches the status for `wait`, `wait_timeout`, and
+`poll`. A referenced watcher keeps the C runner alive until each child is
+reaped, even after the root produces its result. For a raw `spawn`, the
+runner waits for the child's exit. `with_command` owns shutdown and cleans
+up the child when its scope exits.
 
 A process still has one pending wait slot. Blocking reads and writes
 can occupy the single IO worker, so pipe and terminal readiness must be

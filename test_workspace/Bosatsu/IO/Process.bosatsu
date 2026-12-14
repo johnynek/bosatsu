@@ -122,13 +122,15 @@ external def native_spawn_prepared(cmd: PreparedCommand, stdio: StdioConfig) -> 
 external def native_capture_prepared(cmd: PreparedCommand, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
 
 # Start a child with inherited working directory and environment.
+# The effect returns when launch succeeds or fails.
 # If borrowing a handle is unsupported, choose `Pipe` and transfer data
 # explicitly, or `Inherit` for the parent's streams. The Scala.js evaluator
 # cannot spawn children. For portable code, accept the result as input.
 external def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 
-# Block until the child exits. This is the basic wait on every backend
-# that can spawn. Scala.js has no child process support or substitute.
+# Wait for the child to exit and return its status. On C this suspends
+# the calling Prog while the event loop continues. Scala.js has no child
+# process support or substitute.
 external def wait(p: Process) -> Prog[IOError, Int]
 
 # Request termination. If signaling is unsupported and the protocol
