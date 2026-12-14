@@ -1,10 +1,10 @@
 package Bosatsu/IO/File
 
 from Bosatsu/IO/Path import (
-  Path, path_sep, path_file_name, path_parent, is_file_name, string_to_Path,
+  Path, path_sep, path_file_name, path_parent, is_file_name, string_to_Path, bytes_to_Path,
   path_to_Bytes, path_to_String, path_join, cmp_Path,
 )
-from Bosatsu/IO/Bytes import ends_with_Bytes, utf8_bytes_from_String, from_List_Int
+from Bosatsu/IO/Bytes import concat_all_Bytes, ends_with_Bytes, utf8_bytes_from_String, from_List_Int
 from Bosatsu/IO/Time import Instant
 from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
 from Bosatsu/IO/Handle import Handle, with_handle, flush, read_utf8, write_utf8, write_bytes
@@ -16,6 +16,7 @@ export (
   open_file, open_file_follow, open_at, create_file, create_file_at,
   with_file, with_file_follow, with_new_file,
   stat, stat_at, stat_handle, same_file, set_mode, seek, truncate, sync,
+  create_symlink, create_symlink_at, read_link, read_link_at,
   open_dir, open_dir_at, with_dir, list_dir, list_dir_at,
   create_dir, create_dir_at, ensure_dirs, ensure_dirs_no_follow,
   remove_file, remove_file_at, remove_dir, remove_dir_at, remove_tree, remove_tree_at,
@@ -70,6 +71,10 @@ external def native_open_file_follow(path: Path, mode: OpenMode) -> Prog[IOError
 external def native_open_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_stat(path: Path) -> Prog[IOError, Option[FileStat]]
 external def native_stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]
+external def native_create_symlink(target: Path, link: Path) -> Prog[IOError, Unit]
+external def native_create_symlink_at(dir: Handle, name: Path, target: Path) -> Prog[IOError, Unit]
+external def native_read_link(link: Path) -> Prog[IOError, Path]
+external def native_read_link_at(dir: Handle, name: Path) -> Prog[IOError, Path]
 
 # Read metadata from the open object. If unsupported (including regular
 # files on the JVM), use `stat(path)` for a snapshot of the current entry.
@@ -209,6 +214,28 @@ def stat(path: Path) -> Prog[IOError, Option[FileStat]]:
 # stable base. The lookup can observe a different parent.
 def stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]:
   checked(name, native_stat_at(dir, name))
+
+# Create a symlink exclusively. The target is stored byte for byte and may
+# be missing. A relative target is interpreted from the link's directory
+# when followed. Use a trusted parent path. An existing entry is AlreadyExists.
+def create_symlink(target: Path, link: Path) -> Prog[IOError, Unit]:
+  native_create_symlink(target, link) if file_target(link) else raise_error(invalid_name)
+
+# Create one link in an open directory. Only name must be a single ordinary
+# file name. The target can be absolute or contain parent components.
+def create_symlink_at(dir: Handle, name: Path, target: Path) -> Prog[IOError, Unit]:
+  checked(name, native_create_symlink_at(dir, name, target))
+
+# Read the stored target, including the bytes of a dangling link. A non-link
+# yields InvalidArgument. Use a trusted parent path. The result describes
+# the entry at the time of the read and confers no authority to follow it.
+def read_link(link: Path) -> Prog[IOError, Path]:
+  native_read_link(link) if file_target(link) else raise_error(invalid_name)
+
+# Read one link relative to an open directory. If the host cannot perform a
+# descriptor-relative lookup, both symlink operations with _at are Unsupported.
+def read_link_at(dir: Handle, name: Path) -> Prog[IOError, Path]:
+  checked(name, native_read_link_at(dir, name))
 
 # Open a directory without following a final symlink. If directory
 # handles are unsupported, use `list_dir(path)` to enumerate by name
@@ -639,9 +666,145 @@ def handle_test(h: Handle, path: Path, dst: Path) -> Prog[IOError, Test]:
     case _: raise_error(err)
   )
 
+def relative_symlink_test(before: Path, after: Path, name: Path, target: Path) -> Prog[IOError, Test]:
+  (
+    _ <- create_dir(before, Private).await()
+    parent <- recover((
+      dir <- open_dir(before).await()
+      pure(Some(dir))
+    ), err -> match err:
+      case Unsupported(_): pure(None)
+      case _: raise_error(err)
+    ).await()
+    match parent:
+      case None:
+        (
+          _ <- remove_dir(before).await()
+          pure(TestSuite("no directory handles", []))
+        )
+      case Some(dir):
+        (
+          test <- with_handle(pure(dir), opened -> (
+            _ <- rename(before, after, ReplaceExisting).await()
+            created <- recover((
+              _ <- create_symlink_at(opened, name, target).await()
+              pure(True)
+            ), err -> match err:
+              case Unsupported(_): pure(False)
+              case _: raise_error(err)
+            ).await()
+            if created:
+              (
+                stored <- read_link_at(opened, name).await()
+                observed <- read_link(path_join(after, name)).await()
+                duplicate <- expect_error(create_symlink_at(opened, name, target), e -> e matches AlreadyExists(_)).await()
+                _ <- remove_file_at(opened, name).await()
+                pure(TestSuite("directory-relative symlinks", [
+                  Assertion(cmp_Path(stored, target) matches EQ, "read the exact target through a renamed parent"),
+                  Assertion(cmp_Path(observed, target) matches EQ, "create in the open directory after its rename"),
+                  Assertion(duplicate, "relative creation is exclusive"),
+                ]))
+              )
+            else:
+              (
+                unsupported <- expect_error(read_link_at(opened, name), e -> e matches Unsupported(_)).await()
+                pure(Assertion(unsupported, "read_link_at reports unavailable descriptor support"))
+              )
+          )).await()
+          _ <- remove_dir(after).await()
+          pure(test)
+        )
+  )
+
+def symlink_test(path: Path, link: Path, moved: Path, name: Path, bad: Path) -> Prog[IOError, Test]:
+  dot_slash = utf8_bytes_from_String("./")
+  raw_bytes = concat_all_Bytes([*[dot_slash for _ in range(150)], from_List_Int([255, 47, 47])])
+  match (string_to_Path("./original"), bytes_to_Path(raw_bytes)):
+    case (Some(target), Some(raw_target)):
+      (
+        created <- recover((
+          _ <- create_symlink(target, link).await()
+          pure(True)
+        ), err -> match err:
+          case Unsupported(_): pure(False)
+          case _: raise_error(err)
+        ).await()
+        if created:
+          (
+            stored <- recover((
+              found <- read_link(link).await()
+              pure(Some(found))
+            ), err -> match err:
+              case Unsupported(_): pure(None)
+              case _: raise_error(err)
+            ).await()
+            info <- stat(link).await()
+            duplicate <- expect_error(create_symlink(raw_target, path), e -> e matches AlreadyExists(_)).await()
+            rejected <- expect_error(with_file(link, Read, _ -> pure(())), e ->
+              match e:
+                case Unsupported(_): False
+                case _: True
+            ).await()
+            expected <- read_text(path).await()
+            through <- with_file_follow(link, Read, h -> read_utf8(h, 128)).await()
+            _ <- remove_file(link).await()
+            still_there <- read_text(path).await()
+            read_errors <- (match stored:
+              case Some(_):
+                (
+                  nonlink <- expect_error(read_link(path), e -> e matches InvalidArgument(_)).await()
+                  missing <- expect_error(read_link(link), e -> e matches NotFound(_)).await()
+                  pure([Assertion(and(nonlink, missing), "read_link distinguishes a regular file from a missing entry")])
+                )
+              case None: pure([])
+            ).await()
+            _ <- create_symlink(raw_target, link).await()
+            dangling <- expect_error(create_symlink(target, link), e -> e matches AlreadyExists(_)).await()
+            _ <- rename(link, moved, ReplaceExisting).await()
+            read_targets <- (match stored:
+              case Some(found):
+                (
+                  raw <- read_link(moved).await()
+                  pure([
+                    Assertion(cmp_Path(found, target) matches EQ, "preserve relative target spelling"),
+                    Assertion(cmp_Path(raw, raw_target) matches EQ, "renaming a dangling symlink preserves a long non-UTF-8 target"),
+                  ])
+                )
+              case None: pure([])
+            ).await()
+            moved_info <- stat(moved).await()
+            _ <- remove_file(moved).await()
+            invalid <- with_file(path, Read, h -> (
+              create_bad <- expect_error(create_symlink_at(h, bad, target), e -> e matches InvalidArgument(_)).await()
+              read_bad <- expect_error(read_link_at(h, bad), e -> e matches InvalidArgument(_)).await()
+              pure(and(create_bad, read_bad))
+            )).await()
+            relative <- relative_symlink_test(link, moved, name, raw_target).await()
+            relative_read = match (expected, through, still_there):
+              case (Some(a), Some(b), Some(c)): and(cmp_String(a, b) matches EQ, cmp_String(a, c) matches EQ)
+              case _: False
+            pure(TestSuite("symlinks", [
+              Assertion(info matches Some(FileStat { kind: Symlink, ... }), "stat describes the link"),
+              Assertion(moved_info matches Some(FileStat { kind: Symlink, ... }), "rename moves the link"),
+              *read_errors,
+              *read_targets,
+              Assertion(and(duplicate, dangling), "creation never overwrites a file or a dangling link"),
+              Assertion(rejected, "open_file refuses the final symlink"),
+              Assertion(relative_read, "following resolves from the link parent and unlink preserves the target"),
+              Assertion(invalid, "relative symlink operations reject a multi-component name before using the handle"),
+              relative,
+            ]))
+          )
+        else: pure(TestSuite("no symlink operations", []))
+      )
+    case _: pure(Assertion(path_sep matches "\\", "POSIX accepts the raw symlink target as a Path"))
+
 def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) -> Prog[IOError, Test]:
   path = path_join(root, name)
   dst = path_join(root, moved)
+  link_test = match string_to_Path("link-moved"):
+    case Some(next): symlink_test(path, dst, path_join(root, next), name, bad)
+    case None: pure(Assertion(False, "valid moved link name"))
   (
     _ <- with_new_file(path, Private, h -> write_utf8(h, "original")).await()
     exclusive <- expect_error(create_file(path, Private), e -> e matches AlreadyExists(_)).await()
@@ -713,6 +876,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       case _: raise_error(err)
     ).await()
     tree <- tree_test(root, sub, name, bad).await()
+    links <- link_test.await()
     _ <- remove_file(path).await()
     _ <- remove_dir(root).await()
     pure(TestSuite("file IO", [
@@ -735,6 +899,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       replacement,
       relative,
       tree,
+      links,
     ]))
   )
 

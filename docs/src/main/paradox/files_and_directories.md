@@ -81,6 +81,16 @@ To open a file that is reached through a symlink, use `open_file_follow(path, mo
 
 No mode truncates on open. A failed write through `with_new_file` can leave a partial new file. Use `replace_file` when readers need to see a complete version.
 
+## Symbolic links
+
+`create_symlink(target, link)` stores the target's bytes and creates the link exclusively. An existing file, directory or link yields `AlreadyExists`. The target can be missing. A relative target is interpreted from the link's parent when followed. `read_link(link)` returns the stored target as a `Path`, including non-UTF-8 bytes on POSIX. Reading a regular file or directory yields `InvalidArgument`. Use `path_display` to show a target to a user.
+
+The path-based operations resolve the link's parent by name. Use a trusted parent path, or use `create_symlink_at(dir, name, target)` and `read_link_at(dir, name)` with an open directory and a single ordinary name. An open handle continues to identify its directory after a rename. The `_at` operations return `Unsupported` where the backend lacks descriptor-relative link operations.
+
+When the host binding can have truncated a target, the read returns `NameTooLong`. Node supports `read_link` on Linux. On other systems it returns `Unsupported` because libuv's path-limit query can follow the symlink.
+
+A target returned by `read_link` is a snapshot of the stored spelling. A later open by name performs a new lookup. Treat link targets from untrusted directories as input, including absolute targets and relative targets containing `..`.
+
 ## Working with an open object
 
 `with_handle(acquire, use)` acquires an owned handle on each execution. It lends that handle to the callback and closes it afterward. The callback must leave closing to the owner. Repeated close is harmless. A retained handle used after closure yields `BadFileDescriptor`.
@@ -142,7 +152,7 @@ No runtime reconstructs a path from a directory handle to emulate relative IO.
 |---|---|
 | C on POSIX | Exclusive rename needs OS support such as Linux `renameat2` or macOS `renameatx_np`. Filesystems can impose additional restrictions. |
 | Python on POSIX | Relative operations require the corresponding descriptor support in Python. Atomic `NoReplace` is unavailable. |
-| JVM | Directory handles, relative IO, `replace_file_at` and tree removal require `SecureDirectoryStream`. Even then, `create_dir_at` and creating missing components with `ensure_dirs_no_follow` are unavailable. Regular files lack `stat_handle`, `same_file` and `set_mode`. Directory sync, extending with `truncate`, and `NoReplace` are unavailable. |
+| JVM | Path-based symlink operations use native bytes on Linux and macOS. Directory handles, relative IO, `replace_file_at` and tree removal require `SecureDirectoryStream`. Even then, `create_dir_at`, `create_symlink_at`, `read_link_at` and creating missing components with `ensure_dirs_no_follow` are unavailable. Regular files lack `stat_handle`, `same_file` and `set_mode`. Directory sync, extending with `truncate`, and `NoReplace` are unavailable. |
 | Node on POSIX | The evaluator can operate on directory descriptors but lacks child lookup through them. This rules out the `_at` operations, `ensure_dirs_no_follow` and `remove_tree`. No atomic `NoReplace`. Offsets must fit a safe JavaScript integer. |
 
-On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. JVM providers without either implementation can return `Unsupported` for typed removal, including temporary cleanup. Windows backends may also lack private creation, no-follow opens or POSIX mode support.
+On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. JVM providers without either implementation can return `Unsupported` for typed removal, including temporary cleanup. The new symlink operations return `Unsupported` on Windows. Windows backends may also lack private creation, no-follow opens or POSIX mode support.

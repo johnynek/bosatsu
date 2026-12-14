@@ -1570,6 +1570,34 @@ def stat_path(path):
 def native_stat_at(parent, name):
     return _file_effect("stat_at", lambda: _entry_stat(parent, name))
 
+def _create_symlink(parent, name, target):
+    if os.name != "posix" or (parent is not None and os.symlink not in os.supports_dir_fd):
+        raise NotImplementedError
+    os.symlink(_native_path(target), _native_path(name), dir_fd=_parent_fd(parent))
+
+def native_create_symlink(target, link):
+    return _file_effect("create_symlink", lambda: _create_symlink(None, link, target))
+
+def native_create_symlink_at(parent, name, target):
+    return _file_effect("create_symlink_at", lambda: _create_symlink(parent, name, target))
+
+def _read_link(parent, name):
+    if os.name != "posix" or (parent is not None and os.readlink not in os.supports_dir_fd):
+        raise NotImplementedError
+    target = os.readlink(_native_path(name), dir_fd=_parent_fd(parent))
+    # CPython returns up to MAXPATHLEN bytes without signaling truncation.
+    # MAXPATHLEN is 4096 on Linux and at least 1024 on other POSIX hosts.
+    limit = 4096 if sys.platform == "linux" else 1024
+    if len(target) >= limit:
+        raise OSError(_errno.ENAMETOOLONG, "symlink target may be truncated")
+    return _BosatsuBytes(target)
+
+def native_read_link(link):
+    return _file_effect("read_link", lambda: _read_link(None, link))
+
+def native_read_link_at(parent, name):
+    return _file_effect("read_link_at", lambda: _read_link(parent, name))
+
 def stat_handle(h):
     return _file_effect("stat_handle", lambda: _file_stat(os.fstat(_fd(h))))
 

@@ -2446,6 +2446,81 @@ static BValue bsts_core_stat_at_effect(BValue pair)
   return stat_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1));
 }
 
+static BValue create_symlink_entry(int fd, BValue name, BValue target, const char *op)
+{
+  if (fd == -1) return file_error(errno, op);
+  char *link_path = bsts_path_to_cstr(name);
+  if (!link_path) return file_error(errno, op);
+  char *target_path = bsts_path_to_cstr(target);
+  int rc = target_path ? symlinkat(target_path, fd, link_path) : -1;
+  int err = errno;
+  free(target_path);
+  free(link_path);
+  return rc < 0 ? file_error(err, op) : file_ok(bsts_unit_value());
+}
+
+static BValue bsts_core_create_symlink_effect(BValue pair)
+{
+  return create_symlink_entry(AT_FDCWD, get_struct_index(pair, 1),
+      get_struct_index(pair, 0), "create_symlink");
+}
+
+static BValue bsts_core_create_symlink_at_effect(BValue args)
+{
+  return create_symlink_entry(dir_fd(get_struct_index(args, 0)),
+      get_struct_index(args, 1), get_struct_index(args, 2), "create_symlink_at");
+}
+
+static BValue read_link_entry(int fd, BValue name, const char *op)
+{
+  if (fd == -1) return file_error(errno, op);
+  char *path = bsts_path_to_cstr(name);
+  if (!path) return file_error(errno, op);
+  size_t capacity = 256;
+  BValue result;
+  for (;;)
+  {
+    char *buffer = malloc(capacity + 1);
+    if (!buffer)
+    {
+      result = file_error(ENOMEM, op);
+      break;
+    }
+    ssize_t len = readlinkat(fd, path, buffer, capacity);
+    if (len < 0)
+      result = file_error(errno, op);
+    else if ((size_t)len < capacity)
+    {
+      buffer[len] = '\0';
+      result = file_ok(bsts_path_from_cstr(buffer));
+    }
+    else if (capacity > INT_MAX / 2)
+      result = file_error(ENAMETOOLONG, op);
+    else
+    {
+      // A full buffer might be truncated. Use only the bytes from the
+      // final successful read and never consult a separate stat result.
+      free(buffer);
+      capacity *= 2;
+      continue;
+    }
+    free(buffer);
+    break;
+  }
+  free(path);
+  return result;
+}
+
+static BValue bsts_core_read_link_effect(BValue path)
+{
+  return read_link_entry(AT_FDCWD, path, "read_link");
+}
+
+static BValue bsts_core_read_link_at_effect(BValue pair)
+{
+  return read_link_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1), "read_link_at");
+}
+
 static int handle_stat(BValue value, struct stat *st)
 {
   BSTS_Core_Handle *h = bsts_core_unbox_handle(value);
@@ -3847,6 +3922,26 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(BValue a)
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
 {
   return bsts_prog_effect2(a, b, bsts_core_stat_at_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b)
+{
+  return bsts_prog_effect2(a, b, bsts_core_create_symlink_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink__at(BValue a, BValue b, BValue c)
+{
+  return bsts_prog_effect3(a, b, c, bsts_core_create_symlink_at_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link(BValue a)
+{
+  return bsts_prog_effect1(a, bsts_core_read_link_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link__at(BValue a, BValue b)
+{
+  return bsts_prog_effect2(a, b, bsts_core_read_link_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(BValue a)

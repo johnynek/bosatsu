@@ -63,6 +63,7 @@ import ProgExt
 import Bosatsu.IO.File as FileIO
 
 import os
+import sys
 import tempfile
 from unittest.mock import patch
 
@@ -79,6 +80,15 @@ if os.name == "posix":
         ok, err = ProgExt._run_prog_value(ProgExt.get_env("BOSATSU_TEST"))
         assert not ok and err[0] == ProgExt._IOERR_INVALID_UTF8
     assert ProgExt._safe_text("\udcff🙂") == "\ufffd🙂"
+    limit = 4096 if sys.platform == "linux" else 1024
+    link_name = ProgExt._BosatsuBytes(b"link")
+    read_link = ProgExt._run_prog_value
+    with patch.object(os, "readlink", return_value=b"x" * (limit - 1)):
+        ok, target = read_link(ProgExt.native_read_link(link_name))
+        assert ok and ProgExt._bytes_view_slice(target) == b"x" * (limit - 1)
+    with patch.object(os, "readlink", return_value=b"x" * limit):
+        ok, err = read_link(ProgExt.native_read_link(link_name))
+        assert not ok and err[0] == ProgExt._IOERR_NAME_TOO_LONG
     # Use a relative path so an OS alias for the temp directory cannot
     # cause the strict walk to fail before it reaches our symlink.
     with tempfile.TemporaryDirectory(dir=".") as parent:
