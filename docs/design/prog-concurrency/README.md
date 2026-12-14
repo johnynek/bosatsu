@@ -36,6 +36,7 @@ zero, breadth-first exploration and TLC's default deadlock check. The
 | [ProgCleanup](ProgCleanup.tla) | 4,808 | Nested directory and staged file, up to two cancellation requests, all 128 failure assignments for seven operations. |
 | [ProgHandle](ProgHandle.tla) | 120 | One reader, two close callers, one delayed readiness event and one reuse of the descriptor number. |
 | [ProgLoop](ProgLoop.tla) | 923 | One job on each of two workers, an optional continually yielding fiber, a FIFO ready queue, coalesced or failed notifications and a drain budget of one. |
+| [ProgRoot](ProgRoot.tla) | 186 | One root with an inline effect, two sequential worker requests and a timer. Each submission may fail, and notifications can be delayed or lost. |
 
 The counts are for separate graphs. TLC found no invariant violation,
 deadlock or fair nonterminating behavior at these bounds. There is no
@@ -99,14 +100,15 @@ TLC distinguish completion from a state with no enabled action.
 a rescue such as an optional cancellation from outside. This catches
 stalls that a deadlock check alone can miss.
 
-The five finite-work models use weak fairness of `Advance`. Once
-continuously enabled, that action must eventually take a step. Each
+The pair, scope, join, cleanup and handle models use weak fairness of
+`Advance`. Once continuously enabled, that action must eventually take a
+step. Each
 non-stuttering step consumes bounded work or moves a phase forward.
 For example, each turn through the cleanup stack consumes a release or
 settles the single rename attempt. No fairness assumption forces a
 caller to request cancellation or an operation to succeed.
 
-The loop model admits infinitely many turns by a busy fiber. It requires
+`ProgLoop` admits infinitely many turns by a busy fiber. It requires
 weak fairness separately for running the FIFO head, draining completions
 and each worker's post and notification. Otherwise a scheduler could
 take steps forever and still leave a finalizer parked.
@@ -207,6 +209,17 @@ each failed notification, even if the mailbox drained before the worker
 tried to signal. The adapter must pass these faults to the typed runner
 boundary.
 
+
+`ProgRoot` follows the single-root C runner. It checks that the starter
+returns before a continuation runs and that success or error resumes the
+matching frame exactly once. An IO worker can publish a result before
+notifying the loop. The watchdog can deliver that result and the root can
+submit its next request before the previous notification arrives. The
+notification only prompts a check of the current request's published
+result. The model also checks that a failed submission does not enqueue
+work and that shutdown waits for the worker's last send. Liveness assumes
+a returning native operation and eventual scheduler and watchdog turns.
+
 | Logical requirement | C implementation obligation and test |
 | --- | --- |
 | Fair dispatch | Use a bounded FIFO turn on the [libuv loop](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/design.rst). Keep idle processing active while ready work remains. Saturate the ready queue and check a timer and worker completion still run. |
@@ -223,8 +236,8 @@ A program that polls shared state forever can also evade the join graph.
 
 ## Counterexamples
 
-The [runner](check.py) makes sixteen one-site changes to temporary TLA+
-copies. It requires a trace and the expected failed check for each change.
+The [runner](check.py) checks 20 mutations in temporary copies. It
+requires a trace and the expected failed check for each change.
 With `--bosatsu` it also changes just the Bosatsu settlement code to
 signal the left child twice and requires a failing replay assertion.
 
@@ -246,3 +259,7 @@ signal the left child twice and requires a failing replay assertion.
 | Leave idle processing stopped | An empty ready queue receives work that cannot run. |
 | Check signal failures only with queued results | A late failure goes unreported at shutdown. |
 | Lose the last worker notification without a timer | Posted results can remain stuck while the loop sleeps. |
+| Run the root before the starter returns | A continuation re-enters its own suspension call. |
+| Accept a stale callback for the root | A callback resumes the wrong frame. |
+| Use a wakeup as proof the next request completed | A delayed send resumes a request with no published result. |
+| Drop the root IO watchdog | A lost notification leaves the root waiting even though the worker has finished. |

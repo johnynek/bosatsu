@@ -73,6 +73,7 @@ else ifeq ($(OS),Linux)
 LIBUV_LIBS += -luv
 endif
 endif
+GC_CFLAGS += -DGC_THREADS
 endif
 
 ALL_CPPFLAGS := $(CPPFLAGS) $(RUNTIME_DEBUG_CPPFLAGS) $(GC_CFLAGS) $(LIBUV_CFLAGS)
@@ -106,10 +107,10 @@ bench: bench_exe
 bosatsu_ext_Bosatsu_l_Predef.o: bosatsu_ext_Bosatsu_l_Predef.c bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Predef.c
 
-bosatsu_ext_Bosatsu_l_Prog.o: bosatsu_ext_Bosatsu_l_Prog.c bosatsu_runtime.o
+bosatsu_ext_Bosatsu_l_Prog.o: bosatsu_ext_Bosatsu_l_Prog.c bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Prog.c
 
-bosatsu_ext_Bosatsu_l_IO_l_Core.o: bosatsu_ext_Bosatsu_l_IO_l_Core.c bosatsu_runtime.o
+bosatsu_ext_Bosatsu_l_IO_l_Core.o: bosatsu_ext_Bosatsu_l_IO_l_Core.c bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_IO_l_Core.c
 
 bosatsu_ext_Bosatsu_l_IO_l_Bytes.o: bosatsu_ext_Bosatsu_l_IO_l_Bytes.c bosatsu_runtime.o

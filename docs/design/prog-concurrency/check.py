@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 OBSERVATIONS = {"ProgPair": 147, "ProgScope": 40}
-MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop")
+MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop", "ProgRoot")
 
 # These edits only apply to disposable copies. A parsing failure or an
 # arbitrary nonzero status must never pass a counterexample check.
@@ -72,6 +72,19 @@ MUTATIONS = (
      "Deadlock reached"),
     ("ProgLoop", "remove the fallback for failed notifications",
      r"bell \/ more \/ fault # reported", r"bell \/ more",
+     "Deadlock reached"),
+    ("ProgRoot", "resume inside the suspension starter",
+     r'phase = "ready" /\ frame # 0 /\ ~insideStart', r'phase = "ready" /\ frame # 0',
+     "Invariant Continuation is violated"),
+    ("ProgRoot", "let a stale native callback complete a newer wait",
+     r'phase = "waiting" /\ frame = n', r'phase = "waiting"',
+     "Invariant Continuation is violated"),
+    ("ProgRoot", "treat a late wakeup as the new job's result",
+     r'IF watchdog /\ published # 0', r'IF watchdog /\ (published # 0 \/ bell)',
+     "Invariant Continuation is violated"),
+    ("ProgRoot", "remove the root IO watchdog",
+     r'IF fromPoll THEN bell ELSE watchdog /\ published # 0',
+     r'IF fromPoll THEN bell ELSE FALSE',
      "Deadlock reached"),
 )
 

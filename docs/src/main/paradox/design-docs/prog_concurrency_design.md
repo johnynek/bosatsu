@@ -33,20 +33,21 @@ criterion. Today's runtimes still have paths that violate it.
 ## What exists today
 
 `Bosatsu/Prog` already provides a stack-based interpreter, typed errors,
-`recover`, `recursive` and atomic `Var` operations. The C runtime already runs
-`Main` and `ProgTest` on libuv. Timers and process waits can suspend. There
-is still one current program, continuation stack and resume slot per run.
-A completion callback can re-enter the interpreter directly.
+`recover`, `recursive` and atomic `Var` operations. The C runtime runs
+`Main` and `ProgTest` on libuv. The root fiber keeps its continuation
+stack across suspension. Completions schedule a bounded turn, and
+blocking IO runs on a worker. Process launch also runs there because
+[libuv's Unix launch can wait for exec](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/process.c#L839-L892).
+Process exit is observed with `waitpid(WNOHANG)` and cached.
 
-The current C stream helpers call `uv_fs_read` and `uv_fs_write` with null
-callbacks, which [run synchronously](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/fs.rst).
-A process has one pending wait slot. The Scala and Python interpreters
-execute a single program synchronously. Adding a second continuation to any
-of these runners alone would leave programs vulnerable to starvation.
+A process still has one pending wait slot. Blocking reads and writes
+can occupy the single IO worker, so pipe and terminal readiness must be
+in place before running multiple fibers. The Scala and Python
+interpreters still execute a single program synchronously.
 
 For example, start a child that echoes stdin to stdout. One fiber reads its
-output. Another writes its input. If the first read blocks the only loop
-thread, the second fiber never runs. This must work even with a single CPU
+output. Another writes its input. If the first read ties up the only IO worker, the second fiber
+cannot write. This must work even with a single CPU
 worker.
 
 ## Programming model
@@ -969,7 +970,7 @@ worker submission errors, into the declared operation or runner failure.
 ## What the TLA+ models check
 
 The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
-cover six parts of this design separately. TLC explored all reachable
+check seven bounded protocols. TLC explored all reachable
 states at the stated bounds with deadlock detection enabled. A terminal
 state may stutter. A nonterminal state must have a way forward, and a
 fair execution must eventually discharge its obligations.
@@ -982,6 +983,7 @@ fair execution must eventually discharge its obligations.
 | `ProgCleanup` | 4,808 | Two cancellation requests can interrupt nested acquisition and cleanup. Enter each owed release once, in order, even on failure. Successful rename disarms unlink. |
 | `ProgHandle` | 120 | Two aliases can close a stream with a pending read. Close happens once. Old notifications cannot satisfy a new read after descriptor reuse. |
 | `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
+| `ProgRoot` | 186 | A single root resumes its own continuation once, after the starter returns. Delayed or lost worker notifications cannot strand it or deliver a result to a newer wait. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
 `Bosatsu/Prog`. It then runs their definitions with scripted primitives
@@ -1030,43 +1032,55 @@ and must never mistake a long wait for proof of deadlock.
 
 ## Rollout and acceptance tests
 
-Keep existing APIs until the explicit process migration in step 5.
-Update its callers, tests and process guide together. Give incompatible
-C entry points new names so stale runtimes fail at link time. Run the C
-tests on Linux and macOS with the pinned dependencies. Exercise both
-vendored and system builds with thread support. Reuse the JVM, Node and
-Python program tests for semantic parity. A platform can report a missing
-capability only where the API provides a typed way to do so.
+Land these PRs in order. Keep existing APIs until the process migration
+in PR 6. Update its callers, tests and process guide together. Give
+incompatible C entry points new names so stale runtimes fail at link time.
+Run the C tests on Linux and macOS with the pinned dependencies. Exercise
+both vendored and system builds with thread support. Reuse the JVM, Node
+and Python program tests for semantic parity. A platform can report a
+missing capability only where the API provides a typed way to do so.
 
-1. **Internal scheduler.** Split run and fiber state. Keep the public API
-   unchanged. With a deterministic ready queue and a controllable clock,
-   check that a continually ready fiber cannot starve a timer between
-   interpreter steps and a synchronous completion cannot recurse into the
-   runner. Stress deep stacks and large batches of canceled waiters.
-   Inject submission failures, late callbacks and duplicate notifications.
-2. **IO progress.** Make the echo example work whichever fiber runs first.
-   Test simultaneous process waits with independent deadlines, blocked
-   reads, mixed text and byte access, and a close racing descriptor reuse.
-   Check that callbacks cannot act on the replacement descriptor and a
-   borrowed process handle cannot close until the borrow ends.
+1. **Resumable C runner and off-loop IO.** Give the root fiber its own
+   current program, continuation stack and suspension. Resume it on a
+   bounded libuv scheduler turn after a completion, including an inline
+   completion. Move blocking file, directory, handle and process launch
+   operations to a checked IO worker. With only the root fiber, one worker and one
+   outstanding request suffice. Existing native IO functions may marshal
+   their arguments and results on that GC-registered worker while the root
+   is suspended. Keep sleep, process waits and capture readiness on
+   libuv. Launch with POSIX spawn and observe exit with nonblocking
+   `waitpid`, so even the exec handshake happens off the scheduler.
+   Check deep unwinding, timer progress during pure turns and blocked IO,
+   worker startup failure, and exactly one continuation per request.
+2. **Stream readiness and process waits.** Move pipe and terminal IO to
+   cancellable readiness waits before admitting multiple fibers. Keep
+   potentially blocking file operations on the IO worker. Split IO
+   marshalling from native jobs where shared ownership requires it. Add
+   run-owned handle state, alias serialization and multiple process
+   waiters. Test an echo child with either fiber scheduled first,
+   independent deadlines, mixed byte and text access, cancellation of
+   blocked IO, descriptor reuse after close, and process handle borrowing.
 3. **Internal compute and yielding.** Implement `compute` and `cede`.
-   Saturate a one-worker CPU pool while filesystem and timer
-   requests complete. Force GC during submission, execution, cancellation
-   and delivery. Fail thread creation partway through each pool. Test
-   lost and coalesced wakeups, deep thunks on small stacks and shutdown
-   with jobs pending.
-4. **Internal fibers.** Implement `start`, `wait_fiber`, `join_either`
-   and `request_cancel`. Include the reservation and activation protocol
-   of `scoped`. Fail each reservation and the commit step. Assert zero
-   child executions, no live registrations and normal outer cleanup.
-   Test simultaneous and repeated joins, a wait
-   cycle through a `Var` and an escaped reference to a completed child.
-   For `join_either`, test both publication orders, identical targets,
-   completion before registration and delayed waiter processing in reverse
-   order. Cancel a pending wait, then test a fresh registration with late
-   notifications from the old wait. Check for stale registrations and
-   duplicate resumptions.
-5. **Resource safety.** Implement `scoped`, protected ownership transfer
+   Saturate a one-worker CPU pool while filesystem and timer requests
+   complete. Force GC during submission, execution, cancellation and
+   delivery. Fail thread creation partway through each pool. Test lost
+   and coalesced wakeups, deep thunks on small stacks and shutdown with
+   jobs pending.
+4. **Internal fibers.** Expand the ready slot into the bounded FIFO
+   queue. Implement `start`, `wait_fiber`, `join_either` and
+   `request_cancel`, including the reservation and activation protocol of
+   `scoped`. Fail each reservation and the commit step. Assert zero child
+   executions, no live registrations and normal outer cleanup. Test
+   simultaneous and repeated joins, a wait cycle through a `Var` and an
+   escaped reference to a completed child. Test both publication orders,
+   identical targets, completion before registration and delayed waiter
+   processing in reverse order. Cancel a wait and then test a fresh
+   registration with late notifications from the old wait.
+5. **Secondary backend prerequisites.** Bring the JVM, Node and Python
+   runners up to the same private effect, cancellation and ownership
+   contract. Keep the browser unsupported cases typed. Exercise the same
+   join and publication scenarios on each scheduler.
+6. **Resource safety.** Implement `scoped`, protected ownership transfer
    and cancellation internally. Define `bracket`, `with_fiber` and the
    pair operations once in Bosatsu. Migrate `with_handle`, `with_file`,
    `with_new_file`, `with_dir`, `with_temp_file`, `replace_file`,
@@ -1078,7 +1092,7 @@ capability only where the API provides a typed way to do so.
    nonreading child. Check capture timeout plus failed cleanup. Assert
    child reaping and zero leaked handles at run exit, including when a
    raw open loses a race.
-6. **Public concurrency.** Only after step 5, expose `bracket`, `compute`,
+7. **Public concurrency.** Only after PR 6, expose `bracket`, `compute`,
    `cede`, `both_outcomes`, `with_fiber`, `join`, `cancel`, `both` and `race`.
    Reject `cancel` on the caller's own fiber with `CyclicJoin` and verify
    no request took effect. Reject imports of `start`, `Owned`, `join_either`,

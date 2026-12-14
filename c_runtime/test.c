@@ -15,9 +15,11 @@
 #include <string.h>
 #include <errno.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <uv.h>
 #if !defined(_WIN32)
 #include <signal.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -318,7 +320,7 @@ static void prog_runner_async_timer_cb(uv_timer_t *timer) {
   }
 
   if (request->double_complete) {
-    bsts_Bosatsu_Prog_suspended_success(suspended, request->result);
+    bsts_Bosatsu_Prog_suspended_success(suspended, bsts_integer_from_int(2));
   }
 }
 
@@ -2433,20 +2435,6 @@ static void call_alloc_closure_zero() {
 }
 #endif
 
-static void call_prog_async_double_complete() {
-  BValue double_complete = alloc_boxed_pure_fn1(prog_runner_async_double_complete_test_fn);
-  (void)bsts_Bosatsu_Prog_run_test(double_complete);
-}
-
-static void call_prog_async_never_complete() {
-  BValue never_complete = alloc_boxed_pure_fn1(prog_runner_async_never_complete_test_fn);
-  (void)bsts_Bosatsu_Prog_run_test(never_complete);
-}
-
-static void call_prog_async_unref() {
-  BValue unref = alloc_boxed_pure_fn1(prog_runner_async_unref_test_fn);
-  (void)bsts_Bosatsu_Prog_run_test(unref);
-}
 #endif
 
 void assert_option_float_bits(BValue opt, uint64_t expected, const char* message) {
@@ -4373,7 +4361,134 @@ void test_io_core_libuv_effects() {
   io_core_test_rmdir(io_core_dir_root_path);
 }
 
+static uv_timer_t prog_runner_turn_timer;
+static _Bool prog_runner_timer_fired;
+static _Bool prog_runner_inline_continued;
+
+static void prog_runner_turn_timer_cb(uv_timer_t *timer) {
+  prog_runner_timer_fired = 1;
+  uv_close((uv_handle_t *)timer, NULL);
+}
+
+static int prog_runner_inline_start(BSTS_Prog_Suspended *suspended) {
+  uv_loop_t *loop = bsts_Bosatsu_Prog_suspended_loop(suspended);
+  assert(uv_timer_init(loop, &prog_runner_turn_timer) == 0, "initialize turn timer");
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+  assert(!prog_runner_inline_continued, "inline completion must return before running its continuation");
+  return 0;
+}
+
+static BValue prog_runner_inline_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, prog_runner_inline_start);
+}
+
+static BValue prog_runner_inline_recover(BValue arg) {
+  (void)arg;
+  assert(prog_runner_timer_fired, "a timer should run while unwinding a deep stack");
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(7));
+}
+
+static BValue prog_runner_inline_after_start(BValue arg) {
+  prog_runner_inline_continued = 1;
+  assert(uv_timer_start(&prog_runner_turn_timer, prog_runner_turn_timer_cb, 0, 0) == 0,
+      "schedule turn timer from the continuation");
+  BValue prog = ___bsts_g_Bosatsu_l_Prog_l_raise__error(arg);
+  BValue skipped = alloc_boxed_pure_fn1(prog_runner_fm_success_fn);
+  for (int i = 0; i < 4096; i++) {
+    prog = alloc_enum2(2, prog, skipped);
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_recover(prog, alloc_boxed_pure_fn1(prog_runner_inline_recover));
+}
+
+static BValue prog_runner_inline_test_fn(BValue arg) {
+  BValue effect = alloc_enum2(5, arg, alloc_boxed_pure_fn1(prog_runner_inline_effect));
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(effect, alloc_boxed_pure_fn1(prog_runner_inline_after_start));
+}
+
+#if !defined(_WIN32)
+static int prog_runner_worker_pipe[2];
+static uv_timer_t prog_runner_worker_timer;
+static atomic_bool prog_runner_worker_waiting;
+
+static void prog_runner_worker_timer_cb(uv_timer_t *timer) {
+  if (atomic_load(&prog_runner_worker_waiting)) {
+    GC_gcollect();
+    assert(write(prog_runner_worker_pipe[1], "w", 1) == 1, "unblock IO worker from the loop");
+    uv_close((uv_handle_t *)timer, NULL);
+  }
+}
+
+static BValue prog_runner_worker_work(BValue arg) {
+  atomic_store(&prog_runner_worker_waiting, 1);
+  char byte;
+  assert(read(prog_runner_worker_pipe[0], &byte, 1) == 1 && byte == 'w',
+      "IO worker should receive the timer's byte");
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static BValue prog_runner_worker_error(int status) {
+  return bsts_integer_from_int(status);
+}
+
+static void prog_runner_worker_complete(BSTS_Prog_Suspended *suspended, BValue result) {
+  assert(get_variant(result) == 0, "worker submission and delivery should succeed");
+  bsts_Bosatsu_Prog_suspended_success(suspended, get_enum_index(result, 0));
+}
+
+static int prog_runner_worker_start(BSTS_Prog_Suspended *suspended) {
+  uv_loop_t *loop = bsts_Bosatsu_Prog_suspended_loop(suspended);
+  assert(uv_timer_init(loop, &prog_runner_worker_timer) == 0, "initialize IO worker timer");
+  assert(uv_timer_start(&prog_runner_worker_timer, prog_runner_worker_timer_cb, 0, 1) == 0,
+      "start IO worker timer");
+  return bsts_Bosatsu_Prog_suspended_submit_io(
+      suspended, prog_runner_worker_work, prog_runner_worker_error, prog_runner_worker_complete);
+}
+
+static BValue prog_runner_worker_effect(BValue arg) {
+  (void)arg;
+  return bsts_Bosatsu_Prog_suspend(
+      bsts_string_from_utf8_bytes_copy(13, "worker result"), prog_runner_worker_start);
+}
+
+static BValue prog_runner_worker_test_fn(BValue arg) {
+  return alloc_enum2(5, arg, alloc_boxed_pure_fn1(prog_runner_worker_effect));
+}
+
+static struct rlimit prog_runner_original_nofile;
+
+static BValue prog_runner_worker_no_files_effect(BValue arg) {
+  (void)arg;
+  assert(getrlimit(RLIMIT_NOFILE, &prog_runner_original_nofile) == 0, "read descriptor limit");
+  struct rlimit limit = prog_runner_original_nofile;
+  limit.rlim_cur = 0;
+  assert(setrlimit(RLIMIT_NOFILE, &limit) == 0, "inject socketpair descriptor exhaustion");
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name();
+}
+
+static BValue prog_runner_worker_no_files_test_fn(BValue arg) {
+  return alloc_enum2(5, arg, alloc_boxed_pure_fn1(prog_runner_worker_no_files_effect));
+}
+#endif
+
 void test_prog_runner_loop() {
+  assert_prog_success_int(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_inline_test_fn)),
+      "7", "Inline completion should resume on the loop and bound subsequent turns");
+
+#if !defined(_WIN32)
+  assert(pipe(prog_runner_worker_pipe) == 0, "create blocked worker test pipe");
+  BSTS_Prog_Test_Result worker =
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_worker_test_fn));
+  assert_string_equals(assert_prog_success(worker, "worker should resume after timer"),
+      "worker result", "worker should keep the suspended request alive across collection");
+  close(prog_runner_worker_pipe[0]);
+  close(prog_runner_worker_pipe[1]);
+  BSTS_Prog_Test_Result no_files =
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_worker_no_files_test_fn));
+  assert(setrlimit(RLIMIT_NOFILE, &prog_runner_original_nofile) == 0, "restore descriptor limit");
+  assert_prog_error_variant(no_files, 6, "IO worker startup should report descriptor exhaustion");
+#endif
+
   BValue pure_test = alloc_boxed_pure_fn1(prog_runner_pure_test_fn);
   assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(pure_test),
@@ -4467,17 +4582,18 @@ void test_prog_runner_loop() {
       5,
       "Suspended Effect start failure reports the original Prog, not the private Suspend tag");
 
-#if !defined(_WIN32)
-  assert_child_aborts(
-      call_prog_async_double_complete,
-      "Suspended Prog completion helper should reject a second completion");
-  assert_child_aborts(
-      call_prog_async_never_complete,
-      "Prog runner should reject a suspended effect that never completes");
-  assert_child_aborts(
-      call_prog_async_unref,
-      "Prog runner should reject unreferenced unfinished suspended work");
-#endif
+  assert_prog_success_int(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_async_double_complete_test_fn)),
+      "1",
+      "A duplicate completion should preserve the first result");
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_async_never_complete_test_fn)),
+      5,
+      "An abandoned suspension should report a runner failure");
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_async_unref_test_fn)),
+      5,
+      "An unreferenced suspension should report a runner failure");
 
 #if !defined(_WIN32)
   struct sigaction saved_pipe, saved_size, current;
