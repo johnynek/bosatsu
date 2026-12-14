@@ -4518,8 +4518,14 @@ static int prog_runner_worker_start(BSTS_Prog_Suspended *suspended) {
   assert(uv_timer_init(loop, &prog_runner_worker_timer) == 0, "initialize IO worker timer");
   assert(uv_timer_start(&prog_runner_worker_timer, prog_runner_worker_timer_cb, 0, 1) == 0,
       "start IO worker timer");
-  return bsts_Bosatsu_Prog_suspended_submit_io(
+  int status = bsts_Bosatsu_Prog_suspended_submit_io(
       suspended, prog_runner_worker_work, prog_runner_worker_error, prog_runner_worker_complete);
+  if (status == 0) {
+    assert(bsts_Bosatsu_Prog_suspended_submit_io(
+        suspended, prog_runner_worker_work, prog_runner_worker_error, prog_runner_worker_complete) == UV_EBUSY,
+        "an overlapping IO submission must not replace the accepted request");
+  }
+  return status;
 }
 
 static BValue prog_runner_worker_effect(BValue arg) {

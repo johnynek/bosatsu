@@ -538,6 +538,10 @@ int bsts_Bosatsu_Prog_suspended_submit_io(
   return UV_ENOSYS;
 #else
   BSTS_Prog_Runtime *runtime = suspended->runtime;
+  if (suspended->fiber->waiting != suspended)
+  {
+    return UV_ECANCELED;
+  }
   BSTS_Prog_IO *io = &runtime->io;
   if (!io->initialized)
   {
@@ -547,6 +551,13 @@ int bsts_Bosatsu_Prog_suspended_submit_io(
   if (io->init_status < 0)
   {
     return io->init_status;
+  }
+
+  // The worker receives one command byte for each published request.
+  // Replacing an occupied slot could hand it the wrong request.
+  if (atomic_load(&io->request) != NULL)
+  {
+    return UV_EBUSY;
   }
 
   int failure = atomic_load(&io->failure);

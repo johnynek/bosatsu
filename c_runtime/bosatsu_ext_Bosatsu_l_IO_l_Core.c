@@ -3097,7 +3097,7 @@ static int bsts_core_launch(BSTS_Core_Spawn_Request *request)
 static BValue bsts_core_spawn_work(BValue arg)
 {
   BSTS_Core_Spawn_Request *request = BSTS_PTR(BSTS_Core_Spawn_Request, arg);
-  BValue error;
+  BValue error = (BValue)0;
   int status = bsts_core_prepare_command(request, get_struct_index(request->args, 0));
   if (status < 0)
   {
@@ -3118,7 +3118,8 @@ static BValue bsts_core_spawn_work(BValue arg)
   if (status < 0)
   {
     bsts_core_spawn_close_parent_pipe_ends(request);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(error);
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        error ? error : bsts_ioerror_from_uv(status, "spawning process"));
   }
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_core_process_spawn_result(request));
 }
@@ -4056,7 +4057,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_open_file_follow_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_open_file_follow_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c)
