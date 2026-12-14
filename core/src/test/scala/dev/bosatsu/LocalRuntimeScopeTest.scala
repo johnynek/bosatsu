@@ -1113,7 +1113,9 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       SortedMap.empty,
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
-      SortedSet.empty[Unit](using Ordering.Unit)
+      SortedSet.empty[Unit](using Ordering.Unit),
+      None,
+      Algo.hashBytes[Algo.Sha256](Array.emptyByteArray)
     )
 
     Par.withEC {
@@ -1129,7 +1131,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     }
   }
 
-  test("mixed matched-source selections require the declared source origin") {
+  test("mixed core source replacements require the listed source origin, matched or not") {
     val packageName = PackageName.parts("Bosatsu/Prog")
     val source = "package Bosatsu/Prog\nexport run_main\nrun_main = 1\n"
     val sourceBytes = source.getBytes(java.nio.charset.StandardCharsets.UTF_8)
@@ -1181,6 +1183,33 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     ))
     rejects(load(manifest, (files :+
       ("program.pkg" -> bundleWithOrigin(Some(wrongHash))))*), "source origin mismatch", packageName.asString)
+
+    // Without a matched_sources entry, a loose member that core_sources lists
+    // is still a replacement: its recorded origin alone must match.
+    val unmatched = base.render
+    val replaced = checked(load(unmatched, (files :+
+      ("program.pkg" -> bundleWithOrigin(Some(sourceHash))))*))
+    assertEquals(replaced.mixed.get.sourceOrigins.keySet, SortedSet(packageName))
+    rejects(load(unmatched, (files :+
+      ("program.pkg" -> bundleWithOrigin(None)))*), "missing source origin for Bosatsu/Prog in program.pkg")
+    rejects(load(unmatched, (files :+
+      ("program.pkg" -> bundleWithOrigin(Some(wrongHash))))*),
+      s"Bosatsu/Prog in program.pkg is not the toolchain's core source: it was compiled from sha256:${wrongHash.hex}, " +
+        s"and the toolchain manifest lists sha256:${sourceHash.hex}")
+    val malformedOrigin = MemoryMain.FileContent.Bytes(Bytes.fromMessage(proto.Packages(
+      List(ProtoConverter.packageToProto(compiled).get),
+      buildRequirements = Some(requirements),
+      sourceOrigins = List(proto.SourceOrigin(packageName.asString, "not a digest"))
+    )))
+    rejects(load(unmatched, (files :+ ("program.pkg" -> malformedOrigin))*),
+      "invalid source origins in program.pkg: invalid SHA-256 source origin for Bosatsu/Prog")
+    // A manifest that lists no replacement leaves the member unverified and
+    // unbound: it is an ordinary loose package.
+    val unlisted = checked(load(unmatched, (files.map {
+      case ("toolchain.json", _) => "toolchain.json" -> MemoryMain.FileContent.Str(minimalToolchain)
+      case other => other
+    } :+ ("program.pkg" -> bundleWithOrigin(Some(wrongHash))))*))
+    assert(unlisted.mixed.get.sourceOrigins.isEmpty)
   }
 
   test("mixed loading retains root and private transitive reserved-package checks") {
@@ -1537,7 +1566,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val linked = checked(load(runtime(List("use.pkg"), core = true), files*))
     val mixed = linked.mixed.get
     assertEquals(mixed.core.map(_.identity), Some(coreIdentity))
-    assertEquals(mixed.core.map(_.runtimeSha256.hex), Some(runtimeSha256))
+    assertEquals(mixed.runtimeSha256.hex, runtimeSha256)
     assertEquals(mixed.localImplementations.keySet, SortedSet(use))
     assert(MixedCompilationSource.typeEnvForMember(mixed, use, PackageName.parts("Core/Lib")).nonEmpty)
     Par.withEC {

@@ -1,0 +1,164 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_packages", "bosatsu_test")
+
+bosatsu_packages(
+    name = "types",
+    srcs = ["Types.bosatsu"],
+)
+
+# Demo/Api exposes Demo/Types, so every group importing Demo/Api also needs
+# :types.
+bosatsu_packages(
+    name = "api",
+    srcs = ["Api.bosatsu"],
+    deps = [":types"],
+)
+
+# Demo/Main's program and its test share this group, which compiles once.
+bosatsu_packages(
+    name = "main",
+    srcs = ["Main.bosatsu"],
+    deps = [
+        ":api",
+        ":types",
+        "@bosatsu_toolchains//:core",
+    ],
+)
+
+# Exits 7. Its data checks that the program's runfiles carry the files it
+# names.
+bosatsu_binary(
+    name = "demo",
+    data = ["Main.bosatsu"],
+    main_package = "Demo/Main",
+    packages = ":main",
+)
+
+bosatsu_test(
+    name = "main_test",
+    size = "small",
+    packages = ":main",
+)
+
+# Prints the arguments it gets after its own path and exits with their
+# count. `bazel run` passes `args` first, which Bazel splits like a shell
+# command line, then the arguments after `--`.
+bosatsu_packages(
+    name = "echo",
+    srcs = ["Echo.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_binary(
+    name = "echo_demo",
+    args = [
+        "from-build",
+        "'two words'",
+    ],
+    main_package = "Demo/Echo",
+    packages = ":echo",
+)
+
+# The same program with Bosatsu/Prog compiled from source instead of taken
+# from the core library, so the program reaches no library at all. The
+# harness copies Prog.bosatsu from test_workspace: C emission accepts the
+# group only because its source digest is the release manifest's
+# core_sources entry, and the runtime then implements its externals.
+bosatsu_packages(
+    name = "prog",
+    srcs = ["Prog.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "source_main",
+    srcs = ["Main.bosatsu"],
+    deps = [
+        ":api",
+        ":prog",
+        ":types",
+    ],
+)
+
+bosatsu_binary(
+    name = "source_demo",
+    main_package = "Demo/Main",
+    packages = ":source_main",
+)
+
+# Fails C emission: the harness writes ModifiedProg.bosatsu as Prog.bosatsu
+# with one more comment line, so its digest is not the manifest's.
+bosatsu_packages(
+    name = "modified_prog",
+    srcs = ["ModifiedProg.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "modified_main",
+    srcs = ["Main.bosatsu"],
+    deps = [
+        ":api",
+        ":modified_prog",
+        ":types",
+    ],
+)
+
+bosatsu_binary(
+    name = "modified_demo",
+    main_package = "Demo/Main",
+    packages = ":modified_main",
+    tags = ["manual"],
+)
+
+# Fails C emission: Demo/Sum reaches the core library, which also supplies
+# the Bosatsu/Prog that :prog compiles.
+bosatsu_packages(
+    name = "sum",
+    srcs = ["Sum.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_packages(
+    name = "both",
+    srcs = ["Both.bosatsu"],
+    deps = [
+        ":prog",
+        ":sum",
+    ],
+)
+
+bosatsu_binary(
+    name = "both_demo",
+    main_package = "Demo/Both",
+    packages = ":both",
+    tags = ["manual"],
+)
+
+# Fails C emission: :types and :types_again both supply Demo/Types. No group
+# compile sees both, because Demo/Spare exports only an Int.
+bosatsu_packages(
+    name = "types_again",
+    srcs = ["Types.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "spare",
+    srcs = ["Spare.bosatsu"],
+    deps = [":types_again"],
+)
+
+bosatsu_packages(
+    name = "spared",
+    srcs = ["Spared.bosatsu"],
+    deps = [
+        ":api",
+        ":spare",
+        ":types",
+        "@bosatsu_toolchains//:core",
+    ],
+)
+
+bosatsu_binary(
+    name = "spared_demo",
+    main_package = "Demo/Spared",
+    packages = ":spared",
+    tags = ["manual"],
+)

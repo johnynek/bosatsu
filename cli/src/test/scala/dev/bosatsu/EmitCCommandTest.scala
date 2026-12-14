@@ -146,8 +146,18 @@ class EmitCCommandTest extends FileCommandFixtures {
     "libraries" -> Json.JArray(Vector.empty)
   )).render
 
-  private def emptyToolchain: String = {
+  private def emptyToolchain: String = toolchainWithSources(Nil)
+
+  /** A toolchain manifest listing each (package, source text) pair as a
+    * supported core source replacement, or none when `sources` is empty.
+    */
+  private def toolchainWithSources(sources: List[(String, String)]): String = {
     val digest = Algo.hashBytes[Algo.Sha256](Array.emptyByteArray).hex
+    val coreSources =
+      if (sources.isEmpty) Json.JNull
+      else Json.JObject(sources.map { case (pack, text) =>
+        pack -> Json.JString(Algo.hashBytes[Algo.Sha256](text.getBytes(StandardCharsets.UTF_8)).hex)
+      })
     Json.JObject(List(
       "schema_version" -> Json.JNumberStr("1"),
       "compiler" -> Json.JObject(List(
@@ -161,7 +171,7 @@ class EmitCCommandTest extends FileCommandFixtures {
       "c_runtime" -> Json.JObject(List(
         "uri" -> Json.JString("unused"), "sha256" -> Json.JString(digest)
       )),
-      "core_sources" -> Json.JNull
+      "core_sources" -> coreSources
     )).render
   }
 
@@ -2696,6 +2706,112 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = assert(result.stderr.contains(
           "Bosatsu/Prog is supplied by both prog.pkg and the toolchain core core_alpha 1.0.0"
         ), result.stderr)
+      } yield ()
+    }
+  }
+
+  // A program built entirely from source groups: Bosatsu/Prog comes from a
+  // loose group compiled from the toolchain's listed core source, the way a
+  // bosatsu_packages group of Prog.bosatsu replaces @bosatsu_toolchains//:core.
+  private val sourceMain =
+    """package Demo/SourceMain
+      |from Bosatsu/Prog import Main, pure
+      |main = Main(_ -> pure(7))
+      |""".stripMargin
+
+  /** Compiles each (group, source, deps) in order, then Demo/SourceMain
+    * against the "prog" group, and emits the program with each group's
+    * bundle labeled //app:group.
+    */
+  private def sourceProgram(
+      root: Path,
+      runner: FileCommandRunner,
+      groups: List[(String, String, List[String])],
+      listed: List[(String, String)]
+  ): IO[FileCommandRunner.Result] = {
+    val names = "main" :: groups.map(_._1)
+    for {
+      _ <- write(root, "dependencies.json", emptyDependencyContext)
+      _ <- write(root, "toolchain.json", toolchainWithSources(listed))
+      _ <- groups.traverse_ { case (group, source, deps) =>
+        compile(runner, root, group, List(group + ".bosatsu" -> source), deps)
+      }
+      _ <- compile(runner, root, "main", List("SourceMain.bosatsu" -> sourceMain), List("prog"))
+      _ <- write(root, "runtime.json", coreRuntime(names.map(_ + ".pkg"), None))
+      _ <- write(root, "labels.json", Json.JObject(List(
+        "schema_version" -> Json.JNumberStr("1"),
+        "implementations" -> Json.JArray(names.toVector.map { group =>
+          Json.JObject(List("path" -> Json.JString(group + ".pkg"), "label" -> Json.JString("//app:" + group)))
+        })
+      )).render)
+      result <- runner.run(root, List("emit-c", "--runtime-manifest", "runtime.json",
+        "--implementation-labels", "labels.json", "--main-packages", "main.pkg",
+        "--main-package", "Demo/SourceMain", "--out", "program.c"))
+    } yield result
+  }
+
+  test("a loose Bosatsu/Prog compiled from the listed core source links to the runtime") {
+    withRunner { (root, runner) =>
+      for {
+        program <- sourceProgram(root, runner, List(("prog", importedProgApi, Nil)),
+          List("Bosatsu/Prog" -> importedProgApi))
+        _ = success(program)
+        code <- read(root, "program.c")
+        // The runtime implements the verified replacement's externals under
+        // their standard header and C names, as it does core's.
+        _ = assert(code.contains("#include \"" + progHeader + "\""), code)
+        _ = assert(code.contains("___bsts_g_Bosatsu_l_Prog_l_pure("), code)
+      } yield ()
+    }
+  }
+
+  test("a modified Bosatsu/Prog source is rejected and an unlisted one has no runtime binding") {
+    withRunner { (root, runner) =>
+      val modified = importedProgApi + "# modified\n"
+      def sha256(text: String): String =
+        Algo.hashBytes[Algo.Sha256](text.getBytes(StandardCharsets.UTF_8)).hex
+      for {
+        rejected <- sourceProgram(root, runner, List(("prog", modified, Nil)), List("Bosatsu/Prog" -> importedProgApi))
+        _ = failure(rejected)
+        _ = assert(rejected.stderr.contains(
+          s"Bosatsu/Prog in prog.pkg (//app:prog) is not the toolchain's core source: it was compiled " +
+            s"from sha256:${sha256(modified)}, and the toolchain manifest lists sha256:${sha256(importedProgApi)}"
+        ), rejected.stderr)
+        _ = assert(!Files.exists(root.resolve("program.c")))
+        // With no listed replacement, the runtime does not implement this
+        // Prog, so its externals have no binding.
+        unlisted <- sourceProgram(root, runner, List(("prog", importedProgApi, Nil)), Nil)
+        _ = failure(unlisted)
+        _ = assert(unlisted.stderr.contains("missing native binding for Bosatsu/Prog::pure"), unlisted.stderr)
+        _ = assert(!Files.exists(root.resolve("program.c")))
+      } yield ()
+    }
+  }
+
+  test("a core source replacement links to the runtime only if its imports are verified replacements too") {
+    withRunner { (root, runner) =>
+      val helper = "package Demo/Helper\nexport one\none = 1\n"
+      val progWithHelper = importedProgApi
+        .replace("export Prog,", "from Demo/Helper import one\nexport two, Prog,") + "two = add(one, 1)\n"
+      val groups = List(("helper", helper, Nil), ("prog", progWithHelper, List("helper")))
+      for {
+        // Bosatsu/Prog is the listed source, but Demo/Helper, which it
+        // imports, is not, so the runtime's Prog C may not match it.
+        rejected <- sourceProgram(root, runner, groups, List("Bosatsu/Prog" -> progWithHelper))
+        _ = failure(rejected)
+        _ = assert(rejected.stderr.contains(
+          "the runtime implements the externals of Bosatsu/Prog, a core source replacement, only beside the " +
+            "release's own sources, but it imports Demo/Helper from loose member Demo/Helper, which is not a " +
+            "verified core source"
+        ), rejected.stderr)
+        _ = assert(!Files.exists(root.resolve("program.c")))
+        // Listing the helper's exact source too makes the whole closure the
+        // release's own.
+        accepted <- sourceProgram(root, runner, groups,
+          List("Bosatsu/Prog" -> progWithHelper, "Demo/Helper" -> helper))
+        _ = success(accepted)
+        code <- read(root, "program.c")
+        _ = assert(code.contains("#include \"" + progHeader + "\""), code)
       } yield ()
     }
   }

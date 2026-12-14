@@ -10,6 +10,7 @@ import dev.bosatsu.codegen.clang.{ClangGen, ClangTranspiler, Code}
 import dev.bosatsu.rankn.{Type, TypeEnv}
 import dev.bosatsu.tool.{CliException, InterfaceLabels, LocalRuntime, LocalRuntimeManifest, MixedCompilationSource, MixedScopeKey, Output, PackageBindings}
 import org.typelevel.paiges.Doc
+import scala.annotation.tailrec
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 object EmitCCommand {
@@ -80,6 +81,7 @@ object EmitCCommand {
 
   private def checkedNativeExternals[P](
       gen: ClangGen[MixedScopeKey],
+      namespace: CompilationNamespace[MixedScopeKey],
       mixed: LocalRuntime.CheckedMixed[P]
   ): Either[ClangGen.Error, gen.ExternalResolver] = {
     import PackageBindings.Scope
@@ -100,23 +102,82 @@ object EmitCCommand {
     }
     // The toolchain manifest pairs its core with one C runtime, which
     // implements every core external under the standard header and C name,
-    // as it does Predef's. An explicit provider for a core symbol still wins.
+    // as it does Predef's. A verified core source replacement compiles the
+    // same source, so the runtime implements its externals too. An explicit
+    // provider for one of these symbols still wins.
     val explicit = bindings.iterator.map(_._1).toSet
-    val coreBindings = mixed.core.toList.flatMap { core =>
-      val key = MixedScopeKey.Library(core.identity)
+    def runtimeBindings(selected: MixedScopeKey => Boolean) =
       gen.ExternalResolver.stdExternals.names.iterator
-        .filter { case (scope, _, _) => scope == key }
-        .flatMap { case (_, packageName, names) =>
-          names.iterator.map(name => (key, packageName, name)).filterNot(explicit).map { external =>
+        .filter { case (scope, _, _) => selected(scope) }
+        .flatMap { case (scope, packageName, names) =>
+          names.iterator.map(name => (scope, packageName, name)).filterNot(explicit).map { external =>
             external -> gen.ExternalResolver.NativeBinding(
-              core.runtimeSha256,
+              mixed.runtimeSha256,
               gen.ExternalResolver.stdExtFileName(packageName),
               None
             )
           }
         }
+        .toList
+    val coreBindings = mixed.core.toList.flatMap { core =>
+      runtimeBindings(_ == MixedScopeKey.Library(core.identity))
     }
-    gen.ExternalResolver.nativeBindings(bindings ::: coreBindings)
+    val replacementBindings = runtimeBindings {
+      case MixedScopeKey.LooseMember(packageName) => mixed.sourceOrigins.contains(packageName)
+      case _ => false
+    }
+    val bound = SortedSet.from(replacementBindings.iterator.map { case ((_, packageName, _), _) => packageName })
+    checkReplacementImports(namespace, mixed, bound) *>
+      gen.ExternalResolver.nativeBindings(bindings ::: coreBindings ::: replacementBindings)
+  }
+
+  /** The runtime's C for a replacement's externals was compiled with the
+    * release's own packages, so it matches their layouts only if every
+    * package the replacement reaches through its imports is the release's
+    * too: Predef or another verified replacement. Otherwise a listed source
+    * importing an unlisted or modified package would link runtime C against
+    * layouts it was not compiled for. core_sources lists only Bosatsu/Prog
+    * today, which imports nothing but Predef.
+    */
+  private def checkReplacementImports[P](
+      namespace: CompilationNamespace[MixedScopeKey],
+      mixed: LocalRuntime.CheckedMixed[P],
+      bound: SortedSet[PackageName]
+  ): Either[ClangGen.Error, Unit] = {
+    def released(key: MixedScopeKey): Boolean =
+      key match {
+        case MixedScopeKey.Predef => true
+        case MixedScopeKey.LooseMember(member) => mixed.sourceOrigins.contains(member)
+        case MixedScopeKey.LooseRoot | MixedScopeKey.Library(_) => false
+      }
+
+    // Each replacement is visited once; `seen` holds every one queued.
+    @tailrec
+    def loop(pending: List[PackageName], seen: SortedSet[PackageName]): Either[ClangGen.Error, Unit] =
+      pending match {
+        case Nil => Right(())
+        case replacement :: rest =>
+          val source = MixedScopeKey.LooseMember(replacement)
+          val imports = mixed.localImplementations.get(replacement).toList
+            .flatMap(_.allImportPacks)
+            .filterNot(_ == replacement)
+            .map(dependency => dependency -> namespace.depFor(source, dependency))
+          imports.collectFirst { case (dependency, key) if !released(key) => (dependency, key) } match {
+            case Some((dependency, key)) =>
+              Left(ClangGen.Error.NativeBindingConflict(
+                show"the runtime implements the externals of $replacement, a core source replacement, " +
+                  show"only beside the release's own sources, but it imports $dependency from " +
+                  MixedScopeKey.show.show(key) + ", which is not a verified core source"
+              ))
+            case None =>
+              val next = SortedSet.from(imports.iterator.collect {
+                case (_, MixedScopeKey.LooseMember(member)) => member
+              }) -- seen
+              loop(next.toList ::: rest, seen ++ next)
+          }
+      }
+
+    loop(bound.toList, bound)
   }
 
   private def hasDeclaredExternal[P](
@@ -198,7 +259,7 @@ object EmitCCommand {
           import MixedCompilationSource.compilationSource
           val namespace = CompilationSource.namespace(mixed)
           renderOutput(scope, namespace, roots, headers, out) { gen =>
-            checkedNativeExternals(gen, mixed).flatMap { bindings =>
+            checkedNativeExternals(gen, namespace, mixed).flatMap { bindings =>
               gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
             }
           }
@@ -265,7 +326,7 @@ object EmitCCommand {
         val namespace = CompilationSource.namespace(mixed)
         renderMainInNamespace(scope, namespace, members, mainPackage, headers, out) {
           (gen, bindable, runner) =>
-            checkedNativeExternals(gen, mixed).flatMap { bindings =>
+            checkedNativeExternals(gen, namespace, mixed).flatMap { bindings =>
               gen.renderMain(mainPackage, bindable, runner, bindings)
                 .map(doc => doc -> bindings.generateExternalsStub)
             }

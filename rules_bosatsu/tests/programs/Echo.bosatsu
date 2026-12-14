@@ -1,0 +1,19 @@
+package Demo/Echo
+
+from Bosatsu/IO/Std import println, show_error
+from Bosatsu/Prog import Main, await, pure
+
+# Brackets show empty arguments and spaces exactly.
+def bracketed(args: List[String]) -> String:
+  args.foldl_List("", (acc, arg) -> "${acc}[${arg}]")
+
+# The first argument is the program's own path. Print the rest on one line
+# and exit with how many there were.
+def echo(args: List[String]):
+  match args:
+    case [_, *rest]:
+      _ <- println("args: ${bracketed(rest)}").await()
+      pure(length_List(rest))
+    case []: pure(100)
+
+main = Main(args -> show_error(echo(args), 101))

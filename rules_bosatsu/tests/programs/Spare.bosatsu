@@ -1,0 +1,10 @@
+package Demo/Spare
+
+from Demo/Types import Point, origin
+
+export spare
+
+# Exports an Int and exposes nothing, so a group importing Demo/Spare reads
+# only this signature, not the Demo/Types it was compiled against.
+spare = match origin:
+  case Point(x, _): x

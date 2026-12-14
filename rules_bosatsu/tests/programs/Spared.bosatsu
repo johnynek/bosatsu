@@ -1,0 +1,7 @@
+package Demo/Spared
+
+from Bosatsu/Prog import Main, pure
+from Demo/Api import start, x_of
+from Demo/Spare import spare
+
+main = Main(_ -> pure(add(x_of(start), spare)))

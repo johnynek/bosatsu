@@ -41,20 +41,25 @@ private[bosatsu] object LocalRuntime {
       scopeMaps: SortedMap[P, PackageBindings.CheckedScopeMap[P]],
       graph: Option[VerifiedLibraryGraph[P]],
       decodedLibraries: SortedMap[LibraryIdentity, DecodedLibrary[Algo.Blake3]],
+      // Loose members that replace a toolchain core package, each with the
+      // source digest its bundle recorded, which equals the manifest's
+      // `core_sources` entry. See `coreSourceReplacements`.
       sourceOrigins: SortedMap[PackageName, HashValue[Algo.Sha256]],
       externals: SortedMap[PackageOwner, SortedSet[Identifier.Bindable]],
       nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
       declaredInputs: SortedSet[P],
-      core: Option[CoreScope] = None
+      core: Option[CoreScope],
+      // The toolchain manifest's C runtime. It implements the externals of
+      // the selected core and of every source replacement under their
+      // standard C names.
+      runtimeSha256: HashValue[Algo.Sha256]
   )
 
   /** The toolchain core selected by `core_library`. Bundles compiled without
     * a scope map bind every import that no loose bundle supplies to this
-    * library, after their recorded interface digests match its exports. The
-    * toolchain manifest's C runtime implements its externals under their
-    * standard C names; `runtimeSha256` identifies that implementation.
+    * library, after their recorded interface digests match its exports.
     */
-  final case class CoreScope(identity: LibraryIdentity, runtimeSha256: HashValue[Algo.Sha256])
+  final case class CoreScope(identity: LibraryIdentity)
 
   private final case class Bundle[P](
       path: P,
@@ -115,7 +120,7 @@ private[bosatsu] object LocalRuntime {
       toolchain <- ToolchainManifest.read(platform, mixed.toolchainManifest)
       nativeProviders <- verifyNativeProviders(platform, mixed.nativeProviders)
       coreIdentity = mixed.coreLibrary.map(_ => toolchain.core.libraryName -> toolchain.core.version)
-      coreScope = coreIdentity.map(CoreScope(_, toolchain.cRuntime.sha256))
+      coreScope = coreIdentity.map(CoreScope(_))
       verifiedContext = mixed.coreLibrary.fold(dependencyContext) { corePath =>
         dependencyContext.copy(libraries = dependencyContext.libraries :+
           LibraryInspection.DeclaredLibraryFile(
@@ -129,7 +134,13 @@ private[bosatsu] object LocalRuntime {
         PackageBindings.read(platform, input.scopeMap, input.directInterfaces)
           .map(bundlePath -> _)
       }.map(SortedMap.from(_)(using pathOrdering))
-      sourceOrigins <- readMatchedSources(platform, mixed, toolchain, indexed)
+      matchedOrigins <- readMatchedSources(platform, mixed, toolchain, indexed)
+      // With core_library selected, a loose core package is a duplicate of
+      // the library rather than a replacement; decoding rejects it.
+      replacementOrigins <- moduleIOMonad.fromEither(
+        if (mixed.coreLibrary.isEmpty) coreSourceReplacements(toolchain, indexed)
+        else Right(SortedMap.empty[PackageName, HashValue[Algo.Sha256]])
+      )
       _ <- ToolchainManifest.verifySelections(
         platform,
         toolchain,
@@ -140,7 +151,7 @@ private[bosatsu] object LocalRuntime {
         mixed.advertisedRuntimeHash.getOrElse("")
       )
       _ <- moduleIOMonad.fromEither(Either.cond(
-        mixed.matchedSources.isEmpty || sourceOrigins.size == mixed.matchedSources.size,
+        mixed.matchedSources.isEmpty || matchedOrigins.size == mixed.matchedSources.size,
         (),
         CliException.Basic("matched core source selection did not produce all source origins")
       ))
@@ -159,9 +170,10 @@ private[bosatsu] object LocalRuntime {
         scopeMaps,
         imported,
         localSignatures,
-        sourceOrigins,
+        matchedOrigins ++ replacementOrigins,
         nativeProviders,
         coreScope,
+        toolchain.cRuntime.sha256,
         verifiedContext.libraries.map(_.path) ::: mixed.coreLibrary.toList :::
           mixed.runtimeArchive.toList ::: mixed.matchedSources.map(_.source),
         mixed.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
@@ -278,17 +290,9 @@ private[bosatsu] object LocalRuntime {
             ))
           else {
             val bundle = bundles.find(value => Order[P].eqv(value.path, source.bundle)).get
-            ProtoConverter.sourceOriginsFromProto(bundle.wireBundle).toEither.leftMap { error =>
-              CliException.Basic(show"invalid source origins in ${source.bundle}: ${error.getMessage}")
-            }.flatMap { recorded =>
-              recorded.get(source.packageName).toRight(CliException.Basic(
-                s"missing source origin for ${source.packageName.asString} in ${source.bundle}"
-              )).flatMap { origin =>
-                Either.cond(origin.hex == sourceHash.hex, source.packageName -> sourceHash,
-                  CliException.Basic(
-                    s"source origin mismatch for ${source.packageName.asString} in ${source.bundle}"
-                  ))
-              }
+            recordedOrigin(bundle, source.packageName).flatMap { origin =>
+              Either.cond(origin.hex == sourceHash.hex, source.packageName -> sourceHash,
+                CliException.Basic(show"source origin mismatch for ${source.packageName} in ${source.bundle}"))
             }
           }
         }
@@ -296,6 +300,47 @@ private[bosatsu] object LocalRuntime {
       }
     }
   }
+
+  /** Loose members that the toolchain manifest lists in `core_sources`
+    * replace those core packages. compile-packages records the SHA-256 of the
+    * exact source bytes it compiled for each member, so a replacement is
+    * verified when its recorded origin equals the listed digest; a modified
+    * source fails here, before any C is emitted. A verified replacement is
+    * byte-identical to the source the release built its core from, so the
+    * manifest's C runtime implements its externals, as it does core's, once
+    * emission checks that its imports are verified replacements too
+    * (`EmitCCommand.checkReplacementImports`). Explicit `matched_sources`
+    * entries also re-read their source files.
+    * A loose member the manifest does not list gets no runtime binding.
+    */
+  private def coreSourceReplacements[P: Show](
+      toolchain: ToolchainManifest,
+      bundles: List[Bundle[P]]
+  ): Either[Throwable, SortedMap[PackageName, HashValue[Algo.Sha256]]] = {
+    val listed = toolchain.coreSources.getOrElse(Map.empty[PackageName, HashValue[Algo.Sha256]])
+    bundles.flatTraverse { bundle =>
+      bundle.members.filter(listed.contains).traverse { name =>
+        val expected = listed(name)
+        recordedOrigin(bundle, name).flatMap { origin =>
+          Either.cond(origin.hex == expected.hex, name -> origin, CliException.Basic(
+            show"$name in ${bundle.path} is not the toolchain's core source: it was compiled " +
+              s"from sha256:${origin.hex}, and the toolchain manifest lists sha256:${expected.hex}"
+          ))
+        }
+      }
+    }.map(SortedMap.from(_))
+  }
+
+  /** The SHA-256 of the source compile-packages compiled `name` from, as
+    * recorded in its bundle.
+    */
+  private def recordedOrigin[P: Show](
+      bundle: Bundle[P],
+      name: PackageName
+  ): Either[Throwable, HashValue[Algo.Sha256]] =
+    ProtoConverter.sourceOriginsFromProto(bundle.wireBundle).toEither.leftMap { error =>
+      CliException.Basic(show"invalid source origins in ${bundle.path}: ${error.getMessage}")
+    }.flatMap(_.get(name).toRight(CliException.Basic(show"missing source origin for $name in ${bundle.path}")))
 
   private def decodeMixed[P: Show: Order](
       bundles: List[Bundle[P]],
@@ -306,6 +351,7 @@ private[bosatsu] object LocalRuntime {
       origins: SortedMap[PackageName, HashValue[Algo.Sha256]],
       nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
       core: Option[CoreScope],
+      runtimeSha256: HashValue[Algo.Sha256],
       declaredLibraryPaths: List[P],
       otherDeclaredInputs: List[P],
       pathText: P => String
@@ -585,7 +631,8 @@ private[bosatsu] object LocalRuntime {
       manifest.externals,
       nativeProviders,
       declared,
-      core
+      core,
+      runtimeSha256
     )
     new LocalRuntime(
       allPackages,
