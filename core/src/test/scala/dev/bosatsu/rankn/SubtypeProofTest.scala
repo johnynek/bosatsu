@@ -177,6 +177,36 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("Rebase validates the stable form after deep quantifier hoisting") {
+    import Derivation.{Rebase, Same}
+
+    val f = Type.Var.Bound("f")
+    val u = Type.Var.Bound("u")
+    val a = Type.Var.Bound("a")
+    val fKind = Kind(Kind.Type.co)
+    def app(arg: Type): Type = Type.apply1(Type.TyVar(f), arg)
+    val input = Type.exists(
+      List(f -> fKind),
+      app(
+        app(
+          Type.exists(
+            List(u -> Kind.Type),
+            Type.forAll(List(a -> Kind.Type), Type.TyVar(a))
+          )
+        )
+      )
+    )
+    val expected = Type.exists(
+      List(f -> fKind, u -> Kind.Type),
+      app(Type.forAll(List(a -> Kind.Type), app(Type.TyVar(a))))
+    )
+
+    assertEquals(
+      Rebase(expected, Same).validate(TypeEnv.empty, input, expected, Map.empty),
+      Right(())
+    )
+  }
+
   test("an instance proof is built by matching, with the type variables in scope fixed") {
     import Derivation.{ExistsRight, ForallLeft, Same}
     val a = Type.Var.Bound("a")

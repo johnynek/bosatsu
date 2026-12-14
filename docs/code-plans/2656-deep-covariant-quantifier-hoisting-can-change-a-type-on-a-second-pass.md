@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2656` Deep covariant quantifier hoisting can change a type on a second pass
-- Pending steps: `2`
-- Completed steps: `0`
+- Pending steps: `1`
+- Completed steps: `1`
 - Total steps: `2`
 
 ## Summary
@@ -33,7 +33,7 @@ The repair must complete these newly enabled inner transformations while retaini
 
 ## Steps
 
-1. [ ] `step_1` Lock in exposed-body failures and their proof-validation consequence
+1. [x] `step_1` Lock in exposed-body failures and their proof-validation consequence
 
 Add regression coverage before changing production code.
 
@@ -63,6 +63,10 @@ Run `sbt 'coreJVM/testOnly dev.bosatsu.rankn.TypeTest dev.bosatsu.rankn.SubtypeP
 - Open issue example reproduces the same contract with callback-provided covariance.
 - Removing the unused existential or using one application remains idempotent.
 - Rebase validation accepts the closed input against its stable hoisted presentation.
+
+#### Completion Notes
+
+Added closed and open normal-form regressions, the two reported controls, a generated nested covariant family checking idempotence, free-variable preservation and closed kinds, and the `Rebase` validation regression. `git diff --check` is clean. The focused command compiled and ran; the closed and open cases fail with the reported intermediate one-pass forms, the generated and unchanged broad idempotence properties find failures, and `Rebase` returns `NotPrenexEquivalent`. The controls pass. These failures confirm the defect for the residual-processing repair in step 2.
 
 2. [ ] `step_2` Process residual arguments after existential extraction
 

@@ -122,6 +122,31 @@ class TypeTest extends munit.ScalaCheckSuite {
     loop(goal, depth).getOrElse(Gen.const(Type.IntType))
   }
 
+  private val quantifierHoistFunction = Type.Var.Bound("f")
+  private val quantifierHoistFunctionKind = Kind(Kind.Type.co)
+
+  private val genNestedCovariantHoistBody: Gen[Type] =
+    Gen.choose(1, 8).flatMap { depth =>
+      Gen.listOfN(depth - 1, Gen.oneOf(true, false)).map { extraExistentials =>
+        val a = Type.Var.Bound("a")
+        val u = Type.Var.Bound("u")
+        val base = Type.exists(
+          List(u -> Kind.Type),
+          Type.forAll(List(a -> Kind.Type), Type.TyVar(a))
+        )
+
+        (0 until depth).foldLeft(base) { (arg, index) =>
+          val applied = Type.apply1(Type.TyVar(quantifierHoistFunction), arg)
+          if (extraExistentials.lift(index).contains(true)) {
+            Type.exists(
+              List(Type.Var.Bound(s"unused$index") -> Kind.Type),
+              applied
+            )
+          } else applied
+        }
+      }
+    }
+
   private val fromVarPool: Vector[Type.Var.Bound] =
     Vector("a", "b", "c", "d").map(Type.Var.Bound(_))
   private val rightVarPool: Vector[Type.Var.Bound] =
@@ -1080,6 +1105,133 @@ class TypeTest extends munit.ScalaCheckSuite {
         again.sameAs(hoisted),
         s"expected ${hoisted.show}, got ${again.show}"
       )
+    }
+  }
+
+  test("deep quantifier hoisting finishes the closed exposed forall") {
+    val f = quantifierHoistFunction
+    val fKind = quantifierHoistFunctionKind
+    val u = Type.Var.Bound("u")
+    val a = Type.Var.Bound("a")
+    def app(arg: Type): Type = Type.apply1(Type.TyVar(f), arg)
+    val input = Type.exists(
+      List(f -> fKind),
+      app(
+        app(
+          Type.exists(
+            List(u -> Kind.Type),
+            Type.forAll(List(a -> Kind.Type), Type.TyVar(a))
+          )
+        )
+      )
+    )
+    val expected = Type.exists(
+      List(f -> fKind, u -> Kind.Type),
+      app(Type.forAll(List(a -> Kind.Type), app(Type.TyVar(a))))
+    )
+    val kindOfClosed = Type.kindOfOption(_ => None)
+
+    assertEquals(kindOfClosed(input), Some(Kind.Type))
+    assertEquals(kindOfClosed(expected), Some(Kind.Type))
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, _ => None)
+    assert(
+      once.sameAs(expected),
+      s"expected ${expected.show}, got ${once.show}"
+    )
+    val twice = Type.hoistQuantifiersCovariantDeep(once, _ => None)
+    assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
+  }
+
+  test("deep quantifier hoisting finishes the open exposed forall") {
+    val f = quantifierHoistFunction
+    val fKind = quantifierHoistFunctionKind
+    val u = Type.Var.Bound("u")
+    val a = Type.Var.Bound("a")
+    def app(arg: Type): Type = Type.apply1(Type.TyVar(f), arg)
+    val base = Type.exists(
+      List(u -> Kind.Type),
+      Type.forAll(List(a -> Kind.Type), Type.TyVar(a))
+    )
+    val input = app(app(base))
+    val expected = Type.exists(
+      List(u -> Kind.Type),
+      app(Type.forAll(List(a -> Kind.Type), app(Type.TyVar(a))))
+    )
+    val kindOfOpen: Type => Option[Kind] = {
+      case Type.TyVar(b: Type.Var.Bound) if b === f => Some(fKind)
+      case _ => None
+    }
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOfOpen)
+    assert(
+      once.sameAs(expected),
+      s"expected ${expected.show}, got ${once.show}"
+    )
+    val twice = Type.hoistQuantifiersCovariantDeep(once, kindOfOpen)
+    assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
+  }
+
+  test("reported deep quantifier hoisting controls remain idempotent") {
+    val f = quantifierHoistFunction
+    val fKind = quantifierHoistFunctionKind
+    val u = Type.Var.Bound("u")
+    val a = Type.Var.Bound("a")
+    def app(arg: Type): Type = Type.apply1(Type.TyVar(f), arg)
+    val kindOfClosed: Type => Option[Kind] = _ => None
+    def assertIdempotent(tpe: Type): Unit = {
+      val once = Type.hoistQuantifiersCovariantDeep(tpe, kindOfClosed)
+      val twice = Type.hoistQuantifiersCovariantDeep(once, kindOfClosed)
+      assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
+    }
+
+    val noUnusedExistential = Type.exists(
+      List(f -> fKind),
+      app(app(Type.forAll(List(a -> Kind.Type), Type.TyVar(a))))
+    )
+    val oneApplication = Type.exists(
+      List(f -> fKind),
+      app(
+        Type.exists(
+          List(u -> Kind.Type),
+          Type.forAll(List(a -> Kind.Type), Type.TyVar(a))
+        )
+      )
+    )
+
+    assertIdempotent(noUnusedExistential)
+    assertIdempotent(oneApplication)
+  }
+
+  property("deep quantifier hoisting is idempotent on nested covariant applications") {
+    forAll(genNestedCovariantHoistBody) { body =>
+      val f = quantifierHoistFunction
+      val fKind = quantifierHoistFunctionKind
+      val closedInput = Type.exists(List(f -> fKind), body)
+      val kindOfClosed: Type => Option[Kind] = _ => None
+      val kindOfOpen: Type => Option[Kind] = {
+        case Type.TyVar(b: Type.Var.Bound) if b === f => Some(fKind)
+        case _ => None
+      }
+
+      def assertIdempotentAndPreservesFreeVars(
+          input: Type,
+          kindOf: Type => Option[Kind]
+      ): Type = {
+        val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+        val twice = Type.hoistQuantifiersCovariantDeep(once, kindOf)
+        assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
+        assertEquals(
+          Type.freeBoundTyVars(once :: Nil).toSet,
+          Type.freeBoundTyVars(input :: Nil).toSet
+        )
+        once
+      }
+
+      assertEquals(Type.kindOfOption(_ => None)(closedInput), Some(Kind.Type))
+      val closedOnce = assertIdempotentAndPreservesFreeVars(closedInput, kindOfClosed)
+      assertEquals(Type.kindOfOption(_ => None)(closedOnce), Some(Kind.Type))
+      val _ = assertIdempotentAndPreservesFreeVars(body, kindOfOpen)
     }
   }
 
