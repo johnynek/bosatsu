@@ -1577,7 +1577,10 @@ static void bsts_core_ready_poll(uv_poll_t *poll, int status, int events)
   (void)events;
   BSTS_Core_Ready *ready = poll->data;
   BSTS_Core_Transfer *t = ready->transfer;
-  if (status < 0)
+  // libuv reports POLLERR as UV_EBADF even for an open pipe whose
+  // readers have gone away. Probe the owned descriptor nonblocking
+  // so the syscall can report EPIPE or the socket's specific error.
+  if (status < 0 && status != UV_EBADF)
   {
     bsts_core_ready_stop(ready, status);
     return;
@@ -1598,7 +1601,13 @@ static void bsts_core_ready_poll(uv_poll_t *poll, int status, int events)
   {
     bsts_core_ready_stop(ready, uv_translate_sys_error(errno));
   }
-  else if (result != UV_EAGAIN && result != UV_EINTR)
+  else if (result == UV_EAGAIN || result == UV_EINTR)
+  {
+    // libuv already stopped the watcher when reporting POLLERR.
+    if (status < 0)
+      bsts_core_ready_stop(ready, status);
+  }
+  else
   {
     bsts_core_ready_stop(ready, result);
   }
