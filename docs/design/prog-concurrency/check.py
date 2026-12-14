@@ -12,18 +12,36 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
-MODELS = ("ProgPair", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop")
+OBSERVATIONS = {"ProgPair": 147, "ProgScope": 40}
+MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop")
 
 # These edits only apply to disposable copies. A parsing failure or an
 # arbitrary nonzero status must never pass a counterexample check.
 MUTATIONS = (
     ("ProgPair", "prefer the callback drained first",
-     "selected' = Earlier", "selected' = IF i = 0 THEN Earlier ELSE i",
+     'THEN Earlier ELSE selected',
+     r'THEN (IF notices = rest THEN Earlier ELSE (CHOOSE n \in notices \ rest : TRUE)[2]) ELSE selected',
      "Invariant ValidWait is violated"),
     ("ProgPair", "ignore a right-hand failure while the left is blocked",
      r'mode = "both" /\ selected \in Failed)' + '\n        THEN',
      r'mode = "both" /\ selected = 1 /\ selected \in Failed)' + '\n        THEN',
      "Invariant ProgressPossible is violated"),
+    ("ProgPair", "let a stale notice resume a subsequent wait",
+     r"IF parked /\ n[1] = parent", "IF parked",
+     "Invariant ValidWait is violated"),
+    ("ProgPair", "run the first child before owning the pair",
+     r"events' = <<1>> /\ UNCHANGED child",
+     r"""events' = <<1>> /\ child' = <<Blank("new"), Blank("absent")>>""",
+     "Invariant ValidWait is violated"),
+    ("ProgScope", "interrupt a nested masked scope",
+     r'cut # "none" /\ ~masked', 'cut # "none"',
+     "Invariant Handoff is violated"),
+    ("ProgJoins", "reject every wait",
+     "IF Reaches(j, i, {})", "IF TRUE",
+     "Rejected a valid wait"),
+    ("ProgJoins", "drop the accepted cancel signal",
+     "signals' = IF stop THEN", "signals' = IF FALSE THEN",
+     "Wrong wait or signal"),
     ("ProgJoins", "check only self-joins",
      "IF Reaches(j, i, {})", "IF i = j",
      "Invariant Acyclic is violated"),
@@ -42,13 +60,24 @@ MUTATIONS = (
     ("ProgHandle", "wait for a silent peer before close",
      r"\/ Withdraw \/ Submit", r"\/ Submit",
      "Invariant ProgressPossible is violated"),
+    ("ProgHandle", "accept readiness after close won",
+     r'IF handle = "open" /\ read = "waiting"', 'IF read = "waiting"',
+     "Action property RejectLateRead is violated"),
+    ("ProgLoop", "fail to restart an idle loop",
+     r"mailbox' = Tail(mailbox) /\ idle' = TRUE",
+     r"mailbox' = Tail(mailbox) /\ UNCHANGED idle",
+     "Invariant Conservation is violated"),
+    ("ProgLoop", "lose a fault after the mailbox drains",
+     r"bell \/ more \/ fault # reported", r"bell \/ more \/ (fault # reported /\ mailbox # <<>>)",
+     "Deadlock reached"),
     ("ProgLoop", "remove the fallback for failed notifications",
-     r"bell \/ more \/ (fault /\ mailbox # <<>>)", r"bell \/ more",
-     "Temporal properties were violated"),
+     r"bell \/ more \/ fault # reported", r"bell \/ more",
+     "Deadlock reached"),
 )
 
 
-def check(jar: Path, model: str, mutation: list[str] | None, traces: bool) -> None:
+def check(jar: Path, model: str, mutation: list[str] | None, traces: bool,
+          observations: set[str] | None = None) -> None:
     source = (HERE / (model + ".tla")).read_text()
     label = expected = None
     if mutation:
@@ -58,14 +87,25 @@ def check(jar: Path, model: str, mutation: list[str] | None, traces: bool) -> No
         source = source.replace(before, after)
     with TemporaryDirectory(prefix="bosatsu-tlc-") as temp:
         (Path(temp) / (model + ".tla")).write_text(source)
-        (Path(temp) / (model + ".cfg")).write_bytes((HERE / (model + ".cfg")).read_bytes())
+        cfg = (HERE / (model + ".cfg")).read_text()
+        export = observations is not None and model in OBSERVATIONS
+        if export:
+            cfg += "\nINVARIANT Replay\n"
+        (Path(temp) / (model + ".cfg")).write_text(cfg)
         cmd = [
             "java", "-XX:+UseParallelGC", "-Xmx1g", "-cp", str(jar),
-            "tlc2.TLC", "-workers", "1", "-fp", "0", model,
+            "tlc2.TLC", "-workers", "1", "-fp", "0",
+            *(["-userFile", "observations.txt"] if export else []), model,
         ]
         run = subprocess.run(
             cmd, cwd=temp, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
+        if export and run.returncode == 0:
+            rows = set((Path(temp) / "observations.txt").read_text().splitlines())
+            if len(rows) != OBSERVATIONS[model]:
+                raise SystemExit(f"{model} produced {len(rows)} distinct observations, "
+                                 f"expected {OBSERVATIONS[model]}")
+            observations.update(rows)
     log = run.stdout
     if expected:
         if run.returncode and expected in log and "State 1:" in log:
@@ -91,12 +131,18 @@ def main() -> None:
     parser.add_argument("jar", type=Path, help="Path to the official v1.7.4 tla2tools.jar")
     parser.add_argument("--mutations", action="store_true", help="Check deliberately broken variants too")
     parser.add_argument("--traces", action="store_true", help="Show the expected counterexamples")
+    parser.add_argument("--bosatsu", type=Path, help="Replay the library using this Bosatsu CLI")
     args = parser.parse_args()
     jar = args.jar.resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
         raise SystemExit("Expected the TLA+ tools v1.7.4 jar. See README.md.")
+    observations = set() if args.bosatsu else None
     for model in MODELS:
-        check(jar, model, None, False)
+        check(jar, model, None, False, observations)
+    if args.bosatsu:
+        sys.dont_write_bytecode = True
+        from replay import replay
+        replay(args.bosatsu.resolve(), observations, args.mutations or args.traces)
     if args.mutations or args.traces:
         for model, *mutation in MUTATIONS:
             check(jar, model, mutation, args.traces)

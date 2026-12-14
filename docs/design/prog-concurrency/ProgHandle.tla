@@ -22,12 +22,12 @@ Read ==
   /\ UNCHANGED <<handle, callers, closes, closedAs, fresh>>
 
 CancelRead ==
-  /\ read = "waiting" /\ read' = "canceled"
+  /\ handle = "open" /\ read = "waiting" /\ read' = "canceled"
   /\ UNCHANGED <<handle, posted, callers, closes, closedAs, fresh>>
 
 OldNotice ==
   /\ posted /\ posted' = FALSE
-  /\ read' = IF read = "waiting" THEN "ok" ELSE read
+  /\ read' = IF handle = "open" /\ read = "waiting" THEN "ok" ELSE read
   /\ UNCHANGED <<handle, callers, closes, closedAs, fresh>>
 
 Close(i) ==
@@ -83,7 +83,7 @@ SafeClose ==
 NoResurrection ==
   [][(posted /\ ~posted' /\ read # "waiting") => UNCHANGED <<read, fresh>>]_vars
 RejectLateRead ==
-  [][(handle # "open" /\ read = "new" /\ read' # read)
+  [][(handle # "open" /\ read \in {"new","waiting"} /\ read' # read)
        => read' = "BadFileDescriptor"]_vars
 Completes == <>Terminal
 =====================================================================

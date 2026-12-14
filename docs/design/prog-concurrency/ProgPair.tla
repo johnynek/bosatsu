@@ -1,15 +1,16 @@
 --------------------------- MODULE ProgPair ---------------------------
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC
 
-\* The outer resource is already open. The first start has registered its
-\* child. A failed second start exercises partial acquisition by the runner.
+\* The outer resource is already open. Each child has one inner bracket.
 Kids == {1, 2}
 Modes == {"both", "race", "outcomes"}
-VARIABLES mode, blocked, child, parent, abort, cancel, signals,
-          notices, first, selected, result, errors
+Waits == {"first", "second", "left", "right"}
+Acquiring == {"reserveLeft", "reserveRight", "arm"}
+VARIABLES mode, blocked, child, parent, cut, signals, parked,
+          notices, first, selected, result, errors, events
+vars == <<mode, blocked, child, parent, cut, signals, parked,
+          notices, first, selected, result, errors, events>>
 
-vars == <<mode, blocked, child, parent, abort, cancel, signals,
-          notices, first, selected, result, errors>>
 Blank(pc) == [pc |-> pc, acquired |-> FALSE, enters |-> 0, exits |-> 0,
               out |-> "ok", stamp |-> 0]
 Started == {i \in Kids : child[i].pc # "absent"}
@@ -17,22 +18,40 @@ Done == {i \in Kids : child[i].pc = "done"}
 Failed == {i \in Done : child[i].out = "error"}
 HandedOff == parent \in {"outerRelease", "done"}
 Terminal == parent = "done" /\ notices = {}
+Canceled == cut # "none"
+Aborted == result = "runnerFailure"
 
 Init ==
   /\ mode \in Modes
   \* A permanently unready stream needs a reason to be interrupted.
   /\ blocked \in IF mode = "outcomes" THEN {0} ELSE 0..2
-  /\ child = <<Blank("new"), Blank("absent")>>
-  /\ parent = "startRight"
-  /\ abort = FALSE /\ cancel = FALSE /\ signals = {}
-  /\ notices = {} /\ first = 0 /\ selected = 0
-  /\ result = "pending" /\ errors = <<>>
+  /\ child = <<Blank("absent"), Blank("absent")>>
+  /\ parent = "reserveLeft" /\ cut = "none" /\ parked = FALSE
+  /\ signals = {} /\ notices = {} /\ first = 0 /\ selected = 0
+  /\ result = "pending" /\ errors = <<>> /\ events = <<>>
+
+\* An event denotes a completed call. 1/2 reserve left/right, 3 waits
+\* for either, 4/5 join left/right and 6/7 signal left/right.
+Reserve ==
+  /\ parent \in Acquiring
+  /\ UNCHANGED <<mode, blocked, cut, parked, signals, notices, first, selected, errors>>
+  /\ \/ /\ parent' = "outerRelease" /\ result' = "runnerFailure"
+        /\ UNCHANGED <<events, child>>
+     \/ /\ UNCHANGED result
+        /\ CASE parent = "reserveLeft" ->
+                  /\ parent' = "reserveRight" /\ events' = <<1>> /\ UNCHANGED child
+             [] parent = "reserveRight" ->
+                  /\ parent' = "arm" /\ events' = Append(events, 2) /\ UNCHANGED child
+             [] parent = "arm" ->
+                  \* Both can run only after the scope owns the complete pair.
+                  /\ parent' = "first" /\ child' = <<Blank("new"), Blank("new")>>
+                  /\ UNCHANGED events
 
 \* One step per loop transition. "opening" and "closing" include the
 \* interval up to delivery of a native callback and mask cancellation.
 Local(i, next) ==
   /\ child' = [child EXCEPT ![i] = next]
-  /\ UNCHANGED <<mode, blocked, parent, abort, cancel, signals,
+  /\ UNCHANGED <<mode, blocked, parent, cut, signals, parked, events,
                  notices, first, selected, result, errors>>
 
 ChildStep(i) ==
@@ -59,90 +78,99 @@ ChildStep(i) ==
                                   !.out = IF failed THEN "error" ELSE @])
        [] OTHER -> FALSE
 
+\* Single-child waits are join_either(child, child). There is exactly one
+\* registered link. Each phase is used once, so it doubles as a wait token.
+Targets == CASE parent = "first" -> Kids
+             [] parent = "second" -> {3 - selected}
+             [] parent = "left" -> {1}
+             [] parent = "right" -> {2}
+             [] OTHER -> {}
+
 Publish(i) ==
   /\ child[i].pc = "return"
   /\ child' = [child EXCEPT ![i].pc = "done",
                 ![i].stamp = Cardinality(Done) + 1,
                 ![i].out = IF i \in signals /\ @ = "ok" THEN "canceled" ELSE @]
   /\ first' = IF first = 0 THEN i ELSE first
-  /\ notices' = IF parent = "parked" THEN notices \cup {i} ELSE notices
-  /\ UNCHANGED <<mode, blocked, parent, abort, cancel, signals,
+  /\ notices' = IF parked /\ i \in Targets THEN notices \cup {<<parent, i>>} ELSE notices
+  /\ UNCHANGED <<mode, blocked, parent, cut, signals, parked, events,
                  selected, result, errors>>
 
-\* Compare publication stamps even if the second callback's batch wins.
-Earlier == IF 1 \notin Done THEN 2
-           ELSE IF 2 \notin Done THEN 1
+\* Recheck timestamps when processing a batch, irrespective of wakeup order.
+Available == Targets \cap Done
+Earlier == IF 1 \notin Available THEN 2
+           ELSE IF 2 \notin Available THEN 1
            ELSE IF child[1].stamp < child[2].stamp THEN 1 ELSE 2
 
 Move(to) ==
-  /\ parent' = to
-  /\ UNCHANGED <<mode, blocked, child, abort, cancel, signals,
-                 notices, first, selected, result, errors>>
+  /\ parent' = to /\ parked' = FALSE
+  /\ UNCHANGED <<mode, blocked, child, cut, signals, notices,
+                 first, selected, result, errors, events>>
 
-StartRight ==
-  /\ parent = "startRight"
-  /\ abort' \in BOOLEAN
-  /\ child' = IF abort' THEN child ELSE [child EXCEPT ![2] = Blank("new")]
-  /\ parent' = IF abort' THEN "signalLeft" ELSE "register"
-  /\ UNCHANGED <<mode, blocked, cancel, signals, notices,
-                 first, selected, result, errors>>
+Resume(rest) ==
+  /\ parked' = FALSE /\ notices' = rest
+  /\ selected' = IF parent = "first" THEN Earlier ELSE selected
+  /\ events' = Append(events, IF parent = "first" THEN 3 ELSE 3 + Earlier)
+  /\ parent' = CASE parent = "first" -> "decide"
+                 [] parent = "second" -> "signalLeft"
+                 [] parent = "left" -> "right"
+                 [] parent = "right" -> "finish"
+  /\ UNCHANGED <<mode, blocked, child, cut, signals, first, result, errors>>
 
-\* A single waiter links both children. Leaving "parked" retires both
-\* links. Already queued notifications can run later, even during cleanup.
-Choose(i) ==
-  /\ parent' = "decide" /\ selected' = Earlier
-  /\ notices' = notices \ {i}
-  /\ UNCHANGED <<mode, blocked, child, abort, cancel, signals,
-                 first, result, errors>>
+Interrupt == Canceled /\ parent \in {"first", "decide", "second"}
+Register ==
+  /\ parent \in Waits /\ ~parked /\ ~Interrupt
+  /\ IF Available # {} THEN Resume(notices)
+     ELSE /\ parked' = TRUE
+          /\ UNCHANGED <<mode, blocked, child, parent, cut, signals,
+                         notices, first, selected, result, errors, events>>
 
-Deliver(i) ==
-  /\ i \in notices
-  /\ IF parent = "parked" THEN Choose(i)
-     ELSE /\ notices' = notices \ {i}
-          /\ UNCHANGED <<mode, blocked, child, parent, abort, cancel,
-                         signals, first, selected, result, errors>>
+Deliver(n) ==
+  LET rest == notices \ {n}
+  IN IF parked /\ n[1] = parent
+     THEN ~Interrupt /\ Resume(rest)
+     ELSE /\ notices' = rest
+          /\ UNCHANGED <<mode, blocked, child, parent, cut, signals, parked,
+                         first, selected, result, errors, events>>
 
 Wait ==
-  \/ /\ ~cancel /\ parent = "register"
-     /\ IF Done = {} THEN Move("parked") ELSE Choose(0)
-  \/ /\ ~cancel /\ parent = "decide"
+  \/ Register
+  \/ /\ ~Canceled /\ parent = "decide"
      /\ IF mode = "race" \/ (mode = "both" /\ selected \in Failed)
         THEN Move("signalLeft") ELSE Move("second")
-  \/ /\ ~cancel /\ parent = "second" /\ Done = Kids /\ Move("signalLeft")
-  \/ /\ cancel /\ parent \in {"register", "parked", "decide", "second"}
-     /\ Move("signalLeft")
+  \/ Interrupt /\ Move("signalLeft")
 
 Signal(i) ==
   /\ parent = IF i = 1 THEN "signalLeft" ELSE "signalRight"
-  /\ signals' = signals \cup ({i} \cap Started)
-  /\ parent' = IF i = 2 \/ abort THEN "drain" ELSE "signalRight"
-  /\ UNCHANGED <<mode, blocked, child, abort, cancel, notices,
-                 first, selected, result, errors>>
+  /\ signals' = signals \cup {i} /\ events' = Append(events, 5 + i)
+  /\ parent' = IF i = 2 THEN "left" ELSE "signalRight"
+  /\ UNCHANGED <<mode, blocked, child, cut, parked, notices, first, selected, result, errors>>
 
 Finish ==
-  /\ parent = "drain" /\ Done = Started
-  /\ LET interrupted == abort \/ cancel
-         normalPair == mode = "outcomes" /\ ~interrupted
-         primary == IF interrupted THEN 1 ELSE selected
-     IN /\ result' = IF abort THEN "runnerFailure"
-                     ELSE IF normalPair THEN "outcomes"
+  /\ parent = "finish"
+  /\ LET normalPair == mode = "outcomes" /\ ~Canceled
+         primary == IF Canceled THEN 1 ELSE selected
+     IN /\ result' = IF normalPair THEN "outcomes"
                      ELSE IF Failed # {} THEN "error"
-                     ELSE IF cancel THEN "canceled"
+                     ELSE IF Canceled THEN "canceled"
                      ELSE IF mode = "race" THEN "winner" ELSE "values"
         /\ errors' = IF normalPair THEN <<>>
                      ELSE SelectSeq(<<primary, 3 - primary>>, LAMBDA i: i \in Failed)
   /\ parent' = "outerRelease"
-  /\ UNCHANGED <<mode, blocked, child, abort, cancel, signals, notices,
-                 first, selected>>
+  /\ UNCHANGED <<mode, blocked, child, cut, parked, signals, notices, first, selected, events>>
 
 Request ==
-  /\ ~cancel /\ ~HandedOff /\ cancel' = TRUE
-  /\ UNCHANGED <<mode, blocked, child, parent, abort, signals, notices,
-                 first, selected, result, errors>>
+  /\ ~Canceled /\ ~HandedOff
+  /\ cut' = CASE parent \in Acquiring \cup {"first"} -> "skip"
+               [] parent \in {"decide", "second"} -> "afterFirst"
+               [] OTHER -> "finish"
+  /\ UNCHANGED <<mode, blocked, child, parent, signals, parked, notices,
+                 first, selected, result, errors, events>>
 
 Advance ==
-  \/ StartRight \/ Wait \/ Finish
-  \/ \E i \in Kids : ChildStep(i) \/ Publish(i) \/ Deliver(i) \/ Signal(i)
+  \/ Reserve \/ Wait \/ Finish
+  \/ \E i \in Kids : ChildStep(i) \/ Publish(i) \/ Signal(i)
+  \/ \E n \in notices : Deliver(n)
   \/ parent = "outerRelease" /\ Move("done")
 Next == Advance \/ Request \/ (Terminal /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Advance)
@@ -153,22 +181,26 @@ TypeOK ==
                                 "closing","return","done"},
                          acquired : BOOLEAN, enters : 0..1, exits : 0..1,
                          out : {"ok","error","canceled"}, stamp : 0..2]]
-  /\ parent \in {"startRight","register","parked","decide","second","signalLeft",
-                 "signalRight","drain","outerRelease","done"}
-  /\ cancel \in BOOLEAN /\ abort \in BOOLEAN /\ signals \subseteq Started
+  /\ parent \in Acquiring \cup Waits \cup {"decide","signalLeft","signalRight",
+                                          "finish","outerRelease","done"}
+  /\ cut \in {"none","skip","afterFirst","finish"}
+  /\ parked \in BOOLEAN /\ signals \subseteq Started /\ events \in Seq(1..7)
   /\ first \in 0..2 /\ selected \in 0..2 /\ errors \in Seq(Kids)
   /\ result \in {"pending","runnerFailure","outcomes","error","canceled","winner","values"}
 
-\* No state needs an optional cancellation to rescue it.
 ProgressPossible == Terminal \/ ENABLED Advance
 ValidWait ==
-  /\ notices \subseteq Done
+  /\ notices \subseteq Waits \X Done
   /\ selected # 0 => selected = first /\ selected \in Done
-  /\ parent = "parked" => Done = notices
-  /\ parent = "drain" => signals = Started
-  /\ signals # {} /\ ~abort /\ ~cancel /\ Done # Kids =>
+  /\ parked => parent \in Waits /\ \A i \in Available : <<parent,i>> \in notices
+  /\ parent \in {"left","right","finish"} => signals = Kids
+  /\ signals # {} /\ ~Canceled /\ Done # Kids =>
        mode = "race" \/ (mode = "both" /\ selected \in Failed)
+  /\ (parent \in Acquiring \/ Aborted) => Started = {}
   /\ HandedOff => Done = Started
+  /\ HandedOff /\ ~Aborted => SubSeq(events, Len(events)-3, Len(events)) = <<6,7,4,5>>
+  /\ parent = "right" => 1 \in Done
+  /\ parent = "finish" => Done = Kids
 ReleaseSafety ==
   \A i \in Kids :
     LET f == child[i] IN
@@ -178,19 +210,27 @@ ReleaseSafety ==
       /\ f.pc = "closing" => f.enters = 1 /\ f.exits = 0
       /\ i \in Done => f.stamp \in 1..2
 CorrectResult ==
-  HandedOff =>
-    /\ (abort <=> result = "runnerFailure")
-    /\ (~abort /\ cancel => result \in {"canceled", "error"})
-    /\ (~abort /\ ~cancel => selected = first /\ selected \in Kids)
+  HandedOff /\ ~Aborted =>
+    /\ (result = "canceled" <=> Canceled /\ Failed = {})
+    /\ (~Canceled /\ Failed = {} /\ mode = "both" => result = "values")
+    /\ (~Canceled /\ Failed = {} /\ mode = "race" => result = "winner")
+    /\ (~Canceled => selected = first /\ selected \in Kids)
     /\ (result = "winner" => mode = "race" /\ selected = first
                                /\ child[selected].out = "ok")
     /\ (result = "values" => mode = "both" /\ \A i \in Kids : child[i].out = "ok")
-    /\ (result = "outcomes" <=> mode = "outcomes" /\ ~abort /\ ~cancel)
+    /\ (result = "outcomes" <=> mode = "outcomes" /\ ~Canceled)
     /\ IF result = "outcomes" THEN errors = <<>>
        ELSE /\ {errors[k] : k \in 1..Len(errors)} = Failed
             /\ Len(errors) = Cardinality(Failed)
-            /\ (Len(errors) = 2 => errors[1] = IF cancel THEN 1 ELSE first)
-            /\ (~abort => (result = "error" <=> Failed # {}))
+            /\ (Len(errors) = 2 => errors[1] = IF Canceled THEN 1 ELSE first)
+            /\ (result = "error" <=> Failed # {})
+
+\* Export only finite observations visible to the library. check.py adds
+\* this invariant when replaying the model against the design's definitions.
+Replay ==
+  IF Terminal /\ ~Aborted THEN
+    PrintT(<<"pair", mode, cut, first, child[1].out, child[2].out, events, result, errors>>)
+  ELSE TRUE
 
 NoRestart ==
   [][\A i \in Kids :

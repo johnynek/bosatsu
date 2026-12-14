@@ -174,11 +174,18 @@ def join_owned[e, a](child: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
   )
 ```
 
-Executing `start(p)` registers a fresh child with the current scope before
-the child can run. Reusing `p` creates a new execution. The first child may
-finish before the second starts. Keep `Owned` and its constructor private
-to this package. Only the parent uses this wrapper, and only inside the
-scope that registered the child. Pass just the `Fiber` to user callbacks.
+Executing `start(p)` reserves a fresh child in the current masked
+acquisition. It returns an `Owned` handle but leaves the child parked.
+Only `scoped` can make the child runnable, after installing the settlement
+frame and all mandatory ownership edges. A nested scope commits only its
+own reservations. Either child can finish before the parent first waits.
+
+Keep `Owned` and its constructor private to this package. Only the parent
+uses this wrapper, and only in the registering scope. During acquisition
+the library may reserve children and assemble the result. Waiting on a
+reservation would deadlock. Pass just the `Fiber` to user callbacks after
+activation. Each `start` reserves a distinct execution, even for the same
+`Prog`.
 
 `join_either` waits for the first published outcome of its two children.
 It leaves both outcomes available for subsequent joins and never stops
@@ -253,9 +260,10 @@ with_file(path, Read, h -> (
 ))
 ```
 
-If `start` were exposed without a child scope, the file could close
-before the first read. Attaching the child to the parent fiber's lifetime
-is insufficient. The parent can continue long after it has left `with_file`.
+If a public `start` made a child runnable without a matching settlement
+frame, the file could close before the first read. Attaching the child
+to the parent fiber's lifetime is insufficient. The parent can continue
+long after it has left `with_file`.
 
 In the safe version, `both_io` owns both executions. Even if the other
 branch fails first, the file stays open until its reader has stopped.
@@ -351,6 +359,9 @@ Each use must preserve outstanding errors and propagate cancellation.
    acquisition through registration of the finalizer. A failed acquisition
    owns its partial cleanup. A successful one must install exactly one
    release before unmasking, even if a cancellation request is pending.
+   Commit any reserved children with this frame in one scheduler step.
+   Discard uncommitted reservations on acquisition failure or a runner
+   fault. No child code has run and no child outcome is owed.
 2. Restore the caller's previous mask for the body. If a request is now
    deliverable, skip the body and proceed directly to release. An inner
    bracket inside an outer acquisition or release must preserve that
@@ -436,9 +447,10 @@ A child canceled cleanly on scope exit leaves the callback result intact.
 Two nested calls to `with_fiber` would stop and join one child before
 signaling the other. They would also raise failures that `both_outcomes`
 needs to return as data. Instead, acquire both children in a single
-`scoped` region. The parent owns each child from the moment `start`
-registers it. If the runner fails during the second start, its supervised
-unwind still stops and joins the first child.
+`scoped` region. Its `settle` function needs the complete pair. A failure
+during the second reservation leaves no pair to pass to it. Discard any
+reservations before unwinding outer scopes. After activation, use the
+normal signal-and-join sequence even if the parent never enters `wait_for`.
 
 In `run_pair`, `stop` decides whether the first completion ends the wait.
 Returning from `wait_for` starts protected settlement. On normal handoff,
@@ -608,12 +620,15 @@ the loop, workers and a path for cleanup submissions available until
 outstanding requests and finalizers settle. If a service is unavailable,
 fail its cleanup requests explicitly and continue with independent releases.
 
-A broken worker cannot supply an `a` or an `e`. Propagate the runner fault
-through dependent waits without publishing a fictitious child outcome.
-Still route application failures through the typed handlers of the scope
-that owns them. For example, if one branch of `both_outcomes` failed
-and the other lost its worker, unwind with the known branch error as on
-cancellation. Even successful recovery cannot clear the runner fault.
+A broken worker cannot supply an `a` or an `e`. Stop dependent work and
+unwind the affected fiber as on cancellation. A fault notification alone
+cannot complete a join. First establish that the worker has stopped using
+its inputs, then settle the fiber's finalizers. Publish the actual unwind
+outcome (`Canceled` or `Errored`) and retain the runner fault separately.
+For example, if one branch of `both_outcomes` failed and the other lost
+its worker, the parent must unwind too. Its protected joins collect both
+outcomes and `finish` propagates the known branch error through the typed
+handlers. Even successful recovery cannot clear the runner fault.
 
 The embedding API returns this typed result. The CLI handles a runner
 failure with a diagnostic and a nonzero exit status. The test runner turns
@@ -754,10 +769,13 @@ Publish completions from both pools to synchronized queues. A wakeup
 means work is available. [Wakeups can coalesce](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/async.rst).
 Use a checked notification path, such as a nonblocking pipe watched by
 the loop on POSIX. A full pipe already has a notification pending. Keep
-an independent timer while work is outstanding so a failed notification
-can reach the supervisor. If a budget leaves results queued, schedule
-another turn. Close the notification channel only after all producers
-stop. Use `uv_async_send` only where its failure paths meet the same rule.
+an independent timer until all producers stop and the supervisor has
+drained both results and notification failures. A worker can fail to
+signal **after** a previous wakeup drained its result. Check for faults
+even when the queue is empty. If a budget leaves results queued, schedule
+another turn. Close the channel once producers have stopped and deliveries
+have settled. Use `uv_async_send` only where its failure paths meet the same
+rule.
 
 `compute` promises a deferred pure result. Allow a smaller worker count if
 some threads cannot start. On C, establish a functioning pool before
@@ -832,8 +850,10 @@ borrowed by another.
 
 Move each shared handle from open to closing **before** submitting close.
 Reject new operations with `BadFileDescriptor`. Withdraw outstanding
-readiness waits that have no native IO in flight. If close wins, resume
-those waiters with `BadFileDescriptor`. Waiting for bytes from a silent
+readiness waits that have no native IO in flight. Marking the handle
+closing wins against any still-pending readiness wait. From that point
+even a queued notification or cancellation must leave the waiter for
+withdrawal with `BadFileDescriptor`. Waiting for bytes from a silent
 peer here can prevent close forever. Retire the wait registration before
 descriptor reuse. A delayed readiness event must match both the original
 handle and its current wait token to deliver a result.
@@ -949,18 +969,31 @@ worker submission errors, into the declared operation or runner failure.
 ## What the TLA+ models check
 
 The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
-cover five parts of this design separately. TLC explored all reachable
+cover six parts of this design separately. TLC explored all reachable
 states at the stated bounds with deadlock detection enabled. A terminal
 state may stutter. A nonterminal state must have a way forward, and a
 fair execution must eventually discharge its obligations.
 
 | Model | Distinct states | Checked obligations |
 | --- | ---: | --- |
-| `ProgPair` | 15,555 | The first publication wins even with reversed callback delivery. Both children settle before outer release. A failed second start still cleans up the first. |
+| `ProgPair` | 24,846 | No child runs before the pair is armed. The earliest publication wins. Old wakeups cannot resume later joins. Both children settle before outer release. |
+| `ProgScope` | 155 | A failed acquisition owes no release. A successful scope settles once, respects the inherited mask and preserves body and cleanup failures in order. |
 | `ProgJoins` | 28,142 | Five fibers can attempt arbitrary waits. Ownership and join edges stay acyclic. Rejection leaves signals and wait registrations unchanged. |
 | `ProgCleanup` | 4,808 | Two cancellation requests can interrupt nested acquisition and cleanup. Enter each owed release once, in order, even on failure. Successful rename disarms unlink. |
 | `ProgHandle` | 120 | Two aliases can close a stream with a pending read. Close happens once. Old notifications cannot satisfy a new read after descriptor reuse. |
-| `ProgLoop` | 450 | Two worker completions reach their waiters despite a busy fiber, coalescing, a one-item drain budget and failed wakeups. |
+| `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
+
+With `--bosatsu`, the checker type-checks the library blocks above against
+`Bosatsu/Prog`. It then runs their definitions with scripted primitives
+against 147 distinct pair observations and 40 single-scope observations
+from TLC. It compares the ordered calls that completed and the returned
+outcome, including error order. For instance, changing only `settle` to
+signal the left child twice fails replay even if TLC still passes.
+
+This checks the library's policy given those primitive results. It leaves
+implementation tests for the interpreter's masks, recovery across error
+types, fatal faults after activation, native callbacks and the scheduler.
+The separate graphs do not exercise every interaction between protocols.
 
 **Safety** applies even if the scheduler stops making progress. For
 example, an acquired resource cannot be released twice. **Liveness**
@@ -1023,7 +1056,10 @@ capability only where the API provides a typed way to do so.
    lost and coalesced wakeups, deep thunks on small stacks and shutdown
    with jobs pending.
 4. **Internal fibers.** Implement `start`, `wait_fiber`, `join_either`
-   and `request_cancel`. Test simultaneous and repeated joins, a wait
+   and `request_cancel`. Include the reservation and activation protocol
+   of `scoped`. Fail each reservation and the commit step. Assert zero
+   child executions, no live registrations and normal outer cleanup.
+   Test simultaneous and repeated joins, a wait
    cycle through a `Var` and an escaped reference to a completed child.
    For `join_either`, test both publication orders, identical targets,
    completion before registration and delayed waiter processing in reverse
@@ -1061,8 +1097,10 @@ code needs no host entry point for `join`, `cancel`, `with_fiber`, `bracket`,
 `run_pair`, `both_outcomes`, `both` or `race`. Exercise the pure policies
 with all 108 combinations of three operations, two publication orders,
 three outcomes per child and two parent states (normal or canceled).
-Check both the stop decision and the final result. Run the scheduler
-tests separately.
+Check both the stop decision and the final result. These synthetic inputs
+include combinations unreachable in the bounded pair model. Also run
+the TLC replay against this guide and repeat the scenarios with each
+backend's real scheduler.
 
 Every step has the same failure test. Inject each non-OOM failure at the
 host boundary and assert the precise typed result, the resources still

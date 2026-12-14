@@ -1,5 +1,5 @@
 -------------------------- MODULE ProgJoins --------------------------
-EXTENDS Naturals, Sequences
+EXTENDS Naturals, Sequences, TLC
 
 \* Root 1 owns 2 and 3. They own 4 and 5. Each may try one public wait,
 \* including self-join, ancestor-join, and cancel with a checked wait.
@@ -24,6 +24,21 @@ Reaches(i, goal, seen) ==
   ELSE IF i \in seen THEN FALSE
   ELSE \E j \in Deps(i) : Reaches(j, goal, seen \cup {i})
 
+\* Cross-check rejection by a separate breadth-first expansion. Keep
+\* i, j and the chosen mode in scope so a dropped cancel is observable.
+RECURSIVE Expand(_, _)
+Expand(seen, n) ==
+  IF n = 0 THEN seen
+  ELSE Expand(seen \cup UNION {Deps(k) : k \in seen}, n - 1)
+CheckWait(i, j, stop) ==
+  CASE pc'[i] = "CyclicJoin" ->
+         Assert(i \in Expand({j}, Len(Owners)), "Rejected a valid wait")
+    [] j \notin Live ->
+         Assert(pc'[i] = "ready" /\ UNCHANGED <<signals, waiting>>, "Missed cached result")
+    [] OTHER ->
+         Assert(pc'[i] = "parked" /\ waiting'[i] = j /\
+                signals' = signals \cup (IF stop THEN {j} ELSE {}), "Wrong wait or signal")
+
 Try(i, j, stop) ==
   /\ pc[i] = "open" /\ i \notin signals
   /\ IF Reaches(j, i, {})
@@ -35,6 +50,7 @@ Try(i, j, stop) ==
           ELSE /\ pc' = [pc EXCEPT ![i] = "parked"]
                /\ waiting' = [waiting EXCEPT ![i] = j]
                /\ signals' = IF stop THEN signals \cup {j} ELSE signals
+  /\ CheckWait(i, j, stop)
 
 Resume(i) ==
   /\ pc[i] = "parked" /\ (waiting[i] \notin Live \/ i \in signals)
