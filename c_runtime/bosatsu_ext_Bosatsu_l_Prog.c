@@ -305,7 +305,7 @@ struct BSTS_Prog_Runtime {
   BSTS_Prog_Fiber root;
   BSTS_Prog_Test_Result result;
   int runtime_status;
-  void *io_state;
+  void *io_state; // roots run-local standard-handle state until the loop closes
 #if !defined(_WIN32)
   BSTS_Prog_IO io;
 #endif
@@ -383,6 +383,10 @@ _Bool bsts_Bosatsu_Prog_cancel_root_wait(uv_loop_t *loop)
   {
     return 0;
   }
+  // Consume the hook before running backend code. Withdrawal owns only
+  // this wait. The backend settles any native callback before publishing
+  // through the ordinary token check, which still owns the stack.
+  // See ProgNativeWait.tla: WritePrefix and IndependentWaits.
   BSTS_Prog_Cancel_Wait cancel = suspended->cancel;
   suspended->cancel = NULL;
   cancel(suspended);
@@ -831,6 +835,8 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
     return bsts_prog_result(1, prog);
   }
 
+  // The root withdrawal hook can find this run from its loop callbacks.
+  // The runtime stays on this registered stack until the loop is closed.
   runtime.loop.data = &runtime;
   runtime.runtime_status = uv_idle_init(&runtime.loop, &runtime.ready);
   if (runtime.runtime_status == 0)
