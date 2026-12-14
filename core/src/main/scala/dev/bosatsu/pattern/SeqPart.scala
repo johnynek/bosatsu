@@ -1,5 +1,6 @@
 package dev.bosatsu.pattern
 
+import cats.Eq
 import dev.bosatsu.set.{Rel, SetOps}
 
 sealed trait SeqPart[+Elem] derives CanEqual {
@@ -127,5 +128,12 @@ object SeqPart {
           case Some(u) => u
         }
       }
+
+      val structuralEq: Eq[SeqPart1[A]] =
+        Eq.instance {
+          case (Lit(a1), Lit(a2)) => setOpsA.structuralEq.eqv(a1, a2)
+          case (AnyElem, AnyElem) => true
+          case _                  => false
+        }
     }
 }

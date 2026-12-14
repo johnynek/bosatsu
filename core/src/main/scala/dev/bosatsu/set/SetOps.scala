@@ -50,6 +50,14 @@ trait SetOps[A] extends Relatable[A] {
   def equiv(a: A, b: A): Boolean =
     relate(a, b) == Rel.Same
 
+  /** Equality of representations, which is finer than equiv: equiv compares
+    * the sets two values denote, this compares the values themselves.
+    *
+    * Law: every operation here gives equal results (lists compared element by
+    * element) for equal arguments. Structural equality always satisfies it.
+    */
+  def structuralEq: Eq[A]
+
   /** Remove all items in p2 from all items in p1 and unify the remaining union
     */
   def differenceAll(p1: List[A], p2: List[A]): List[A] =
@@ -87,12 +95,19 @@ trait SetOps[A] extends Relatable[A] {
     val superSetIsSmaller =
       new Ordering[List[A]] {
         def compare(x: List[A], y: List[A]): Int = {
-          val rBigger = differenceAll(x, y).isEmpty
-          val lBigger = differenceAll(y, x).isEmpty
+          // Greedy search mostly compares candidates that are equal, since
+          // diffs often commute. For equal x and y, structuralEq's law makes
+          // both subset checks below agree, and the sizes are equal, so the
+          // answer is 0 without the two differenceAll calls.
+          if (x.corresponds(y)(structuralEq.eqv)) 0
+          else {
+            val rBigger = differenceAll(x, y).isEmpty
+            val lBigger = differenceAll(y, x).isEmpty
 
-          if (lBigger && !rBigger) -1
-          else if (rBigger && !lBigger) 1
-          else java.lang.Integer.compare(x.size, y.size)
+            if (lBigger && !rBigger) -1
+            else if (rBigger && !lBigger) 1
+            else java.lang.Integer.compare(x.size, y.size)
+          }
         }
       }
     val normB = clearSubs(branches, Nil)
@@ -104,20 +119,48 @@ trait SetOps[A] extends Relatable[A] {
         superSetIsSmaller
       )
 
+    // Adding the missing branches to the branches should leave nothing
+    // missing, but difference is an upper bound, so another round of search can
+    // find more. Each round searches over every pattern found so far, and costs
+    // more than linearly in their number: a round over a thousand patterns
+    // took 15 seconds. So we stop when a round finds at least as many new
+    // patterns as the round before it, since then the rounds are not converging
+    // (an approximate difference keeps leaving remainders, as with ill-typed
+    // patterns), when more than CloseMissingLimit patterns are missing, or after
+    // 8 rounds. lastAdded is how many patterns the previous round added. The
+    // round that stops us still adds its patterns, so stopping on progress
+    // changes the result only when a later round would have added more.
+    //
+    // Rounds only add patterns, and the first round runs whenever no pattern
+    // is missing yet, so where we stop changes which missing patterns we
+    // return but not whether we return any. TotalityCheck relies on that,
+    // since it only asks whether anything is missing when relating a pattern
+    // to a union.
     @annotation.tailrec
     def closeMissing(
         current: List[A],
+        lastAdded: Int,
         remainingRounds: Int
     ): List[A] =
-      if (remainingRounds <= 0) current
+      if (
+        (remainingRounds <= 0) || current.sizeIs > SetOps.CloseMissingLimit
+      ) current
       else {
         val next = greedyMissing(unifyUnion(normalizedBranches ::: current))
         val additional = differenceAll(next, current)
         if (additional.isEmpty) current
-        else closeMissing(unifyUnion(current ::: additional), remainingRounds - 1)
+        else {
+          val current1 = unifyUnion(current ::: additional)
+          val added = additional.size
+          if (added < lastAdded) {
+            closeMissing(current1, added, remainingRounds - 1)
+          } else current1
+        }
       }
 
-    val missing = closeMissing(greedyMissing(normalizedBranches), 8)
+    // with no previous round, lastAdded does not stop the first round
+    val missing =
+      closeMissing(greedyMissing(normalizedBranches), Int.MaxValue, 8)
 
     // filter any unreachable, which can happen when earlier items shadow later
     // ones
@@ -149,6 +192,10 @@ trait SetOps[A] extends Relatable[A] {
 }
 
 object SetOps {
+
+  // missingBranches stops looking for more missing branches once it has more
+  // than this many (see closeMissing)
+  private val CloseMissingLimit = 64
 
   def allPerms[A](as: List[A]): List[List[A]] = {
     def loop(sz: Int, as: List[A]): List[List[A]] =
@@ -227,6 +274,9 @@ object SetOps {
       override def relate(a1: A, a2: A): Rel =
         if (ordA.equiv(a1, a2)) Rel.Same
         else Rel.Disjoint
+
+      // every operation here reads its arguments only through ordA.equiv
+      val structuralEq: Eq[A] = Eq.instance(ordA.equiv)
     }
 
   def fromFinite[A](items: Iterable[A]): SetOps[Set[A]] =
@@ -263,6 +313,9 @@ object SetOps {
       )
 
       def relate(a: Set[A], b: Set[A]) = rel.relate(a, b)
+
+      // every operation here compares items as Set does, and so does this
+      val structuralEq: Eq[Set[A]] = summon[Eq[Set[A]]]
     }
 
   // for types with only one value, Null, Unit, Nil
@@ -280,6 +333,9 @@ object SetOps {
         if (u.isEmpty) Nil else intr
 
       def relate(a1: A, a2: A): Rel = Rel.Same
+
+      // no operation here reads the value of an argument
+      val structuralEq: Eq[A] = Eq.allEqual[A]
     }
 
   def imap[A, B](sa: SetOps[A], fn: A => B, invf: B => A): SetOps[B] =
@@ -300,6 +356,13 @@ object SetOps {
 
       def relate(a1: B, a2: B): Rel =
         sa.relate(invf(a1), invf(a2))
+
+      // every operation here reads its arguments only through invf and maps
+      // sa's results with fn. So this satisfies the law when sa's does and
+      // invf(fn(_)) keeps equal values equal, which holds when
+      // sa.structuralEq holds only for equal values. fn and invf need not be
+      // inverses.
+      val structuralEq: Eq[B] = Eq.by(invf)(using sa.structuralEq)
     }
 
   def product[A, B](sa: SetOps[A], sb: SetOps[B]): SetOps[(A, B)] =
@@ -413,5 +476,11 @@ object SetOps {
 
       override def relate(left: (A, B), right: (A, B)): Rel =
         sa.relate(left._1, right._1).lazyCombine(sb.relate(left._2, right._2))
+
+      val structuralEq: Eq[(A, B)] =
+        Eq.instance { (left, right) =>
+          sa.structuralEq.eqv(left._1, right._1) &&
+          sb.structuralEq.eqv(left._2, right._2)
+        }
     }
 }

@@ -4,6 +4,7 @@ import dev.bosatsu.set.{Rel, SetOps}
 import dev.bosatsu.StringUtil
 import org.scalacheck.{Arbitrary, Gen, Shrink}
 import org.scalacheck.Prop.forAll
+import scala.util.hashing.MurmurHash3
 
 import SeqPattern.{Cat, Empty}
 import SeqPart.{Wildcard, AnyElem, Lit}
@@ -944,5 +945,42 @@ class SeqPatternTest extends SeqPatternLaws[Int, Int, String, Unit] {
 
     assertEquals(setOps.relate(p2, p1), Rel.Intersects)
     assert(setOps.intersection(p1, p2).nonEmpty)
+  }
+
+  test("unifyPairs agrees with checking every pair after each unification") {
+    // the definition of unifyPairs, which it computes without repeating a
+    // check
+    def naive(items: List[Int])(unify: (Int, Int) => Option[Int]): List[Int] = {
+      val indexed = items.toVector
+      val pairs =
+        for {
+          i <- indexed.indices.iterator
+          j <- ((i + 1) until indexed.size).iterator
+          u <- unify(indexed(i), indexed(j)).iterator
+        } yield (u, i, j)
+
+      if (pairs.hasNext) {
+        val (u, i, j) = pairs.next()
+        val rest = indexed.indices.collect {
+          case k if (k != i) && (k != j) => indexed(k)
+        }
+        naive(u :: rest.toList)(unify)
+      } else items
+    }
+
+    // a pure function that accepts about 1 in mod pairs, and depends on order
+    val genUnify: Gen[(Int, Int) => Option[Int]] =
+      for {
+        salt <- Gen.choose(Int.MinValue, Int.MaxValue)
+        mod <- Gen.choose(1, 8)
+      } yield { (a: Int, b: Int) =>
+        val h =
+          MurmurHash3.finalizeHash(MurmurHash3.mix(MurmurHash3.mix(salt, a), b), 2)
+        if (Math.floorMod(h, mod) == 0) Some(3 * a + b) else None
+      }
+
+    forAll(Gen.listOf(Gen.choose(0, 20)), genUnify) { (items, unify) =>
+      assertEquals(SeqPattern.unifyPairs(items)(unify), naive(items)(unify))
+    }
   }
 }

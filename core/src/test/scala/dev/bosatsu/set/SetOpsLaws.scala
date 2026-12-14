@@ -315,6 +315,26 @@ abstract class SetOpsLaws[A] extends munit.ScalaCheckSuite {
     }
   }
 
+  test("operations give structurally equal results for structurally equal arguments") {
+    // missingBranches relies on this to skip comparing equal candidates
+    def sameList(x: List[A], y: List[A]): Boolean =
+      x.corresponds(y)(structuralEq.eqv)
+
+    forAll(genItem, genItem, genItem) { (a, b, c) =>
+      assert(structuralEq.eqv(a, a), s"$a is not structurally equal to itself")
+      assertEquals(structuralEq.eqv(a, b), structuralEq.eqv(b, a))
+      if (structuralEq.eqv(a, b)) {
+        assertEquals(isTop(a), isTop(b))
+        assertEquals(relate(a, c), relate(b, c))
+        assertEquals(relate(c, a), relate(c, b))
+        assert(sameList(difference(a, c), difference(b, c)))
+        assert(sameList(difference(c, a), difference(c, b)))
+        assert(sameList(intersection(a, c), intersection(b, c)))
+        assert(sameList(unifyUnion(a :: c :: Nil), unifyUnion(b :: c :: Nil)))
+      }
+    }
+  }
+
   test("relate consistency") {
     forAll(genItem, genItem, eqUnion) { (a, b, eqv) =>
       val relAb = setOps.relate(a, b)
