@@ -14,5 +14,15 @@ BValue bsts_Bosatsu_Prog_suspended_request(BSTS_Prog_Suspended *suspended);
 uv_loop_t *bsts_Bosatsu_Prog_suspended_loop(BSTS_Prog_Suspended *suspended);
 void bsts_Bosatsu_Prog_suspended_success(BSTS_Prog_Suspended *suspended, BValue value);
 void bsts_Bosatsu_Prog_suspended_error(BSTS_Prog_Suspended *suspended, BValue error);
+// Publish a constructed Pure or Raise. Completion runs on the loop.
+void bsts_Bosatsu_Prog_suspended_result(BSTS_Prog_Suspended *suspended, BValue result);
+
+// Single outstanding native IO operation for the root. Work returns Pure or
+// Raise and can use managed values. The error mapper runs on the loop.
+int bsts_Bosatsu_Prog_suspended_submit_io(
+    BSTS_Prog_Suspended *suspended,
+    BValue (*work)(BValue),
+    BValue (*error)(int),
+    void (*complete)(BSTS_Prog_Suspended *, BValue));
 
 #endif

@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "bosatsu_ext_Bosatsu_l_IO_l_Core.h"
 #include "bosatsu_ext_Bosatsu_l_IO_l_Bytes.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
@@ -16,6 +20,12 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <signal.h>
+#if !defined(__linux__)
+#include <spawn.h>
+#else
+#include <pthread.h>
+#endif
+#include <sys/wait.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
 #endif
@@ -95,16 +105,6 @@ static BSTS_Core_Utf8_Pending bsts_core_stdin_utf8_pending;
 
 typedef struct
 {
-  uv_fs_t req;
-  BSTS_Prog_Suspended *suspended;
-  BSTS_Core_Handle *handle;
-  BValue success;
-  int mark_closed;
-  char context[512];
-} BSTS_Core_Fs_Request;
-
-typedef struct
-{
   uv_timer_t timer;
   BSTS_Prog_Suspended *suspended;
   uint64_t timeout_millis;
@@ -118,27 +118,32 @@ typedef struct
 // currently pending request, so forward-declare the recursive request type.
 typedef struct BSTS_Core_Wait_Request BSTS_Core_Wait_Request;
 
+typedef struct
+{
+  uv_timer_t timer;
+  pid_t pid;
+  void *owner;
+  void (*finished)(void *, int, int);
+} BSTS_Child_Watch;
+
 typedef struct BSTS_Core_Process
 {
   uint32_t magic;
-  uv_process_t process;
-  struct BSTS_Core_Process *active_prev;
-  struct BSTS_Core_Process *active_next;
+  BSTS_Child_Watch *watch;
   int exited;
   int exit_code;
   int term_signal;
-  int close_started;
+  int exit_error;
   BSTS_Core_Wait_Request *wait_request;
 } BSTS_Core_Process;
 
-static BSTS_Core_Process *bsts_core_active_processes = NULL;
 static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value);
 
 typedef struct
 {
   BValue args;
-  BSTS_Prog_Suspended *suspended;
   BSTS_Core_Process *process;
+  pid_t pid;
   char *cmd;
   char **argv;
   char *cwd;
@@ -353,9 +358,50 @@ static BValue bsts_prog_effect3(BValue a, BValue b, BValue c, BValue (*fn)(BValu
   return alloc_enum2(5, alloc_struct3(a, b, c), alloc_boxed_pure_fn1(fn));
 }
 
-static BValue bsts_prog_effect4(BValue a, BValue b, BValue c, BValue d, BValue (*fn)(BValue))
+typedef struct
 {
-  return alloc_enum2(5, alloc_struct4(a, b, c, d), alloc_boxed_pure_fn1(fn));
+  BValue args;
+  BValue (*work)(BValue);
+} BSTS_Core_IO_Operation;
+
+static BValue bsts_core_io_worker_error(int status)
+{
+  return bsts_ioerror_from_uv(status, "dispatching native IO");
+}
+
+static BValue bsts_core_io_work(BValue arg)
+{
+  BSTS_Core_IO_Operation *operation = BSTS_PTR(BSTS_Core_IO_Operation, arg);
+  return operation->work(operation->args);
+}
+
+static int bsts_core_io_start(BSTS_Prog_Suspended *suspended)
+{
+  int status = bsts_Bosatsu_Prog_suspended_submit_io(
+      suspended, bsts_core_io_work, bsts_core_io_worker_error, bsts_Bosatsu_Prog_suspended_result);
+  if (status < 0)
+  {
+    bsts_Bosatsu_Prog_suspended_error(suspended, bsts_core_io_worker_error(status));
+  }
+  return 0;
+}
+
+static BValue bsts_core_io_suspend(BValue arg)
+{
+  return bsts_Bosatsu_Prog_suspend(arg, bsts_core_io_start);
+}
+
+static BValue bsts_core_io_effect(BValue args, BValue (*work)(BValue))
+{
+  BSTS_Core_IO_Operation *operation = GC_malloc(sizeof(*operation));
+  if (operation == NULL)
+  {
+    perror("GC_malloc failure in bsts_core_io_effect");
+    abort();
+  }
+  operation->args = args;
+  operation->work = work;
+  return bsts_prog_effect1(BSTS_VALUE_FROM_PTR(operation), bsts_core_io_suspend);
 }
 
 static BValue bsts_option_none(void)
@@ -412,30 +458,6 @@ static void bsts_core_utf8_pending_set(BSTS_Core_Utf8_Pending *pending, const ch
   // callers pass at most BSTS_CORE_UTF8_PENDING_MAX bytes
   memcpy(pending->bytes, bytes, len);
   pending->len = (unsigned char)len;
-}
-
-static void bsts_core_fs_request_resume(uv_fs_t *req)
-{
-  BSTS_Core_Fs_Request *request = (BSTS_Core_Fs_Request *)req->data;
-  ssize_t result = req->result;
-  uv_fs_req_cleanup(req);
-
-  // A failed close can still release the descriptor. Never retry on a reused fd.
-  if (request->mark_closed && request->handle != NULL)
-  {
-    request->handle->closed = 1;
-    request->handle->file = -1;
-  }
-
-  if (result < 0)
-  {
-    bsts_Bosatsu_Prog_suspended_error(
-        request->suspended,
-        bsts_ioerror_from_uv((int)result, request->context));
-    return;
-  }
-
-  bsts_Bosatsu_Prog_suspended_success(request->suspended, request->success);
 }
 
 static ssize_t bsts_core_uv_fs_cleanup_start_result(int start, uv_fs_t *req, const char *context)
@@ -537,18 +559,6 @@ static int bsts_core_uv_write_all(BSTS_Core_Handle *handle, const void *data, si
     remaining -= (size_t)wrote;
   }
   return 0;
-}
-
-static int bsts_core_close_start(BSTS_Prog_Suspended *suspended)
-{
-  BSTS_Core_Fs_Request *request =
-      BSTS_PTR(BSTS_Core_Fs_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
-  request->suspended = suspended;
-  return uv_fs_close(
-      bsts_Bosatsu_Prog_suspended_loop(suspended),
-      &request->req,
-      request->handle->file,
-      bsts_core_fs_request_resume);
 }
 
 // Only for NUL-terminated OS arguments. The caller must check for NULL
@@ -675,10 +685,9 @@ static void bsts_core_close_fd_if_open(uv_file *fd)
 {
   if (*fd >= 0)
   {
-    uv_fs_t req;
-    int start = uv_fs_close(NULL, &req, *fd, NULL);
-    (void)bsts_core_uv_fs_cleanup_start_result(start, &req, "closing process stdio");
+    int open_fd = *fd;
     *fd = -1;
+    (void)close(open_fd);
   }
 }
 
@@ -1647,28 +1656,21 @@ static BValue bsts_core_close_effect(BValue handle_value)
     return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
   }
 
+  handle->closed = 1;
   if (handle->close_on_close)
   {
-    // Keep handle_value reachable across request allocation and setup. The
-    // request is GC-managed and stores handle before suspension roots it.
-    BSTS_Core_Fs_Request *request =
-        (BSTS_Core_Fs_Request *)GC_malloc(sizeof(BSTS_Core_Fs_Request));
-    if (request == NULL)
+    uv_file file = handle->file;
+    handle->file = -1;
+    uv_fs_t req;
+    int status = uv_fs_close(NULL, &req, file, NULL);
+    uv_fs_req_cleanup(&req);
+    // A failed close can still release the descriptor. Retire it once.
+    if (status < 0)
     {
-      perror("GC_malloc failure in bsts_core_close_effect");
-      abort();
+      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "closing handle"));
     }
-    request->handle = handle;
-    request->success = bsts_unit_value();
-    request->mark_closed = 1;
-    bsts_contextf(request->context, sizeof(request->context), "closing handle");
-    request->req.data = request;
-    BValue suspended = bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(request), bsts_core_close_start);
-    GC_reachable_here(handle_value);
-    return suspended;
   }
 
-  handle->closed = 1;
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
@@ -2830,56 +2832,72 @@ static BValue bsts_core_process_exit_option(BSTS_Core_Process *process)
   return bsts_option_some(bsts_core_process_exit_value(process));
 }
 
-static void bsts_core_process_root_active(BSTS_Core_Process *process)
+// Keep the owner rooted until it is done with its last waitpid result.
+static void bsts_child_watch_closed(uv_handle_t *handle)
 {
-  process->active_prev = NULL;
-  process->active_next = bsts_core_active_processes;
-  if (bsts_core_active_processes != NULL)
-  {
-    bsts_core_active_processes->active_prev = process;
-  }
-  bsts_core_active_processes = process;
+  GC_free(handle->data);
 }
 
-static void bsts_core_process_unroot_active(BSTS_Core_Process *process)
+static void bsts_child_watch_close(BSTS_Child_Watch *watch)
 {
-  if (process->active_prev != NULL)
-  {
-    process->active_prev->active_next = process->active_next;
-  }
-  else if (bsts_core_active_processes == process)
-  {
-    bsts_core_active_processes = process->active_next;
-  }
-  else
+  uv_close((uv_handle_t *)&watch->timer, bsts_child_watch_closed);
+}
+
+static void bsts_child_watch_refresh(BSTS_Child_Watch *watch)
+{
+  if (watch == NULL || watch->pid <= 0)
   {
     return;
   }
-
-  if (process->active_next != NULL)
+  int status;
+  pid_t result = waitpid(watch->pid, &status, WNOHANG);
+  if (result == 0 || (result > 0 && !WIFEXITED(status) && !WIFSIGNALED(status)) ||
+      (result < 0 && errno == EINTR))
   {
-    process->active_next->active_prev = process->active_prev;
+    return;
   }
-  process->active_prev = NULL;
-  process->active_next = NULL;
+  int error = result < 0 ? uv_translate_sys_error(errno) : 0;
+  watch->pid = 0;
+  watch->finished(watch->owner, error, error == 0 ? status : 0);
+  bsts_child_watch_close(watch);
 }
 
-static void bsts_core_process_close_cb(uv_handle_t *handle)
+static void bsts_child_watch_tick(uv_timer_t *timer)
 {
-  BSTS_Core_Process *process = (BSTS_Core_Process *)handle->data;
-  if (process != NULL)
-  {
-    bsts_core_process_unroot_active(process);
-  }
+  bsts_child_watch_refresh(timer->data);
 }
 
-static void bsts_core_process_maybe_close(BSTS_Core_Process *process)
+static int bsts_child_watch_new(
+    uv_loop_t *loop, void *owner, void (*finished)(void *, int, int), BSTS_Child_Watch **out)
 {
-  if (!process->close_started)
+  BSTS_Child_Watch *watch = GC_malloc_uncollectable(sizeof(*watch));
+  if (watch == NULL)
   {
-    process->close_started = 1;
-    uv_close((uv_handle_t *)&process->process, bsts_core_process_close_cb);
+    return UV_ENOMEM;
   }
+  int rc = uv_timer_init(loop, &watch->timer);
+  if (rc < 0)
+  {
+    GC_free(watch);
+    return rc;
+  }
+  watch->timer.data = watch;
+  watch->pid = 0;
+  watch->owner = owner;
+  watch->finished = finished;
+  // Arm the watcher before submitting launch so every returned pid has a
+  // reaper. After a successful launch, keep the watcher referenced until
+  // waitpid(WNOHANG) reaps the child, even if the root drops the Process or
+  // reaches its result first.
+  uv_update_time(loop);
+  rc = uv_timer_start(&watch->timer, bsts_child_watch_tick, 5, 5);
+  if (rc < 0)
+  {
+    bsts_child_watch_close(watch);
+    return rc;
+  }
+  *out = watch;
+  return 0;
 }
 
 static void bsts_core_wait_timeout_close_cb(uv_handle_t *handle)
@@ -2895,17 +2913,19 @@ static void bsts_core_wait_timeout_close_cb(uv_handle_t *handle)
   }
 }
 
-static void bsts_core_wait_request_success(
-    BSTS_Core_Wait_Request *request,
-    BValue result)
+static void bsts_core_wait_request_finish(
+    BSTS_Core_Wait_Request *request, _Bool is_error, BValue result)
 {
+  request->process = NULL;
+  request->result = result;
+  request->result_is_error = is_error;
   if (request->has_timer)
   {
-    request->process = NULL;
-    request->result = result;
-    request->result_is_error = 0;
-    uv_timer_stop(&request->timer);
     uv_close((uv_handle_t *)&request->timer, bsts_core_wait_timeout_close_cb);
+  }
+  else if (is_error)
+  {
+    bsts_Bosatsu_Prog_suspended_error(request->suspended, result);
   }
   else
   {
@@ -2913,26 +2933,24 @@ static void bsts_core_wait_request_success(
   }
 }
 
-static void bsts_core_process_exit_cb(
-    uv_process_t *uv_process,
-    int64_t exit_status,
-    int term_signal)
+static void bsts_core_process_exited(void *owner, int error, int status)
 {
-  BSTS_Core_Process *process = (BSTS_Core_Process *)uv_process->data;
+  BSTS_Core_Process *process = owner;
+  process->watch = NULL;
   process->exited = 1;
-  process->exit_code = (int)exit_status;
-  process->term_signal = term_signal;
+  process->exit_error = error;
+  process->exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
+  process->term_signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
 
   BSTS_Core_Wait_Request *request = process->wait_request;
+  process->wait_request = NULL;
   if (request != NULL)
   {
-    process->wait_request = NULL;
-    BValue result = request->has_timer
-        ? bsts_core_process_exit_option(process)
-        : bsts_core_process_exit_value(process);
-    bsts_core_wait_request_success(request, result);
+    BValue result = error < 0
+        ? bsts_ioerror_from_uv(error, "waiting for process exit")
+        : request->has_timer ? bsts_core_process_exit_option(process) : bsts_core_process_exit_value(process);
+    bsts_core_wait_request_finish(request, error < 0, result);
   }
-  bsts_core_process_maybe_close(process);
 }
 
 static BValue bsts_core_process_spawn_result(BSTS_Core_Spawn_Request *request)
@@ -2944,73 +2962,450 @@ static BValue bsts_core_process_spawn_result(BSTS_Core_Spawn_Request *request)
       request->stdio_results[2]);
 }
 
+extern char **environ;
+
+typedef struct
+{
+  const char *cmd;
+  char **argv;
+  char **env;
+  const char *path;
+  char *candidate;
+} BSTS_Core_Executable;
+
+static int bsts_core_prepare_executable(
+    const BSTS_Core_Spawn_Request *request, BSTS_Core_Executable *exec)
+{
+  exec->cmd = request->cmd;
+  exec->argv = request->argv;
+  exec->env = request->env == NULL ? environ : request->env;
+  if (strchr(exec->cmd, '/') != NULL || exec->cmd[0] == '\0')
+    return 0;
+
+  exec->path = "/usr/bin:/bin";
+  for (char **entry = exec->env; entry != NULL && *entry != NULL; entry++)
+  {
+    if (strncmp(*entry, "PATH=", 5) == 0)
+    {
+      exec->path = *entry + 5;
+      break;
+    }
+  }
+  size_t name_len = strlen(exec->cmd);
+  size_t path_len = strlen(exec->path);
+  if (name_len > SIZE_MAX - 2 || path_len > SIZE_MAX - name_len - 2)
+    return ENOMEM;
+  exec->candidate = malloc(path_len + name_len + 2);
+  return exec->candidate == NULL ? ENOMEM : 0;
+}
+
+// The Linux child also calls this after fork. Candidate storage is already
+// allocated, and the Linux attempt uses execve to keep argv literal.
+static int bsts_core_try_executable(
+    const BSTS_Core_Executable *exec, int (*attempt)(const char *, void *), void *context)
+{
+  const char *path = exec->path;
+  if (path == NULL)
+    return attempt(exec->cmd, context);
+
+  int seen_access_denied = 0;
+  size_t name_len = strlen(exec->cmd);
+  char *candidate = exec->candidate;
+  for (;;)
+  {
+    const char *end = strchr(path, ':');
+    size_t dir_len = end == NULL ? strlen(path) : (size_t)(end - path);
+    memcpy(candidate, path, dir_len);
+    if (dir_len != 0)
+      candidate[dir_len++] = '/';
+    memcpy(candidate + dir_len, exec->cmd, name_len + 1);
+
+    int status = attempt(candidate, context);
+    if (status != EACCES && status != ENOENT && status != ENOTDIR)
+      return status;
+    seen_access_denied |= status == EACCES;
+    if (end == NULL)
+      return seen_access_denied ? EACCES : ENOENT;
+    path = end + 1;
+  }
+}
+
+#if defined(__linux__)
+typedef struct
+{
+  const BSTS_Core_Executable *exec;
+  const char *cwd;
+  int stdio_fds[3];
+  pid_t pid;
+  int status;
+} BSTS_Core_Fork_Launch;
+
+static int bsts_core_execve(const char *candidate, void *context)
+{
+  const BSTS_Core_Executable *exec = context;
+  execve(candidate, exec->argv, exec->env);
+  return errno;
+}
+
+static int bsts_core_exec_child(BSTS_Core_Fork_Launch *launch)
+{
+  if (launch->cwd != NULL && chdir(launch->cwd) < 0)
+    return errno;
+
+  for (int i = 0; i < 3; i++)
+  {
+    int fd = launch->stdio_fds[i];
+    if (fd >= 0)
+    {
+      // A self-mapping must clear close-on-exec, as posix_spawn does.
+      if ((fd == i ? fcntl(i, F_SETFD, 0) : dup2(fd, i)) < 0)
+        return errno;
+    }
+    else
+    {
+      fd = open("/dev/null", i == 0 ? O_RDONLY : O_WRONLY);
+      if (fd < 0)
+        return errno;
+      if (fd != i)
+      {
+        int rc = dup2(fd, i);
+        int error = errno;
+        (void)close(fd);
+        if (rc < 0)
+          return error;
+      }
+    }
+  }
+
+  // The worker masked signals before fork. Reset the runtime's handlers
+  // before unmasking in the child, including a possible ignored SIGPIPE.
+  struct sigaction action = { .sa_handler = SIG_DFL };
+  sigset_t empty;
+  sigemptyset(&action.sa_mask);
+  sigemptyset(&empty);
+  for (int sig = 1; sig < NSIG; sig++)
+  {
+    if (sig != SIGKILL && sig != SIGSTOP && sigaction(sig, &action, NULL) < 0 && errno != EINVAL)
+      return errno;
+  }
+  if (sigprocmask(SIG_SETMASK, &empty, NULL) < 0)
+    return errno;
+
+  return bsts_core_try_executable(launch->exec, bsts_core_execve, (void *)launch->exec);
+}
+
+static int bsts_core_read_exec_status(int fd, pid_t pid)
+{
+  // Exec closes the write end. Only the child setup/error path writes an
+  // errno. A real program that exits with 127 still launches successfully.
+  int error;
+  ssize_t got;
+  do
+  {
+    got = read(fd, &error, sizeof(error));
+  } while (got < 0 && errno == EINTR);
+  if (got == 0)
+    return 0;
+
+  if (got != (ssize_t)sizeof(error))
+  {
+    error = got < 0 ? errno : EIO;
+    (void)kill(pid, SIGKILL);
+  }
+  // A failed launch has no Process owner. Reap it before returning the
+  // error. For success, the loop takes ownership and reaps via WNOHANG.
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+  {
+  }
+  return error;
+}
+
+// Serialize fork until the parent closes its status writer. Otherwise
+// a sibling launch could inherit that writer and delay our exec acknowledgement.
+// Release the lock before reading the status pipe so each launch waits only
+// for its own child to exec or report a setup error.
+static pthread_mutex_t bsts_core_fork_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void *bsts_core_fork_launch(void *data)
+{
+  BSTS_Core_Fork_Launch *launch = data;
+  launch->status = pthread_mutex_lock(&bsts_core_fork_lock);
+  if (launch->status != 0)
+    return NULL;
+
+  int fds[2];
+  if (bsts_core_pipe_cloexec(fds) < 0)
+  {
+    launch->status = errno;
+    (void)pthread_mutex_unlock(&bsts_core_fork_lock);
+    return NULL;
+  }
+
+  // The parent can start with closed standard descriptors. Keep the
+  // child's error fd above the range that its stdio setup may replace.
+  if (fds[1] < 3)
+  {
+    int fd = fcntl(fds[1], F_DUPFD_CLOEXEC, 3);
+    launch->status = fd < 0 ? errno : 0;
+    (void)close(fds[1]);
+    fds[1] = fd;
+  }
+
+  sigset_t all, saved;
+  sigfillset(&all);
+  if (launch->status == 0)
+  {
+    launch->status = pthread_sigmask(SIG_SETMASK, &all, &saved);
+    if (launch->status == 0)
+    {
+      launch->pid = fork();
+      if (launch->pid == 0)
+      {
+        // Other threads disappeared at fork. Use only async-signal-safe
+        // calls here, through execve or the errno write and _exit.
+        (void)close(fds[0]);
+        int error = bsts_core_exec_child(launch);
+        while (write(fds[1], &error, sizeof(error)) < 0 && errno == EINTR)
+        {
+        }
+        _exit(127);
+      }
+      launch->status = launch->pid < 0 ? errno : 0;
+      (void)pthread_sigmask(SIG_SETMASK, &saved, NULL);
+    }
+  }
+
+  bsts_core_close_fd_if_open(&fds[1]);
+  (void)pthread_mutex_unlock(&bsts_core_fork_lock);
+  if (launch->status == 0)
+    launch->status = bsts_core_read_exec_status(fds[0], launch->pid);
+  (void)close(fds[0]);
+  return NULL;
+}
+
+static int bsts_core_launch_native(BSTS_Core_Spawn_Request *request, BSTS_Core_Executable *exec)
+{
+  BSTS_Core_Fork_Launch launch = { .exec = exec, .cwd = request->cwd };
+  int owned_fds[3] = {-1, -1, -1};
+  for (int i = 0; i < 3 && launch.status == 0; i++)
+  {
+    launch.stdio_fds[i] = -1;
+    if (request->stdio_flags[i] == UV_INHERIT_FD)
+    {
+      int source = request->stdio_fds[i];
+      // Preserve crossed stdio sources before dup2 overwrites them.
+      // Check self-mappings before the status pipe can reuse a closed fd.
+      if (source != i && source >= 0 && source < 3)
+      {
+        owned_fds[i] = fcntl(source, F_DUPFD_CLOEXEC, 3);
+        source = owned_fds[i];
+        if (source < 0)
+          launch.status = errno;
+      }
+      else if ((source == i || source < 0) && fcntl(source, F_GETFD) < 0)
+      {
+        launch.status = errno;
+      }
+      launch.stdio_fds[i] = source;
+    }
+  }
+
+  // All command data used here is native storage. This worker can sleep
+  // during exec acknowledgement without requiring Boehm to scan it or
+  // deliver suspend signals while the worker has masked signals for fork.
+  if (launch.status == 0)
+    GC_do_blocking(bsts_core_fork_launch, &launch);
+  for (int i = 0; i < 3; i++)
+    bsts_core_close_fd_if_open(&owned_fds[i]);
+  if (launch.status == 0)
+    request->pid = launch.pid;
+  return launch.status;
+}
+#else
+typedef struct
+{
+  BSTS_Core_Spawn_Request *request;
+  const BSTS_Core_Executable *exec;
+  posix_spawn_file_actions_t *actions;
+  posix_spawnattr_t *attrs;
+} BSTS_Core_Posix_Spawn;
+
+static int bsts_core_posix_spawn(const char *candidate, void *context)
+{
+  BSTS_Core_Posix_Spawn *launch = context;
+  return posix_spawn(&launch->request->pid, candidate, launch->actions, launch->attrs,
+      launch->exec->argv, launch->exec->env);
+}
+
+static int bsts_core_launch_native(BSTS_Core_Spawn_Request *request, BSTS_Core_Executable *exec)
+{
+  posix_spawn_file_actions_t actions;
+  int status = posix_spawn_file_actions_init(&actions);
+  if (status != 0)
+  {
+    return status;
+  }
+  if (request->cwd != NULL)
+  {
+#if defined(__APPLE__)
+    // The older spelling also works with macOS deployment targets below 26.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    status = posix_spawn_file_actions_addchdir_np(&actions, request->cwd);
+#if defined(__APPLE__)
+#pragma GCC diagnostic pop
+#endif
+  }
+
+  int fds[3] = {-1, -1, -1};
+  for (int i = 0; i < 3 && status == 0; i++)
+  {
+    if (request->stdio_flags[i] == UV_INHERIT_FD)
+    {
+      int source = request->stdio_fds[i];
+      // Preserve a source in stdio before actions overwrite any of those fds.
+      if (source < 3 && source != i)
+      {
+        fds[i] = fcntl(source, F_DUPFD_CLOEXEC, 3);
+        if (fds[i] < 0)
+        {
+          status = errno;
+          break;
+        }
+        source = fds[i];
+      }
+      status = posix_spawn_file_actions_adddup2(&actions, source, i);
+    }
+    else
+    {
+      status = posix_spawn_file_actions_addopen(&actions, i, "/dev/null", i == 0 ? O_RDONLY : O_WRONLY, 0);
+    }
+  }
+
+  posix_spawnattr_t attrs;
+  if (status == 0)
+  {
+    status = posix_spawnattr_init(&attrs);
+    if (status == 0)
+    {
+      sigset_t signals, mask;
+      sigfillset(&signals);
+      sigemptyset(&mask);
+      short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
+      flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+      status = posix_spawnattr_setflags(&attrs, flags);
+      if (status == 0)
+        status = posix_spawnattr_setsigdefault(&attrs, &signals);
+      if (status == 0)
+        status = posix_spawnattr_setsigmask(&attrs, &mask);
+      if (status == 0)
+      {
+        BSTS_Core_Posix_Spawn launch = { request, exec, &actions, &attrs };
+        status = bsts_core_try_executable(exec, bsts_core_posix_spawn, &launch);
+      }
+      posix_spawnattr_destroy(&attrs);
+    }
+  }
+  posix_spawn_file_actions_destroy(&actions);
+  for (int i = 0; i < 3; i++)
+    bsts_core_close_fd_if_open(&fds[i]);
+  return status;
+}
+#endif
+
+static int bsts_core_launch(BSTS_Core_Spawn_Request *request)
+{
+  BSTS_Core_Executable exec = {0};
+  int status = bsts_core_prepare_executable(request, &exec);
+  if (status == 0)
+    status = bsts_core_launch_native(request, &exec);
+  free(exec.candidate);
+  return uv_translate_sys_error(status);
+}
+
+static BValue bsts_core_spawn_work(BValue arg)
+{
+  BSTS_Core_Spawn_Request *request = BSTS_PTR(BSTS_Core_Spawn_Request, arg);
+  BValue error = (BValue)0;
+  int status = bsts_core_prepare_command(request, get_struct_index(request->args, 0));
+  if (status < 0)
+  {
+    error = bsts_ioerror_from_uv(status, "building process arguments");
+  }
+  else if (bsts_core_decode_stdio_config(get_struct_index(request->args, 1), request, &error))
+  {
+    status = bsts_core_launch(request);
+    if (status < 0)
+      error = bsts_ioerror_from_uv(status, "spawning process");
+  }
+  else
+  {
+    status = UV_EINVAL;
+  }
+  bsts_core_spawn_close_child_pipe_ends(request);
+  bsts_core_free_spawn_request_strings(request);
+  if (status < 0)
+  {
+    bsts_core_spawn_close_parent_pipe_ends(request);
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        error ? error : bsts_ioerror_from_uv(status, "spawning process"));
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_core_process_spawn_result(request));
+}
+
+// Hand off the launched pid to the loop before resuming spawn. The worker
+// is available for another launch while the earlier child is still running.
+// If the child is still running, an explicit wait parks a separate
+// continuation until the watcher records exit.
+static void bsts_core_spawn_complete(BSTS_Prog_Suspended *suspended, BValue result)
+{
+  BSTS_Core_Spawn_Request *request =
+      BSTS_PTR(BSTS_Core_Spawn_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
+  if (get_variant(result) == 0)
+  {
+    request->process->watch->pid = request->pid;
+    bsts_child_watch_refresh(request->process->watch);
+  }
+  else if (request->process->watch != NULL)
+  {
+    bsts_child_watch_close(request->process->watch);
+    request->process->watch = NULL;
+  }
+  bsts_Bosatsu_Prog_suspended_result(suspended, result);
+}
+
 static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_Spawn_Request *request =
       BSTS_PTR(BSTS_Core_Spawn_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
-  request->suspended = suspended;
-
-  uv_process_options_t options;
-  memset(&options, 0, sizeof(options));
-  uv_stdio_container_t stdio[3];
-  memset(stdio, 0, sizeof(stdio));
-  for (int i = 0; i < 3; i++)
-  {
-    stdio[i].flags = request->stdio_flags[i];
-    if (request->stdio_flags[i] == UV_INHERIT_FD)
-    {
-      stdio[i].data.fd = request->stdio_fds[i];
-    }
-  }
-
-  request->process->process.data = request->process;
-  options.exit_cb = bsts_core_process_exit_cb;
-  options.file = request->cmd;
-  options.args = request->argv;
-  options.cwd = request->cwd;
-  options.env = request->env;
-  options.stdio_count = 3;
-  options.stdio = stdio;
-
-  int spawn_result = uv_spawn(
-      bsts_Bosatsu_Prog_suspended_loop(suspended),
-      &request->process->process,
-      &options);
-  bsts_core_spawn_close_child_pipe_ends(request);
-  bsts_core_free_spawn_request_strings(request);
-
-  if (spawn_result != 0)
-  {
-    bsts_core_spawn_close_parent_pipe_ends(request);
-    bsts_core_process_root_active(request->process);
-    bsts_core_process_maybe_close(request->process);
-    bsts_Bosatsu_Prog_suspended_error(
-        suspended,
-        bsts_ioerror_from_uv(spawn_result, "spawning process"));
-    return 0;
-  }
-
-  bsts_core_process_root_active(request->process);
-  bsts_Bosatsu_Prog_suspended_success(
-      suspended,
-      bsts_core_process_spawn_result(request));
+  int status = bsts_child_watch_new(bsts_Bosatsu_Prog_suspended_loop(suspended), request->process,
+      bsts_core_process_exited, &request->process->watch);
+  if (status == 0)
+    status = bsts_Bosatsu_Prog_suspended_submit_io(
+        suspended, bsts_core_spawn_work, bsts_core_io_worker_error, bsts_core_spawn_complete);
+  if (status < 0)
+    bsts_core_spawn_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_from_uv(status, "starting process launch")));
   return 0;
 }
 
 static BValue bsts_core_spawn_effect(BValue pair)
 {
-  BValue command = get_struct_index(pair, 0);
-  BValue stdio_value = get_struct_index(pair, 1);
-
-  BSTS_Core_Spawn_Request *request =
-      (BSTS_Core_Spawn_Request *)GC_malloc(sizeof(BSTS_Core_Spawn_Request));
-  if (request == NULL)
+  BSTS_Core_Spawn_Request *request = GC_malloc(sizeof(*request));
+  BSTS_Core_Process *process = GC_malloc(sizeof(*process));
+  if (request == NULL || process == NULL)
   {
     perror("GC_malloc failure in bsts_core_spawn_effect");
     abort();
   }
   memset(request, 0, sizeof(*request));
+  memset(process, 0, sizeof(*process));
   request->args = pair;
+  request->process = process;
+  process->magic = BSTS_CORE_PROCESS_MAGIC;
   for (int i = 0; i < 3; i++)
   {
     request->stdio_fds[i] = -1;
@@ -3018,40 +3413,7 @@ static BValue bsts_core_spawn_effect(BValue pair)
     request->pipe_child_fds[i] = -1;
     request->stdio_results[i] = bsts_option_none();
   }
-
-  BSTS_Core_Process *process =
-      (BSTS_Core_Process *)GC_malloc(sizeof(BSTS_Core_Process));
-  if (process == NULL)
-  {
-    perror("GC_malloc failure in bsts_core_spawn_effect process");
-    abort();
-  }
-  memset(process, 0, sizeof(*process));
-  process->magic = BSTS_CORE_PROCESS_MAGIC;
-  request->process = process;
-
-  int rc = bsts_core_prepare_command(request, command);
-  if (rc < 0)
-  {
-    bsts_core_free_spawn_request_strings(request);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_from_uv(rc, "building process arguments"));
-  }
-
-  BValue stdio_error = bsts_unit_value();
-  if (!bsts_core_decode_stdio_config(stdio_value, request, &stdio_error))
-  {
-    bsts_core_spawn_close_child_pipe_ends(request);
-    bsts_core_spawn_close_parent_pipe_ends(request);
-    bsts_core_free_spawn_request_strings(request);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(stdio_error);
-  }
-
-  BValue suspended = bsts_Bosatsu_Prog_suspend(
-      BSTS_VALUE_FROM_PTR(request),
-      bsts_core_spawn_start);
-  GC_reachable_here(pair);
-  return suspended;
+  return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(request), bsts_core_spawn_start);
 }
 
 // RunError and FailureReason tags in Bosatsu/IO/Core.
@@ -3082,9 +3444,11 @@ typedef struct
 {
   BSTS_Prog_Suspended *suspended;
   BValue args;
-  uv_process_t process;
+  BSTS_Child_Watch *watch;
+  pid_t pid;
   uv_timer_t timer;
   uv_pipe_t outputs[2];
+  uv_file output_fds[2];
   uv_poll_t writer;
   int input_fd;
   int sent;
@@ -3109,14 +3473,10 @@ static BValue bsts_capture_bytes(BSTS_Capture_Buffer *buf)
   return buf->size ? bsts_bytes_wrap(buf->data, 0, buf->size) : bsts_bytes_empty();
 }
 
-static void bsts_capture_closed(uv_handle_t *handle)
+static void bsts_capture_closed(uv_handle_t *handle);
+
+static void bsts_capture_handle_done(BSTS_Capture *c)
 {
-  BSTS_Capture *c = handle->data;
-  if (handle == (uv_handle_t *)&c->writer)
-  {
-    close(c->input_fd);
-    c->input_fd = -1;
-  }
   // The timer is always the first handle opened and last one closed.
   if (--c->handles == 1)
   {
@@ -3135,11 +3495,21 @@ static void bsts_capture_closed(uv_handle_t *handle)
   BValue err = bsts_capture_bytes(&c->buffers[1]);
   if (c->failed)
   {
-    BValue partial = alloc_struct3(bsts_option_some(c->status), out, err);
+    BValue partial = alloc_struct3(c->status ? bsts_option_some(c->status) : bsts_option_none(), out, err);
     bsts_Bosatsu_Prog_suspended_error(c->suspended, alloc_enum2(BSTS_RUN_RunFailed, c->failure, partial));
   }
   else
     bsts_Bosatsu_Prog_suspended_success(c->suspended, alloc_struct3(c->status, out, err));
+}
+
+static void bsts_capture_closed(uv_handle_t *handle)
+{
+  BSTS_Capture *c = handle->data;
+  if (handle == (uv_handle_t *)&c->writer)
+  {
+    bsts_core_close_fd_if_open(&c->input_fd);
+  }
+  bsts_capture_handle_done(c);
 }
 
 static void bsts_capture_close_io(BSTS_Capture *c)
@@ -3159,7 +3529,7 @@ static void bsts_capture_kill(uv_timer_t *timer)
 {
   BSTS_Capture *c = timer->data;
   if (!c->exited)
-    uv_process_kill(&c->process, SIGKILL);
+    uv_kill(c->watch->pid, SIGKILL);
 }
 
 static void bsts_capture_fail(BSTS_Capture *c, BValue reason)
@@ -3172,7 +3542,7 @@ static void bsts_capture_fail(BSTS_Capture *c, BValue reason)
   bsts_capture_close_io(c);
   if (!c->exited)
   {
-    uv_process_kill(&c->process, SIGTERM);
+    uv_kill(c->watch->pid, SIGTERM);
     if (!c->grace || uv_timer_start(&c->timer, bsts_capture_kill, c->grace, 0) < 0)
       bsts_capture_kill(&c->timer);
   }
@@ -3206,12 +3576,22 @@ static void bsts_capture_timeout(uv_timer_t *timer)
   }
 }
 
-static void bsts_capture_exit(uv_process_t *proc, int64_t status, int signal_number)
+static void bsts_capture_exit(void *owner, int error, int status)
 {
-  BSTS_Capture *c = proc->data;
+  BSTS_Capture *c = owner;
+  c->watch = NULL;
   c->exited = 1;
-  c->status = bsts_core_exit_code((int)status, signal_number);
-  uv_close((uv_handle_t *)proc, bsts_capture_closed);
+  if (error < 0)
+  {
+    bsts_capture_io_error(c, error);
+  }
+  else
+  {
+    int exit_status = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
+    int signal_number = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+    c->status = bsts_core_exit_code(exit_status, signal_number);
+  }
+  bsts_capture_handle_done(c);
 }
 
 static void bsts_capture_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf)
@@ -3290,6 +3670,126 @@ static uint64_t bsts_capture_limit(BValue option)
   return get_variant(option) ? bsts_timeout_millis_from_nanos_value(get_enum_index(option, 0)) : UINT64_MAX;
 }
 
+static BValue bsts_capture_launch(BValue arg)
+{
+  BSTS_Capture *c = BSTS_PTR(BSTS_Capture, arg);
+  BSTS_Core_Spawn_Request command = {0};
+  int rc = bsts_core_prepare_command(&command, get_struct_index(c->args, 0));
+  int child_fds[3] = {-1, -1, -1};
+  for (int i = 0; i < 2 && rc == 0; i++)
+  {
+    int fds[2];
+    if (bsts_core_pipe_cloexec(fds) < 0)
+    {
+      rc = uv_translate_sys_error(errno);
+      break;
+    }
+    c->output_fds[i] = fds[0];
+    child_fds[i + 1] = fds[1];
+  }
+
+  BValue input = get_struct_index(c->args, 1);
+  if (rc == 0 && get_variant(input) && bsts_bytes_unbox(get_enum_index(input, 0))->len)
+  {
+    uv_os_sock_t fds[2];
+    rc = uv_socketpair(SOCK_STREAM, 0, fds, UV_NONBLOCK_PIPE, 0);
+    if (rc == 0)
+    {
+      c->input_fd = fds[0];
+      child_fds[0] = fds[1];
+    }
+  }
+  if (rc == 0)
+  {
+    for (int i = 0; i < 3; i++)
+    {
+      command.stdio_flags[i] = child_fds[i] < 0 ? UV_IGNORE : UV_INHERIT_FD;
+      command.stdio_fds[i] = child_fds[i];
+    }
+    rc = bsts_core_launch(&command);
+  }
+  for (int i = 0; i < 3; i++)
+    bsts_core_close_fd_if_open(&child_fds[i]);
+  bsts_core_free_spawn_request_strings(&command);
+
+  if (rc < 0)
+  {
+    bsts_core_close_fd_if_open(&c->input_fd);
+    bsts_core_close_fd_if_open(&c->output_fds[0]);
+    bsts_core_close_fd_if_open(&c->output_fds[1]);
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "spawning process"));
+  }
+  c->pid = command.pid;
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+}
+
+static void bsts_capture_launch_complete(BSTS_Prog_Suspended *suspended, BValue result)
+{
+  BSTS_Capture *c = BSTS_PTR(BSTS_Capture, bsts_Bosatsu_Prog_suspended_request(suspended));
+  if (get_variant(result) != 0)
+  {
+    c->failure = get_enum_index(result, 0);
+    if (c->watch != NULL)
+    {
+      bsts_child_watch_close(c->watch);
+      c->watch = NULL;
+      bsts_capture_handle_done(c);
+    }
+    else if (c->handles != 0)
+    {
+      uv_close((uv_handle_t *)&c->timer, bsts_capture_closed);
+    }
+    else
+    {
+      bsts_Bosatsu_Prog_suspended_error(suspended, alloc_enum1(BSTS_RUN_StartFailed, c->failure));
+    }
+    return;
+  }
+
+  c->watch->pid = c->pid;
+  c->started = 1;
+  uv_loop_t *loop = bsts_Bosatsu_Prog_suspended_loop(suspended);
+  int rc = 0;
+  for (int i = 0; i < 2 && rc == 0; i++)
+  {
+    rc = uv_pipe_init(loop, &c->outputs[i], 0);
+    if (rc < 0)
+      break;
+    c->outputs[i].data = c;
+    c->handles++;
+    rc = uv_pipe_open(&c->outputs[i], c->output_fds[i]);
+    if (rc == 0)
+    {
+      c->output_fds[i] = -1;
+      rc = uv_read_start((uv_stream_t *)&c->outputs[i], bsts_capture_alloc, bsts_capture_read);
+    }
+  }
+  if (rc == 0 && c->input_fd >= 0)
+  {
+    rc = uv_poll_init_socket(loop, &c->writer, c->input_fd);
+    if (rc == 0)
+    {
+      c->writer.data = c;
+      c->handles++;
+      rc = uv_poll_start(&c->writer, UV_WRITABLE, bsts_capture_write);
+    }
+  }
+  if (rc < 0)
+  {
+    // These private pipe and socket ends have no synchronous flush on close.
+    if (c->writer.data == NULL)
+      bsts_core_close_fd_if_open(&c->input_fd);
+    bsts_core_close_fd_if_open(&c->output_fds[0]);
+    bsts_core_close_fd_if_open(&c->output_fds[1]);
+    bsts_capture_io_error(c, rc);
+  }
+  else if (c->total != UINT64_MAX || c->idle != UINT64_MAX)
+  {
+    uv_update_time(loop);
+    bsts_capture_timeout(&c->timer);
+  }
+}
+
 static int bsts_capture_start(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Capture *c = BSTS_PTR(BSTS_Capture, bsts_Bosatsu_Prog_suspended_request(suspended));
@@ -3303,88 +3803,22 @@ static int bsts_capture_start(BSTS_Prog_Suspended *suspended)
   c->grace = bsts_timeout_millis_from_nanos_value(get_struct_index(limits, 2));
   c->remaining = bsts_integer_to_int32(get_struct_index(limits, 3));
 
-  BSTS_Core_Spawn_Request command = {0};
-  uv_stdio_container_t stdio[3] = {0};
-  uv_os_sock_t fds[2] = {-1, -1};
-  int rc = bsts_core_prepare_command(&command, get_struct_index(c->args, 0));
-  if (rc < 0)
-    goto done;
-  rc = uv_timer_init(loop, &c->timer);
-  if (rc < 0)
-    goto done;
-  c->timer.data = c;
-  c->handles++;
-  for (int i = 0; i < 2; i++)
+  int rc = uv_timer_init(loop, &c->timer);
+  if (rc == 0)
   {
-    rc = uv_pipe_init(loop, &c->outputs[i], 0);
-    if (rc < 0)
-      goto done;
-    c->outputs[i].data = c;
+    c->timer.data = c;
     c->handles++;
-    stdio[i + 1].flags = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
-    stdio[i + 1].data.stream = (uv_stream_t *)&c->outputs[i];
+    rc = bsts_child_watch_new(loop, c, bsts_capture_exit, &c->watch);
   }
-
-  BValue input = get_struct_index(c->args, 1);
-  if (get_variant(input) && bsts_bytes_unbox(get_enum_index(input, 0))->len)
+  if (rc == 0)
   {
-    rc = uv_socketpair(SOCK_STREAM, 0, fds, UV_NONBLOCK_PIPE, 0);
-    if (rc < 0)
-      goto done;
-    rc = uv_poll_init_socket(loop, &c->writer, fds[0]);
-    if (rc < 0)
-    {
-      close(fds[0]);
-      goto done;
-    }
-    c->input_fd = fds[0];
-    c->writer.data = c;
     c->handles++;
-    stdio[0].flags = UV_INHERIT_FD;
-    stdio[0].data.fd = fds[1];
+    rc = bsts_Bosatsu_Prog_suspended_submit_io(
+        suspended, bsts_capture_launch, bsts_core_io_worker_error, bsts_capture_launch_complete);
   }
-
-  uv_process_options_t opts = {0};
-  opts.exit_cb = bsts_capture_exit;
-  opts.file = command.cmd;
-  opts.args = command.argv;
-  opts.cwd = command.cwd;
-  opts.env = command.env;
-  opts.stdio_count = 3;
-  opts.stdio = stdio;
-  c->process.data = c;
-  rc = uv_spawn(loop, &c->process, &opts);
-  c->handles++;
   if (rc < 0)
-    uv_close((uv_handle_t *)&c->process, bsts_capture_closed);
-
-done:
-  if (fds[1] >= 0)
-    close(fds[1]);
-  bsts_core_free_spawn_request_strings(&command);
-  if (rc < 0)
-  {
-    c->failure = bsts_ioerror_from_uv(rc, "spawning process");
-    bsts_capture_close_io(c);
-    if (c->handles == 1)
-      uv_close((uv_handle_t *)&c->timer, bsts_capture_closed);
-    else if (!c->handles)
-      bsts_Bosatsu_Prog_suspended_error(suspended, alloc_enum1(BSTS_RUN_StartFailed, c->failure));
-    return 0;
-  }
-
-  c->started = 1;
-  for (int i = 0; i < 2 && !rc; i++)
-    rc = uv_read_start((uv_stream_t *)&c->outputs[i], bsts_capture_alloc, bsts_capture_read);
-  if (!rc && c->writer.data)
-    rc = uv_poll_start(&c->writer, UV_WRITABLE, bsts_capture_write);
-  if (rc < 0)
-    bsts_capture_io_error(c, rc);
-  else if (c->total != UINT64_MAX || c->idle != UINT64_MAX)
-  {
-    uv_update_time(loop);
-    bsts_capture_timeout(&c->timer);
-  }
+    bsts_capture_launch_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_from_uv(rc, "starting capture launch")));
   return 0;
 }
 
@@ -3396,6 +3830,9 @@ static BValue bsts_capture_effect(BValue args)
         alloc_enum1(BSTS_RUN_StartFailed, bsts_ioerror_from_uv(UV_ENOMEM, "allocating capture")));
   memset(c, 0, sizeof(*c));
   c->args = args;
+  c->input_fd = -1;
+  c->output_fds[0] = -1;
+  c->output_fds[1] = -1;
   return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(c), bsts_capture_start);
 }
 
@@ -3427,6 +3864,13 @@ static BValue bsts_core_wait_effect(BValue process)
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_bad_fd("waiting on invalid process"));
+  }
+
+  bsts_child_watch_refresh(process_state->watch);
+  if (process_state->exit_error < 0)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
   }
 
   if (process_state->wait_request != NULL)
@@ -3470,6 +3914,13 @@ static BValue bsts_core_poll_effect(BValue process)
         bsts_ioerror_bad_fd("polling invalid process"));
   }
 
+  bsts_child_watch_refresh(process_state->watch);
+  if (process_state->exit_error < 0)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
+  }
+
   BValue result = process_state->exited
       ? bsts_core_process_exit_option(process_state)
       : bsts_option_none();
@@ -3488,6 +3939,13 @@ static BValue bsts_core_stop_process_effect(BValue args2)
         bsts_ioerror_bad_fd("stopping invalid process"));
   }
 
+  bsts_child_watch_refresh(process_state->watch);
+  if (process_state->exit_error < 0)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
+  }
+
   if (process_state->exited)
   {
     GC_reachable_here(args2);
@@ -3495,7 +3953,7 @@ static BValue bsts_core_stop_process_effect(BValue args2)
   }
 
   int signal_number = (int)bsts_integer_to_low_uint64(signal_value);
-  int kill_result = uv_process_kill(&process_state->process, signal_number);
+  int kill_result = uv_kill(process_state->watch->pid, signal_number);
   GC_reachable_here(args2);
   if (kill_result != 0)
   {
@@ -3509,15 +3967,12 @@ static BValue bsts_core_stop_process_effect(BValue args2)
 static void bsts_core_wait_timeout_timer_cb(uv_timer_t *timer)
 {
   BSTS_Core_Wait_Request *request = (BSTS_Core_Wait_Request *)timer->data;
-  if (request->process != NULL && request->process->wait_request == request)
+  bsts_child_watch_refresh(request->process->watch);
+  if (request->process != NULL)
   {
     request->process->wait_request = NULL;
+    bsts_core_wait_request_finish(request, 0, bsts_option_none());
   }
-  request->process = NULL;
-  request->result = bsts_option_none();
-  request->result_is_error = 0;
-  uv_timer_stop(timer);
-  uv_close((uv_handle_t *)timer, bsts_core_wait_timeout_close_cb);
 }
 
 static int bsts_core_wait_timeout_start(BSTS_Prog_Suspended *suspended)
@@ -3574,6 +4029,13 @@ static BValue bsts_core_wait_timeout_effect(BValue args2)
   {
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_bad_fd("waiting with timeout on invalid process"));
+  }
+
+  bsts_child_watch_refresh(process_state->watch);
+  if (process_state->exit_error < 0)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
   }
 
   if (process_state->wait_request != NULL)
@@ -3786,162 +4248,162 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr()
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(BValue h, BValue max_chars)
 {
-  return bsts_prog_effect2(h, max_chars, bsts_core_read_utf8_effect);
+  return bsts_core_io_effect(alloc_struct2(h, max_chars), bsts_core_read_utf8_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(BValue h, BValue s)
 {
-  return bsts_prog_effect2(h, s, bsts_core_write_utf8_effect);
+  return bsts_core_io_effect(alloc_struct2(h, s), bsts_core_write_utf8_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(BValue h, BValue max_bytes)
 {
-  return bsts_prog_effect2(h, max_bytes, bsts_core_read_bytes_effect);
+  return bsts_core_io_effect(alloc_struct2(h, max_bytes), bsts_core_read_bytes_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(BValue h, BValue bytes)
 {
-  return bsts_prog_effect2(h, bytes, bsts_core_write_bytes_effect);
+  return bsts_core_io_effect(alloc_struct2(h, bytes), bsts_core_write_bytes_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(BValue h, BValue chunk_size)
 {
-  return bsts_prog_effect2(h, chunk_size, bsts_core_read_all_bytes_effect);
+  return bsts_core_io_effect(alloc_struct2(h, chunk_size), bsts_core_read_all_bytes_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_copy__bytes(BValue src, BValue dst, BValue chunk_size, BValue max_total)
 {
-  return bsts_prog_effect4(src, dst, chunk_size, max_total, bsts_core_copy_bytes_effect);
+  return bsts_core_io_effect(alloc_struct4(src, dst, chunk_size, max_total), bsts_core_copy_bytes_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(BValue h)
 {
-  return bsts_prog_effect1(h, bsts_core_flush_effect);
+  return bsts_core_io_effect(h, bsts_core_flush_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(BValue h)
 {
-  return bsts_prog_effect1(h, bsts_core_close_effect);
+  return bsts_core_io_effect(h, bsts_core_close_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_open_file_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_open_file_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_open_file_follow_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_open_file_follow_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(a, b, c, bsts_core_open_at_effect);
+  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_open_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_core_stat_effect);
+  return bsts_core_io_effect(a, bsts_core_stat_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_stat_at_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_stat_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_core_stat_handle_effect);
+  return bsts_core_io_effect(a, bsts_core_stat_handle_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_same__file(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_same_file_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_same_file_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mode(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_set_mode_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_set_mode_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_seek(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_seek_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_seek_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_truncate(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_truncate_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_truncate_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_sync(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_core_sync_effect);
+  return bsts_core_io_effect(a, bsts_core_sync_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_core_open_dir_effect);
+  return bsts_core_io_effect(a, bsts_core_open_dir_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir__at(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_open_dir_at_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_open_dir_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_core_list_dir_effect);
+  return bsts_core_io_effect(a, bsts_core_list_dir_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir__at(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_core_list_dir_at_effect);
+  return bsts_core_io_effect(a, bsts_core_list_dir_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_create_dir_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_dir_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir__at(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(a, b, c, bsts_core_create_dir_at_effect);
+  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_create_dir_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_remove_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_remove_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove__at(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(a, b, c, bsts_core_remove_at_effect);
+  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_remove_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(a, b, c, bsts_core_rename_effect);
+  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_rename_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(a, b, c, bsts_core_rename_at_effect);
+  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_rename_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(a, b, c, bsts_core_create_temp_file_effect);
+  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_create_temp_file_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_create_temp_dir_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_temp_dir_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name()
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_stage_name_effect);
+  return bsts_core_io_effect(bsts_unit_value(), bsts_core_stage_name_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(BValue name)

@@ -76,6 +76,11 @@ endif
 endif
 
 ALL_CPPFLAGS := $(CPPFLAGS) $(RUNTIME_DEBUG_CPPFLAGS) $(GC_CFLAGS) $(LIBUV_CFLAGS)
+# The Prog runtime registers an IO worker with Boehm even when callers
+# supply their vendored include and library paths manually.
+ifeq ($(filter -DGC_THREADS -DGC_THREADS=%,$(ALL_CPPFLAGS)),)
+ALL_CPPFLAGS += -DGC_THREADS
+endif
 ALL_LIBS := $(GC_LIBS) $(LIBUV_LIBS) $(LIBS) -lm
 
 all: bosatsu_runtime.o test_out bosatsu_ext_Bosatsu_l_Predef.o bosatsu_ext_Bosatsu_l_Prog.o bosatsu_ext_Bosatsu_l_IO_l_Core.o bosatsu_ext_Bosatsu_l_IO_l_Bytes.o bosatsu_ext_Bosatsu_l_Collection_l_Array.o bosatsu_ext_Bosatsu_l_Num_l_Float64.o bosatsu_ext_Bosatsu_l_Num_l_Int64.o bosatsu_ext_Bosatsu_l_Lazy.o bosatsu_ext_Bosatsu_l_Eval.o
@@ -106,10 +111,10 @@ bench: bench_exe
 bosatsu_ext_Bosatsu_l_Predef.o: bosatsu_ext_Bosatsu_l_Predef.c bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Predef.c
 
-bosatsu_ext_Bosatsu_l_Prog.o: bosatsu_ext_Bosatsu_l_Prog.c bosatsu_runtime.o
+bosatsu_ext_Bosatsu_l_Prog.o: bosatsu_ext_Bosatsu_l_Prog.c bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Prog.c
 
-bosatsu_ext_Bosatsu_l_IO_l_Core.o: bosatsu_ext_Bosatsu_l_IO_l_Core.c bosatsu_runtime.o
+bosatsu_ext_Bosatsu_l_IO_l_Core.o: bosatsu_ext_Bosatsu_l_IO_l_Core.c bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_IO_l_Core.c
 
 bosatsu_ext_Bosatsu_l_IO_l_Bytes.o: bosatsu_ext_Bosatsu_l_IO_l_Bytes.c bosatsu_runtime.o
