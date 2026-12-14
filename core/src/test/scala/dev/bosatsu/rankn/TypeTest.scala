@@ -988,6 +988,19 @@ class TypeTest extends munit.ScalaCheckSuite {
     )
     assertHoists(unknownHead, unknownHead)
 
+    val existential = Type.exists(List(b -> Kind.Type), Type.TyVar(b))
+    List(Variance.in, Variance.phantom).foreach { variance =>
+      val barrier = Type.apply1(Type.ListType, existential)
+      val barrierKindOf: Type => Option[Kind] = {
+        case Type.ListType => Some(Kind(Kind.Arg(variance, Kind.Type)))
+        case _             => None
+      }
+      assertEquals(
+        Type.hoistQuantifiersCovariantDeep(barrier, barrierKindOf),
+        barrier
+      )
+    }
+
     // a forall under an existential of the type can't move out past it:
     // exists b. List[forall a. a -> b] is not forall a. exists b. List[a -> b]
     val underExists = Type.exists(
@@ -1172,6 +1185,88 @@ class TypeTest extends munit.ScalaCheckSuite {
     assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
   }
 
+  test("deep quantifier hoisting processes multiple existential-universal alternations") {
+    val input = parse(
+      "exists f: +* -> *. f[f[exists u. forall a. f[exists v. forall b. f[exists w. forall c. c]]]]"
+    )
+    val expected = parse(
+      "exists f: +* -> *, u: *. f[forall a. exists v. f[forall b. exists w. f[forall c. f[c]]]]"
+    )
+    val kindOf: Type => Option[Kind] = _ => None
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+    assertEquals(once, expected)
+    val twice = Type.hoistQuantifiersCovariantDeep(once, kindOf)
+    assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
+  }
+
+  test("deep quantifier hoisting keeps the kind of a renamed existential head") {
+    val f = Type.Var.Bound("f")
+    val u = Type.Var.Bound("u")
+    val a = Type.Var.Bound("a")
+    val b = Type.Var.Bound("b")
+    val movedKind = Kind(Kind.Type.co)
+    val siblingKind = Kind(Kind.Type.contra)
+    val tupleKind = Kind(Kind.Type.co, Kind.Type.co)
+    def app(fn: Type, arg: Type): Type = Type.apply1(fn, arg)
+
+    val moved = Type.exists(
+      List(f -> movedKind),
+      app(
+        Type.TyVar(f),
+        app(
+          Type.TyVar(f),
+          Type.exists(
+            List(u -> Kind.Type),
+            Type.forAll(List(a -> Kind.Type), Type.TyVar(a))
+          )
+        )
+      )
+    )
+    val sibling = app(
+      Type.TyVar(f),
+      Type.forAll(List(b -> Kind.Type), Type.TyVar(b))
+    )
+    val input = Type.Tuple(List(moved, sibling))
+    val kindOf: Type => Option[Kind] = {
+      case Type.TyVar(v: Type.Var.Bound) if v === f => Some(siblingKind)
+      case tc: Type.TyConst if Type.Tuple.Arity.unapply(tc).contains(2) =>
+        Some(tupleKind)
+      case _ => None
+    }
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+    Type.splitQuantifiers(once) match {
+      case (Nil, binders, tuple) if binders.length == 2 =>
+        val renamed = binders.collectFirst {
+          case (binder, kind) if kind == movedKind => binder
+        }.getOrElse(fail(s"expected the moved higher-kinded binder, got ${once.show}"))
+        assert(renamed =!= f, once.show)
+        assertEquals(binders.iterator.map(_._1).toSet, Set(renamed, u))
+        Type.Tuple.unapply(tuple) match {
+          case Some(List(first, second)) =>
+            Type.splitQuantifiers(first) match {
+              case (List((poly, polyKind)), Nil, body) =>
+                assertEquals(polyKind, Kind.Type)
+                assertEquals(
+                  body,
+                  app(
+                    Type.TyVar(renamed),
+                    app(Type.TyVar(renamed), Type.TyVar(poly))
+                  )
+                )
+              case _ => fail("expected the exposed forall within the tuple argument")
+            }
+            assertEquals(second, sibling)
+          case _ => fail("expected a pair")
+        }
+      case _ => fail(s"expected renamed existential binders, got ${once.show}")
+    }
+    assertEquals(Type.freeBoundTyVars(once :: Nil).toSet, Set(f))
+    val twice = Type.hoistQuantifiersCovariantDeep(once, kindOf)
+    assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
+  }
+
   test("reported deep quantifier hoisting controls remain idempotent") {
     val f = quantifierHoistFunction
     val fKind = quantifierHoistFunctionKind
@@ -1201,6 +1296,32 @@ class TypeTest extends munit.ScalaCheckSuite {
 
     assertIdempotent(noUnusedExistential)
     assertIdempotent(oneApplication)
+  }
+
+  test("deep quantifier hoisting handles a large covariant application chain") {
+    val applicationCount = 4096
+    val input = (0 until applicationCount).foldLeft(Type.IntType: Type) { (arg, _) =>
+      Type.apply1(Type.ListType, arg)
+    }
+    val kindOf: Type => Option[Kind] = {
+      case Type.ListType => Some(Kind(Kind.Type.co))
+      case _             => None
+    }
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+    var remaining = once
+    var applications = 0
+    var done = false
+    while (!done) {
+      remaining match {
+        case Type.TyApply(Type.ListType, arg) =>
+          applications += 1
+          remaining = arg
+        case _ => done = true
+      }
+    }
+    assertEquals(applications, applicationCount)
+    assertEquals(remaining, Type.IntType)
   }
 
   property("deep quantifier hoisting is idempotent on nested covariant applications") {

@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2656` Deep covariant quantifier hoisting can change a type on a second pass
-- Pending steps: `1`
-- Completed steps: `1`
+- Pending steps: `0`
+- Completed steps: `2`
 - Total steps: `2`
 
 ## Summary
@@ -68,7 +68,7 @@ Run `sbt 'coreJVM/testOnly dev.bosatsu.rankn.TypeTest dev.bosatsu.rankn.SubtypeP
 
 Added closed and open normal-form regressions, the two reported controls, a generated nested covariant family checking idempotence, free-variable preservation and closed kinds, and the `Rebase` validation regression. `git diff --check` is clean. The focused command compiled and ran; the closed and open cases fail with the reported intermediate one-pass forms, the generated and unchanged broad idempotence properties find failures, and `Rebase` returns `NotPrenexEquivalent`. The controls pass. These failures confirm the defect for the residual-processing repair in step 2.
 
-2. [ ] `step_2` Process residual arguments after existential extraction
+2. [x] `step_2` Process residual arguments after existential extraction
 
 Repair `hoistQuantifiersCovariantDeep` in `core/src/main/scala/dev/bosatsu/rankn/Type.scala`, retaining its public signature and existing binder-selection algorithm. In the successful covariant-argument branch, after selecting movable binders and applying `unshadow` and substitution, process the residual argument again when existential binders were actually removed. Perform that processing under `kindUnder(fas1 ::: exs1, kindOf)` so moved or renamed higher-kinded variables remain available with their lexical kinds. Keep the resulting type in that argument position; do not merge a newly exposed universal into the enclosing application's lifted universal list, because the extracted existential must remain outside it. Arguments without extracted existentials should retain the existing single-visit path.
 
@@ -99,3 +99,7 @@ Run `sbt 'coreJVM/Test/compile'` and the two focused suites. Replay the original
 - Exercise alternating quantifier blocks and renamed higher-kinded heads during residual processing.
 - Retain existing capture-avoidance, noncovariant-existential, unknown-kind, contravariant-position, and existential-barrier tests; add narrow missing cases for invariant and phantom argument barriers.
 - Process a large iteratively constructed covariant application chain without overflowing the hoister's traversal stack.
+
+#### Completion Notes
+
+Moved child descent and binder accumulation in `hoistQuantifiersCovariantDeep` into a local `Eval[Type]` worker. After existential extraction, the worker revisits the residual argument under the moved or renamed binders' lexical kinds and keeps newly exposed foralls within that argument. Added coverage for multiple quantifier alternations, a renamed higher-kinded existential with a conflicting sibling kind, invariant and phantom barriers, and a deep application chain. `sbt 'coreJVM/Test/compile'` passed. The reported ScalaCheck seed reproduced the pre-fix failure after 162 successful cases and passed after the repair; the temporary seed override was removed. Both `TypeTest` and `SubtypeProofTest` passed with normal randomized execution, and `git diff --check` passed.

@@ -900,80 +900,116 @@ object Type {
       tpe: Type,
       outerKindOf: Type => Option[Kind]
   ): Type = {
-    val (outerForalls, outerExists, rho0) = splitQuantifiers(tpe)
-    val (cons, cargs) = unapplyAll(rho0)
-    // everything below is under this type's own binders
-    val kindOf = kindUnder(outerForalls ::: outerExists, outerKindOf)
-    kindOf(cons) match {
-      case None =>
-        tpe
-      case Some(kind) =>
-        val kindArgs = kind.toArgs
-        def isCovariant(idx: Int): Boolean =
-          kindArgs.lift(idx).exists(_.variance == Variance.co)
+    type HoistAcc =
+      (List[(Var.Bound, Kind)], List[(Var.Bound, Kind)], List[Type], Set[Var.Bound])
 
-        val cargs1 = cargs.zipWithIndex.map { case (arg, idx) =>
-          if (isCovariant(idx)) hoistQuantifiersCovariantDeep(arg, kindOf)
-          else arg
-        }
-        val freeByArg =
-          cargs1.iterator.map(t => freeBoundTyVars(t :: Nil).toSet).toVector
-        val outerNames: Set[Var.Bound] =
-          (outerForalls.iterator ++ outerExists.iterator).map(_._1).toSet ++
-            freeBoundTyVars(cons :: Nil)
+    def loop(tpe: Type, outerKindOf: Type => Option[Kind]): Eval[Type] =
+      Eval.defer {
+        val (outerForalls, outerExists, rho0) = splitQuantifiers(tpe)
+        val (cons, cargs) = unapplyAll(rho0)
+        // everything below is under this type's own binders
+        val kindOf = kindUnder(outerForalls ::: outerExists, outerKindOf)
+        kindOf(cons) match {
+          case None =>
+            Eval.now(tpe)
+          case Some(kind) =>
+            val kindArgs = kind.toArgs
+            def isCovariant(idx: Int): Boolean =
+              kindArgs.lift(idx).exists(_.variance == Variance.co)
 
-        val (forallsRev, existsRev, argsRev, _) =
-          cargs1.iterator.zipWithIndex.foldLeft(
-            (
-              List.empty[(Var.Bound, Kind)],
-              List.empty[(Var.Bound, Kind)],
-              List.empty[Type],
-              outerNames
-            )
-          ) { case ((fasRev, exsRev, argsRev, taken), (arg, idx)) =>
-            val (fas0, exs0, argBody) = splitQuantifiers(arg)
-            // A forall can't move out past this type's own existentials, and
-            // nor can the existentials under it: exists a. F[forall b. G] is
-            // not forall b. exists a. F[G], whose witness for a can depend
-            // on b.
-            val (fas, exs, argRho) =
-              if (fas0.nonEmpty && outerExists.nonEmpty) (Nil, Nil, arg)
-              else {
-                val argKindOf = kindUnder(fas0 ::: exs0, kindOf)
-                val (hoistedExs, keptExs) = exs0.partition { case (b, _) =>
-                  occursOnlyCovariantly(b, argBody, argKindOf)
+            def visitArgs(
+                args: List[Type],
+                idx: Int,
+                accRev: List[Type]
+            ): Eval[List[Type]] =
+              Eval.defer {
+                args match {
+                  case Nil => Eval.now(accRev.reverse)
+                  case arg :: rest =>
+                    val visited =
+                      if (isCovariant(idx)) loop(arg, kindOf)
+                      else Eval.now(arg)
+                    visited.flatMap(arg1 => visitArgs(rest, idx + 1, arg1 :: accRev))
                 }
-                (fas0, hoistedExs, quantify(Nil, keptExs, argBody))
               }
-            NonEmptyList.fromList(fas ::: exs) match {
-              case Some(binders) if isCovariant(idx) =>
-                val avoid =
-                  taken ++
-                    freeByArg.iterator.zipWithIndex.collect {
-                      case (free, i) if i != idx => free
-                    }.flatten ++
-                    freeByArg(idx)
-                val (subst, binders1) = unshadow(binders, avoid)
-                val argRho1 =
-                  if (subst.isEmpty) argRho else substituteVar(argRho, subst)
-                val (fas1, exs1) = binders1.toList.splitAt(fas.length)
-                (
-                  fas1.reverse_:::(fasRev),
-                  exs1.reverse_:::(exsRev),
-                  argRho1 :: argsRev,
-                  taken ++ binders1.iterator.map(_._1)
-                )
-              case _ =>
-                (fasRev, exsRev, arg :: argsRev, taken)
-            }
-          }
 
-        quantify(
-          outerForalls ::: forallsRev.reverse,
-          outerExists ::: existsRev.reverse,
-          applyAll(cons, argsRev.reverse)
-        )
-    }
+            visitArgs(cargs, 0, Nil).flatMap { cargs1 =>
+              val freeByArg =
+                cargs1.iterator.map(t => freeBoundTyVars(t :: Nil).toSet).toVector
+              val outerNames: Set[Var.Bound] =
+                (outerForalls.iterator ++ outerExists.iterator).map(_._1).toSet ++
+                  freeBoundTyVars(cons :: Nil)
+
+              val initial: HoistAcc =
+                (
+                  List.empty[(Var.Bound, Kind)],
+                  List.empty[(Var.Bound, Kind)],
+                  List.empty[Type],
+                  outerNames
+                )
+              val accumulated =
+                cargs1.iterator.zipWithIndex.foldLeft(Eval.now(initial)) {
+                  case (accEval, (arg, idx)) =>
+                    accEval.flatMap { case (fasRev, exsRev, argsRev, taken) =>
+                      val (fas0, exs0, argBody) = splitQuantifiers(arg)
+                      // A forall can't move out past this type's own existentials, and
+                      // nor can the existentials under it: exists a. F[forall b. G] is
+                      // not forall b. exists a. F[G], whose witness for a can depend
+                      // on b.
+                      val (fas, exs, argRho) =
+                        if (fas0.nonEmpty && outerExists.nonEmpty) (Nil, Nil, arg)
+                        else {
+                          val argKindOf = kindUnder(fas0 ::: exs0, kindOf)
+                          val (hoistedExs, keptExs) = exs0.partition { case (b, _) =>
+                            occursOnlyCovariantly(b, argBody, argKindOf)
+                          }
+                          (fas0, hoistedExs, quantify(Nil, keptExs, argBody))
+                        }
+                      NonEmptyList.fromList(fas ::: exs) match {
+                        case Some(binders) if isCovariant(idx) =>
+                          val avoid =
+                            taken ++
+                              freeByArg.iterator.zipWithIndex.collect {
+                                case (free, i) if i != idx => free
+                              }.flatten ++
+                              freeByArg(idx)
+                          val (subst, binders1) = unshadow(binders, avoid)
+                          val argRho1 =
+                            if (subst.isEmpty) argRho else substituteVar(argRho, subst)
+                          val (fas1, exs1) = binders1.toList.splitAt(fas.length)
+                          val fasRev1 = fas1.reverse_:::(fasRev)
+                          val exsRev1 = exs1.reverse_:::(exsRev)
+                          val taken1 = taken ++ binders1.iterator.map(_._1)
+                          if (exs1.isEmpty)
+                            Eval.now((fasRev1, exsRev1, argRho1 :: argsRev, taken1))
+                          else {
+                            // At least one existential was removed, so this revisit
+                            // descends into its proper residual body. Keep the result in
+                            // this argument, under the moved existential, instead of
+                            // adding newly exposed foralls to this application's lift.
+                            // Include renamed binders so their kinds remain in scope.
+                            loop(argRho1, kindUnder(fas1 ::: exs1, kindOf)).map { argRho2 =>
+                              (fasRev1, exsRev1, argRho2 :: argsRev, taken1)
+                            }
+                          }
+                        case _ =>
+                          Eval.now((fasRev, exsRev, arg :: argsRev, taken))
+                      }
+                    }
+                }
+
+              accumulated.map { case (forallsRev, existsRev, argsRev, _) =>
+                quantify(
+                  outerForalls ::: forallsRev.reverse,
+                  outerExists ::: existsRev.reverse,
+                  applyAll(cons, argsRev.reverse)
+                )
+              }
+            }
+        }
+      }
+
+    loop(tpe, outerKindOf).value
   }
 
   @annotation.tailrec
