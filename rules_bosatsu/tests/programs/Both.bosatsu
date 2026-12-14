@@ -1,0 +1,6 @@
+package Demo/Both
+
+from Bosatsu/Prog import Main, pure
+from Demo/Sum import total
+
+main = Main(_ -> pure(total))

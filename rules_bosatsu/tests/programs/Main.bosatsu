@@ -1,0 +1,13 @@
+package Demo/Main
+
+from Bosatsu/Prog import Main, pure
+from Demo/Api import shift, start, x_of
+
+# start is at x = 1, so moving it 6 to the right gives the exit code 7.
+def moved(dx: Int) -> Int:
+  x_of(shift(start, dx))
+
+checks = Assertion(eq_Int(moved(6), 7), "the program moves start to x = 7")
+
+# The final value is the program.
+main = Main(_ -> pure(moved(6)))

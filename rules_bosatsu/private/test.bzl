@@ -1,17 +1,14 @@
 """The bosatsu_test rule: run the tests in one compiled group."""
 
-load(":native.bzl", "NATIVE_ATTRS", "NATIVE_TOOLCHAINS", "emit_c", "link_executable")
+load(":native.bzl", "NATIVE_ATTRS", "NATIVE_TOOLCHAINS", "emit_c", "link_executable", "native_runfiles")
 load(":providers.bzl", "BosatsuPackagesInfo")
 
 def _bosatsu_test_impl(ctx):
     info = ctx.attr.packages[BosatsuPackagesInfo]
     generated = emit_c(ctx, info, ["--test-packages", info.implementation])
     executable = link_executable(ctx, generated)
-    runfiles = ctx.runfiles(files = ctx.files.data)
-    for target in ctx.attr.data:
-        runfiles = runfiles.merge(target[DefaultInfo].default_runfiles)
     return [
-        DefaultInfo(executable = executable, runfiles = runfiles),
+        DefaultInfo(executable = executable, runfiles = native_runfiles(ctx)),
         OutputGroupInfo(bosatsu_c = depset([generated])),
     ]
 

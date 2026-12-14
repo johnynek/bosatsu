@@ -8,6 +8,14 @@ toolchain then compiles that file and links it with the runtime, BDWGC and
 libuv. Groups never validate the graph themselves, and nothing here flattens
 the transitive implementations in Starlark: the runtime manifest and the
 label map expand them when the action runs.
+
+Emission always names the toolchain's release manifest, which pins the
+runtime the executable links. A group that compiles a supported core source,
+such as Prog.bosatsu for Bosatsu/Prog, replaces that core package only if
+its recorded source digest equals the manifest's `core_sources` entry and
+everything it imports is Predef or another such replacement; the runtime
+then implements its externals. emit-c rejects a modified replacement, and a
+loose package the manifest does not list gets no runtime binding.
 """
 
 load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cc_toolchain", "use_cc_toolchain")
@@ -65,50 +73,41 @@ def emit_c(ctx, info, selector):
     """
     name = ctx.label.name
     implementations = info.transitive_implementations
+
+    # The runtime target already fails analysis without a release manifest;
+    # this guards a toolchain that would supply one without the other.
+    manifest = bosatsu_compiler(ctx).release_manifest
+    if manifest == None:
+        fail("{} links the Bosatsu C runtime, which needs a toolchain with a release manifest".format(ctx.label))
     runtime = ctx.actions.declare_file(name + ".runtime.json")
     labels = ctx.actions.declare_file(name + ".implementation_labels.json")
+    context = ctx.actions.declare_file(name + ".dependency_context.json")
     generated = ctx.actions.declare_file(name + ".c")
-    inputs = [runtime, labels]
+    ctx.actions.write(context, json.encode({"libraries": [], "schema_version": 1}))
+    inputs = [runtime, labels, context, manifest]
 
+    # Groups compiled against the core interface carry no scope map, so this
+    # manifest names none. emit-c binds their core imports to the core
+    # library once it matches the release manifest's pin, and binds the
+    # core's externals to the matched runtime.
+    fields = {
+        "dependency_context": context.path,
+        "externals": [],
+        "scope_maps": [],
+        "toolchain_manifest": manifest.path,
+    }
     core = _core_library(ctx, info)
-    if core == None:
-        _write_joined(
-            ctx,
-            runtime,
-            '{"schema_version":1,"kind":"local","packages":[',
-            implementations,
-            _json_path,
-            '],"externals":[]}',
-        )
-    else:
-        # Groups compiled against the core interface carry no scope map, so
-        # this manifest names none. emit-c binds their core imports to the
-        # core library once it matches the release manifest's pin, and binds
-        # the core's externals to the matched runtime.
-        manifest = bosatsu_compiler(ctx).release_manifest
-        if manifest == None:
-            fail("{} reaches the Bosatsu library {}, which needs a toolchain with a release manifest".format(
-                ctx.label,
-                core.short_path,
-            ))
-        context = ctx.actions.declare_file(name + ".dependency_context.json")
-        ctx.actions.write(context, json.encode({"libraries": [], "schema_version": 1}))
-        inputs.extend([context, manifest, core])
-        rest = json.encode({
-            "core_library": core.path,
-            "dependency_context": context.path,
-            "externals": [],
-            "scope_maps": [],
-            "toolchain_manifest": manifest.path,
-        })
-        _write_joined(
-            ctx,
-            runtime,
-            '{"schema_version":2,"kind":"mixed","packages":[',
-            implementations,
-            _json_path,
-            "]," + rest[1:],
-        )
+    if core != None:
+        inputs.append(core)
+        fields["core_library"] = core.path
+    _write_joined(
+        ctx,
+        runtime,
+        '{"schema_version":2,"kind":"mixed","packages":[',
+        implementations,
+        _json_path,
+        "]," + json.encode(fields)[1:],
+    )
     _write_joined(
         ctx,
         labels,
@@ -132,6 +131,20 @@ def emit_c(ctx, info, selector):
         progress_message = "Emitting C for %{label}",
     )
     return generated
+
+def native_runfiles(ctx):
+    """Returns the runfiles of a native target: its `data` and their runfiles.
+
+    Args:
+      ctx: the rule context of a rule with a `data` attribute.
+
+    Returns:
+      The runfiles object.
+    """
+    runfiles = ctx.runfiles(files = ctx.files.data)
+    for target in ctx.attr.data:
+        runfiles = runfiles.merge(target[DefaultInfo].default_runfiles)
+    return runfiles
 
 def link_executable(ctx, generated):
     """Compiles generated C with the target C toolchain and links it with the runtime.

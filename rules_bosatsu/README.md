@@ -3,10 +3,10 @@
 Hermetic Bazel rules for Bosatsu. This module is being built in stages; see
 the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
 compiler toolchain (stage 1), package compilation with `bosatsu_packages`
-(stages 2a and 2b), the C runtime (stage 3) and `bosatsu_test` (stage 4) are
-in place. `bosatsu_binary` and `bosatsu_import` come next. Graph-wide checks,
-such as one package supplied by two groups, happen when a test or binary
-composes its groups, not per group.
+(stages 2a and 2b), the C runtime (stage 3), `bosatsu_test` (stage 4) and
+`bosatsu_binary` (stage 5) are in place. `bosatsu_import` comes next.
+Graph-wide checks, such as one package supplied by two groups, happen when a
+test or binary composes its groups, not per group.
 
 ## Selecting the compiler
 
@@ -191,6 +191,54 @@ label map with `--implementation-labels` and links groups compiled against
 core's interface. Until the catalog has such a release, select an unreleased
 toolchain with its manifest, as the harness does.
 
+## Building programs
+
+```starlark
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary")
+
+bosatsu_binary(
+    name = "demo",
+    packages = ":main",  # the group from "Compiling packages"
+    main_package = "Demo/Main",
+)
+```
+
+`bosatsu_binary` builds the program whose entry point is the
+`Bosatsu/Prog::Main` value in `main_package`, which must belong to the
+`packages` group. `bazel run //app:demo` runs it, and the program exits with
+the `Int` its `Main` returns. `Main` receives the program's path followed by
+its arguments: the target's `args`, which Bazel splits like a shell command
+line, then any given after `--`, as in `bazel run //app:demo -- a "b c"`. As for a test, `tool emit-c` reads the
+implementation of every group the program reaches and fails if two supply
+the same package, and the target C toolchain links the C with
+`@bosatsu_toolchains//:runtime`. `data` files reach the program's runfiles.
+A program and a `bosatsu_test` of the same group share its one compile.
+Like `bosatsu_test`, it needs a compiler newer than 0.0.71.
+
+`Bosatsu/Prog` can also come from source. The release manifest's
+`core_sources` lists the digest of each core source a release supports
+building, which today is `Prog.bosatsu`:
+
+```starlark
+bosatsu_packages(name = "prog", srcs = ["Prog.bosatsu"])
+
+bosatsu_packages(
+    name = "source_main",
+    srcs = ["Main.bosatsu"],
+    deps = [":api", ":prog", ":types"],  # :prog in place of core
+)
+```
+
+Each compiled bundle records the SHA-256 of its sources. When emission finds
+a group supplying a listed package, it checks that digest against the
+manifest and then binds the package's externals to the runtime, as it does
+core's. A modified copy fails the build with both digests. The runtime's C
+was built with the release's own packages, so everything a replacement
+imports must be Predef or another verified replacement. A package the
+manifest does not list is ordinary code, and its externals have no runtime
+implementation. A program cannot use both: a group supplying `Bosatsu/Prog`
+beside a group that reaches `@bosatsu_toolchains//:core` fails emission.
+
 ## Verification
 
 Downloads go through Bazel's downloader with the expected SHA-256. Local files
@@ -222,8 +270,8 @@ Rules declare `@rules_bosatsu//:compiler_toolchain_type` and use
 `java -jar bosatsu.jar tool bazel-worker @params` with the operation and its
 arguments in a multiline params file, so the action works both one-shot and
 as a persistent JSON worker. [`private/native.bzl`](private/native.bzl) emits
-C for a composition root and links it with the runtime; `bosatsu_binary` will
-share it with `bosatsu_test`.
+C for a composition root and links it with the runtime for `bosatsu_test` and
+`bosatsu_binary`.
 
 ## Testing
 
@@ -236,9 +284,10 @@ The script builds throwaway workspaces with `bazel --ignore_all_rc_files`.
 It needs network access for its first build, its first core build and its
 first native build, which also downloads the zig toolchain, and runs every
 other build with `--repository_disable_download`. Its fixtures live in
-[`tests/`](tests). The `bosatsu_test` cases first run tests that use only
-what the catalog's core shares with this checkout's under a local manifest
-that pins the catalog's core and runtime and the candidate jar. The rest run
+[`tests/`](tests). The `bosatsu_test` and `bosatsu_binary` cases first run
+tests and a program that use only what the catalog's core shares with this
+checkout's under a local manifest that pins the catalog's core and runtime
+and the candidate jar. The rest run
 under the toolchain a release of this checkout would publish: the candidate
 jar, the core library it publishes from `test_workspace` and an archive of
 `c_runtime`, built the way the release workflow builds them. A breaking

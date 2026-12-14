@@ -1,5 +1,6 @@
 """Public rules and providers for building Bosatsu with Bazel."""
 
+load("//private:binary.bzl", _bosatsu_binary = "bosatsu_binary")
 load("//private:packages.bzl", _bosatsu_packages = "bosatsu_packages")
 load(
     "//private:providers.bzl",
@@ -8,6 +9,7 @@ load(
 )
 load("//private:test.bzl", _bosatsu_test = "bosatsu_test")
 
+bosatsu_binary = _bosatsu_binary
 bosatsu_packages = _bosatsu_packages
 bosatsu_test = _bosatsu_test
 BosatsuLibraryInfo = _BosatsuLibraryInfo

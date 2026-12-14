@@ -1,0 +1,7 @@
+package Demo/Types
+
+export Point(), origin
+
+struct Point(x: Int, y: Int)
+
+origin = Point(0, 0)
