@@ -289,6 +289,7 @@ def run_capture(cmd: Command, input: Option[Bosatsu/IO/Bytes::Bytes], limits: Ca
 ### `spawn`
 
 Start a child with inherited working directory and environment.
+The effect returns when launch succeeds or fails.
 If borrowing a handle is unsupported, choose `Pipe` and transfer data
 explicitly, or `Inherit` for the parent's streams. The Scala.js evaluator
 cannot spawn children. For portable code, accept the result as input.
@@ -331,8 +332,9 @@ def terminate(p: Process) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, StopR
 
 ### `wait`
 
-Block until the child exits. This is the basic wait on every backend
-that can spawn. Scala.js has no child process support or substitute.
+Wait for the child to exit and return its status. On C this suspends
+the calling Prog while the event loop continues. Scala.js has no child
+process support or substitute.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int), [`Process`](#type-process)
 

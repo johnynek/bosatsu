@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-cbc46f19*
+0.0.0+1-48fdc14f*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-cbc46f19*
+0.0.0+1-48fdc14f*
 </div>
 </div>
 <div class="nav-toc">
@@ -287,7 +287,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-spawn"></a>
 <h3><a href="#spawn" name="spawn" class="anchor"><span class="anchor-link"></span></a><code>spawn</code></h3>
-<p>Start a child with inherited working directory and environment. If borrowing a handle is unsupported, choose <code>Pipe</code> and transfer data explicitly, or <code>Inherit</code> for the parent&rsquo;s streams. The Scala.js evaluator cannot spawn children. For portable code, accept the result as input.</p>
+<p>Start a child with inherited working directory and environment. The effect returns when launch succeeds or fails. If borrowing a handle is unsupported, choose <code>Pipe</code> and transfer data explicitly, or <code>Inherit</code> for the parent&rsquo;s streams. The Scala.js evaluator cannot spawn children. For portable code, accept the result as input.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="#type-spawnresult"><code>SpawnResult</code></a>, <a href="#type-stdioconfig"><code>StdioConfig</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def spawn(cmd: String, args: List[String], stdio: StdioConfig) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, SpawnResult]
 </code></pre>
@@ -305,7 +305,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-wait"></a>
 <h3><a href="#wait" name="wait" class="anchor"><span class="anchor-link"></span></a><code>wait</code></h3>
-<p>Block until the child exits. This is the basic wait on every backend that can spawn. Scala.js has no child process support or substitute.</p>
+<p>Wait for the child to exit and return its status. On C this suspends the calling Prog while the event loop continues. Scala.js has no child process support or substitute.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="#type-process"><code>Process</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def wait(p: Process) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Int]
 </code></pre>
@@ -417,7 +417,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-cbc46f19-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-48fdc14f-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
