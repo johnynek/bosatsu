@@ -7,9 +7,9 @@
 
 - Flow: `bugfix`
 - Issue: `#2656` Deep covariant quantifier hoisting can change a type on a second pass
-- Pending steps: `0`
+- Pending steps: `1`
 - Completed steps: `2`
-- Total steps: `2`
+- Total steps: `3`
 
 ## Summary
 
@@ -19,11 +19,11 @@ Plan trajectory: initial steps 2; review revisions 0; review-origin steps 0.
 
 ## Current State
 
-At initial authoring, the checkout is clean at `ccd23e123` on the supplied main baseline; no source files were edited. Read `coding_style.md`, `pre_pr_review_guidance.md`, and the supplied issue context; there are no captured human scope amendments or ancestor dependencies.
+At this gate revision, the checkout is clean at candidate head `cfa3a54f8e429600c676b23fcf5c8ff31d596518`. Both implementation steps are completed and remain immutable history. The supplied context contains no ancestor dependencies or captured human scope amendments.
 
-Reproduced the closed example through the Scala console: the first result is `exists f: +* -> *, u. f[f[forall a. a]]`, the second is `exists f: +* -> *, u. f[forall a. f[a]]`, and `twice.sameAs(once)` is false. Confirmed the input has kind `*`. The open example also fails with a covariant kind supplied for free `f`; removing the unused existential or using one application restores idempotence. Invoking the existing MUnit property through an in-memory subclass with seed `PGN26NjVoHRXy2nTUR4_yfAresjmhsHFXfKKNDEc0WD=` reproduces its failure after 162 successful cases. A `Rebase(expected, Same)` proof from the closed input to the stable form currently fails with `NotPrenexEquivalent`.
+The candidate diff already includes deterministic closed/open expected-form and idempotence regressions, a generated nested-covariant property, and a `Rebase` validation regression. Main lacks these additions. Step 1 records their pre-repair failures; stored candidate reports show all 125 `TypeTest` cases and 18 `SubtypeProofTest` cases passing, including the new regressions. The original broad idempotence property remains unchanged.
 
-The production boundary is `hoistQuantifiersCovariantDeep` in `core/src/main/scala/dev/bosatsu/rankn/Type.scala`. It recursively visits covariant arguments, then splits, filters, renames, and lifts their binders in a fold. Its production consumer, `SubtypeProof.prenexEquivalent`, calls this boundary once on each operand. Relevant test surfaces are `TypeTest.scala` and `SubtypeProofTest.scala` in `core/src/test/scala/dev/bosatsu/rankn/`.
+The task reports a missing-regression-coverage gate failure, but supplies no detailed rejection or matcher implementation. No custom `repo.test_file_regex` patterns are configured. Test-file recognition therefore needs verification before adding further coverage or changing production code. There are no existing pending steps to revise. One corrective step preserves the current regression diff and resolves its recognition through the existing gate configuration, with an explicit lifecycle disposition if that configuration cannot take effect before this candidate publishes.
 
 ## Problem
 
@@ -103,3 +103,31 @@ Run `sbt 'coreJVM/Test/compile'` and the two focused suites. Replay the original
 #### Completion Notes
 
 Moved child descent and binder accumulation in `hoistQuantifiersCovariantDeep` into a local `Eval[Type]` worker. After existential extraction, the worker revisits the residual argument under the moved or renamed binders' lexical kinds and keeps newly exposed foralls within that argument. Added coverage for multiple quantifier alternations, a renamed higher-kinded existential with a conflicting sibling kind, invariant and phantom barriers, and a deep application chain. `sbt 'coreJVM/Test/compile'` passed. The reported ScalaCheck seed reproduced the pre-fix failure after 162 successful cases and passed after the repair; the temporary seed override was removed. Both `TypeTest` and `SubtypeProofTest` passed with normal randomized execution, and `git diff --check` passed.
+
+3. [ ] `step_3_gate_visibility` Resolve gate recognition of existing Scala regressions
+
+Close the reported missing-regression-coverage gate using MergeXO's existing test-file recognition mechanism. The concrete discrepancy is that the candidate adds passing regressions in `core/src/test/scala/dev/bosatsu/rankn/TypeTest.scala` and `core/src/test/scala/dev/bosatsu/rankn/SubtypeProofTest.scala`, while the gate reports missing coverage. Main lacks these additions, and completed step 1 records their failures before the production repair. No pending step covers this discrepancy.
+
+Verify how the active gate classifies those two paths and whether its supported `repo.test_file_regex` configuration needs an explicit Scala pattern. If recognition is missing, register `(^|/)src/test/scala/.*\.scala$` through the supported configuration surface, preserving existing recognition rules. Confirm the configuration contract before editing `.mergexo.toml`; do not assume a candidate-local setting changes the active gate, because repository settings are refreshed from the default branch. If recognition already succeeds, obtain the specific rejection before proposing another change; the supplied evidence does not justify additional tests by itself.
+
+This step preserves the regression-test coverage already visible in the candidate diff: closed/open expected-form assertions, second-pass idempotence, the nested-covariant property, and the `Rebase` regression. Retain the unchanged broad property and normal randomized execution. Do not duplicate or rename suites to satisfy a heuristic, introduce a parallel test harness or detector, or change the hoister without a demonstrated behavioral failure.
+
+Completion requires evidence from the actual matcher that both changed Scala test paths are recognized, production and plan paths are excluded, and the existing regression additions remain in the candidate diff. Record the configuration source, matching evidence, and any change in completion notes. MergeXO owns the subsequent supervised required-tests run and final regression gate.
+
+If effective recognition requires an external configuration change or a separately merged default-branch update, return a durable human-required `replan_request` identifying that dependency and the proposed pattern. Keep this pre-PR gate requirement pending; do not require this candidate's own future merge or downgrade the requirement to technical debt.
+
+#### Invariants
+
+- Safety: the regression gate remains enabled and recognizes actual test sources without classifying production or plan files as tests.
+- Progress: existing committed regressions can satisfy the gate once effective recognition is established; configuration lifecycle blockers are reported explicitly.
+- Preserve completed history, the current regression additions, and the unchanged broad idempotence property.
+
+#### Property Tests
+
+- Using the actual gate matcher, verify that the proposed Scala rule recognizes the two changed test paths and excludes the changed production and code-plan paths.
+
+#### Assertion Tests
+
+- Both TypeTest.scala and SubtypeProofTest.scala are recognized in the candidate diff.
+- Type.scala and both code-plan artifacts do not qualify as regression-test files.
+- The deterministic closed/open regressions, generated idempotence property, and Rebase regression remain present.
