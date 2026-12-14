@@ -222,6 +222,20 @@ class PredefIoCoreTest extends munit.FunSuite {
       finally {
         val _ = expectRight(runProg(PredefImpl.prog_core_close(reader)))
       }
+      assertIoError(
+        PredefImpl.prog_core_open_file_follow(linkPath, createNewOpenMode),
+        ioErrAlreadyExists
+      )
+      val made = dir.resolve("made.txt")
+      val dangling = Files.createSymbolicLink(dir.resolve("made-link"), made.getFileName)
+      val appendOrCreate = SumValue(4, ProductValue.single(SumValue(0, UnitValue)))
+      val appender = expectRight(
+        runProg(
+          PredefImpl.prog_core_open_file_follow(bytesValue(dangling.toString), appendOrCreate)
+        )
+      )
+      val _ = expectRight(runProg(PredefImpl.prog_core_close(appender)))
+      assert(Files.isRegularFile(made), "AppendOrCreate creates a dangling link's target")
     } finally deleteTree(dir)
   }
 

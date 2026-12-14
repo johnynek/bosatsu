@@ -107,6 +107,16 @@ if os.name == "posix":
             assert run(ProgExt.read_utf8(handle, 16)) == (True, ProgExt._some("hello"))
         finally:
             assert run(ProgExt.close_handle(handle))[0]
+        # CreateNew still fails on an existing link; AppendOrCreate creates
+        # a dangling link's target.
+        ok, err = run(ProgExt.open_file_follow(data_link, (5, (0,))))
+        assert not ok and err[0] == ProgExt._IOERR_ALREADY_EXISTS
+        os.symlink("made.txt", os.path.join(parent, "made-link"))
+        made_link = ProgExt._BosatsuBytes(os.fsencode(os.path.join(parent, "made-link")))
+        ok, handle = run(ProgExt.open_file_follow(made_link, (4, (0,))))
+        assert ok
+        assert run(ProgExt.close_handle(handle))[0]
+        assert os.path.isfile(os.path.join(parent, "made.txt"))
 
     with tempfile.TemporaryDirectory() as d:
         root = ProgExt._BosatsuBytes(os.fsencode(d))

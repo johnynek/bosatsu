@@ -488,6 +488,30 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
             runProg(PredefIoCorePlatform.prog_core_close(reader))
           )
         }
+        val createNewErr = expectLeft(
+          runProg(
+            PredefIoCorePlatform.prog_core_open_file_follow(link, createNewOpenMode)
+          )
+        )
+        assertEquals(ioErrorTagAndContext(createNewErr)._1, ioErrAlreadyExists)
+        val _ = fs.symlinkSync("made.txt", pathJoin(dir, "made-link"))
+        val appendOrCreate =
+          SumValue(4, ProductValue.single(SumValue(0, UnitValue)))
+        val appender = expectRight(
+          runProg(
+            PredefIoCorePlatform.prog_core_open_file_follow(
+              bytesValue(pathJoin(dir, "made-link")),
+              appendOrCreate
+            )
+          )
+        )
+        val _ = expectRight(
+          runProg(PredefIoCorePlatform.prog_core_close(appender))
+        )
+        assert(
+          exists(pathJoin(dir, "made.txt")),
+          "AppendOrCreate creates a dangling link's target"
+        )
       } finally deleteTree(dir)
     }
   }

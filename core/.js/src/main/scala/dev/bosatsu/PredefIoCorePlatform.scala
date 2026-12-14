@@ -951,9 +951,9 @@ private[bosatsu] object PredefIoCorePlatform {
   private def core_open_file_impl(
       path: Value,
       mode: Value,
-      follow: Boolean = false
+      follow: Boolean
   ): Either[Value, Value] = {
-    val op = if (follow) "open_file_follow" else "open_file"
+    val op = openFileOp(follow)
     for {
       p <- asPathBuffer(path).left.map(_ =>
         ioerror_invalid_argument(
@@ -1379,31 +1379,27 @@ private[bosatsu] object PredefIoCorePlatform {
           }
       )
 
-  def prog_core_open_file(path: Value, mode: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("open_file")
+  private def openFileOp(follow: Boolean): String =
+    if (follow) "open_file_follow" else "open_file"
+
+  private def openFileProg(path: Value, mode: Value, follow: Boolean): Value =
+    if (!isNodeRuntime) unsupportedProg(openFileOp(follow))
     else
       prog_effect2(
         path,
         mode,
         (p, m) =>
-          core_open_file_impl(p, m) match {
+          core_open_file_impl(p, m, follow) match {
             case Right(handleOut) => PredefImpl.prog_pure(handleOut)
             case Left(err)        => PredefImpl.prog_raise_error(err)
           }
       )
 
+  def prog_core_open_file(path: Value, mode: Value): Value =
+    openFileProg(path, mode, follow = false)
+
   def prog_core_open_file_follow(path: Value, mode: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("open_file_follow")
-    else
-      prog_effect2(
-        path,
-        mode,
-        (p, m) =>
-          core_open_file_impl(p, m, follow = true) match {
-            case Right(handleOut) => PredefImpl.prog_pure(handleOut)
-            case Left(err)        => PredefImpl.prog_raise_error(err)
-          }
-      )
+    openFileProg(path, mode, follow = true)
 
   def prog_core_create_temp_file(
       dir: Value,

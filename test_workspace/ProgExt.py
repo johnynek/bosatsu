@@ -1361,7 +1361,7 @@ def _opened(fd, readable, writable):
         raise
     return _CoreHandle(stream, readable, writable, True)
 
-def _open_file(parent, path, mode, follow=False):
+def _open_file(parent, path, mode, follow):
     # follow resolves a final symlink by ordinary lookup, for trusted paths.
     tag = _open_mode_tag(mode)
     flags = (os.O_RDONLY, os.O_WRONLY, os.O_RDWR, os.O_WRONLY | os.O_APPEND,
@@ -1375,13 +1375,13 @@ def _open_file(parent, path, mode, follow=False):
     return _opened(fd, tag in (0, 2), tag != 0)
 
 def open_file(path, mode):
-    return _file_effect("open_file", lambda: _open_file(None, path, mode))
+    return _file_effect("open_file", lambda: _open_file(None, path, mode, False))
 
 def open_file_follow(path, mode):
-    return _file_effect("open_file_follow", lambda: _open_file(None, path, mode, follow=True))
+    return _file_effect("open_file_follow", lambda: _open_file(None, path, mode, True))
 
 def native_open_at(parent, name, mode):
-    return _file_effect("open_at", lambda: _open_file(parent, name, mode))
+    return _file_effect("open_at", lambda: _open_file(parent, name, mode, False))
 
 def _dir_path(path):
     raw = _native_path(path)

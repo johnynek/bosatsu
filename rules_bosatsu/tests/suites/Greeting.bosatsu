@@ -1,6 +1,7 @@
 package Demo/Greeting
 
-from Bosatsu/Prog import ProgTest, ignore_err, map, pure
+from Bosatsu/Prog import ProgTest, map, pure, recover
+from Bosatsu/IO/Error import error_to_String
 from Bosatsu/IO/File import Read, with_file_follow
 from Bosatsu/IO/Handle import read_utf8
 from Bosatsu/IO/Path import string_to_Path
@@ -16,7 +17,7 @@ def check_greeting(_):
   match string_to_Path("suites/greeting.txt"):
     case Some(path):
       read = with_file_follow(path, Read, handle -> read_utf8(handle, 1024))
-      ignore_err(read.map(greeting_test), Assertion(False, "cannot read suites/greeting.txt"))
+      read.map(greeting_test).recover(err -> pure(Assertion(False, error_to_String(err))))
     case None: pure(Assertion(False, "invalid path"))
 
 checks = ProgTest(check_greeting)
