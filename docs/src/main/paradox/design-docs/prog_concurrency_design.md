@@ -69,7 +69,7 @@ from Bosatsu/Prog import Prog, await, map, pure, recover
 
 export (
   Outcome(), compute, cede, both_outcomes, both, race,
-  Fiber, JoinError(), join, request_cancel, cancel, with_fiber, bracket
+  Fiber, JoinError(), join, cancel, with_fiber, bracket
 )
 exposes Bosatsu/Prog
 
@@ -199,7 +199,8 @@ external def wait_fiber[e, a](
   fiber: Fiber[e, a], mode: WaitMode
 ) -> Prog[JoinError, Outcome[e, a]]
 
-external def request_cancel[e, a](fiber: Fiber[e, a]) -> forall f. Prog[f, Unit]
+# Private. Only the scope can signal without waiting.
+external def request_cancel[e, a](child: Owned[e, a]) -> forall f. Prog[f, Unit]
 
 def join[e, a](fiber: Fiber[e, a]) -> Prog[JoinError, Outcome[e, a]]:
   wait_fiber(fiber, Observe)
@@ -209,7 +210,9 @@ def cancel[e, a](fiber: Fiber[e, a]) -> Prog[JoinError, Outcome[e, a]]:
 ```
 
 `wait_fiber` and `WaitMode` stay private. Public `join` and `cancel` share
-the checked wait operation. `request_cancel` only signals the target.
+the checked wait operation. Keep `request_cancel` private and require
+`Owned`. A caller holding an arbitrary `Fiber` cannot bypass cycle
+validation by sending a signal and then trying to join.
 
 A valid join parks the waiter and returns the child's immutable outcome.
 Multiple simultaneous or subsequent joins see the same outcome. Child
@@ -227,8 +230,8 @@ edges are already present.
 A live fiber belongs to one run. Host adapters must reject a live handle
 from another run with a typed boundary error before exposing it to Bosatsu.
 
-`request_cancel` is idempotent and returns without waiting. `cancel` also
-waits and reports the actual outcome. Completion may have won the race.
+The internal `request_cancel` is idempotent and returns without waiting.
+Public `cancel` waits and reports the actual outcome. Completion may have won the race.
 For a live target, validate the wait edge, register the waiter and request
 cancellation in one scheduler transition. A rejected `cancel` has no side
 effects. Requesting first and joining afterwards could cancel the caller
@@ -403,9 +406,8 @@ def with_fiber[e, a, b](
   combine_errors: (e, e) -> e
 ) -> Prog[e, b]:
   def stop(owned: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
-    Owned(fiber) = owned
     (
-      _ <- request_cancel(fiber).await()
+      _ <- request_cancel(owned).await()
       join_owned(owned)
     )
 
@@ -471,11 +473,9 @@ def run_pair[e, a, b, c](
     pair: (Owned[e, a], Owned[e, b])
   ) -> forall f. Prog[f, (Outcome[e, a], Outcome[e, b])]:
     (l, r) = pair
-    Owned(lf) = l
-    Owned(rf) = r
     (
-      _ <- request_cancel(lf).await()
-      _ <- request_cancel(rf).await()
+      _ <- request_cancel(l).await()
+      _ <- request_cancel(r).await()
       lo <- join_owned(l).await()
       ro <- join_owned(r).await()
       pure((lo, ro))
@@ -831,8 +831,15 @@ full-duplex streams. Cancellation of one waiter must never close a handle
 borrowed by another.
 
 Move each shared handle from open to closing **before** submitting close.
-Reject new operations with `BadFileDescriptor`, settle in-flight operations
-and issue at most one native close. Coalesce concurrent close callers.
+Reject new operations with `BadFileDescriptor`. Withdraw outstanding
+readiness waits that have no native IO in flight. If close wins, resume
+those waiters with `BadFileDescriptor`. Waiting for bytes from a silent
+peer here can prevent close forever. Retire the wait registration before
+descriptor reuse. A delayed readiness event must match both the original
+handle and its current wait token to deliver a result.
+
+Settle operations already submitted to the OS before releasing their
+buffers. Issue at most one native close. Coalesce concurrent close callers.
 Do not retry a failed close against a potentially reused descriptor. A
 callback must refer to the original handle and request, even if the OS has
 already reused its descriptor number. Convert broken pipes and file-size
@@ -939,6 +946,55 @@ calls from the scheduler. A bounded executor can run pure work, with
 Marshal completions back to the runner. Convert host exceptions, including
 worker submission errors, into the declared operation or runner failure.
 
+## What the TLA+ models check
+
+The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
+cover five parts of this design separately. TLC explored all reachable
+states at the stated bounds with deadlock detection enabled. A terminal
+state may stutter. A nonterminal state must have a way forward, and a
+fair execution must eventually discharge its obligations.
+
+| Model | Distinct states | Checked obligations |
+| --- | ---: | --- |
+| `ProgPair` | 15,555 | The first publication wins even with reversed callback delivery. Both children settle before outer release. A failed second start still cleans up the first. |
+| `ProgJoins` | 28,142 | Five fibers can attempt arbitrary waits. Ownership and join edges stay acyclic. Rejection leaves signals and wait registrations unchanged. |
+| `ProgCleanup` | 4,808 | Two cancellation requests can interrupt nested acquisition and cleanup. Enter each owed release once, in order, even on failure. Successful rename disarms unlink. |
+| `ProgHandle` | 120 | Two aliases can close a stream with a pending read. Close happens once. Old notifications cannot satisfy a new read after descriptor reuse. |
+| `ProgLoop` | 450 | Two worker completions reach their waiters despite a busy fiber, coalescing, a one-item drain budget and failed wakeups. |
+
+**Safety** applies even if the scheduler stops making progress. For
+example, an acquired resource cannot be released twice. **Liveness**
+requires progress. A successful acquisition must eventually enter its
+release, which can itself return a typed error. The models check both
+entry and settlement. They do not assume that cleanup succeeds.
+
+For the libuv implementation, keep the loop live while requests are
+outstanding, bound work per turn and service each ready fiber, completion
+queue and fallback timer fairly. Every accepted job, protected acquisition
+and finalizer must eventually return or report a failure. A cancellable
+readiness wait must be detachable without peer cooperation. Test these
+assumptions on each backend. The loop model specifically checks that a
+busy fiber cannot starve an already posted completion under weak fairness.
+
+These are bounded checks of protocols. Arbitrary programs can still wait
+forever. For example, `both_outcomes` on a read from a silent peer needs
+data, EOF, failure or cancellation. A loop polling a `Var` can also depend
+on another loop without either calling `join`. No join graph can detect
+all such dependencies. The scheduler must preserve other fibers' progress
+and must never mistake a long wait for proof of deadlock.
+
+### Preventing mistakes at the API boundary
+
+- Prefer `both`, `race` or `both_outcomes`. Their callers get no child
+  handles to leak, forget to join or cancel in the wrong order.
+- Use `with_fiber` for individual control. A `Var` can carry a borrowed
+  fiber to another caller, so even a well-typed `join` or `cancel` must
+  check for cycles. A completed child still has one immutable outcome.
+- Keep resource ownership outside the scopes that borrow it. Prefer IO
+  helpers that supply `MultipleErrors`. A user-supplied combiner can
+  intentionally discard a failure. The library must pass it both errors
+  exactly once in the documented order.
+
 ## Rollout and acceptance tests
 
 Keep existing APIs until the explicit process migration in step 5.
@@ -987,10 +1043,10 @@ capability only where the API provides a typed way to do so.
    child reaping and zero leaked handles at run exit, including when a
    raw open loses a race.
 6. **Public concurrency.** Only after step 5, expose `bracket`, `compute`,
-   `cede`, `both_outcomes`, `with_fiber`, `join`, `request_cancel`, `cancel`,
-   `both` and `race`.
+   `cede`, `both_outcomes`, `with_fiber`, `join`, `cancel`, `both` and `race`.
    Reject `cancel` on the caller's own fiber with `CyclicJoin` and verify
-   no request took effect. Test `request_cancel` separately.
+   no request took effect. Reject imports of `start`, `Owned`, `join_either`,
+   `request_cancel`, `wait_fiber` and `scoped` from an application package.
    Cancel before start, during a join, during running compute, during
    cleanup and after completion. Publish the right outcome first and the
    left second before the parent resumes. Check the winner, loser cleanup
