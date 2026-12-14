@@ -4626,22 +4626,22 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_create_symlink_effect);
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_symlink_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink__at(BValue a, BValue b, BValue c)
 {
-  return bsts_prog_effect3(a, b, c, bsts_core_create_symlink_at_effect);
+  return bsts_core_io_handle_effect(alloc_struct3(a, b, c), bsts_core_create_symlink_at_effect, a, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_core_read_link_effect);
+  return bsts_core_io_effect(a, bsts_core_read_link_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link__at(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_core_read_link_at_effect);
+  return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_read_link_at_effect, a, 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(BValue a)

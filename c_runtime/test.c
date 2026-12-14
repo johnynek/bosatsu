@@ -3788,7 +3788,7 @@ static BValue io_cancel_effect(BValue arg) {
   return bsts_Bosatsu_Prog_suspend(arg, io_cancel_start);
 }
 
-static BValue io_cancel_run_target(BValue *slots, BValue arg) {
+static BValue io_core_run_target(BValue *slots, BValue arg) {
   (void)arg;
   return slots[0];
 }
@@ -3797,7 +3797,7 @@ static BValue io_cancel_next(BValue target) {
   BValue slots[] = {target};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(io_cancel_effect)),
-      alloc_closure1(1, slots, io_cancel_run_target));
+      alloc_closure1(1, slots, io_core_run_target));
 }
 
 static BValue io_cancel_full_stdout(BValue arg) {
@@ -3857,7 +3857,7 @@ static BValue io_cancel_partial_stdout(BValue arg) {
   BValue slots[] = {target};
   return ___bsts_g_Bosatsu_l_Prog_l_recover(___bsts_g_Bosatsu_l_Prog_l_flat__map(
       alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(io_cancel_progress_effect)),
-      alloc_closure1(1, slots, io_cancel_run_target)),
+      alloc_closure1(1, slots, io_core_run_target)),
       alloc_boxed_pure_fn1(io_cancel_progress_recover));
 }
 
@@ -4824,8 +4824,7 @@ static BValue prog_runner_worker_test_fn(BValue arg) {
 static struct rlimit prog_runner_original_nofile;
 static unsigned char prog_runner_descriptor_error;
 
-static BValue prog_runner_worker_no_files_effect(BValue arg) {
-  (void)arg;
+static BValue prog_runner_worker_no_files_effect(BValue prog) {
   assert(getrlimit(RLIMIT_NOFILE, &prog_runner_original_nofile) == 0, "read descriptor limit");
   struct rlimit limit = prog_runner_original_nofile;
   limit.rlim_cur = 0;
@@ -4837,11 +4836,43 @@ static BValue prog_runner_worker_no_files_effect(BValue arg) {
   assert(status == UV_EMFILE || status == UV_ENFILE || status == UV_EBADF,
       "descriptor exhaustion should reject the socketpair");
   prog_runner_descriptor_error = status == UV_EBADF ? 14 : 6;
-  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name();
+  return prog;
 }
 
-static BValue prog_runner_worker_no_files_test_fn(BValue arg) {
-  return alloc_enum2(5, arg, alloc_boxed_pure_fn1(prog_runner_worker_no_files_effect));
+static BSTS_Prog_Test_Result prog_runner_run_target(BValue prog) {
+  BValue slots[] = {prog};
+  return bsts_Bosatsu_Prog_run_test(alloc_closure1(1, slots, io_core_run_target));
+}
+
+static void assert_prog_worker_dispatch(BValue prog, const char *message) {
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      alloc_enum2(5, prog, alloc_boxed_pure_fn1(prog_runner_worker_no_files_effect)));
+  assert(setrlimit(RLIMIT_NOFILE, &prog_runner_original_nofile) == 0, "restore descriptor limit");
+  assert_prog_error_variant(result, prog_runner_descriptor_error, message);
+}
+
+static void test_symlink_worker_dispatch(void) {
+  // "." is an existing directory. An inline syscall would report EEXIST
+  // or EINVAL without changing the directory or allocating a descriptor.
+  BValue dot = io_core_path_value(".");
+  BValue dir = assert_prog_success(
+      prog_runner_run_target(___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(dot)),
+      "open the directory for the relative symlink worker tests");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(dot, dot),
+      "create_symlink should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link(dot),
+      "read_link should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink__at(dir, dot, dot),
+      "create_symlink_at should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link__at(dir, dot),
+      "read_link_at should report IO worker startup failure");
+  (void)assert_prog_success(
+      prog_runner_run_target(___bsts_g_Bosatsu_l_IO_l_Handle_l_close(dir)),
+      "close the directory after the symlink worker tests");
 }
 #endif
 
@@ -4858,10 +4889,9 @@ void test_prog_runner_loop() {
       "worker result", "worker should keep the suspended request alive across collection");
   close(prog_runner_worker_pipe[0]);
   close(prog_runner_worker_pipe[1]);
-  BSTS_Prog_Test_Result no_files =
-      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_worker_no_files_test_fn));
-  assert(setrlimit(RLIMIT_NOFILE, &prog_runner_original_nofile) == 0, "restore descriptor limit");
-  assert_prog_error_variant(no_files, prog_runner_descriptor_error, "IO worker startup should report the native descriptor error");
+  assert_prog_worker_dispatch(___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name(),
+      "IO worker startup should report the native descriptor error");
+  test_symlink_worker_dispatch();
 #endif
 
   BValue pure_test = alloc_boxed_pure_fn1(prog_runner_pure_test_fn);
