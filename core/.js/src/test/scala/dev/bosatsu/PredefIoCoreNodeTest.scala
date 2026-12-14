@@ -2,12 +2,14 @@ package dev.bosatsu
 
 import Value._
 import scala.scalajs.js
+import scala.scalajs.js.typedarray.Uint8Array
 
 class PredefIoCoreNodeTest extends munit.FunSuite {
 
   private val createNewOpenMode: Value =
     SumValue(5, ProductValue.single(SumValue(0, UnitValue)))
   private val ioErrAlreadyExists = 2
+  private val ioErrNameTooLong = 11
   private val ioErrInvalidArgument = 12
   private val ioErrUnsupported = 19
 
@@ -513,6 +515,41 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
           "AppendOrCreate creates a dangling link's target"
         )
       } finally deleteTree(dir)
+    }
+  }
+
+  test("read_link refuses incomplete targets and hosts whose lookup follows links") {
+    val original = fs.readlinkSync
+    var calls = 0
+    val read: js.Function2[Uint8Array, js.Object, Uint8Array] = (_, _) => {
+      calls += 1
+      new Uint8Array(4096)
+    }
+    val process = js.Dynamic.global.process
+    val originalPlatform =
+      js.Dynamic.global.Object.getOwnPropertyDescriptor(process, "platform")
+
+    def readOn(platform: String): Int = {
+      val _ = js.Dynamic.global.Object.defineProperty(
+        process,
+        "platform",
+        js.Dynamic.literal(value = platform, configurable = true)
+      )
+      val result =
+        runProg(PredefIoCorePlatform.prog_core_read_link(bytesValue("link")))
+      ioErrorTagAndContext(expectLeft(result))._1
+    }
+
+    try {
+      fs.updateDynamic("readlinkSync")(read)
+      assertEquals(readOn("darwin"), ioErrUnsupported)
+      assertEquals(calls, 0)
+      assertEquals(readOn("linux"), ioErrNameTooLong)
+      assertEquals(calls, 1)
+    } finally {
+      fs.updateDynamic("readlinkSync")(original)
+      val _ =
+        js.Dynamic.global.Object.defineProperty(process, "platform", originalPlatform)
     }
   }
 

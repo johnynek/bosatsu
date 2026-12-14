@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoFile}
+import java.util.Arrays
 
 private[bosatsu] object PredefIoCorePlatform {
   private def remove(path: Value, directory: Value): Value =
@@ -33,6 +34,30 @@ private[bosatsu] object PredefIoCorePlatform {
           result.fold(PredefImpl.prog_raise_error, PredefImpl.prog_pure)
         }
       )
+
+  private def pathBytes(path: Value): Either[Value, Array[Byte]] =
+    path match {
+      case Value.ExternalValue(b: PredefImpl.BytesValue) =>
+        Right(Arrays.copyOfRange(b.data.unsafeReadOnlyView, b.offset, b.offset + b.len))
+      case _ => Left(PredefImpl.ioerror_invalid_argument("expected Path"))
+    }
+
+  private def createSymlink(target: Value, link: Value): Value =
+    PredefImpl.fileEffect("create_symlink") {
+      for {
+        targetPath <- pathBytes(target)
+        linkPath <- pathBytes(link)
+      } yield {
+        PosixSymlinks.create(targetPath, linkPath)
+        Value.UnitValue
+      }
+    }
+
+  private def readLink(link: Value): Value = PredefImpl.fileEffect("read_link") {
+    pathBytes(link).map { path =>
+      PredefImpl.pathValue(Bytes.unsafeFromArray(PosixSymlinks.read(path)))
+    }
+  }
 
   def addIoCoreExternals(externals: Externals): Externals =
     externals
@@ -103,6 +128,26 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoFile.external("native_stat_at"),
         FfiCall.Fn2(PredefImpl.prog_core_stat_at(_, _))
+      )
+      .add(
+        IoFile.external("native_create_symlink"),
+        FfiCall.Fn2(createSymlink(_, _))
+      )
+      .add(
+        IoFile.external("native_create_symlink_at"),
+        FfiCall.Fn3((dir, _, _) =>
+          PredefImpl.unsupportedDirectoryOperation(dir, "create_symlink_at")
+        )
+      )
+      .add(
+        IoFile.external("native_read_link"),
+        FfiCall.Fn1(readLink(_))
+      )
+      .add(
+        IoFile.external("native_read_link_at"),
+        FfiCall.Fn2((dir, _) =>
+          PredefImpl.unsupportedDirectoryOperation(dir, "read_link_at")
+        )
       )
       .add(
         IoFile.external("stat_handle"),

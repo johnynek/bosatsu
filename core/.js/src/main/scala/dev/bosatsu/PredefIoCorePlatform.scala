@@ -97,6 +97,8 @@ private[bosatsu] object PredefIoCorePlatform {
     def readdirSync(dir: Uint8Array, options: js.Object): js.Array[Uint8Array] = js.native
     def mkdtempSync(prefix: Uint8Array, options: js.Object): Uint8Array = js.native
     def lstatSync(path: Uint8Array, options: js.Object): FileStats = js.native
+    def symlinkSync(target: Uint8Array, link: Uint8Array): Unit = js.native
+    def readlinkSync(link: Uint8Array, options: js.Object): Uint8Array = js.native
     def fstatSync(fd: Int, options: js.Object): FileStats = js.native
     def fchmodSync(fd: Int, mode: Int): Unit = js.native
     def ftruncateSync(fd: Int, size: Double): Unit = js.native
@@ -1507,6 +1509,37 @@ private[bosatsu] object PredefIoCorePlatform {
     }
   }
 
+  private def createSymlink(target: Value, link: Value): Value =
+    fileEffect("create_symlink") {
+      if (isNodeWindows) unsupported("create_symlink")
+      else
+        for {
+          targetPath <- asPathBuffer(target)
+          linkPath <- asPathBuffer(link)
+        } yield {
+          nodeFs.symlinkSync(targetPath.raw, linkPath.raw)
+          UnitValue
+        }
+    }
+
+  def prog_core_read_link(link: Value): Value = fileEffect("read_link") {
+    // libuv calls pathconf(_PC_PATH_MAX) on the link before reading it.
+    // Linux libc returns the constant PATH_MAX. On macOS that query
+    // follows the link, so this binding cannot safely inspect it there.
+    if (nodeProcess.platform.toString != "linux") unsupported("read_link")
+    else
+      asPathBuffer(link).flatMap { path =>
+        val target = nodeFs.readlinkSync(
+          path.raw,
+          js.Dynamic.literal(encoding = "buffer")
+        )
+        // libuv can return a full Linux PATH_MAX buffer after truncation.
+        if (target.length >= 4096)
+          Left(ioerror_known(IOErrorTagNameTooLong, "read_link"))
+        else Right(PredefImpl.pathValue(bytesFromBuffer(target, target.length).data))
+      }
+  }
+
   def prog_core_open_at(
       dir: Value,
       @scala.annotation.unused name: Value,
@@ -1793,6 +1826,22 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoFile.external("native_stat_at"),
         FfiCall.Fn2(prog_core_stat_at(_, _))
+      )
+      .add(
+        IoFile.external("native_create_symlink"),
+        FfiCall.Fn2(createSymlink(_, _))
+      )
+      .add(
+        IoFile.external("native_create_symlink_at"),
+        FfiCall.Fn3((dir, _, _) => relative(dir, "create_symlink_at"))
+      )
+      .add(
+        IoFile.external("native_read_link"),
+        FfiCall.Fn1(prog_core_read_link(_))
+      )
+      .add(
+        IoFile.external("native_read_link_at"),
+        FfiCall.Fn2((dir, _) => relative(dir, "read_link_at"))
       )
       .add(
         IoFile.external("stat_handle"),

@@ -2835,7 +2835,9 @@ object PredefImpl {
       case NonFatal(t) => Left(ioerror_from_throwable(context, t))
     }
 
-  private def fileEffect(context: String)(run: => Either[Value, Value]): Value =
+  private[bosatsu] def fileEffect(
+      context: String
+  )(run: => Either[Value, Value]): Value =
     prog_effect(
       UnitValue,
       _ => attempt(context)(run).flatten.fold(prog_raise_error, prog_pure)
@@ -3047,9 +3049,15 @@ object PredefImpl {
       @scala.annotation.unused name: Value,
       @scala.annotation.unused mode: Value
   ): Value =
-    fileEffect("create_dir_at") {
+    unsupportedDirectoryOperation(parent, "create_dir_at")
+
+  private[bosatsu] def unsupportedDirectoryOperation(
+      parent: Value,
+      context: String
+  ): Value =
+    fileEffect(context) {
       directory(parent).flatMap(_ =>
-        Left(ioerror_known(IOErrorTagUnsupported, "create_dir_at"))
+        Left(ioerror_known(IOErrorTagUnsupported, context))
       )
     }
 

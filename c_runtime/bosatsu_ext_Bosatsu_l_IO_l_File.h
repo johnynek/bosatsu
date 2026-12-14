@@ -5,6 +5,10 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BVal
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(BValue a);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink__at(BValue a, BValue b, BValue c);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link(BValue a);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link__at(BValue a, BValue b);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(BValue a);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_same__file(BValue a, BValue b);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mode(BValue a, BValue b);
