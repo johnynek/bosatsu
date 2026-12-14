@@ -20,16 +20,18 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 [`ensure_dirs`](#value-ensure-dirs), [`ensure_dirs_no_follow`](#value-ensure-dirs-no-follow),
 [`list_dir`](#value-list-dir), [`list_dir_at`](#value-list-dir-at), [`open_at`](#value-open-at),
 [`open_dir`](#value-open-dir), [`open_dir_at`](#value-open-dir-at), [`open_file`](#value-open-file),
-[`posix_mode`](#value-posix-mode), [`posix_mode_to_Int`](#value-posix-mode-to-int),
-[`remove_dir`](#value-remove-dir), [`remove_dir_at`](#value-remove-dir-at),
-[`remove_file`](#value-remove-file), [`remove_file_at`](#value-remove-file-at),
-[`remove_tree`](#value-remove-tree), [`remove_tree_at`](#value-remove-tree-at),
-[`rename`](#value-rename), [`rename_at`](#value-rename-at), [`replace_file`](#value-replace-file),
+[`open_file_follow`](#value-open-file-follow), [`posix_mode`](#value-posix-mode),
+[`posix_mode_to_Int`](#value-posix-mode-to-int), [`remove_dir`](#value-remove-dir),
+[`remove_dir_at`](#value-remove-dir-at), [`remove_file`](#value-remove-file),
+[`remove_file_at`](#value-remove-file-at), [`remove_tree`](#value-remove-tree),
+[`remove_tree_at`](#value-remove-tree-at), [`rename`](#value-rename),
+[`rename_at`](#value-rename-at), [`replace_file`](#value-replace-file),
 [`replace_file_at`](#value-replace-file-at), [`same_file`](#value-same-file), [`seek`](#value-seek),
 [`set_mode`](#value-set-mode), [`stat`](#value-stat), [`stat_at`](#value-stat-at),
 [`stat_handle`](#value-stat-handle), [`sync`](#value-sync), [`truncate`](#value-truncate),
 [`with_dir`](#value-with-dir), [`with_file`](#value-with-file),
-[`with_new_file`](#value-with-new-file), [`with_temp_file`](#value-with-temp-file)
+[`with_file_follow`](#value-with-file-follow), [`with_new_file`](#value-with-new-file),
+[`with_temp_file`](#value-with-temp-file)
 
 ## Types
 
@@ -322,13 +324,28 @@ def open_dir_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -> 
 
 Open a file without following a final symlink. If a creation mode
 is unsupported, use `DefaultPermissions` only when host defaults are
-acceptable. If no-follow opens are unavailable, `stat(path)` still
-inspects the entry. There is no safe check-then-open substitute.
+acceptable. If no-follow opens are unavailable, or the file is a link,
+use `open_file_follow` on a trusted path. Never check, then open.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
 
 ```bosatsu
 def open_file(path: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
+```
+
+<a id="value-open-file-follow"></a>
+
+### `open_file_follow`
+
+Open a file by ordinary path lookup, following symlinks including a
+final one, as Bazel test data needs. Use trusted paths only: whoever
+can replace an entry on the path can redirect the open. `CreateNew`
+still fails on an existing link; `AppendOrCreate` follows a dangling one.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
+
+```bosatsu
+def open_file_follow(path: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 ```
 
 <a id="value-posix-mode"></a>
@@ -659,6 +676,23 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 
 ```bosatsu
 def with_file[a](
+    path: Bosatsu/IO/Path::Path,
+    mode: OpenMode,
+    use: Bosatsu/IO/Handle::Handle -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, a]
+) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, a]
+```
+
+<a id="value-with-file-follow"></a>
+
+### `with_file_follow`
+
+Open with `open_file_follow`, lend and close the handle. Use trusted
+paths only. Never replay a callback on failure.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
+
+```bosatsu
+def with_file_follow[a](
     path: Bosatsu/IO/Path::Path,
     mode: OpenMode,
     use: Bosatsu/IO/Handle::Handle -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, a]
