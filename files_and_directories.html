@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-946a3cd9*
+0.0.0+1-ccd23e12*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-946a3cd9*
+0.0.0+1-ccd23e12*
 </div>
 </div>
 <div class="nav-toc">
@@ -291,6 +291,11 @@ with_dir(root, dir -&gt;
   </tbody>
 </table>
 <p>No mode truncates on open. A failed write through <code>with_new_file</code> can leave a partial new file. Use <code>replace_file</code> when readers need to see a complete version.</p>
+<h2><a href="#symbolic-links" name="symbolic-links" class="anchor"><span class="anchor-link"></span></a>Symbolic links</h2>
+<p><code>create_symlink(target, link)</code> stores the target&rsquo;s bytes and creates the link exclusively. An existing file, directory or link yields <code>AlreadyExists</code>. The target can be missing. A relative target is interpreted from the link&rsquo;s parent when followed. <code>read_link(link)</code> returns the stored target as a <code>Path</code>, including non-UTF-8 bytes on POSIX. Reading a regular file or directory yields <code>InvalidArgument</code>. Use <code>path_display</code> to show a target to a user.</p>
+<p>The path-based operations resolve the link&rsquo;s parent by name. Use a trusted parent path, or use <code>create_symlink_at(dir, name, target)</code> and <code>read_link_at(dir, name)</code> with an open directory and a single ordinary name. An open handle continues to identify its directory after a rename. The <code>_at</code> operations return <code>Unsupported</code> where the backend lacks descriptor-relative link operations.</p>
+<p>When the host binding can have truncated a target, the read returns <code>NameTooLong</code>. Node supports <code>read_link</code> on Linux. On other systems it returns <code>Unsupported</code> because libuv&rsquo;s path-limit query can follow the symlink.</p>
+<p>A target returned by <code>read_link</code> is a snapshot of the stored spelling. A later open by name performs a new lookup. Treat link targets from untrusted directories as input, including absolute targets and relative targets containing <code>..</code>.</p>
 <h2><a href="#working-with-an-open-object" name="working-with-an-open-object" class="anchor"><span class="anchor-link"></span></a>Working with an open object</h2>
 <p><code>with_handle(acquire, use)</code> acquires an owned handle on each execution. It lends that handle to the callback and closes it afterward. The callback must leave closing to the owner. Repeated close is harmless. A retained handle used after closure yields <code>BadFileDescriptor</code>.</p>
 <p>If both use and cleanup fail, the result is <code>MultipleErrors(context, first, second)</code>. The use error comes first. Further failures may nest.</p>
@@ -384,7 +389,7 @@ def error_to_String(err: IOError) -&gt; String
     </tr>
     <tr>
       <td>JVM </td>
-      <td>Directory handles, relative IO, <code>replace_file_at</code> and tree removal require <code>SecureDirectoryStream</code>. Even then, <code>create_dir_at</code> and creating missing components with <code>ensure_dirs_no_follow</code> are unavailable. Regular files lack <code>stat_handle</code>, <code>same_file</code> and <code>set_mode</code>. Directory sync, extending with <code>truncate</code>, and <code>NoReplace</code> are unavailable. </td>
+      <td>Path-based symlink operations use native bytes on Linux and macOS. Directory handles, relative IO, <code>replace_file_at</code> and tree removal require <code>SecureDirectoryStream</code>. Even then, <code>create_dir_at</code>, <code>create_symlink_at</code>, <code>read_link_at</code> and creating missing components with <code>ensure_dirs_no_follow</code> are unavailable. Regular files lack <code>stat_handle</code>, <code>same_file</code> and <code>set_mode</code>. Directory sync, extending with <code>truncate</code>, and <code>NoReplace</code> are unavailable. </td>
     </tr>
     <tr>
       <td>Node on POSIX </td>
@@ -392,7 +397,7 @@ def error_to_String(err: IOError) -&gt; String
     </tr>
   </tbody>
 </table>
-<p>On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. JVM providers without either implementation can return <code>Unsupported</code> for typed removal, including temporary cleanup. Windows backends may also lack private creation, no-follow opens or POSIX mode support.</p>
+<p>On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. JVM providers without either implementation can return <code>Unsupported</code> for typed removal, including temporary cleanup. The new symlink operations return <code>Unsupported</code> on Windows. Windows backends may also lack private creation, no-follow opens or POSIX mode support.</p>
 <div class="source-github">
 The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/master/docs/src/main/paradox/files_and_directories.md">here</a>.
 </div>
@@ -474,7 +479,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-946a3cd9-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ccd23e12-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

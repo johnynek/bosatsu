@@ -16,12 +16,14 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 [`RenameMode`](#type-renamemode), [`TempFile`](#type-tempfile)
 - Values: [`create_dir`](#value-create-dir), [`create_dir_at`](#value-create-dir-at),
 [`create_file`](#value-create-file), [`create_file_at`](#value-create-file-at),
+[`create_symlink`](#value-create-symlink), [`create_symlink_at`](#value-create-symlink-at),
 [`create_temp_dir`](#value-create-temp-dir), [`create_temp_file`](#value-create-temp-file),
 [`ensure_dirs`](#value-ensure-dirs), [`ensure_dirs_no_follow`](#value-ensure-dirs-no-follow),
 [`list_dir`](#value-list-dir), [`list_dir_at`](#value-list-dir-at), [`open_at`](#value-open-at),
 [`open_dir`](#value-open-dir), [`open_dir_at`](#value-open-dir-at), [`open_file`](#value-open-file),
 [`open_file_follow`](#value-open-file-follow), [`posix_mode`](#value-posix-mode),
-[`posix_mode_to_Int`](#value-posix-mode-to-int), [`remove_dir`](#value-remove-dir),
+[`posix_mode_to_Int`](#value-posix-mode-to-int), [`read_link`](#value-read-link),
+[`read_link_at`](#value-read-link-at), [`remove_dir`](#value-remove-dir),
 [`remove_dir_at`](#value-remove-dir-at), [`remove_file`](#value-remove-file),
 [`remove_file_at`](#value-remove-file-at), [`remove_tree`](#value-remove-tree),
 [`remove_tree_at`](#value-remove-tree-at), [`rename`](#value-rename),
@@ -187,6 +189,33 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 
 ```bosatsu
 def create_file_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, permissions: CreationMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
+```
+
+<a id="value-create-symlink"></a>
+
+### `create_symlink`
+
+Create a symlink exclusively. The target is stored byte for byte and may
+be missing. A relative target is interpreted from the link's directory
+when followed. Use a trusted parent path. An existing entry is AlreadyExists.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def create_symlink(target: Bosatsu/IO/Path::Path, link: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
+```
+
+<a id="value-create-symlink-at"></a>
+
+### `create_symlink_at`
+
+Create one link in an open directory. Only name must be a single ordinary
+file name. The target can be absolute or contain parent components.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def create_symlink_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, target: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ```
 
 <a id="value-create-temp-dir"></a>
@@ -366,6 +395,33 @@ references: [`Int`](../Predef.html#type-int), [`PosixMode`](#type-posixmode)
 
 ```bosatsu
 def posix_mode_to_Int(mode: PosixMode) -> Int
+```
+
+<a id="value-read-link"></a>
+
+### `read_link`
+
+Read the stored target, including the bytes of a dangling link. A non-link
+yields InvalidArgument. Use a trusted parent path. The result describes
+the entry at the time of the read and confers no authority to follow it.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
+
+```bosatsu
+def read_link(link: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
+```
+
+<a id="value-read-link-at"></a>
+
+### `read_link_at`
+
+Read one link relative to an open directory. If the host cannot perform a
+descriptor-relative lookup, both symlink operations with _at are Unsupported.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
+
+```bosatsu
+def read_link_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
 ```
 
 <a id="value-remove-dir"></a>
