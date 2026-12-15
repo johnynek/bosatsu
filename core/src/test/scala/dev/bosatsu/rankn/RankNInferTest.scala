@@ -2542,11 +2542,9 @@ enum Option:
 struct Unit
 """
 
-  test("a lambda checked against an existential packs the witness of every call") {
-    // The inner lambda gets the existential in its result, where each call
-    // could hide another type. Its one witness for the checked type is the
-    // closed type that holds any of them, and inference proves that where
-    // it builds the annotation.
+  test("a lambda can rebase a covariant witness hidden by each call") {
+    // Hoisting the result's exists exposes the forall in its covariant
+    // Option argument. The two spellings keep it beneath the shared exists.
     checkEnvExpr(
       existsRootPrelude + """
 h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1))
@@ -2555,12 +2553,33 @@ h: Unit -> exists a. (Unit -> Option[forall b. b -> a]) = _ -> (_ -> Some(_ -> 1
       val term = lets.last._3
       assert(TypedExpr.existsIn(term) {
         case TypedExpr.Annotation(
-              lam: TypedExpr.AnnotatedLambda[?],
+              lam @ TypedExpr.AnnotatedLambda(_, _, _),
               target: Type.Exists,
+              TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.Rebase(_, _))
+            ) =>
+          proof.validate(env, lam.getType, target, Map.empty).isRight
+        case _ => false
+      }, term.reprString)
+    }
+  }
+
+  test("a lambda checked against an existential packs a contravariant witness") {
+    // Addition fixes the contravariant witness to Int. The forall over
+    // the other argument stays inside the existential pack.
+    checkEnvExpr(
+      existsRootPrelude + """
+h: Unit -> exists a. (Unit -> Option[forall b. (a, b) -> Int]) = _ -> (_ -> Some((n, _) -> n.add(1)))
+"""
+    ) { (env, lets) =>
+      val term = lets.last._3
+      assert(TypedExpr.existsIn(term) {
+        case TypedExpr.Annotation(
+              inner,
+              target @ Type.Exists(_, Type.Fun(_, _)),
               TypedExpr.SubtypeEvidence.Proved(proof @ SubtypeProof.Derivation.ExistsRight(ws, _))
             ) =>
-          ws.toList == List(Type.top) &&
-            proof.validate(env, lam.getType, target, Map.empty).isRight
+          ws.toList == List(Type.IntType) &&
+            proof.validate(env, inner.getType, target, Map.empty).isRight
         case _ => false
       }, term.reprString)
     }
