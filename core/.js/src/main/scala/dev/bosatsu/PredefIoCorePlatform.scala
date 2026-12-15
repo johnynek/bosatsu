@@ -1749,11 +1749,14 @@ private[bosatsu] object PredefIoCorePlatform {
         asDurationNanos(d) match {
           case Left(err) =>
             PredefImpl.prog_raise_error(err)
-          case Right(nanos) =>
+          case Right(nanos) if nanos.signum < 0 =>
+            // report the invalid duration through the existing check
             sleepNanos(nanos) match {
               case Right(_)  => PredefImpl.prog_pure(UnitValue)
               case Left(err) => PredefImpl.prog_raise_error(err)
             }
+          // Park this fiber so the others keep running while it sleeps.
+          case Right(nanos) => ProgFibers.sleep(nanos, sleepNanos)
         }
     )
 

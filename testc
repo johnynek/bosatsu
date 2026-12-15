@@ -38,35 +38,47 @@ cp c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Bytes.c "$tmp_dir"/
 cp c_runtime/bosatsu_ext_Bosatsu_l_Collection_l_Array.c "$tmp_dir"/
 cp c_runtime/bosatsu_ext_Bosatsu_l_Num_l_Float64.c "$tmp_dir"/
 
-GC_CFLAGS="$(pkg-config --cflags bdw-gc 2>/dev/null || true)"
-GC_LIBS="$(pkg-config --libs bdw-gc 2>/dev/null || true)"
+# A caller with an installed runtime passes its compiler and the flags of
+# its dependencies, as CI does with scripts/c_runtime_ci_env.py. Otherwise
+# use the system bdw-gc and libuv.
+CC="${C_RUNTIME_CC:-${CC:-cc}}"
+if [ -n "${C_RUNTIME_CPPFLAGS:-}${C_RUNTIME_LIBS:-}" ]; then
+  GC_CFLAGS="${C_RUNTIME_CPPFLAGS:-}"
+  GC_LIBS="${C_RUNTIME_LIBS:-}"
+else
+  GC_CFLAGS="$(pkg-config --cflags bdw-gc 2>/dev/null || true)"
+  GC_LIBS="$(pkg-config --libs bdw-gc 2>/dev/null || true)"
 
-if [ -z "$GC_CFLAGS$GC_LIBS" ]; then
-  if [ -f /opt/homebrew/opt/bdw-gc/include/gc.h ]; then
-    GC_CFLAGS="-I/opt/homebrew/opt/bdw-gc/include"
-    GC_LIBS="-L/opt/homebrew/opt/bdw-gc/lib -lgc"
-  elif [ -f /usr/local/opt/bdw-gc/include/gc.h ]; then
-    GC_CFLAGS="-I/usr/local/opt/bdw-gc/include"
-    GC_LIBS="-L/usr/local/opt/bdw-gc/lib -lgc"
-  else
-    GC_LIBS="-lgc"
+  if [ -z "$GC_CFLAGS$GC_LIBS" ]; then
+    if [ -f /opt/homebrew/opt/bdw-gc/include/gc.h ]; then
+      GC_CFLAGS="-I/opt/homebrew/opt/bdw-gc/include"
+      GC_LIBS="-L/opt/homebrew/opt/bdw-gc/lib -lgc"
+    elif [ -f /usr/local/opt/bdw-gc/include/gc.h ]; then
+      GC_CFLAGS="-I/usr/local/opt/bdw-gc/include"
+      GC_LIBS="-L/usr/local/opt/bdw-gc/lib -lgc"
+    else
+      GC_LIBS="-lgc"
+    fi
   fi
-fi
 
-GC_CFLAGS="$GC_CFLAGS $(pkg-config --cflags libuv)"
-GC_LIBS="$GC_LIBS $(pkg-config --libs libuv)"
+  GC_CFLAGS="$GC_CFLAGS $(pkg-config --cflags libuv)"
+  GC_LIBS="$GC_LIBS $(pkg-config --libs libuv)"
+fi
+# The Prog runtime registers its worker threads with the collector, and
+# gc.h declares that interface only under GC_THREADS.
+GC_CFLAGS="-DGC_THREADS $GC_CFLAGS"
 for pkg in Eval Lazy; do
-  cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.o"
+  "$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.o"
 done
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_runtime.c" -o "$tmp_dir/bosatsu_runtime.o"
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o"
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.o"
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Core.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Core.o"
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Bytes.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Bytes.o"
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Collection_l_Array.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Collection_l_Array.o"
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Num_l_Float64.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Num_l_Float64.o"
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/output.o"
-cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/test_exe" \
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_runtime.c" -o "$tmp_dir/bosatsu_runtime.o"
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o"
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Prog.o"
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Core.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Core.o"
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Bytes.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_IO_l_Bytes.o"
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Collection_l_Array.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Collection_l_Array.o"
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Num_l_Float64.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Num_l_Float64.o"
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/output.o"
+"$CC" $GC_CFLAGS -O2 -Wall -o "$tmp_dir/test_exe" \
   "$tmp_dir/output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o" \
@@ -95,8 +107,8 @@ cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/test_exe" \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   c --main Bosatsu/LsExample --outdir "$tmp_dir"
 
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/ls_output.o"
-cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/ls_exe" \
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/ls_output.o"
+"$CC" $GC_CFLAGS -O2 -Wall -o "$tmp_dir/ls_exe" \
   "$tmp_dir/ls_output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o" \
@@ -127,8 +139,8 @@ check_ls_output "$ls_output"
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
   c --main Bosatsu/IO/CreateModeMain --outdir "$tmp_dir"
 
-cc $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/create_mode_output.o"
-cc $GC_CFLAGS -O2 -Wall -o "$tmp_dir/create_mode_exe" \
+"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/create_mode_output.o"
+"$CC" $GC_CFLAGS -O2 -Wall -o "$tmp_dir/create_mode_exe" \
   "$tmp_dir/create_mode_output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
   "$tmp_dir/bosatsu_ext_Bosatsu_l_Predef.o" \

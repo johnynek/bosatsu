@@ -1,0 +1,292 @@
+package Bosatsu/Prog/Concurrent
+
+from Bosatsu/Prog import Prog, await, map, pure, recover
+
+export (
+  Outcome(), compute, cede, both_outcomes, both, race,
+  Fiber, JoinError(), join, cancel, with_fiber, bracket
+)
+exposes Bosatsu/Prog
+
+# How one execution of a Prog ended.
+#
+# Cancellation is a third way for a program to end, beside a value and a
+# typed error. It is a request to stop at the next safe point. `cancel`
+# sends one, `race` and `both` send one to the program they no longer
+# need, and every scope sends one to its unfinished children as it exits.
+#
+# Since `recover` cannot see cancellation, an acquire, `recover`, release
+# sequence written by hand leaks its resource when a request arrives
+# between the acquire and the release. Use `bracket` for anything that
+# must be released.
+#
+# These rules hold on every backend:
+# - A canceled program takes no further steps of its own. Its `recover`
+#   handlers do not run, because cancellation is not an error of type `e`.
+# - The releases registered with `bracket`, and the scopes of `with_fiber`,
+#   `both` and `race`, do run, innermost first. Then the program ends as
+#   `Canceled`.
+# - A request is acted on between steps: before an effect starts, when a
+#   waiting program resumes and at `cede`. A pure function is never
+#   interrupted, so a long one should be split with `cede`. There is no
+#   bound on how long a request takes.
+# - Failure takes precedence. A program that fails while it is stopping
+#   ends as `Errored`, and a finished program keeps the outcome it has.
+enum Outcome[e: +*, a: +*]:
+  Canceled
+  Errored(error: e)
+  Succeeded(value: a)
+
+# Defer a pure function until the program runs. The calling fiber waits
+# for the value. Where the backend has compute workers the thunk runs on
+# one of them. A running thunk is never interrupted. A caller canceled
+# meanwhile waits for the thunk to return, discards the value and then
+# stops. A thunk that has not started when the request arrives never runs.
+external def compute[a](thunk: Unit -> a) -> forall e. Prog[e, a]
+
+# Go to the back of the ready queue so other fibers and IO can run. A
+# pending cancellation request is acted on here.
+external cede: forall e. Prog[e, Unit]
+
+# One execution of a Prog. A handle can outlive the execution it names.
+external type Fiber[e: +*, a: +*]
+
+# Why `join` or `cancel` refused to wait. CyclicJoin means the wait would
+# leave a fiber waiting, directly or through other waits, for itself.
+enum JoinError:
+  CyclicJoin
+
+# Private, like every name outside the export list: each can break
+# ownership or the wait graph. The design and its TLA+ models are in
+# docs/src/main/paradox/design-docs/prog_concurrency_design.md and
+# docs/design/prog-concurrency.
+# Only the owning scope keeps this wrapper.
+struct Owned[e: +*, a: +*](fiber: Fiber[e, a])
+
+enum First[e: +*, a: +*, b: +*]:
+  LeftFirst(result: Outcome[e, a])
+  RightFirst(result: Outcome[e, b])
+
+# Private. Reserve a parked child in the current masked acquisition.
+# Only scoped makes it runnable, after installing the settlement frame.
+external def start[e, a](p: Prog[e, a]) -> forall f. Prog[f, Owned[e, a]]
+
+# Private. Wait for the first published outcome of two owned children.
+# Passing the same child twice is a single wait that returns LeftFirst.
+external def join_either[e, a, b](
+  left: Owned[e, a], right: Owned[e, b]
+) -> forall f. Prog[f, First[e, a, b]]
+
+def join_owned[e, a](child: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
+  join_either(child, child).map(first -> match first:
+    case LeftFirst(out) | RightFirst(out): out
+  )
+
+enum WaitMode:
+  Observe
+  CancelAndWait
+
+# Private. The checked wait shared by join and cancel.
+external def wait_fiber[e, a](
+  fiber: Fiber[e, a], mode: WaitMode
+) -> Prog[JoinError, Outcome[e, a]]
+
+# Private. Only the scope can signal without waiting.
+external def request_cancel[e, a](child: Owned[e, a]) -> forall f. Prog[f, Unit]
+
+# Wait for a borrowed fiber and return its immutable outcome. A wait that
+# would close a cycle fails with CyclicJoin and changes nothing.
+def join[e, a](fiber: Fiber[e, a]) -> Prog[JoinError, Outcome[e, a]]:
+  wait_fiber(fiber, Observe)
+
+# Ask a borrowed fiber to stop, then wait for its actual outcome, which
+# is published only after its brackets and scopes have released.
+# Completion may have won the race, so the outcome need not be Canceled.
+# A cancel that fails with CyclicJoin, such as one aimed at the caller's
+# own fiber, sends no request.
+def cancel[e, a](fiber: Fiber[e, a]) -> Prog[JoinError, Outcome[e, a]]:
+  wait_fiber(fiber, CancelAndWait)
+
+# Private. Protect acquire and settle from cancellation, run settle
+# exactly once after a successful acquire, and let finish decide what the
+# enclosing program observes.
+external def scoped[e, r, x, y, a](
+  acquire: Prog[e, r],
+  use: r -> Prog[e, x],
+  settle: r -> forall f. Prog[f, y],
+  finish: (Outcome[e, x], y) -> Outcome[e, a]
+) -> Prog[e, a]
+
+def include_error[e, a, b](
+  body: Outcome[e, a], other: Outcome[e, b], combine: (e, e) -> e
+) -> Outcome[e, a]:
+  match other:
+    case Errored(second):
+      match body:
+        case Errored(first): Errored(combine(first, second))
+        case _: Errored(second)
+    case _: body
+
+def stopped[e, a, b, c](
+  first: Outcome[e, a], second: Outcome[e, b], combine: (e, e) -> e
+) -> Outcome[e, c]:
+  include_error(include_error(Canceled, first, combine), second, combine)
+
+# Run use with an acquired resource and release it exactly once, whether
+# use succeeds, fails or is canceled. Once programs can be canceled this
+# is the only way to guarantee a release.
+#
+# Keep acquire short, since a protected acquire that waits cannot be
+# canceled. Keep the resource inside use: a copy that escapes through the
+# result or a Var is released by the time anyone reads it.
+#
+# ```bosatsu
+# def with_reader[a](
+#   path: Path, use: Handle -> Prog[IOError, a]
+# ) -> Prog[IOError, a]:
+#   bracket(open_file(path, Read), use, close, (first, second) ->
+#     MultipleErrors("closing handle", first, second)
+#   )
+# ```
+# The sequence below is not a substitute. A request that arrives during
+# use ends the program without running the handler or the last close:
+# ```bosatsu
+# h <- open_file(path, Read).await()
+# result <- recover(use(h), err -> close(h).await(_ -> raise_error(err))).await()
+# _ <- close(h).await()
+# ```
+#
+# What bracket guarantees:
+# - acquire and release are protected. A request that arrives during
+#   either one waits until it has finished, so a resource is never held
+#   without its release registered and a release is never cut short.
+# - A request already pending skips acquire, and nothing is owed. One that
+#   arrives during acquire skips use and goes straight to release.
+# - use is not protected, so it can be canceled at its safe points.
+# - Nested brackets release innermost first. A failing release does not
+#   skip the ones outside it.
+# - If use fails with `first` and release with `second`, the result is
+#   combine_errors(first, second). A release failure alone is raised as
+#   it is, also when use was canceled.
+def bracket[e, r, a](
+  acquire: Prog[e, r],
+  use: r -> Prog[e, a],
+  release: r -> Prog[e, Unit],
+  combine_errors: (e, e) -> e
+) -> Prog[e, a]:
+  def settle(resource: r) -> forall f. Prog[f, Outcome[e, Unit]]:
+    recover(release(resource).map(Succeeded), err -> pure(Errored(err)))
+
+  scoped(acquire, use, settle, (body, cleanup) ->
+    include_error(body, cleanup, combine_errors)
+  )
+
+# Run child beside use, which borrows its fiber. On every exit the scope
+# requests cancellation of unfinished work and joins the child, so the
+# child and its brackets are finished before with_fiber returns. A failed
+# child fails the scope even if use never joined it. A handle that
+# escapes use stays valid and names the finished execution.
+def with_fiber[e, a, b](
+  child: Prog[e, a],
+  use: Fiber[e, a] -> Prog[e, b],
+  combine_errors: (e, e) -> e
+) -> Prog[e, b]:
+  def stop(owned: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
+    (
+      _ <- request_cancel(owned).await()
+      join_owned(owned)
+    )
+
+  scoped(start(child), Owned(fiber) -> use(fiber), stop, (body, out) ->
+    include_error(body, out, combine_errors)
+  )
+
+def run_pair[e, a, b, c](
+  left: Prog[e, a], right: Prog[e, b],
+  stop: First[e, a, b] -> Bool,
+  decide: (First[e, a, b], Outcome[e, a], Outcome[e, b]) -> Outcome[e, c],
+  combine: (e, e) -> e
+) -> Prog[e, c]:
+  acquire: Prog[e, (Owned[e, a], Owned[e, b])] = (
+    l <- start(left).await()
+    r <- start(right).await()
+    pure((l, r))
+  )
+
+  def wait_for(pair: (Owned[e, a], Owned[e, b])) -> Prog[e, First[e, a, b]]:
+    (l, r) = pair
+    (
+      first <- join_either(l, r).await()
+      if stop(first): pure(first)
+      else:
+        match first:
+          case LeftFirst(_): join_owned(r).map(_ -> first)
+          case RightFirst(_): join_owned(l).map(_ -> first)
+    )
+
+  def settle(
+    pair: (Owned[e, a], Owned[e, b])
+  ) -> forall f. Prog[f, (Outcome[e, a], Outcome[e, b])]:
+    (l, r) = pair
+    (
+      _ <- request_cancel(l).await()
+      _ <- request_cancel(r).await()
+      lo <- join_owned(l).await()
+      ro <- join_owned(r).await()
+      pure((lo, ro))
+    )
+
+  def finish(
+    body: Outcome[e, First[e, a, b]], outs: (Outcome[e, a], Outcome[e, b])
+  ) -> Outcome[e, c]:
+    (lo, ro) = outs
+    match body:
+      case Succeeded(first): decide(first, lo, ro)
+      case Canceled: stopped(lo, ro, combine)
+      case Errored(err):
+        include_error(include_error(Errored(err), lo, combine), ro, combine)
+
+  scoped(acquire, wait_for, settle, finish)
+
+# Run both programs and wait for both, even when one fails. Outcomes are
+# in argument order.
+def both_outcomes[e, a, b](
+  left: Prog[e, a], right: Prog[e, b], combine_errors: (e, e) -> e
+) -> Prog[e, (Outcome[e, a], Outcome[e, b])]:
+  run_pair(left, right, _ -> False,
+    (_, l, r) -> Succeeded((l, r)), combine_errors)
+
+# Run both programs and return both values in argument order. The first
+# failure cancels the other program, and both returns after that program
+# has stopped and released.
+def both[e, a, b](
+  left: Prog[e, a], right: Prog[e, b], combine_errors: (e, e) -> e
+) -> Prog[e, (a, b)]:
+  def stop(first):
+    match first:
+      case LeftFirst(Succeeded(_)) | RightFirst(Succeeded(_)): False
+      case _: True
+
+  def decide(first, l, r):
+    match (l, r):
+      case (Succeeded(x), Succeeded(y)): Succeeded((x, y))
+      case _:
+        match first:
+          case LeftFirst(_): stopped(l, r, combine_errors)
+          case RightFirst(_): stopped(r, l, combine_errors)
+
+  run_pair(left, right, stop, decide, combine_errors)
+
+# Return the first published outcome, including an error, and cancel the
+# loser. race returns after the loser has stopped and released, and an
+# error from the loser, such as a failed release, overrides a winning
+# success.
+def race[e, a](
+  left: Prog[e, a], right: Prog[e, a], combine_errors: (e, e) -> e
+) -> Prog[e, a]:
+  def decide(first, l, r):
+    match first:
+      case LeftFirst(winner): include_error(winner, r, combine_errors)
+      case RightFirst(winner): include_error(winner, l, combine_errors)
+
+  run_pair(left, right, _ -> True, decide, combine_errors)

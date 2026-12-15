@@ -8,6 +8,7 @@
 #include "bosatsu_ext_Bosatsu_l_IO_l_Core.h"
 #include "bosatsu_ext_Bosatsu_l_IO_l_Bytes.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
+#include "bosatsu_ext_Bosatsu_l_Prog_l_Concurrent.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_internal.h"
 #include "bosatsu_utf8_internal.h"
 #include <stdlib.h>
@@ -4874,6 +4875,215 @@ static void test_symlink_worker_dispatch(void) {
       prog_runner_run_target(___bsts_g_Bosatsu_l_IO_l_Handle_l_close(dir)),
       "close the directory after the symlink worker tests");
 }
+
+static atomic_int prog_runner_compute_calls;
+
+static BValue prog_runner_compute_thunk(BValue unit) {
+  (void)unit;
+  atomic_fetch_add(&prog_runner_compute_calls, 1);
+  return bsts_integer_from_int(17);
+}
+
+static void test_compute_worker_startup(void) {
+  BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
+      alloc_boxed_pure_fn1(prog_runner_compute_thunk));
+  assert_prog_success_int(prog_runner_run_target(compute), "17",
+      "compute should return the thunk's value from a worker");
+  assert(atomic_load(&prog_runner_compute_calls) == 1, "compute should evaluate the thunk once");
+
+  // No compute worker can start without a descriptor for its channel.
+  // Evaluating the thunk on the loop instead would hide the fault and
+  // could stall every timer and cancellation, so the run must fail.
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      alloc_enum2(5, compute, alloc_boxed_pure_fn1(prog_runner_worker_no_files_effect)));
+  assert(setrlimit(RLIMIT_NOFILE, &prog_runner_original_nofile) == 0, "restore descriptor limit");
+  assert(result.is_error, "a run whose compute pool cannot start must fail");
+  assert(atomic_load(&prog_runner_compute_calls) == 1,
+      "a rejected compute submission must not evaluate the thunk");
+}
+
+// The pieces of Bosatsu/Prog/Concurrent that the fault tests need, built
+// on the externals as the library builds them.
+static BValue prog_runner_const_fn(BValue *slots, BValue arg) {
+  (void)arg;
+  return slots[0];
+}
+
+static BValue prog_runner_const(BValue value) {
+  BValue slots[] = {value};
+  return alloc_closure1(1, slots, prog_runner_const_fn);
+}
+
+static BValue prog_runner_sleep_ms(int ms) {
+  return ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int64((int64_t)ms * 1000000));
+}
+
+static BValue prog_runner_stop(BValue owned) {
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_request__cancel(owned),
+      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(0))));
+}
+
+static BValue prog_runner_keep_body(BValue body, BValue settled) {
+  (void)settled;
+  return body;
+}
+
+static int prog_runner_releases;
+
+static BValue prog_runner_release_effect(BValue arg) {
+  prog_runner_releases += 1;
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static BValue prog_runner_release(BValue resource) {
+  return alloc_enum2(5, resource, alloc_boxed_pure_fn1(prog_runner_release_effect));
+}
+
+// A stand-in for an open resource: a release owed around a long sleep.
+static BValue prog_runner_guarded_sleep(void) {
+  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()),
+      prog_runner_const(prog_runner_sleep_ms(60000)),
+      alloc_boxed_pure_fn1(prog_runner_release),
+      alloc_boxed_pure_fn2(prog_runner_keep_body));
+}
+
+// A wait that cannot start, as compute reports when no worker can run.
+static int prog_runner_fault_start(BSTS_Prog_Suspended *suspended) {
+  (void)suspended;
+  return UV_EMFILE;
+}
+
+static BValue prog_runner_fault_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, prog_runner_fault_start);
+}
+
+static BValue prog_runner_fault(void) {
+  return alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(prog_runner_fault_effect));
+}
+
+static BValue prog_runner_fault_after_nap(BValue owned) {
+  (void)owned;
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      prog_runner_sleep_ms(20), prog_runner_const(prog_runner_fault()));
+}
+
+static BValue prog_runner_nap(BValue owned) {
+  (void)owned;
+  return prog_runner_sleep_ms(20);
+}
+
+static BValue prog_runner_fault_then_stop(BValue owned) {
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      prog_runner_fault(), prog_runner_const(prog_runner_stop(owned)));
+}
+
+static void test_runner_fault_unwinds(void) {
+  // The body loses a wait while its child sleeps for a minute holding a
+  // resource. The run must fail without waiting for the sleep, and the
+  // child's release must still run.
+  prog_runner_releases = 0;
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(prog_runner_guarded_sleep()),
+          alloc_boxed_pure_fn1(prog_runner_fault_after_nap),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(result.is_error, "a run that lost a wait must fail");
+  assert(prog_runner_releases == 1, "a runner fault must still run a sibling's release");
+  assert(uv_hrtime() - start < UINT64_C(30000000000), "a runner fault must stop the parked sibling");
+
+  // The same fault inside the release that would have stopped the child.
+  // That release cannot continue, so the runner stops and joins the child.
+  prog_runner_releases = 0;
+  start = uv_hrtime();
+  result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(prog_runner_guarded_sleep()),
+          alloc_boxed_pure_fn1(prog_runner_nap),
+          alloc_boxed_pure_fn1(prog_runner_fault_then_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(result.is_error, "a run that lost a wait inside a release must fail");
+  assert(prog_runner_releases == 1, "a fault inside a release must still release the scope's child");
+  assert(uv_hrtime() - start < UINT64_C(30000000000), "a fault inside a release must stop the scope's child");
+}
+
+// A wait whose operation is already running when cancellation arrives.
+// The hook can only note the request, and the operation then fails for a
+// reason of its own.
+static uv_timer_t prog_runner_late_timer;
+static BSTS_Prog_Suspended *prog_runner_late_suspended;
+static int prog_runner_late_cancels;
+static _Bool prog_runner_late_interrupted;
+
+static void prog_runner_late_closed(uv_handle_t *handle) {
+  (void)handle;
+  BValue error = bsts_integer_from_int(28);
+  if (prog_runner_late_interrupted) {
+    bsts_Bosatsu_Prog_suspended_interrupted(prog_runner_late_suspended, error);
+  }
+  else {
+    bsts_Bosatsu_Prog_suspended_error(prog_runner_late_suspended, error);
+  }
+}
+
+static void prog_runner_late_fire(uv_timer_t *timer) {
+  uv_close((uv_handle_t *)timer, prog_runner_late_closed);
+}
+
+static void prog_runner_late_cancel(BSTS_Prog_Suspended *suspended) {
+  (void)suspended;
+  prog_runner_late_cancels += 1;
+}
+
+static int prog_runner_late_start(BSTS_Prog_Suspended *suspended) {
+  prog_runner_late_suspended = suspended;
+  uv_loop_t *loop = bsts_Bosatsu_Prog_suspended_loop(suspended);
+  assert(uv_timer_init(loop, &prog_runner_late_timer) == 0, "initialize the late failure timer");
+  assert(uv_timer_start(&prog_runner_late_timer, prog_runner_late_fire, 40, 0) == 0, "start the late failure timer");
+  bsts_Bosatsu_Prog_suspended_on_cancel(suspended, prog_runner_late_cancel);
+  return 0;
+}
+
+static BValue prog_runner_late_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, prog_runner_late_start);
+}
+
+static BValue prog_runner_outcome_variant(BValue outcome) {
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int((int)get_variant(outcome)));
+}
+
+static BValue prog_runner_cancel_after_nap(BValue owned) {
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      prog_runner_sleep_ms(5),
+      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(1)),
+          alloc_boxed_pure_fn1(prog_runner_outcome_variant))));
+}
+
+static BSTS_Prog_Test_Result prog_runner_cancel_late_wait(_Bool interrupted) {
+  prog_runner_late_cancels = 0;
+  prog_runner_late_interrupted = interrupted;
+  BValue child = alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(prog_runner_late_effect));
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(child),
+          alloc_boxed_pure_fn1(prog_runner_cancel_after_nap),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(prog_runner_late_cancels == 1, "cancellation should reach the wait's hook once");
+  return result;
+}
+
+static void test_withdrawn_wait_keeps_failure(void) {
+  // Outcome variants: Canceled is 0 and Errored is 1.
+  assert_prog_success_int(prog_runner_cancel_late_wait(0), "1",
+      "a withdrawn wait that fails on its own must keep its failure");
+  assert_prog_success_int(prog_runner_cancel_late_wait(1), "0",
+      "a withdrawn wait that reports the interruption ends canceled");
+}
 #endif
 
 void test_prog_runner_loop() {
@@ -4892,6 +5102,9 @@ void test_prog_runner_loop() {
   assert_prog_worker_dispatch(___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name(),
       "IO worker startup should report the native descriptor error");
   test_symlink_worker_dispatch();
+  test_compute_worker_startup();
+  test_runner_fault_unwinds();
+  test_withdrawn_wait_keeps_failure();
 #endif
 
   BValue pure_test = alloc_boxed_pure_fn1(prog_runner_pure_test_fn);

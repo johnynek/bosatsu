@@ -4228,6 +4228,26 @@ tests = ProgTest(_ -> (
     runBosatsuTest(List(progPack, progVarPack), "ProgVarEval", 7)
   }
 
+  // The same scenarios run on the Python and C runners. Each one fixes
+  // its interleaving with gates, so every backend must agree on the result.
+  test("the Prog concurrency scenarios pass on the evaluator") {
+    runBosatsuTest(
+      List(
+        Predef.loadFileInCompile("test_workspace/Prog.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/Prog/Concurrent.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Time.bosatsu"),
+        Predef.loadFileInCompile(
+          "test_workspace/Bosatsu/Prog/ConcurrentTest.bosatsu"
+        )
+      ),
+      "Bosatsu/Prog/ConcurrentTest",
+      41
+    )
+  }
+
   // IO/Path uses Bytes operations on native paths. Exercise the actual
   // workspace package and its dependencies in every IO evaluation test.
   private lazy val ioPackages = List(

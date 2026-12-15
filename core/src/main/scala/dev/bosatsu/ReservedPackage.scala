@@ -25,6 +25,11 @@ import dev.bosatsu.Identifier.{Bindable, Constructor, Name}
 object ReservedPackage {
   enum Reserved(val source: String, packageName: String) {
     case Prog extends Reserved("test_workspace/Prog.bosatsu", "Bosatsu/Prog")
+    case ProgConcurrent
+        extends Reserved(
+          "test_workspace/Bosatsu/Prog/Concurrent.bosatsu",
+          "Bosatsu/Prog/Concurrent"
+        )
     case Int64
         extends Reserved("test_workspace/Int64.bosatsu", "Bosatsu/Num/Int64")
     case Float64
@@ -85,7 +90,7 @@ object ReservedPackage {
     def typeName(n: String): TypeName = TypeName(Constructor(n))
   }
 
-  export Reserved.{Prog, Int64, Float64, Lazy, Eval, IoPath, IoHandle, IoTime, IoProcess, IoFile, IoBytes, Array, Json}
+  export Reserved.{Prog, ProgConcurrent, Int64, Float64, Lazy, Eval, IoPath, IoHandle, IoTime, IoProcess, IoFile, IoBytes, Array, Json}
 
   /** Every reserved package above */
   val all: List[Reserved] = Reserved.values.toList

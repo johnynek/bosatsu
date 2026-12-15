@@ -301,6 +301,11 @@ jobs:
           assert "-DBSTS_CI=1" in conf["flags"] or "-DBSTS_CI=1" in conf["iflags"], conf
           print(f"validated {conf_path}")
           PY
+      - name: "run testc"
+        run: |
+          export SHA=$(./bosatsuj version -g)
+          eval "$(python3 scripts/c_runtime_ci_env.py --sha "$SHA")"
+          ./testc
       - name: "build core with the staged jar and write the toolchain manifest"
         env:
           REPO_ROOT: ${{ github.workspace }}
@@ -516,6 +521,11 @@ jobs:
           assert "-DBSTS_CI=1" in conf["flags"] or "-DBSTS_CI=1" in conf["iflags"], conf
           print(f"validated {conf_path}")
           PY
+      - name: "run testc"
+        run: |
+          export SHA=$(./bosatsuj version -g)
+          eval "$(python3 scripts/c_runtime_ci_env.py --sha "$SHA")"
+          ./testc
       - name: "link and run tests emitted from compiled package bundles"
         run: 'python3 scripts/test_emit_c.py --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'
       - name: "generate and compile c code"

@@ -13,7 +13,8 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 OBSERVATIONS = {"ProgPair": 147, "ProgScope": 40}
-MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop", "ProgRoot", "ProgNativeWait")
+MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop", "ProgRoot", "ProgNativeWait",
+          "ProgPool")
 
 # These edits only apply to disposable copies. A parsing failure or an
 # arbitrary nonzero status must never pass a counterexample check.
@@ -102,6 +103,33 @@ MUTATIONS = (
     ("ProgNativeWait", "publish child exit before returning its borrow",
      "exited' = TRUE /\\ borrowed' = FALSE", "exited' = TRUE /\\ UNCHANGED borrowed",
      "Invariant IndependentWaits is violated"),
+    ("ProgPool", "leave waiting jobs behind a freed slot",
+     "next == IF fault THEN <<pending, cleared>> ELSE Admit(pending, cleared)",
+     "next == <<pending, cleared>>",
+     "Invariant Conservation is violated"),
+    ("ProgPool", "post to a worker that is still busy",
+     r"LET free == {w \in Workers : Free(slot, w)}",
+     r"""LET free == {w \in Workers : thread[w] # "dead"}""",
+     "Invariant Conservation is violated"),
+    ("ProgPool", "claim a slot before its job publishes",
+     r"""slot[w] # 0 /\ (done[slot[w]] \/ thread[w] = "dead")""", "slot[w] # 0",
+     "Invariant WorkerSafe is violated"),
+    ("ProgPool", "resume a job canceled after posting with its value",
+     'ELSE IF asked[j] THEN "canceled"', 'ELSE IF FALSE THEN "canceled"',
+     "Invariant Once is violated"),
+    ("ProgPool", "leave a withdrawn job in the queue",
+     r"THEN /\ pending' = SelectSeq(pending, LAMBDA i : i # j)", r"THEN /\ UNCHANGED pending",
+     "Invariant Conservation is violated"),
+    ("ProgPool", "strand waiting jobs when the last worker is lost",
+     "THEN Range(q) ELSE {}", "THEN {} ELSE {}",
+     "Invariant Conservation is violated"),
+    ("ProgPool", "abandon waiting jobs when a compute job is lost",
+     r"IF (\A v \in Workers : s[v] = 0) \/ (faulting /\ lost)", r"IF (\A v \in Workers : s[v] = 0)",
+     "Invariant Conservation is violated"),
+    ("ProgPool", "admit the newest waiting job first",
+     "ELSE Admit(Tail(q), [s EXCEPT ![First(free)] = Head(q)])",
+     "ELSE Admit(SubSeq(q, 1, Len(q) - 1), [s EXCEPT ![First(free)] = q[Len(q)]])",
+     "Action property Fifo is violated"),
 )
 
 

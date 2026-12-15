@@ -111,7 +111,7 @@ bench: bench_exe
 bosatsu_ext_Bosatsu_l_Predef.o: bosatsu_ext_Bosatsu_l_Predef.c bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Predef.c
 
-bosatsu_ext_Bosatsu_l_Prog.o: bosatsu_ext_Bosatsu_l_Prog.c bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
+bosatsu_ext_Bosatsu_l_Prog.o: bosatsu_ext_Bosatsu_l_Prog.c bosatsu_ext_Bosatsu_l_Prog.h bosatsu_ext_Bosatsu_l_Prog_l_Concurrent.h bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Prog.c
 
 bosatsu_ext_Bosatsu_l_IO_l_Core.o: bosatsu_ext_Bosatsu_l_IO_l_Core.c bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
@@ -143,5 +143,5 @@ boehm_example: boehm_example.c
 
 IO_HEADERS := $(wildcard bosatsu_ext_Bosatsu_l_IO_l_*.h)
 
-install: bosatsu_platform.a bosatsu_decls_generated.h bosatsu_generated.h bosatsu_ext_Bosatsu_l_Predef.h bosatsu_ext_Bosatsu_l_Prog.h $(IO_HEADERS) bosatsu_ext_Bosatsu_l_Collection_l_Array.h bosatsu_ext_Bosatsu_l_Num_l_Float64.h bosatsu_ext_Bosatsu_l_Num_l_Int64.h bosatsu_ext_Bosatsu_l_Lazy.h bosatsu_ext_Bosatsu_l_Eval.h bosatsu_runtime.h
-	python3 install.py --root $(ROOTDIR) --include bosatsu_decls_generated.h --include bosatsu_generated.h --include bosatsu_ext_Bosatsu_l_Predef.h --include bosatsu_ext_Bosatsu_l_Prog.h $(addprefix --include ,$(IO_HEADERS)) --include bosatsu_ext_Bosatsu_l_Collection_l_Array.h --include bosatsu_ext_Bosatsu_l_Num_l_Float64.h --include bosatsu_ext_Bosatsu_l_Num_l_Int64.h --include bosatsu_ext_Bosatsu_l_Lazy.h --include bosatsu_ext_Bosatsu_l_Eval.h --include bosatsu_runtime.h --lib bosatsu_platform.a --version $(VERSION) --cc="$(CC)" --cflags="$(CFLAGS)" --cppflags="$(ALL_CPPFLAGS)" --ldflags="$(LDFLAGS)" --libs="$(ALL_LIBS)" --pkg-config="$(PKG_CONFIG)" --profile="$(PROFILE)"
+install: bosatsu_platform.a bosatsu_decls_generated.h bosatsu_generated.h bosatsu_ext_Bosatsu_l_Predef.h bosatsu_ext_Bosatsu_l_Prog.h bosatsu_ext_Bosatsu_l_Prog_l_Concurrent.h $(IO_HEADERS) bosatsu_ext_Bosatsu_l_Collection_l_Array.h bosatsu_ext_Bosatsu_l_Num_l_Float64.h bosatsu_ext_Bosatsu_l_Num_l_Int64.h bosatsu_ext_Bosatsu_l_Lazy.h bosatsu_ext_Bosatsu_l_Eval.h bosatsu_runtime.h
+	python3 install.py --root $(ROOTDIR) --include bosatsu_decls_generated.h --include bosatsu_generated.h --include bosatsu_ext_Bosatsu_l_Predef.h --include bosatsu_ext_Bosatsu_l_Prog.h --include bosatsu_ext_Bosatsu_l_Prog_l_Concurrent.h $(addprefix --include ,$(IO_HEADERS)) --include bosatsu_ext_Bosatsu_l_Collection_l_Array.h --include bosatsu_ext_Bosatsu_l_Num_l_Float64.h --include bosatsu_ext_Bosatsu_l_Num_l_Int64.h --include bosatsu_ext_Bosatsu_l_Lazy.h --include bosatsu_ext_Bosatsu_l_Eval.h --include bosatsu_runtime.h --lib bosatsu_platform.a --version $(VERSION) --cc="$(CC)" --cflags="$(CFLAGS)" --cppflags="$(ALL_CPPFLAGS)" --ldflags="$(LDFLAGS)" --libs="$(ALL_LIBS)" --pkg-config="$(PKG_CONFIG)" --profile="$(PROFILE)"

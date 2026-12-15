@@ -38,6 +38,7 @@ zero, breadth-first exploration and TLC's default deadlock check. The
 | [ProgLoop](ProgLoop.tla) | 923 | One job on each of two workers, an optional continually yielding fiber, a FIFO ready queue, coalesced or failed notifications and a drain budget of one. |
 | [ProgRoot](ProgRoot.tla) | 206 | One root with an inline effect, two sequential worker requests and a timer. Each submission may fail, and notifications can be delayed or lost. |
 | [ProgNativeWait](ProgNativeWait.tla) | 448 | Three write chunks and two process waiters. Withdrawals, watcher close callbacks, deadlines, and child exit can interleave. |
+| [ProgPool](ProgPool.tla) | 14,525 | Three jobs and at most two workers, for an IO pool and a compute pool. Any worker can fail to start or be lost while idle or holding a job, and any accepted job can be canceled. |
 
 The counts are for separate graphs. TLC found no invariant violation,
 deadlock or fair nonterminating behavior at these bounds. There is no
@@ -52,6 +53,9 @@ from the proposal and checks them together against the real
 `Bosatsu/Prog`. A separate package must fail to import `Owned`, `start`,
 `join_either`, `request_cancel`, `wait_fiber` and `scoped`. Otherwise an
 application could bypass the ownership and cycle checks.
+The shipped `test_workspace/Bosatsu/Prog/Concurrent.bosatsu` must hold the
+same declarations and exports, in the same order. It may add comments.
+The definitions that ship are then the ones the models and this replay check.
 The runner then puts the same Bosatsu definitions, including the
 nested functions in `run_pair`, into [a test interpreter](Replay.bosatsu.in).
 The interpreter supplies scripted leaves, binds, recovery and the external
@@ -233,6 +237,36 @@ These checks cover protocol ownership. The C runtime tests force Boehm
 collection while a worker is parked, and the sanitizer and Memcheck jobs
 exercise actual memory and descriptor lifetimes.
 
+`ProgPool` follows the C runtime's two pools. Each worker is one instance
+of the channel in `ProgRoot`. The model adds what several workers need:
+a slot per worker, and a FIFO of accepted jobs that only the loop reads
+and writes. The loop posts a job to the first free worker and otherwise
+parks it behind a busy one. Claiming a published slot admits the waiting
+jobs in order before the claimed job completes. `Conservation` keeps each
+accepted job in exactly one place. It also requires a waiting job to have
+a busy slot whose delivery will admit it, and no free worker beside it,
+so the loop cannot sleep on a backlog. `WorkerSafe` checks that a worker
+never loads an empty slot and that the loop never replaces a job under
+evaluation. `Once` and `RunsAccepted` check that a job runs and resumes
+its fiber at most once, that a job withdrawn from the queue never runs
+and that a job canceled after it was posted resumes as canceled.
+`RejectIsFinal` allows a synchronous rejection only when no worker can
+ever run the job. A lost worker fails its job. With no worker left, the
+waiting jobs fail too. In a compute pool a lost job fails the run. No new
+job starts, and the fibers of the jobs still waiting resume at once to
+unwind, so `Conservation` allows no waiting job in a failed run. The
+posted jobs still settle, cancellation still reaches them and `Settles`
+requires every accepted job to resume its fiber.
+
+The scheduler's part of a failed run is outside these models. The C
+runtime records the first fault, asks the root to stop and keeps stepping
+fibers. Each scope then stops and joins its children as on any other
+exit, and the IO pool stays in service for their releases. A fiber whose
+own wait was lost unwinds through its protected regions too, and joins
+any child a cut-short release left behind. `test_runner_fault_unwinds` in
+`c_runtime/test.c` covers both cases. Only a protocol violation halts the
+run without unwinding, since the scheduler's state is then in doubt.
+
 `ProgNativeWait` checks withdrawal between accepting a write prefix and
 closing its readiness watcher. The accepted bytes stay accounted for and
 the unsent suffix stays unsent. A timeout or cancellation of one process
@@ -255,7 +289,7 @@ A program that polls shared state forever can also evade the join graph.
 
 ## Counterexamples
 
-The [runner](check.py) checks 25 mutations in temporary copies. It
+The [runner](check.py) checks 32 mutations in temporary copies. It
 requires a trace and the expected failed check for each change.
 With `--bosatsu` it also changes just the Bosatsu settlement code to
 signal the left child twice and requires a failing replay assertion.
@@ -287,3 +321,11 @@ signal the left child twice and requires a failing replay assertion.
 | Forget withdrawal after partial write progress | The next chunk is accepted after cancellation. |
 | Withdraw the other process waiter | A waiter loses its registration without a request or deadline of its own. |
 | Publish exit while a descriptor is borrowed | A waiter observes completion before it can safely use the handle. |
+| Skip admission when a slot frees | A job waits beside a free worker with nothing left to admit it. |
+| Post to a busy worker | The job that worker held is recorded as posted but occupies no slot. |
+| Claim a slot before its job publishes | The slot empties while its command byte is unread, so the worker would load an empty slot. |
+| Deliver a value to a job canceled after posting | A canceled fiber resumes with a result. |
+| Leave a withdrawn job in the queue | A job whose fiber already resumed can still be admitted and run. |
+| Ignore the queue when the last worker is lost | Waiting jobs remain with no slot whose delivery could admit them. |
+| Abandon waiting jobs when a compute job is lost | A failed run keeps waiting jobs whose fibers never resume. |
+| Admit the newest waiting job first | A job overtakes one that was accepted before it. |

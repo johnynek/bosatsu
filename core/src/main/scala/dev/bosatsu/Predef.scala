@@ -8,7 +8,8 @@ import dev.bosatsu.ReservedPackage.{
   Int64 as Int64Package,
   IoBytes as IoBytesPackage,
   Lazy as LazyPackage,
-  Prog as ProgPackage
+  Prog as ProgPackage,
+  ProgConcurrent as ProgConcurrentPackage
 }
 import java.io.{
   BufferedOutputStream,
@@ -609,6 +610,34 @@ object Predef {
       .add(
         ProgPackage.external("apply_fix"),
         FfiCall.Fn2(PredefImpl.prog_apply_fix(_, _))
+      )
+      .add(
+        ProgConcurrentPackage.external("compute"),
+        FfiCall.Fn1(ProgFibers.compute(_))
+      )
+      .add(
+        ProgConcurrentPackage.external("cede"),
+        FfiCall.Const(ProgFibers.cede)
+      )
+      .add(
+        ProgConcurrentPackage.external("start"),
+        FfiCall.Fn1(ProgFibers.start(_))
+      )
+      .add(
+        ProgConcurrentPackage.external("join_either"),
+        FfiCall.Fn2(ProgFibers.joinEither(_, _))
+      )
+      .add(
+        ProgConcurrentPackage.external("wait_fiber"),
+        FfiCall.Fn2(ProgFibers.waitFiber(_, _))
+      )
+      .add(
+        ProgConcurrentPackage.external("request_cancel"),
+        FfiCall.Fn1(ProgFibers.requestCancel(_))
+      )
+      .add(
+        ProgConcurrentPackage.external("scoped"),
+        FfiCall.Fn4(ProgFibers.scoped(_, _, _, _))
       )
       )
     )
@@ -1322,25 +1351,18 @@ object PredefImpl {
   private val EvalLoopTagRunStack = 0
   private val EvalLoopTagRunEval = 1
 
-  private val ProgTagPure = 0
-  private val ProgTagRaise = 1
-  private val ProgTagFlatMap = 2
-  private val ProgTagRecover = 3
-  private val ProgTagApplyFix = 4
-  private val ProgTagEffect = 5
+  private val ProgTagPure = ProgFibers.TagPure
+  private val ProgTagRaise = ProgFibers.TagRaise
+  private val ProgTagFlatMap = ProgFibers.TagFlatMap
+  private val ProgTagRecover = ProgFibers.TagRecover
+  private val ProgTagApplyFix = ProgFibers.TagApplyFix
+  private val ProgTagEffect = ProgFibers.TagEffect
   // Atomic writes provide a backend-side consume barrier for benchmark values.
   private val observedProgValueSink: AtomicReference[Value] =
     new AtomicReference(UnitValue)
 
   private val IOErrorTagInvalidArgument = 12
   private val IOErrorTagInvalidUtf8 = 13
-
-  sealed private trait ProgStack derives CanEqual
-  private case object ProgStackDone extends ProgStack
-  final private case class ProgStackFlatMap(fn: Value, tail: ProgStack)
-      extends ProgStack
-  final private case class ProgStackRecover(fn: Value, tail: ProgStack)
-      extends ProgStack
 
   // Capture the stream at the start of each evaluation. A later System.setIn
   // must not reuse this run's pushback bytes or its read state.
@@ -3678,112 +3700,43 @@ object PredefImpl {
       _ => prog_pure(durationValueFromNanos(BigInteger.valueOf(System.nanoTime())))
     )
 
+  // The host's blocking sleep. The scheduler calls it only when no fiber
+  // is ready, for the time left until the earliest deadline.
+  private def blockingSleep(nanos: BigInteger): Either[Value, Unit] = {
+    val millisBI = nanos.divide(OneMillionBI)
+    val extraNanos = nanos.remainder(OneMillionBI).intValue
+    val millis =
+      if (millisBI.compareTo(LongMaxBI) > 0) Long.MaxValue
+      else millisBI.longValue
+    try {
+      Thread.sleep(millis, extraNanos)
+      Right(())
+    } catch {
+      case _: InterruptedException =>
+        Thread.currentThread().interrupt()
+        Left(ioerror_known(IOErrorTagInterrupted, "sleep interrupted"))
+      case NonFatal(t)             =>
+        Left(ioerror_from_throwable("sleep", t))
+    }
+  }
+
   def prog_core_sleep(duration: Value): Value =
     prog_effect(
       duration,
-      d => {
-        val result = for {
-          nanos <- asDurationNanos(d)
-          _ <- {
-            if (nanos.signum < 0)
-              Left(ioerror_invalid_argument("sleep duration must be non-negative"))
-            else {
-              val millisBI = nanos.divide(OneMillionBI)
-              val extraNanos = nanos.remainder(OneMillionBI).intValue
-              val millis =
-                if (millisBI.compareTo(LongMaxBI) > 0) Long.MaxValue
-                else millisBI.longValue
-              try {
-                Thread.sleep(millis, extraNanos)
-                Right(())
-              } catch {
-                case _: InterruptedException =>
-                  Thread.currentThread().interrupt()
-                  Left(ioerror_known(IOErrorTagInterrupted, "sleep interrupted"))
-                case NonFatal(t)             =>
-                  Left(ioerror_from_throwable("sleep", t))
-              }
-            }
-          }
-        } yield ()
-
-        result match {
-          case Right(_)  => prog_pure(UnitValue)
-          case Left(err) => prog_raise_error(err)
+      d =>
+        asDurationNanos(d) match {
+          case Left(err)                        => prog_raise_error(err)
+          case Right(nanos) if nanos.signum < 0 =>
+            prog_raise_error(
+              ioerror_invalid_argument("sleep duration must be non-negative")
+            )
+          // Park this fiber so the others keep running while it sleeps.
+          case Right(nanos) => ProgFibers.sleep(nanos, blockingSleep)
         }
-      }
     )
 
-  private def prog_step_fix(arg: Value, fixfn: Value): Value = {
-    lazy val fixed: Value =
-      FnValue { case NonEmptyList(a, _) =>
-        prog_apply_fix(a, fixfn)
-      }
-
-    callFn1(callFn1(fixfn, fixed), arg)
-  }
-
-  private def run_prog(prog: Value): Either[Value, Value] = {
-    var stack: ProgStack = ProgStackDone
-    var arg: Value = prog
-
-    while (true) {
-      val sum = arg.asSum
-      sum.variant match {
-        case ProgTagFlatMap =>
-          stack = ProgStackFlatMap(sum.value.get(1), stack)
-          arg = sum.value.get(0)
-
-        case ProgTagPure =>
-          val item = sum.value.get(0)
-          var searching = true
-          while (searching) {
-            stack match {
-              case ProgStackDone =>
-                return Right(item)
-              case ProgStackFlatMap(fn, tail) =>
-                stack = tail
-                arg = callFn1(fn, item)
-                searching = false
-              case ProgStackRecover(_, tail) =>
-                stack = tail
-            }
-          }
-
-        case ProgTagRaise =>
-          val err = sum.value.get(0)
-          var searching = true
-          while (searching) {
-            stack match {
-              case ProgStackDone =>
-                return Left(err)
-              case ProgStackFlatMap(_, tail) =>
-                stack = tail
-              case ProgStackRecover(fn, tail) =>
-                stack = tail
-                arg = callFn1(fn, err)
-                searching = false
-            }
-          }
-
-        case ProgTagRecover =>
-          stack = ProgStackRecover(sum.value.get(1), stack)
-          arg = sum.value.get(0)
-
-        case ProgTagApplyFix =>
-          arg = prog_step_fix(sum.value.get(0), sum.value.get(1))
-
-        case ProgTagEffect =>
-          arg = callFn1(sum.value.get(1), sum.value.get(0))
-
-        case other =>
-          sys.error(s"invalid Prog tag: $other")
-      }
-    }
-
-    // unreachable
-    Left(Str("unreachable"))
-  }
+  private def run_prog(prog: Value): Either[Value, Value] =
+    ProgFibers.run(prog)
 
   private def runProgWithRuntime(
       prog: Value,

@@ -1,6 +1,8 @@
 # Prog Concurrency API Design
 
-**Status** Proposed. Updated 2026-12-13.
+**Status** Partly implemented. Updated 2026-12-14. The package, a fiber
+scheduler on each backend and the C worker pools exist. The package is
+not exported yet. See [the rollout](#rollout-and-acceptance-tests).
 
 A Bosatsu program should be able to hash two inputs in parallel, wait for a
 child process while draining its pipes, and stop work without leaking an open
@@ -34,28 +36,44 @@ criterion. Today's runtimes still have paths that violate it.
 
 `Bosatsu/Prog` already provides a stack-based interpreter, typed errors,
 `recover`, `recursive` and atomic `Var` operations. The C runtime runs
-`Main` and `ProgTest` on libuv. The root fiber keeps its continuation
+`Main` and `ProgTest` on libuv. Each fiber keeps its continuation
 stack across suspension. Completions schedule a bounded turn, and
 blocking IO runs on a worker. Process launch also runs there because
 [libuv's Unix launch can wait for exec](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/process.c#L839-L892).
-The `spawn` effect resumes after launch succeeds or fails. The C runner
-has one root and accepts one worker request at a time. The next launch
-can start while children from earlier launches are still running. The
-loop observes exit with
+The `spawn` effect resumes after launch succeeds or fails. The IO pool
+has one worker. A request that arrives while it is busy waits in a queue
+owned by the loop, so its fiber parks without blocking the loop. The next
+launch can start while children from earlier launches are still running.
+The loop observes exit with
 `waitpid(WNOHANG)` and caches the status for `wait`, `wait_timeout`, and
 `poll`. A referenced watcher keeps the C runner alive until each child is
 reaped, even after the root produces its result. For a raw `spawn`, the
 runner waits for the child's exit. `with_command` owns shutdown and cleans
 up the child when its scope exits.
 
-The C runtime has one root fiber. Stream IO parks on libuv readiness
-and issues bounded nonblocking transfers. A private withdrawal hook
-can remove a stalled stream or process wait while preserving the
-handle and child. Process waits have independent registrations and
-deadlines. A child borrows its `UseHandle` resources until exit. The
-Scala and Python interpreters still execute one program synchronously.
+The C runtime schedules fibers from a FIFO ready queue on that loop.
+Stream IO parks on libuv readiness and issues bounded nonblocking
+transfers. A private withdrawal hook can remove a stalled stream or
+process wait while preserving the handle and child. Fiber cancellation
+uses the same hook. It also withdraws a sleep and a compute job that no
+worker has started. Process waits have independent registrations and
+deadlines. A child borrows its `UseHandle` resources until exit.
 Opening a named FIFO and flushing a host C standard stream still use
 the IO worker. Bosatsu writes use unbuffered descriptor IO.
+
+`Bosatsu/Prog/Concurrent` holds the definitions below. The C, JVM,
+Scala.js and Python runners each supply its seven externals, and the
+scenarios in `Bosatsu/Prog/ConcurrentTest` run unchanged on all of them.
+The package is not in the library's exported packages. The resource
+helpers in `Bosatsu/IO` do not use `bracket` yet, so canceling a fiber
+inside one would skip its release.
+
+The Scala and Python interpreters offer cooperative execution only. They
+run every fiber on one thread. `compute` yields and then evaluates on
+that thread. A sleep is a parked timer that cancellation can withdraw.
+Every other host effect still blocks the scheduler until it returns.
+A scheduler fault is not yet a typed `RunResult` on any backend. The C
+runner reports it as a failed run and the interpreters raise.
 
 An echo child can wait for input before it produces output. When fibers
 share this loop, a suspended reader must leave the loop free to schedule
@@ -70,7 +88,7 @@ submit many jobs over its lifetime.
 
 ### Running two programs
 
-The examples below use this proposed package. Only the names in `export`
+The examples below use this package. Only the names in `export`
 are public. The implementation sections show how the library can share
 scheduling primitives across all backends.
 
@@ -679,7 +697,7 @@ scope, cancellation flag, wait registration and joiners.
                       │             │
                  IO pool        bounded CPU pool
                       │             │
-                 callbacks      completion queue
+                 callbacks      worker channels
                       └──────► loop ◄──────┘
 ```
 
@@ -766,9 +784,20 @@ For both pools use checked thread creation and synchronization. On POSIX,
 check the native thread attributes and creation calls directly because
 [libuv's thread wrapper](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/thread.c#L157-L172)
 can abort on attribute errors. Size the compute pool for the CPU budget.
-Use a mutex and condition variable to wake idle workers. Never create a
-thread per fiber. A full submission queue parks the fiber without blocking
-the loop or requiring an available CPU worker to process its completion.
+Never create a thread per fiber. A full pool parks the fiber without
+blocking the loop or requiring an available CPU worker to process its
+completion.
+
+The runtime builds both pools from the channel it already checks for the
+root's IO worker. Each worker has its own socket pair, one slot for the
+job it was posted and a watchdog timer. An idle worker sleeps in a read
+of its command byte, so no mutex or condition variable is needed. Jobs
+beyond the pool wait in a FIFO that only the loop reads and writes. The
+loop posts a job to the first free worker, starts the next worker when
+every started one is busy, and admits waiting jobs in order whenever it
+claims a published slot. The IO pool has one worker and the compute pool
+has up to four. `ProgPool` checks this arrangement, including a worker
+that fails to start or is lost.
 
 A compute worker evaluates only `thunk(())`. It never runs a `Prog` continuation,
 mutates a handle or submits more work and waits on the same pool. Capturing
@@ -777,7 +806,9 @@ values, generated static initialization, pure externals and interpreter
 state before allowing parallel calls. A pure type alone cannot establish
 that a host implementation is thread-safe.
 
-Publish completions from both pools to synchronized queues. A wakeup
+A pool with a shared completion queue must publish to it under
+synchronization. Here each worker publishes an atomic flag on its own job
+instead. Either way a wakeup only
 means work is available. [Wakeups can coalesce](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/async.rst).
 Use a checked notification path, such as a nonblocking pipe watched by
 the loop on POSIX. A full pipe already has a notification pending. Keep
@@ -792,7 +823,9 @@ rule.
 `compute` promises a deferred pure result. Allow a smaller worker count if
 some threads cannot start. On C, establish a functioning pool before
 accepting a run that requires offloading. If no worker can safely run,
-return a typed initialization failure. Silently evaluating a heavy thunk
+return a typed initialization failure. The current runner starts workers
+on first use. A `compute` that finds no usable worker fails the run
+without evaluating the thunk. Silently evaluating a heavy thunk
 on the libuv loop could prevent all IO and cancellation from progressing.
 A backend that only offers cooperative execution must document that
 capability up front.
@@ -981,7 +1014,7 @@ worker submission errors, into the declared operation or runner failure.
 ## What the TLA+ models check
 
 The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
-check eight bounded protocols. TLC explored all reachable
+check nine bounded protocols. TLC explored all reachable
 states at the stated bounds with deadlock detection enabled. A terminal
 state may stutter. A nonterminal state must have a way forward, and a
 fair execution must eventually discharge its obligations.
@@ -996,9 +1029,11 @@ fair execution must eventually discharge its obligations.
 | `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
 | `ProgRoot` | 206 | A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. |
 | `ProgNativeWait` | 448 | Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. |
+| `ProgPool` | 14,525 | Three jobs share at most two workers. An accepted job runs at most once and resumes its fiber exactly once. Waiting jobs are admitted in order. A withdrawn job never runs. A lost IO worker cannot strand the queue. A lost compute job fails the run, and the fibers of the jobs still waiting resume to unwind. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
-`Bosatsu/Prog`. It then runs their definitions with scripted primitives
+`Bosatsu/Prog` and requires the shipped package to hold the same
+declarations. It then runs their definitions with scripted primitives
 against 147 distinct pair observations and 40 single-scope observations
 from TLC. It compares the ordered calls that completed and the returned
 outcome, including error order. For instance, changing only `settle` to
@@ -1051,6 +1086,33 @@ Run the C tests on Linux and macOS with the pinned dependencies. Exercise
 both vendored and system builds with thread support. Reuse the JVM, Node
 and Python program tests for semantic parity. A platform can report a
 missing capability only where the API provides a typed way to do so.
+
+PRs 1 and 2 have landed. The schedulers, `compute`, `cede`, the fiber
+operations and `scoped` of PRs 3 to 6 are implemented on every backend,
+with the library defined once in Bosatsu. The tests that exist are the
+scenarios of `Bosatsu/Prog/ConcurrentTest`, run on every backend, one C
+test of compute worker startup, the models and the replay. The other
+acceptance tests listed under each PR below are still to be written.
+These parts remain:
+
+- From PR 3: tests that saturate a one-worker pool while filesystem and
+  timer requests complete, force collection during each compute phase,
+  fail thread creation partway through a pool, lose or coalesce wakeups,
+  run deep thunks on small stacks and shut down with jobs pending. No
+  test has two fibers contend for the single IO worker.
+- From PR 4: tests that fail a reservation or the commit step. The
+  library's own acquisitions cannot fail after a `start`, so no scenario
+  reaches the path that discards reserved children.
+- From PR 5: asynchronous host IO on the JVM, Node and Python runners,
+  and the typed `RunResult` boundary on every backend.
+- From PR 6: the migration of the `Bosatsu/IO` resource helpers to
+  `bracket`, with its cancellation tests.
+- PR 7: exporting the package.
+- The policy test over all 108 combinations and the failure injection
+  at the host boundary described after the list.
+- Tracking of raw handles and child processes, closed or reaped at run
+  exit, as [Ownership across a callback](#ownership-across-a-callback)
+  requires.
 
 1. **Resumable C runner and off-loop IO.** Give the root fiber its own
    current program, continuation stack and suspension. Resume it on a
