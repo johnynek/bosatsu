@@ -5842,6 +5842,90 @@ x = Foo
     }
   }
 
+  test("TypedExpr.normalizeQuantVars keeps a binder the annotated term still names") {
+    val d = Type.Var.Bound("d")
+    val e = Type.Var.Bound("e")
+    val f = Type.Var.Bound("f")
+    def kinded(v: Type.Var.Bound): (Type.Var.Bound, Kind) = (v, Kind.Type)
+    def opt(t: Type): Type = Type.TyApply(Type.OptionType, t)
+    val poly = Type.forAll(NonEmptyList.one(kinded(e)), opt(Type.TyVar(e)))
+
+    // term: forall e. Option[e], and names `over` only below its root
+    def term(over: Type.Var.Bound): TypedExpr[Unit] = {
+      val argT = opt(Type.TyVar(over))
+      TypedExpr.App(
+        TypedExpr.Local(Identifier.Name("run"), Type.Fun(argT, poly), ()),
+        NonEmptyList.one(TypedExpr.Local(Identifier.Name("arg"), argT, ())),
+        poly,
+        ()
+      )
+    }
+    // forall d, f. (term: Option[f]) has the type of term, so the Generic
+    // and the Annotation undo each other: all that is left for the Generic
+    // to do is bind the names term has free.
+    def roundTrip(over: Type.Var.Bound): TypedExpr[Unit] =
+      TypedExpr.normalizeQuantVars(
+        TypedExpr.Quantification.ForAll(NonEmptyList.of(kinded(d), kinded(f))),
+        TypedExpr.Annotation(term(over), opt(Type.TyVar(f)), TypedExpr.SubtypeEvidence.Unrecorded)
+      )
+
+    assertEquals(term(d).freeTyVars, List[Type.Var](d))
+    roundTrip(d) match {
+      case res @ TypedExpr.Generic(TypedExpr.Quantification.ForAll(NonEmptyList((b, k), Nil)), in) =>
+        // the binder is kept under whatever name normalizing gives it
+        assertEquals(k, Kind.Type: Kind)
+        assertEquals(in, term(b))
+        assertEquals(res.freeTyVars, Nil)
+        assert(res.getType.sameAs(poly), res.getType.show)
+      case other => fail(s"expected a forall Generic of the term, got ${other.reprString}")
+    }
+
+    // a term that names no binder needs no Generic at all
+    val outer = Type.Var.Bound("z")
+    assertEquals(roundTrip(outer), term(outer))
+
+    // the same for an exists, where an annotation to the type the term has
+    // already is the only one that gets back to it
+    TypedExpr.normalizeQuantVars(
+      TypedExpr.Quantification.Exists(NonEmptyList.one(kinded(d))),
+      TypedExpr.Annotation(term(d), poly, TypedExpr.SubtypeEvidence.Unrecorded)
+    ) match {
+      case res @ TypedExpr.Generic(TypedExpr.Quantification.Exists(NonEmptyList((b, _), Nil)), in) =>
+        assertEquals(in, term(b))
+        assertEquals(res.freeTyVars, Nil)
+        assert(res.getType.sameAs(poly), res.getType.show)
+      case other => fail(s"expected an exists Generic of the term, got ${other.reprString}")
+    }
+  }
+
+  test("normalization keeps the binder of a type only a lambda argument names") {
+    // Nothing fixes the value type of raise_error(5), so inference binds it
+    // with a forall around `x` that the type of `x` does not mention. The
+    // annotation under that forall only instantiates the forall of run's
+    // result to generalize it again.
+    checkLast("""
+external struct Prog[e: +*, a: +*]
+external def pure[e, a](a: a) -> Prog[e, a]
+external def raise_error[e, a](e: e) -> Prog[e, a]
+external def both_of[e, a, b](left: Prog[e, a], right: Prog[e, b]) -> Prog[e, b]
+
+def run(body: Unit -> Prog[Int, String]) -> forall e. Prog[e, Int]:
+  _ = body
+  pure(0)
+
+x = run(_ -> both_of(raise_error(5), pure("body")))
+""") { te =>
+      assertEquals(te.freeTyVars, Nil, te.reprString)
+      te match {
+        case TypedExpr.Generic(TypedExpr.Quantification.ForAll(vs), TypedExpr.App(_, _, _, _)) =>
+          // only the phantom binder is left: the round trip through the
+          // annotation is gone
+          assertEquals(vs.length, 1, te.reprString)
+        case other => fail(s"expected a forall Generic of the application, got ${other.reprString}")
+      }
+    }
+  }
+
   def count[A](
       te: TypedExpr[A]
   )(fn: PartialFunction[TypedExpr[A], Boolean]): Int = {
