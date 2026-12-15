@@ -963,6 +963,19 @@ class TypeTest extends munit.ScalaCheckSuite {
     )
     assertHoists(unknownHead, unknownHead)
 
+    val existential = Type.exists(List(b -> Kind.Type), Type.TyVar(b))
+    List(Variance.in, Variance.phantom).foreach { variance =>
+      val barrier = Type.apply1(Type.ListType, existential)
+      val barrierKindOf: Type => Option[Kind] = {
+        case Type.ListType => Some(Kind(Kind.Arg(variance, Kind.Type)))
+        case _             => None
+      }
+      assertEquals(
+        Type.hoistQuantifiersCovariantDeep(barrier, barrierKindOf),
+        barrier
+      )
+    }
+
     // a forall under an existential of the type can't move out past it:
     // exists b. List[forall a. a -> b] is not forall a. exists b. List[a -> b]
     val underExists = Type.exists(
@@ -1080,6 +1093,129 @@ class TypeTest extends munit.ScalaCheckSuite {
         again.sameAs(hoisted),
         s"expected ${hoisted.show}, got ${again.show}"
       )
+    }
+  }
+
+  test("deep quantifier hoisting finishes foralls exposed by moving existentials") {
+    val body = "f[f[exists u. forall a. a]]"
+    val result = "f[forall a. f[a]]"
+    val kindOf: Type => Option[Kind] = {
+      case Type.TyVar(Type.Var.Bound("f")) => Some(Kind(Kind.Type.co))
+      case _ => None
+    }
+    val closed = parse(s"exists f: +* -> *. $body")
+    assertEquals(Type.kindOfOption(_ => None)(closed), Some(Kind.Type))
+
+    List(
+      (closed, parse(s"exists f: +* -> *, u. $result"), (_: Type) => None),
+      (parse(body), parse(s"exists u. $result"), kindOf),
+      (
+        parse("exists f: +* -> *. f[f[exists u. forall a. f[exists v. forall b. b]]]"),
+        parse("exists f: +* -> *, u. f[forall a. exists v. f[forall b. f[b]]]"),
+        (_: Type) => None
+      )
+    ).foreach { case (input, expected, kinds) =>
+      val once = Type.hoistQuantifiersCovariantDeep(input, kinds)
+      assertEquals(once, expected)
+      assertEquals(Type.hoistQuantifiersCovariantDeep(once, kinds), once)
+    }
+  }
+
+  test("deep quantifier hoisting respects a retained existential") {
+    val input = parse("exists f: +* -> *. f[f[exists u, v. forall a. v -> a]]")
+    val expected = parse("exists f: +* -> *, u. f[f[exists v. forall a. v -> a]]")
+    val kindOf: Type => Option[Kind] = {
+      case tc: Type.TyConst => Type.builtInKinds.get(tc.tpe.toDefined)
+      case _                => None
+    }
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+    assertEquals(once, expected)
+    assertEquals(Type.hoistQuantifiersCovariantDeep(once, kindOf), once)
+  }
+
+  test("deep quantifier hoisting retains the kind of a renamed existential head") {
+    val input = parse("(exists f: +* -> *. f[f[exists u. forall a. a]], f[forall b. b])")
+    val expected = parse("exists g: +* -> *, u. (forall a. g[g[a]], f[forall b. b])")
+    val kindOf: Type => Option[Kind] = {
+      case Type.TyVar(Type.Var.Bound("f")) => Some(Kind(Kind.Type.contra))
+      case tc: Type.TyConst               => Type.builtInKinds.get(tc.tpe.toDefined)
+      case _                             => None
+    }
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+    assert(once.sameAs(expected), s"expected ${expected.show}, got ${once.show}")
+    assertEquals(Type.freeBoundTyVars(once :: Nil), List(Type.Var.Bound("f")))
+    assertEquals(Type.hoistQuantifiersCovariantDeep(once, kindOf), once)
+  }
+
+  test("deep quantifier hoisting handles a large covariant application chain") {
+    val applicationCount = 4096
+    val input = (0 until applicationCount).foldLeft(Type.IntType: Type) { (arg, _) =>
+      Type.apply1(Type.ListType, arg)
+    }
+    val kindOf: Type => Option[Kind] = {
+      case Type.ListType => Some(Kind(Kind.Type.co))
+      case _             => None
+    }
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+    var remaining = once
+    var applications = 0
+    var done = false
+    while (!done) {
+      remaining match {
+        case Type.TyApply(Type.ListType, arg) =>
+          applications += 1
+          remaining = arg
+        case _ => done = true
+      }
+    }
+    assertEquals(applications, applicationCount)
+    assertEquals(remaining, Type.IntType)
+  }
+
+  test("deep quantifier hoisting checks a retained existential below an exposed forall") {
+    val u = Type.Var.Bound("u")
+    val v = Type.Var.Bound("v")
+    def list(arg: Type): Type = Type.apply1(Type.ListType, arg)
+
+    val parameter = (0 until 8192).foldLeft(Type.TyVar(v): Type) { (arg, _) =>
+      list(arg)
+    }
+    val retained = Type.exists(List(v -> Kind.Type), Type.Fun(parameter, Type.IntType))
+    val input = list(
+      Type.exists(List(u -> Kind.Type), Type.forAll(List(u -> Kind.Type), list(retained)))
+    )
+    val kindOf: Type => Option[Kind] = {
+      case Type.ListType    => Some(Kind(Kind.Type.co))
+      case tc: Type.TyConst => Type.builtInKinds.get(tc.tpe.toDefined)
+      case _                => None
+    }
+
+    val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+    assertEquals(Type.splitQuantifiers(once)._2, List(u -> Kind.Type))
+    val arg = Type.unapplyAll(Type.splitQuantifiers(once)._3)._2.head
+    val (universals, existentials, body) = Type.splitQuantifiers(arg)
+    assertEquals(universals, List(u -> Kind.Type))
+    assertEquals(existentials, Nil)
+    val inner = Type.unapplyAll(body)._2.head
+    assertEquals(Type.splitQuantifiers(inner)._2, List(v -> Kind.Type))
+  }
+
+  property("deep quantifier hoisting is idempotent across nested existential scopes") {
+    val nesting = Gen.choose(1, 8).flatMap(n => Gen.listOfN(n, Gen.oneOf(true, false)))
+    forAll(nesting) { bindExistential =>
+      val body = bindExistential.foldLeft("exists u. forall a. a") { (arg, bind) =>
+        if (bind) s"exists u. f[$arg]" else s"f[$arg]"
+      }
+      val input = parse(s"exists f: +* -> *. $body")
+      val kindOf: Type => Option[Kind] = _ => None
+      val once = Type.hoistQuantifiersCovariantDeep(input, kindOf)
+      val twice = Type.hoistQuantifiersCovariantDeep(once, kindOf)
+      assert(twice.sameAs(once), s"expected ${once.show}, got ${twice.show}")
+      assertEquals(Type.freeBoundTyVars(once :: Nil), Nil)
+      assertEquals(Type.kindOfOption(_ => None)(once), Some(Kind.Type))
     }
   }
 
