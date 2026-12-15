@@ -38,6 +38,7 @@ zero, breadth-first exploration and TLC's default deadlock check. The
 | [ProgLoop](ProgLoop.tla) | 923 | One job on each of two workers, an optional continually yielding fiber, a FIFO ready queue, coalesced or failed notifications and a drain budget of one. |
 | [ProgRoot](ProgRoot.tla) | 206 | One root with an inline effect, two sequential worker requests and a timer. Each submission may fail, and notifications can be delayed or lost. |
 | [ProgNativeWait](ProgNativeWait.tla) | 448 | Three write chunks and two process waiters. Withdrawals, watcher close callbacks, deadlines, and child exit can interleave. |
+| [ProgOwned](ProgOwned.tla) | 3,072 | One run with two handles and one child that may borrow the second handle. An open can fail, or succeed after its fiber was canceled. Every subset of the handles can fail to close. |
 | [ProgPool](ProgPool.tla) | 14,699 | Three jobs and at most two workers, for an IO pool and a compute pool. Any worker can fail to start or be lost while idle or holding a job, and any accepted job can be canceled. |
 
 The counts are for separate graphs. TLC found no invariant violation,
@@ -183,8 +184,12 @@ inner body protected. A cleanly stopped child preserves the body result.
 `Settles` requires every successful acquisition to reach settlement.
 
 `ProgCleanup` models `with_dir` and `replace_file_at` written on
-`bracket`. The shipped `Bosatsu/IO` helpers do not use `bracket` yet, so
-this model describes the migration, not the current helpers.
+`bracket`, which is how `Bosatsu/IO/File` ships them. The staged file is
+one `bracket` whose release reads how far the writer got. Closing the
+staging handle and renaming the entry are each protected, so a request
+that arrives during the close prevents the rename and one that arrives
+during the rename lets it settle. The tests in `Bosatsu/IO/File` cancel
+at each of these points and compare the calls and the error order.
 In `ProgCleanup`, successful callbacks create obligations even before
 the corresponding `arm` step. Cancellation can arrive in that gap.
 `CleanupOrder` reconstructs the required release sequence from callback
@@ -211,6 +216,20 @@ callers. The C runtime agrees only for callers that wait on the same
 close. A close that arrives after a failed close has finished reports
 success there, where the model repeats the first result. Submitted OS operations instead retain their request and buffers
 until they settle. Descriptor reuse never authorizes freeing a live request.
+
+`ProgOwned` covers what `bracket` cannot: a handle or child the program
+acquired outside a scope. `Registry` ties membership to the accepted
+result and not to a receiving fiber, so the handle of a canceled open is
+still owned. `ClosedOnce` gives each handle one close attempt, from the
+program or from teardown. `ChildrenFirst` keeps a handle open while a
+child borrows it and makes teardown collect every child before it closes
+anything. `KillsRunning` allows a signal only from teardown and only to a
+child that is still running. `NewestFirst` fixes the close order.
+`NothingLeft` requires an empty registry at the end and a failed run
+exactly when a teardown close failed. `Finish` waits for the opens in
+flight. Without that guard a result accepted after teardown has no owner.
+The model has no physical descriptors, so it cannot show reuse of a
+closed number. `ProgHandle` covers that.
 
 ### Progress on libuv and other hosts
 
@@ -313,7 +332,7 @@ code does. A property for each remains to be written.
 
 ## Counterexamples
 
-The [runner](check.py) checks 38 mutations in temporary copies. It
+The [runner](check.py) checks 46 mutations in temporary copies. It
 requires a trace and the expected failed check for each change.
 With `--bosatsu` it also changes just the Bosatsu settlement code to
 signal the left child twice and requires a failing replay assertion.
@@ -358,3 +377,11 @@ signal the left child twice and requires a failing replay assertion.
 | Stop admitting jobs once a compute job is lost | A waiting job is failed although a worker is free to run it, and the release that needed it is cut short. |
 | Report a lost compute job without failing the run | The run succeeds although a fiber lost its wait. |
 | Admit the newest waiting job first | A job overtakes one that was accepted before it. |
+| Own a handle only if a fiber receives it | The handle of a canceled open is open and in no registry. |
+| Tear down while an open is in flight | The open succeeds after teardown and its handle stays open at the end of the run. |
+| Close handles before the children are collected | Teardown closes a handle that a running child still borrows. |
+| Kill a child that has already exited | Teardown signals a process identifier that the host may have reused. |
+| Close the oldest handle first | Teardown closes handles in the order they were opened. |
+| Stop teardown at the first failed close | The remaining handle stays open. |
+| Let teardown close a handle the program closed | A closed handle is still in the registry and would be closed again. |
+| Succeed although a teardown close failed | The run reports no fault after losing a close error. |

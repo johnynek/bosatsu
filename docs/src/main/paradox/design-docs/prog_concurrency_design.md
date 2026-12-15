@@ -1,8 +1,9 @@
 # Prog Concurrency API Design
 
-**Status** Partly implemented. Updated 2026-12-14. The package, a fiber
-scheduler on each backend and the C worker pools exist. The package is
-not exported yet. See [the rollout](#rollout-and-acceptance-tests).
+**Status** Partly implemented. Updated 2026-12-15. The package, a fiber
+scheduler on each backend and the C worker pools exist. `core_alpha`
+exports the package, and the `Bosatsu/IO` resource helpers are written on
+`bracket`. See [the rollout](#rollout-and-acceptance-tests).
 
 A Bosatsu program should be able to hash two inputs in parallel, wait for a
 child process while draining its pipes, and stop work without leaking an open
@@ -47,9 +48,10 @@ launch can start while children from earlier launches are still running.
 The loop observes exit with
 `waitpid(WNOHANG)` and caches the status for `wait`, `wait_timeout`, and
 `poll`. A referenced watcher keeps the C runner alive until each child is
-reaped, even after the root produces its result. For a raw `spawn`, the
-runner waits for the child's exit. `with_command` owns shutdown and cleans
-up the child when its scope exits.
+reaped. Once the root produces its result, the run kills the children the
+program has not collected and closes the handles it left open, as
+[What a run owns](#what-a-run-owns) specifies. `with_command` owns
+shutdown and cleans up the child when its scope exits.
 
 The C runtime schedules fibers from a FIFO ready queue on that loop.
 Stream IO parks on libuv readiness and issues bounded nonblocking
@@ -64,9 +66,11 @@ the IO worker. Bosatsu writes use unbuffered descriptor IO.
 `Bosatsu/Prog/Concurrent` holds the definitions below. The C, JVM,
 Scala.js and Python runners each supply its seven externals, and the
 scenarios in `Bosatsu/Prog/ConcurrentTest` run unchanged on all of them.
-The package is not in the library's exported packages. The resource
-helpers in `Bosatsu/IO` do not use `bracket` yet, so canceling a fiber
-inside one would skip its release.
+`core_alpha` exports the package. The resource helpers in `Bosatsu/IO`
+(`with_handle`, `with_file`, `with_file_follow`, `with_new_file`,
+`with_dir`, `with_temp_file`, `replace_file`, `replace_file_at`,
+`with_command` and `with_process`) are written on `bracket`, so canceling
+a fiber inside one runs its release.
 
 The Scala and Python interpreters offer cooperative execution only. They
 run every fiber on one thread. `compute` yields and then evaluates on
@@ -674,23 +678,32 @@ Every backend keeps one registry per run and follows the same rules.
    `wait_timeout`, `poll` or the runtime's own reaper.
 5. Teardown runs after the root fiber has its outcome and before the run
    returns. Each scope has joined its children by then, so no fiber is
-   left to use a resource. It also runs when the run ends in a runner
-   fault.
-6. Teardown first stops the children. It kills each remaining child at
-   once, in spawn order, then waits for its exit and collects it. There
-   is no grace period to consult at this point. A program that wants an
-   orderly stop uses `with_command`. A child that has exited is only
-   collected.
+   left to use a resource. The run first lets the host operations that
+   are still in flight settle, because rule 2 can add a resource until
+   they have. It also runs when the run ends in a runner fault.
+6. Teardown first stops the children. It kills each remaining child
+   without a grace period, in spawn order, then waits for its exit and
+   collects it. A program that wants an orderly stop uses `with_command`.
+   A child that has exited is only collected.
 7. Teardown then closes each remaining handle once, newest first. A
    handle that a child borrowed through `UseHandle` is closed here like
    any other, after that child is gone.
 8. A failed kill, wait or close is a runner fault. One failure does not
    skip the rest of the teardown. The backend reports the first one the
    way it reports a scheduler fault, so the run fails even if the root
-   succeeded.
+   succeeded. This includes a close that cannot flush. A backend that
+   buffers writes can hold bytes for the stdin of a child that teardown
+   has just killed. The program wrote them and nothing received them, so
+   the run fails, as the same close fails a `with_command` scope.
 
 A raw `spawn` no longer keeps the run alive until the child exits. A
-program that needs the child to finish must `wait` for it.
+program that needs the child to finish must `wait` for it. The registry
+holds each handle until its close, so a handle the program drops is no
+longer closed early by a collector. A loop that opens without closing
+runs out of descriptors on every backend.
+
+`ProgOwned` models these rules for two handles and a child that can
+borrow one of them.
 
 `replace_file` illustrates a harder case. It stages a file,
 writes it, flushes, closes and finally renames the staging entry. Protect
@@ -1036,24 +1049,26 @@ for direct children, status and borrowed handles.
 
 #### Preserve failures in process scopes
 
-Today `with_command` and `with_process` discard cleanup errors if `use`
-fails. Their `on_error` callback can return a successful value and has
-no way to combine an arbitrary body error `e` with the cleanup `IOError`.
-For example, a failed writer and a failed close must both reach the caller.
+Through core_alpha 9, `with_command` and `with_process` discarded cleanup
+errors if `use` failed. Their `on_error` callback could return a
+successful value and had no way to combine an arbitrary body error `e`
+with the cleanup `IOError`. A failed writer and a failed close must both
+reach the caller.
 
-At the next breaking core_alpha release, replace `on_error` with a pure
-error mapping and `combine_errors: (e, e) -> e`. Use
-`CommandScopeError -> e` for `with_command` and `IOError -> e` for
-`with_process`. Keep `use: SpawnResult -> Prog[e, a]` and the result
-`Prog[e, a]`. This lets both helpers use `bracket` directly. Callers that
-want to recover a value can use `recover` outside the scope.
+core_alpha 10 replaces `on_error` with a pure error mapping and
+`combine_errors: (e, e) -> e`. The mapping is `CommandScopeError -> e`
+for `with_command` and `IOError -> e` for `with_process`. `use` stays
+`SpawnResult -> Prog[e, a]` and the result `Prog[e, a]`, so both helpers
+are a `bracket`. Callers that want to recover a value use `recover`
+outside the scope.
 
-Map launch and cleanup failures at their respective boundaries. Aggregate
-multiple cleanup failures in execution order with `MultipleErrors` before
-mapping. Combine a body error first, then the mapped cleanup error. A clean
-cancellation followed by a cleanup failure raises the mapped failure.
-`CleanupFailed` will mean cleanup failed after launch, even if `use` never
-ran to completion. Never retry the command on that basis.
+The helpers map launch and cleanup failures at their respective
+boundaries. They aggregate multiple cleanup failures in execution order
+with `MultipleErrors` before mapping, and combine a body error first,
+then the mapped cleanup error. A clean cancellation followed by a cleanup
+failure raises the mapped failure. `CleanupFailed` means cleanup failed
+after launch, even if `use` never ran to completion. Never retry the
+command on that basis.
 
 Capture has a separate error channel. Extend `RunError` with
 `CaptureCleanupFailed(prior: Option[FailureReason], captured: Partial, error: IOError)`
@@ -1112,7 +1127,7 @@ worker submission errors, into the declared operation or runner failure.
 ## What the TLA+ models check
 
 The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
-check nine bounded protocols. TLC explored all reachable
+check ten bounded protocols. TLC explored all reachable
 states at the stated bounds with deadlock detection enabled. A terminal
 state may stutter. A nonterminal state must have a way forward, and a
 fair execution must eventually discharge its obligations.
@@ -1127,6 +1142,7 @@ fair execution must eventually discharge its obligations.
 | `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
 | `ProgRoot` | 206 | A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. |
 | `ProgNativeWait` | 448 | Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. |
+| `ProgOwned` | 3,072 | A run owns two handles and a child from the moment their results are accepted, even when no fiber receives them. Each handle gets one close attempt. Teardown waits for operations in flight, collects every child before it closes a handle, closes newest first, continues past a failed close and then fails the run. |
 | `ProgPool` | 14,699 | Three jobs share at most two workers. An accepted job runs at most once and resumes its fiber exactly once. Waiting jobs are admitted in order. A withdrawn job never runs. A lost IO worker cannot strand the queue. A compute job that gets no worker fails the run. The pool keeps serving the releases of that run, and a waiting job fails only when every worker is lost. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
@@ -1206,14 +1222,13 @@ These parts remain:
   reaches the path that discards reserved children.
 - From PR 5: asynchronous host IO on the JVM, Node and Python runners,
   and the typed `RunResult` boundary on every backend.
-- From PR 6: the migration of the `Bosatsu/IO` resource helpers to
-  `bracket`, with its cancellation tests.
-- PR 7: exporting the package.
+- From PR 6: `run_capture` keeps its native implementation. It has no
+  `CaptureCleanupFailed` yet and a capture in flight is not canceled.
+  The helper tests cancel inside `with_file`, `with_temp_file`,
+  `replace_file` and `with_command`. They do not yet inject a worker
+  fault while a release needs IO or cancel a full pipe writer.
 - The policy test over all 108 combinations and the failure injection
   at the host boundary described after the list.
-- Tracking of raw handles and child processes, closed or reaped at run
-  exit, as [Ownership across a callback](#ownership-across-a-callback)
-  requires.
 - A supervised unwind after a host fault on the JVM, Node and Python
   runners. Only the C runner has one. The others leave `run` with the
   exception, and the releases still owed do not run.
