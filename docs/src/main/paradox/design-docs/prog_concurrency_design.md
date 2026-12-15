@@ -651,6 +651,47 @@ remaining owned handles, reporting teardown errors to the runner. Exclude
 borrowed resources. This bounds leaks to the run. Only a scope gives
 prompt cleanup.
 
+#### What a run owns
+
+Every backend keeps one registry per run and follows the same rules.
+
+1. The run owns each handle that `open_file`, `open_file_follow`,
+   `open_at`, `open_dir`, `open_dir_at` or `create_temp_file` returns,
+   each `Pipe` end in a `SpawnResult`, and each child that `spawn` or
+   `spawn_command` starts. The helpers built on these acquire through
+   them, so their resources are owned too.
+2. Ownership starts when the scheduler accepts the successful result of
+   the host operation. It does not depend on the requesting fiber. If
+   that fiber was canceled while the operation ran, nobody receives the
+   value and the run still owns the resource.
+3. The run does not own `stdin`, `stdout` or `stderr`. It does not own
+   the child and pipes inside `run_capture`, which settles them itself.
+   It tracks handles and processes only, never files or directories on
+   disk.
+4. A handle leaves the registry when a close is attempted on it, whether
+   or not the close succeeds. A close is attempted once. A child leaves
+   when the runtime has collected its exit status, through `wait`,
+   `wait_timeout`, `poll` or the runtime's own reaper.
+5. Teardown runs after the root fiber has its outcome and before the run
+   returns. Each scope has joined its children by then, so no fiber is
+   left to use a resource. It also runs when the run ends in a runner
+   fault.
+6. Teardown first stops the children. It kills each remaining child at
+   once, in spawn order, then waits for its exit and collects it. There
+   is no grace period to consult at this point. A program that wants an
+   orderly stop uses `with_command`. A child that has exited is only
+   collected.
+7. Teardown then closes each remaining handle once, newest first. A
+   handle that a child borrowed through `UseHandle` is closed here like
+   any other, after that child is gone.
+8. A failed kill, wait or close is a runner fault. One failure does not
+   skip the rest of the teardown. The backend reports the first one the
+   way it reports a scheduler fault, so the run fails even if the root
+   succeeded.
+
+A raw `spawn` no longer keeps the run alive until the child exits. A
+program that needs the child to finish must `wait` for it.
+
 `replace_file` illustrates a harder case. It stages a file,
 writes it, flushes, closes and finally renames the staging entry. Protect
 the transition from owning the staging file to publishing it.
