@@ -228,7 +228,8 @@ def with_command[e, a](
   cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
-  on_error: CommandScopeError -> Prog[e, a],
+  map_error: CommandScopeError -> e,
+  combine_errors: (e, e) -> e,
   use: SpawnResult -> Prog[e, a],
 ) -> Prog[e, a]
 def with_process[e, a](
@@ -236,7 +237,8 @@ def with_process[e, a](
   args: List[String],
   stdio: StdioConfig,
   grace: Duration,
-  on_error: IOError -> Prog[e, a],
+  map_error: IOError -> e,
+  combine_errors: (e, e) -> e,
   use: SpawnResult -> Prog[e, a],
 ) -> Prog[e, a]
 def duration_from_nanos(nanos: Int) -> Duration
@@ -332,7 +334,11 @@ observe the same recorded, normalized integer status after exit, so repeated
 
 At the low level, a `spawn` caller owns every handle returned for
 `Stdio.Pipe` and must close it. Lifecycle operations do not close or drain
-those handles. A handle supplied in `Stdio.UseHandle` remains caller-owned.
+those handles. When a run ends, the runtime kills and reaps each child the
+program neither waited for nor scoped, then closes the handles it left
+open. A raw `spawn` therefore does not outlive the run, and does not keep
+it waiting. This only bounds a leak. Use `with_command` to stop a child in
+an orderly way and at the point where the program is done with it. A handle supplied in `Stdio.UseHandle` remains caller-owned.
 Supply a readable handle for stdin and writable handles for stdout and
 stderr. Avoid concurrent use until `wait` finishes. A child borrowing a
 regular file as stdin starts at the caller's logical byte position, even
@@ -366,24 +372,35 @@ from Bosatsu/IO/Core import (
 enum DiffError:
   ScopeFailed(error: CommandScopeError)
   WaitFailed(error: IOError)
+  Both(first: DiffError, second: DiffError)
 
 def diff_status(checkout: Path) -> Prog[DiffError, Int]:
   with_command(
     Command("git", ["diff", "--quiet"], InDirectory(checkout), InheritEnv),
     StdioConfig(Null, Null, Null),
     duration_from_nanos(1000000000),
-    err -> raise_error(ScopeFailed(err)),
+    ScopeFailed,
+    Both,
     SpawnResult(proc, ...) -> wait(proc).map_err(WaitFailed),
   )
 ```
 
-`with_command` calls `on_error(LaunchFailed(err))` when it cannot start the
-command. A `CleanupFailed(err)` means `use` already succeeded. Retrying then
-can repeat the command's effects. If `use` fails, cleanup still runs and the
-original callback error wins. The older `with_process` uses `InheritCwd` and
-`InheritEnv` and passes the underlying `IOError` for either phase.
+`with_command` is a `bracket` from `Bosatsu/Prog/Concurrent`. It has no
+error type of its own. `map_error` turns a scope failure into the caller's
+type. `LaunchFailed(err)` means the command never started.
+`CleanupFailed(err)` means it was launched and stopping, reaping or closing
+then failed, whether or not `use` completed. Retrying then can repeat the
+command's effects. If `use` fails with `first` and cleanup fails with
+`second`, the scope raises
+`combine_errors(first, map_error(CleanupFailed(second)))`, so neither is
+lost. Several cleanup failures arrive as one `MultipleErrors` in the order
+they happened. To turn a failure into a value, use `recover` around the
+scope. `with_process` uses `InheritCwd` and `InheritEnv` and maps the
+underlying `IOError` of either phase.
 
-When `use` returns, the scope observes or stops the direct child, waits up
+Cleanup runs on every exit from `use`: a result, an error, or cancellation
+of the fiber that runs the scope. The scope observes or stops the direct
+child, waits up
 to the grace duration before escalating to `kill`, attempts a final `wait`,
 then closes returned pipes. Negative grace is equivalent to zero. Stopping
 the child first prevents an implicit flush to a full pipe from blocking
@@ -440,7 +457,29 @@ def in_directory(dir: Path, file: Path) -> Option[Path]:
     case Some(name): Some(path_join(dir, name))
 ```
 
-The public IO operations keep their types. Rebuild with the matching
+The public IO operations keep their types, except `with_command` and
+`with_process`. Their `on_error` callback, which returned a `Prog`, is
+replaced by a pure `map_error` and a `combine_errors`. A callback that
+re-raised becomes the mapping alone. One that recovered a value moves to a
+`recover` around the scope.
+
+```bosatsu
+# core_alpha 9
+with_process(cmd, args, stdio, grace, err -> raise_error(Failed(err)), use)
+with_process(cmd, args, stdio, grace, _ -> pure(default), use)
+
+# core_alpha 10
+with_process(cmd, args, stdio, grace, Failed, Both, use)
+with_process(cmd, args, stdio, grace, Failed, Both, use)
+  .recover(_ -> pure(default))
+```
+
+A cleanup failure is no longer dropped when `use` fails: both errors
+reach `combine_errors`, the callback's first. The scopes of
+`Bosatsu/IO/File` and `Bosatsu/IO/Handle` keep their types and now also
+release when the fiber running them is canceled.
+
+Rebuild with the matching
 compiler, runtime and `core_alpha`. Alpha releases do not support mixing
 versions of the library and runtime.
 

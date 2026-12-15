@@ -11,8 +11,9 @@ from Bosatsu/Prog import (
   new_var,
   set,
   get,
+  map_err,
 )
-from Bosatsu/IO/Error import IOError, InvalidArgument
+from Bosatsu/IO/Error import IOError, InvalidArgument, MultipleErrors
 from Bosatsu/IO/Std import show_error
 from Bosatsu/IO/Handle import Handle, read_utf8, write_utf8, flush, close
 from Bosatsu/IO/Process import (
@@ -25,6 +26,8 @@ from Bosatsu/IO/Process import (
   Command,
   InheritCwd,
   InheritEnv,
+  CommandScopeError,
+  LaunchFailed,
   CleanupFailed,
   with_command,
   StopSent,
@@ -275,6 +278,22 @@ def check_closed_returned_handles(
       case _: pure(False)
   )
 
+def both_errors(first: IOError, second: IOError) -> IOError:
+  MultipleErrors("process scope", first, second)
+
+# What a command scope reported, kept apart so a test can tell a cleanup
+# failure from the callback's own.
+enum ScopeFailure:
+  Launch(error: IOError)
+  Cleanup(error: IOError)
+  Use(error: IOError)
+  Both(first: ScopeFailure, second: ScopeFailure)
+
+def scope_failure(err: CommandScopeError) -> ScopeFailure:
+  match err:
+    case LaunchFailed(e): Launch(e)
+    case CleanupFailed(e): Cleanup(e)
+
 def with_process_success_case() -> Prog[IOError, Bool]:
   (
     result <- with_process(
@@ -282,7 +301,8 @@ def with_process_success_case() -> Prog[IOError, Bool]:
       [],
       StdioConfig(Pipe, Pipe, Pipe),
       duration_from_nanos(1000000),
-      err -> raise_error(err),
+      err -> err,
+      both_errors,
       _ -> pure(42),
     ).await()
     pure(result.eq_Int(42))
@@ -295,7 +315,8 @@ def with_process_nonzero_exit_case() -> Prog[IOError, Bool]:
       [],
       StdioConfig(Pipe, Pipe, Pipe),
       duration_from_nanos(1000000),
-      _ -> pure(17),
+      err -> err,
+      both_errors,
       _ -> pure(42),
     ).await()
     pure(result.eq_Int(42))
@@ -308,7 +329,8 @@ def with_process_use_failure_case() -> Prog[IOError, Bool]:
       sleep_args,
       StdioConfig(Pipe, Pipe, Pipe),
       duration_from_nanos(0),
-      _ -> raise_error(InvalidArgument("helper-owned error")),
+      _ -> InvalidArgument("helper-owned error"),
+      both_errors,
       _ -> raise_error(InvalidArgument("use-failed")),
     ),
     err -> pure(err matches InvalidArgument("use-failed"))
@@ -321,7 +343,8 @@ def with_process_already_exited_case() -> Prog[IOError, Bool]:
       [],
       StdioConfig(Pipe, Pipe, Pipe),
       duration_from_nanos(0),
-      err -> raise_error(err),
+      err -> err,
+      both_errors,
       SpawnResult(proc, ...) -> (
         code <- wait(proc).await()
         pure(code)
@@ -337,7 +360,8 @@ def with_process_kill_escalation_case() -> Prog[IOError, Bool]:
       sleep_args,
       StdioConfig(Pipe, Pipe, Pipe),
       duration_from_nanos(0),
-      err -> raise_error(err),
+      err -> err,
+      both_errors,
       SpawnResult(proc, ...) -> (
         before <- poll(proc).await()
         pure(before)
@@ -356,7 +380,8 @@ def with_process_returned_handle_close_case() -> Prog[IOError, Bool]:
       [],
       StdioConfig(Pipe, Pipe, Pipe),
       duration_from_nanos(1000000),
-      err -> raise_error(err),
+      err -> err,
+      both_errors,
       SpawnResult(_, stdin_h, stdout_h, stderr_h) -> (
         _ <- set(stdin_ref, stdin_h).await()
         _ <- set(stdout_ref, stdout_h).await()
@@ -376,7 +401,8 @@ def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
       [],
       StdioConfig(UseHandle(handle), Pipe, Pipe),
       duration_from_nanos(1000000),
-      err -> raise_error(err),
+      err -> err,
+      both_errors,
       _ -> pure(31),
     ).await()
     close_ok <- recover(
@@ -416,8 +442,9 @@ def buffered_cleanup_case(fail_use: Bool) -> Prog[IOError, Bool]:
     ok <- recover(with_command(
       Command("python3", ["-c", script], InheritCwd, InheritEnv),
       StdioConfig(Pipe, Pipe, Pipe), duration_from_nanos(-1),
-      err -> pure(and(not(fail_use), err matches CleanupFailed(_))),
-      spawned -> match spawned:
+      scope_failure,
+      Both,
+      spawned -> (match spawned:
         case SpawnResult(proc, Some(input), Some(output), _):
           (
             size <- read_utf8(output, 10).await()
@@ -437,7 +464,14 @@ def buffered_cleanup_case(fail_use: Bool) -> Prog[IOError, Bool]:
               case None: pure(False)
           )
         case _: pure(False)
-    ), err -> pure(and(fail_use, err matches InvalidArgument("callback")))).await()
+      ).map_err(Use)
+    ), err -> pure(match err:
+      # A failed callback keeps its error first, and the cleanup failure
+      # is not dropped.
+      case Both(Use(InvalidArgument("callback")), Cleanup(_)): fail_use
+      case Cleanup(_): not(fail_use)
+      case _: False
+    )).await()
     result <- get(saved).await()
     match result:
       case Some(child):

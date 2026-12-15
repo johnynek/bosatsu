@@ -4269,6 +4269,7 @@ tests = ProgTest(_ -> (
     Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Path.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Time.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Prog/Concurrent.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Handle.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/File.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Process.bosatsu"),
