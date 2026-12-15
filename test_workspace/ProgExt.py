@@ -392,7 +392,7 @@ def _array_to_pylist(value):
         raise ValueError(f"invalid Array value: {value!r}") from exc
 
 class _CoreHandle:
-    __slots__ = ("stream", "readable", "writable", "closeable", "closed", "buffered_read", "child")
+    __slots__ = ("stream", "readable", "writable", "closeable", "closed", "buffered_read", "child", "owner")
 
     def __init__(self, stream, readable: bool, writable: bool, closeable: bool):
         self.stream = stream
@@ -402,14 +402,59 @@ class _CoreHandle:
         self.closed = False
         self.buffered_read = False
         self.child = None
+        # The run that closes this handle at its exit if the program does
+        # not. None for stdio and for a handle that has had its close.
+        self.owner = None
 
 class _CoreProcess:
-    __slots__ = ("process", "exit_code", "lock")
+    __slots__ = ("process", "exit_code", "lock", "owner")
 
     def __init__(self, process):
         self.process = process
         self.exit_code = None
         self.lock = threading.RLock()
+        # The run that kills and reaps this child at its exit. None once
+        # the exit status has been collected.
+        self.owner = None
+
+# Each run owns the handles and children its program acquired and has not
+# released. See "What a run owns" in
+# docs/src/main/paradox/design-docs/prog_concurrency_design.md.
+#
+# An effect is a plain callable, so it finds its run through the thread
+# that schedules it: _Run.run installs itself here while it runs and puts
+# the previous value back, which keeps a nested run and a later run apart.
+_scheduling = threading.local()
+
+# An effect called outside any run has no registry to join. Its resource
+# stays unowned, and only the program's own close or wait releases it.
+def _own_handle(handle):
+    run = getattr(_scheduling, "run", None)
+    if run is not None:
+        handle.owner = run
+        run.handles[handle] = None
+    return handle
+
+def _own_child(proc_value):
+    run = getattr(_scheduling, "run", None)
+    if run is not None:
+        proc_value.owner = run
+        run.children[proc_value] = None
+    return proc_value
+
+# A resource names its owner, so a release reaches the right registry
+# from any run.
+def _disown_handle(handle):
+    run = handle.owner
+    if run is not None:
+        handle.owner = None
+        run.handles.pop(handle, None)
+
+def _disown_child(proc_value):
+    run = proc_value.owner
+    if run is not None:
+        proc_value.owner = None
+        run.children.pop(proc_value, None)
 
 def _normalize_process_exit_code(code):
     code = int(code)
@@ -417,9 +462,12 @@ def _normalize_process_exit_code(code):
         return 128 + abs(code)
     return code
 
+# Every path that collects an exit status records it here: wait,
+# wait_timeout, poll, the check before a stop and the run's own reaper.
 def _record_process_exit_code(proc_value, code):
     if proc_value.exit_code is None:
         proc_value.exit_code = _normalize_process_exit_code(code)
+        _disown_child(proc_value)
     return proc_value.exit_code
 
 def _wait_core_process(proc_value):
@@ -1288,18 +1336,26 @@ def close_handle(handle):
             h.closed = True
             return _pure_unit
         try:
-            # At scope exit the direct child has been reaped. A descendant
-            # can still own a full pipe. Never block flushing to that pipe.
-            if h.child is not None and h.child.poll() is not None and os.name == "posix":
-                os.set_blocking(h.stream.fileno(), False)
-            h.stream.close()
+            _close_core_handle(h)
             return _pure_unit
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "closing handle"))
-        finally:
-            h.closed = h.stream.closed
 
     return effect(fn)
+
+# The one close attempt a handle gets, from the program or from its run's
+# teardown. Whether or not the host close succeeds, the handle is closed
+# for the program and leaves its run's registry.
+def _close_core_handle(h):
+    h.closed = True
+    _disown_handle(h)
+    try:
+        # At scope exit the direct child has been reaped. A descendant
+        # can still own a full pipe. Never block flushing to that pipe.
+        if h.child is not None and h.child.poll() is not None and os.name == "posix":
+            os.set_blocking(h.stream.fileno(), False)
+    finally:
+        h.stream.close()
 
 # Directory descriptors are closeable, but have no stream operations.
 class _Directory:
@@ -1361,7 +1417,7 @@ def _opened(fd, readable, writable):
     except (OSError, ValueError):
         os.close(fd)
         raise
-    return _CoreHandle(stream, readable, writable, True)
+    return _own_handle(_CoreHandle(stream, readable, writable, True))
 
 def _open_file(parent, path, mode, follow):
     # follow resolves a final symlink by ordinary lookup, for trusted paths.
@@ -1394,7 +1450,7 @@ def _open_dir(parent, path):
         raise NotImplementedError
     fd = os.open(_dir_path(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                  dir_fd=_parent_fd(parent))
-    return _CoreHandle(_Directory(fd), False, False, True)
+    return _own_handle(_CoreHandle(_Directory(fd), False, False, True))
 
 def native_open_dir(path):
     return _file_effect("open_dir", lambda: _open_dir(None, path))
@@ -1463,7 +1519,7 @@ def native_create_temp_file(dir_opt, prefix, suffix):
         try:
             path_out = _BosatsuBytes(_path_bytes(path_s))
             stream = os.fdopen(fd, "r+b", buffering=0)
-            handle = _CoreHandle(stream, readable=True, writable=True, closeable=True)
+            handle = _own_handle(_CoreHandle(stream, readable=True, writable=True, closeable=True))
             return pure((path_out, handle))
         except (OSError, UnicodeError) as exc:
             try:
@@ -1780,19 +1836,21 @@ def _spawn(cmd, args, stdio, cwd, env):
     except OSError as exc:
         return raise_error(_ioerror_from_errno(exc.errno, f"spawning process: {cmd}"))
 
-    process_value = _CoreProcess(proc)
+    # The run owns the child and each Pipe end. A UseHandle stream stays
+    # with whoever opened it.
+    process_value = _own_child(_CoreProcess(proc))
     spawn_stdin = _none
     spawn_stdout = _none
     spawn_stderr = _none
 
     if stdin_mode == "pipe" and proc.stdin is not None:
-        sink = _CoreHandle(proc.stdin, readable=False, writable=True, closeable=True)
+        sink = _own_handle(_CoreHandle(proc.stdin, readable=False, writable=True, closeable=True))
         sink.child = proc
         spawn_stdin = _some(sink)
     if stdout_mode == "pipe" and proc.stdout is not None:
-        spawn_stdout = _some(_CoreHandle(proc.stdout, readable=True, writable=False, closeable=True))
+        spawn_stdout = _some(_own_handle(_CoreHandle(proc.stdout, readable=True, writable=False, closeable=True)))
     if stderr_mode == "pipe" and proc.stderr is not None:
-        spawn_stderr = _some(_CoreHandle(proc.stderr, readable=True, writable=False, closeable=True))
+        spawn_stderr = _some(_own_handle(_CoreHandle(proc.stderr, readable=True, writable=False, closeable=True)))
 
     # SpawnResult(proc, stdin, stdout, stderr)
     return pure((process_value, spawn_stdin, spawn_stdout, spawn_stderr))
@@ -2361,6 +2419,13 @@ def request_cancel(child):
 def scoped(acquire, use, settle, finish):
   return (6, _REQ_SCOPED, acquire, use, settle, finish)
 
+# A teardown failure is a runner fault, raised from run like the
+# scheduler's own protocol violations.
+def _teardown_fault(action, cause):
+  fault = Exception(f"Prog teardown failed: {action}: {cause!r}")
+  fault.__cause__ = cause
+  return fault
+
 class _Run:
   def __init__(self, main):
     self.root = _Fiber(0, main, None)
@@ -2369,6 +2434,10 @@ class _Run:
     self.next_ident = 1
     # Publication and timer order.
     self.next_sequence = 1
+    # What the run owns, in acquisition order. A dict keeps that order,
+    # and this module's set is the Var operation.
+    self.handles = {}
+    self.children = {}
 
   def _sequence(self):
     seq = self.next_sequence
@@ -2723,7 +2792,64 @@ class _Run:
     f.prog = _pure_unit if error is None else (1, error)
     self._make_ready(f)
 
+  # Release what the program left behind. No fiber runs again: either
+  # the root has its outcome and every scope has joined its children, or
+  # a host fault abandoned them. One failure does not skip the rest.
+  # Returns the failures in the order they happened.
+  def _teardown(self):
+    faults = []
+    # Stop the children first, in spawn order, so that no child still
+    # uses a handle when it closes, including one lent through UseHandle.
+    for child in list(self.children):
+      try:
+        # No grace period: kill at once. A child that has exited is only
+        # collected.
+        _stop_core_process(child, True)
+      except Exception as exc:
+        faults.append(_teardown_fault("killing a child", exc))
+        # This child may never exit, so collect it only if it has.
+        try:
+          _poll_core_process(child)
+        except Exception as poll_exc:
+          faults.append(_teardown_fault("reaping a child", poll_exc))
+        continue
+      try:
+        _wait_core_process(child)
+      except Exception as exc:
+        faults.append(_teardown_fault("reaping a child", exc))
+    # Newest first.
+    for handle in reversed(list(self.handles)):
+      try:
+        _close_core_handle(handle)
+      except Exception as exc:
+        faults.append(_teardown_fault("closing a handle", exc))
+    # The run is over. It no longer owns a child it could not collect.
+    for child in list(self.children):
+      _disown_child(child)
+    return faults
+
+  # One run: schedule the fibers until the root has its outcome, then
+  # tear down. A teardown failure fails the run whatever the root's
+  # outcome was.
   def run(self):
+    previous = getattr(_scheduling, "run", None)
+    _scheduling.run = self
+    try:
+      try:
+        result = self._schedule()
+      finally:
+        # A host fault that leaves the scheduler abandons its fibers
+        # without unwinding them. Tearing down here still bounds the leak
+        # to the run. That fault is the run's first failure, so it stays
+        # the one reported.
+        faults = self._teardown()
+    finally:
+      _scheduling.run = previous
+    if faults:
+      raise faults[0]
+    return result
+
+  def _schedule(self):
     root = self.root
     ready = self.ready
     timers = self.timers
