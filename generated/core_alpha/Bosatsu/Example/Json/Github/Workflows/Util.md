@@ -52,8 +52,8 @@ public dependencies: [`Bosatsu/Json`](../../../../Json.html)
 [`run_c_runtime_ci`](#value-run-c-runtime-ci), [`run_lib_build_c`](#value-run-lib-build-c),
 [`run_lib_build_node_c`](#value-run-lib-build-node-c), [`run_lib_test_c`](#value-run-lib-test-c),
 [`run_publish_bosatsu_libs`](#value-run-publish-bosatsu-libs),
-[`run_python_tests_cmd`](#value-run-python-tests-cmd), [`runner_macos_15`](#value-runner-macos-15),
-[`runner_macos_latest`](#value-runner-macos-latest),
+[`run_python_tests_cmd`](#value-run-python-tests-cmd), [`run_testc`](#value-run-testc),
+[`runner_macos_15`](#value-runner-macos-15), [`runner_macos_latest`](#value-runner-macos-latest),
 [`runner_ubuntu_24_04`](#value-runner-ubuntu-24-04),
 [`runner_ubuntu_latest`](#value-runner-ubuntu-latest),
 [`sbt_cache_fetch_step`](#value-sbt-cache-fetch-step),
@@ -681,6 +681,19 @@ references: [`String`](../../../../Predef.html#type-string)
 
 ```bosatsu
 run_python_tests_cmd: String
+```
+
+<a id="value-run-testc"></a>
+
+### `run_testc`
+
+testc compiles the runtime sources straight from the checkout, with the
+compiler and dependencies of the installed runtime.
+
+references: [`String`](../../../../Predef.html#type-string)
+
+```bosatsu
+run_testc: String
 ```
 
 <a id="value-runner-macos-15"></a>

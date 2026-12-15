@@ -1,0 +1,291 @@
+---
+github.base_url=
+---
+
+# `Bosatsu/Prog/Concurrent`
+
+private package
+
+source code:
+- [`test_workspace/Bosatsu/Prog/Concurrent.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Prog/Concurrent.bosatsu)
+
+public dependencies: [`Bosatsu/Prog`](../Prog.html)
+
+## Index
+
+- Types: [`Fiber`](#type-fiber), [`JoinError`](#type-joinerror), [`Outcome`](#type-outcome)
+- Values: [`both`](#value-both), [`both_outcomes`](#value-both-outcomes),
+[`bracket`](#value-bracket), [`cancel`](#value-cancel), [`cede`](#value-cede),
+[`compute`](#value-compute), [`join`](#value-join), [`race`](#value-race),
+[`with_fiber`](#value-with-fiber)
+
+## Types
+
+<a id="type-fiber"></a>
+
+### `Fiber[e, a]`
+
+One execution of a Prog. A handle can outlive the execution it names.
+
+```bosatsu
+type Fiber[e: +*, a: +*]
+```
+
+<a id="type-joinerror"></a>
+
+### `JoinError`
+
+Why `join` or `cancel` refused to wait. CyclicJoin means the wait would
+leave a fiber waiting, directly or through other waits, for itself, so
+it could never end. A refused wait changes nothing, and a refused
+`cancel` sends no request.
+Pure values cannot form a cycle, and without `Var` neither could waits.
+A fiber's handle exists only after that fiber's program was built, so
+it could reach only code started later, never the fiber itself or the
+scopes around it. `Var` breaks that. A parent can store a child's
+handle in a `Var` the child reads, and the child can then wait for
+itself. Two fibers can exchange handles the same way and wait for each
+other. So the runtime checks each wait before parking the caller.
+With the check, no group of fibers can be stuck waiting only on each
+other, because joins are the only way one fiber waits for another. A
+program can still fail to finish for other reasons: a loop that polls a
+`Var` forever, a read from a peer that never writes, or a fiber parked
+until another fiber cancels it, when that fiber never does.
+A wait is cyclic when the target already waits for the caller:
+- the target is the caller, as when a fiber cancels itself,
+- the target is a scope the caller runs inside, since a scope waits for
+  its children before it finishes,
+- or the target waits for the caller through a chain of joins and
+  scopes.
+
+```bosatsu
+type JoinError
+```
+
+#### Constructors
+
+- `CyclicJoin`
+
+<a id="type-outcome"></a>
+
+### `Outcome[e, a]`
+
+How one execution of a Prog ended.
+Cancellation is a third way for a program to end, beside a value and a
+typed error. It is a request to stop at the next safe point. `cancel`
+sends one, `race` and `both` send one to the program they no longer
+need, and every scope sends one to its unfinished children as it exits.
+Since `recover` cannot see cancellation, an acquire, `recover`, release
+sequence written by hand leaks its resource when a request arrives
+between the acquire and the release. Use `bracket` for anything that
+must be released.
+These rules hold on every backend:
+- A canceled program takes no further steps of its own. Cancellation
+  is not an error of type `e`, so no `recover` handler sees it. A
+  handler still runs for an error that a release raises on the way out.
+- The releases registered with `bracket`, and the scopes of `with_fiber`,
+  `both` and `race`, do run, innermost first. Then the program ends as
+  `Canceled`.
+- A request is acted on between steps: before an effect starts, when a
+  waiting program resumes and at `cede`. A pure function is never
+  interrupted, so a long one should be split with `cede`. There is no
+  bound on how long a request takes.
+- Failure takes precedence. A program that fails while it is stopping
+  ends as `Errored`, and a finished program keeps the outcome it has.
+
+```bosatsu
+type Outcome[e: +*, a: +*]
+```
+
+#### Constructors
+
+- `Canceled`
+- `Errored(error: e)`
+- `Succeeded(value: a)`
+
+## Values
+
+<a id="value-both"></a>
+
+### `both`
+
+Run both programs and return both values in argument order. The first
+failure cancels the other program, and both returns after that program
+has stopped and released.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Tuple2`](../Predef.html#type-tuple2)
+
+```bosatsu
+def both[a,
+    b,
+    c
+](left: Bosatsu/Prog::Prog[a, b], right: Bosatsu/Prog::Prog[a, c], combine_errors: (a, a) -> a) -> Bosatsu/Prog::Prog[a, (b, c)]
+```
+
+<a id="value-both-outcomes"></a>
+
+### `both_outcomes`
+
+Run both programs and wait for both, even when one fails. Outcomes are
+in argument order. Each program keeps its own error type, and a failure
+of either one is data in its outcome. both_outcomes itself cannot fail,
+so it needs no way to combine errors.
+If both_outcomes is canceled it stops both programs, waits for them and
+ends as `Canceled`. Nobody receives the pair then, so a failure of
+either program, including a failed release, is not reported. Use `both`
+where such a failure must reach the caller.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Outcome`](#type-outcome), [`Tuple2`](../Predef.html#type-tuple2)
+
+```bosatsu
+def both_outcomes[a,
+    b,
+    c,
+    d
+](left: Bosatsu/Prog::Prog[a, b], right: Bosatsu/Prog::Prog[c, d]) -> forall e: *. Bosatsu/Prog::Prog[e, (Outcome[a, b], Outcome[c, d])]
+```
+
+<a id="value-bracket"></a>
+
+### `bracket`
+
+Run use with an acquired resource and release it exactly once, whether
+use succeeds, fails or is canceled. Once programs can be canceled this
+is the only way to guarantee a release.
+Keep acquire short, since a protected acquire that waits cannot be
+canceled. Keep the resource inside use: a copy that escapes through the
+result or a Var is released by the time anyone reads it.
+```bosatsu
+def with_reader[a](
+  path: Path, use: Handle -> Prog[IOError, a]
+) -> Prog[IOError, a]:
+  bracket(open_file(path, Read), use, close, (first, second) ->
+    MultipleErrors("closing handle", first, second)
+  )
+```
+The sequence below is not a substitute. A request that arrives during
+use ends the program without running the handler or the last close:
+```bosatsu
+h <- open_file(path, Read).await()
+result <- recover(use(h), err -> close(h).await(_ -> raise_error(err))).await()
+_ <- close(h).await()
+```
+What bracket guarantees:
+- acquire and release are protected. A request that arrives during
+  either one waits until it has finished, so a resource is never held
+  without its release registered and a release is never cut short.
+- A request already pending skips acquire, and nothing is owed. One that
+  arrives during acquire skips use and goes straight to release.
+- use is not protected, so it can be canceled at its safe points.
+- Nested brackets release innermost first. A failing release does not
+  skip the ones outside it.
+- If use fails with `first` and release with `second`, the result is
+  combine_errors(first, second). A release failure alone is raised as
+  it is, also when use was canceled.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def bracket[a, b, c](
+    acquire: Bosatsu/Prog::Prog[a, b],
+    use: b -> Bosatsu/Prog::Prog[a, c],
+    release: b -> Bosatsu/Prog::Prog[a, ()],
+    combine_errors: (a, a) -> a
+) -> Bosatsu/Prog::Prog[a, c]
+```
+
+<a id="value-cancel"></a>
+
+### `cancel`
+
+Ask a borrowed fiber to stop, then wait for its actual outcome, which
+is published only after its brackets and scopes have released.
+Completion may have won the race, so the outcome need not be Canceled.
+A cancel that fails with CyclicJoin, such as one aimed at the caller's
+own fiber, sends no request.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Fiber`](#type-fiber), [`JoinError`](#type-joinerror), [`Outcome`](#type-outcome)
+
+```bosatsu
+def cancel[a, b](fiber: Fiber[a, b]) -> Bosatsu/Prog::Prog[JoinError, Outcome[a, b]]
+```
+
+<a id="value-cede"></a>
+
+### `cede`
+
+Go to the back of the ready queue so other fibers and IO can run. A
+pending cancellation request is acted on here.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+cede: forall e: *. Bosatsu/Prog::Prog[e, ()]
+```
+
+<a id="value-compute"></a>
+
+### `compute`
+
+Defer a pure function until the program runs. The calling fiber waits
+for the value. Where the backend has compute workers the thunk runs on
+one of them. A running thunk is never interrupted. A caller canceled
+meanwhile waits for the thunk to return, discards the value and then
+stops. A thunk still waiting for a worker when the request arrives
+never runs.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def compute[a](thunk: () -> a) -> forall e: *. Bosatsu/Prog::Prog[e, a]
+```
+
+<a id="value-join"></a>
+
+### `join`
+
+Wait for a borrowed fiber and return its immutable outcome. A wait that
+would close a cycle fails with CyclicJoin and changes nothing.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Fiber`](#type-fiber), [`JoinError`](#type-joinerror), [`Outcome`](#type-outcome)
+
+```bosatsu
+def join[a, b](fiber: Fiber[a, b]) -> Bosatsu/Prog::Prog[JoinError, Outcome[a, b]]
+```
+
+<a id="value-race"></a>
+
+### `race`
+
+Return the first published outcome, including an error, and cancel the
+loser. race returns after the loser has stopped and released, and an
+error from the loser, such as a failed release, overrides a winning
+success.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
+
+```bosatsu
+def race[a,
+    b
+](left: Bosatsu/Prog::Prog[a, b], right: Bosatsu/Prog::Prog[a, b], combine_errors: (a, a) -> a) -> Bosatsu/Prog::Prog[a, b]
+```
+
+<a id="value-with-fiber"></a>
+
+### `with_fiber`
+
+Run child beside use, which borrows its fiber. On every exit the scope
+requests cancellation of unfinished work and joins the child, so the
+child and its brackets are finished before with_fiber returns. A failed
+child fails the scope even if use never joined it. A handle that
+escapes use stays valid and names the finished execution.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Fiber`](#type-fiber)
+
+```bosatsu
+def with_fiber[a, b, c](
+    child: Bosatsu/Prog::Prog[a, b],
+    use: Fiber[a, b] -> Bosatsu/Prog::Prog[a, c],
+    combine_errors: (a, a) -> a
+) -> Bosatsu/Prog::Prog[a, c]
+```
