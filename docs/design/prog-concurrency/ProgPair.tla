@@ -148,14 +148,15 @@ Signal(i) ==
 
 Finish ==
   /\ parent = "finish"
-  /\ LET normalPair == mode = "outcomes" /\ ~Canceled
-         primary == IF Canceled THEN 1 ELSE selected
-     IN /\ result' = IF normalPair THEN "outcomes"
-                     ELSE IF Failed # {} THEN "error"
+  /\ LET primary == IF Canceled THEN 1 ELSE selected
+         \* both_outcomes has no error of its own. A child failure is data
+         \* in the pair, and a canceled scope has no pair to deliver.
+         reported == IF mode = "outcomes" THEN {} ELSE Failed
+     IN /\ result' = IF mode = "outcomes" /\ ~Canceled THEN "outcomes"
+                     ELSE IF reported # {} THEN "error"
                      ELSE IF Canceled THEN "canceled"
                      ELSE IF mode = "race" THEN "winner" ELSE "values"
-        /\ errors' = IF normalPair THEN <<>>
-                     ELSE SelectSeq(<<primary, 3 - primary>>, LAMBDA i: i \in Failed)
+        /\ errors' = SelectSeq(<<primary, 3 - primary>>, LAMBDA i: i \in reported)
   /\ parent' = "outerRelease"
   /\ UNCHANGED <<mode, blocked, child, cut, parked, signals, notices, first, selected, events>>
 
@@ -211,7 +212,7 @@ ReleaseSafety ==
       /\ i \in Done => f.stamp \in 1..2
 CorrectResult ==
   HandedOff /\ ~Aborted =>
-    /\ (result = "canceled" <=> Canceled /\ Failed = {})
+    /\ (result = "canceled" <=> Canceled /\ (Failed = {} \/ mode = "outcomes"))
     /\ (~Canceled /\ Failed = {} /\ mode = "both" => result = "values")
     /\ (~Canceled /\ Failed = {} /\ mode = "race" => result = "winner")
     /\ (~Canceled => selected = first /\ selected \in Kids)
@@ -219,7 +220,7 @@ CorrectResult ==
                                /\ child[selected].out = "ok")
     /\ (result = "values" => mode = "both" /\ \A i \in Kids : child[i].out = "ok")
     /\ (result = "outcomes" <=> mode = "outcomes" /\ ~Canceled)
-    /\ IF result = "outcomes" THEN errors = <<>>
+    /\ IF mode = "outcomes" THEN errors = <<>> /\ result # "error"
        ELSE /\ {errors[k] : k \in 1..Len(errors)} = Failed
             /\ Len(errors) = Cardinality(Failed)
             /\ (Len(errors) = 2 => errors[1] = IF Canceled THEN 1 ELSE first)

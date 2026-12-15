@@ -4102,7 +4102,7 @@ tests = TestSuite("lazy eval", [
     assertEquals(calls, 2)
   }
 
-  test("prog constructors right-associate flat_map and recover") {
+  test("prog constructors keep flat_map and recover as written") {
     val pureFn = FnValue { case NonEmptyList(a, _) =>
       PredefImpl.prog_pure(a)
     }
@@ -4110,40 +4110,41 @@ tests = TestSuite("lazy eval", [
       PredefImpl.prog_raise_error(a)
     }
 
-    val startFlat = PredefImpl.prog_pure(VInt(1))
-    val assocFlat =
-      PredefImpl
-        .prog_flat_map(PredefImpl.prog_flat_map(startFlat, pureFn), pureFn)
-        .asSum
-    assertEquals(assocFlat.variant, 2)
-    assertEquals(assocFlat.value.get(0), startFlat)
+    // Every runner pushes one frame per bind, so each must see the same
+    // tree to spend its turn budget at the same points.
+    val innerFlat = PredefImpl.prog_flat_map(PredefImpl.prog_pure(VInt(1)), pureFn)
+    val outerFlat = PredefImpl.prog_flat_map(innerFlat, pureFn).asSum
+    assertEquals(outerFlat.variant, 2)
+    assertEquals(outerFlat.value.get(0), innerFlat)
+    assertEquals(outerFlat.value.get(1), pureFn)
 
-    val flatComposed = assocFlat.value.get(1)
-    val flatArg = VInt(9)
-    val flatApplied = flatComposed.asFn(NonEmptyList(flatArg, Nil)).asSum
-    assertEquals(flatApplied.variant, 2)
-    assertEquals(flatApplied.value.get(1), pureFn)
-    val flatLeft = flatApplied.value.get(0).asSum
-    assertEquals(flatLeft.variant, 0)
-    assertEquals(flatLeft.value.get(0), flatArg)
+    val innerRecover =
+      PredefImpl.prog_recover(PredefImpl.prog_raise_error(Str("boom")), raiseFn)
+    val outerRecover = PredefImpl.prog_recover(innerRecover, raiseFn).asSum
+    assertEquals(outerRecover.variant, 3)
+    assertEquals(outerRecover.value.get(0), innerRecover)
+    assertEquals(outerRecover.value.get(1), raiseFn)
+  }
 
-    val startRecover = PredefImpl.prog_raise_error(Str("boom"))
-    val assocRecover =
-      PredefImpl
-        .prog_recover(PredefImpl.prog_recover(startRecover, raiseFn), raiseFn)
-        .asSum
-    assertEquals(assocRecover.variant, 3)
-    assertEquals(assocRecover.value.get(0), startRecover)
+  test("binds nested on the left run without growing the JVM stack") {
+    val depth = 100000
+    val inc = FnValue {
+      case NonEmptyList(VInt(n), _) => PredefImpl.prog_pure(VInt(n.intValue + 1))
+      case other                    => fail(s"expected an integer: $other")
+    }
+    val maps = (0 until depth).foldLeft(PredefImpl.prog_pure(VInt(0))) {
+      (acc, _) => PredefImpl.prog_flat_map(acc, inc)
+    }
+    assertEquals(PredefImpl.runProg(maps).result, Right(VInt(depth)))
 
-    val recoverComposed = assocRecover.value.get(1)
-    val recoverArg = Str("e")
-    val recoverApplied =
-      recoverComposed.asFn(NonEmptyList(recoverArg, Nil)).asSum
-    assertEquals(recoverApplied.variant, 3)
-    assertEquals(recoverApplied.value.get(1), raiseFn)
-    val recoverLeft = recoverApplied.value.get(0).asSum
-    assertEquals(recoverLeft.variant, 1)
-    assertEquals(recoverLeft.value.get(0), recoverArg)
+    val reraise = FnValue { case NonEmptyList(a, _) =>
+      PredefImpl.prog_raise_error(a)
+    }
+    val fails =
+      (0 until depth).foldLeft(PredefImpl.prog_raise_error(Str("boom"))) {
+        (acc, _) => PredefImpl.prog_recover(acc, reraise)
+      }
+    assertEquals(PredefImpl.runProg(fails).result, Left(Str("boom")))
   }
 
   test("prog observe evaluates to unit and composes with flat_map") {
@@ -4226,6 +4227,26 @@ tests = ProgTest(_ -> (
 """
 
     runBosatsuTest(List(progPack, progVarPack), "ProgVarEval", 7)
+  }
+
+  // The same scenarios run on the Python and C runners. Each one fixes
+  // its interleaving with gates, so every backend must agree on the result.
+  test("the Prog concurrency scenarios pass on the evaluator") {
+    runBosatsuTest(
+      List(
+        Predef.loadFileInCompile("test_workspace/Prog.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/Prog/Concurrent.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Time.bosatsu"),
+        Predef.loadFileInCompile(
+          "test_workspace/Bosatsu/Prog/ConcurrentTest.bosatsu"
+        )
+      ),
+      "Bosatsu/Prog/ConcurrentTest",
+      51
+    )
   }
 
   // IO/Path uses Bytes operations on native paths. Exercise the actual

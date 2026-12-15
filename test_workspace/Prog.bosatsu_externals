@@ -12,6 +12,15 @@
     swap: ProgExt.swap,
     apply_fix: ProgExt.apply_fix
   },
+  Bosatsu/Prog/Concurrent: {
+    compute: ProgExt.compute,
+    cede: ProgExt.cede,
+    start: ProgExt.start_fiber,
+    join_either: ProgExt.join_either,
+    wait_fiber: ProgExt.wait_fiber,
+    request_cancel: ProgExt.request_cancel,
+    scoped: ProgExt.scoped
+  },
   Bosatsu/IO/Path: {
     path_sep: ProgExt.path_sep
   },

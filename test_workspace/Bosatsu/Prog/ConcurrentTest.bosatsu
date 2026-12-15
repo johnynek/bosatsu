@@ -1,0 +1,865 @@
+package Bosatsu/Prog/ConcurrentTest
+
+from Bosatsu/Prog import (
+  Prog, ProgTest, Var, pure, raise_error, recover, await, map, map_err,
+  recursive, new_var, get, set, modify,
+)
+from Bosatsu/Prog/Concurrent import (
+  Outcome, Canceled, Errored, Succeeded, compute, cede, both_outcomes, both,
+  race, Fiber, join, cancel, with_fiber, bracket,
+)
+from Bosatsu/IO/Time import sleep, duration_from_nanos, duration_to_nanos, now_mono
+
+# These scenarios never use elapsed time to establish an order. The one
+# clock reading, in sleep_loses, only shows that a sleep was withdrawn. A gate is
+# a Var that one fiber opens and another polls with cede, so the fibers
+# reach each interleaving on any scheduler. Where a comment says FIFO, the
+# expected events also rely on the ready queue being first in, first out.
+#
+# Errors are Ints and combine(x, y) is 10 * x + y, so both the order and
+# the number of errors a scope reports are visible in its result.
+
+def combine(x: Int, y: Int) -> Int: add(mul(x, 10), y)
+
+# A child that only fails has no value type of its own. Naming one keeps
+# every type in these scenarios determined.
+def fails(err: Int) -> Prog[Int, String]: raise_error(err)
+
+def note[e](log: Var[List[String]], event: String) -> Prog[e, Unit]:
+  modify(log, events -> [event, *events])
+
+def open[e](gate: Var[Bool]) -> Prog[e, Unit]:
+  set(gate, True)
+
+# Wait until another fiber opens the gate.
+def pass[e](gate: Var[Bool]) -> Prog[e, Unit]:
+  recursive(loop -> _ -> (
+    is_open <- get(gate).await()
+    if is_open: pure(())
+    else: cede.await(_ -> loop(()))
+  ))(())
+
+# Run until canceled. A request is delivered at each cede.
+def forever[e, a](start: Unit) -> Prog[e, a]:
+  recursive(loop -> u -> cede.await(_ -> loop(u)))(start)
+
+def cedes[e](count: Int) -> Prog[e, Unit]:
+  recursive(loop -> n ->
+    if cmp_Int(n, 0) matches GT: cede.await(_ -> loop(n.sub(1)))
+    else: pure(())
+  )(count)
+
+def wait_some[e, a](slot: Var[Option[a]]) -> Prog[e, a]:
+  recursive(loop -> _ -> (
+    current <- get(slot).await()
+    match current:
+      case Some(a): pure(a)
+      case None: cede.await(_ -> loop(()))
+  ))(())
+
+def show(out: Outcome[Int, String]) -> String:
+  match out:
+    case Canceled: "canceled"
+    case Errored(err): "err:${int_to_String(err)}"
+    case Succeeded(value): "ok:${value}"
+
+def join_events(events: List[String]) -> String:
+  match events:
+    case []: ""
+    case [head, *tail]: tail.foldl_List(head, (acc, event) -> "${acc},${event}")
+
+# Hold a resource until canceled, logging its acquisition and release.
+# Opening started tells the test that the resource is held.
+def held[a](
+  log: Var[List[String]], name: String, started: Var[Bool],
+  release: Prog[Int, Unit]
+) -> Prog[Int, a]:
+  bracket(
+    (
+      _ <- note(log, "${name}+").await()
+      open(started)
+    ),
+    _ -> forever(()),
+    _ -> (
+      _ <- note(log, "${name}-").await()
+      release
+    ),
+    combine)
+
+def observe_fiber[a](waited: Prog[a, Outcome[Int, String]]) -> Prog[Int, String]:
+  waited.map(show).map_err(_ -> 99)
+
+def run_case(
+  name: String,
+  body: Var[List[String]] -> Prog[Int, String],
+  expect: String,
+  expect_events: String
+) -> forall e. Prog[e, Test]:
+  (
+    log <- new_var([]).await()
+    out <- recover(body(log).map(Succeeded), err -> pure(Errored(err))).await()
+    events <- get(log).await()
+    got = show(out)
+    got_events = join_events(events.reverse())
+    ok = eq_String(got, expect).and(eq_String(got_events, expect_events))
+    pure(Assertion(ok, "${name}: got ${got} [${got_events}]"))
+  )
+
+both_ok = run_case("both returns values in argument order",
+  _ -> both(pure("l"), pure("r"), combine).map(((l, r)) -> "${l}${r}"),
+  "ok:lr", "")
+
+both_left_fails = run_case("both stops the right when the left fails",
+  log -> (
+    started <- new_var(False).await()
+    pair <- both(
+      pass(started).await(_ -> fails(1)),
+      held(log, "r", started, pure(())),
+      combine).await()
+    (_, r) = pair
+    pure(r)
+  ),
+  "err:1", "r+,r-")
+
+# Joining the left first would hang: it never finishes on its own.
+both_right_fails = run_case("both stops a parked left when the right fails",
+  log -> (
+    started <- new_var(False).await()
+    pair <- both(
+      held(log, "l", started, pure(())),
+      pass(started).await(_ -> fails(2)),
+      combine).await()
+    (l, _) = pair
+    pure(l)
+  ),
+  "err:2", "l+,l-")
+
+both_errors_left_first = run_case("both combines failures in publication order, left first",
+  log -> (
+    started <- new_var(False).await()
+    both(
+      pass(started).await(_ -> fails(1)),
+      held(log, "r", started, raise_error(2)),
+      combine).map(((_, r)) -> r)
+  ),
+  "err:12", "r+,r-")
+
+both_errors_right_first = run_case("both combines failures in publication order, right first",
+  log -> (
+    started <- new_var(False).await()
+    both(
+      held(log, "l", started, raise_error(1)),
+      pass(started).await(_ -> fails(2)),
+      combine).map(((l, _)) -> l)
+  ),
+  "err:21", "l+,l-")
+
+# The left stays parked until a third fiber releases it, after the right
+# has already failed. both_outcomes must not signal the left.
+both_outcomes_waits = run_case("both_outcomes waits for both and returns failures as data",
+  log -> (
+    failed <- new_var(False).await()
+    release <- new_var(False).await()
+    left = (
+      _ <- pass(release).await()
+      _ <- note(log, "left done").await()
+      pure("l")
+    )
+    right = (
+      _ <- note(log, "right failed").await()
+      _ <- open(failed).await()
+      raise_error(2)
+    )
+    opener = (
+      _ <- pass(failed).await()
+      _ <- cedes(3).await()
+      _ <- note(log, "release").await()
+      open(release)
+    )
+    both(both_outcomes(left, right), opener, combine).map(((outs, _)) -> (
+      (l, r) = outs
+      "${show(l)}|${show(r)}"
+    ))
+  ),
+  "ok:ok:l|err:2", "right failed,release,left done")
+
+# The left fails with a String and the right with an Int. Neither is
+# forced into the other's error type, and the pair itself cannot fail.
+both_outcomes_types = run_case("both_outcomes keeps each program's own error type",
+  _ -> (
+    left: Prog[String, Int] = raise_error("boom")
+    right: Prog[Int, String] = raise_error(2)
+    both_outcomes(left, right).map(((l, r)) -> (
+      text = match l:
+        case Errored(message): message
+        case Canceled | Succeeded(_): "?"
+      "${text}|${show(r)}"
+    ))
+  ),
+  "ok:boom|err:2", "")
+
+# The race cancels both_outcomes once both resources are held. The left
+# release fails, but a canceled both_outcomes has nobody to give the pair
+# to and no error type of its own, so the race still returns its winner.
+both_outcomes_canceled = run_case("a canceled both_outcomes stops both and reports no child failure",
+  log -> (
+    left_held <- new_var(False).await()
+    right_held <- new_var(False).await()
+    left: Prog[Int, String] = held(log, "l", left_held, raise_error(7))
+    right: Prog[Int, String] = held(log, "r", right_held, pure(()))
+    race(
+      both_outcomes(left, right).map(_ -> "pair"),
+      pass(left_held).await(_ -> pass(right_held)).map(_ -> "w"),
+      combine)
+  ),
+  "ok:w", "l+,r+,l-,r-")
+
+race_winner = run_case("race returns the winner after the loser cleans up",
+  log -> (
+    started <- new_var(False).await()
+    winner <- race(
+      pass(started).map(_ -> "w"),
+      held(log, "loser", started, pure(())),
+      combine).await()
+    _ <- note(log, "after").await()
+    pure(winner)
+  ),
+  "ok:w", "loser+,loser-,after")
+
+race_loser_error = run_case("race reports a loser's cleanup failure over the win",
+  log -> (
+    started <- new_var(False).await()
+    race(
+      held(log, "loser", started, raise_error(7)),
+      pass(started).map(_ -> "w"),
+      combine)
+  ),
+  "err:7", "loser+,loser-")
+
+race_errors = run_case("race combines two failures in publication order",
+  log -> (
+    started <- new_var(False).await()
+    race(
+      held(log, "l", started, raise_error(1)),
+      pass(started).await(_ -> raise_error(2)),
+      combine)
+  ),
+  "err:21", "l+,l-")
+
+# FIFO: the right publishes, then the left finishes too before the parent
+# runs. The earlier publication wins even though both are complete.
+race_first_published = run_case("race selects the first publication when both finish",
+  log -> (
+    gate <- new_var(False).await()
+    race(
+      (
+        _ <- pass(gate).await()
+        _ <- note(log, "left done").await()
+        pure("l")
+      ),
+      open(gate).map(_ -> "r"),
+      combine)
+  ),
+  "ok:r", "left done")
+
+fiber_join = run_case("join observes an outcome without consuming it",
+  _ -> with_fiber(pure("c"), fiber -> (
+    first <- observe_fiber(join(fiber)).await()
+    second <- observe_fiber(join(fiber)).await()
+    pure("${first}|${second}")
+  ), combine),
+  "ok:ok:c|ok:c", "")
+
+# The body waits until the child has run, so the child fails on its own
+# and not because the scope stopped it.
+fiber_child_fails = run_case("a failed child fails its scope without a join",
+  _ -> (
+    ran <- new_var(False).await()
+    with_fiber(open(ran).await(_ -> fails(5)), _ -> pass(ran).map(_ -> "body"), combine)
+  ),
+  "err:5", "")
+
+fiber_both_fail = run_case("with_fiber combines the body error before the child error",
+  _ -> (
+    ran <- new_var(False).await()
+    with_fiber(
+      open(ran).await(_ -> fails(2)),
+      _ -> pass(ran).await(_ -> raise_error(1)),
+      combine)
+  ),
+  "err:12", "")
+
+# Where a request is acted on, a failure already in flight wins. A child
+# whose whole program is a failure is in that state before its first
+# turn, so the scope that stops it still sees the failure.
+fiber_failure_before_start = run_case("a child that is only a failure fails even if stopped before its first turn",
+  _ -> with_fiber(fails(5), _ -> pure("body"), combine),
+  "err:5", "")
+
+fiber_cancel = run_case("cancel waits for the child's cleanup",
+  log -> (
+    started <- new_var(False).await()
+    with_fiber(held(log, "c", started, pure(())), fiber -> (
+      _ <- pass(started).await()
+      out <- observe_fiber(cancel(fiber)).await()
+      _ <- note(log, "after cancel").await()
+      pure(out)
+    ), combine)
+  ),
+  "ok:canceled", "c+,c-,after cancel")
+
+fiber_cancel_finished = run_case("cancel after completion reports the completed outcome",
+  _ -> with_fiber(pure("c"), fiber -> (
+    first <- observe_fiber(join(fiber)).await()
+    second <- observe_fiber(cancel(fiber)).await()
+    pure("${first}|${second}")
+  ), combine),
+  "ok:ok:c|ok:c", "")
+
+# FIFO: the parent keeps its turn after the scope activates the child.
+fiber_cancel_before_start = run_case("a child canceled before its first turn runs no code",
+  log -> with_fiber(note(log, "ran").map(_ -> "c"), fiber ->
+    observe_fiber(cancel(fiber)), combine),
+  "ok:canceled", "")
+
+# A rejected cancel must not signal: the child passes a cede afterwards.
+fiber_self_cancel = run_case("canceling your own fiber is CyclicJoin and has no effect",
+  log -> (
+    slot <- new_var(None).await()
+    child = (
+      me <- wait_some(slot).await()
+      result <- recover(cancel(me).map(_ -> "accepted"), _ -> pure("cyclic")).await()
+      _ <- note(log, result).await()
+      _ <- cede.await()
+      _ <- note(log, "still running").await()
+      pure("c")
+    )
+    with_fiber(child, fiber -> (
+      _ <- set(slot, Some(fiber)).await()
+      observe_fiber(join(fiber))
+    ), combine)
+  ),
+  "ok:ok:c", "cyclic,still running")
+
+# a parks in join(b), then b tries to join a. Only the second wait closes
+# a cycle. a stays joinable by its owner and sees b's outcome.
+fiber_join_cycle = run_case("the wait that would close a cycle is rejected",
+  log -> (
+    slot <- new_var(None).await()
+    a_waiting <- new_var(False).await()
+    a = (
+      b_fiber <- wait_some(slot).await()
+      _ <- open(a_waiting).await()
+      out <- observe_fiber(join(b_fiber)).await()
+      _ <- note(log, "a joined ${out}").await()
+      pure("a")
+    )
+    with_fiber(a, a_fiber -> (
+      b = (
+        _ <- pass(a_waiting).await()
+        result <- recover(join(a_fiber).map(_ -> "accepted"), _ -> pure("cyclic")).await()
+        _ <- note(log, "b ${result}").await()
+        pure("b")
+      )
+      with_fiber(b, b_fiber -> (
+        _ <- set(slot, Some(b_fiber)).await()
+        b_out <- observe_fiber(join(b_fiber)).await()
+        a_out <- observe_fiber(join(a_fiber)).await()
+        pure("${a_out}|${b_out}")
+      ), combine)
+    ), combine)
+  ),
+  "ok:ok:a|ok:b", "b cyclic,a joined ok:b")
+
+fiber_escaped = run_case("an escaped handle names a finished execution",
+  _ -> (
+    slot <- new_var(None).await()
+    inside <- with_fiber(pure("c"), fiber -> (
+      _ <- set(slot, Some(fiber)).await()
+      observe_fiber(join(fiber))
+    ), combine).await()
+    fiber <- wait_some(slot).await()
+    after <- observe_fiber(join(fiber)).await()
+    pure("${inside}|${after}")
+  ),
+  "ok:ok:c|ok:c", "")
+
+fiber_two_joiners = run_case("simultaneous joins see the same outcome",
+  _ -> (
+    gate <- new_var(False).await()
+    with_fiber(pass(gate).map(_ -> "t"), target ->
+      both(
+        observe_fiber(join(target)),
+        open(gate).await(_ -> observe_fiber(join(target))),
+        combine).map(((l, r)) -> "${l}|${r}"),
+      combine)
+  ),
+  "ok:ok:t|ok:t", "")
+
+# Both joiners park before the target finishes, and they resume in the
+# order they parked. The race makes that order the result. FIFO.
+fiber_joiners_wake_in_order = run_case("joiners of one fiber resume in the order they parked",
+  log -> with_fiber(cedes(2).map(_ -> "t"), target ->
+    race(
+      join(target).map_err(_ -> 9).await(_ -> note(log, "first")).map(_ -> "l"),
+      join(target).map_err(_ -> 9).await(_ -> note(log, "second")).map(_ -> "r"),
+      combine),
+    combine),
+  "ok:l", "first,second")
+
+# The request arrives while the release of a finished body runs. The
+# scope has not handed its result on yet, so it ends as canceled.
+handoff_request = run_case("a request during the release cancels a successful bracket",
+  log -> (
+    in_release <- new_var(False).await()
+    child = bracket(
+      note(log, "acquire"),
+      _ -> note(log, "body").map(_ -> "v"),
+      _ -> (
+        _ <- open(in_release).await()
+        _ <- cedes(4).await()
+        note(log, "released")
+      ),
+      combine)
+    with_fiber(child, fiber -> (
+      _ <- pass(in_release).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "acquire,body,released")
+
+# The pair has finished its wait, because the right failed, and is
+# settling when it is canceled. It still reports both failures in
+# argument order.
+handoff_order = run_case("a pair canceled while settling reports failures in argument order",
+  log -> (
+    left_started <- new_var(False).await()
+    in_release <- new_var(False).await()
+    pair = both(
+      held(log, "l", left_started, open(in_release).await(_ -> cedes(4)).await(_ -> raise_error(1))),
+      pass(left_started).await(_ -> fails(2)),
+      combine).map(((l, _)) -> l)
+    recover(
+      with_fiber(pair, fiber -> (
+        _ <- pass(in_release).await()
+        out <- observe_fiber(cancel(fiber)).await()
+        note(log, out).map(_ -> out)
+      ), combine),
+      err -> note(log, "scope ${int_to_String(err)}").await(_ -> raise_error(err)))
+  ),
+  "err:12", "l+,l-,err:12,scope 12")
+
+# The fiber is already canceling when its release runs a nested bracket.
+# The release is protected, so the nested scope runs to its end.
+canceling_release_scope = run_case("a bracket inside the release of a canceled scope still completes",
+  log -> (
+    started <- new_var(False).await()
+    child: Prog[Int, String] = bracket(
+      open(started),
+      _ -> forever(()),
+      _ -> (
+        _ <- bracket(
+          note(log, "inner acquire"),
+          _ -> cede.await(_ -> note(log, "inner body")),
+          _ -> cede.await(_ -> note(log, "inner release")),
+          combine).await()
+        _ <- cede.await()
+        note(log, "outer released")
+      ),
+      combine)
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "inner acquire,inner body,inner release,outer released")
+
+# A child joins the fiber that owns it. The owner is running and is not
+# waiting for the child, so only ownership closes the cycle.
+owner_edge = run_case("a child that joins its running owner is rejected",
+  log -> (
+    slot <- new_var(None).await()
+    tried <- new_var(False).await()
+    a = (
+      me <- wait_some(slot).await()
+      with_fiber(
+        (
+          result <- recover(join(me).map(_ -> "accepted"), _ -> pure("cyclic")).await()
+          _ <- note(log, "b ${result}").await()
+          _ <- open(tried).await()
+          pure("b")
+        ),
+        _ -> pass(tried).map(_ -> "a"), combine)
+    )
+    with_fiber(a, a_fiber -> (
+      _ <- set(slot, Some(a_fiber)).await()
+      observe_fiber(join(a_fiber))
+    ), combine)
+  ),
+  "ok:ok:a", "b cyclic")
+
+# The same through two levels of ownership, with cancel. The rejected
+# cancel sends no request: the ancestor keeps running.
+owner_edge_cancel = run_case("a grandchild that cancels its running ancestor is rejected",
+  log -> (
+    slot <- new_var(None).await()
+    tried <- new_var(False).await()
+    a = (
+      me <- wait_some(slot).await()
+      inner = with_fiber(
+        (
+          result <- recover(cancel(me).map(_ -> "accepted"), _ -> pure("cyclic")).await()
+          _ <- note(log, "c ${result}").await()
+          _ <- open(tried).await()
+          pure("c")
+        ),
+        _ -> pass(tried).map(_ -> "b"), combine)
+      with_fiber(inner, _ -> pass(tried).map(_ -> "a"), combine).await(out -> (
+        _ <- cede.await()
+        _ <- note(log, "a still running").await()
+        pure(out)
+      ))
+    )
+    with_fiber(a, a_fiber -> (
+      _ <- set(slot, Some(a_fiber)).await()
+      observe_fiber(join(a_fiber))
+    ), combine)
+  ),
+  "ok:ok:a", "c cyclic,a still running")
+
+# The right child publishes first: the left release cedes before failing.
+# A canceled parent still reports the failures in argument order.
+parent_canceled = run_case("a canceled pair reports child failures in argument order",
+  log -> (
+    left_started <- new_var(False).await()
+    right_started <- new_var(False).await()
+    pair = both(
+      held(log, "l", left_started, cedes(3).await(_ -> raise_error(1))),
+      held(log, "r", right_started, raise_error(2)),
+      combine).map(((l, _)) -> l)
+    recover(
+      with_fiber(pair, fiber -> (
+        _ <- pass(left_started).await()
+        _ <- pass(right_started).await()
+        out <- observe_fiber(cancel(fiber)).await()
+        note(log, out).map(_ -> out)
+      ), combine),
+      err -> note(log, "scope ${int_to_String(err)}").await(_ -> raise_error(err)))
+  ),
+  "err:12", "l+,r+,l-,r-,err:12,scope 12")
+
+mask_acquire = run_case("a request during acquire skips the body and still releases",
+  log -> (
+    started <- new_var(False).await()
+    child = bracket(
+      (
+        _ <- note(log, "acquire").await()
+        _ <- open(started).await()
+        _ <- cedes(3).await()
+        note(log, "acquired")
+      ),
+      _ -> note(log, "body").map(_ -> "c"),
+      _ -> note(log, "release"),
+      combine)
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "acquire,acquired,release")
+
+# The request waits out the protected acquire. When the acquire fails,
+# the failure is in flight where the request becomes deliverable, so the
+# failure wins and its handler runs masked.
+acquire_fails_while_canceling = run_case("a failed acquire keeps its failure when a request is pending",
+  log -> (
+    started <- new_var(False).await()
+    acquire: Prog[Int, Unit] = (
+      _ <- open(started).await()
+      _ <- cedes(3).await()
+      raise_error(7)
+    )
+    child = recover(
+      bracket(acquire,
+        _ -> note(log, "body").map(_ -> "c"),
+        _ -> note(log, "release"),
+        combine),
+      err -> (
+        _ <- note(log, "handler ${int_to_String(err)}").await()
+        _ <- cedes(2).await()
+        _ <- note(log, "handler done").await()
+        raise_error(err)
+      ))
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "err:7", "handler 7,handler done")
+
+# The release failure is raised at the bracket and crosses the handler,
+# which runs masked. Cancellation then resumes past the continuation.
+recover_while_canceling = run_case("a handler reached while canceling runs masked",
+  log -> (
+    started <- new_var(False).await()
+    child = recover(held(log, "c", started, raise_error(3)), err -> (
+      _ <- note(log, "handler ${int_to_String(err)}").await()
+      _ <- cedes(2).await()
+      _ <- note(log, "handler done").await()
+      pure("recovered")
+    )).await(value -> note(log, "continued").map(_ -> value))
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "c+,c-,handler 3,handler done")
+
+# A close failure keeps its type: it passes through map_err while the
+# fiber is being canceled.
+map_err_while_canceling = run_case("a release failure passes through map_err during cancellation",
+  log -> (
+    started <- new_var(False).await()
+    inner: Prog[String, String] = bracket(
+      open(started),
+      _ -> forever(()),
+      _ -> raise_error("close"),
+      (first, second) -> "${first}+${second}")
+    child = inner.map_err(text -> (
+      if text matches "close": 42
+      else: 0
+    ))
+    recover(
+      with_fiber(child, fiber -> (
+        _ <- pass(started).await()
+        out <- observe_fiber(cancel(fiber)).await()
+        note(log, out).map(_ -> out)
+      ), combine),
+      err -> raise_error(err))
+  ),
+  "err:42", "err:42")
+
+def bracket_case(
+  name: String,
+  acquire: Prog[Int, Unit], body: Prog[Int, String], release: Prog[Int, Unit],
+  expect: String, expect_events: String
+) -> forall e. Prog[e, Test]:
+  run_case(name,
+    log -> bracket(
+      note(log, "acquire").await(_ -> acquire),
+      _ -> note(log, "use").await(_ -> body),
+      _ -> note(log, "release").await(_ -> release),
+      combine),
+    expect, expect_events)
+
+ok_unit: Prog[Int, Unit] = pure(())
+
+bracket_ok = bracket_case("bracket returns the body value",
+  ok_unit, pure("v"), ok_unit, "ok:v", "acquire,use,release")
+bracket_release_fails = bracket_case("bracket raises a release failure after success",
+  ok_unit, pure("v"), raise_error(2), "err:2", "acquire,use,release")
+bracket_body_fails = bracket_case("bracket releases after a body failure",
+  ok_unit, raise_error(1), ok_unit, "err:1", "acquire,use,release")
+bracket_both_fail = bracket_case("bracket combines the body error before the release error",
+  ok_unit, raise_error(1), raise_error(2), "err:12", "acquire,use,release")
+bracket_acquire_fails = bracket_case("a failed acquire owes no release",
+  raise_error(3), pure("v"), ok_unit, "err:3", "acquire")
+
+# Children settle before the resource they borrow is released.
+nested_scopes = run_case("a pair settles inside the enclosing bracket",
+  log -> (
+    started <- new_var(False).await()
+    bracket(
+      note(log, "outer+"),
+      _ -> both(
+        pass(started).await(_ -> fails(1)),
+        held(log, "inner", started, pure(())),
+        combine).map(((_, r)) -> r),
+      _ -> note(log, "outer-"),
+      combine)
+  ),
+  "err:1", "outer+,inner+,inner-,outer-")
+
+compute_value = run_case("compute defers a pure function and returns its value",
+  _ -> both(
+    compute(_ -> int_to_String(add(20, 22))),
+    compute(_ -> "b"),
+    combine).map(((l, r)) -> "${l}${r}"),
+  "ok:42b", "")
+
+def busy_sum(count: Int) -> Int:
+  range(count).foldl_List(0, add)
+
+# One compute per item, all owned at once. With more jobs than workers
+# the rest wait their turn without blocking the other fibers.
+def compute_all(items: List[Int], work: Int -> Int) -> Prog[Int, Int]:
+  items.foldl_List(pure(0), (rest, item) ->
+    both(rest, compute(_ -> work(item)), combine).map(((total, value)) ->
+      total.add(value)))
+
+compute_many = run_case("more compute jobs than workers all complete",
+  _ -> compute_all(range(40), item -> item.mul(item)).map(int_to_String),
+  "ok:20540", "")
+
+# The jobs are waiting or running when the pair is canceled. The scope
+# still waits for every one of them before the race returns.
+compute_canceled = run_case("race cancels waiting and running compute jobs",
+  _ -> (
+    slow = both(
+      compute_all(range(12), _ -> busy_sum(100000)),
+      forever(()),
+      combine).map(_ -> "slow")
+    race(slow, cedes(3).map(_ -> "fast"), combine)
+  ),
+  "ok:fast", "")
+
+# FIFO: cede puts the caller behind every fiber that is already ready.
+cede_order = run_case("cede lets the other fiber run",
+  log -> (
+    def chatter(name: String) -> Prog[Int, String]:
+      (
+        _ <- note(log, name).await()
+        _ <- cede.await()
+        _ <- note(log, name).await()
+        _ <- cede.await()
+        _ <- note(log, name).await()
+        pure(name)
+      )
+    both(chatter("a"), chatter("b"), combine).map(((l, r)) -> "${l}${r}")
+  ),
+  "ok:ab", "a,b,a,b,a,b")
+
+def many_pairs(count: Int) -> Prog[Int, Int]:
+  recursive(loop -> state -> (
+    (left, total) = state
+    if cmp_Int(left, 0) matches GT:
+      both(pure(left), cede.map(_ -> 1), combine).await(((l, r)) ->
+        loop((left.sub(1), total.add(l).add(r))))
+    else: pure(total)
+  ))((count, 0))
+
+# The spinner never cedes. It sees the gate only if its turn ends at the
+# step budget and the child, queued behind it, gets to run.
+def spin[e](gate: Var[Bool], count: Int) -> Prog[e, String]:
+  recursive(loop -> n -> (
+    is_open <- get(gate).await()
+    if is_open: pure("seen")
+    elif cmp_Int(n, 0) matches GT: loop(n.sub(1))
+    else: pure("unseen")
+  ))(count)
+
+budget_preempts = run_case("a fiber that never cedes gives up its turn at the step budget",
+  _ -> (
+    gate <- new_var(False).await()
+    with_fiber(open(gate).map(_ -> "c"), _ -> spin(gate, 5000), combine)
+  ),
+  "ok:seen", "")
+
+# Never cedes. Each round counts once, through binds nested on the left.
+def count_rounds[e](counter: Var[Int], rounds: Int) -> Prog[e, Unit]:
+  recursive(loop -> n ->
+    if cmp_Int(n, 0) matches GT:
+      modify(counter, x -> x.add(1)).map(x -> x).map(x -> x).map(x -> x).await(_ -> loop(n.sub(1)))
+    else: pure(())
+  )(rounds)
+
+# The right fiber runs when the left one uses up its turn, and reports
+# the rounds finished by then. A runner that pushed its frames at other
+# points would report another count. FIFO.
+budget_same_point = run_case("every runner spends the step budget at the same points",
+  _ -> (
+    counter <- new_var(0).await()
+    # The leading steps put the budget inside a round's nested binds.
+    lead = recursive(loop -> n ->
+      if cmp_Int(n, 0) matches GT: pure(()).await(_ -> loop(n.sub(1)))
+      else: pure(())
+    )(2)
+    left = lead.await(_ -> count_rounds(counter, 400)).map(_ -> "l")
+    both(left, get(counter).map(int_to_String), combine).map(((_, seen)) -> seen)
+  ),
+  "ok:101", "")
+
+# A long chain nested on the left must cost neither stack nor quadratic
+# time: the fiber loop keeps one frame per bind.
+left_nested_binds = run_case("binds nested on the left run in constant stack",
+  _ -> (
+    maps: Prog[Int, Int] = range(20000).foldl_List(pure(0), (acc, i) -> acc.map(x -> x.add(i)))
+    fails: Prog[Int, Int] = range(20000).foldl_List(raise_error(1),
+      (acc, _) -> recover(acc, err -> raise_error(err.add(1))))
+    total <- maps.await()
+    recover(fails, err -> pure(err)).map(err -> "${int_to_String(total)}|${int_to_String(err)}")
+  ),
+  "ok:199990000|20001", "")
+
+many_scopes = run_case("many sequential scopes leave nothing behind",
+  _ -> many_pairs(500).map(int_to_String),
+  "ok:125750", "")
+
+# A parked sleeper must not hold up the race or outlive it. A sleep that
+# could not be withdrawn would keep the race for its twenty seconds.
+sleep_loses = run_case("race cancels a sleeping loser",
+  log -> (
+    slow = (
+      _ <- sleep(duration_from_nanos(20000000000)).map_err(_ -> 8).await()
+      _ <- note(log, "woke").await()
+      pure("slow")
+    )
+    before <- now_mono.map_err(_ -> 8).await()
+    out <- race(slow, cedes(2).map(_ -> "fast"), combine).await()
+    after <- now_mono.map_err(_ -> 8).await()
+    waited = duration_to_nanos(after).sub(duration_to_nanos(before))
+    match cmp_Int(waited, 10000000000):
+      case LT: pure(out)
+      case _: pure("the race waited for the sleeper")
+  ),
+  "ok:fast", "")
+
+sleep_wins = run_case("a short sleep completes while another fiber runs",
+  log -> (
+    done <- new_var(False).await()
+    napper = (
+      _ <- sleep(duration_from_nanos(1000000)).map_err(_ -> 8).await()
+      _ <- note(log, "woke").await()
+      _ <- open(done).await()
+      pure("nap")
+    )
+    both(napper, pass(done).map(_ -> "seen"), combine).map(((l, r)) -> "${l},${r}")
+  ),
+  "ok:nap,seen", "woke")
+
+# With nothing else to run, the scheduler itself waits for the timer.
+sleep_alone = run_case("a lone sleep completes",
+  log -> (
+    _ <- sleep(duration_from_nanos(1000000)).map_err(_ -> 8).await()
+    note(log, "woke").map(_ -> "nap")
+  ),
+  "ok:nap", "woke")
+
+all_cases = [
+  both_ok, both_left_fails, both_right_fails, both_errors_left_first,
+  both_errors_right_first, both_outcomes_waits, both_outcomes_types,
+  both_outcomes_canceled, race_winner,
+  race_loser_error, race_errors, race_first_published, fiber_join,
+  fiber_child_fails, fiber_both_fail, fiber_failure_before_start, fiber_cancel, fiber_cancel_finished,
+  fiber_cancel_before_start, fiber_self_cancel, fiber_join_cycle,
+  fiber_escaped, fiber_two_joiners, fiber_joiners_wake_in_order,
+  handoff_request, handoff_order, canceling_release_scope, owner_edge,
+  owner_edge_cancel, parent_canceled, mask_acquire,
+  acquire_fails_while_canceling,
+  recover_while_canceling, map_err_while_canceling, bracket_ok,
+  bracket_release_fails, bracket_body_fails, bracket_both_fail,
+  bracket_acquire_fails, nested_scopes, compute_value, compute_many,
+  compute_canceled, cede_order, budget_preempts, budget_same_point,
+  left_nested_binds,
+  many_scopes, sleep_loses, sleep_wins, sleep_alone,
+]
+
+def run_all[e](cases: List[forall f. Prog[f, Test]]) -> Prog[e, List[Test]]:
+  recursive(loop -> state -> (
+    (todo, done) = state
+    match todo:
+      case []: pure(done.reverse())
+      case [head, *tail]: head.await(test -> loop((tail, [test, *done])))
+  ))((cases, []))
+
+tests = ProgTest(_ -> run_all(all_cases).map(results -> TestSuite("Prog concurrency", results)))

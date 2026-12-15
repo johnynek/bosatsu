@@ -1,6 +1,8 @@
 # Prog Concurrency API Design
 
-**Status** Proposed. Updated 2026-12-13.
+**Status** Partly implemented. Updated 2026-12-14. The package, a fiber
+scheduler on each backend and the C worker pools exist. The package is
+not exported yet. See [the rollout](#rollout-and-acceptance-tests).
 
 A Bosatsu program should be able to hash two inputs in parallel, wait for a
 child process while draining its pipes, and stop work without leaking an open
@@ -34,28 +36,44 @@ criterion. Today's runtimes still have paths that violate it.
 
 `Bosatsu/Prog` already provides a stack-based interpreter, typed errors,
 `recover`, `recursive` and atomic `Var` operations. The C runtime runs
-`Main` and `ProgTest` on libuv. The root fiber keeps its continuation
+`Main` and `ProgTest` on libuv. Each fiber keeps its continuation
 stack across suspension. Completions schedule a bounded turn, and
 blocking IO runs on a worker. Process launch also runs there because
 [libuv's Unix launch can wait for exec](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/process.c#L839-L892).
-The `spawn` effect resumes after launch succeeds or fails. The C runner
-has one root and accepts one worker request at a time. The next launch
-can start while children from earlier launches are still running. The
-loop observes exit with
+The `spawn` effect resumes after launch succeeds or fails. The IO pool
+has one worker. A request that arrives while it is busy waits in a queue
+owned by the loop, so its fiber parks without blocking the loop. The next
+launch can start while children from earlier launches are still running.
+The loop observes exit with
 `waitpid(WNOHANG)` and caches the status for `wait`, `wait_timeout`, and
 `poll`. A referenced watcher keeps the C runner alive until each child is
 reaped, even after the root produces its result. For a raw `spawn`, the
 runner waits for the child's exit. `with_command` owns shutdown and cleans
 up the child when its scope exits.
 
-The C runtime has one root fiber. Stream IO parks on libuv readiness
-and issues bounded nonblocking transfers. A private withdrawal hook
-can remove a stalled stream or process wait while preserving the
-handle and child. Process waits have independent registrations and
-deadlines. A child borrows its `UseHandle` resources until exit. The
-Scala and Python interpreters still execute one program synchronously.
+The C runtime schedules fibers from a FIFO ready queue on that loop.
+Stream IO parks on libuv readiness and issues bounded nonblocking
+transfers. A private withdrawal hook can remove a stalled stream or
+process wait while preserving the handle and child. Fiber cancellation
+uses the same hook. It also withdraws a sleep and a compute job that no
+worker has started. Process waits have independent registrations and
+deadlines. A child borrows its `UseHandle` resources until exit.
 Opening a named FIFO and flushing a host C standard stream still use
 the IO worker. Bosatsu writes use unbuffered descriptor IO.
+
+`Bosatsu/Prog/Concurrent` holds the definitions below. The C, JVM,
+Scala.js and Python runners each supply its seven externals, and the
+scenarios in `Bosatsu/Prog/ConcurrentTest` run unchanged on all of them.
+The package is not in the library's exported packages. The resource
+helpers in `Bosatsu/IO` do not use `bracket` yet, so canceling a fiber
+inside one would skip its release.
+
+The Scala and Python interpreters offer cooperative execution only. They
+run every fiber on one thread. `compute` yields and then evaluates on
+that thread. A sleep is a parked timer that cancellation can withdraw.
+Every other host effect still blocks the scheduler until it returns.
+A scheduler fault is not yet a typed `RunResult` on any backend. The C
+runner reports it as a failed run and the interpreters raise.
 
 An echo child can wait for input before it produces output. When fibers
 share this loop, a suspended reader must leave the loop free to schedule
@@ -70,7 +88,7 @@ submit many jobs over its lifetime.
 
 ### Running two programs
 
-The examples below use this proposed package. Only the names in `export`
+The examples below use this package. Only the names in `export`
 are public. The implementation sections show how the library can share
 scheduling primitives across all backends.
 
@@ -108,18 +126,24 @@ fiber runs next.
 fails. Results are in argument order. A failure on the left cannot hide a
 failure on the right.
 
-On normal return the caller sees both outcomes separately. If the parent is
-canceled, there is no caller to receive that pair. The shared error type
-and combiner let the scope report failures encountered while stopping
-children. Use `map_err` to bring different child error types into one
-application error type. If cancellation interrupts the scope, propagate
-one outstanding failure directly or combine two in argument order. Decide
-between delivering the pair and unwinding in one scheduler transition.
-Keep the child errors in the scope until this handoff.
+On normal return the caller sees both outcomes separately. Each program
+keeps its own error type, and a failure is data in its outcome. Starting
+and joining a child cannot fail, so `both_outcomes` has no error of its
+own: its result is `forall f. Prog[f, ...]` and it takes no combiner. A
+program that cannot fail is not forced into its peer's error type.
+
+If the parent is canceled, there is no caller to receive that pair and no
+error type to report through. The scope stops and joins both children and
+ends as `Canceled`. A failure met while stopping a child, such as a failed
+release, is then dropped. Use `both` where it must reach the caller.
+Decide between delivering the pair and unwinding in one scheduler
+transition.
 
 Use `both` when both values are required and `race` when the first
-result is enough. Both accept `combine_errors: (e, e) -> e`. An IO
-wrapper can supply the same combining function at every call site.
+result is enough. These two report child failures as their own, so their
+programs share an error type and both accept
+`combine_errors: (e, e) -> e`. An IO wrapper can supply the same
+combining function at every call site.
 
 - `both` returns a pair in argument order. If either child fails first,
   ask the other to stop. Joining the left child first would hang if the
@@ -170,15 +194,15 @@ enum JoinError:
 # Private. Only the owning scope keeps this wrapper.
 struct Owned[e: +*, a: +*](fiber: Fiber[e, a])
 
-enum First[e: +*, a: +*, b: +*]:
-  LeftFirst(result: Outcome[e, a])
-  RightFirst(result: Outcome[e, b])
+enum First[e1: +*, e2: +*, a: +*, b: +*]:
+  LeftFirst(result: Outcome[e1, a])
+  RightFirst(result: Outcome[e2, b])
 
 external def start[e, a](p: Prog[e, a]) -> forall f. Prog[f, Owned[e, a]]
 
-external def join_either[e, a, b](
-  left: Owned[e, a], right: Owned[e, b]
-) -> forall f. Prog[f, First[e, a, b]]
+external def join_either[e1, e2, a, b](
+  left: Owned[e1, a], right: Owned[e2, b]
+) -> forall f. Prog[f, First[e1, e2, a, b]]
 
 def join_owned[e, a](child: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
   join_either(child, child).map(first -> match first:
@@ -238,13 +262,38 @@ Multiple simultaneous or subsequent joins see the same outcome. Child
 errors are values, independent of the waiter's error channel. Canceling a
 waiter removes only its own registration.
 
-Why give public `join` a small error type? A `Var` can carry a fiber back to
-itself, or two fibers can try to join each other. Check for cycles before
-parking. Include mandatory scope-exit waits in the graph from the moment
-a child is registered. Reject an edge that would close a cycle. The
-attempted join fails without changing the target's outcome. Internal
-joins on an owner's own children can be infallible because the ownership
-edges are already present.
+Why give public `join` a small error type? Pure values cannot form a
+cycle, and without `Var` neither could waits. A handle exists only after
+its fiber's program was built, so it could flow only to code started
+later: the owner's callback and the children that callback starts. Every
+wait would point at an earlier fiber or at the waiter's own child. `Var`
+breaks that argument, because a mutable cell lets a value reach code
+built before it existed. A `Var` can carry a fiber back to itself, or two
+fibers can exchange handles and try to join each other. `CyclicJoin` is
+the price of having both `Var` and first-class handles.
+
+Check for cycles before parking. Include mandatory scope-exit waits in
+the graph from the moment a child is registered. Reject an edge that
+would close a cycle. The attempted join fails without changing the
+target's outcome. Internal joins on an owner's own children can be
+infallible because the ownership edges are already present.
+
+The check walks from the target over its unfinished children and the
+fibers they have joined, looking for the caller. A finished target needs
+no walk, and a target that owns no fiber and waits for none costs one
+step. Joining a fiber
+with a large live subtree costs time in proportion to that subtree.
+
+Joins are the only way one fiber waits for another, so an acyclic wait
+graph means no group of fibers is stuck waiting only on each other. The
+check says nothing about a program that never finishes for another
+reason, such as a loop that polls a `Var` or a read from a silent peer.
+It also cannot see what a joined fiber is itself waiting for. A fiber
+parked on a long sleep, with a `Var` beside it, already works as a
+one-shot promise: `cancel` completes it and `join` waits for it. A
+program can deadlock on such a promise with no cycle of joins. A lock,
+semaphore or channel built on a promise has the same property, so each
+needs its own model and its own answer for deadlock.
 
 A live fiber belongs to one run. Host adapters must reject a live handle
 from another run with a typed boundary error before exposing it to Bosatsu.
@@ -319,19 +368,23 @@ has finished. Keep that mechanism internal and expose a resource combinator.
 
 Use a single private primitive, `scoped`. It protects acquisition and
 settlement, then applies a pure function to decide what the enclosing
-program observes. Since `settle` must work for every error type `f`, it
+program observes. Since `settle` must work for every error type, it
 cannot raise an application error of its own. Carry cleanup failures
 in its result `y` so the library can combine them. For example, `bracket`
 turns a failed release into `Errored` and `with_fiber` uses the child's
-own outcome.
+own outcome. An error from `use` reaches the caller only through `finish`,
+so `use` has an error type `e` of its own and only `acquire` and `finish`
+share the scope's type `f`. `bracket` and `with_fiber` use one type for
+both. `run_pair` needs the split: its acquisition and its wait cannot
+fail, and the children keep their types `e1` and `e2`.
 
 ```bosatsu
-external def scoped[e, r, x, y, a](
-  acquire: Prog[e, r],
+external def scoped[e, f, r, x, y, a](
+  acquire: Prog[f, r],
   use: r -> Prog[e, x],
-  settle: r -> forall f. Prog[f, y],
-  finish: (Outcome[e, x], y) -> Outcome[e, a]
-) -> Prog[e, a]
+  settle: r -> forall g. Prog[g, y],
+  finish: (Outcome[e, x], y) -> Outcome[f, a]
+) -> Prog[f, a]
 
 def include_error[e, a, b](
   body: Outcome[e, a], other: Outcome[e, b], combine: (e, e) -> e
@@ -343,10 +396,16 @@ def include_error[e, a, b](
         case _: Errored(second)
     case _: body
 
+def include_errors[e, a, b, c](
+  body: Outcome[e, c],
+  first: Outcome[e, a], second: Outcome[e, b], combine: (e, e) -> e
+) -> Outcome[e, c]:
+  include_error(include_error(body, first, combine), second, combine)
+
 def stopped[e, a, b, c](
   first: Outcome[e, a], second: Outcome[e, b], combine: (e, e) -> e
 ) -> Outcome[e, c]:
-  include_error(include_error(Canceled, first, combine), second, combine)
+  include_errors(Canceled, first, second, combine)
 
 def bracket[e, r, a](
   acquire: Prog[e, r],
@@ -470,19 +529,21 @@ Returning from `wait_for` starts protected settlement. On normal handoff,
 cancellation, `finish` combines the child errors in argument order.
 
 ```bosatsu
-def run_pair[e, a, b, c](
-  left: Prog[e, a], right: Prog[e, b],
-  stop: First[e, a, b] -> Bool,
-  decide: (First[e, a, b], Outcome[e, a], Outcome[e, b]) -> Outcome[e, c],
-  combine: (e, e) -> e
-) -> Prog[e, c]:
-  acquire: Prog[e, (Owned[e, a], Owned[e, b])] = (
+def run_pair[e1, e2, f, a, b, c](
+  left: Prog[e1, a], right: Prog[e2, b],
+  stop: First[e1, e2, a, b] -> Bool,
+  decide: (First[e1, e2, a, b], Outcome[e1, a], Outcome[e2, b]) -> Outcome[f, c],
+  interrupted: (Outcome[f, c], Outcome[e1, a], Outcome[e2, b]) -> Outcome[f, c]
+) -> Prog[f, c]:
+  acquire: forall err. Prog[err, (Owned[e1, a], Owned[e2, b])] = (
     l <- start(left).await()
     r <- start(right).await()
     pure((l, r))
   )
 
-  def wait_for(pair: (Owned[e, a], Owned[e, b])) -> Prog[e, First[e, a, b]]:
+  def wait_for(
+    pair: (Owned[e1, a], Owned[e2, b])
+  ) -> forall err. Prog[err, First[e1, e2, a, b]]:
     (l, r) = pair
     (
       first <- join_either(l, r).await()
@@ -494,8 +555,8 @@ def run_pair[e, a, b, c](
     )
 
   def settle(
-    pair: (Owned[e, a], Owned[e, b])
-  ) -> forall f. Prog[f, (Outcome[e, a], Outcome[e, b])]:
+    pair: (Owned[e1, a], Owned[e2, b])
+  ) -> forall err. Prog[err, (Outcome[e1, a], Outcome[e2, b])]:
     (l, r) = pair
     (
       _ <- request_cancel(l).await()
@@ -506,14 +567,14 @@ def run_pair[e, a, b, c](
     )
 
   def finish(
-    body: Outcome[e, First[e, a, b]], outs: (Outcome[e, a], Outcome[e, b])
-  ) -> Outcome[e, c]:
+    body: Outcome[f, First[e1, e2, a, b]],
+    outs: (Outcome[e1, a], Outcome[e2, b])
+  ) -> Outcome[f, c]:
     (lo, ro) = outs
     match body:
       case Succeeded(first): decide(first, lo, ro)
-      case Canceled: stopped(lo, ro, combine)
-      case Errored(err):
-        include_error(include_error(Errored(err), lo, combine), ro, combine)
+      case Canceled: interrupted(Canceled, lo, ro)
+      case Errored(err): interrupted(Errored(err), lo, ro)
 
   scoped(acquire, wait_for, settle, finish)
 ```
@@ -524,11 +585,11 @@ when the parent is interrupted before either child finishes, while
 waiting for the second, or after both results are available.
 
 ```bosatsu
-def both_outcomes[e, a, b](
-  left: Prog[e, a], right: Prog[e, b], combine_errors: (e, e) -> e
-) -> Prog[e, (Outcome[e, a], Outcome[e, b])]:
+def both_outcomes[e1, e2, a, b](
+  left: Prog[e1, a], right: Prog[e2, b]
+) -> forall f. Prog[f, (Outcome[e1, a], Outcome[e2, b])]:
   run_pair(left, right, _ -> False,
-    (_, l, r) -> Succeeded((l, r)), combine_errors)
+    (_, l, r) -> Succeeded((l, r)), (body, _, _) -> body)
 
 def both[e, a, b](
   left: Prog[e, a], right: Prog[e, b], combine_errors: (e, e) -> e
@@ -546,7 +607,9 @@ def both[e, a, b](
           case LeftFirst(_): stopped(l, r, combine_errors)
           case RightFirst(_): stopped(r, l, combine_errors)
 
-  run_pair(left, right, stop, decide, combine_errors)
+  run_pair(left, right, stop, decide, (body, l, r) ->
+    include_errors(body, l, r, combine_errors)
+  )
 
 def race[e, a](
   left: Prog[e, a], right: Prog[e, a], combine_errors: (e, e) -> e
@@ -556,14 +619,18 @@ def race[e, a](
       case LeftFirst(winner): include_error(winner, r, combine_errors)
       case RightFirst(winner): include_error(winner, l, combine_errors)
 
-  run_pair(left, right, _ -> True, decide, combine_errors)
+  run_pair(left, right, _ -> True, decide, (body, l, r) ->
+    include_errors(body, l, r, combine_errors)
+  )
 ```
 
 The three policies share all their scheduling and cleanup code. For
 `both`, a successful first completion means keep waiting. For `race`, any
 first completion ends the wait. For `both_outcomes`, wait for both on
 every normal path. Only `finish` chooses between returning the results
-and reporting outstanding errors on cancellation.
+and what an interrupted scope reports. `both` and `race` pass
+`interrupted` a function that adds the children's errors. `both_outcomes`
+passes one that adds nothing, which is why its error type is free.
 
 ### Ownership across a callback
 
@@ -679,7 +746,7 @@ scope, cancellation flag, wait registration and joiners.
                       │             │
                  IO pool        bounded CPU pool
                       │             │
-                 callbacks      completion queue
+                 callbacks      worker channels
                       └──────► loop ◄──────┘
 ```
 
@@ -695,6 +762,14 @@ with cancellation requested still owns its outstanding request.
   Count continuation unwinding as work. Start with 1,024 steps per fiber
   and tune with timer latency and throughput measurements. A budget cannot
   interrupt a single pure call. Use `compute` for expensive work.
+  Every runner counts the same steps. `flat_map` and `recover` keep the
+  program as written and the loop pushes one frame per bind, so a turn
+  ends at the same point on each backend. A chain nested on the left
+  then costs heap, not host stack.
+- Fibers leave the ready queue in the order they entered it, and the
+  waiters of one fiber resume in the order they parked. The scenarios
+  rely on both. A timer gives no such order: where a fiber that slept,
+  even for zero time, lands among the ready fibers is unspecified.
 - A completion records its result, makes the waiter ready at most once and
   returns to libuv. Never recursively run the interpreter or `uv_run` from
   a callback. Handle an immediate submission failure even when there will
@@ -766,9 +841,20 @@ For both pools use checked thread creation and synchronization. On POSIX,
 check the native thread attributes and creation calls directly because
 [libuv's thread wrapper](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/thread.c#L157-L172)
 can abort on attribute errors. Size the compute pool for the CPU budget.
-Use a mutex and condition variable to wake idle workers. Never create a
-thread per fiber. A full submission queue parks the fiber without blocking
-the loop or requiring an available CPU worker to process its completion.
+Never create a thread per fiber. A full pool parks the fiber without
+blocking the loop or requiring an available CPU worker to process its
+completion.
+
+The runtime builds both pools from the channel it already checks for the
+root's IO worker. Each worker has its own socket pair, one slot for the
+job it was posted and a watchdog timer. An idle worker sleeps in a read
+of its command byte, so no mutex or condition variable is needed. Jobs
+beyond the pool wait in a FIFO that only the loop reads and writes. The
+loop posts a job to the first free worker, starts the next worker when
+every started one is busy, and admits waiting jobs in order whenever it
+claims a published slot. The IO pool has one worker and the compute pool
+has up to four. `ProgPool` checks this arrangement, including a worker
+that fails to start or is lost.
 
 A compute worker evaluates only `thunk(())`. It never runs a `Prog` continuation,
 mutates a handle or submits more work and waits on the same pool. Capturing
@@ -777,7 +863,9 @@ values, generated static initialization, pure externals and interpreter
 state before allowing parallel calls. A pure type alone cannot establish
 that a host implementation is thread-safe.
 
-Publish completions from both pools to synchronized queues. A wakeup
+A pool with a shared completion queue must publish to it under
+synchronization. Here each worker publishes an atomic flag on its own job
+instead. Either way a wakeup only
 means work is available. [Wakeups can coalesce](https://github.com/libuv/libuv/blob/v1.52.1/docs/src/async.rst).
 Use a checked notification path, such as a nonblocking pipe watched by
 the loop on POSIX. A full pipe already has a notification pending. Keep
@@ -792,7 +880,9 @@ rule.
 `compute` promises a deferred pure result. Allow a smaller worker count if
 some threads cannot start. On C, establish a functioning pool before
 accepting a run that requires offloading. If no worker can safely run,
-return a typed initialization failure. Silently evaluating a heavy thunk
+return a typed initialization failure. The current runner starts workers
+on first use. A `compute` that finds no usable worker fails the run
+without evaluating the thunk. Silently evaluating a heavy thunk
 on the libuv loop could prevent all IO and cancellation from progressing.
 A backend that only offers cooperative execution must document that
 capability up front.
@@ -981,7 +1071,7 @@ worker submission errors, into the declared operation or runner failure.
 ## What the TLA+ models check
 
 The [executable models and reproduction instructions](https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency)
-check eight bounded protocols. TLC explored all reachable
+check nine bounded protocols. TLC explored all reachable
 states at the stated bounds with deadlock detection enabled. A terminal
 state may stutter. A nonterminal state must have a way forward, and a
 fair execution must eventually discharge its obligations.
@@ -996,9 +1086,11 @@ fair execution must eventually discharge its obligations.
 | `ProgLoop` | 923 | Two worker completions reach their waiters on an idle or busy loop. The supervisor observes failed notifications even after draining the queue. |
 | `ProgRoot` | 206 | A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. |
 | `ProgNativeWait` | 448 | Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. |
+| `ProgPool` | 14,699 | Three jobs share at most two workers. An accepted job runs at most once and resumes its fiber exactly once. Waiting jobs are admitted in order. A withdrawn job never runs. A lost IO worker cannot strand the queue. A compute job that gets no worker fails the run. The pool keeps serving the releases of that run, and a waiting job fails only when every worker is lost. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
-`Bosatsu/Prog`. It then runs their definitions with scripted primitives
+`Bosatsu/Prog` and requires the shipped package to hold the same
+declarations. It then runs their definitions with scripted primitives
 against 147 distinct pair observations and 40 single-scope observations
 from TLC. It compares the ordered calls that completed and the returned
 outcome, including error order. For instance, changing only `settle` to
@@ -1051,6 +1143,47 @@ Run the C tests on Linux and macOS with the pinned dependencies. Exercise
 both vendored and system builds with thread support. Reuse the JVM, Node
 and Python program tests for semantic parity. A platform can report a
 missing capability only where the API provides a typed way to do so.
+
+PRs 1 and 2 have landed. The schedulers, `compute`, `cede`, the fiber
+operations and `scoped` of PRs 3 to 6 are implemented on every backend,
+with the library defined once in Bosatsu. The tests that exist are the
+scenarios of `Bosatsu/Prog/ConcurrentTest`, run on every backend, the C
+runner tests of worker startup, runner faults, withdrawn waits and
+withdrawn compute jobs, two JVM tests of discarded reservations, the
+models and the replay. The other
+acceptance tests listed under each PR below are still to be written.
+These parts remain:
+
+- From PR 3: tests that saturate a one-worker pool while filesystem and
+  timer requests complete, force collection during each compute phase,
+  fail thread creation partway through a pool, lose or coalesce wakeups,
+  lose a worker after it has accepted a job, run deep thunks on small
+  stacks and shut down with jobs pending. No
+  test has two fibers contend for the single IO worker.
+- From PR 4: tests that fail a reservation or the commit step. The
+  library's own acquisitions cannot fail after a `start`, so no scenario
+  reaches the path that discards reserved children.
+- From PR 5: asynchronous host IO on the JVM, Node and Python runners,
+  and the typed `RunResult` boundary on every backend.
+- From PR 6: the migration of the `Bosatsu/IO` resource helpers to
+  `bracket`, with its cancellation tests.
+- PR 7: exporting the package.
+- The policy test over all 108 combinations and the failure injection
+  at the host boundary described after the list.
+- Tracking of raw handles and child processes, closed or reaped at run
+  exit, as [Ownership across a callback](#ownership-across-a-callback)
+  requires.
+- A supervised unwind after a host fault on the JVM, Node and Python
+  runners. Only the C runner has one. The others leave `run` with the
+  exception, and the releases still owed do not run.
+- A cancel hook for `run_capture` on the C runner.
+- Costs that count as one step but grow with the program: the wait-cycle
+  check walks the wait graph, retiring a wait walks the target's
+  waiters, and the JVM and Python runners remove a finished child from
+  its owner's list by search. Give the cycle check a fast path for
+  targets that are not ancestors, and charge the rest to the budget.
+- A compute job posted to a worker whose channel has just broken fails
+  instead of moving to another worker.
 
 1. **Resumable C runner and off-loop IO.** Give the root fiber its own
    current program, continuation stack and suspension. Resume it on a
@@ -1116,7 +1249,8 @@ missing capability only where the API provides a typed way to do so.
    and error order. Also fail the right child while the left is parked
    indefinitely. `both` must signal the left, while `both_outcomes` must
    wait until the test releases it. Cancel the parent between publication
-   and handoff and verify that both failures survive exactly once.
+   and handoff and verify that both failures survive exactly once in
+   `both` and `race`, and that `both_outcomes` ends as `Canceled`.
    Never use elapsed time alone to establish order.
 
 Compile the library definitions against each backend. Verify that generated

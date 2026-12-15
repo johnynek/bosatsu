@@ -133,6 +133,8 @@ typedef struct
   uint64_t timeout_millis;
   BValue error;
   _Bool is_error;
+  // The error only confirms a withdrawal the runner asked for.
+  _Bool interrupted;
 } BSTS_Core_Sleep_Request;
 
 #define BSTS_CORE_PROCESS_MAGIC 0x42505350u
@@ -192,6 +194,8 @@ struct BSTS_Core_Wait_Request
   int has_timer;
   BValue result;
   int result_is_error;
+  // The error only confirms a withdrawal the runner asked for.
+  _Bool interrupted;
 };
 
 // IOError text is for people to read, so where it is not UTF-8 we replace the
@@ -1313,6 +1317,9 @@ struct BSTS_Core_Transfer
   _Bool bounded;
   _Bool writing;
   _Bool withdrawn;
+  // The error only confirms the withdrawal. A failure of the operation
+  // itself is never marked, so it still reaches the program.
+  _Bool interrupted;
 };
 
 static const char *bsts_core_transfer_context(const BSTS_Core_Transfer *t)
@@ -1331,7 +1338,11 @@ static void bsts_core_transfer_finish(BSTS_Core_Transfer *t, BValue value)
   if (t->dst != NULL && t->dst->state->writer == t)
     t->dst->state->writer = NULL;
   bsts_Bosatsu_Prog_suspended_on_cancel(t->suspended, NULL);
-  if (t->error)
+  if (t->interrupted)
+  {
+    bsts_Bosatsu_Prog_suspended_interrupted(t->suspended, t->error);
+  }
+  else if (t->error)
   {
     bsts_Bosatsu_Prog_suspended_error(t->suspended, t->error);
   }
@@ -1533,6 +1544,11 @@ static void bsts_core_ready_closed(uv_handle_t *handle)
   }
   else
   {
+    if (t->withdrawn && ready->result == UV_EINTR)
+    {
+      // The watcher stopped only because the cancel hook asked it to.
+      t->interrupted = 1;
+    }
     bsts_core_transfer_result(t, ready->result);
   }
 }
@@ -1655,6 +1671,7 @@ static void bsts_core_transfer_step(BSTS_Core_Transfer *t)
   }
   if (t->withdrawn)
   {
+    t->interrupted = 1;
     bsts_core_transfer_abort(t, bsts_ioerror_from_uv(UV_EINTR, bsts_core_transfer_context(t)));
     return;
   }
@@ -1739,7 +1756,10 @@ static void bsts_core_transfer_setup_done(BSTS_Prog_Suspended *suspended, BValue
   if (t->error || t->withdrawn)
   {
     if (!t->error)
+    {
+      t->interrupted = 1;
       t->error = bsts_ioerror_from_uv(UV_EINTR, bsts_core_transfer_context(t));
+    }
     bsts_core_transfer_finish(t, bsts_unit_value());
     return;
   }
@@ -3266,10 +3286,13 @@ static void bsts_core_process_release_borrows(BSTS_Core_Process *process)
   }
 }
 
-static void bsts_core_wait_timeout_close_cb(uv_handle_t *handle)
+static void bsts_core_wait_publish(BSTS_Core_Wait_Request *request)
 {
-  BSTS_Core_Wait_Request *request = (BSTS_Core_Wait_Request *)handle->data;
-  if (request->result_is_error)
+  if (request->interrupted)
+  {
+    bsts_Bosatsu_Prog_suspended_interrupted(request->suspended, request->result);
+  }
+  else if (request->result_is_error)
   {
     bsts_Bosatsu_Prog_suspended_error(request->suspended, request->result);
   }
@@ -3277,6 +3300,12 @@ static void bsts_core_wait_timeout_close_cb(uv_handle_t *handle)
   {
     bsts_Bosatsu_Prog_suspended_success(request->suspended, request->result);
   }
+}
+
+static void bsts_core_wait_timeout_close_cb(uv_handle_t *handle)
+{
+  BSTS_Core_Wait_Request *request = (BSTS_Core_Wait_Request *)handle->data;
+  bsts_core_wait_publish(request);
 }
 
 static void bsts_core_wait_request_finish(
@@ -3291,13 +3320,9 @@ static void bsts_core_wait_request_finish(
   {
     uv_close((uv_handle_t *)&request->timer, bsts_core_wait_timeout_close_cb);
   }
-  else if (is_error)
-  {
-    bsts_Bosatsu_Prog_suspended_error(request->suspended, result);
-  }
   else
   {
-    bsts_Bosatsu_Prog_suspended_success(request->suspended, result);
+    bsts_core_wait_publish(request);
   }
 }
 
@@ -4258,6 +4283,7 @@ static void bsts_core_wait_cancel(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_Wait_Request *request =
       BSTS_PTR(BSTS_Core_Wait_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
+  request->interrupted = 1;
   bsts_core_wait_request_finish(request, 1, bsts_ioerror_from_uv(UV_EINTR, "waiting for process exit"));
 }
 
@@ -4454,7 +4480,11 @@ static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value)
 static void bsts_core_sleep_close_cb(uv_handle_t *handle)
 {
   BSTS_Core_Sleep_Request *request = (BSTS_Core_Sleep_Request *)handle->data;
-  if (request->is_error)
+  if (request->interrupted)
+  {
+    bsts_Bosatsu_Prog_suspended_interrupted(request->suspended, request->error);
+  }
+  else if (request->is_error)
   {
     bsts_Bosatsu_Prog_suspended_error(request->suspended, request->error);
   }
@@ -4466,8 +4496,23 @@ static void bsts_core_sleep_close_cb(uv_handle_t *handle)
 
 static void bsts_core_sleep_timer_cb(uv_timer_t *timer)
 {
+  BSTS_Core_Sleep_Request *request = (BSTS_Core_Sleep_Request *)timer->data;
+  // The close below owns publication from here on.
+  bsts_Bosatsu_Prog_suspended_on_cancel(request->suspended, NULL);
   uv_timer_stop(timer);
   uv_close((uv_handle_t *)timer, bsts_core_sleep_close_cb);
+}
+
+// Withdraw a sleep. The runner consumed the hook, so the timer callback
+// has not run and this is the handle's only close.
+static void bsts_core_sleep_cancel(BSTS_Prog_Suspended *suspended)
+{
+  BSTS_Core_Sleep_Request *request =
+      BSTS_PTR(BSTS_Core_Sleep_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
+  request->interrupted = 1;
+  request->error = bsts_ioerror_from_uv(UV_EINTR, "sleeping");
+  uv_timer_stop(&request->timer);
+  uv_close((uv_handle_t *)&request->timer, bsts_core_sleep_close_cb);
 }
 
 static int bsts_core_sleep_start(BSTS_Prog_Suspended *suspended)
@@ -4498,7 +4543,9 @@ static int bsts_core_sleep_start(BSTS_Prog_Suspended *suspended)
     request->is_error = 1;
     request->error = bsts_ioerror_from_uv(timer_result, "starting sleep timer");
     uv_close((uv_handle_t *)&request->timer, bsts_core_sleep_close_cb);
+    return 0;
   }
+  bsts_Bosatsu_Prog_suspended_on_cancel(suspended, bsts_core_sleep_cancel);
   return 0;
 }
 

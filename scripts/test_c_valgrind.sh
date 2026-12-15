@@ -19,12 +19,24 @@ VALGRIND_OPTS=(
   --errors-for-leak-kinds=definite,indirect
   --num-callers=30
 )
+VALGRIND_CMD=(valgrind "${VALGRIND_OPTS[@]}")
+if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
+  # Memcheck does not count all of valgrind's own signal frame as stack, so
+  # the collector's scan of a stopped thread reads words Memcheck calls
+  # unaddressable. The preload makes only those words addressable, and only
+  # while the thread is stopped. scripts/valgrind_gc_stop_frame.c has the
+  # details.
+  VALGRIND_PRELOAD="${RUNNER_TEMP:-/tmp}/bosatsu-valgrind-gc-stop-frame.so"
+  "${CC:-cc}" -O1 -g -Wall -Wextra -Werror -shared -fPIC \
+    -o "$VALGRIND_PRELOAD" scripts/valgrind_gc_stop_frame.c -ldl
+  VALGRIND_CMD=(env "LD_PRELOAD=$VALGRIND_PRELOAD" "${VALGRIND_CMD[@]}")
+fi
 
 run_memcheck() {
   local label="$1"
   shift
   echo "::group::valgrind ${label}"
-  valgrind "${VALGRIND_OPTS[@]}" "$@"
+  "${VALGRIND_CMD[@]}" "$@"
   echo '::endgroup::'
 }
 
@@ -68,7 +80,7 @@ JAR="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | h
 python3 scripts/test_emit_c.py \
   --jar "$JAR" \
   --cc-conf ".bosatsuc/$SHA/cc_conf.json" \
-  --run-prefix valgrind "${VALGRIND_OPTS[@]}"
+  --run-prefix "${VALGRIND_CMD[@]}"
 
 # Generated test executables are built from compiled package bundles with
 # compile-packages and emit-c, then run under memcheck.
@@ -77,7 +89,7 @@ memcheck_emit_c_tests() {
   shift
   echo "::group::valgrind ${label}"
   python3 scripts/emit_c_tests.py --jar "$JAR" --cc-conf ".bosatsuc/$SHA/cc_conf.json" \
-    "${VALGRIND_CC_FLAGS[@]}" "$@" --run-prefix valgrind "${VALGRIND_OPTS[@]}"
+    "${VALGRIND_CC_FLAGS[@]}" "$@" --run-prefix "${VALGRIND_CMD[@]}"
   echo '::endgroup::'
 }
 

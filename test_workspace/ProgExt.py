@@ -7,7 +7,9 @@
 # Effect(f) => (5, f)
 
 import codecs
+import collections
 import errno as _errno
+import heapq
 import io
 import math
 import os
@@ -2029,6 +2031,18 @@ def wait_timeout_process(proc_value, duration):
 
     return effect(fn)
 
+# The host's blocking sleep. The scheduler calls it only when no fiber is
+# ready, for the time left until the earliest deadline. It returns an
+# IOError or None.
+def _blocking_sleep(seconds):
+    try:
+        time.sleep(seconds)
+        return None
+    except (OverflowError, ValueError):
+        return _invalid_argument("sleep duration exceeds host range")
+    except OSError as exc:
+        return _ioerror_from_errno(exc.errno, "sleep")
+
 def sleep_for(duration):
     def fn():
         try:
@@ -2038,12 +2052,11 @@ def sleep_for(duration):
         if nanos < 0:
             return raise_error(_invalid_argument("sleep duration must be >= 0"))
         try:
-            time.sleep(nanos / 1_000_000_000.0)
-            return _pure_unit
-        except (OverflowError, ValueError):
+            seconds = nanos / 1_000_000_000.0
+        except OverflowError:
             return raise_error(_invalid_argument("sleep duration exceeds host range"))
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, "sleep"))
+        # Park this fiber so the others keep running while it sleeps.
+        return (6, _REQ_SLEEP, seconds, _blocking_sleep)
 
     return effect(fn)
 
@@ -2238,58 +2251,510 @@ def _prog_from_args(fn_value, args):
 def _prog_from_main(main):
   return _prog_from_args(main, sys.argv[1:])
 
-def _run_prog_value(arg):
-  done = (0,)
-  def fmstep(fn, stack): return (1, fn, stack)
-  def recstep(fn, stack): return (2, fn, stack)
+# Prog runs on cooperative fibers. One thread runs every fiber of a run,
+# so each method of _Run below is one scheduler transition in the sense of
+# the TLA+ models in docs/design/prog-concurrency. Host effects stay
+# synchronous. Only sleep, joins, cede and compute let another fiber run.
+# See docs/src/main/paradox/design-docs/prog_concurrency_design.md.
+#
+# Tags 6 and 7 are private to the runner. Programs cannot build them.
+# Request(op, ...) => (6, op, ...)
+# Cancel => (7,) unwinds a canceled fiber
+_REQ_CEDE = 0
+_REQ_COMPUTE = 1
+_REQ_COMPUTE_NOW = 2
+_REQ_SLEEP = 3
+_REQ_START = 4
+_REQ_JOIN_EITHER = 5
+_REQ_WAIT_FIBER = 6
+_REQ_REQUEST_CANCEL = 7
+_REQ_SCOPED = 8
 
-  stack = done
-  while True:
-    prog_tag = arg[0]
-    if prog_tag == 2:
-      # flat_map (first because it is most common)
-      stack = fmstep(arg[2], stack)
-      arg = arg[1]
-    elif prog_tag == 0:
-      # pure
-      item = arg[1]
-      stack_tag = stack[0]
-      if stack_tag == 0:
-        return (True, item)
-      elif stack_tag == 1:
-        #fmstep
-        fn = stack[1]
-        arg = fn(item)
-        stack = stack[2]
-      elif stack_tag == 2:
-        # recstep, but this isn't an error
-        stack = stack[2]
-    elif prog_tag == 5:
-      # effect
-      arg = arg[1]()
-    elif prog_tag == 1:
-      # raise
-      err = arg[1]
-      stack_tag = stack[0]
-      if stack_tag == 0:
-        return (False, err)
-      elif stack_tag == 1:
-        #fmstep, but this is an error, just pop
-        stack = stack[2]
-      elif stack_tag == 2:
-        # recstep we can recover
-        recfn = stack[1]
-        arg = recfn(err)
-        stack = stack[2]
-    elif prog_tag == 3:
-      # recover
-      stack = recstep(arg[2], stack)
-      arg = arg[1]
-    elif prog_tag == 4:
-      # apply_fix
-      arg = step_fix(arg[1], arg[2])
+_cancel_prog = (7,)
+
+# Continuation frames. Pure skips recover and Raise skips flat_map.
+# Done => (0,)
+# FlatMap(fn, tail) => (1, fn, tail)
+# Recover(fn, tail) => (2, fn, tail)
+# Acquire(use, settle, finish, tail) => (3, ...) acquire runs under the mask
+# Use(resource, settle, finish, tail) => (4, ...) the body owes one settle
+# Settle(outcome, finish, tail) => (5, ...) settle runs under the mask
+# Handler(tail) => (6, tail) a recover handler reached during cancellation
+_frame_done = (0,)
+
+# enum Outcome: Canceled, Errored(error), Succeeded(value)
+_outcome_canceled = (0,)
+# enum WaitMode: Observe, CancelAndWait. All arities are zero, so ints.
+_WAIT_CANCEL_AND_WAIT = 1
+# enum JoinError: CyclicJoin. A single constructor without fields is unit.
+_cyclic_join = ()
+
+_FIBER_RESERVED = 0
+_FIBER_READY = 1
+_FIBER_RUNNING = 2
+_FIBER_PARKED = 3
+_FIBER_FINISHED = 4
+
+# Bound each turn so timers and other fibers get service. Discarded
+# frames count as work too.
+_TURN_STEPS = 1024
+
+class _Fiber:
+  __slots__ = (
+    "ident", "prog", "stack", "state", "mask", "cancel_requested",
+    "canceling", "outcome", "sequence", "owner", "children", "waiting",
+    "waiters", "reservations")
+
+  def __init__(self, ident, prog, owner):
+    self.ident = ident
+    self.prog = prog
+    self.stack = _frame_done
+    self.state = _FIBER_RESERVED
+    # Cancellation is deliverable only while mask is zero.
+    self.mask = 0
+    self.cancel_requested = False
+    # Delivery has started: the fiber can only end Canceled or Errored.
+    self.canceling = False
+    self.outcome = None
+    self.sequence = 0
+    # The mandatory wait edge owner -> self, held while self is unfinished.
+    self.owner = owner
+    self.children = []
+    self.waiting = None
+    self.waiters = []
+    # One list of parked children for each acquisition in progress.
+    self.reservations = []
+
+class _Wait:
+  # One registration of a parked fiber. Clearing live retires it, so a
+  # late wakeup cannot resume a later wait.
+  __slots__ = ("fiber", "targets", "live")
+
+  def __init__(self, fiber, targets):
+    self.fiber = fiber
+    self.targets = targets
+    self.live = True
+
+def _as_fiber(value):
+  if isinstance(value, _Fiber):
+    return value
+  raise ValueError(f"invalid Fiber value: {value!r}")
+
+cede = (6, _REQ_CEDE)
+
+def compute(thunk):
+  return (6, _REQ_COMPUTE, thunk)
+
+def start_fiber(prog):
+  return (6, _REQ_START, prog)
+
+# Owned is a single-field struct, so an Owned value is its Fiber.
+def join_either(left, right):
+  return (6, _REQ_JOIN_EITHER, _as_fiber(left), _as_fiber(right))
+
+def wait_fiber(fiber, mode):
+  return (6, _REQ_WAIT_FIBER, _as_fiber(fiber), mode == _WAIT_CANCEL_AND_WAIT)
+
+def request_cancel(child):
+  return (6, _REQ_REQUEST_CANCEL, _as_fiber(child))
+
+def scoped(acquire, use, settle, finish):
+  return (6, _REQ_SCOPED, acquire, use, settle, finish)
+
+class _Run:
+  def __init__(self, main):
+    self.root = _Fiber(0, main, None)
+    self.ready = collections.deque()
+    self.timers = []
+    self.next_ident = 1
+    # Publication and timer order.
+    self.next_sequence = 1
+
+  def _sequence(self):
+    seq = self.next_sequence
+    self.next_sequence = seq + 1
+    return seq
+
+  def _make_ready(self, f):
+    f.state = _FIBER_READY
+    self.ready.append(f)
+
+  # Start unwinding. A failure already in flight keeps its typed path
+  # through the handlers: it takes precedence over cancellation.
+  def _deliver(self, f):
+    f.canceling = True
+    if f.prog[0] != 1:
+      f.prog = _cancel_prog
+
+  def _park(self, f, wait):
+    f.waiting = wait
+    f.state = _FIBER_PARKED
+    for target in wait.targets:
+      target.waiters.append(wait)
+
+  # Retire a registration on every target. A timer finds it dead later.
+  def _retire(self, wait):
+    wait.live = False
+    for target in wait.targets:
+      target.waiters = [w for w in target.waiters if w is not wait]
+    wait.fiber.waiting = None
+
+  def _publish(self, f, outcome):
+    f.outcome = outcome
+    f.sequence = self._sequence()
+    f.state = _FIBER_FINISHED
+    f.prog = _pure_unit
+    f.stack = _frame_done
+    owner = f.owner
+    if owner is not None:
+      owner.children = [c for c in owner.children if c is not f]
+    # Detach the waiter list. Each waiter resumes its request and compares
+    # publication numbers then (ProgPair ValidWait).
+    woken = f.waiters
+    f.waiters = []
+    for wait in woken:
+      if wait.live:
+        self._retire(wait)
+        self._make_ready(wait.fiber)
+
+  # The idempotent signal shared by request_cancel and cancel.
+  def _request_cancel(self, target):
+    if target.outcome is None:
+      target.cancel_requested = True
+      wait = target.waiting
+      if wait is not None and target.mask == 0 and not target.canceling:
+        # Detach only this waiter. Its next turn starts unwinding.
+        self._retire(wait)
+        self._make_ready(target)
+
+  # Adding waiter -> target closes a cycle exactly when target already
+  # reaches waiter, including a path of length zero (ProgJoins CheckWait).
+  def _reaches(self, target, waiter):
+    # This module's set is the Var operation, so keep the visited ids in
+    # a dict.
+    seen = {}
+    todo = [target]
+    while todo:
+      nxt = todo.pop()
+      if nxt is waiter:
+        return True
+      if nxt.outcome is None and nxt.ident not in seen:
+        seen[nxt.ident] = True
+        todo.extend(nxt.children)
+        if nxt.waiting is not None:
+          todo.extend(nxt.waiting.targets)
+    return False
+
+  def _start_settle(self, f, body, frame):
+    f.mask += 1
+    f.stack = (5, body, frame[3], frame[4])
+    f.prog = frame[2](frame[1])
+
+  # Decide between delivery and cancellation and apply finish in one
+  # transition (ProgScope Handoff).
+  def _handoff(self, f, body, settled, finish):
+    if f.cancel_requested and f.mask == 0:
+      f.canceling = True
+    unwinding = f.canceling and f.mask == 0
+    if unwinding and body[0] == 2:
+      body = _outcome_canceled
+    out = finish(body, settled)
+    if out[0] == 1:
+      f.prog = (1, out[1])
+    elif out[0] == 2 and not unwinding:
+      f.prog = (0, out[1])
     else:
-      raise Exception(f"invalid Prog tag: {prog_tag}")
+      # Cancellation at this scope. Once unwinding has started a success
+      # cannot be delivered.
+      f.cancel_requested = True
+      f.canceling = True
+      f.prog = _cancel_prog
+
+  def _commit(self, f):
+    for child in f.reservations.pop():
+      self._make_ready(child)
+
+  # No child code has run and no child outcome is owed.
+  def _discard(self, f):
+    for child in f.reservations.pop():
+      self._publish(child, _outcome_canceled)
+
+  def _succeed(self, f, value):
+    frame = f.stack
+    tag = frame[0]
+    if tag == 0:
+      self._publish(f, (2, value))
+    elif tag == 3:
+      # Install the settlement frame and commit the reserved children
+      # before unmasking, even if a request is pending.
+      self._commit(f)
+      f.stack = (4, value, frame[2], frame[3], frame[4])
+      f.mask -= 1
+      if f.cancel_requested and f.mask == 0 and not f.canceling:
+        # A request that is now deliverable skips the body.
+        self._deliver(f)
+      else:
+        f.prog = frame[1](value)
+    elif tag == 4:
+      self._start_settle(f, (2, value), frame)
+    elif tag == 5:
+      f.stack = frame[3]
+      f.mask -= 1
+      self._handoff(f, frame[1], value, frame[2])
+    elif tag == 6:
+      # The handler recovered. Resume cancellation and skip the success
+      # continuations outside it.
+      f.stack = frame[1]
+      f.mask -= 1
+      f.prog = _cancel_prog
+    else:
+      raise Exception(f"invalid Prog frame: {tag}")
+
+  def _fail(self, f, err):
+    frame = f.stack
+    tag = frame[0]
+    if tag == 0:
+      self._publish(f, (1, err))
+    elif tag == 2:
+      if f.canceling and f.mask == 0:
+        # A real failure crossed a handler during cancellation. Run it
+        # masked, including its binds and finalizers.
+        f.mask += 1
+        f.stack = (6, frame[2])
+      else:
+        f.stack = frame[2]
+      f.prog = frame[1](err)
+    elif tag == 3:
+      # A failed acquisition owes no release.
+      self._discard(f)
+      f.stack = frame[4]
+      f.mask -= 1
+      # A request that waited out the acquisition is deliverable here
+      # with the failure in flight. The failure keeps its path, so the
+      # handlers it crosses run masked.
+      if f.cancel_requested and f.mask == 0 and not f.canceling:
+        self._deliver(f)
+    elif tag == 4:
+      self._start_settle(f, (1, err), frame)
+    elif tag == 6:
+      f.stack = frame[1]
+      f.mask -= 1
+    else:
+      # settle has type forall f. Prog[f, y]
+      raise Exception("Prog protocol violation: settle raised an error")
+
+  def _unwind(self, f):
+    frame = f.stack
+    tag = frame[0]
+    if tag == 0:
+      self._publish(f, _outcome_canceled)
+    elif tag == 4:
+      self._start_settle(f, _outcome_canceled, frame)
+    elif tag == 6:
+      # Only a finish that cancels inside a masked region can unwind
+      # through this frame or an acquisition. The library has none.
+      f.stack = frame[1]
+      f.mask -= 1
+    elif tag == 3:
+      self._discard(f)
+      f.stack = frame[4]
+      f.mask -= 1
+    else:
+      raise Exception("Prog protocol violation: settle was canceled")
+
+  def _perform(self, f, req):
+    op = req[1]
+    if op == _REQ_CEDE:
+      f.prog = _pure_unit
+      self._make_ready(f)
+    elif op == _REQ_COMPUTE:
+      # There are no compute workers on this backend. Give other fibers a
+      # turn, then evaluate here. A cancellation delivered in between
+      # removes the job before it runs.
+      f.prog = (6, _REQ_COMPUTE_NOW, req[2])
+      self._make_ready(f)
+    elif op == _REQ_COMPUTE_NOW:
+      f.prog = (0, req[2](()))
+    elif op == _REQ_SLEEP:
+      wait = _Wait(f, ())
+      self._park(f, wait)
+      heapq.heappush(
+        self.timers, (time.monotonic() + req[2], self._sequence(), wait, req[3]))
+    elif op == _REQ_START:
+      if not f.reservations:
+        raise Exception("Prog protocol violation: start outside an acquisition")
+      child = _Fiber(self.next_ident, req[2], f)
+      self.next_ident += 1
+      f.children.append(child)
+      f.reservations[-1].append(child)
+      f.prog = (0, child)
+    elif op == _REQ_JOIN_EITHER:
+      # Inspect both outcomes and register the wait in one transition.
+      # The earlier publication wins. When the fiber is woken it runs
+      # this request again.
+      left = req[2]
+      right = req[3]
+      lo = left.outcome
+      ro = right.outcome
+      if lo is not None and (ro is None or left is right or left.sequence < right.sequence):
+        f.prog = (0, (0, lo))
+      elif ro is not None:
+        f.prog = (0, (1, ro))
+      else:
+        self._park(f, _Wait(f, (left,) if left is right else (left, right)))
+    elif op == _REQ_WAIT_FIBER:
+      target = req[2]
+      if target.outcome is not None:
+        f.prog = (0, target.outcome)
+      elif self._reaches(target, f):
+        # A rejected wait changes nothing.
+        f.prog = (1, _cyclic_join)
+      else:
+        # Validate the edge, register the waiter and signal in one
+        # transition.
+        if req[3]:
+          self._request_cancel(target)
+        self._park(f, _Wait(f, (target,)))
+    elif op == _REQ_REQUEST_CANCEL:
+      self._request_cancel(req[2])
+      f.prog = _pure_unit
+    elif op == _REQ_SCOPED:
+      f.mask += 1
+      f.reservations.append([])
+      f.stack = (3, req[3], req[4], req[5], f.stack)
+      f.prog = req[2]
+    else:
+      raise Exception(f"invalid Prog request: {op}")
+
+  def _turn(self, f):
+    f.state = _FIBER_RUNNING
+    # Check on resumption and at each scheduling boundary.
+    if f.cancel_requested and f.mask == 0 and not f.canceling:
+      self._deliver(f)
+    prog = f.prog
+    stack = f.stack
+    steps = 0
+    while steps < _TURN_STEPS:
+      steps += 1
+      prog_tag = prog[0]
+      if prog_tag == 2:
+        # flat_map (first because it is most common)
+        stack = (1, prog[2], stack)
+        prog = prog[1]
+        continue
+      if prog_tag == 0:
+        # pure
+        stack_tag = stack[0]
+        if stack_tag == 1:
+          fn = stack[1]
+          stack = stack[2]
+          prog = fn(prog[1])
+          continue
+        if stack_tag == 2:
+          # recover, but this isn't an error
+          stack = stack[2]
+          continue
+        f.prog = prog
+        f.stack = stack
+        self._succeed(f, prog[1])
+      elif prog_tag == 5:
+        # effect: check before starting one
+        if f.cancel_requested and f.mask == 0 and not f.canceling:
+          f.canceling = True
+          prog = _cancel_prog
+        else:
+          prog = prog[1]()
+        continue
+      elif prog_tag == 1:
+        # raise
+        stack_tag = stack[0]
+        if stack_tag == 1:
+          # flat_map, but this is an error, just pop
+          stack = stack[2]
+          continue
+        if stack_tag == 2 and not f.canceling:
+          recfn = stack[1]
+          stack = stack[2]
+          prog = recfn(prog[1])
+          continue
+        f.prog = prog
+        f.stack = stack
+        self._fail(f, prog[1])
+      elif prog_tag == 3:
+        # recover
+        stack = (2, prog[2], stack)
+        prog = prog[1]
+        continue
+      elif prog_tag == 4:
+        # apply_fix
+        prog = step_fix(prog[1], prog[2])
+        continue
+      elif prog_tag == 6:
+        if f.cancel_requested and f.mask == 0 and not f.canceling:
+          f.canceling = True
+          prog = _cancel_prog
+          continue
+        f.prog = prog
+        f.stack = stack
+        self._perform(f, prog)
+      elif prog_tag == 7:
+        stack_tag = stack[0]
+        if stack_tag == 1 or stack_tag == 2:
+          stack = stack[2]
+          continue
+        f.prog = prog
+        f.stack = stack
+        self._unwind(f)
+      else:
+        raise Exception(f"invalid Prog tag: {prog_tag}")
+      # A slow path ran against the fiber's own fields.
+      if f.state != _FIBER_RUNNING:
+        return
+      prog = f.prog
+      stack = f.stack
+
+    f.prog = prog
+    f.stack = stack
+    self._make_ready(f)
+
+  def _fire(self, wait, error):
+    f = wait.fiber
+    self._retire(wait)
+    f.prog = _pure_unit if error is None else (1, error)
+    self._make_ready(f)
+
+  def run(self):
+    root = self.root
+    ready = self.ready
+    timers = self.timers
+    self._make_ready(root)
+    while root.outcome is None:
+      # Deliver every timer that is due, so a busy fiber cannot starve one.
+      while timers and (not timers[0][2].live or timers[0][0] <= time.monotonic()):
+        wait = heapq.heappop(timers)[2]
+        if wait.live:
+          self._fire(wait, None)
+      if ready:
+        self._turn(ready.popleft())
+      elif timers:
+        # Nothing is runnable until the earliest timer, which is live.
+        deadline, _, wait, block = heapq.heappop(timers)
+        remaining = deadline - time.monotonic()
+        self._fire(wait, block(remaining) if remaining > 0 else None)
+      else:
+        # Joins are acyclic and every other wait is a timer.
+        raise Exception("Prog protocol violation: no fiber can make progress")
+
+    out = root.outcome
+    if out[0] == 2:
+      return (True, out[1])
+    if out[0] == 1:
+      return (False, out[1])
+    # Nothing holds the root's fiber, so nothing can cancel it.
+    raise Exception("Prog protocol violation: the root fiber was canceled")
+
+def _run_prog_value(arg):
+  return _Run(arg).run()
 
 def float32_bits_to_Float64(bits):
   # Use explicit network byte order so this is independent of host endianness.

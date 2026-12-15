@@ -15,17 +15,28 @@ BValue bsts_Bosatsu_Prog_suspended_request(BSTS_Prog_Suspended *suspended);
 uv_loop_t *bsts_Bosatsu_Prog_suspended_loop(BSTS_Prog_Suspended *suspended);
 // Loop-owned storage for the C IO backend. It is scanned for GC roots.
 void **bsts_Bosatsu_Prog_io_state(BSTS_Prog_Suspended *suspended);
-// Internal withdrawal of the root's current native wait. Fiber cancellation
-// will use the same hook when it can address other fibers.
+// Register how to withdraw this native wait. Fiber cancellation consumes
+// the hook, and so does cancel_root_wait, which interrupts the root's wait
+// without canceling it. The backend then settles its native callbacks and
+// publishes once: suspended_interrupted if it stopped because it was
+// asked to, or the operation's own result if that arrived first.
 void bsts_Bosatsu_Prog_suspended_on_cancel(BSTS_Prog_Suspended *suspended, BSTS_Prog_Cancel_Wait cancel);
 _Bool bsts_Bosatsu_Prog_cancel_root_wait(uv_loop_t *loop);
 void bsts_Bosatsu_Prog_suspended_success(BSTS_Prog_Suspended *suspended, BValue value);
 void bsts_Bosatsu_Prog_suspended_error(BSTS_Prog_Suspended *suspended, BValue error);
+// Confirm a withdrawal. A fiber being canceled resumes as canceled. A
+// root interrupted by cancel_root_wait resumes with `error`. A failure of
+// the operation itself goes through suspended_error instead, and then
+// takes precedence over the cancellation.
+void bsts_Bosatsu_Prog_suspended_interrupted(BSTS_Prog_Suspended *suspended, BValue error);
 // Publish a constructed Pure or Raise. Completion runs on the loop.
 void bsts_Bosatsu_Prog_suspended_result(BSTS_Prog_Suspended *suspended, BValue result);
 
-// Single outstanding native IO operation for the root. Work returns Pure or
-// Raise and can use managed values. The error mapper runs on the loop.
+// One outstanding native IO operation for this suspension. A second
+// submission before the first completes returns UV_EBUSY. Work runs on the
+// IO worker, returns Pure or Raise and can use managed values. A request
+// that finds the worker busy waits its turn without blocking the loop.
+// The error mapper runs on the loop.
 int bsts_Bosatsu_Prog_suspended_submit_io(
     BSTS_Prog_Suspended *suspended,
     BValue (*work)(BValue),

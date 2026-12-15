@@ -49,6 +49,7 @@ export (
   run_publish_bosatsu_libs,
   run_c_runtime_ci,
   run_lib_test_c,
+  run_testc,
   run_lib_build_c,
   run_lib_build_node_c,
   run_python_tests_cmd,
@@ -358,6 +359,16 @@ run_c_runtime_ci =
     "assert \"-DBSTS_CI=1\" in conf[\"flags\"] or \"-DBSTS_CI=1\" in conf[\"iflags\"], conf",
     "print(f\"validated {conf_path}\")",
     "PY",
+    "",
+  ])
+
+# testc compiles the runtime sources straight from the checkout, with the
+# compiler and dependencies of the installed runtime.
+run_testc =
+  cat_lines([
+    "export SHA=$(./bosatsuj version -g)",
+    "eval \"$(python3 scripts/c_runtime_ci_env.py --sha \"$SHA\")\"",
+    "./testc",
     "",
   ])
 

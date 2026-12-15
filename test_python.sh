@@ -45,6 +45,8 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
   --input test_workspace/Bosatsu/IO/ProcessWaitMain.bosatsu \
+  --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu \
+  --input test_workspace/Bosatsu/Prog/ConcurrentTest.bosatsu \
   python --outdir "$tmp_dir" \
   --externals test_workspace/Prog.bosatsu_externals \
   --evaluators test_workspace/Prog.bosatsu_eval
