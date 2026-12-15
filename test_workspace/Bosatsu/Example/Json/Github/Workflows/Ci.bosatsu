@@ -633,7 +633,8 @@ workflow =
           install_bazelisk_step,
           qualify_bazel_rules_step,
         ],
-        30,
+        # Runs took 16 to 27 minutes here before the import cases; allow macOS's 45.
+        45,
       ),
       WorkflowJobsNeedsRunStrategyStepsTimeout(
         needs_test,
