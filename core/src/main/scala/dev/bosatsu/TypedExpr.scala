@@ -4049,8 +4049,17 @@ object TypedExpr {
           if Type
             .quantify(q.forallList, q.existList, tpe)
             .sameAs(term.getType) =>
-        // we not uncommonly add an annotation just to make a generic wrapper to get back where
-        term
+        // We not uncommonly add an annotation just to make a generic wrapper
+        // that gets back to the type of term, so neither changes the type.
+        //
+        // No binder of q is free in the type of term, which is sameAs a type
+        // that binds them all, but term can still name one below its root.
+        // Inference binds a type nothing constrains this way: in
+        // `run(_ -> both_of(raise_error(5), right))` the value type of
+        // `raise_error(5)` is a binder around the whole application.
+        // quantGeneric keeps exactly the binders term names, which leaves
+        // the type as it was, and gives term itself when it names none.
+        quantGeneric(q, term)
       case _ =>
         quantGeneric(q, expr)
     }
