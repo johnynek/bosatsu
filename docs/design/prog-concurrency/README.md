@@ -380,7 +380,7 @@ signal the left child twice and requires a failing replay assertion.
 | Own a handle only if a fiber receives it | The handle of a canceled open is open and in no registry. |
 | Tear down while an open is in flight | The open succeeds after teardown and its handle stays open at the end of the run. |
 | Close handles before the children are collected | Teardown closes a handle that a running child still borrows. |
-| Kill a child that has already exited | Teardown signals a process identifier that the host may have reused. |
+| Kill a child that has already exited | Teardown signals a child that only needs to be collected. |
 | Close the oldest handle first | Teardown closes handles in the order they were opened. |
 | Stop teardown at the first failed close | The remaining handle stays open. |
 | Let teardown close a handle the program closed | A closed handle is still in the registry and would be closed again. |
