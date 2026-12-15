@@ -1,0 +1,7 @@
+package Fixture/Renames
+
+from Fixture/Types import Foo as Bar, Baz, foo as bar
+from Fixture/Types import Baz, Foo as Bar, qux
+from Fixture/Other import (x)
+export Bar(), Baz, bar,
+exposes Fixture/Types, Fixture/Other, Fixture/Types

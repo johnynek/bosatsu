@@ -1,0 +1,2 @@
+package Fixture/Rename
+from Fixture/A import x as

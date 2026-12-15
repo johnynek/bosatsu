@@ -1,0 +1,6 @@
+package Fixture/TwoExports
+export a
+export b
+
+a = 1
+b = 2

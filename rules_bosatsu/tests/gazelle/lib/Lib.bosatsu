@@ -1,0 +1,11 @@
+package Gz/Lib
+
+from Gz/Base import make
+from Gz/LibUtil import twice
+
+export count, start
+exposes Gz/Base
+
+count = twice(2)
+
+start = make

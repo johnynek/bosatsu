@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify rules_bosatsu (stages 1, 2a, 2b, 3, 4, 5 and 6a) with real Bazel.
+"""Qualify rules_bosatsu and rules_bosatsu_gazelle (stages 1 to 6a) with real Bazel.
 
 Each case writes a throwaway workspace that depends on ./rules_bosatsu through
 local_path_override and builds fixtures from rules_bosatsu/tests. Every
@@ -8,7 +8,9 @@ change the result. All cases share one repository cache. Only the first build
 downloads the Bazel modules, the pinned JDK and the catalog release, and only
 the first core build downloads core, and only the first native build
 downloads the C runtime, its BDWGC and libuv sources and the zig C toolchain;
-every other build uses a fresh output base and --repository_disable_download.
+every other build uses a fresh output base and --repository_disable_download,
+except the import cases, which fetch from a local mirror, and the Gazelle
+workspace, which downloads rules_go, Gazelle and the Go SDK.
 
 1. Catalog: `version = "0.0.71"` fetches the pinned manifest and the jar it
    names and compiles a Predef-only group. The core library and C runtime the
@@ -91,7 +93,18 @@ every other build uses a fresh output base and --repository_disable_download.
    child that misses its parent's pin, two files claiming one release and
    invalid tags are rejected. After `bazel fetch`, the program builds and
    runs without the network or the mirror.
-11. Invalid toolchain tags fail with specific messages.
+11. Gazelle (stage 2c), under the same checkout toolchain. The Go header
+   reader and the extension pass their unit tests. The reader writes the
+   candidate jar's `tool headers` JSON for every tracked .bosatsu file and
+   accepted fixture, and rejects every file the jar rejects. Gazelle writes
+   the BUILD.out file of each directory of rules_bosatsu/tests/gazelle and
+   reports its conflicts, unresolved imports and group cycle. With every
+   deps attribute stripped from the packages fixtures, Gazelle writes the
+   hand-written deps back, gives each group written to fail the deps of the
+   group with its sources, and every group builds. While a source does not
+   parse, a run changes no BUILD file. A lazily indexed run keeps the deps
+   it cannot check, and a second run changes nothing.
+12. Invalid toolchain tags fail with specific messages.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar and embed no runtime archive digest, as a plain `sbt cli/assembly`
@@ -101,6 +114,7 @@ does; release builds embed one.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import io
 import json
@@ -1550,6 +1564,235 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     print("ok: after bazel fetch, the program builds and runs without the network or the mirror")
 
 
+GAZELLE = REPO / "rules_bosatsu_gazelle"
+HEADER_FIXTURES = GAZELLE / "headers" / "testdata"
+GAZELLE_FIXTURE = RULES / "tests" / "gazelle"
+# Gazelle regenerates the deps of these packages fixtures, then every group
+# in them, including those written to fail, must build.
+REGENERATED = ("app", "cache", "prog", "strict")
+GAZELLE_LAYOUT = {**{name: PACKAGES / name for name in REGENERATED}, "gazelle": GAZELLE_FIXTURE}
+
+GAZELLE_MODULE = """
+bazel_dep(name = "rules_bosatsu_gazelle")
+local_path_override(module_name = "rules_bosatsu_gazelle", path = {path})
+bazel_dep(name = "gazelle", version = {version})
+"""
+
+GAZELLE_BUILD = """\
+load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
+
+# Until stage 6b indexes the toolchain, core's packages resolve by name.
+# gazelle:resolve_regexp bosatsu ^Bosatsu/ @bosatsu_toolchains//:core
+
+gazelle_binary(
+    name = "gazelle_bin",
+    languages = ["@rules_bosatsu_gazelle//bosatsu"],
+)
+
+gazelle(
+    name = "gazelle",
+    gazelle = ":gazelle_bin",
+)
+"""
+
+# Header cases that are awkward to commit: line endings, a byte-order mark
+# and malformed UTF-8 that an editor or git setting could rewrite. Each maps
+# to whether the jar accepts it.
+GENERATED_HEADERS = {
+    "crlf_body.bosatsu": (True, b"package Gen/CrlfBody\nfrom Gen/A import a\n\nvalue = a\r\n"),
+    "crlf_header.bosatsu": (False, b"package Gen/CrlfHeader\r\nfrom Gen/A import a\r\n"),
+    "byte_order_mark.bosatsu": (False, b"\xef\xbb\xbfpackage Gen/ByteOrderMark\n"),
+    "malformed_utf8_comment.bosatsu": (True, b"package Gen/Malformed\n# \xff\xfe is not UTF-8\nfrom Gen/A import a\n"),
+}
+
+# What Gazelle must report for the gazelle fixture's directives and imports.
+GAZELLE_DIAGNOSTICS = (
+    "//gazelle/conflict: # gazelle:bosatsu_test conflict: conflict_test is already a filegroup that does not test conflict",
+    "//gazelle/conflict: # gazelle:bosatsu_test missing: there is no bosatsu_packages target missing here",
+    "//gazelle/conflict: # gazelle:bosatsu_binary conflict_test Gz/Conflict: conflict_test is already a filegroup "
+    "that does not run Gz/Conflict",
+    "//gazelle/conflict: # gazelle:bosatsu_binary main Gz/Missing: no bosatsu_packages target here holds Gz/Missing",
+    "//gazelle/conflict: # gazelle:bosatsu_binary conflict Gz/Conflict: conflict is already a bosatsu_packages that "
+    "does not run Gz/Conflict",
+    "//gazelle/unresolved: no target supplies Gz/Nowhere (Gz/Unresolved imports Gz/Nowhere)",
+    "//gazelle/unresolved: Gz/Dup is supplied by //gazelle/dup:first and //gazelle/dup:second "
+    "(Gz/Unresolved imports Gz/Dup)",
+    "//gazelle/cycle/b: its deps form a cycle: //gazelle/cycle/b needs //gazelle/cycle/a (Gz/CycleB imports "
+    "Gz/CycleAUtil), then //gazelle/cycle/a needs //gazelle/cycle/b (Gz/CycleA imports Gz/CycleB)",
+)
+
+DEPS_ATTR = re.compile(r"\n    deps = \[[^\]]*\],")
+
+
+def read_headers(command: list[str], sources: list[Path], out: Path) -> tuple[bool, str]:
+    """Runs a header reader over sources; returns whether it succeeded and its output or error."""
+    if out.exists():
+        out.unlink()
+    result = subprocess.run([*command, *(arg for source in sources for arg in ("--src", str(source))),
+                             "--out", str(out)], capture_output=True, text=True)
+    if result.returncode != 0:
+        return False, result.stdout + result.stderr
+    return True, out.read_text()
+
+
+def header_parity_cases(ws: Workspace, candidate: Path) -> None:
+    """Checks Gazelle's Go header reader against the candidate jar's `tool headers`."""
+    ws.build("@rules_bosatsu_gazelle//cmd/headers")
+    ws.run("cquery", "@rules_bosatsu_gazelle//cmd/headers", "--output=files")
+    go_reader = [str(ws.root / ws.stdout.strip())]
+    jar_reader = ["java", "-jar", str(candidate), "tool", "headers"]
+    cases = ws.root.parent / "headers"
+    cases.mkdir()
+    rejected_fixtures = f"{(HEADER_FIXTURES / 'reject').relative_to(REPO)}/"
+    tracked = checkout_files("*.bosatsu")
+    accepted = [REPO / name for name in tracked if not name.startswith(rejected_fixtures)]
+    rejected = [REPO / name for name in tracked if name.startswith(rejected_fixtures)]
+    for name, (accepts, data) in GENERATED_HEADERS.items():
+        (cases / name).write_bytes(data)
+        (accepted if accepts else rejected).append(cases / name)
+
+    jar_ok, jar_out = read_headers(jar_reader, accepted, cases / "jar.json")
+    check(jar_ok, f"the jar rejected a header expected to parse:\n{jar_out}")
+    go_ok, go_out = read_headers(go_reader, accepted, cases / "go.json")
+    check(go_ok, f"the Go reader rejected a header the jar reads:\n{go_out}")
+    jar_index, go_index = json.loads(jar_out), json.loads(go_out)
+    differing = [(want, got) for want, got in zip(jar_index["packages"], go_index["packages"]) if want != got]
+    check(jar_index == go_index and not differing,
+          "the Go reader's headers differ from the jar's; first difference:\n"
+          + ("\n".join(json.dumps(entry, ensure_ascii=False) for entry in differing[0]) if differing
+             else f"{len(jar_index['packages'])} and {len(go_index['packages'])} packages"))
+
+    # One file per run, since one rejected file fails the whole batch.
+    def both_reject(index_source: tuple[int, Path]) -> str:
+        index, source = index_source
+        outcomes = [read_headers(reader, [source], cases / f"{kind}-{index}.json")
+                    for kind, reader in (("jar", jar_reader), ("go", go_reader))]
+        return "" if not outcomes[0][0] and not outcomes[1][0] else (
+            f"{source}: the jar {'accepts' if outcomes[0][0] else 'rejects'} it and the Go reader "
+            f"{'accepts' if outcomes[1][0] else 'rejects'} it")
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+        mismatches = [message for message in pool.map(both_reject, enumerate(rejected)) if message]
+    check(not mismatches, "\n".join(mismatches))
+    print(f"ok: the Go header reader writes the jar's headers for {len(accepted)} sources and rejects the "
+          f"{len(rejected)} the jar rejects")
+
+
+def bosatsu_rules(ws: Workspace, expression: str) -> dict[str, dict[str, list[str]]]:
+    """The explicitly set srcs, deps and tags of each bosatsu_packages target in expression."""
+    ws.run("query", f"kind(bosatsu_packages, {expression})", "--output=streamed_jsonproto")
+    rules = {}
+    for target in json_objects(ws.stdout):
+        rule = target["rule"]
+        attrs = {attr["name"]: attr.get("stringListValue", []) for attr in rule.get("attribute", [])
+                 if attr.get("explicitlySpecified")}
+        rules[rule["name"]] = {name: sorted(attrs.get(name, [])) for name in ("srcs", "deps", "tags")}
+    return rules
+
+
+def build_files(root: Path) -> dict[str, str]:
+    return {str(path.relative_to(root)): path.read_text() for path in sorted(root.rglob("BUILD.bazel"))}
+
+
+def gazelle_cases(bazel: Bazel, tags: str, candidate: Path) -> None:
+    """Checks the Gazelle extension and its Go header reader (stage 2c).
+
+    The workspace downloads rules_go, Gazelle and the Go SDK, so it runs
+    online. Under the checkout toolchain, so groups importing core build.
+    """
+    bazel.online = True
+    ws = bazel.workspace("gazelle", tags, layout=GAZELLE_LAYOUT)
+    version = re.search(r'bazel_dep\(name = "gazelle", version = ("[^"]+")\)', (GAZELLE / "MODULE.bazel").read_text())
+    check(version is not None, f"no gazelle bazel_dep in {GAZELLE / 'MODULE.bazel'}")
+    with (ws.root / "MODULE.bazel").open("a") as module:
+        module.write(GAZELLE_MODULE.format(path=json.dumps(str(GAZELLE)), version=version.group(1)))
+    (ws.root / "BUILD.bazel").write_text(GAZELLE_BUILD)
+    ws.test("@rules_bosatsu_gazelle//...")
+    print("ok: the Go header reader and the Gazelle extension pass their unit tests")
+
+    header_parity_cases(ws, candidate)
+
+    # The packages fixtures lose every deps attribute; Gazelle must write
+    # them back. The gazelle fixture's BUILD.in files become BUILD files, and
+    # its BUILD.out files say what Gazelle writes there.
+    regenerated = " + ".join(f"//{package}/..." for package in REGENERATED)
+    written = bosatsu_rules(ws, regenerated)
+    for package in REGENERATED:
+        build = ws.root / package / "BUILD.bazel"
+        stripped, count = DEPS_ATTR.subn("", build.read_text())
+        check(count > 0, f"{build} has no deps to strip")
+        build.write_text(stripped)
+    fixture = ws.root / "gazelle"
+    expected = {}
+    for path in sorted(fixture.rglob("BUILD.*")):
+        if path.name == "BUILD.in":
+            path.rename(path.with_name("BUILD.bazel"))
+        elif path.name == "BUILD.out":
+            expected[str(path.with_name("BUILD.bazel").relative_to(fixture))] = path.read_text()
+            path.unlink()
+    output = ws.run("run", "//:gazelle")
+    for text in GAZELLE_DIAGNOSTICS:
+        check(text in output, f"expected {text!r} in Gazelle's output:\n{output}")
+    generated = build_files(fixture)
+    for name in sorted(set(expected) | set(generated)):
+        check(generated.get(name) == expected.get(name),
+              f"Gazelle wrote {name} as:\n{generated.get(name)}\nexpected:\n{expected.get(name)}")
+    print("ok: Gazelle writes the gazelle fixture's groups, deps, tests and binaries, and reports conflicts, "
+          "unresolved imports and a cycle between groups")
+
+    # Hand-written deps come back exactly. Each manual group was written
+    # with wrong deps to fail; it now gets the deps of the group with its
+    # sources, so every group builds.
+    rewritten = bosatsu_rules(ws, regenerated)
+    check(sorted(rewritten) == sorted(written), f"Gazelle changed the groups: {sorted(written)} to {sorted(rewritten)}")
+    for label, attrs in written.items():
+        if "manual" not in attrs["tags"]:
+            check(rewritten[label]["deps"] == attrs["deps"],
+                  f"Gazelle wrote {label}'s deps as {rewritten[label]['deps']}, not {attrs['deps']}")
+        twins = {tuple(other["deps"]) for other in rewritten.values() if other["srcs"] == attrs["srcs"]}
+        check(len(twins) == 1, f"groups with {label}'s sources got different deps: {twins}")
+    buildable = bosatsu_rules(ws, f"{regenerated} + //gazelle/... - //gazelle/cycle/... - //gazelle/unresolved/...")
+    ws.build(*buildable)
+    repaired = sum("manual" in attrs["tags"] for attrs in written.values())
+    print(f"ok: Gazelle writes back the packages fixtures' deps, repairing the {repaired} groups written to fail, "
+          f"and all {len(buildable)} groups build")
+
+    # With -index=lazy, Gazelle indexes only the directory it updates, so
+    # the extension keeps the deps it cannot check. Gazelle 1's default
+    # index covers every directory even when one is named.
+    # A source that does not parse leaves its directory as it is. Its
+    # package drops out of the index, so every group keeps its deps rather
+    # than lose its edge to that directory.
+    before = build_files(ws.root)
+    base = fixture / "base" / "Base.bosatsu"
+    base_source = base.read_text()
+    base.write_text("package Gz/Base\n\nfrom Gz/Other import\n")
+    (fixture / "base" / "Extra.bosatsu").write_text("package Gz/Extra\n")
+    output = ws.run("run", "//:gazelle")
+    for text in ("gazelle/base/Base.bosatsu:3:21: expected a space and an imported name after import",
+                 "//gazelle/base: leaving its Bosatsu targets unchanged until every source parses",
+                 "bosatsu: some sources do not parse, so existing deps are kept"):
+        check(text in output, f"expected {text!r} in Gazelle's output:\n{output}")
+    check(build_files(ws.root) == before, "Gazelle changed BUILD files while a source did not parse")
+    base.write_text(base_source)
+    (fixture / "base" / "Extra.bosatsu").unlink()
+    print("ok: while a source does not parse, Gazelle reports it and changes no BUILD file")
+
+    app = ws.root / "gazelle" / "app" / "BUILD.bazel"
+    output = ws.run("run", "//:gazelle", "--", "-index=lazy", "gazelle/app")
+    check("pass -index=all to resolve imports" in output, f"a lazy Gazelle run gave no warning:\n{output}")
+    check(build_files(ws.root) == before, "a lazily indexed Gazelle run changed BUILD files")
+    stripped, count = DEPS_ATTR.subn("", app.read_text())
+    check(count == 1, f"{app} has no deps to strip")
+    app.write_text(stripped)
+    ws.run("run", "//:gazelle", "--", "gazelle/app")
+    check(build_files(ws.root) == before, "Gazelle updating only //gazelle/app did not restore its deps")
+    ws.run("run", "//:gazelle")
+    check(build_files(ws.root) == before, "a second Gazelle run changed BUILD files")
+    print("ok: a second Gazelle run leaves every BUILD file unchanged; a lazily indexed run keeps the deps it "
+          "cannot check, and one updating a single directory restores them")
+
+
 def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
     hex_a = "a" * 64
     ws = bazel.workspace("tags", tag(version="0.0.0-unknown"))
@@ -1641,6 +1884,8 @@ def main() -> None:
         binary_cases(bazel, checkout)
         bazel.shutdown()
         import_cases(bazel, checkout)
+        bazel.shutdown()
+        gazelle_cases(bazel, checkout, candidate)
         bazel.shutdown()
         tag_cases(bazel, args.version, manifest_sha256)
     except Failure as failure:

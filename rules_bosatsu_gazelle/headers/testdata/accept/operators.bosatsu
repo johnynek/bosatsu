@@ -1,0 +1,15 @@
+package Fixture/Operators
+
+from Fixture/Ops import (
+  operator +,
+  operator <=> as cmp,
+  operator .. as range,
+  operator -->,
+  operator ==,
+  operator =>,
+  operator |>,
+  operator ~,
+)
+from Fixture/Ops import operator <-- as back, operator .+, operatorx
+
+exported = 1

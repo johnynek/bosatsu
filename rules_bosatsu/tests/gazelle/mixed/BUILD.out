@@ -1,0 +1,32 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+# A hand-chosen group: Gazelle keeps the files that exist and drops
+# Gone.bosatsu. Three.bosatsu goes to a new group named after the directory.
+bosatsu_packages(
+    name = "pair",
+    srcs = [
+        "One.bosatsu",
+        "Two.bosatsu",
+    ],
+)
+
+genrule(
+    name = "gen_source",
+    outs = ["Gen.bosatsu"],
+    cmd = "printf 'package Gz/Gen\\n\\nfrom Gz/One import one\\n\\nexport gen\\n\\ngen = one\\n' > $@",
+)
+
+# Gazelle cannot read a generated source, so it keeps this group's srcs and
+# deps as they are.
+bosatsu_packages(
+    name = "generated",
+    srcs = ["Gen.bosatsu"],
+    deps = [":pair"],
+)
+
+bosatsu_packages(
+    name = "mixed",
+    srcs = ["Three.bosatsu"],
+    visibility = ["//visibility:public"],
+    deps = [":pair"],
+)

@@ -1,0 +1,7 @@
+package Gz/Base
+
+export Box(), make
+
+struct Box(value: Int)
+
+make = Box(1)

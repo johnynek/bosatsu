@@ -1,0 +1,2 @@
+# The Gazelle extension is //bosatsu; //headers is its header reader and
+# //cmd/headers runs the reader as the compiler's `tool headers` does.

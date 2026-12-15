@@ -1,0 +1,5 @@
+package Gz/CycleA
+
+from Gz/CycleB import b
+
+a = b

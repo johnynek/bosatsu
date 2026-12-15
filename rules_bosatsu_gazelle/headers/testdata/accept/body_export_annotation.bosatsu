@@ -1,0 +1,3 @@
+package Fixture/BodyExport
+
+export: Int = 1

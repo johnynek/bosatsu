@@ -1,0 +1,6 @@
+package Gz/App
+
+from Bosatsu/Prog import Main, pure
+from Gz/Lib import count
+
+main = Main(_ -> pure(count))

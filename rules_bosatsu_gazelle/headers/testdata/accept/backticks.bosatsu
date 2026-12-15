@@ -1,0 +1,11 @@
+package Fixture/Backticks
+
+from Fixture/Names import `with space`, `tick\`s` as ticks, `\x41\u00e9\U0001F600\o12`, `quote\'\"\$`, ``
+from Fixture/Names import `tab	raw`, `bell\a\b\f\v\r\n\t\\\x01`
+from Fixture/Names import (
+  `continued\
+line`,
+  `literal
+newline` as nl,
+  `é and 😀`,
+)

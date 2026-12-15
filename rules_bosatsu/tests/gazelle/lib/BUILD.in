@@ -1,0 +1,3 @@
+# gazelle:bosatsu_test lib
+# A repeated directive asks for the same test.
+# gazelle:bosatsu_test lib

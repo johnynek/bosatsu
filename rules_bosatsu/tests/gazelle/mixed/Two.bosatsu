@@ -1,0 +1,7 @@
+package Gz/Two
+
+from Gz/One import one
+
+export two
+
+two = add(one, one)

@@ -1,0 +1,2 @@
+package Fixture/Tick
+from Fixture/A import `open

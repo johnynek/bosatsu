@@ -1,0 +1,2 @@
+package Fixture/Arrow
+from Fixture/A import operator <-

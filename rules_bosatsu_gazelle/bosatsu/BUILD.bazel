@@ -1,0 +1,33 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "bosatsu",
+    srcs = [
+        "config.go",
+        "generate.go",
+        "lang.go",
+        "resolve.go",
+    ],
+    importpath = "github.com/johnynek/bosatsu/rules_bosatsu_gazelle/bosatsu",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//headers",
+        "@gazelle//config",
+        "@gazelle//label",
+        "@gazelle//language",
+        "@gazelle//repo",
+        "@gazelle//resolve",
+        "@gazelle//rule",
+    ],
+)
+
+go_test(
+    name = "bosatsu_test",
+    size = "small",
+    srcs = [
+        "generate_test.go",
+        "resolve_test.go",
+    ],
+    embed = [":bosatsu"],
+    deps = ["@gazelle//config"],
+)

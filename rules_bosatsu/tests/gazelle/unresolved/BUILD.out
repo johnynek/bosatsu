@@ -1,0 +1,7 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+bosatsu_packages(
+    name = "unresolved",
+    srcs = ["Unresolved.bosatsu"],
+    visibility = ["//visibility:public"],
+)

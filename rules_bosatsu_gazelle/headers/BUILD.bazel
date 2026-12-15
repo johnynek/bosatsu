@@ -1,0 +1,18 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "headers",
+    srcs = [
+        "headers.go",
+        "summary.go",
+    ],
+    importpath = "github.com/johnynek/bosatsu/rules_bosatsu_gazelle/headers",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "headers_test",
+    size = "small",
+    srcs = ["headers_test.go"],
+    embed = [":headers"],
+)

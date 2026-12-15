@@ -1,0 +1,9 @@
+package Fixture/Exposes
+exposes ()
+exposes (
+  # Nothing yet.
+)
+exposes (Fixture/A,
+  Fixture/B/C, # nested
+)
+exposes Fixture/D

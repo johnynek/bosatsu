@@ -1,0 +1,16 @@
+# A comment before the package line.
+
+	# An indented comment line.
+package	Fixture/Comments  # a comment after the package name
+# A comment between clauses.
+	
+from Fixture/A import a # a comment after an import
+from Fixture/B import b	,	c
+# A comment before the export.
+export (
+  comments,
+)
+# A comment before exposes.
+exposes Fixture/A # a comment after exposes
+
+comments = a
