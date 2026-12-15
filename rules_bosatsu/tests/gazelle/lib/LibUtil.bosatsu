@@ -1,0 +1,8 @@
+package Gz/LibUtil
+
+export twice
+
+def twice(i: Int) -> Int:
+  add(i, i)
+
+checks = Assertion(eq_Int(twice(2), 4), "twice doubles")

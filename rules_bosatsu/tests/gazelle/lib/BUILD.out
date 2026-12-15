@@ -1,0 +1,20 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages", "bosatsu_test")
+
+# gazelle:bosatsu_test lib
+# A repeated directive asks for the same test.
+# gazelle:bosatsu_test lib
+
+bosatsu_packages(
+    name = "lib",
+    srcs = [
+        "Lib.bosatsu",
+        "LibUtil.bosatsu",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["//gazelle/base"],
+)
+
+bosatsu_test(
+    name = "lib_test",
+    packages = ":lib",
+)

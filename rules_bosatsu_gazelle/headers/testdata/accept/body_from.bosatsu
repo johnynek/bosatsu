@@ -1,0 +1,5 @@
+package Fixture/BodyFrom
+exposes ()
+# The body starts here.
+
+from = 1

@@ -1,0 +1,5 @@
+package Gz/CycleAUtil
+
+export util
+
+util = 1

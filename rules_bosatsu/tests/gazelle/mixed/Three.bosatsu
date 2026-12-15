@@ -1,0 +1,5 @@
+package Gz/Three
+
+from Gz/Two import two
+
+three = add(two, 1)

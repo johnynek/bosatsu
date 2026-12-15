@@ -1,0 +1,7 @@
+package Gz/CycleB
+
+from Gz/CycleAUtil import util
+
+export b
+
+b = util

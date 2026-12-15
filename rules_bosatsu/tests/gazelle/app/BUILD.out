@@ -1,0 +1,20 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_packages")
+
+# gazelle:bosatsu_binary main Gz/App
+
+bosatsu_packages(
+    name = "app",
+    srcs = ["App.bosatsu"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//gazelle/base",
+        "//gazelle/lib",
+        "@bosatsu_toolchains//:core",
+    ],
+)
+
+bosatsu_binary(
+    name = "main",
+    main_package = "Gz/App",
+    packages = ":app",
+)

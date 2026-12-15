@@ -1,0 +1,6 @@
+package Fixture/Late
+export run
+
+from Fixture/Work import work
+
+run = work

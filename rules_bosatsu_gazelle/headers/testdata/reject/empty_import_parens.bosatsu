@@ -1,0 +1,2 @@
+package Fixture/EmptyImport
+from Fixture/A import ()

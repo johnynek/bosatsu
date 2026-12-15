@@ -1,0 +1,8 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+bosatsu_packages(
+    name = "b",
+    srcs = ["B.bosatsu"],
+    visibility = ["//visibility:public"],
+    deps = ["//gazelle/cycle/a"],
+)

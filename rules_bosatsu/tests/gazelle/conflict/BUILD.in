@@ -1,0 +1,11 @@
+# gazelle:bosatsu_test conflict
+# gazelle:bosatsu_test missing
+# gazelle:bosatsu_binary conflict_test Gz/Conflict
+# gazelle:bosatsu_binary main Gz/Missing
+# This run names the new group conflict, so the binary cannot take the name.
+# gazelle:bosatsu_binary conflict Gz/Conflict
+
+filegroup(
+    name = "conflict_test",
+    srcs = ["Conflict.bosatsu"],
+)

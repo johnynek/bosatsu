@@ -1,0 +1,15 @@
+"""Gazelle support for rules_bosatsu: a Go language extension and header reader."""
+
+module(
+    name = "rules_bosatsu_gazelle",
+    version = "0.0.0",
+    bazel_compatibility = [">=9.2.0"],
+)
+
+bazel_dep(name = "gazelle", version = "0.55.0")
+bazel_dep(name = "rules_go", version = "0.66.0")
+
+# rules_go reaches apple_support 2.11.0, whose macOS C toolchain fails to
+# analyze with the rules_cc 0.2.30 that rules_bosatsu needs. 2.13.0 works
+# with both, so a workspace using the two modules builds Go on macOS.
+bazel_dep(name = "apple_support", version = "2.13.0")

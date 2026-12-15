@@ -5,8 +5,11 @@ the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
 compiler toolchain (stage 1), package compilation with `bosatsu_packages`
 (stages 2a and 2b), the C runtime (stage 3), `bosatsu_test` (stage 4),
 `bosatsu_binary` (stage 5) and published libraries with `bosatsu_import`
-(stage 6a) are in place. Graph-wide checks, such as one package supplied by
-two groups, happen when a test or binary composes its groups, not per group.
+(stage 6a) are in place. Gazelle can write the BUILD files for local groups
+(stage 2c) with the separate
+[rules_bosatsu_gazelle](../rules_bosatsu_gazelle/README.md) module. Graph-wide
+checks, such as one package supplied by two groups, happen when a test or
+binary composes its groups, not per group.
 
 ## Selecting the compiler
 
@@ -313,6 +316,16 @@ and each library keeps its private dependencies in its own scope: Parser's
 private `Left` and `Right` can use two releases of `Shared/Api` in one
 program, as long as no group imports both.
 
+## Generating BUILD files
+
+[rules_bosatsu_gazelle](../rules_bosatsu_gazelle/README.md) is a Gazelle
+extension that groups each directory's sources into a `bosatsu_packages`
+target, keeps hand-chosen groups, and writes each group's deps from the
+package headers: every package its sources import and, through `exposes`,
+every package those expose. Tests and programs come from
+`# gazelle:bosatsu_test` and `# gazelle:bosatsu_binary` directives. It is a
+separate module, so using these rules does not bring in rules_go or Gazelle.
+
 ## Verification
 
 Downloads go through Bazel's downloader with the expected SHA-256. Local files
@@ -367,7 +380,10 @@ under the toolchain a release of this checkout would publish: the candidate
 jar, the core library it publishes from `test_workspace` and an archive of
 `c_runtime`, built the way the release workflow builds them. The import
 cases serve the Parser fixture graph from `test_workspace/inspect_library`
-through a local `file://` mirror. A breaking
+through a local `file://` mirror. The Gazelle cases download rules_go,
+Gazelle and the Go SDK, check
+[rules_bosatsu_gazelle](../rules_bosatsu_gazelle/README.md)'s header reader
+against the candidate jar, and build what Gazelle writes. A breaking
 change to core or the runtime therefore needs only the fixtures that use it
 to follow it, and the catalog check keeps the rules working with a published
 release.

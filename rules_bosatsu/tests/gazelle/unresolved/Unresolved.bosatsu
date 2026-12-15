@@ -1,0 +1,6 @@
+package Gz/Unresolved
+
+from Gz/Dup import dup
+from Gz/Nowhere import nothing
+
+value = (dup, nothing)

@@ -1,0 +1,2 @@
+package Fixture/Surrogate
+from Fixture/A import `\ud800`

@@ -1,0 +1,5 @@
+package Gz/One
+
+export one
+
+one = 1

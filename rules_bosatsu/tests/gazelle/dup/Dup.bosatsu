@@ -1,0 +1,5 @@
+package Gz/Dup
+
+export dup
+
+dup = 1

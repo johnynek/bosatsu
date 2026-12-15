@@ -1,0 +1,4 @@
+package Fixture/Unclosed
+from Fixture/Ok import ok
+from Fixture/Broken import (
+run = ok

@@ -1,0 +1,2 @@
+package Fixture/NoSpace
+from Fixture/A import(x)

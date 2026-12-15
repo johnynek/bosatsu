@@ -1,0 +1,5 @@
+package Fixture/BodyExposes
+exposes ()
+exposes
+  # A union pattern.
+  | other = 1

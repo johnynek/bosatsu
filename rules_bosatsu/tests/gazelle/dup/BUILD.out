@@ -1,0 +1,14 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_packages")
+
+# Two groups supply Gz/Dup, so Gazelle cannot choose one for an importer.
+bosatsu_packages(
+    name = "first",
+    srcs = ["Dup.bosatsu"],
+    visibility = ["//visibility:public"],
+)
+
+bosatsu_packages(
+    name = "second",
+    srcs = ["Dup.bosatsu"],
+    visibility = ["//visibility:public"],
+)
