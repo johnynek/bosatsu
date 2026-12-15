@@ -986,6 +986,13 @@ class TypeTest extends munit.ScalaCheckSuite {
       )
     )
     assertHoists(underExists, underExists)
+
+    // The third block still starts with a forall after splitQuantifiers,
+    // so the applications beneath it are outside this pass's traversal.
+    val alternating = parse(
+      "forall a. exists b. forall c. exists d. a -> b -> c -> d -> forall e. e"
+    )
+    assertEquals(Type.hoistQuantifiersCovariantDeep(alternating, kindOfFn), alternating)
   }
 
   test("occursOnlyCovariantly follows variances through applications") {
@@ -1109,6 +1116,9 @@ class TypeTest extends munit.ScalaCheckSuite {
     List(
       (closed, parse(s"exists f: +* -> *, u. $result"), (_: Type) => None),
       (parse(body), parse(s"exists u. $result"), kindOf),
+      // Hoisting u exposes a, and hoisting v within a's scope exposes b.
+      // a and v stay in the outer f argument below exists f, u. b stays
+      // in an inner f argument below exists v.
       (
         parse("exists f: +* -> *. f[f[exists u. forall a. f[exists v. forall b. b]]]"),
         parse("exists f: +* -> *, u. f[forall a. exists v. f[forall b. f[b]]]"),

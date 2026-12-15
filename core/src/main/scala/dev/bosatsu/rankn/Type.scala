@@ -888,17 +888,16 @@ object Type {
     loop(tpe, path.toList).value.map { case (vars, body) => forAll(vars, body) }
   }
 
-  /** Hoist forall binders, and the exists binders whose variables occur only
-    * covariantly in their bodies, out of every all-covariant path.
+  /** Hoist eligible binders along covariant application arguments into
+    * the leading forall block and the exists block that follows it.
     *
-    * This puts a type in a weak-prenex form, with universals outside
-    * existentials as in every `Type`, that is the same type. So two binders
-    * stay where they are. An existential whose variable is not covariant in
-    * its body (see occursOnlyCovariantly): `Bool -> exists a. (a, a -> Int)`
-    * is not `exists a. Bool -> (a, a -> Int)`. And a universal under an
-    * existential of the type, which would have to move outside it:
-    * `exists a. Option[forall b. b -> a]` is not
-    * `forall b. exists a. Option[b -> a]`.
+    * An existential moves only if every non-phantom use of its variable
+    * is covariant (see [[occursOnlyCovariantly]]). For example, each call of
+    * `Bool -> exists a. (a, a -> Int)` can hide a different type.
+    * An enclosing existential blocks adding an argument's forall to the
+    * leading block. Turning `exists a. Option[forall b. b -> a]` into
+    * `forall b. exists a. Option[b -> a]` would let the witness for `a`
+    * depend on `b`. This pass leaves the forall in the argument.
     *
     * A hoisted binder is renamed where it would clash with another binder or
     * capture a free variable. `kindOf` must give the kind of every applied
@@ -924,6 +923,9 @@ object Type {
     ): Eval[Type] =
       Eval.defer {
         val (outerForalls, outerExists, body) = splitQuantifiers(tpe)
+        // In forall a. exists b. forall c. exists d. T, body still starts
+        // at forall c. unapplyAll returns it with no arguments, so this
+        // visit leaves the rest of the alternating prefix in place.
         val (cons, args) = unapplyAll(body)
         val outerBinders = outerForalls ::: outerExists
         val kindOf = kindUnder(outerBinders, outerKindOf)
@@ -952,8 +954,8 @@ object Type {
                 if (!isCovariant(idx) || !hasQuantifiers(arg)) keepArg
                 else {
                   val (fas, exs, argBody) = splitQuantifiers(arg)
-                  // A witness for an enclosing exists cannot depend on a nested
-                  // forall, so that forall and any binders under it stay put.
+                  // quantify puts lifted foralls before outerExists. Keep the
+                  // argument's forall and the binders beneath it under that exists.
                   if (fas.nonEmpty && outerExists.nonEmpty) keepArg
                   else {
                     val argKindOf = kindUnder(fas ::: exs, kindOf)
