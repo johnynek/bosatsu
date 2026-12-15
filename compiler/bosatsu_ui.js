@@ -222145,7 +222145,7 @@ $p.cZA = (function(q, expr) {
       var this$3 = $m_Ldev_bosatsu_rankn_Type$().bja(q$tailLocal1.FL(), q$tailLocal1.IF(), x2741);
       var that = x2740.aC();
       if ($m_Ldev_bosatsu_rankn_Type$().ct(this$3, that)) {
-        return x2740;
+        return $p_Ldev_bosatsu_TypedExpr$__quantGeneric$1__Ldev_bosatsu_TypedExpr$Quantification__Ldev_bosatsu_TypedExpr__Ldev_bosatsu_TypedExpr(this, q$tailLocal1, x2740);
       }
     }
     return $p_Ldev_bosatsu_TypedExpr$__quantGeneric$1__Ldev_bosatsu_TypedExpr$Quantification__Ldev_bosatsu_TypedExpr__Ldev_bosatsu_TypedExpr(this, q$tailLocal1, expr$tailLocal3);
@@ -464984,9 +464984,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.ap4 = null;
   this.bMr = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.Xv = "0.0.0+1-629dfd90-SNAPSHOT";
+  this.Xv = "0.0.0+1-0ca06a2b-SNAPSHOT";
   this.b5R = "3.8.2";
-  this.a6N = new $c_s_Some("629dfd90a51be2f1a7d7de6a9ef7c0ca543bb2a9");
+  this.a6N = new $c_s_Some("0ca06a2bc5ce035b714df99fae9aafcd1b49deb7");
   this.ap4 = "";
   this.bMr = ((((((("version: " + this.Xv) + ", scalaVersion: ") + this.b5R) + ", gitHeadCommit: ") + this.a6N) + ", cRuntimeArchiveHash: ") + this.ap4);
 }
