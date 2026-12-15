@@ -197,6 +197,63 @@ private[bosatsu] object LibraryInspection {
     ))
   }
 
+  /** Step 0s: the caller declares the root's direct dependency edges, and the
+    * root's descriptor must contain exactly those edges. A public or legacy
+    * unused-transitive-public edge must be declared public and a private edge
+    * private, and every declared identity must be the target of an edge of
+    * the same class. Only identities are compared: graph verification then
+    * authenticates each edge against the file the caller supplies for it.
+    * Every mismatch is reported, in identity order.
+    */
+  def checkDeclaredDependencies[P](
+      root: VerifiedLibrarySnapshot[P],
+      declaredPublic: List[LibraryIdentity],
+      declaredPrivate: List[LibraryIdentity]
+  ): Either[String, Unit] = {
+    given Ordering[LibraryIdentity] = libraryIdentityOrdering
+    val publicClass = "public"
+    val privateClass = "private"
+    def text(identity: LibraryIdentity): String = s"${identity._1.name} ${identity._2.render}"
+    def classes(entries: List[(LibraryIdentity, String)]): SortedMap[LibraryIdentity, SortedSet[String]] =
+      entries.foldLeft(SortedMap.empty[LibraryIdentity, SortedSet[String]]) {
+        case (all, (identity, edgeClass)) =>
+          all.updated(identity, all.getOrElse(identity, SortedSet.empty[String]) + edgeClass)
+      }
+
+    VerifiedLibraryGraph.directDependencies(root).flatMap { edges =>
+      val actual = classes(edges.map { case (visibility, target) =>
+        target -> (visibility match {
+          case LibraryDependencyVisibility.Private => privateClass
+          case LibraryDependencyVisibility.Public |
+              LibraryDependencyVisibility.UnusedTransitivePublic => publicClass
+        })
+      })
+      val declared = classes(
+        declaredPublic.map(_ -> publicClass) ::: declaredPrivate.map(_ -> privateClass)
+      )
+      val problems = (actual.keySet ++ declared.keySet).toList.flatMap { identity =>
+        val edgeClasses = actual.getOrElse(identity, SortedSet.empty[String])
+        val declaredClasses = declared.getOrElse(identity, SortedSet.empty[String])
+        if (edgeClasses === declaredClasses) Nil
+        else if (edgeClasses.isEmpty)
+          List(s"${text(identity)} is declared ${declaredClasses.mkString(" and ")} but is not a dependency")
+        else if (declaredClasses.isEmpty)
+          List(s"${edgeClasses.mkString(" and ")} dependency ${text(identity)} is not declared")
+        else
+          List(
+            s"${edgeClasses.mkString(" and ")} dependency ${text(identity)} is declared " +
+              declaredClasses.mkString(" and ")
+          )
+      }
+      Either.cond(
+        problems.isEmpty,
+        (),
+        s"declared dependencies of ${text((root.name, root.version))} do not match its descriptor: " +
+          problems.mkString("; ")
+      )
+    }
+  }
+
   /** The existing protobuf signature format is the public interface
     * projection. It intentionally contains no artifact paths, hashes, or
     * implementation data.

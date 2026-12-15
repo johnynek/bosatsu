@@ -1,12 +1,13 @@
 package dev.bosatsu.tool_command
 
-import cats.data.Validated
+import cats.data.{Validated, ValidatedNel}
 import cats.syntax.all._
-import com.monovore.decline.Opts
+import com.monovore.decline.{Argument, Opts}
 import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.{Bytes, PlatformIO}
 import dev.bosatsu.library.{
   DecodedLibraryWithDeps,
+  LibraryIdentity,
   Name,
   Version,
   VerifiedLibraryGraph,
@@ -20,10 +21,31 @@ object InspectLibraryCommand {
   private def serializedDoc(doc: Doc): Bytes =
     Bytes.fromUTF8String(doc.render(100))
 
+  /** The root's direct edges a caller declares with --exact-dependencies. */
+  private final case class DeclaredDependencies(
+      publicDependencies: List[LibraryIdentity],
+      privateDependencies: List[LibraryIdentity]
+  )
+
+  /** NAME@VERSION. Versions cannot contain '@', so split at the last one. */
+  private given Argument[LibraryIdentity] = new Argument[LibraryIdentity] {
+    def defaultMetavar: String = "name@version"
+    def read(string: String): ValidatedNel[String, LibraryIdentity] = {
+      val at = string.lastIndexOf('@')
+      if (at <= 0) Validated.invalidNel(s"expected NAME@VERSION, found '$string'")
+      else
+        (
+          Name.argumentName.read(string.substring(0, at)),
+          Version.versionArg.read(string.substring(at + 1))
+        ).mapN(_ -> _)
+    }
+  }
+
   private enum Mode[Path] {
     case DescriptorsOnly(outputPath: Path)
     case Full(
         contextPath: Path,
+        declared: Option[DeclaredDependencies],
         signaturePath: Option[Path],
         exposuresPath: Option[Path],
         membershipPath: Option[Path],
@@ -60,22 +82,45 @@ object InspectLibraryCommand {
     val implementationOut =
       Opts.option[Path]("implementation-out", "scoped authenticated artifact and edge JSON").orNone
     val descriptorOut = Opts.option[Path]("descriptor-out", "authenticated root descriptor JSON").orNone
+    val exactDependencies = Opts.flag(
+      "exact-dependencies",
+      "require the root's direct dependency edges to be exactly the declared ones"
+    ).orFalse
+    val publicDependencies = Opts.options[LibraryIdentity](
+      "public-dependency",
+      "NAME@VERSION of a declared public edge, including a legacy unused-transitive-public one (repeatable)"
+    ).orEmpty
+    val privateDependencies = Opts.options[LibraryIdentity](
+      "private-dependency",
+      "NAME@VERSION of a declared private edge (repeatable)"
+    ).orEmpty
+    val declaredDependencies: Opts[Option[DeclaredDependencies]] =
+      (exactDependencies, publicDependencies, privateDependencies).tupled.mapValidated {
+        case (true, publicDeps, privateDeps) =>
+          Validated.valid(Some(DeclaredDependencies(publicDeps, privateDeps)))
+        case (false, Nil, Nil) => Validated.valid(None)
+        case (false, _, _) =>
+          Validated.invalidNel("--public-dependency and --private-dependency require --exact-dependencies")
+      }
 
     val mode: Opts[Mode[Path]] = (
       descriptorsOnly,
       dependencyContext,
+      declaredDependencies,
       signatureOut,
       exposuresOut,
       membershipOut,
       implementationOut,
       descriptorOut
     ).tupled.mapValidated {
-      case (onlyDescriptors, context, signature, exposures, membership, implementation, descriptor) =>
+      case (onlyDescriptors, context, declared, signature, exposures, membership, implementation, descriptor) =>
         val hasFullOutput =
           signature.nonEmpty || exposures.nonEmpty || membership.nonEmpty || implementation.nonEmpty
         (onlyDescriptors, context, descriptor) match {
           case (true, Some(_), _) =>
             Validated.invalidNel("--descriptors-only does not accept --dependency-context")
+          case (true, _, _) if declared.nonEmpty =>
+            Validated.invalidNel("--descriptors-only does not accept --exact-dependencies")
           case (true, _, _) if hasFullOutput =>
             Validated.invalidNel("--descriptors-only accepts only --descriptor-out")
           case (true, None, Some(outputPath)) =>
@@ -88,7 +133,7 @@ object InspectLibraryCommand {
             Validated.invalidNel("full inspection requires at least one output")
           case (false, Some(contextPath), _) =>
             Validated.valid(Mode.Full(
-              contextPath, signature, exposures, membership, implementation, descriptor
+              contextPath, declared, signature, exposures, membership, implementation, descriptor
             ))
         }
     }
@@ -126,13 +171,25 @@ object InspectLibraryCommand {
                     )
                   } yield prepared
                 case Mode.Full(
-                    contextFile, signaturePath, exposuresPath, membershipPath,
+                    contextFile, declared, signaturePath, exposuresPath, membershipPath,
                     implementationPath, descriptorPath
                 ) =>
                   val allOutputPaths =
                     signaturePath.toList ::: exposuresPath.toList ::: membershipPath.toList :::
                       implementationPath.toList ::: descriptorPath.toList
                   for {
+                    // Check the declared edges before reading any dependency
+                    // file, so a missing or misclassified edge is reported as
+                    // such rather than as an incomplete dependency context.
+                    _ <- declared.traverse_ { dependencies =>
+                      moduleIOMonad.fromEither(
+                        LibraryInspection.checkDeclaredDependencies(
+                          snapshot,
+                          dependencies.publicDependencies,
+                          dependencies.privateDependencies
+                        ).leftMap(CliException.Basic(_))
+                      )
+                    }
                     context <- LibraryInspection.readDependencyContext(platform, contextFile)
                     graph <- VerifiedLibraryGraph.verify(platform, snapshot, context)
                     decoded <- DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries(graph)

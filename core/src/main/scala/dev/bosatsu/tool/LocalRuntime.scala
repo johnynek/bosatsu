@@ -49,6 +49,10 @@ private[bosatsu] object LocalRuntime {
       nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
       declaredInputs: SortedSet[P],
       core: Option[CoreScope],
+      // The libraries that bundles compiled without a scope map import from:
+      // the selected core and the manifest's library roots, sorted. Each
+      // package they export has exactly one of them as its provider.
+      unscopedLibraries: List[LibraryIdentity],
       // The toolchain manifest's C runtime. It implements the externals of
       // the selected core and of every source replacement under their
       // standard C names.
@@ -56,8 +60,9 @@ private[bosatsu] object LocalRuntime {
   )
 
   /** The toolchain core selected by `core_library`. Bundles compiled without
-    * a scope map bind every import that no loose bundle supplies to this
-    * library, after their recorded interface digests match its exports.
+    * a scope map bind an import that no loose bundle supplies to this library
+    * or to a library root, after their recorded interface digests match its
+    * exports. The runtime implements the core's externals.
     */
   final case class CoreScope(identity: LibraryIdentity)
 
@@ -155,7 +160,7 @@ private[bosatsu] object LocalRuntime {
         (),
         CliException.Basic("matched core source selection did not produce all source origins")
       ))
-      extraRoots = coreIdentity.toList
+      extraRoots = coreIdentity.toList ::: mixed.libraryRoots
       imported <- LibraryInspection.loadImportedInputs(
         platform,
         scopeMaps.valuesIterator.toList,
@@ -173,6 +178,7 @@ private[bosatsu] object LocalRuntime {
         matchedOrigins ++ replacementOrigins,
         nativeProviders,
         coreScope,
+        mixed.libraryRoots,
         toolchain.cRuntime.sha256,
         verifiedContext.libraries.map(_.path) ::: mixed.coreLibrary.toList :::
           mixed.runtimeArchive.toList ::: mixed.matchedSources.map(_.source),
@@ -351,6 +357,7 @@ private[bosatsu] object LocalRuntime {
       origins: SortedMap[PackageName, HashValue[Algo.Sha256]],
       nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
       core: Option[CoreScope],
+      libraryRoots: List[LibraryIdentity],
       runtimeSha256: HashValue[Algo.Sha256],
       declaredLibraryPaths: List[P],
       otherDeclaredInputs: List[P],
@@ -369,26 +376,39 @@ private[bosatsu] object LocalRuntime {
     }.toMap
 
     // Bundles compiled without a scope map name no owners. Each import that no
-    // loose bundle supplies binds to the selected toolchain core, which must
-    // be the only provider of its exported packages in this program.
-    val coreInterfaces: SortedMap[PackageName, Package.Interface] = core.fold(
-      SortedMap.empty[PackageName, Package.Interface]
-    ) { scope =>
-      val library = imported.decodedLibraries.getOrElse(scope.identity,
-        throw CliException.Basic(
-          show"missing authenticated toolchain core ${scope.identity._1.name} ${scope.identity._2.render}"
-        ))
-      SortedMap.from(library.interfaces.iterator.map(iface => iface.name -> iface))
-    }
-    core.foreach { scope =>
-      bundles.foreach { bundle =>
-        bundle.members.toList.find(coreInterfaces.contains).foreach { name =>
+    // loose bundle supplies binds to the selected toolchain core or to a
+    // library root. Like the loose packages, these form one namespace: each
+    // package they export must have exactly one provider in this program.
+    def unscopedProvider(identity: LibraryIdentity): String =
+      if (core.exists(scope => libraryIdentityOrdering.equiv(scope.identity, identity)))
+        show"the toolchain core ${identity._1.name} ${identity._2.render}"
+      else show"library ${identity._1.name} ${identity._2.render}"
+    val unscopedLibraries = SortedSet.from(core.map(_.identity).toList ::: libraryRoots).toList
+    val unscopedProviders: SortedMap[PackageName, (LibraryIdentity, Package.Interface)] =
+      unscopedLibraries.foldLeft(SortedMap.empty[PackageName, (LibraryIdentity, Package.Interface)]) {
+        (providers, identity) =>
+          val library = imported.decodedLibraries.getOrElse(identity,
+            throw CliException.Basic(show"missing authenticated ${unscopedProvider(identity)}"))
+          library.interfaces.foldLeft(providers) { (all, iface) =>
+            all.get(iface.name).foreach { case (other, _) =>
+              throw CliException.Basic(
+                show"${iface.name} is exported by both ${unscopedProvider(other)} and " +
+                  show"${unscopedProvider(identity)}, which loose bundles import directly"
+              )
+            }
+            all.updated(iface.name, identity -> iface)
+          }
+      }
+    val unscopedInterfaces: SortedMap[PackageName, Package.Interface] =
+      unscopedProviders.map { case (name, (_, iface)) => name -> iface }
+    bundles.foreach { bundle =>
+      bundle.members.toList.iterator.flatMap(name => unscopedProviders.get(name).map(name -> _._1))
+        .nextOption()
+        .foreach { case (name, identity) =>
           throw CliException.Basic(
-            show"$name is supplied by both ${bundle.path} and the toolchain core " +
-              show"${scope.identity._1.name} ${scope.identity._2.render}"
+            show"$name is supplied by both ${bundle.path} and ${unscopedProvider(identity)}"
           )
         }
-      }
     }
 
     val checkedMaps = mutable.TreeMap.empty[P, PackageBindings.CheckedScopeMap[P]]
@@ -479,7 +499,7 @@ private[bosatsu] object LocalRuntime {
         case None =>
           ProtoConverter.validateStandalonePackageBundles(List(bundle.wireBundle)).get
           val interfaces = local.valuesIterator.map(Package.interfaceOf).toList ++
-            coreInterfaces.valuesIterator
+            unscopedInterfaces.valuesIterator
           val decoded = ProtoConverter.packagesFromProto(Nil, bundle.wireBundle.packages, interfaces)
             .recover { case error =>
               throw CliException.Basic(show"invalid local implementation graph in $bundlePath: ${error.getMessage}")
@@ -585,13 +605,13 @@ private[bosatsu] object LocalRuntime {
       NonEmptyList.fromList(bundles.map(bundle => bundle.path -> bundle.wireBundle)).get,
       members,
       allPackages,
-      coreInterfaces
+      unscopedInterfaces
     )
     val legacyImplementations = bundles.filter(_.scopedRequirements.isEmpty)
       .flatMap(bundle => bundle.members.toList.flatMap(local.get))
     checkImports(
       exportTags(allPackages.toMap.iterator.map { case (name, pack) => name -> pack.exports } ++
-        coreInterfaces.iterator.map { case (name, iface) => name -> iface.exports }),
+        unscopedInterfaces.iterator.map { case (name, iface) => name -> iface.exports }),
       legacyImplementations
     )
 
@@ -632,6 +652,7 @@ private[bosatsu] object LocalRuntime {
       nativeProviders,
       declared,
       core,
+      unscopedLibraries,
       runtimeSha256
     )
     new LocalRuntime(
@@ -721,7 +742,7 @@ private[bosatsu] object LocalRuntime {
       }.get
     val packages = PackageMap.fromIterable(PackageMap.predefCompiled :: decoded)
     checkImports(packages)
-    checkRequirements(bundles, members, packages)
+    checkRequirements(bundles, members, packages, SortedMap.empty[PackageName, Package.Interface])
     bindings.foreach { case (name, symbols) =>
       val pack = packages.toMap.getOrElse(name,
         throw CliException.Basic(show"native bindings refer to missing package $name"))
@@ -779,15 +800,16 @@ private[bosatsu] object LocalRuntime {
     }
   }
 
-  /** `core` holds the exported interfaces of the selected toolchain core, if
-    * any. No loose bundle supplies those packages, so a requirement on one is
-    * checked against the core's own interface.
+  /** `libraries` holds the exported interfaces of the selected toolchain core
+    * and of the library roots, if any. No loose bundle supplies those
+    * packages, so a requirement on one is checked against its library's own
+    * interface.
     */
   private def checkRequirements[P: Show](
       bundles: NonEmptyList[(P, proto.Packages)],
       members: SortedMap[P, NonEmptyList[PackageName]],
       packages: PackageMap.Compiled,
-      core: SortedMap[PackageName, Package.Interface] = SortedMap.empty[PackageName, Package.Interface]
+      libraries: SortedMap[PackageName, Package.Interface]
   ): Unit = {
     // Cache only inside this graph load. Several callers can share a wide
     // provider and the next worker request can replace the bytes at its path.
@@ -820,7 +842,7 @@ private[bosatsu] object LocalRuntime {
                 local,
                 imports.map(_.pack.name).toList,
                 records,
-                pn => packages.toMap.get(pn).map(Package.interfaceOf).orElse(core.get(pn)),
+                pn => packages.toMap.get(pn).map(Package.interfaceOf).orElse(libraries.get(pn)),
                 verified
               )
             case PackageSignatures.ParsedBuildRequirements.Scoped(_) =>

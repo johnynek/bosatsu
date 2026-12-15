@@ -6,8 +6,17 @@ reachable implementation bundle, rejects a package that two groups supply
 (naming both labels), and writes one C translation unit. The target C
 toolchain then compiles that file and links it with the runtime, BDWGC and
 libuv. Groups never validate the graph themselves, and nothing here flattens
-the transitive implementations in Starlark: the runtime manifest and the
-label map expand them when the action runs.
+the transitive implementations or libraries in Starlark: the runtime
+manifest, the dependency context and the label map expand them when the
+action runs.
+
+Imported libraries join the same action. The groups compile against each
+import's interface with no scope map, so the manifest names the libraries
+they depend on directly as `library_roots`, and the dependency context pins
+every library file those reach. emit-c authenticates that whole graph again,
+binds each group import to the one root or core that exports the package,
+and keeps each library's private dependencies in its own scope, so two
+releases of one library can link into one program.
 
 Emission always names the toolchain's release manifest, which pins the
 runtime the executable links. A group that compiles a supported core source,
@@ -22,7 +31,7 @@ load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cc_toolc
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":actions.bzl", "bosatsu_compiler", "bosatsu_tool_args", "run_bosatsu_tool")
-load(":providers.bzl", "display_label")
+load(":providers.bzl", "display_label", "write_dependency_context")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
 def _json_path(file):
@@ -32,33 +41,35 @@ def _json_attribution(file):
     # Each implementation is the output of the group that compiled it.
     return json.encode({"label": display_label(file.owner), "path": file.path})
 
-def _write_joined(ctx, output, prefix, files, map_each, suffix):
-    """Writes prefix, the mapped files joined by commas, and suffix, expanded at execution."""
+def _write_joined(ctx, output, segments, suffix):
+    """Writes each (text, values, map_each) segment's text and its values joined by commas, then suffix.
+
+    The values expand at execution; map_each may be None for strings.
+    """
     content = ctx.actions.args()
     content.set_param_file_format("multiline")
-    content.add(prefix)
-    content.add_joined(files, join_with = ",", map_each = map_each, omit_if_empty = False)
+    for text, values, map_each in segments:
+        content.add(text)
+        content.add_joined(values, join_with = ",", map_each = map_each, omit_if_empty = False)
     content.add(suffix)
     ctx.actions.write(output, content)
 
 def _core_library(ctx, info):
     """Returns the toolchain core library the root reaches, or None.
 
-    Until bosatsu_import exists, the toolchain's core is the only library a
-    group can depend on. emit-c checks the file against the release
-    manifest's pin.
+    A group reaches it by depending on @bosatsu_toolchains//:core, or through
+    an import that does. emit-c checks the file against the release
+    manifest's pin and binds its externals to the runtime.
     """
 
-    # At most one file: each group adds only the libraries it depends on.
-    reached = info.transitive_libraries.to_list()
-    if not reached:
-        return None
+    # At most one file: the toolchain has one core, and only it is marked.
+    reached = info.transitive_cores.to_list()
     if len(reached) > 1:
-        fail("{} reaches more than one Bosatsu library, which needs bosatsu_import: {}".format(
+        fail("{} reaches more than one toolchain core: {}".format(
             ctx.label,
             ", ".join([library.short_path for library in reached]),
         ))
-    return reached[0]
+    return reached[0] if reached else None
 
 def emit_c(ctx, info, selector):
     """Registers the `tool emit-c` action for one composition root.
@@ -83,13 +94,14 @@ def emit_c(ctx, info, selector):
     labels = ctx.actions.declare_file(name + ".implementation_labels.json")
     context = ctx.actions.declare_file(name + ".dependency_context.json")
     generated = ctx.actions.declare_file(name + ".c")
-    ctx.actions.write(context, json.encode({"libraries": [], "schema_version": 1}))
+    write_dependency_context(ctx, context, info.transitive_library_context)
     inputs = [runtime, labels, context, manifest]
 
-    # Groups compiled against the core interface carry no scope map, so this
-    # manifest names none. emit-c binds their core imports to the core
-    # library once it matches the release manifest's pin, and binds the
-    # core's externals to the matched runtime.
+    # Groups compiled against the core or an import's interface carry no
+    # scope map, so this manifest names none. emit-c binds their core imports
+    # to the core library once it matches the release manifest's pin, binds
+    # the core's externals to the matched runtime, and binds their other
+    # library imports to the library roots.
     fields = {
         "dependency_context": context.path,
         "externals": [],
@@ -103,17 +115,16 @@ def emit_c(ctx, info, selector):
     _write_joined(
         ctx,
         runtime,
-        '{"schema_version":2,"kind":"mixed","packages":[',
-        implementations,
-        _json_path,
+        [
+            ('{"schema_version":2,"kind":"mixed","packages":[', implementations, _json_path),
+            ('],"library_roots":[', info.transitive_library_roots, None),
+        ],
         "]," + json.encode(fields)[1:],
     )
     _write_joined(
         ctx,
         labels,
-        '{"schema_version":1,"implementations":[',
-        implementations,
-        _json_attribution,
+        [('{"schema_version":1,"implementations":[', implementations, _json_attribution)],
         "]}",
     )
 
@@ -125,7 +136,7 @@ def emit_c(ctx, info, selector):
     run_bosatsu_tool(
         ctx,
         args = args,
-        inputs = depset(inputs, transitive = [implementations]),
+        inputs = depset(inputs, transitive = [implementations, info.transitive_libraries]),
         outputs = [generated],
         mnemonic = "BosatsuEmitC",
         progress_message = "Emitting C for %{label}",

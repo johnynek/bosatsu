@@ -3,10 +3,10 @@
 Hermetic Bazel rules for Bosatsu. This module is being built in stages; see
 the [design and tracker](../docs/design/hermetic-bazel-rules.md). The JVM
 compiler toolchain (stage 1), package compilation with `bosatsu_packages`
-(stages 2a and 2b), the C runtime (stage 3), `bosatsu_test` (stage 4) and
-`bosatsu_binary` (stage 5) are in place. `bosatsu_import` comes next.
-Graph-wide checks, such as one package supplied by two groups, happen when a
-test or binary composes its groups, not per group.
+(stages 2a and 2b), the C runtime (stage 3), `bosatsu_test` (stage 4),
+`bosatsu_binary` (stage 5) and published libraries with `bosatsu_import`
+(stage 6a) are in place. Graph-wide checks, such as one package supplied by
+two groups, happen when a test or binary composes its groups, not per group.
 
 ## Selecting the compiler
 
@@ -241,6 +241,78 @@ manifest does not list is ordinary code, and its externals have no runtime
 implementation. A program cannot use both: a group supplying `Bosatsu/Prog`
 beside a group that reaches `@bosatsu_toolchains//:core` fails emission.
 
+## Using published libraries
+
+Declare each published `.bosatsu_lib` release in `MODULE.bazel`, with its pin
+and the releases behind its dependency edges:
+
+```starlark
+imports = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu_imports")
+imports.library(
+    name = "common",
+    version = "1.2.0",
+    uris = ["https://releases.example.org/common-v1.2.0.bosatsu_lib"],
+    sha256 = "<64 hex digits>",
+)
+imports.library(
+    name = "parser",
+    version = "3.0.1",
+    uris = ["https://releases.example.org/parser-v3.0.1.bosatsu_lib"],
+    sha256 = "<64 hex digits>",
+    exports = ["common"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+use_repo(imports, "common", "parser")
+```
+
+Each tag creates the repository `name`, which downloads the file against
+`sha256` and defines one `bosatsu_import`, `@name//:lib`. `name` defaults the
+expected Bosatsu library name; set `library_name` when it differs, as for two
+releases of one library declared as `shared_v1` and `shared_v2`. `exports`
+names the releases behind the library's public dependency edges, including
+legacy unused-transitive-public ones, and `deps` those behind its private
+edges. Each entry is another tag's name or `@bosatsu_toolchains//:core`. A
+group that imports Parser then lists `"@parser//:lib"` in its `deps`, plus
+`"@common//:lib"` if a Parser package it imports exposes a Common package.
+
+The extension reads no library and adds nothing to `MODULE.bazel.lock`: the
+pins already live in `MODULE.bazel`. Only the root module's tags are used, and
+every repository is the root module's direct dependency, so `bazel mod tidy`
+keeps `use_repo` complete. `bazel fetch` downloads them all into the
+repository cache, after which builds need no network.
+
+A vendored file uses the rule directly:
+
+```starlark
+load("@rules_bosatsu//:defs.bzl", "bosatsu_import")
+
+bosatsu_import(
+    name = "parser",
+    library = "parser-v3.0.1.bosatsu_lib",
+    library_name = "parser",
+    version = "3.0.1",
+    sha256 = "<64 hex digits>",
+    exports = ["//third_party/common"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+```
+
+Every check runs in the import's `tool inspect-library` action, which reads
+the library and the files of every release its `exports` and `deps` reach.
+It checks the file's SHA-256, its embedded name and version, and that the
+library's own edges are exactly `exports` and `deps`: a missing edge, an
+unused entry, or a public edge given in `deps`, fails naming the edge. It
+authenticates every edge in that closure against the pin its parent
+recorded, so a dependency whose bytes differ from what its parent was built
+against fails. Two different files claiming one name and version fail
+wherever they meet: in an import's action, or in the emission of a program
+whose groups reach both.
+Then it projects the library's exported interface, which groups compile
+against like core's. A test or program links the verified implementations,
+and each library keeps its private dependencies in its own scope: Parser's
+private `Left` and `Right` can use two releases of `Shared/Api` in one
+program, as long as no group imports both.
+
 ## Verification
 
 Downloads go through Bazel's downloader with the expected SHA-256. Local files
@@ -273,7 +345,8 @@ Rules declare `@rules_bosatsu//:compiler_toolchain_type` and use
 arguments in a multiline params file, so the action works both one-shot and
 as a persistent JSON worker. [`private/native.bzl`](private/native.bzl) emits
 C for a composition root and links it with the runtime for `bosatsu_test` and
-`bosatsu_binary`.
+`bosatsu_binary`. [`private/library.bzl`](private/library.bzl) verifies the
+core and every `bosatsu_import`.
 
 ## Testing
 
@@ -292,7 +365,9 @@ checkout's under a local manifest that pins the catalog's core and runtime
 and the candidate jar. The rest run
 under the toolchain a release of this checkout would publish: the candidate
 jar, the core library it publishes from `test_workspace` and an archive of
-`c_runtime`, built the way the release workflow builds them. A breaking
+`c_runtime`, built the way the release workflow builds them. The import
+cases serve the Parser fixture graph from `test_workspace/inspect_library`
+through a local `file://` mirror. A breaking
 change to core or the runtime therefore needs only the fixtures that use it
 to follow it, and the catalog check keeps the rules working with a published
 release.

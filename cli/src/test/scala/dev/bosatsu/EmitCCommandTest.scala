@@ -2710,6 +2710,115 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
+  // The Parser fixture graph, as bosatsu_import declares it: Parser has a
+  // public edge to public_child, legacy unused-transitive-public edges to
+  // common and legacy, and private edges to private_child, left and right,
+  // which select shared 1.0.0 and 2.0.0 privately.
+  private val parserGraph = List(
+    "common" -> "1.0.0", "legacy" -> "1.0.0", "public_child" -> "1.0.0", "private_child" -> "1.0.0",
+    "shared" -> "1.0.0", "shared" -> "2.0.0", "left" -> "1.0.0", "right" -> "1.0.0", "parser" -> "1.0.0"
+  )
+  private val scoreMain =
+    """package Demo/Score
+      |from Bosatsu/Prog import Main, pure
+      |from Parser import parse_score
+      |main = Main(_ -> match parse_score:
+      |  case (a, b, c, d): pure(a.add(b).add(c).add(d)))
+      |""".stripMargin
+
+  private def identityJson(name: String, version: String): Json = Json.JObject(List(
+    "name" -> Json.JString(name), "version" -> Json.JString(version)
+  ))
+
+  /** Copies the Parser graph, writes imports.json declaring every file of it
+    * by SHA-256, and projects `parser.sig` the way bosatsu_import does.
+    */
+  private def parserImport(root: Path, runner: FileCommandRunner): IO[Unit] =
+    for {
+      entries <- parserGraph.traverse { case (name, version) =>
+        IO.blocking {
+          val file = s"$name-v$version.bosatsu_lib"
+          val bytes = Files.readAllBytes(Paths.get("test_workspace/inspect_library", file))
+          Files.write(root.resolve(file), bytes)
+          Json.JObject(List(
+            "name" -> Json.JString(name), "version" -> Json.JString(version), "path" -> Json.JString(file),
+            "hashes" -> Json.JArray(Vector(Json.JString(s"sha256:${Algo.hashBytes[Algo.Sha256](bytes).hex}")))
+          ))
+        }
+      }
+      _ <- write(root, "imports.json", Json.JObject(List(
+        "schema_version" -> Json.JNumberStr("1"), "libraries" -> Json.JArray(entries.toVector)
+      )).render)
+      parserSha256 <- IO.blocking(
+        Algo.hashBytes[Algo.Sha256](Files.readAllBytes(root.resolve("parser-v1.0.0.bosatsu_lib"))).hex
+      )
+      inspected <- runner.run(root, List(
+        "inspect-library", "--input", "parser-v1.0.0.bosatsu_lib", "--expected-name", "parser",
+        "--expected-version", "1.0.0", "--expected-hash", s"sha256:$parserSha256",
+        "--dependency-context", "imports.json", "--sig-out", "parser.sig"
+      ))
+      _ = success(inspected)
+    } yield ()
+
+  private def importRuntime(packages: List[String], roots: List[(String, String)]): String =
+    Json.JObject(List(
+      "schema_version" -> Json.JNumberStr("2"),
+      "kind" -> Json.JString("mixed"),
+      "packages" -> Json.JArray(packages.map(Json.JString(_)).toVector),
+      "scope_maps" -> Json.JArray(Vector.empty),
+      "dependency_context" -> Json.JString("imports.json"),
+      "toolchain_manifest" -> Json.JString("toolchain.json"),
+      "externals" -> Json.JArray(Vector.empty),
+      "core_library" -> Json.JString("core.bosatsu_lib"),
+      "library_roots" -> Json.JArray(roots.map { case (name, version) => identityJson(name, version) }.toVector)
+    )).render
+
+  test("groups compiled against an imported interface link to it through library_roots") {
+    withRunner { (root, runner) =>
+      def rejected(packages: List[String], roots: List[(String, String)]): IO[String] =
+        for {
+          _ <- write(root, "runtime.json", importRuntime(packages, roots))
+          result <- emitProgram(runner, root, "score.pkg", "Demo/Score", "program.c")
+          _ = failure(result)
+          _ = assert(!Files.exists(root.resolve("program.c")))
+        } yield result.stderr
+      for {
+        _ <- toolchainCore(root, runner, importedProgApi, "core.bosatsu_lib")
+        _ <- parserImport(root, runner)
+        _ <- compile(runner, root, "score", List("Score.bosatsu" -> scoreMain), List("core", "parser"))
+        // Parser is the only library a group imports from directly. Its
+        // closure stays in the dependency context, where Left and Right each
+        // keep their own private release of Shared/Api.
+        // Without the root, nothing provides Parser to the loose group.
+        missing <- rejected(List("score.pkg"), Nil)
+        _ = assert(missing.contains("score.pkg") && missing.contains("Parser"), missing)
+        ambiguous <- rejected(List("score.pkg"), List("parser" -> "1.0.0", "shared" -> "1.0.0", "shared" -> "2.0.0"))
+        _ = assert(ambiguous.contains(
+          "Shared/Api is exported by both library shared 1.0.0 and library shared 2.0.0, " +
+            "which loose bundles import directly"
+        ), ambiguous)
+        duplicate <- rejected(List("score.pkg"), List("parser" -> "1.0.0", "parser" -> "1.0.0"))
+        _ = assert(duplicate.contains("duplicate identity in library_roots"), duplicate)
+        undeclared <- rejected(List("score.pkg"), List("parser" -> "1.0.0", "absent" -> "1.0.0"))
+        _ = assert(undeclared.contains("missing declared file for absent 1.0.0"), undeclared)
+        _ <- compile(runner, root, "fake", List("Fake.bosatsu" -> "package Parser\nexport parse_score\nparse_score = 1\n"), Nil)
+        shadowed <- rejected(List("score.pkg", "fake.pkg"), List("parser" -> "1.0.0"))
+        _ = assert(shadowed.contains("Parser is supplied by both fake.pkg and library parser 1.0.0"), shadowed)
+        _ <- write(root, "runtime.json", importRuntime(List("score.pkg"), List("parser" -> "1.0.0")))
+        program <- emitProgram(runner, root, "score.pkg", "Demo/Score", "program.c")
+        _ = success(program)
+        code <- read(root, "program.c")
+        // Library code keeps its release in its C names, so both private
+        // releases of Shared/Api link into one program beside Parser.
+        _ = List(
+          "___bsts_g___parser_l_1_k_0_k_0_l_Parser_l_parse__score",
+          "___bsts_g___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick",
+          "___bsts_g___shared_l_2_k_0_k_0_l_Shared_l_Api_l_pick"
+        ).foreach(symbol => assert(code.contains(symbol), symbol))
+      } yield ()
+    }
+  }
+
   // A program built entirely from source groups: Bosatsu/Prog comes from a
   // loose group compiled from the toolchain's listed core source, the way a
   // bosatsu_packages group of Prog.bosatsu replaces @bosatsu_toolchains//:core.

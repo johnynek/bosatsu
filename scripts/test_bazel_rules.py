@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify rules_bosatsu (stages 1, 2a, 2b, 3, 4 and 5) with real Bazel.
+"""Qualify rules_bosatsu (stages 1, 2a, 2b, 3, 4, 5 and 6a) with real Bazel.
 
 Each case writes a throwaway workspace that depends on ./rules_bosatsu through
 local_path_override and builds fixtures from rules_bosatsu/tests. Every
@@ -80,7 +80,18 @@ every other build uses a fresh output base and --repository_disable_download.
    empty arguments and spaces. A modified Prog.bosatsu, a loose
    Bosatsu/Prog beside the core library and a package two groups supply
    fail C emission, naming the groups.
-10. Invalid toolchain tags fail with specific messages.
+10. bosatsu_imports, under the same checkout toolchain, declares the Parser
+   fixture graph from test_workspace/inspect_library, served from a local
+   file:// mirror. `bazel run` exits 83 with Parser, whose private Left and
+   Right link two releases of Shared/Api, and 40 with a group importing
+   Public/Child, which needs Common's interface too, both downloaded and
+   vendored. Each tag writes one bosatsu_import, and MODULE.bazel.lock
+   records no extension entry. A bad pin, a wrong name or version, a
+   missing, unused or misclassified edge (in a worker and sandboxed), a
+   child that misses its parent's pin, two files claiming one release and
+   invalid tags are rejected. After `bazel fetch`, the program builds and
+   runs without the network or the mirror.
+11. Invalid toolchain tags fail with specific messages.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar and embed no runtime archive digest, as a plain `sbt cli/assembly`
@@ -111,6 +122,8 @@ PACKAGES_LAYOUT = {name: PACKAGES / name for name in ("app", "prog", "strict")}
 CACHE_LAYOUT = {"cache": PACKAGES / "cache"}
 NATIVE_LAYOUT = {"app": FIXTURE, "native": RULES / "tests" / "native"}
 NATIVE_TESTS_LAYOUT = {"suites": RULES / "tests" / "suites", "programs": RULES / "tests" / "programs"}
+IMPORTS_LAYOUT = {"imports": RULES / "tests" / "imports"}
+INSPECT_FIXTURES = REPO / "test_workspace" / "inspect_library"
 # The core source a release of this checkout pins in its manifest.
 CORE_PROG_SOURCE = REPO / "test_workspace" / "Prog.bosatsu"
 CATALOG = RULES / "private" / "catalog.bzl"
@@ -170,9 +183,14 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def tag(**attrs: str) -> str:
+def starlark_call(function: str, **attrs: object) -> str:
+    """A MODULE.bazel call; json.dumps writes strings and string lists as Starlark does."""
     body = "".join(f"    {key} = {json.dumps(value)},\n" for key, value in attrs.items())
-    return f"bosatsu.toolchain(\n{body})\n"
+    return f"{function}(\n{body})\n"
+
+
+def tag(**attrs: str) -> str:
+    return starlark_call("bosatsu.toolchain", **attrs)
 
 
 def catalog_pins() -> dict[str, str]:
@@ -1327,6 +1345,211 @@ def binary_cases(bazel: Bazel, tags: str) -> None:
           "fail C emission, before the program compiles, naming the groups")
 
 
+# The Parser fixture graph from test_workspace/inspect_library, one
+# bosatsu_imports tag per release: (tag name, file stem, exports, deps). The
+# file stem is the library name and version, so shared_v1 and shared_v2 are
+# two releases of `shared`.
+IMPORT_GRAPH = [
+    ("common", "common-v1.0.0", [], []),
+    ("legacy", "legacy-v1.0.0", [], []),
+    ("public_child", "public_child-v1.0.0", ["common", "legacy"], []),
+    ("private_child", "private_child-v1.0.0", [], ["common"]),
+    ("shared_v1", "shared-v1.0.0", [], []),
+    ("shared_v2", "shared-v2.0.0", [], []),
+    ("left", "left-v1.0.0", [], ["shared_v1"]),
+    ("right", "right-v1.0.0", [], ["shared_v2"]),
+    ("parser", "parser-v1.0.0", ["public_child", "common", "legacy"], ["private_child", "left", "right"]),
+]
+# Common 1.0.0 with one more protobuf field (number 1000, varint 1) after
+# its message. It decodes as the same library, but its bytes miss the BLAKE3
+# pins its parents recorded.
+FORKED_COMMON = "common_fork-v1.0.0"
+UNKNOWN_FIELD = b"\xc0\x3e\x01"
+IMPORT_REPO = "rules_bosatsu++bosatsu_imports+"
+
+
+def import_mirror(bazel: Bazel) -> Path:
+    """Serves the Parser graph's files, and the forked Common, from a local directory."""
+    mirror = bazel.work / "import-mirror"
+    if mirror.exists():
+        shutil.rmtree(mirror)
+    mirror.mkdir()
+    for _, stem, _, _ in IMPORT_GRAPH:
+        shutil.copy2(INSPECT_FIXTURES / f"{stem}.bosatsu_lib", mirror)
+    common = (INSPECT_FIXTURES / "common-v1.0.0.bosatsu_lib").read_bytes()
+    (mirror / f"{FORKED_COMMON}.bosatsu_lib").write_bytes(common + UNKNOWN_FIELD)
+    return mirror
+
+
+def import_library(mirror: Path, name: str, stem: str, exports: list[str], deps: list[str],
+                   library_name: str | None = None) -> dict:
+    """The attributes of one bosatsu_imports.library tag over a mirrored file."""
+    file = mirror / f"{stem}.bosatsu_lib"
+    library, version = stem.rsplit("-v", 1)
+    attrs = {"name": name, "version": version, "uris": [file.as_uri()], "sha256": sha256(file)}
+    if (library_name or library) != name:
+        attrs["library_name"] = library_name or library
+    if exports:
+        attrs["exports"] = exports
+    if deps:
+        attrs["deps"] = deps
+    return attrs
+
+
+def import_tags(libraries: list[dict]) -> str:
+    calls = "".join(starlark_call("imports.library", **attrs) for attrs in libraries)
+    # A repeated tag still names its repository once, so the extension, not
+    # use_repo, reports the repetition.
+    names = ", ".join(json.dumps(name) for name in dict.fromkeys(attrs["name"] for attrs in libraries))
+    return ('imports = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu_imports")\n' + calls +
+            f"use_repo(imports, {names})\n")
+
+
+def replaced(libraries: list[dict], name: str, **changes: object) -> list[dict]:
+    """The tags with the named one's attributes changed."""
+    found = [attrs for attrs in libraries if attrs["name"] == name]
+    check(len(found) == 1, f"no single {name} tag in {libraries}")
+    return [{**attrs, **changes} if attrs["name"] == name else attrs for attrs in libraries]
+
+
+def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
+    """Imports the mirrored Parser graph with bosatsu_imports and bosatsu_import."""
+    bazel.online = True
+    mirror = import_mirror(bazel)
+    graph = [import_library(mirror, *entry) for entry in IMPORT_GRAPH]
+    fork = import_library(mirror, "common_fork", FORKED_COMMON, [], [], library_name="common")
+    libraries = graph + [fork]
+    ws = bazel.workspace("imports", toolchain_tags + import_tags(libraries), layout=IMPORTS_LAYOUT, c_toolchain=True)
+    shutil.copy2(INSPECT_FIXTURES / "public_child-v1.0.0.bosatsu_lib", ws.root / "imports")
+
+    # Parser's private Left and Right reach Shared/Api 1.0.0 and 2.0.0,
+    # whose `pick`s take different types; both link into one program.
+    run_program(ws, "//imports:score_demo", 83)
+    generated = (ws.root / "bazel-bin" / "imports" / "score_demo.c").read_text()
+    for version in ("1", "2"):
+        symbol = f"___bsts_g___shared_l_{version}_k_0_k_0_l_Shared_l_Api_l_pick"
+        check(symbol in generated, f"score_demo.c does not define {symbol}")
+    # Emission reads Parser's whole closure, legacy edge included, and core.
+    emitted = ws.action_inputs("//imports:score_demo", EMIT)
+    linked = sorted(path.split("/")[1].removeprefix(IMPORT_REPO) for path in emitted
+                    if path.endswith(".bosatsu_lib") and f"/{IMPORT_REPO}" in path)
+    check(linked == sorted(name for name, _, _, _ in IMPORT_GRAPH),
+          f"score_demo's emission reads the imports {linked}")
+    check(any(path.endswith("/" + CORE) for path in emitted), f"score_demo's emission does not read core: {emitted}")
+    compiled = ws.action_inputs("//imports:score", COMPILE)
+    check(not [path for path in compiled if path.endswith(".bosatsu_lib") or "dependency_context" in path],
+          f"//imports:score's compile reads a library or dependency context: {compiled}")
+    check(any(path.endswith(f"{IMPORT_REPO}parser/lib.bosatsig") for path in compiled),
+          f"//imports:score does not compile against Parser's interface: {compiled}")
+    print("ok: bazel run exits 83 with the mirrored Parser, whose private diamond links Shared/Api 1.0.0 and "
+          "2.0.0; its group compiles against Parser's interface alone")
+
+    # Public/Child exposes Common/Util, so its importers need Common too.
+    run_program(ws, "//imports:child_demo", 40)
+    ws.build("//imports:child_without_common", ok=False,
+             expect=("Demo/Child -> Public/Child -> Common/Util",))
+    # The vendored file is the mirrored one, so its interface is too.
+    run_program(ws, "//imports:vendored_demo", 40)
+    signatures = [ws.root / "bazel-bin" / "imports" / "vendored_child.bosatsig",
+                  *ws.root.glob(f"bazel-bin/external/{IMPORT_REPO}public_child/lib.bosatsig")]
+    check(len(signatures) == 2 and signatures[0].read_bytes() == signatures[1].read_bytes(),
+          f"the vendored and downloaded Public/Child interfaces differ: {signatures}")
+    print("ok: a group importing Public/Child needs Common's interface; the vendored Public/Child runs and "
+          "projects the downloaded one's interface")
+
+    lock = ws.root / "MODULE.bazel.lock"
+    check(lock.exists() and "bosatsu_imports" not in lock.read_text(),
+          "MODULE.bazel.lock is missing or records the bosatsu_imports extension")
+    parser = next(attrs for attrs in graph if attrs["name"] == "parser")
+    expected = (
+        'load("@rules_bosatsu//:defs.bzl", "bosatsu_import")\n\n'
+        "bosatsu_import(\n"
+        '    name = "lib",\n'
+        '    library = "lib.bosatsu_lib",\n'
+        '    library_name = "parser",\n'
+        f'    sha256 = "{parser["sha256"]}",\n'
+        '    version = "1.0.0",\n'
+        '    exports = [\n'
+        '        "@public_child//:lib",\n'
+        '        "@common//:lib",\n'
+        '        "@legacy//:lib",\n'
+        '    ],\n'
+        '    deps = [\n'
+        '        "@private_child//:lib",\n'
+        '        "@left//:lib",\n'
+        '        "@right//:lib",\n'
+        '    ],\n'
+        '    visibility = ["//visibility:public"],\n'
+        ")\n"
+    )
+    written = ws.external_file("bosatsu_imports+parser", "BUILD.bazel").read_text()
+    check(written == expected, f"@parser's BUILD.bazel is\n{written}")
+    shared = ws.external_file("bosatsu_imports+shared_v2", "BUILD.bazel").read_text()
+    check('library_name = "shared"' in shared and "exports = []" in shared,
+          f"@shared_v2's BUILD.bazel is\n{shared}")
+    print("ok: each tag writes one bosatsu_import, and MODULE.bazel.lock records no bosatsu_imports entry")
+
+    # Each rejection names the import and fails its BosatsuInspectLibrary
+    # action, in a worker and sandboxed, except the pin, which the download
+    # checks.
+    parser_label = f"@@{IMPORT_REPO}parser//:lib"
+    declared = "declared dependencies of parser 1.0.0 do not match its descriptor: "
+    for tags, target, strategies, expect in [
+        (replaced(libraries, "parser", sha256=hashlib.sha256(b"not parser").hexdigest()), "//imports:score",
+         [""], (f"{IMPORT_REPO}parser", "Checksum was ")),
+        (replaced(libraries, "parser", library_name="parsers"), "//imports:score", [""],
+         (parser_label, "parsers")),
+        (replaced(libraries, "parser", version="1.0.1"), "//imports:score", [""], (parser_label, "1.0.1")),
+        (replaced(libraries, "parser", deps=["private_child", "left"]), "//imports:score", ["worker", "sandboxed"],
+         (parser_label, declared + "private dependency right 1.0.0 is not declared")),
+        (replaced(libraries, "parser", deps=["private_child", "left", "right", "shared_v1"]), "//imports:score",
+         ["worker", "sandboxed"], (parser_label, declared + "shared 1.0.0 is declared private but is not a dependency")),
+        (replaced(libraries, "parser", exports=["common", "legacy"],
+                  deps=["public_child", "private_child", "left", "right"]), "//imports:score", ["worker", "sandboxed"],
+         (parser_label, declared + "public dependency public_child 1.0.0 is declared private")),
+        (replaced(libraries, "common", uris=fork["uris"], sha256=fork["sha256"]), "//imports:child", [""],
+         (f"@@{IMPORT_REPO}public_child//:lib", "common 1.0.0")),
+    ]:
+        ws.set_tags(toolchain_tags + import_tags(tags))
+        for strategy in strategies:
+            flags = [f"--strategy={INSPECT}={strategy}"] if strategy else []
+            ws.build(target, *flags, ok=False, expect=expect)
+    ws.set_tags(toolchain_tags + import_tags(libraries))
+    ws.build("//imports:fork_demo", ok=False, expect=(
+        "Emitting C for //imports:fork_demo failed", "conflicting files claim common 1.0.0: ",
+        f"{IMPORT_REPO}common/lib.bosatsu_lib", f"{IMPORT_REPO}common_fork/lib.bosatsu_lib",
+    ))
+    print("ok: a bad pin, a wrong name or version, a missing, unused or misclassified edge, a child that misses its "
+          "parent's pin and two files claiming one release are rejected, naming the import")
+
+    for tags, message in [
+        (libraries + [libraries[0]], '"common": the name is declared twice'),
+        (replaced(libraries, "parser", deps=["private_child", "left", "nope"]),
+         '"parser": deps entry "nope" names no library tag and is not @bosatsu_toolchains//:core'),
+        (replaced(libraries, "parser", sha256="sha256:" + parser["sha256"]),
+         '"parser": sha256 must be 64 lowercase hexadecimal digits'),
+    ]:
+        ws.set_tags(toolchain_tags + import_tags(tags))
+        ws.build("--nobuild", "//imports:score", ok=False, expect=("bosatsu_imports.library " + message,))
+    print("ok: invalid bosatsu_imports tags are rejected")
+
+    # `bazel fetch` downloads every import; the build then needs neither the
+    # network nor the mirror.
+    fetched = bazel.workspace("imports-fetch", toolchain_tags + import_tags(libraries), layout=IMPORTS_LAYOUT,
+                              c_toolchain=True)
+    shutil.copy2(INSPECT_FIXTURES / "public_child-v1.0.0.bosatsu_lib", fetched.root / "imports")
+    fetched.run("fetch", "//imports:score_demo")
+    check(all(in_repository_cache(bazel, attrs["sha256"]) for attrs in graph),
+          "bazel fetch left an import out of the repository cache")
+    remove_tree(mirror)
+    bazel.online = False
+    try:
+        run_program(fetched, "//imports:score_demo", 83)
+    finally:
+        bazel.online = True
+    print("ok: after bazel fetch, the program builds and runs without the network or the mirror")
+
+
 def tag_cases(bazel: Bazel, version: str, manifest_sha256: str) -> None:
     hex_a = "a" * 64
     ws = bazel.workspace("tags", tag(version="0.0.0-unknown"))
@@ -1374,6 +1597,9 @@ def main() -> None:
     parser.add_argument("--work-dir", type=Path, help="keep workspaces and caches here instead of a temporary directory")
     parser.add_argument("--version", default="0.0.71", help="catalog release to qualify")
     args = parser.parse_args()
+    # A pipe would otherwise buffer every "ok:" line until exit, so a CI log
+    # cut off by a timeout could not show which case was running.
+    sys.stdout.reconfigure(line_buffering=True)
 
     candidate = args.jar.resolve()
     candidate_sha256 = sha256(candidate)
@@ -1413,6 +1639,8 @@ def main() -> None:
         test_cases(bazel, checkout, candidate, candidate_sha256)
         bazel.shutdown()
         binary_cases(bazel, checkout)
+        bazel.shutdown()
+        import_cases(bazel, checkout)
         bazel.shutdown()
         tag_cases(bazel, args.version, manifest_sha256)
     except Failure as failure:

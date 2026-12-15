@@ -1,0 +1,8 @@
+package Demo/Child
+
+from Bosatsu/Prog import Main, pure
+from Public/Child import public_value
+
+# Exits 40. Public/Child exposes Common/Util, so every group importing it
+# needs Common's interface as well.
+main = Main(_ -> pure(public_value))

@@ -1115,6 +1115,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
+      Nil,
       Algo.hashBytes[Algo.Sha256](Array.emptyByteArray)
     )
 
