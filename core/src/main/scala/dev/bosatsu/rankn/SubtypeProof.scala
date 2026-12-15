@@ -352,10 +352,9 @@ object SubtypeProof {
     * in different places, once aliases are expanded. Each is then a subtype
     * of the other.
     *
-    * Weak-prenex form moves a forall out of every covariant position, and
-    * with it an exists whose variable occurs only covariantly in its body
-    * (Type.hoistQuantifiersCovariantDeep). Two types are equivalent here
-    * when that form of each is the same type.
+    * [[Type.hoistQuantifiersCovariantDeep]] hoists along covariant arguments
+    * while respecting existential scopes. Two types are equivalent here
+    * when that weak-prenex form of each is the same type.
     *
     * These pairs are equivalent:
     *   - `Int -> forall a. a -> a` and `forall a. Int -> a -> a`
