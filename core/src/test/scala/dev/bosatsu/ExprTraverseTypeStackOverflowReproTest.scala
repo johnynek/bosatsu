@@ -24,6 +24,12 @@ tests = TestSuite(\"repro\", [$assertions])
   ): Option[Throwable] = {
     @volatile var failure: Option[Throwable] = None
 
+    // Initialize TestUtils on this thread. Its initializer decodes the
+    // precompiled predef, which does not fit on the small stack and is not
+    // what this test measures. Without this the test passes only when
+    // another suite has used TestUtils first.
+    val _ = TestUtils.testPackage
+
     val thread = new Thread(
       null,
       new Runnable {
