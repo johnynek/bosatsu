@@ -10,7 +10,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 Jobs == 1..3
 Workers == 1..2
 
-VARIABLES faulting, \* a compute pool: a lost job fails the run
+VARIABLES faulting, \* a compute pool: a lost job fails the run, which then unwinds
           job,      \* the loop's record of each submission
           pending,  \* accepted jobs waiting for a slot
           slot,     \* the job posted to each worker
@@ -39,7 +39,7 @@ Init ==
 \* Post to the first free worker. With none free, wait behind a busy one.
 \* With no worker that can ever run the job, fail before recording it.
 Submit(j) ==
-  /\ ~fault /\ job[j] = "new"
+  /\ job[j] = "new"
   /\ LET free == {w \in Workers : Free(slot, w)}
      IN IF free # {}
         THEN /\ slot' = [slot EXCEPT ![First(free)] = j]
@@ -52,7 +52,9 @@ Submit(j) ==
              /\ UNCHANGED <<slot, cmd>>
         ELSE /\ job' = [job EXCEPT ![j] = "rejected"]
              /\ UNCHANGED <<pending, slot, cmd>>
-  /\ UNCHANGED <<faulting, thread, running, done, asked, ran, resumes, fault>>
+  \* A compute job that no worker can ever run is a lost wait as well.
+  /\ fault' = (fault \/ (faulting /\ job'[j] = "rejected"))
+  /\ UNCHANGED <<faulting, thread, running, done, asked, ran, resumes>>
 
 \* One command byte authorizes one job. The worker reads the byte and
 \* then loads its slot.
@@ -91,18 +93,17 @@ Admit(q, s) ==
 \* published or its worker is lost. Clear the slot and admit waiting jobs
 \* before completing the claimed job. With no worker left, the jobs still
 \* waiting fail as a lost job does. A job lost by a compute pool fails the
-\* run. The fibers of the jobs still waiting then resume to unwind, since
-\* the pool admits no more work.
+\* run. The pool stays in service while that run unwinds, because a
+\* release may still need it.
 Deliver(w) ==
   /\ slot[w] # 0 /\ (done[slot[w]] \/ thread[w] = "dead")
   /\ LET j == slot[w]
          cleared == [slot EXCEPT ![w] = 0]
-         next == IF fault THEN <<pending, cleared>> ELSE Admit(pending, cleared)
+         next == Admit(pending, cleared)
          q == next[1]
          s == next[2]
          lost == ~done[j]
-         stranded == IF (\A v \in Workers : s[v] = 0) \/ (faulting /\ lost)
-                     THEN Range(q) ELSE {}
+         stranded == IF \A v \in Workers : s[v] = 0 THEN Range(q) ELSE {}
          out == IF lost /\ faulting THEN "lost"
                 ELSE IF asked[j] THEN "canceled"
                 ELSE IF lost THEN "lost" ELSE "value"
@@ -131,12 +132,10 @@ Cancel(j) ==
      ELSE UNCHANGED <<pending, job, resumes>>
   /\ UNCHANGED <<faulting, slot, cmd, thread, running, done, ran, fault>>
 
-\* A failed run starts no new work. Every job it had accepted still
-\* resumes its fiber.
+\* Every accepted job resumes its fiber, in a failed run too.
 Terminal ==
   /\ \A w \in Workers : slot[w] = 0
-  /\ \A j \in Jobs : job[j] \notin Live
-  /\ fault \/ \A j \in Jobs : job[j] # "new"
+  /\ \A j \in Jobs : job[j] \notin Live \cup {"new"}
 Next ==
   \/ \E j \in Jobs : Submit(j) \/ Cancel(j)
   \/ \E w \in Workers : Take(w) \/ Publish(w) \/ Lose(w) \/ Deliver(w)
@@ -164,7 +163,6 @@ Conservation ==
   /\ \A j \in Jobs : (job[j] = "posted") <=> (\E w \in Workers : slot[w] = j)
   /\ \A v, w \in Workers : (slot[v] = slot[w] /\ slot[v] # 0) => v = w
   /\ pending # <<>> =>
-       /\ ~fault
        /\ \E w \in Workers : slot[w] # 0
        /\ \A w \in Workers : ~Free(slot, w)
 
@@ -185,6 +183,9 @@ Once ==
     /\ job[j] = "canceled" => asked[j]
     /\ job[j] \in {"new", "queued", "rejected"} => (ran[j] = 0 /\ ~done[j])
 
+\* A compute pool fails its run exactly when a job did not get a worker.
+Faulted == fault <=> (faulting /\ \E j \in Jobs : job[j] \in {"lost", "rejected"})
+
 Before(i, j) == \E m, n \in 1..Len(pending) : m < n /\ pending[m] = i /\ pending[n] = j
 Fifo ==
   [][\A i, j \in Jobs :
@@ -194,6 +195,11 @@ RejectIsFinal ==
   [][\A j \in Jobs : (job[j] = "new" /\ job'[j] = "rejected") =>
        /\ \A w \in Workers : thread[w] = "dead" /\ slot[w] = 0
        /\ UNCHANGED <<pending, slot, cmd>>]_vars
+\* A waiting job is lost only when no worker is left to run it. A failed
+\* run is no reason: its releases may be the ones waiting.
+StrandedOnlyWithoutWorkers ==
+  [][\A j \in Jobs : (job[j] = "queued" /\ job'[j] = "lost") =>
+       \A w \in Workers : thread[w] = "dead"]_vars
 Settles == \A j \in Jobs : (job[j] \in Live) ~> (job[j] \notin Live)
 Completes == <>Terminal
 =======================================================================

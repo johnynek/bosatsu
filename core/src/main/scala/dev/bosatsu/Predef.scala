@@ -1412,37 +1412,14 @@ object PredefImpl {
   def prog_raise_error(e: Value): Value =
     SumValue(ProgTagRaise, ProductValue.single(e))
 
+  // Keep the program tree as written. The fiber loop pushes one frame
+  // per bind, so a chain nested on the left costs heap, not JVM stack,
+  // and each runner spends its turn budget at the same points.
   def prog_flat_map(prog: Value, fn: Value): Value =
-    prog match {
-      case sum: SumValue if sum.variant == ProgTagFlatMap =>
-        val innerProg = sum.value.get(0)
-        val innerFn = sum.value.get(1)
-        val combined = FnValue { case NonEmptyList(a, _) =>
-          prog_flat_map(callFn1(innerFn, a), fn)
-        }
-        SumValue(
-          ProgTagFlatMap,
-          ProductValue.fromList(innerProg :: combined :: Nil)
-        )
-      case _ =>
-        SumValue(ProgTagFlatMap, ProductValue.fromList(prog :: fn :: Nil))
-    }
+    SumValue(ProgTagFlatMap, ProductValue.fromList(prog :: fn :: Nil))
 
   def prog_recover(prog: Value, fn: Value): Value =
-    prog match {
-      case sum: SumValue if sum.variant == ProgTagRecover =>
-        val innerProg = sum.value.get(0)
-        val innerFn = sum.value.get(1)
-        val combined = FnValue { case NonEmptyList(a, _) =>
-          prog_recover(callFn1(innerFn, a), fn)
-        }
-        SumValue(
-          ProgTagRecover,
-          ProductValue.fromList(innerProg :: combined :: Nil)
-        )
-      case _ =>
-        SumValue(ProgTagRecover, ProductValue.fromList(prog :: fn :: Nil))
-    }
+    SumValue(ProgTagRecover, ProductValue.fromList(prog :: fn :: Nil))
 
   def prog_apply_fix(a: Value, fn: Value): Value =
     SumValue(ProgTagApplyFix, ProductValue.fromList(a :: fn :: Nil))

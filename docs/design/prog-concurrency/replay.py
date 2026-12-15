@@ -31,8 +31,9 @@ def assertion(line):
     )
     if kind == "pair":
         left, right = outcome(lhs, 1, 11), outcome(rhs, 2, 22)
-        op = "both_outcomes" if mode == "outcomes" else mode
-        call = f"{op}(leaf(1, {left}), leaf(2, {right}), combine)"
+        # both_outcomes cannot fail, so it takes no combiner.
+        call = (f"both_outcomes(leaf(1, {left}), leaf(2, {right}))" if mode == "outcomes"
+                else f"{mode}(leaf(1, {left}), leaf(2, {right}), combine)")
         value = {"winner": str(first * 11), "values": "(11, 22)",
                  "outcomes": f"({left}, {right})"}.get(result)
     elif kind == "scope" and mode in {"bracket", "fiber"}:

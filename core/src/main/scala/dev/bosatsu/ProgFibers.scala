@@ -373,7 +373,7 @@ private[bosatsu] object ProgFibers {
       f.reservations match {
         case head :: rest =>
           f.reservations = rest
-          head.foreach(publish(_, Canceled))
+          head.reverseIterator.foreach(publish(_, Canceled))
         // $COVERAGE-OFF$
         case Nil => violation("no acquisition to discard")
         // $COVERAGE-ON$

@@ -77,4 +77,47 @@ class ProgFibersTest extends munit.FunSuite {
     }
     assert(!ran, "the discarded child ran")
   }
+
+  test("discarded children are published in the order they were reserved") {
+    var reserved: List[Value] = Nil
+    val reserve = fn1 { owned =>
+      reserved = owned :: reserved
+      unit
+    }
+    val acquire = PredefImpl.prog_flat_map(
+      PredefImpl.prog_flat_map(ProgFibers.start(unit), reserve),
+      fn1 { _ =>
+        PredefImpl.prog_flat_map(
+          PredefImpl.prog_flat_map(ProgFibers.start(unit), reserve),
+          fn1(_ => PredefImpl.prog_raise_error(VInt(7)))
+        )
+      }
+    )
+    val scope = ProgFibers.scoped(
+      acquire,
+      fn1(_ => fail("the body of a failed acquisition ran")),
+      fn1(_ => fail("a failed acquisition owes no settlement")),
+      fn2((body, _) => body)
+    )
+    // Both children are published by now, so the earlier one wins.
+    val prog = PredefImpl.prog_recover(
+      scope,
+      fn1 { _ =>
+        reserved match {
+          case second :: first :: Nil =>
+            PredefImpl.prog_flat_map(
+              ProgFibers.joinEither(first, second),
+              fn1(which => PredefImpl.prog_pure(VInt(which.asSum.variant)))
+            )
+          case other => fail(s"expected two reserved children: $other")
+        }
+      }
+    )
+
+    ProgFibers.run(prog) match {
+      // enum First: LeftFirst, RightFirst
+      case Right(VInt(variant)) => assertEquals(variant.intValue, 0)
+      case other                => fail(s"unexpected result: $other")
+    }
+  }
 }

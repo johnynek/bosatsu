@@ -1544,6 +1544,11 @@ static void bsts_core_ready_closed(uv_handle_t *handle)
   }
   else
   {
+    if (t->withdrawn && ready->result == UV_EINTR)
+    {
+      // The watcher stopped only because the cancel hook asked it to.
+      t->interrupted = 1;
+    }
     bsts_core_transfer_result(t, ready->result);
   }
 }

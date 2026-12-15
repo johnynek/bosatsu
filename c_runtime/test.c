@@ -3663,39 +3663,24 @@ void test_prog_assoc() {
   assert_child_aborts(call_alloc_closure_zero, "zero-capture closures must use alloc_boxed_pure_fn");
 #endif
 
+  // The tree stays as written, so every runner pushes the same frames.
   BValue pure_fn = alloc_boxed_pure_fn1(prog_assoc_pure_fn);
   BValue raise_fn = alloc_boxed_pure_fn1(prog_assoc_raise_fn);
 
   BValue flat_base = ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(1));
-  BValue flat_assoc = ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_Prog_l_flat__map(flat_base, pure_fn),
-      pure_fn);
-  assert(get_variant(flat_assoc) == 2, "flat_map assoc keeps flat_map tag");
-  assert(get_enum_index(flat_assoc, 0) == flat_base, "flat_map assoc keeps left-most program");
-
-  BValue flat_arg = bsts_integer_from_int(9);
-  BValue flat_composed = call_fn1(get_enum_index(flat_assoc, 1), flat_arg);
-  assert(get_variant(flat_composed) == 2, "flat_map assoc composes continuation into flat_map");
-  assert(get_enum_index(flat_composed, 1) == pure_fn, "flat_map assoc keeps outer continuation");
-  BValue flat_left = get_enum_index(flat_composed, 0);
-  assert(get_variant(flat_left) == 0, "flat_map composed left branch is pure");
-  assert(get_enum_index(flat_left, 0) == flat_arg, "flat_map composed pure keeps argument");
+  BValue flat_inner = ___bsts_g_Bosatsu_l_Prog_l_flat__map(flat_base, pure_fn);
+  BValue flat_outer = ___bsts_g_Bosatsu_l_Prog_l_flat__map(flat_inner, pure_fn);
+  assert(get_variant(flat_outer) == 2, "flat_map builds a flat_map node");
+  assert(get_enum_index(flat_outer, 0) == flat_inner, "flat_map keeps a nested program as written");
+  assert(get_enum_index(flat_outer, 1) == pure_fn, "flat_map keeps its continuation");
 
   BValue recover_base = ___bsts_g_Bosatsu_l_Prog_l_raise__error(
       bsts_string_from_utf8_bytes_static(4, "boom"));
-  BValue recover_assoc = ___bsts_g_Bosatsu_l_Prog_l_recover(
-      ___bsts_g_Bosatsu_l_Prog_l_recover(recover_base, raise_fn),
-      raise_fn);
-  assert(get_variant(recover_assoc) == 3, "recover assoc keeps recover tag");
-  assert(get_enum_index(recover_assoc, 0) == recover_base, "recover assoc keeps left-most program");
-
-  BValue recover_arg = bsts_string_from_utf8_bytes_static(1, "e");
-  BValue recover_composed = call_fn1(get_enum_index(recover_assoc, 1), recover_arg);
-  assert(get_variant(recover_composed) == 3, "recover assoc composes handler into recover");
-  assert(get_enum_index(recover_composed, 1) == raise_fn, "recover assoc keeps outer handler");
-  BValue recover_left = get_enum_index(recover_composed, 0);
-  assert(get_variant(recover_left) == 1, "recover composed left branch is raise");
-  assert(get_enum_index(recover_left, 0) == recover_arg, "recover composed raise keeps error");
+  BValue recover_inner = ___bsts_g_Bosatsu_l_Prog_l_recover(recover_base, raise_fn);
+  BValue recover_outer = ___bsts_g_Bosatsu_l_Prog_l_recover(recover_inner, raise_fn);
+  assert(get_variant(recover_outer) == 3, "recover builds a recover node");
+  assert(get_enum_index(recover_outer, 0) == recover_inner, "recover keeps a nested program as written");
+  assert(get_enum_index(recover_outer, 1) == raise_fn, "recover keeps its handler");
 }
 
 static void assert_prog_success_int(BSTS_Prog_Test_Result result, const char* expected, const char* message) {
@@ -5084,6 +5069,196 @@ static void test_withdrawn_wait_keeps_failure(void) {
   assert_prog_success_int(prog_runner_cancel_late_wait(1), "0",
       "a withdrawn wait that reports the interruption ends canceled");
 }
+
+static void test_child_fault_stops_root(void) {
+  // A child loses its wait while the root holds a resource around a long
+  // sleep. The root is not waiting for that child, so only the runner's
+  // own request can stop it.
+  prog_runner_releases = 0;
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(prog_runner_fault_after_nap(bsts_unit_value())),
+          prog_runner_const(prog_runner_guarded_sleep()),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(result.is_error, "a run whose child lost a wait must fail");
+  assert(prog_runner_releases == 1, "the root's release must run after a child's fault");
+  assert(uv_hrtime() - start < UINT64_C(30000000000), "a child's fault must stop the root's sleep");
+}
+
+static atomic_int prog_runner_slow_calls;
+
+static BValue prog_runner_slow_thunk(BValue unit) {
+  (void)unit;
+  atomic_fetch_add(&prog_runner_slow_calls, 1);
+  usleep(300000);
+  return bsts_integer_from_int(1);
+}
+
+static void test_canceled_compute_is_withdrawn(void) {
+  // Sixteen scopes each own a compute job, more than the pool has
+  // workers. The innermost body ends while the first jobs still run.
+  // Each release then stops its job: one still waiting for a worker is
+  // withdrawn and never runs, and one already running is waited for.
+  enum { jobs = 16, max_workers = 4 };
+  BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
+      alloc_boxed_pure_fn1(prog_runner_slow_thunk));
+  BValue prog = prog_runner_sleep_ms(20);
+  for (int i = 0; i < jobs; i++) {
+    prog = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+        ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(compute),
+        prog_runner_const(prog),
+        alloc_boxed_pure_fn1(prog_runner_stop),
+        alloc_boxed_pure_fn2(prog_runner_keep_body));
+  }
+  atomic_store(&prog_runner_slow_calls, 0);
+  BSTS_Prog_Test_Result result = prog_runner_run_target(prog);
+  assert(!result.is_error, "stopping compute jobs must not fail the run");
+  int calls = atomic_load(&prog_runner_slow_calls);
+  assert(calls >= 1, "the first compute jobs should have started");
+  assert(calls <= max_workers, "a canceled compute job that was still waiting must not run");
+}
+
+static void test_canceled_stream_wait(void) {
+  // A fiber parked on an empty pipe is canceled. Stopping its readiness
+  // watcher is the cancellation, not a failed read.
+  int fds[2];
+  assert(pipe(fds) == 0, "create the silent pipe");
+  int previous = dup(STDIN_FILENO);
+  assert(previous >= 0 && dup2(fds[0], STDIN_FILENO) == STDIN_FILENO, "redirect test stdin");
+  BValue reader = ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(), bsts_integer_from_int(16));
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(reader),
+          alloc_boxed_pure_fn1(prog_runner_cancel_after_nap),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(dup2(previous, STDIN_FILENO) == STDIN_FILENO, "restore test stdin");
+  close(previous);
+  close(fds[0]);
+  close(fds[1]);
+  assert_prog_success_int(result, "0", "a canceled pipe read must end canceled, not as an IO error");
+}
+
+static BValue prog_runner_keep_settled(BValue body, BValue settled) {
+  (void)body;
+  return settled;
+}
+
+static BValue prog_runner_observe(BValue owned) {
+  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(0));
+}
+
+// A scope whose only child loses its wait. The child ends canceled and
+// the scope reports that outcome as its own, as both does for a child
+// that stopped without a value.
+static BValue prog_runner_faulted_scope(BValue resource) {
+  (void)resource;
+  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(prog_runner_fault()),
+      alloc_boxed_pure_fn1(prog_runner_observe),
+      alloc_boxed_pure_fn1(prog_runner_stop),
+      alloc_boxed_pure_fn2(prog_runner_keep_settled));
+}
+
+static BValue prog_runner_pure_unit(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+}
+
+static BValue prog_runner_always_errored(BValue body, BValue settled) {
+  (void)body;
+  (void)settled;
+  return alloc_enum1(1, bsts_integer_from_int(7));
+}
+
+static BValue prog_runner_always_succeeded(BValue body, BValue settled) {
+  (void)body;
+  (void)settled;
+  return alloc_enum1(2, bsts_integer_from_int(7));
+}
+
+static BValue prog_runner_bump_compute_bump(BValue resource) {
+  BValue bump = prog_runner_release(resource);
+  BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
+      alloc_boxed_pure_fn1(prog_runner_compute_thunk));
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(bump,
+      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_flat__map(compute, prog_runner_const(bump))));
+}
+
+static void test_runner_fault_in_release(void) {
+  // A scope inside a release ends canceled because its child lost a wait.
+  // The unwind must pass that release and still run the one outside it.
+  prog_runner_releases = 0;
+  BValue inner = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()),
+      alloc_boxed_pure_fn1(prog_runner_pure_unit),
+      alloc_boxed_pure_fn1(prog_runner_faulted_scope),
+      alloc_boxed_pure_fn2(prog_runner_keep_body));
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()),
+          prog_runner_const(inner),
+          alloc_boxed_pure_fn1(prog_runner_release),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(result.is_error, "a run that lost a wait under a release must fail");
+  assert(prog_runner_releases == 1, "a canceled scope inside a release must not stop the outer release");
+
+  // A release that stops its child is cut short, and an outer scope then
+  // turns the outcome into an error. The fiber must still stop and join
+  // the child before it finishes with that error.
+  prog_runner_releases = 0;
+  uint64_t start = uv_hrtime();
+  BValue cut_short = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(prog_runner_guarded_sleep()),
+      alloc_boxed_pure_fn1(prog_runner_nap),
+      alloc_boxed_pure_fn1(prog_runner_fault_then_stop),
+      alloc_boxed_pure_fn2(prog_runner_keep_body));
+  result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()),
+          prog_runner_const(cut_short),
+          alloc_boxed_pure_fn1(prog_runner_pure_unit),
+          alloc_boxed_pure_fn2(prog_runner_always_errored)));
+  assert(result.is_error, "a run that lost a wait must fail whatever its root raises");
+  assert(prog_runner_releases == 1, "a fiber that ends with an error must still release its child");
+  assert(uv_hrtime() - start < UINT64_C(30000000000), "a fiber must not finish before the child it owns");
+
+  // The same in a child whose outer scope offers a value instead. The
+  // unwind has begun, so the value is not delivered, and the child still
+  // stops and joins the fiber it owns before the root sees its outcome.
+  prog_runner_releases = 0;
+  start = uv_hrtime();
+  BValue with_value = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()),
+      prog_runner_const(cut_short),
+      alloc_boxed_pure_fn1(prog_runner_pure_unit),
+      alloc_boxed_pure_fn2(prog_runner_always_succeeded));
+  result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(with_value),
+          alloc_boxed_pure_fn1(prog_runner_observe),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(result.is_error, "a run whose child lost a wait in a release must fail");
+  assert(prog_runner_releases == 1, "a child cut short in a release must still release its own child");
+  assert(uv_hrtime() - start < UINT64_C(30000000000), "a child must not finish before the fiber it owns");
+
+  // The pools stay in service for the releases of a failed run.
+  prog_runner_releases = 0;
+  int calls = atomic_load(&prog_runner_compute_calls);
+  result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()),
+          alloc_boxed_pure_fn1(prog_runner_fault_after_nap),
+          alloc_boxed_pure_fn1(prog_runner_bump_compute_bump),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  assert(result.is_error, "a run that lost a wait must fail after its release computes");
+  assert(atomic_load(&prog_runner_compute_calls) == calls + 1, "a release may still compute after a fault");
+  assert(prog_runner_releases == 2, "a release that computes after a fault must run to its end");
+}
 #endif
 
 void test_prog_runner_loop() {
@@ -5105,6 +5280,10 @@ void test_prog_runner_loop() {
   test_compute_worker_startup();
   test_runner_fault_unwinds();
   test_withdrawn_wait_keeps_failure();
+  test_child_fault_stops_root();
+  test_canceled_compute_is_withdrawn();
+  test_canceled_stream_wait();
+  test_runner_fault_in_release();
 #endif
 
   BValue pure_test = alloc_boxed_pure_fn1(prog_runner_pure_test_fn);

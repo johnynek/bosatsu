@@ -107,15 +107,14 @@ struct BSTS_Prog_Fiber {
   BSTS_Prog_Fiber *children;
   BSTS_Prog_Fiber *next_child;
   BSTS_Prog_Fiber *prev_child;
+  // Waiters resume in the order they parked, as on the other runners.
   BSTS_Prog_Waiter *waiters;
+  BSTS_Prog_Waiter *last_waiter;
   BSTS_Prog_Reservation *reservations;
   BSTS_Prog_Fiber *next_reserved;
   BSTS_Prog_Fiber *next_ready;
   uint64_t visit; // the last wait-cycle check that reached this fiber
   BSTS_Prog_Fiber *next_visit;
-  // A runner fault took the operation this fiber was waiting for. It
-  // unwinds as on cancellation, through protected regions as well.
-  _Bool aborted;
 };
 
 struct BSTS_Prog_Suspended {
@@ -196,35 +195,16 @@ BValue ___bsts_g_Bosatsu_l_Prog_l_apply__fix(BValue a, BValue f)
   return alloc_enum2(4, a, f);
 }
 
-static BValue bsts_prog_flat_map_assoc_closure(BValue *slots, BValue a)
-{
-  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(call_fn1(slots[0], a), slots[1]);
-}
-
+// Keep the program tree as written. The fiber loop pushes one frame per
+// bind, so a chain nested on the left costs heap, not C stack, and each
+// runner spends its turn budget at the same points.
 BValue ___bsts_g_Bosatsu_l_Prog_l_flat__map(BValue p, BValue f)
 {
-  if (get_variant(p) == 2)
-  {
-    BValue captures[2] = {get_enum_index(p, 1), f};
-    BValue combined = alloc_closure1(2, captures, bsts_prog_flat_map_assoc_closure);
-    return alloc_enum2(2, get_enum_index(p, 0), combined);
-  }
   return alloc_enum2(2, p, f);
-}
-
-static BValue bsts_prog_recover_assoc_closure(BValue *slots, BValue a)
-{
-  return ___bsts_g_Bosatsu_l_Prog_l_recover(call_fn1(slots[0], a), slots[1]);
 }
 
 BValue ___bsts_g_Bosatsu_l_Prog_l_recover(BValue p, BValue f)
 {
-  if (get_variant(p) == 3)
-  {
-    BValue captures[2] = {get_enum_index(p, 1), f};
-    BValue combined = alloc_closure1(2, captures, bsts_prog_recover_assoc_closure);
-    return alloc_enum2(3, get_enum_index(p, 0), combined);
-  }
   return alloc_enum2(3, p, f);
 }
 
@@ -658,12 +638,20 @@ static void bsts_prog_worker_deliver(BSTS_Prog_Worker *worker)
 static void bsts_prog_worker_poll(uv_poll_t *poll, int status, int events)
 {
   BSTS_Prog_Worker *worker = poll->data;
+  ssize_t got = -1;
+  errno = EAGAIN;
   if (status >= 0 && (events & UV_READABLE))
   {
     char bytes[32];
     // A notification has no ticket. It only prompts a check of the current
     // request's done bit, so a late byte cannot complete a newer request.
-    (void)recv(worker->sockets[0], bytes, sizeof(bytes), MSG_DONTWAIT);
+    got = recv(worker->sockets[0], bytes, sizeof(bytes), MSG_DONTWAIT);
+  }
+  if (status < 0 || got == 0 || (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
+  {
+    // A closed or broken channel stays readable and would wake the loop
+    // on every iteration. The watchdog still checks the current request.
+    uv_poll_stop(&worker->poll);
   }
   bsts_prog_worker_deliver(worker);
 }
@@ -817,8 +805,8 @@ static int bsts_prog_worker_post(BSTS_Prog_Worker *worker, BSTS_Prog_Job *job)
 
 static void bsts_prog_pool_dispatch(BSTS_Prog_Pool *pool)
 {
-  // A halted run starts no new work. After any other runner fault the
-  // compute queue is already empty and the IO pool still serves releases.
+  // A halted run starts no new work. After any other runner fault both
+  // pools keep serving the releases of the unwinding run.
   while (pool->pending_head != NULL && !pool->runtime->halted)
   {
     _Bool busy;
@@ -842,8 +830,10 @@ static void bsts_prog_pool_dispatch(BSTS_Prog_Pool *pool)
     }
     if (status < 0)
     {
-      // No worker can run this job, and no busy slot is left to admit
-      // it later. Report it as a failed worker would (ProgPool stranded).
+      // No worker can run this job and no busy slot is left to admit it
+      // later, or the post to a free worker failed. Report it as a
+      // failed worker would (ProgPool stranded). The model has no failed
+      // post: this job fails even if another worker is still alive.
       job->suspended->job = NULL;
       job->complete(job->suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(job->error(status)));
     }
@@ -1097,9 +1087,14 @@ static void bsts_prog_park_join(BSTS_Prog_Fiber *fiber, BSTS_Prog_Fiber *first, 
       perror("GC_malloc failure in bsts_prog_park_join");
       abort();
     }
+    BSTS_Prog_Fiber *target = join->targets[i];
     waiter->join = join;
-    waiter->next = join->targets[i]->waiters;
-    join->targets[i]->waiters = waiter;
+    waiter->next = NULL;
+    if (target->last_waiter == NULL)
+      target->waiters = waiter;
+    else
+      target->last_waiter->next = waiter;
+    target->last_waiter = waiter;
   }
   fiber->join = join;
   fiber->state = BSTS_PROG_WAITING;
@@ -1111,14 +1106,22 @@ static void bsts_prog_retire_join(BSTS_Prog_Join *join)
 {
   for (int i = 0; i < join->count; i++)
   {
-    BSTS_Prog_Waiter **link = &join->targets[i]->waiters;
+    BSTS_Prog_Fiber *target = join->targets[i];
+    BSTS_Prog_Waiter *last = NULL;
+    BSTS_Prog_Waiter **link = &target->waiters;
     while (*link != NULL)
     {
       if ((*link)->join == join)
+      {
         *link = (*link)->next;
+      }
       else
+      {
+        last = *link;
         link = &(*link)->next;
+      }
     }
+    target->last_waiter = last;
   }
   join->fiber->join = NULL;
 }
@@ -1152,6 +1155,7 @@ static void bsts_prog_publish(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
   // publication stamps then, so delivery order cannot pick the winner.
   BSTS_Prog_Waiter *waiter = fiber->waiters;
   fiber->waiters = NULL;
+  fiber->last_waiter = NULL;
   for (; waiter != NULL; waiter = waiter->next)
   {
     BSTS_Prog_Join *join = waiter->join;
@@ -1221,14 +1225,15 @@ static void bsts_prog_abort_fiber(BSTS_Prog_Fiber *fiber)
 {
   fiber->waiting = NULL;
   fiber->canceling = 1;
-  fiber->aborted = 1;
   fiber->prog = alloc_enum0(BSTS_PROG_TAG_CANCEL);
 }
 
 // Record the first runner fault and wake the run for a supervised unwind.
 // Asking the root to stop is enough: each scope it unwinds stops and joins
-// its own children, so every owed release still runs, and the IO pool
-// keeps serving them. The run fails whatever outcome the root reaches.
+// its own children, so every owed release still runs. Both pools stay in
+// service for those releases (Failure boundaries in the design): a job
+// either gets a worker or fails as its own lost operation. The run fails
+// whatever outcome the root reaches.
 static void bsts_prog_runner_fault(BSTS_Prog_Runtime *runtime, int status)
 {
   if (runtime->runtime_status != 0)
@@ -1237,28 +1242,6 @@ static void bsts_prog_runner_fault(BSTS_Prog_Runtime *runtime, int status)
   }
   runtime->runtime_status = status;
   bsts_prog_request_cancel(runtime, &runtime->root);
-#if !defined(_WIN32)
-  // compute admits no more work (ProgPool Deliver). A job already posted
-  // still settles. The fibers of the jobs still waiting unwind now, since
-  // one of them inside a protected region would never see a request.
-  BSTS_Prog_Job *job = runtime->compute.pending_head;
-  runtime->compute.pending_head = NULL;
-  runtime->compute.pending_tail = NULL;
-  while (job != NULL)
-  {
-    BSTS_Prog_Job *next = job->next;
-    BSTS_Prog_Suspended *suspended = job->suspended;
-    job->next = NULL;
-    job->queued = 0;
-    suspended->job = NULL;
-    if (suspended->fiber->waiting == suspended)
-    {
-      bsts_prog_abort_fiber(suspended->fiber);
-      bsts_prog_make_ready(runtime, suspended->fiber);
-    }
-    job = next;
-  }
-#endif
 }
 
 // Adding waiter -> target closes a cycle exactly when target already
@@ -1279,6 +1262,12 @@ static _Bool bsts_prog_reaches(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *targ
     next->next_visit = NULL;
     if (next == waiter)
     {
+      while (todo != NULL)
+      {
+        BSTS_Prog_Fiber *rest = todo->next_visit;
+        todo->next_visit = NULL;
+        todo = rest;
+      }
       return 1;
     }
     if (next->published)
@@ -1384,12 +1373,38 @@ static void bsts_prog_discard(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
   }
 }
 
+// A fiber never finishes before the fibers it owns. Every scope joins
+// its children in its release, so only a release cut short by a runner
+// fault leaves any here. Stop them all, then wait for one in place of
+// that release. The fiber keeps its program and reaches this point again
+// on its next turn.
+static _Bool bsts_prog_join_children(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber)
+{
+  BSTS_Prog_Fiber *first = fiber->children;
+  if (first == NULL)
+  {
+    return 0;
+  }
+  bsts_prog_park_join(fiber, first, NULL);
+  for (BSTS_Prog_Fiber *child = first; child != NULL;)
+  {
+    BSTS_Prog_Fiber *next = child->next_child;
+    bsts_prog_request_cancel(runtime, child);
+    child = next;
+  }
+  return 1;
+}
+
 static void bsts_prog_succeed(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber, BValue value)
 {
   BValue frame = fiber->stack;
   switch (get_variant(frame))
   {
   case BSTS_PROG_FRAME_DONE:
+    if (bsts_prog_join_children(runtime, fiber))
+    {
+      break;
+    }
     bsts_prog_publish(runtime, fiber, alloc_enum1(BSTS_PROG_OUTCOME_SUCCEEDED, value));
     break;
   case BSTS_PROG_FRAME_FLAT_MAP:
@@ -1443,6 +1458,10 @@ static void bsts_prog_fail(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber, B
   switch (get_variant(frame))
   {
   case BSTS_PROG_FRAME_DONE:
+    if (bsts_prog_join_children(runtime, fiber))
+    {
+      break;
+    }
     bsts_prog_publish(runtime, fiber, alloc_enum1(BSTS_PROG_OUTCOME_ERRORED, error));
     break;
   case BSTS_PROG_FRAME_FLAT_MAP:
@@ -1498,15 +1517,8 @@ static void bsts_prog_unwind(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber)
   switch (get_variant(frame))
   {
   case BSTS_PROG_FRAME_DONE:
-    if (fiber->children != NULL)
+    if (bsts_prog_join_children(runtime, fiber))
     {
-      // Only a fiber whose release was cut short by a runner fault still
-      // owns children here. Stop one and wait for it in place of that
-      // release, then unwind again: a fiber never finishes before the
-      // fibers it owns.
-      BSTS_Prog_Fiber *child = fiber->children;
-      bsts_prog_park_join(fiber, child, NULL);
-      bsts_prog_request_cancel(runtime, child);
       break;
     }
     bsts_prog_publish(runtime, fiber, alloc_enum0(BSTS_PROG_OUTCOME_CANCELED));
@@ -1518,9 +1530,10 @@ static void bsts_prog_unwind(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber)
   case BSTS_PROG_FRAME_USE:
     bsts_prog_start_settle(fiber, alloc_enum0(BSTS_PROG_OUTCOME_CANCELED), frame);
     break;
-  // Only a finish that cancels inside a masked region, which the library
-  // never does, or a fiber aborted by a runner fault can unwind through
-  // the next three frames.
+  // Only a runner fault brings an unwind to the next three frames. It
+  // aborts a fiber inside a protected region, and a scope there whose
+  // child was aborted finishes as canceled. Without a fault the library
+  // never cancels under a mask.
   case BSTS_PROG_FRAME_HANDLER:
     fiber->stack = get_enum_index(frame, 0);
     fiber->mask -= 1;
@@ -1531,7 +1544,7 @@ static void bsts_prog_unwind(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber)
     fiber->mask -= 1;
     break;
   case BSTS_PROG_FRAME_SETTLE:
-    if (!fiber->aborted)
+    if (runtime->runtime_status == 0)
     {
       bsts_prog_fault(runtime, fiber, "settle was canceled");
       break;
@@ -1850,11 +1863,6 @@ static void bsts_prog_compute_cancel(BSTS_Prog_Suspended *suspended)
 
 static int bsts_prog_compute_start(BSTS_Prog_Suspended *suspended)
 {
-  if (suspended->runtime->runtime_status != 0)
-  {
-    // A faulted run admits no more compute work.
-    return suspended->runtime->runtime_status;
-  }
   int status = bsts_prog_pool_submit(
       &suspended->runtime->compute,
       suspended,

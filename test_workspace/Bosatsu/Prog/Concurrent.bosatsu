@@ -21,8 +21,9 @@ exposes Bosatsu/Prog
 # must be released.
 #
 # These rules hold on every backend:
-# - A canceled program takes no further steps of its own. Its `recover`
-#   handlers do not run, because cancellation is not an error of type `e`.
+# - A canceled program takes no further steps of its own. Cancellation
+#   is not an error of type `e`, so no `recover` handler sees it. A
+#   handler still runs for an error that a release raises on the way out.
 # - The releases registered with `bracket`, and the scopes of `with_fiber`,
 #   `both` and `race`, do run, innermost first. Then the program ends as
 #   `Canceled`.
@@ -41,7 +42,8 @@ enum Outcome[e: +*, a: +*]:
 # for the value. Where the backend has compute workers the thunk runs on
 # one of them. A running thunk is never interrupted. A caller canceled
 # meanwhile waits for the thunk to return, discards the value and then
-# stops. A thunk that has not started when the request arrives never runs.
+# stops. A thunk still waiting for a worker when the request arrives
+# never runs.
 external def compute[a](thunk: Unit -> a) -> forall e. Prog[e, a]
 
 # Go to the back of the ready queue so other fibers and IO can run. A
@@ -52,7 +54,30 @@ external cede: forall e. Prog[e, Unit]
 external type Fiber[e: +*, a: +*]
 
 # Why `join` or `cancel` refused to wait. CyclicJoin means the wait would
-# leave a fiber waiting, directly or through other waits, for itself.
+# leave a fiber waiting, directly or through other waits, for itself, so
+# it could never end. A refused wait changes nothing, and a refused
+# `cancel` sends no request.
+#
+# Pure values cannot form a cycle, and without `Var` neither could waits.
+# A fiber's handle exists only after that fiber's program was built, so
+# it could reach only code started later, never the fiber itself or the
+# scopes around it. `Var` breaks that. A parent can store a child's
+# handle in a `Var` the child reads, and the child can then wait for
+# itself. Two fibers can exchange handles the same way and wait for each
+# other. So the runtime checks each wait before parking the caller.
+#
+# With the check, no group of fibers can be stuck waiting only on each
+# other, because joins are the only way one fiber waits for another. A
+# program can still fail to finish for other reasons: a loop that polls a
+# `Var` forever, a read from a peer that never writes, or a fiber parked
+# until another fiber cancels it, when that fiber never does.
+#
+# A wait is cyclic when the target already waits for the caller:
+# - the target is the caller, as when a fiber cancels itself,
+# - the target is a scope the caller runs inside, since a scope waits for
+#   its children before it finishes,
+# - or the target waits for the caller through a chain of joins and
+#   scopes.
 enum JoinError:
   CyclicJoin
 
@@ -63,9 +88,9 @@ enum JoinError:
 # Only the owning scope keeps this wrapper.
 struct Owned[e: +*, a: +*](fiber: Fiber[e, a])
 
-enum First[e: +*, a: +*, b: +*]:
-  LeftFirst(result: Outcome[e, a])
-  RightFirst(result: Outcome[e, b])
+enum First[e1: +*, e2: +*, a: +*, b: +*]:
+  LeftFirst(result: Outcome[e1, a])
+  RightFirst(result: Outcome[e2, b])
 
 # Private. Reserve a parked child in the current masked acquisition.
 # Only scoped makes it runnable, after installing the settlement frame.
@@ -73,9 +98,9 @@ external def start[e, a](p: Prog[e, a]) -> forall f. Prog[f, Owned[e, a]]
 
 # Private. Wait for the first published outcome of two owned children.
 # Passing the same child twice is a single wait that returns LeftFirst.
-external def join_either[e, a, b](
-  left: Owned[e, a], right: Owned[e, b]
-) -> forall f. Prog[f, First[e, a, b]]
+external def join_either[e1, e2, a, b](
+  left: Owned[e1, a], right: Owned[e2, b]
+) -> forall f. Prog[f, First[e1, e2, a, b]]
 
 def join_owned[e, a](child: Owned[e, a]) -> forall f. Prog[f, Outcome[e, a]]:
   join_either(child, child).map(first -> match first:
@@ -109,13 +134,14 @@ def cancel[e, a](fiber: Fiber[e, a]) -> Prog[JoinError, Outcome[e, a]]:
 
 # Private. Protect acquire and settle from cancellation, run settle
 # exactly once after a successful acquire, and let finish decide what the
-# enclosing program observes.
-external def scoped[e, r, x, y, a](
-  acquire: Prog[e, r],
+# enclosing program observes. An error from use reaches the caller only
+# through finish, so use has an error type of its own.
+external def scoped[e, f, r, x, y, a](
+  acquire: Prog[f, r],
   use: r -> Prog[e, x],
-  settle: r -> forall f. Prog[f, y],
-  finish: (Outcome[e, x], y) -> Outcome[e, a]
-) -> Prog[e, a]
+  settle: r -> forall g. Prog[g, y],
+  finish: (Outcome[e, x], y) -> Outcome[f, a]
+) -> Prog[f, a]
 
 def include_error[e, a, b](
   body: Outcome[e, a], other: Outcome[e, b], combine: (e, e) -> e
@@ -127,10 +153,16 @@ def include_error[e, a, b](
         case _: Errored(second)
     case _: body
 
+def include_errors[e, a, b, c](
+  body: Outcome[e, c],
+  first: Outcome[e, a], second: Outcome[e, b], combine: (e, e) -> e
+) -> Outcome[e, c]:
+  include_error(include_error(body, first, combine), second, combine)
+
 def stopped[e, a, b, c](
   first: Outcome[e, a], second: Outcome[e, b], combine: (e, e) -> e
 ) -> Outcome[e, c]:
-  include_error(include_error(Canceled, first, combine), second, combine)
+  include_errors(Canceled, first, second, combine)
 
 # Run use with an acquired resource and release it exactly once, whether
 # use succeeds, fails or is canceled. Once programs can be canceled this
@@ -201,19 +233,25 @@ def with_fiber[e, a, b](
     include_error(body, out, combine_errors)
   )
 
-def run_pair[e, a, b, c](
-  left: Prog[e, a], right: Prog[e, b],
-  stop: First[e, a, b] -> Bool,
-  decide: (First[e, a, b], Outcome[e, a], Outcome[e, b]) -> Outcome[e, c],
-  combine: (e, e) -> e
-) -> Prog[e, c]:
-  acquire: Prog[e, (Owned[e, a], Owned[e, b])] = (
+# Private. The children keep their own error types. Starting and joining
+# them cannot fail, so the scope's error type `f` comes only from decide
+# and from interrupted, which says what a scope that did not finish its
+# wait reports about its children.
+def run_pair[e1, e2, f, a, b, c](
+  left: Prog[e1, a], right: Prog[e2, b],
+  stop: First[e1, e2, a, b] -> Bool,
+  decide: (First[e1, e2, a, b], Outcome[e1, a], Outcome[e2, b]) -> Outcome[f, c],
+  interrupted: (Outcome[f, c], Outcome[e1, a], Outcome[e2, b]) -> Outcome[f, c]
+) -> Prog[f, c]:
+  acquire: forall err. Prog[err, (Owned[e1, a], Owned[e2, b])] = (
     l <- start(left).await()
     r <- start(right).await()
     pure((l, r))
   )
 
-  def wait_for(pair: (Owned[e, a], Owned[e, b])) -> Prog[e, First[e, a, b]]:
+  def wait_for(
+    pair: (Owned[e1, a], Owned[e2, b])
+  ) -> forall err. Prog[err, First[e1, e2, a, b]]:
     (l, r) = pair
     (
       first <- join_either(l, r).await()
@@ -225,8 +263,8 @@ def run_pair[e, a, b, c](
     )
 
   def settle(
-    pair: (Owned[e, a], Owned[e, b])
-  ) -> forall f. Prog[f, (Outcome[e, a], Outcome[e, b])]:
+    pair: (Owned[e1, a], Owned[e2, b])
+  ) -> forall err. Prog[err, (Outcome[e1, a], Outcome[e2, b])]:
     (l, r) = pair
     (
       _ <- request_cancel(l).await()
@@ -237,24 +275,31 @@ def run_pair[e, a, b, c](
     )
 
   def finish(
-    body: Outcome[e, First[e, a, b]], outs: (Outcome[e, a], Outcome[e, b])
-  ) -> Outcome[e, c]:
+    body: Outcome[f, First[e1, e2, a, b]],
+    outs: (Outcome[e1, a], Outcome[e2, b])
+  ) -> Outcome[f, c]:
     (lo, ro) = outs
     match body:
       case Succeeded(first): decide(first, lo, ro)
-      case Canceled: stopped(lo, ro, combine)
-      case Errored(err):
-        include_error(include_error(Errored(err), lo, combine), ro, combine)
+      case Canceled: interrupted(Canceled, lo, ro)
+      case Errored(err): interrupted(Errored(err), lo, ro)
 
   scoped(acquire, wait_for, settle, finish)
 
 # Run both programs and wait for both, even when one fails. Outcomes are
-# in argument order.
-def both_outcomes[e, a, b](
-  left: Prog[e, a], right: Prog[e, b], combine_errors: (e, e) -> e
-) -> Prog[e, (Outcome[e, a], Outcome[e, b])]:
+# in argument order. Each program keeps its own error type, and a failure
+# of either one is data in its outcome. both_outcomes itself cannot fail,
+# so it needs no way to combine errors.
+#
+# If both_outcomes is canceled it stops both programs, waits for them and
+# ends as `Canceled`. Nobody receives the pair then, so a failure of
+# either program, including a failed release, is not reported. Use `both`
+# where such a failure must reach the caller.
+def both_outcomes[e1, e2, a, b](
+  left: Prog[e1, a], right: Prog[e2, b]
+) -> forall f. Prog[f, (Outcome[e1, a], Outcome[e2, b])]:
   run_pair(left, right, _ -> False,
-    (_, l, r) -> Succeeded((l, r)), combine_errors)
+    (_, l, r) -> Succeeded((l, r)), (body, _, _) -> body)
 
 # Run both programs and return both values in argument order. The first
 # failure cancels the other program, and both returns after that program
@@ -275,7 +320,9 @@ def both[e, a, b](
           case LeftFirst(_): stopped(l, r, combine_errors)
           case RightFirst(_): stopped(r, l, combine_errors)
 
-  run_pair(left, right, stop, decide, combine_errors)
+  run_pair(left, right, stop, decide, (body, l, r) ->
+    include_errors(body, l, r, combine_errors)
+  )
 
 # Return the first published outcome, including an error, and cancel the
 # loser. race returns after the loser has stopped and released, and an
@@ -289,4 +336,6 @@ def race[e, a](
       case LeftFirst(winner): include_error(winner, r, combine_errors)
       case RightFirst(winner): include_error(winner, l, combine_errors)
 
-  run_pair(left, right, _ -> True, decide, combine_errors)
+  run_pair(left, right, _ -> True, decide, (body, l, r) ->
+    include_errors(body, l, r, combine_errors)
+  )

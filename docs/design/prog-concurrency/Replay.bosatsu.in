@@ -46,9 +46,9 @@ def start[e, a](p: Prog[e, a]) -> forall f. Prog[f, Owned[e, a]]:
       case _: Step([0], Canceled)
   ))
 
-def join_either[e, a, b](
-  left: Owned[e, a], right: Owned[e, b]
-) -> forall f. Prog[f, First[e, a, b]]:
+def join_either[e1, e2, a, b](
+  left: Owned[e1, a], right: Owned[e2, b]
+) -> forall f. Prog[f, First[e1, e2, a, b]]:
   Owned(Fiber(i, l)) = left
   Owned(Fiber(j, r)) = right
   Prog(Plan(first, cut) ->
@@ -68,12 +68,12 @@ def wait_fiber[e, a](fiber: Fiber[e, a], mode: WaitMode) -> Prog[JoinError, Outc
     case Observe: leaf(10, Succeeded(out))
     case CancelAndWait: leaf(11, Succeeded(out))
 
-def scoped[e, r, x, y, a](
-  acquire: Prog[e, r],
+def scoped[e, f, r, x, y, a](
+  acquire: Prog[f, r],
   use: r -> Prog[e, x],
-  settle: r -> forall f. Prog[f, y],
-  finish: (Outcome[e, x], y) -> Outcome[e, a]
-) -> Prog[e, a]:
+  settle: r -> forall g. Prog[g, y],
+  finish: (Outcome[e, x], y) -> Outcome[f, a]
+) -> Prog[f, a]:
   Prog(plan -> (
     Plan(_, cut) = plan
     if eq_String(cut, "before"): Step([], Canceled)
