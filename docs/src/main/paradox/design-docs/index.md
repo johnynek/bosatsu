@@ -18,6 +18,7 @@ This section collects implementation design documents for Bosatsu.
 * [Lexicographic `recur` Tuple Design](lexicographic_recur_design.md)
 * [Minimal IO Functions for Basic Tools (`core_alpha` + `Prog`)](minimal_prog_io_tools_design.md)
 * [Prog Concurrency API Design](prog_concurrency_design.md)
+* [Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals](cli_host_io_additions_design.md)
 * [`recur ... by int_decrease` Design](recur_int_decrease_design.md)
 @@@
 
@@ -36,6 +37,7 @@ This section collects implementation design documents for Bosatsu.
 * [Lexicographic `recur` Tuple Design](lexicographic_recur_design.html)
 * [Minimal IO Functions for Basic Tools (`core_alpha` + `Prog`)](minimal_prog_io_tools_design.html)
 * [Prog Concurrency API Design](prog_concurrency_design.html)
+* [Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals](cli_host_io_additions_design.html)
 * [`recur ... by int_decrease` Design](recur_int_decrease_design.html)
 
 ## Notes
