@@ -438,9 +438,9 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
               // The newest handle is closed first, so its failure comes
               // before every other close of this teardown.
               bind(
-                check(
-                  ProgFibers.ownHandle(new Object)(() => throw new IOException("stuck"))
-                )
+                check {
+                  val _ = ProgFibers.ownHandle(() => throw new IOException("stuck"))
+                }
               )(_ => pure(p))
             }
           }

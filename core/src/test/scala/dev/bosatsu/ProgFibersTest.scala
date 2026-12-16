@@ -134,11 +134,8 @@ class ProgFibersTest extends munit.FunSuite {
       PredefImpl.prog_flat_map(acc, fn1(_ => next))
     )
 
-  // A registry entry is held by identity, so each stand-in is a fresh object.
-  final private class Resource(val name: String)
-
   /** Records the releases a teardown performs, and fails the named ones. */
-  final private class Releases(failing: Set[String] = Set.empty) {
+  final private class Releases(failing: Set[String]) {
     private var log: List[String] = Nil
     def seen: List[String] = log.reverse
 
@@ -147,24 +144,18 @@ class ProgFibersTest extends munit.FunSuite {
       if (failing(step)) throw new IllegalStateException(step)
     }
 
-    def handle(name: String): Resource = {
-      val h = new Resource(name)
-      ProgFibers.ownHandle(h)(() => release(s"close $name"))
-      h
-    }
+    def handle(name: String): ProgFibers.Ownership =
+      ProgFibers.ownHandle(() => release(s"close $name"))
 
-    def child(name: String): Resource = {
-      val c = new Resource(name)
-      ProgFibers.ownChild(c)(
+    def child(name: String): ProgFibers.Ownership =
+      ProgFibers.ownChild(
         () => release(s"kill $name"),
         () => release(s"collect $name")
       )
-      c
-    }
   }
 
   test("a run stops its children in spawn order, then closes its handles newest first") {
-    val releases = new Releases
+    val releases = new Releases(Set.empty)
     val prog = effect {
       val _ = releases.handle("h1")
       val _ = releases.child("c1")
@@ -185,18 +176,28 @@ class ProgFibersTest extends munit.FunSuite {
   }
 
   test("a run does not release what the program closed or collected") {
-    val releases = new Releases
+    val releases = new Releases(Set.empty)
     val prog = effect {
       val h = releases.handle("h")
       val c = releases.child("c")
-      ProgFibers.closing(h)
-      assertEquals(ProgFibers.ownedHandles, 0)
+      val kept = releases.handle("kept")
+      h.end()
+      assertEquals(ProgFibers.ownedHandles, 1)
       assertEquals(ProgFibers.ownedChildren, 1)
-      ProgFibers.collected(c)
+      c.end()
       assertEquals(ProgFibers.ownedChildren, 0)
-      // Withdrawing twice, or something never owned, changes nothing.
-      ProgFibers.closing(h)
-      ProgFibers.collected(new Resource("stranger"))
+      // Ending twice, or something never owned, changes nothing.
+      h.end()
+      c.end()
+      ProgFibers.unowned.end()
+      assertEquals(ProgFibers.ownedHandles, 1)
+      // A run started inside an effect ends this run's ownership too: the
+      // entry belongs to the run that registered it.
+      assertEquals(
+        ProgFibers.run(effect { kept.end(); unit }),
+        Right(UnitValue)
+      )
+      assertEquals(ProgFibers.ownedHandles, 0)
       unit
     }
 
@@ -205,7 +206,7 @@ class ProgFibersTest extends munit.FunSuite {
   }
 
   test("a run releases what it owns when the program fails") {
-    val releases = new Releases
+    val releases = new Releases(Set.empty)
     val prog = effect {
       val _ = releases.handle("h")
       PredefImpl.prog_raise_error(VInt(7))
@@ -216,7 +217,7 @@ class ProgFibersTest extends munit.FunSuite {
   }
 
   test("a teardown failure fails a run that succeeded and skips no other release") {
-    val releases = new Releases(failing = Set("kill c1", "collect c2", "close h2"))
+    val releases = new Releases(Set("kill c1", "collect c2", "close h2"))
     val prog = effect {
       val _ = releases.handle("h1")
       val _ = releases.child("c1")
@@ -258,7 +259,7 @@ class ProgFibersTest extends munit.FunSuite {
   }
 
   test("a run that leaves with an exception tears down and keeps that exception") {
-    val releases = new Releases(failing = Set("close h1"))
+    val releases = new Releases(Set("close h1"))
     val prog = steps(
       effect {
         val _ = releases.handle("h1")
@@ -284,7 +285,7 @@ class ProgFibersTest extends munit.FunSuite {
   }
 
   test("each run has its own registry, including a run started inside an effect") {
-    val releases = new Releases
+    val releases = new Releases(Set.empty)
     val inner = effect {
       val _ = releases.handle("inner")
       assertEquals(ProgFibers.ownedHandles, 1)
@@ -318,7 +319,7 @@ class ProgFibersTest extends munit.FunSuite {
   }
 
   test("an inner run that throws leaves the outer registry in place") {
-    val releases = new Releases
+    val releases = new Releases(Set.empty)
     val outer = steps(
       effect {
         val _ = releases.handle("outer")
@@ -339,19 +340,19 @@ class ProgFibersTest extends munit.FunSuite {
   }
 
   test("outside a run nothing is owned and nothing is released") {
-    val releases = new Releases
+    val releases = new Releases(Set.empty)
     val h = releases.handle("h")
     val c = releases.child("c")
     assertEquals(ProgFibers.ownedHandles, 0)
     assertEquals(ProgFibers.ownedChildren, 0)
-    ProgFibers.closing(h)
-    ProgFibers.collected(c)
+    h.end()
+    c.end()
     assertEquals(ProgFibers.run(unit), Right(UnitValue))
     assertEquals(releases.seen, Nil)
   }
 
   test("a fiber that is canceled leaves what it acquired to the run") {
-    val releases = new Releases
+    val releases = new Releases(Set.empty)
     // The child acquires and then parks. Its scope cancels it there, so no
     // code of the program ever receives the handle.
     val child = PredefImpl.prog_flat_map(

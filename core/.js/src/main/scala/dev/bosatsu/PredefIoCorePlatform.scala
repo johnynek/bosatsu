@@ -53,6 +53,8 @@ private[bosatsu] object PredefIoCorePlatform {
       append: Boolean
   ) extends NodeHandle {
     var closed: Boolean = false
+    // Its entry in the registry of the run that opened it.
+    var owner: ProgFibers.Ownership = ProgFibers.unowned
     // Use positioned IO after an explicit seek. Ordinary sequential IO
     // keeps the host cursor, including on non-seekable files.
     var position: js.UndefOr[Double] = js.undefined
@@ -920,7 +922,7 @@ private[bosatsu] object PredefIoCorePlatform {
         case HandleStdin | HandleStdout | HandleStderr =>
           Right(())
         case fileHandle: NodeFileHandle =>
-          ProgFibers.closing(fileHandle)
+          fileHandle.owner.end()
           try {
             closeFile(fileHandle)
             Right(())
@@ -946,7 +948,7 @@ private[bosatsu] object PredefIoCorePlatform {
       append: Boolean
   ): Value = {
     val handle = NodeFileHandle(fd, readable, writable, append)
-    ProgFibers.ownHandle(handle)(() => closeFile(handle))
+    handle.owner = ProgFibers.ownHandle(() => closeFile(handle))
     ExternalValue(handle)
   }
 

@@ -1583,15 +1583,23 @@ object PredefImpl {
   private case object HandleStdin extends HandleValue
   private case object HandleStdout extends HandleValue
   private case object HandleStderr extends HandleValue
+  // A handle or child that a run can own keeps its entry in that run's
+  // registry and ends it at its close or collection.
+  sealed private trait RunOwned {
+    var owner: ProgFibers.Ownership = ProgFibers.unowned
+  }
+
   final private case class DirectoryHandle(
       stream: SecureDirectoryStream[JPath],
       var closed: Boolean
   ) extends HandleValue
+      with RunOwned
   final private class ChannelHandle(
       val channel: SeekableByteChannel,
       val readable: Boolean,
       val writable: Boolean
-  ) extends HandleValue {
+  ) extends HandleValue
+      with RunOwned {
     final private class Input
         extends PushbackInputStream(Channels.newInputStream(channel), 3) {
       def pending: Int = buf.length - pos
@@ -1617,17 +1625,19 @@ object PredefImpl {
       input: PushbackInputStream,
       var closed: Boolean
   ) extends HandleValue
+      with RunOwned
   final private case class WriterHandle(
       output: OutputStream,
       var closed: Boolean
   ) extends HandleValue
+      with RunOwned
 
   // java.lang.Process already retains its final status. The copy tasks for
   // borrowed handles must also finish before wait returns the handle to use.
   final private class ProcessValue(
       process: JProcess,
       copies: List[FutureTask[Unit]]
-  ) {
+  ) extends RunOwned {
     private def observe[A](context: String)(fn: => A): Either[Value, A] =
       try Right(fn)
       catch {
@@ -1694,8 +1704,11 @@ object PredefImpl {
     // Signal through the handle, as stopProcess does: Process.destroyForcibly
     // also closes the child's streams, and a copy task still has output
     // of the child to deliver from them.
+    // A refused request with the child still alive is a failure: nothing
+    // would bound the wait for that child.
     def killNow(): Unit =
-      if (process.isAlive) { val _ = process.toHandle.destroyForcibly() }
+      if (process.isAlive && !process.toHandle.destroyForcibly() && process.isAlive)
+        throw new IllegalStateException("the host refused to kill the child")
 
     // Return only when the child is gone and its copy tasks have stopped,
     // so the run can close the handles they borrowed. A copy failure is
@@ -2536,16 +2549,16 @@ object PredefImpl {
         case HandleStdin | HandleStdout | HandleStderr =>
           Right(())
         case f: ChannelHandle =>
-          ProgFibers.closing(f)
+          f.owner.end()
           attempt("closing file")(f.channel.close())
         case d: DirectoryHandle =>
-          ProgFibers.closing(d)
+          d.owner.end()
           attempt("closing directory")(closeDirectory(d))
         case rh: ReaderHandle =>
-          ProgFibers.closing(rh)
+          rh.owner.end()
           attempt("closing handle")(closePipeReader(rh))
         case wh: WriterHandle =>
-          ProgFibers.closing(wh)
+          wh.owner.end()
           attempt("closing handle")(closePipeWriter(wh))
       }
     } yield ()
@@ -2574,7 +2587,7 @@ object PredefImpl {
   // The run that opens a directory owns its handle until a close.
   private def directoryHandle(stream: SecureDirectoryStream[JPath]): Value = {
     val handle = DirectoryHandle(stream, false)
-    ProgFibers.ownHandle(handle)(() => closeDirectory(handle))
+    handle.owner = ProgFibers.ownHandle(() => closeDirectory(handle))
     ExternalValue(handle)
   }
 
@@ -3007,7 +3020,7 @@ object PredefImpl {
     // Every file a program opens comes from here, temporary files
     // included, and the run owns its handle until a close.
     val handle = new ChannelHandle(channel, readable, tag != 0)
-    ProgFibers.ownHandle(handle)(() => channel.close())
+    handle.owner = ProgFibers.ownHandle(() => channel.close())
     ExternalValue(handle)
   }
 
@@ -3618,12 +3631,13 @@ object PredefImpl {
             // The launch succeeded, so the run owns the child and each pipe
             // end until the program collects or closes it.
             val child = ProcessValue(process, copies.result())
-            ProgFibers.ownChild(child)(() => child.killNow(), () => child.reap())
+            child.owner =
+              ProgFibers.ownChild(() => child.killNow(), () => child.reap())
             stdin.foreach(end =>
-              ProgFibers.ownHandle(end)(() => closePipeWriter(end))
+              end.owner = ProgFibers.ownHandle(() => closePipeWriter(end))
             )
             (stdout.toList ::: stderr.toList).foreach(end =>
-              ProgFibers.ownHandle(end)(() => closePipeReader(end))
+              end.owner = ProgFibers.ownHandle(() => closePipeReader(end))
             )
             Right(spawnResultValue(child, stdin, stdout, stderr))
           } catch {
@@ -3643,7 +3657,7 @@ object PredefImpl {
   private def collecting[A](child: ProcessValue)(
       status: Either[Value, A]
   ): Either[Value, A] = {
-    if (child.settled) ProgFibers.collected(child)
+    if (child.settled) child.owner.end()
     status
   }
 

@@ -9,7 +9,6 @@ import dev.bosatsu.Value.{
   UnitValue
 }
 import java.math.BigInteger
-import java.util.IdentityHashMap
 import scala.collection.mutable
 import scala.util.control.NonFatal
 
@@ -234,24 +233,53 @@ private[bosatsu] object ProgFibers {
   final class TeardownFailed private[ProgFibers] (step: String, cause: Throwable)
       extends RuntimeException(s"Prog teardown failed: $step", cause)
 
-  final private class OwnedHandle(val order: Long, val close: () => Unit)
+  /** A resource's entry in the registry of the run that owns it. The
+    * resource keeps this, so whichever run attempts its release reaches the
+    * registry that holds it.
+    */
+  sealed abstract class Ownership {
+
+    /** A release of the resource was attempted, or its exit status was
+      * collected: the run stops owning it. Repeating this changes nothing.
+      */
+    def end(): Unit
+  }
+
+  /** What an effect evaluated outside any run gets: no run could release
+    * the resource, and a registry that outlives every run would keep it
+    * forever. That resource is the caller's to release.
+    */
+  val unowned: Ownership = new Ownership {
+    def end(): Unit = ()
+  }
+
+  final private class OwnedHandle(
+      owned: Owned,
+      val order: Long,
+      val close: () => Unit
+  ) extends Ownership {
+    def end(): Unit = owned.disownHandle(order)
+  }
 
   final private class OwnedChild(
+      owned: Owned,
       val order: Long,
       val kill: () => Unit,
       val collect: () => Unit
-  )
+  ) extends Ownership {
+    def end(): Unit = owned.disownChild(order)
+  }
 
   /** The handles and child processes one run owns. A host operation
-    * registers what it acquired together with the way to release it, and
-    * withdraws it when the program closes or collects it. The registry
-    * holds a resource by identity and never looks inside one.
+    * registers the way to release what it acquired and ends the ownership
+    * when the program closes or collects it. The registry never looks
+    * inside a resource.
     */
   final private class Owned {
-    // Acquisition order across both maps.
+    // Acquisition order across both maps, which is also the key.
     private var nextOrder: Long = 0L
-    private val handles = new IdentityHashMap[AnyRef, OwnedHandle]
-    private val children = new IdentityHashMap[AnyRef, OwnedChild]
+    private val handles = mutable.LongMap.empty[OwnedHandle]
+    private val children = mutable.LongMap.empty[OwnedChild]
 
     private def order(): Long = {
       val o = nextOrder
@@ -259,23 +287,27 @@ private[bosatsu] object ProgFibers {
       o
     }
 
-    def handleCount: Int = handles.size()
-    def childCount: Int = children.size()
+    def handleCount: Int = handles.size
+    def childCount: Int = children.size
 
-    def ownHandle(handle: AnyRef, close: () => Unit): Unit = {
-      val _ = handles.put(handle, new OwnedHandle(order(), close))
+    def ownHandle(close: () => Unit): Ownership = {
+      val entry = new OwnedHandle(this, order(), close)
+      handles.update(entry.order, entry)
+      entry
     }
 
-    def disownHandle(handle: AnyRef): Unit = {
-      val _ = handles.remove(handle)
+    def disownHandle(order: Long): Unit = {
+      val _ = handles.remove(order)
     }
 
-    def ownChild(child: AnyRef, kill: () => Unit, collect: () => Unit): Unit = {
-      val _ = children.put(child, new OwnedChild(order(), kill, collect))
+    def ownChild(kill: () => Unit, collect: () => Unit): Ownership = {
+      val entry = new OwnedChild(this, order(), kill, collect)
+      children.update(entry.order, entry)
+      entry
     }
 
-    def disownChild(child: AnyRef): Unit = {
-      val _ = children.remove(child)
+    def disownChild(order: Long): Unit = {
+      val _ = children.remove(order)
     }
 
     /** Release everything still owned and return the failures in the order
@@ -293,8 +325,7 @@ private[bosatsu] object ProgFibers {
             false
         }
 
-      val spawned = mutable.ArrayBuffer.empty[OwnedChild]
-      children.values().forEach(c => spawned += c)
+      val spawned = mutable.ArrayBuffer.from(children.valuesIterator)
       children.clear()
       // Signal every child before waiting for any, so one slow exit does
       // not leave the later children running. A child that could not be
@@ -306,8 +337,7 @@ private[bosatsu] object ProgFibers {
 
       // The children are gone, so nothing still uses a handle one of them
       // borrowed.
-      val open = mutable.ArrayBuffer.empty[OwnedHandle]
-      handles.values().forEach(h => open += h)
+      val open = mutable.ArrayBuffer.from(handles.valuesIterator)
       handles.clear()
       open
         .sortInPlaceBy(h => -h.order)
@@ -325,36 +355,22 @@ private[bosatsu] object ProgFibers {
       override def initialValue(): Option[Owned] = None
     }
 
-  /** The run on this thread now owns `handle`. If the program has not
+  /** The run on this thread now owns a handle. If the program has not
     * closed it when the run ends, the run calls `close`, which throws if the
-    * host close fails.
-    *
-    * An effect evaluated outside any run registers nothing: no run could
-    * release the handle, and a registry that outlives every run would keep it
-    * forever. That handle is the caller's to close.
+    * host close fails. The handle keeps the result and ends it when a close
+    * is attempted, whether or not that close succeeds.
     */
-  def ownHandle(handle: AnyRef)(close: () => Unit): Unit =
-    currentOwned.get().foreach(_.ownHandle(handle, close))
+  def ownHandle(close: () => Unit): Ownership =
+    currentOwned.get().fold(unowned)(_.ownHandle(close))
 
-  /** A close of `handle` is being attempted. The run stops owning it
-    * whether or not that close succeeds.
-    */
-  def closing(handle: AnyRef): Unit =
-    currentOwned.get().foreach(_.disownHandle(handle))
-
-  /** The run on this thread now owns `child`. If the program has not
+  /** The run on this thread now owns a child. If the program has not
     * collected its exit status when the run ends, the run calls `kill` and
     * then `collect`, which returns once the child is gone. Each throws if
-    * the host operation fails.
+    * the host operation fails. The child keeps the result and ends it when
+    * its exit status has been collected.
     */
-  def ownChild(child: AnyRef)(kill: () => Unit, collect: () => Unit): Unit =
-    currentOwned.get().foreach(_.ownChild(child, kill, collect))
-
-  /** The exit status of `child` has been collected, so the run stops
-    * owning it.
-    */
-  def collected(child: AnyRef): Unit =
-    currentOwned.get().foreach(_.disownChild(child))
+  def ownChild(kill: () => Unit, collect: () => Unit): Ownership =
+    currentOwned.get().fold(unowned)(_.ownChild(kill, collect))
 
   /** How many handles the run on this thread owns: zero outside a run. */
   def ownedHandles: Int = currentOwned.get().fold(0)(_.handleCount)
