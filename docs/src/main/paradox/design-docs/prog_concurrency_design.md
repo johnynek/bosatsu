@@ -930,9 +930,21 @@ of its command byte, so no mutex or condition variable is needed. Jobs
 beyond the pool wait in a FIFO that only the loop reads and writes. The
 loop posts a job to the first free worker, starts the next worker when
 every started one is busy, and admits waiting jobs in order whenever it
-claims a published slot. The IO pool has one worker and the compute pool
-has up to four. `ProgPool` checks this arrangement, including a worker
-that fails to start or is lost.
+claims a published slot. `ProgPool` checks this arrangement, including a
+worker that fails to start or is lost.
+
+The IO pool has one worker. The compute pool may start one worker for
+each CPU available to the process, as libuv reports it. Each started
+worker holds two descriptors until its run ends, so this default is
+reduced until the workers can hold at most a quarter of the descriptors
+the process may open. The environment variable `BOSATSU_WORKER_THREADS`
+replaces the default when it is a positive decimal integer, without that
+reduction, and is ignored otherwise. Either count is limited to 256. The
+run reads the variable once, when it starts. A pool
+allocates its slots when it is first asked for a worker and frees them
+after the loop has closed. The collector scans the slots, since a slot's
+request keeps a running job reachable. The other runners have no compute
+workers and ignore the variable.
 
 A compute worker evaluates only `thunk(())`. It never runs a `Prog` continuation,
 mutates a handle or submits more work and waits on the same pool. Capturing
