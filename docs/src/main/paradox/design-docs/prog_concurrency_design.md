@@ -923,27 +923,50 @@ Never create a thread per fiber. A full pool parks the fiber without
 blocking the loop or requiring an available CPU worker to process its
 completion.
 
-The runtime builds both pools from the channel it already checks for the
-root's IO worker. Each worker has its own socket pair, one slot for the
-job it was posted and a watchdog timer. An idle worker sleeps in a read
-of its command byte, so no mutex or condition variable is needed. Jobs
-beyond the pool wait in a FIFO that only the loop reads and writes. The
-loop posts a job to the first free worker, starts the next worker when
-every started one is busy, and admits waiting jobs in order whenever it
-claims a published slot. `ProgPool` checks this arrangement, including a
-worker that fails to start or is lost.
+The runtime builds both pools from the protocol it already checks for
+the root's IO worker. Each worker has one slot for the job it was
+posted, a watchdog timer, and a mutex and condition variable that guard
+a count of the commands it has not taken. The loop posts a job by
+raising that count and signaling the condition, both under the mutex. An
+idle worker sleeps in `pthread_cond_wait`. The count decides what a
+worker does, never the return from the wait: POSIX lets a wait return
+without a signal and does not remember a signal sent while no thread
+waits. Darwin can also return `EINVAL` from a wait under load after
+taking the mutex again ([libuv issue
+4165](https://github.com/libuv/libuv/issues/4165)), so the worker treats
+an error as a return without a signal, pauses briefly without the mutex,
+and gives up only if the error persists. Use the native calls and check
+them: libuv's mutex and condition wrappers abort on failure.
+
+The loop sleeps in the kernel's poll, which a condition variable cannot
+interrupt. So each pool owns one socket pair. A worker that has
+published a result sends one byte on it, holding its slot number, and
+the loop's poll callback then checks the slots that were named. The
+workers of a pool send under one mutex: Darwin refuses a non-blocking
+send while another thread is sending on the same socket, and a byte lost
+that way would leave its result to the watchdog. A worker holds no
+descriptor of its own, so a pool costs two descriptors however many
+workers it starts. Jobs beyond the pool wait in a FIFO that only the
+loop reads and writes. The loop posts a job to the first free worker,
+starts the next worker when every started one is busy, and admits
+waiting jobs in order whenever it claims a published slot. At the end of
+a run the loop sets each worker's stop flag under its mutex, signals it
+and joins it. It destroys a worker's mutex and condition once that
+worker has returned, and closes the socket pair and destroys its send
+mutex only after every worker has. `ProgPool` checks this arrangement,
+including a worker that fails to start or is lost.
 
 The IO pool has one worker. The compute pool may start one worker for
-each CPU available to the process, as libuv reports it. Each started
-worker holds two descriptors until its run ends, so this default is
-reduced until the workers can hold at most a quarter of the descriptors
-the process may open. The environment variable `BOSATSU_WORKER_THREADS`
-replaces the default when it is a positive decimal integer, without that
-reduction, and is ignored otherwise. Either count is limited to 256. The
-run reads the variable once, when it starts. A pool
-allocates its slots when it is first asked for a worker and frees them
-after the loop has closed. The collector scans the slots, since a slot's
-request keeps a running job reachable. The other runners have no compute
+each CPU available to the process, as libuv reports it. The environment
+variable `BOSATSU_WORKER_THREADS` replaces the default when it is a
+positive decimal integer and is ignored otherwise. Either count is
+limited to 256, which bounds the threads and the stack address space a
+run can reserve and lets one byte name any slot. The run reads the
+variable once, when it starts. A pool allocates its slots and opens its
+socket pair when it is first asked for a worker. It closes the pair when
+the run ends and frees the slots after the loop has closed. The
+collector scans the slots, since a slot's request keeps a running job
+reachable. The other runners have no compute
 workers and ignore the variable.
 
 A compute worker evaluates only `thunk(())`. It never runs a `Prog` continuation,
@@ -1191,7 +1214,7 @@ fair execution must eventually discharge its obligations.
 | `ProgRoot` | 206 | A single root resumes its own continuation once, after the starter returns. Delayed or lost notifications cannot strand a wait. Shutdown releases request roots and keeps the channel alive until the worker settles. |
 | `ProgNativeWait` | 448 | Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. |
 | `ProgOwned` | 3,072 | A run owns two handles and a child from the moment their results are accepted, even when no fiber receives them. Each handle gets one close attempt. Teardown waits for operations in flight, collects every child before it closes a handle, closes newest first, continues past a failed close and then fails the run. |
-| `ProgPool` | 14,699 | Three jobs share at most two workers. An accepted job runs at most once and resumes its fiber exactly once. Waiting jobs are admitted in order. A withdrawn job never runs. A lost IO worker cannot strand the queue. A compute job that gets no worker fails the run. The pool keeps serving the releases of that run, and a waiting job fails only when every worker is lost. |
+| `ProgPool` | 40,295 | Three jobs share at most two workers. An accepted job runs at most once and resumes its fiber exactly once. Waiting jobs are admitted in order. A withdrawn job never runs. A lost IO worker cannot strand the queue. A compute job that gets no worker fails the run. The pool keeps serving the releases of that run, and a waiting job fails only when every worker is lost. No worker sleeps through a command or the order to exit, and shutdown joins every worker before it closes the socket they report on. |
 
 With `--bosatsu`, the checker type-checks the library blocks above against
 `Bosatsu/Prog` and requires the shipped package to hold the same
