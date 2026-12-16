@@ -17,8 +17,10 @@ ordinary things:
 5. tell whether it is writing to a terminal, and how wide that terminal is.
 
 This document proposes an API for each. All five are cheap to implement on
-every backend because none needs a new kind of asynchronous wait. Signals,
-sockets and file watching do need one and are out of scope.
+every backend. On Python, the JVM and Node each new external is a
+synchronous host call. On C the only new wait is one libuv request, for
+`random_bytes`. Signals, sockets and file watching need a new kind of wait
+on every backend and are out of scope.
 
 ## Design rules
 
@@ -67,12 +69,13 @@ had to walk back.
 |---|---|---|---|
 | 1. Timeouts | `Bosatsu/Prog/Concurrent`, `Bosatsu/IO/Time` | none (`sleep` changes type and becomes infallible) | `cancel_when`, `timeout`, `timeout_or`, `duration_from_millis`, `duration_from_seconds` |
 | 2. System info | `Bosatsu/IO/System` (new) | `working_dir`, `home_dir`, `hostname`, `process_id`, `available_parallelism`, `native_platform` | `platform`, `absolute_path`, the `Platform`, `OperatingSystem` and `Architecture` types |
-| 3. Randomness | `Bosatsu/IO/Random` (new) | `random_bytes` | `random_below`, `random_hex` |
+| 3. Randomness | `Bosatsu/IO/Random` (new), `Bosatsu/IO/Bytes` | `random_bytes`, `hex_String` | `random_below`, `random_hex` |
 | 4. File metadata | `Bosatsu/IO/File` | `canonicalize`, `set_mtime`, `native_set_mtime_at`, `native_create_hard_link`, `native_create_hard_link_at` | `set_mtime_at`, `create_hard_link`, `create_hard_link_at` |
 | 5. Terminals | `Bosatsu/IO/Terminal` (new) | `is_terminal`, `terminal_size` | `use_color`, `display_width`, the `ColorChoice` and `TerminalSize` types |
 
-That is 14 new externals, each a single synchronous host call, and one
-change to an existing external.
+That is 15 new externals and one change to an existing external. Fourteen
+are a single host call each. `hex_String` is a pure function that is
+external for speed.
 
 "JVM" and "Node" below mean the evaluator on each platform. Both run
 programs through the shared `ProgFibers` runner, so they differ only in
@@ -421,14 +424,29 @@ Lessons taken:
 
 ### API
 
+One addition to `Bosatsu/IO/Bytes`:
+
+```bosatsu
+# Two lowercase hex digits for each byte, high digit first, so the
+# result has 2 * size_Bytes(bytes) characters.
+# hex_String(from_List_Int([0, 171, 255])) is "00abff".
+external def hex_String(bytes: Bytes) -> String
+```
+
+Printing a digest, a token or a dump of bytes is common, and the host can
+do it much better than a fold can. It knows the length before it starts,
+so it allocates the string once, and it skips UTF-8 validation because hex
+digits are ASCII. No decoder is proposed here, since nothing in this
+design needs one.
+
 New package `Bosatsu/IO/Random`.
 
 ```bosatsu
 package Bosatsu/IO/Random
 
-from Bosatsu/Prog import Prog
+from Bosatsu/Prog import Prog, map
 from Bosatsu/IO/Error import IOError
-from Bosatsu/IO/Bytes import Bytes
+from Bosatsu/IO/Bytes import Bytes, hex_String
 
 export (random_bytes, random_below, random_hex)
 exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
@@ -436,6 +454,9 @@ exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
 # Exactly `count` bytes from the operating system's cryptographic
 # generator. They are suitable for tokens, keys and unguessable names.
 # - count < 0 is InvalidArgument. count == 0 returns empty_Bytes.
+# - count above 2^31 - 1 is InvalidArgument on every backend. C, the
+#   JVM and Node cannot hold more in one value, and Python follows them
+#   so that no program depends on a larger count.
 # - A host with no such generator returns Unsupported. No backend
 #   substitutes a weaker source or returns fewer bytes.
 external def random_bytes(count: Int) -> Prog[IOError, Bytes]
@@ -446,7 +467,8 @@ def random_below(bound: Int) -> Prog[IOError, Int]
 
 # 2 * byte_count lowercase hex digits from byte_count random bytes.
 # 16 bytes is enough for a name no one can guess.
-def random_hex(byte_count: Int) -> Prog[IOError, String]
+def random_hex(byte_count: Int) -> Prog[IOError, String]:
+  random_bytes(byte_count).map(hex_String)
 ```
 
 ### External or utility
@@ -454,8 +476,9 @@ def random_hex(byte_count: Int) -> Prog[IOError, String]
 | Name | Kind | Why |
 |---|---|---|
 | `random_bytes` | external | The one host call. |
+| `hex_String` | external | Pure, and Bosatsu could write it as a fold. The host allocates the result once and does not validate it. |
 | `random_below` | Bosatsu | Draw `ceil(bits(bound) / 8)` bytes, mask to `bits(bound)`, retry if the value is not below `bound`. Fewer than two draws are expected. |
-| `random_hex` | Bosatsu | `foldl_Bytes` and `from_digit`. |
+| `random_hex` | Bosatsu | `map` of `hex_String` over `random_bytes`. |
 
 Seeding a `Rand` from the OS is a one-line utility, but `Bosatsu/Rand` is
 not an exported `core_alpha` package today. It belongs with the decision to
@@ -463,20 +486,54 @@ export it.
 
 ### Backends
 
-| C | Python | JVM | Node |
-|---|---|---|---|
-| `uv_random` with no callback | `os.urandom` | `new SecureRandom().nextBytes` | `crypto.randomBytes` |
+| | C | Python | JVM | Node |
+|---|---|---|---|---|
+| `random_bytes` | `uv_random` with a callback | `os.urandom` | `new SecureRandom().nextBytes` | `crypto.randomBytes` |
+| `hex_String` | one `bsts_string_mut(2 * len)`, filled from a 16-entry table | `.hex()` on the slice | one `Array[Char]` of `2 * len`, in the shared `Predef.scala` | the same code as the JVM |
 
-The C runtime already calls `uv_random` for the staging names behind
-`replace_file`. A small
-request runs inline. A large one (the threshold is an implementation
-detail, around 64 KiB) goes to the IO worker so the loop is not held. On
-the JVM use `new SecureRandom()`, not `getInstanceStrong`, which can block
-for a long time on some hosts.
+On the JVM use `new SecureRandom()`, not `getInstanceStrong`, which can
+block for a long time on some hosts.
 
-Cost is one system call per `random_bytes`. A tool that needs many
-non-secret random values should seed one pure generator rather than call
-`random_below` in a loop.
+#### `random_bytes` on C
+
+`random_bytes` uses the asynchronous form of `uv_random` and parks the
+fiber until the callback, as `sleep` does with its timer:
+
+1. The effect allocates a request and a pointer-free buffer of `count`
+   bytes, then suspends the fiber.
+2. The start function calls
+   `uv_random(loop, &request->req, buffer, count, 0, callback)`. libuv
+   fills the buffer on its thread pool, so the loop is not held whatever
+   the count, and there is no size threshold to tune.
+3. The callback runs on the loop thread. It wraps the buffer as `Bytes`
+   and resumes the fiber, or resumes it with the `IOError` for a negative
+   status.
+4. The cancel hook calls `uv_cancel`. A request that has not started comes
+   back to the callback with `UV_ECANCELED`, and the fiber resumes as
+   canceled. A request that is already running finishes, and the callback
+   publishes its bytes, as any native wait does when its result arrives
+   first.
+
+Two things are new for the runtime:
+
+- **libuv's thread pool.** Nothing in the C runtime uses it today.
+  Blocking file calls go to the runtime's own IO worker. The pool starts
+  on the first `random_bytes`, with four threads unless
+  `UV_THREADPOOL_SIZE` says otherwise.
+- **A thread the collector does not know.** The pool thread only writes
+  bytes into the pointer-free buffer, which the suspended request keeps
+  reachable. It never reads or stores a managed pointer, and every
+  allocation stays on the loop thread.
+
+The staging name behind `replace_file` is the runtime's other `uv_random`
+call, a synchronous one on the IO worker. With `random_bytes` and
+`hex_String` that name can be built in Bosatsu as a prefix and
+`random_hex(16)`. That removes `native_stage_name` from all four backends,
+which build the name three different ways today.
+
+Cost is one host call per `random_bytes`, and on C one trip through the
+thread pool. A tool that needs many non-secret random values should seed
+one pure generator rather than call `random_below` in a loop.
 
 ## 4. File metadata: canonical paths, modification times, hard links
 
@@ -728,7 +785,8 @@ Each new external needs the same five edits:
 3. Python: the function in `test_workspace/ProgExt.py` and its line in
    `test_workspace/Prog.bosatsu_externals`,
 4. C: a `bosatsu_ext_Bosatsu_l_IO_l_<Package>.h` header and the
-   implementation in `bosatsu_ext_Bosatsu_l_IO_l_Core.c`,
+   implementation in `bosatsu_ext_Bosatsu_l_IO_l_Core.c`
+   (`hex_String` goes in the existing `Bosatsu/IO/Bytes` files),
 5. `test_workspace/core_alpha_conf.json`: add `Bosatsu/IO/System`,
    `Bosatsu/IO/Random` and `Bosatsu/IO/Terminal` to `exported_packages`.
 
@@ -737,7 +795,8 @@ smallest first:
 
 1. Timeouts. The only runtime change is `sleep`: its type, and what each
    runtime does with a negative or very long duration.
-2. Randomness. One external.
+2. Randomness. `hex_String` first: it is pure and stands alone. Then
+   `random_bytes`, the runtime's first use of libuv's thread pool.
 3. System info. Six externals, all one-line host calls.
 4. Terminals. Two externals and the JVM decision above.
 5. File metadata. Five externals with the most per-backend variation.
@@ -757,10 +816,14 @@ smallest first:
   `available_parallelism` is at least 1; `platform` maps every spelling in
   the table, tested as a pure function over strings; a child spawned with
   `Command`'s `cwd` reports that directory.
+- **`hex_String`.** Added to the `Bytes` tests: the empty value, every
+  byte from 0 to 255 against a table, and a slice with a non-zero offset.
 - **Randomness.** Sizes 0, 1 and a large count have exact lengths; a
-  negative count is `InvalidArgument`; two 32-byte draws differ;
-  `random_below` stays in range for bounds 1, 2, 255, 256, 257 and a
-  bound wider than 64 bits.
+  negative count and one above 2^31 - 1 are `InvalidArgument`; two 32-byte
+  draws differ; `random_hex(16)` has 32 characters; `random_below` stays
+  in range for bounds 1, 2, 255, 256, 257 and a bound wider than 64 bits.
+  On C, many concurrent `random_bytes` fibers all complete, and canceling
+  their scope leaves no request outstanding when the run ends.
 - **File metadata.** `canonicalize` through a symlink chain, on a
   missing leaf and on a dangling link; `set_mtime` on an open file, then
   `stat_handle`, within the filesystem's rounding; `set_mtime_at` on a symlink leaves the target's
