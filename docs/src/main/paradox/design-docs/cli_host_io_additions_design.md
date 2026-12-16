@@ -17,10 +17,10 @@ ordinary things:
 5. tell whether it is writing to a terminal, and how wide that terminal is.
 
 This document proposes an API for each. All five are cheap to implement on
-every backend. On Python, the JVM and Node each new external is a
-synchronous host call. On C the only new wait is one libuv request, for
-`random_bytes`. Signals, sockets and file watching need a new kind of wait
-on every backend and are out of scope.
+every backend because none needs a new kind of asynchronous wait. On C,
+the calls that can block are jobs for the IO worker the runtime already
+has. Signals, sockets and file watching do need a new kind of wait and are
+out of scope.
 
 ## Design rules
 
@@ -488,7 +488,7 @@ export it.
 
 | | C | Python | JVM | Node |
 |---|---|---|---|---|
-| `random_bytes` | `uv_random` with a callback | `os.urandom` | `new SecureRandom().nextBytes` | `crypto.randomBytes` |
+| `random_bytes` | synchronous `uv_random` on the IO worker | `os.urandom` | `new SecureRandom().nextBytes` | `crypto.randomBytes` |
 | `hex_String` | one `bsts_string_mut(2 * len)`, filled from a 16-entry table | `.hex()` on the slice | one `Array[Char]` of `2 * len`, in the shared `Predef.scala` | the same code as the JVM |
 
 On the JVM use `new SecureRandom()`, not `getInstanceStrong`, which can
@@ -496,43 +496,39 @@ block for a long time on some hosts.
 
 #### `random_bytes` on C
 
-`random_bytes` uses the asynchronous form of `uv_random` and parks the
-fiber until the callback, as `sleep` does with its timer:
+`random_bytes` is one more job for the runtime's IO worker. It is
+submitted with `bsts_Bosatsu_Prog_suspended_submit_io`, as every file
+operation is:
 
-1. The effect allocates a request and a pointer-free buffer of `count`
-   bytes, then suspends the fiber.
-2. The start function calls
-   `uv_random(loop, &request->req, buffer, count, 0, callback)`. libuv
-   fills the buffer on its thread pool, so the loop is not held whatever
-   the count, and there is no size threshold to tune.
-3. The callback runs on the loop thread. It wraps the buffer as `Bytes`
-   and resumes the fiber, or resumes it with the `IOError` for a negative
-   status.
-4. The cancel hook calls `uv_cancel`. A request that has not started comes
-   back to the callback with `UV_ECANCELED`, and the fiber resumes as
-   canceled. A request that is already running finishes, and the callback
-   publishes its bytes, as any native wait does when its result arrives
-   first.
+1. The effect checks `count` on the loop and suspends the fiber.
+2. The IO worker allocates the bytes and fills them with the synchronous
+   form of `uv_random`.
+3. The completion runs on the loop and resumes the fiber with the `Bytes`
+   or the `IOError`.
 
-Two things are new for the runtime:
+Every request takes this path, whatever its count, so the loop never runs
+the generator itself. The fiber parks, the loop keeps running, and the
+result arrives in a completion on the loop. Like the file operations, the
+job registers no cancel hook: it is short, and a canceled fiber stops when
+it completes. The IO pool has one worker today, so a request waits its
+turn behind file operations.
 
-- **libuv's thread pool.** Nothing in the C runtime uses it today.
-  Blocking file calls go to the runtime's own IO worker. The pool starts
-  on the first `random_bytes`, with four threads unless
-  `UV_THREADPOOL_SIZE` says otherwise.
-- **A thread the collector does not know.** The pool thread only writes
-  bytes into the pointer-free buffer, which the suspended request keeps
-  reachable. It never reads or stores a managed pointer, and every
-  allocation stays on the loop thread.
+Alternative considered: the asynchronous form of `uv_random`, which takes
+a callback. It runs on libuv's own thread pool, and the C runtime does not
+use that pool. In the pinned libuv it can abort the process when a thread
+fails to start. The section "Keep computation separate from filesystem
+work" in [Prog Concurrency API Design](prog_concurrency_design.md) gives
+the rule, and it covers indirect users of the pool such as this one. If
+the runtime later accepts libuv's pool, this call can move with the file
+operations.
 
-The staging name behind `replace_file` is the runtime's other `uv_random`
-call, a synchronous one on the IO worker. With `random_bytes` and
-`hex_String` that name can be built in Bosatsu as a prefix and
-`random_hex(16)`. That removes `native_stage_name` from all four backends,
-which build the name three different ways today.
+The staging name behind `replace_file` already calls `uv_random` this way.
+With `random_bytes` and `hex_String` that name can be built in Bosatsu as
+a prefix and `random_hex(16)`. That removes `native_stage_name` from all
+four backends, which build the name three different ways today.
 
-Cost is one host call per `random_bytes`, and on C one trip through the
-thread pool. A tool that needs many non-secret random values should seed
+Cost is one host call per `random_bytes`, and on C one trip to the IO
+worker. A tool that needs many non-secret random values should seed
 one pure generator rather than call `random_below` in a loop.
 
 ## 4. File metadata: canonical paths, modification times, hard links
@@ -796,7 +792,7 @@ smallest first:
 1. Timeouts. The only runtime change is `sleep`: its type, and what each
    runtime does with a negative or very long duration.
 2. Randomness. `hex_String` first: it is pure and stands alone. Then
-   `random_bytes`, the runtime's first use of libuv's thread pool.
+   `random_bytes`, which on C is one more job for the IO worker.
 3. System info. Six externals, all one-line host calls.
 4. Terminals. Two externals and the JVM decision above.
 5. File metadata. Five externals with the most per-backend variation.
@@ -822,8 +818,8 @@ smallest first:
   negative count and one above 2^31 - 1 are `InvalidArgument`; two 32-byte
   draws differ; `random_hex(16)` has 32 characters; `random_below` stays
   in range for bounds 1, 2, 255, 256, 257 and a bound wider than 64 bits.
-  On C, many concurrent `random_bytes` fibers all complete, and canceling
-  their scope leaves no request outstanding when the run ends.
+  On C, several fibers that call `random_bytes` at once all complete, and
+  a timer on another fiber fires while a large request is being filled.
 - **File metadata.** `canonicalize` through a symlink chain, on a
   missing leaf and on a dangling link; `set_mtime` on an open file, then
   `stat_handle`, within the filesystem's rounding; `set_mtime_at` on a symlink leaves the target's
