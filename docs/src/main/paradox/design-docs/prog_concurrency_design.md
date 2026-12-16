@@ -705,6 +705,18 @@ runs out of descriptors on every backend.
 `ProgOwned` models these rules for two handles and a child that can
 borrow one of them.
 
+Each backend reaches the registry differently. The C runner lists a
+resource when the loop accepts the worker's result, before it offers the
+result to the fiber. It stops the children from the ready callback once
+the root has its outcome and closes the handles after the loop has
+delivered its last native request. The interpreters run each host effect
+to completion on the scheduling thread, so acceptance and the effect are
+the same moment. They find the run through a thread-local, and an effect
+evaluated outside any run owns nothing. On the JVM a child that borrowed
+a handle is collected only when its copy tasks reach end of file, as
+`wait` requires. A descendant that keeps the borrowed stream open delays
+the end of the run there.
+
 `replace_file` illustrates a harder case. It stages a file,
 writes it, flushes, closes and finally renames the staging entry. Protect
 the transition from owning the staging file to publishing it.
@@ -1207,7 +1219,12 @@ with the library defined once in Bosatsu. The tests that exist are the
 scenarios of `Bosatsu/Prog/ConcurrentTest`, run on every backend, the C
 runner tests of worker startup, runner faults, withdrawn waits and
 withdrawn compute jobs, two JVM tests of discarded reservations, the
-models and the replay. The other
+models and the replay. The resource helpers have cancellation tests in
+`Bosatsu/IO/File` and `ProcessCaptureTest`, run on every backend. Each
+runner has tests of what a run owns: `test_run_teardown` in the C runtime
+tests, `ProgFibersTest`, `ProgOwnedResourcesTest` and
+`ProgOwnedResourcesNodeTest` for the interpreters, and `RunOwnershipTest`
+in `test_python.sh`. The other
 acceptance tests listed under each PR below are still to be written.
 These parts remain:
 
@@ -1227,11 +1244,17 @@ These parts remain:
   The helper tests cancel inside `with_file`, `with_temp_file`,
   `replace_file` and `with_command`. They do not yet inject a worker
   fault while a release needs IO or cancel a full pipe writer.
+- From run ownership: a failed kill at teardown has no test on the C
+  runner. A C IO worker lost after its open or spawn succeeded delivers
+  no result, so the run never owns that resource. A halted C run with a
+  queued `run_capture` launch may not return, as a queued `spawn` did not
+  before its watcher was unreferenced.
 - The policy test over all 108 combinations and the failure injection
   at the host boundary described after the list.
 - A supervised unwind after a host fault on the JVM, Node and Python
   runners. Only the C runner has one. The others leave `run` with the
-  exception, and the releases still owed do not run.
+  exception, and the `bracket` releases still owed do not run. The run
+  still kills the children and closes the handles it owns.
 - A cancel hook for `run_capture` on the C runner.
 - Costs that count as one step but grow with the program: the wait-cycle
   check walks the wait graph, retiring a wait walks the target's
