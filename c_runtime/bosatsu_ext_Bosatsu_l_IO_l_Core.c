@@ -3538,8 +3538,11 @@ static void bsts_core_teardown_fault(BSTS_Core_Run *run, int status, const char 
   if (run->fault != 0)
     return;
   run->fault = status;
+  // A failed wait reports ECHILD, which libuv has no name for, and
+  // uv_strerror allocates the text of an unnamed error without freeing it.
+  char reason[128];
   fprintf(stderr, "bosatsu Prog execution fault: %s %ld at run exit failed: %s\n",
-      action, number, uv_strerror(status));
+      action, number, uv_strerror_r(status, reason, sizeof(reason)));
 }
 
 // A child that has exited is only collected. Any other is killed at once:
