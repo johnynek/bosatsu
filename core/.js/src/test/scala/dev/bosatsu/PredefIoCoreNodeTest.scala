@@ -17,8 +17,10 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
   private lazy val pathMod: js.Dynamic = js.Dynamic.global.require("path")
   private lazy val os: js.Dynamic = js.Dynamic.global.require("os")
 
+  // These tests keep a handle across several steps. A run would close it
+  // when the step that opened it ended, so each step is evaluated unowned.
   private def runProg(prog: Value): Either[Value, Value] =
-    PredefImpl.runProg(prog).result
+    UnownedEffect(prog)
 
   private def expectRight(result: Either[Value, Value]): Value =
     result match {

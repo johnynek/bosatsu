@@ -1683,6 +1683,42 @@ object PredefImpl {
         else if (force) process.toHandle.destroyForcibly()
         else process.toHandle.destroy()
       }
+
+    // The child has exited and no copy task still uses a handle it
+    // borrowed. The JDK collects the status of an exited child itself, so
+    // nothing of this child is left for a run to stop or wait for.
+    def settled: Boolean = !process.isAlive && copies.forall(_.isDone)
+
+    // The two steps of a run's teardown. A run that ends has no grace
+    // period to offer: the program had its chance to stop the child.
+    // Signal through the handle, as stopProcess does: Process.destroyForcibly
+    // also closes the child's streams, and a copy task still has output
+    // of the child to deliver from them.
+    def killNow(): Unit =
+      if (process.isAlive) { val _ = process.toHandle.destroyForcibly() }
+
+    // Return only when the child is gone and its copy tasks have stopped,
+    // so the run can close the handles they borrowed. A copy failure is
+    // an error of the program's wait, which this program never asked for.
+    // An interrupt cannot shorten the wait for a killed child. It stays
+    // pending for the caller of the run.
+    def reap(): Unit = {
+      var interrupted = false
+      var gone = false
+      while (!gone) {
+        try {
+          val _ = process.waitFor()
+          copies.foreach { task =>
+            try task.get()
+            catch { case _: ExecutionException => () }
+          }
+          gone = true
+        } catch {
+          case _: InterruptedException => interrupted = true
+        }
+      }
+      if (interrupted) Thread.currentThread().interrupt()
+    }
   }
 
   private val defaultPathSep: String =
@@ -2049,18 +2085,6 @@ object PredefImpl {
     try {
       if (bytes.len > 0)
         output.write(bytes.data.unsafeReadOnlyView, bytes.offset, bytes.len)
-      Right(())
-    } catch {
-      case NonFatal(t) =>
-        Left(ioerror_from_throwable(context, t))
-    }
-
-  private def closeReader(
-      reader: InputStream,
-      context: String
-  ): Either[Value, Unit] =
-    try {
-      reader.close()
       Right(())
     } catch {
       case NonFatal(t) =>
@@ -2511,26 +2535,48 @@ object PredefImpl {
       _ <- handle match {
         case HandleStdin | HandleStdout | HandleStderr =>
           Right(())
-        case f: ChannelHandle   => attempt("closing file")(f.channel.close())
+        case f: ChannelHandle =>
+          ProgFibers.closing(f)
+          attempt("closing file")(f.channel.close())
         case d: DirectoryHandle =>
-          attempt("closing directory") {
-            if (!d.closed) { d.closed = true; d.stream.close() }
-          }
-        case rh @ ReaderHandle(reader, closed) =>
-          if (closed) Right(())
-          else
-            closeReader(reader, "closing handle").map { _ =>
-              rh.closed = true
-            }
-        case wh @ WriterHandle(output, closed) =>
-          if (closed) Right(())
-          else {
-            // A failed final flush still closes the underlying stream.
-            wh.closed = true
-            attempt("closing handle")(output.close())
-          }
+          ProgFibers.closing(d)
+          attempt("closing directory")(closeDirectory(d))
+        case rh: ReaderHandle =>
+          ProgFibers.closing(rh)
+          attempt("closing handle")(closePipeReader(rh))
+        case wh: WriterHandle =>
+          ProgFibers.closing(wh)
+          attempt("closing handle")(closePipeWriter(wh))
       }
     } yield ()
+
+  // The host close of each kind of handle a run can own. The close effect
+  // and the teardown of the owning run both end here, so a close fails the
+  // same way whichever of them attempts it.
+  private def closeDirectory(d: DirectoryHandle): Unit =
+    if (!d.closed) { d.closed = true; d.stream.close() }
+
+  private def closePipeReader(rh: ReaderHandle): Unit =
+    if (!rh.closed) {
+      rh.input.close()
+      rh.closed = true
+    }
+
+  // Closing flushes the bytes the pipe still buffers, which fails once the
+  // child has exited. A failed final flush still closes the underlying
+  // stream.
+  private def closePipeWriter(wh: WriterHandle): Unit =
+    if (!wh.closed) {
+      wh.closed = true
+      wh.output.close()
+    }
+
+  // The run that opens a directory owns its handle until a close.
+  private def directoryHandle(stream: SecureDirectoryStream[JPath]): Value = {
+    val handle = DirectoryHandle(stream, false)
+    ProgFibers.ownHandle(handle)(() => closeDirectory(handle))
+    ExternalValue(handle)
+  }
 
   private def fileKindTag(
       isSymbolicLink: Boolean,
@@ -2882,11 +2928,8 @@ object PredefImpl {
     fileEffect("open_dir") {
       asJavaPath(path, "open_dir").map(p =>
         withParent(p)((dir, name) =>
-          ExternalValue(
-            DirectoryHandle(
-              dir.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS),
-              false
-            )
+          directoryHandle(
+            dir.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS)
           )
         )
       )
@@ -2897,11 +2940,8 @@ object PredefImpl {
       for {
         dir <- directory(parent)
         p <- asJavaPath(name, "open_dir_at")
-      } yield ExternalValue(
-        DirectoryHandle(
-          dir.newDirectoryStream(p, LinkOption.NOFOLLOW_LINKS),
-          false
-        )
+      } yield directoryHandle(
+        dir.newDirectoryStream(p, LinkOption.NOFOLLOW_LINKS)
       )
     }
 
@@ -2964,7 +3004,11 @@ object PredefImpl {
       case Some(d) => d.newByteChannel(path, flags, attrs*)
       case None    => Files.newByteChannel(path, flags, attrs*)
     }
-    ExternalValue(new ChannelHandle(channel, readable, tag != 0))
+    // Every file a program opens comes from here, temporary files
+    // included, and the run owns its handle until a close.
+    val handle = new ChannelHandle(channel, readable, tag != 0)
+    ProgFibers.ownHandle(handle)(() => channel.close())
+    ExternalValue(handle)
   }
 
   private def openChannel(
@@ -3493,7 +3537,7 @@ object PredefImpl {
             thread.start()
           }
 
-          def reader(mode: StdioMode, stream: InputStream): Option[HandleValue] =
+          def reader(mode: StdioMode, stream: InputStream): Option[ReaderHandle] =
             mode match {
               case StdioMode.Pipe =>
                 Some(ReaderHandle(
@@ -3535,7 +3579,7 @@ object PredefImpl {
           try {
             val stdout = reader(output, process.getInputStream)
             val stderr = reader(error, process.getErrorStream)
-            val stdin = input match {
+            val stdin: Option[WriterHandle] = input match {
               case StdioMode.Pipe =>
                 // Keep pending writes in our buffer. A descendant might still
                 // hold the read end after wait, so never flush to an exited child.
@@ -3571,7 +3615,17 @@ object PredefImpl {
                 None
               case _ => None
             }
-            Right(spawnResultValue(ProcessValue(process, copies.result()), stdin, stdout, stderr))
+            // The launch succeeded, so the run owns the child and each pipe
+            // end until the program collects or closes it.
+            val child = ProcessValue(process, copies.result())
+            ProgFibers.ownChild(child)(() => child.killNow(), () => child.reap())
+            stdin.foreach(end =>
+              ProgFibers.ownHandle(end)(() => closePipeWriter(end))
+            )
+            (stdout.toList ::: stderr.toList).foreach(end =>
+              ProgFibers.ownHandle(end)(() => closePipeReader(end))
+            )
+            Right(spawnResultValue(child, stdin, stdout, stderr))
           } catch {
             case NonFatal(t) =>
               val _ = process.toHandle.destroyForcibly()
@@ -3583,13 +3637,23 @@ object PredefImpl {
     case _ => Left(ioerror_invalid_argument("invalid StdioConfig"))
   }
 
+  // wait, wait_timeout and poll collect an exit status. The run stops
+  // owning a child once it is settled, whatever the operation reports: a
+  // wait that fails on a copy task has still seen the child exit.
+  private def collecting[A](child: ProcessValue)(
+      status: Either[Value, A]
+  ): Either[Value, A] = {
+    if (child.settled) ProgFibers.collected(child)
+    status
+  }
+
   def prog_core_wait(process: Value): Value =
     prog_effect(
       process,
       p => {
         val result = for {
           procValue <- asProcessValue(p)
-          exitCode <- procValue.waitForExitCode()
+          exitCode <- collecting(procValue)(procValue.waitForExitCode())
         } yield exitCode
 
         result match {
@@ -3630,7 +3694,7 @@ object PredefImpl {
       p => {
         val result = for {
           procValue <- asProcessValue(p)
-          code <- procValue.pollExitCode()
+          code <- collecting(procValue)(procValue.pollExitCode())
         } yield code
 
         result match {
@@ -3649,7 +3713,7 @@ object PredefImpl {
         val result = for {
           procValue <- asProcessValue(p)
           nanos <- asDurationNanos(d)
-          code <- procValue.waitForExitCodeTimeout(nanos)
+          code <- collecting(procValue)(procValue.waitForExitCodeTimeout(nanos))
         } yield code
 
         result match {
