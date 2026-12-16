@@ -467098,9 +467098,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.apt = null;
   this.bNS = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.XC = "0.0.0+1-567ce34b-SNAPSHOT";
+  this.XC = "0.0.0+1-12527627-SNAPSHOT";
   this.b6K = "3.8.2";
-  this.a71 = new $c_s_Some("567ce34baf82c25df5a26593a9b3a363092334e7");
+  this.a71 = new $c_s_Some("12527627ea4403e4c3e8881fe256c7baa45f81ac");
   this.apt = "";
   this.bNS = ((((((("version: " + this.XC) + ", scalaVersion: ") + this.b6K) + ", gitHeadCommit: ") + this.a71) + ", cRuntimeArchiveHash: ") + this.apt);
 }
