@@ -61,6 +61,23 @@ bosatsu_test(
     packages = ":files",
 )
 
+# A ProgTest that runs pure work on the runtime's compute workers through
+# Bosatsu/Prog/Concurrent, which core_alpha 10 exports. Eight jobs allocate
+# on as many workers as the machine gives the pool, so this exercises the
+# generated C, the runtime and BDWGC with threads as this toolchain builds
+# them.
+bosatsu_packages(
+    name = "parallel",
+    srcs = ["Parallel.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_test(
+    name = "parallel_test",
+    size = "small",
+    packages = ":parallel",
+)
+
 # Builds, but the test fails: its assertion is false.
 bosatsu_packages(
     name = "failing",

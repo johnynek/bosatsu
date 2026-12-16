@@ -61,7 +61,10 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    targeted and wildcard runs pass a private plain Test, a group whose
    packages hold a private ProgTest calling core's Prog externals, a plain
    TestSuite and no test at all, and a ProgTest reading a data file from
-   its runfiles through Bosatsu/IO/File's following open. A false
+   its runfiles through Bosatsu/IO/File's following open. A ProgTest runs
+   eight allocating jobs on the runtime's compute workers through
+   Bosatsu/Prog/Concurrent, and the checkout's own c_runtime/test.c
+   passes as Bazel builds it, also optimized. A false
    assertion fails its test
    with its message. A testless group, a plain Test after a ProgTest, and a
    package that two groups supply (the same file twice, or two files) fail
@@ -1164,7 +1167,7 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
     # changes that the published core and runtime do not have yet.
     ws = native_tests_workspace(bazel, "tests", tags)
 
-    passing = ("//suites:math_test", "//suites:prog_test", "//suites:files_test")
+    passing = ("//suites:math_test", "//suites:prog_test", "//suites:files_test", "//suites:parallel_test")
     output = ws.test(f"--strategy={EMIT}=worker", "//suites:math_test")
     check("//suites:math_test" in output and "PASSED" in output, f"//suites:math_test did not pass:\n{output}")
     output = ws.test("//suites/...")
@@ -1184,8 +1187,20 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
           f"unexpected //suites:files_test log:\n{files_log}")
     runfiles = (ws.root / "bazel-bin" / "suites" / "files_test.runfiles_manifest").read_text()
     check("_main/suites/greeting.txt " in runfiles, f"greeting.txt is not in the runfiles:\n{runfiles}")
+    parallel_log = (logs / "parallel_test" / "test.log").read_text()
+    check("Demo/Parallel" in parallel_log and "1 test, " in parallel_log and "failure" not in parallel_log,
+          f"unexpected //suites:parallel_test log:\n{parallel_log}")
     print("ok: targeted and wildcard bazel test run private Test and ProgTest suites, in every package of a "
-          "group that has one, including core's Prog and file externals reading a runfile")
+          "group that has one, including core's Prog and file externals reading a runfile and compute "
+          "workers running Bosatsu/Prog/Concurrent jobs")
+
+    # native_cases runs the published archive's test.c. This is the
+    # checkout's, which also covers the worker pools and a run's teardown
+    # with the flags Bazel gives the runtime, BDWGC and libuv.
+    ws.test("@bosatsu_toolchains//:runtime_test")
+    ws.test("--compilation_mode=opt", "@bosatsu_toolchains//:runtime_test", "//suites:parallel_test")
+    print("ok: the checkout's c_runtime/test.c passes as Bazel builds it, and so does the compute worker "
+          "suite, both optimized as well")
 
     ws.run("test", "--test_output=errors", "//suites:failing_test", ok=False)
     failing_log = (logs / "failing_test" / "test.log").read_text()

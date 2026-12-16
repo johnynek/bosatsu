@@ -1,11 +1,20 @@
 /* Checks that @bosatsu_toolchains//:runtime links and runs: BDWGC collects,
- * a libuv loop runs a timer and the runtime does arithmetic and compares
- * strings. Starts the way a generated Bosatsu main does. */
+ * also while other threads allocate, a libuv loop runs a timer and the
+ * runtime does arithmetic and compares strings. Starts the way a generated
+ * Bosatsu main does. */
+#include <pthread.h>
 #include <stdio.h>
 
 #include "bosatsu_runtime.h"
 #include "gc.h"
 #include "uv.h"
+
+/* The runtime's worker threads allocate. gc.h must see GC_THREADS in every
+ * file that includes it, the generated C too, which gets its definitions
+ * from the runtime target as this file does. */
+#ifndef GC_THREADS
+#error "the runtime target must give its dependents GC_THREADS"
+#endif
 
 static int failures = 0;
 
@@ -14,6 +23,28 @@ static void expect(int ok, const char *what) {
     fprintf(stderr, "FAIL: %s\n", what);
     failures++;
   }
+}
+
+/* Allocate as the main thread does below, from a thread that registers
+ * itself the way the runtime's workers do. */
+static void *allocate_on_thread(void *ok) {
+  struct GC_stack_base stack_base;
+  int registration = GC_get_stack_base(&stack_base);
+  if (registration == GC_SUCCESS) {
+    registration = GC_register_my_thread(&stack_base);
+  }
+  if (registration != GC_SUCCESS && registration != GC_DUPLICATE) {
+    return NULL;
+  }
+  void **live = GC_malloc(16 * sizeof(void *));
+  for (int i = 0; i < 100000; i++) {
+    live[i % 16] = GC_malloc(1024);
+  }
+  void *result = GC_size(live[15]) >= 1024 ? ok : NULL;
+  if (registration == GC_SUCCESS) {
+    GC_unregister_my_thread();
+  }
+  return result;
 }
 
 static int timer_fired = 0;
@@ -37,6 +68,28 @@ int main(void) {
   GC_gcollect();
   expect(GC_get_heap_size() < 32 * 1024 * 1024, "BDWGC reclaimed garbage");
   expect(GC_size(live[15]) >= 1024, "a live object survived collection");
+
+  /* Four threads allocate about 100 MiB each while this one collects. */
+  enum { thread_count = 4 };
+  pthread_t threads[thread_count];
+  int started = 0;
+  GC_allow_register_threads();
+  for (int i = 0; i < thread_count; i++) {
+    if (pthread_create(&threads[i], NULL, allocate_on_thread, &failures) == 0) {
+      started++;
+    }
+  }
+  expect(started == thread_count, "every allocating thread started");
+  for (int i = 0; i < 50; i++) {
+    live[i % 16] = GC_malloc(1024);
+    GC_gcollect();
+  }
+  for (int i = 0; i < started; i++) {
+    void *result = NULL;
+    expect(pthread_join(threads[i], &result) == 0 && result == &failures,
+           "a thread allocated while another collected");
+  }
+  expect(GC_get_heap_size() < 128 * 1024 * 1024, "BDWGC reclaimed the threads' garbage");
 
   uv_loop_t loop;
   uv_timer_t timer;
