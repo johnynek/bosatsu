@@ -461,7 +461,9 @@ The public IO operations keep their types, except `with_command` and
 `with_process`. Their `on_error` callback, which returned a `Prog`, is
 replaced by a pure `map_error` and a `combine_errors`. A callback that
 re-raised becomes the mapping alone. One that recovered a value moves to a
-`recover` around the scope.
+`recover` around the scope. The mapping is pure so that the helper can
+raise a cleanup failure inside its protected release, where a
+cancellation request cannot cause it to be lost.
 
 ```bosatsu
 # core_alpha 9

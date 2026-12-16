@@ -21,8 +21,8 @@ criterion. Today's runtimes still have paths that violate it.
   a concurrent one, performs no work.
 - Put the new operations in `Bosatsu/Prog/Concurrent`. Prefer operations that
   own their children. Keep unrestricted `start` private.
-- Implement `both_outcomes`, `both`, `race`, `with_fiber` and `bracket`
-  in Bosatsu. Share one private `join_either` for waiting on owned children.
+- Implement `both_outcomes`, `both`, `race`, `with_fiber`, `bracket` and
+  `uncancelable` in Bosatsu. Share one private `join_either` for waiting on owned children.
   Each backend supplies the same seven operations marked `external` below.
 - Use one libuv loop per C program run and a separate, bounded pool for pure
   computation. The loop schedules fibers and owns IO state.
@@ -103,7 +103,7 @@ from Bosatsu/Prog import Prog, await, map, pure, recover
 
 export (
   Outcome(), compute, cede, both_outcomes, both, race,
-  Fiber, JoinError(), join, cancel, with_fiber, bracket
+  Fiber, JoinError(), join, cancel, with_fiber, bracket, uncancelable
 )
 exposes Bosatsu/Prog
 
@@ -423,7 +423,17 @@ def bracket[e, r, a](
   scoped(acquire, use, settle, (body, cleanup) ->
     include_error(body, cleanup, combine_errors)
   )
+
+def uncancelable[e, a](prog: Prog[e, a]) -> Prog[e, a]:
+  scoped(prog, pure, _ -> pure(()), (body, _) -> body)
 ```
+
+`uncancelable` is an acquisition that owes no release. Its program either
+does not start, because a request was already deliverable, or runs to its
+end. A request that arrives meanwhile is delivered when it has finished,
+and the value is then dropped. It adds no capability to the public API,
+since `bracket(prog, pure, _ -> pure(()), ...)` behaves the same. No
+operation restores cancellation inside a protected region.
 
 `include_error` preserves the body result unless the other operation
 failed. `stopped` uses the same rule to report child errors when no
@@ -729,8 +739,10 @@ the transition from owning the staging file to publishing it.
 - Cancellation cannot undo effects already visible to other processes.
 
 This requires a protected transition for committing or disarming a
-finalizer in addition to ordinary `bracket`. Keep this facility inside
-the resource implementation. A public general-purpose masking API can wait.
+finalizer in addition to ordinary `bracket`. `uncancelable` is that
+transition: `replace_file` runs the close and the note that it was
+attempted in one block, and the rename and the note that it succeeded in
+another. The release reads the note to decide what is still owed.
 
 ## Failure boundaries
 
@@ -1073,6 +1085,18 @@ for `with_command` and `IOError -> e` for `with_process`. `use` stays
 `SpawnResult -> Prog[e, a]` and the result `Prog[e, a]`, so both helpers
 are a `bracket`. Callers that want to recover a value use `recover`
 outside the scope.
+
+The mapping is pure for a reason beyond its type. Both failures are
+raised inside the bracket's protected acquire and release, so a cleanup
+failure becomes the scope's error even when `use` was canceled. A handler
+that returns a `Prog[e, a]` fits neither slot, whose results are a
+`SpawnResult` and `Unit`. It could only run after the bracket:
+
+- Unprotected there, a request that arrives before the handler raises
+  ends the program as `Canceled`, and the cleanup failure is never
+  reported.
+- Protected there, the caller's handler cannot be canceled, and its value
+  is still dropped whenever `use` failed or was canceled.
 
 The helpers map launch and cleanup failures at their respective
 boundaries. They aggregate multiple cleanup failures in execution order

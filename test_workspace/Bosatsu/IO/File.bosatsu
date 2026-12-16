@@ -9,7 +9,7 @@ from Bosatsu/IO/Time import Instant
 from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
 from Bosatsu/IO/Handle import Handle, with_handle, close, flush, read_utf8, write_utf8, write_bytes
 from Bosatsu/Prog import ProgTest, Prog, Var, recover, raise_error, pure, recursive, await, map, map_err, new_var, get, set, modify
-from Bosatsu/Prog/Concurrent import bracket, with_fiber, cancel, cede, Canceled
+from Bosatsu/Prog/Concurrent import bracket, uncancelable, with_fiber, cancel, cede, Canceled
 
 export (
   PosixMode, posix_mode, posix_mode_to_Int,
@@ -382,11 +382,6 @@ enum Staging:
   Sealed
   Published
 
-# Run prog to its end once it has started. `bracket` protects its acquire,
-# and a cancellation request that is already pending skips it.
-def protected[a](prog: Prog[IOError, a]) -> Prog[IOError, a]:
-  bracket(prog, pure, _ -> pure(()), (first, _) -> first)
-
 # Write, close, then commit. Whatever happens the handle is closed once,
 # and the staging entry is discarded unless the commit succeeded.
 #
@@ -409,11 +404,11 @@ def publish[a](
     ((TempFile(tmp, out), state)) -> (
       value <- write(out).await()
       _ <- flush(out).await()
-      _ <- protected((
+      _ <- uncancelable((
         _ <- set(state, Sealed).await()
         close(out)
       )).await()
-      _ <- protected((
+      _ <- uncancelable((
         _ <- commit(tmp).await()
         set(state, Published)
       )).await()

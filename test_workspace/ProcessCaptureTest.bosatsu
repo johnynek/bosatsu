@@ -52,8 +52,8 @@ limits = CaptureLimits(Some(ms(15000)), None, ms(100), 3000000)
 shell = script -> Command("/bin/sh", ["-c", script], InheritCwd, InheritEnv)
 
 def scope_error(error):
-  match error:
-    case LaunchFailed(e) | CleanupFailed(e): e
+  LaunchFailed(e) | CleanupFailed(e) = error
+  e
 
 def both_errors(first, second):
   MultipleErrors("command scope", first, second)

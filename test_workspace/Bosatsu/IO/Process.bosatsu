@@ -299,7 +299,19 @@ def cleanup_process(spawned: SpawnResult, grace: Duration) -> forall e. Prog[e, 
 # `combine_errors(first, map_error(CleanupFailed(second)))`. Several
 # cleanup failures arrive as one MultipleErrors, in the order they
 # happened. CleanupFailed means the command was launched, so do not
-# restart it on that basis. To turn a failure into a value, use `recover`
+# restart it on that basis.
+#
+# map_error is a pure function, where core_alpha 9 took a handler that
+# returned a Prog. Keep it pure. The two failures are raised inside the
+# bracket's protected acquire and release, whose results are a
+# SpawnResult and Unit, so a handler's `a` has nowhere to go there.
+# Raised there, a cleanup failure is the scope's error even when use was
+# canceled. A handler with effects could only run after the bracket:
+# - Unprotected, a request that arrives before the handler raises ends
+#   the program as `Canceled` and the cleanup failure is never reported.
+# - Protected, the caller's handler cannot be canceled, and its value is
+#   still dropped whenever use failed or was canceled.
+# To run effects on a failure or turn it into a value, use `recover`
 # around the scope.
 #
 # If borrowing is unsupported, choose `Pipe` up front and service it
@@ -336,7 +348,7 @@ def with_process[e, a](
   combine_errors: (e, e) -> e,
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
   def scope_error(err: CommandScopeError) -> e:
-    match err:
-      case LaunchFailed(e) | CleanupFailed(e): map_error(e)
+    LaunchFailed(io) | CleanupFailed(io) = err
+    map_error(io)
 
   with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, scope_error, combine_errors, use)
