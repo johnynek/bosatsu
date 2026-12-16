@@ -23,6 +23,7 @@
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -4878,7 +4879,8 @@ static void test_compute_worker_startup(void) {
       "compute should return the thunk's value from a worker");
   assert(atomic_load(&prog_runner_compute_calls) == 1, "compute should evaluate the thunk once");
 
-  // No compute worker can start without a descriptor for its channel.
+  // No compute worker can start in a pool that has no descriptors for the
+  // channel its workers report on.
   // Evaluating the thunk on the loop instead would hide the fault and
   // could stall every timer and cancellation, so the run must fail.
   BSTS_Prog_Test_Result result = prog_runner_run_target(
@@ -5130,72 +5132,226 @@ static void test_compute_worker_limit(void) {
   // per available CPU.
   const char *ignored[] = {NULL, "", "0", "000", "-2", "+2", " 2", "2 ", "2x", "x2", "1.5", "0x10", "two"};
   for (size_t i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++) {
-    assert(bsts_Bosatsu_Prog_compute_worker_limit(ignored[i], 6, 1024) == 6,
+    assert(bsts_Bosatsu_Prog_compute_worker_limit(ignored[i], 6) == 6,
         "an unusable BOSATSU_WORKER_THREADS should leave one worker per CPU");
   }
-  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 0, 1024) == 1, "a run needs one compute worker even if no CPU is reported");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 100000, 0) == 256, "the CPU count is bounded");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 0) == 1, "a run needs one compute worker even if no CPU is reported");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 64) == 64, "the default is the CPU count");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 100000) == 256, "the CPU count is bounded");
 
-  // The default leaves three quarters of the descriptors to the program.
-  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 64, 256) == 32, "256 descriptors allow 32 default workers");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 32, 256) == 32, "a CPU count within the descriptor budget is kept");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 64, 0) == 64, "an unknown descriptor limit does not reduce the count");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 64, 4) == 1, "a tiny descriptor limit still leaves one worker");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit("64", 8, 256) == 64, "an explicit request is not reduced for descriptors");
-
-  assert(bsts_Bosatsu_Prog_compute_worker_limit("1", 6, 1024) == 1, "a request can be below the CPU count");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit("12", 6, 1024) == 12, "a request can exceed the CPU count");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit("008", 6, 1024) == 8, "leading zeros are decimal");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit("256", 6, 1024) == 256, "the bound itself is accepted");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit("257", 6, 1024) == 256, "a request past the bound is the bound");
-  assert(bsts_Bosatsu_Prog_compute_worker_limit("99999999999999999999999999999999", 6, 1024) == 256,
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("1", 6) == 1, "a request can be below the CPU count");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("12", 6) == 12, "a request can exceed the CPU count");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("008", 6) == 8, "leading zeros are decimal");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("256", 6) == 256, "the bound itself is accepted");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("257", 6) == 256, "a request past the bound is the bound");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("99999999999999999999999999999999", 6) == 256,
       "a request too long for an int is the bound");
 }
 
-enum { prog_runner_wide_jobs = 6 };
+static atomic_int prog_runner_wide_jobs;
 static atomic_int prog_runner_wide_running;
 static atomic_int prog_runner_wide_peak;
+static atomic_int prog_runner_wide_open;
 
 // Hold a worker until every job of the test is on a worker at once, or
-// for ten seconds if that never happens.
+// for ten seconds if that never happens. The job that completes the set
+// counts the descriptors this process has open at that moment.
 static BValue prog_runner_wide_thunk(BValue unit) {
   (void)unit;
+  int jobs = atomic_load(&prog_runner_wide_jobs);
   int running = atomic_fetch_add(&prog_runner_wide_running, 1) + 1;
   int peak = atomic_load(&prog_runner_wide_peak);
   while (running > peak && !atomic_compare_exchange_weak(&prog_runner_wide_peak, &peak, running)) {
   }
-  for (int waited = 0; waited < 10000 && atomic_load(&prog_runner_wide_peak) < prog_runner_wide_jobs; waited++) {
+  if (running == jobs) {
+    int open = 0;
+    for (int fd = 0; fd < 1024; fd++) {
+      open += fcntl(fd, F_GETFD) != -1;
+    }
+    atomic_store(&prog_runner_wide_open, open);
+  }
+  for (int waited = 0; waited < 10000 && atomic_load(&prog_runner_wide_open) == 0; waited++) {
     usleep(1000);
   }
   atomic_fetch_sub(&prog_runner_wide_running, 1);
   return bsts_integer_from_int(1);
 }
 
-static void test_compute_pool_size_from_env(void) {
-  // Six jobs run at once on six workers, whatever the CPU count: threads
-  // that sleep need no CPU each. No job leaves its worker before all six
-  // are running, so a smaller pool would reach a lower peak.
-  assert(setenv("BOSATSU_WORKER_THREADS", "6", 1) == 0, "set the compute pool size");
+// Run `jobs` compute jobs at once on a pool of that size. The result is
+// how many descriptors were open while every worker held a job.
+static int prog_runner_wide_run(int jobs) {
+  char size[16];
+  snprintf(size, sizeof(size), "%d", jobs);
+  assert(setenv("BOSATSU_WORKER_THREADS", size, 1) == 0, "set the compute pool size");
   BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
       alloc_boxed_pure_fn1(prog_runner_wide_thunk));
   // The body outlasts the children's first turns, where each one posts
   // its job. A posted job is waited for when its scope stops it.
   BValue prog = prog_runner_sleep_ms(200);
-  for (int i = 0; i < prog_runner_wide_jobs; i++) {
+  for (int i = 0; i < jobs; i++) {
     prog = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
         ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(compute),
         prog_runner_const(prog),
         alloc_boxed_pure_fn1(prog_runner_stop),
         alloc_boxed_pure_fn2(prog_runner_keep_body));
   }
+  atomic_store(&prog_runner_wide_jobs, jobs);
   atomic_store(&prog_runner_wide_running, 0);
   atomic_store(&prog_runner_wide_peak, 0);
+  atomic_store(&prog_runner_wide_open, 0);
   BSTS_Prog_Test_Result result = prog_runner_run_target(prog);
   assert(unsetenv("BOSATSU_WORKER_THREADS") == 0, "clear the compute pool size");
-  assert(!result.is_error, "six compute jobs on six workers should succeed");
-  assert(atomic_load(&prog_runner_wide_peak) == prog_runner_wide_jobs,
-      "BOSATSU_WORKER_THREADS=6 should run six compute jobs at once");
+  assert(!result.is_error, "compute jobs on a worker each should succeed");
+  assert(atomic_load(&prog_runner_wide_peak) == jobs,
+      "BOSATSU_WORKER_THREADS should set how many compute jobs run at once");
   assert(atomic_load(&prog_runner_wide_running) == 0, "every compute job should have returned");
+  return atomic_load(&prog_runner_wide_open);
+}
+
+static void test_compute_pool_size_from_env(void) {
+  // Six jobs run at once on six workers, whatever the CPU count: threads
+  // that sleep need no CPU each. No job leaves its worker before all six
+  // are running, so a smaller pool would reach a lower peak.
+  int one = prog_runner_wide_run(1);
+  int six = prog_runner_wide_run(6);
+  // The pool owns one channel however many workers it starts.
+  assert(one > 0 && six == one, "a compute worker should hold no descriptor of its own");
+}
+
+extern uint64_t bsts_prog_test_watchdog_ms;
+
+static void test_compute_notification_delivers(void) {
+  // Six workers finish together. With the watchdogs twenty seconds away,
+  // the loop collects each result in time only if the byte its worker
+  // sent on the pool's channel arrives and names that worker's slot.
+  // Darwin drops a byte sent while another thread is sending on the same
+  // socket, unless the workers take turns, so repeat the collision.
+  uint64_t usual = bsts_prog_test_watchdog_ms;
+  bsts_prog_test_watchdog_ms = 20000;
+  _Bool prompt = 1;
+  for (int round = 0; round < 10 && prompt; round++) {
+    uint64_t start = uv_hrtime();
+    prog_runner_wide_run(6);
+    prompt = uv_hrtime() - start < UINT64_C(10000000000);
+  }
+  bsts_prog_test_watchdog_ms = usual;
+  assert(prompt, "a worker's notification should deliver its result without the watchdog");
+}
+
+static atomic_int prog_runner_relay_calls;
+// The waits that failed since a job last ran.
+static atomic_int prog_runner_wait_streak;
+
+// Wait for an owned child without asking it to stop.
+static BValue prog_runner_await(BValue owned) {
+  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(0));
+}
+
+static BValue prog_runner_relay_thunk(BValue unit) {
+  (void)unit;
+  atomic_store(&prog_runner_wait_streak, 0);
+  return bsts_integer_from_int(atomic_fetch_add(&prog_runner_relay_calls, 1));
+}
+
+static void test_compute_handoff_repeats(void) {
+  // Each job of a chain is posted when the one before it is delivered,
+  // which can be before or after its worker has gone back to sleep. Three
+  // chains over two workers also take a job posted to a worker that is
+  // still reporting the last one. Every post must wake its worker.
+  enum { chains = 3, links = 2000 };
+  assert(setenv("BOSATSU_WORKER_THREADS", "2", 1) == 0, "set the compute pool size");
+  BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
+      alloc_boxed_pure_fn1(prog_runner_relay_thunk));
+  BValue chain = ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  for (int i = 0; i < links; i++) {
+    chain = ___bsts_g_Bosatsu_l_Prog_l_flat__map(compute, prog_runner_const(chain));
+  }
+  BValue prog = chain;
+  for (int i = 1; i < chains; i++) {
+    prog = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+        ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(chain),
+        prog_runner_const(prog),
+        alloc_boxed_pure_fn1(prog_runner_await),
+        alloc_boxed_pure_fn2(prog_runner_keep_body));
+  }
+  atomic_store(&prog_runner_relay_calls, 0);
+  BSTS_Prog_Test_Result result = prog_runner_run_target(prog);
+  assert(unsetenv("BOSATSU_WORKER_THREADS") == 0, "clear the compute pool size");
+  assert(!result.is_error, "chains of compute jobs should succeed");
+  assert(atomic_load(&prog_runner_relay_calls) == chains * links, "every job of every chain should run once");
+}
+
+extern int (*bsts_prog_test_wait)(pthread_cond_t *, pthread_mutex_t *);
+static atomic_int prog_runner_wait_calls;
+
+// Before each real wait, return twice with no signal and three times with
+// an error. The lock stays held, as it is after any return.
+static int prog_runner_flaky_wait(pthread_cond_t *wake, pthread_mutex_t *lock) {
+  int call = atomic_fetch_add(&prog_runner_wait_calls, 1) % 6;
+  return call < 2 ? 0 : call < 5 ? EINVAL : pthread_cond_wait(wake, lock);
+}
+
+static int prog_runner_broken_wait(pthread_cond_t *wake, pthread_mutex_t *lock) {
+  (void)wake;
+  (void)lock;
+  atomic_fetch_add(&prog_runner_wait_streak, 1);
+  return EINVAL;
+}
+
+// Hold the loop until the worker has used up its failing waits, or for
+// ten seconds if it never does. The worker keeps its lock from the last
+// of them until it gives up, so a job posted after this cannot reach it.
+static BValue prog_runner_broken_gate_effect(BValue arg) {
+  for (int waited = 0; waited < 10000 && atomic_load(&prog_runner_wait_streak) < BSTS_PROG_WAIT_RETRIES; waited++) {
+    usleep(1000);
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+// A chain of compute jobs on one worker. With `gated`, the loop reaches
+// each next job only after the worker has failed every wait it retries.
+static BSTS_Prog_Test_Result prog_runner_relay_run(
+    int links, int (*wait)(pthread_cond_t *, pthread_mutex_t *), _Bool gated) {
+  // One worker, so the returns it sees come in the hook's order.
+  assert(setenv("BOSATSU_WORKER_THREADS", "1", 1) == 0, "set the compute pool size");
+  BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
+      alloc_boxed_pure_fn1(prog_runner_relay_thunk));
+  BValue gate = alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(prog_runner_broken_gate_effect));
+  BValue chain = ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  for (int i = 0; i < links; i++) {
+    BValue rest = gated ? ___bsts_g_Bosatsu_l_Prog_l_flat__map(gate, prog_runner_const(chain)) : chain;
+    chain = ___bsts_g_Bosatsu_l_Prog_l_flat__map(compute, prog_runner_const(rest));
+  }
+  atomic_store(&prog_runner_relay_calls, 0);
+  atomic_store(&prog_runner_wait_calls, 0);
+  atomic_store(&prog_runner_wait_streak, 0);
+  bsts_prog_test_wait = wait;
+  BSTS_Prog_Test_Result result = prog_runner_run_target(chain);
+  bsts_prog_test_wait = NULL;
+  assert(unsetenv("BOSATSU_WORKER_THREADS") == 0, "clear the compute pool size");
+  return result;
+}
+
+static void test_compute_wait_returns(void) {
+  // A wait may return with no signal, and Darwin can return an error from
+  // one although nothing is wrong. Neither may run a job twice, skip one
+  // or cost the pool its worker.
+  enum { links = 100 };
+  BSTS_Prog_Test_Result flaky = prog_runner_relay_run(links, prog_runner_flaky_wait, 0);
+  assert(!flaky.is_error, "waits that return early or with an error should not fail the run");
+  assert(atomic_load(&prog_runner_relay_calls) == links, "every job should run once despite early returns");
+  assert(atomic_load(&prog_runner_wait_calls) >= 6, "the worker should have waited through the hook");
+
+  // A wait that always fails must not spin. The worker gives up after
+  // BSTS_PROG_WAIT_RETRIES failures in a row, and a compute job that then
+  // has no worker fails the run. The first job runs if it is posted
+  // before the worker gives up. The second is not reached until the
+  // worker has.
+  BSTS_Prog_Test_Result broken = prog_runner_relay_run(3, prog_runner_broken_wait, 1);
+  assert(broken.is_error, "a compute pool whose worker cannot wait must fail the run");
+  assert(atomic_load(&prog_runner_relay_calls) <= 1, "no job should run after the worker is lost");
+  assert(atomic_load(&prog_runner_wait_streak) == BSTS_PROG_WAIT_RETRIES,
+      "a failing wait should be retried a fixed number of times and no more");
 }
 
 static void test_canceled_stream_wait(void) {
@@ -5993,6 +6149,9 @@ void test_prog_runner_loop() {
   test_canceled_compute_is_withdrawn();
   test_compute_worker_limit();
   test_compute_pool_size_from_env();
+  test_compute_notification_delivers();
+  test_compute_handoff_repeats();
+  test_compute_wait_returns();
   test_canceled_stream_wait();
   test_runner_fault_in_release();
 #endif

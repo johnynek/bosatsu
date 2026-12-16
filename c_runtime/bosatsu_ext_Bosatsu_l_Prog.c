@@ -7,13 +7,13 @@
 #include <gc.h>
 #if !defined(_WIN32)
 #include <errno.h>
-#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
+#include <limits.h>
 #include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -55,6 +55,12 @@ typedef enum {
 typedef struct BSTS_Prog_Runtime BSTS_Prog_Runtime;
 typedef struct BSTS_Prog_Fiber BSTS_Prog_Fiber;
 typedef struct BSTS_Prog_Job BSTS_Prog_Job;
+
+// The most workers a pool may start. A worker reports a finished job with
+// one byte that holds its slot number, so the count must fit in a byte.
+// It also bounds the threads and stack address space a run can reserve.
+enum { BSTS_PROG_MAX_WORKERS = 256 };
+_Static_assert(BSTS_PROG_MAX_WORKERS <= UCHAR_MAX + 1, "one byte must be able to name any worker slot");
 
 // One wait of a fiber on one or two owned or borrowed fibers. Each target
 // lists it. A fiber's join field names its only current registration, so a
@@ -143,13 +149,20 @@ struct BSTS_Prog_Job {
   _Bool queued;
 };
 
-// One long-lived worker thread and its notification channel. It runs one
-// job at a time, exactly as the root's IO worker in ProgRoot.tla.
+// One long-lived worker thread. It runs one job at a time, exactly as the
+// root's IO worker in ProgRoot.tla. The loop hands it a job by raising
+// commands under lock and signaling wake, where an idle worker sleeps
+// (ProgPool Take, Sleep and NoLostWakeup). It holds no descriptor of its own.
 typedef struct {
-  uv_poll_t poll;
   uv_timer_t watchdog;
-  uv_os_sock_t sockets[2];
   pthread_t thread;
+  pthread_mutex_t lock;  // guards commands and stop, and nothing else
+  pthread_cond_t wake;
+  unsigned int commands; // posted jobs the worker has not taken: zero or one
+  _Bool stop;            // the run is over, so return instead of waiting
+  uv_os_sock_t notify;   // the pool's sending end. The thread never reads the pool.
+  pthread_mutex_t *sending; // the pool's lock on that end
+  unsigned char index;   // this slot's number, which is the byte the worker sends
   BSTS_Prog_Pool *pool;
   _Atomic(BSTS_Prog_Job *) request;
   atomic_int failure;
@@ -160,18 +173,31 @@ typedef struct {
 // A bounded pool. Workers start on demand, in order, when every started
 // worker is busy. Jobs beyond the pool wait in a loop-owned FIFO, so a full
 // pool parks the submitting fiber without blocking the loop. Only the loop
-// reads or writes the FIFO and the slots' job pointers are atomic, so the
-// pool needs no lock. See ProgPool.tla in docs/design/prog-concurrency for
-// Submit, Deliver and Cancel and the invariants they keep.
+// reads or writes the FIFO and the slots' job pointers are atomic. Each
+// worker's lock guards only its command count and stop flag. See
+// ProgPool.tla in docs/design/prog-concurrency for Submit, Deliver and
+// Cancel, for the shutdown in Stop, Join and Close, and for the
+// invariants they keep.
 struct BSTS_Prog_Pool {
   BSTS_Prog_Runtime *runtime;
   // limit slots, allocated when the pool first looks for a worker and
-  // released after the loop has closed. A slot holds libuv handles and
+  // released after the loop has closed. A slot holds a libuv handle and
   // its worker's thread reads it, so the slots never move. The collector
   // scans them: a slot's request keeps a running job reachable.
   BSTS_Prog_Worker *workers;
   int limit;         // how many workers this pool may start
   size_t stack_size; // zero for the platform default, as the IO pool uses
+  // The one channel every worker reports on, opened with the slots. A
+  // worker sends its slot number on sockets[1] and the loop polls
+  // sockets[0]. Workers send one at a time, under sending, which is not
+  // collected and so outlives the run with a worker that was abandoned.
+  uv_poll_t poll;
+  uv_os_sock_t sockets[2];
+  pthread_mutex_t *sending;
+  int channel_status; // why the pool has no channel, once the slots exist
+  // A worker could not be told to stop or joined. Its thread may still
+  // use its slot and the channel, so neither is released.
+  _Bool abandoned;
   BSTS_Prog_Job *pending_head;
   BSTS_Prog_Job *pending_tail;
 };
@@ -556,33 +582,132 @@ void bsts_Bosatsu_Prog_suspended_error(BSTS_Prog_Suspended *suspended, BValue er
 }
 
 #if !defined(_WIN32)
-static int bsts_prog_io_notify(uv_os_sock_t socket)
+// ProgRoot WorkerNotify and ProgPool Notify: tell the loop which slot has
+// a result. Darwin refuses a non-blocking send while another thread is
+// sending on the same socket, so the workers of a pool send one at a
+// time. The lock is held for that one call, which cannot block. A send
+// that still fails leaves the result to the slot's watchdog.
+static void bsts_prog_worker_notify(const BSTS_Prog_Worker *worker)
 {
-  char byte = 0;
+  int locked = pthread_mutex_lock(worker->sending);
   ssize_t sent;
   do
   {
-    sent = send(socket, &byte, 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+    sent = send(worker->notify, &worker->index, 1, MSG_DONTWAIT | MSG_NOSIGNAL);
   } while (sent < 0 && errno == EINTR);
-  return sent == 1 ? 0 : sent < 0 ? uv_translate_sys_error(errno) : UV_EIO;
+  if (locked == 0)
+  {
+    (void)pthread_mutex_unlock(worker->sending);
+  }
 }
 
-typedef struct {
-  uv_os_sock_t socket;
-  int status;
-} BSTS_Prog_IO_Command;
+// The runtime tests make a wait return as a platform may, with no signal
+// or with an error, through this hook. It is NULL in every other program.
+int (*bsts_prog_test_wait)(pthread_cond_t *, pthread_mutex_t *) = NULL;
 
-static void *bsts_prog_io_read_command(void *data)
+// The watchdog's period in milliseconds. The runtime tests lengthen it to
+// show that a notification, and not the timer, delivers a result.
+uint64_t bsts_prog_test_watchdog_ms = 10;
+
+typedef struct {
+  BSTS_Prog_Worker *worker;
+  int status; // 1 to run the posted job, 0 to return, negative for a failure
+} BSTS_Prog_Wait;
+
+// Sleep until the loop posts a job or ends the run (ProgPool Sleep, Take
+// and Exit). The lock is held whenever the count and the flag are read.
+// pthread_cond_wait gives the lock up and blocks in one step with respect
+// to a thread that takes the lock and then signals, so the loop cannot
+// signal between this worker's look and its sleep. A signal sent while
+// nobody waits is not remembered, and a wait may return with no signal at
+// all. So the count and the flag decide what to do, never the return.
+static void *bsts_prog_worker_wait(void *data)
 {
-  BSTS_Prog_IO_Command *command = data;
-  char byte;
-  ssize_t received;
-  do
+  BSTS_Prog_Wait *wait = data;
+  BSTS_Prog_Worker *worker = wait->worker;
+  int status = pthread_mutex_lock(&worker->lock);
+  if (status != 0)
   {
-    received = read(command->socket, &byte, 1);
-  } while (received < 0 && errno == EINTR);
-  command->status = received == 1 ? 0 : received < 0 ? uv_translate_sys_error(errno) : UV_EPIPE;
+    wait->status = uv_translate_sys_error(status);
+    return NULL;
+  }
+  // An error return still holds the lock: POSIX reports one before it
+  // changes the mutex. Darwin's kernel can refuse a wait under load, which
+  // its library reports as EINVAL after taking the lock again (libuv
+  // issue 4165). Treat an error as a return without a signal, and give up
+  // only if it persists, so that a broken condition cannot spin.
+  int failures = 0;
+  while (worker->commands == 0 && !worker->stop && failures < BSTS_PROG_WAIT_RETRIES)
+  {
+    status = bsts_prog_test_wait != NULL
+        ? bsts_prog_test_wait(&worker->wake, &worker->lock)
+        : pthread_cond_wait(&worker->wake, &worker->lock);
+    if (status == 0)
+    {
+      failures = 0;
+    }
+    else if (++failures < BSTS_PROG_WAIT_RETRIES)
+    {
+      // Give a passing fault a moment to clear, without the lock the loop
+      // needs to post. The count and the flag are read again under it.
+      // After the last failure the lock stays held, so the worker gives
+      // up on what it saw.
+      (void)pthread_mutex_unlock(&worker->lock);
+      usleep(1000);
+      int relocked = pthread_mutex_lock(&worker->lock);
+      if (relocked != 0)
+      {
+        wait->status = uv_translate_sys_error(relocked);
+        return NULL;
+      }
+    }
+  }
+  if (worker->stop)
+  {
+    wait->status = 0;
+  }
+  else if (worker->commands > 0)
+  {
+    // One command authorizes exactly one request.
+    worker->commands -= 1;
+    wait->status = 1;
+  }
+  else
+  {
+    wait->status = uv_translate_sys_error(status);
+  }
+  // POSIX defines no failure for unlocking a default mutex its owner
+  // holds, and nothing could be done about one.
+  (void)pthread_mutex_unlock(&worker->lock);
   return NULL;
+}
+
+// Give the worker one command, or tell it to return. The change and the
+// signal are made under the worker's lock, so a worker that found nothing
+// to do is already waiting when the signal is sent (ProgPool NoLostWakeup).
+static int bsts_prog_worker_signal(BSTS_Prog_Worker *worker, _Bool stop)
+{
+  int status = uv_translate_sys_error(pthread_mutex_lock(&worker->lock));
+  if (status < 0)
+  {
+    return status;
+  }
+  if (stop)
+  {
+    worker->stop = 1;
+  }
+  else
+  {
+    worker->commands += 1;
+  }
+  status = uv_translate_sys_error(pthread_cond_signal(&worker->wake));
+  if (status < 0 && !stop)
+  {
+    // The worker needs this lock to look, so it has not seen the command.
+    worker->commands -= 1;
+  }
+  (void)pthread_mutex_unlock(&worker->lock);
+  return status;
 }
 
 static void *bsts_prog_worker_main(void *data)
@@ -600,17 +725,21 @@ static void *bsts_prog_worker_main(void *data)
     return NULL;
   }
 
-  // Each byte authorizes exactly one request. The loop keeps ownership of the
-  // request root until it observes the worker's published result.
-  BSTS_Prog_IO_Command command = { .socket = worker->sockets[1] };
+  // The loop keeps ownership of the request root until it observes the
+  // worker's published result.
+  BSTS_Prog_Wait wait = { .worker = worker };
   for (;;)
   {
-    // The command read touches only native values. Keep its syscall frames
-    // out of Boehm's conservative stack scan while the worker sleeps.
-    GC_do_blocking(bsts_prog_io_read_command, &command);
-    if (command.status < 0)
+    // The wait touches only native values in the worker's slot, which is
+    // not collected. Keep its frames out of Boehm's conservative stack
+    // scan, and the thread out of its stop-the-world, while it sleeps.
+    GC_do_blocking(bsts_prog_worker_wait, &wait);
+    if (wait.status <= 0)
     {
-      atomic_store(&worker->failure, command.status);
+      if (wait.status < 0)
+      {
+        atomic_store(&worker->failure, wait.status);
+      }
       break;
     }
 
@@ -618,10 +747,11 @@ static void *bsts_prog_worker_main(void *data)
     request->result = request->work(request->suspended->request);
     // ProgRoot WorkerPublish and WorkerNotify. The atomic store makes
     // result visible before either loop callback can consume it. From this
-    // point the worker only touches the notification channel, so the loop
-    // can release the old request root and post a new one before the send.
+    // point the worker only touches the pool's channel and its own lock,
+    // so the loop can release the old request root and post a new one
+    // before the send.
     atomic_store(&request->done, 1);
-    (void)bsts_prog_io_notify(worker->sockets[1]);
+    bsts_prog_worker_notify(worker);
   }
 
   if (registration == GC_SUCCESS)
@@ -646,7 +776,7 @@ static void bsts_prog_worker_deliver(BSTS_Prog_Worker *worker)
   if (done || failure < 0)
   {
     // ProgRoot Check claims the current slot once, whether called from
-    // the poll watcher or the watchdog. Clear it before the completion
+    // the pool's poll watcher or the watchdog. Clear it before the completion
     // callback, which can submit the next IO on this same suspension.
     atomic_store(&worker->request, NULL);
     uv_timer_stop(&worker->watchdog);
@@ -659,25 +789,58 @@ static void bsts_prog_worker_deliver(BSTS_Prog_Worker *worker)
   }
 }
 
-static void bsts_prog_worker_poll(uv_poll_t *poll, int status, int events)
+static void bsts_prog_pool_poll(uv_poll_t *poll, int status, int events)
 {
-  BSTS_Prog_Worker *worker = poll->data;
+  BSTS_Prog_Pool *pool = poll->data;
   ssize_t got = -1;
   errno = EAGAIN;
+  // The slots named since the last callback, each once, in the order
+  // their first bytes arrived.
+  unsigned char named[UCHAR_MAX + 1];
+  _Bool seen[UCHAR_MAX + 1] = { 0 };
+  int count = 0;
   if (status >= 0 && (events & UV_READABLE))
   {
-    char bytes[32];
-    // A notification has no ticket. It only prompts a check of the current
-    // request's done bit, so a late byte cannot complete a newer request.
-    got = recv(worker->sockets[0], bytes, sizeof(bytes), MSG_DONTWAIT);
+    unsigned char bytes[256];
+    // A notification names a slot and no job. It only prompts a check of
+    // that slot's done bit, so a late byte cannot complete a newer
+    // request. Take every byte before delivering any: no job is posted
+    // meanwhile, so at most one more per worker can arrive and this
+    // cannot keep the loop from its other work.
+    do
+    {
+      got = recv(pool->sockets[0], bytes, sizeof(bytes), MSG_DONTWAIT);
+      for (ssize_t at = 0; at < got; at++)
+      {
+        if (!seen[bytes[at]])
+        {
+          seen[bytes[at]] = 1;
+          named[count++] = bytes[at];
+        }
+      }
+    } while (got == (ssize_t)sizeof(bytes));
   }
   if (status < 0 || got == 0 || (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
   {
     // A closed or broken channel stays readable and would wake the loop
-    // on every iteration. The watchdog still checks the current request.
-    uv_poll_stop(&worker->poll);
+    // on every iteration. Each watchdog still checks its own request.
+    uv_poll_stop(&pool->poll);
   }
-  bsts_prog_worker_deliver(worker);
+  // Each named slot's worker set done before it sent, so its result is
+  // there to claim unless the watchdog already took it. A delivery can
+  // submit again. The worker that takes that job sends a byte of its own,
+  // which this pass has not read.
+  for (int at = 0; at < count; at++)
+  {
+    if (named[at] < pool->limit)
+    {
+      BSTS_Prog_Worker *worker = &pool->workers[named[at]];
+      if (worker->initialized && worker->init_status == 0)
+      {
+        bsts_prog_worker_deliver(worker);
+      }
+    }
+  }
 }
 
 static void bsts_prog_worker_watchdog(uv_timer_t *timer)
@@ -685,34 +848,85 @@ static void bsts_prog_worker_watchdog(uv_timer_t *timer)
   bsts_prog_worker_deliver(timer->data);
 }
 
-static int bsts_prog_worker_init(BSTS_Prog_Pool *pool, BSTS_Prog_Worker *worker)
+// Open the channel the pool's workers report on. Without it no worker
+// starts, so a pool that cannot have one rejects its jobs.
+static int bsts_prog_pool_open(BSTS_Prog_Pool *pool)
 {
-  BSTS_Prog_Runtime *runtime = pool->runtime;
-  int status = uv_socketpair(SOCK_STREAM, 0, worker->sockets, UV_NONBLOCK_PIPE, 0);
+  int status = uv_socketpair(SOCK_STREAM, 0, pool->sockets, UV_NONBLOCK_PIPE, 0);
   if (status < 0)
   {
     return status;
   }
-  atomic_init(&worker->request, NULL);
-  atomic_init(&worker->failure, 0);
-  status = uv_poll_init_socket(&runtime->loop, &worker->poll, worker->sockets[0]);
+  pool->sending = GC_malloc_uncollectable(sizeof(pthread_mutex_t));
+  if (pool->sending == NULL)
+  {
+    perror("GC_malloc failure in bsts_prog_pool_open");
+    abort();
+  }
+  status = uv_translate_sys_error(pthread_mutex_init(pool->sending, NULL));
+  _Bool locked = status == 0;
   if (status == 0)
   {
-    worker->poll.data = worker;
-    status = uv_poll_start(&worker->poll, UV_READABLE, bsts_prog_worker_poll);
-    // The idle notification channel must not keep a completed run alive.
-    uv_unref((uv_handle_t *)&worker->poll);
+    status = uv_poll_init_socket(&pool->runtime->loop, &pool->poll, pool->sockets[0]);
   }
   if (status == 0)
   {
-    status = uv_timer_init(&runtime->loop, &worker->watchdog);
-    worker->watchdog.data = worker;
+    pool->poll.data = pool;
+    status = uv_poll_start(&pool->poll, UV_READABLE, bsts_prog_pool_poll);
+    // The idle notification channel must not keep a completed run alive.
+    uv_unref((uv_handle_t *)&pool->poll);
+  }
+  if (status < 0)
+  {
+    if (pool->poll.data == pool)
+    {
+      uv_poll_stop(&pool->poll);
+    }
+    if (locked)
+    {
+      pthread_mutex_destroy(pool->sending);
+    }
+    GC_free(pool->sending);
+    pool->sending = NULL;
+    close(pool->sockets[0]);
+    close(pool->sockets[1]);
+  }
+  return status;
+}
+
+static int bsts_prog_worker_init(BSTS_Prog_Pool *pool, BSTS_Prog_Worker *worker)
+{
+  int status = pool->channel_status;
+  if (status < 0)
+  {
+    return status;
+  }
+  worker->notify = pool->sockets[1];
+  worker->sending = pool->sending;
+  worker->index = (unsigned char)(worker - pool->workers);
+  atomic_init(&worker->request, NULL);
+  atomic_init(&worker->failure, 0);
+  status = uv_timer_init(&pool->runtime->loop, &worker->watchdog);
+  worker->watchdog.data = worker;
+  // Check the native calls directly: libuv's wrappers for a mutex, a
+  // condition and thread attributes abort where these report an error.
+  _Bool locked = 0;
+  _Bool waking = 0;
+  if (status == 0)
+  {
+    status = uv_translate_sys_error(pthread_mutex_init(&worker->lock, NULL));
+    locked = status == 0;
+  }
+  if (status == 0)
+  {
+    status = uv_translate_sys_error(pthread_cond_init(&worker->wake, NULL));
+    waking = status == 0;
   }
   if (status == 0)
   {
     GC_allow_register_threads();
-    // Check the native attribute calls directly. A worker that silently
-    // got a smaller stack than requested could overflow on an admitted job.
+    // A worker that silently got a smaller stack than requested could
+    // overflow on an admitted job.
     pthread_attr_t attr;
     pthread_attr_t *use_attr = NULL;
     if (pool->stack_size != 0)
@@ -735,35 +949,82 @@ static int bsts_prog_worker_init(BSTS_Prog_Pool *pool, BSTS_Prog_Worker *worker)
   }
   if (status < 0)
   {
-    if (worker->poll.data == worker)
+    if (waking)
     {
-      uv_poll_stop(&worker->poll);
+      pthread_cond_destroy(&worker->wake);
     }
-    close(worker->sockets[0]);
-    close(worker->sockets[1]);
+    if (locked)
+    {
+      pthread_mutex_destroy(&worker->lock);
+    }
   }
   return status;
 }
 
 static void bsts_prog_pool_stop(BSTS_Prog_Pool *pool)
 {
-  // A pool that was never asked for a worker has no slots.
-  int started = pool->workers == NULL ? 0 : pool->limit;
-  for (int i = 0; i < started; i++)
+  // A pool that was never asked for a worker has no slots and no channel.
+  if (pool->workers == NULL)
+  {
+    return;
+  }
+  if (pool->channel_status == 0)
+  {
+    uv_poll_stop(&pool->poll);
+  }
+  for (int i = 0; i < pool->limit; i++)
   {
     BSTS_Prog_Worker *worker = &pool->workers[i];
     if (worker->initialized && worker->init_status == 0)
     {
-      uv_poll_stop(&worker->poll);
-      shutdown(worker->sockets[0], SHUT_RDWR);
-      // ProgRoot Shutdown and Ownership. The referenced watchdog kept
-      // uv_run alive until the accepted request settled. Wake the sleeping
-      // worker and join it before releasing either fd or the loop's stack
-      // storage. The worker may still be sending its last notification.
-      pthread_join(worker->thread, NULL);
-      close(worker->sockets[0]);
-      close(worker->sockets[1]);
+      // ProgPool Stop and Join. The referenced watchdog kept uv_run alive
+      // until every accepted request settled, so no command is pending
+      // and the worker returns as soon as it sees the flag. It may still
+      // be sending its last notification. Join it before anything it uses
+      // is released: a condition may be destroyed only when no thread
+      // waits on it, and a mutex only when it is unlocked.
+      int status = bsts_prog_worker_signal(worker, 1);
+      if (status == 0)
+      {
+        status = uv_translate_sys_error(pthread_join(worker->thread, NULL));
+      }
+      if (status == 0)
+      {
+        pthread_cond_destroy(&worker->wake);
+        pthread_mutex_destroy(&worker->lock);
+      }
+      else
+      {
+        // The thread may still run, so the run cannot vouch for what it
+        // leaves behind.
+        fprintf(stderr, "bosatsu Prog execution fault: a worker thread could not be stopped: %s\n", uv_strerror(status));
+        pool->abandoned = 1;
+        if (pool->runtime->runtime_status == 0)
+        {
+          pool->runtime->runtime_status = status;
+        }
+      }
     }
+  }
+  // ProgPool Close and Ownership: every worker has returned, so none can
+  // send on the channel again and none holds its lock.
+  if (pool->channel_status == 0 && !pool->abandoned)
+  {
+    pthread_mutex_destroy(pool->sending);
+    close(pool->sockets[0]);
+    close(pool->sockets[1]);
+  }
+}
+
+// Release the slots once the loop holds none of their handles.
+static void bsts_prog_pool_free(BSTS_Prog_Pool *pool)
+{
+  if (!pool->abandoned)
+  {
+    GC_free(pool->sending);
+    pool->sending = NULL;
+    GC_free(pool->workers);
+    pool->workers = NULL;
   }
 }
 
@@ -783,6 +1044,7 @@ static BSTS_Prog_Worker *bsts_prog_pool_idle(BSTS_Prog_Pool *pool, _Bool *busy, 
       abort();
     }
     memset(pool->workers, 0, size);
+    pool->channel_status = bsts_prog_pool_open(pool);
   }
   for (int i = 0; i < pool->limit; i++)
   {
@@ -822,20 +1084,23 @@ static int bsts_prog_worker_post(BSTS_Prog_Worker *worker, BSTS_Prog_Job *job)
   // loop turns. A referenced watchdog keeps the loop alive and delivers
   // even if the notification is lost or the worker fails during startup.
   uv_update_time(&worker->pool->runtime->loop);
-  int status = uv_timer_start(&worker->watchdog, bsts_prog_worker_watchdog, 10, 10);
+  uint64_t period = bsts_prog_test_watchdog_ms;
+  int status = uv_timer_start(&worker->watchdog, bsts_prog_worker_watchdog, period, period);
   if (status < 0)
   {
     return status;
   }
 
   atomic_store(&worker->request, job);
-  status = bsts_prog_io_notify(worker->sockets[0]);
+  status = bsts_prog_worker_signal(worker, 0);
   if (status < 0)
   {
-    // No command byte reached the worker. Remove the request and stop
-    // the watchdog before returning the submission error.
+    // No command reached the worker. Remove the request and stop
+    // the watchdog before returning the submission error. Its lock or
+    // condition is broken, so no later job may choose this worker.
     atomic_store(&worker->request, NULL);
     uv_timer_stop(&worker->watchdog);
+    atomic_store(&worker->failure, status);
   }
   return status;
 }
@@ -2044,23 +2309,12 @@ static int bsts_prog_compute_workers(void)
   long online = sysconf(_SC_NPROCESSORS_ONLN);
   unsigned int cpus = online < 1 ? 1 : (unsigned int)online;
 #endif
-  // Zero stands for a limit that is unknown, absent or too large to
-  // matter: 256 workers fit in a quarter of 8 * 256 descriptors.
-  unsigned long descriptors = 0;
-  struct rlimit limit;
-  if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < 8 * 256)
-  {
-    descriptors = (unsigned long)limit.rlim_cur;
-  }
-  return bsts_Bosatsu_Prog_compute_worker_limit(getenv("BOSATSU_WORKER_THREADS"), cpus, descriptors);
+  return bsts_Bosatsu_Prog_compute_worker_limit(getenv("BOSATSU_WORKER_THREADS"), cpus);
 }
 #endif
 
-int bsts_Bosatsu_Prog_compute_worker_limit(const char *requested, unsigned int cpus, unsigned long descriptors)
+int bsts_Bosatsu_Prog_compute_worker_limit(const char *requested, unsigned int cpus)
 {
-  // A started worker holds two descriptors until its run ends, so an
-  // unbounded count could use up the descriptor table.
-  enum { MAX_WORKERS = 256 };
   // Accept decimal digits only. strtol would also take a sign, leading
   // spaces and a prefix of "8 threads".
   int asked = 0;
@@ -2072,25 +2326,16 @@ int bsts_Bosatsu_Prog_compute_worker_limit(const char *requested, unsigned int c
       break;
     }
     // Stop growing once past the bound, so a long number cannot overflow.
-    if (asked <= MAX_WORKERS)
+    if (asked <= BSTS_PROG_MAX_WORKERS)
     {
       asked = asked * 10 + (*at - '0');
     }
   }
   if (asked > 0)
   {
-    return asked > MAX_WORKERS ? MAX_WORKERS : asked;
+    return asked > BSTS_PROG_MAX_WORKERS ? BSTS_PROG_MAX_WORKERS : asked;
   }
-  // Nobody chose this count, so it must not be able to take the
-  // descriptors the program needs for its own files and pipes. Let the
-  // workers hold at most a quarter of them, at two each. Four CPUs fit a
-  // limit of 32, and 32 CPUs fit the 256 that macOS gives a shell.
-  unsigned long workers = cpus;
-  if (descriptors != 0 && workers > descriptors / 8)
-  {
-    workers = descriptors / 8;
-  }
-  return workers > MAX_WORKERS ? MAX_WORKERS : workers < 1 ? 1 : (int)workers;
+  return cpus > BSTS_PROG_MAX_WORKERS ? BSTS_PROG_MAX_WORKERS : cpus < 1 ? 1 : (int)cpus;
 }
 
 static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
@@ -2114,7 +2359,8 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 
 #if !defined(_WIN32)
   // Workers start on first use, so a run that needs none creates no thread.
-  // Each pool allocates its slots when it is first asked for a worker.
+  // Each pool allocates its slots and opens its channel when it is first
+  // asked for a worker.
   runtime.io.runtime = &runtime;
   runtime.io.limit = 1;
   runtime.compute.runtime = &runtime;
@@ -2172,8 +2418,8 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
   // A loop that would not close keeps its handles, so leave the slots.
   if (close_status == 0)
   {
-    GC_free(runtime.io.workers);
-    GC_free(runtime.compute.workers);
+    bsts_prog_pool_free(&runtime.io);
+    bsts_prog_pool_free(&runtime.compute);
   }
 #endif
 

@@ -3,6 +3,10 @@ EXTENDS Integers, Sequences, FiniteSets
 
 \* The first run admits one root and at most one native IO request at a time.
 \* Positive tickets return through flat_map; negative tickets use recover.
+\* queued is the command the worker has not taken yet, and channel is
+\* what the worker uses besides the request: its lock and condition and
+\* the socket it reports on. ProgPool models the wait on that condition
+\* and the socket's use by several workers.
 Tickets == 1..4
 Kind(n) == IF n = 1 THEN "inline" ELSE IF n = 4 THEN "timer" ELSE "worker"
 Result(n) == IF n % 2 = 0 THEN -n ELSE n
@@ -63,8 +67,9 @@ WorkerPublish ==
   /\ posted' = TRUE /\ published' = expected[active]
   /\ UNCHANGED <<root, queued, active, bell, watchdog, channel>>
 
-\* The polling socket is a hint. The watchdog can deliver the value before
-\* this send happens, and a new request can then be waiting at the send.
+\* The byte on the pool's socket is a hint. The watchdog can deliver the
+\* value before this send happens, and a new request can then be waiting
+\* at the send.
 WorkerNotify ==
   /\ posted
   /\ posted' = FALSE /\ active' = 0

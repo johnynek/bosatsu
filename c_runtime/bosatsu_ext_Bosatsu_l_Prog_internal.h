@@ -55,11 +55,13 @@ void bsts_Bosatsu_Prog_suspended_result(BSTS_Prog_Suspended *suspended, BValue r
 // How many compute workers a run may start. `requested` is the value of
 // BOSATSU_WORKER_THREADS, or NULL when it is unset. A positive decimal
 // integer sets the count. Anything else is ignored, and the count is then
-// `cpus`, the CPUs available to this process, reduced so that the workers
-// hold at most a quarter of `descriptors`, the most descriptors the
-// process may have open, or zero if that is unknown or unlimited. The
-// count is at least one and at most 256.
-int bsts_Bosatsu_Prog_compute_worker_limit(const char *requested, unsigned int cpus, unsigned long descriptors);
+// `cpus`, the CPUs available to this process. The count is at least one
+// and at most 256.
+int bsts_Bosatsu_Prog_compute_worker_limit(const char *requested, unsigned int cpus);
+
+// How many times in a row a worker retries a condition wait that reports
+// an error before it gives up and is lost to its pool.
+enum { BSTS_PROG_WAIT_RETRIES = 64 };
 
 // One outstanding native IO operation for this suspension. A second
 // submission before the first completes returns UV_EBUSY. Work runs on the

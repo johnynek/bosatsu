@@ -39,7 +39,7 @@ zero, breadth-first exploration and TLC's default deadlock check. The
 | [ProgRoot](ProgRoot.tla) | 206 | One root with an inline effect, two sequential worker requests and a timer. Each submission may fail, and notifications can be delayed or lost. |
 | [ProgNativeWait](ProgNativeWait.tla) | 448 | Three write chunks and two process waiters. Withdrawals, watcher close callbacks, deadlines, and child exit can interleave. |
 | [ProgOwned](ProgOwned.tla) | 3,072 | One run with two handles and one child that may borrow the second handle. An open can fail, or succeed after its fiber was canceled. Every subset of the handles can fail to close. |
-| [ProgPool](ProgPool.tla) | 14,699 | Three jobs and at most two workers, for an IO pool and a compute pool. Any worker can fail to start or be lost while idle or holding a job, and any accepted job can be canceled. |
+| [ProgPool](ProgPool.tla) | 40,295 | Three jobs and at most two workers, for an IO pool and a compute pool. Any worker can fail to start or be lost while idle or holding a job, any accepted job can be canceled, and a sleeping worker can wake with no signal. The run ends with the pool's shutdown. |
 
 The counts are for separate graphs. TLC found no invariant violation,
 deadlock or fair nonterminating behavior at these bounds. There is no
@@ -245,8 +245,10 @@ watchdog timer finds the published result instead.
 
 `ProgRoot` follows the single-root C runner. It checks that the starter
 returns before a continuation runs and that success or error resumes the
-matching frame exactly once. An IO worker can publish a result before
-notifying the loop. The watchdog can deliver that result and the root can
+matching frame exactly once. The loop gives the worker a request as one
+command, which the worker takes under its lock. An IO worker can publish
+a result before notifying the loop. The watchdog can deliver that result
+and the root can
 submit its next request before the previous notification arrives. The
 notification only prompts a check of the current request's published
 result. The model also checks that a failed submission does not enqueue
@@ -259,16 +261,66 @@ this model.
 `Ownership` tracks the root's live request explicitly until publication,
 including the queued or executing worker's use of that request. A worker
 that has published the result needs only the channel to send its last
-notification. Shutdown joins the worker before closing the channel, and
-the terminal state owns neither a request root nor a channel.
+notification. The channel stands for what the worker uses besides the
+request: its lock and condition, and the socket it reports on. Shutdown
+joins the worker before closing the channel, and the terminal state owns
+neither a request root nor a channel.
 These checks cover protocol ownership. The C runtime tests force Boehm
 collection while a worker is parked, and the sanitizer and Memcheck jobs
 exercise actual memory and descriptor lifetimes.
 
-`ProgPool` follows the C runtime's two pools. Each worker is one instance
-of the channel in `ProgRoot`. The model adds what several workers need:
-a slot per worker, and a FIFO of accepted jobs that only the loop reads
-and writes. The loop posts a job to the first free worker and otherwise
+`ProgPool` follows the C runtime's two pools. Each worker follows the
+protocol in `ProgRoot`. The model adds what several workers need: a slot
+per worker, a FIFO of accepted jobs that only the loop reads and writes,
+the wait on a condition variable, and one socket that every worker of the
+pool reports on.
+
+The loop posts a job by raising the worker's command count and signaling
+its condition, both under the worker's lock. The model takes four facts
+from the POSIX contract. A wait gives up the lock and blocks in one step
+with respect to a thread that takes the lock and then signals. A signal
+has no effect, and is not remembered, unless a thread is blocked. A wait
+can return with no signal. A wait returns holding the lock. So a worker
+looks at its count and its stop flag under the lock each time it wakes,
+and sleeps only when both say there is nothing to do. `NoLostWakeup`
+checks the result: no worker sleeps while it has a command or has been
+told to exit. Darwin can return an error from a wait after taking the
+lock again. The C worker treats that as a return with no signal, and as
+a lost worker only if it persists. Both are transitions of the model.
+
+A worker's byte on the shared socket holds its slot number and names no
+job. It only prompts the loop to check that slot, as the slot's watchdog
+also does, so `Deliver` stands for either. The model therefore does not
+depend on the byte arriving. The C runtime does for speed: with a 10 ms
+watchdog a lost byte costs up to 10 ms. Darwin refuses a non-blocking
+send while another thread is sending on the same socket. With six
+workers sending at once on one socket pair, about a third of the sends
+failed that way on macOS. So the workers of a pool send under one mutex,
+held for that one call. No worker holds it together with another lock
+and the loop never takes it, so `Notify` stays one step.
+
+The run ends with the pool's shutdown, which `ProgRoot` covers for one
+worker only. Shutdown starts once no slot holds a job and no fiber has
+one left to submit. `Conservation` then leaves no job waiting either,
+which `Ownership` checks. The loop takes the workers in order: it sets
+the stop flag under the lock, signals, and joins the thread. It closes
+the socket after the last join. A worker whose job the watchdog
+delivered may still owe its send when shutdown starts. `Ownership` also
+checks that the socket and its send lock exist for every such send, that
+a joined worker has returned before its lock and condition are
+destroyed, and that every thread has returned before the socket closes
+and the slots can be freed. `WorkerSafe` adds that a worker has at most
+one command and that a worker told to exit has none left, so looking at
+the stop flag first loses no job.
+
+The C runtime checks each lock, signal and join. If one fails at shutdown
+the run fails, and the runtime keeps the socket and the slots, since a
+thread it could not join may still use them. The model has no such
+failure. Nor does it cover a halted run, which a protocol violation
+causes: that run admits no more waiting jobs, so its shutdown can begin
+with jobs still in the queue. Only the loop holds those.
+
+The loop posts a job to the first free worker and otherwise
 parks it behind a busy one. Claiming a published slot admits the waiting
 jobs in order before the claimed job completes. `Conservation` keeps each
 accepted job in exactly one place. It also requires a waiting job to have
@@ -280,8 +332,9 @@ its fiber at most once, that a job withdrawn from the queue never runs
 and that a job canceled after it was posted resumes as canceled.
 `RejectIsFinal` allows a synchronous rejection only when no worker can
 ever run the job. The C runtime is weaker here: a job whose post to a
-worker fails, because that worker's channel just broke, is rejected even
-if another worker is alive. A lost worker fails its job. With no worker left, the
+worker fails, because that worker's lock or condition reported an error,
+is rejected even if another worker is alive. That worker is then treated
+as lost. A lost worker fails its job. With no worker left, the
 waiting jobs fail too. In a compute pool a job that gets no worker fails
 the run, which `Faulted` records. The pool stays in service after that:
 waiting jobs are still admitted and new ones accepted, because a release
@@ -370,13 +423,17 @@ signal the left child twice and requires a failing replay assertion.
 | Report a child failure from a canceled `both_outcomes` | The scope raises an error its type cannot carry. |
 | Skip admission when a slot frees | A job waits beside a free worker with nothing left to admit it. |
 | Post to a busy worker | The job that worker held is recorded as posted but occupies no slot. |
-| Claim a slot before its job publishes | The slot empties while its command byte is unread, so the worker would load an empty slot. |
+| Claim a slot before its job publishes | The slot empties while its command is not yet taken, so the worker would load an empty slot. |
 | Deliver a value to a job canceled after posting | A canceled fiber resumes with a result. |
 | Leave a withdrawn job in the queue | A job whose fiber already resumed can still be admitted and run. |
 | Ignore the queue when the last worker is lost | Waiting jobs remain with no slot whose delivery could admit them. |
 | Stop admitting jobs once a compute job is lost | A waiting job is failed although a worker is free to run it, and the release that needed it is cut short. |
 | Report a lost compute job without failing the run | The run succeeds although a fiber lost its wait. |
 | Admit the newest waiting job first | A job overtakes one that was accepted before it. |
+| Post a job without signaling its worker | The worker sleeps with a command it never takes. |
+| Sleep without looking at the command count | A worker that was posted a job before it reached its wait sleeps through it. |
+| Tell a worker to stop without signaling it | The worker sleeps on and shutdown never joins it. |
+| Close the shared socket once one worker is joined | Another worker is still running, and may still owe its send. |
 | Own a handle only if a fiber receives it | The handle of a canceled open is open and in no registry. |
 | Tear down while an open is in flight | The open succeeds after teardown and its handle stays open at the end of the run. |
 | Close handles before the children are collected | Teardown closes a handle that a running child still borrows. |
