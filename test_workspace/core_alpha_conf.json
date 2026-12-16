@@ -28,7 +28,8 @@
     "Bosatsu/Lazy",
     "Bosatsu/Num/Float64",
     "Bosatsu/Num/Int64",
-    "Bosatsu/Prog"
+    "Bosatsu/Prog",
+    "Bosatsu/Prog/Concurrent"
   ],
   "all_packages": [
     ".*"

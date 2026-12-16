@@ -17,8 +17,10 @@ class PredefIoCoreTest extends munit.FunSuite {
   private def assertIoError(prog: Value, tag: Int): Unit =
     assertEquals(ioErrorTagAndContext(expectLeft(runProg(prog)))._1, tag)
 
+  // These tests keep a handle across several steps. A run would close it
+  // when the step that opened it ended, so each step is evaluated unowned.
   private def runProg(prog: Value): Either[Value, Value] =
-    PredefImpl.runProg(prog).result
+    UnownedEffect(prog)
 
   private def expectRight(result: Either[Value, Value]): Value =
     result match {

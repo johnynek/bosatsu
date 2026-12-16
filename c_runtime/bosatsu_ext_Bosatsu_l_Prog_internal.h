@@ -15,6 +15,26 @@ BValue bsts_Bosatsu_Prog_suspended_request(BSTS_Prog_Suspended *suspended);
 uv_loop_t *bsts_Bosatsu_Prog_suspended_loop(BSTS_Prog_Suspended *suspended);
 // Loop-owned storage for the C IO backend. It is scanned for GC roots.
 void **bsts_Bosatsu_Prog_io_state(BSTS_Prog_Suspended *suspended);
+
+// How the IO backend gives up what a run still owns when it ends. Both
+// phases can run more than once, and each returns zero or the libuv error
+// of the first failure so far. A failure is a runner fault: the run fails
+// whatever outcome the root reached.
+typedef enum {
+  // On the loop, after each ready callback once the root has its outcome
+  // or the run has halted, and again after the loop. No fiber takes
+  // another step. The backend stops and collects whatever would otherwise
+  // keep the loop alive.
+  BSTS_PROG_TEARDOWN_STOP,
+  // After the loop has delivered its last native request. The backend
+  // releases everything else.
+  BSTS_PROG_TEARDOWN_RELEASE
+} BSTS_Prog_Teardown_Phase;
+
+typedef int (*BSTS_Prog_Teardown)(void *io_state, BSTS_Prog_Teardown_Phase phase);
+
+// Register the teardown of this run's io_state.
+void bsts_Bosatsu_Prog_on_teardown(BSTS_Prog_Suspended *suspended, BSTS_Prog_Teardown teardown);
 // Register how to withdraw this native wait. Fiber cancellation consumes
 // the hook, and so does cancel_root_wait, which interrupts the root's wait
 // without canceling it. The backend then settles its native callbacks and

@@ -43,7 +43,8 @@ class LibConfigJvmTest extends munit.FunSuite {
       "Bosatsu/Lazy",
       "Bosatsu/Num/Float64",
       "Bosatsu/Num/Int64",
-      "Bosatsu/Prog"
+      "Bosatsu/Prog",
+      "Bosatsu/Prog/Concurrent"
     ).map(packageName)
 
     // Bosatsu/Json is command-known, Bosatsu/IO/Std is deliberate public

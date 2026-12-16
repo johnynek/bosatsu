@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 OBSERVATIONS = {"ProgPair": 147, "ProgScope": 40}
 MODELS = ("ProgPair", "ProgScope", "ProgJoins", "ProgCleanup", "ProgHandle", "ProgLoop", "ProgRoot", "ProgNativeWait",
-          "ProgPool")
+          "ProgPool", "ProgOwned")
 
 # These edits only apply to disposable copies. A parsing failure or an
 # arbitrary nonzero status must never pass a counterexample check.
@@ -150,6 +150,33 @@ MUTATIONS = (
      "ELSE Admit(Tail(q), [s EXCEPT ![First(free)] = Head(q)])",
      "ELSE Admit(SubSeq(q, 1, Len(q) - 1), [s EXCEPT ![First(free)] = q[Len(q)]])",
      "Action property Fifo is violated"),
+    ("ProgOwned", "own a handle only if a fiber receives it",
+     r"/\ owned' = owned \cup {i} /\ clock' = clock + 1",
+     r"/\ owned' = (IF received THEN owned \cup {i} ELSE owned) /\ clock' = clock + 1",
+     "Invariant Registry is violated"),
+    ("ProgOwned", "tear down while an open is in flight",
+     r'/\ phase = "run" /\ \A i \in Handles : h[i].st # "opening"', r'/\ phase = "run"',
+     "Invariant NothingLeft is violated"),
+    ("ProgOwned", "close handles before the children are collected",
+     r'phase = "children" /\ ~child.owned /\ phase', r'phase = "children" /\ phase',
+     "Invariant ChildrenFirst is violated"),
+    ("ProgOwned", "kill a child that has already exited",
+     r'phase = "children" /\ child.st = "running" /\ child.kills = 0',
+     r'phase = "children" /\ child.owned /\ child.kills = 0',
+     "Action property KillsRunning is violated"),
+    ("ProgOwned", "close the oldest handle first",
+     r"\A j \in owned : h[j].stamp <= h[i].stamp", r"\A j \in owned : h[j].stamp >= h[i].stamp",
+     "Invariant NewestFirst is violated"),
+    ("ProgOwned", "stop teardown at the first failed close",
+     r'phase = "handles" /\ owned = {} /\ phase', r'phase = "handles" /\ (owned = {} \/ fault) /\ phase',
+     "Invariant NothingLeft is violated"),
+    ("ProgOwned", "let teardown close a handle the program closed",
+     "  /\\ owned' = owned \\ {i}\n  /\\ UNCHANGED <<bad, child, phase, torn, fault, clock>>",
+     "  /\\ UNCHANGED <<bad, owned, child, phase, torn, fault, clock>>",
+     "Invariant Registry is violated"),
+    ("ProgOwned", "succeed although a teardown close failed",
+     r"fault' = (fault \/ Newest \in bad)", "fault' = fault",
+     "Invariant NothingLeft is violated"),
 )
 
 

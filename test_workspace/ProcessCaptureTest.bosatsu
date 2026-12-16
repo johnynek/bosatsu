@@ -1,6 +1,7 @@
 package ProcessCaptureTest
 
-from Bosatsu/Prog import ProgTest, pure, await, recover, raise_error, new_var, get, set
+from Bosatsu/Prog import ProgTest, pure, await, recover, raise_error, new_var, get, set, map_err, recursive
+from Bosatsu/Prog/Concurrent import with_fiber, cancel, cede, Canceled
 from Bosatsu/IO/Process import (
   Command,
   InheritCwd,
@@ -44,15 +45,18 @@ from Bosatsu/IO/Bytes import (
   utf8_bytes_from_String, utf8_bytes_to_String, size_Bytes, from_List_Int,
   concat_all_Bytes, slice_Bytes, starts_with_Bytes, ends_with_Bytes,
 )
-from Bosatsu/IO/Error import InvalidArgument, NotFound, Unsupported, BrokenPipe, error_to_String
+from Bosatsu/IO/Error import InvalidArgument, MultipleErrors, NotFound, Unsupported, BrokenPipe, error_to_String
 
 ms = millis -> duration_from_nanos(mul(millis, 1000000))
 limits = CaptureLimits(Some(ms(15000)), None, ms(100), 3000000)
 shell = script -> Command("/bin/sh", ["-c", script], InheritCwd, InheritEnv)
 
-def raise_scope_error(error):
-  match error:
-    case LaunchFailed(e) | CleanupFailed(e): raise_error(e)
+def scope_error(error):
+  LaunchFailed(e) | CleanupFailed(e) = error
+  e
+
+def both_errors(first, second):
+  MultipleErrors("command scope", first, second)
 
 def capture(cmd, input):
   run_capture(cmd, input, limits).recover(err ->
@@ -95,7 +99,7 @@ def settings():
     code <- wait(child).await()
     stable <- poll(child).await()
     scoped <- with_command(cmd, StdioConfig(Null, Null, Null), ms(100),
-      raise_scope_error, SpawnResult(p, ...) -> wait(p)).await()
+      scope_error, both_errors, SpawnResult(p, ...) -> wait(p)).await()
     _ <- remove_dir(dir).await()
     missing_dir <- failure(cmd, None, limits, e -> e matches StartFailed(NotFound(_))).await()
     unchanged = match (before, after):
@@ -122,7 +126,7 @@ def scoped_failure():
     ref <- new_var(None).await()
     failed <- recover(with_command(
       shell("exec sleep 10"), StdioConfig(Null, Pipe, Null), ms(-1),
-      raise_scope_error,
+      scope_error, both_errors,
       spawned -> (
         _ <- set(ref, Some(spawned)).await()
         raise_error(InvalidArgument("use failed"))
@@ -138,6 +142,48 @@ def scoped_failure():
             pure(False)
           ), _ -> pure(True)).await()
           pure(Assertion((failed, stopped, closed) matches (True, AlreadyExited, True), "with_command preserves use error, reaps and closes"))
+        )
+      case _: pure(Assertion(False, "with_command did not supply the expected pipe"))
+  )
+
+# Cancel a command scope while its callback holds the child. The cancel
+# returns after the scope's cleanup, so the child must be stopped and
+# reaped and its pipe closed by then.
+def scoped_cancel():
+  (
+    ref <- new_var(None).await()
+    started <- new_var(False).await()
+    canceled <- with_fiber(
+      with_command(
+        shell("exec sleep 10"), StdioConfig(Null, Pipe, Null), ms(-1),
+        scope_error, both_errors,
+        spawned -> (
+          _ <- set(ref, Some(spawned)).await()
+          _ <- set(started, True).await()
+          recursive(loop -> u -> cede.await(_ -> loop(u)))(())
+        )
+      ),
+      fiber -> (
+        _ <- recursive(loop -> _ -> (
+          is_open <- get(started).await()
+          if is_open: pure(())
+          else: cede.await(_ -> loop(()))
+        ))(()).await()
+        out <- cancel(fiber).map_err(_ -> InvalidArgument("cancel was rejected")).await()
+        pure(out matches Canceled)
+      ),
+      both_errors
+    ).await()
+    saved <- get(ref).await()
+    match saved:
+      case Some(SpawnResult(proc, _, Some(out), _)):
+        (
+          stopped <- terminate(proc).await()
+          closed <- recover((
+            _ <- read_bytes(out, 1).await()
+            pure(False)
+          ), _ -> pure(True)).await()
+          pure(Assertion((canceled, stopped, closed) matches (True, AlreadyExited, True), "a canceled with_command stops, reaps and closes"))
         )
       case _: pure(Assertion(False, "with_command did not supply the expected pipe"))
   )
@@ -184,7 +230,7 @@ def borrowed_suffix(reader, n):
     prefix <- reader(source, n).await()
     result <- with_command(
       Command("cat", [], InheritCwd, InheritEnv), StdioConfig(UseHandle(source), Pipe, Null),
-      ms(100), raise_scope_error,
+      ms(100), scope_error, both_errors,
       child -> match child:
         case SpawnResult(proc, _, Some(out), _):
           (
@@ -221,7 +267,7 @@ def closed_pipe():
 def mixed_pipe():
   with_command(
     Command("cat", [], InheritCwd, InheritEnv), StdioConfig(Pipe, Pipe, Null),
-    ms(100), raise_scope_error, child -> match child:
+    ms(100), scope_error, both_errors, child -> match child:
       case SpawnResult(proc, Some(input), Some(output), _):
         (
           _ <- write_utf8(input, "é").await()
@@ -351,11 +397,11 @@ def failures():
   (
     absent = Command("/missing/bosatsu-command", [], InheritCwd, InheritEnv)
     missing <- failure(absent, None, limits, e -> e matches StartFailed(NotFound(_))).await()
-    launch <- with_command(
+    launch <- recover(with_command(
       Command("bosatsu-no-such-command-2636", [], InheritCwd, InheritEnv),
       StdioConfig(Null, Null, Null), ms(0),
-      e -> pure(e matches LaunchFailed(NotFound(_))), _ -> pure(False)
-    ).await()
+      e -> e, (first, _) -> first, _ -> pure(False)
+    ), e -> pure(e matches LaunchFailed(NotFound(_)))).await()
     invalid <- failure(Command("true", ["x\u0000y"], InheritCwd, InheritEnv), None, limits, e -> e matches StartFailed(InvalidArgument(_))).await()
     bad_env <- failure(Command("true", [], InheritCwd, ReplaceEnv({"A=B": ""})), None, limits, e -> e matches StartFailed(InvalidArgument(_))).await()
     invalid_limits <- failure(shell("exit 1"), None, CaptureLimits(Some(ms(0)), None, ms(0), 0), e ->
@@ -411,11 +457,12 @@ tests = ProgTest(_ -> recover((
     (
       config <- settings().await()
       scoped <- scoped_failure().await()
+      stopped <- scoped_cancel().await()
       pipe <- borrowed_pipe().await()
       handles <- borrowed_handles().await()
       binary <- exchange().await()
       errors <- failures().await()
-      pure(TestSuite("commands", [config, scoped, pipe, handles, binary, errors]))
+      pure(TestSuite("commands", [config, scoped, stopped, pipe, handles, binary, errors]))
     )
   else:
     pure(TestSuite("processes unsupported", []))

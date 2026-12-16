@@ -6,7 +6,7 @@ from Bosatsu/Prog import (
 )
 from Bosatsu/Prog/Concurrent import (
   Outcome, Canceled, Errored, Succeeded, compute, cede, both_outcomes, both,
-  race, Fiber, join, cancel, with_fiber, bracket,
+  race, Fiber, join, cancel, with_fiber, bracket, uncancelable,
 )
 from Bosatsu/IO/Time import sleep, duration_from_nanos, duration_to_nanos, now_mono
 
@@ -639,6 +639,92 @@ map_err_while_canceling = run_case("a release failure passes through map_err dur
   ),
   "err:42", "err:42")
 
+# The counterpart of the case above, and the reason a scope maps a
+# release failure with a pure function inside its release. Here no
+# request is pending when the release fails, so the handler is ordinary
+# code. A request that arrives before it raises ends the fiber as
+# `Canceled`, and nothing reports the failed release.
+handler_after_scope = run_case("a handler after the scope can lose a release failure to a later request",
+  log -> (
+    in_handler <- new_var(False).await()
+    scope: Prog[Int, String] = bracket(
+      pure(()),
+      _ -> pure("v"),
+      _ -> note(log, "release fails").await(_ -> raise_error(3)),
+      combine)
+    child = recover(scope, err -> (
+      _ <- open(in_handler).await()
+      _ <- cedes(3).await()
+      _ <- note(log, "handler raises").await()
+      raise_error(err)
+    ))
+    with_fiber(child, fiber -> (
+      _ <- pass(in_handler).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "release fails")
+
+uncancelable_plain = run_case("uncancelable returns its value and raises its error",
+  log -> (
+    value <- uncancelable(note(log, "ran").map(_ -> "v")).await()
+    recover(uncancelable(fails(4)), err ->
+      pure("${value},handled ${int_to_String(err)}"))
+  ),
+  "ok:v,handled 4", "ran")
+
+# The request waits out the block. It is delivered when the block ends,
+# so the value is dropped and the next block never starts.
+uncancelable_finishes = run_case("uncancelable runs to its end when a request arrives inside",
+  log -> (
+    started <- new_var(False).await()
+    child = uncancelable((
+      _ <- note(log, "start").await()
+      _ <- open(started).await()
+      _ <- cedes(3).await()
+      note(log, "end").map(_ -> "v")
+    )).await(value -> uncancelable(note(log, "next block").map(_ -> value)))
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "start,end")
+
+# The inner block inherits the outer protection, so the pending request
+# does not skip it.
+uncancelable_nested = run_case("a nested uncancelable runs under a pending request",
+  log -> (
+    started <- new_var(False).await()
+    child = uncancelable((
+      _ <- open(started).await()
+      _ <- cedes(3).await()
+      _ <- uncancelable(note(log, "inner")).await()
+      note(log, "outer").map(_ -> "v")
+    ))
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "inner,outer")
+
+uncancelable_fails = run_case("a failure inside uncancelable wins over a pending request",
+  log -> (
+    started <- new_var(False).await()
+    block: Prog[Int, String] = (
+      _ <- open(started).await()
+      _ <- cedes(3).await()
+      _ <- note(log, "raise").await()
+      raise_error(5)
+    )
+    with_fiber(uncancelable(block), fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "err:5", "raise")
+
 def bracket_case(
   name: String,
   acquire: Prog[Int, Unit], body: Prog[Int, String], release: Prog[Int, Unit],
@@ -846,7 +932,9 @@ all_cases = [
   handoff_request, handoff_order, canceling_release_scope, owner_edge,
   owner_edge_cancel, parent_canceled, mask_acquire,
   acquire_fails_while_canceling,
-  recover_while_canceling, map_err_while_canceling, bracket_ok,
+  recover_while_canceling, map_err_while_canceling, handler_after_scope,
+  uncancelable_plain,
+  uncancelable_finishes, uncancelable_nested, uncancelable_fails, bracket_ok,
   bracket_release_fails, bracket_body_fails, bracket_both_fail,
   bracket_acquire_fails, nested_scopes, compute_value, compute_many,
   compute_canceled, cede_order, budget_preempts, budget_same_point,

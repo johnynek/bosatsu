@@ -69,6 +69,24 @@ import sys
 import tempfile
 from unittest.mock import patch
 
+# A handle belongs to the run that opened it, and that run closes it on
+# the way out. Steps that share a handle are therefore one program: each
+# yield runs a Prog in the same run and returns what _run_prog_value would.
+def in_one_run(steps):
+    def start():
+        gen = steps()
+        def advance(send):
+            try:
+                prog = send()
+            except StopIteration:
+                return ProgExt.pure(())
+            attempt = ProgExt.recover(
+                ProgExt.flat_map(prog, lambda value: ProgExt.pure((True, value))),
+                lambda err: ProgExt.pure((False, err)))
+            return ProgExt.flat_map(attempt, lambda result: advance(lambda: gen.send(result)))
+        return advance(lambda: next(gen))
+    assert ProgExt._run_prog_value(ProgExt.effect(start)) == (True, ())
+
 # Exercise the POSIX bytes API even on filesystems that reject byte FF.
 if os.name == "posix":
     root = ProgExt._BosatsuBytes(b"./")
@@ -113,28 +131,32 @@ if os.name == "posix":
         os.symlink("data.txt", os.path.join(parent, "data-link"))
         data_link = ProgExt._BosatsuBytes(os.fsencode(os.path.join(parent, "data-link")))
         assert not run(ProgExt.open_file(data_link, (0,)))[0]
-        ok, handle = run(ProgExt.open_file_follow(data_link, (0,)))
-        assert ok
-        try:
-            assert run(ProgExt.read_utf8(handle, 16)) == (True, ProgExt._some("hello"))
-        finally:
-            assert run(ProgExt.close_handle(handle))[0]
+        def read_through_link():
+            ok, handle = yield ProgExt.open_file_follow(data_link, (0,))
+            assert ok
+            assert (yield ProgExt.read_utf8(handle, 16)) == (True, ProgExt._some("hello"))
+            assert (yield ProgExt.close_handle(handle))[0]
+        in_one_run(read_through_link)
         # CreateNew still fails on an existing link; AppendOrCreate creates
         # a dangling link's target.
         ok, err = run(ProgExt.open_file_follow(data_link, (5, (0,))))
         assert not ok and err[0] == ProgExt._IOERR_ALREADY_EXISTS
         os.symlink("made.txt", os.path.join(parent, "made-link"))
         made_link = ProgExt._BosatsuBytes(os.fsencode(os.path.join(parent, "made-link")))
-        ok, handle = run(ProgExt.open_file_follow(made_link, (4, (0,))))
-        assert ok
-        assert run(ProgExt.close_handle(handle))[0]
+        def create_through_link():
+            ok, handle = yield ProgExt.open_file_follow(made_link, (4, (0,)))
+            assert ok
+            assert (yield ProgExt.close_handle(handle))[0]
+        in_one_run(create_through_link)
         assert os.path.isfile(os.path.join(parent, "made.txt"))
 
     with tempfile.TemporaryDirectory() as d:
         root = ProgExt._BosatsuBytes(os.fsencode(d))
-        ok, file = ProgExt._run_prog_value(ProgExt.native_create_temp_file(ProgExt._some(root), "tmp", ".txt"))
-        assert ok and isinstance(file[0], ProgExt._BosatsuBytes)
-        assert ProgExt._run_prog_value(ProgExt.close_handle(file[1]))[0]
+        def create_temp_file():
+            ok, file = yield ProgExt.native_create_temp_file(ProgExt._some(root), "tmp", ".txt")
+            assert ok and isinstance(file[0], ProgExt._BosatsuBytes)
+            assert (yield ProgExt.close_handle(file[1]))[0]
+        in_one_run(create_temp_file)
 
         # Rename the opened directory and substitute a symlink at the old
         # spelling. Every relative operation must stay with the descriptor.
@@ -143,22 +165,21 @@ if os.name == "posix":
         os.mkdir(original)
         name = ProgExt._BosatsuBytes(b"child")
         base = ProgExt._BosatsuBytes(os.fsencode(original))
-        run = ProgExt._run_prog_value
-        ok, directory = run(ProgExt.native_open_dir(base))
-        assert ok
-        try:
+        def stay_with_descriptor():
+            ok, directory = yield ProgExt.native_open_dir(base)
+            assert ok
             os.rename(original, moved)
             os.symlink(d, original)
-            ok, child = run(ProgExt.native_open_at(directory, name, (5, (0,))))
+            ok, child = yield ProgExt.native_open_at(directory, name, (5, (0,)))
             assert ok
-            assert run(ProgExt.close_handle(child))[0]
+            assert (yield ProgExt.close_handle(child))[0]
             assert os.path.isfile(os.path.join(moved, "child"))
             assert not os.path.exists(os.path.join(d, "child"))
-            assert not run(ProgExt.native_open_dir(base))[0]
+            assert not (yield ProgExt.native_open_dir(base))[0]
             os.symlink("child", os.path.join(moved, "link"))
-            assert not run(ProgExt.native_open_at(directory, ProgExt._BosatsuBytes(b"link"), (0,)))[0]
-        finally:
-            assert run(ProgExt.close_handle(directory))[0]
+            assert not (yield ProgExt.native_open_at(directory, ProgExt._BosatsuBytes(b"link"), (0,)))[0]
+            assert (yield ProgExt.close_handle(directory))[0]
+        in_one_run(stay_with_descriptor)
 
 # Arbitrary Bosatsu Int inputs and a missing temp directory must stay
 # inside the IO error channel even when the host conversion would fail.
@@ -184,6 +205,428 @@ if math.isfinite(timeout_max):
     assert huge_timeout == timeout_max
 else:
     assert math.isfinite(huge_timeout)
+PY
+
+# What a run owns: ProgExt closes the handles and reaps the children that
+# a program leaves behind. Most programs here are built from the runtime's
+# own constructors. The fiber cases use the transpiled Bosatsu/Prog/Concurrent.
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 - <<'PY'
+import errno
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+import ProgExt
+import Bosatsu.Prog.Concurrent as Concurrent
+
+run = ProgExt._run_prog_value
+READ = (0,)
+APPEND_OR_CREATE = (4, (0,))
+PIPE = (1,)
+NULL = (2,)
+SIGKILLED = 128 + 9
+SLEEPER = "import time; time.sleep(60)"
+
+# Write a program as a generator: each yield runs a Prog in the same run
+# and returns what _run_prog_value would, and the generator's return value
+# is the program's result.
+def script(steps):
+    def start():
+        gen = steps()
+        def advance(send):
+            try:
+                prog = send()
+            except StopIteration as done:
+                return ProgExt.pure(done.value)
+            attempt = ProgExt.recover(
+                ProgExt.flat_map(prog, lambda value: ProgExt.pure((True, value))),
+                lambda err: ProgExt.pure((False, err)))
+            return ProgExt.flat_map(attempt, lambda result: advance(lambda: gen.send(result)))
+        return advance(lambda: next(gen))
+    return ProgExt.effect(start)
+
+def must(result):
+    ok, value = result
+    assert ok, value
+    return value
+
+def spawn(code, stdio=(NULL, NULL, NULL)):
+    args = ProgExt.py_to_bosatsu_list(["-c", code])
+    return ProgExt.spawn_process(sys.executable, args, stdio)
+
+def is_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError as exc:
+        assert exc.errno == errno.EBADF, exc
+        return False
+
+# Stands in for a handle's stream to record each close attempt, with the
+# exit status its child had at that moment.
+class Recorded:
+    def __init__(self, handle, name=None, log=None, child=None):
+        self.stream = handle.stream
+        self.name = name
+        self.log = [] if log is None else log
+        self.child = child
+        handle.stream = self
+
+    def fileno(self):
+        return self.stream.fileno()
+
+    def close(self):
+        status = None if self.child is None else self.child.process.returncode
+        self.log.append((self.name, status))
+        self.stream.close()
+
+    @property
+    def closed(self):
+        return self.stream.closed
+
+@unittest.skipUnless(os.name == "posix", "descriptor and signal checks are POSIX")
+class RunOwnershipTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = scratch.name
+        self.dir = ProgExt._BosatsuBytes(os.fsencode(self.root))
+        self.file_name = os.path.join(self.root, "data.txt")
+        with open(self.file_name, "w") as out:
+            out.write("hello")
+        self.file = ProgExt._BosatsuBytes(os.fsencode(self.file_name))
+        self.children = []
+        self.addCleanup(self.stop_children)
+
+    # A broken teardown must not leave sleepers behind the test run.
+    def stop_children(self):
+        for proc in self.children:
+            # Some tests replace these methods on the instance.
+            subprocess.Popen.kill(proc.process)
+            subprocess.Popen.wait(proc.process)
+
+    def child(self, spawn_result):
+        self.children.append(spawn_result[0])
+        return spawn_result
+
+    def assert_reaped(self, proc, exit_code):
+        self.assertEqual(proc.exit_code, exit_code)
+        self.assertIsNone(proc.owner)
+        # Popen holds a status only after it has waited for the child, and
+        # the host then has no such child left to wait for.
+        self.assertIsNotNone(proc.process.returncode)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(proc.process.pid, os.WNOHANG)
+
+    def assert_closed(self, handle, fd):
+        self.assertTrue(handle.closed)
+        self.assertIsNone(handle.owner)
+        self.assertFalse(is_open(fd))
+
+    # Opens the file and notes the handle, whoever ends up receiving it.
+    def opening(self, seen):
+        def note(handle):
+            def fn():
+                seen.append((handle, handle.stream.fileno()))
+                return ProgExt.pure(handle)
+            return ProgExt.effect(fn)
+        return ProgExt.flat_map(ProgExt.open_file(self.file, READ), note)
+
+    def test_leaked_file_is_closed(self):
+        seen = {}
+        def steps():
+            handle = must((yield ProgExt.open_file(self.file, READ)))
+            seen["handle"] = handle
+            seen["fd"] = handle.stream.fileno()
+            assert is_open(seen["fd"])
+            return 7
+        self.assertEqual(run(script(steps)), (True, 7))
+        self.assert_closed(seen["handle"], seen["fd"])
+        # The handle does not outlive its run.
+        ok, err = run(ProgExt.read_utf8(seen["handle"], 1))
+        self.assertFalse(ok)
+        self.assertEqual(err[0], ProgExt._IOERR_BAD_FILE_DESCRIPTOR)
+
+    def test_closed_handle_is_not_closed_again(self):
+        opens = {
+            "file": ProgExt.open_file(self.file, READ),
+            "dir": ProgExt.native_open_dir(self.dir),
+        }
+        for name, open_prog in opens.items():
+            with self.subTest(name):
+                def steps():
+                    handle = must((yield open_prog))
+                    fd = handle.stream.fileno()
+                    recorded = Recorded(handle)
+                    must((yield ProgExt.close_handle(handle)))
+                    assert handle.owner is None
+                    # The host hands out the lowest free descriptor, which
+                    # is the one just closed. A second close of the handle
+                    # would now close this unrelated descriptor.
+                    other = os.open(self.file_name, os.O_RDONLY)
+                    assert other == fd, (other, fd)
+                    return (recorded, other)
+                ok, (recorded, other) = run(script(steps))
+                self.assertTrue(ok)
+                try:
+                    self.assertEqual(len(recorded.log), 1)
+                    self.assertTrue(is_open(other))
+                finally:
+                    if is_open(other):
+                        os.close(other)
+
+    def test_leaked_child_is_killed_and_reaped(self):
+        announce = "import sys; sys.stdout.write('up'); sys.stdout.flush(); " + SLEEPER
+        def steps():
+            proc, _, stdout, _ = self.child(must((yield spawn(announce, (NULL, PIPE, NULL)))))
+            # The child is running its sleep when the program returns.
+            assert must((yield ProgExt.read_utf8(stdout[1], 2))) == ProgExt._some("up")
+            return proc
+        started = time.monotonic()
+        ok, proc = run(script(steps))
+        elapsed = time.monotonic() - started
+        self.assertTrue(ok)
+        self.assertLess(elapsed, 20.0)
+        self.assert_reaped(proc, SIGKILLED)
+
+    def test_collected_child_is_left_alone(self):
+        def wait(proc):
+            return ProgExt.wait_process(proc)
+
+        def wait_timeout(proc):
+            return ProgExt.flat_map(
+                ProgExt.wait_timeout_process(proc, 30_000_000_000),
+                lambda code: ProgExt.pure(code[1]))
+
+        def poll(proc):
+            def again(code):
+                if code[0]:
+                    return ProgExt.pure(code[1])
+                return ProgExt.flat_map(ProgExt.sleep_for(5_000_000), lambda _: poll(proc))
+            return ProgExt.flat_map(ProgExt.poll_process(proc), again)
+
+        for collect in (wait, wait_timeout, poll):
+            with self.subTest(collect.__name__):
+                def steps():
+                    proc = self.child(must((yield spawn("raise SystemExit(3)"))))[0]
+                    assert proc.owner is not None
+                    assert must((yield collect(proc))) == 3
+                    assert proc.owner is None
+                    # Anything teardown still asked of the child shows here.
+                    calls = []
+                    for name in ("kill", "terminate", "send_signal", "wait", "poll"):
+                        setattr(proc.process, name, lambda *args, _name=name, **kw: calls.append(_name))
+                    return (proc, calls)
+                ok, (proc, calls) = run(script(steps))
+                self.assertTrue(ok)
+                self.assertEqual(calls, [])
+                self.assertEqual(proc.exit_code, 3)
+
+    def test_every_kind_of_leaked_handle_is_closed_after_the_children(self):
+        log = []
+        seen = {}
+        lent_name = os.path.join(self.root, "lent.txt")
+        lent_path = ProgExt._BosatsuBytes(os.fsencode(lent_name))
+        def steps():
+            directory = must((yield ProgExt.native_open_dir(self.dir)))
+            temp = must((yield ProgExt.native_create_temp_file(ProgExt._some(self.dir), "own", ".tmp")))[1]
+            lent = must((yield ProgExt.open_file(lent_path, APPEND_OR_CREATE)))
+            proc, stdin, stdout, stderr = self.child(
+                must((yield spawn(SLEEPER, (PIPE, PIPE, (3, lent))))))
+            assert stderr == ProgExt._none
+            handles = (("dir", directory), ("temp", temp), ("lent", lent),
+                       ("stdin", stdin[1]), ("stdout", stdout[1]))
+            for name, handle in handles:
+                seen[name] = (handle, handle.stream.fileno())
+                Recorded(handle, name, log, proc)
+            seen["proc"] = proc
+        self.assertEqual(run(script(steps)), (True, None))
+        self.assert_reaped(seen["proc"], SIGKILLED)
+        # Newest first, and each close saw the child already collected,
+        # the lent handle included.
+        killed = seen["proc"].process.returncode
+        self.assertEqual(log, [
+            ("stdout", killed), ("stdin", killed), ("lent", killed),
+            ("temp", killed), ("dir", killed)])
+        for name in ("dir", "temp", "lent", "stdin", "stdout"):
+            with self.subTest(name):
+                self.assert_closed(*seen[name])
+
+    def test_failed_close_fails_the_run_and_releases_the_rest(self):
+        seen = {}
+        def steps():
+            first = must((yield ProgExt.open_file(self.file, READ)))
+            broken = must((yield ProgExt.open_file(self.file, READ)))
+            last = must((yield ProgExt.native_open_dir(self.dir)))
+            seen["proc"] = self.child(must((yield spawn(SLEEPER))))[0]
+            seen["first"] = (first, first.stream.fileno())
+            seen["broken"] = broken
+            seen["last"] = (last, last.stream.fileno())
+            # Close the descriptor behind the runtime's back.
+            os.close(broken.stream.fileno())
+            return 0
+        with self.assertRaises(Exception) as raised:
+            run(script(steps))
+        self.assertIn("Prog teardown failed: closing a handle", str(raised.exception))
+        self.assertIsInstance(raised.exception.__cause__, OSError)
+        self.assertEqual(raised.exception.__cause__.errno, errno.EBADF)
+        self.assertTrue(seen["broken"].closed)
+        self.assertIsNone(seen["broken"].owner)
+        self.assert_closed(*seen["first"])
+        self.assert_closed(*seen["last"])
+        self.assert_reaped(seen["proc"], SIGKILLED)
+
+    def test_failed_kill_is_reported_first_and_releases_the_rest(self):
+        seen = {}
+        def refuse():
+            raise PermissionError(errno.EPERM, "refused")
+        def steps():
+            handle = must((yield ProgExt.open_file(self.file, READ)))
+            broken = must((yield ProgExt.open_file(self.file, READ)))
+            stubborn = self.child(must((yield spawn(SLEEPER))))[0]
+            other = self.child(must((yield spawn(SLEEPER))))[0]
+            seen["handle"] = (handle, handle.stream.fileno())
+            seen["stubborn"] = stubborn
+            seen["other"] = other
+            stubborn.process.kill = refuse
+            os.close(broken.stream.fileno())
+            return 0
+        with self.assertRaises(Exception) as raised:
+            run(script(steps))
+        self.assertIn("Prog teardown failed: killing a child", str(raised.exception))
+        self.assertIsInstance(raised.exception.__cause__, PermissionError)
+        self.assert_reaped(seen["other"], SIGKILLED)
+        self.assert_closed(*seen["handle"])
+        # The run is over and owns nothing, even the child it could not kill.
+        stubborn = seen["stubborn"]
+        self.assertIsNone(stubborn.owner)
+        self.assertIsNone(stubborn.process.poll())
+
+    def test_host_fault_in_an_effect_still_tears_down(self):
+        class HostFault(Exception):
+            pass
+        seen = {}
+        def fault():
+            raise HostFault("boom")
+        def steps():
+            handle = must((yield ProgExt.open_file(self.file, READ)))
+            seen["handle"] = (handle, handle.stream.fileno())
+            seen["proc"] = self.child(must((yield spawn(SLEEPER))))[0]
+            if seen.get("break_teardown"):
+                broken = must((yield ProgExt.open_file(self.file, READ)))
+                os.close(broken.stream.fileno())
+            yield ProgExt.effect(fault)
+        # The fault that ended the run is the one reported, with or without
+        # a teardown failure after it.
+        for break_teardown in (False, True):
+            with self.subTest(break_teardown=break_teardown):
+                seen["break_teardown"] = break_teardown
+                with self.assertRaises(HostFault):
+                    run(script(steps))
+                self.assert_closed(*seen["handle"])
+                self.assert_reaped(seen["proc"], SIGKILLED)
+        self.assertIsNone(getattr(ProgExt._scheduling, "run", None))
+
+    def test_handle_of_a_race_loser_is_closed(self):
+        seen = []
+        ok, winner = run(Concurrent.race(
+            self.opening(seen), self.opening(seen), lambda left, right: left))
+        self.assertTrue(ok)
+        # Both opens succeeded, and the program received one handle.
+        self.assertEqual(len(seen), 2)
+        self.assertIn(winner, [handle for handle, _ in seen])
+        for handle, fd in seen:
+            self.assert_closed(handle, fd)
+
+    def test_handle_of_a_canceled_fiber_is_closed(self):
+        seen = []
+        holding = ProgExt.flat_map(
+            self.opening(seen),
+            lambda _: ProgExt.flat_map(ProgExt.sleep_for(60_000_000_000), lambda _: ProgExt.pure(0)))
+        started = time.monotonic()
+        result = run(Concurrent.race(holding, ProgExt.pure(1), lambda left, right: left))
+        self.assertEqual(result, (True, 1))
+        self.assertLess(time.monotonic() - started, 20.0)
+        # The fiber was canceled in its sleep and delivered its handle to
+        # nobody.
+        (handle, fd), = seen
+        self.assert_closed(handle, fd)
+
+    def test_consecutive_runs_do_not_share_resources(self):
+        seen = {}
+        def first():
+            handle = must((yield ProgExt.open_file(self.file, READ)))
+            seen["first"] = (handle, handle.stream.fileno(), Recorded(handle))
+        def second():
+            assert seen["first"][0].closed
+            handle = must((yield ProgExt.open_file(self.file, READ)))
+            seen["second"] = (handle, handle.stream.fileno())
+            assert list(handle.owner.handles) == [handle]
+        self.assertTrue(run(script(first))[0])
+        handle, fd, recorded = seen["first"]
+        self.assert_closed(handle, fd)
+        self.assertTrue(run(script(second))[0])
+        self.assert_closed(*seen["second"])
+        # The second teardown did not reach the first run's handle.
+        self.assertEqual(len(recorded.log), 1)
+
+    def test_nested_run_has_its_own_registry(self):
+        seen = {}
+        def inner():
+            handle = must((yield ProgExt.open_file(self.file, READ)))
+            seen["inner"] = (handle, handle.stream.fileno())
+        def outer():
+            before = must((yield ProgExt.open_file(self.file, READ)))
+            assert run(script(inner))[0]
+            assert seen["inner"][0].closed and not is_open(seen["inner"][1])
+            assert not before.closed and is_open(before.stream.fileno())
+            # The outer run is current again after the inner one.
+            after = must((yield ProgExt.open_file(self.file, READ)))
+            assert after.owner is before.owner
+            seen["outer"] = ((before, before.stream.fileno()), (after, after.stream.fileno()))
+        self.assertTrue(run(script(outer))[0])
+        for handle, fd in seen["outer"]:
+            self.assert_closed(handle, fd)
+
+    def test_resource_acquired_outside_a_run_is_unowned(self):
+        tag, handle = ProgExt.open_file(self.file, READ)[1]()
+        self.assertEqual(tag, 0)
+        fd = handle.stream.fileno()
+        self.assertIsNone(handle.owner)
+        tag, spawned = spawn("pass")[1]()
+        self.assertEqual(tag, 0)
+        proc = self.child(spawned)[0]
+        self.assertIsNone(proc.owner)
+        # A run that uses them does not come to own them.
+        def steps():
+            assert must((yield ProgExt.read_utf8(handle, 5))) == ProgExt._some("hello")
+            assert must((yield ProgExt.wait_process(proc))) == 0
+        self.assertTrue(run(script(steps))[0])
+        self.assertFalse(handle.closed)
+        self.assertTrue(is_open(fd))
+        self.assertEqual(run(ProgExt.close_handle(handle)), (True, ()))
+        self.assertFalse(is_open(fd))
+
+    def test_stdio_and_capture_are_not_owned(self):
+        prepared = (sys.executable, ProgExt.py_to_bosatsu_list(["-c", "print('out')"]),
+                    ProgExt._none, False, ProgExt._none)
+        limits = (ProgExt._none, ProgExt._none, 1_000_000_000, 1 << 20)
+        def steps():
+            current = ProgExt._scheduling.run
+            must((yield ProgExt.write_utf8(ProgExt.stderr_handle, "")))
+            code, out, _ = must((yield ProgExt.capture_prepared(prepared, ProgExt._none, limits)))
+            assert code == 0 and ProgExt._bytes_view_slice(out) == b"out\n"
+            assert not current.handles and not current.children
+        self.assertTrue(run(script(steps))[0])
+        for handle in (ProgExt.stdin_handle, ProgExt.stdout_handle, ProgExt.stderr_handle):
+            self.assertIsNone(handle.owner)
+            self.assertFalse(handle.closed)
+            self.assertFalse(handle.stream.closed)
+
+unittest.main(verbosity=2)
 PY
 
 PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -c "import Bosatsu.IO.ProcessWaitMain as ProcessWaitMain; import ProgExt; raise SystemExit(ProgExt.run(ProcessWaitMain.main))"

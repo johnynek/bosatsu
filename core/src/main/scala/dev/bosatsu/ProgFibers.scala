@@ -10,6 +10,7 @@ import dev.bosatsu.Value.{
 }
 import java.math.BigInteger
 import scala.collection.mutable
+import scala.util.control.NonFatal
 
 /** Runs `Bosatsu/Prog` values on cooperative fibers and implements the
   * externals of `Bosatsu/Prog/Concurrent`.
@@ -29,6 +30,8 @@ import scala.collection.mutable
   *     is woken (ProgPair).
   *   - A public wait is admitted only if it leaves the wait graph, including
   *     the mandatory owner-to-child edges, acyclic (ProgJoins).
+  *   - A run owns the handles and child processes its program acquired and
+  *     releases the ones still open before it returns ("What a run owns").
   */
 private[bosatsu] object ProgFibers {
   val TagPure = 0
@@ -222,6 +225,158 @@ private[bosatsu] object ProgFibers {
   // $COVERAGE-ON$
 
   private val LongMaxBI = BigInteger.valueOf(Long.MaxValue)
+
+  /** A run could not release everything it owned. The message names the
+    * teardown step that failed first and the cause is what the host threw.
+    * The later failures of the same teardown are its suppressed exceptions.
+    */
+  final class TeardownFailed private[ProgFibers] (step: String, cause: Throwable)
+      extends RuntimeException(s"Prog teardown failed: $step", cause)
+
+  /** A resource's entry in the registry of the run that owns it. The
+    * resource keeps this, so whichever run attempts its release reaches the
+    * registry that holds it.
+    */
+  sealed abstract class Ownership {
+
+    /** A release of the resource was attempted, or its exit status was
+      * collected: the run stops owning it. Repeating this changes nothing.
+      */
+    def end(): Unit
+  }
+
+  /** What an effect evaluated outside any run gets: no run could release
+    * the resource, and a registry that outlives every run would keep it
+    * forever. That resource is the caller's to release.
+    */
+  val unowned: Ownership = new Ownership {
+    def end(): Unit = ()
+  }
+
+  final private class OwnedHandle(
+      owned: Owned,
+      val order: Long,
+      val close: () => Unit
+  ) extends Ownership {
+    def end(): Unit = owned.disownHandle(order)
+  }
+
+  final private class OwnedChild(
+      owned: Owned,
+      val order: Long,
+      val kill: () => Unit,
+      val collect: () => Unit
+  ) extends Ownership {
+    def end(): Unit = owned.disownChild(order)
+  }
+
+  /** The handles and child processes one run owns. A host operation
+    * registers the way to release what it acquired and ends the ownership
+    * when the program closes or collects it. The registry never looks
+    * inside a resource.
+    */
+  final private class Owned {
+    // Acquisition order across both maps, which is also the key.
+    private var nextOrder: Long = 0L
+    private val handles = mutable.LongMap.empty[OwnedHandle]
+    private val children = mutable.LongMap.empty[OwnedChild]
+
+    private def order(): Long = {
+      val o = nextOrder
+      nextOrder = o + 1L
+      o
+    }
+
+    def handleCount: Int = handles.size
+    def childCount: Int = children.size
+
+    def ownHandle(close: () => Unit): Ownership = {
+      val entry = new OwnedHandle(this, order(), close)
+      handles.update(entry.order, entry)
+      entry
+    }
+
+    def disownHandle(order: Long): Unit = {
+      val _ = handles.remove(order)
+    }
+
+    def ownChild(kill: () => Unit, collect: () => Unit): Ownership = {
+      val entry = new OwnedChild(this, order(), kill, collect)
+      children.update(entry.order, entry)
+      entry
+    }
+
+    def disownChild(order: Long): Unit = {
+      val _ = children.remove(order)
+    }
+
+    /** Release everything still owned and return the failures in the order
+      * they happened. One failure does not skip the other releases.
+      */
+    def teardown(): List[TeardownFailed] = {
+      val failed = List.newBuilder[TeardownFailed]
+      def attempt(step: String, release: () => Unit): Boolean =
+        try {
+          release()
+          true
+        } catch {
+          case NonFatal(t) =>
+            failed += new TeardownFailed(step, t)
+            false
+        }
+
+      val spawned = mutable.ArrayBuffer.from(children.valuesIterator)
+      children.clear()
+      // Signal every child before waiting for any, so one slow exit does
+      // not leave the later children running. A child that could not be
+      // killed is not waited for: nothing bounds that wait.
+      val killed = spawned
+        .sortInPlaceBy(_.order)
+        .filter(c => attempt("killing an owned child", c.kill))
+      killed.foreach(c => attempt("collecting an owned child", c.collect))
+
+      // The children are gone, so nothing still uses a handle one of them
+      // borrowed.
+      val open = mutable.ArrayBuffer.from(handles.valuesIterator)
+      handles.clear()
+      open
+        .sortInPlaceBy(h => -h.order)
+        .foreach(h => attempt("closing an owned handle", h.close))
+
+      failed.result()
+    }
+  }
+
+  // The registry of the run on this thread. A run sets it for its
+  // duration and puts back what it found, so a run started from inside an
+  // effect has its own registry and the outer one is intact when it ends.
+  private val currentOwned: ThreadLocal[Option[Owned]] =
+    new ThreadLocal[Option[Owned]] {
+      override def initialValue(): Option[Owned] = None
+    }
+
+  /** The run on this thread now owns a handle. If the program has not
+    * closed it when the run ends, the run calls `close`, which throws if the
+    * host close fails. The handle keeps the result and ends it when a close
+    * is attempted, whether or not that close succeeds.
+    */
+  def ownHandle(close: () => Unit): Ownership =
+    currentOwned.get().fold(unowned)(_.ownHandle(close))
+
+  /** The run on this thread now owns a child. If the program has not
+    * collected its exit status when the run ends, the run calls `kill` and
+    * then `collect`, which returns once the child is gone. Each throws if
+    * the host operation fails. The child keeps the result and ends it when
+    * its exit status has been collected.
+    */
+  def ownChild(kill: () => Unit, collect: () => Unit): Ownership =
+    currentOwned.get().fold(unowned)(_.ownChild(kill, collect))
+
+  /** How many handles the run on this thread owns: zero outside a run. */
+  def ownedHandles: Int = currentOwned.get().fold(0)(_.handleCount)
+
+  /** How many children the run on this thread owns: zero outside a run. */
+  def ownedChildren: Int = currentOwned.get().fold(0)(_.childCount)
 
   // Bound each turn so timers and other fibers get service. Discarded
   // frames count as work too.
@@ -626,7 +781,35 @@ private[bosatsu] object ProgFibers {
 
   /** Run a Prog to its result on a fresh scheduler: Left is the program's
     * typed error.
+    *
+    * Before returning, the run kills and collects the children it still
+    * owns, in spawn order, and then closes the handles it still owns,
+    * newest first. If any of that fails the run throws [[TeardownFailed]]
+    * for the first failure even though the program has a result. A run that
+    * leaves with an exception tears down as well and keeps that exception:
+    * the teardown failures are added to it as suppressed exceptions.
     */
-  def run(prog: Value): Either[Value, Value] =
-    new Run(prog).run()
+  def run(prog: Value): Either[Value, Value] = {
+    val owned = new Owned
+    val outer = currentOwned.get()
+    currentOwned.set(Some(owned))
+    try {
+      val result =
+        try new Run(prog).run()
+        catch {
+          case leaving: Throwable =>
+            owned.teardown().foreach(leaving.addSuppressed)
+            throw leaving
+        }
+      // Every host effect runs to completion on this thread inside one
+      // scheduler step. None is in flight now that the root has its
+      // outcome, so nothing can add to the registry during the teardown.
+      owned.teardown() match {
+        case Nil            => result
+        case first :: later =>
+          later.foreach(first.addSuppressed)
+          throw first
+      }
+    } finally currentOwned.set(outer)
+  }
 }

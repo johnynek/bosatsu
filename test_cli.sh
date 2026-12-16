@@ -37,6 +37,7 @@ time ./bosatsuj tool test \
   --input test_workspace/Bosatsu/Eval.bosatsu \
   --input test_workspace/Bosatsu/Lazy.bosatsu \
   --input test_workspace/Bosatsu/IO/Path.bosatsu \
+  --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu \
   --input test_workspace/Bosatsu/IO/Handle.bosatsu \
   --input test_workspace/Bosatsu/IO/Time.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \

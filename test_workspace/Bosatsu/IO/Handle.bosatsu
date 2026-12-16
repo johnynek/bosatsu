@@ -1,6 +1,7 @@
 package Bosatsu/IO/Handle
 
-from Bosatsu/Prog import Prog, await, recover, raise_error, pure
+from Bosatsu/Prog import Prog
+from Bosatsu/Prog/Concurrent import bracket
 from Bosatsu/IO/Error import IOError, MultipleErrors
 from Bosatsu/IO/Bytes import Bytes
 
@@ -58,23 +59,22 @@ external def flush(h: Handle) -> Prog[IOError, Unit]
 # Release an owned handle. Repeated close is harmless. Without host
 # streams, use in-memory values that need no close. Never ignore a
 # close failure on a real resource.
+# A handle the program opened and never closed is closed when the run
+# ends. That only bounds the leak, and a close that fails then fails the
+# run. Use `with_handle` or a scope built on it to close at the right time.
 external def close(h: Handle) -> Prog[IOError, Unit]
 
-# Acquire ownership once per execution. A callback only borrows the handle.
+# Acquire ownership once per execution and close the handle on every
+# exit: when use returns, when it fails and when it is canceled. A
+# callback only borrows the handle. If use fails with `first` and the
+# close with `second`, the error is
+# `MultipleErrors("closing handle", first, second)`.
 # If the host lacks streams, work directly with `Bytes`. An unsupported
 # operation in the callback or cleanup may follow successful effects.
 def with_handle[a](
   acquire: Prog[IOError, Handle],
   use: Handle -> Prog[IOError, a]
 ) -> Prog[IOError, a]:
-  (
-    h <- acquire.await()
-    result <- recover(use(h), first -> (
-      _ <- recover(close(h), second ->
-        raise_error(MultipleErrors("closing handle", first, second))
-      ).await()
-      raise_error(first)
-    )).await()
-    _ <- close(h).await()
-    pure(result)
+  bracket(acquire, use, close, (first, second) ->
+    MultipleErrors("closing handle", first, second)
   )

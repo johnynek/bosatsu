@@ -379,7 +379,8 @@ struct BSTS_Prog_Runtime {
   // A protocol violation. The scheduler's state cannot be trusted, so no
   // fiber takes another step. Any other runner fault unwinds the run.
   _Bool halted;
-  void *io_state; // roots run-local standard-handle state until the loop closes
+  void *io_state; // roots the IO backend's run-local state until the loop closes
+  BSTS_Prog_Teardown teardown; // how the backend gives up what io_state owns
 #if !defined(_WIN32)
   // Filesystem work and pure computation never share workers: a CPU job
   // must not delay the file close another scope needs to finish.
@@ -461,6 +462,27 @@ uv_loop_t *bsts_Bosatsu_Prog_suspended_loop(BSTS_Prog_Suspended *suspended)
 void **bsts_Bosatsu_Prog_io_state(BSTS_Prog_Suspended *suspended)
 {
   return &suspended->runtime->io_state;
+}
+
+void bsts_Bosatsu_Prog_on_teardown(BSTS_Prog_Suspended *suspended, BSTS_Prog_Teardown teardown)
+{
+  suspended->runtime->teardown = teardown;
+}
+
+// Have the backend stop or release what the run still owns. The root is
+// past unwinding by now, so a failure is only recorded: it fails the run
+// without asking any fiber to stop.
+static void bsts_prog_teardown(BSTS_Prog_Runtime *runtime, BSTS_Prog_Teardown_Phase phase)
+{
+  if (runtime->teardown == NULL)
+  {
+    return;
+  }
+  int status = runtime->teardown(runtime->io_state, phase);
+  if (status != 0 && runtime->runtime_status == 0)
+  {
+    runtime->runtime_status = status;
+  }
 }
 
 void bsts_Bosatsu_Prog_suspended_on_cancel(BSTS_Prog_Suspended *suspended, BSTS_Prog_Cancel_Wait cancel)
@@ -1787,6 +1809,17 @@ static void bsts_prog_ready_cb(uv_idle_t *handle)
   {
     uv_idle_stop(handle);
   }
+  // Every scope has joined its children before the root has its outcome,
+  // and a halted run steps nothing, so no fiber can use a resource from
+  // here on. A child process the program left running would hold the loop
+  // open through its watcher until it exited by itself. Stop those now.
+  // A halted run can still accept a launch from a worker. That completion
+  // readies its fiber, so this callback runs again and stops that child.
+  // The handles wait until the loop has delivered its last native request.
+  if (runtime->root.published || runtime->halted)
+  {
+    bsts_prog_teardown(runtime, BSTS_PROG_TEARDOWN_STOP);
+  }
 }
 
 static BValue bsts_prog_cede_request(void)
@@ -2043,14 +2076,21 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 #if !defined(_WIN32)
     bsts_prog_write_signals(1);
 #endif
-    // The root can reach its result while referenced native handles are
-    // still active. A raw spawn's watcher keeps this run alive until the
-    // child is reaped, even if no continuation called wait.
+    // The root can reach its result while the program still holds child
+    // processes and handles. The ready callback stops and collects those
+    // children at that point, so a raw spawn does not keep this run alive:
+    // a program that needs its child to finish must wait for it. The loop
+    // then returns once every accepted native request has been delivered.
     int loop_status = uv_run(&runtime.loop, UV_RUN_DEFAULT);
     if (runtime.runtime_status == 0)
     {
       runtime.runtime_status = loop_status;
     }
+    // Nothing native is in flight now, so no worker or watcher can still
+    // be using a descriptor that the release closes. Stopping again covers
+    // a loop that ended without the root's outcome.
+    bsts_prog_teardown(&runtime, BSTS_PROG_TEARDOWN_STOP);
+    bsts_prog_teardown(&runtime, BSTS_PROG_TEARDOWN_RELEASE);
 #if !defined(_WIN32)
     bsts_prog_pool_stop(&runtime.io);
     bsts_prog_pool_stop(&runtime.compute);

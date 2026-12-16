@@ -1,6 +1,7 @@
 package Bosatsu/IO/Process
 
-from Bosatsu/Prog import Prog, pure, raise_error, recover, await, map
+from Bosatsu/Prog import Prog, pure, raise_error, recover, await, map, map_err
+from Bosatsu/Prog/Concurrent import bracket
 from Bosatsu/IO/Error import IOError, InvalidArgument, MultipleErrors
 from Bosatsu/IO/Bytes import Bytes
 from Bosatsu/IO/Handle import Handle, close
@@ -104,10 +105,6 @@ struct PreparedCommand(
   edits: List[(String, Option[String])],
 )
 
-enum WithProcessStart[a]:
-  Spawned(spawned: SpawnResult)
-  SpawnErrorValue(value: a)
-
 struct CleanupStatus(cleanup_errors: Option[IOError], status: Option[Int])
 
 # Read one environment variable by name. Hosts without an environment
@@ -123,6 +120,10 @@ external def native_capture_prepared(cmd: PreparedCommand, input: Option[Bytes],
 
 # Start a child with inherited working directory and environment.
 # The effect returns when launch succeeds or fails.
+# The caller owns the child and each `Pipe` handle in the result. Prefer
+# `with_process`, which stops, reaps and closes on every exit, including
+# cancellation. A child that has not been waited for when the run ends is
+# killed and reaped then, and pipes left open are closed.
 # If borrowing a handle is unsupported, choose `Pipe` and transfer data
 # explicitly, or `Inherit` for the parent's streams. The Scala.js evaluator
 # cannot spawn children. For portable code, accept the result as input.
@@ -190,6 +191,7 @@ invalid_command = InvalidArgument("invalid program, argument or environment")
 # Start a configured child. Choose `Pipe` instead of an unsupported
 # `UseHandle` and arrange to service the pipe. With inherited settings
 # `spawn` is sufficient. Neither launches children on Scala.js.
+# Ownership is as for `spawn`. Prefer `with_command`.
 def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult]:
   match prepare_command(cmd):
     case None: raise_error(invalid_command)
@@ -285,41 +287,56 @@ def cleanup_process(spawned: SpawnResult, grace: Duration) -> forall e. Prog[e, 
     close_optional(after_stdout, stderr)
   )
 
-# Clean up all returned pipes and the direct child on both success and
-# failure. Handles borrowed through UseHandle remain caller-owned.
+# Start a child and lend it to use. On every exit, including a failure
+# or cancellation of use, stop the direct child if it is still running,
+# reap it and close all returned pipes. A child that is still running
+# gets terminate, then grace to exit, then kill. Handles borrowed through
+# UseHandle remain caller-owned.
+#
+# The scope has no error type of its own. map_error turns
+# `LaunchFailed(err)` and `CleanupFailed(err)` into the caller's type. If
+# use fails with `first` and cleanup with `second`, the error is
+# `combine_errors(first, map_error(CleanupFailed(second)))`. Several
+# cleanup failures arrive as one MultipleErrors, in the order they
+# happened. CleanupFailed means the command was launched, so do not
+# restart it on that basis.
+#
+# map_error is a pure function, where core_alpha 9 took a handler that
+# returned a Prog. Keep it pure. The two failures are raised inside the
+# bracket's protected acquire and release, whose results are a
+# SpawnResult and Unit, so a handler's `a` has nowhere to go there.
+# Raised there, a cleanup failure is the scope's error even when use was
+# canceled. A handler with effects could only run after the bracket:
+# - Unprotected, a request that arrives before the handler raises ends
+#   the program as `Canceled` and the cleanup failure is never reported.
+# - Protected, the caller's handler cannot be canceled, and its value is
+#   still dropped whenever use failed or was canceled.
+# To run effects on a failure or turn it into a value, use `recover`
+# around the scope.
+#
 # If borrowing is unsupported, choose `Pipe` up front and service it
 # explicitly. Scala.js callers must supply input without spawning.
-# Do not restart the command after a cleanup error.
 def with_command[e, a](
   cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
-  on_error: CommandScopeError -> Prog[e, a],
+  map_error: CommandScopeError -> e,
+  combine_errors: (e, e) -> e,
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
-  (
-    start <- recover(
-      spawn_command(cmd, stdio).map(spawned -> Spawned(spawned)),
-      err -> on_error(LaunchFailed(err)).map(value -> SpawnErrorValue(value))
-    ).await()
-    match start:
-      case SpawnErrorValue(value): pure(value)
-      case Spawned(spawned):
-        (
-          value <- recover(
-            use(spawned),
-            err -> (
-              _ <- cleanup_process(spawned, grace).await()
-              raise_error(err)
-            )
-          ).await()
-          cleanup_error <- cleanup_process(spawned, grace).await()
-          match cleanup_error:
-            case Some(err): on_error(CleanupFailed(err))
-            case None: pure(value)
-        )
+  bracket(
+    spawn_command(cmd, stdio).map_err(err -> map_error(LaunchFailed(err))),
+    use,
+    spawned -> (
+      failed <- cleanup_process(spawned, grace).await()
+      match failed:
+        case Some(err): raise_error(map_error(CleanupFailed(err)))
+        case None: pure(())
+    ),
+    combine_errors
   )
 
-# Scope a child with inherited working directory and environment.
+# Scope a child with inherited working directory and environment, as
+# `with_command` does. map_error receives a launch or cleanup failure.
 # Use `Pipe` for explicit transfers when `UseHandle` is unsupported.
 # Scala.js cannot launch a child. Supply the data directly there.
 def with_process[e, a](
@@ -327,10 +344,11 @@ def with_process[e, a](
   args: List[String],
   stdio: StdioConfig,
   grace: Duration,
-  on_error: IOError -> Prog[e, a],
+  map_error: IOError -> e,
+  combine_errors: (e, e) -> e,
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
-  def handle_error(err):
-    match err:
-      case LaunchFailed(e) | CleanupFailed(e): on_error(e)
+  def scope_error(err: CommandScopeError) -> e:
+    LaunchFailed(io) | CleanupFailed(io) = err
+    map_error(io)
 
-  with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, handle_error, use)
+  with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, scope_error, combine_errors, use)

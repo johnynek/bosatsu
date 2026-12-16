@@ -1,11 +1,15 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.Value.{FnValue, SumValue, UnitValue, VInt}
+import dev.bosatsu.Value.{FnValue, ProductValue, SumValue, UnitValue, VInt}
+import java.math.BigInteger
 
 /** Paths of the scheduler that the library in Bosatsu/Prog/Concurrent
   * cannot reach: its own acquisitions never fail after a start. These
   * programs are built by hand from the private operations.
+  *
+  * The registry tests own stand-ins instead of host resources, so they fix
+  * the order and the failure rules of a teardown on every platform.
   */
 class ProgFibersTest extends munit.FunSuite {
   private def fn1(f: Value => Value): Value =
@@ -119,5 +123,264 @@ class ProgFibersTest extends munit.FunSuite {
       case Right(VInt(variant)) => assertEquals(variant.intValue, 0)
       case other                => fail(s"unexpected result: $other")
     }
+  }
+
+  private def effect(body: => Value): Value =
+    PredefImpl.prog_effect(UnitValue, _ => body)
+
+  // Run the steps in order for their effects.
+  private def steps(first: Value, rest: Value*): Value =
+    rest.foldLeft(first)((acc, next) =>
+      PredefImpl.prog_flat_map(acc, fn1(_ => next))
+    )
+
+  /** Records the releases a teardown performs, and fails the named ones. */
+  final private class Releases(failing: Set[String]) {
+    private var log: List[String] = Nil
+    def seen: List[String] = log.reverse
+
+    private def release(step: String): Unit = {
+      log = step :: log
+      if (failing(step)) throw new IllegalStateException(step)
+    }
+
+    def handle(name: String): ProgFibers.Ownership =
+      ProgFibers.ownHandle(() => release(s"close $name"))
+
+    def child(name: String): ProgFibers.Ownership =
+      ProgFibers.ownChild(
+        () => release(s"kill $name"),
+        () => release(s"collect $name")
+      )
+  }
+
+  test("a run stops its children in spawn order, then closes its handles newest first") {
+    val releases = new Releases(Set.empty)
+    val prog = effect {
+      val _ = releases.handle("h1")
+      val _ = releases.child("c1")
+      val _ = releases.handle("h2")
+      val _ = releases.child("c2")
+      assertEquals(ProgFibers.ownedHandles, 2)
+      assertEquals(ProgFibers.ownedChildren, 2)
+      // Nothing is released while the program still runs.
+      assertEquals(releases.seen, Nil)
+      PredefImpl.prog_pure(VInt(1))
+    }
+
+    assertEquals(ProgFibers.run(prog), Right(VInt(1)))
+    assertEquals(
+      releases.seen,
+      List("kill c1", "kill c2", "collect c1", "collect c2", "close h2", "close h1")
+    )
+  }
+
+  test("a run does not release what the program closed or collected") {
+    val releases = new Releases(Set.empty)
+    val prog = effect {
+      val h = releases.handle("h")
+      val c = releases.child("c")
+      val kept = releases.handle("kept")
+      h.end()
+      assertEquals(ProgFibers.ownedHandles, 1)
+      assertEquals(ProgFibers.ownedChildren, 1)
+      c.end()
+      assertEquals(ProgFibers.ownedChildren, 0)
+      // Ending twice, or something never owned, changes nothing.
+      h.end()
+      c.end()
+      ProgFibers.unowned.end()
+      assertEquals(ProgFibers.ownedHandles, 1)
+      // A run started inside an effect ends this run's ownership too: the
+      // entry belongs to the run that registered it.
+      assertEquals(
+        ProgFibers.run(effect { kept.end(); unit }),
+        Right(UnitValue)
+      )
+      assertEquals(ProgFibers.ownedHandles, 0)
+      unit
+    }
+
+    assertEquals(ProgFibers.run(prog), Right(UnitValue))
+    assertEquals(releases.seen, Nil)
+  }
+
+  test("a run releases what it owns when the program fails") {
+    val releases = new Releases(Set.empty)
+    val prog = effect {
+      val _ = releases.handle("h")
+      PredefImpl.prog_raise_error(VInt(7))
+    }
+
+    assertEquals(ProgFibers.run(prog), Left(VInt(7)))
+    assertEquals(releases.seen, List("close h"))
+  }
+
+  test("a teardown failure fails a run that succeeded and skips no other release") {
+    val releases = new Releases(Set("kill c1", "collect c2", "close h2"))
+    val prog = effect {
+      val _ = releases.handle("h1")
+      val _ = releases.child("c1")
+      val _ = releases.child("c2")
+      val _ = releases.child("c3")
+      val _ = releases.handle("h2")
+      val _ = releases.handle("h3")
+      PredefImpl.prog_pure(VInt(1))
+    }
+
+    val failed = intercept[ProgFibers.TeardownFailed](ProgFibers.run(prog))
+    // A child that could not be killed is not waited for. Everything else
+    // is attempted once.
+    assertEquals(
+      releases.seen,
+      List(
+        "kill c1",
+        "kill c2",
+        "kill c3",
+        "collect c2",
+        "collect c3",
+        "close h3",
+        "close h2",
+        "close h1"
+      )
+    )
+    // The first failure is reported and it carries the later ones.
+    assertEquals(failed.getMessage, "Prog teardown failed: killing an owned child")
+    assertEquals(Option(failed.getCause).map(_.getMessage), Some("kill c1"))
+    assertEquals(
+      failed.getSuppressed.toList.map(t =>
+        (t.getMessage, Option(t.getCause).map(_.getMessage))
+      ),
+      List(
+        ("Prog teardown failed: collecting an owned child", Some("collect c2")),
+        ("Prog teardown failed: closing an owned handle", Some("close h2"))
+      )
+    )
+  }
+
+  test("a run that leaves with an exception tears down and keeps that exception") {
+    val releases = new Releases(Set("close h1"))
+    val prog = steps(
+      effect {
+        val _ = releases.handle("h1")
+        val _ = releases.child("c1")
+        val _ = releases.handle("h2")
+        unit
+      },
+      effect(throw new IllegalArgumentException("boom"))
+    )
+
+    val thrown = intercept[IllegalArgumentException](ProgFibers.run(prog))
+    assertEquals(thrown.getMessage, "boom")
+    assertEquals(
+      releases.seen,
+      List("kill c1", "collect c1", "close h2", "close h1")
+    )
+    assertEquals(
+      thrown.getSuppressed.toList.map(_.getMessage),
+      List("Prog teardown failed: closing an owned handle")
+    )
+    // The run is over on this thread, whichever way it left.
+    assertEquals(ProgFibers.ownedHandles, 0)
+  }
+
+  test("each run has its own registry, including a run started inside an effect") {
+    val releases = new Releases(Set.empty)
+    val inner = effect {
+      val _ = releases.handle("inner")
+      assertEquals(ProgFibers.ownedHandles, 1)
+      unit
+    }
+    val outer = steps(
+      effect {
+        val _ = releases.handle("outer")
+        unit
+      },
+      effect {
+        assertEquals(ProgFibers.run(inner), Right(UnitValue))
+        // The inner run released its own handle and left this run's alone.
+        assertEquals(releases.seen, List("close inner"))
+        assertEquals(ProgFibers.ownedHandles, 1)
+        unit
+      }
+    )
+
+    assertEquals(ProgFibers.run(outer), Right(UnitValue))
+    assertEquals(releases.seen, List("close inner", "close outer"))
+
+    // A later run starts with nothing and releases nothing of the earlier ones.
+    val later = effect {
+      assertEquals(ProgFibers.ownedHandles, 0)
+      assertEquals(ProgFibers.ownedChildren, 0)
+      unit
+    }
+    assertEquals(ProgFibers.run(later), Right(UnitValue))
+    assertEquals(releases.seen, List("close inner", "close outer"))
+  }
+
+  test("an inner run that throws leaves the outer registry in place") {
+    val releases = new Releases(Set.empty)
+    val outer = steps(
+      effect {
+        val _ = releases.handle("outer")
+        unit
+      },
+      effect {
+        val _ = intercept[IllegalArgumentException](
+          ProgFibers.run(effect(throw new IllegalArgumentException("inner")))
+        )
+        assertEquals(ProgFibers.ownedHandles, 1)
+        assertEquals(releases.seen, Nil)
+        unit
+      }
+    )
+
+    assertEquals(ProgFibers.run(outer), Right(UnitValue))
+    assertEquals(releases.seen, List("close outer"))
+  }
+
+  test("outside a run nothing is owned and nothing is released") {
+    val releases = new Releases(Set.empty)
+    val h = releases.handle("h")
+    val c = releases.child("c")
+    assertEquals(ProgFibers.ownedHandles, 0)
+    assertEquals(ProgFibers.ownedChildren, 0)
+    h.end()
+    c.end()
+    assertEquals(ProgFibers.run(unit), Right(UnitValue))
+    assertEquals(releases.seen, Nil)
+  }
+
+  test("a fiber that is canceled leaves what it acquired to the run") {
+    val releases = new Releases(Set.empty)
+    // The child acquires and then parks. Its scope cancels it there, so no
+    // code of the program ever receives the handle.
+    val child = PredefImpl.prog_flat_map(
+      effect {
+        val _ = releases.handle("h")
+        unit
+      },
+      fn1(_ => ProgFibers.sleep(BigInteger.valueOf(Long.MaxValue), _ => Right(())))
+    )
+    // enum WaitMode: Observe, CancelAndWait
+    val cancelAndWait: Value = SumValue(1, UnitValue)
+    val scope = ProgFibers.scoped(
+      ProgFibers.start(child),
+      fn1(_ => ProgFibers.cede),
+      fn1(owned => ProgFibers.waitFiber(owned, cancelAndWait)),
+      fn2((_, settled) => SumValue(2, ProductValue.single(settled)))
+    )
+    val prog = PredefImpl.prog_flat_map(
+      scope,
+      fn1 { out =>
+        assertEquals(out.asSum.variant, canceledVariant)
+        assertEquals(ProgFibers.ownedHandles, 1)
+        assertEquals(releases.seen, Nil)
+        unit
+      }
+    )
+
+    assertEquals(ProgFibers.run(prog), Right(UnitValue))
+    assertEquals(releases.seen, List("close h"))
   }
 }

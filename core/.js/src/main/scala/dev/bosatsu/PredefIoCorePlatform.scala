@@ -53,6 +53,8 @@ private[bosatsu] object PredefIoCorePlatform {
       append: Boolean
   ) extends NodeHandle {
     var closed: Boolean = false
+    // Its entry in the registry of the run that opened it.
+    var owner: ProgFibers.Ownership = ProgFibers.unowned
     // Use positioned IO after an explicit seek. Ordinary sequential IO
     // keeps the host cursor, including on non-seekable files.
     var position: js.UndefOr[Double] = js.undefined
@@ -920,19 +922,35 @@ private[bosatsu] object PredefIoCorePlatform {
         case HandleStdin | HandleStdout | HandleStderr =>
           Right(())
         case fileHandle: NodeFileHandle =>
-          if (fileHandle.closed) Right(())
-          else {
-            try {
-              fileHandle.closed = true
-              val _ = nodeFs.closeSync(fileHandle.fd)
-              Right(())
-            } catch {
-              case t: Throwable =>
-                Left(ioerror_from_throwable("closing handle", t))
-            }
+          fileHandle.owner.end()
+          try {
+            closeFile(fileHandle)
+            Right(())
+          } catch {
+            case t: Throwable =>
+              Left(ioerror_from_throwable("closing handle", t))
           }
       }
     } yield ()
+
+  private def closeFile(fileHandle: NodeFileHandle): Unit =
+    if (!fileHandle.closed) {
+      fileHandle.closed = true
+      val _ = nodeFs.closeSync(fileHandle.fd)
+    }
+
+  // Every descriptor a program opens comes from here, and the run that
+  // opened it owns its handle until a close.
+  private def fileHandle(
+      fd: Int,
+      readable: Boolean,
+      writable: Boolean,
+      append: Boolean
+  ): Value = {
+    val handle = NodeFileHandle(fd, readable, writable, append)
+    handle.owner = ProgFibers.ownHandle(() => closeFile(handle))
+    ExternalValue(handle)
+  }
 
   private def creationBits(value: Value, isDir: Boolean): Either[Value, Int] =
     value.asSum.variant match {
@@ -992,9 +1010,7 @@ private[bosatsu] object PredefIoCorePlatform {
             val noFollow = if (follow) 0 else c.O_NOFOLLOW.get
             val fd = nodeFs.openSync(p.raw, flags | noFollow, bits)
             Right(
-              ExternalValue(
-                NodeFileHandle(fd, tag == 0 || tag == 2, tag != 0, append = tag == 3 || tag == 4)
-              )
+              fileHandle(fd, tag == 0 || tag == 2, tag != 0, append = tag == 3 || tag == 4)
             )
           } catch {
             case t: Throwable =>
@@ -1031,7 +1047,7 @@ private[bosatsu] object PredefIoCorePlatform {
           nodeFs.openSync(candidatePath.raw, "wx+", 384)
         val pathOut = PredefImpl.pathValue(candidatePath.bytes)
         val handleOut =
-          ExternalValue(NodeFileHandle(fd, readable = true, writable = true, append = false))
+          fileHandle(fd, readable = true, writable = true, append = false)
         return Right(Value.Tuple(pathOut, handleOut))
       } catch {
         case t: Throwable =>
@@ -1494,7 +1510,7 @@ private[bosatsu] object PredefIoCorePlatform {
             p.entry,
             c.O_DIRECTORY.get | c.O_NOFOLLOW.get
           )
-        Right(ExternalValue(NodeFileHandle(fd, false, false, append = false)))
+        Right(fileHandle(fd, false, false, append = false))
       }
     }
   }

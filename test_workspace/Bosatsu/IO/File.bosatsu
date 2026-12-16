@@ -7,8 +7,9 @@ from Bosatsu/IO/Path import (
 from Bosatsu/IO/Bytes import concat_all_Bytes, ends_with_Bytes, utf8_bytes_from_String, from_List_Int
 from Bosatsu/IO/Time import Instant
 from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
-from Bosatsu/IO/Handle import Handle, with_handle, flush, read_utf8, write_utf8, write_bytes
-from Bosatsu/Prog import ProgTest, Prog, recover, raise_error, pure, recursive, await
+from Bosatsu/IO/Handle import Handle, with_handle, close, flush, read_utf8, write_utf8, write_bytes
+from Bosatsu/Prog import ProgTest, Prog, Var, recover, raise_error, pure, recursive, await, map, map_err, new_var, get, set, modify
+from Bosatsu/Prog/Concurrent import bracket, uncancelable, with_fiber, cancel, cede, Canceled
 
 export (
   PosixMode, posix_mode, posix_mode_to_Int,
@@ -157,6 +158,8 @@ def file_target(path: Path) -> Bool:
 # is unsupported, use `DefaultPermissions` only when host defaults are
 # acceptable. If no-follow opens are unavailable, or the file is a link,
 # use `open_file_follow` on a trusted path. Never check, then open.
+# The caller owns the handle and must `close` it. Prefer `with_file`,
+# which closes on every exit, including cancellation.
 def open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]:
   native_open_file(path, mode) if file_target(path) else raise_error(invalid_name)
 
@@ -185,7 +188,8 @@ def create_file(path: Path, permissions: CreationMode) -> Prog[IOError, Handle]:
 def create_file_at(dir: Handle, name: Path, permissions: CreationMode) -> Prog[IOError, Handle]:
   open_at(dir, name, CreateNew(permissions))
 
-# Open, lend and close a file. For unsupported creation permissions,
+# Open, lend and close a file. The close runs when use returns, fails
+# or is canceled. For unsupported creation permissions,
 # choose `DefaultPermissions` only if appropriate. There is no portable
 # substitute for no-follow open. Never replay a callback on failure.
 def with_file[a](path: Path, mode: OpenMode, use: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
@@ -316,27 +320,37 @@ def in_parent[a](path: Path, use: (Handle, Path) -> Prog[IOError, a]) -> Prog[IO
       with_dir(base, dir -> use(dir, name))
     case _: raise_error(invalid_name)
 
-# Only errors from the action trigger cleanup. Keep both failures in order.
-def on_failure[a](action: Prog[IOError, a], cleanup: Prog[IOError, Unit]) -> Prog[IOError, a]:
-  recover(action, first -> (
-    _ <- recover(cleanup, second ->
-      raise_error(MultipleErrors("temporary file cleanup", first, second))
-    ).await()
-    raise_error(first)
-  ))
+def cleanup_errors(first: IOError, second: IOError) -> IOError:
+  MultipleErrors("temporary file cleanup", first, second)
 
-# Close and unlink a private temporary file after use. Control its name
-# until cleanup. Pass an empty suffix if suffixes are unsupported.
+# Run both releases in order, the second even if the first fails. Keep
+# both failures in order.
+def release_both(first: Prog[IOError, Unit], second: Prog[IOError, Unit]) -> Prog[IOError, Unit]:
+  (
+    failed <- recover(first.map(_ -> None), err -> pure(Some(err))).await()
+    match failed:
+      case None: second
+      case Some(err):
+        (
+          _ <- recover(second, other -> raise_error(cleanup_errors(err, other))).await()
+          raise_error(err)
+        )
+  )
+
+# Close and unlink a private temporary file after use, also when use fails
+# or is canceled. Control its name until cleanup. Pass an empty suffix if
+# suffixes are unsupported.
 # If private creation or typed removal is unavailable, keep intermediate
 # data in `Bytes`. No portable disk alternative guarantees private access.
 def with_temp_file[a](dir: Option[Path], prefix: String, suffix: String, use: TempFile -> Prog[IOError, a]) -> Prog[IOError, a]:
-  (
-    file <- create_temp_file(dir, prefix, suffix).await()
-    TempFile(path, h) = file
-    cleanup = remove_file(path)
-    result <- on_failure(with_handle(pure(h), _ -> use(file)), cleanup).await()
-    _ <- cleanup.await()
-    pure(result)
+  bracket(
+    create_temp_file(dir, prefix, suffix),
+    use,
+    file -> (
+      TempFile(path, h) = file
+      release_both(close(h), remove_file(path))
+    ),
+    cleanup_errors
   )
 
 # Retry only an exclusive create that lost a name collision. Never retry
@@ -359,23 +373,55 @@ def stage(target: Path, create: Path -> Prog[IOError, Handle]) -> Prog[IOError, 
       )
   )(128)
 
+# How far a staged file has come. The release reads it to decide what is
+# still owed. While Writing the handle is open and the staging entry
+# exists. Once Sealed the one close has been attempted and the entry still
+# exists. After Published the rename has succeeded and nothing is owed.
+enum Staging:
+  Writing
+  Sealed
+  Published
+
+# Write, close, then commit. Whatever happens the handle is closed once,
+# and the staging entry is discarded unless the commit succeeded.
+#
+# Cancellation is acted on between the steps, never inside the close or
+# the commit. A request that arrives before the commit starts prevents it.
+# One that arrives while the commit is in flight lets it settle, and the
+# release then sees whether the entry was published.
 def publish[a](
   acquire: Prog[IOError, TempFile],
   write: Handle -> Prog[IOError, a],
   commit: Path -> Prog[IOError, Unit],
   discard: Path -> Prog[IOError, Unit]
 ) -> Prog[IOError, a]:
-  (
-    TempFile(tmp, h) <- acquire.await()
-    on_failure((
-      result <- with_handle(pure(h), out -> (
-        value <- write(out).await()
-        _ <- flush(out).await()
-        pure(value)
+  bracket(
+    (
+      file <- acquire.await()
+      state <- new_var(Writing).await()
+      pure((file, state))
+    ),
+    ((TempFile(tmp, out), state)) -> (
+      value <- write(out).await()
+      _ <- flush(out).await()
+      _ <- uncancelable((
+        _ <- set(state, Sealed).await()
+        close(out)
       )).await()
-      _ <- commit(tmp).await()
-      pure(result)
-    ), discard(tmp))
+      _ <- uncancelable((
+        _ <- commit(tmp).await()
+        set(state, Published)
+      )).await()
+      pure(value)
+    ),
+    ((TempFile(tmp, out), state)) -> (
+      reached <- get(state).await()
+      match reached:
+        case Writing: release_both(close(out), discard(tmp))
+        case Sealed: discard(tmp)
+        case Published: pure(())
+    ),
+    cleanup_errors
   )
 
 # Publish after writing, flushing and closing in the open directory.
@@ -397,6 +443,10 @@ def replace_file_at[a](dir: Handle, name: Path, permissions: CreationMode, write
 # name, visible during writing. Never retry a writer automatically.
 # Use `replace_file_at` to pin the directory across operations.
 # Atomic replacement alone does not ensure crash durability.
+# If the writer fails or is canceled, the staging entry is removed and the
+# destination keeps its old contents. A cancellation that arrives while
+# the rename is in flight lets it finish, so the program can end as
+# canceled with the new contents in place.
 def replace_file[a](path: Path, permissions: CreationMode, write: Handle -> Prog[IOError, a]) -> Prog[IOError, a]:
   parent = path_parent(path)
   def sibling(tmp: Path) -> Path:
@@ -799,6 +849,239 @@ def symlink_test(path: Path, link: Path, moved: Path, name: Path, bad: Path) -> 
       )
     case _: pure(Assertion(path_sep matches "\\", "POSIX accepts the raw symlink target as a Path"))
 
+# Wait until another fiber opens the gate.
+def pass_gate(gate: Var[Bool]) -> Prog[IOError, Unit]:
+  recursive(loop -> _ -> (
+    is_open <- get(gate).await()
+    if is_open: pure(())
+    else: cede.await(_ -> loop(()))
+  ))(())
+
+# Open the gate, then run until canceled. A request is delivered at a cede.
+def hold[a](gate: Var[Bool]) -> Prog[IOError, a]:
+  (
+    _ <- set(gate, True).await()
+    recursive(loop -> u -> cede.await(_ -> loop(u)))(())
+  )
+
+# Run scope as a child, cancel it once it has opened the gate and say
+# whether it ended as canceled. The cancel returns after the child's
+# releases have run.
+def cancel_inside[a](gate: Var[Bool], scope: Prog[IOError, a]) -> Prog[IOError, Bool]:
+  with_fiber(scope, fiber -> (
+    _ <- pass_gate(gate).await()
+    out <- cancel(fiber).map_err(_ -> InvalidArgument("cancel was rejected")).await()
+    pure(out matches Canceled)
+  ), cleanup_errors)
+
+# A read tells whether a readable handle was closed.
+def is_closed(slot: Var[Option[Handle]]) -> Prog[IOError, Bool]:
+  (
+    saved <- get(slot).await()
+    match saved:
+      case Some(h): expect_error(read_utf8(h, 1), e -> e matches BadFileDescriptor(_))
+      case None: pure(False)
+  )
+
+# A staging handle is write-only, so a read fails whether or not it was
+# closed. A write tells the two apart.
+def is_closed_writer(slot: Var[Option[Handle]]) -> Prog[IOError, Bool]:
+  (
+    saved <- get(slot).await()
+    match saved:
+      case Some(h): expect_error(write_utf8(h, "late"), e -> e matches BadFileDescriptor(_))
+      case None: pure(False)
+  )
+
+def entry_count(root: Path) -> Prog[IOError, Int]:
+  list_dir(root).map(names -> names.foldl_List(0, (n, _) -> n.add(1)))
+
+def canceled_scopes_test(root: Path, path: Path) -> Prog[IOError, Test]:
+  (
+    entries <- entry_count(root).await()
+    file_gate <- new_var(False).await()
+    file_slot <- new_var(None).await()
+    file_canceled <- cancel_inside(file_gate, with_file(path, Read, h -> (
+      _ <- set(file_slot, Some(h)).await()
+      hold(file_gate)
+    ))).await()
+    file_closed <- is_closed(file_slot).await()
+    temp_gate <- new_var(False).await()
+    temp_slot <- new_var(None).await()
+    temp_name <- new_var(None).await()
+    temp_canceled <- cancel_inside(temp_gate, with_temp_file(Some(root), "cancel", "", file -> (
+      TempFile(tmp, h) = file
+      _ <- set(temp_slot, Some(h)).await()
+      _ <- set(temp_name, Some(tmp)).await()
+      hold(temp_gate)
+    ))).await()
+    temp_closed <- is_closed(temp_slot).await()
+    temp_path <- get(temp_name).await()
+    temp_removed <- (match temp_path:
+      case Some(tmp): stat(tmp).map(info -> info matches None)
+      case None: pure(False)
+    ).await()
+    before <- read_text(path).await()
+    write_gate <- new_var(False).await()
+    write_slot <- new_var(None).await()
+    write_canceled <- cancel_inside(write_gate, replace_file(path, Private, h -> (
+      _ <- write_utf8(h, "never published").await()
+      _ <- set(write_slot, Some(h)).await()
+      hold(write_gate)
+    ))).await()
+    write_closed <- is_closed_writer(write_slot).await()
+    after <- read_text(path).await()
+    left <- entry_count(root).await()
+    unchanged = match (before, after):
+      case (Some(old), Some(now)): cmp_String(old, now) matches EQ
+      case _: False
+    pure(TestSuite("canceled scopes", [
+      Assertion(and(file_canceled, file_closed), "a canceled with_file closes its handle"),
+      Assertion(and(temp_canceled, and(temp_closed, temp_removed)), "a canceled with_temp_file closes and removes its file"),
+      Assertion(and(write_canceled, write_closed), "a canceled replace_file closes its staging handle"),
+      Assertion(unchanged, "a canceled replace_file leaves the destination as it was"),
+      Assertion(eq_Int(entries, left), "canceled scopes leave no temporary or staging entry"),
+    ]))
+  )
+
+def join_log(log: Var[List[String]]) -> Prog[IOError, String]:
+  get(log).map(events -> match events.reverse():
+    case []: ""
+    case [head, *tail]: tail.foldl_List(head, (acc, event) -> "${acc},${event}")
+  )
+
+# Run publish on a real staging file with a commit and a discard that
+# record their call and then do as the test says. The staging entry is
+# removed by whichever of them succeeds.
+def staged[a](
+  root: Path, name: Path, log: Var[List[String]],
+  write: Handle -> Prog[IOError, a],
+  commit: Prog[IOError, Unit],
+  discard: Prog[IOError, Unit]
+) -> Prog[IOError, a]:
+  publish(
+    stage(name, tmp -> create_file(path_join(root, tmp), Private)),
+    write,
+    tmp -> (
+      _ <- modify(log, events -> ["commit", *events]).await()
+      _ <- commit.await()
+      remove_file(path_join(root, tmp))
+    ),
+    tmp -> (
+      _ <- modify(log, events -> ["discard", *events]).await()
+      _ <- remove_file(path_join(root, tmp)).await()
+      discard
+    )
+  )
+
+# release_both runs its second release whatever the first did, and keeps
+# the failures in order.
+def release_order_test() -> Prog[IOError, Test]:
+  first_error = InvalidArgument("first")
+  second_error = InvalidArgument("second")
+  def run(first: Prog[IOError, Unit], second: Prog[IOError, Unit]) -> Prog[IOError, (String, String)]:
+    (
+      log <- new_var([]).await()
+      result <- recover(
+        release_both(
+          modify(log, events -> ["first", *events]).await(_ -> first),
+          modify(log, events -> ["second", *events]).await(_ -> second)
+        ).map(_ -> "released"),
+        err -> pure(error_to_String(err))
+      ).await()
+      events <- join_log(log).await()
+      pure((result, events))
+    )
+
+  def same(got: (String, String), expect: String) -> Bool:
+    (result, events) = got
+    and(cmp_String(result, expect) matches EQ, events matches "first,second")
+
+  (
+    neither <- run(pure(()), pure(())).await()
+    only_first <- run(raise_error(first_error), pure(())).await()
+    only_second <- run(pure(()), raise_error(second_error)).await()
+    both <- run(raise_error(first_error), raise_error(second_error)).await()
+    pure(TestSuite("release order", [
+      Assertion(same(neither, "released"), "both releases run"),
+      Assertion(same(only_first, error_to_String(first_error)), "a failed first release does not skip the second"),
+      Assertion(same(only_second, error_to_String(second_error)), "a failed second release is raised"),
+      Assertion(same(both, error_to_String(cleanup_errors(first_error, second_error))), "two failed releases both survive, in order"),
+    ]))
+  )
+
+# One run of staged: the error or cancellation it ended with, the calls
+# it made and whether the staging handle was closed afterwards.
+def staged_case(
+  run: (Var[List[String]], Var[Option[Handle]]) -> Prog[IOError, String]
+) -> Prog[IOError, (String, String, Bool)]:
+  (
+    log <- new_var([]).await()
+    slot <- new_var(None).await()
+    result <- recover(run(log, slot), err -> pure(error_to_String(err))).await()
+    events <- join_log(log).await()
+    closed <- is_closed_writer(slot).await()
+    pure((result, events, closed))
+  )
+
+# The staging handle was closed, and the run ended and called as expected.
+def ended(result: (String, String, Bool), expect: String, calls: String) -> Bool:
+  (got, events, closed) = result
+  and(closed, and(cmp_String(got, expect) matches EQ, cmp_String(events, calls) matches EQ))
+
+def staged_test(root: Path, name: Path) -> Prog[IOError, Test]:
+  write_error = InvalidArgument("write")
+  commit_error = InvalidArgument("commit")
+  discard_error = InvalidArgument("discard")
+  def keep(slot: Var[Option[Handle]], after: Prog[IOError, String]) -> Handle -> Prog[IOError, String]:
+    h -> set(slot, Some(h)).await(_ -> after)
+
+  def text(err: IOError) -> String: error_to_String(err)
+  (
+    entries <- entry_count(root).await()
+    ok <- staged_case((log, slot) ->
+      staged(root, name, log, keep(slot, pure("written")), pure(()), pure(()))
+    ).await()
+    write_fails <- staged_case((log, slot) ->
+      staged(root, name, log, keep(slot, raise_error(write_error)), pure(()), raise_error(discard_error))
+    ).await()
+    commit_fails <- staged_case((log, slot) ->
+      staged(root, name, log, keep(slot, pure("written")), raise_error(commit_error), pure(()))
+    ).await()
+    both_fail <- staged_case((log, slot) ->
+      staged(root, name, log, keep(slot, pure("written")), raise_error(commit_error), raise_error(discard_error))
+    ).await()
+    during_write <- staged_case((log, slot) -> (
+      gate <- new_var(False).await()
+      canceled <- cancel_inside(gate, staged(root, name, log, keep(slot, hold(gate)), pure(()), pure(()))).await()
+      pure("canceled" if canceled else "not canceled")
+    )).await()
+    # The request arrives while the commit is in flight. The commit
+    # settles and counts as published, so nothing is discarded.
+    during_commit <- staged_case((log, slot) -> (
+      gate <- new_var(False).await()
+      canceled <- cancel_inside(gate, staged(root, name, log, keep(slot, pure("written")), (
+        _ <- set(gate, True).await()
+        _ <- cede.await()
+        cede
+      ), pure(()))).await()
+      pure("canceled" if canceled else "not canceled")
+    )).await()
+    left <- entry_count(root).await()
+    pure(TestSuite("staged publication", [
+      Assertion(ended(ok, "written", "commit"), "publish closes, then commits"),
+      Assertion(ended(write_fails, text(cleanup_errors(write_error, discard_error)), "discard"),
+        "a failed write discards without committing and keeps both errors in order"),
+      Assertion(ended(commit_fails, text(commit_error), "commit,discard"),
+        "a failed commit discards the staging entry"),
+      Assertion(ended(both_fail, text(cleanup_errors(commit_error, discard_error)), "commit,discard"),
+        "a failed commit and a failed discard both survive, in order"),
+      Assertion(ended(during_write, "canceled", "discard"), "canceling the writer discards and closes"),
+      Assertion(ended(during_commit, "canceled", "commit"), "a commit in flight settles and is not discarded"),
+      Assertion(eq_Int(entries, left), "no staging entry is left behind"),
+    ]))
+  )
+
 def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) -> Prog[IOError, Test]:
   path = path_join(root, name)
   dst = path_join(root, moved)
@@ -876,6 +1159,9 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       case _: raise_error(err)
     ).await()
     tree <- tree_test(root, sub, name, bad).await()
+    scopes <- canceled_scopes_test(root, path).await()
+    publication <- staged_test(root, name).await()
+    releases <- release_order_test().await()
     links <- link_test.await()
     _ <- remove_file(path).await()
     _ <- remove_dir(root).await()
@@ -899,6 +1185,9 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       replacement,
       relative,
       tree,
+      scopes,
+      publication,
+      releases,
       links,
     ]))
   )
