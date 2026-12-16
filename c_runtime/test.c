@@ -27,6 +27,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <dirent.h>
 #include <unistd.h>
 #endif
 #include "gc.h"
@@ -4129,7 +4130,7 @@ void test_io_core_libuv_effects() {
   assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_spawn_drop_process_test_fn)),
       "0",
-      "IO/Core spawn should keep active process state rooted when the Process value is dropped");
+      "IO/Core spawn should keep process state rooted until run exit stops a child whose Process value is dropped");
   assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_spawn_wait_after_gc_test_fn)),
       "5",
@@ -4841,9 +4842,13 @@ static void test_symlink_worker_dispatch(void) {
   // "." is an existing directory. An inline syscall would report EEXIST
   // or EINVAL without changing the directory or allocating a descriptor.
   BValue dot = io_core_path_value(".");
-  BValue dir = assert_prog_success(
-      prog_runner_run_target(___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(dot)),
-      "open the directory for the relative symlink worker tests");
+  // The relative operations need a handle in a run that cannot start its
+  // worker. Opening a directory takes the worker, and a run closes what it
+  // opened when it ends, so no directory handle reaches such a run. A
+  // standard stream is never owned by a run. The dispatch fails before the
+  // operation looks at the handle, where an inline call would report that
+  // the stream is not a directory.
+  BValue dir = ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout();
   assert_prog_worker_dispatch(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(dot, dot),
       "create_symlink should report IO worker startup failure");
@@ -4856,9 +4861,6 @@ static void test_symlink_worker_dispatch(void) {
   assert_prog_worker_dispatch(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link__at(dir, dot),
       "read_link_at should report IO worker startup failure");
-  (void)assert_prog_success(
-      prog_runner_run_target(___bsts_g_Bosatsu_l_IO_l_Handle_l_close(dir)),
-      "close the directory after the symlink worker tests");
 }
 
 static atomic_int prog_runner_compute_calls;
@@ -5258,6 +5260,637 @@ static void test_runner_fault_in_release(void) {
   assert(result.is_error, "a run that lost a wait must fail after its release computes");
   assert(atomic_load(&prog_runner_compute_calls) == calls + 1, "a release may still compute after a fault");
   assert(prog_runner_releases == 2, "a release that computes after a fault must run to its end");
+}
+#endif
+
+#if !defined(_WIN32)
+// What a run owns (see "What a run owns" in the Prog concurrency design).
+// These programs leak handles and children and check what the run does
+// with them when it ends. The hook reports each signal, collection and
+// close of a teardown in order. The descriptor table and waitpid then
+// confirm that the reported action happened.
+extern void (*bsts_core_test_teardown_event)(int event, long number);
+
+enum { TEARDOWN_KILL, TEARDOWN_COLLECT, TEARDOWN_CLOSE };
+enum { TEARDOWN_MAX_EVENTS = 16, TEARDOWN_FD_SCAN = 1024 };
+
+typedef struct {
+  int event;
+  long number;
+} Teardown_Event;
+
+static Teardown_Event teardown_events[TEARDOWN_MAX_EVENTS];
+static int teardown_event_count;
+
+static void teardown_record(int event, long number) {
+  assert(teardown_event_count < TEARDOWN_MAX_EVENTS, "teardown reported more events than any test expects");
+  teardown_events[teardown_event_count].event = event;
+  teardown_events[teardown_event_count].number = number;
+  teardown_event_count++;
+}
+
+static void assert_teardown_events(const int *expected, int count, const char *message) {
+  _Bool same = teardown_event_count == count;
+  for (int i = 0; same && i < count; i++) {
+    same = teardown_events[i].event == expected[i];
+  }
+  if (!same) {
+    printf("%s\nteardown events (0 kill, 1 collect, 2 close):", message);
+    for (int i = 0; i < teardown_event_count; i++) {
+      printf(" %d(%ld)", teardown_events[i].event, teardown_events[i].number);
+    }
+    printf("\nexpected:");
+    for (int i = 0; i < count; i++) {
+      printf(" %d", expected[i]);
+    }
+    printf("\n");
+    exit(1);
+  }
+}
+
+static char teardown_dir[PATH_MAX];
+static char teardown_path_a[PATH_MAX];
+static char teardown_path_b[PATH_MAX];
+static char teardown_gate_path[PATH_MAX];
+static int teardown_fd_a;
+static int teardown_fd_b;
+static long teardown_pids[2];
+static unsigned char teardown_open_before[TEARDOWN_FD_SCAN];
+static int teardown_new_fd;
+static _Bool teardown_received;
+
+// The lowest descriptor of this process that is open on the file, or -1.
+static int teardown_fd_on(const char *path) {
+  struct stat want, got;
+  if (stat(path, &want) != 0) {
+    return -1;
+  }
+  for (int fd = 0; fd < TEARDOWN_FD_SCAN; fd++) {
+    if (fstat(fd, &got) == 0 && got.st_dev == want.st_dev && got.st_ino == want.st_ino) {
+      return fd;
+    }
+  }
+  return -1;
+}
+
+static int teardown_open_count(void) {
+  int count = 0;
+  for (int fd = 0; fd < TEARDOWN_FD_SCAN; fd++) {
+    count += fcntl(fd, F_GETFD) != -1;
+  }
+  return count;
+}
+
+// The child's status has been collected: it is no longer ours to wait for.
+// A live child would answer 0 here and an uncollected one its pid.
+static void assert_child_reaped(long pid, const char *message) {
+  assert(pid > 0 && waitpid((pid_t)pid, NULL, WNOHANG) == -1 && errno == ECHILD, message);
+}
+
+static void teardown_reset(void) {
+  io_core_test_unlink(teardown_path_a);
+  io_core_test_unlink(teardown_path_b);
+  teardown_event_count = 0;
+  teardown_fd_a = -1;
+  teardown_fd_b = -1;
+  teardown_pids[0] = 0;
+  teardown_pids[1] = 0;
+  teardown_new_fd = -1;
+  teardown_received = 0;
+}
+
+static BValue teardown_effect(BValue (*fn)(BValue), int arg) {
+  return alloc_enum2(5, bsts_integer_from_int(arg), alloc_boxed_pure_fn1(fn));
+}
+
+static BValue teardown_then(BValue first, BValue second) {
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(first, prog_runner_const(second));
+}
+
+static BValue teardown_unit(void) {
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+}
+
+// CreateNew with the default permissions: the file exists once the open ran.
+static BValue teardown_open(const char *path) {
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
+      io_core_path_value(path), alloc_enum1(5, alloc_enum0(0)));
+}
+
+static BValue teardown_note_fds(BValue arg) {
+  teardown_fd_a = teardown_fd_on(teardown_path_a);
+  teardown_fd_b = teardown_fd_on(teardown_path_b);
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static BValue teardown_snapshot(BValue arg) {
+  for (int fd = 0; fd < TEARDOWN_FD_SCAN; fd++) {
+    teardown_open_before[fd] = fcntl(fd, F_GETFD) != -1;
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+// The one descriptor opened since the snapshot.
+static BValue teardown_note_new_fd(BValue arg) {
+  for (int fd = 0; fd < TEARDOWN_FD_SCAN; fd++) {
+    if (!teardown_open_before[fd] && fcntl(fd, F_GETFD) != -1) {
+      assert(teardown_new_fd == -1, "the step should have opened a single descriptor");
+      teardown_new_fd = fd;
+    }
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+// A child that writes its pid to the gate and then sleeps for 30 seconds.
+// A fifo blocks the child until the test reads the pid, so the pid is known
+// while the child is certainly alive. The sleep is short enough that a run
+// that waited for it instead of stopping it still ends, and fails the test.
+static BValue teardown_spawn_sleeper(BValue stdio) {
+  char script[PATH_MAX + 64];
+  snprintf(script, sizeof(script), "echo $$ > '%s'; exec sleep 30", teardown_gate_path);
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
+      io_core_list_cons(bsts_string_from_utf8_bytes_static(2, "-c"),
+          io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), alloc_enum0(0))),
+      stdio);
+}
+
+static BValue teardown_read_pid(BValue index) {
+  int gate = open(teardown_gate_path, O_RDONLY | O_NONBLOCK);
+  assert(gate >= 0, "open the pid gate");
+  char text[32];
+  size_t used = 0;
+  uint64_t deadline = uv_hrtime() + UINT64_C(10000000000);
+  // The fifo reads as empty until the child opens it, and ends with the
+  // newline of the pid.
+  while (used == 0 || text[used - 1] != '\n') {
+    assert(uv_hrtime() < deadline && used < sizeof(text) - 1, "the child should announce its pid");
+    ssize_t got = read(gate, text + used, sizeof(text) - 1 - used);
+    if (got > 0) {
+      used += (size_t)got;
+    }
+    else {
+      usleep(1000);
+    }
+  }
+  close(gate);
+  text[used] = '\0';
+  teardown_pids[bsts_integer_to_int32(index)] = strtol(text, NULL, 10);
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+}
+
+static BValue teardown_sleeper(int index, BValue stdio) {
+  return teardown_then(teardown_spawn_sleeper(stdio), teardown_effect(teardown_read_pid, index));
+}
+
+static void test_teardown_closes_leaked_handle(void) {
+  teardown_reset();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      teardown_then(teardown_open(teardown_path_a), teardown_effect(teardown_note_fds, 0)));
+  (void)assert_prog_success(result, "a run that leaks a handle still succeeds");
+  assert(teardown_fd_a >= 0, "the handle should be open while the program runs");
+  const int expected[] = {TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 1, "teardown should close the one leaked handle");
+  assert(teardown_events[0].number == teardown_fd_a, "teardown should close the handle's own descriptor");
+  assert(teardown_fd_on(teardown_path_a) == -1, "a leaked handle must be closed when the run returns");
+}
+
+static BValue teardown_take_number(BValue arg) {
+  assert(teardown_fd_on(teardown_path_a) == -1, "close should release the descriptor at once");
+  int other = open(teardown_path_b, O_WRONLY | O_CREAT, 0600);
+  assert(other >= 0, "open the file that takes over the descriptor number");
+  if (other != teardown_fd_a) {
+    assert(dup2(other, teardown_fd_a) == teardown_fd_a, "take over the descriptor number");
+    close(other);
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static BValue teardown_close_then_reuse(BValue handle) {
+  return teardown_then(teardown_effect(teardown_note_fds, 0),
+      teardown_then(___bsts_g_Bosatsu_l_IO_l_Handle_l_close(handle), teardown_effect(teardown_take_number, 0)));
+}
+
+static void test_teardown_skips_closed_handle(void) {
+  // The program closes its handle and the test then puts another file on
+  // the same descriptor number. A second close at teardown would hit it.
+  teardown_reset();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      teardown_open(teardown_path_a), alloc_boxed_pure_fn1(teardown_close_then_reuse)));
+  (void)assert_prog_success(result, "a run that closed its handle succeeds");
+  assert_teardown_events(NULL, 0, "teardown must not close a handle the program closed");
+  assert(teardown_fd_a >= 0 && teardown_fd_on(teardown_path_b) == teardown_fd_a,
+      "the reused descriptor number must still be open after the run");
+  close(teardown_fd_a);
+}
+
+static void test_teardown_stops_leaked_child(void) {
+  teardown_reset();
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(teardown_sleeper(0, io_core_null_stdio_config()));
+  uint64_t elapsed = uv_hrtime() - start;
+  (void)assert_prog_success(result, "a run that leaves a child running still succeeds");
+  assert(elapsed < UINT64_C(10000000000), "a run must not wait for a child nobody waited for");
+  const int expected[] = {TEARDOWN_KILL, TEARDOWN_COLLECT};
+  assert_teardown_events(expected, 2, "teardown should kill and collect the leaked child");
+  assert(teardown_events[0].number == teardown_pids[0] && teardown_events[1].number == teardown_pids[0],
+      "teardown should signal and collect the child the program spawned");
+  assert_child_reaped(teardown_pids[0], "a leaked child must be dead and reaped when the run returns");
+}
+
+static void test_teardown_ignores_collected_child(void) {
+  teardown_reset();
+  BSTS_Prog_Test_Result result = bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_spawn_wait_nonzero_test_fn));
+  assert_prog_success_int(result, "7", "the program should collect its child's status itself");
+  assert_teardown_events(NULL, 0, "teardown must not signal or collect a child the program waited for");
+}
+
+static BValue teardown_let_child_exit(BValue arg) {
+  // A line on the gate lets the child run to its exit. The write end stays
+  // open until then: a reader still blocked in its open of a fifo goes
+  // back to sleep if the only writer has already left. Hold the loop
+  // until the child is waitable without collecting it: the watcher cannot
+  // tick meanwhile, so teardown finds a child that exited and nobody
+  // collected.
+  int gate = open(teardown_gate_path, O_WRONLY);
+  assert(gate >= 0 && write(gate, "\n", 1) == 1, "release the child");
+  siginfo_t info;
+  uint64_t deadline = uv_hrtime() + UINT64_C(10000000000);
+  for (;;) {
+    info.si_pid = 0;
+    int rc = waitid(P_ALL, 0, &info, WEXITED | WNOWAIT | WNOHANG);
+    assert(rc == 0 || errno == EINTR, "look for the exited child");
+    if (rc == 0 && info.si_pid != 0) {
+      break;
+    }
+    assert(uv_hrtime() < deadline, "the child should exit once released");
+    usleep(1000);
+  }
+  close(gate);
+  teardown_pids[0] = (long)info.si_pid;
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static void test_teardown_collects_exited_child(void) {
+  teardown_reset();
+  char script[PATH_MAX + 32];
+  snprintf(script, sizeof(script), "read line < '%s'", teardown_gate_path);
+  BSTS_Prog_Test_Result result = prog_runner_run_target(teardown_then(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+          bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
+          io_core_list_cons(bsts_string_from_utf8_bytes_static(2, "-c"),
+              io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), alloc_enum0(0))),
+          io_core_null_stdio_config()),
+      teardown_effect(teardown_let_child_exit, 0)));
+  (void)assert_prog_success(result, "a run whose child exited by itself succeeds");
+  const int expected[] = {TEARDOWN_COLLECT};
+  assert_teardown_events(expected, 1, "a child that has exited is only collected, never signaled");
+  assert(teardown_events[0].number == teardown_pids[0], "teardown should collect the exited child");
+  assert_child_reaped(teardown_pids[0], "an exited child must be reaped when the run returns");
+}
+
+static BValue teardown_receive(BValue handle) {
+  (void)handle;
+  teardown_received = 1;
+  return teardown_unit();
+}
+
+static BValue teardown_cancel_after_cede(BValue owned) {
+  // One cede lets the child submit its open. The cancel request then lands
+  // in the same pass of the ready queue, before the loop can accept the
+  // worker's result.
+  return teardown_then(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede(),
+      ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(1)),
+          alloc_boxed_pure_fn1(prog_runner_outcome_variant)));
+}
+
+static BValue teardown_note_after_cancel(BValue variant) {
+  teardown_fd_a = teardown_fd_on(teardown_path_a);
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(variant);
+}
+
+static void test_teardown_owns_handle_of_canceled_fiber(void) {
+  // The fiber is canceled while its open is with the IO worker. The open
+  // still succeeds, nobody receives the handle, and the run owns it.
+  teardown_reset();
+  BValue child = ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      teardown_open(teardown_path_a), alloc_boxed_pure_fn1(teardown_receive));
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(child),
+          alloc_boxed_pure_fn1(teardown_cancel_after_cede),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)),
+      alloc_boxed_pure_fn1(teardown_note_after_cancel)));
+  assert_prog_success_int(result, "0", "the fiber should end canceled");
+  assert(!teardown_received, "a canceled fiber must not receive the handle");
+  assert(io_core_test_path_exists(teardown_path_a), "the open should have run to completion");
+  assert(teardown_fd_a >= 0, "the descriptor should outlive the fiber that asked for it");
+  const int expected[] = {TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 1, "teardown should close the handle nobody received");
+  assert(teardown_events[0].number == teardown_fd_a, "teardown should close the canceled fiber's descriptor");
+  assert(teardown_fd_on(teardown_path_a) == -1, "a handle opened for a canceled fiber must be closed at run exit");
+}
+
+static void test_teardown_owns_child_of_canceled_fiber(void) {
+  // The same for a launch: the child starts although the fiber that asked
+  // for it is canceled, nobody receives the Process, and the run stops it.
+  teardown_reset();
+  BValue child = ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+          bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
+          alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+          io_core_null_stdio_config()),
+      alloc_boxed_pure_fn1(teardown_receive));
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(child),
+      alloc_boxed_pure_fn1(teardown_cancel_after_cede),
+      alloc_boxed_pure_fn1(prog_runner_stop),
+      alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  uint64_t elapsed = uv_hrtime() - start;
+  assert_prog_success_int(result, "0", "the fiber should end canceled");
+  assert(!teardown_received, "a canceled fiber must not receive the Process");
+  assert(elapsed < UINT64_C(10000000000), "a run must not wait for a child launched for a canceled fiber");
+  const int expected[] = {TEARDOWN_KILL, TEARDOWN_COLLECT};
+  assert_teardown_events(expected, 2, "teardown should stop the child nobody received");
+  assert(teardown_events[0].number == teardown_events[1].number, "the child is killed and collected");
+  assert_child_reaped(teardown_events[0].number, "a child launched for a canceled fiber must be reaped at run exit");
+}
+
+static BValue teardown_break_newest(BValue arg) {
+  teardown_fd_a = teardown_fd_on(teardown_path_a);
+  teardown_fd_b = teardown_fd_on(teardown_path_b);
+  assert(teardown_fd_b >= 0 && close(teardown_fd_b) == 0, "close the newest handle's descriptor behind the runtime");
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static void test_teardown_failure_fails_run(void) {
+  // The newest handle's descriptor is already gone when teardown closes
+  // it. That close fails first, and the older handle must still be closed.
+  teardown_reset();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      teardown_then(teardown_open(teardown_path_a),
+          teardown_then(teardown_sleeper(0, io_core_null_stdio_config()),
+              teardown_then(teardown_open(teardown_path_b), teardown_effect(teardown_break_newest, 0)))));
+  assert(result.is_error, "a failed teardown close must fail a run whose root succeeded");
+  const int expected[] = {TEARDOWN_KILL, TEARDOWN_COLLECT, TEARDOWN_CLOSE, TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 4, "a failed close must not skip the rest of the teardown");
+  assert(teardown_events[2].number == teardown_fd_b && teardown_events[3].number == teardown_fd_a,
+      "teardown should close the newest handle first");
+  assert(teardown_fd_on(teardown_path_a) == -1, "the older handle must be closed after a newer close failed");
+  assert_child_reaped(teardown_pids[0], "the child must be reaped in a teardown whose close fails");
+}
+
+static BValue teardown_steal_status(BValue arg) {
+  pid_t pid = (pid_t)teardown_pids[0];
+  assert(kill(pid, SIGKILL) == 0 && waitpid(pid, NULL, 0) == pid, "collect the child behind the runtime");
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(arg);
+}
+
+static void test_teardown_wait_failure_fails_run(void) {
+  // Something else collected the child, so the runtime's wait for it
+  // fails. The leaked handle must still be closed.
+  teardown_reset();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      teardown_then(teardown_open(teardown_path_a),
+          teardown_then(teardown_sleeper(0, io_core_null_stdio_config()),
+              teardown_then(teardown_effect(teardown_note_fds, 0), teardown_effect(teardown_steal_status, 0)))));
+  assert(result.is_error, "a failed wait at teardown must fail a run whose root succeeded");
+  const int expected[] = {TEARDOWN_COLLECT, TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 2, "a failed wait must not skip the handles");
+  assert(teardown_events[1].number == teardown_fd_a && teardown_fd_on(teardown_path_a) == -1,
+      "the handle must be closed after a failed wait");
+}
+
+static BValue teardown_lend_and_leak(BValue handle) {
+  // stdin is a Pipe whose parent end the program never closes, and stdout
+  // is the program's own file handle, lent for the life of the child.
+  return teardown_then(teardown_effect(teardown_snapshot, 0),
+      teardown_then(
+          teardown_sleeper(0, alloc_struct3(io_core_stdio_pipe(), io_core_stdio_use_handle(handle), alloc_enum0(2))),
+          teardown_then(teardown_effect(teardown_note_new_fd, 0), teardown_effect(teardown_note_fds, 0))));
+}
+
+static void test_teardown_closes_pipe_and_lent_handle(void) {
+  teardown_reset();
+  int open_before = teardown_open_count();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      teardown_open(teardown_path_a), alloc_boxed_pure_fn1(teardown_lend_and_leak)));
+  (void)assert_prog_success(result, "a run that leaks a pipe end and a lent handle succeeds");
+  struct stat pipe_stat;
+  assert(teardown_new_fd >= 0 && teardown_fd_a >= 0 && teardown_new_fd != teardown_fd_a,
+      "the spawn should leave the parent end of the pipe open");
+  // The child is collected before either close, which also ends the
+  // borrow. The pipe end is the newer handle, so it closes first.
+  const int expected[] = {TEARDOWN_KILL, TEARDOWN_COLLECT, TEARDOWN_CLOSE, TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 4, "teardown should collect the child before it closes any handle");
+  assert(teardown_events[0].number == teardown_pids[0] && teardown_events[1].number == teardown_pids[0],
+      "teardown should stop the borrowing child");
+  assert(teardown_events[2].number == teardown_new_fd && teardown_events[3].number == teardown_fd_a,
+      "teardown should close the pipe end and then the lent handle");
+  assert(fstat(teardown_new_fd, &pipe_stat) == -1 && errno == EBADF, "a leaked pipe end must be closed at run exit");
+  assert(teardown_fd_on(teardown_path_a) == -1, "a lent handle must be closed at run exit");
+  assert(teardown_open_count() == open_before, "the run must not leave a descriptor open");
+  assert_child_reaped(teardown_pids[0], "the borrowing child must be reaped");
+}
+
+static void test_teardown_order(void) {
+  // Two children and two handles, interleaved. Children are killed in
+  // spawn order and all collected before the handles close, newest first.
+  teardown_reset();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      teardown_then(teardown_sleeper(0, io_core_null_stdio_config()),
+          teardown_then(teardown_open(teardown_path_a),
+              teardown_then(teardown_sleeper(1, io_core_null_stdio_config()),
+                  teardown_then(teardown_open(teardown_path_b), teardown_effect(teardown_note_fds, 0))))));
+  (void)assert_prog_success(result, "a run that leaks children and handles succeeds");
+  const int expected[] = {TEARDOWN_KILL, TEARDOWN_KILL, TEARDOWN_COLLECT, TEARDOWN_COLLECT,
+      TEARDOWN_CLOSE, TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 6, "teardown should stop every child before it closes a handle");
+  assert(teardown_pids[0] != teardown_pids[1], "the two children are distinct");
+  assert(teardown_events[0].number == teardown_pids[0] && teardown_events[1].number == teardown_pids[1],
+      "teardown should kill the children in spawn order");
+  assert(teardown_events[2].number == teardown_pids[0] && teardown_events[3].number == teardown_pids[1],
+      "teardown should collect the children in spawn order");
+  assert(teardown_events[4].number == teardown_fd_b && teardown_events[5].number == teardown_fd_a,
+      "teardown should close the handles newest first");
+  assert_child_reaped(teardown_pids[0], "the first child must be reaped");
+  assert_child_reaped(teardown_pids[1], "the second child must be reaped");
+}
+
+static BValue teardown_leak_every_open(BValue dir) {
+  BValue temp_dir = alloc_enum1(1, io_core_path_value(teardown_dir));
+  return teardown_then(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(dir, io_core_path_value("at"), alloc_enum1(5, alloc_enum0(0))),
+      teardown_then(___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir__at(dir, io_core_path_value(".")),
+          teardown_then(
+              ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(
+                  io_core_path_value(teardown_path_b), alloc_enum1(5, alloc_enum0(0))),
+              teardown_then(
+                  ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(temp_dir,
+                      bsts_string_from_utf8_bytes_static(4, "temp"), bsts_string_from_utf8_bytes_static(0, "")),
+                  teardown_open(teardown_path_a)))));
+}
+
+static void teardown_empty_dir(void) {
+  DIR *dir = opendir(teardown_dir);
+  assert(dir != NULL, "list the teardown fixture directory");
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != NULL) {
+    if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0 && strcmp(entry->d_name, "gate") != 0) {
+      assert(unlinkat(dirfd(dir), entry->d_name, 0) == 0, "remove a teardown fixture");
+    }
+  }
+  closedir(dir);
+}
+
+static void test_teardown_owns_every_open(void) {
+  // One handle from each operation that opens one.
+  teardown_reset();
+  int open_before = teardown_open_count();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(io_core_path_value(teardown_dir)),
+      alloc_boxed_pure_fn1(teardown_leak_every_open)));
+  (void)assert_prog_success(result, "a run that leaks one handle of each kind succeeds");
+  const int expected[] = {TEARDOWN_CLOSE, TEARDOWN_CLOSE, TEARDOWN_CLOSE, TEARDOWN_CLOSE,
+      TEARDOWN_CLOSE, TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 6, "every operation that opens a handle should register it with the run");
+  assert(teardown_open_count() == open_before, "a run must close every kind of handle it opened");
+  teardown_empty_dir();
+}
+
+static BValue teardown_leak_then_fault(BValue arg) {
+  (void)arg;
+  return teardown_then(teardown_sleeper(0, io_core_null_stdio_config()),
+      teardown_then(teardown_effect(teardown_note_fds, 0), prog_runner_fault()));
+}
+
+static void test_teardown_after_runner_fault(void) {
+  // The root loses a wait and unwinds as canceled. The run fails, and it
+  // still stops the child and closes the handle.
+  teardown_reset();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      teardown_open(teardown_path_a), alloc_boxed_pure_fn1(teardown_leak_then_fault)));
+  assert(result.is_error, "a run that lost a wait must fail");
+  const int expected[] = {TEARDOWN_KILL, TEARDOWN_COLLECT, TEARDOWN_CLOSE};
+  assert_teardown_events(expected, 3, "teardown should run when the run ends in a runner fault");
+  assert(teardown_events[2].number == teardown_fd_a && teardown_fd_on(teardown_path_a) == -1,
+      "a faulted run must close its handles");
+  assert_child_reaped(teardown_pids[0], "a faulted run must reap its children");
+}
+
+static BValue teardown_halt_after_cede(BValue owned) {
+  // start outside an acquisition is a protocol fault, which halts the run
+  // while the child fiber's request is still with the IO worker.
+  (void)owned;
+  return teardown_then(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede(),
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(teardown_unit()));
+}
+
+static BSTS_Prog_Test_Result teardown_halt_during(BValue child) {
+  return prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(child),
+      alloc_boxed_pure_fn1(teardown_halt_after_cede),
+      alloc_boxed_pure_fn1(prog_runner_stop),
+      alloc_boxed_pure_fn2(prog_runner_keep_body)));
+}
+
+static void test_teardown_of_halted_run(void) {
+  // A halted run steps no fiber again, but the loop still accepts what
+  // the worker was doing. A launch accepted then has nobody to wait for
+  // it, so the run stops the child instead of outliving it.
+  teardown_reset();
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = teardown_halt_during(___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
+      alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+      io_core_null_stdio_config()));
+  uint64_t elapsed = uv_hrtime() - start;
+  assert(result.is_error, "a halted run must fail");
+  assert(elapsed < UINT64_C(10000000000), "a halted run must not wait for a child launched as it halted");
+  const int killed[] = {TEARDOWN_KILL, TEARDOWN_COLLECT};
+  assert_teardown_events(killed, 2, "a halted run should stop a child whose launch it accepts late");
+  assert(teardown_events[0].number == teardown_events[1].number, "the late child is killed and collected");
+  assert_child_reaped(teardown_events[0].number, "a halted run must reap a child launched as it halted");
+
+  // The same for an open: the handle is accepted after the halt and
+  // closed when the loop has finished.
+  teardown_reset();
+  result = teardown_halt_during(teardown_open(teardown_path_a));
+  assert(result.is_error, "a halted run must fail");
+  assert(io_core_test_path_exists(teardown_path_a), "the open should have run to completion");
+  const int closed[] = {TEARDOWN_CLOSE};
+  assert_teardown_events(closed, 1, "a halted run should close a handle it accepts late");
+  assert(teardown_fd_on(teardown_path_a) == -1, "a halted run must close its handles");
+}
+
+static BValue teardown_halt_behind_two(BValue owned) {
+  (void)owned;
+  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(teardown_sleeper(0, io_core_null_stdio_config())),
+      alloc_boxed_pure_fn1(teardown_halt_after_cede),
+      alloc_boxed_pure_fn1(prog_runner_stop),
+      alloc_boxed_pure_fn2(prog_runner_keep_body));
+}
+
+static void test_teardown_of_halted_run_with_queued_launch(void) {
+  // The one IO worker is held by an open that blocks on the fifo while a
+  // launch waits in the queue behind it. The run halts, so the launch is
+  // never started: its armed watcher must not keep the loop alive. The
+  // writer holds the fifo open for a while, since a reader goes back to
+  // sleep if the only writer has left before it wakes.
+  teardown_reset();
+  char command[PATH_MAX + 64];
+  snprintf(command, sizeof(command), "(sleep 1; sleep 2 > '%s') > /dev/null 2>&1 &", teardown_gate_path);
+  assert(system(command) == 0, "start the writer that releases the blocked open");
+  int open_before = teardown_open_count();
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(
+          ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(io_core_path_value(teardown_gate_path), alloc_enum0(0))),
+      alloc_boxed_pure_fn1(teardown_halt_behind_two),
+      alloc_boxed_pure_fn1(prog_runner_stop),
+      alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  uint64_t elapsed = uv_hrtime() - start;
+  assert(result.is_error, "a halted run must fail");
+  assert(elapsed >= UINT64_C(500000000), "the open should have held the worker until the writer came");
+  assert(elapsed < UINT64_C(10000000000), "a halted run must end once its worker returns");
+  const int closed[] = {TEARDOWN_CLOSE};
+  assert_teardown_events(closed, 1, "a halted run closes the late handle and never starts the queued launch");
+  assert(teardown_open_count() == open_before, "the halted run must not leave a descriptor open");
+}
+
+static void test_run_teardown(void) {
+  snprintf(teardown_dir, sizeof(teardown_dir), "/tmp/bosatsu-c-runtime-teardown-XXXXXX");
+  assert(mkdtemp(teardown_dir) != NULL, "create the teardown fixture directory");
+  snprintf(teardown_path_a, sizeof(teardown_path_a), "%s/a", teardown_dir);
+  snprintf(teardown_path_b, sizeof(teardown_path_b), "%s/b", teardown_dir);
+  snprintf(teardown_gate_path, sizeof(teardown_gate_path), "%s/gate", teardown_dir);
+  assert(mkfifo(teardown_gate_path, 0600) == 0, "create the pid gate");
+  bsts_core_test_teardown_event = teardown_record;
+
+  test_teardown_closes_leaked_handle();
+  test_teardown_skips_closed_handle();
+  test_teardown_stops_leaked_child();
+  test_teardown_ignores_collected_child();
+  test_teardown_collects_exited_child();
+  test_teardown_owns_handle_of_canceled_fiber();
+  test_teardown_owns_child_of_canceled_fiber();
+  test_teardown_failure_fails_run();
+  test_teardown_wait_failure_fails_run();
+  test_teardown_closes_pipe_and_lent_handle();
+  test_teardown_order();
+  test_teardown_owns_every_open();
+  test_teardown_after_runner_fault();
+  test_teardown_of_halted_run();
+  test_teardown_of_halted_run_with_queued_launch();
+
+  bsts_core_test_teardown_event = NULL;
+  teardown_empty_dir();
+  io_core_test_unlink(teardown_gate_path);
+  io_core_test_rmdir(teardown_dir);
 }
 #endif
 
@@ -6060,6 +6693,7 @@ int main(int argc, char** argv) {
   test_io_core_libuv_effects();
 #if !defined(_WIN32)
   test_io_native_wait_withdrawal();
+  test_run_teardown();
 #endif
   test_os_bytes_not_utf8();
   printf("success\n");

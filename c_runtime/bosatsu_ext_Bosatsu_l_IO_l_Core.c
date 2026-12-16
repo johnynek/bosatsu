@@ -105,7 +105,11 @@ typedef enum
   BSTS_IO_STREAM
 } BSTS_Core_IO_Kind;
 
-typedef struct
+typedef struct BSTS_Core_Handle BSTS_Core_Handle;
+typedef struct BSTS_Core_Run BSTS_Core_Run;
+struct BSTS_Core_Process;
+
+struct BSTS_Core_Handle
 {
   BSTS_Handle_Kind kind;
   BSTS_Core_IO_Kind io_kind;
@@ -119,12 +123,31 @@ typedef struct
   BSTS_Core_IO_Operation *close_waiters;
   BSTS_Core_Handle_State owned_state;
   BSTS_Core_Handle_State *state;
-} BSTS_Core_Handle;
+  // The run that owns this handle and its neighbors in that run's list.
+  BSTS_Core_Run *owner;
+  BSTS_Core_Handle *newer;
+  BSTS_Core_Handle *older;
+};
 
-typedef struct
+// What one run owns (see "What a run owns" in the Prog concurrency design).
+// A handle enters when the loop accepts the result of the operation that
+// opened it and leaves when a close is attempted on it. A child enters when
+// the loop accepts its spawn and leaves when its exit status is collected.
+// Neither depends on the fiber that asked: a fiber canceled meanwhile never
+// receives the value, and the run still owns the resource. The standard
+// streams and what run_capture uses are never listed.
+//
+// Only the loop reads or writes the lists. The scheduler keeps this struct
+// reachable, and the lists keep every owned handle and child reachable
+// after the program has dropped its last reference.
+struct BSTS_Core_Run
 {
   BSTS_Core_Handle_State stdio[3];
-} BSTS_Core_Run;
+  BSTS_Core_Handle *handles;              // newest first, the order teardown closes them in
+  struct BSTS_Core_Process *children;     // in spawn order, the order teardown kills them in
+  struct BSTS_Core_Process *last_child;
+  int fault; // the first teardown failure, as a libuv error
+};
 
 typedef struct
 {
@@ -161,6 +184,10 @@ typedef struct BSTS_Core_Process
   int exit_error;
   BSTS_Core_Wait_Request *waiters;
   BSTS_Core_Handle_State *borrows[3];
+  // The run that owns this child and its neighbors in that run's list.
+  BSTS_Core_Run *owner;
+  struct BSTS_Core_Process *spawned_before;
+  struct BSTS_Core_Process *spawned_after;
 } BSTS_Core_Process;
 
 static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value);
@@ -388,20 +415,59 @@ static BValue bsts_prog_effect3(BValue a, BValue b, BValue c, BValue (*fn)(BValu
   return alloc_enum2(5, alloc_struct3(a, b, c), alloc_boxed_pure_fn1(fn));
 }
 
+static int bsts_core_teardown(void *io_state, BSTS_Prog_Teardown_Phase phase);
+
+// The run's state, created on first use together with its teardown.
+static BSTS_Core_Run *bsts_core_run(BSTS_Prog_Suspended *suspended)
+{
+  void **slot = bsts_Bosatsu_Prog_io_state(suspended);
+  if (*slot == NULL)
+  {
+    *slot = GC_malloc(sizeof(BSTS_Core_Run));
+    if (*slot == NULL)
+      abort();
+    bsts_Bosatsu_Prog_on_teardown(suspended, bsts_core_teardown);
+  }
+  return *slot;
+}
+
 static void bsts_core_bind_handle(BSTS_Prog_Suspended *suspended, BSTS_Core_Handle *handle)
 {
   if (handle->kind <= BSTS_HANDLE_STDERR)
   {
-    void **slot = bsts_Bosatsu_Prog_io_state(suspended);
-    if (*slot == NULL)
-    {
-      *slot = GC_malloc(sizeof(BSTS_Core_Run));
-      if (*slot == NULL)
-        abort();
-    }
-    BSTS_Core_Run *run = *slot;
-    handle->state = &run->stdio[handle->kind];
+    handle->state = &bsts_core_run(suspended)->stdio[handle->kind];
   }
+}
+
+// The run owns an open descriptor that a close would release. The standard
+// streams have close_on_close zero and stay with the process.
+static void bsts_core_own_handle(BSTS_Core_Run *run, BSTS_Core_Handle *handle)
+{
+  if (!handle->close_on_close || handle->closed || handle->owner != NULL)
+    return;
+  handle->owner = run;
+  handle->newer = NULL;
+  handle->older = run->handles;
+  if (run->handles != NULL)
+    run->handles->newer = handle;
+  run->handles = handle;
+}
+
+static void bsts_core_disown_handle(BSTS_Core_Handle *handle)
+{
+  BSTS_Core_Run *run = handle->owner;
+  if (run == NULL)
+    return;
+  if (handle->newer != NULL)
+    handle->newer->older = handle->older;
+  else
+    run->handles = handle->older;
+  if (handle->older != NULL)
+    handle->older->newer = handle->newer;
+  // A handle the program still holds must not keep its neighbors reachable.
+  handle->owner = NULL;
+  handle->newer = NULL;
+  handle->older = NULL;
 }
 
 static BValue bsts_core_busy_error(void)
@@ -416,6 +482,8 @@ struct BSTS_Core_IO_Operation
 {
   BValue args;
   BValue (*work)(BValue);
+  // For an operation that opens a handle: finds it in the successful value.
+  BValue (*opened)(BValue);
   BSTS_Core_Handle *handle;
   BSTS_Prog_Suspended *suspended;
   BSTS_Core_IO_Operation *next;
@@ -448,10 +516,13 @@ static void bsts_core_close_complete(BSTS_Prog_Suspended *suspended, BValue resu
   BSTS_Core_Handle *handle = operation->handle;
   if (operation->close_attempted)
   {
-    // Even a reported close failure can release the native descriptor.
+    // Even a reported close failure can release the native descriptor, so
+    // the attempt ends the run's ownership too. A close that never reached
+    // the worker leaves the handle open and owned.
     handle->closed = 1;
     if (handle->close_on_close)
       handle->file = -1;
+    bsts_core_disown_handle(handle);
   }
   BSTS_Core_IO_Operation *waiter = handle->close_waiters;
   handle->close_waiters = NULL;
@@ -461,6 +532,22 @@ static void bsts_core_close_complete(BSTS_Prog_Suspended *suspended, BValue resu
     bsts_Bosatsu_Prog_suspended_result(waiter->suspended, result);
     waiter = waiter->next;
   }
+}
+
+// The worker opened a descriptor and the loop accepts it here, so this is
+// where the run starts to own it. That comes before the result is offered
+// to the fiber: a fiber canceled while the open ran drops the value on its
+// next turn, and the descriptor is then closed when the run ends.
+static void bsts_core_open_complete(BSTS_Prog_Suspended *suspended, BValue result)
+{
+  BSTS_Core_IO_Operation *operation =
+      BSTS_PTR(BSTS_Core_IO_Operation, bsts_Bosatsu_Prog_suspended_request(suspended));
+  if (get_variant(result) == 0)
+  {
+    BValue handle = operation->opened(get_enum_index(result, 0));
+    bsts_core_own_handle(bsts_core_run(suspended), BSTS_PTR(BSTS_Core_Handle, handle));
+  }
+  bsts_Bosatsu_Prog_suspended_result(suspended, result);
 }
 
 static void bsts_core_maybe_close(BSTS_Core_Handle *handle)
@@ -525,7 +612,8 @@ static int bsts_core_io_start(BSTS_Prog_Suspended *suspended)
     }
   }
   int status = bsts_Bosatsu_Prog_suspended_submit_io(
-      suspended, bsts_core_io_work, bsts_core_io_worker_error, bsts_Bosatsu_Prog_suspended_result);
+      suspended, bsts_core_io_work, bsts_core_io_worker_error,
+      operation->opened != NULL ? bsts_core_open_complete : bsts_Bosatsu_Prog_suspended_result);
   if (status < 0)
   {
     bsts_Bosatsu_Prog_suspended_error(suspended, bsts_core_io_worker_error(status));
@@ -538,7 +626,8 @@ static BValue bsts_core_io_suspend(BValue arg)
   return bsts_Bosatsu_Prog_suspend(arg, bsts_core_io_start);
 }
 
-static BValue bsts_core_io_handle_effect(BValue args, BValue (*work)(BValue), BValue handle, _Bool closing)
+static BValue bsts_core_io_operation(
+    BValue args, BValue (*work)(BValue), BValue (*opened)(BValue), BValue handle, _Bool closing)
 {
   BSTS_Core_IO_Operation *operation = GC_malloc(sizeof(*operation));
   if (operation == NULL)
@@ -548,14 +637,37 @@ static BValue bsts_core_io_handle_effect(BValue args, BValue (*work)(BValue), BV
   }
   operation->args = args;
   operation->work = work;
+  operation->opened = opened;
   operation->handle = handle ? BSTS_PTR(BSTS_Core_Handle, handle) : NULL;
   operation->closing = closing;
   return bsts_prog_effect1(BSTS_VALUE_FROM_PTR(operation), bsts_core_io_suspend);
 }
 
+static BValue bsts_core_io_handle_effect(BValue args, BValue (*work)(BValue), BValue handle, _Bool closing)
+{
+  return bsts_core_io_operation(args, work, NULL, handle, closing);
+}
+
 static BValue bsts_core_io_effect(BValue args, BValue (*work)(BValue))
 {
-  return bsts_core_io_handle_effect(args, work, (BValue)0, 0);
+  return bsts_core_io_operation(args, work, NULL, (BValue)0, 0);
+}
+
+static BValue bsts_core_opened_handle(BValue handle)
+{
+  return handle;
+}
+
+// TempFile(path, handle)
+static BValue bsts_core_opened_temp_file(BValue temp_file)
+{
+  return get_struct_index(temp_file, 1);
+}
+
+// An operation whose successful value carries a handle the run then owns.
+static BValue bsts_core_open_effect(BValue args, BValue (*work)(BValue), BValue (*opened)(BValue))
+{
+  return bsts_core_io_operation(args, work, opened, (BValue)0, 0);
 }
 
 static BValue bsts_option_none(void)
@@ -3195,23 +3307,41 @@ static void bsts_child_watch_close(BSTS_Child_Watch *watch)
   uv_close((uv_handle_t *)&watch->timer, bsts_child_watch_closed);
 }
 
-static void bsts_child_watch_refresh(BSTS_Child_Watch *watch)
+// Hand the owner the one result of this watch and retire it.
+static void bsts_child_watch_finish(BSTS_Child_Watch *watch, int error, int status)
+{
+  watch->pid = 0;
+  watch->finished(watch->owner, error, error == 0 ? status : 0);
+  bsts_child_watch_close(watch);
+}
+
+// Collect the child's exit status if it has one. With block set, wait for
+// it: the watch has finished when this returns.
+static void bsts_child_watch_reap(BSTS_Child_Watch *watch, _Bool block)
 {
   if (watch == NULL || watch->pid <= 0)
   {
     return;
   }
-  int status;
-  pid_t result = waitpid(watch->pid, &status, WNOHANG);
-  if (result == 0 || (result > 0 && !WIFEXITED(status) && !WIFSIGNALED(status)) ||
-      (result < 0 && errno == EINTR))
+  int status = 0;
+  pid_t result;
+  _Bool pending;
+  do
+  {
+    result = waitpid(watch->pid, &status, block ? 0 : WNOHANG);
+    pending = result == 0 || (result > 0 && !WIFEXITED(status) && !WIFSIGNALED(status)) ||
+        (result < 0 && errno == EINTR);
+  } while (pending && block);
+  if (pending)
   {
     return;
   }
-  int error = result < 0 ? uv_translate_sys_error(errno) : 0;
-  watch->pid = 0;
-  watch->finished(watch->owner, error, error == 0 ? status : 0);
-  bsts_child_watch_close(watch);
+  bsts_child_watch_finish(watch, result < 0 ? uv_translate_sys_error(errno) : 0, status);
+}
+
+static void bsts_child_watch_refresh(BSTS_Child_Watch *watch)
+{
+  bsts_child_watch_reap(watch, 0);
 }
 
 static void bsts_child_watch_tick(uv_timer_t *timer)
@@ -3239,8 +3369,9 @@ static int bsts_child_watch_new(
   watch->finished = finished;
   // Arm the watcher before submitting launch so every returned pid has a
   // reaper. After a successful launch, keep the watcher referenced until
-  // waitpid(WNOHANG) reaps the child, even if the root drops the Process or
-  // reaches its result first.
+  // waitpid reaps the child, even if the program drops the Process. A
+  // fiber waiting for the exit relies on this to keep the loop alive. Run
+  // teardown stops and reaps a child the root left running.
   uv_update_time(loop);
   rc = uv_timer_start(&watch->timer, bsts_child_watch_tick, 5, 5);
   if (rc < 0)
@@ -3326,6 +3457,41 @@ static void bsts_core_wait_request_finish(
   }
 }
 
+// The run owns a launched child until its exit status has been collected.
+static void bsts_core_own_process(BSTS_Core_Run *run, BSTS_Core_Process *process)
+{
+  process->owner = run;
+  process->spawned_after = NULL;
+  process->spawned_before = run->last_child;
+  if (run->last_child != NULL)
+    run->last_child->spawned_after = process;
+  else
+    run->children = process;
+  run->last_child = process;
+}
+
+static void bsts_core_disown_process(BSTS_Core_Process *process)
+{
+  BSTS_Core_Run *run = process->owner;
+  if (run == NULL)
+    return;
+  if (process->spawned_before != NULL)
+    process->spawned_before->spawned_after = process->spawned_after;
+  else
+    run->children = process->spawned_after;
+  if (process->spawned_after != NULL)
+    process->spawned_after->spawned_before = process->spawned_before;
+  else
+    run->last_child = process->spawned_before;
+  // A Process the program still holds must not keep its neighbors reachable.
+  process->owner = NULL;
+  process->spawned_before = NULL;
+  process->spawned_after = NULL;
+}
+
+// Every collection of a spawned child ends here: wait, wait_timeout, poll,
+// terminate and kill through their refresh, the watcher's own tick, and
+// run teardown.
 static void bsts_core_process_exited(void *owner, int error, int status)
 {
   BSTS_Core_Process *process = owner;
@@ -3335,6 +3501,7 @@ static void bsts_core_process_exited(void *owner, int error, int status)
   process->exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
   process->term_signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
 
+  bsts_core_disown_process(process);
   bsts_core_process_release_borrows(process);
   while (process->waiters != NULL)
   {
@@ -3344,6 +3511,123 @@ static void bsts_core_process_exited(void *owner, int error, int status)
         : request->has_timer ? bsts_core_process_exit_option(process) : bsts_core_process_exit_value(process);
     bsts_core_wait_request_finish(request, error < 0, result);
   }
+}
+
+// The runtime tests observe the order of teardown through this hook. It is
+// NULL in every other program. The number is a pid or a descriptor.
+typedef enum
+{
+  BSTS_CORE_TEARDOWN_KILL,
+  BSTS_CORE_TEARDOWN_COLLECT,
+  BSTS_CORE_TEARDOWN_CLOSE
+} BSTS_Core_Teardown_Event;
+
+void (*bsts_core_test_teardown_event)(int event, long number) = NULL;
+
+static void bsts_core_teardown_event(BSTS_Core_Teardown_Event event, long number)
+{
+  if (bsts_core_test_teardown_event != NULL)
+    bsts_core_test_teardown_event((int)event, number);
+}
+
+// A failed kill, wait or close is a runner fault. The run reports the first
+// one, the way the scheduler reports its own faults, and the rest of the
+// teardown still runs.
+static void bsts_core_teardown_fault(BSTS_Core_Run *run, int status, const char *action, long number)
+{
+  if (run->fault != 0)
+    return;
+  run->fault = status;
+  fprintf(stderr, "bosatsu Prog execution fault: %s %ld at run exit failed: %s\n",
+      action, number, uv_strerror(status));
+}
+
+// A child that has exited is only collected. Any other is killed at once:
+// there is no grace period to consult here, and a program that wants an
+// orderly stop uses with_command.
+static void bsts_core_teardown_kill(BSTS_Core_Run *run, BSTS_Core_Process *process)
+{
+  BSTS_Child_Watch *watch = process->watch;
+  pid_t pid = watch->pid;
+  bsts_child_watch_reap(watch, 0);
+  if (process->exited)
+  {
+    bsts_core_teardown_event(BSTS_CORE_TEARDOWN_COLLECT, (long)pid);
+    if (process->exit_error < 0)
+      bsts_core_teardown_fault(run, process->exit_error, "collecting child", (long)pid);
+    return;
+  }
+  bsts_core_teardown_event(BSTS_CORE_TEARDOWN_KILL, (long)pid);
+  int status = uv_kill(pid, SIGKILL);
+  if (status < 0)
+  {
+    // Nothing will end this child now, so waiting for it could keep the
+    // run from ever returning. Give it up as a failed collection, which
+    // also releases the handles it borrowed.
+    bsts_core_teardown_fault(run, status, "killing child", (long)pid);
+    bsts_child_watch_finish(watch, status, 0);
+  }
+}
+
+// Wait for a killed child and collect it. The run no longer owns it after.
+static void bsts_core_teardown_collect(BSTS_Core_Run *run, BSTS_Core_Process *process)
+{
+  pid_t pid = process->watch->pid;
+  bsts_child_watch_reap(process->watch, 1);
+  bsts_core_teardown_event(BSTS_CORE_TEARDOWN_COLLECT, (long)pid);
+  if (process->exit_error < 0)
+    bsts_core_teardown_fault(run, process->exit_error, "collecting child", (long)pid);
+}
+
+// Kill every remaining child in spawn order, then wait for each. No fiber
+// is running, so blocking the loop here delays nothing, and when this
+// returns the run owns no child and no handle is borrowed.
+static void bsts_core_teardown_children(BSTS_Core_Run *run)
+{
+  BSTS_Core_Process *next;
+  for (BSTS_Core_Process *process = run->children; process != NULL; process = next)
+  {
+    next = process->spawned_after;
+    bsts_core_teardown_kill(run, process);
+  }
+  while (run->children != NULL)
+  {
+    bsts_core_teardown_collect(run, run->children);
+  }
+}
+
+// Close each remaining handle once, newest first. The loop has delivered
+// its last native request, so no worker or readiness watcher is using
+// these descriptors. A halted run can leave a transfer or a close parked
+// on a handle. Its fiber never runs again, and marking the handle closed
+// keeps any later use of it from reaching the descriptor number.
+static void bsts_core_teardown_handles(BSTS_Core_Run *run)
+{
+  while (run->handles != NULL)
+  {
+    BSTS_Core_Handle *handle = run->handles;
+    uv_file file = handle->file;
+    bsts_core_disown_handle(handle);
+    handle->closed = 1;
+    handle->file = -1;
+    bsts_core_teardown_event(BSTS_CORE_TEARDOWN_CLOSE, (long)file);
+    uv_fs_t req;
+    int status = uv_fs_close(NULL, &req, file, NULL);
+    uv_fs_req_cleanup(&req);
+    if (status < 0)
+      bsts_core_teardown_fault(run, status, "closing descriptor", (long)file);
+  }
+}
+
+static int bsts_core_teardown(void *io_state, BSTS_Prog_Teardown_Phase phase)
+{
+  BSTS_Core_Run *run = io_state;
+  // The children go first in either phase: a handle that a child borrowed
+  // through UseHandle is closed only after that child is gone.
+  bsts_core_teardown_children(run);
+  if (phase == BSTS_PROG_TEARDOWN_RELEASE)
+    bsts_core_teardown_handles(run);
+  return run->fault;
 }
 
 static BValue bsts_core_process_spawn_result(BSTS_Core_Spawn_Request *request)
@@ -3753,14 +4037,28 @@ static BValue bsts_core_spawn_work(BValue arg)
 // is available for another launch while the earlier child is still running.
 // If the child is still running, an explicit wait parks a separate
 // continuation until the watcher records exit.
+//
+// The loop accepts the launch here, so the run owns the child and the
+// parent end of each Pipe from this point, before the result is offered to
+// the fiber. A fiber canceled during the launch drops the SpawnResult, and
+// run teardown then stops the child and closes the pipes.
 static void bsts_core_spawn_complete(BSTS_Prog_Suspended *suspended, BValue result)
 {
   BSTS_Core_Spawn_Request *request =
       BSTS_PTR(BSTS_Core_Spawn_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
   if (get_variant(result) == 0)
   {
-    request->process->watch->pid = request->pid;
-    bsts_child_watch_refresh(request->process->watch);
+    BSTS_Core_Run *run = bsts_core_run(suspended);
+    BSTS_Core_Process *process = request->process;
+    for (int i = 0; i < 3; i++)
+    {
+      if (request->pipe_parent_handles[i] != NULL)
+        bsts_core_own_handle(run, request->pipe_parent_handles[i]);
+    }
+    process->watch->pid = request->pid;
+    uv_ref((uv_handle_t *)&process->watch->timer);
+    bsts_core_own_process(run, process);
+    bsts_child_watch_refresh(process->watch);
   }
   else
   {
@@ -3814,8 +4112,14 @@ static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
   int status = bsts_child_watch_new(bsts_Bosatsu_Prog_suspended_loop(suspended), request->process,
       bsts_core_process_exited, &request->process->watch);
   if (status == 0)
+  {
+    // The watcher holds the loop open only for a child that exists. Until
+    // the launch is accepted the worker pool does that. A halted run never
+    // starts a queued launch, and its loop must still end.
+    uv_unref((uv_handle_t *)&request->process->watch->timer);
     status = bsts_Bosatsu_Prog_suspended_submit_io(
         suspended, bsts_core_spawn_work, bsts_core_io_worker_error, bsts_core_spawn_complete);
+  }
   if (status < 0)
     bsts_core_spawn_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(status, "starting process launch")));
@@ -4648,17 +4952,17 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(BValue h)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
 {
-  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_open_file_effect);
+  return bsts_core_open_effect(alloc_struct2(a, b), bsts_core_open_file_effect, bsts_core_opened_handle);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BValue b)
 {
-  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_open_file_follow_effect);
+  return bsts_core_open_effect(alloc_struct2(a, b), bsts_core_open_file_follow_effect, bsts_core_opened_handle);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c)
 {
-  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_open_at_effect);
+  return bsts_core_open_effect(alloc_struct3(a, b, c), bsts_core_open_at_effect, bsts_core_opened_handle);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(BValue a)
@@ -4723,12 +5027,12 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_sync(BValue a)
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(BValue a)
 {
-  return bsts_core_io_effect(a, bsts_core_open_dir_effect);
+  return bsts_core_open_effect(a, bsts_core_open_dir_effect, bsts_core_opened_handle);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir__at(BValue a, BValue b)
 {
-  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_open_dir_at_effect);
+  return bsts_core_open_effect(alloc_struct2(a, b), bsts_core_open_dir_at_effect, bsts_core_opened_handle);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir(BValue a)
@@ -4773,7 +5077,8 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BV
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c)
 {
-  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_create_temp_file_effect);
+  return bsts_core_open_effect(
+      alloc_struct3(a, b, c), bsts_core_create_temp_file_effect, bsts_core_opened_temp_file);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
