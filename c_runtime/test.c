@@ -5103,7 +5103,9 @@ static void test_canceled_compute_is_withdrawn(void) {
   // workers. The innermost body ends while the first jobs still run.
   // Each release then stops its job: one still waiting for a worker is
   // withdrawn and never runs, and one already running is waited for.
+  // The pool defaults to one worker per CPU, so fix its size here.
   enum { jobs = 16, max_workers = 4 };
+  assert(setenv("BOSATSU_WORKER_THREADS", "4", 1) == 0, "set the compute pool size");
   BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
       alloc_boxed_pure_fn1(prog_runner_slow_thunk));
   BValue prog = prog_runner_sleep_ms(20);
@@ -5116,10 +5118,84 @@ static void test_canceled_compute_is_withdrawn(void) {
   }
   atomic_store(&prog_runner_slow_calls, 0);
   BSTS_Prog_Test_Result result = prog_runner_run_target(prog);
+  assert(unsetenv("BOSATSU_WORKER_THREADS") == 0, "clear the compute pool size");
   assert(!result.is_error, "stopping compute jobs must not fail the run");
   int calls = atomic_load(&prog_runner_slow_calls);
   assert(calls >= 1, "the first compute jobs should have started");
   assert(calls <= max_workers, "a canceled compute job that was still waiting must not run");
+}
+
+static void test_compute_worker_limit(void) {
+  // Unset, or anything but a positive decimal integer, means one worker
+  // per available CPU.
+  const char *ignored[] = {NULL, "", "0", "000", "-2", "+2", " 2", "2 ", "2x", "x2", "1.5", "0x10", "two"};
+  for (size_t i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++) {
+    assert(bsts_Bosatsu_Prog_compute_worker_limit(ignored[i], 6, 1024) == 6,
+        "an unusable BOSATSU_WORKER_THREADS should leave one worker per CPU");
+  }
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 0, 1024) == 1, "a run needs one compute worker even if no CPU is reported");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 100000, 0) == 256, "the CPU count is bounded");
+
+  // The default leaves three quarters of the descriptors to the program.
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 64, 256) == 32, "256 descriptors allow 32 default workers");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 32, 256) == 32, "a CPU count within the descriptor budget is kept");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 64, 0) == 64, "an unknown descriptor limit does not reduce the count");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit(NULL, 64, 4) == 1, "a tiny descriptor limit still leaves one worker");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("64", 8, 256) == 64, "an explicit request is not reduced for descriptors");
+
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("1", 6, 1024) == 1, "a request can be below the CPU count");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("12", 6, 1024) == 12, "a request can exceed the CPU count");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("008", 6, 1024) == 8, "leading zeros are decimal");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("256", 6, 1024) == 256, "the bound itself is accepted");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("257", 6, 1024) == 256, "a request past the bound is the bound");
+  assert(bsts_Bosatsu_Prog_compute_worker_limit("99999999999999999999999999999999", 6, 1024) == 256,
+      "a request too long for an int is the bound");
+}
+
+enum { prog_runner_wide_jobs = 6 };
+static atomic_int prog_runner_wide_running;
+static atomic_int prog_runner_wide_peak;
+
+// Hold a worker until every job of the test is on a worker at once, or
+// for ten seconds if that never happens.
+static BValue prog_runner_wide_thunk(BValue unit) {
+  (void)unit;
+  int running = atomic_fetch_add(&prog_runner_wide_running, 1) + 1;
+  int peak = atomic_load(&prog_runner_wide_peak);
+  while (running > peak && !atomic_compare_exchange_weak(&prog_runner_wide_peak, &peak, running)) {
+  }
+  for (int waited = 0; waited < 10000 && atomic_load(&prog_runner_wide_peak) < prog_runner_wide_jobs; waited++) {
+    usleep(1000);
+  }
+  atomic_fetch_sub(&prog_runner_wide_running, 1);
+  return bsts_integer_from_int(1);
+}
+
+static void test_compute_pool_size_from_env(void) {
+  // Six jobs run at once on six workers, whatever the CPU count: threads
+  // that sleep need no CPU each. No job leaves its worker before all six
+  // are running, so a smaller pool would reach a lower peak.
+  assert(setenv("BOSATSU_WORKER_THREADS", "6", 1) == 0, "set the compute pool size");
+  BValue compute = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(
+      alloc_boxed_pure_fn1(prog_runner_wide_thunk));
+  // The body outlasts the children's first turns, where each one posts
+  // its job. A posted job is waited for when its scope stops it.
+  BValue prog = prog_runner_sleep_ms(200);
+  for (int i = 0; i < prog_runner_wide_jobs; i++) {
+    prog = ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+        ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(compute),
+        prog_runner_const(prog),
+        alloc_boxed_pure_fn1(prog_runner_stop),
+        alloc_boxed_pure_fn2(prog_runner_keep_body));
+  }
+  atomic_store(&prog_runner_wide_running, 0);
+  atomic_store(&prog_runner_wide_peak, 0);
+  BSTS_Prog_Test_Result result = prog_runner_run_target(prog);
+  assert(unsetenv("BOSATSU_WORKER_THREADS") == 0, "clear the compute pool size");
+  assert(!result.is_error, "six compute jobs on six workers should succeed");
+  assert(atomic_load(&prog_runner_wide_peak) == prog_runner_wide_jobs,
+      "BOSATSU_WORKER_THREADS=6 should run six compute jobs at once");
+  assert(atomic_load(&prog_runner_wide_running) == 0, "every compute job should have returned");
 }
 
 static void test_canceled_stream_wait(void) {
@@ -5915,6 +5991,8 @@ void test_prog_runner_loop() {
   test_withdrawn_wait_keeps_failure();
   test_child_fault_stops_root();
   test_canceled_compute_is_withdrawn();
+  test_compute_worker_limit();
+  test_compute_pool_size_from_env();
   test_canceled_stream_wait();
   test_runner_fault_in_release();
 #endif

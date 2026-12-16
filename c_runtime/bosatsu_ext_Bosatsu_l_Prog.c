@@ -157,8 +157,6 @@ typedef struct {
   _Bool initialized;
 } BSTS_Prog_Worker;
 
-enum { BSTS_PROG_MAX_WORKERS = 4 };
-
 // A bounded pool. Workers start on demand, in order, when every started
 // worker is busy. Jobs beyond the pool wait in a loop-owned FIFO, so a full
 // pool parks the submitting fiber without blocking the loop. Only the loop
@@ -167,7 +165,11 @@ enum { BSTS_PROG_MAX_WORKERS = 4 };
 // Submit, Deliver and Cancel and the invariants they keep.
 struct BSTS_Prog_Pool {
   BSTS_Prog_Runtime *runtime;
-  BSTS_Prog_Worker workers[BSTS_PROG_MAX_WORKERS];
+  // limit slots, allocated when the pool first looks for a worker and
+  // released after the loop has closed. A slot holds libuv handles and
+  // its worker's thread reads it, so the slots never move. The collector
+  // scans them: a slot's request keeps a running job reachable.
+  BSTS_Prog_Worker *workers;
   int limit;         // how many workers this pool may start
   size_t stack_size; // zero for the platform default, as the IO pool uses
   BSTS_Prog_Job *pending_head;
@@ -745,7 +747,9 @@ static int bsts_prog_worker_init(BSTS_Prog_Pool *pool, BSTS_Prog_Worker *worker)
 
 static void bsts_prog_pool_stop(BSTS_Prog_Pool *pool)
 {
-  for (int i = 0; i < pool->limit; i++)
+  // A pool that was never asked for a worker has no slots.
+  int started = pool->workers == NULL ? 0 : pool->limit;
+  for (int i = 0; i < started; i++)
   {
     BSTS_Prog_Worker *worker = &pool->workers[i];
     if (worker->initialized && worker->init_status == 0)
@@ -769,6 +773,17 @@ static void bsts_prog_pool_stop(BSTS_Prog_Pool *pool)
 static BSTS_Prog_Worker *bsts_prog_pool_idle(BSTS_Prog_Pool *pool, _Bool *busy, int *status)
 {
   *busy = 0;
+  if (pool->workers == NULL)
+  {
+    size_t size = (size_t)pool->limit * sizeof(BSTS_Prog_Worker);
+    pool->workers = GC_malloc_uncollectable(size);
+    if (pool->workers == NULL)
+    {
+      perror("GC_malloc failure in bsts_prog_pool_idle");
+      abort();
+    }
+    memset(pool->workers, 0, size);
+  }
   for (int i = 0; i < pool->limit; i++)
   {
     BSTS_Prog_Worker *worker = &pool->workers[i];
@@ -2029,9 +2044,54 @@ static int bsts_prog_compute_workers(void)
   long online = sysconf(_SC_NPROCESSORS_ONLN);
   unsigned int cpus = online < 1 ? 1 : (unsigned int)online;
 #endif
-  return cpus > BSTS_PROG_MAX_WORKERS ? BSTS_PROG_MAX_WORKERS : cpus < 1 ? 1 : (int)cpus;
+  // Zero stands for a limit that is unknown, absent or too large to
+  // matter: 256 workers fit in a quarter of 8 * 256 descriptors.
+  unsigned long descriptors = 0;
+  struct rlimit limit;
+  if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < 8 * 256)
+  {
+    descriptors = (unsigned long)limit.rlim_cur;
+  }
+  return bsts_Bosatsu_Prog_compute_worker_limit(getenv("BOSATSU_WORKER_THREADS"), cpus, descriptors);
 }
 #endif
+
+int bsts_Bosatsu_Prog_compute_worker_limit(const char *requested, unsigned int cpus, unsigned long descriptors)
+{
+  // A started worker holds two descriptors until its run ends, so an
+  // unbounded count could use up the descriptor table.
+  enum { MAX_WORKERS = 256 };
+  // Accept decimal digits only. strtol would also take a sign, leading
+  // spaces and a prefix of "8 threads".
+  int asked = 0;
+  for (const char *at = requested; at != NULL && *at != '\0'; at++)
+  {
+    if (*at < '0' || *at > '9')
+    {
+      asked = 0;
+      break;
+    }
+    // Stop growing once past the bound, so a long number cannot overflow.
+    if (asked <= MAX_WORKERS)
+    {
+      asked = asked * 10 + (*at - '0');
+    }
+  }
+  if (asked > 0)
+  {
+    return asked > MAX_WORKERS ? MAX_WORKERS : asked;
+  }
+  // Nobody chose this count, so it must not be able to take the
+  // descriptors the program needs for its own files and pipes. Let the
+  // workers hold at most a quarter of them, at two each. Four CPUs fit a
+  // limit of 32, and 32 CPUs fit the 256 that macOS gives a shell.
+  unsigned long workers = cpus;
+  if (descriptors != 0 && workers > descriptors / 8)
+  {
+    workers = descriptors / 8;
+  }
+  return workers > MAX_WORKERS ? MAX_WORKERS : workers < 1 ? 1 : (int)workers;
+}
 
 static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 {
@@ -2054,6 +2114,7 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 
 #if !defined(_WIN32)
   // Workers start on first use, so a run that needs none creates no thread.
+  // Each pool allocates its slots when it is first asked for a worker.
   runtime.io.runtime = &runtime;
   runtime.io.limit = 1;
   runtime.compute.runtime = &runtime;
@@ -2106,6 +2167,15 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
   // releasing their request roots. At teardown the workers are joined.
   // Drain the remaining libuv handle closes before this stack frame ends.
   int close_status = bsts_prog_close_loop(&runtime);
+#if !defined(_WIN32)
+  // The workers are joined and the loop holds none of their handles now.
+  // A loop that would not close keeps its handles, so leave the slots.
+  if (close_status == 0)
+  {
+    GC_free(runtime.io.workers);
+    GC_free(runtime.compute.workers);
+  }
+#endif
 
   if (runtime.runtime_status != 0 || close_status != 0 || !runtime.root.published)
   {

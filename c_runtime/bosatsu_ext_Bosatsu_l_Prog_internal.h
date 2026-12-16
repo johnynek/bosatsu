@@ -52,6 +52,15 @@ void bsts_Bosatsu_Prog_suspended_interrupted(BSTS_Prog_Suspended *suspended, BVa
 // Publish a constructed Pure or Raise. Completion runs on the loop.
 void bsts_Bosatsu_Prog_suspended_result(BSTS_Prog_Suspended *suspended, BValue result);
 
+// How many compute workers a run may start. `requested` is the value of
+// BOSATSU_WORKER_THREADS, or NULL when it is unset. A positive decimal
+// integer sets the count. Anything else is ignored, and the count is then
+// `cpus`, the CPUs available to this process, reduced so that the workers
+// hold at most a quarter of `descriptors`, the most descriptors the
+// process may have open, or zero if that is unknown or unlimited. The
+// count is at least one and at most 256.
+int bsts_Bosatsu_Prog_compute_worker_limit(const char *requested, unsigned int cpus, unsigned long descriptors);
+
 // One outstanding native IO operation for this suspension. A second
 // submission before the first completes returns UV_EBUSY. Work runs on the
 // IO worker, returns Pure or Raise and can use managed values. A request

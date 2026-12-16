@@ -40,10 +40,14 @@ enum Outcome[e: +*, a: +*]:
 
 # Defer a pure function until the program runs. The calling fiber waits
 # for the value. Where the backend has compute workers the thunk runs on
-# one of them. A running thunk is never interrupted. A caller canceled
-# meanwhile waits for the thunk to return, discards the value and then
-# stops. A thunk still waiting for a worker when the request arrives
-# never runs.
+# one of them. The C runner starts up to one worker for each available
+# CPU, or the number in the environment variable `BOSATSU_WORKER_THREADS`
+# when that is a positive integer. The other runners evaluate the thunk
+# on the fiber's own thread.
+#
+# A running thunk is never interrupted. A caller canceled meanwhile waits
+# for the thunk to return, discards the value and then stops. A thunk
+# still waiting for a worker when the request arrives never runs.
 external def compute[a](thunk: Unit -> a) -> forall e. Prog[e, a]
 
 # Go to the back of the ready queue so other fibers and IO can run. A

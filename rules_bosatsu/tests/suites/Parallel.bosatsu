@@ -1,0 +1,34 @@
+package Demo/Parallel
+
+from Bosatsu/Prog import Prog, ProgTest, map
+from Bosatsu/Prog/Concurrent import both, compute
+
+# Allocate and drop a list on every round, so the collector runs many
+# times while this is on a worker.
+def churn(seed: Int) -> Int:
+  range(60).foldl_List(seed, (acc, round) ->
+    total = range(4000).map_List(n -> n.add(round)).foldl_List(acc, add)
+    mod_Int(total, 1000003)
+  )
+
+def keep_first[e](first: e, _: e) -> e: first
+
+def sum_pair[e](left: Prog[e, Int], right: Prog[e, Int]) -> Prog[e, Int]:
+  both(left, right, keep_first).map(((x, y)) -> x.add(y))
+
+def two[e](seed: Int) -> Prog[e, Int]:
+  sum_pair(compute(_ -> churn(seed)), compute(_ -> churn(seed.add(1))))
+
+def four[e](seed: Int) -> Prog[e, Int]:
+  sum_pair(two(seed), two(seed.add(2)))
+
+# Eight jobs wait for the runtime's compute workers at once.
+def eight[e](seed: Int) -> Prog[e, Int]:
+  sum_pair(four(seed), four(seed.add(4)))
+
+# The same eight values, computed on the main thread.
+expected = range(8).foldl_List(0, (acc, n) -> acc.add(churn(n.add(1))))
+
+checks = ProgTest(_ -> eight(1).map(total ->
+  Assertion(total.eq_Int(expected), "compute workers return what the main thread computes")
+))
