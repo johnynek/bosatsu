@@ -290,6 +290,10 @@ def run_capture(cmd: Command, input: Option[Bosatsu/IO/Bytes::Bytes], limits: Ca
 
 Start a child with inherited working directory and environment.
 The effect returns when launch succeeds or fails.
+The caller owns the child and each `Pipe` handle in the result. Prefer
+`with_process`, which stops, reaps and closes on every exit, including
+cancellation. A child that has not been waited for when the run ends is
+killed and reaped then, and pipes left open are closed.
 If borrowing a handle is unsupported, choose `Pipe` and transfer data
 explicitly, or `Inherit` for the parent's streams. The Scala.js evaluator
 cannot spawn children. For portable code, accept the result as input.
@@ -307,6 +311,7 @@ def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Bosatsu/Prog::
 Start a configured child. Choose `Pipe` instead of an unsupported
 `UseHandle` and arrange to service the pipe. With inherited settings
 `spawn` is sufficient. Neither launches children on Scala.js.
+Ownership is as for `spawn`. Prefer `with_command`.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Command`](#type-command), [`SpawnResult`](#type-spawnresult), [`StdioConfig`](#type-stdioconfig)
 
@@ -359,11 +364,32 @@ def wait_timeout(p: Process, d: Bosatsu/IO/Time::Duration) -> Bosatsu/Prog::Prog
 
 ### `with_command`
 
-Clean up all returned pipes and the direct child on both success and
-failure. Handles borrowed through UseHandle remain caller-owned.
+Start a child and lend it to use. On every exit, including a failure
+or cancellation of use, stop the direct child if it is still running,
+reap it and close all returned pipes. A child that is still running
+gets terminate, then grace to exit, then kill. Handles borrowed through
+UseHandle remain caller-owned.
+The scope has no error type of its own. map_error turns
+`LaunchFailed(err)` and `CleanupFailed(err)` into the caller's type. If
+use fails with `first` and cleanup with `second`, the error is
+`combine_errors(first, map_error(CleanupFailed(second)))`. Several
+cleanup failures arrive as one MultipleErrors, in the order they
+happened. CleanupFailed means the command was launched, so do not
+restart it on that basis.
+map_error is a pure function, where core_alpha 9 took a handler that
+returned a Prog. Keep it pure. The two failures are raised inside the
+bracket's protected acquire and release, whose results are a
+SpawnResult and Unit, so a handler's `a` has nowhere to go there.
+Raised there, a cleanup failure is the scope's error even when use was
+canceled. A handler with effects could only run after the bracket:
+- Unprotected, a request that arrives before the handler raises ends
+  the program as `Canceled` and the cleanup failure is never reported.
+- Protected, the caller's handler cannot be canceled, and its value is
+  still dropped whenever use failed or was canceled.
+To run effects on a failure or turn it into a value, use `recover`
+around the scope.
 If borrowing is unsupported, choose `Pipe` up front and service it
 explicitly. Scala.js callers must supply input without spawning.
-Do not restart the command after a cleanup error.
 
 references: [`Bosatsu/IO/Time::Duration`](Time.html#type-duration), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Command`](#type-command), [`CommandScopeError`](#type-commandscopeerror), [`SpawnResult`](#type-spawnresult), [`StdioConfig`](#type-stdioconfig)
 
@@ -372,7 +398,8 @@ def with_command[a, b](
     cmd: Command,
     stdio: StdioConfig,
     grace: Bosatsu/IO/Time::Duration,
-    on_error: CommandScopeError -> Bosatsu/Prog::Prog[a, b],
+    map_error: CommandScopeError -> a,
+    combine_errors: (a, a) -> a,
     use: SpawnResult -> Bosatsu/Prog::Prog[a, b]
 ) -> Bosatsu/Prog::Prog[a, b]
 ```
@@ -381,7 +408,8 @@ def with_command[a, b](
 
 ### `with_process`
 
-Scope a child with inherited working directory and environment.
+Scope a child with inherited working directory and environment, as
+`with_command` does. map_error receives a launch or cleanup failure.
 Use `Pipe` for explicit transfers when `UseHandle` is unsupported.
 Scala.js cannot launch a child. Supply the data directly there.
 
@@ -393,7 +421,8 @@ def with_process[a, b](
     args: List[String],
     stdio: StdioConfig,
     grace: Bosatsu/IO/Time::Duration,
-    on_error: Bosatsu/IO/Error::IOError -> Bosatsu/Prog::Prog[a, b],
+    map_error: Bosatsu/IO/Error::IOError -> a,
+    combine_errors: (a, a) -> a,
     use: SpawnResult -> Bosatsu/Prog::Prog[a, b]
 ) -> Bosatsu/Prog::Prog[a, b]
 ```

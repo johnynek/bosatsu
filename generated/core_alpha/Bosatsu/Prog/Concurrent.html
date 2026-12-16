@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -125,13 +125,12 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#bosatsu-prog-concurrent" name="bosatsu-prog-concurrent" class="anchor"><span class="anchor-link"></span></a><code>Bosatsu/Prog/Concurrent</code></h1>
-<p>private package</p>
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Prog/Concurrent.bosatsu"><code>test_workspace/Bosatsu/Prog/Concurrent.bosatsu</code></a></p>
 <p>public dependencies: <a href="../Prog.html"><code>Bosatsu/Prog</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
   <li>Types: <a href="#type-fiber"><code>Fiber</code></a>, <a href="#type-joinerror"><code>JoinError</code></a>, <a href="#type-outcome"><code>Outcome</code></a></li>
-  <li>Values: <a href="#value-both"><code>both</code></a>, <a href="#value-both-outcomes"><code>both_outcomes</code></a>, <a href="#value-bracket"><code>bracket</code></a>, <a href="#value-cancel"><code>cancel</code></a>, <a href="#value-cede"><code>cede</code></a>, <a href="#value-compute"><code>compute</code></a>, <a href="#value-join"><code>join</code></a>, <a href="#value-race"><code>race</code></a>, <a href="#value-with-fiber"><code>with_fiber</code></a></li>
+  <li>Values: <a href="#value-both"><code>both</code></a>, <a href="#value-both-outcomes"><code>both_outcomes</code></a>, <a href="#value-bracket"><code>bracket</code></a>, <a href="#value-cancel"><code>cancel</code></a>, <a href="#value-cede"><code>cede</code></a>, <a href="#value-compute"><code>compute</code></a>, <a href="#value-join"><code>join</code></a>, <a href="#value-race"><code>race</code></a>, <a href="#value-uncancelable"><code>uncancelable</code></a>, <a href="#value-with-fiber"><code>with_fiber</code></a></li>
 </ul>
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-fiber"></a>
@@ -235,6 +234,18 @@ _ &lt;- close(h).await()
     b
 ](left: Bosatsu/Prog::Prog[a, b], right: Bosatsu/Prog::Prog[a, b], combine_errors: (a, a) -&gt; a) -&gt; Bosatsu/Prog::Prog[a, b]
 </code></pre>
+<a id="value-uncancelable"></a>
+<h3><a href="#uncancelable" name="uncancelable" class="anchor"><span class="anchor-link"></span></a><code>uncancelable</code></h3>
+<p>Run prog without acting on cancellation inside it, so prog either does not start or runs to its end: - A request already pending skips prog, as it skips any next step. - A request that arrives while prog runs waits until prog has finished.  The value is then discarded and the caller ends as <code>Canceled</code>. - An error from prog is raised either way, since failure takes  precedence. - The request does not reach fibers started inside prog until prog has  finished. Use it for a step that must not be cut in half, such as a commit and the note that it happened. Record what a later release needs inside the block, because a canceled caller never sees the value:</p>
+<pre class="prettyprint"><code class="language-bosatsu">uncancelable((
+  _ &lt;- rename(tmp, target, ReplaceExisting).await()
+  set(state, Published)
+))
+</code></pre>
+<p>Keep prog short. Nothing inside it restores cancellation, so a block that waits forever makes its fiber impossible to stop. It releases nothing: hold a resource with <code>bracket</code>. It is the same protection as a bracket&rsquo;s acquire, with no release owed.</p>
+<p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def uncancelable[a, b](prog: Bosatsu/Prog::Prog[a, b]) -&gt; Bosatsu/Prog::Prog[a, b]
+</code></pre>
 <a id="value-with-fiber"></a>
 <h3><a href="#with-fiber" name="with-fiber" class="anchor"><span class="anchor-link"></span></a><code>with_fiber</code></h3>
 <p>Run child beside use, which borrows its fiber. On every exit the scope requests cancellation of unfinished work and joins the child, so the child and its brackets are finished before with_fiber returns. A failed child fails the scope even if use never joined it. A handle that escapes use stays valid and names the finished execution.</p>
@@ -322,7 +333,7 @@ _ &lt;- close(h).await()
 <script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ae9c5dcd-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-567ce34b-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

@@ -355,6 +355,8 @@ Open a file without following a final symlink. If a creation mode
 is unsupported, use `DefaultPermissions` only when host defaults are
 acceptable. If no-follow opens are unavailable, or the file is a link,
 use `open_file_follow` on a trusted path. Never check, then open.
+The caller owns the handle and must `close` it. Prefer `with_file`,
+which closes on every exit, including cancellation.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
 
@@ -557,6 +559,10 @@ If atomic replacement is unsupported, `with_new_file` can write a fresh
 name, visible during writing. Never retry a writer automatically.
 Use `replace_file_at` to pin the directory across operations.
 Atomic replacement alone does not ensure crash durability.
+If the writer fails or is canceled, the staging entry is removed and the
+destination keeps its old contents. A cancellation that arrives while
+the rename is in flight lets it finish, so the program can end as
+canceled with the new contents in place.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode)
 
@@ -724,7 +730,8 @@ def with_dir[a](
 
 ### `with_file`
 
-Open, lend and close a file. For unsupported creation permissions,
+Open, lend and close a file. The close runs when use returns, fails
+or is canceled. For unsupported creation permissions,
 choose `DefaultPermissions` only if appropriate. There is no portable
 substitute for no-follow open. Never replay a callback on failure.
 
@@ -777,8 +784,9 @@ def with_new_file[a](
 
 ### `with_temp_file`
 
-Close and unlink a private temporary file after use. Control its name
-until cleanup. Pass an empty suffix if suffixes are unsupported.
+Close and unlink a private temporary file after use, also when use fails
+or is canceled. Control its name until cleanup. Pass an empty suffix if
+suffixes are unsupported.
 If private creation or typed removal is unavailable, keep intermediate
 data in `Bytes`. No portable disk alternative guarantees private access.
 

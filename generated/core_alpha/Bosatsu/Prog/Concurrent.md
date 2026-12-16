@@ -4,8 +4,6 @@ github.base_url=
 
 # `Bosatsu/Prog/Concurrent`
 
-private package
-
 source code:
 - [`test_workspace/Bosatsu/Prog/Concurrent.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Prog/Concurrent.bosatsu)
 
@@ -17,7 +15,7 @@ public dependencies: [`Bosatsu/Prog`](../Prog.html)
 - Values: [`both`](#value-both), [`both_outcomes`](#value-both-outcomes),
 [`bracket`](#value-bracket), [`cancel`](#value-cancel), [`cede`](#value-cede),
 [`compute`](#value-compute), [`join`](#value-join), [`race`](#value-race),
-[`with_fiber`](#value-with-fiber)
+[`uncancelable`](#value-uncancelable), [`with_fiber`](#value-with-fiber)
 
 ## Types
 
@@ -268,6 +266,39 @@ references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 def race[a,
     b
 ](left: Bosatsu/Prog::Prog[a, b], right: Bosatsu/Prog::Prog[a, b], combine_errors: (a, a) -> a) -> Bosatsu/Prog::Prog[a, b]
+```
+
+<a id="value-uncancelable"></a>
+
+### `uncancelable`
+
+Run prog without acting on cancellation inside it, so prog either does
+not start or runs to its end:
+- A request already pending skips prog, as it skips any next step.
+- A request that arrives while prog runs waits until prog has finished.
+  The value is then discarded and the caller ends as `Canceled`.
+- An error from prog is raised either way, since failure takes
+  precedence.
+- The request does not reach fibers started inside prog until prog has
+  finished.
+Use it for a step that must not be cut in half, such as a commit and
+the note that it happened. Record what a later release needs inside the
+block, because a canceled caller never sees the value:
+```bosatsu
+uncancelable((
+  _ <- rename(tmp, target, ReplaceExisting).await()
+  set(state, Published)
+))
+```
+Keep prog short. Nothing inside it restores cancellation, so a block
+that waits forever makes its fiber impossible to stop. It releases
+nothing: hold a resource with `bracket`. It is the same protection as a
+bracket's acquire, with no release owed.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
+
+```bosatsu
+def uncancelable[a, b](prog: Bosatsu/Prog::Prog[a, b]) -> Bosatsu/Prog::Prog[a, b]
 ```
 
 <a id="value-with-fiber"></a>

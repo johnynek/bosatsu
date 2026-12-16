@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -287,13 +287,13 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-spawn"></a>
 <h3><a href="#spawn" name="spawn" class="anchor"><span class="anchor-link"></span></a><code>spawn</code></h3>
-<p>Start a child with inherited working directory and environment. The effect returns when launch succeeds or fails. If borrowing a handle is unsupported, choose <code>Pipe</code> and transfer data explicitly, or <code>Inherit</code> for the parent&rsquo;s streams. The Scala.js evaluator cannot spawn children. For portable code, accept the result as input.</p>
+<p>Start a child with inherited working directory and environment. The effect returns when launch succeeds or fails. The caller owns the child and each <code>Pipe</code> handle in the result. Prefer <code>with_process</code>, which stops, reaps and closes on every exit, including cancellation. A child that has not been waited for when the run ends is killed and reaped then, and pipes left open are closed. If borrowing a handle is unsupported, choose <code>Pipe</code> and transfer data explicitly, or <code>Inherit</code> for the parent&rsquo;s streams. The Scala.js evaluator cannot spawn children. For portable code, accept the result as input.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="#type-spawnresult"><code>SpawnResult</code></a>, <a href="#type-stdioconfig"><code>StdioConfig</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def spawn(cmd: String, args: List[String], stdio: StdioConfig) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, SpawnResult]
 </code></pre>
 <a id="value-spawn-command"></a>
 <h3><a href="#spawn-command" name="spawn-command" class="anchor"><span class="anchor-link"></span></a><code>spawn_command</code></h3>
-<p>Start a configured child. Choose <code>Pipe</code> instead of an unsupported <code>UseHandle</code> and arrange to service the pipe. With inherited settings <code>spawn</code> is sufficient. Neither launches children on Scala.js.</p>
+<p>Start a configured child. Choose <code>Pipe</code> instead of an unsupported <code>UseHandle</code> and arrange to service the pipe. With inherited settings <code>spawn</code> is sufficient. Neither launches children on Scala.js. Ownership is as for <code>spawn</code>. Prefer <code>with_command</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-command"><code>Command</code></a>, <a href="#type-spawnresult"><code>SpawnResult</code></a>, <a href="#type-stdioconfig"><code>StdioConfig</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def spawn_command(cmd: Command, stdio: StdioConfig) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, SpawnResult]
 </code></pre>
@@ -317,26 +317,28 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-with-command"></a>
 <h3><a href="#with-command" name="with-command" class="anchor"><span class="anchor-link"></span></a><code>with_command</code></h3>
-<p>Clean up all returned pipes and the direct child on both success and failure. Handles borrowed through UseHandle remain caller-owned. If borrowing is unsupported, choose <code>Pipe</code> up front and service it explicitly. Scala.js callers must supply input without spawning. Do not restart the command after a cleanup error.</p>
+<p>Start a child and lend it to use. On every exit, including a failure or cancellation of use, stop the direct child if it is still running, reap it and close all returned pipes. A child that is still running gets terminate, then grace to exit, then kill. Handles borrowed through UseHandle remain caller-owned. The scope has no error type of its own. map_error turns <code>LaunchFailed(err)</code> and <code>CleanupFailed(err)</code> into the caller&rsquo;s type. If use fails with <code>first</code> and cleanup with <code>second</code>, the error is <code>combine_errors(first, map_error(CleanupFailed(second)))</code>. Several cleanup failures arrive as one MultipleErrors, in the order they happened. CleanupFailed means the command was launched, so do not restart it on that basis. map_error is a pure function, where core_alpha 9 took a handler that returned a Prog. Keep it pure. The two failures are raised inside the bracket&rsquo;s protected acquire and release, whose results are a SpawnResult and Unit, so a handler&rsquo;s <code>a</code> has nowhere to go there. Raised there, a cleanup failure is the scope&rsquo;s error even when use was canceled. A handler with effects could only run after the bracket: - Unprotected, a request that arrives before the handler raises ends  the program as <code>Canceled</code> and the cleanup failure is never reported. - Protected, the caller&rsquo;s handler cannot be canceled, and its value is  still dropped whenever use failed or was canceled. To run effects on a failure or turn it into a value, use <code>recover</code> around the scope. If borrowing is unsupported, choose <code>Pipe</code> up front and service it explicitly. Scala.js callers must supply input without spawning.</p>
 <p>references: <a href="Time.html#type-duration"><code>Bosatsu/IO/Time::Duration</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-command"><code>Command</code></a>, <a href="#type-commandscopeerror"><code>CommandScopeError</code></a>, <a href="#type-spawnresult"><code>SpawnResult</code></a>, <a href="#type-stdioconfig"><code>StdioConfig</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_command[a, b](
     cmd: Command,
     stdio: StdioConfig,
     grace: Bosatsu/IO/Time::Duration,
-    on_error: CommandScopeError -&gt; Bosatsu/Prog::Prog[a, b],
+    map_error: CommandScopeError -&gt; a,
+    combine_errors: (a, a) -&gt; a,
     use: SpawnResult -&gt; Bosatsu/Prog::Prog[a, b]
 ) -&gt; Bosatsu/Prog::Prog[a, b]
 </code></pre>
 <a id="value-with-process"></a>
 <h3><a href="#with-process" name="with-process" class="anchor"><span class="anchor-link"></span></a><code>with_process</code></h3>
-<p>Scope a child with inherited working directory and environment. Use <code>Pipe</code> for explicit transfers when <code>UseHandle</code> is unsupported. Scala.js cannot launch a child. Supply the data directly there.</p>
+<p>Scope a child with inherited working directory and environment, as <code>with_command</code> does. map_error receives a launch or cleanup failure. Use <code>Pipe</code> for explicit transfers when <code>UseHandle</code> is unsupported. Scala.js cannot launch a child. Supply the data directly there.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Time.html#type-duration"><code>Bosatsu/IO/Time::Duration</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="#type-spawnresult"><code>SpawnResult</code></a>, <a href="#type-stdioconfig"><code>StdioConfig</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_process[a, b](
     cmd: String,
     args: List[String],
     stdio: StdioConfig,
     grace: Bosatsu/IO/Time::Duration,
-    on_error: Bosatsu/IO/Error::IOError -&gt; Bosatsu/Prog::Prog[a, b],
+    map_error: Bosatsu/IO/Error::IOError -&gt; a,
+    combine_errors: (a, a) -&gt; a,
     use: SpawnResult -&gt; Bosatsu/Prog::Prog[a, b]
 ) -&gt; Bosatsu/Prog::Prog[a, b]
 </code></pre>
@@ -417,7 +419,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ae9c5dcd-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-567ce34b-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

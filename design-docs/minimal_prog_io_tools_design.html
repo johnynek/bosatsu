@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -348,7 +348,8 @@ def with_command[e, a](
   cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
-  on_error: CommandScopeError -&gt; Prog[e, a],
+  map_error: CommandScopeError -&gt; e,
+  combine_errors: (e, e) -&gt; e,
   use: SpawnResult -&gt; Prog[e, a],
 ) -&gt; Prog[e, a]
 def with_process[e, a](
@@ -356,7 +357,8 @@ def with_process[e, a](
   args: List[String],
   stdio: StdioConfig,
   grace: Duration,
-  on_error: IOError -&gt; Prog[e, a],
+  map_error: IOError -&gt; e,
+  combine_errors: (e, e) -&gt; e,
   use: SpawnResult -&gt; Prog[e, a],
 ) -&gt; Prog[e, a]
 def duration_from_nanos(nanos: Int) -&gt; Duration
@@ -391,7 +393,7 @@ def git_status(checkout):
 <h2><a href="#spawned-process-lifecycle" name="spawned-process-lifecycle" class="anchor"><span class="anchor-link"></span></a>Spawned-process lifecycle</h2>
 <p><code>terminate</code> and <code>kill</code> operate only on the direct child represented by the <code>Process</code> returned from <code>spawn</code>. <code>terminate</code> requests the backend&rsquo;s best available normal stop and <code>kill</code> requests its best available forceful stop; neither promise a graceful application shutdown. Each returns <code>AlreadyExited</code> after final status is recorded, or <code>StopSent</code> when it issues a request. These are semantic operations: <code>Bosatsu/IO/Core</code> exposes neither raw signals nor control of descendants, process trees, process groups, or job objects.</p>
 <p><code>poll</code> is nonblocking. <code>wait_timeout</code> returns <code>None</code> when its duration expires without consuming the eventual result. <code>wait</code>, <code>poll</code>, and <code>wait_timeout</code> observe the same recorded, normalized integer status after exit, so repeated <code>wait</code> calls return the same value.</p>
-<p>At the low level, a <code>spawn</code> caller owns every handle returned for <code>Stdio.Pipe</code> and must close it. Lifecycle operations do not close or drain those handles. A handle supplied in <code>Stdio.UseHandle</code> remains caller-owned. Supply a readable handle for stdin and writable handles for stdout and stderr. Avoid concurrent use until <code>wait</code> finishes. A child borrowing a regular file as stdin starts at the caller&rsquo;s logical byte position, even after a text read. The JVM copies regular files through pipes, so the position after <code>wait</code> can advance beyond what the child consumed. If a stream cannot be borrowed safely, the operation fails with <code>Unsupported</code> before launch. This includes other processes&rsquo; pipes on the JVM and previously read buffered stdin on the JVM and Python. A child that ignores borrowed stdin retains its exit status. On the JVM, capture and borrowed file input require POSIX FIFOs, a writable temporary directory and the system <code>mkfifo</code> utility. FIFO names are removed after launch. Input and output bytes stay in memory. <code>Null</code> delivers EOF on stdin and discards output.</p>
+<p>At the low level, a <code>spawn</code> caller owns every handle returned for <code>Stdio.Pipe</code> and must close it. Lifecycle operations do not close or drain those handles. When a run ends, the runtime kills and reaps each child the program neither waited for nor scoped, then closes the handles it left open. A raw <code>spawn</code> therefore does not outlive the run, and does not keep it waiting. This only bounds a leak. Use <code>with_command</code> to stop a child in an orderly way and at the point where the program is done with it. A handle supplied in <code>Stdio.UseHandle</code> remains caller-owned. Supply a readable handle for stdin and writable handles for stdout and stderr. Avoid concurrent use until <code>wait</code> finishes. A child borrowing a regular file as stdin starts at the caller&rsquo;s logical byte position, even after a text read. The JVM copies regular files through pipes, so the position after <code>wait</code> can advance beyond what the child consumed. If a stream cannot be borrowed safely, the operation fails with <code>Unsupported</code> before launch. This includes other processes&rsquo; pipes on the JVM and previously read buffered stdin on the JVM and Python. A child that ignores borrowed stdin retains its exit status. On the JVM, capture and borrowed file input require POSIX FIFOs, a writable temporary directory and the system <code>mkfifo</code> utility. FIFO names are removed after launch. Input and output bytes stay in memory. <code>Null</code> delivers EOF on stdin and discards output.</p>
 <p>For example, a caller interested only in the status can discard output without opening pipes it would have to drain.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Prog import Prog, raise_error, map_err
 from Bosatsu/IO/Error import IOError
@@ -408,18 +410,20 @@ from Bosatsu/IO/Core import (
 enum DiffError:
   ScopeFailed(error: CommandScopeError)
   WaitFailed(error: IOError)
+  Both(first: DiffError, second: DiffError)
 
 def diff_status(checkout: Path) -&gt; Prog[DiffError, Int]:
   with_command(
     Command(&quot;git&quot;, [&quot;diff&quot;, &quot;--quiet&quot;], InDirectory(checkout), InheritEnv),
     StdioConfig(Null, Null, Null),
     duration_from_nanos(1000000000),
-    err -&gt; raise_error(ScopeFailed(err)),
+    ScopeFailed,
+    Both,
     SpawnResult(proc, ...) -&gt; wait(proc).map_err(WaitFailed),
   )
 </code></pre>
-<p><code>with_command</code> calls <code>on_error(LaunchFailed(err))</code> when it cannot start the command. A <code>CleanupFailed(err)</code> means <code>use</code> already succeeded. Retrying then can repeat the command&rsquo;s effects. If <code>use</code> fails, cleanup still runs and the original callback error wins. The older <code>with_process</code> uses <code>InheritCwd</code> and <code>InheritEnv</code> and passes the underlying <code>IOError</code> for either phase.</p>
-<p>When <code>use</code> returns, the scope observes or stops the direct child, waits up to the grace duration before escalating to <code>kill</code>, attempts a final <code>wait</code>, then closes returned pipes. Negative grace is equivalent to zero. Stopping the child first prevents an implicit flush to a full pipe from blocking termination. If the child needs input, flush or close its stdin during <code>use</code>. Close it before waiting when the child needs EOF. The scope does not drain output or close caller-supplied <code>UseHandle</code> resources.</p>
+<p><code>with_command</code> is a <code>bracket</code> from <code>Bosatsu/Prog/Concurrent</code>. It has no error type of its own. <code>map_error</code> turns a scope failure into the caller&rsquo;s type. <code>LaunchFailed(err)</code> means the command never started. <code>CleanupFailed(err)</code> means it was launched and stopping, reaping or closing then failed, whether or not <code>use</code> completed. Retrying then can repeat the command&rsquo;s effects. If <code>use</code> fails with <code>first</code> and cleanup fails with <code>second</code>, the scope raises <code>combine_errors(first, map_error(CleanupFailed(second)))</code>, so neither is lost. Several cleanup failures arrive as one <code>MultipleErrors</code> in the order they happened. To turn a failure into a value, use <code>recover</code> around the scope. <code>with_process</code> uses <code>InheritCwd</code> and <code>InheritEnv</code> and maps the underlying <code>IOError</code> of either phase.</p>
+<p>Cleanup runs on every exit from <code>use</code>: a result, an error, or cancellation of the fiber that runs the scope. The scope observes or stops the direct child, waits up to the grace duration before escalating to <code>kill</code>, attempts a final <code>wait</code>, then closes returned pipes. Negative grace is equivalent to zero. Stopping the child first prevents an implicit flush to a full pipe from blocking termination. If the child needs input, flush or close its stdin during <code>use</code>. Close it before waiting when the child needs EOF. The scope does not drain output or close caller-supplied <code>UseHandle</code> resources.</p>
 <h2><a href="#native-paths-and-unicode-in-core-alpha-10" name="native-paths-and-unicode-in-core-alpha-10" class="anchor"><span class="anchor-link"></span></a>Native paths and Unicode in core_alpha 10</h2>
 <p>A file name can contain bytes that do not form a Unicode string. For example, on Linux the names with bytes <code>78 ff</code> and <code>78 ef bf bd</code> can identify two different files. Replacing the first invalid byte with U+FFFD would send a later <code>remove</code> to the second file. A literal backslash in a POSIX filename presents the same problem if a runtime turns it into a slash.</p>
 <p><code>Path</code> privately wraps <code>Bytes</code>. Keep each path from <code>list_dir</code> or a temporary file operation intact for subsequent IO. The constructor is hidden.</p>
@@ -437,7 +441,18 @@ def diff_status(checkout: Path) -&gt; Prog[DiffError, Int]:
     case None: None
     case Some(name): Some(path_join(dir, name))
 </code></pre>
-<p>The public IO operations keep their types. Rebuild with the matching compiler, runtime and <code>core_alpha</code>. Alpha releases do not support mixing versions of the library and runtime.</p>
+<p>The public IO operations keep their types, except <code>with_command</code> and <code>with_process</code>. Their <code>on_error</code> callback, which returned a <code>Prog</code>, is replaced by a pure <code>map_error</code> and a <code>combine_errors</code>. A callback that re-raised becomes the mapping alone. One that recovered a value moves to a <code>recover</code> around the scope. The mapping is pure so that the helper can raise a cleanup failure inside its protected release, where a cancellation request cannot cause it to be lost.</p>
+<pre class="prettyprint"><code class="language-bosatsu"># core_alpha 9
+with_process(cmd, args, stdio, grace, err -&gt; raise_error(Failed(err)), use)
+with_process(cmd, args, stdio, grace, _ -&gt; pure(default), use)
+
+# core_alpha 10
+with_process(cmd, args, stdio, grace, Failed, Both, use)
+with_process(cmd, args, stdio, grace, Failed, Both, use)
+  .recover(_ -&gt; pure(default))
+</code></pre>
+<p>A cleanup failure is no longer dropped when <code>use</code> fails: both errors reach <code>combine_errors</code>, the callback&rsquo;s first. The scopes of <code>Bosatsu/IO/File</code> and <code>Bosatsu/IO/Handle</code> keep their types and now also release when the fiber running them is canceled.</p>
+<p>Rebuild with the matching compiler, runtime and <code>core_alpha</code>. Alpha releases do not support mixing versions of the library and runtime.</p>
 <p>The C backend erases types to <code>BValue</code>. When an argument or result changes representation incompatibly, give the external a fresh C symbol, even if the change is inside a record or an option. For example, <code>native_open_file</code> replaces <code>open_file</code> for byte paths. A future incompatible change could use <code>native_open_file_v2</code>. This lets the linker reject a mismatched runtime before either side interprets the other&rsquo;s values.</p>
 <p>C passes NUL-terminated copies of byte slices to libuv. Python uses bytes on POSIX and Node uses Buffer paths and byte directory listings. The JVM checks that each entry round-trips through the default filesystem provider. For names that lose information through Java text it uses a percent-quoted file URI and verifies the recovered bytes against the original path.</p>
 <p>A child working directory uses the same <code>Path</code> as file IO. C and Python can pass its bytes directly on POSIX. Java&rsquo;s <code>ProcessBuilder</code> requires a <code>File</code>. If converting to it changes the directory, the JVM reports <code>InvalidUtf8</code> before launching the command. Executable names, arguments and environment edits remain Unicode strings.</p>
@@ -664,7 +679,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ae9c5dcd-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-567ce34b-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

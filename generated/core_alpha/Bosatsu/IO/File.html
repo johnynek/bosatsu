@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -290,7 +290,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-open-file"></a>
 <h3><a href="#open-file" name="open-file" class="anchor"><span class="anchor-link"></span></a><code>open_file</code></h3>
-<p>Open a file without following a final symlink. If a creation mode is unsupported, use <code>DefaultPermissions</code> only when host defaults are acceptable. If no-follow opens are unavailable, or the file is a link, use <code>open_file_follow</code> on a trusted path. Never check, then open.</p>
+<p>Open a file without following a final symlink. If a creation mode is unsupported, use <code>DefaultPermissions</code> only when host defaults are acceptable. If no-follow opens are unavailable, or the file is a link, use <code>open_file_follow</code> on a trusted path. Never check, then open. The caller owns the handle and must <code>close</code> it. Prefer <code>with_file</code>, which closes on every exit, including cancellation.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-openmode"><code>OpenMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def open_file(path: Bosatsu/IO/Path::Path, mode: OpenMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
@@ -378,7 +378,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-replace-file"></a>
 <h3><a href="#replace-file" name="replace-file" class="anchor"><span class="anchor-link"></span></a><code>replace_file</code></h3>
-<p>Stage beside the destination, then atomically replace its entry. Keep the parent path stable and control the staging name throughout. If atomic replacement is unsupported, <code>with_new_file</code> can write a fresh name, visible during writing. Never retry a writer automatically. Use <code>replace_file_at</code> to pin the directory across operations. Atomic replacement alone does not ensure crash durability.</p>
+<p>Stage beside the destination, then atomically replace its entry. Keep the parent path stable and control the staging name throughout. If atomic replacement is unsupported, <code>with_new_file</code> can write a fresh name, visible during writing. Never retry a writer automatically. Use <code>replace_file_at</code> to pin the directory across operations. Atomic replacement alone does not ensure crash durability. If the writer fails or is canceled, the staging entry is removed and the destination keeps its old contents. A cancellation that arrives while the rename is in flight lets it finish, so the program can end as canceled with the new contents in place.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def replace_file[a](
     path: Bosatsu/IO/Path::Path,
@@ -456,7 +456,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-with-file"></a>
 <h3><a href="#with-file" name="with-file" class="anchor"><span class="anchor-link"></span></a><code>with_file</code></h3>
-<p>Open, lend and close a file. For unsupported creation permissions, choose <code>DefaultPermissions</code> only if appropriate. There is no portable substitute for no-follow open. Never replay a callback on failure.</p>
+<p>Open, lend and close a file. The close runs when use returns, fails or is canceled. For unsupported creation permissions, choose <code>DefaultPermissions</code> only if appropriate. There is no portable substitute for no-follow open. Never replay a callback on failure.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-openmode"><code>OpenMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_file[a](
     path: Bosatsu/IO/Path::Path,
@@ -486,7 +486,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-with-temp-file"></a>
 <h3><a href="#with-temp-file" name="with-temp-file" class="anchor"><span class="anchor-link"></span></a><code>with_temp_file</code></h3>
-<p>Close and unlink a private temporary file after use. Control its name until cleanup. Pass an empty suffix if suffixes are unsupported. If private creation or typed removal is unavailable, keep intermediate data in <code>Bytes</code>. No portable disk alternative guarantees private access.</p>
+<p>Close and unlink a private temporary file after use, also when use fails or is canceled. Control its name until cleanup. Pass an empty suffix if suffixes are unsupported. If private creation or typed removal is unavailable, keep intermediate data in <code>Bytes</code>. No portable disk alternative guarantees private access.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="#type-tempfile"><code>TempFile</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_temp_file[a](
     dir: Option[Bosatsu/IO/Path::Path],
@@ -572,7 +572,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ae9c5dcd-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-567ce34b-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

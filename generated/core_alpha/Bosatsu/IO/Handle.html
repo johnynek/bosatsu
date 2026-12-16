@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -140,7 +140,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-close"></a>
 <h3><a href="#close" name="close" class="anchor"><span class="anchor-link"></span></a><code>close</code></h3>
-<p>Release an owned handle. Repeated close is harmless. Without host streams, use in-memory values that need no close. Never ignore a close failure on a real resource.</p>
+<p>Release an owned handle. Repeated close is harmless. Without host streams, use in-memory values that need no close. Never ignore a close failure on a real resource. A handle the program opened and never closed is closed when the run ends. That only bounds the leak, and a close that fails then fails the run. Use <code>with_handle</code> or a scope built on it to close at the right time.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def close(h: Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
@@ -191,7 +191,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </code></pre>
 <a id="value-with-handle"></a>
 <h3><a href="#with-handle" name="with-handle" class="anchor"><span class="anchor-link"></span></a><code>with_handle</code></h3>
-<p>Acquire ownership once per execution. A callback only borrows the handle. If the host lacks streams, work directly with <code>Bytes</code>. An unsupported operation in the callback or cleanup may follow successful effects.</p>
+<p>Acquire ownership once per execution and close the handle on every exit: when use returns, when it fails and when it is canceled. A callback only borrows the handle. If use fails with <code>first</code> and the close with <code>second</code>, the error is <code>MultipleErrors(&quot;closing handle&quot;, first, second)</code>. If the host lacks streams, work directly with <code>Bytes</code>. An unsupported operation in the callback or cleanup may follow successful effects.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_handle[a](
     acquire: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Handle],
@@ -287,7 +287,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ae9c5dcd-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-567ce34b-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

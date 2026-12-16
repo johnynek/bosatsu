@@ -37,6 +37,9 @@ type Handle
 Release an owned handle. Repeated close is harmless. Without host
 streams, use in-memory values that need no close. Never ignore a
 close failure on a real resource.
+A handle the program opened and never closed is closed when the run
+ends. That only bounds the leak, and a close that fails then fails the
+run. Use `with_handle` or a scope built on it to close at the right time.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Unit`](../Predef.html#type-unit)
 
@@ -143,7 +146,11 @@ stdout: Handle
 
 ### `with_handle`
 
-Acquire ownership once per execution. A callback only borrows the handle.
+Acquire ownership once per execution and close the handle on every
+exit: when use returns, when it fails and when it is canceled. A
+callback only borrows the handle. If use fails with `first` and the
+close with `second`, the error is
+`MultipleErrors("closing handle", first, second)`.
 If the host lacks streams, work directly with `Bytes`. An unsupported
 operation in the callback or cleanup may follow successful effects.
 

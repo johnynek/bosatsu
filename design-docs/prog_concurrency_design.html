@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ae9c5dcd*
+0.0.0+1-567ce34b*
 </div>
 </div>
 <div class="nav-toc">
@@ -125,23 +125,23 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#prog-concurrency-api-design" name="prog-concurrency-api-design" class="anchor"><span class="anchor-link"></span></a>Prog Concurrency API Design</h1>
-<p><strong>Status</strong> Partly implemented. Updated 2026-12-14. The package, a fiber scheduler on each backend and the C worker pools exist. The package is not exported yet. See <a href="#rollout-and-acceptance-tests">the rollout</a>.</p>
+<p><strong>Status</strong> Partly implemented. Updated 2026-12-15. The package, a fiber scheduler on each backend and the C worker pools exist. <code>core_alpha</code> exports the package, and the <code>Bosatsu/IO</code> resource helpers are written on <code>bracket</code>. See <a href="#rollout-and-acceptance-tests">the rollout</a>.</p>
 <p>A Bosatsu program should be able to hash two inputs in parallel, wait for a child process while draining its pipes, and stop work without leaking an open file. The caller should usually be able to express this without managing a thread, a pool, or the lifetime of a fiber.</p>
 <p>The safety requirement is the same for every backend. <strong>Out of memory is the only permitted runtime crash.</strong> Every other failure must have a typed representation and a handler. The rollout below treats this as a release criterion. Today&rsquo;s runtimes still have paths that violate it.</p>
 <h2><a href="#decisions" name="decisions" class="anchor"><span class="anchor-link"></span></a>Decisions</h2>
 <ul>
   <li>Keep <code>Prog[e, a]</code> as the effect boundary. Constructing a program, including  a concurrent one, performs no work.</li>
   <li>Put the new operations in <code>Bosatsu/Prog/Concurrent</code>. Prefer operations that  own their children. Keep unrestricted <code>start</code> private.</li>
-  <li>Implement <code>both_outcomes</code>, <code>both</code>, <code>race</code>, <code>with_fiber</code> and <code>bracket</code>  in Bosatsu. Share one private <code>join_either</code> for waiting on owned children.  Each backend supplies the same seven operations marked <code>external</code> below.</li>
+  <li>Implement <code>both_outcomes</code>, <code>both</code>, <code>race</code>, <code>with_fiber</code>, <code>bracket</code> and  <code>uncancelable</code> in Bosatsu. Share one private <code>join_either</code> for waiting on owned children.  Each backend supplies the same seven operations marked <code>external</code> below.</li>
   <li>Use one libuv loop per C program run and a separate, bounded pool for pure  computation. The loop schedules fibers and owns IO state.</li>
   <li>
   <p>Make acquisition, finalization and child ownership safe under cancellation  <strong>before</strong> exposing concurrent children. Even a runner failure can force  a scope to stop work.</p></li>
   <li>Keep the same outcome and resource semantics on JVM, Python and Node.  Available parallelism can differ. Correctness must never require two CPUs.</li>
 </ul>
 <h2><a href="#what-exists-today" name="what-exists-today" class="anchor"><span class="anchor-link"></span></a>What exists today</h2>
-<p><code>Bosatsu/Prog</code> already provides a stack-based interpreter, typed errors, <code>recover</code>, <code>recursive</code> and atomic <code>Var</code> operations. The C runtime runs <code>Main</code> and <code>ProgTest</code> on libuv. Each fiber keeps its continuation stack across suspension. Completions schedule a bounded turn, and blocking IO runs on a worker. Process launch also runs there because <a href="https://github.com/libuv/libuv/blob/v1.52.1/src/unix/process.c#L839-L892">libuv&rsquo;s Unix launch can wait for exec</a>. The <code>spawn</code> effect resumes after launch succeeds or fails. The IO pool has one worker. A request that arrives while it is busy waits in a queue owned by the loop, so its fiber parks without blocking the loop. The next launch can start while children from earlier launches are still running. The loop observes exit with <code>waitpid(WNOHANG)</code> and caches the status for <code>wait</code>, <code>wait_timeout</code>, and <code>poll</code>. A referenced watcher keeps the C runner alive until each child is reaped, even after the root produces its result. For a raw <code>spawn</code>, the runner waits for the child&rsquo;s exit. <code>with_command</code> owns shutdown and cleans up the child when its scope exits.</p>
+<p><code>Bosatsu/Prog</code> already provides a stack-based interpreter, typed errors, <code>recover</code>, <code>recursive</code> and atomic <code>Var</code> operations. The C runtime runs <code>Main</code> and <code>ProgTest</code> on libuv. Each fiber keeps its continuation stack across suspension. Completions schedule a bounded turn, and blocking IO runs on a worker. Process launch also runs there because <a href="https://github.com/libuv/libuv/blob/v1.52.1/src/unix/process.c#L839-L892">libuv&rsquo;s Unix launch can wait for exec</a>. The <code>spawn</code> effect resumes after launch succeeds or fails. The IO pool has one worker. A request that arrives while it is busy waits in a queue owned by the loop, so its fiber parks without blocking the loop. The next launch can start while children from earlier launches are still running. The loop observes exit with <code>waitpid(WNOHANG)</code> and caches the status for <code>wait</code>, <code>wait_timeout</code>, and <code>poll</code>. A referenced watcher keeps the C runner alive until each child is reaped. Once the root produces its result, the run kills the children the program has not collected and closes the handles it left open, as <a href="#what-a-run-owns">What a run owns</a> specifies. <code>with_command</code> owns shutdown and cleans up the child when its scope exits.</p>
 <p>The C runtime schedules fibers from a FIFO ready queue on that loop. Stream IO parks on libuv readiness and issues bounded nonblocking transfers. A private withdrawal hook can remove a stalled stream or process wait while preserving the handle and child. Fiber cancellation uses the same hook. It also withdraws a sleep and a compute job that no worker has started. Process waits have independent registrations and deadlines. A child borrows its <code>UseHandle</code> resources until exit. Opening a named FIFO and flushing a host C standard stream still use the IO worker. Bosatsu writes use unbuffered descriptor IO.</p>
-<p><code>Bosatsu/Prog/Concurrent</code> holds the definitions below. The C, JVM, Scala.js and Python runners each supply its seven externals, and the scenarios in <code>Bosatsu/Prog/ConcurrentTest</code> run unchanged on all of them. The package is not in the library&rsquo;s exported packages. The resource helpers in <code>Bosatsu/IO</code> do not use <code>bracket</code> yet, so canceling a fiber inside one would skip its release.</p>
+<p><code>Bosatsu/Prog/Concurrent</code> holds the definitions below. The C, JVM, Scala.js and Python runners each supply its seven externals, and the scenarios in <code>Bosatsu/Prog/ConcurrentTest</code> run unchanged on all of them. <code>core_alpha</code> exports the package. The resource helpers in <code>Bosatsu/IO</code> (<code>with_handle</code>, <code>with_file</code>, <code>with_file_follow</code>, <code>with_new_file</code>, <code>with_dir</code>, <code>with_temp_file</code>, <code>replace_file</code>, <code>replace_file_at</code>, <code>with_command</code> and <code>with_process</code>) are written on <code>bracket</code>, so canceling a fiber inside one runs its release.</p>
 <p>The Scala and Python interpreters offer cooperative execution only. They run every fiber on one thread. <code>compute</code> yields and then evaluates on that thread. A sleep is a parked timer that cancellation can withdraw. Every other host effect still blocks the scheduler until it returns. A scheduler fault is not yet a typed <code>RunResult</code> on any backend. The C runner reports it as a failed run and the interpreters raise.</p>
 <p>An echo child can wait for input before it produces output. When fibers share this loop, a suspended reader must leave the loop free to schedule the writer regardless of which effect starts first.</p>
 <h2><a href="#programming-model" name="programming-model" class="anchor"><span class="anchor-link"></span></a>Programming model</h2>
@@ -154,7 +154,7 @@ from Bosatsu/Prog import Prog, await, map, pure, recover
 
 export (
   Outcome(), compute, cede, both_outcomes, both, race,
-  Fiber, JoinError(), join, cancel, with_fiber, bracket
+  Fiber, JoinError(), join, cancel, with_fiber, bracket, uncancelable
 )
 exposes Bosatsu/Prog
 
@@ -314,7 +314,11 @@ def bracket[e, r, a](
   scoped(acquire, use, settle, (body, cleanup) -&gt;
     include_error(body, cleanup, combine_errors)
   )
+
+def uncancelable[e, a](prog: Prog[e, a]) -&gt; Prog[e, a]:
+  scoped(prog, pure, _ -&gt; pure(()), (body, _) -&gt; body)
 </code></pre>
+<p><code>uncancelable</code> is an acquisition that owes no release. Its program either does not start, because a request was already deliverable, or runs to its end. A request that arrives meanwhile is delivered when it has finished, and the value is then dropped. It adds no capability to the public API, since <code>bracket(prog, pure, _ -&gt; pure(()), ...)</code> behaves the same. No operation restores cancellation inside a protected region.</p>
 <p><code>include_error</code> preserves the body result unless the other operation failed. <code>stopped</code> uses the same rule to report child errors when no successful result can be delivered. Only the library can call <code>scoped</code>. Each use must preserve outstanding errors and propagate cancellation.</p>
 <ol>
   <li>If cancellation is already deliverable, skip acquisition. Otherwise protect  acquisition through registration of the finalizer. A failed acquisition  owns its partial cleanup. A successful one must install exactly one  release before unmasking, even if a cancellation request is pending.  Commit any reserved children with this frame in one scheduler step.  Discard uncommitted reservations on acquisition failure or a runner  fault. No child code has run and no child outcome is owed.</li>
@@ -465,13 +469,28 @@ def race[e, a](
 <h3><a href="#ownership-across-a-callback" name="ownership-across-a-callback" class="anchor"><span class="anchor-link"></span></a>Ownership across a callback</h3>
 <p>A cancellation race is also a resource ownership race. An open request can succeed after cancellation. Keep the descriptor with the request until ownership transfers to a scope or caller. If delivery loses, close it exactly once. Apply the same rule to partly constructed pipes and spawned processes. A cleanup failure follows the operation&rsquo;s typed error path through the enclosing handlers.</p>
 <p>Racing two raw opens is unsafe even if both succeed. The losing value can be discarded after the request has delivered it to the child. The scheduler cannot inspect an arbitrary <code>a</code> for handles or know which were shared through a <code>Var</code>. Race two scoped uses instead. For raw operations, track owned handles and processes from acquisition until explicit release or reaping. At run exit, stop and reap remaining owned children and close remaining owned handles, reporting teardown errors to the runner. Exclude borrowed resources. This bounds leaks to the run. Only a scope gives prompt cleanup.</p>
+<h4><a href="#what-a-run-owns" name="what-a-run-owns" class="anchor"><span class="anchor-link"></span></a>What a run owns</h4>
+<p>Every backend keeps one registry per run and follows the same rules.</p>
+<ol>
+  <li>The run owns each handle that <code>open_file</code>, <code>open_file_follow</code>,  <code>open_at</code>, <code>open_dir</code>, <code>open_dir_at</code> or <code>create_temp_file</code> returns,  each <code>Pipe</code> end in a <code>SpawnResult</code>, and each child that <code>spawn</code> or  <code>spawn_command</code> starts. The helpers built on these acquire through  them, so their resources are owned too.</li>
+  <li>Ownership starts when the scheduler accepts the successful result of  the host operation. It does not depend on the requesting fiber. If  that fiber was canceled while the operation ran, nobody receives the  value and the run still owns the resource.</li>
+  <li>The run does not own <code>stdin</code>, <code>stdout</code> or <code>stderr</code>. It does not own  the child and pipes inside <code>run_capture</code>, which settles them itself.  It tracks handles and processes only, never files or directories on  disk.</li>
+  <li>A handle leaves the registry when a close is attempted on it, whether  or not the close succeeds. A close is attempted once. A child leaves  when the runtime has collected its exit status, through <code>wait</code>,  <code>wait_timeout</code>, <code>poll</code> or the runtime&rsquo;s own reaper.</li>
+  <li>Teardown runs after the root fiber has its outcome and before the run  returns. Each scope has joined its children by then, so no fiber is  left to use a resource. The run first lets the host operations that  are still in flight settle, because rule 2 can add a resource until  they have. It also runs when the run ends in a runner fault.</li>
+  <li>Teardown first stops the children. It kills each remaining child  without a grace period, in spawn order, then waits for its exit and  collects it. A program that wants an orderly stop uses <code>with_command</code>.  A child that has exited is only collected.</li>
+  <li>Teardown then closes each remaining handle once, newest first. A  handle that a child borrowed through <code>UseHandle</code> is closed here like  any other, after that child is gone.</li>
+  <li>A failed kill, wait or close is a runner fault. One failure does not  skip the rest of the teardown. The backend reports the first one the  way it reports a scheduler fault, so the run fails even if the root  succeeded. This includes a close that cannot flush. A backend that  buffers writes can hold bytes for the stdin of a child that teardown  has just killed. The program wrote them and nothing received them, so  the run fails, as the same close fails a <code>with_command</code> scope.</li>
+</ol>
+<p>A raw <code>spawn</code> no longer keeps the run alive until the child exits. A program that needs the child to finish must <code>wait</code> for it. The registry holds each handle until its close, so a handle the program drops is no longer closed early by a collector. A loop that opens without closing runs out of descriptors on every backend.</p>
+<p><code>ProgOwned</code> models these rules for two handles and a child that can borrow one of them.</p>
+<p>Each backend reaches the registry differently. The C runner lists a resource when the loop accepts the worker&rsquo;s result, before it offers the result to the fiber. It stops the children from the ready callback once the root has its outcome and closes the handles after the loop has delivered its last native request. The interpreters run each host effect to completion on the scheduling thread, so acceptance and the effect are the same moment. They find the run through a thread-local, and an effect evaluated outside any run owns nothing. On the JVM a child that borrowed a handle is collected only when its copy tasks reach end of file, as <code>wait</code> requires. A descendant that keeps the borrowed stream open delays the end of the run there.</p>
 <p><code>replace_file</code> illustrates a harder case. It stages a file, writes it, flushes, closes and finally renames the staging entry. Protect the transition from owning the staging file to publishing it.</p>
 <ul>
   <li>Cancellation before publication closes the handle and removes the owned  staging entry. Preserve any errors from the writer, close and removal.</li>
   <li>Once rename is in flight, settle it and record whether publication  succeeded before delivering cancellation. After publication, disarm  staging cleanup. Never remove the destination or repeat the write.</li>
   <li>Cancellation cannot undo effects already visible to other processes.</li>
 </ul>
-<p>This requires a protected transition for committing or disarming a finalizer in addition to ordinary <code>bracket</code>. Keep this facility inside the resource implementation. A public general-purpose masking API can wait.</p>
+<p>This requires a protected transition for committing or disarming a finalizer in addition to ordinary <code>bracket</code>. <code>uncancelable</code> is that transition: <code>replace_file</code> runs the close and the note that it was attempted in one block, and the rename and the note that it succeeded in another. The release reads the note to decide what is still owed.</p>
 <h2><a href="#failure-boundaries" name="failure-boundaries" class="anchor"><span class="anchor-link"></span></a>Failure boundaries</h2>
 <p><code>Prog[e, a]</code> cannot manufacture an arbitrary <code>e</code>. In particular, <code>Main</code> and <code>ProgTest</code> quantify over the error type. Assign every failure a type at the boundary that can handle it.</p>
 <table>
@@ -621,9 +640,14 @@ def race[e, a](
   <li><code>Pipe</code> allocates handles for the caller. <code>UseHandle</code> borrows a handle  with a checked direction. Reserve it before launch and release it after  completion or failed launch. Reject conflicting operations through an  alias, including close, with <code>WouldBlock</code>. Waiting for the child here  could prevent the caller from stopping that same child.  Managed capture owns its internal pipes and must drain stdout and stderr  concurrently, even while supplying input. Canceling <code>run_capture</code> also  stops and reaps its owned child and closes its internal pipes.</li>
 </ul>
 <h4><a href="#preserve-failures-in-process-scopes" name="preserve-failures-in-process-scopes" class="anchor"><span class="anchor-link"></span></a>Preserve failures in process scopes</h4>
-<p>Today <code>with_command</code> and <code>with_process</code> discard cleanup errors if <code>use</code> fails. Their <code>on_error</code> callback can return a successful value and has no way to combine an arbitrary body error <code>e</code> with the cleanup <code>IOError</code>. For example, a failed writer and a failed close must both reach the caller.</p>
-<p>At the next breaking core_alpha release, replace <code>on_error</code> with a pure error mapping and <code>combine_errors: (e, e) -&gt; e</code>. Use <code>CommandScopeError -&gt; e</code> for <code>with_command</code> and <code>IOError -&gt; e</code> for <code>with_process</code>. Keep <code>use: SpawnResult -&gt; Prog[e, a]</code> and the result <code>Prog[e, a]</code>. This lets both helpers use <code>bracket</code> directly. Callers that want to recover a value can use <code>recover</code> outside the scope.</p>
-<p>Map launch and cleanup failures at their respective boundaries. Aggregate multiple cleanup failures in execution order with <code>MultipleErrors</code> before mapping. Combine a body error first, then the mapped cleanup error. A clean cancellation followed by a cleanup failure raises the mapped failure. <code>CleanupFailed</code> will mean cleanup failed after launch, even if <code>use</code> never ran to completion. Never retry the command on that basis.</p>
+<p>Through core_alpha 9, <code>with_command</code> and <code>with_process</code> discarded cleanup errors if <code>use</code> failed. Their <code>on_error</code> callback could return a successful value and had no way to combine an arbitrary body error <code>e</code> with the cleanup <code>IOError</code>. A failed writer and a failed close must both reach the caller.</p>
+<p>core_alpha 10 replaces <code>on_error</code> with a pure error mapping and <code>combine_errors: (e, e) -&gt; e</code>. The mapping is <code>CommandScopeError -&gt; e</code> for <code>with_command</code> and <code>IOError -&gt; e</code> for <code>with_process</code>. <code>use</code> stays <code>SpawnResult -&gt; Prog[e, a]</code> and the result <code>Prog[e, a]</code>, so both helpers are a <code>bracket</code>. Callers that want to recover a value use <code>recover</code> outside the scope.</p>
+<p>The mapping is pure for a reason beyond its type. Both failures are raised inside the bracket&rsquo;s protected acquire and release, so a cleanup failure becomes the scope&rsquo;s error even when <code>use</code> was canceled. A handler that returns a <code>Prog[e, a]</code> fits neither slot, whose results are a <code>SpawnResult</code> and <code>Unit</code>. It could only run after the bracket:</p>
+<ul>
+  <li>Unprotected there, a request that arrives before the handler raises  ends the program as <code>Canceled</code>, and the cleanup failure is never  reported.</li>
+  <li>Protected there, the caller&rsquo;s handler cannot be canceled, and its value  is still dropped whenever <code>use</code> failed or was canceled.</li>
+</ul>
+<p>The helpers map launch and cleanup failures at their respective boundaries. They aggregate multiple cleanup failures in execution order with <code>MultipleErrors</code> before mapping, and combine a body error first, then the mapped cleanup error. A clean cancellation followed by a cleanup failure raises the mapped failure. <code>CleanupFailed</code> means cleanup failed after launch, even if <code>use</code> never ran to completion. Never retry the command on that basis.</p>
 <p>Capture has a separate error channel. Extend <code>RunError</code> with <code>CaptureCleanupFailed(prior: Option[FailureReason], captured: Partial, error: IOError)</code> so the original timeout, output limit or communication failure and partial output survive a cleanup failure. Use <code>None</code> when only cleanup failed. Combine failures during partial launch in the existing <code>StartFailed</code> payload.</p>
 <h2><a href="#secondary-backends" name="secondary-backends" class="anchor"><span class="anchor-link"></span></a>Secondary backends</h2>
 <p>Use one semantic test suite across backends. Vary worker counts and scheduling order. None of the tests should depend on true parallel speedup.</p>
@@ -636,7 +660,7 @@ def race[e, a](
 <h3><a href="#python" name="python" class="anchor"><span class="anchor-link"></span></a>Python</h3>
 <p>Turn the loop in <code>ProgExt.py</code> into a cooperative runner that can park and resume a continuation. Use asynchronous waits and isolate blocking host calls from the scheduler. A bounded executor can run pure work, with <a href="https://docs.python.org/3/library/threading.html#gil-and-performance-considerations">limited CPU parallelism on GIL-enabled builds</a>. Marshal completions back to the runner. Convert host exceptions, including worker submission errors, into the declared operation or runner failure.</p>
 <h2><a href="#what-the-tla-models-check" name="what-the-tla-models-check" class="anchor"><span class="anchor-link"></span></a>What the TLA+ models check</h2>
-<p>The <a href="https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency">executable models and reproduction instructions</a> check nine bounded protocols. TLC explored all reachable states at the stated bounds with deadlock detection enabled. A terminal state may stutter. A nonterminal state must have a way forward, and a fair execution must eventually discharge its obligations.</p>
+<p>The <a href="https://github.com/johnynek/bosatsu/tree/main/docs/design/prog-concurrency">executable models and reproduction instructions</a> check ten bounded protocols. TLC explored all reachable states at the stated bounds with deadlock detection enabled. A terminal state may stutter. A nonterminal state must have a way forward, and a fair execution must eventually discharge its obligations.</p>
 <table>
   <thead>
     <tr>
@@ -687,6 +711,11 @@ def race[e, a](
       <td>Withdrawal after partial write progress prevents another transfer. Process waiters settle independently and see child exit after borrows return. </td>
     </tr>
     <tr>
+      <td><code>ProgOwned</code> </td>
+      <td align="right">3,072 </td>
+      <td>A run owns two handles and a child from the moment their results are accepted, even when no fiber receives them. Each handle gets one close attempt. Teardown waits for operations in flight, collects every child before it closes a handle, closes newest first, continues past a failed close and then fails the run. </td>
+    </tr>
+    <tr>
       <td><code>ProgPool</code> </td>
       <td align="right">14,699 </td>
       <td>Three jobs share at most two workers. An accepted job runs at most once and resumes its fiber exactly once. Waiting jobs are admitted in order. A withdrawn job never runs. A lost IO worker cannot strand the queue. A compute job that gets no worker fails the run. The pool keeps serving the releases of that run, and a waiting job fails only when every worker is lost. </td>
@@ -706,16 +735,15 @@ def race[e, a](
 </ul>
 <h2><a href="#rollout-and-acceptance-tests" name="rollout-and-acceptance-tests" class="anchor"><span class="anchor-link"></span></a>Rollout and acceptance tests</h2>
 <p>Land these PRs in order. Keep existing APIs until the process migration in PR 6. Update its callers, tests and process guide together. Give incompatible C entry points new names so stale runtimes fail at link time. Run the C tests on Linux and macOS with the pinned dependencies. Exercise both vendored and system builds with thread support. Reuse the JVM, Node and Python program tests for semantic parity. A platform can report a missing capability only where the API provides a typed way to do so.</p>
-<p>PRs 1 and 2 have landed. The schedulers, <code>compute</code>, <code>cede</code>, the fiber operations and <code>scoped</code> of PRs 3 to 6 are implemented on every backend, with the library defined once in Bosatsu. The tests that exist are the scenarios of <code>Bosatsu/Prog/ConcurrentTest</code>, run on every backend, the C runner tests of worker startup, runner faults, withdrawn waits and withdrawn compute jobs, two JVM tests of discarded reservations, the models and the replay. The other acceptance tests listed under each PR below are still to be written. These parts remain:</p>
+<p>PRs 1 and 2 have landed. The schedulers, <code>compute</code>, <code>cede</code>, the fiber operations and <code>scoped</code> of PRs 3 to 6 are implemented on every backend, with the library defined once in Bosatsu. The tests that exist are the scenarios of <code>Bosatsu/Prog/ConcurrentTest</code>, run on every backend, the C runner tests of worker startup, runner faults, withdrawn waits and withdrawn compute jobs, two JVM tests of discarded reservations, the models and the replay. The resource helpers have cancellation tests in <code>Bosatsu/IO/File</code> and <code>ProcessCaptureTest</code>, run on every backend. Each runner has tests of what a run owns: <code>test_run_teardown</code> in the C runtime tests, <code>ProgFibersTest</code>, <code>ProgOwnedResourcesTest</code> and <code>ProgOwnedResourcesNodeTest</code> for the interpreters, and <code>RunOwnershipTest</code> in <code>test_python.sh</code>. The other acceptance tests listed under each PR below are still to be written. These parts remain:</p>
 <ul>
   <li>From PR 3: tests that saturate a one-worker pool while filesystem and  timer requests complete, force collection during each compute phase,  fail thread creation partway through a pool, lose or coalesce wakeups,  lose a worker after it has accepted a job, run deep thunks on small  stacks and shut down with jobs pending. No  test has two fibers contend for the single IO worker.</li>
   <li>From PR 4: tests that fail a reservation or the commit step. The  library&rsquo;s own acquisitions cannot fail after a <code>start</code>, so no scenario  reaches the path that discards reserved children.</li>
   <li>From PR 5: asynchronous host IO on the JVM, Node and Python runners,  and the typed <code>RunResult</code> boundary on every backend.</li>
-  <li>From PR 6: the migration of the <code>Bosatsu/IO</code> resource helpers to  <code>bracket</code>, with its cancellation tests.</li>
-  <li>PR 7: exporting the package.</li>
+  <li>From PR 6: <code>run_capture</code> keeps its native implementation. It has no  <code>CaptureCleanupFailed</code> yet and a capture in flight is not canceled.  The helper tests cancel inside <code>with_file</code>, <code>with_temp_file</code>,  <code>replace_file</code> and <code>with_command</code>. They do not yet inject a worker  fault while a release needs IO or cancel a full pipe writer.</li>
+  <li>From run ownership: a failed kill at teardown has no test on the C  runner. A C IO worker lost after its open or spawn succeeded delivers  no result, so the run never owns that resource. A halted C run with a  queued <code>run_capture</code> launch may not return, as a queued <code>spawn</code> did not  before its watcher was unreferenced.</li>
   <li>The policy test over all 108 combinations and the failure injection  at the host boundary described after the list.</li>
-  <li>Tracking of raw handles and child processes, closed or reaped at run  exit, as <a href="#ownership-across-a-callback">Ownership across a callback</a>  requires.</li>
-  <li>A supervised unwind after a host fault on the JVM, Node and Python  runners. Only the C runner has one. The others leave <code>run</code> with the  exception, and the releases still owed do not run.</li>
+  <li>A supervised unwind after a host fault on the JVM, Node and Python  runners. Only the C runner has one. The others leave <code>run</code> with the  exception, and the <code>bracket</code> releases still owed do not run. The run  still kills the children and closes the handles it owns.</li>
   <li>A cancel hook for <code>run_capture</code> on the C runner.</li>
   <li>Costs that count as one step but grow with the program: the wait-cycle  check walks the wait graph, retiring a wait walks the target&rsquo;s  waiters, and the JVM and Python runners remove a finished child from  its owner&rsquo;s list by search. Give the cycle check a fast path for  targets that are not ancestors, and charge the rest to the budget.</li>
   <li>A compute job posted to a worker whose channel has just broken fails  instead of moving to another worker.</li>
@@ -819,7 +847,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ae9c5dcd-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-567ce34b-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
