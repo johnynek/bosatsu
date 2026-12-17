@@ -2090,11 +2090,8 @@ def wait_timeout_process(proc_value, duration):
     return effect(fn)
 
 def sleep_for(duration):
-    def fn():
-        nanos = _to_duration_nanos(duration)
-        return _pure_unit if nanos <= 0 else (6, _REQ_SLEEP, nanos)
-
-    return effect(fn)
+    nanos = _to_duration_nanos(duration)
+    return _pure_unit if nanos <= 0 else (6, _REQ_SLEEP, nanos)
 
 now_wall = effect(lambda: pure(int(time.time_ns())))
 now_mono = effect(lambda: pure(int(time.monotonic_ns())))

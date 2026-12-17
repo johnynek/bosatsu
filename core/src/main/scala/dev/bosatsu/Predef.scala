@@ -3755,16 +3755,12 @@ object PredefImpl {
     )
 
   def prog_core_sleep(duration: Value): Value =
-    prog_effect(
-      duration,
-      d =>
-        asDurationNanos(d) match {
-          case Right(nanos) =>
-            ProgFibers.sleep(nanos, PredefIoCorePlatform.blockingSleep)
-          case Left(_) =>
-            sys.error("invalid Duration passed to sleep")
-        }
-    )
+    asDurationNanos(duration) match {
+      case Right(nanos) =>
+        ProgFibers.sleep(nanos, PredefIoCorePlatform.blockingSleep)
+      case Left(_) =>
+        sys.error("invalid Duration passed to sleep")
+    }
 
   private def run_prog(prog: Value): Either[Value, Value] =
     ProgFibers.run(prog)

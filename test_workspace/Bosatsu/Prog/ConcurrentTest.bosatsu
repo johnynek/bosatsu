@@ -960,6 +960,15 @@ timeout_value = run_case("a finished program keeps its result and stops the time
   _ -> timeout(cede.map(_ -> "value"), huge).map(timed),
   "ok:value", "")
 
+# FIFO: even with an immediate timer, the program gets the first turn.
+timeout_zero_value = run_case("a zero limit preserves an immediate value",
+  _ -> timeout(pure("value"), duration_from_nanos(0)).map(timed),
+  "ok:value", "")
+
+timeout_negative_error = run_case("a negative limit preserves an immediate failure",
+  _ -> timeout(fails(4), duration_from_millis(-1)).map(timed),
+  "err:4", "")
+
 timeout_error = run_case("a program failure is raised without running the fallback",
   log -> timeout_or(fails(4), huge, note(log, "fallback").map(_ -> "default")),
   "err:4", "")
@@ -1059,7 +1068,8 @@ all_cases = [
   compute_canceled, cede_order, budget_preempts, budget_same_point,
   left_nested_binds,
   many_scopes, sleep_loses, sleep_wins, sleep_alone, sleep_immediate,
-  duration_units, timeout_wins, timeout_value, timeout_error,
+  duration_units, timeout_wins, timeout_value, timeout_zero_value,
+  timeout_negative_error, timeout_error,
   timeout_release_error, cancel_when_finished, cancel_when_releases, timeout_or_value,
   timeout_or_fallback, timeout_canceled, timeout_canceled_error,
   timeout_or_canceled,

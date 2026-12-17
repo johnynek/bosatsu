@@ -43,7 +43,8 @@ def duration_from_seconds(seconds: Int) -> Duration:
   Duration(mul(seconds, 1000000000))
 
 # Start a timer when this program runs. After limit, request cancellation
-# of prog. A zero or negative limit requests cancellation immediately.
+# of prog. A zero or negative limit makes the timer ready immediately.
+# The program still runs and may finish before cancellation reaches it.
 # Return None if prog was canceled, or Some(value) if it finished, even
 # while stopping. Errors, including release failures, are raised.
 #

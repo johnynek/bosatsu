@@ -4063,6 +4063,14 @@ void test_io_core_libuv_effects() {
   (void)uv_os_unsetenv("BOSATSU_C_RUNTIME_TEST_ENV_EMPTY");
   (void)uv_os_unsetenv("BOSATSU_C_RUNTIME_TEST_ENV_LONG");
 
+  const ENUM_TAG pure_tag = get_variant(___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()));
+  assert(
+      get_variant(___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(0))) == pure_tag,
+      "IO/Time zero sleep should be pure at construction");
+  assert(
+      get_variant(___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(-1))) == pure_tag,
+      "IO/Time negative sleep should be pure at construction");
+
   int sleep_calls_before_zero = io_core_sleep_continuations;
   assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_sleep_zero_test_fn)),

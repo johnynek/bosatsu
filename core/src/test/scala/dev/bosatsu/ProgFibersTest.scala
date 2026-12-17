@@ -351,6 +351,11 @@ class ProgFibersTest extends munit.FunSuite {
     assertEquals(releases.seen, Nil)
   }
 
+  test("nonpositive sleeps are pure at construction") {
+    assertEquals(PredefImpl.prog_core_sleep(VInt(0)), unit)
+    assertEquals(PredefImpl.prog_core_sleep(VInt(-1)), unit)
+  }
+
   test("a long sleep retries short host waits and a host fault escapes the run") {
     var calls = 0
     val sleep = ProgFibers.sleep(

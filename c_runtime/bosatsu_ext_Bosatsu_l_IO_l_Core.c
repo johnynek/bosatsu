@@ -4850,10 +4850,6 @@ static int bsts_core_sleep_start(BSTS_Prog_Suspended *suspended)
 
 static BValue bsts_core_sleep_effect(BValue duration)
 {
-  // Struct-1 values are represented as identity in C codegen.
-  if (bsts_integer_cmp_zero(duration) <= 0)
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
-
   BSTS_Core_Sleep_Request *request =
       (BSTS_Core_Sleep_Request *)GC_malloc(sizeof(BSTS_Core_Sleep_Request));
   if (request == NULL)
@@ -5152,5 +5148,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono()
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
 {
+  // Struct-1 values are represented as identity in C codegen.
+  if (bsts_integer_cmp_zero(duration) <= 0)
+    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+
   return bsts_prog_effect1(duration, bsts_core_sleep_effect);
 }

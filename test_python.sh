@@ -192,6 +192,10 @@ with tempfile.TemporaryFile(buffering=0) as stream:
     assert run(ProgExt.copy_bytes(handle, handle, huge, ProgExt._none))[0]
     assert not run(ProgExt.read_utf8(handle, -huge))[0]
 
+# A nonpositive sleep is already pure before the runner sees it.
+assert ProgExt.sleep_for(0) == ProgExt.pure(())
+assert ProgExt.sleep_for(-huge) == ProgExt.pure(())
+
 # Even a duration too large for a float stays parked across host waits.
 # Move a fake monotonic clock to one second before the exact deadline.
 ticks = [0]
