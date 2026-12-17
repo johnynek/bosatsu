@@ -37,6 +37,7 @@ This section is generated from `test_workspace` using:
 * [Bosatsu/IO/Process](Bosatsu/IO/Process.md)
 * [Bosatsu/IO/ProcessWaitMain](Bosatsu/IO/ProcessWaitMain.md)
 * [Bosatsu/IO/Std](Bosatsu/IO/Std.md)
+* [Bosatsu/IO/System](Bosatsu/IO/System.md)
 * [Bosatsu/IO/Time](Bosatsu/IO/Time.md)
 * [Bosatsu/Json](Bosatsu/Json.md)
 * [Bosatsu/Lazy](Bosatsu/Lazy.md)
@@ -87,6 +88,7 @@ This section is generated from `test_workspace` using:
 * [RecordSet/Library](RecordSet/Library.md)
 * [StrConcatExample](StrConcatExample.md)
 * [StringPatternBranchTests](StringPatternBranchTests.md)
+* [SystemInfoTest](SystemInfoTest.md)
 * [TypeConstraint](TypeConstraint.md)
 @@@
 
@@ -121,6 +123,7 @@ This section is generated from `test_workspace` using:
 * [Bosatsu/IO/Process](Bosatsu/IO/Process.html)
 * [Bosatsu/IO/ProcessWaitMain](Bosatsu/IO/ProcessWaitMain.html)
 * [Bosatsu/IO/Std](Bosatsu/IO/Std.html)
+* [Bosatsu/IO/System](Bosatsu/IO/System.html)
 * [Bosatsu/IO/Time](Bosatsu/IO/Time.html)
 * [Bosatsu/Json](Bosatsu/Json.html)
 * [Bosatsu/Lazy](Bosatsu/Lazy.html)
@@ -171,4 +174,5 @@ This section is generated from `test_workspace` using:
 * [RecordSet/Library](RecordSet/Library.html)
 * [StrConcatExample](StrConcatExample.html)
 * [StringPatternBranchTests](StringPatternBranchTests.html)
+* [SystemInfoTest](SystemInfoTest.html)
 * [TypeConstraint](TypeConstraint.html)

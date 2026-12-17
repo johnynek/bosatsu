@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-7071e093*
+0.0.0+1-9c0b71fb*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-7071e093*
+0.0.0+1-9c0b71fb*
 </div>
 </div>
 <div class="nav-toc">
@@ -125,7 +125,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" name="host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" class="anchor"><span class="anchor-link"></span></a>Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</h1>
-<p>Status: proposal<br/>Date: 2026-12-15</p>
+<p>Status: partly implemented. Section 2, system information, is implemented on all four backends. The other sections are proposals.<br/>Date: 2026-12-15, updated 2026-12-16</p>
 <h2><a href="#problem" name="problem" class="anchor"><span class="anchor-link"></span></a>Problem</h2>
 <p><code>core_alpha</code> has files, directories, symlinks, child processes, clocks and structured concurrency. A simple command-line tool still cannot do several ordinary things:</p>
 <ol>
@@ -520,21 +520,21 @@ def absolute_path(path: Path) -&gt; Prog[IOError, Path]:
       <td><code>working_dir</code> </td>
       <td><code>uv_cwd</code> </td>
       <td><code>os.getcwdb()</code> </td>
-      <td><code>Paths.get(&quot;&quot;).toAbsolutePath</code> </td>
-      <td><code>process.cwd()</code> </td>
+      <td><code>Paths.get(&quot;&quot;).toAbsolutePath</code>, if it is still a directory </td>
+      <td><code>fs.realpathSync.native(&quot;.&quot;)</code> as bytes </td>
     </tr>
     <tr>
       <td><code>home_dir</code> </td>
-      <td><code>uv_os_homedir</code> </td>
+      <td><code>uv_os_homedir</code>, then <code>uv_os_get_passwd</code> </td>
       <td><code>$HOME</code>, then <code>pwd.getpwuid</code> </td>
       <td><code>$HOME</code>, then <code>user.home</code> </td>
-      <td><code>os.homedir()</code> </td>
+      <td><code>$HOME</code>, then <code>os.userInfo()</code> </td>
     </tr>
     <tr>
       <td><code>hostname</code> </td>
       <td><code>uv_os_gethostname</code> </td>
       <td><code>socket.gethostname()</code> </td>
-      <td><code>$HOSTNAME</code> / <code>%COMPUTERNAME%</code>, then <code>InetAddress.getLocalHost</code> </td>
+      <td><code>$HOSTNAME</code> / <code>%COMPUTERNAME%</code>, then <code>/proc/sys/kernel/hostname</code>, then <code>InetAddress.getLocalHost</code> </td>
       <td><code>os.hostname()</code> </td>
     </tr>
     <tr>
@@ -561,6 +561,15 @@ def absolute_path(path: Path) -&gt; Prog[IOError, Path]:
   </tbody>
 </table>
 <p>All are synchronous and none parks the fiber. The only awkward cell is the JVM hostname. <code>InetAddress.getLocalHost</code> can consult the resolver and be slow, so it is the last resort.</p>
+<p>Notes from the implementation:</p>
+<ul>
+  <li><strong>Empty <code>$HOME</code>.</strong> <code>uv_os_homedir</code> and Node&rsquo;s <code>os.homedir()</code> return an  empty <code>$HOME</code> as it is. The rule is that an empty <code>$HOME</code> counts as  unset, so C and Node read the account database themselves in that case.  On Windows the JVM and Python read <code>%USERPROFILE%</code>, and Node calls  <code>os.homedir()</code>, which reads it first.</li>
+  <li><strong>A removed working directory on the JVM and Node.</strong> The JVM answers  from the directory it started in, and Node&rsquo;s <code>process.cwd()</code> answers  from a cache. Neither notices that the directory is gone. The JVM  checks that the path is still a directory and reports <code>NotFound</code>  otherwise. Node asks for the physical path of <code>.</code> instead, which is  what <code>getcwd</code> returns and fails the same way.</li>
+  <li><strong>A working directory that is not UTF-8 on Node.</strong> <code>process.cwd()</code>  replaces bytes that are not UTF-8 with U+FFFD. The physical path of <code>.</code>  is read as bytes, so the name is exact.</li>
+  <li><strong>The JVM host name.</strong> <code>InetAddress.getLocalHost</code> fails for a name  that does not resolve, and a host name need not resolve. On Linux the  JVM reads <code>/proc/sys/kernel/hostname</code>, which is what <code>gethostname</code>  returns, before it tries the lookup. Other hosts have no such file, so  there the lookup can still fail, with an <code>IOError</code>.</li>
+  <li><strong>Scala.js outside Node.</strong> <code>process_id</code>, <code>available_parallelism</code> and  <code>native_platform</code> cannot fail by their types. In a browser they answer  <code>0</code>, <code>1</code> and <code>(&quot;unknown&quot;, &quot;unknown&quot;)</code>. The three fallible operations  return <code>Unsupported</code>.</li>
+  <li><strong>Spellings.</strong> The table in <code>Bosatsu/IO/System</code> compares names without  regard to ASCII case. <code>win32</code> and any name that starts with <code>windows</code>  are <code>Windows</code>; <code>darwin</code>, <code>mac os x</code> and <code>macos</code> are <code>MacOs</code>; <code>amd64</code>,  <code>x86_64</code> and <code>x64</code> are <code>Amd64</code>; <code>arm64</code> and <code>aarch64</code> are <code>Arm64</code>.  Cygwin and MSYS report their own names and are <code>OtherOs</code>.</li>
+</ul>
 <h2><a href="#3-randomness" name="3-randomness" class="anchor"><span class="anchor-link"></span></a>3. Randomness</h2>
 <h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
 <table>
@@ -1110,7 +1119,7 @@ def display_width(out: Handle, default: Int) -&gt; forall e. Prog[e, Int]
 <ul>
   <li><strong><code>sleep</code>.</strong> A negative and a zero duration return without parking; a  sleep longer than the host timer&rsquo;s range parks and can still be  canceled.</li>
   <li><strong>Timeouts.</strong> Extend <code>ConcurrentTest.bosatsu</code>: <code>prog</code> wins, the timer  wins, <code>prog</code> fails, a release fails while stopping, <code>prog</code> completes  while stopping, and cancellation of the caller. For <code>timeout_or</code>: the  fallback does not run when <code>prog</code> wins, and when the timer wins it runs  once, after <code>prog</code>&rsquo;s release. All use <code>sleep</code> and joins, so they run the  same on every backend.</li>
-  <li><strong>System info.</strong> <code>working_dir</code> is absolute and <code>stat</code> finds it;  <code>available_parallelism</code> is at least 1; <code>platform</code> maps every spelling in  the table, tested as a pure function over strings; a child spawned with  <code>Command</code>&rsquo;s <code>cwd</code> reports that directory.</li>
+  <li><strong>System info.</strong> <code>working_dir</code> is absolute and <code>stat</code> finds it;  <code>available_parallelism</code> is at least 1; <code>platform</code> maps every spelling in  the table, tested as a pure function over strings; a child that inherits  the directory prints the same path with <code>pwd -P</code>. The C and Python tests  also move the process with <code>chdir</code>, read the directory again, and remove  it to get <code>NotFound</code>. A Bosatsu child started with <code>Command</code>&rsquo;s <code>cwd</code>  needs a launcher for each backend and is not tested.</li>
   <li><strong><code>hex_String</code>.</strong> Added to the <code>Bytes</code> tests: the empty value, every  byte from 0 to 255 against a table, and a slice with a non-zero offset.  On the JVM and Node the size check is its own function of a length and  a limit, tested on both sides of the limit without allocating.</li>
   <li><strong>Randomness.</strong> Sizes 0, 1 and a large count have exact lengths; a  negative count and one above 2^31 - 1 are <code>InvalidArgument</code>; two 32-byte  draws differ; <code>random_hex(16)</code> has 32 characters; <code>random_below</code> stays  in range for bounds 1, 2, 255, 256, 257 and a bound wider than 64 bits.  On C, several fibers that call <code>random_bytes</code> at once all complete, and  a timer on another fiber fires while a large request is being filled.</li>
   <li><strong>File metadata.</strong> <code>canonicalize</code> through a symlink chain, on a  missing leaf and on a dangling link; <code>set_mtime</code> on an open file, then  <code>stat_handle</code>, within the filesystem&rsquo;s rounding; <code>set_mtime_at</code> on a symlink leaves the target&rsquo;s  time alone; a hard link passes <code>same_file</code>; an existing link name is  <code>AlreadyExists</code>.</li>
@@ -1204,7 +1213,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-7071e093-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-9c0b71fb-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
