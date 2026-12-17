@@ -430,6 +430,8 @@ One addition to `Bosatsu/IO/Bytes`:
 # Two lowercase hex digits for each byte, high digit first, so the
 # result has 2 * size_Bytes(bytes) characters.
 # hex_String(from_List_Int([0, 171, 255])) is "00abff".
+# A result too long for the backend's String ends the program, as
+# running out of memory does. It is never shortened or empty.
 external def hex_String(bytes: Bytes) -> String
 ```
 
@@ -437,7 +439,8 @@ Printing a digest, a token or a dump of bytes is common, and the host can
 do it much better than a fold can. It knows the length before it starts,
 so it allocates the string once, and it skips UTF-8 validation because hex
 digits are ASCII. No decoder is proposed here, since nothing in this
-design needs one.
+design needs one. "`hex_String` when the result does not fit" below gives
+the size limits.
 
 New package `Bosatsu/IO/Random`.
 
@@ -467,6 +470,8 @@ def random_below(bound: Int) -> Prog[IOError, Int]
 
 # 2 * byte_count lowercase hex digits from byte_count random bytes.
 # 16 bytes is enough for a name no one can guess.
+# A byte_count whose hex does not fit in a String ends the program, as
+# hex_String does.
 def random_hex(byte_count: Int) -> Prog[IOError, String]:
   random_bytes(byte_count).map(hex_String)
 ```
@@ -489,10 +494,67 @@ export it.
 | | C | Python | JVM | Node |
 |---|---|---|---|---|
 | `random_bytes` | synchronous `uv_random` on the IO worker | `os.urandom` | `new SecureRandom().nextBytes` | `crypto.randomBytes` |
-| `hex_String` | one `bsts_string_mut(2 * len)`, filled from a 16-entry table | `.hex()` on the slice | one `Array[Char]` of `2 * len`, in the shared `Predef.scala` | the same code as the JVM |
+| `hex_String` | one `bsts_string_mut(2 * (size_t)len)`, filled from a 16-entry table | `.hex()` on the slice | the size check, then one `Array[Char]` of `2 * len`, in the shared `Predef.scala` | the same code as the JVM, with Node's limit |
 
 On the JVM use `new SecureRandom()`, not `getInstanceStrong`, which can
 block for a long time on some hosts.
+
+#### `hex_String` when the result does not fit
+
+A `Bytes` can be large enough that its hex is longer than a `String` can
+be. Whether that can happen depends on the backend:
+
+| | Largest `Bytes` | Largest `String` | Largest `Bytes` whose hex fits |
+|---|---|---|---|
+| C | 2^31 - 1 bytes (`int len`) | 2^63 - 1 UTF-8 bytes (`BSTS_STRING_LEN_LIMIT`) | any |
+| Python | host memory | host memory | any |
+| JVM | 2^31 - 1 bytes | 2^31 - 1 chars | 2^30 - 1 bytes |
+| Node | 2^31 - 1 bytes | 2^29 - 24 chars in current V8 | 2^28 - 12 bytes |
+
+So C and Python always have room, the JVM runs out above 1 GiB of bytes
+and Node above 256 MiB.
+
+When the result does not fit, `hex_String` ends the program the way
+running out of memory does. The program asked for a value the host cannot
+hold, which is what out of memory means, and
+[Prog Concurrency API Design](prog_concurrency_design.html) allows that as
+the only runtime crash. It is also not a new failure: any function that
+builds a `String`, such as concatenation, can meet the same limit.
+
+Each backend has to do this on purpose:
+
+- **C.** No length fails the limit, but the doubling must be done in
+  `size_t`. `2 * len` in `int` overflows from 2^30 bytes up, which is
+  undefined behavior. `bsts_string_mut` already aborts when the
+  allocation fails.
+- **JVM.** `2 * len` in `Int` is negative from 2^30 bytes up, and
+  `new Array[Char]` would throw `NegativeArraySizeException`. That is an
+  ordinary exception, and the wrong kind of failure. Compare in `Long`
+  first and throw `OutOfMemoryError`, as the JDK's `String.repeat` does.
+  The evaluator already treats that error as fatal: it catches only
+  non-fatal exceptions, and a run rethrows it after releasing what it
+  owns.
+- **Node.** The same code and the same `OutOfMemoryError`, with the limit
+  read from `buffer.constants.MAX_STRING_LENGTH`. Without the check V8
+  throws `RangeError: Invalid string length`, which Scala.js presents as
+  an ordinary exception.
+- **Python.** `.hex()` raises `MemoryError` when it cannot allocate.
+  There is no fixed limit to check.
+
+`random_hex` passes a count that `random_bytes` accepts straight to
+`hex_String`, so it ends the program above the same sizes. It adds no
+check of its own, because the limit differs by backend and a request that
+large is gigabytes of output.
+
+Alternatives considered:
+
+- **Return `Option[String]`.** Every caller would handle a case that
+  takes a gigabyte of input to reach, and which inputs give `None` would
+  differ by backend.
+- **Return the empty string.** `concat_all_Bytes` and
+  `utf8_bytes_from_String` do return empty `Bytes` today when a result
+  passes 2^31 - 1 bytes. That is a wrong answer with no signal, and
+  `hex_String` does not copy it.
 
 #### `random_bytes` on C
 
@@ -517,7 +579,7 @@ Alternative considered: the asynchronous form of `uv_random`, which takes
 a callback. It runs on libuv's own thread pool, and the C runtime does not
 use that pool. In the pinned libuv it can abort the process when a thread
 fails to start. The section "Keep computation separate from filesystem
-work" in [Prog Concurrency API Design](prog_concurrency_design.md) gives
+work" in [Prog Concurrency API Design](prog_concurrency_design.html) gives
 the rule, and it covers indirect users of the pool such as this one. If
 the runtime later accepts libuv's pool, this call can move with the file
 operations.
@@ -814,6 +876,8 @@ smallest first:
   `Command`'s `cwd` reports that directory.
 - **`hex_String`.** Added to the `Bytes` tests: the empty value, every
   byte from 0 to 255 against a table, and a slice with a non-zero offset.
+  On the JVM and Node the size check is its own function of a length and
+  a limit, tested on both sides of the limit without allocating.
 - **Randomness.** Sizes 0, 1 and a large count have exact lengths; a
   negative count and one above 2^31 - 1 are `InvalidArgument`; two 32-byte
   draws differ; `random_hex(16)` has 32 characters; `random_below` stays
