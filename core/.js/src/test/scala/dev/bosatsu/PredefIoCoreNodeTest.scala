@@ -2,6 +2,7 @@ package dev.bosatsu
 
 import Value._
 import scala.scalajs.js
+import scala.scalajs.js.JavaScriptException
 import scala.scalajs.js.typedarray.Uint8Array
 
 class PredefIoCoreNodeTest extends munit.FunSuite {
@@ -561,6 +562,147 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       assertEquals(ioErrorTagAndContext(expectLeft(runProg(draw)))._1, ioErrUnsupported)
       val zero = expectRight(runProg(PredefImpl.prog_random_bytes(VInt.Zero)))
       assertEquals(PredefImpl.size_Bytes(zero), VInt.Zero)
+    }
+  }
+
+  private lazy val process: js.Dynamic = js.Dynamic.global.process
+  private val ioErrNotFound = 0
+
+  private def homeDir(): Option[String] =
+    expectRight(runProg(PredefIoCorePlatform.prog_core_home_dir)) match {
+      case VOption(found) => found.map(asPath)
+      case other          => fail(s"expected an Option, found: $other")
+    }
+
+  // Run with $HOME set to the value, or removed for None, then restore it.
+  private def withHome[A](home: Option[String])(run: => A): A = {
+    val env = process.env
+    val saved = env.HOME
+    try {
+      home match {
+        case Some(value) => env.updateDynamic("HOME")(value)
+        case None        => val _ = js.special.delete(env, "HOME")
+      }
+      run
+    } finally {
+      if (js.isUndefined(saved)) { val _ = js.special.delete(env, "HOME") }
+      else env.updateDynamic("HOME")(saved)
+    }
+  }
+
+  test("working_dir is the directory of the process and follows chdir") {
+    val start = process.cwd().asInstanceOf[String]
+    assertEquals(
+      asPath(expectRight(runProg(PredefIoCorePlatform.prog_core_working_dir))),
+      start
+    )
+
+    val moved = mkTempDir("bosatsu_system_")
+    // The temporary directory can be a symlink. The host names the target.
+    val physical = fs.realpathSync(moved).asInstanceOf[String]
+    try {
+      val _ = process.chdir(moved)
+      assertEquals(
+        asPath(expectRight(runProg(PredefIoCorePlatform.prog_core_working_dir))),
+        physical
+      )
+      val _ = fs.rmdirSync(physical)
+      assertEquals(
+        ioErrorTagAndContext(
+          expectLeft(runProg(PredefIoCorePlatform.prog_core_working_dir))
+        )._1,
+        ioErrNotFound
+      )
+    } finally {
+      val _ = process.chdir(start)
+    }
+  }
+
+  test("working_dir keeps the bytes of a name that is not UTF-8") {
+    // Node cannot enter such a directory, so stand in for the host.
+    val realpath = fs.realpathSync
+    val original = realpath.native
+    val raw = js.Array[Short](47, 120, 255, 47, 121)
+    val native: js.Function2[js.Any, js.Any, Uint8Array] =
+      (_, _) => new Uint8Array(raw)
+    try {
+      realpath.updateDynamic("native")(native)
+      expectRight(runProg(PredefIoCorePlatform.prog_core_working_dir)) match {
+        case ExternalValue(b: PredefImpl.BytesValue) =>
+          assertEquals(
+            (0 until b.len).map(i => b.data(b.offset + i) & 255).toList,
+            List(47, 120, 255, 47, 121)
+          )
+        case other => fail(s"expected a Path value, found: $other")
+      }
+    } finally {
+      realpath.updateDynamic("native")(original)
+    }
+  }
+
+  test("home_dir is an absolute $HOME, or the account's directory") {
+    if (process.platform.asInstanceOf[String] != "win32") {
+      assertEquals(withHome(Some("/bosatsu/home"))(homeDir()), Some("/bosatsu/home"))
+      assertEquals(withHome(Some("bosatsu/home"))(homeDir()), None)
+
+      // An empty $HOME counts as unset.
+      val account =
+        try Some(os.userInfo().homedir.asInstanceOf[String]).filter(_.startsWith("/"))
+        catch { case _: JavaScriptException => None }
+      assertEquals(withHome(Some(""))(homeDir()), account)
+      assertEquals(withHome(None)(homeDir()), account)
+    }
+  }
+
+  test("hostname, process_id, available_parallelism and native_platform ask Node") {
+    assertEquals(
+      expectRight(runProg(PredefIoCorePlatform.prog_core_hostname)),
+      Str(os.hostname().asInstanceOf[String])
+    )
+    assertEquals(
+      expectRight(runProg(PredefIoCorePlatform.prog_core_process_id)),
+      VInt(process.pid.asInstanceOf[Int])
+    )
+    expectRight(runProg(PredefIoCorePlatform.prog_core_available_parallelism)) match {
+      case VInt(cpus) => assert(cpus.signum > 0, cpus.toString)
+      case other      => fail(s"expected an Int, found: $other")
+    }
+    assertEquals(
+      expectRight(runProg(PredefIoCorePlatform.prog_core_native_platform)),
+      Tuple(
+        Str(process.platform.asInstanceOf[String]),
+        Str(process.arch.asInstanceOf[String])
+      ): Value
+    )
+  }
+
+  test("available_parallelism counts CPUs on a Node without availableParallelism") {
+    val original = os.availableParallelism
+    try {
+      os.updateDynamic("availableParallelism")(js.undefined)
+      assertEquals(
+        expectRight(runProg(PredefIoCorePlatform.prog_core_available_parallelism)),
+        VInt(os.cpus().length.asInstanceOf[Int].max(1))
+      )
+    } finally {
+      os.updateDynamic("availableParallelism")(original)
+    }
+  }
+
+  test("the infallible system effects have an answer outside Node") {
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      assertEquals(
+        expectRight(runProg(PredefIoCorePlatform.prog_core_process_id)),
+        VInt(0)
+      )
+      assertEquals(
+        expectRight(runProg(PredefIoCorePlatform.prog_core_available_parallelism)),
+        VInt(1)
+      )
+      assertEquals(
+        expectRight(runProg(PredefIoCorePlatform.prog_core_native_platform)),
+        Tuple(Str("unknown"), Str("unknown")): Value
+      )
     }
   }
 

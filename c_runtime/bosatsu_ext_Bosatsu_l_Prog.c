@@ -2300,16 +2300,21 @@ static size_t bsts_prog_compute_stack_size(void)
   return (size + unit - 1) / unit * unit;
 }
 
-static int bsts_prog_compute_workers(void)
+unsigned int bsts_Bosatsu_Prog_available_cpus(void)
 {
 #if UV_VERSION_HEX >= ((1 << 16) | (44 << 8))
-  unsigned int cpus = uv_available_parallelism();
+  return uv_available_parallelism();
 #else
   // A system libuv older than 1.44 cannot report the CPU budget.
   long online = sysconf(_SC_NPROCESSORS_ONLN);
-  unsigned int cpus = online < 1 ? 1 : (unsigned int)online;
+  return online < 1 ? 1 : (unsigned int)online;
 #endif
-  return bsts_Bosatsu_Prog_compute_worker_limit(getenv("BOSATSU_WORKER_THREADS"), cpus);
+}
+
+static int bsts_prog_compute_workers(void)
+{
+  return bsts_Bosatsu_Prog_compute_worker_limit(
+      getenv("BOSATSU_WORKER_THREADS"), bsts_Bosatsu_Prog_available_cpus());
 }
 #endif
 
