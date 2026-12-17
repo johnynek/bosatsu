@@ -185,7 +185,9 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(
         IoFile.external("native_create_hard_link_at"),
-        FfiCall.Fn2(PredefImpl.prog_core_create_hard_link_at(_, _))
+        FfiCall.Fn4((srcDir, _, dstDir, _) =>
+          PredefImpl.prog_core_create_hard_link_at(srcDir, dstDir)
+        )
       )
       .add(
         IoFile.external("native_create_symlink"),
@@ -269,7 +271,7 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(
         IoFile.external("native_rename_at"),
-        FfiCall.Fn3(PredefImpl.prog_core_rename_at(_, _, _))
+        FfiCall.Fn5(PredefImpl.prog_core_rename_at(_, _, _, _, _))
       )
       .add(
         IoFile.external("create_temp_file"),

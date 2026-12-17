@@ -2891,15 +2891,14 @@ static BValue bsts_core_create_hard_link_effect(BValue pair)
       AT_FDCWD, get_struct_index(pair, 1), "create_hard_link");
 }
 
-static BValue bsts_core_create_hard_link_at_effect(BValue pair)
+static BValue bsts_core_create_hard_link_at_effect(BValue args)
 {
-  BValue src = get_struct_index(pair, 0), dst = get_struct_index(pair, 1);
-  int from = dir_fd(get_struct_index(src, 0));
+  int from = dir_fd(get_struct_index(args, 0));
   if (from < 0) return file_error(errno, "create_hard_link_at");
-  int to = dir_fd(get_struct_index(dst, 0));
+  int to = dir_fd(get_struct_index(args, 2));
   if (to < 0) return file_error(errno, "create_hard_link_at");
-  return create_hard_link_entry(from, get_struct_index(src, 1),
-      to, get_struct_index(dst, 1), "create_hard_link_at");
+  return create_hard_link_entry(from, get_struct_index(args, 1),
+      to, get_struct_index(args, 3), "create_hard_link_at");
 }
 
 static BValue create_symlink_entry(int fd, BValue name, BValue target, const char *op)
@@ -3156,12 +3155,12 @@ static BValue bsts_core_rename_effect(BValue args)
 
 static BValue bsts_core_rename_at_effect(BValue args)
 {
-  BValue a = get_struct_index(args, 0), b = get_struct_index(args, 1);
-  int source = dir_fd(get_struct_index(a, 0));
+  int source = dir_fd(get_struct_index(args, 0));
   if (source < 0) return file_error(errno, "rename source");
-  int target = dir_fd(get_struct_index(b, 0));
+  int target = dir_fd(get_struct_index(args, 2));
   if (target < 0) return file_error(errno, "rename target");
-  return rename_entry(source, get_struct_index(a, 1), target, get_struct_index(b, 1), get_struct_index(args, 2));
+  return rename_entry(source, get_struct_index(args, 1), target,
+      get_struct_index(args, 3), get_struct_index(args, 4));
 }
 
 // get_env's result for the variable name, which is set to value. A value that
@@ -5241,9 +5240,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link(BValue a, BVal
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_hard_link_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(BValue a, BValue b)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(BValue a, BValue b, BValue c, BValue d)
 {
-  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_hard_link_at_effect);
+  return bsts_core_io_effect(alloc_struct4(a, b, c, d), bsts_core_create_hard_link_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b)
@@ -5341,9 +5340,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue
   return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_rename_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c, BValue d, BValue e)
 {
-  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_rename_at_effect);
+  return bsts_core_io_effect(alloc_struct5(a, b, c, d, e), bsts_core_rename_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c)

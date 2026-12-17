@@ -68,8 +68,6 @@ enum FileKind:
 struct FileStat(kind: FileKind, size_bytes: Int, mtime: Instant, posix_mode: Option[PosixMode])
 struct TempFile(path: Path, handle: Handle)
 
-struct Child(dir: Handle, name: Path)
-
 external def native_open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_open_file_follow(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_open_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]
@@ -77,7 +75,9 @@ external def native_stat(path: Path) -> Prog[IOError, Option[FileStat]]
 external def native_stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]
 external def native_set_mtime_at(dir: Handle, name: Path, mtime: Instant) -> Prog[IOError, Unit]
 external def native_create_hard_link(existing: Path, link: Path) -> Prog[IOError, Unit]
-external def native_create_hard_link_at(existing: Child, link: Child) -> Prog[IOError, Unit]
+external def native_create_hard_link_at(
+  existing_dir: Handle, existing_name: Path, link_dir: Handle, link_name: Path
+) -> Prog[IOError, Unit]
 external def native_create_symlink(target: Path, link: Path) -> Prog[IOError, Unit]
 external def native_create_symlink_at(dir: Handle, name: Path, target: Path) -> Prog[IOError, Unit]
 external def native_read_link(link: Path) -> Prog[IOError, Path]
@@ -143,7 +143,9 @@ external def native_create_dir_at(dir: Handle, name: Path, permissions: Creation
 external def native_remove(path: Path, directory: Bool) -> Prog[IOError, Unit]
 external def native_remove_at(dir: Handle, name: Path, directory: Bool) -> Prog[IOError, Unit]
 external def native_rename(src: Path, dst: Path, mode: RenameMode) -> Prog[IOError, Unit]
-external def native_rename_at(src: Child, dst: Child, mode: RenameMode) -> Prog[IOError, Unit]
+external def native_rename_at(
+  src_dir: Handle, src_name: Path, dst_dir: Handle, dst_name: Path, mode: RenameMode
+) -> Prog[IOError, Unit]
 
 # Create a private file and return its original read/write handle.
 # If suffixes are unsupported, pass an empty suffix. If private creation
@@ -260,7 +262,7 @@ def create_hard_link_at(
   existing_dir: Handle, existing_name: Path, link_dir: Handle, link_name: Path
 ) -> Prog[IOError, Unit]:
   checked(existing_name, checked(link_name,
-    native_create_hard_link_at(Child(existing_dir, existing_name), Child(link_dir, link_name))
+    native_create_hard_link_at(existing_dir, existing_name, link_dir, link_name)
   ))
 
 # Create a symlink exclusively. The target is stored byte for byte and may
@@ -353,7 +355,7 @@ def rename(src: Path, dst: Path, mode: RenameMode) -> Prog[IOError, Unit]:
 # exclusive new output choose `create_file`. Never emulate `NoReplace`
 # with an existence check.
 def rename_at(src_dir: Handle, src_name: Path, dst_dir: Handle, dst_name: Path, mode: RenameMode) -> Prog[IOError, Unit]:
-  checked(src_name, checked(dst_name, native_rename_at(Child(src_dir, src_name), Child(dst_dir, dst_name), mode)))
+  checked(src_name, checked(dst_name, native_rename_at(src_dir, src_name, dst_dir, dst_name, mode)))
 
 def in_parent[a](path: Path, use: (Handle, Path) -> Prog[IOError, a]) -> Prog[IOError, a]:
   parent = match path_parent(path):
@@ -763,9 +765,8 @@ def handle_test(h: Handle, path: Path, dst: Path) -> Prog[IOError, Test]:
   )
 
 def if_supported[a](action: Prog[IOError, a]) -> Prog[IOError, Option[a]]:
-  recover(action.map(value -> Some(value)), err -> match err:
-    case Unsupported(_): pure(None)
-    case _: raise_error(err)
+  recover(action.map(value -> Some(value)), err ->
+    pure(None) if err matches Unsupported(_) else raise_error(err)
   )
 
 def hard_link_test(path: Path, other: Path, create: Prog[IOError, Unit]) -> Prog[IOError, Test]:
@@ -823,7 +824,15 @@ def metadata_test(root: Path, name: Path, moved: Path, bad: Path, sub: Path, clo
     canonical <- canonical_parent_test(path, folder, name).await()
     relative <- if_supported(with_dir(root, src -> with_dir(folder, dst -> (
       _ <- if_supported(set_mtime_at(src, name, time)).await()
-      hard_link_test(path, path_join(folder, moved), create_hard_link_at(src, name, dst, moved))
+      links <- hard_link_test(path, path_join(folder, moved), create_hard_link_at(src, name, dst, moved)).await()
+      _ <- rename_at(src, name, dst, moved, ReplaceExisting).await()
+      old <- stat_at(src, name).await()
+      new <- stat_at(dst, moved).await()
+      _ <- rename_at(dst, moved, src, name, ReplaceExisting).await()
+      pure(TestSuite("distinct open parents", [
+        links,
+        Assertion((old, new) matches (None, Some(_)), "rename_at moves between the two directories"),
+      ]))
     )))).await()
     _ <- remove_dir(folder).await()
     pure(TestSuite("metadata", [

@@ -4902,7 +4902,6 @@ static void test_file_worker_dispatch(void) {
   // operation looks at the handle, where an inline call would report that
   // the stream is not a directory.
   BValue dir = ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout();
-  BValue child = alloc_struct2(dir, dot);
   BValue time = bsts_integer_from_int(0);
   assert_prog_worker_dispatch(
       ___bsts_g_Bosatsu_l_IO_l_File_l_canonicalize(dot),
@@ -4917,8 +4916,11 @@ static void test_file_worker_dispatch(void) {
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link(dot, dot),
       "create_hard_link should report IO worker startup failure");
   assert_prog_worker_dispatch(
-      ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(child, child),
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(dir, dot, dir, dot),
       "create_hard_link_at should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(dir, dot, dir, dot, alloc_enum0(1)),
+      "rename_at should report IO worker startup failure");
   assert_prog_worker_dispatch(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(dot, dot),
       "create_symlink should report IO worker startup failure");

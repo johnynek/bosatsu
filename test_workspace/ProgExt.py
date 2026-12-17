@@ -1660,21 +1660,21 @@ def canonicalize(path):
         return _BosatsuBytes(_path_bytes(resolved))
     return _file_effect("canonicalize", run)
 
-def _hard_link(src, dst):
-    source = _parent_fd(src[0])
-    target = _parent_fd(dst[0])
+def _hard_link(src_dir, src, dst_dir, dst):
+    source = _parent_fd(src_dir)
+    target = _parent_fd(dst_dir)
     if os.link not in os.supports_follow_symlinks:
         raise NotImplementedError
     if source is not None and os.link not in os.supports_dir_fd:
         raise NotImplementedError
-    os.link(_native_path(src[1]), _native_path(dst[1]),
+    os.link(_native_path(src), _native_path(dst),
             src_dir_fd=source, dst_dir_fd=target, follow_symlinks=False)
 
 def native_create_hard_link(existing, link):
-    return _file_effect("create_hard_link", lambda: _hard_link((None, existing), (None, link)))
+    return _file_effect("create_hard_link", lambda: _hard_link(None, existing, None, link))
 
-def native_create_hard_link_at(existing, link):
-    return _file_effect("create_hard_link_at", lambda: _hard_link(existing, link))
+def native_create_hard_link_at(src_dir, src, dst_dir, dst):
+    return _file_effect("create_hard_link_at", lambda: _hard_link(src_dir, src, dst_dir, dst))
 
 def _create_symlink(parent, name, target):
     if os.name != "posix" or (parent is not None and os.symlink not in os.supports_dir_fd):
@@ -1776,9 +1776,9 @@ def remove_path(path, directory):
 def native_remove_at(parent, name, directory):
     return _file_effect("remove_at", lambda: _remove(parent, name, directory))
 
-def _rename(src, dst, mode):
-    source = _parent_fd(src[0])
-    target = _parent_fd(dst[0])
+def _rename(src_dir, src, dst_dir, dst, mode):
+    source = _parent_fd(src_dir)
+    target = _parent_fd(dst_dir)
     if _open_mode_tag(mode) == 0:
         # os.rename is exclusive on Windows only.
         if os.name != "nt":
@@ -1786,13 +1786,13 @@ def _rename(src, dst, mode):
         operation = os.rename
     else:
         operation = os.replace
-    operation(_native_path(src[1]), _native_path(dst[1]), src_dir_fd=source, dst_dir_fd=target)
+    operation(_native_path(src), _native_path(dst), src_dir_fd=source, dst_dir_fd=target)
 
 def rename_path(src, dst, mode):
-    return _file_effect("rename", lambda: _rename((None, src), (None, dst), mode))
+    return _file_effect("rename", lambda: _rename(None, src, None, dst, mode))
 
-def native_rename_at(src, dst, mode):
-    return _file_effect("rename_at", lambda: _rename(src, dst, mode))
+def native_rename_at(src_dir, src, dst_dir, dst, mode):
+    return _file_effect("rename_at", lambda: _rename(src_dir, src, dst_dir, dst, mode))
 
 def get_env(name):
     def fn():

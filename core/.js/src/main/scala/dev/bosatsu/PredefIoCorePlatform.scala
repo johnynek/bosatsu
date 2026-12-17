@@ -1579,11 +1579,10 @@ private[bosatsu] object PredefIoCorePlatform {
     directory(dir, op).flatMap(_ => unsupported(op))
   }
 
-  private def createHardLinkAt(from: Value, to: Value): Value =
-    fileEffect("create_hard_link_at") {
-      val op = "create_hard_link_at"
-      directory(from.asProduct.get(0), op)
-        .flatMap(_ => directory(to.asProduct.get(0), op))
+  private def relativeToBoth(srcDir: Value, dstDir: Value, op: String): Value =
+    fileEffect(op) {
+      directory(srcDir, op)
+        .flatMap(_ => directory(dstDir, op))
         .flatMap(_ => unsupported(op))
     }
 
@@ -1657,11 +1656,6 @@ private[bosatsu] object PredefIoCorePlatform {
       @scala.annotation.unused name: Value,
       @scala.annotation.unused flag: Value
   ): Value = relative(dir, "remove_at")
-  def prog_core_rename_at(
-      src: Value,
-      @scala.annotation.unused dst: Value,
-      @scala.annotation.unused mode: Value
-  ): Value = relative(src.asProduct.get(0), "rename_at")
 
   def prog_core_stat_handle(h: Value): Value =
     fileEffect("stat_handle")(
@@ -2048,7 +2042,9 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(
         IoFile.external("native_create_hard_link_at"),
-        FfiCall.Fn2(createHardLinkAt(_, _))
+        FfiCall.Fn4((srcDir, _, dstDir, _) =>
+          relativeToBoth(srcDir, dstDir, "create_hard_link_at")
+        )
       )
       .add(
         IoFile.external("native_create_symlink"),
@@ -2128,7 +2124,9 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(
         IoFile.external("native_rename_at"),
-        FfiCall.Fn3(prog_core_rename_at(_, _, _))
+        FfiCall.Fn5((srcDir, _, dstDir, _, _) =>
+          relativeToBoth(srcDir, dstDir, "rename_at")
+        )
       )
       .add(
         IoFile.external("create_temp_file"),

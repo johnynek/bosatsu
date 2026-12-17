@@ -10,6 +10,8 @@ class PredefIoCoreTest extends munit.FunSuite {
   private val createNewOpenMode: Value =
     SumValue(5, ProductValue.single(SumValue(0, UnitValue)))
   private val ioErrAlreadyExists = 2
+  private val ioErrNotDirectory = 3
+  private val ioErrCrossDeviceLink = 8
   private val ioErrInvalidArgument = 12
   private val ioErrBadFileDescriptor = 14
   private val ioErrUnsupported = 19
@@ -121,6 +123,42 @@ class PredefIoCoreTest extends munit.FunSuite {
       val stdio = Value.Tuple(UnitValue, UnitValue, UnitValue)
       val err = expectLeft(runProg(JvmCommands.spawnPrepared(command, stdio)))
       assertEquals(ioErrorTagAndContext(err)._1, 13)
+    }
+  }
+
+  test("canonicalize requires a directory before a trailing slash") {
+    if (Platform.detectOs() ne OsPlatformId.Windows) {
+      val dir = Files.createTempDirectory("bosatsu-canonical-")
+      try {
+        val file = Files.createFile(dir.resolve("leaf"))
+        def withSlash(path: JPath): Value =
+          PredefImpl.prog_core_canonicalize(bytesValue(path.toString + "/"))
+
+        assertEquals(asPath(expectRight(runProg(withSlash(dir)))), dir.toRealPath())
+        assertIoError(withSlash(file), ioErrNotDirectory)
+      } finally deleteTree(dir)
+    }
+  }
+
+  test("a hard link across filesystems reports CrossDeviceLink") {
+    // Linux procfs provides a second filesystem without requiring a
+    // writable second mount. Only the destination needs to be writable.
+    val source = JPath.of("/proc/self/status")
+    if ((Platform.detectOs() eq OsPlatformId.Linux) && Files.isRegularFile(source)) {
+      val dir = Files.createTempDirectory("bosatsu-hard-link-")
+      try {
+        val dest = dir.resolve("link")
+        val key = ReservedPackage.IoFile.external("native_create_hard_link")
+        Predef.jvmExternals.toMap(key) match {
+          case FfiCall.Fn2(link) =>
+            assertIoError(
+              link(bytesValue(source.toString), bytesValue(dest.toString)),
+              ioErrCrossDeviceLink
+            )
+            assert(!Files.exists(dest))
+          case other => fail(s"expected a two-argument hard link operation, got $other")
+        }
+      } finally deleteTree(dir)
     }
   }
 

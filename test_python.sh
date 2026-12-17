@@ -202,7 +202,7 @@ if os.name == "posix":
             assert os.lstat(os.path.join(moved, "link")).st_mtime_ns == 2000000000
             assert os.stat(os.path.join(moved, "child")).st_mtime_ns == -1250000000
             alias = ProgExt._BosatsuBytes(b"alias")
-            assert (yield ProgExt.native_create_hard_link_at((directory, link), (directory, alias)))[0]
+            assert (yield ProgExt.native_create_hard_link_at(directory, link, directory, alias))[0]
             assert os.path.islink(os.path.join(moved, "alias"))
             assert not os.path.lexists(os.path.join(d, "alias"))
             assert (yield ProgExt.close_handle(directory))[0]

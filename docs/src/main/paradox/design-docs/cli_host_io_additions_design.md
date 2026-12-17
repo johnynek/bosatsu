@@ -75,9 +75,10 @@ had to walk back.
 | 4. File metadata | `Bosatsu/IO/File` | `canonicalize`, `set_mtime`, `native_set_mtime_at`, `native_create_hard_link`, `native_create_hard_link_at` | `set_mtime_at`, `create_hard_link`, `create_hard_link_at` |
 | 5. Terminals | `Bosatsu/IO/Terminal` (new) | `is_terminal`, `terminal_size` | `use_color`, `display_width`, the `ColorChoice` and `TerminalSize` types |
 
-That is 15 new externals and one change to an existing external. Fourteen
-are a single host call each. `hex_String` is a pure function that is
-external for speed.
+The design adds 15 externals and changes two existing ones. `sleep`
+becomes infallible. The private `native_rename_at` takes each directory
+handle and name directly, as does `native_create_hard_link_at`, to avoid
+allocating two wrappers per call.
 
 "JVM" and "Node" below mean the evaluator on each platform. Both run
 programs through the shared `ProgFibers` runner, so they differ only in

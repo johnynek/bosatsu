@@ -3174,13 +3174,19 @@ object PredefImpl {
         }
     }
 
-  def prog_core_rename_at(from: Value, to: Value, mode: Value): Value =
+  def prog_core_rename_at(
+      srcDir: Value,
+      srcName: Value,
+      dstDir: Value,
+      dstName: Value,
+      mode: Value
+  ): Value =
     fileEffect("rename_at") {
       for {
-        a <- directory(from.asProduct.get(0))
-        b <- directory(to.asProduct.get(0))
-        src <- asJavaPath(from.asProduct.get(1), "rename_at")
-        dst <- asJavaPath(to.asProduct.get(1), "rename_at")
+        a <- directory(srcDir)
+        b <- directory(dstDir)
+        src <- asJavaPath(srcName, "rename_at")
+        dst <- asJavaPath(dstName, "rename_at")
         _ <-
           if (mode.asSum.variant == 0)
             Left(ioerror_known(IOErrorTagUnsupported, "exclusive rename"))
@@ -3210,10 +3216,10 @@ object PredefImpl {
       }
     }
 
-  def prog_core_create_hard_link_at(from: Value, to: Value): Value =
+  def prog_core_create_hard_link_at(srcDir: Value, dstDir: Value): Value =
     fileEffect("create_hard_link_at") {
-      directory(from.asProduct.get(0))
-        .flatMap(_ => directory(to.asProduct.get(0)))
+      directory(srcDir)
+        .flatMap(_ => directory(dstDir))
         .flatMap(_ => Left(ioerror_known(IOErrorTagUnsupported, "create_hard_link_at")))
     }
 

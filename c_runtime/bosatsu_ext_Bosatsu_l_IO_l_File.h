@@ -9,7 +9,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_canonicalize(BValue a);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mtime(BValue a, BValue b);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__set__mtime__at(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link(BValue a, BValue b);
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(BValue a, BValue b);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(BValue a, BValue b, BValue c, BValue d);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink__at(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link(BValue a);
@@ -29,6 +29,6 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir__at(BValue a, BValue 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(BValue a, BValue b);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove__at(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue c);
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c);
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c, BValue d, BValue e);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c);
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b);
