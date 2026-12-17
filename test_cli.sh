@@ -40,6 +40,7 @@ time ./bosatsuj tool test \
   --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu \
   --input test_workspace/Bosatsu/IO/Handle.bosatsu \
   --input test_workspace/Bosatsu/IO/Time.bosatsu \
+  --input test_workspace/Bosatsu/IO/System.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \

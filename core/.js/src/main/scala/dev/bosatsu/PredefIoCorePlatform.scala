@@ -1,7 +1,7 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoFile}
+import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile}
 import java.math.BigInteger
 import scala.annotation.unused
 import scala.scalajs.js
@@ -87,8 +87,15 @@ private[bosatsu] object PredefIoCorePlatform {
   }
 
   @js.native
+  private trait RealPath extends js.Object {
+    // realpath(3), without the cache of process.cwd().
+    def native(path: Uint8Array, options: js.Object): Uint8Array = js.native
+  }
+
+  @js.native
   private trait FileSystem extends js.Object {
     val constants: OpenFlags = js.native
+    val realpathSync: RealPath = js.native
     def openSync(path: Uint8Array, flags: Int, bits: Int): Int = js.native
     def openSync(path: Uint8Array, flags: String, bits: Int): Int = js.native
     def openSync(path: Uint8Array, flags: Int): Int = js.native
@@ -120,8 +127,24 @@ private[bosatsu] object PredefIoCorePlatform {
   }
 
   @js.native
+  private trait UserInfo extends js.Object {
+    val homedir: String = js.native
+  }
+
+  @js.native
   private trait NodeOs extends js.Object {
     def tmpdir(): String = js.native
+    def homedir(): String = js.native
+    def userInfo(): UserInfo = js.native
+    def hostname(): String = js.native
+    def cpus(): js.Array[js.Object] = js.native
+    // Added in Node 18.14.
+    val availableParallelism: js.UndefOr[js.Function0[Int]] = js.native
+  }
+
+  @js.native
+  private trait NodePath extends js.Object {
+    def isAbsolute(path: String): Boolean = js.native
   }
 
   @js.native
@@ -140,12 +163,15 @@ private[bosatsu] object PredefIoCorePlatform {
   private def requireOs(module: "os"): NodeOs = js.native
   @js.native @JSGlobal("require")
   private def requireCrypto(module: "crypto"): Crypto = js.native
+  @js.native @JSGlobal("require")
+  private def requirePath(module: "path"): NodePath = js.native
   @js.native @JSGlobal("Reflect.get")
   private def fieldOf(value: Any, key: String): Any = js.native
 
   private lazy val nodeFs = requireFs("fs")
   private lazy val nodeOs = requireOs("os")
   private lazy val nodeCrypto = requireCrypto("crypto")
+  private lazy val nodePath = requirePath("path")
   private lazy val nodeProcess: js.Dynamic = js.Dynamic.global.process
   private val exactStats = js.Dynamic.literal(bigint = true)
 
@@ -1752,6 +1778,96 @@ private[bosatsu] object PredefIoCorePlatform {
       _ => PredefImpl.prog_pure(durationValueFromNanos(nowMonoNanos()))
     )
 
+  // A host path as a Bosatsu Path, which separates with "/" on Windows too.
+  private def hostPathValue(path: String): Value =
+    PredefImpl.pathValue(
+      Bytes.fromUTF8String(
+        if (isNodeWindows) path.replace('\\', '/') else path
+      )
+    )
+
+  // process.cwd() answers from a cache that only process.chdir refreshes,
+  // so it still names a directory that was removed, and it decodes the
+  // name as UTF-8 with U+FFFD for the bytes that are not. The physical path
+  // of "." is what getcwd returns, read from the host each time and as
+  // bytes. Windows holds the directory open and its names are text.
+  val prog_core_working_dir: Value =
+    fileEffect("working_dir") {
+      if (isNodeWindows) {
+        val dir = nodeProcess.cwd().toString
+        if (PredefImpl.isUnicode(dir)) Right(hostPathValue(dir))
+        else Left(ioerror_invalid_utf8("working_dir"))
+      } else {
+        val dir = nodeFs.realpathSync.native(
+          NodeBuffer.from("."),
+          js.Dynamic.literal(encoding = "buffer")
+        )
+        Right(PredefImpl.pathValue(bytesFromBuffer(dir, dir.length).data))
+      }
+    }
+
+  // os.homedir returns an empty $HOME as it is. The rule for every backend
+  // is that an empty $HOME counts as unset, so read the variable here and
+  // ask the account database otherwise. An account with no entry throws.
+  private def posixHome: Option[String] = {
+    val fromEnv = nodeProcess.env.selectDynamic("HOME")
+    if (js.typeOf(fromEnv) == "string" && fromEnv.toString.nonEmpty)
+      Some(fromEnv.toString)
+    else
+      try Some(nodeOs.userInfo().homedir)
+      catch { case _: JavaScriptException => None }
+  }
+
+  val prog_core_home_dir: Value =
+    fileEffect("home_dir") {
+      val home = if (isNodeWindows) Some(nodeOs.homedir()) else posixHome
+      home.filter(nodePath.isAbsolute(_)) match {
+        case Some(dir) if !PredefImpl.isUnicode(dir) =>
+          Left(ioerror_invalid_utf8("home_dir"))
+        case found => Right(optionValue(found.map(hostPathValue)))
+      }
+    }
+
+  val prog_core_hostname: Value =
+    fileEffect("hostname") {
+      val name = nodeOs.hostname()
+      if (PredefImpl.isUnicode(name)) Right(Str(name))
+      else Left(ioerror_invalid_utf8("hostname"))
+    }
+
+  // The three effects below cannot fail by their types, so outside Node
+  // they answer as a host with no process, one CPU and no platform name.
+  private def infallible(node: => Value, otherwise: Value): Value =
+    prog_effect(
+      UnitValue,
+      _ => PredefImpl.prog_pure(if (isNodeRuntime) node else otherwise)
+    )
+
+  val prog_core_process_id: Value =
+    infallible(
+      VInt(intFromAny(nodeProcess.pid).getOrElse(0)),
+      VInt(0)
+    )
+
+  val prog_core_available_parallelism: Value =
+    infallible(
+      VInt(
+        nodeOs.availableParallelism
+          .fold(nodeOs.cpus().length)(count => count())
+          .max(1)
+      ),
+      VInt(1)
+    )
+
+  val prog_core_native_platform: Value =
+    infallible(
+      Value.Tuple(
+        Str(PredefImpl.hostText(nodeProcess.platform.toString)),
+        Str(PredefImpl.hostText(nodeProcess.arch.toString))
+      ),
+      Value.Tuple(Str("unknown"), Str("unknown"))
+    )
+
   def addIoCoreExternals(externals: Externals): Externals =
     externals
       .add(
@@ -1972,6 +2088,30 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoTime.external("sleep"),
         FfiCall.Fn1(PredefImpl.prog_core_sleep(_))
+      )
+      .add(
+        IoSystem.external("working_dir"),
+        FfiCall.Const(prog_core_working_dir)
+      )
+      .add(
+        IoSystem.external("home_dir"),
+        FfiCall.Const(prog_core_home_dir)
+      )
+      .add(
+        IoSystem.external("hostname"),
+        FfiCall.Const(prog_core_hostname)
+      )
+      .add(
+        IoSystem.external("process_id"),
+        FfiCall.Const(prog_core_process_id)
+      )
+      .add(
+        IoSystem.external("available_parallelism"),
+        FfiCall.Const(prog_core_available_parallelism)
+      )
+      .add(
+        IoSystem.external("native_platform"),
+        FfiCall.Const(prog_core_native_platform)
       )
 
   private[bosatsu] def withNodeRuntimeForTest[A](isNode: Boolean)(

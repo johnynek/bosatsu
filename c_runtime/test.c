@@ -27,8 +27,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include <pwd.h>
 #include <unistd.h>
 #endif
 #include "gc.h"
@@ -6946,6 +6948,176 @@ static void test_os_bytes_not_utf8(void) {
 
 #undef FFFD
 
+#if !defined(_WIN32)
+static BValue io_system_working_dir_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_working__dir();
+}
+
+static BValue io_system_home_dir_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_home__dir();
+}
+
+static BValue io_system_hostname_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_hostname();
+}
+
+static BValue io_system_process_id_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_process__id();
+}
+
+static BValue io_system_available_parallelism_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism();
+}
+
+static BValue io_system_native_platform_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform();
+}
+
+static void assert_path_equals(BValue path, const char* expected, const char* message) {
+  BSTS_Bytes* got = bsts_bytes_unbox(path);
+  size_t len = strlen(expected);
+  if ((size_t)got->len != len || memcmp(got->data + got->offset, expected, len) != 0) {
+    printf("%s\nexpected: %s\ngot: %.*s\n", message, expected, got->len, (const char*)(got->data + got->offset));
+    exit(1);
+  }
+}
+
+// home_dir's answer: Some(expected), or None when expected is NULL.
+static void assert_home_dir(const char* expected, const char* message) {
+  BSTS_Prog_Test_Result result =
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_home_dir_fn));
+  if (expected == NULL) {
+    assert_prog_success_option_none(result, message);
+    return;
+  }
+  BValue home = assert_prog_success(result, message);
+  if (get_variant(home) != 1) {
+    printf("%s\nexpected: Some(%s)\n", message, expected);
+    exit(1);
+  }
+  assert_path_equals(get_enum_index(home, 0), expected, message);
+}
+
+static void test_io_system(void) {
+  // working_dir is what getcwd reports, here and after a move.
+  char start[4096];
+  assert(getcwd(start, sizeof(start)) != NULL, "read the starting directory");
+  assert_path_equals(
+      assert_prog_success(
+          bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_working_dir_fn)),
+          "IO/System working_dir should succeed"),
+      start,
+      "IO/System working_dir should be the directory the process is in");
+
+  char tmp[2048];
+  size_t tmp_size = sizeof(tmp);
+  assert_uv_ok(uv_os_tmpdir(tmp, &tmp_size), "read the temporary directory");
+  char moved[4096];
+  snprintf(moved, sizeof(moved), "%s/bosatsu-c-runtime-system-XXXXXX", tmp);
+  assert(mkdtemp(moved) != NULL, "create the working directory fixture");
+  assert(chdir(moved) == 0, "enter the working directory fixture");
+  // The temporary directory can be a symlink, and getcwd names the target.
+  char physical[4096];
+  assert(getcwd(physical, sizeof(physical)) != NULL, "read the fixture directory");
+  assert_path_equals(
+      assert_prog_success(
+          bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_working_dir_fn)),
+          "IO/System working_dir should succeed after chdir"),
+      physical,
+      "IO/System working_dir should follow chdir");
+
+  // 0 is NotFound.
+  assert(rmdir(physical) == 0, "remove the directory the process is in");
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_working_dir_fn)),
+      0, "IO/System working_dir should raise NotFound in a removed directory");
+  assert(chdir(start) == 0, "return to the starting directory");
+
+  // home_dir is $HOME when that is an absolute path.
+  char saved_home[4096];
+  size_t saved_size = sizeof(saved_home);
+  int had_home = uv_os_getenv("HOME", saved_home, &saved_size);
+  assert(had_home == 0 || had_home == UV_ENOENT, "read $HOME before changing it");
+
+  assert_uv_ok(uv_os_setenv("HOME", "/bosatsu/home"), "set $HOME");
+  assert_home_dir("/bosatsu/home", "IO/System home_dir should be an absolute $HOME");
+  assert_uv_ok(uv_os_setenv("HOME", "bosatsu/home"), "set a relative $HOME");
+  assert_home_dir(NULL, "IO/System home_dir should be None for a relative $HOME");
+
+  // A value that does not fit the 1024-byte stack buffer.
+  char long_home[1501];
+  memset(long_home, 'h', sizeof(long_home) - 1U);
+  long_home[0] = '/';
+  long_home[sizeof(long_home) - 1U] = '\0';
+  assert_uv_ok(uv_os_setenv("HOME", long_home), "set a long $HOME");
+  assert_home_dir(long_home, "IO/System home_dir should read a $HOME longer than the stack buffer");
+
+  // An empty $HOME counts as unset: both give the account's directory, or
+  // None when the account has no entry or a directory that is not absolute.
+  struct passwd* account = getpwuid(geteuid());
+  const char* account_home =
+      (account != NULL && account->pw_dir != NULL && account->pw_dir[0] == '/') ? account->pw_dir : NULL;
+  assert_uv_ok(uv_os_setenv("HOME", ""), "set an empty $HOME");
+  assert_home_dir(account_home, "IO/System home_dir should use the account database for an empty $HOME");
+  assert_uv_ok(uv_os_unsetenv("HOME"), "unset $HOME");
+  assert_home_dir(account_home, "IO/System home_dir should use the account database without $HOME");
+
+  if (had_home == 0) {
+    assert_uv_ok(uv_os_setenv("HOME", saved_home), "restore $HOME");
+  }
+
+  char host[UV_MAXHOSTNAMESIZE];
+  assert(gethostname(host, sizeof(host)) == 0, "read the host name");
+  host[sizeof(host) - 1U] = '\0';
+  BSTS_Prog_Test_Result hostname =
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_hostname_fn));
+  if (bsts_utf8_is_valid(host, strlen(host))) {
+    assert_string_equals(
+        assert_prog_success(hostname, "IO/System hostname should succeed"),
+        host,
+        "IO/System hostname should be the host's name");
+  } else {
+    // 13 is InvalidUtf8.
+    assert_prog_error_variant(hostname, 13, "IO/System hostname should raise InvalidUtf8 for a name that is not text");
+  }
+
+  BValue pid = assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_process_id_fn)),
+      "IO/System process_id should succeed");
+  assert(
+      bsts_integer_cmp(pid, bsts_integer_from_int64((int64_t)getpid())) == 0,
+      "IO/System process_id should be this process's id");
+
+  BValue cpus = assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_available_parallelism_fn)),
+      "IO/System available_parallelism should succeed");
+  assert(
+      bsts_integer_cmp(cpus, bsts_integer_from_int(1)) >= 0,
+      "IO/System available_parallelism should be at least 1");
+  assert(
+      bsts_integer_cmp(cpus, bsts_integer_from_uint64(bsts_Bosatsu_Prog_available_cpus())) == 0,
+      "IO/System available_parallelism should be the CPU count the compute pool is sized from");
+
+  struct utsname names;
+  assert(uname(&names) == 0, "read the host's names");
+  BValue platform = assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_system_native_platform_fn)),
+      "IO/System native_platform should succeed");
+  assert_string_equals(
+      get_struct_index(platform, 0), names.sysname,
+      "IO/System native_platform should give uname's system name first");
+  assert_string_equals(
+      get_struct_index(platform, 1), names.machine,
+      "IO/System native_platform should give uname's machine second");
+}
+#endif
+
 int main(int argc, char** argv) {
 
   GC_init();
@@ -6965,6 +7137,7 @@ int main(int argc, char** argv) {
 #if !defined(_WIN32)
   test_io_native_wait_withdrawal();
   test_run_teardown();
+  test_io_system();
 #endif
   test_os_bytes_not_utf8();
   printf("success\n");

@@ -58,6 +58,10 @@ void bsts_Bosatsu_Prog_suspended_interrupted(BSTS_Prog_Suspended *suspended, BVa
 // Publish a constructed Pure or Raise. Completion runs on the loop.
 void bsts_Bosatsu_Prog_suspended_result(BSTS_Prog_Suspended *suspended, BValue result);
 
+// The CPUs available to this process, at least one. It respects CPU
+// affinity where libuv can read it. POSIX only, as the IO packages are.
+unsigned int bsts_Bosatsu_Prog_available_cpus(void);
+
 // How many compute workers a run may start. `requested` is the value of
 // BOSATSU_WORKER_THREADS, or NULL when it is unset. A positive decimal
 // integer sets the count. Anything else is ignored, and the count is then
