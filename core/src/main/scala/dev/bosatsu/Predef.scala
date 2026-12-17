@@ -1379,10 +1379,16 @@ object PredefImpl {
     lazy val cursor = new PushbackInputStream(stream, 3)
   }
 
+  // hostStdio says where the three standard handles lead. When true, the
+  // run reads the stdin of this process and its caller writes what the run
+  // printed to the stdout and stderr of this process. When false, the run
+  // reads a string and hands its output back as strings, so none of the
+  // three is a terminal.
   private final case class ProgRuntimeState(
       input: Option[ProgramInput],
       stdout: StringBuilder,
-      stderr: StringBuilder
+      stderr: StringBuilder,
+      hostStdio: Boolean
   )
 
   final case class ProgRunResult(
@@ -1550,6 +1556,10 @@ object PredefImpl {
 
   private[bosatsu] def runtimeStdin: Option[InputStream] =
     programInput.map(_.stream)
+
+  // Outside a run the standard handles are the streams of this process.
+  private[bosatsu] def runtimeHostStdio: Boolean =
+    currentProgRuntime.value.forall(_.hostStdio)
 
   private[bosatsu] def runtimeAppendStdout(text: String): Boolean =
     currentProgRuntime.value match {
@@ -3233,6 +3243,67 @@ object PredefImpl {
     case _ => throw new UnsupportedOperationException
   }
 
+  // Bosatsu/IO/Terminal on the JVM, which cannot ask about one descriptor.
+  // What it knows about a handle without asking:
+  sealed private trait TerminalHandle derives CanEqual
+  private object TerminalHandle {
+    // A file, a pipe to a child or a directory, after its close.
+    case object Closed extends TerminalHandle
+    // A pipe to a child, a directory, or a standard handle of a run that
+    // reads a string and hands its output back as strings.
+    case object NotTerminal extends TerminalHandle
+    // The stdin or the stdout of this process. They share one fact: the
+    // JVM's console is a terminal only when both of them are.
+    case object Console extends TerminalHandle
+    // The stderr of this process, or a file, which may have been opened on
+    // a terminal device.
+    case object Unknown extends TerminalHandle
+  }
+
+  private def terminalHandle(h: Value): Either[Value, TerminalHandle] =
+    asHandleValue(h).map {
+      case DirectoryHandle(_, closed) =>
+        if (closed) TerminalHandle.Closed else TerminalHandle.NotTerminal
+      case ReaderHandle(_, closed) =>
+        if (closed) TerminalHandle.Closed else TerminalHandle.NotTerminal
+      case WriterHandle(_, closed) =>
+        if (closed) TerminalHandle.Closed else TerminalHandle.NotTerminal
+      case f: ChannelHandle =>
+        if (f.channel.isOpen) TerminalHandle.Unknown else TerminalHandle.Closed
+      case HandleStdin | HandleStdout | HandleStderr if !runtimeHostStdio =>
+        TerminalHandle.NotTerminal
+      case HandleStdin | HandleStdout => TerminalHandle.Console
+      case HandleStderr               => TerminalHandle.Unknown
+    }
+
+  // consoleIsTerminal is asked only about the stdin or stdout of this
+  // process. When it answers false one of the two is redirected, and
+  // nothing says which, so that is Unsupported and not False.
+  def prog_core_is_terminal(h: Value, consoleIsTerminal: () => Boolean): Value =
+    fileEffect("is_terminal") {
+      terminalHandle(h).flatMap {
+        case TerminalHandle.NotTerminal => Right(bool(false))
+        case TerminalHandle.Console if consoleIsTerminal() => Right(bool(true))
+        case TerminalHandle.Console | TerminalHandle.Unknown =>
+          Left(ioerror_known(IOErrorTagUnsupported, "is_terminal"))
+        case TerminalHandle.Closed =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "is_terminal"))
+      }
+    }
+
+  // The JDK has no call for the size of a terminal, so only a handle that
+  // is known not to be one has an answer.
+  def prog_core_terminal_size(h: Value): Value =
+    fileEffect("terminal_size") {
+      terminalHandle(h).flatMap {
+        case TerminalHandle.NotTerminal => Right(optionValue(None))
+        case TerminalHandle.Console | TerminalHandle.Unknown =>
+          Left(ioerror_known(IOErrorTagUnsupported, "terminal_size"))
+        case TerminalHandle.Closed =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "terminal_size"))
+      }
+    }
+
   def prog_core_same_file(left: Value, right: Value): Value =
     fileEffect("same_file") {
       def key(h: Value): Either[Value, Object] = asHandleValue(h).flatMap {
@@ -3801,7 +3872,8 @@ object PredefImpl {
           new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8))
         )),
         stdout = new StringBuilder,
-        stderr = new StringBuilder
+        stderr = new StringBuilder,
+        hostStdio = false
       )
 
     runProgWithRuntime(prog, runtime)
@@ -3814,7 +3886,8 @@ object PredefImpl {
       ProgRuntimeState(
         input = Option(System.in).map(new ProgramInput(_)),
         stdout = new StringBuilder,
-        stderr = new StringBuilder
+        stderr = new StringBuilder,
+        hostStdio = true
       )
 
     runProgWithRuntime(prog, runtime)

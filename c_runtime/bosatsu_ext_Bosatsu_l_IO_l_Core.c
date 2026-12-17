@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <signal.h>
@@ -4920,6 +4921,42 @@ static BValue bsts_core_native_platform_effect(BValue unit)
       bsts_string_from_utf8_lossy(strlen(names.machine), names.machine)));
 }
 
+// Bosatsu/IO/Terminal. isatty and the window size ioctl ask the kernel
+// about the descriptor the handle already has and return at once, so both
+// are direct effects. uv_tty_get_winsize needs a uv_tty_t, and making one
+// reopens the terminal and changes its mode.
+//
+// A direct effect does not pass the gate that bsts_core_io_handle_effect
+// keeps, so each checks for a close in flight itself: the worker may have
+// released the descriptor already, and its number can name another file.
+static _Bool bsts_core_terminal_handle_gone(BSTS_Core_Handle *h)
+{
+  return h->closed || h->close_waiters != NULL;
+}
+
+static BValue bsts_core_is_terminal_effect(BValue value)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(value);
+  if (bsts_core_terminal_handle_gone(h)) return file_error(EBADF, "is_terminal");
+  // Every failure of isatty is "not a terminal". That includes a standard
+  // descriptor the process was started without, as on the other backends.
+  return file_ok(alloc_enum0(isatty(h->file) ? 1 : 0));
+}
+
+static BValue bsts_core_terminal_size_effect(BValue value)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(value);
+  if (bsts_core_terminal_handle_gone(h)) return file_error(EBADF, "terminal_size");
+  struct winsize size;
+  // As in is_terminal: a failure means the handle is not a terminal.
+  if (ioctl(h->file, TIOCGWINSZ, &size) < 0) return file_ok(bsts_option_none());
+  // A terminal can report zero for either, which is no size.
+  if (size.ws_col == 0 || size.ws_row == 0) return file_ok(bsts_option_none());
+  return file_ok(bsts_option_some(alloc_struct2(
+      bsts_integer_from_int((int)size.ws_col),
+      bsts_integer_from_int((int)size.ws_row))));
+}
+
 static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value)
 {
   BValue zero = bsts_integer_from_int(0);
@@ -5357,4 +5394,14 @@ BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism()
 BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform()
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_native_platform_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_Terminal_l_is__terminal(BValue h)
+{
+  return bsts_prog_effect1(h, bsts_core_is_terminal_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_Terminal_l_terminal__size(BValue h)
+{
+  return bsts_prog_effect1(h, bsts_core_terminal_size_effect);
 }

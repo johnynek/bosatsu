@@ -14,7 +14,7 @@ class PathModuleTest extends munit.FunSuite {
 
   private val workspaceInputs = List(
     "IO/Error", "Collection/Array", "Eval", "Lazy", "IO/Path", "Prog/Concurrent",
-    "IO/Handle", "IO/Time", "IO/System", "IO/Process", "IO/Random", "IO/File", "IO/Bytes", "IO/Std"
+    "IO/Handle", "IO/Time", "IO/System", "IO/Process", "IO/Random", "IO/Terminal", "IO/File", "IO/Bytes", "IO/Std"
   ).map(name => s"--input test_workspace/Bosatsu/$name.bosatsu").mkString(" ")
 
   private def writeFile(path: Path, content: String): Unit = {

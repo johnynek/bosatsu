@@ -1,0 +1,205 @@
+package TerminalTest
+
+from Bosatsu/Prog import Prog, ProgTest, pure, await, map, recover
+from Bosatsu/IO/Error import IOError, Unsupported, BadFileDescriptor, MultipleErrors, error_to_String
+from Bosatsu/IO/Handle import Handle, stdin, stdout, stderr, close
+from Bosatsu/IO/File import TempFile, with_temp_file, create_temp_dir, with_dir, remove_dir
+from Bosatsu/IO/Time import duration_from_seconds
+from Bosatsu/IO/Process import (
+  SpawnResult,
+  StdioConfig,
+  Pipe,
+  Null,
+  get_env,
+  with_process,
+)
+from Bosatsu/IO/Terminal import (
+  is_terminal,
+  TerminalSize,
+  terminal_size,
+  Auto,
+  Always,
+  Never,
+  use_color,
+  display_width,
+)
+
+# What a backend said about one handle.
+enum Answer[a]:
+  Said(value: a)
+  CannotSay
+  Closed
+  Failed(error: IOError)
+
+def answer[a](prog: Prog[IOError, a]) -> forall e. Prog[e, Answer[a]]:
+  recover(prog.map(Said), err -> pure(match err:
+    case Unsupported(_): CannotSay
+    case BadFileDescriptor(_): Closed
+    case _: Failed(err)
+  ))
+
+# The default the width tests pass. No terminal is this wide by accident.
+fallback_width = 77
+
+# What display_width answers for a handle with no terminal behind it.
+def width_without_terminal() -> forall e. Prog[e, Int]:
+  recover(get_env("COLUMNS").map(columns -> match columns:
+    case Some(text):
+      match string_to_Int(text):
+        case Some(width) if cmp_Int(width, 0) matches GT: width
+        case _: fallback_width
+    case None: fallback_width
+  ), _ -> pure(fallback_width))
+
+def is_width(got: Int, expect: Int) -> Bool:
+  cmp_Int(got, expect) matches EQ
+
+# The utilities never fail, and give the conservative answer for a handle
+# with no terminal behind it, open or closed.
+def plain_text_test(h: Handle) -> forall e. Prog[e, Test]:
+  (
+    auto <- use_color(h, Auto).await()
+    always <- use_color(h, Always).await()
+    never <- use_color(h, Never).await()
+    width <- display_width(h, fallback_width).await()
+    expect <- width_without_terminal().await()
+    pure(TestSuite("the utilities", [
+      Assertion(auto matches False, "use_color is False for Auto"),
+      Assertion(always, "use_color obeys Always"),
+      Assertion(never matches False, "use_color obeys Never"),
+      Assertion(is_width(width, expect), "display_width is COLUMNS or the default"),
+    ]))
+  )
+
+# A handle that is open and is not a terminal. `exact` is for a handle
+# every backend can answer for. Otherwise a backend may also say that it
+# cannot tell, as the JVM does for a file.
+def not_terminal_test(name: String, h: Handle, exact: Bool) -> forall e. Prog[e, Test]:
+  (
+    terminal <- answer(is_terminal(h)).await()
+    size <- answer(terminal_size(h)).await()
+    utilities <- plain_text_test(h).await()
+    pure(TestSuite(name, [
+      Assertion(
+        match (terminal, exact):
+          case (Said(False), _) | (CannotSay, False): True
+          case _: False,
+        "is_terminal is False"),
+      Assertion(
+        match (size, exact):
+          case (Said(None), _) | (CannotSay, False): True
+          case _: False,
+        "terminal_size is None"),
+      utilities,
+    ]))
+  )
+
+def closed_test(name: String, h: Handle) -> forall e. Prog[e, Test]:
+  (
+    terminal <- answer(is_terminal(h)).await()
+    size <- answer(terminal_size(h)).await()
+    utilities <- plain_text_test(h).await()
+    pure(TestSuite(name, [
+      Assertion(terminal matches Closed, "is_terminal is BadFileDescriptor"),
+      Assertion(size matches Closed, "terminal_size is BadFileDescriptor"),
+      utilities,
+    ]))
+  )
+
+def file_test() -> Prog[IOError, Test]:
+  with_temp_file(None, "bosatsu_terminal_", ".txt", temp -> (
+    TempFile(_, h) = temp
+    open <- not_terminal_test("a regular file", h, False).await()
+    _ <- close(h).await()
+    closed <- closed_test("a closed file", h).await()
+    pure(TestSuite("files", [open, closed]))
+  ))
+
+# None where the backend cannot open a directory.
+def directory_test() -> Prog[IOError, Test]:
+  (
+    dir <- create_temp_dir(None, "bosatsu_terminal_").await()
+    result <- recover(
+      with_dir(dir, h -> not_terminal_test("a directory", h, True).map(Some)),
+      err -> pure(match err:
+        case Unsupported(_): None
+        case _: Some(Assertion(False, error_to_String(err)))
+      )).await()
+    _ <- remove_dir(dir).await()
+    pure(match result:
+      case Some(test): test
+      case None: TestSuite("directories unsupported", [])
+    )
+  )
+
+# The two ends of a pipe to a child, and one of them after its close.
+# None where the backend cannot start a process.
+def pipe_test() -> Prog[IOError, Test]:
+  recover(
+    with_process(
+      "/bin/sh", ["-c", "cat"], StdioConfig(Pipe, Pipe, Null), duration_from_seconds(1),
+      err -> err,
+      (first, second) -> MultipleErrors("terminal pipe test", first, second),
+      spawned -> match spawned:
+        case SpawnResult(_, Some(input), Some(output), _):
+          (
+            writer <- not_terminal_test("the write end of a pipe", input, True).await()
+            reader <- not_terminal_test("the read end of a pipe", output, True).await()
+            _ <- close(input).await()
+            closed <- closed_test("a closed pipe", input).await()
+            pure(TestSuite("pipes", [writer, reader, closed]))
+          )
+        case _: pure(Assertion(False, "expected two pipes"))
+    ),
+    err -> pure(match err:
+      # Scala.js does not have a subprocess backend.
+      case Unsupported(_): TestSuite("processes unsupported", [])
+      case _: Assertion(False, error_to_String(err))
+    ))
+
+# Whatever a standard handle is connected to when the tests run, its
+# answers agree with each other.
+def standard_test(name: String, h: Handle) -> forall e. Prog[e, Test]:
+  (
+    terminal <- answer(is_terminal(h)).await()
+    size <- answer(terminal_size(h)).await()
+    auto <- use_color(h, Auto).await()
+    always <- use_color(h, Always).await()
+    never <- use_color(h, Never).await()
+    width <- display_width(h, fallback_width).await()
+    plain_width <- width_without_terminal().await()
+    pure(TestSuite(name, [
+      Assertion(terminal matches Said(_) | CannotSay, "is_terminal answers or is Unsupported"),
+      Assertion(
+        match size:
+          case Said(Some(TerminalSize(columns, rows))):
+            match (terminal, cmp_Int(columns, 1), cmp_Int(rows, 1)):
+              case (Said(True), GT | EQ, GT | EQ): True
+              case _: False
+          case Said(None) | CannotSay: True
+          case Closed | Failed(_): False,
+        "a size is at least 1 by 1 and only a terminal has one"),
+      Assertion(
+        match (auto, terminal):
+          case (True, Said(True)) | (False, _): True
+          case _: False,
+        "use_color is True for Auto only on a terminal"),
+      Assertion(always, "use_color obeys Always"),
+      Assertion(never matches False, "use_color obeys Never"),
+      Assertion(
+        match size:
+          case Said(Some(_)): cmp_Int(width, 1) matches GT | EQ
+          case _: is_width(width, plain_width),
+        "display_width is at least 1, and COLUMNS or the default without a size"),
+    ]))
+  )
+
+tests = ProgTest(_ -> recover((
+  files <- file_test().await()
+  directories <- directory_test().await()
+  pipes <- pipe_test().await()
+  input <- standard_test("stdin", stdin).await()
+  output <- standard_test("stdout", stdout).await()
+  errors <- standard_test("stderr", stderr).await()
+  pure(TestSuite("terminals", [files, directories, pipes, input, output, errors]))
+), err -> pure(Assertion(False, error_to_String(err)))))

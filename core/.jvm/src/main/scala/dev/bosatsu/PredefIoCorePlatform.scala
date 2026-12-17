@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile}
+import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile, IoTerminal}
 import java.security.{ProviderException, SecureRandom}
 import java.util.Arrays
 
@@ -318,5 +318,13 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoSystem.external("native_platform"),
         FfiCall.Const(JvmSystem.nativePlatform)
+      )
+      .add(
+        IoTerminal.external("is_terminal"),
+        FfiCall.Fn1(JvmTerminal.isTerminal(_))
+      )
+      .add(
+        IoTerminal.external("terminal_size"),
+        FfiCall.Fn1(PredefImpl.prog_core_terminal_size(_))
       )
 }

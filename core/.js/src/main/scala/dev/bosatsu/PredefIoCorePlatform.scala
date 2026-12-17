@@ -1,7 +1,7 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile}
+import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile, IoTerminal}
 import java.math.BigInteger
 import scala.annotation.unused
 import scala.scalajs.js
@@ -143,6 +143,13 @@ private[bosatsu] object PredefIoCorePlatform {
   }
 
   @js.native
+  private trait NodeTty extends js.Object {
+    // False for a descriptor that is not open, and for one that is not a
+    // number: it does not throw.
+    def isatty(fd: Int): Boolean = js.native
+  }
+
+  @js.native
   private trait NodePath extends js.Object {
     def isAbsolute(path: String): Boolean = js.native
   }
@@ -176,6 +183,8 @@ private[bosatsu] object PredefIoCorePlatform {
   @js.native @JSGlobal("require")
   private def requirePath(module: "path"): NodePath = js.native
   @js.native @JSGlobal("require")
+  private def requireTty(module: "tty"): NodeTty = js.native
+  @js.native @JSGlobal("require")
   private def requireBuffer(module: "buffer"): BufferModule = js.native
   @js.native @JSGlobal("Reflect.get")
   private def fieldOf(value: Any, key: String): Any = js.native
@@ -184,6 +193,7 @@ private[bosatsu] object PredefIoCorePlatform {
   private lazy val nodeOs = requireOs("os")
   private lazy val nodeCrypto = requireCrypto("crypto")
   private lazy val nodePath = requirePath("path")
+  private lazy val nodeTty = requireTty("tty")
   private lazy val nodeStringLimit =
     requireBuffer("buffer").constants.MAX_STRING_LENGTH
   private lazy val nodeProcess: js.Dynamic = js.Dynamic.global.process
@@ -1890,6 +1900,63 @@ private[bosatsu] object PredefIoCorePlatform {
       Value.Tuple(Str("unknown"), Str("unknown"))
     )
 
+  // Bosatsu/IO/Terminal.
+
+  // The descriptor to ask about. None is a standard handle of a run that
+  // reads a string and hands its output back as strings: that handle is
+  // not a terminal, whatever the descriptors of this process are.
+  private def terminalDescriptor(
+      handle: NodeHandle,
+      op: String
+  ): Either[Value, Option[Int]] =
+    handle match {
+      case f: NodeFileHandle =>
+        if (f.closed) Left(ioerror_known(IOErrorTagBadFileDescriptor, op))
+        else Right(Some(f.fd))
+      case _ if !PredefImpl.runtimeHostStdio => Right(None)
+      case HandleStdin                       => Right(Some(0))
+      case HandleStdout                      => Right(Some(1))
+      case HandleStderr                      => Right(Some(2))
+    }
+
+  private def isTerminal(handle: NodeHandle, op: String): Either[Value, Boolean] =
+    terminalDescriptor(handle, op).map(_.exists(nodeTty.isatty(_)))
+
+  def prog_core_is_terminal(h: Value): Value =
+    fileEffect("is_terminal") {
+      asHandleValue(h)
+        .flatMap(isTerminal(_, "is_terminal"))
+        .map(if (_) Value.True else Value.False)
+    }
+
+  // The columns and rows of a tty.WriteStream as a TerminalSize. A terminal
+  // can report zero for either, which is no size.
+  private def windowSize(stream: js.Dynamic): Option[Value] =
+    for {
+      columns <- jsField(stream, "columns").flatMap(intFromAny).filter(_ >= 1)
+      rows <- jsField(stream, "rows").flatMap(intFromAny).filter(_ >= 1)
+    } yield ProductValue.fromList(VInt(columns) :: VInt(rows) :: Nil)
+
+  // Node keeps a size only on the streams it makes for stdout and stderr,
+  // and has no call that asks about a descriptor. A terminal behind any
+  // other handle has a size that cannot be read here.
+  def prog_core_terminal_size(h: Value): Value =
+    fileEffect("terminal_size") {
+      for {
+        handle <- asHandleValue(h)
+        terminal <- isTerminal(handle, "terminal_size")
+        size <-
+          if (!terminal) Right(None)
+          else
+            handle match {
+              case HandleStdout => Right(windowSize(nodeProcess.stdout))
+              case HandleStderr => Right(windowSize(nodeProcess.stderr))
+              case HandleStdin | NodeFileHandle(_, _, _, _) =>
+                unsupported("terminal_size")
+            }
+      } yield optionValue(size)
+    }
+
   def addIoCoreExternals(externals: Externals): Externals =
     externals
       .add(
@@ -2130,6 +2197,14 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoSystem.external("native_platform"),
         FfiCall.Const(prog_core_native_platform)
+      )
+      .add(
+        IoTerminal.external("is_terminal"),
+        FfiCall.Fn1(prog_core_is_terminal(_))
+      )
+      .add(
+        IoTerminal.external("terminal_size"),
+        FfiCall.Fn1(prog_core_terminal_size(_))
       )
 
   private[bosatsu] def withNodeRuntimeForTest[A](isNode: Boolean)(

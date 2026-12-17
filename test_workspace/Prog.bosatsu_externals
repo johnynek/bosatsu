@@ -62,6 +62,10 @@
     available_parallelism: ProgExt.available_parallelism,
     native_platform: ProgExt.native_platform
   },
+  Bosatsu/IO/Terminal: {
+    is_terminal: ProgExt.is_terminal,
+    terminal_size: ProgExt.terminal_size
+  },
   Bosatsu/IO/File: {
     native_open_file: ProgExt.open_file,
     native_open_file_follow: ProgExt.open_file_follow,

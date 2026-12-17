@@ -42,6 +42,7 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input test_workspace/Bosatsu/IO/System.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \
   --input test_workspace/Bosatsu/IO/Random.bosatsu \
+  --input test_workspace/Bosatsu/IO/Terminal.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
@@ -308,6 +309,159 @@ if os.name == "posix":
         with patch.object(os, "sched_getaffinity", create=True, side_effect=OSError(22, "no affinity")), \
              patch.object(os, "cpu_count", return_value=7):
             assert system_value(ProgExt.available_parallelism) == 7
+
+# Bosatsu/IO/Terminal: the answer for each kind of descriptor, then the
+# transpiled use_color and display_width against a real terminal.
+import io
+import Bosatsu.IO.Terminal as Terminal
+
+AUTO, ALWAYS, NEVER = 0, 1, 2
+
+def terminal_handle(stream):
+    return ProgExt._CoreHandle(stream, True, True, True)
+
+def columns_and_rows(handle):
+    size = system_value(ProgExt.terminal_size(handle))
+    return None if size == ProgExt._none else size[1]
+
+# use_color and display_width with the three variables they read set to
+# exactly these values. None unsets a variable.
+def with_terminal_env(no_color, term, columns, prog):
+    with patch.dict(os.environ):
+        for name, value in (("NO_COLOR", no_color), ("TERM", term), ("COLUMNS", columns)):
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        return system_value(prog)
+
+# A stream with no descriptor behind it cannot be asked. The utilities
+# answer for plain text instead of failing.
+no_descriptor = terminal_handle(io.BytesIO())
+assert system_error(ProgExt.is_terminal(no_descriptor)) == ProgExt._IOERR_UNSUPPORTED
+assert system_error(ProgExt.terminal_size(no_descriptor)) == ProgExt._IOERR_UNSUPPORTED
+assert not with_terminal_env(None, "xterm", None, Terminal.use_color(no_descriptor, AUTO))
+assert with_terminal_env(None, "xterm", None, Terminal.use_color(no_descriptor, ALWAYS))
+assert with_terminal_env(None, None, None, Terminal.display_width(no_descriptor, 61)) == 61
+assert with_terminal_env(None, None, "44", Terminal.display_width(no_descriptor, 61)) == 44
+
+with tempfile.TemporaryFile() as regular_file:
+    regular = terminal_handle(regular_file)
+    assert system_value(ProgExt.is_terminal(regular)) == 0
+    assert columns_and_rows(regular) is None
+    assert not with_terminal_env(None, "xterm", None, Terminal.use_color(regular, AUTO))
+    assert with_terminal_env(None, None, None, Terminal.display_width(regular, 61)) == 61
+    assert system_value(ProgExt.close_handle(regular)) == ()
+    assert system_error(ProgExt.is_terminal(regular)) == ProgExt._IOERR_BAD_FILE_DESCRIPTOR
+    assert system_error(ProgExt.terminal_size(regular)) == ProgExt._IOERR_BAD_FILE_DESCRIPTOR
+    # A closed handle is not a reason for the utilities to fail either.
+    assert not with_terminal_env(None, "xterm", None, Terminal.use_color(regular, AUTO))
+    assert with_terminal_env(None, None, None, Terminal.display_width(regular, 61)) == 61
+
+if os.name == "posix":
+    import fcntl
+    import struct
+    import termios
+
+    pipe_read, pipe_write = os.pipe()
+    with os.fdopen(pipe_read, "rb", buffering=0) as read_end, \
+         os.fdopen(pipe_write, "wb", buffering=0) as write_end:
+        for end in (terminal_handle(read_end), terminal_handle(write_end)):
+            assert system_value(ProgExt.is_terminal(end)) == 0
+            assert columns_and_rows(end) is None
+
+    # An open handle over a descriptor that is not open is not a terminal.
+    class NotOpen:
+        def __init__(self, fd):
+            self.fd = fd
+
+        def fileno(self):
+            return self.fd
+
+    spare_read, spare_write = os.pipe()
+    os.close(spare_read)
+    os.close(spare_write)
+    not_open = terminal_handle(NotOpen(spare_write))
+    assert system_value(ProgExt.is_terminal(not_open)) == 0
+    assert columns_and_rows(not_open) is None
+
+    def set_window(fd, columns, rows):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+
+    try:
+        controller, terminal_fd = os.openpty()
+    except OSError:
+        # A host with no pseudo-terminals to hand out cannot run the rest.
+        controller, terminal_fd = None, None
+        print("skipping Bosatsu/IO/Terminal terminal cases: no pseudo-terminal")
+    if terminal_fd is not None:
+        with os.fdopen(controller, "r+b", buffering=0), \
+             os.fdopen(terminal_fd, "r+b", buffering=0) as terminal_stream:
+            terminal = terminal_handle(terminal_stream)
+            assert system_value(ProgExt.is_terminal(terminal)) == 1
+
+            set_window(terminal_fd, 132, 43)
+            assert columns_and_rows(terminal) == (132, 43)
+            set_window(terminal_fd, 80, 24)
+            assert columns_and_rows(terminal) == (80, 24)
+            # A terminal that reports zero for either has no size.
+            for columns, rows in ((0, 24), (80, 0), (0, 0)):
+                set_window(terminal_fd, columns, rows)
+                assert columns_and_rows(terminal) is None
+                assert with_terminal_env(None, None, None, Terminal.display_width(terminal, 61)) == 61
+            # A terminal that fails the size query has no size.
+            with patch.object(os, "get_terminal_size", side_effect=OSError(25, "no size")):
+                assert columns_and_rows(terminal) is None
+            set_window(terminal_fd, 132, 43)
+
+            # use_color: (choice, NO_COLOR, TERM) -> color on a terminal.
+            color_cases = [
+                (AUTO, None, "xterm-256color", True),
+                (AUTO, None, None, True),
+                (AUTO, None, "", True),
+                (AUTO, None, "dumb", False),
+                (AUTO, None, "DUMB", True),
+                (AUTO, "", "xterm", True),
+                (AUTO, "", "dumb", False),
+                (AUTO, "1", "xterm", False),
+                (AUTO, "0", "xterm", False),
+                (AUTO, "1", None, False),
+                (ALWAYS, "1", "dumb", True),
+                (ALWAYS, None, "xterm", True),
+                (NEVER, None, "xterm", False),
+                (NEVER, "", "xterm-256color", False),
+            ]
+            for choice, no_color, term, expected in color_cases:
+                found = with_terminal_env(no_color, term, None, Terminal.use_color(terminal, choice))
+                assert bool(found) == expected, (choice, no_color, term, found)
+            # A value that is not UTF-8 is a set NO_COLOR that cannot be
+            # read, so there is no color.
+            not_utf8 = os.fsdecode(b"\xff")
+            assert not with_terminal_env(not_utf8, "xterm", None, Terminal.use_color(terminal, AUTO))
+            assert not with_terminal_env(None, not_utf8, None, Terminal.use_color(terminal, AUTO))
+
+            # display_width: COLUMNS -> width on a 132 column terminal.
+            width_cases = [
+                (None, 132),
+                ("100", 100),
+                ("1", 1),
+                ("", 132),
+                ("0", 132),
+                ("-5", 132),
+                ("wide", 132),
+                ("80 ", 132),
+                (not_utf8, 132),
+            ]
+            for columns, expected in width_cases:
+                found = with_terminal_env(None, None, columns, Terminal.display_width(terminal, 61))
+                assert found == expected, (columns, found)
+            # COLUMNS wins over the default when the terminal has no size.
+            set_window(terminal_fd, 0, 0)
+            assert with_terminal_env(None, None, "100", Terminal.display_width(terminal, 61)) == 100
+
+            assert system_value(ProgExt.close_handle(terminal)) == ()
+            assert system_error(ProgExt.is_terminal(terminal)) == ProgExt._IOERR_BAD_FILE_DESCRIPTOR
+            assert system_error(ProgExt.terminal_size(terminal)) == ProgExt._IOERR_BAD_FILE_DESCRIPTOR
 
 timeout_max = getattr(threading, "TIMEOUT_MAX", float("inf"))
 assert ProgExt._timeout_seconds_from_nanos(1) == 1e-9
