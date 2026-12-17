@@ -2121,6 +2121,69 @@ def sleep_for(duration):
 now_wall = effect(lambda: pure(int(time.time_ns())))
 now_mono = effect(lambda: pure(int(time.monotonic_ns())))
 
+# Bosatsu/IO/System. Each answer is read from the host when the effect runs.
+
+def _working_dir():
+    # getcwdb keeps the bytes of a POSIX name. Windows names are text, and
+    # _path_bytes gives them the "/" separators of a stored Path.
+    return _BosatsuBytes(_path_bytes(os.getcwd() if os.name == "nt" else os.getcwdb()))
+
+working_dir = _file_effect("working_dir", _working_dir)
+
+def _home_dir():
+    if os.name == "nt":
+        home = os.environ.get("USERPROFILE")
+    else:
+        home = os.environb.get(b"HOME")
+        # An empty $HOME counts as unset, as it does on the other backends.
+        if not home:
+            import pwd
+            try:
+                home = os.fsencode(pwd.getpwuid(os.getuid()).pw_dir)
+            except KeyError:
+                # The account database has no entry for this user.
+                home = None
+    if not home or not os.path.isabs(home):
+        return _none
+    return _some(_BosatsuBytes(_path_bytes(home)))
+
+home_dir = _file_effect("home_dir", _home_dir)
+
+def _hostname():
+    import socket
+    name = socket.gethostname()
+    # Python decodes the name with surrogateescape. Raise UnicodeError for
+    # a name that is not text.
+    name.encode("utf-8")
+    return name
+
+hostname = _file_effect("hostname", _hostname)
+
+process_id = effect(lambda: pure(os.getpid()))
+
+def _available_parallelism():
+    # process_cpu_count (Python 3.13) and sched_getaffinity count the CPUs
+    # this process may use. cpu_count counts the machine's.
+    count = None
+    if hasattr(os, "process_cpu_count"):
+        count = os.process_cpu_count()
+    elif hasattr(os, "sched_getaffinity"):
+        try:
+            count = len(os.sched_getaffinity(0))
+        except OSError:
+            count = None
+    if not count:
+        count = os.cpu_count()
+    return pure(count if count else 1)
+
+available_parallelism = effect(_available_parallelism)
+
+def _native_platform():
+    import platform
+    return pure((_safe_text(sys.platform), _safe_text(platform.machine())))
+
+native_platform = effect(_native_platform)
+
 
 def println(s):
   def fn():

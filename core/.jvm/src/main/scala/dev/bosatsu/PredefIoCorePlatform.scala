@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoFile}
+import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile}
 import java.util.Arrays
 
 private[bosatsu] object PredefIoCorePlatform {
@@ -276,5 +276,29 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoTime.external("sleep"),
         FfiCall.Fn1(PredefImpl.prog_core_sleep(_))
+      )
+      .add(
+        IoSystem.external("working_dir"),
+        FfiCall.Const(JvmSystem.workingDir)
+      )
+      .add(
+        IoSystem.external("home_dir"),
+        FfiCall.Const(JvmSystem.homeDir)
+      )
+      .add(
+        IoSystem.external("hostname"),
+        FfiCall.Const(JvmSystem.hostname)
+      )
+      .add(
+        IoSystem.external("process_id"),
+        FfiCall.Const(JvmSystem.processId)
+      )
+      .add(
+        IoSystem.external("available_parallelism"),
+        FfiCall.Const(JvmSystem.availableParallelism)
+      )
+      .add(
+        IoSystem.external("native_platform"),
+        FfiCall.Const(JvmSystem.nativePlatform)
       )
 }

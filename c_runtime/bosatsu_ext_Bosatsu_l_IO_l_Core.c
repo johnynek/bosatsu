@@ -4748,6 +4748,166 @@ static BValue bsts_core_now_mono_effect(BValue unit)
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_uint64(uv_hrtime()));
 }
 
+// Bosatsu/IO/System. These are direct effects: each is one host call that
+// returns at once, so none goes through the IO worker.
+
+// uv_cwd and uv_os_homedir fill a caller's buffer. When it is too small
+// they return UV_ENOBUFS and set *size to the size to bring, counting the
+// NUL.
+typedef int (*BSTS_Core_Text_Query)(char *buffer, size_t *size);
+
+// Runs query into `stack`, or into a heap buffer when the answer is longer.
+// On success returns 0 and sets *text, which the caller frees when it is not
+// `stack`. Otherwise returns libuv's error.
+static int bsts_core_text_query(BSTS_Core_Text_Query query, char *stack, size_t stack_size, char **text)
+{
+  size_t size = stack_size;
+  int rc = query(stack, &size);
+  if (rc == 0)
+  {
+    *text = stack;
+    return 0;
+  }
+  if (rc != UV_ENOBUFS)
+  {
+    return rc;
+  }
+
+  char *heap = (char *)malloc(size);
+  if (!heap)
+  {
+    return UV_ENOMEM;
+  }
+  rc = query(heap, &size);
+  if (rc != 0)
+  {
+    free(heap);
+    return rc;
+  }
+  *text = heap;
+  return 0;
+}
+
+static BValue bsts_core_working_dir_effect(BValue unit)
+{
+  (void)unit;
+  char stack[1024];
+  char *dir;
+  int rc = bsts_core_text_query(uv_cwd, stack, sizeof(stack), &dir);
+  if (rc != 0)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "working_dir"));
+  }
+  BValue path = bsts_path_from_cstr(dir);
+  if (dir != stack)
+  {
+    free(dir);
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(path);
+}
+
+// A home directory is an absolute path. NULL is an account that has none.
+static BValue bsts_core_home_option(const char *home)
+{
+  return (home != NULL && home[0] == '/')
+      ? bsts_option_some(bsts_path_from_cstr(home))
+      : bsts_option_none();
+}
+
+// uv_os_homedir answers $HOME whenever it is set, even to nothing, and the
+// account database otherwise. An empty $HOME counts as unset on every
+// backend, so that case asks the database here.
+static BValue bsts_core_home_dir_effect(BValue unit)
+{
+  (void)unit;
+  char stack[1024];
+  char *home;
+  int rc = bsts_core_text_query(uv_os_homedir, stack, sizeof(stack), &home);
+  BValue result = bsts_option_none();
+  if (rc == 0)
+  {
+    _Bool empty = home[0] == '\0';
+    if (!empty)
+    {
+      result = bsts_core_home_option(home);
+    }
+    if (home != stack)
+    {
+      free(home);
+    }
+    if (empty)
+    {
+      uv_passwd_t account;
+      rc = uv_os_get_passwd(&account);
+      if (rc == 0)
+      {
+        result = bsts_core_home_option(account.homedir);
+        uv_os_free_passwd(&account);
+      }
+    }
+  }
+
+  // An account with no entry in the database has no home directory.
+  if (rc == UV_ENOENT)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
+  }
+  if (rc != 0)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "home_dir"));
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(result);
+}
+
+static BValue bsts_core_hostname_effect(BValue unit)
+{
+  (void)unit;
+  // No host name is longer, so UV_ENOBUFS cannot happen.
+  char name[UV_MAXHOSTNAMESIZE];
+  size_t size = sizeof(name);
+  int rc = uv_os_gethostname(name, &size);
+  if (rc != 0)
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "hostname"));
+  }
+  if (!bsts_utf8_is_valid(name, size))
+  {
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        bsts_ioerror_invalid_utf8("hostname: name is not UTF-8"));
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_string_from_utf8_bytes_copy(size, name));
+}
+
+static BValue bsts_core_process_id_effect(BValue unit)
+{
+  (void)unit;
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int64((int64_t)uv_os_getpid()));
+}
+
+static BValue bsts_core_available_parallelism_effect(BValue unit)
+{
+  (void)unit;
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(
+      bsts_integer_from_uint64(bsts_Bosatsu_Prog_available_cpus()));
+}
+
+static BValue bsts_core_native_platform_effect(BValue unit)
+{
+  (void)unit;
+  uv_utsname_t names;
+  // This effect cannot fail by its type. A host that will not name itself
+  // gets empty names, which Bosatsu/IO/System reports as OtherOs("") and
+  // OtherArch("").
+  if (uv_os_uname(&names) != 0)
+  {
+    names.sysname[0] = '\0';
+    names.machine[0] = '\0';
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_pure(alloc_struct2(
+      bsts_string_from_utf8_lossy(strlen(names.sysname), names.sysname),
+      bsts_string_from_utf8_lossy(strlen(names.machine), names.machine)));
+}
+
 static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value)
 {
   BValue zero = bsts_integer_from_int(0);
@@ -5171,4 +5331,34 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono()
 BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
 {
   return bsts_prog_effect1(duration, bsts_core_sleep_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_working__dir()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_working_dir_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_home__dir()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_home_dir_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_hostname()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_hostname_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_process__id()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_process_id_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_available_parallelism_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform()
+{
+  return bsts_prog_effect1(bsts_unit_value(), bsts_core_native_platform_effect);
 }

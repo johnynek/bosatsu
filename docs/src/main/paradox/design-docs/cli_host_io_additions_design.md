@@ -1,7 +1,8 @@
 # Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals
 
-Status: proposal  
-Date: 2026-12-15
+Status: partly implemented. Section 2, system information, is implemented
+on all four backends. The other sections are proposals.  
+Date: 2026-12-15, updated 2026-12-16
 
 ## Problem
 
@@ -392,9 +393,9 @@ needs its own decision.
 
 | | C | Python | JVM | Node |
 |---|---|---|---|---|
-| `working_dir` | `uv_cwd` | `os.getcwdb()` | `Paths.get("").toAbsolutePath` | `process.cwd()` |
-| `home_dir` | `uv_os_homedir` | `$HOME`, then `pwd.getpwuid` | `$HOME`, then `user.home` | `os.homedir()` |
-| `hostname` | `uv_os_gethostname` | `socket.gethostname()` | `$HOSTNAME` / `%COMPUTERNAME%`, then `InetAddress.getLocalHost` | `os.hostname()` |
+| `working_dir` | `uv_cwd` | `os.getcwdb()` | `Paths.get("").toAbsolutePath`, if it is still a directory | `fs.realpathSync.native(".")` as bytes |
+| `home_dir` | `uv_os_homedir`, then `uv_os_get_passwd` | `$HOME`, then `pwd.getpwuid` | `$HOME`, then `user.home` | `$HOME`, then `os.userInfo()` |
+| `hostname` | `uv_os_gethostname` | `socket.gethostname()` | `$HOSTNAME` / `%COMPUTERNAME%`, then `/proc/sys/kernel/hostname`, then `InetAddress.getLocalHost` | `os.hostname()` |
 | `process_id` | `uv_os_getpid` | `os.getpid()` | `ProcessHandle.current().pid()` | `process.pid` |
 | `available_parallelism` | `uv_available_parallelism` (already used) | `os.process_cpu_count()`, else `sched_getaffinity`, else `os.cpu_count()` | `Runtime.availableProcessors` | `os.availableParallelism()`, else `os.cpus().length` |
 | `native_platform` | `uv_os_uname` | `sys.platform`, `platform.machine()` | `os.name`, `os.arch` | `process.platform`, `process.arch` |
@@ -402,6 +403,37 @@ needs its own decision.
 All are synchronous and none parks the fiber. The only awkward cell is the
 JVM hostname. `InetAddress.getLocalHost` can consult the resolver and be
 slow, so it is the last resort.
+
+Notes from the implementation:
+
+- **Empty `$HOME`.** `uv_os_homedir` and Node's `os.homedir()` return an
+  empty `$HOME` as it is. The rule is that an empty `$HOME` counts as
+  unset, so C and Node read the account database themselves in that case.
+  On Windows the JVM and Python read `%USERPROFILE%`, and Node calls
+  `os.homedir()`, which reads it first.
+- **A removed working directory on the JVM and Node.** The JVM answers
+  from the directory it started in, and Node's `process.cwd()` answers
+  from a cache. Neither notices that the directory is gone. The JVM
+  checks that the path is still a directory and reports `NotFound`
+  otherwise. Node asks for the physical path of `.` instead, which is
+  what `getcwd` returns and fails the same way.
+- **A working directory that is not UTF-8 on Node.** `process.cwd()`
+  replaces bytes that are not UTF-8 with U+FFFD. The physical path of `.`
+  is read as bytes, so the name is exact.
+- **The JVM host name.** `InetAddress.getLocalHost` fails for a name
+  that does not resolve, and a host name need not resolve. On Linux the
+  JVM reads `/proc/sys/kernel/hostname`, which is what `gethostname`
+  returns, before it tries the lookup. Other hosts have no such file, so
+  there the lookup can still fail, with an `IOError`.
+- **Scala.js outside Node.** `process_id`, `available_parallelism` and
+  `native_platform` cannot fail by their types. In a browser they answer
+  `0`, `1` and `("unknown", "unknown")`. The three fallible operations
+  return `Unsupported`.
+- **Spellings.** The table in `Bosatsu/IO/System` compares names without
+  regard to ASCII case. `win32` and any name that starts with `windows`
+  are `Windows`; `darwin`, `mac os x` and `macos` are `MacOs`; `amd64`,
+  `x86_64` and `x64` are `Amd64`; `arm64` and `aarch64` are `Arm64`.
+  Cygwin and MSYS report their own names and are `OtherOs`.
 
 ## 3. Randomness
 
@@ -872,8 +904,11 @@ smallest first:
   same on every backend.
 - **System info.** `working_dir` is absolute and `stat` finds it;
   `available_parallelism` is at least 1; `platform` maps every spelling in
-  the table, tested as a pure function over strings; a child spawned with
-  `Command`'s `cwd` reports that directory.
+  the table, tested as a pure function over strings; a child that inherits
+  the directory prints the same path with `pwd -P`. The C and Python tests
+  also move the process with `chdir`, read the directory again, and remove
+  it to get `NotFound`. A Bosatsu child started with `Command`'s `cwd`
+  needs a launcher for each backend and is not tested.
 - **`hex_String`.** Added to the `Bytes` tests: the empty value, every
   byte from 0 to 255 against a table, and a slice with a non-zero offset.
   On the JVM and Node the size check is its own function of a length and

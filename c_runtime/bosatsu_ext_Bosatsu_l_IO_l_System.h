@@ -1,0 +1,8 @@
+#include "bosatsu_runtime.h"
+
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_working__dir();
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_home__dir();
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_hostname();
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_process__id();
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism();
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform();

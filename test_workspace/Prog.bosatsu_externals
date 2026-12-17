@@ -54,6 +54,14 @@
     poll: ProgExt.poll_process,
     wait_timeout: ProgExt.wait_timeout_process
   },
+  Bosatsu/IO/System: {
+    working_dir: ProgExt.working_dir,
+    home_dir: ProgExt.home_dir,
+    hostname: ProgExt.hostname,
+    process_id: ProgExt.process_id,
+    available_parallelism: ProgExt.available_parallelism,
+    native_platform: ProgExt.native_platform
+  },
   Bosatsu/IO/File: {
     native_open_file: ProgExt.open_file,
     native_open_file_follow: ProgExt.open_file_follow,

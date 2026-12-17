@@ -1,0 +1,152 @@
+package Bosatsu/IO/System
+
+from Bosatsu/Prog import Prog, map
+from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Path import Path, path_join
+from Bosatsu/Char import string_to_Char_List, to_ascii_lower_case
+
+export (
+  working_dir,
+  absolute_path,
+  home_dir,
+  hostname,
+  process_id,
+  available_parallelism,
+  OperatingSystem(),
+  Architecture(),
+  Platform(),
+  platform,
+)
+exposes Bosatsu/IO/Error, Bosatsu/IO/Path, Bosatsu/Prog
+
+# The absolute path of the working directory. It fails, usually with
+# NotFound, if the directory was removed. Nothing in Bosatsu changes it,
+# so two reads in one run agree unless something outside did. To run a
+# child somewhere else, set `Command`'s cwd. For a base that stays put,
+# use `open_dir` and the `*_at` functions.
+external working_dir: Prog[IOError, Path]
+
+# The user's home directory. None when the host has none or reports a
+# path that is not absolute. POSIX: $HOME if set and not empty, otherwise
+# the account database. Windows: %USERPROFILE%.
+external home_dir: Prog[IOError, Option[Path]]
+
+# The host's own name for itself. It is a label for logs and lock files,
+# not an address: it need not resolve. InvalidUtf8 if it is not text.
+external hostname: Prog[IOError, String]
+
+# The id of this process. Never build a temporary file name from it. The
+# name would be predictable; use create_temp_file.
+external process_id: forall e. Prog[e, Int]
+
+# How many CPUs this process may use, always at least 1. It respects CPU
+# affinity where the host reports it. Use it to size a fan-out of child
+# processes. `compute` already bounds its own workers.
+external available_parallelism: forall e. Prog[e, Int]
+
+# OtherOs carries the host's own spelling of its name, which differs
+# between backends on one machine. Match on the named cases.
+enum OperatingSystem:
+  Linux
+  MacOs
+  Windows
+  OtherOs(name: String)
+
+# OtherArch carries the host's own spelling, as OtherOs does.
+enum Architecture:
+  Amd64
+  Arm64
+  OtherArch(name: String)
+
+struct Platform(os: OperatingSystem, arch: Architecture)
+
+# The host's own spellings of its operating system and architecture,
+# such as ("Darwin", "arm64") from uname or ("Mac OS X", "aarch64") from
+# the JVM.
+external native_platform: forall e. Prog[e, (String, String)]
+
+def ascii_lower(s: String) -> String:
+  char_List_to_String(string_to_Char_List(s).map_List(to_ascii_lower_case))
+
+# The one table of host spellings, compared without regard to ASCII case:
+# uname's sysname, Python's sys.platform, Java's os.name and Node's
+# process.platform. Java reports a Windows release ("Windows 11"), so any
+# name starting with "windows" is Windows.
+def operating_system_from_name(name: String) -> OperatingSystem:
+  match ascii_lower(name):
+    case "linux": Linux
+    case "darwin" | "mac os x" | "macos": MacOs
+    case "win32" | "windows${_}": Windows
+    case _: OtherOs(name)
+
+# uname's machine, Python's platform.machine(), Java's os.arch and Node's
+# process.arch.
+def architecture_from_name(name: String) -> Architecture:
+  match ascii_lower(name):
+    case "amd64" | "x86_64" | "x64": Amd64
+    case "arm64" | "aarch64": Arm64
+    case _: OtherArch(name)
+
+# The platform this program is running on. It is an effect and not a
+# constant because a package can be evaluated on one machine at build time
+# and run on another.
+platform: forall e. Prog[e, Platform] =
+  native_platform.map(names -> (
+    (os_name, arch_name) = names
+    Platform(operating_system_from_name(os_name), architecture_from_name(arch_name))
+  ))
+
+# Join a relative path to the working directory. An absolute path is
+# returned unchanged. This is lexical: no symlink is resolved and no ".."
+# is removed, since removing one is wrong when its parent is a symlink.
+def absolute_path(path: Path) -> Prog[IOError, Path]:
+  working_dir.map(cwd -> path_join(cwd, path))
+
+def os_test(name: String, expect: OperatingSystem -> Bool) -> Test:
+  Assertion(expect(operating_system_from_name(name)), "operating system \"${name}\"")
+
+def arch_test(name: String, expect: Architecture -> Bool) -> Test:
+  Assertion(expect(architecture_from_name(name)), "architecture \"${name}\"")
+
+is_linux = os -> os matches Linux
+is_mac_os = os -> os matches MacOs
+is_windows = os -> os matches Windows
+is_amd64 = arch -> arch matches Amd64
+is_arm64 = arch -> arch matches Arm64
+
+tests = TestSuite("Bosatsu/IO/System", [
+  TestSuite("operating system names", [
+    os_test("Linux", is_linux),
+    os_test("linux", is_linux),
+    os_test("Darwin", is_mac_os),
+    os_test("darwin", is_mac_os),
+    os_test("Mac OS X", is_mac_os),
+    os_test("macos", is_mac_os),
+    os_test("macOS", is_mac_os),
+    os_test("win32", is_windows),
+    os_test("Windows_NT", is_windows),
+    os_test("Windows 11", is_windows),
+    os_test("Windows Server 2022", is_windows),
+    os_test("windows", is_windows),
+    os_test("FreeBSD", os -> os matches OtherOs("FreeBSD")),
+    os_test("freebsd14", os -> os matches OtherOs("freebsd14")),
+    os_test("linux2", os -> os matches OtherOs("linux2")),
+    os_test("win", os -> os matches OtherOs("win")),
+    os_test("cygwin", os -> os matches OtherOs("cygwin")),
+    os_test("", os -> os matches OtherOs("")),
+  ]),
+  TestSuite("architecture names", [
+    arch_test("amd64", is_amd64),
+    arch_test("AMD64", is_amd64),
+    arch_test("x86_64", is_amd64),
+    arch_test("x64", is_amd64),
+    arch_test("arm64", is_arm64),
+    arch_test("ARM64", is_arm64),
+    arch_test("aarch64", is_arm64),
+    arch_test("ia32", arch -> arch matches OtherArch("ia32")),
+    arch_test("i686", arch -> arch matches OtherArch("i686")),
+    arch_test("armv7l", arch -> arch matches OtherArch("armv7l")),
+    arch_test("riscv64", arch -> arch matches OtherArch("riscv64")),
+    arch_test("", arch -> arch matches OtherArch("")),
+  ]),
+])

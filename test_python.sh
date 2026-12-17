@@ -39,6 +39,7 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input test_workspace/Bosatsu/IO/Path.bosatsu \
   --input test_workspace/Bosatsu/IO/Handle.bosatsu \
   --input test_workspace/Bosatsu/IO/Time.bosatsu \
+  --input test_workspace/Bosatsu/IO/System.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
@@ -196,6 +197,82 @@ if os.name == "posix":
     with patch.object(tempfile, "gettempdir", side_effect=FileNotFoundError(2, "no temp directory")), \
          patch.object(tempfile, "mkstemp", side_effect=FileNotFoundError(2, "no temp directory")):
         assert not run(ProgExt.native_create_temp_file(ProgExt._none, "tmp", ""))[0]
+
+# Bosatsu/IO/System: each rule, with the host's answer replaced.
+def system_value(prog):
+    ok, value = ProgExt._run_prog_value(prog)
+    assert ok, value
+    return value
+
+def system_error(prog):
+    ok, err = ProgExt._run_prog_value(prog)
+    assert not ok, err
+    return err[0]
+
+def home_bytes():
+    home = system_value(ProgExt.home_dir)
+    return None if home == ProgExt._none else ProgExt._bytes_view_slice(home[1])
+
+if os.name == "posix":
+    import pwd
+    import platform
+    import socket
+    from types import SimpleNamespace
+
+    start_dir = os.getcwd()
+    moved_dir = tempfile.mkdtemp()
+    os.chdir(moved_dir)
+    try:
+        # The temporary directory can be a symlink. getcwd names the target.
+        assert ProgExt._bytes_view_slice(system_value(ProgExt.working_dir)) == os.fsencode(os.path.realpath(moved_dir))
+        os.rmdir(moved_dir)
+        assert system_error(ProgExt.working_dir) == ProgExt._IOERR_NOT_FOUND
+    finally:
+        os.chdir(start_dir)
+    with patch.object(os, "getcwdb", return_value=b"/not/utf8/\xff"):
+        assert ProgExt._bytes_view_slice(system_value(ProgExt.working_dir)) == b"/not/utf8/\xff"
+
+    account = SimpleNamespace(pw_dir="/account/home")
+    with patch.object(pwd, "getpwuid", return_value=account):
+        with patch.dict(os.environ, {"HOME": "/bosatsu/home"}):
+            assert home_bytes() == b"/bosatsu/home"
+        with patch.dict(os.environ, {"HOME": os.fsdecode(b"/not/utf8/\xff")}):
+            assert home_bytes() == b"/not/utf8/\xff"
+        with patch.dict(os.environ, {"HOME": "bosatsu/home"}):
+            assert home_bytes() is None
+        # An empty $HOME counts as unset.
+        with patch.dict(os.environ, {"HOME": ""}):
+            assert home_bytes() == b"/account/home"
+        with patch.dict(os.environ):
+            os.environ.pop("HOME", None)
+            assert home_bytes() == b"/account/home"
+    with patch.dict(os.environ, {"HOME": ""}):
+        with patch.object(pwd, "getpwuid", side_effect=KeyError("no such user")):
+            assert home_bytes() is None
+        with patch.object(pwd, "getpwuid", return_value=SimpleNamespace(pw_dir="")):
+            assert home_bytes() is None
+
+    assert system_value(ProgExt.hostname) == socket.gethostname()
+    with patch.object(socket, "gethostname", return_value="host\udcff"):
+        assert system_error(ProgExt.hostname) == ProgExt._IOERR_INVALID_UTF8
+
+    assert system_value(ProgExt.process_id) == os.getpid()
+    assert system_value(ProgExt.native_platform) == (sys.platform, platform.machine())
+
+    assert system_value(ProgExt.available_parallelism) >= 1
+    with patch.object(os, "process_cpu_count", create=True, return_value=3):
+        assert system_value(ProgExt.available_parallelism) == 3
+    with patch.object(os, "process_cpu_count", create=True, return_value=None):
+        with patch.object(os, "cpu_count", return_value=5):
+            assert system_value(ProgExt.available_parallelism) == 5
+        with patch.object(os, "cpu_count", return_value=None):
+            assert system_value(ProgExt.available_parallelism) == 1
+    if not hasattr(os, "process_cpu_count"):
+        with patch.object(os, "sched_getaffinity", create=True, return_value={0, 1}):
+            assert system_value(ProgExt.available_parallelism) == 2
+        with patch.object(os, "sched_getaffinity", create=True, side_effect=OSError(22, "no affinity")), \
+             patch.object(os, "cpu_count", return_value=7):
+            assert system_value(ProgExt.available_parallelism) == 7
 
 timeout_max = getattr(threading, "TIMEOUT_MAX", float("inf"))
 assert ProgExt._timeout_seconds_from_nanos(1) == 1e-9
