@@ -1,0 +1,154 @@
+package Bosatsu/IO/Terminal
+
+from Bosatsu/Prog import Prog, pure, map, recover, await
+from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Handle import Handle
+from Bosatsu/IO/Process import get_env
+
+export (
+  is_terminal,
+  TerminalSize(),
+  terminal_size,
+  ColorChoice(),
+  use_color,
+  display_width,
+)
+exposes Bosatsu/IO/Error, Bosatsu/IO/Handle, Bosatsu/Prog
+
+# Whether this handle is connected to a terminal. Ask about the handle
+# you are going to read or write: stdout can be a terminal when stderr is
+# a file. BadFileDescriptor for a closed handle. Unsupported when the
+# backend cannot answer for this handle, which on the JVM is most of them.
+# To decide about color, call use_color, which never fails.
+external def is_terminal(h: Handle) -> Prog[IOError, Bool]
+
+# Both fields are at least 1 in a value the runtime returns.
+struct TerminalSize(columns: Int, rows: Int)
+
+# The size of the terminal behind this handle. None when the handle is
+# not a terminal or the terminal reports no size, as some do inside CI.
+# The answer is a snapshot. Ask again before each redraw; the query is
+# cheap. BadFileDescriptor for a closed handle. Unsupported when the
+# backend cannot ask about this handle. To choose a width to wrap to,
+# call display_width, which never fails.
+external def terminal_size(h: Handle) -> Prog[IOError, Option[TerminalSize]]
+
+# What the user asked for, usually from a --color flag.
+enum ColorChoice:
+  Auto
+  Always
+  Never
+
+# What the environment says before the handle is asked: NO_COLOR set to
+# anything but the empty string turns color off (https://no-color.org),
+# and so does a TERM of "dumb". A TERM that is not set does not.
+def env_allows_color(no_color: Option[String], term: Option[String]) -> Bool:
+  match (no_color, term):
+    case (None | Some(""), None): True
+    case (None | Some(""), Some(name)): name matches "dumb" matches False
+    case _: False
+
+# Whether to write color and other escape sequences to `out`.
+# Always and Never are obeyed. Auto is True only if NO_COLOR is unset or
+# empty, TERM is not "dumb", and `out` is a terminal. Any failure to find
+# out is False: when in doubt, write plain text.
+def use_color(out: Handle, choice: ColorChoice) -> forall e. Prog[e, Bool]:
+  match choice:
+    case Always: pure(True)
+    case Never: pure(False)
+    case Auto:
+      recover((
+        no_color <- get_env("NO_COLOR").await()
+        term <- get_env("TERM").await()
+        if env_allows_color(no_color, term): is_terminal(out)
+        else: pure(False)
+      ), _ -> pure(False))
+
+# The width COLUMNS asks for: a positive base-10 integer and nothing
+# else. Anything other than that is no request.
+def columns_from_env(columns: Option[String]) -> Option[Int]:
+  match columns:
+    case Some(text):
+      match string_to_Int(text):
+        case Some(width) if cmp_Int(width, 0) matches GT: Some(width)
+        case _: None
+    case None: None
+
+# The width to wrap or truncate to when writing to `out`: a positive
+# integer in COLUMNS if set, else the terminal's width, else `default`.
+# An exported COLUMNS is a deliberate override, so it comes first, as in
+# Python's shutil.get_terminal_size. A failure to read either source
+# counts as that source having no answer.
+def display_width(out: Handle, default: Int) -> forall e. Prog[e, Int]:
+  (
+    requested <- recover(get_env("COLUMNS").map(columns_from_env), _ -> pure(None)).await()
+    match requested:
+      case Some(width): pure(width)
+      case None:
+        recover(terminal_size(out).map(size -> match size:
+          case Some(TerminalSize(columns, _)): columns
+          case None: default
+        ), _ -> pure(default))
+  )
+
+########
+## test code below
+########
+
+def color_test(no_color: Option[String], term: Option[String], expect: Bool) -> Test:
+  shown = (value: Option[String]) -> match value:
+    case Some(text): "\"${text}\""
+    case None: "unset"
+  got = env_allows_color(no_color, term)
+  same = match (got, expect):
+    case (True, True) | (False, False): True
+    case _: False
+  Assertion(same, "NO_COLOR ${shown(no_color)}, TERM ${shown(term)}")
+
+def columns_test(text: Option[String], expect: Option[Int]) -> Test:
+  got = columns_from_env(text)
+  same = match (got, expect):
+    case (Some(left), Some(right)): cmp_Int(left, right) matches EQ
+    case (None, None): True
+    case _: False
+  label = match text:
+    case Some(value): "COLUMNS \"${value}\""
+    case None: "COLUMNS unset"
+  Assertion(same, label)
+
+tests = TestSuite("Bosatsu/IO/Terminal", [
+  TestSuite("what the environment says about color", [
+    color_test(None, None, True),
+    color_test(None, Some("xterm-256color"), True),
+    color_test(None, Some(""), True),
+    color_test(None, Some("dumb"), False),
+    # Only the exact name turns color off.
+    color_test(None, Some("DUMB"), True),
+    color_test(None, Some("dumb-emacs-ansi"), True),
+    color_test(Some(""), None, True),
+    color_test(Some(""), Some("xterm"), True),
+    color_test(Some(""), Some("dumb"), False),
+    color_test(Some("1"), None, False),
+    color_test(Some("1"), Some("xterm"), False),
+    color_test(Some("1"), Some("dumb"), False),
+    # Any value that is not empty counts, whatever it says.
+    color_test(Some("0"), Some("xterm"), False),
+    color_test(Some("false"), Some("xterm"), False),
+    color_test(Some(" "), Some("xterm"), False),
+  ]),
+  TestSuite("the width COLUMNS asks for", [
+    columns_test(None, None),
+    columns_test(Some("80"), Some(80)),
+    columns_test(Some("1"), Some(1)),
+    columns_test(Some("132"), Some(132)),
+    columns_test(Some("100000000000000000000"), Some(100000000000000000000)),
+    columns_test(Some("0"), None),
+    columns_test(Some("-80"), None),
+    columns_test(Some(""), None),
+    columns_test(Some("80 "), None),
+    columns_test(Some(" 80"), None),
+    columns_test(Some("+80"), None),
+    columns_test(Some("80.0"), None),
+    columns_test(Some("wide"), None),
+  ]),
+])

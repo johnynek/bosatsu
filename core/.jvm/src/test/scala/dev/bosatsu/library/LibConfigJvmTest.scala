@@ -39,6 +39,7 @@ class LibConfigJvmTest extends munit.FunSuite {
       "Bosatsu/IO/Random",
       "Bosatsu/IO/Std",
       "Bosatsu/IO/System",
+      "Bosatsu/IO/Terminal",
       "Bosatsu/IO/Time",
       "Bosatsu/Proto/Wire",
       "Bosatsu/Json",

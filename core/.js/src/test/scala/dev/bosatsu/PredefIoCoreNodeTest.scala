@@ -746,6 +746,170 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
+  private lazy val tty: js.Dynamic = js.Dynamic.global.require("tty")
+  private val ioErrBadFileDescriptor = 14
+
+  // Run with tty.isatty answering from the function, then restore it.
+  private def withIsatty[A](answer: Int => Boolean)(run: => A): A = {
+    val original = tty.isatty
+    val stub: js.Function1[Int, Boolean] = fd => answer(fd)
+    try {
+      tty.updateDynamic("isatty")(stub)
+      run
+    } finally tty.updateDynamic("isatty")(original)
+  }
+
+  // Run with the columns and rows Node keeps on a stream set to the
+  // values, or removed for None, then restore them.
+  private def withWindow[A](
+      stream: js.Dynamic,
+      columns: Option[Int],
+      rows: Option[Int]
+  )(run: => A): A = {
+    val saved = List("columns", "rows").map(key => key -> stream.selectDynamic(key))
+    def put(key: String, value: js.Any): Unit =
+      if (js.isUndefined(value)) { val _ = js.special.delete(stream, key) }
+      else stream.updateDynamic(key)(value)
+    try {
+      put("columns", columns.fold[js.Any](js.undefined)(n => n))
+      put("rows", rows.fold[js.Any](js.undefined)(n => n))
+      run
+    } finally saved.foreach { case (key, value) => put(key, value) }
+  }
+
+  private def isTerminal(h: Value): Either[Value, Value] =
+    runProg(PredefIoCorePlatform.prog_core_is_terminal(h))
+
+  private def terminalSize(h: Value): Either[Value, Value] =
+    runProg(PredefIoCorePlatform.prog_core_terminal_size(h))
+
+  private def sizeValue(columns: Int, rows: Int): Value =
+    VOption.some(Tuple(VInt(columns), VInt(rows)))
+
+  private def errorTag(result: Either[Value, Value]): Int =
+    ioErrorTagAndContext(expectLeft(result))._1
+
+  private val standardHandles: List[(Value, Int)] = List(
+    PredefIoCorePlatform.core_stdin -> 0,
+    PredefIoCorePlatform.core_stdout -> 1,
+    PredefIoCorePlatform.core_stderr -> 2
+  )
+
+  test("is_terminal asks Node about the descriptor of each standard handle") {
+    standardHandles.foreach { case (h, fd) =>
+      val expected: Value = if (tty.isatty(fd).asInstanceOf[Boolean]) True else False
+      assertEquals(expectRight(isTerminal(h)), expected)
+      // Only the handle's own descriptor is asked.
+      withIsatty(_ == fd)(assertEquals(expectRight(isTerminal(h)), True: Value))
+      withIsatty(_ != fd)(assertEquals(expectRight(isTerminal(h)), False: Value))
+    }
+  }
+
+  test("terminal_size is the columns and rows Node keeps for stdout and stderr") {
+    List(
+      PredefIoCorePlatform.core_stdout -> process.stdout,
+      PredefIoCorePlatform.core_stderr -> process.stderr
+    ).foreach { case (h, stream) =>
+      withIsatty(_ => true) {
+        withWindow(stream, Some(132), Some(43)) {
+          assertEquals(expectRight(terminalSize(h)), sizeValue(132, 43))
+        }
+        // A terminal that reports zero for either, or nothing, has no size.
+        withWindow(stream, Some(0), Some(43)) {
+          assertEquals(expectRight(terminalSize(h)), VOption.none)
+        }
+        withWindow(stream, Some(132), Some(0)) {
+          assertEquals(expectRight(terminalSize(h)), VOption.none)
+        }
+        withWindow(stream, None, Some(43)) {
+          assertEquals(expectRight(terminalSize(h)), VOption.none)
+        }
+        withWindow(stream, Some(132), None) {
+          assertEquals(expectRight(terminalSize(h)), VOption.none)
+        }
+      }
+      // What is not a terminal has no size, whatever the stream says.
+      withIsatty(_ => false) {
+        withWindow(stream, Some(132), Some(43)) {
+          assertEquals(expectRight(terminalSize(h)), VOption.none)
+        }
+      }
+    }
+  }
+
+  test("terminal_size cannot read the size of a terminal on stdin or a file") {
+    withIsatty(_ => true) {
+      assertEquals(errorTag(terminalSize(PredefIoCorePlatform.core_stdin)), ioErrUnsupported)
+    }
+    withIsatty(_ => false) {
+      assertEquals(expectRight(terminalSize(PredefIoCorePlatform.core_stdin)), VOption.none)
+    }
+
+    val dir = mkTempDir("bosatsu_terminal_")
+    try {
+      val path = bytesValue(pathJoin(dir, "file.txt"))
+      val h = expectRight(
+        runProg(PredefIoCorePlatform.prog_core_open_file(path, createNewOpenMode))
+      )
+      // A regular file is not a terminal.
+      assertEquals(expectRight(isTerminal(h)), False: Value)
+      assertEquals(expectRight(terminalSize(h)), VOption.none)
+      // A file opened on a terminal device is one, with a size Node cannot
+      // be asked for.
+      withIsatty(_ => true) {
+        assertEquals(expectRight(isTerminal(h)), True: Value)
+        assertEquals(errorTag(terminalSize(h)), ioErrUnsupported)
+      }
+
+      val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(h)))
+      withIsatty(_ => fail("a closed handle has no descriptor to ask about")) {
+        assertEquals(errorTag(isTerminal(h)), ioErrBadFileDescriptor)
+        assertEquals(errorTag(terminalSize(h)), ioErrBadFileDescriptor)
+      }
+    } finally {
+      val _ = fs.rmSync(dir, js.Dynamic.literal(recursive = true, force = true))
+    }
+  }
+
+  test("a run that reads a string has no terminal on its standard handles") {
+    withIsatty(_ => true) {
+      withWindow(process.stdout, Some(132), Some(43)) {
+        standardHandles.foreach { case (h, _) =>
+          assertEquals(
+            PredefImpl.runProg(PredefIoCorePlatform.prog_core_is_terminal(h), "").result,
+            Right(False)
+          )
+          assertEquals(
+            PredefImpl.runProg(PredefIoCorePlatform.prog_core_terminal_size(h), "").result,
+            Right(VOption.none)
+          )
+        }
+      }
+      // A run on the streams of the process asks about them.
+      assertEquals(
+        PredefImpl
+          .runProgMainWithSystemStdin(
+            PredefIoCorePlatform.prog_core_is_terminal(PredefIoCorePlatform.core_stdout),
+            Nil
+          )
+          .result,
+        Right(True)
+      )
+    }
+  }
+
+  test("is_terminal and terminal_size are Unsupported outside Node") {
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      assertEquals(errorTag(isTerminal(PredefIoCorePlatform.core_stdout)), ioErrUnsupported)
+      assertEquals(errorTag(terminalSize(PredefIoCorePlatform.core_stdout)), ioErrUnsupported)
+    }
+  }
+
+  test("is_terminal rejects a value that is not a handle") {
+    assertEquals(errorTag(isTerminal(UnitValue)), ioErrInvalidArgument)
+    assertEquals(errorTag(terminalSize(UnitValue)), ioErrInvalidArgument)
+  }
+
   test("browser runtime returns IOError.Unsupported instead of missing externals") {
     val result =
       PredefIoCorePlatform.withNodeRuntimeForTest(false) {

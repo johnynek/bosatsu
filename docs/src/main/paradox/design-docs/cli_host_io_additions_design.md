@@ -1,7 +1,7 @@
 # Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals
 
-Sections 1 through 4 are implemented. The backend tables describe which
-operations are available on each host. Section 5 remains a proposal.
+Sections 1 through 5 are implemented. The backend tables describe which
+operations are available on each host.
 
 Date: 2026-12-15, updated 2026-12-17
 
@@ -788,9 +788,10 @@ New package `Bosatsu/IO/Terminal`.
 ```bosatsu
 package Bosatsu/IO/Terminal
 
-from Bosatsu/Prog import Prog
+from Bosatsu/Prog import Prog, pure, map, recover, await
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Handle import Handle
+from Bosatsu/IO/Process import get_env
 
 export (
   is_terminal, TerminalSize(), terminal_size,
@@ -854,25 +855,73 @@ come with signals.
 | | C | Python | JVM | Node |
 |---|---|---|---|---|
 | `is_terminal` | `isatty(fd)` | `os.isatty(fd)` | see below | `tty.isatty(fd)` |
-| `terminal_size` | `ioctl(fd, TIOCGWINSZ)` | `os.get_terminal_size(fd)` | Unsupported | `process.stdout` / `process.stderr` `columns` and `rows`; Unsupported for other handles |
+| `terminal_size` | `ioctl(fd, TIOCGWINSZ)` | `os.isatty(fd)`, then `os.get_terminal_size(fd)` | see below | `process.stdout` / `process.stderr` `columns` and `rows`; Unsupported for a terminal behind any other handle |
 
 Both C calls return at once, so they run as direct effects with no trip
 through the IO worker. `uv_tty_get_winsize` needs an initialized
 `uv_tty_t`, which reopens the terminal and changes its mode, so the
-runtime should use `ioctl` on the descriptor it already has.
+runtime uses `ioctl` on the descriptor it already has.
 
-The JVM cannot ask about one descriptor. Proposed behavior for the three
-standard handles:
+The JVM cannot ask about one descriptor. What it answers depends on the
+handle:
+
+| Handle | `is_terminal` | `terminal_size` |
+|---|---|---|
+| stdin or stdout of the process | `True` if the console is a terminal, else Unsupported | Unsupported |
+| stderr of the process | Unsupported | Unsupported |
+| a file | Unsupported | Unsupported |
+| a pipe to a child, a directory | `False` | `None` |
+| a file, a pipe or a directory after its close | BadFileDescriptor | BadFileDescriptor |
 
 1. On JDK 22 or later, if `System.console()` is present and its
-   `isTerminal()` is true, answer `True` for stdin and stdout.
-2. Otherwise return `Unsupported`. A false `isTerminal()` does not say
-   which of the two was redirected.
+   `isTerminal()` is true, both stdin and stdout are terminals.
+2. Otherwise the answer is `Unsupported`. A false `isTerminal()` does
+   not say which of the two was redirected.
 
-Stderr and every other handle are `Unsupported`. `use_color` then answers `False` and
-`display_width` falls back to `COLUMNS` or the caller's value, so a tool
-run through the JVM evaluator prints plain text at a fixed width. That is
-the right degradation for an evaluator used mostly in builds and tests.
+`use_color` then answers `False` and `display_width` falls back to
+`COLUMNS` or the caller's value, so a tool run through the JVM evaluator
+usually prints plain text at a fixed width. That is the right degradation
+for an evaluator used mostly in builds and tests.
+
+Notes from the implementation:
+
+- **What the JVM does know.** A pipe to a child and a directory are never
+  terminals, so they get `False` and `None`, not Unsupported. A file
+  stays Unsupported: its path may have named a terminal device.
+- **`Console.isTerminal` by name.** The method arrived in JDK 22 and the
+  build compiles against JDK 17, so the evaluator looks it up by
+  reflection. The native image is built from GraalVM for JDK 23, and a
+  `reflect-config.json` in the core jar registers the method there. On an
+  older JDK the lookup finds nothing and stdin and stdout are
+  Unsupported.
+- **Runs that read a string.** Both evaluators can run a program on a
+  string for stdin and return what it printed as strings. `tool test`
+  does, and so does a host that embeds the evaluator. The three standard
+  handles of such a run are not terminals on the JVM or on Node, whatever
+  the process is attached to: `False` and `None`.
+- **A stale size on Node.** Node reads the size when it makes the stream
+  and again when its event loop handles a resize. The evaluator runs a
+  program to its end without returning to that loop, so a resize during
+  the run is not seen. Node has no public call that asks the terminal.
+- **A terminal Node cannot measure.** `tty.isatty` answers for any
+  descriptor, but only the stdout and stderr streams carry a size. A
+  terminal on stdin, or one a program opened as a file, is `True` for
+  `is_terminal` and Unsupported for `terminal_size`.
+- **No size.** A terminal that reports zero columns or zero rows has no
+  size on any backend. On C every failure of the `ioctl` means "not a
+  terminal". Python asks `os.isatty` first, because hosts disagree on the
+  error the size query gives for a descriptor that is not a terminal.
+- **A descriptor that is not open.** BadFileDescriptor is for a handle
+  the program closed. A handle that is open over a descriptor that is
+  not, such as stdin in a process started with `<&-`, is not a terminal:
+  `False` and `None` on C, Python and Node. On C a handle whose close is
+  still in flight counts as closed.
+- **`TERM` not set.** Only `TERM=dumb` turns color off. A `TERM` that is
+  not set does not, and a `NO_COLOR` that is set to the empty string is
+  treated as unset, as https://no-color.org says.
+- **`COLUMNS`.** The value counts only when `string_to_Int` reads it as
+  a positive integer: base-10 digits and nothing else. Anything else is
+  ignored and the terminal is asked.
 
 ## Implementation plan
 
@@ -934,10 +983,17 @@ smallest first:
   `stat_handle`, within the filesystem's rounding; `set_mtime_at` on a symlink leaves the target's
   time alone; a hard link passes `same_file`; an existing link name is
   `AlreadyExists`.
-- **Terminals.** A handle on a regular file and on a pipe is not a
-  terminal and has no size; a closed handle is `BadFileDescriptor`;
-  `use_color` over every combination of choice, `NO_COLOR` and `TERM`, run as a child with an edited environment. A true terminal needs
-  a pty, so that case runs only where the C tests can open one.
+- **Terminals.** A handle on a regular file, a directory and a pipe is
+  not a terminal and has no size; a closed handle is `BadFileDescriptor`.
+  `TerminalTest.bosatsu` checks these on every backend, and that the two
+  utilities give the plain-text answer for each. What `NO_COLOR` and
+  `TERM` allow, and what `COLUMNS` asks for, are pure functions tested
+  over a table in the package. A true terminal needs a pty. The C tests
+  open one and resize it. The Python tests open one too, and there run
+  `use_color` and `display_width` over a table of choice, `NO_COLOR`,
+  `TERM` and `COLUMNS`, with the environment edited in place.
+  The JVM tests supply the console's answer, and the Node tests supply
+  `tty.isatty` and the stream's size.
 
 ## Open questions
 
@@ -946,5 +1002,9 @@ smallest first:
    package, since that is where users will look for them?
 3. Is `Unsupported` right for terminal queries on the JVM, or should the
    evaluator probe with a child process that inherits the descriptor?
+   A third way: the JVM backend already calls libc for `remove` and for
+   symlinks, through JNA and through the native image's C interface.
+   `isatty` and the window size `ioctl` on descriptors 0, 1 and 2 could
+   go the same way and answer for each standard handle by itself.
 4. Should `OperatingSystem` name more systems now? Adding a case later breaks
    exhaustive matches, while `OtherOs(name)` already carries the name.

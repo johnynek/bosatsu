@@ -1,3 +1,8 @@
+// For the pseudo-terminal functions of <stdlib.h>.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "bosatsu_runtime.h"
 #include "bosatsu_array_internal.h"
 #include <limits.h>
@@ -7220,6 +7225,175 @@ static void test_io_system(void) {
 }
 #endif
 
+#if !defined(_WIN32)
+// Bosatsu/IO/Terminal asks about the descriptor a handle already has. Each
+// case puts a descriptor in the place of stdin, which these tests never
+// read, and asks about the stdin handle.
+static BValue io_terminal_is_terminal_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Terminal_l_is__terminal(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin());
+}
+
+static BValue io_terminal_size_fn(BValue arg) {
+  (void)arg;
+  return ___bsts_g_Bosatsu_l_IO_l_Terminal_l_terminal__size(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin());
+}
+
+// Returns what stdin was, or -1 when it was not open.
+static int io_terminal_replace_stdin(int fd) {
+  int saved = dup(STDIN_FILENO);
+  assert(dup2(fd, STDIN_FILENO) == STDIN_FILENO, "put a descriptor in the place of stdin");
+  return saved;
+}
+
+static void io_terminal_restore_stdin(int saved) {
+  if (saved < 0) {
+    close(STDIN_FILENO);
+    return;
+  }
+  assert(dup2(saved, STDIN_FILENO) == STDIN_FILENO, "restore stdin");
+  close(saved);
+}
+
+static void assert_stdin_is_terminal(_Bool expected, const char* message) {
+  BValue terminal = assert_prog_success(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_terminal_is_terminal_fn)), message);
+  assert(get_variant(terminal) == (expected ? 1 : 0), message);
+}
+
+// terminal_size's answer for stdin: Some(TerminalSize(columns, rows)), or
+// None when columns is 0.
+static void assert_stdin_size(int columns, int rows, const char* message) {
+  BSTS_Prog_Test_Result result =
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_terminal_size_fn));
+  if (columns == 0) {
+    assert_prog_success_option_none(result, message);
+    return;
+  }
+  BValue size = assert_prog_success(result, message);
+  assert(get_variant(size) == 1, message);
+  BValue fields = get_enum_index(size, 0);
+  assert(bsts_integer_cmp(get_struct_index(fields, 0), bsts_integer_from_int(columns)) == 0, message);
+  assert(bsts_integer_cmp(get_struct_index(fields, 1), bsts_integer_from_int(rows)) == 0, message);
+}
+
+static char io_terminal_file_path[256];
+
+static BValue io_terminal_ask_closed_fn(BValue* slots, BValue arg) {
+  (void)arg;
+  return get_variant(slots[1]) == 0
+      ? ___bsts_g_Bosatsu_l_IO_l_Terminal_l_is__terminal(slots[0])
+      : ___bsts_g_Bosatsu_l_IO_l_Terminal_l_terminal__size(slots[0]);
+}
+
+static BValue io_terminal_close_then_ask_fn(BValue* slots, BValue handle) {
+  BValue next[2] = { handle, slots[0] };
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(handle),
+      alloc_closure1(2, next, io_terminal_ask_closed_fn));
+}
+
+// Open the fixture file, close the handle, then ask is_terminal of it for
+// False and terminal_size for True.
+static BValue io_terminal_closed_is_terminal_fn(BValue arg) {
+  (void)arg;
+  BValue slots[1] = { alloc_enum0(0) };
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
+          io_core_path_value(io_terminal_file_path), alloc_enum0(0)),
+      alloc_closure1(1, slots, io_terminal_close_then_ask_fn));
+}
+
+static BValue io_terminal_closed_size_fn(BValue arg) {
+  (void)arg;
+  BValue slots[1] = { alloc_enum0(1) };
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
+          io_core_path_value(io_terminal_file_path), alloc_enum0(0)),
+      alloc_closure1(1, slots, io_terminal_close_then_ask_fn));
+}
+
+static void test_io_terminal(void) {
+  char tmp[200];
+  size_t tmp_size = sizeof(tmp);
+  assert_uv_ok(uv_os_tmpdir(tmp, &tmp_size), "read the temporary directory");
+  snprintf(io_terminal_file_path, sizeof(io_terminal_file_path), "%s/bosatsu-c-runtime-terminal-XXXXXX", tmp);
+  int file = mkstemp(io_terminal_file_path);
+  assert(file >= 0, "create the terminal fixture file");
+
+  // A regular file is not a terminal and has no size.
+  int saved = io_terminal_replace_stdin(file);
+  assert_stdin_is_terminal(0, "IO/Terminal is_terminal should be False for a regular file");
+  assert_stdin_size(0, 0, "IO/Terminal terminal_size should be None for a regular file");
+  io_terminal_restore_stdin(saved);
+  close(file);
+
+  // Neither end of a pipe is one.
+  int ends[2];
+  assert(pipe(ends) == 0, "create the terminal fixture pipe");
+  for (int end = 0; end < 2; end++) {
+    saved = io_terminal_replace_stdin(ends[end]);
+    assert_stdin_is_terminal(0, "IO/Terminal is_terminal should be False for a pipe");
+    assert_stdin_size(0, 0, "IO/Terminal terminal_size should be None for a pipe");
+    io_terminal_restore_stdin(saved);
+    close(ends[end]);
+  }
+
+  // 14 is BadFileDescriptor.
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_terminal_closed_is_terminal_fn)),
+      14, "IO/Terminal is_terminal should raise BadFileDescriptor for a closed handle");
+  assert_prog_error_variant(
+      bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_terminal_closed_size_fn)),
+      14, "IO/Terminal terminal_size should raise BadFileDescriptor for a closed handle");
+  io_core_test_unlink(io_terminal_file_path);
+
+  // A terminal needs a pseudo-terminal, which a sandbox can refuse.
+  // O_NOCTTY keeps it from becoming this process's controlling terminal.
+  int master = posix_openpt(O_RDWR | O_NOCTTY);
+  const char* name = NULL;
+  if (master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0) {
+    name = ptsname(master);
+  }
+  int terminal = name != NULL ? open(name, O_RDWR | O_NOCTTY) : -1;
+  if (terminal < 0) {
+    printf("IO/Terminal: no pseudo-terminal here, skipping the terminal cases\n");
+    if (master >= 0) close(master);
+    return;
+  }
+
+  saved = io_terminal_replace_stdin(terminal);
+  assert_stdin_is_terminal(1, "IO/Terminal is_terminal should be True for a terminal");
+
+  struct winsize window;
+  memset(&window, 0, sizeof(window));
+  window.ws_col = 132;
+  window.ws_row = 43;
+  assert(ioctl(terminal, TIOCSWINSZ, &window) == 0, "set the size of the pseudo-terminal");
+  assert_stdin_size(132, 43, "IO/Terminal terminal_size should be the columns and rows of the terminal");
+
+  // The answer is read each time.
+  window.ws_col = 80;
+  window.ws_row = 24;
+  assert(ioctl(terminal, TIOCSWINSZ, &window) == 0, "resize the pseudo-terminal");
+  assert_stdin_size(80, 24, "IO/Terminal terminal_size should follow a resize");
+
+  // A terminal that reports zero for either has no size.
+  window.ws_col = 0;
+  assert(ioctl(terminal, TIOCSWINSZ, &window) == 0, "clear the columns of the pseudo-terminal");
+  assert_stdin_size(0, 0, "IO/Terminal terminal_size should be None for a terminal with no columns");
+  window.ws_col = 80;
+  window.ws_row = 0;
+  assert(ioctl(terminal, TIOCSWINSZ, &window) == 0, "clear the rows of the pseudo-terminal");
+  assert_stdin_size(0, 0, "IO/Terminal terminal_size should be None for a terminal with no rows");
+  assert_stdin_is_terminal(1, "IO/Terminal is_terminal should be True for a terminal with no size");
+
+  io_terminal_restore_stdin(saved);
+  close(terminal);
+  close(master);
+}
+#endif
+
 int main(int argc, char** argv) {
 
   GC_init();
@@ -7240,6 +7414,7 @@ int main(int argc, char** argv) {
   test_io_native_wait_withdrawal();
   test_run_teardown();
   test_io_system();
+  test_io_terminal();
 #endif
   test_os_bytes_not_utf8();
   printf("success\n");

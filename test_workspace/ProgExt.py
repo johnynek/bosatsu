@@ -2225,6 +2225,34 @@ def _native_platform():
 
 native_platform = effect(_native_platform)
 
+# Bosatsu/IO/Terminal. Both ask about the descriptor behind the handle.
+# A standard stream that has been replaced by an object with no descriptor
+# raises io.UnsupportedOperation, which is Unsupported.
+
+def is_terminal(h):
+    # os.isatty is False for a descriptor that is not open. _fd has already
+    # refused a closed handle.
+    return _file_effect("is_terminal", lambda: int(os.isatty(_fd(h))))
+
+def _terminal_size(h):
+    fd = _fd(h)
+    # Hosts disagree on how the size query fails for a descriptor that is
+    # not a terminal, so ask that first.
+    if not os.isatty(fd):
+        return _none
+    try:
+        size = os.get_terminal_size(fd)
+    except OSError:
+        # A terminal that will not report a size.
+        return _none
+    # A terminal can report zero for either, which is no size.
+    if size.columns < 1 or size.lines < 1:
+        return _none
+    return _some((size.columns, size.lines))
+
+def terminal_size(h):
+    return _file_effect("terminal_size", lambda: _terminal_size(h))
+
 
 def println(s):
   def fn():

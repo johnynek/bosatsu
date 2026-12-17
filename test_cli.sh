@@ -43,6 +43,7 @@ time ./bosatsuj tool test \
   --input test_workspace/Bosatsu/IO/System.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \
   --input test_workspace/Bosatsu/IO/Random.bosatsu \
+  --input test_workspace/Bosatsu/IO/Terminal.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu
