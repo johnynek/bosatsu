@@ -3,7 +3,7 @@ package Bosatsu/Prog/Concurrent
 from Bosatsu/Prog import Prog, await, map, pure, recover
 
 export (
-  Outcome(), compute, cede, both_outcomes, both, race,
+  Outcome(), compute, cede, both_outcomes, both, race, cancel_when,
   Fiber, JoinError(), join, cancel, with_fiber, bracket, uncancelable
 )
 exposes Bosatsu/Prog
@@ -369,4 +369,29 @@ def race[e, a](
 
   run_pair(left, right, _ -> True, decide, (body, l, r) ->
     include_errors(body, l, r, combine_errors)
+  )
+
+# Run prog until trigger finishes. Return Some(value) if prog finishes,
+# even if it finishes while being stopped. Return None if the trigger
+# wins and prog is canceled. When prog finishes first, stop the trigger.
+#
+# Both programs have stopped and released before cancel_when returns.
+# An error from prog, including a release failure during cancellation,
+# takes precedence. The trigger cannot fail.
+def cancel_when[e, a](
+  prog: Prog[e, a], trigger: forall f. Prog[f, Unit]
+) -> Prog[e, Option[a]]:
+  def decide(first, left, _):
+    match left:
+      case Succeeded(value): Succeeded(Some(value))
+      case Errored(err): Errored(err)
+      case Canceled:
+        match first:
+          case RightFirst(_): Succeeded(None)
+          case LeftFirst(_): Canceled
+
+  run_pair(prog, trigger, _ -> True, decide, (body, left, _) ->
+    match left:
+      case Errored(err): Errored(err)
+      case _: body
   )

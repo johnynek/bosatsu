@@ -153,11 +153,9 @@ typedef struct
 {
   uv_timer_t timer;
   BSTS_Prog_Suspended *suspended;
-  uint64_t timeout_millis;
-  BValue error;
-  _Bool is_error;
-  // The error only confirms a withdrawal the runner asked for.
-  _Bool interrupted;
+  BValue remaining_nanos;
+  uint64_t started;
+  int fault;
 } BSTS_Core_Sleep_Request;
 
 #define BSTS_CORE_PROCESS_MAGIC 0x42505350u
@@ -4947,88 +4945,71 @@ static uint64_t bsts_timeout_millis_from_nanos_value(BValue nanos_value)
 static void bsts_core_sleep_close_cb(uv_handle_t *handle)
 {
   BSTS_Core_Sleep_Request *request = (BSTS_Core_Sleep_Request *)handle->data;
-  if (request->interrupted)
-  {
-    bsts_Bosatsu_Prog_suspended_interrupted(request->suspended, request->error);
-  }
-  else if (request->is_error)
-  {
-    bsts_Bosatsu_Prog_suspended_error(request->suspended, request->error);
-  }
+  if (request->fault != 0)
+    bsts_Bosatsu_Prog_suspended_fault(request->suspended, request->fault);
   else
-  {
     bsts_Bosatsu_Prog_suspended_success(request->suspended, bsts_unit_value());
-  }
+}
+
+// Withdrawal and timer expiry both publish unit after the handle closes.
+// A canceled fiber discards it as it starts unwinding.
+static void bsts_core_sleep_close(BSTS_Prog_Suspended *suspended)
+{
+  BSTS_Core_Sleep_Request *request =
+      BSTS_PTR(BSTS_Core_Sleep_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
+  bsts_Bosatsu_Prog_suspended_on_cancel(suspended, NULL);
+  uv_close((uv_handle_t *)&request->timer, bsts_core_sleep_close_cb);
+}
+
+static void bsts_core_sleep_timer_cb(uv_timer_t *timer);
+
+static void bsts_core_sleep_arm(BSTS_Core_Sleep_Request *request)
+{
+  // Limit each wait to a day so the elapsed nanoseconds always fit in
+  // the host clock. Keep the full duration in a rooted Bosatsu Int.
+  uint64_t millis = bsts_timeout_millis_from_nanos_value(request->remaining_nanos);
+  if (millis > 86400000)
+    millis = 86400000;
+  request->fault = uv_timer_start(&request->timer, bsts_core_sleep_timer_cb, millis, 0);
+  if (request->fault != 0)
+    bsts_core_sleep_close(request->suspended);
 }
 
 static void bsts_core_sleep_timer_cb(uv_timer_t *timer)
 {
   BSTS_Core_Sleep_Request *request = (BSTS_Core_Sleep_Request *)timer->data;
-  // The close below owns publication from here on.
-  bsts_Bosatsu_Prog_suspended_on_cancel(request->suspended, NULL);
-  uv_timer_stop(timer);
-  uv_close((uv_handle_t *)timer, bsts_core_sleep_close_cb);
-}
-
-// Withdraw a sleep. The runner consumed the hook, so the timer callback
-// has not run and this is the handle's only close.
-static void bsts_core_sleep_cancel(BSTS_Prog_Suspended *suspended)
-{
-  BSTS_Core_Sleep_Request *request =
-      BSTS_PTR(BSTS_Core_Sleep_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
-  request->interrupted = 1;
-  request->error = bsts_ioerror_from_uv(UV_EINTR, "sleeping");
-  uv_timer_stop(&request->timer);
-  uv_close((uv_handle_t *)&request->timer, bsts_core_sleep_close_cb);
+  // libuv uses a cached millisecond clock, so even a short wait can
+  // wake early. Only the monotonic clock decides when sleep is done.
+  uint64_t now = uv_hrtime();
+  BValue elapsed = bsts_integer_from_uint64(now - request->started);
+  if (bsts_integer_cmp(request->remaining_nanos, elapsed) <= 0)
+    bsts_core_sleep_close(request->suspended);
+  else
+  {
+    request->started = now;
+    request->remaining_nanos = bsts_integer_sub(request->remaining_nanos, elapsed);
+    bsts_core_sleep_arm(request);
+  }
 }
 
 static int bsts_core_sleep_start(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_Sleep_Request *request =
       BSTS_PTR(BSTS_Core_Sleep_Request, bsts_Bosatsu_Prog_suspended_request(suspended));
+  int status = uv_timer_init(bsts_Bosatsu_Prog_suspended_loop(suspended), &request->timer);
+  if (status != 0)
+    return status;
+
   request->suspended = suspended;
-
-  int timer_result = uv_timer_init(
-      bsts_Bosatsu_Prog_suspended_loop(suspended),
-      &request->timer);
-  if (timer_result != 0)
-  {
-    bsts_Bosatsu_Prog_suspended_error(
-        suspended,
-        bsts_ioerror_from_uv(timer_result, "starting sleep timer"));
-    return 0;
-  }
-
   request->timer.data = request;
-  timer_result = uv_timer_start(
-      &request->timer,
-      bsts_core_sleep_timer_cb,
-      request->timeout_millis,
-      0);
-  if (timer_result != 0)
-  {
-    request->is_error = 1;
-    request->error = bsts_ioerror_from_uv(timer_result, "starting sleep timer");
-    uv_close((uv_handle_t *)&request->timer, bsts_core_sleep_close_cb);
-    return 0;
-  }
-  bsts_Bosatsu_Prog_suspended_on_cancel(suspended, bsts_core_sleep_cancel);
+  request->started = uv_hrtime();
+  bsts_Bosatsu_Prog_suspended_on_cancel_only(suspended, bsts_core_sleep_close);
+  bsts_core_sleep_arm(request);
   return 0;
 }
 
 static BValue bsts_core_sleep_effect(BValue duration)
 {
-  // Struct-1 values are represented as identity in C codegen.
-  BValue nanos_value = duration;
-  BValue zero = bsts_integer_from_int(0);
-  if (bsts_integer_cmp(nanos_value, zero) < 0)
-  {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
-        bsts_ioerror_invalid_argument("sleep duration must be >= 0"));
-  }
-
-  // duration is still needed after this allocation to compute the timeout, so
-  // keep it explicitly reachable through request initialization.
   BSTS_Core_Sleep_Request *request =
       (BSTS_Core_Sleep_Request *)GC_malloc(sizeof(BSTS_Core_Sleep_Request));
   if (request == NULL)
@@ -5037,10 +5018,7 @@ static BValue bsts_core_sleep_effect(BValue duration)
     abort();
   }
 
-  request->suspended = NULL;
-  request->timeout_millis = bsts_timeout_millis_from_nanos_value(nanos_value);
-  request->error = bsts_unit_value();
-  request->is_error = 0;
+  request->remaining_nanos = duration;
   BValue suspended = bsts_Bosatsu_Prog_suspend(
       BSTS_VALUE_FROM_PTR(request),
       bsts_core_sleep_start);
@@ -5330,6 +5308,10 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono()
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
 {
+  // Struct-1 values are represented as identity in C codegen.
+  if (bsts_integer_cmp_zero(duration) <= 0)
+    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+
   return bsts_prog_effect1(duration, bsts_core_sleep_effect);
 }
 

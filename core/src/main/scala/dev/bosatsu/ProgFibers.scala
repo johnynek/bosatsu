@@ -86,10 +86,7 @@ private[bosatsu] object ProgFibers {
     case object Cede extends Request
     // ceded is false until the fiber has given the queue one turn
     final case class Compute(thunk: Value, ceded: Boolean) extends Request
-    final case class Sleep(
-        nanos: BigInteger,
-        block: BigInteger => Either[Value, Unit]
-    ) extends Request
+    final case class Sleep(nanos: BigInteger, block: Long => Unit) extends Request
     final case class Start(prog: Value) extends Request
     final case class JoinEither(left: Fiber, right: Fiber) extends Request
     final case class WaitFiber(target: Fiber, cancel: Boolean) extends Request
@@ -143,10 +140,10 @@ private[bosatsu] object ProgFibers {
   }
 
   final private class Timer(
-      val deadline: Long,
+      val deadline: BigInt,
       val order: Long,
       val registration: Wait,
-      val block: BigInteger => Either[Value, Unit]
+      val block: Long => Unit
   )
 
   final class Fiber private[ProgFibers] (
@@ -186,11 +183,12 @@ private[bosatsu] object ProgFibers {
   def compute(thunk: Value): Value =
     request(Request.Compute(thunk, false))
 
-  /** Park the fiber for a non-negative duration. `block` is the host's
-    * blocking sleep, which the run uses when no fiber is ready.
+  /** Only positive durations park. A host failure escapes the run like
+    * any other runner fault. There is no typed error for sleep.
     */
-  def sleep(nanos: BigInteger, block: BigInteger => Either[Value, Unit]): Value =
-    request(Request.Sleep(nanos, block))
+  def sleep(nanos: BigInteger, block: Long => Unit): Value =
+    if (nanos.signum <= 0) PureUnit
+    else request(Request.Sleep(nanos, block))
 
   def start(prog: Value): Value =
     request(Request.Start(prog))
@@ -224,7 +222,8 @@ private[bosatsu] object ProgFibers {
     sys.error(s"Prog protocol violation: $detail")
   // $COVERAGE-ON$
 
-  private val LongMaxBI = BigInteger.valueOf(Long.MaxValue)
+  // Bound individual host waits to one day. The deadline itself is exact.
+  private val MaxBlockNanos = BigInt(86400000000000L)
 
   /** A run could not release everything it owned. The message names the
     * teardown step that failed first and the cause is what the host threw.
@@ -387,14 +386,21 @@ private[bosatsu] object ProgFibers {
     private val ready: mutable.ArrayDeque[Fiber] = mutable.ArrayDeque.empty
     private val timers: mutable.PriorityQueue[Timer] =
       mutable.PriorityQueue.empty(using
-        Ordering.by[Timer, (Long, Long)](t => (t.deadline, t.order)).reverse
+        Ordering.by[Timer, (BigInt, Long)](t => (t.deadline, t.order)).reverse
       )
-    private val startNanos: Long = System.nanoTime()
+    private var lastTick = System.nanoTime()
+    private var elapsedNanos = BigInt(0)
     private var nextId: Long = 1L
     // Publication and timer order. A Long cannot wrap in the life of a run.
     private var nextSequence: Long = 1L
 
-    private def elapsed(): Long = System.nanoTime() - startNanos
+    // Accumulate differences so a deadline can span a nanoTime wrap.
+    private def elapsed(): BigInt = {
+      val now = System.nanoTime()
+      elapsedNanos += now - lastTick
+      lastTick = now
+      elapsedNanos
+    }
 
     private def sequence(): Long = {
       val s = nextSequence
@@ -630,10 +636,7 @@ private[bosatsu] object ProgFibers {
             makeReady(f)
           }
         case Request.Sleep(nanos, block) =>
-          val delay = nanos.min(LongMaxBI).longValue
-          val now = elapsed()
-          val deadline =
-            if (delay > (Long.MaxValue - now)) Long.MaxValue else now + delay
+          val deadline = elapsed() + BigInt(nanos)
           val wait = new Wait(f, Nil)
           park(f, wait)
           timers.enqueue(new Timer(deadline, sequence(), wait, block))
@@ -728,13 +731,10 @@ private[bosatsu] object ProgFibers {
       if (f.state == State.Running) makeReady(f)
     }
 
-    private def fire(timer: Timer, slept: Either[Value, Unit]): Unit = {
+    private def fire(timer: Timer): Unit = {
       val f = timer.registration.fiber
       retire(timer.registration)
-      f.prog = slept match {
-        case Right(_)  => PureUnit
-        case Left(err) => raise(err)
-      }
+      f.prog = PureUnit
       makeReady(f)
     }
 
@@ -742,7 +742,7 @@ private[bosatsu] object ProgFibers {
     private def fireDue(): Unit =
       while (timers.nonEmpty && (!timers.head.registration.live || (timers.head.deadline <= elapsed()))) {
         val timer = timers.dequeue()
-        if (timer.registration.live) fire(timer, Right(()))
+        if (timer.registration.live) fire(timer)
       }
 
     def run(): Either[Value, Value] = {
@@ -751,15 +751,11 @@ private[bosatsu] object ProgFibers {
         fireDue()
         if (ready.nonEmpty) turn(ready.removeHead())
         else if (timers.nonEmpty) {
-          // Nothing is runnable until the earliest timer. fireDue left a
-          // live timer at the head.
-          val timer = timers.dequeue()
+          // A host wait can return early. Only fireDue removes a timer.
+          val timer = timers.head
           val remaining = timer.deadline - elapsed()
-          fire(
-            timer,
-            if (remaining > 0L) timer.block(BigInteger.valueOf(remaining))
-            else Right(())
-          )
+          if (remaining.signum > 0)
+            timer.block(remaining.min(MaxBlockNanos).longValue)
         }
         // $COVERAGE-OFF$ joins are acyclic and every other wait is a timer
         else violation("no fiber can make progress")

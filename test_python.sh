@@ -192,7 +192,32 @@ with tempfile.TemporaryFile(buffering=0) as stream:
     assert run(ProgExt.read_all_bytes(handle, huge))[0]
     assert run(ProgExt.copy_bytes(handle, handle, huge, ProgExt._none))[0]
     assert not run(ProgExt.read_utf8(handle, -huge))[0]
-assert not run(ProgExt.sleep_for(huge))[0]
+
+# A nonpositive sleep is already pure before the runner sees it.
+assert ProgExt.sleep_for(0) == ProgExt.pure(())
+assert ProgExt.sleep_for(-huge) == ProgExt.pure(())
+
+# Even a duration too large for a float stays parked across host waits.
+# Move a fake monotonic clock to one second before the exact deadline.
+ticks = [0]
+def advance(seconds):
+    assert 0 < seconds <= 86400
+    ticks.append(huge - 1_000_000_000 if len(ticks) == 1 else huge)
+
+with patch.object(ProgExt.time, "monotonic_ns", lambda: ticks[-1]), \
+     patch.object(ProgExt.time, "sleep", side_effect=advance) as block:
+    assert run(ProgExt.sleep_for(huge)) == (True, ())
+    assert block.call_count == 2
+    block.assert_called_with(1.0)
+
+with patch.object(ProgExt.time, "sleep", side_effect=OSError("timer fault")):
+    try:
+        run(ProgExt.sleep_for(huge))
+    except OSError as err:
+        assert str(err) == "timer fault"
+    else:
+        raise AssertionError("a host timer fault must escape the run")
+
 if os.name == "posix":
     with patch.object(tempfile, "gettempdir", side_effect=FileNotFoundError(2, "no temp directory")), \
          patch.object(tempfile, "mkstemp", side_effect=FileNotFoundError(2, "no temp directory")):

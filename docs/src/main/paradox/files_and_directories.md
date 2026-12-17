@@ -34,7 +34,7 @@ Use a matching core_alpha library, compiler and runtime. The five packages below
 | `Bosatsu/IO/Handle` | Open resources, streams, byte and UTF-8 IO, closing and `with_handle` |
 | `Bosatsu/IO/File` | Files, directories, modes, metadata, temporary files and replacement |
 | `Bosatsu/IO/Process` | Commands, environment, child processes, pipes and capture |
-| `Bosatsu/IO/Time` | Instants, durations, clocks and sleep |
+| `Bosatsu/IO/Time` | Instants, durations, clocks, sleep and timeouts |
 
 `Bosatsu/IO/Bytes`, `Bosatsu/IO/Error`, `Bosatsu/IO/Std` and `Bosatsu/Prog` keep their package names.
 
@@ -47,6 +47,22 @@ Use a matching core_alpha library, compiler and runtime. The five packages below
 | `mkdir_with_mode(p, recursive, m)` | Select the directory operation above with `WithMode(m)`. Permissions can be reduced by the host |
 | `remove(p, recursive)` | Select `remove_file`, `remove_dir` or `remove_tree` by intent |
 | `rename(a, b)` | `rename(a, b, NoReplace)` or `rename(a, b, ReplaceExisting)` |
+
+## Timing out an operation
+
+Use `timeout` from `Bosatsu/IO/Time` for an optional result, or `timeout_or` to supply a fallback. For example, this read raises `TimedOut` if the timer cancels it.
+
+```bosatsu
+timeout_or(
+  with_file(input, Read, h -> read_all_bytes(h, 65536)),
+  duration_from_seconds(30),
+  raise_error(TimedOut("reading input"))
+)
+```
+
+The timer requests cancellation. The caller waits for the operation to stop and the handle to close before the fallback runs. If `with_file` finishes while cancellation is being requested, it keeps its result. A read or close error takes precedence. C can withdraw parked pipe reads. JVM, Node and Python wait for a blocking host call to return before the timer can run. No backend interrupts pure code.
+
+`sleep` now works with any program error type. Zero and negative durations return immediately.
 
 ## Paths and names
 
