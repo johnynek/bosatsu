@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9c0b71fb*
+0.0.0+1-ceb283c4*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9c0b71fb*
+0.0.0+1-ceb283c4*
 </div>
 </div>
 <div class="nav-toc">
@@ -125,7 +125,8 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" name="host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" class="anchor"><span class="anchor-link"></span></a>Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</h1>
-<p>Status: partly implemented. Section 2, system information, is implemented on all four backends. The other sections are proposals.<br/>Date: 2026-12-15, updated 2026-12-16</p>
+<p>Sections 1 and 2, timeouts and system information, are implemented on all four backends. The remaining sections are proposals.</p>
+<p>Date: 2026-12-15, updated 2026-12-16</p>
 <h2><a href="#problem" name="problem" class="anchor"><span class="anchor-link"></span></a>Problem</h2>
 <p><code>core_alpha</code> has files, directories, symlinks, child processes, clocks and structured concurrency. A simple command-line tool still cannot do several ordinary things:</p>
 <ol>
@@ -245,10 +246,11 @@ def cancel_when[e, a](
 <pre class="prettyprint"><code class="language-bosatsu">def duration_from_millis(millis: Int) -&gt; Duration
 def duration_from_seconds(seconds: Int) -&gt; Duration
 
-# Give prog at most `limit`. None means the limit passed first.
+# After limit, request cancellation. Return None if prog was canceled.
+# A completed value or an error survives cancellation.
 def timeout[e, a](prog: Prog[e, a], limit: Duration) -&gt; Prog[e, Option[a]]
 
-# As timeout, but if the limit passes first, run on_timeout in place of
+# As timeout, but if the timer cancels prog, run on_timeout in place of
 # prog. on_timeout starts only after prog has stopped and released, and
 # the limit does not bound it.
 def timeout_or[e, a](
@@ -265,22 +267,22 @@ def timeout_or[e, a](
 </code></pre>
 <p>Only the effects of <code>on_timeout</code> wait for the timeout. Bosatsu is strict, so the argument of <code>raise_error(TimedOut(message))</code> is built before <code>timeout_or</code> runs, as it would be for any function.</p>
 <p>Alternatives considered: take the error itself (<code>error: e</code>), or a thunk for it (<code>on_timeout: () -&gt; e</code>). Both save little at the call site and cover only failure, so a default or a retry would send the caller back to <code>timeout</code> and a <code>match</code>. The thunk defers building the error, but its closure costs about what a small error value does.</p>
-<h3><a href="#implementation-sketch" name="implementation-sketch" class="anchor"><span class="anchor-link"></span></a>Implementation sketch</h3>
-<p>This shows that the work is a utility over <code>run_pair</code>. It has not been compiled.</p>
+<h3><a href="#implementation" name="implementation" class="anchor"><span class="anchor-link"></span></a>Implementation</h3>
+<p><code>cancel_when</code> uses <code>run_pair</code> to stop both fibers and inspect the final outcome of <code>prog</code>. When the trigger wins, only a canceled program gives <code>None</code>. A program that finishes while stopping keeps its value or error.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def cancel_when[e, a](
   prog: Prog[e, a], trigger: forall f. Prog[f, Unit]
 ) -&gt; Prog[e, Option[a]]:
-  def settled(left, if_canceled):
+  def decide(first, left, _):
     match left:
       case Succeeded(value): Succeeded(Some(value))
       case Errored(err): Errored(err)
-      case Canceled: if_canceled
+      case Canceled:
+        match first:
+          case RightFirst(_): Succeeded(None)
+          case LeftFirst(_): Canceled
 
-  run_pair(prog, trigger, _ -&gt; True,
-    (first, left, _) -&gt; match first:
-      case RightFirst(_): settled(left, Succeeded(None))
-      case LeftFirst(_): settled(left, Canceled),
-    (body, left, _) -&gt; match left:
+  run_pair(prog, trigger, _ -&gt; True, decide, (body, left, _) -&gt;
+    match left:
       case Errored(err): Errored(err)
       case _: body
   )
@@ -299,15 +301,15 @@ def timeout_or[e, a](
 <p>Public <code>race</code> is not enough. It needs one error type on both sides and a <code>combine_errors</code> argument, and when the timer publishes first it discards a value that <code>prog</code> completed while stopping. <code>run_pair</code> already keeps the two error types apart.</p>
 <p><code>cancel_when</code> is also the building block for a later signals design: <code>cancel_when(serve, await_signal(Interrupt))</code>.</p>
 <h3><a href="#sleep-becomes-infallible" name="sleep-becomes-infallible" class="anchor"><span class="anchor-link"></span></a><code>sleep</code> becomes infallible</h3>
-<p><code>cancel_when</code> needs a trigger that cannot fail. Today <code>sleep(d) -&gt; Prog[IOError, Unit]</code> fails in practice only for a negative duration or one outside the host&rsquo;s range. Timers are infallible in all three reference ecosystems (<code>threadDelay</code>, <code>tokio::time::sleep</code>, <code>IO.sleep</code>). This design changes the existing external to match:</p>
+<p><code>cancel_when</code> needs a trigger that cannot fail. The existing <code>sleep</code> external now matches the infallible timers in the three reference ecosystems (<code>threadDelay</code>, <code>tokio::time::sleep</code>, <code>IO.sleep</code>).</p>
 <pre class="prettyprint"><code class="language-bosatsu"># Park this fiber for at least d. A zero or negative d returns at once.
 external def sleep(d: Duration) -&gt; forall e. Prog[e, Unit]
 </code></pre>
 <p>What changes:</p>
 <ul>
   <li><strong>Types.</strong> <code>Prog</code> is covariant in its error, so every current use at  <code>Prog[IOError, Unit]</code> still type checks.</li>
-  <li><strong>Negative durations.</strong> They return at once. Today they raise  <code>InvalidArgument</code>, and the tests that assert so change with this.</li>
-  <li><strong>Long durations.</strong> A runtime whose host timer cannot hold the duration  sleeps again until it has all passed. Today Python raises  <code>InvalidArgument</code> for these.</li>
+  <li><strong>Zero and negative durations.</strong> All four backends return <code>pure(())</code>  when constructing the program. Only positive durations need a timer.</li>
+  <li><strong>Long durations.</strong> Each runtime checks elapsed monotonic time after  each bounded wait and sleeps again until the full duration has passed.</li>
   <li><strong>Host failures.</strong> A host timer that fails to start is a runner fault,  as an allocation failure is. It is no longer an <code>IOError</code>.</li>
 </ul>
 <p><code>core_alpha</code> 10 is unreleased, so this lands as part of it.</p>
@@ -322,7 +324,7 @@ external def sleep(d: Duration) -&gt; forall e. Prog[e, Unit]
 <p>The same limit applies to <code>timeout</code> in Haskell and tokio. It must be stated in the doc comment, because a deadline that is silently not enforced is the main way to misuse this API.</p>
 <h3><a href="#edge-cases" name="edge-cases" class="anchor"><span class="anchor-link"></span></a>Edge cases</h3>
 <ul>
-  <li>A zero or negative limit requests cancellation at once. <code>prog</code> stops at  its first safe point, so the result is <code>None</code> unless it had already  finished.</li>
+  <li>A zero or negative limit makes the timer ready immediately. The program  still gets a turn. Running <code>timeout(pure(7), duration_from_nanos(0))</code>  yields <code>Some(7)</code>. An immediate error also reaches the caller.</li>
   <li><code>uncancelable</code> and <code>bracket</code> acquire and release sections inside <code>prog</code>  delay the return, as they delay any cancellation.</li>
   <li>The timer starts when the <code>timeout</code> program runs, not when it is built.</li>
   <li>The fallback of <code>timeout_or</code> is an ordinary program. It has no time  limit of its own, and canceling the caller cancels it.</li>
@@ -1213,7 +1215,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-9c0b71fb-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ceb283c4-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

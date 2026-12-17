@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9c0b71fb*
+0.0.0+1-ceb283c4*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9c0b71fb*
+0.0.0+1-ceb283c4*
 </div>
 </div>
 <div class="nav-toc">
@@ -172,7 +172,7 @@ with_dir(root, dir -&gt;
     </tr>
     <tr>
       <td><code>Bosatsu/IO/Time</code> </td>
-      <td>Instants, durations, clocks and sleep </td>
+      <td>Instants, durations, clocks, sleep and timeouts </td>
     </tr>
   </tbody>
 </table>
@@ -215,6 +215,16 @@ with_dir(root, dir -&gt;
     </tr>
   </tbody>
 </table>
+<h2><a href="#timing-out-an-operation" name="timing-out-an-operation" class="anchor"><span class="anchor-link"></span></a>Timing out an operation</h2>
+<p>Use <code>timeout</code> from <code>Bosatsu/IO/Time</code> for an optional result, or <code>timeout_or</code> to supply a fallback. For example, this read raises <code>TimedOut</code> if the timer cancels it.</p>
+<pre class="prettyprint"><code class="language-bosatsu">timeout_or(
+  with_file(input, Read, h -&gt; read_all_bytes(h, 65536)),
+  duration_from_seconds(30),
+  raise_error(TimedOut(&quot;reading input&quot;))
+)
+</code></pre>
+<p>The timer requests cancellation. The caller waits for the operation to stop and the handle to close before the fallback runs. If <code>with_file</code> finishes while cancellation is being requested, it keeps its result. A read or close error takes precedence. C can withdraw parked pipe reads. JVM, Node and Python wait for a blocking host call to return before the timer can run. No backend interrupts pure code.</p>
+<p><code>sleep</code> now works with any program error type. Zero and negative durations return immediately.</p>
 <h2><a href="#paths-and-names" name="paths-and-names" class="anchor"><span class="anchor-link"></span></a>Paths and names</h2>
 <p>POSIX paths store nonempty, NUL-free bytes, including names that contain invalid UTF-8. Windows uses the supported Unicode profile with normalized separators. <code>string_to_Path</code>, <code>string_to_portable_Path</code> and <code>bytes_to_Path</code> validate their input. <code>path_to_Bytes</code> preserves the stored spelling. <code>path_to_String</code> returns <code>None</code> if the bytes cannot be decoded as UTF-8. Use <code>path_display</code> only in diagnostics. A display string may identify a different file if passed back to the OS.</p>
 <p><code>cmp_Path</code> compares spellings. An absolute child passed to <code>path_join</code> replaces the base. Neither function establishes identity or containment. Use <code>path_parent</code> and <code>path_file_name</code> to split a path lexically.</p>
@@ -479,7 +489,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-9c0b71fb-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ceb283c4-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

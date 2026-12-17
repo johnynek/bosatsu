@@ -13,8 +13,8 @@ public dependencies: [`Bosatsu/Prog`](../Prog.html)
 
 - Types: [`Fiber`](#type-fiber), [`JoinError`](#type-joinerror), [`Outcome`](#type-outcome)
 - Values: [`both`](#value-both), [`both_outcomes`](#value-both-outcomes),
-[`bracket`](#value-bracket), [`cancel`](#value-cancel), [`cede`](#value-cede),
-[`compute`](#value-compute), [`join`](#value-join), [`race`](#value-race),
+[`bracket`](#value-bracket), [`cancel`](#value-cancel), [`cancel_when`](#value-cancel-when),
+[`cede`](#value-cede), [`compute`](#value-compute), [`join`](#value-join), [`race`](#value-race),
 [`uncancelable`](#value-uncancelable), [`with_fiber`](#value-with-fiber)
 
 ## Types
@@ -206,6 +206,25 @@ references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Fiber`](#type-fibe
 
 ```bosatsu
 def cancel[a, b](fiber: Fiber[a, b]) -> Bosatsu/Prog::Prog[JoinError, Outcome[a, b]]
+```
+
+<a id="value-cancel-when"></a>
+
+### `cancel_when`
+
+Run prog until trigger finishes. Return Some(value) if prog finishes,
+even if it finishes while being stopped. Return None if the trigger
+wins and prog is canceled. When prog finishes first, stop the trigger.
+Both programs have stopped and released before cancel_when returns.
+An error from prog, including a release failure during cancellation,
+takes precedence. The trigger cannot fail.
+
+references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def cancel_when[a,
+    b
+](prog: Bosatsu/Prog::Prog[a, b], trigger: forall a: *. Bosatsu/Prog::Prog[a, ()]) -> Bosatsu/Prog::Prog[a, Option[b]]
 ```
 
 <a id="value-cede"></a>
