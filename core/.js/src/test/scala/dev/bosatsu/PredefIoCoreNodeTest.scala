@@ -555,6 +555,13 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
+  test("sleep also works when the browser cannot block with Atomics.wait") {
+    val result = PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      ProgFibers.run(PredefImpl.prog_core_sleep(VInt(1000000)))
+    }
+    assertEquals(result, Right(UnitValue))
+  }
+
   test("browser runtime returns IOError.Unsupported instead of missing externals") {
     val result =
       PredefIoCorePlatform.withNodeRuntimeForTest(false) {

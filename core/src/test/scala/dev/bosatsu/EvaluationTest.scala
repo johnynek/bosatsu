@@ -4245,7 +4245,7 @@ tests = ProgTest(_ -> (
         )
       ),
       "Bosatsu/Prog/ConcurrentTest",
-      56
+      69
     )
   }
 

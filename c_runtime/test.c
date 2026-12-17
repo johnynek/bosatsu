@@ -4963,6 +4963,31 @@ static BValue prog_runner_nap(BValue owned) {
   return prog_runner_sleep_ms(20);
 }
 
+static int prog_runner_interrupt_sleep(BSTS_Prog_Suspended *suspended) {
+  assert(!bsts_Bosatsu_Prog_cancel_root_wait(bsts_Bosatsu_Prog_suspended_loop(suspended)),
+      "an infallible sleep must not be interrupted with a typed error");
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+  return 0;
+}
+
+static BValue prog_runner_interrupt_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, prog_runner_interrupt_sleep);
+}
+
+static void test_root_sleep(void) {
+  // FIFO: the root parks in nap before the child gets its first turn.
+  BValue interrupt = alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(prog_runner_interrupt_effect));
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(interrupt),
+          alloc_boxed_pure_fn1(prog_runner_nap),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  (void)assert_prog_success(result, "a root sleep should complete successfully");
+  assert(uv_hrtime() - start >= UINT64_C(20000000), "a sleep must not complete early");
+}
+
 static BValue prog_runner_fault_then_stop(BValue owned) {
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       prog_runner_fault(), prog_runner_const(prog_runner_stop(owned)));
@@ -6143,6 +6168,7 @@ void test_prog_runner_loop() {
       "IO worker startup should report the native descriptor error");
   test_symlink_worker_dispatch();
   test_compute_worker_startup();
+  test_root_sleep();
   test_runner_fault_unwinds();
   test_withdrawn_wait_keeps_failure();
   test_child_fault_stops_root();

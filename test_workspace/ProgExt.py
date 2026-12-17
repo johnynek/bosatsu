@@ -2089,32 +2089,10 @@ def wait_timeout_process(proc_value, duration):
 
     return effect(fn)
 
-# The host's blocking sleep. The scheduler calls it only when no fiber is
-# ready, for the time left until the earliest deadline. It returns an
-# IOError or None.
-def _blocking_sleep(seconds):
-    try:
-        time.sleep(seconds)
-        return None
-    except (OverflowError, ValueError):
-        return _invalid_argument("sleep duration exceeds host range")
-    except OSError as exc:
-        return _ioerror_from_errno(exc.errno, "sleep")
-
 def sleep_for(duration):
     def fn():
-        try:
-            nanos = _to_duration_nanos(duration)
-        except ValueError as exc:
-            return raise_error(_invalid_argument(str(exc)))
-        if nanos < 0:
-            return raise_error(_invalid_argument("sleep duration must be >= 0"))
-        try:
-            seconds = nanos / 1_000_000_000.0
-        except OverflowError:
-            return raise_error(_invalid_argument("sleep duration exceeds host range"))
-        # Park this fiber so the others keep running while it sleeps.
-        return (6, _REQ_SLEEP, seconds, _blocking_sleep)
+        nanos = _to_duration_nanos(duration)
+        return _pure_unit if nanos <= 0 else (6, _REQ_SLEEP, nanos)
 
     return effect(fn)
 
@@ -2648,7 +2626,7 @@ class _Run:
       wait = _Wait(f, ())
       self._park(f, wait)
       heapq.heappush(
-        self.timers, (time.monotonic() + req[2], self._sequence(), wait, req[3]))
+        self.timers, (time.monotonic_ns() + req[2], self._sequence(), wait))
     elif op == _REQ_START:
       if not f.reservations:
         raise Exception("Prog protocol violation: start outside an acquisition")
@@ -2786,10 +2764,10 @@ class _Run:
     f.stack = stack
     self._make_ready(f)
 
-  def _fire(self, wait, error):
+  def _fire(self, wait):
     f = wait.fiber
     self._retire(wait)
-    f.prog = _pure_unit if error is None else (1, error)
+    f.prog = _pure_unit
     self._make_ready(f)
 
   # Release what the program left behind. No fiber runs again: either
@@ -2856,17 +2834,19 @@ class _Run:
     self._make_ready(root)
     while root.outcome is None:
       # Deliver every timer that is due, so a busy fiber cannot starve one.
-      while timers and (not timers[0][2].live or timers[0][0] <= time.monotonic()):
+      while timers and (not timers[0][2].live or timers[0][0] <= time.monotonic_ns()):
         wait = heapq.heappop(timers)[2]
         if wait.live:
-          self._fire(wait, None)
+          self._fire(wait)
       if ready:
         self._turn(ready.popleft())
       elif timers:
-        # Nothing is runnable until the earliest timer, which is live.
-        deadline, _, wait, block = heapq.heappop(timers)
-        remaining = deadline - time.monotonic()
-        self._fire(wait, block(remaining) if remaining > 0 else None)
+        # Keep the deadline in integer nanoseconds. Convert at most a day
+        # to host seconds and recheck the clock after each wait. A host
+        # failure escapes the run, since sleep has no typed error.
+        remaining = timers[0][0] - time.monotonic_ns()
+        if remaining > 0:
+          time.sleep(min(remaining, 86_400_000_000_000) / 1_000_000_000)
       else:
         # Joins are acyclic and every other wait is a timer.
         raise Exception("Prog protocol violation: no fiber can make progress")

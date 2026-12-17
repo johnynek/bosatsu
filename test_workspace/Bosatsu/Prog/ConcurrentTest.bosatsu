@@ -6,9 +6,12 @@ from Bosatsu/Prog import (
 )
 from Bosatsu/Prog/Concurrent import (
   Outcome, Canceled, Errored, Succeeded, compute, cede, both_outcomes, both,
-  race, Fiber, join, cancel, with_fiber, bracket, uncancelable,
+  race, cancel_when, Fiber, join, cancel, with_fiber, bracket, uncancelable,
 )
-from Bosatsu/IO/Time import sleep, duration_from_nanos, duration_to_nanos, now_mono
+from Bosatsu/IO/Time import (
+  sleep, duration_from_nanos, duration_from_millis, duration_from_seconds,
+  duration_to_nanos, now_mono, timeout, timeout_or,
+)
 
 # These scenarios never use elapsed time to establish an order. The one
 # clock reading, in sleep_loses, only shows that a sleep was withdrawn. A gate is
@@ -886,7 +889,7 @@ many_scopes = run_case("many sequential scopes leave nothing behind",
 sleep_loses = run_case("race cancels a sleeping loser",
   log -> (
     slow = (
-      _ <- sleep(duration_from_nanos(20000000000)).map_err(_ -> 8).await()
+      _ <- sleep(duration_from_seconds(20)).await()
       _ <- note(log, "woke").await()
       pure("slow")
     )
@@ -904,7 +907,7 @@ sleep_wins = run_case("a short sleep completes while another fiber runs",
   log -> (
     done <- new_var(False).await()
     napper = (
-      _ <- sleep(duration_from_nanos(1000000)).map_err(_ -> 8).await()
+      _ <- sleep(duration_from_millis(1)).await()
       _ <- note(log, "woke").await()
       _ <- open(done).await()
       pure("nap")
@@ -916,10 +919,126 @@ sleep_wins = run_case("a short sleep completes while another fiber runs",
 # With nothing else to run, the scheduler itself waits for the timer.
 sleep_alone = run_case("a lone sleep completes",
   log -> (
-    _ <- sleep(duration_from_nanos(1000000)).map_err(_ -> 8).await()
+    _ <- sleep(duration_from_millis(1)).await()
     note(log, "woke").map(_ -> "nap")
   ),
   "ok:nap", "woke")
+
+# FIFO: neither sleep may give the other fiber a turn.
+sleep_immediate = run_case("nonpositive sleeps do not park",
+  log -> (
+    left = (
+      _ <- sleep(duration_from_millis(-1)).await()
+      _ <- sleep(duration_from_seconds(0)).await()
+      note(log, "left")
+    )
+    both(left, note(log, "right"), combine).map(_ -> "done")
+  ),
+  "ok:done", "left,right")
+
+duration_units = run_case("duration constructors preserve units and sign",
+  _ -> (
+    ms = duration_to_nanos(duration_from_millis(-3))
+    s = duration_to_nanos(duration_from_seconds(7))
+    pure("${int_to_String(ms)}|${int_to_String(s)}")
+  ),
+  "ok:-3000000|7000000000", "")
+
+def timed(result: Option[String]) -> String:
+  match result:
+    case None: "expired"
+    case Some(value): value
+
+# Exceeds both a host timer's range and the largest finite float.
+huge = duration_from_nanos(shift_left_Int(1, 4096))
+
+timeout_wins = run_case("a short timer cancels a parked sleep of arbitrary length",
+  _ -> timeout(sleep(huge).map(_ -> "early"), duration_from_millis(1)).map(timed),
+  "ok:expired", "")
+
+timeout_value = run_case("a finished program keeps its result and stops the timer",
+  _ -> timeout(cede.map(_ -> "value"), huge).map(timed),
+  "ok:value", "")
+
+timeout_error = run_case("a program failure is raised without running the fallback",
+  log -> timeout_or(fails(4), huge, note(log, "fallback").map(_ -> "default")),
+  "err:4", "")
+
+timeout_release_error = run_case("a failed release takes precedence over the timer",
+  log -> (
+    started <- new_var(False).await()
+    timeout_or(held(log, "p", started, raise_error(7)), duration_from_seconds(0),
+      note(log, "fallback").map(_ -> "default"))
+  ),
+  "err:7", "p+,p-")
+
+# FIFO: the trigger publishes first. The program gets one more turn
+# before the parent can ask it to stop, and publishes a value too.
+cancel_when_finished = run_case("a program that finishes while stopping keeps its value",
+  _ -> (
+    gate <- new_var(False).await()
+    cancel_when(pass(gate).map(_ -> "value"), set(gate, True)).map(timed)
+  ),
+  "ok:value", "")
+
+cancel_when_releases = run_case("a winning program waits for trigger cleanup",
+  log -> (
+    started <- new_var(False).await()
+    trigger: forall f. Prog[f, Unit] = bracket(
+      open(started), _ -> sleep(huge), _ -> cede.await(_ -> note(log, "released")),
+      (first, _) -> first)
+    result <- cancel_when(pass(started).map(_ -> "value"), trigger).await()
+    note(log, "after").map(_ -> timed(result))
+  ),
+  "ok:value", "released,after")
+
+timeout_or_value = run_case("a winning program skips the fallback",
+  log -> timeout_or(pure("value"), huge, note(log, "fallback").map(_ -> "default")),
+  "ok:value", "")
+
+timeout_or_fallback = run_case("the fallback runs once after release and has no limit",
+  log -> (
+    started <- new_var(False).await()
+    fallback = (
+      _ <- note(log, "fallback").await()
+      sleep(duration_from_millis(1)).map(_ -> "default")
+    )
+    release = cede.await(_ -> note(log, "released"))
+    timeout_or(held(log, "p", started, release), duration_from_millis(-1), fallback)
+  ),
+  "ok:default", "p+,p-,released,fallback")
+
+timeout_canceled = run_case("canceling the caller stops the program and skips the fallback",
+  log -> (
+    started <- new_var(False).await()
+    child = timeout_or(held(log, "p", started, cede), huge,
+      note(log, "fallback").map(_ -> "default"))
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "p+,p-")
+
+timeout_canceled_error = run_case("a release failure survives cancellation of the caller",
+  log -> (
+    started <- new_var(False).await()
+    child = timeout(held(log, "p", started, raise_error(6)), huge).map(timed)
+    race(child, pass(started).map(_ -> "stop"), combine)
+  ),
+  "err:6", "p+,p-")
+
+timeout_or_canceled = run_case("canceling the caller also cancels a running fallback",
+  log -> (
+    started <- new_var(False).await()
+    child = timeout_or(sleep(huge).map(_ -> "early"), duration_from_nanos(0),
+      held(log, "fallback", started, pure(())))
+    with_fiber(child, fiber -> (
+      _ <- pass(started).await()
+      observe_fiber(cancel(fiber))
+    ), combine)
+  ),
+  "ok:canceled", "fallback+,fallback-")
 
 all_cases = [
   both_ok, both_left_fails, both_right_fails, both_errors_left_first,
@@ -939,7 +1058,11 @@ all_cases = [
   bracket_acquire_fails, nested_scopes, compute_value, compute_many,
   compute_canceled, cede_order, budget_preempts, budget_same_point,
   left_nested_binds,
-  many_scopes, sleep_loses, sleep_wins, sleep_alone,
+  many_scopes, sleep_loses, sleep_wins, sleep_alone, sleep_immediate,
+  duration_units, timeout_wins, timeout_value, timeout_error,
+  timeout_release_error, cancel_when_finished, cancel_when_releases, timeout_or_value,
+  timeout_or_fallback, timeout_canceled, timeout_canceled_error,
+  timeout_or_canceled,
 ]
 
 def run_all[e](cases: List[forall f. Prog[f, Test]]) -> Prog[e, List[Test]]:

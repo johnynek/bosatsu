@@ -1,16 +1,21 @@
 package Bosatsu/IO/Time
 
-from Bosatsu/Prog import Prog
+from Bosatsu/Prog import Prog, await, pure
+from Bosatsu/Prog/Concurrent import cancel_when
 from Bosatsu/IO/Error import IOError
 
 export (
   Instant,
   Duration,
   duration_from_nanos,
+  duration_from_millis,
+  duration_from_seconds,
   duration_to_nanos,
   now_wall,
   now_mono,
   sleep,
+  timeout,
+  timeout_or,
 )
 exposes Bosatsu/IO/Error, Bosatsu/Prog
 
@@ -20,7 +25,9 @@ struct Duration(to_nanos: Int)
 
 external now_wall: Prog[IOError, Instant]
 external now_mono: Prog[IOError, Duration]
-external def sleep(d: Duration) -> Prog[IOError, Unit]
+
+# Park this fiber for at least d. A zero or negative d returns at once.
+external def sleep(d: Duration) -> forall e. Prog[e, Unit]
 
 def duration_to_nanos(d: Duration) -> Int:
   Duration { to_nanos } = d
@@ -28,3 +35,34 @@ def duration_to_nanos(d: Duration) -> Int:
 
 def duration_from_nanos(nanos: Int) -> Duration:
   Duration(nanos)
+
+def duration_from_millis(millis: Int) -> Duration:
+  Duration(mul(millis, 1000000))
+
+def duration_from_seconds(seconds: Int) -> Duration:
+  Duration(mul(seconds, 1000000000))
+
+# Start a timer when this program runs. After limit, request cancellation
+# of prog. A zero or negative limit requests cancellation immediately.
+# Return None if prog was canceled, or Some(value) if it finished, even
+# while stopping. Errors, including release failures, are raised.
+#
+# The limit bounds the cancellation request. The caller still waits for
+# a safe point and all releases. Pure code is never interrupted, and
+# uncancelable regions, bracket acquisition and release can delay return.
+# C can withdraw parked IO. On JVM, Node and Python a blocking host call
+# holds up the timer too. Use sleep, joins, cede or compute to give other
+# fibers a turn.
+def timeout[e, a](prog: Prog[e, a], limit: Duration) -> Prog[e, Option[a]]:
+  cancel_when(prog, sleep(limit))
+
+# As timeout, but run on_timeout if the limit cancels prog. Its effects
+# start only after prog has released. The fallback has no time limit of
+# its own and can be canceled by the caller.
+def timeout_or[e, a](
+  prog: Prog[e, a], limit: Duration, on_timeout: Prog[e, a]
+) -> Prog[e, a]:
+  result <- timeout(prog, limit).await()
+  match result:
+    case Some(value): pure(value)
+    case None: on_timeout

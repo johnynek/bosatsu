@@ -41,7 +41,13 @@ void bsts_Bosatsu_Prog_on_teardown(BSTS_Prog_Suspended *suspended, BSTS_Prog_Tea
 // publishes once: suspended_interrupted if it stopped because it was
 // asked to, or the operation's own result if that arrived first.
 void bsts_Bosatsu_Prog_suspended_on_cancel(BSTS_Prog_Suspended *suspended, BSTS_Prog_Cancel_Wait cancel);
+// An infallible operation has no error to report a root interruption.
+// Only actual fiber cancellation can withdraw it.
+void bsts_Bosatsu_Prog_suspended_on_cancel_only(BSTS_Prog_Suspended *suspended, BSTS_Prog_Cancel_Wait cancel);
 _Bool bsts_Bosatsu_Prog_cancel_root_wait(uv_loop_t *loop);
+// A pending operation failed outside its typed error channel. Unwind
+// this fiber and fail the run after all scopes have settled.
+void bsts_Bosatsu_Prog_suspended_fault(BSTS_Prog_Suspended *suspended, int status);
 void bsts_Bosatsu_Prog_suspended_success(BSTS_Prog_Suspended *suspended, BValue value);
 void bsts_Bosatsu_Prog_suspended_error(BSTS_Prog_Suspended *suspended, BValue error);
 // Confirm a withdrawal. A fiber being canceled resumes as canceled. A

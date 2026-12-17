@@ -4,6 +4,14 @@ import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoFile}
 import java.util.Arrays
 
 private[bosatsu] object PredefIoCorePlatform {
+  def blockingSleep(nanos: Long): Unit =
+    try Thread.sleep(nanos / 1000000L, (nanos % 1000000L).toInt)
+    catch {
+      case interrupted: InterruptedException =>
+        Thread.currentThread().interrupt()
+        throw interrupted
+    }
+
   private def remove(path: Value, directory: Value): Value =
     if (System.getProperty("os.name") != "Mac OS X")
       PredefImpl.prog_core_remove(path, directory)

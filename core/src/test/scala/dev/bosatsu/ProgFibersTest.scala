@@ -351,6 +351,21 @@ class ProgFibersTest extends munit.FunSuite {
     assertEquals(releases.seen, Nil)
   }
 
+  test("a long sleep retries short host waits and a host fault escapes the run") {
+    var calls = 0
+    val sleep = ProgFibers.sleep(
+      BigInteger.ONE.shiftLeft(128),
+      nanos => {
+        assert(nanos > 0L && nanos < Long.MaxValue)
+        calls += 1
+        if (calls == 2) throw new IllegalStateException("timer fault")
+      }
+    )
+    val err = intercept[IllegalStateException](ProgFibers.run(sleep))
+    assertEquals(err.getMessage, "timer fault")
+    assertEquals(calls, 2)
+  }
+
   test("a fiber that is canceled leaves what it acquired to the run") {
     val releases = new Releases(Set.empty)
     // The child acquires and then parks. Its scope cancels it there, so no
@@ -360,7 +375,7 @@ class ProgFibersTest extends munit.FunSuite {
         val _ = releases.handle("h")
         unit
       },
-      fn1(_ => ProgFibers.sleep(BigInteger.valueOf(Long.MaxValue), _ => Right(())))
+      fn1(_ => ProgFibers.sleep(BigInteger.valueOf(Long.MaxValue), _ => fail("blocked")))
     )
     // enum WaitMode: Observe, CancelAndWait
     val cancelAndWait: Value = SumValue(1, UnitValue)
