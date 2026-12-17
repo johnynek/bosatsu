@@ -132,6 +132,7 @@ struct BSTS_Prog_Suspended {
   // Fiber cancellation withdrew this wait. The fiber's next turn starts
   // unwinding, and the backend's confirmation is not an error to it.
   _Bool withdrawn;
+  _Bool cancel_only;
 };
 
 #if !defined(_WIN32)
@@ -516,6 +517,13 @@ static void bsts_prog_teardown(BSTS_Prog_Runtime *runtime, BSTS_Prog_Teardown_Ph
 void bsts_Bosatsu_Prog_suspended_on_cancel(BSTS_Prog_Suspended *suspended, BSTS_Prog_Cancel_Wait cancel)
 {
   suspended->cancel = cancel;
+  suspended->cancel_only = 0;
+}
+
+void bsts_Bosatsu_Prog_suspended_on_cancel_only(BSTS_Prog_Suspended *suspended, BSTS_Prog_Cancel_Wait cancel)
+{
+  suspended->cancel = cancel;
+  suspended->cancel_only = 1;
 }
 
 _Bool bsts_Bosatsu_Prog_cancel_root_wait(uv_loop_t *loop)
@@ -524,7 +532,7 @@ _Bool bsts_Bosatsu_Prog_cancel_root_wait(uv_loop_t *loop)
   if (runtime == NULL)
     return 0;
   BSTS_Prog_Suspended *suspended = runtime->root.waiting;
-  if (suspended == NULL || suspended->cancel == NULL)
+  if (suspended == NULL || suspended->cancel == NULL || suspended->cancel_only)
   {
     return 0;
   }
@@ -1546,6 +1554,17 @@ static void bsts_prog_runner_fault(BSTS_Prog_Runtime *runtime, int status)
   bsts_prog_request_cancel(runtime, &runtime->root);
 }
 
+void bsts_Bosatsu_Prog_suspended_fault(BSTS_Prog_Suspended *suspended, int status)
+{
+  if (suspended->fiber->waiting == suspended)
+  {
+    BSTS_Prog_Runtime *runtime = suspended->runtime;
+    bsts_prog_abort_fiber(suspended->fiber);
+    bsts_prog_make_ready(runtime, suspended->fiber);
+    bsts_prog_runner_fault(runtime, status);
+  }
+}
+
 // Adding waiter -> target closes a cycle exactly when target already
 // reaches waiter, including a path of length zero (ProgJoins CheckWait).
 // The worklist is threaded through the fibers, so the search needs no
@@ -2142,14 +2161,8 @@ static void bsts_prog_compute_complete(BSTS_Prog_Suspended *suspended, BValue re
     // thunk here instead could stall every timer, IO completion and
     // cancellation, so the run fails.
     int status = (int)bsts_integer_to_int32(get_enum_index(result, 0));
-    BSTS_Prog_Runtime *runtime = suspended->runtime;
-    if (suspended->fiber->waiting == suspended)
-    {
-      fprintf(stderr, "bosatsu Prog execution fault: compute worker failed: %s\n", uv_strerror(status));
-      bsts_prog_abort_fiber(suspended->fiber);
-      bsts_prog_make_ready(runtime, suspended->fiber);
-      bsts_prog_runner_fault(runtime, status);
-    }
+    fprintf(stderr, "bosatsu Prog execution fault: compute worker failed: %s\n", uv_strerror(status));
+    bsts_Bosatsu_Prog_suspended_fault(suspended, status);
     return;
   }
   bsts_Bosatsu_Prog_suspended_result(suspended, result);
@@ -2159,14 +2172,6 @@ static void bsts_prog_compute_cancel(BSTS_Prog_Suspended *suspended)
 {
   // Withdraw a job that no worker has started. A running thunk cannot be
   // interrupted: its fiber resumes as canceled when the thunk returns.
-  // compute has no error to report an interrupted wait with, so only a
-  // cancellation withdraws it: the unit published here is dropped when
-  // the fiber starts unwinding, and would otherwise be taken as the
-  // thunk's value.
-  if (!suspended->withdrawn)
-  {
-    return;
-  }
   if (bsts_prog_pool_unqueue(&suspended->runtime->compute, suspended->job))
   {
     suspended->job = NULL;
@@ -2184,7 +2189,7 @@ static int bsts_prog_compute_start(BSTS_Prog_Suspended *suspended)
       bsts_prog_compute_complete);
   if (status == 0)
   {
-    bsts_Bosatsu_Prog_suspended_on_cancel(suspended, bsts_prog_compute_cancel);
+    bsts_Bosatsu_Prog_suspended_on_cancel_only(suspended, bsts_prog_compute_cancel);
   }
   else
   {

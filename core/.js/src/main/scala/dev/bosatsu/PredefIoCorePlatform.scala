@@ -3,6 +3,7 @@ package dev.bosatsu
 import cats.data.NonEmptyList
 import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile}
 import java.math.BigInteger
+import scala.annotation.unused
 import scala.scalajs.js
 import scala.scalajs.js.JavaScriptException
 import scala.scalajs.js.annotation.{JSGlobal, JSName}
@@ -36,8 +37,6 @@ private[bosatsu] object PredefIoCorePlatform {
   private val IOErrorTagUnsupported = 19
   private val IOErrorTagOther = 20
 
-  private val MaxIntBI = BigInteger.valueOf(Int.MaxValue.toLong)
-  private val OneMillionBI = BigInteger.valueOf(1000000L)
   private val PosixModeMask = 4095
 
   private var nodeRuntimeOverride: Option[Boolean] = None
@@ -475,18 +474,6 @@ private[bosatsu] object PredefIoCorePlatform {
       case VOption(None)          => Right(None)
       case VOption(Some(VInt(i))) => Right(Some(i))
       case _                      => Left(ioerror_invalid_argument(context))
-    }
-
-  private def asDurationNanos(v: Value): Either[Value, BigInteger] =
-    v match {
-      case VInt(i)                                 => Right(i)
-      case p: ProductValue if p.values.length == 1 =>
-        p.get(0) match {
-          case VInt(i) => Right(i)
-          case _ => Left(ioerror_invalid_argument("invalid Duration value"))
-        }
-      case _ =>
-        Left(ioerror_invalid_argument("invalid Duration value"))
     }
 
   private def isNodeWindows: Boolean =
@@ -1309,21 +1296,28 @@ private[bosatsu] object PredefIoCorePlatform {
       BigInteger.valueOf(js.Math.floor(js.Date.now() * 1000000d).toLong)
     }
 
-  private def sleepNanos(nanos: BigInteger): Either[Value, Unit] =
-    if (nanos.signum < 0)
-      Left(ioerror_invalid_argument("sleep duration must be non-negative"))
-    else {
-      // The evaluator is synchronous, so sleep is implemented as a bounded spin wait.
-      val millis = nanos.divide(OneMillionBI)
-      val extraNanos = nanos.remainder(OneMillionBI).doubleValue()
-      val totalMillis =
-        if (millis.compareTo(MaxIntBI) > 0) Int.MaxValue.toDouble
-        else millis.longValue().toDouble + (extraNanos / 1000000d)
-      val end = js.Date.now() + totalMillis
-      while (js.Date.now() < end) {
+  @js.native @JSGlobal("SharedArrayBuffer")
+  private class WaitBuffer(@unused bytes: Int) extends js.Object
+  @js.native @JSGlobal("Int32Array")
+  private class WaitCell(@unused buffer: WaitBuffer) extends js.Object
+  @js.native @JSGlobal("Atomics.wait")
+  private def waitForTimer(
+      cell: WaitCell, index: Int, expected: Int, millis: Double
+  ): String = js.native
+
+  // Nobody writes to this word. Node can block until the timeout without
+  // spinning. A browser main thread cannot use Atomics.wait, so keep the
+  // synchronous evaluator's spin wait there.
+  private lazy val waitCell = new WaitCell(new WaitBuffer(4))
+
+  def blockingSleep(nanos: Long): Unit =
+    if (isNodeRuntime) {
+      val _ = waitForTimer(waitCell, 0, 0, nanos.toDouble / 1000000d)
+    } else {
+      val start = System.nanoTime()
+      while (System.nanoTime() - start < nanos) {
         ()
       }
-      Right(())
     }
 
   val core_path_sep: Value =
@@ -1806,24 +1800,6 @@ private[bosatsu] object PredefIoCorePlatform {
       _ => PredefImpl.prog_pure(durationValueFromNanos(nowMonoNanos()))
     )
 
-  def prog_core_sleep(duration: Value): Value =
-    prog_effect(
-      duration,
-      d =>
-        asDurationNanos(d) match {
-          case Left(err) =>
-            PredefImpl.prog_raise_error(err)
-          case Right(nanos) if nanos.signum < 0 =>
-            // report the invalid duration through the existing check
-            sleepNanos(nanos) match {
-              case Right(_)  => PredefImpl.prog_pure(UnitValue)
-              case Left(err) => PredefImpl.prog_raise_error(err)
-            }
-          // Park this fiber so the others keep running while it sleeps.
-          case Right(nanos) => ProgFibers.sleep(nanos, sleepNanos)
-        }
-    )
-
   // A host path as a Bosatsu Path, which separates with "/" on Windows too.
   private def hostPathValue(path: String): Value =
     PredefImpl.pathValue(
@@ -2129,7 +2105,7 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(
         IoTime.external("sleep"),
-        FfiCall.Fn1(prog_core_sleep(_))
+        FfiCall.Fn1(PredefImpl.prog_core_sleep(_))
       )
       .add(
         IoSystem.external("working_dir"),

@@ -4065,6 +4065,14 @@ void test_io_core_libuv_effects() {
   (void)uv_os_unsetenv("BOSATSU_C_RUNTIME_TEST_ENV_EMPTY");
   (void)uv_os_unsetenv("BOSATSU_C_RUNTIME_TEST_ENV_LONG");
 
+  const ENUM_TAG pure_tag = get_variant(___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()));
+  assert(
+      get_variant(___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(0))) == pure_tag,
+      "IO/Time zero sleep should be pure at construction");
+  assert(
+      get_variant(___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(bsts_integer_from_int(-1))) == pure_tag,
+      "IO/Time negative sleep should be pure at construction");
+
   int sleep_calls_before_zero = io_core_sleep_continuations;
   assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_sleep_zero_test_fn)),
@@ -5005,6 +5013,31 @@ static BValue prog_runner_fault_after_nap(BValue owned) {
 static BValue prog_runner_nap(BValue owned) {
   (void)owned;
   return prog_runner_sleep_ms(20);
+}
+
+static int prog_runner_interrupt_sleep(BSTS_Prog_Suspended *suspended) {
+  assert(!bsts_Bosatsu_Prog_cancel_root_wait(bsts_Bosatsu_Prog_suspended_loop(suspended)),
+      "an infallible sleep must not be interrupted with a typed error");
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+  return 0;
+}
+
+static BValue prog_runner_interrupt_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, prog_runner_interrupt_sleep);
+}
+
+static void test_root_sleep(void) {
+  // FIFO: the root parks in nap before the child gets its first turn.
+  BValue interrupt = alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(prog_runner_interrupt_effect));
+  uint64_t start = uv_hrtime();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(interrupt),
+          alloc_boxed_pure_fn1(prog_runner_nap),
+          alloc_boxed_pure_fn1(prog_runner_stop),
+          alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  (void)assert_prog_success(result, "a root sleep should complete successfully");
+  assert(uv_hrtime() - start >= UINT64_C(20000000), "a sleep must not complete early");
 }
 
 static BValue prog_runner_fault_then_stop(BValue owned) {
@@ -6186,6 +6219,7 @@ void test_prog_runner_loop() {
   test_random_worker();
   test_symlink_worker_dispatch();
   test_compute_worker_startup();
+  test_root_sleep();
   test_runner_fault_unwinds();
   test_withdrawn_wait_keeps_failure();
   test_child_fault_stops_root();

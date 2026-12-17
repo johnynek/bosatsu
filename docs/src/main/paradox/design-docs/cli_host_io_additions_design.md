@@ -1,7 +1,8 @@
 # Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals
 
-Status: partly implemented. Section 2, system information, is implemented
-on all four backends. The other sections are proposals.  
+Sections 1 and 2, timeouts and system information, are implemented on
+all four backends. The remaining sections are proposals.
+
 Date: 2026-12-15, updated 2026-12-16
 
 ## Problem
@@ -129,10 +130,11 @@ In `Bosatsu/IO/Time`:
 def duration_from_millis(millis: Int) -> Duration
 def duration_from_seconds(seconds: Int) -> Duration
 
-# Give prog at most `limit`. None means the limit passed first.
+# After limit, request cancellation. Return None if prog was canceled.
+# A completed value or an error survives cancellation.
 def timeout[e, a](prog: Prog[e, a], limit: Duration) -> Prog[e, Option[a]]
 
-# As timeout, but if the limit passes first, run on_timeout in place of
+# As timeout, but if the timer cancels prog, run on_timeout in place of
 # prog. on_timeout starts only after prog has stopped and released, and
 # the limit does not bound it.
 def timeout_or[e, a](
@@ -167,26 +169,27 @@ cover only failure, so a default or a retry would send the caller back to
 `timeout` and a `match`. The thunk defers building the error, but its
 closure costs about what a small error value does.
 
-### Implementation sketch
+### Implementation
 
-This shows that the work is a utility over `run_pair`. It has not been
-compiled.
+`cancel_when` uses `run_pair` to stop both fibers and inspect the final
+outcome of `prog`. When the trigger wins, only a canceled program gives
+`None`. A program that finishes while stopping keeps its value or error.
 
 ```bosatsu
 def cancel_when[e, a](
   prog: Prog[e, a], trigger: forall f. Prog[f, Unit]
 ) -> Prog[e, Option[a]]:
-  def settled(left, if_canceled):
+  def decide(first, left, _):
     match left:
       case Succeeded(value): Succeeded(Some(value))
       case Errored(err): Errored(err)
-      case Canceled: if_canceled
+      case Canceled:
+        match first:
+          case RightFirst(_): Succeeded(None)
+          case LeftFirst(_): Canceled
 
-  run_pair(prog, trigger, _ -> True,
-    (first, left, _) -> match first:
-      case RightFirst(_): settled(left, Succeeded(None))
-      case LeftFirst(_): settled(left, Canceled),
-    (body, left, _) -> match left:
+  run_pair(prog, trigger, _ -> True, decide, (body, left, _) ->
+    match left:
       case Errored(err): Errored(err)
       case _: body
   )
@@ -213,11 +216,9 @@ two error types apart.
 
 ### `sleep` becomes infallible
 
-`cancel_when` needs a trigger that cannot fail. Today
-`sleep(d) -> Prog[IOError, Unit]` fails in practice only for a negative
-duration or one outside the host's range. Timers are infallible in all
-three reference ecosystems (`threadDelay`, `tokio::time::sleep`,
-`IO.sleep`). This design changes the existing external to match:
+`cancel_when` needs a trigger that cannot fail. The existing `sleep`
+external now matches the infallible timers in the three reference
+ecosystems (`threadDelay`, `tokio::time::sleep`, `IO.sleep`).
 
 ```bosatsu
 # Park this fiber for at least d. A zero or negative d returns at once.
@@ -228,11 +229,10 @@ What changes:
 
 - **Types.** `Prog` is covariant in its error, so every current use at
   `Prog[IOError, Unit]` still type checks.
-- **Negative durations.** They return at once. Today they raise
-  `InvalidArgument`, and the tests that assert so change with this.
-- **Long durations.** A runtime whose host timer cannot hold the duration
-  sleeps again until it has all passed. Today Python raises
-  `InvalidArgument` for these.
+- **Zero and negative durations.** All four backends return `pure(())`
+  when constructing the program. Only positive durations need a timer.
+- **Long durations.** Each runtime checks elapsed monotonic time after
+  each bounded wait and sleeps again until the full duration has passed.
 - **Host failures.** A host timer that fails to start is a runner fault,
   as an allocation failure is. It is no longer an `IOError`.
 
@@ -263,9 +263,9 @@ main way to misuse this API.
 
 ### Edge cases
 
-- A zero or negative limit requests cancellation at once. `prog` stops at
-  its first safe point, so the result is `None` unless it had already
-  finished.
+- A zero or negative limit makes the timer ready immediately. The program
+  still gets a turn. Running `timeout(pure(7), duration_from_nanos(0))`
+  yields `Some(7)`. An immediate error also reaches the caller.
 - `uncancelable` and `bracket` acquire and release sections inside `prog`
   delay the return, as they delay any cancellation.
 - The timer starts when the `timeout` program runs, not when it is built.

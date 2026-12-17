@@ -79,6 +79,20 @@ class PredefIoCoreTest extends munit.FunSuite {
   private def bytesValue(text: String): Value =
     PredefImpl.pathValue(Bytes.fromUTF8String(text))
 
+  test("an interrupted sleep leaves the run with the interrupt pending") {
+    val sleep = PredefImpl.prog_core_sleep(VInt(1000000000))
+    Thread.currentThread().interrupt()
+    try {
+      val _ = ProgFibers.run(sleep)
+      fail("an interrupted sleep returned a program outcome")
+    } catch {
+      case _: InterruptedException => assert(Thread.currentThread().isInterrupted)
+    } finally {
+      // Do not let the interrupt reach the test runner.
+      val _ = Thread.interrupted()
+    }
+  }
+
   test("host text keeps scalar values and repairs unpaired surrogates") {
     val malformed = "a\ud800🙂\udc80b"
     assert(!PredefImpl.isUnicode(malformed))

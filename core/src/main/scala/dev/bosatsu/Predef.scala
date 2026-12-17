@@ -1581,7 +1581,6 @@ object PredefImpl {
   private val IOErrorTagOther = 20
 
   private val OneBillionBI = BigInteger.valueOf(1000000000L)
-  private val OneMillionBI = BigInteger.valueOf(1000000L)
   private val LongMaxBI = BigInteger.valueOf(Long.MaxValue)
   private val PosixModeMask = 4095
   private val UnixStatAttributeView =
@@ -3771,40 +3770,13 @@ object PredefImpl {
       _ => prog_pure(durationValueFromNanos(BigInteger.valueOf(System.nanoTime())))
     )
 
-  // The host's blocking sleep. The scheduler calls it only when no fiber
-  // is ready, for the time left until the earliest deadline.
-  private def blockingSleep(nanos: BigInteger): Either[Value, Unit] = {
-    val millisBI = nanos.divide(OneMillionBI)
-    val extraNanos = nanos.remainder(OneMillionBI).intValue
-    val millis =
-      if (millisBI.compareTo(LongMaxBI) > 0) Long.MaxValue
-      else millisBI.longValue
-    try {
-      Thread.sleep(millis, extraNanos)
-      Right(())
-    } catch {
-      case _: InterruptedException =>
-        Thread.currentThread().interrupt()
-        Left(ioerror_known(IOErrorTagInterrupted, "sleep interrupted"))
-      case NonFatal(t)             =>
-        Left(ioerror_from_throwable("sleep", t))
-    }
-  }
-
   def prog_core_sleep(duration: Value): Value =
-    prog_effect(
-      duration,
-      d =>
-        asDurationNanos(d) match {
-          case Left(err)                        => prog_raise_error(err)
-          case Right(nanos) if nanos.signum < 0 =>
-            prog_raise_error(
-              ioerror_invalid_argument("sleep duration must be non-negative")
-            )
-          // Park this fiber so the others keep running while it sleeps.
-          case Right(nanos) => ProgFibers.sleep(nanos, blockingSleep)
-        }
-    )
+    asDurationNanos(duration) match {
+      case Right(nanos) =>
+        ProgFibers.sleep(nanos, PredefIoCorePlatform.blockingSleep)
+      case Left(_) =>
+        sys.error("invalid Duration passed to sleep")
+    }
 
   private def run_prog(prog: Value): Either[Value, Value] =
     ProgFibers.run(prog)
