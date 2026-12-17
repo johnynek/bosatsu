@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+
+<head>
+<title>Bosatsu/IO/Terminal · Bosatsu Documentation</title>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="description" content='paradox docs'/>
+<link rel="canonical" href="https://github.com/johnynek/bosatsugenerated/core_alpha/Bosatsu/IO/Terminal.html"/>
+<link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="../../../../lib/jquery/jquery.min.js"></script>
+<script type="text/javascript" src="../../../../js/page.js"></script>
+<script type="text/javascript" src="../../../../js/warnOldVersion.js"></script>
+<script type="text/javascript" src="../../../../js/groups.js"></script>
+<script type="text/javascript" src="../../../../js/snippets.js"></script>
+<link rel="stylesheet" type="text/css" href="../../../../lib/foundation/dist/foundation.min.css"/>
+<link rel="stylesheet" type="text/css" href="../../../../css/page.css"/>
+
+<!--
+<link rel="shortcut icon" href="../../../../images/favicon.ico" />
+-->
+</head>
+
+<body>
+<div class="off-canvas-wrapper">
+<div class="off-canvas-wrapper-inner" data-off-canvas-wrapper>
+
+<div class="off-canvas position-left" id="off-canvas-menu" data-off-canvas>
+<nav class="off-canvas-nav">
+<div class="nav-home">
+<a href="../../../../index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-ffc8ff49*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="../../../../getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="../../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="../../../../language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="../../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="../../../../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="../../../../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="../../../../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="../../../../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="off-canvas-content" data-off-canvas-content>
+
+<header class="site-header expanded row">
+<div class="small-12 column">
+<a href="#" class="off-canvas-toggle hide-for-medium" data-toggle="off-canvas-menu"><svg class="svg-icon svg-icon-menu" version="1.1" id="Menu" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 20 20" enable-background="new 0 0 20 20" xml:space="preserve"> <path class="svg-icon-menu-path" fill="#53CDEC" d="M16.4,9H3.6C3.048,9,3,9.447,3,10c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,9.447,16.952,9,16.4,9z M16.4,13
+H3.6C3.048,13,3,13.447,3,14c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,13.447,16.952,13,16.4,13z M3.6,7H16.4
+C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.048,7,3.6,7z"/></svg>
+</a>
+<div class="title"><a href="../../../../index.html">Bosatsu Documentation</a></div>
+
+<!--
+<a href="https://www.example.com" class="logo show-for-medium">logo</a>
+-->
+</div>
+</header>
+
+<div class="expanded row">
+
+<div class="medium-3 large-2 show-for-medium column">
+<nav class="site-nav">
+<div class="nav-home">
+<a href="../../../../index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-ffc8ff49*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="../../../../getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="../../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="../../../../language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="../../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="../../../../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="../../../../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="../../../../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="../../../../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="small-12 medium-9 large-10 column">
+<section class="site-content">
+
+<span id="version-warning"></span>
+
+<div class="page-header row">
+<div class="medium-12 show-for-medium column">
+<div class="nav-breadcrumbs">
+<ul>
+  <li><a href="../../../../index.html">Bosatsu Documentation</a></li>
+  <li><a href="../../../../generated/core_alpha/index.html">Core Alpha API</a></li>
+  <li><code>Bosatsu/IO/Terminal</code></li>
+</ul>
+</div>
+</div>
+</div>
+
+<div class="page-content row">
+<div class="small-12 large-9 column" id="docs">
+<h1><a href="#bosatsu-io-terminal" name="bosatsu-io-terminal" class="anchor"><span class="anchor-link"></span></a><code>Bosatsu/IO/Terminal</code></h1>
+<p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/IO/Terminal.bosatsu"><code>test_workspace/Bosatsu/IO/Terminal.bosatsu</code></a></p>
+<p>public dependencies: <a href="Error.html"><code>Bosatsu/IO/Error</code></a>, <a href="Handle.html"><code>Bosatsu/IO/Handle</code></a>, <a href="../Prog.html"><code>Bosatsu/Prog</code></a></p>
+<h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
+<ul>
+  <li>Types: <a href="#type-colorchoice"><code>ColorChoice</code></a>, <a href="#type-terminalsize"><code>TerminalSize</code></a></li>
+  <li>Values: <a href="#value-display-width"><code>display_width</code></a>, <a href="#value-is-terminal"><code>is_terminal</code></a>, <a href="#value-terminal-size"><code>terminal_size</code></a>, <a href="#value-use-color"><code>use_color</code></a></li>
+</ul>
+<h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
+<a id="type-colorchoice"></a>
+<h3><a href="#colorchoice" name="colorchoice" class="anchor"><span class="anchor-link"></span></a><code>ColorChoice</code></h3>
+<p>What the user asked for, usually from a &ndash;color flag.</p>
+<pre class="prettyprint"><code class="language-bosatsu">type ColorChoice
+</code></pre>
+<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<ul>
+  <li><code>Always</code></li>
+  <li><code>Auto</code></li>
+  <li><code>Never</code></li>
+</ul>
+<a id="type-terminalsize"></a>
+<h3><a href="#terminalsize" name="terminalsize" class="anchor"><span class="anchor-link"></span></a><code>TerminalSize</code></h3>
+<p>Both fields are at least 1 in a value the runtime returns.</p>
+<pre class="prettyprint"><code class="language-bosatsu">type TerminalSize
+</code></pre>
+<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<ul>
+  <li><code>TerminalSize(columns: Int, rows: Int)</code></li>
+</ul>
+<h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
+<a id="value-display-width"></a>
+<h3><a href="#display-width" name="display-width" class="anchor"><span class="anchor-link"></span></a><code>display_width</code></h3>
+<p>The width to wrap or truncate to when writing to <code>out</code>: a positive integer in COLUMNS if set, else the terminal&rsquo;s width, else <code>default</code>. An exported COLUMNS is a deliberate override, so it comes first, as in Python&rsquo;s shutil.get_terminal_size. A failure to read either source counts as that source having no answer.</p>
+<p>references: <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def display_width(out: Bosatsu/IO/Handle::Handle, default: Int) -&gt; forall e: *. Bosatsu/Prog::Prog[e, Int]
+</code></pre>
+<a id="value-is-terminal"></a>
+<h3><a href="#is-terminal" name="is-terminal" class="anchor"><span class="anchor-link"></span></a><code>is_terminal</code></h3>
+<p>Whether this handle is connected to a terminal. Ask about the handle you are going to read or write: stdout can be a terminal when stderr is a file. BadFileDescriptor for a closed handle. Unsupported when the backend cannot answer for this handle, which on the JVM is most of them. To decide about color, call use_color, which never fails.</p>
+<p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def is_terminal(h: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bool]
+</code></pre>
+<a id="value-terminal-size"></a>
+<h3><a href="#terminal-size" name="terminal-size" class="anchor"><span class="anchor-link"></span></a><code>terminal_size</code></h3>
+<p>The size of the terminal behind this handle. None when the handle is not a terminal or the terminal reports no size, as some do inside CI. The answer is a snapshot. Ask again before each redraw; the query is cheap. BadFileDescriptor for a closed handle. Unsupported when the backend cannot ask about this handle. To choose a width to wrap to, call display_width, which never fails.</p>
+<p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-terminalsize"><code>TerminalSize</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def terminal_size(h: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[TerminalSize]]
+</code></pre>
+<a id="value-use-color"></a>
+<h3><a href="#use-color" name="use-color" class="anchor"><span class="anchor-link"></span></a><code>use_color</code></h3>
+<p>Whether to write color and other escape sequences to <code>out</code>. Always and Never are obeyed. Auto is True only if NO_COLOR is unset or empty, TERM is not &ldquo;dumb&rdquo;, and <code>out</code> is a terminal. Any failure to find out is False: when in doubt, write plain text.</p>
+<p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-colorchoice"><code>ColorChoice</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def use_color(out: Bosatsu/IO/Handle::Handle, choice: ColorChoice) -&gt; forall e: *. Bosatsu/Prog::Prog[e, Bool]
+</code></pre>
+<div class="nav-next">
+<p><strong>Next:</strong> <a href="../../../../generated/core_alpha/Bosatsu/IO/Time.html"><code>Bosatsu/IO/Time</code></a></p>
+</div>
+</div>
+<div class="large-3 show-for-large column" data-sticky-container>
+<nav class="sidebar sticky" data-sticky data-anchor="docs" data-sticky-on="large">
+<div class="page-nav">
+<div class="nav-title">On this page:</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Terminal.html#bosatsu-io-terminal" class="header"><code>Bosatsu/IO/Terminal</code></a></li>
+</ul>
+</div>
+</div>
+</nav>
+</div>
+</div>
+
+</section>
+</div>
+
+</div>
+
+<footer class="site-footer">
+
+<section class="site-footer-nav">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 medium-4 large-3 text-center column">
+<div class="nav-links">
+<ul>
+<!-- <li><a href="https://www.example.com/products/">Products</a> -->
+</ul>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+</section>
+
+<section class="site-footer-base">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 text-center large-9 column">
+
+<!--
+<div class="copyright">
+<span class="text">&copy; 2026</span>
+<a href="https://www.example.com" class="logo">logo</a>
+</div>
+-->
+</div>
+
+</div>
+</div>
+</div>
+</section>
+</footer>
+
+</div>
+</div>
+</div>
+</body>
+
+<script type="text/javascript" src="../../../../lib/foundation/dist/foundation.min.js"></script>
+<script type="text/javascript">jQuery(document).foundation();</script>
+<script type="text/javascript" src="../../../../js/magellan.js"></script>
+
+<style type="text/css">@import "../../../../lib/prettify/prettify.css";</style>
+<script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
+<script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
+<script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ffc8ff49-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+
+
+</html>

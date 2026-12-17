@@ -39,6 +39,7 @@ This section is generated from `test_workspace` using:
 * [Bosatsu/IO/Random](Bosatsu/IO/Random.md)
 * [Bosatsu/IO/Std](Bosatsu/IO/Std.md)
 * [Bosatsu/IO/System](Bosatsu/IO/System.md)
+* [Bosatsu/IO/Terminal](Bosatsu/IO/Terminal.md)
 * [Bosatsu/IO/Time](Bosatsu/IO/Time.md)
 * [Bosatsu/Json](Bosatsu/Json.md)
 * [Bosatsu/Lazy](Bosatsu/Lazy.md)
@@ -90,6 +91,7 @@ This section is generated from `test_workspace` using:
 * [StrConcatExample](StrConcatExample.md)
 * [StringPatternBranchTests](StringPatternBranchTests.md)
 * [SystemInfoTest](SystemInfoTest.md)
+* [TerminalTest](TerminalTest.md)
 * [TypeConstraint](TypeConstraint.md)
 @@@
 
@@ -126,6 +128,7 @@ This section is generated from `test_workspace` using:
 * [Bosatsu/IO/Random](Bosatsu/IO/Random.html)
 * [Bosatsu/IO/Std](Bosatsu/IO/Std.html)
 * [Bosatsu/IO/System](Bosatsu/IO/System.html)
+* [Bosatsu/IO/Terminal](Bosatsu/IO/Terminal.html)
 * [Bosatsu/IO/Time](Bosatsu/IO/Time.html)
 * [Bosatsu/Json](Bosatsu/Json.html)
 * [Bosatsu/Lazy](Bosatsu/Lazy.html)
@@ -177,4 +180,5 @@ This section is generated from `test_workspace` using:
 * [StrConcatExample](StrConcatExample.html)
 * [StringPatternBranchTests](StringPatternBranchTests.html)
 * [SystemInfoTest](SystemInfoTest.html)
+* [TerminalTest](TerminalTest.html)
 * [TypeConstraint](TypeConstraint.html)

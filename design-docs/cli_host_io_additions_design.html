@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-0561e219*
+0.0.0+1-ffc8ff49*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-0561e219*
+0.0.0+1-ffc8ff49*
 </div>
 </div>
 <div class="nav-toc">
@@ -125,7 +125,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" name="host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" class="anchor"><span class="anchor-link"></span></a>Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</h1>
-<p>Sections 1 through 4 are implemented. The backend tables describe which operations are available on each host. Section 5 remains a proposal.</p>
+<p>Sections 1 through 5 are implemented. The backend tables describe which operations are available on each host.</p>
 <p>Date: 2026-12-15, updated 2026-12-17</p>
 <h2><a href="#problem" name="problem" class="anchor"><span class="anchor-link"></span></a>Problem</h2>
 <p><code>core_alpha</code> has files, directories, symlinks, child processes, clocks and structured concurrency. A simple command-line tool still cannot do several ordinary things:</p>
@@ -992,9 +992,10 @@ def create_hard_link_at(
 <p>New package <code>Bosatsu/IO/Terminal</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Bosatsu/IO/Terminal
 
-from Bosatsu/Prog import Prog
+from Bosatsu/Prog import Prog, pure, map, recover, await
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Handle import Handle
+from Bosatsu/IO/Process import get_env
 
 export (
   is_terminal, TerminalSize(), terminal_size,
@@ -1088,19 +1089,67 @@ def display_width(out: Handle, default: Int) -&gt; forall e. Prog[e, Int]
     <tr>
       <td><code>terminal_size</code> </td>
       <td><code>ioctl(fd, TIOCGWINSZ)</code> </td>
-      <td><code>os.get_terminal_size(fd)</code> </td>
-      <td>Unsupported </td>
-      <td><code>process.stdout</code> / <code>process.stderr</code> <code>columns</code> and <code>rows</code>; Unsupported for other handles </td>
+      <td><code>os.isatty(fd)</code>, then <code>os.get_terminal_size(fd)</code> </td>
+      <td>see below </td>
+      <td><code>process.stdout</code> / <code>process.stderr</code> <code>columns</code> and <code>rows</code>; Unsupported for a terminal behind any other handle </td>
     </tr>
   </tbody>
 </table>
-<p>Both C calls return at once, so they run as direct effects with no trip through the IO worker. <code>uv_tty_get_winsize</code> needs an initialized <code>uv_tty_t</code>, which reopens the terminal and changes its mode, so the runtime should use <code>ioctl</code> on the descriptor it already has.</p>
-<p>The JVM cannot ask about one descriptor. Proposed behavior for the three standard handles:</p>
+<p>Both C calls return at once, so they run as direct effects with no trip through the IO worker. <code>uv_tty_get_winsize</code> needs an initialized <code>uv_tty_t</code>, which reopens the terminal and changes its mode, so the runtime uses <code>ioctl</code> on the descriptor it already has.</p>
+<p>The JVM cannot ask about one descriptor. What it answers depends on the handle:</p>
+<table>
+  <thead>
+    <tr>
+      <th>Handle </th>
+      <th><code>is_terminal</code> </th>
+      <th><code>terminal_size</code> </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>stdin or stdout of the process </td>
+      <td><code>True</code> if the console is a terminal, else Unsupported </td>
+      <td>Unsupported </td>
+    </tr>
+    <tr>
+      <td>stderr of the process </td>
+      <td>Unsupported </td>
+      <td>Unsupported </td>
+    </tr>
+    <tr>
+      <td>a file </td>
+      <td>Unsupported </td>
+      <td>Unsupported </td>
+    </tr>
+    <tr>
+      <td>a pipe to a child, a directory </td>
+      <td><code>False</code> </td>
+      <td><code>None</code> </td>
+    </tr>
+    <tr>
+      <td>a file, a pipe or a directory after its close </td>
+      <td>BadFileDescriptor </td>
+      <td>BadFileDescriptor </td>
+    </tr>
+  </tbody>
+</table>
 <ol>
-  <li>On JDK 22 or later, if <code>System.console()</code> is present and its  <code>isTerminal()</code> is true, answer <code>True</code> for stdin and stdout.</li>
-  <li>Otherwise return <code>Unsupported</code>. A false <code>isTerminal()</code> does not say  which of the two was redirected.</li>
+  <li>On JDK 22 or later, if <code>System.console()</code> is present and its  <code>isTerminal()</code> is true, both stdin and stdout are terminals.</li>
+  <li>Otherwise the answer is <code>Unsupported</code>. A false <code>isTerminal()</code> does  not say which of the two was redirected.</li>
 </ol>
-<p>Stderr and every other handle are <code>Unsupported</code>. <code>use_color</code> then answers <code>False</code> and <code>display_width</code> falls back to <code>COLUMNS</code> or the caller&rsquo;s value, so a tool run through the JVM evaluator prints plain text at a fixed width. That is the right degradation for an evaluator used mostly in builds and tests.</p>
+<p><code>use_color</code> then answers <code>False</code> and <code>display_width</code> falls back to <code>COLUMNS</code> or the caller&rsquo;s value, so a tool run through the JVM evaluator usually prints plain text at a fixed width. That is the right degradation for an evaluator used mostly in builds and tests.</p>
+<p>Notes from the implementation:</p>
+<ul>
+  <li><strong>What the JVM does know.</strong> A pipe to a child and a directory are never  terminals, so they get <code>False</code> and <code>None</code>, not Unsupported. A file  stays Unsupported: its path may have named a terminal device.</li>
+  <li><strong><code>Console.isTerminal</code> by name.</strong> The method arrived in JDK 22 and the  build compiles against JDK 17, so the evaluator looks it up by  reflection. The native image is built from GraalVM for JDK 23, and a  <code>reflect-config.json</code> in the core jar registers the method there. On an  older JDK the lookup finds nothing and stdin and stdout are  Unsupported.</li>
+  <li><strong>Runs that read a string.</strong> Both evaluators can run a program on a  string for stdin and return what it printed as strings. <code>tool test</code>  does, and so does a host that embeds the evaluator. The three standard  handles of such a run are not terminals on the JVM or on Node, whatever  the process is attached to: <code>False</code> and <code>None</code>.</li>
+  <li><strong>A stale size on Node.</strong> Node reads the size when it makes the stream  and again when its event loop handles a resize. The evaluator runs a  program to its end without returning to that loop, so a resize during  the run is not seen. Node has no public call that asks the terminal.</li>
+  <li><strong>A terminal Node cannot measure.</strong> <code>tty.isatty</code> answers for any  descriptor, but only the stdout and stderr streams carry a size. A  terminal on stdin, or one a program opened as a file, is <code>True</code> for  <code>is_terminal</code> and Unsupported for <code>terminal_size</code>.</li>
+  <li><strong>No size.</strong> A terminal that reports zero columns or zero rows has no  size on any backend. On C every failure of the <code>ioctl</code> means &ldquo;not a  terminal&rdquo;. Python asks <code>os.isatty</code> first, because hosts disagree on the  error the size query gives for a descriptor that is not a terminal.</li>
+  <li><strong>A descriptor that is not open.</strong> BadFileDescriptor is for a handle  the program closed. A handle that is open over a descriptor that is  not, such as stdin in a process started with <code>&lt;&amp;-</code>, is not a terminal:  <code>False</code> and <code>None</code> on C, Python and Node. On C a handle whose close is  still in flight counts as closed.</li>
+  <li><strong><code>TERM</code> not set.</strong> Only <code>TERM=dumb</code> turns color off. A <code>TERM</code> that is  not set does not, and a <code>NO_COLOR</code> that is set to the empty string is  treated as unset, as <a href="https://no-color.org">https://no-color.org</a> says.</li>
+  <li><strong><code>COLUMNS</code>.</strong> The value counts only when <code>string_to_Int</code> reads it as  a positive integer: base-10 digits and nothing else. Anything else is  ignored and the terminal is asked.</li>
+</ul>
 <h2><a href="#implementation-plan" name="implementation-plan" class="anchor"><span class="anchor-link"></span></a>Implementation plan</h2>
 <p>Each new external needs the same five edits:</p>
 <ol>
@@ -1126,13 +1175,13 @@ def display_width(out: Handle, default: Int) -&gt; forall e. Prog[e, Int]
   <li><strong><code>hex_String</code>.</strong> Added to the <code>Bytes</code> tests: the empty value, every  byte from 0 to 255 against a table, and a slice with a non-zero offset.  On the JVM and Node the size check is its own function of a length and  a limit, tested on both sides of the limit without allocating.</li>
   <li><strong>Randomness.</strong> Sizes 0, 1 and a large count have exact lengths; a  negative count and one above 2^31 - 1 are <code>InvalidArgument</code>; two 32-byte  draws differ; <code>random_hex(16)</code> has 32 characters; <code>random_below</code> stays  in range for bounds 1, 2, 255, 256, 257 and a bound wider than 64 bits.  On C, several fibers that call <code>random_bytes</code> at once all complete, and  a timer on another fiber fires while a large request is being filled.</li>
   <li><strong>File metadata.</strong> <code>canonicalize</code> through a symlink chain, on a  missing leaf and on a dangling link; <code>set_mtime</code> on an open file, then  <code>stat_handle</code>, within the filesystem&rsquo;s rounding; <code>set_mtime_at</code> on a symlink leaves the target&rsquo;s  time alone; a hard link passes <code>same_file</code>; an existing link name is  <code>AlreadyExists</code>.</li>
-  <li><strong>Terminals.</strong> A handle on a regular file and on a pipe is not a  terminal and has no size; a closed handle is <code>BadFileDescriptor</code>;  <code>use_color</code> over every combination of choice, <code>NO_COLOR</code> and <code>TERM</code>, run as a child with an edited environment. A true terminal needs  a pty, so that case runs only where the C tests can open one.</li>
+  <li><strong>Terminals.</strong> A handle on a regular file, a directory and a pipe is  not a terminal and has no size; a closed handle is <code>BadFileDescriptor</code>.  <code>TerminalTest.bosatsu</code> checks these on every backend, and that the two  utilities give the plain-text answer for each. What <code>NO_COLOR</code> and  <code>TERM</code> allow, and what <code>COLUMNS</code> asks for, are pure functions tested  over a table in the package. A true terminal needs a pty. The C tests  open one and resize it. The Python tests open one too, and there run  <code>use_color</code> and <code>display_width</code> over a table of choice, <code>NO_COLOR</code>,  <code>TERM</code> and <code>COLUMNS</code>, with the environment edited in place.  The JVM tests supply the console&rsquo;s answer, and the Node tests supply  <code>tty.isatty</code> and the stream&rsquo;s size.</li>
 </ul>
 <h2><a href="#open-questions" name="open-questions" class="anchor"><span class="anchor-link"></span></a>Open questions</h2>
 <ol>
   <li><code>Bosatsu/IO/System</code> or <code>Bosatsu/IO/Host</code> for the package name?</li>
   <li>Should <code>get_env</code> and <code>env_names</code> be re-exported from the new system  package, since that is where users will look for them?</li>
-  <li>Is <code>Unsupported</code> right for terminal queries on the JVM, or should the  evaluator probe with a child process that inherits the descriptor?</li>
+  <li>Is <code>Unsupported</code> right for terminal queries on the JVM, or should the  evaluator probe with a child process that inherits the descriptor?  A third way: the JVM backend already calls libc for <code>remove</code> and for  symlinks, through JNA and through the native image&rsquo;s C interface.  <code>isatty</code> and the window size <code>ioctl</code> on descriptors 0, 1 and 2 could  go the same way and answer for each standard handle by itself.</li>
   <li>Should <code>OperatingSystem</code> name more systems now? Adding a case later breaks  exhaustive matches, while <code>OtherOs(name)</code> already carries the name.</li>
 </ol>
 <div class="source-github">
@@ -1216,7 +1265,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-0561e219-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ffc8ff49-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
