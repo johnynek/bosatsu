@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+
+<head>
+<title>Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals · Bosatsu Documentation</title>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="description" content='paradox docs'/>
+<link rel="canonical" href="https://github.com/johnynek/bosatsudesign-docs/cli_host_io_additions_design.html"/>
+<link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="../lib/jquery/jquery.min.js"></script>
+<script type="text/javascript" src="../js/page.js"></script>
+<script type="text/javascript" src="../js/warnOldVersion.js"></script>
+<script type="text/javascript" src="../js/groups.js"></script>
+<script type="text/javascript" src="../js/snippets.js"></script>
+<link rel="stylesheet" type="text/css" href="../lib/foundation/dist/foundation.min.css"/>
+<link rel="stylesheet" type="text/css" href="../css/page.css"/>
+
+<!--
+<link rel="shortcut icon" href="../images/favicon.ico" />
+-->
+</head>
+
+<body>
+<div class="off-canvas-wrapper">
+<div class="off-canvas-wrapper-inner" data-off-canvas-wrapper>
+
+<div class="off-canvas position-left" id="off-canvas-menu" data-off-canvas>
+<nav class="off-canvas-nav">
+<div class="nav-home">
+<a href="../index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-7071e093*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="../design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="../getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="off-canvas-content" data-off-canvas-content>
+
+<header class="site-header expanded row">
+<div class="small-12 column">
+<a href="#" class="off-canvas-toggle hide-for-medium" data-toggle="off-canvas-menu"><svg class="svg-icon svg-icon-menu" version="1.1" id="Menu" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 20 20" enable-background="new 0 0 20 20" xml:space="preserve"> <path class="svg-icon-menu-path" fill="#53CDEC" d="M16.4,9H3.6C3.048,9,3,9.447,3,10c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,9.447,16.952,9,16.4,9z M16.4,13
+H3.6C3.048,13,3,13.447,3,14c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,13.447,16.952,13,16.4,13z M3.6,7H16.4
+C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.048,7,3.6,7z"/></svg>
+</a>
+<div class="title"><a href="../index.html">Bosatsu Documentation</a></div>
+
+<!--
+<a href="https://www.example.com" class="logo show-for-medium">logo</a>
+-->
+</div>
+</header>
+
+<div class="expanded row">
+
+<div class="medium-3 large-2 show-for-medium column">
+<nav class="site-nav">
+<div class="nav-home">
+<a href="../index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+0.0.0+1-7071e093*
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="../design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="../getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="../transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="small-12 medium-9 large-10 column">
+<section class="site-content">
+
+<span id="version-warning"></span>
+
+<div class="page-header row">
+<div class="medium-12 show-for-medium column">
+<div class="nav-breadcrumbs">
+<ul>
+  <li><a href="../index.html">Bosatsu Documentation</a></li>
+  <li><a href="../design-docs/index.html">Design Docs</a></li>
+  <li>Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</li>
+</ul>
+</div>
+</div>
+</div>
+
+<div class="page-content row">
+<div class="small-12 large-9 column" id="docs">
+<h1><a href="#host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" name="host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" class="anchor"><span class="anchor-link"></span></a>Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</h1>
+<p>Status: proposal<br/>Date: 2026-12-15</p>
+<h2><a href="#problem" name="problem" class="anchor"><span class="anchor-link"></span></a>Problem</h2>
+<p><code>core_alpha</code> has files, directories, symlinks, child processes, clocks and structured concurrency. A simple command-line tool still cannot do several ordinary things:</p>
+<ol>
+  <li>bound how long a step may take,</li>
+  <li>find the working directory or the user&rsquo;s home directory,</li>
+  <li>get unpredictable bytes for a token or a unique name,</li>
+  <li>resolve a path to its canonical spelling, set a modification time or  create a hard link,</li>
+  <li>tell whether it is writing to a terminal, and how wide that terminal is.</li>
+</ol>
+<p>This document proposes an API for each. All five are cheap to implement on every backend because none needs a new kind of asynchronous wait. On C, the calls that can block are jobs for the IO worker the runtime already has. Signals, sockets and file watching do need a new kind of wait and are out of scope.</p>
+<h2><a href="#design-rules" name="design-rules" class="anchor"><span class="anchor-link"></span></a>Design rules</h2>
+<p>Safety comes first, then ease of correct use, then speed. The rules below come from what Rust, Scala and Haskell got right and from what each later had to walk back.</p>
+<ol>
+  <li><strong>No setters for process-global state.</strong> There is no <code>set_working_dir</code>,  <code>set_env</code> or <code>exit</code>. Rust made <code>std::env::set_var</code> <code>unsafe</code> in the 2024  edition because it races with every other reader. A changed working  directory would also silently change the meaning of every relative path  held by another fiber. <code>Command</code> already sets both for a child.</li>
+  <li><strong>Host facts are effects, not constants.</strong> A value that can differ  between two runs is a <code>Prog</code>. Haskell&rsquo;s <code>System.Info.os</code> and Rust&rsquo;s  <code>cfg!(target_os)</code> are compile-time constants of the target. Bosatsu  packages are also evaluated by the JVM tool at build time, so a pure  host constant could be folded on the wrong machine. <code>path_sep</code> stays the  one existing exception.</li>
+  <li><strong>Closed enums instead of strings.</strong> The classic bug is comparing the OS  name to <code>&quot;macos&quot;</code> on a host that says <code>&quot;darwin&quot;</code>. An enum with an  <code>Other</code> case makes the comparison total and the spelling irrelevant.</li>
+  <li><strong>Units in the type or in the function name.</strong> Haskell&rsquo;s  <code>timeout :: Int -&gt; IO a -&gt; IO (Maybe a)</code> takes microseconds and is a  well-known source of thousandfold errors. Rust&rsquo;s <code>Duration::from_secs</code>  and Scala&rsquo;s <code>5.seconds</code> are the model.</li>
+  <li><strong>Infallible operations say so.</strong> An operation that cannot fail has type  <code>forall e. Prog[e, a]</code>, as <code>new_var</code> does, so callers need no handler.</li>
+  <li><strong>Never degrade silently.</strong> A backend that cannot give the stated  guarantee returns <code>Unsupported</code>. It never substitutes a weaker one, such  as a non-cryptographic generator or a path-based lookup in place of a  handle. This is the existing rule of <code>Bosatsu/IO/File</code>.</li>
+  <li><strong>Operate on the object you hold.</strong> Metadata changes take a <code>Handle</code> or a  directory handle plus a name, like Rust&rsquo;s <code>File::set_modified</code> and the  <code>cap-std</code> crate. A terminal query takes the handle that will be written,  like Rust&rsquo;s <code>IsTerminal</code>.</li>
+  <li><strong>Ship the decision, not just the primitive.</strong> Where a correct decision  needs several facts (<code>NO_COLOR</code>, <code>TERM</code>, is it a terminal), a utility  makes it once. Users should not need to know the conventions.</li>
+  <li><strong>No new external types and no new <code>IOError</code> cases.</strong> Every new type  below is an ordinary Bosatsu <code>struct</code> or <code>enum</code>. Adding an <code>IOError</code>  constructor would break every exhaustive match downstream.</li>
+</ol>
+<h2><a href="#summary" name="summary" class="anchor"><span class="anchor-link"></span></a>Summary</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Section </th>
+      <th>Package </th>
+      <th>New externals </th>
+      <th>Pure Bosatsu utilities </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1. Timeouts </td>
+      <td><code>Bosatsu/Prog/Concurrent</code>, <code>Bosatsu/IO/Time</code> </td>
+      <td>none (<code>sleep</code> changes type and becomes infallible) </td>
+      <td><code>cancel_when</code>, <code>timeout</code>, <code>timeout_or</code>, <code>duration_from_millis</code>, <code>duration_from_seconds</code> </td>
+    </tr>
+    <tr>
+      <td>2. System info </td>
+      <td><code>Bosatsu/IO/System</code> (new) </td>
+      <td><code>working_dir</code>, <code>home_dir</code>, <code>hostname</code>, <code>process_id</code>, <code>available_parallelism</code>, <code>native_platform</code> </td>
+      <td><code>platform</code>, <code>absolute_path</code>, the <code>Platform</code>, <code>OperatingSystem</code> and <code>Architecture</code> types </td>
+    </tr>
+    <tr>
+      <td>3. Randomness </td>
+      <td><code>Bosatsu/IO/Random</code> (new), <code>Bosatsu/IO/Bytes</code> </td>
+      <td><code>random_bytes</code>, <code>hex_String</code> </td>
+      <td><code>random_below</code>, <code>random_hex</code> </td>
+    </tr>
+    <tr>
+      <td>4. File metadata </td>
+      <td><code>Bosatsu/IO/File</code> </td>
+      <td><code>canonicalize</code>, <code>set_mtime</code>, <code>native_set_mtime_at</code>, <code>native_create_hard_link</code>, <code>native_create_hard_link_at</code> </td>
+      <td><code>set_mtime_at</code>, <code>create_hard_link</code>, <code>create_hard_link_at</code> </td>
+    </tr>
+    <tr>
+      <td>5. Terminals </td>
+      <td><code>Bosatsu/IO/Terminal</code> (new) </td>
+      <td><code>is_terminal</code>, <code>terminal_size</code> </td>
+      <td><code>use_color</code>, <code>display_width</code>, the <code>ColorChoice</code> and <code>TerminalSize</code> types </td>
+    </tr>
+  </tbody>
+</table>
+<p>That is 15 new externals and one change to an existing external. Fourteen are a single host call each. <code>hex_String</code> is a pure function that is external for speed.</p>
+<p>&ldquo;JVM&rdquo; and &ldquo;Node&rdquo; below mean the evaluator on each platform. Both run programs through the shared <code>ProgFibers</code> runner, so they differ only in the host calls in <code>Predef.scala</code> and the two <code>PredefIoCorePlatform.scala</code> files.</p>
+<h2><a href="#1-timeouts" name="1-timeouts" class="anchor"><span class="anchor-link"></span></a>1. Timeouts</h2>
+<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>Shape </th>
+      <th>Notes </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Haskell </td>
+      <td><code>timeout :: Int -&gt; IO a -&gt; IO (Maybe a)</code> </td>
+      <td>The result shape is right. The bare <code>Int</code> of microseconds is not. It cannot interrupt a blocking foreign call. </td>
+    </tr>
+    <tr>
+      <td>Rust (tokio) </td>
+      <td><code>timeout(dur, fut) -&gt; Result&lt;T, Elapsed&gt;</code> </td>
+      <td>Typed <code>Duration</code>. Dropping the future is the cancellation. Blocking code is not preempted. </td>
+    </tr>
+    <tr>
+      <td>Scala (cats-effect) </td>
+      <td><code>io.timeout(d)</code>, <code>io.timeoutTo(d, fallback)</code> </td>
+      <td>Raises <code>TimeoutException</code> or runs a fallback. Waits for the source&rsquo;s finalizers. <code>timeoutAndForget</code> exists for callers who accept a leak. </td>
+    </tr>
+  </tbody>
+</table>
+<p>Bosatsu follows Haskell for the result (<code>Option[a]</code>), Rust for the duration type and cats-effect for cancellation: the timed-out program has stopped and released everything before <code>timeout</code> returns. <code>timeout_or</code> is cats-effect&rsquo;s <code>timeoutTo</code>. There is no <code>timeoutAndForget</code>. A fiber that outlives its scope is exactly what structured concurrency rules out.</p>
+<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<p>Everything new in this section is pure Bosatsu.</p>
+<p>In <code>Bosatsu/Prog/Concurrent</code>, one general combinator. It lives here because it needs the private <code>run_pair</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu"># Run prog until trigger finishes. Returns Some(value) if prog finished,
+# and None if trigger finished first and prog was canceled.
+#
+# - cancel_when returns only after prog has stopped and its brackets
+#   have released.
+# - An error from prog is raised, including a release that fails while
+#   prog is being stopped. Failure takes precedence over the trigger.
+# - If prog finishes while it is being stopped, its value is returned:
+#   a finished program keeps the outcome it has.
+# - trigger cannot fail, so there are no two errors to combine.
+# - The trigger is canceled as soon as prog finishes.
+def cancel_when[e, a](
+  prog: Prog[e, a], trigger: forall f. Prog[f, Unit]
+) -&gt; Prog[e, Option[a]]
+</code></pre>
+<p>In <code>Bosatsu/IO/Time</code>:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def duration_from_millis(millis: Int) -&gt; Duration
+def duration_from_seconds(seconds: Int) -&gt; Duration
+
+# Give prog at most `limit`. None means the limit passed first.
+def timeout[e, a](prog: Prog[e, a], limit: Duration) -&gt; Prog[e, Option[a]]
+
+# As timeout, but if the limit passes first, run on_timeout in place of
+# prog. on_timeout starts only after prog has stopped and released, and
+# the limit does not bound it.
+def timeout_or[e, a](
+  prog: Prog[e, a], limit: Duration, on_timeout: Prog[e, a]
+) -&gt; Prog[e, a]
+</code></pre>
+<p><code>timeout_or</code> covers what callers do with a <code>None</code>. IO code usually fails, and <code>IOError</code> already has a case for it:</p>
+<pre class="prettyprint"><code class="language-bosatsu">body &lt;- timeout_or(read_all_bytes(h, 65536), duration_from_seconds(30),
+  raise_error(TimedOut(&quot;reading response&quot;))).await()
+</code></pre>
+<p>A default result is <code>pure(default)</code>, and any other program works too, such as a second source or one that reads the clock to report how long it waited:</p>
+<pre class="prettyprint"><code class="language-bosatsu">config &lt;- timeout_or(fetch_config, duration_from_seconds(5),
+  pure(default_config)).await()
+</code></pre>
+<p>Only the effects of <code>on_timeout</code> wait for the timeout. Bosatsu is strict, so the argument of <code>raise_error(TimedOut(message))</code> is built before <code>timeout_or</code> runs, as it would be for any function.</p>
+<p>Alternatives considered: take the error itself (<code>error: e</code>), or a thunk for it (<code>on_timeout: () -&gt; e</code>). Both save little at the call site and cover only failure, so a default or a retry would send the caller back to <code>timeout</code> and a <code>match</code>. The thunk defers building the error, but its closure costs about what a small error value does.</p>
+<h3><a href="#implementation-sketch" name="implementation-sketch" class="anchor"><span class="anchor-link"></span></a>Implementation sketch</h3>
+<p>This shows that the work is a utility over <code>run_pair</code>. It has not been compiled.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def cancel_when[e, a](
+  prog: Prog[e, a], trigger: forall f. Prog[f, Unit]
+) -&gt; Prog[e, Option[a]]:
+  def settled(left, if_canceled):
+    match left:
+      case Succeeded(value): Succeeded(Some(value))
+      case Errored(err): Errored(err)
+      case Canceled: if_canceled
+
+  run_pair(prog, trigger, _ -&gt; True,
+    (first, left, _) -&gt; match first:
+      case RightFirst(_): settled(left, Succeeded(None))
+      case LeftFirst(_): settled(left, Canceled),
+    (body, left, _) -&gt; match left:
+      case Errored(err): Errored(err)
+      case _: body
+  )
+
+def timeout[e, a](prog: Prog[e, a], limit: Duration) -&gt; Prog[e, Option[a]]:
+  cancel_when(prog, sleep(limit))
+
+def timeout_or[e, a](
+  prog: Prog[e, a], limit: Duration, on_timeout: Prog[e, a]
+) -&gt; Prog[e, a]:
+  result &lt;- timeout(prog, limit).await()
+  match result:
+    case Some(value): pure(value)
+    case None: on_timeout
+</code></pre>
+<p>Public <code>race</code> is not enough. It needs one error type on both sides and a <code>combine_errors</code> argument, and when the timer publishes first it discards a value that <code>prog</code> completed while stopping. <code>run_pair</code> already keeps the two error types apart.</p>
+<p><code>cancel_when</code> is also the building block for a later signals design: <code>cancel_when(serve, await_signal(Interrupt))</code>.</p>
+<h3><a href="#sleep-becomes-infallible" name="sleep-becomes-infallible" class="anchor"><span class="anchor-link"></span></a><code>sleep</code> becomes infallible</h3>
+<p><code>cancel_when</code> needs a trigger that cannot fail. Today <code>sleep(d) -&gt; Prog[IOError, Unit]</code> fails in practice only for a negative duration or one outside the host&rsquo;s range. Timers are infallible in all three reference ecosystems (<code>threadDelay</code>, <code>tokio::time::sleep</code>, <code>IO.sleep</code>). This design changes the existing external to match:</p>
+<pre class="prettyprint"><code class="language-bosatsu"># Park this fiber for at least d. A zero or negative d returns at once.
+external def sleep(d: Duration) -&gt; forall e. Prog[e, Unit]
+</code></pre>
+<p>What changes:</p>
+<ul>
+  <li><strong>Types.</strong> <code>Prog</code> is covariant in its error, so every current use at  <code>Prog[IOError, Unit]</code> still type checks.</li>
+  <li><strong>Negative durations.</strong> They return at once. Today they raise  <code>InvalidArgument</code>, and the tests that assert so change with this.</li>
+  <li><strong>Long durations.</strong> A runtime whose host timer cannot hold the duration  sleeps again until it has all passed. Today Python raises  <code>InvalidArgument</code> for these.</li>
+  <li><strong>Host failures.</strong> A host timer that fails to start is a runner fault,  as an allocation failure is. It is no longer an <code>IOError</code>.</li>
+</ul>
+<p><code>core_alpha</code> 10 is unreleased, so this lands as part of it.</p>
+<p>Alternative considered: keep <code>sleep</code> fallible and write <code>timeout</code> as <code>cancel_when(prog, sleep(limit).recover(_ -&gt; pure(())))</code>. A failed timer would then fire at once and end the program early with no error to say why. Ignoring the failure instead would remove the deadline and could hang. Neither is as good as a timer that cannot fail.</p>
+<h3><a href="#what-the-limit-bounds" name="what-the-limit-bounds" class="anchor"><span class="anchor-link"></span></a>What the limit bounds</h3>
+<p>The limit bounds when cancellation is <strong>requested</strong>. <code>timeout</code> returns when <code>prog</code> reaches its next safe point and has released.</p>
+<ul>
+  <li>On the C runtime, parked IO is withdrawn, so a read from a pipe or a  <code>wait</code> on a child stops promptly.</li>
+  <li>On Python, JVM and Node, a host effect runs to completion before any  other fiber steps. <code>timeout(read_bytes(stdin, n), limit)</code> returns only  after the read does. <code>sleep</code>, joins, <code>cede</code> and <code>compute</code> are the points  where the timer can win.</li>
+  <li>A pure function is never interrupted on any backend.</li>
+</ul>
+<p>The same limit applies to <code>timeout</code> in Haskell and tokio. It must be stated in the doc comment, because a deadline that is silently not enforced is the main way to misuse this API.</p>
+<h3><a href="#edge-cases" name="edge-cases" class="anchor"><span class="anchor-link"></span></a>Edge cases</h3>
+<ul>
+  <li>A zero or negative limit requests cancellation at once. <code>prog</code> stops at  its first safe point, so the result is <code>None</code> unless it had already  finished.</li>
+  <li><code>uncancelable</code> and <code>bracket</code> acquire and release sections inside <code>prog</code>  delay the return, as they delay any cancellation.</li>
+  <li>The timer starts when the <code>timeout</code> program runs, not when it is built.</li>
+  <li>The fallback of <code>timeout_or</code> is an ordinary program. It has no time  limit of its own, and canceling the caller cancels it.</li>
+</ul>
+<h2><a href="#2-system-information" name="2-system-information" class="anchor"><span class="anchor-link"></span></a>2. System information</h2>
+<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>Working dir </th>
+      <th>Home </th>
+      <th>CPUs </th>
+      <th>OS </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Rust </td>
+      <td><code>env::current_dir() -&gt; io::Result&lt;PathBuf&gt;</code> </td>
+      <td><code>env::home_dir() -&gt; Option&lt;PathBuf&gt;</code> </td>
+      <td><code>thread::available_parallelism() -&gt; io::Result&lt;NonZero&lt;usize&gt;&gt;</code> </td>
+      <td><code>env::consts::OS: &amp;str</code> </td>
+    </tr>
+    <tr>
+      <td>Haskell </td>
+      <td><code>getCurrentDirectory :: IO FilePath</code> </td>
+      <td><code>getHomeDirectory</code>, <code>getXdgDirectory</code> </td>
+      <td><code>getNumCapabilities</code> </td>
+      <td><code>System.Info.os :: String</code> </td>
+    </tr>
+    <tr>
+      <td>Scala </td>
+      <td><code>os.pwd</code>, <code>sys.props(&quot;user.dir&quot;)</code> </td>
+      <td><code>os.home</code>, <code>sys.props(&quot;user.home&quot;)</code> </td>
+      <td><code>Runtime.availableProcessors</code> </td>
+      <td><code>sys.props(&quot;os.name&quot;)</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Lessons taken:</p>
+<ul>
+  <li>Rust&rsquo;s <code>available_parallelism</code> is non-zero by type, so <code>n / cpus</code> and  &ldquo;start <code>cpus</code> workers&rdquo; are safe. Bosatsu guarantees a result of at least 1.</li>
+  <li>Rust&rsquo;s <code>home_dir</code> was deprecated for years because it could return a  surprising path. Bosatsu returns <code>None</code> unless the answer is an  absolute path.</li>
+  <li>Rust documents security warnings on <code>env::temp_dir</code> (predictable names in  a shared directory) and <code>env::current_exe</code> (the path can be replaced).  Neither is offered here.</li>
+  <li>Java&rsquo;s <code>user.home</code> ignores <code>$HOME</code>. Every backend must apply one rule.</li>
+</ul>
+<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<p>New package <code>Bosatsu/IO/System</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Bosatsu/IO/System
+
+from Bosatsu/Prog import Prog, map
+from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Path import Path, path_join
+
+export (
+  working_dir, absolute_path, home_dir, hostname, process_id,
+  available_parallelism,
+  OperatingSystem(), Architecture(), Platform(), platform,
+)
+exposes Bosatsu/IO/Error, Bosatsu/IO/Path, Bosatsu/Prog
+
+# The absolute path of the working directory. It fails, usually with
+# NotFound, if the directory was removed. Nothing in Bosatsu changes it,
+# so two reads in one run agree unless something outside did.
+external working_dir: Prog[IOError, Path]
+
+# The user&#39;s home directory. None when the host has none or reports a
+# path that is not absolute. POSIX: $HOME if set and not empty, otherwise
+# the account database. Windows: %USERPROFILE%.
+external home_dir: Prog[IOError, Option[Path]]
+
+# The host&#39;s own name for itself. It is a label for logs and lock files,
+# not an address: it need not resolve. InvalidUtf8 if it is not text.
+external hostname: Prog[IOError, String]
+
+# The id of this process. Never build a temporary file name from it. The
+# name would be predictable; use create_temp_file.
+external process_id: forall e. Prog[e, Int]
+
+# How many CPUs this process may use, always at least 1. It respects CPU
+# affinity where the host reports it. Use it to size a fan-out of child
+# processes. `compute` already bounds its own workers.
+external available_parallelism: forall e. Prog[e, Int]
+
+enum OperatingSystem:
+  Linux
+  MacOs
+  Windows
+  OtherOs(name: String)
+
+enum Architecture:
+  Amd64
+  Arm64
+  OtherArch(name: String)
+
+struct Platform(os: OperatingSystem, arch: Architecture)
+
+# Private. The host&#39;s own spellings, e.g. (&quot;Darwin&quot;, &quot;arm64&quot;).
+external native_platform: forall e. Prog[e, (String, String)]
+
+# The platform this program is running on.
+platform: forall e. Prog[e, Platform]
+
+# Join a relative path to the working directory. An absolute path is
+# returned unchanged. This is lexical: no symlink is resolved and no &quot;..&quot;
+# is removed, since removing one is wrong when its parent is a symlink.
+def absolute_path(path: Path) -&gt; Prog[IOError, Path]:
+  working_dir.map(cwd -&gt; path_join(cwd, path))
+</code></pre>
+<h3><a href="#external-or-utility" name="external-or-utility" class="anchor"><span class="anchor-link"></span></a>External or utility</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Name </th>
+      <th>Kind </th>
+      <th>Why </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>working_dir</code>, <code>home_dir</code>, <code>hostname</code>, <code>process_id</code>, <code>available_parallelism</code> </td>
+      <td>external </td>
+      <td>Each is a host call. </td>
+    </tr>
+    <tr>
+      <td><code>native_platform</code> </td>
+      <td>external, private </td>
+      <td>Returns the host&rsquo;s raw names. </td>
+    </tr>
+    <tr>
+      <td><code>platform</code>, <code>OperatingSystem</code>, <code>Architecture</code>, <code>Platform</code> </td>
+      <td>Bosatsu </td>
+      <td>One table maps <code>&quot;darwin&quot;</code>, <code>&quot;Darwin&quot;</code>, <code>&quot;Mac OS X&quot;</code> and <code>&quot;macos&quot;</code> to <code>MacOs</code>. Four runtimes would otherwise each carry a copy, and the table is testable as pure code. </td>
+    </tr>
+    <tr>
+      <td><code>absolute_path</code> </td>
+      <td>Bosatsu </td>
+      <td><code>path_join</code> already returns an absolute child unchanged. </td>
+    </tr>
+  </tbody>
+</table>
+<p><code>home_dir</code> could be approximated in Bosatsu with <code>get_env(&quot;HOME&quot;)</code>. It is external because the account-database fallback and the Windows rule cannot be written that way.</p>
+<p>Per-user configuration and cache directories (Haskell&rsquo;s <code>getXdgDirectory</code>, Rust&rsquo;s <code>dirs</code> crate) are a pure Bosatsu utility over <code>home_dir</code>, <code>get_env</code> and <code>platform</code>. They are left to a follow-up, since the macOS convention needs its own decision.</p>
+<h3><a href="#left-out-on-purpose" name="left-out-on-purpose" class="anchor"><span class="anchor-link"></span></a>Left out on purpose</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Not added </th>
+      <th>Reason </th>
+      <th>Use instead </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>set_working_dir</code> </td>
+      <td>Process-global. Changes the meaning of relative paths in other fibers and defeats the <code>*_at</code> functions. </td>
+      <td><code>Command</code>&rsquo;s <code>cwd</code>, or <code>open_dir</code> and the <code>*_at</code> functions </td>
+    </tr>
+    <tr>
+      <td><code>set_env</code>, <code>unset_env</code> </td>
+      <td>Process-global and racy. </td>
+      <td><code>Command</code>&rsquo;s environment edits </td>
+    </tr>
+    <tr>
+      <td><code>temp_dir</code> </td>
+      <td>Invites predictable names in a shared directory. </td>
+      <td><code>create_temp_file(None, ...)</code>, <code>with_temp_file</code>, <code>create_temp_dir</code> </td>
+    </tr>
+    <tr>
+      <td><code>executable_path</code> </td>
+      <td>Means the interpreter on Python, JVM and Node, and is replaceable on disk. </td>
+      <td>A path passed in <code>Main</code>&rsquo;s arguments </td>
+    </tr>
+    <tr>
+      <td><code>exit</code> </td>
+      <td>Skips releases. Already decided in the IO design. </td>
+      <td>The <code>Int</code> returned from <code>Main</code> </td>
+    </tr>
+  </tbody>
+</table>
+<h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>C </th>
+      <th>Python </th>
+      <th>JVM </th>
+      <th>Node </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>working_dir</code> </td>
+      <td><code>uv_cwd</code> </td>
+      <td><code>os.getcwdb()</code> </td>
+      <td><code>Paths.get(&quot;&quot;).toAbsolutePath</code> </td>
+      <td><code>process.cwd()</code> </td>
+    </tr>
+    <tr>
+      <td><code>home_dir</code> </td>
+      <td><code>uv_os_homedir</code> </td>
+      <td><code>$HOME</code>, then <code>pwd.getpwuid</code> </td>
+      <td><code>$HOME</code>, then <code>user.home</code> </td>
+      <td><code>os.homedir()</code> </td>
+    </tr>
+    <tr>
+      <td><code>hostname</code> </td>
+      <td><code>uv_os_gethostname</code> </td>
+      <td><code>socket.gethostname()</code> </td>
+      <td><code>$HOSTNAME</code> / <code>%COMPUTERNAME%</code>, then <code>InetAddress.getLocalHost</code> </td>
+      <td><code>os.hostname()</code> </td>
+    </tr>
+    <tr>
+      <td><code>process_id</code> </td>
+      <td><code>uv_os_getpid</code> </td>
+      <td><code>os.getpid()</code> </td>
+      <td><code>ProcessHandle.current().pid()</code> </td>
+      <td><code>process.pid</code> </td>
+    </tr>
+    <tr>
+      <td><code>available_parallelism</code> </td>
+      <td><code>uv_available_parallelism</code> (already used) </td>
+      <td><code>os.process_cpu_count()</code>, else <code>sched_getaffinity</code>, else <code>os.cpu_count()</code> </td>
+      <td><code>Runtime.availableProcessors</code> </td>
+      <td><code>os.availableParallelism()</code>, else <code>os.cpus().length</code> </td>
+    </tr>
+    <tr>
+      <td><code>native_platform</code> </td>
+      <td><code>uv_os_uname</code> </td>
+      <td><code>sys.platform</code>, <code>platform.machine()</code> </td>
+      <td><code>os.name</code>, <code>os.arch</code> </td>
+      <td><code>process.platform</code>, <code>process.arch</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>All are synchronous and none parks the fiber. The only awkward cell is the JVM hostname. <code>InetAddress.getLocalHost</code> can consult the resolver and be slow, so it is the last resort.</p>
+<h2><a href="#3-randomness" name="3-randomness" class="anchor"><span class="anchor-link"></span></a>3. Randomness</h2>
+<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>Shape </th>
+      <th>Notes </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Rust </td>
+      <td><code>getrandom::fill(&amp;mut buf) -&gt; Result&lt;(), Error&gt;</code> </td>
+      <td>OS generator only. Never falls back to a weaker source. <code>rand</code>&rsquo;s <code>random_range</code> is unbiased. </td>
+    </tr>
+    <tr>
+      <td>Haskell </td>
+      <td><code>getEntropy :: Int -&gt; IO ByteString</code> (<code>entropy</code>), <code>uniformRM</code> (<code>random</code>) </td>
+      <td>Pure generators are split from system entropy. </td>
+    </tr>
+    <tr>
+      <td>Scala </td>
+      <td><code>cats.effect.std.SecureRandom[F]</code>, <code>java.security.SecureRandom</code> </td>
+      <td>A separate type from the non-secure <code>Random[F]</code>. </td>
+    </tr>
+  </tbody>
+</table>
+<p>Lessons taken:</p>
+<ul>
+  <li>Keep reproducible and unpredictable randomness apart. <code>Bosatsu/Rand</code> is  already a pure generator with an explicit seed. This package is only the  unpredictable kind. There is no global seed to set, unlike Python&rsquo;s  <code>random.seed</code>.</li>
+  <li><code>bytes % n</code> is biased. Offer the unbiased function so nobody writes the  biased one.</li>
+</ul>
+<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<p>One addition to <code>Bosatsu/IO/Bytes</code>:</p>
+<pre class="prettyprint"><code class="language-bosatsu"># Two lowercase hex digits for each byte, high digit first, so the
+# result has 2 * size_Bytes(bytes) characters.
+# hex_String(from_List_Int([0, 171, 255])) is &quot;00abff&quot;.
+# A result too long for the backend&#39;s String ends the program, as
+# running out of memory does. It is never shortened or empty.
+external def hex_String(bytes: Bytes) -&gt; String
+</code></pre>
+<p>Printing a digest, a token or a dump of bytes is common, and the host can do it much better than a fold can. It knows the length before it starts, so it allocates the string once, and it skips UTF-8 validation because hex digits are ASCII. No decoder is proposed here, since nothing in this design needs one. &ldquo;<code>hex_String</code> when the result does not fit&rdquo; below gives the size limits.</p>
+<p>New package <code>Bosatsu/IO/Random</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Bosatsu/IO/Random
+
+from Bosatsu/Prog import Prog, map
+from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Bytes import Bytes, hex_String
+
+export (random_bytes, random_below, random_hex)
+exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
+
+# Exactly `count` bytes from the operating system&#39;s cryptographic
+# generator. They are suitable for tokens, keys and unguessable names.
+# - count &lt; 0 is InvalidArgument. count == 0 returns empty_Bytes.
+# - count above 2^31 - 1 is InvalidArgument on every backend. C, the
+#   JVM and Node cannot hold more in one value, and Python follows them
+#   so that no program depends on a larger count.
+# - A host with no such generator returns Unsupported. No backend
+#   substitutes a weaker source or returns fewer bytes.
+external def random_bytes(count: Int) -&gt; Prog[IOError, Bytes]
+
+# A uniform Int in 0 &lt;= result &lt; bound. InvalidArgument unless bound &gt; 0.
+# Sampling rejects out-of-range draws, so there is no modulo bias.
+def random_below(bound: Int) -&gt; Prog[IOError, Int]
+
+# 2 * byte_count lowercase hex digits from byte_count random bytes.
+# 16 bytes is enough for a name no one can guess.
+# A byte_count whose hex does not fit in a String ends the program, as
+# hex_String does.
+def random_hex(byte_count: Int) -&gt; Prog[IOError, String]:
+  random_bytes(byte_count).map(hex_String)
+</code></pre>
+<h3><a href="#external-or-utility" name="external-or-utility" class="anchor"><span class="anchor-link"></span></a>External or utility</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Name </th>
+      <th>Kind </th>
+      <th>Why </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>random_bytes</code> </td>
+      <td>external </td>
+      <td>The one host call. </td>
+    </tr>
+    <tr>
+      <td><code>hex_String</code> </td>
+      <td>external </td>
+      <td>Pure, and Bosatsu could write it as a fold. The host allocates the result once and does not validate it. </td>
+    </tr>
+    <tr>
+      <td><code>random_below</code> </td>
+      <td>Bosatsu </td>
+      <td>Draw <code>ceil(bits(bound) / 8)</code> bytes, mask to <code>bits(bound)</code>, retry if the value is not below <code>bound</code>. Fewer than two draws are expected. </td>
+    </tr>
+    <tr>
+      <td><code>random_hex</code> </td>
+      <td>Bosatsu </td>
+      <td><code>map</code> of <code>hex_String</code> over <code>random_bytes</code>. </td>
+    </tr>
+  </tbody>
+</table>
+<p>Seeding a <code>Rand</code> from the OS is a one-line utility, but <code>Bosatsu/Rand</code> is not an exported <code>core_alpha</code> package today. It belongs with the decision to export it.</p>
+<h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>C </th>
+      <th>Python </th>
+      <th>JVM </th>
+      <th>Node </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>random_bytes</code> </td>
+      <td>synchronous <code>uv_random</code> on the IO worker </td>
+      <td><code>os.urandom</code> </td>
+      <td><code>new SecureRandom().nextBytes</code> </td>
+      <td><code>crypto.randomBytes</code> </td>
+    </tr>
+    <tr>
+      <td><code>hex_String</code> </td>
+      <td>one <code>bsts_string_mut(2 * (size_t)len)</code>, filled from a 16-entry table </td>
+      <td><code>.hex()</code> on the slice </td>
+      <td>the size check, then one <code>Array[Char]</code> of <code>2 * len</code>, in the shared <code>Predef.scala</code> </td>
+      <td>the same code as the JVM, with Node&rsquo;s limit </td>
+    </tr>
+  </tbody>
+</table>
+<p>On the JVM use <code>new SecureRandom()</code>, not <code>getInstanceStrong</code>, which can block for a long time on some hosts.</p>
+<h4><a href="#hex-string-when-the-result-does-not-fit" name="hex-string-when-the-result-does-not-fit" class="anchor"><span class="anchor-link"></span></a><code>hex_String</code> when the result does not fit</h4>
+<p>A <code>Bytes</code> can be large enough that its hex is longer than a <code>String</code> can be. Whether that can happen depends on the backend:</p>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>Largest <code>Bytes</code> </th>
+      <th>Largest <code>String</code> </th>
+      <th>Largest <code>Bytes</code> whose hex fits </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>C </td>
+      <td>2^31 - 1 bytes (<code>int len</code>) </td>
+      <td>2^63 - 1 UTF-8 bytes (<code>BSTS_STRING_LEN_LIMIT</code>) </td>
+      <td>any </td>
+    </tr>
+    <tr>
+      <td>Python </td>
+      <td>host memory </td>
+      <td>host memory </td>
+      <td>any </td>
+    </tr>
+    <tr>
+      <td>JVM </td>
+      <td>2^31 - 1 bytes </td>
+      <td>2^31 - 1 chars </td>
+      <td>2^30 - 1 bytes </td>
+    </tr>
+    <tr>
+      <td>Node </td>
+      <td>2^31 - 1 bytes </td>
+      <td>2^29 - 24 chars in current V8 </td>
+      <td>2^28 - 12 bytes </td>
+    </tr>
+  </tbody>
+</table>
+<p>So C and Python always have room, the JVM runs out above 1 GiB of bytes and Node above 256 MiB.</p>
+<p>When the result does not fit, <code>hex_String</code> ends the program the way running out of memory does. The program asked for a value the host cannot hold, which is what out of memory means, and <a href="prog_concurrency_design.html">Prog Concurrency API Design</a> allows that as the only runtime crash. It is also not a new failure: any function that builds a <code>String</code>, such as concatenation, can meet the same limit.</p>
+<p>Each backend has to do this on purpose:</p>
+<ul>
+  <li><strong>C.</strong> No length fails the limit, but the doubling must be done in  <code>size_t</code>. <code>2 * len</code> in <code>int</code> overflows from 2^30 bytes up, which is  undefined behavior. <code>bsts_string_mut</code> already aborts when the  allocation fails.</li>
+  <li><strong>JVM.</strong> <code>2 * len</code> in <code>Int</code> is negative from 2^30 bytes up, and  <code>new Array[Char]</code> would throw <code>NegativeArraySizeException</code>. That is an  ordinary exception, and the wrong kind of failure. Compare in <code>Long</code>  first and throw <code>OutOfMemoryError</code>, as the JDK&rsquo;s <code>String.repeat</code> does.  The evaluator already treats that error as fatal: it catches only  non-fatal exceptions, and a run rethrows it after releasing what it  owns.</li>
+  <li><strong>Node.</strong> The same code and the same <code>OutOfMemoryError</code>, with the limit  read from <code>buffer.constants.MAX_STRING_LENGTH</code>. Without the check V8  throws <code>RangeError: Invalid string length</code>, which Scala.js presents as  an ordinary exception.</li>
+  <li><strong>Python.</strong> <code>.hex()</code> raises <code>MemoryError</code> when it cannot allocate.  There is no fixed limit to check.</li>
+</ul>
+<p><code>random_hex</code> passes a count that <code>random_bytes</code> accepts straight to <code>hex_String</code>, so it ends the program above the same sizes. It adds no check of its own, because the limit differs by backend and a request that large is gigabytes of output.</p>
+<p>Alternatives considered:</p>
+<ul>
+  <li><strong>Return <code>Option[String]</code>.</strong> Every caller would handle a case that  takes a gigabyte of input to reach, and which inputs give <code>None</code> would  differ by backend.</li>
+  <li><strong>Return the empty string.</strong> <code>concat_all_Bytes</code> and  <code>utf8_bytes_from_String</code> do return empty <code>Bytes</code> today when a result  passes 2^31 - 1 bytes. That is a wrong answer with no signal, and  <code>hex_String</code> does not copy it.</li>
+</ul>
+<h4><a href="#random-bytes-on-c" name="random-bytes-on-c" class="anchor"><span class="anchor-link"></span></a><code>random_bytes</code> on C</h4>
+<p><code>random_bytes</code> is one more job for the runtime&rsquo;s IO worker. It is submitted with <code>bsts_Bosatsu_Prog_suspended_submit_io</code>, as every file operation is:</p>
+<ol>
+  <li>The effect checks <code>count</code> on the loop and suspends the fiber.</li>
+  <li>The IO worker allocates the bytes and fills them with the synchronous  form of <code>uv_random</code>.</li>
+  <li>The completion runs on the loop and resumes the fiber with the <code>Bytes</code>  or the <code>IOError</code>.</li>
+</ol>
+<p>Every request takes this path, whatever its count, so the loop never runs the generator itself. The fiber parks, the loop keeps running, and the result arrives in a completion on the loop. Like the file operations, the job registers no cancel hook: it is short, and a canceled fiber stops when it completes. The IO pool has one worker today, so a request waits its turn behind file operations.</p>
+<p>Alternative considered: the asynchronous form of <code>uv_random</code>, which takes a callback. It runs on libuv&rsquo;s own thread pool, and the C runtime does not use that pool. In the pinned libuv it can abort the process when a thread fails to start. The section &ldquo;Keep computation separate from filesystem work&rdquo; in <a href="prog_concurrency_design.html">Prog Concurrency API Design</a> gives the rule, and it covers indirect users of the pool such as this one. If the runtime later accepts libuv&rsquo;s pool, this call can move with the file operations.</p>
+<p>The staging name behind <code>replace_file</code> already calls <code>uv_random</code> this way. With <code>random_bytes</code> and <code>hex_String</code> that name can be built in Bosatsu as a prefix and <code>random_hex(16)</code>. That removes <code>native_stage_name</code> from all four backends, which build the name three different ways today.</p>
+<p>Cost is one host call per <code>random_bytes</code>, and on C one trip to the IO worker. A tool that needs many non-secret random values should seed one pure generator rather than call <code>random_below</code> in a loop.</p>
+<h2><a href="#4-file-metadata-canonical-paths-modification-times-hard-links" name="4-file-metadata-canonical-paths-modification-times-hard-links" class="anchor"><span class="anchor-link"></span></a>4. File metadata: canonical paths, modification times, hard links</h2>
+<p>All additions go in <code>Bosatsu/IO/File</code> and follow its existing conventions. A lookup has a path form and an <code>_at</code> form relative to an open directory. An operation on an open object takes its <code>Handle</code> under the plain name, as <code>set_mode</code> and <code>sync</code> do.</p>
+<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>Canonical path </th>
+      <th>Set mtime </th>
+      <th>Hard link </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Rust </td>
+      <td><code>fs::canonicalize(p) -&gt; io::Result&lt;PathBuf&gt;</code> </td>
+      <td><code>File::set_modified(SystemTime)</code>, on the open file </td>
+      <td><code>fs::hard_link(original, link)</code> </td>
+    </tr>
+    <tr>
+      <td>Haskell </td>
+      <td><code>canonicalizePath :: FilePath -&gt; IO FilePath</code> </td>
+      <td><code>setModificationTime :: FilePath -&gt; UTCTime -&gt; IO ()</code> </td>
+      <td><code>createLink</code> (<code>unix</code>) </td>
+    </tr>
+    <tr>
+      <td>Scala </td>
+      <td><code>path.toRealPath()</code> </td>
+      <td><code>Files.setLastModifiedTime(path, t)</code>, <code>os.mtime.set</code> </td>
+      <td><code>Files.createLink(link, existing)</code>, <code>os.hardlink</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Lessons taken:</p>
+<ul>
+  <li>Rust&rsquo;s <code>canonicalize</code> fails when the path does not exist. Haskell&rsquo;s  returns a partly resolved path instead, and the caller cannot tell which  part was checked. Bosatsu fails.</li>
+  <li>Rust&rsquo;s <code>canonicalize</code> returns <code>\\?\</code> verbatim paths on Windows, which  many programs then mishandle (hence the <code>dunce</code> crate). Bosatsu returns  the ordinary drive-absolute spelling whenever one exists.</li>
+  <li>Rust sets times on the open <code>File</code>. That is the form that cannot be  redirected by a concurrent rename, and it is how <code>set_mode</code> already  works here.</li>
+  <li>Rust and Java take the two hard-link arguments in opposite orders.  Bosatsu uses the order <code>create_symlink</code> already has.</li>
+</ul>
+<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<pre class="prettyprint"><code class="language-bosatsu"># Resolve every symlink, &quot;.&quot; and &quot;..&quot; and return the absolute path of an
+# existing entry. NotFound if any component, including the last, is
+# missing.
+#
+# The result is a snapshot. It is right for display, for a cache key and
+# for choosing a base directory once. It is not a security check: a path
+# that is canonical now can resolve elsewhere by the next lookup. To
+# confine access to a directory, use open_dir and the *_at functions.
+# To ask whether two paths name one object, open both and use same_file.
+external def canonicalize(path: Path) -&gt; Prog[IOError, Path]
+
+# Set the modification time of this open object and leave its access
+# time alone, as set_mode changes its mode. Filesystems round: after
+# setting, stat can report an earlier time, by up to two seconds on
+# some. InvalidArgument for a time the host cannot represent. If
+# unsupported (including regular files on the JVM), use set_mtime_at
+# with the open parent.
+external def set_mtime(h: Handle, mtime: Instant) -&gt; Prog[IOError, Unit]
+
+# Set the modification time of one child of an open directory. A final
+# symlink is changed itself, not followed, matching stat_at.
+def set_mtime_at(dir: Handle, name: Path, mtime: Instant) -&gt; Prog[IOError, Unit]
+
+# Create `link` as a second name for the file `existing`. Never replaces:
+# an existing `link` is AlreadyExists. A symlink at `existing` is linked
+# itself, not followed. A directory is an error. Different filesystems
+# give CrossDeviceLink.
+def create_hard_link(existing: Path, link: Path) -&gt; Prog[IOError, Unit]
+
+def create_hard_link_at(
+  existing_dir: Handle, existing_name: Path, link_dir: Handle, link_name: Path
+) -&gt; Prog[IOError, Unit]
+</code></pre>
+<h3><a href="#external-or-utility" name="external-or-utility" class="anchor"><span class="anchor-link"></span></a>External or utility</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Name </th>
+      <th>Kind </th>
+      <th>Why </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>canonicalize</code> </td>
+      <td>external </td>
+      <td>Host call. No leaf validation is needed. </td>
+    </tr>
+    <tr>
+      <td><code>set_mtime</code> </td>
+      <td>external </td>
+      <td>Host call on a descriptor. </td>
+    </tr>
+    <tr>
+      <td><code>native_set_mtime_at</code> </td>
+      <td>external, private </td>
+      <td>Host call. </td>
+    </tr>
+    <tr>
+      <td><code>set_mtime_at</code> </td>
+      <td>Bosatsu </td>
+      <td><code>checked(name, native_set_mtime_at(...))</code>, as every other <code>_at</code> function validates its name. </td>
+    </tr>
+    <tr>
+      <td><code>native_create_hard_link</code>, <code>native_create_hard_link_at</code> </td>
+      <td>external, private </td>
+      <td>Host calls. </td>
+    </tr>
+    <tr>
+      <td><code>create_hard_link</code>, <code>create_hard_link_at</code> </td>
+      <td>Bosatsu </td>
+      <td>Validate names with <code>file_target</code> and <code>checked</code>, then call the native form. </td>
+    </tr>
+  </tbody>
+</table>
+<p><code>set_mtime</code> has no form that takes a path. The plain name is the handle form, as with <code>set_mode</code>, so a path form would need another name. With a path, open the parent and name the child: <code>with_dir(parent, dir -&gt; set_mtime_at(dir, name, mtime))</code>. That also works for regular files on the JVM, where the handle form does not. A &ldquo;touch&rdquo; is <code>now_wall</code> followed by either form.</p>
+<p>Copying a file is already expressible with <code>with_file</code>, <code>replace_file</code> and <code>copy_bytes</code>. A <code>copy_file</code> utility that uses the host&rsquo;s clone call (<code>uv_fs_copyfile</code>) for speed is worth a separate proposal.</p>
+<h3><a href="#why-these-are-hard-to-misuse" name="why-these-are-hard-to-misuse" class="anchor"><span class="anchor-link"></span></a>Why these are hard to misuse</h3>
+<ul>
+  <li><code>canonicalize</code> then &ldquo;check the prefix&rdquo; then &ldquo;open the path&rdquo; is the  classic insecure sandbox. The doc comment names the safe alternative,  and that alternative already exists.</li>
+  <li>Mode and time changes have no form that silently follows a final  symlink.</li>
+  <li><code>create_hard_link</code> is exclusive. Swapping its arguments yields  <code>NotFound</code> or <code>AlreadyExists</code>, never a replaced file.</li>
+  <li>A time that cannot be stored exactly is rounded by the filesystem, not  by Bosatsu. The comment tells callers to compare against what <code>stat</code>  reports afterwards, not against the value they passed.</li>
+</ul>
+<h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>C </th>
+      <th>Python </th>
+      <th>JVM </th>
+      <th>Node </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>canonicalize</code> </td>
+      <td><code>realpath(3)</code> on the IO worker </td>
+      <td><code>os.path.realpath(p, strict=True)</code> </td>
+      <td><code>toRealPath()</code> </td>
+      <td><code>fs.realpathSync.native</code> </td>
+    </tr>
+    <tr>
+      <td><code>set_mtime</code> </td>
+      <td><code>futimens</code> with <code>UTIME_OMIT</code> </td>
+      <td><code>os.utime(fd, ns=...)</code> </td>
+      <td>directories only, else Unsupported </td>
+      <td><code>fs.futimesSync</code> </td>
+    </tr>
+    <tr>
+      <td><code>native_set_mtime_at</code> </td>
+      <td><code>utimensat</code> with <code>AT_SYMLINK_NOFOLLOW</code> </td>
+      <td><code>os.utime(name, dir_fd=..., follow_symlinks=False)</code> </td>
+      <td><code>SecureDirectoryStream.getFileAttributeView(name, ..., NOFOLLOW_LINKS).setTimes</code> </td>
+      <td>Unsupported unless descriptor-relative lookup exists </td>
+    </tr>
+    <tr>
+      <td><code>native_create_hard_link</code> </td>
+      <td><code>linkat</code> with flags <code>0</code> </td>
+      <td><code>os.link(..., follow_symlinks=False)</code> </td>
+      <td><code>Files.createLink(link, existing)</code> </td>
+      <td><code>fs.linkSync</code> </td>
+    </tr>
+    <tr>
+      <td><code>native_create_hard_link_at</code> </td>
+      <td><code>linkat</code> </td>
+      <td><code>os.link</code> with both <code>dir_fd</code>s </td>
+      <td>Unsupported </td>
+      <td>Unsupported </td>
+    </tr>
+  </tbody>
+</table>
+<p>Notes:</p>
+<ul>
+  <li>The C runtime should call <code>futimens</code> and <code>utimensat</code> directly.  <code>uv_fs_futime</code> takes seconds as a <code>double</code>, which cannot hold nanosecond  times, and only recent libuv can leave the access time unchanged.</li>
+  <li>POSIX lets <code>link()</code> follow or not follow a symlink, and hosts differ.  <code>linkat</code> with flags <code>0</code> gives one behavior everywhere.</li>
+  <li>Python and Node set both times in one call, so they read the access time  from the same descriptor first and pass it back.</li>
+  <li>The JVM cells match what <code>set_mode</code> and <code>stat_handle</code> already do there.</li>
+</ul>
+<h2><a href="#5-terminals" name="5-terminals" class="anchor"><span class="anchor-link"></span></a>5. Terminals</h2>
+<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>Is it a terminal </th>
+      <th>Size </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Rust </td>
+      <td><code>std::io::IsTerminal</code>: <code>stdout().is_terminal() -&gt; bool</code> </td>
+      <td><code>terminal_size() -&gt; Option&lt;(Width, Height)&gt;</code> (crate) </td>
+    </tr>
+    <tr>
+      <td>Haskell </td>
+      <td><code>hIsTerminalDevice :: Handle -&gt; IO Bool</code> </td>
+      <td><code>size :: IO (Maybe (Window n))</code> (<code>terminal-size</code>) </td>
+    </tr>
+    <tr>
+      <td>Scala / Java </td>
+      <td><code>System.console() != null</code>, <code>Console.isTerminal()</code> since JDK 22 </td>
+      <td>none in the JDK; JLine&rsquo;s <code>Terminal.getSize</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Lessons taken:</p>
+<ul>
+  <li>Rust and Haskell ask about a specific stream. Java asks about the  process, which is wrong as soon as only one of stdout and stderr is  redirected. The API takes the <code>Handle</code>.</li>
+  <li>A terminal can report a size of 0 by 0. Code that divides by the width  then fails only inside some CI systems. The size is an <code>Option</code>, and  both numbers are at least 1 when it is present.</li>
+  <li>Color decisions are made wrongly in many tools because the conventions  (<code>NO_COLOR</code>, <code>TERM=dumb</code>, a <code>--color</code> flag) are folklore. Rust&rsquo;s <code>clap</code>  and <code>anstream</code> settled on a three-way <code>ColorChoice</code>. Bosatsu ships the  same decision as a function.</li>
+</ul>
+<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<p>New package <code>Bosatsu/IO/Terminal</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Bosatsu/IO/Terminal
+
+from Bosatsu/Prog import Prog
+from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Handle import Handle
+
+export (
+  is_terminal, TerminalSize(), terminal_size,
+  ColorChoice(), use_color, display_width,
+)
+exposes Bosatsu/IO/Error, Bosatsu/IO/Handle, Bosatsu/Prog
+
+# Whether this handle is connected to a terminal. Ask about the handle
+# you are going to read or write. BadFileDescriptor for a closed handle.
+# Unsupported when the backend cannot answer for this handle.
+external def is_terminal(h: Handle) -&gt; Prog[IOError, Bool]
+
+# Both fields are at least 1 in a value the runtime returns.
+struct TerminalSize(columns: Int, rows: Int)
+
+# The size of the terminal behind this handle. None when the handle is
+# not a terminal or the terminal reports no size. The answer is a
+# snapshot. Ask again before each redraw; the query is cheap.
+external def terminal_size(h: Handle) -&gt; Prog[IOError, Option[TerminalSize]]
+
+# What the user asked for, usually from a --color flag.
+enum ColorChoice:
+  Auto
+  Always
+  Never
+
+# Whether to write color and other escape sequences to `out`.
+# Always and Never are obeyed. Auto is True only if NO_COLOR is unset or
+# empty, TERM is not &quot;dumb&quot;, and `out` is a terminal. Any failure to find
+# out is False: when in doubt, write plain text.
+def use_color(out: Handle, choice: ColorChoice) -&gt; forall e. Prog[e, Bool]
+
+# The width to wrap or truncate to when writing to `out`: a positive
+# integer in COLUMNS if set, else the terminal&#39;s width, else `default`.
+def display_width(out: Handle, default: Int) -&gt; forall e. Prog[e, Int]
+</code></pre>
+<h3><a href="#external-or-utility" name="external-or-utility" class="anchor"><span class="anchor-link"></span></a>External or utility</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Name </th>
+      <th>Kind </th>
+      <th>Why </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>is_terminal</code>, <code>terminal_size</code> </td>
+      <td>external </td>
+      <td>Host calls on a descriptor. </td>
+    </tr>
+    <tr>
+      <td><code>TerminalSize</code>, <code>ColorChoice</code> </td>
+      <td>Bosatsu types </td>
+      <td>Plain data. </td>
+    </tr>
+    <tr>
+      <td><code>use_color</code> </td>
+      <td>Bosatsu </td>
+      <td><code>get_env</code> twice, then <code>is_terminal</code>, with errors recovered to <code>False</code>. </td>
+    </tr>
+    <tr>
+      <td><code>display_width</code> </td>
+      <td>Bosatsu </td>
+      <td><code>get_env(&quot;COLUMNS&quot;)</code> with <code>string_to_Int</code>, then <code>terminal_size</code>. The order is Python&rsquo;s <code>shutil.get_terminal_size</code>: an exported <code>COLUMNS</code> is a deliberate override. </td>
+    </tr>
+  </tbody>
+</table>
+<p>The two utilities are infallible by type. A formatting decision should never be the reason a tool fails, and the conservative answer is always available.</p>
+<h3><a href="#out-of-scope" name="out-of-scope" class="anchor"><span class="anchor-link"></span></a>Out of scope</h3>
+<p>Raw mode, echo control and cursor movement change terminal state that must be restored on every exit path, including a signal. They need <code>bracket</code> and the signal design. Escape sequences themselves need no runtime support and can be an ordinary Bosatsu library. Window-size change notifications come with signals.</p>
+<h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
+<table>
+  <thead>
+    <tr>
+      <th> </th>
+      <th>C </th>
+      <th>Python </th>
+      <th>JVM </th>
+      <th>Node </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>is_terminal</code> </td>
+      <td><code>isatty(fd)</code> </td>
+      <td><code>os.isatty(fd)</code> </td>
+      <td>see below </td>
+      <td><code>tty.isatty(fd)</code> </td>
+    </tr>
+    <tr>
+      <td><code>terminal_size</code> </td>
+      <td><code>ioctl(fd, TIOCGWINSZ)</code> </td>
+      <td><code>os.get_terminal_size(fd)</code> </td>
+      <td>Unsupported </td>
+      <td><code>process.stdout</code> / <code>process.stderr</code> <code>columns</code> and <code>rows</code>; Unsupported for other handles </td>
+    </tr>
+  </tbody>
+</table>
+<p>Both C calls return at once, so they run as direct effects with no trip through the IO worker. <code>uv_tty_get_winsize</code> needs an initialized <code>uv_tty_t</code>, which reopens the terminal and changes its mode, so the runtime should use <code>ioctl</code> on the descriptor it already has.</p>
+<p>The JVM cannot ask about one descriptor. Proposed behavior for the three standard handles:</p>
+<ol>
+  <li>On JDK 22 or later, if <code>System.console()</code> is present and its  <code>isTerminal()</code> is true, answer <code>True</code> for stdin and stdout.</li>
+  <li>Otherwise return <code>Unsupported</code>. A false <code>isTerminal()</code> does not say  which of the two was redirected.</li>
+</ol>
+<p>Stderr and every other handle are <code>Unsupported</code>. <code>use_color</code> then answers <code>False</code> and <code>display_width</code> falls back to <code>COLUMNS</code> or the caller&rsquo;s value, so a tool run through the JVM evaluator prints plain text at a fixed width. That is the right degradation for an evaluator used mostly in builds and tests.</p>
+<h2><a href="#implementation-plan" name="implementation-plan" class="anchor"><span class="anchor-link"></span></a>Implementation plan</h2>
+<p>Each new external needs the same five edits:</p>
+<ol>
+  <li>the declaration in the package source under <code>test_workspace/Bosatsu/</code>,</li>
+  <li>JVM and Node: a <code>ReservedPackage</code> entry for each new package, the  registration in <code>Predef.scala</code> or the platform&rsquo;s  <code>PredefIoCorePlatform.scala</code>, and <code>ReservedNamesTest</code>,</li>
+  <li>Python: the function in <code>test_workspace/ProgExt.py</code> and its line in  <code>test_workspace/Prog.bosatsu_externals</code>,</li>
+  <li>C: a <code>bosatsu_ext_Bosatsu_l_IO_l_&lt;Package&gt;.h</code> header and the  implementation in <code>bosatsu_ext_Bosatsu_l_IO_l_Core.c</code>  (<code>hex_String</code> goes in the existing <code>Bosatsu/IO/Bytes</code> files),</li>
+  <li><code>test_workspace/core_alpha_conf.json</code>: add <code>Bosatsu/IO/System</code>,  <code>Bosatsu/IO/Random</code> and <code>Bosatsu/IO/Terminal</code> to <code>exported_packages</code>.</li>
+</ol>
+<p>The sections are independent and can land in any order. Suggested order, smallest first:</p>
+<ol>
+  <li>Timeouts. The only runtime change is <code>sleep</code>: its type, and what each  runtime does with a negative or very long duration.</li>
+  <li>Randomness. <code>hex_String</code> first: it is pure and stands alone. Then  <code>random_bytes</code>, which on C is one more job for the IO worker.</li>
+  <li>System info. Six externals, all one-line host calls.</li>
+  <li>Terminals. Two externals and the JVM decision above.</li>
+  <li>File metadata. Five externals with the most per-backend variation.</li>
+</ol>
+<h2><a href="#tests" name="tests" class="anchor"><span class="anchor-link"></span></a>Tests</h2>
+<ul>
+  <li><strong><code>sleep</code>.</strong> A negative and a zero duration return without parking; a  sleep longer than the host timer&rsquo;s range parks and can still be  canceled.</li>
+  <li><strong>Timeouts.</strong> Extend <code>ConcurrentTest.bosatsu</code>: <code>prog</code> wins, the timer  wins, <code>prog</code> fails, a release fails while stopping, <code>prog</code> completes  while stopping, and cancellation of the caller. For <code>timeout_or</code>: the  fallback does not run when <code>prog</code> wins, and when the timer wins it runs  once, after <code>prog</code>&rsquo;s release. All use <code>sleep</code> and joins, so they run the  same on every backend.</li>
+  <li><strong>System info.</strong> <code>working_dir</code> is absolute and <code>stat</code> finds it;  <code>available_parallelism</code> is at least 1; <code>platform</code> maps every spelling in  the table, tested as a pure function over strings; a child spawned with  <code>Command</code>&rsquo;s <code>cwd</code> reports that directory.</li>
+  <li><strong><code>hex_String</code>.</strong> Added to the <code>Bytes</code> tests: the empty value, every  byte from 0 to 255 against a table, and a slice with a non-zero offset.  On the JVM and Node the size check is its own function of a length and  a limit, tested on both sides of the limit without allocating.</li>
+  <li><strong>Randomness.</strong> Sizes 0, 1 and a large count have exact lengths; a  negative count and one above 2^31 - 1 are <code>InvalidArgument</code>; two 32-byte  draws differ; <code>random_hex(16)</code> has 32 characters; <code>random_below</code> stays  in range for bounds 1, 2, 255, 256, 257 and a bound wider than 64 bits.  On C, several fibers that call <code>random_bytes</code> at once all complete, and  a timer on another fiber fires while a large request is being filled.</li>
+  <li><strong>File metadata.</strong> <code>canonicalize</code> through a symlink chain, on a  missing leaf and on a dangling link; <code>set_mtime</code> on an open file, then  <code>stat_handle</code>, within the filesystem&rsquo;s rounding; <code>set_mtime_at</code> on a symlink leaves the target&rsquo;s  time alone; a hard link passes <code>same_file</code>; an existing link name is  <code>AlreadyExists</code>.</li>
+  <li><strong>Terminals.</strong> A handle on a regular file and on a pipe is not a  terminal and has no size; a closed handle is <code>BadFileDescriptor</code>;  <code>use_color</code> over every combination of choice, <code>NO_COLOR</code> and <code>TERM</code>, run as a child with an edited environment. A true terminal needs  a pty, so that case runs only where the C tests can open one.</li>
+</ul>
+<h2><a href="#open-questions" name="open-questions" class="anchor"><span class="anchor-link"></span></a>Open questions</h2>
+<ol>
+  <li><code>Bosatsu/IO/System</code> or <code>Bosatsu/IO/Host</code> for the package name?</li>
+  <li>Should <code>get_env</code> and <code>env_names</code> be re-exported from the new system  package, since that is where users will look for them?</li>
+  <li>Is <code>Unsupported</code> right for terminal queries on the JVM, or should the  evaluator probe with a child process that inherits the descriptor?</li>
+  <li>Should <code>OperatingSystem</code> name more systems now? Adding a case later breaks  exhaustive matches, while <code>OtherOs(name)</code> already carries the name.</li>
+</ol>
+<div class="source-github">
+The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/master/docs/src/main/paradox/design-docs/cli_host_io_additions_design.md">here</a>.
+</div>
+
+<div class="nav-next">
+<p><strong>Next:</strong> <a href="../design-docs/recur_int_decrease_design.html"><code>recur</code> Type-Directed Decrease Design</a></p>
+</div>
+</div>
+<div class="large-3 show-for-large column" data-sticky-container>
+<nav class="sidebar sticky" data-sticky data-anchor="docs" data-sticky-on="large">
+<div class="page-nav">
+<div class="nav-title">On this page:</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="../design-docs/cli_host_io_additions_design.html#host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" class="header">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+</ul>
+</div>
+</div>
+</nav>
+</div>
+</div>
+
+</section>
+</div>
+
+</div>
+
+<footer class="site-footer">
+
+<section class="site-footer-nav">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 medium-4 large-3 text-center column">
+<div class="nav-links">
+<ul>
+<!-- <li><a href="https://www.example.com/products/">Products</a> -->
+</ul>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+</section>
+
+<section class="site-footer-base">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 text-center large-9 column">
+
+<!--
+<div class="copyright">
+<span class="text">&copy; 2026</span>
+<a href="https://www.example.com" class="logo">logo</a>
+</div>
+-->
+</div>
+
+</div>
+</div>
+</div>
+</section>
+</footer>
+
+</div>
+</div>
+</div>
+</body>
+
+<script type="text/javascript" src="../lib/foundation/dist/foundation.min.js"></script>
+<script type="text/javascript">jQuery(document).foundation();</script>
+<script type="text/javascript" src="../js/magellan.js"></script>
+
+<style type="text/css">@import "../lib/prettify/prettify.css";</style>
+<script type="text/javascript" src="../lib/prettify/prettify.js"></script>
+<script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
+<script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-7071e093-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+
+
+</html>
