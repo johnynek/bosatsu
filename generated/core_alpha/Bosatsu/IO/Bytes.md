@@ -17,11 +17,11 @@ public dependencies: [`Bosatsu/Collection/Array`](../Collection/Array.html)
 [`find_Bytes`](#value-find-bytes), [`foldl_Bytes`](#value-foldl-bytes),
 [`from_Array_Int`](#value-from-array-int), [`from_List_Int`](#value-from-list-int),
 [`get_Bytes`](#value-get-bytes), [`get_map_Bytes`](#value-get-map-bytes),
-[`get_or_Bytes`](#value-get-or-bytes), [`index_in_range_Bytes`](#value-index-in-range-bytes),
-[`size_Bytes`](#value-size-bytes), [`slice_Bytes`](#value-slice-bytes),
-[`starts_with_Bytes`](#value-starts-with-bytes), [`to_Array_Int`](#value-to-array-int),
-[`to_List_Int`](#value-to-list-int), [`utf8_Char_at`](#value-utf8-char-at),
-[`utf8_bytes_from_String`](#value-utf8-bytes-from-string),
+[`get_or_Bytes`](#value-get-or-bytes), [`hex_String`](#value-hex-string),
+[`index_in_range_Bytes`](#value-index-in-range-bytes), [`size_Bytes`](#value-size-bytes),
+[`slice_Bytes`](#value-slice-bytes), [`starts_with_Bytes`](#value-starts-with-bytes),
+[`to_Array_Int`](#value-to-array-int), [`to_List_Int`](#value-to-list-int),
+[`utf8_Char_at`](#value-utf8-char-at), [`utf8_bytes_from_String`](#value-utf8-bytes-from-string),
 [`utf8_bytes_to_String`](#value-utf8-bytes-to-string)
 
 ## Types
@@ -146,6 +146,20 @@ references: [`Bytes`](#type-bytes), [`Int`](../Predef.html#type-int), [`Unit`](.
 
 ```bosatsu
 def get_or_Bytes(bytes: Bytes, idx: Int, default: () -> Int) -> Int
+```
+
+<a id="value-hex-string"></a>
+
+### `hex_String`
+
+Two lowercase hex digits per byte, high digit first. For example,
+hex_String(from_List_Int([0, 171, 255])) is "00abff".
+A result too long for the host String fails like running out of memory.
+
+references: [`Bytes`](#type-bytes), [`String`](../Predef.html#type-string)
+
+```bosatsu
+def hex_String(bytes: Bytes) -> String
 ```
 
 <a id="value-index-in-range-bytes"></a>
