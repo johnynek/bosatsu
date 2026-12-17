@@ -64,6 +64,22 @@ private[bosatsu] object PredefIoCorePlatform {
       case _ => Left(PredefImpl.ioerror_invalid_argument("expected Path"))
     }
 
+  private def createHardLink(existing: Value, link: Value): Value =
+    PredefImpl.fileEffect("create_hard_link") {
+      try {
+        for {
+          src <- pathBytes(existing)
+          dst <- pathBytes(link)
+        } yield {
+          PosixSymlinks.hardLink(src, dst)
+          Value.UnitValue
+        }
+      } catch {
+        case _: PosixSymlinks.CrossDeviceLinkException =>
+          Left(PredefImpl.ioerror_cross_device_link("create_hard_link"))
+      }
+    }
+
   private def createSymlink(target: Value, link: Value): Value =
     PredefImpl.fileEffect("create_symlink") {
       for {
@@ -150,6 +166,26 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoFile.external("native_stat_at"),
         FfiCall.Fn2(PredefImpl.prog_core_stat_at(_, _))
+      )
+      .add(
+        IoFile.external("canonicalize"),
+        FfiCall.Fn1(PredefImpl.prog_core_canonicalize(_))
+      )
+      .add(
+        IoFile.external("set_mtime"),
+        FfiCall.Fn2(PredefImpl.prog_core_set_mtime(_, _))
+      )
+      .add(
+        IoFile.external("native_set_mtime_at"),
+        FfiCall.Fn3(PredefImpl.prog_core_set_mtime_at(_, _, _))
+      )
+      .add(
+        IoFile.external("native_create_hard_link"),
+        FfiCall.Fn2(createHardLink(_, _))
+      )
+      .add(
+        IoFile.external("native_create_hard_link_at"),
+        FfiCall.Fn2(PredefImpl.prog_core_create_hard_link_at(_, _))
       )
       .add(
         IoFile.external("native_create_symlink"),

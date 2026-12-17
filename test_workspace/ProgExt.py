@@ -13,6 +13,7 @@ import heapq
 import io
 import math
 import os
+from pathlib import Path
 import select
 import stat as _stat
 import struct as _struct
@@ -1641,6 +1642,40 @@ def stat_path(path):
 def native_stat_at(parent, name):
     return _file_effect("stat_at", lambda: _entry_stat(parent, name))
 
+def canonicalize(path):
+    def run():
+        p = _native_path(path)
+        # Even strict realpath can drop a non-directory before "..".
+        # Validate the original spelling, including trailing separators.
+        os.stat(p)
+        if sys.version_info >= (3, 10):
+            resolved = os.path.realpath(p, strict=True)
+        else:
+            # Python 3.9 lacks realpath(strict=True). fsdecode and
+            # fsencode preserve POSIX bytes across pathlib's text API.
+            try:
+                resolved = os.fspath(Path(os.fsdecode(p)).resolve(strict=True))
+            except RuntimeError as exc:
+                raise OSError(_errno.ELOOP, "symlink loop") from exc
+        return _BosatsuBytes(_path_bytes(resolved))
+    return _file_effect("canonicalize", run)
+
+def _hard_link(src, dst):
+    source = _parent_fd(src[0])
+    target = _parent_fd(dst[0])
+    if os.link not in os.supports_follow_symlinks:
+        raise NotImplementedError
+    if source is not None and os.link not in os.supports_dir_fd:
+        raise NotImplementedError
+    os.link(_native_path(src[1]), _native_path(dst[1]),
+            src_dir_fd=source, dst_dir_fd=target, follow_symlinks=False)
+
+def native_create_hard_link(existing, link):
+    return _file_effect("create_hard_link", lambda: _hard_link((None, existing), (None, link)))
+
+def native_create_hard_link_at(existing, link):
+    return _file_effect("create_hard_link_at", lambda: _hard_link(existing, link))
+
 def _create_symlink(parent, name, target):
     if os.name != "posix" or (parent is not None and os.symlink not in os.supports_dir_fd):
         raise NotImplementedError
@@ -1681,6 +1716,24 @@ def set_mode(h, mode):
             raise NotImplementedError
         os.fchmod(_fd(h), _to_posix_mode_bits(mode))
     return _file_effect("set_mode", run)
+
+def set_mtime(h, mtime):
+    def run():
+        fd = _fd(h)
+        if os.utime not in os.supports_fd:
+            raise NotImplementedError
+        os.utime(fd, ns=(os.fstat(fd).st_atime_ns, mtime))
+    return _file_effect("set_mtime", run)
+
+def native_set_mtime_at(parent, name, mtime):
+    def run():
+        fd = _parent_fd(parent)
+        if os.utime not in os.supports_dir_fd or os.utime not in os.supports_follow_symlinks:
+            raise NotImplementedError
+        path = _native_path(name)
+        st = os.stat(path, dir_fd=fd, follow_symlinks=False)
+        os.utime(path, ns=(st.st_atime_ns, mtime), dir_fd=fd, follow_symlinks=False)
+    return _file_effect("set_mtime_at", run)
 
 def _offset(n):
     if not 0 <= n < (1 << 63):

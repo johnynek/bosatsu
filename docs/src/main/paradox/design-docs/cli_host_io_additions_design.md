@@ -1,9 +1,9 @@
 # Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals
 
-Sections 1 and 2, timeouts and system information, are implemented on
-all four backends. The remaining sections are proposals.
+Sections 1 through 4 are implemented. The backend tables describe which
+operations are available on each host. Section 5 remains a proposal.
 
-Date: 2026-12-15, updated 2026-12-16
+Date: 2026-12-15, updated 2026-12-17
 
 ## Problem
 
@@ -723,9 +723,8 @@ speed is worth a separate proposal.
   symlink.
 - `create_hard_link` is exclusive. Swapping its arguments yields
   `NotFound` or `AlreadyExists`, never a replaced file.
-- A time that cannot be stored exactly is rounded by the filesystem, not
-  by Bosatsu. The comment tells callers to compare against what `stat`
-  reports afterwards, not against the value they passed.
+- The filesystem and host binding can round a timestamp. Compare against
+  the stored value read back with `stat`.
 
 ### Backends
 
@@ -734,19 +733,29 @@ speed is worth a separate proposal.
 | `canonicalize` | `realpath(3)` on the IO worker | `os.path.realpath(p, strict=True)` | `toRealPath()` | `fs.realpathSync.native` |
 | `set_mtime` | `futimens` with `UTIME_OMIT` | `os.utime(fd, ns=...)` | directories only, else Unsupported | `fs.futimesSync` |
 | `native_set_mtime_at` | `utimensat` with `AT_SYMLINK_NOFOLLOW` | `os.utime(name, dir_fd=..., follow_symlinks=False)` | `SecureDirectoryStream.getFileAttributeView(name, ..., NOFOLLOW_LINKS).setTimes` | Unsupported unless descriptor-relative lookup exists |
-| `native_create_hard_link` | `linkat` with flags `0` | `os.link(..., follow_symlinks=False)` | `Files.createLink(link, existing)` | `fs.linkSync` |
+| `native_create_hard_link` | `linkat` with flags `0` | `os.link(..., follow_symlinks=False)` | `linkat` on Linux and macOS | `fs.linkSync` on Linux |
 | `native_create_hard_link_at` | `linkat` | `os.link` with both `dir_fd`s | Unsupported | Unsupported |
 
 Notes:
 
-- The C runtime should call `futimens` and `utimensat` directly.
+- The C runtime calls `futimens` and `utimensat` directly.
   `uv_fs_futime` takes seconds as a `double`, which cannot hold nanosecond
   times, and only recent libuv can leave the access time unchanged.
-- POSIX lets `link()` follow or not follow a symlink, and hosts differ.
-  `linkat` with flags `0` gives one behavior everywhere.
-- Python and Node set both times in one call, so they read the access time
-  from the same descriptor first and pass it back.
-- The JVM cells match what `set_mode` and `stat_handle` already do there.
+- On macOS and in Python, `realpath` can resolve `regular-file/..` even
+  though the lookup fails. Check the original spelling with `stat` first.
+  Python 3.9 lacks the strict option and uses `Path.resolve(strict=True)`.
+- POSIX leaves the behavior of `link()` on symlinks to the host. On macOS
+  it follows the symlink. The JVM uses `linkat` with flags `0` to link the
+  entry itself and to identify `EXDEV` without parsing an error message.
+  Node has no `linkat` and returns `Unsupported` outside Linux.
+- Python and Node set both times in one call. They read the access time
+  from the same descriptor or directory-relative entry and pass it back.
+  Node takes seconds as a double. Passing numeric strings preserves the
+  sign of pre-epoch times that Node would otherwise replace with "now".
+- The JVM needs a secure directory stream to set times. Its no-follow
+  attribute view opens the child to change its times, so `set_mtime_at`
+  supports regular files and directories and returns `Unsupported` for
+  symlinks and special files.
 
 ## 5. Terminals
 

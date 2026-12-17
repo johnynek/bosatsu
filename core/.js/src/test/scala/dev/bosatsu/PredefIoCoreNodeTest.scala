@@ -130,6 +130,11 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         val found =
           expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
+        val realPrefix = Bytes.fromUTF8String(fs.realpathSync(dir).toString + "/x")
+        assertEquals(
+          expectRight(runProg(PredefIoCorePlatform.prog_core_canonicalize(raw))),
+          PredefImpl.pathValue(Bytes.unsafeFromArray(realPrefix.copyToArray :+ (-1).toByte))
+        )
         val _ = expectRight(
           runProg(PredefIoCorePlatform.prog_core_remove(raw, False))
         )
@@ -140,6 +145,34 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         )
       } finally deleteTree(dir)
     }
+  }
+
+  test("set_mtime uses the open descriptor and preserves a pre-epoch access time") {
+    val dir = mkTempDir("bosatsu-times-")
+    try {
+      val path = pathJoin(dir, "original")
+      val moved = pathJoin(dir, "moved")
+      val h = expectRight(
+        runProg(
+          PredefIoCorePlatform.prog_core_open_file(bytesValue(path), createNewOpenMode)
+        )
+      )
+      try {
+        val _ = fs.utimesSync(path, "-10", "10")
+        val _ = fs.renameSync(path, moved)
+        val set = PredefIoCorePlatform.prog_core_set_mtime(h, VInt(-1250000000))
+        val _ = expectRight(runProg(set))
+        val info = expectRight(runProg(PredefIoCorePlatform.prog_core_stat_handle(h)))
+        assertEquals(info.asProduct.get(2), VInt(-1250000000): Value)
+        val attrs = fs.statSync(moved, js.Dynamic.literal(bigint = true))
+        assertEquals(attrs.atimeNs.toString, "-10000000000")
+        val huge = VInt(BigInt(1) << 120)
+        val err = expectLeft(runProg(PredefIoCorePlatform.prog_core_set_mtime(h, huge)))
+        assertEquals(ioErrorTagAndContext(err)._1, ioErrInvalidArgument)
+      } finally {
+        val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(h)))
+      }
+    } finally deleteTree(dir)
   }
 
   test(

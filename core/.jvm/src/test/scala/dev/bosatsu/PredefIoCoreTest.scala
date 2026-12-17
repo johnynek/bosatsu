@@ -143,6 +143,10 @@ class PredefIoCoreTest extends munit.FunSuite {
         }
         val found = expectRight(runProg(PredefImpl.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
+        assertEquals(
+          asPath(expectRight(runProg(PredefImpl.prog_core_canonicalize(raw)))),
+          asPath(raw).toRealPath()
+        )
         val parent = expectRight(runProg(PredefImpl.prog_core_open_dir(base)))
         try {
           val names = expectRight(runProg(PredefImpl.prog_core_list_dir_at(parent)))
@@ -309,6 +313,7 @@ class PredefIoCoreTest extends munit.FunSuite {
         )
         assertIoError(PredefImpl.prog_core_stat_handle(h), ioErrUnsupported)
         assertIoError(PredefImpl.prog_core_set_mode(h, VInt(384)), ioErrUnsupported)
+        assertIoError(PredefImpl.prog_core_set_mtime(h, VInt.Zero), ioErrUnsupported)
         assertIoError(PredefImpl.prog_core_same_file(h, h), ioErrUnsupported)
       } finally {
         val _ = expectRight(runProg(PredefImpl.prog_core_close(h)))
@@ -323,6 +328,8 @@ class PredefIoCoreTest extends munit.FunSuite {
         PredefImpl.prog_core_sync(h),
         PredefImpl.prog_core_stat_handle(h),
         PredefImpl.prog_core_set_mode(h, VInt(384)),
+        PredefImpl.prog_core_set_mtime(h, VInt.Zero),
+        PredefImpl.prog_core_set_mtime_at(h, bytesValue("child"), VInt.Zero),
         PredefImpl.prog_core_same_file(h, h),
         PredefImpl.prog_core_list_dir_at(h)
       ).foreach(assertIoError(_, ioErrBadFileDescriptor))
@@ -365,6 +372,22 @@ class PredefIoCoreTest extends munit.FunSuite {
               )
               val _ = expectRight(runProg(PredefImpl.prog_core_stat_handle(child)))
               val _ = expectRight(runProg(PredefImpl.prog_core_set_mode(child, VInt(448))))
+              val _ = expectRight(runProg(PredefImpl.prog_core_set_mtime(child, VInt.Zero)))
+              val actual = moved.resolve("child")
+              assertEquals(Files.getLastModifiedTime(actual).toMillis, 0L)
+              val when = VInt(2000000000)
+              val _ = expectRight(runProg(PredefImpl.prog_core_set_mtime_at(parent, name, when)))
+              assertEquals(Files.getLastModifiedTime(actual).toMillis, 2000L)
+              assertIoError(
+                PredefImpl.prog_core_set_mtime_at(parent, name, VInt(BigInt(1) << 120)),
+                ioErrInvalidArgument
+              )
+              val _ = Files.createSymbolicLink(moved.resolve("link"), actual.getFileName)
+              assertIoError(
+                PredefImpl.prog_core_set_mtime_at(parent, bytesValue("link"), VInt.Zero),
+                ioErrUnsupported
+              )
+              assertEquals(Files.getLastModifiedTime(actual).toMillis, 2000L)
               assertIoError(
                 PredefImpl.prog_core_create_dir_at(child, bytesValue("new"), SumValue(0, UnitValue)),
                 ioErrUnsupported
