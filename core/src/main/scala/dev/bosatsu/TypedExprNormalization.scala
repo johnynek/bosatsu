@@ -687,7 +687,8 @@ object TypedExprNormalization {
     // is none, which is how a rewrite that does not preserve types shows up.
 
     /** `expr` where a rewrite needs a term of type `tpe`. In a well typed
-      * tree the two differ at most in weak-prenex spelling.
+      * tree the two differ at most in weak-prenex spelling, possibly
+      * parameter by parameter for a function.
       */
     def asType[A](expr: TypedExpr[A], tpe: Type): TypedExpr[A] =
       asType(expr, tpe, None)
@@ -702,7 +703,12 @@ object TypedExprNormalization {
         Annotation(expr, tpe, SubtypeEvidence(
           SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
         ))
-      else Annotation(expr, tpe, proof.fold[SubtypeEvidence](SubtypeEvidence.Unrecorded)(SubtypeEvidence(_)))
+      else {
+        val evidence = proof.orElse(
+          SubtypeProof.restateArrow(expr.getType, tpe, kindOf, typeEnv.normalizeAliasHead)
+        )
+        Annotation(expr, tpe, evidence.fold[SubtypeEvidence](SubtypeEvidence.Unrecorded)(SubtypeEvidence(_)))
+      }
 
     /** `evidence` proves `proved <: target`, and a rewrite has left a term
       * of type `actual` where the proof's operand was. The proof for
@@ -2060,6 +2066,11 @@ object TypedExprNormalization {
     loop(in)
   }
 
+  private val Fn2Int = Type.Fun(
+    NonEmptyList.of(Type.IntType, Type.IntType),
+    Type.IntType
+  )
+
   private def isListSpineFn[A](fn: TypedExpr[A], scope: Scope[A]): Boolean =
     fn match {
       case Global(PackageName.PredefName, PredefNames.NonEmptyList, _, _) =>
@@ -2314,6 +2325,22 @@ object TypedExprNormalization {
           Option.when(!(f1 eq fn) || tpe != tpe0 || !(a1 eq args))(App(f1, a1, tpe, tag))
 
         f1 match {
+          case Global(PackageName.PredefName, PredefNames.div, Fn2Int, ftag) =>
+            // Both div by 2^k and arithmetic right shift by k round toward
+            // negative infinity, even for a negative dividend. Inspect the
+            // normalized divisor so constant arithmetic also qualifies.
+            a1 match {
+              case NonEmptyList(x, Literal(Lit.Integer(d), _, dtag) :: Nil)
+                  if d.signum > 0 && d.bitCount == 1 =>
+                val k = d.bitLength - 1
+                if (k == 0) Some(x)
+                else {
+                  val shift = Global(PackageName.PredefName, PredefNames.shift_right_Int, Fn2Int, ftag)
+                  val count = Literal(Lit.fromInt(k), Type.IntType, dtag)
+                  Some(App(shift, NonEmptyList.of(x, count), tpe, tag))
+                }
+              case _ => rebuild
+            }
           case Impl.DirectLambdaExpr(Nil, args1, body, ftag) =>
             val lam = AnnotatedLambda(args1, body, ftag)
             // a lambda applied where it is written has no widening of its own
@@ -4277,11 +4304,6 @@ object TypedExprNormalization {
       case class OpaqueInt[A](intValue: TypedExpr[A]) extends IntAlgebraic[A] {
         def tag: A = intValue.tag
       }
-
-      private val Fn2Int = Type.Fun(
-        NonEmptyList(Type.IntType, Type.IntType :: Nil),
-        Type.IntType
-      )
 
       def optimize[A](
           root: IntAlgebraic[A],

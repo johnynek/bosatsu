@@ -2181,16 +2181,30 @@ static BValue bsts_core_open_dir_at_effect(BValue pair)
   return open_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1), 0, 1, 0);
 }
 
-static BValue bsts_core_stage_name_effect(BValue unit)
+// The runtime test can hold a draw in flight until another fiber's
+// timer fires, without depending on the speed of the host generator.
+void (*bsts_core_test_random_started)(void) = NULL;
+
+static BValue bsts_core_random_bytes_work(BValue count)
 {
-  (void)unit;
-  unsigned char bytes[16];
-  int rc = uv_random(NULL, NULL, bytes, sizeof(bytes), 0, NULL);
-  if (rc < 0) return file_error(-rc, "temporary name");
-  char name[sizeof(".bosatsu-") + 2 * sizeof(bytes)] = ".bosatsu-";
-  for (size_t i = 0; i < sizeof(bytes); ++i)
-    snprintf(name + sizeof(".bosatsu-") - 1 + i * 2, 3, "%02x", (unsigned int)bytes[i]);
-  return file_ok(bsts_path_from_cstr(name));
+  int len = bsts_integer_to_int32(count);
+  if (len == 0) return file_ok(bsts_bytes_empty());
+
+  // Run synchronously on our IO worker, never on libuv's thread pool.
+  uint8_t *data = bsts_bytes_alloc_data(len);
+  if (bsts_core_test_random_started != NULL)
+    bsts_core_test_random_started();
+  int rc = uv_random(NULL, NULL, data, (size_t)len, 0, NULL);
+  if (rc < 0) return file_error(-rc, "random_bytes");
+  return file_ok(bsts_bytes_wrap(data, 0, len));
+}
+
+static BValue bsts_core_random_bytes_effect(BValue count)
+{
+  if (bsts_integer_cmp(count, bsts_integer_from_int(0)) < 0 ||
+      bsts_integer_cmp(count, bsts_integer_from_int(INT32_MAX)) > 0)
+    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_invalid_argument("random_bytes count"));
+  return bsts_core_io_effect(count, bsts_core_random_bytes_work);
 }
 
 static BValue bsts_core_list_dir_at_effect(BValue parent)
@@ -5227,9 +5241,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_temp_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name()
+BValue ___bsts_g_Bosatsu_l_IO_l_Random_l_random__bytes(BValue count)
 {
-  return bsts_core_io_effect(bsts_unit_value(), bsts_core_stage_name_effect);
+  return bsts_prog_effect1(count, bsts_core_random_bytes_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(BValue name)

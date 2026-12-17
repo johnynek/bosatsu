@@ -46,6 +46,8 @@ object PredefNames {
   val add: Name = PredefName.value("add")
   val sub: Name = PredefName.value("sub")
   val mul: Name = PredefName.value("mul")
+  val div: Name = PredefName.value("div")
+  val shift_right_Int: Name = PredefName.value("shift_right_Int")
   val cmp_Int: Name = PredefName.value("cmp_Int")
   val eq_Int: Name = PredefName.value("eq_Int")
   val char_to_String: Name = PredefName.value("char_to_String")

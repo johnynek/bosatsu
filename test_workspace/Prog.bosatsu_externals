@@ -89,8 +89,10 @@
     native_rename: ProgExt.rename_path,
     native_rename_at: ProgExt.native_rename_at,
     create_temp_file: ProgExt.native_create_temp_file,
-    create_temp_dir: ProgExt.native_create_temp_dir,
-    native_stage_name: ProgExt.native_stage_name
+    create_temp_dir: ProgExt.native_create_temp_dir
+  },
+  Bosatsu/IO/Random: {
+    random_bytes: ProgExt.random_bytes
   },
   Bosatsu/IO/Bytes: {
     empty_Bytes: ProgExt.empty_Bytes,
@@ -99,6 +101,7 @@
     to_List_Int: ProgExt.to_List_Int,
     to_Array_Int: ProgExt.to_Array_Int,
     size_Bytes: ProgExt.size_Bytes,
+    hex_String: ProgExt.hex_String,
     cmp_Bytes: ProgExt.cmp_Bytes,
     get_map_Bytes: ProgExt.get_map_Bytes,
     get_or_Bytes: ProgExt.get_or_Bytes,

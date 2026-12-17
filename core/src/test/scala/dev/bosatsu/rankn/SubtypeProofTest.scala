@@ -503,6 +503,19 @@ class SubtypeProofTest extends munit.ScalaCheckSuite {
     val idInt = fn(List(Type.IntType), Type.IntType)
     val hoisted = fn(List(Type.IntType), idInt)
     val outer = Type.forAll(NonEmptyList.one(a -> Kind.Type), fn(List(Type.IntType), fn(List(Type.TyVar(a)), Type.TyVar(a))))
+    // A call can move the forall in a parameter and in the result. The
+    // proof for the argument goes from outer to inner, the result the other way.
+    val callee = fn(List(Type.IntType, inner), inner)
+    val call = fn(List(Type.IntType, outer), outer)
+    val kindOf = new SubtypeProof.Checker(env).kindIn(Map.empty)
+    def restate(t: Type) = SubtypeProof.restateArrow(callee, t, kindOf, env.normalizeAliasHead)
+    val proof = restate(call).getOrElse(fail("could not restate the call"))
+    assertEquals(proof.validate(env, callee, call, Map.empty), Right(()))
+    assertEquals(SubtypeProof.callProofs(proof, callee),
+      Some((List[SubtypeProof](Same, Rebase(inner, Same)), Rebase(outer, Same): SubtypeProof)))
+    assertEquals(restate(fn(List(Type.IntType, idInt), outer)), None)
+    assertEquals(restate(fn(List(outer), outer)), None)
+
     // a proof that starts by instantiating the function is not about its parts
     assertEquals(SubtypeProof.callProofs(Rebase(outer, ForallLeft(NonEmptyList.one(Type.IntType), Same)), inner), None)
     // one that restates a result is: the argument is unchanged, and the

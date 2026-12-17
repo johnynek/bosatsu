@@ -40,6 +40,18 @@ class BytesTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("hex size is checked against the host string limit before narrowing") {
+    List(PredefIoCorePlatform.maxStringLength, Int.MaxValue, 8).foreach { limit =>
+      val largest = limit / 2
+      assertEquals(Bytes.hexLength(largest, limit), largest * 2)
+      // MUnit's intercept rethrows fatal errors, including this one.
+      try {
+        val size = Bytes.hexLength(largest + 1, limit)
+        fail(s"accepted hex length $size above $limit")
+      } catch { case _: OutOfMemoryError => () }
+    }
+  }
+
   property("Show renders every byte as two lowercase hexadecimal digits") {
     forAll { (values: List[Byte]) =>
       val bytes = Bytes.copyFromArray(values.toArray)

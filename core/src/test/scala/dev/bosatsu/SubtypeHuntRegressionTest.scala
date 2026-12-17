@@ -22,6 +22,26 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
       case other                     => fail(s"expected a type error, got ${other.kind}:\n$other")
     }
 
+  // After v -> Box(v) reduces to Box, the proof has to compare the
+  // parameter types forall a. r -> a and r -> forall t. t directly.
+  test("eta reduction preserves a parameter's quantifier equivalence") {
+    accepted(
+      """def use[r](v: forall a. exists h. r -> a) -> Box[r -> forall t. t]:
+        |  Box(v)
+        |""".stripMargin
+    )
+  }
+
+  // Choosing bottom for x leaves f and g hidden. The checked term
+  // quantifies g before f, in order of use, but the proof opens f first.
+  test("packing at a bound respects the order of the remaining existentials") {
+    accepted(
+      """def use(v: forall t. exists a, b. a -> b -> t) -> exists x, f: -* -> +* -> *, g: -* -> +* -> *. g[x, f[x, Int]]:
+        |  v
+        |""".stripMargin
+    )
+  }
+
   test("an unused existential in an alternating parameter annotation is vacuous") {
     accepted(
       "def use[f: * -> *](_: exists a. forall b. exists c. forall d. exists e. f[(a, b, c, d)]) -> Int: 0\n"

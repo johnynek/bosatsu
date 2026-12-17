@@ -1599,7 +1599,7 @@ object TypedExprRecursionCheck {
         PredefNames.add -> PredefOp.IntResult(IntOp.Add),
         PredefNames.sub -> PredefOp.IntResult(IntOp.Sub),
         PredefNames.mul -> PredefOp.IntResult(IntOp.Mul),
-        PredefName.value("div") -> PredefOp.IntResult(IntOp.Div),
+        PredefNames.div -> PredefOp.IntResult(IntOp.Div),
         PredefName.value("mod_Int") -> PredefOp.IntResult(IntOp.Mod),
         PredefNames.cmp_Int -> PredefOp.CmpInt,
         PredefNames.eq_Int -> PredefOp.BoolResult(BoolOp.EqInt),

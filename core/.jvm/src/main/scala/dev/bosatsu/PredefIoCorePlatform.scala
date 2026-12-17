@@ -1,9 +1,23 @@
 package dev.bosatsu
 
 import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile}
+import java.security.{ProviderException, SecureRandom}
 import java.util.Arrays
 
 private[bosatsu] object PredefIoCorePlatform {
+  val maxStringLength: Int = Int.MaxValue
+
+  private lazy val secureRandom = new SecureRandom()
+
+  def randomBytes(count: Int): Option[Bytes] =
+    try {
+      val bytes = new Array[Byte](count)
+      secureRandom.nextBytes(bytes)
+      Some(Bytes.unsafeFromArray(bytes))
+    } catch {
+      case _: ProviderException | _: SecurityException => None
+    }
+
   def blockingSleep(nanos: Long): Unit =
     try Thread.sleep(nanos / 1000000L, (nanos % 1000000L).toInt)
     catch {
@@ -228,10 +242,6 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoFile.external("create_temp_dir"),
         FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
-      )
-      .add(
-        IoFile.external("native_stage_name"),
-        FfiCall.Const(PredefImpl.prog_core_stage_name)
       )
       .add(
         IoProcess.external("get_env"),

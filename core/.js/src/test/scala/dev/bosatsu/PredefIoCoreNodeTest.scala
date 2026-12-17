@@ -556,6 +556,15 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
+  test("random_bytes reports Unsupported without Node crypto") {
+    val draw = PredefImpl.prog_random_bytes(VInt(1))
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      assertEquals(ioErrorTagAndContext(expectLeft(runProg(draw)))._1, ioErrUnsupported)
+      val zero = expectRight(runProg(PredefImpl.prog_random_bytes(VInt.Zero)))
+      assertEquals(PredefImpl.size_Bytes(zero), VInt.Zero)
+    }
+  }
+
   test("sleep also works when the browser cannot block with Atomics.wait") {
     val result = PredefIoCorePlatform.withNodeRuntimeForTest(false) {
       ProgFibers.run(PredefImpl.prog_core_sleep(VInt(1000000)))

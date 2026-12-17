@@ -104,6 +104,7 @@ done
   --input test_workspace/Bosatsu/IO/Time.bosatsu \
   --input test_workspace/Bosatsu/IO/System.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/Random.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
@@ -137,6 +138,7 @@ check_ls_output "$ls_output"
   --input test_workspace/Bosatsu/IO/Time.bosatsu \
   --input test_workspace/Bosatsu/IO/System.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/Random.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \

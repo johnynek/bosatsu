@@ -8043,7 +8043,9 @@ object Infer {
           NonEmptyList.fromList(witnessed.toList.collect { case Left(name) => name }).fold(pack)(ExistsLeft(_, pack))
         }
         proof <-
-          if (actual.sameAs(at)) pure(toWritten)
+          // ExistsLeft opens the remaining binders by position in `at`.
+          // sameAs allows a different order, so rebase in that case too.
+          if (actual == at) pure(toWritten)
           else if (SubtypeProof.prenexEquivalent(actual, at, env.getKindOpt, inspectForall(env)))
             pure(Rebase(at, toWritten): SubtypeProof.Draft)
           else

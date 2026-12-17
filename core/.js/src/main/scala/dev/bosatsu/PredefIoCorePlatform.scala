@@ -148,13 +148,23 @@ private[bosatsu] object PredefIoCorePlatform {
   }
 
   @js.native
+  private trait BufferConstants extends js.Object {
+    val MAX_STRING_LENGTH: Int = js.native
+  }
+
+  @js.native
+  private trait BufferModule extends js.Object {
+    val constants: BufferConstants = js.native
+  }
+
+  @js.native
   private trait RandomBytes extends js.Object {
     @JSName("toString") def hex(encoding: "hex"): String = js.native
   }
 
   @js.native
   private trait Crypto extends js.Object {
-    def randomBytes(count: Int): RandomBytes = js.native
+    def randomBytes(count: Int): Uint8Array & RandomBytes = js.native
   }
 
   @js.native @JSGlobal("require")
@@ -165,6 +175,8 @@ private[bosatsu] object PredefIoCorePlatform {
   private def requireCrypto(module: "crypto"): Crypto = js.native
   @js.native @JSGlobal("require")
   private def requirePath(module: "path"): NodePath = js.native
+  @js.native @JSGlobal("require")
+  private def requireBuffer(module: "buffer"): BufferModule = js.native
   @js.native @JSGlobal("Reflect.get")
   private def fieldOf(value: Any, key: String): Any = js.native
 
@@ -172,8 +184,23 @@ private[bosatsu] object PredefIoCorePlatform {
   private lazy val nodeOs = requireOs("os")
   private lazy val nodeCrypto = requireCrypto("crypto")
   private lazy val nodePath = requirePath("path")
+  private lazy val nodeStringLimit =
+    requireBuffer("buffer").constants.MAX_STRING_LENGTH
   private lazy val nodeProcess: js.Dynamic = js.Dynamic.global.process
   private val exactStats = js.Dynamic.literal(bigint = true)
+
+  def maxStringLength: Int =
+    if (isNodeRuntime) nodeStringLimit else Int.MaxValue
+
+  def randomBytes(count: Int): Option[Bytes] =
+    if (!isNodeRuntime) None
+    else {
+      // Node can be built without crypto. Only the host call is fallible.
+      val result =
+        try Some(nodeCrypto.randomBytes(count))
+        catch { case JavaScriptException(_) => None }
+      result.map(JsBytes.fromUint8Array)
+    }
 
   private def isNodeRuntime: Boolean =
     nodeRuntimeOverride.getOrElse {
@@ -1605,11 +1632,6 @@ private[bosatsu] object PredefIoCorePlatform {
       @scala.annotation.unused dst: Value,
       @scala.annotation.unused mode: Value
   ): Value = relative(src.asProduct.get(0), "rename_at")
-  val prog_core_stage_name: Value =
-    fileEffect("stage name") {
-      val name = ".bosatsu-" + randomTempChunk()
-      Right(PredefImpl.pathValue(Bytes.fromUTF8String(name)))
-    }
 
   def prog_core_stat_handle(h: Value): Value =
     fileEffect("stat_handle")(
@@ -2025,10 +2047,6 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoFile.external("create_temp_dir"),
         FfiCall.Fn2(prog_core_create_temp_dir(_, _))
-      )
-      .add(
-        IoFile.external("native_stage_name"),
-        FfiCall.Const(prog_core_stage_name)
       )
       .add(
         IoProcess.external("get_env"),

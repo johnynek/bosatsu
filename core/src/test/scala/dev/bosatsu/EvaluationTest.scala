@@ -4271,6 +4271,7 @@ tests = ProgTest(_ -> (
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Time.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/Prog/Concurrent.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Handle.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Random.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/File.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Process.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Std.bosatsu")

@@ -150,6 +150,9 @@ object SubtypeProof {
       })
     }
 
+  private def restated(before: Type, after: Type): SubtypeProof =
+    if (before == after) Derivation.Same else Derivation.Rebase(after, Derivation.Same)
+
   /** What a proof that one function type is a subtype of another says
     * about a call.
     *
@@ -169,8 +172,6 @@ object SubtypeProof {
   def callProofs(proof: SubtypeProof, left: Type): Option[(List[SubtypeProof], SubtypeProof)] = {
     import Derivation._
 
-    def restated(before: Type, after: Type): SubtypeProof =
-      if (before == after) Same else Rebase(after, Same)
     def andThen(first: SubtypeProof, middle: Type, second: SubtypeProof): SubtypeProof =
       (first, second) match {
         case (Same, _) => second
@@ -347,6 +348,28 @@ object SubtypeProof {
         eqv(r, result) && ps.toList.corresponds(args.toList)(eqv)
       case _ => false
     })
+
+  /** The proof of `fn <: call` when eta reduction removes a call that
+    * [[sameArrow]] accepts. A Rebase of the whole arrow cannot move a
+    * quantifier inside a contravariant parameter. Restate each argument
+    * at its parameter type and the return value at the call's result type.
+    */
+  private[bosatsu] def restateArrow(
+      fn: Type,
+      call: Type,
+      kindOf: Type => Option[Kind],
+      inspect: Type => Type
+  ): Option[SubtypeProof] = {
+    import Derivation._
+    (inspect(fn), call) match {
+      case (Type.Fun(ps, r), Type.Fun(args, result)) if sameArrow(fn, call, kindOf, inspect) =>
+        val prefix = ps.iterator.zip(args.iterator).foldLeft[SubtypeProof](Same) {
+          case (proof, (param, arg)) => Apply(proof, Argument.Contra(restated(arg, param)))
+        }
+        Some(Apply(prefix, Argument.Co(restated(r, result))))
+      case _ => None
+    }
+  }
 
   /** True when `left` and `right` are one type written with its quantifiers
     * in different places, once aliases are expanded. Each is then a subtype
