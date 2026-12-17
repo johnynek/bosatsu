@@ -5,17 +5,22 @@ import java.nio.file.{Files, Path, Paths}
 import scala.jdk.CollectionConverters._
 import scala.util.matching.Regex
 
-/** Finds the reserved-package and C runtime names a Scala source spells out,
-  * in the shapes [[ReservedPackage]] and `RuntimeIdent` document. Anything
-  * else that mentions them is an error, so a use the scan can't read is
-  * reported rather than skipped.
+/** Finds the reserved-package and C runtime names a Scala source spells out, in
+  * the shapes [[ReservedPackage]] and `RuntimeIdent` document. Anything else
+  * that mentions them is an error, so a use the scan can't read is reported
+  * rather than skipped.
   */
 object ReservedNamesScan {
 
   /** `reserved.helper("name")` at `line`, where `reserved` is the name of a
     * [[ReservedPackage.Reserved]] case
     */
-  final case class Use(reserved: String, helper: String, name: String, line: Int)
+  final case class Use(
+      reserved: String,
+      helper: String,
+      name: String,
+      line: Int
+  )
 
   /** `RuntimeIdent("name")` at `line` */
   final case class RuntimeUse(name: String, line: Int)
@@ -50,7 +55,8 @@ object ReservedNamesScan {
   private val runtimeCall: Regex = raw"\A\s*\(([^)]*)\)".r
 
   def scan(path: String, text: String): Result = {
-    def lineOf(offset: Int): Int = text.iterator.take(offset).count(_ == '\n') + 1
+    def lineOf(offset: Int): Int =
+      text.iterator.take(offset).count(_ == '\n') + 1
     val errors = List.newBuilder[String]
     def error(offset: Int, msg: String): Unit =
       errors.addOne(s"$path:${lineOf(offset)}: $msg"): Unit
@@ -87,26 +93,36 @@ object ReservedNamesScan {
                   error(m.start, s"don't rename $orig in an import")
                 case _ => ()
               }
-            if ((path.lastOption.contains("RuntimeIdent")) && selectors.nonEmpty)
+            if (
+              (path.lastOption.contains("RuntimeIdent")) && selectors.nonEmpty
+            )
               error(m.start, "import RuntimeIdent itself, not its members")
           case idx =>
             path.drop(idx + 1) match {
               case Nil =>
                 selectors match {
-                  case None => ()
+                  case None                  => ()
                   case Some("*") | Some("_") =>
                     error(m.start, "don't import ReservedPackage.*")
                   case Some(group) =>
-                    group.stripPrefix("{").stripSuffix("}").split(",").iterator
+                    group
+                      .stripPrefix("{")
+                      .stripSuffix("}")
+                      .split(",")
+                      .iterator
                       .map(_.trim)
                       .filter(_.nonEmpty)
                       .foreach {
-                        case renamedSelector(orig, local) if reservedNames(orig.nn) =>
+                        case renamedSelector(orig, local)
+                            if reservedNames(orig.nn) =>
                           aliases.addOne((local.nn, orig.nn)): Unit
                         case plainSelector(orig) if reservedNames(orig.nn) =>
                           aliases.addOne((orig.nn, orig.nn)): Unit
                         case other =>
-                          error(m.start, s"`$other` is not a reserved package to import")
+                          error(
+                            m.start,
+                            s"`$other` is not a reserved package to import"
+                          )
                       }
                 }
               case obj :: Nil if reservedNames(obj) && selectors.isEmpty =>
@@ -150,7 +166,9 @@ object ReservedNamesScan {
       helperCall.findPrefixMatchOf(rest) match {
         case Some(call) if helpers(call.group(1).nn) =>
           literal(offset, call.group(2).nn).foreach { name =>
-            uses.addOne(Use(reserved, call.group(1).nn, name, lineOf(offset))): Unit
+            uses.addOne(
+              Use(reserved, call.group(1).nn, name, lineOf(offset))
+            ): Unit
           }
         case _ =>
           member.findPrefixMatchOf(rest) match {
@@ -195,21 +213,22 @@ object ReservedNamesScan {
         counts(at, "dev.bosatsu.codegen.clang.", seesRuntimeIdent)
       }
       .foreach { at =>
-      runtimeCall.findPrefixMatchOf(text.substring(at + "RuntimeIdent".length).nn) match {
-        case Some(call) =>
-          literal(at, call.group(1).nn).foreach { name =>
-            runtimeUses.addOne(RuntimeUse(name, lineOf(at))): Unit
-          }
-        case None =>
-          error(at, "can't read this use of RuntimeIdent")
+        runtimeCall.findPrefixMatchOf(
+          text.substring(at + "RuntimeIdent".length).nn
+        ) match {
+          case Some(call) =>
+            literal(at, call.group(1).nn).foreach { name =>
+              runtimeUses.addOne(RuntimeUse(name, lineOf(at))): Unit
+            }
+          case None =>
+            error(at, "can't read this use of RuntimeIdent")
+        }
       }
-    }
 
     Result(uses.result(), runtimeUses.result(), errors.result())
   }
 
-  /** The message for each use whose name its package's source doesn't
-    * declare
+  /** The message for each use whose name its package's source doesn't declare
     */
   def checkUses(
       path: String,
@@ -256,11 +275,11 @@ object ReservedNamesScan {
 
 /** Checks the built-in names the compiler spells out, other than Predef's,
   * against the files that define them: the reserved packages' names against
-  * their test_workspace sources, and the C runtime names against the
-  * c_runtime headers. Predef's names are checked when the compiler compiles
-  * (see [[PredefName]]). These are checked here, at test time, so that editing
-  * those files doesn't recompile core. build.sbt hashes the files this test
-  * reads into coreJVM's test cache key, so editing one reruns it.
+  * their test_workspace sources, and the C runtime names against the c_runtime
+  * headers. Predef's names are checked when the compiler compiles (see
+  * [[PredefName]]). These are checked here, at test time, so that editing those
+  * files doesn't recompile core. build.sbt hashes the files this test reads
+  * into coreJVM's test cache key, so editing one reruns it.
   */
 class ReservedNamesTest extends munit.FunSuite {
   import ReservedNamesScan.{Use, RuntimeUse}
@@ -286,7 +305,8 @@ class ReservedNamesTest extends munit.FunSuite {
       case Left(err)    => fail(err)
     }
 
-  private lazy val namesByReserved: Map[ReservedPackage.Reserved, BosatsuSourceNames] =
+  private lazy val namesByReserved
+      : Map[ReservedPackage.Reserved, BosatsuSourceNames] =
     ReservedPackage.all.iterator.map(r => (r, sourceNames(r.source))).toMap
 
   private lazy val headerIdents: Set[String] = {
@@ -301,7 +321,8 @@ class ReservedNamesTest extends munit.FunSuite {
     mainSourceRoots.flatMap { root =>
       val stream = Files.walk(Paths.get(root))
       val files =
-        try stream.iterator().asScala.filter(_.toString.endsWith(".scala")).toList
+        try
+          stream.iterator().asScala.filter(_.toString.endsWith(".scala")).toList
         finally stream.close()
       files.iterator
         .map(_.toString)
@@ -314,7 +335,9 @@ class ReservedNamesTest extends munit.FunSuite {
   private def failIfAny(errors: List[String]): Unit =
     if (errors.nonEmpty) fail(errors.mkString("\n"))
 
-  test("the compiler's sources use the reserved names only in shapes the scan reads") {
+  test(
+    "the compiler's sources use the reserved names only in shapes the scan reads"
+  ) {
     failIfAny(mainScans.flatMap(_._2.errors))
   }
 
@@ -329,14 +352,18 @@ class ReservedNamesTest extends munit.FunSuite {
     })
   }
 
-  test("each name given to a reserved package helper is declared by its source") {
+  test(
+    "each name given to a reserved package helper is declared by its source"
+  ) {
     val uses = mainScans.flatMap(_._2.uses)
     // a scan that finds nothing must not quietly pass
     List("external", "value", "typeName").foreach { helper =>
       assert(uses.exists(_.helper == helper), s"found no uses of `$helper`")
     }
     assert(
-      mainScans.exists { case (p, r) => p.startsWith("core/.js/") && r.uses.nonEmpty },
+      mainScans.exists { case (p, r) =>
+        p.startsWith("core/.js/") && r.uses.nonEmpty
+      },
       "found no uses in the JS sources"
     )
     failIfAny(mainScans.flatMap { case (path, result) =>
@@ -346,8 +373,13 @@ class ReservedNamesTest extends munit.FunSuite {
 
   test("every registered external is declared by its package's source") {
     val externalsByPackage: Map[PackageName, (String, List[String])] =
-      ((PackageName.PredefName, (PredefName.source, sourceNames(PredefName.source).externals)) ::
-        ReservedPackage.all.map(r => (r.name, (r.source, namesByReserved(r).externals)))).toMap
+      ((
+        PackageName.PredefName,
+        (PredefName.source, sourceNames(PredefName.source).externals)
+      ) ::
+        ReservedPackage.all.map(r =>
+          (r.name, (r.source, namesByReserved(r).externals))
+        )).toMap
 
     val registered = Predef.jvmExternals.toMap.keys.toList
     assert(registered.nonEmpty)
@@ -371,10 +403,18 @@ class ReservedNamesTest extends munit.FunSuite {
     })
   }
 
-  test("each C runtime name the C code generator uses is in a c_runtime header") {
+  test(
+    "each C runtime name the C code generator uses is in a c_runtime header"
+  ) {
     // a scan that finds nothing must not quietly reject every name
-    assert(headerIdents.exists(_.startsWith("bsts_")), "no bsts_ identifiers in c_runtime/*.h")
-    assert(mainScans.exists(_._2.runtimeUses.nonEmpty), "found no RuntimeIdent uses")
+    assert(
+      headerIdents.exists(_.startsWith("bsts_")),
+      "no bsts_ identifiers in c_runtime/*.h"
+    )
+    assert(
+      mainScans.exists(_._2.runtimeUses.nonEmpty),
+      "found no RuntimeIdent uses"
+    )
     failIfAny(mainScans.flatMap { case (path, result) =>
       ReservedNamesScan.checkRuntimeUses(path, result.runtimeUses, headerIdents)
     })
@@ -421,7 +461,10 @@ class ReservedNamesTest extends munit.FunSuite {
         |  val e = Error.ReservedPackage("x")
         |}
         |""".stripMargin
-    assertEquals(ReservedNamesScan.scan("x.scala", src), ReservedNamesScan.Result(Nil, Nil, Nil))
+    assertEquals(
+      ReservedNamesScan.scan("x.scala", src),
+      ReservedNamesScan.Result(Nil, Nil, Nil)
+    )
   }
 
   test("the scan reports uses it can't read") {
@@ -482,7 +525,9 @@ class ReservedNamesTest extends munit.FunSuite {
       ReservedNamesScan.checkRuntimeUses(
         "y.scala",
         List(RuntimeUse("bsts_integer_cpm", 7)),
-        CRuntimeNames.identifiers("int bsts_integer_cmp(void); int bsts_other(void);")
+        CRuntimeNames.identifiers(
+          "int bsts_integer_cmp(void); int bsts_other(void);"
+        )
       ),
       List(
         "y.scala:7: `bsts_integer_cpm` is not one of the identifiers in the c_runtime/*.h headers. Did you mean `bsts_integer_cmp`?"

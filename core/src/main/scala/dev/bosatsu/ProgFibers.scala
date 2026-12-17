@@ -15,19 +15,20 @@ import scala.util.control.NonFatal
 /** Runs `Bosatsu/Prog` values on cooperative fibers and implements the
   * externals of `Bosatsu/Prog/Concurrent`.
   *
-  * One thread runs every fiber of a run, so each method below is one
-  * scheduler transition in the sense of the TLA+ models in
-  * docs/design/prog-concurrency: nothing else can observe a fiber between the
-  * steps of a transition. Host effects stay synchronous here. Only `sleep`,
-  * joins, `cede` and `compute` let another fiber run.
+  * One thread runs every fiber of a run, so each method below is one scheduler
+  * transition in the sense of the TLA+ models in docs/design/prog-concurrency:
+  * nothing else can observe a fiber between the steps of a transition. Host
+  * effects stay synchronous here. Only `sleep`, joins, `cede` and `compute` let
+  * another fiber run.
   *
-  * The protocol, from docs/src/main/paradox/design-docs/prog_concurrency_design.md:
+  * The protocol, from
+  * docs/src/main/paradox/design-docs/prog_concurrency_design.md:
   *   - `scoped` masks cancellation for `acquire` and `settle`, commits the
   *     children `start` reserved once the settlement frame is installed, and
   *     hands `finish` the body outcome and the settlement result (ProgScope).
   *   - A fiber publishes one immutable outcome with an increasing sequence
-  *     number. A waiter compares those numbers when it resumes, not when it
-  *     is woken (ProgPair).
+  *     number. A waiter compares those numbers when it resumes, not when it is
+  *     woken (ProgPair).
   *   - A public wait is admitted only if it leaves the wait graph, including
   *     the mandatory owner-to-child edges, acyclic (ProgJoins).
   *   - A run owns the handles and child processes its program acquired and
@@ -86,7 +87,8 @@ private[bosatsu] object ProgFibers {
     case object Cede extends Request
     // ceded is false until the fiber has given the queue one turn
     final case class Compute(thunk: Value, ceded: Boolean) extends Request
-    final case class Sleep(nanos: BigInteger, block: Long => Unit) extends Request
+    final case class Sleep(nanos: BigInteger, block: Long => Unit)
+        extends Request
     final case class Start(prog: Value) extends Request
     final case class JoinEither(left: Fiber, right: Fiber) extends Request
     final case class WaitFiber(target: Fiber, cancel: Boolean) extends Request
@@ -183,8 +185,8 @@ private[bosatsu] object ProgFibers {
   def compute(thunk: Value): Value =
     request(Request.Compute(thunk, false))
 
-  /** Only positive durations park. A host failure escapes the run like
-    * any other runner fault. There is no typed error for sleep.
+  /** Only positive durations park. A host failure escapes the run like any
+    * other runner fault. There is no typed error for sleep.
     */
   def sleep(nanos: BigInteger, block: Long => Unit): Value =
     if (nanos.signum <= 0) PureUnit
@@ -199,7 +201,10 @@ private[bosatsu] object ProgFibers {
 
   def waitFiber(fiber: Value, mode: Value): Value =
     request(
-      Request.WaitFiber(asFiber(fiber), mode.asSum.variant == WaitModeCancelAndWait)
+      Request.WaitFiber(
+        asFiber(fiber),
+        mode.asSum.variant == WaitModeCancelAndWait
+      )
     )
 
   def requestCancel(child: Value): Value =
@@ -226,15 +231,17 @@ private[bosatsu] object ProgFibers {
   private val MaxBlockNanos = BigInt(86400000000000L)
 
   /** A run could not release everything it owned. The message names the
-    * teardown step that failed first and the cause is what the host threw.
-    * The later failures of the same teardown are its suppressed exceptions.
+    * teardown step that failed first and the cause is what the host threw. The
+    * later failures of the same teardown are its suppressed exceptions.
     */
-  final class TeardownFailed private[ProgFibers] (step: String, cause: Throwable)
-      extends RuntimeException(s"Prog teardown failed: $step", cause)
+  final class TeardownFailed private[ProgFibers] (
+      step: String,
+      cause: Throwable
+  ) extends RuntimeException(s"Prog teardown failed: $step", cause)
 
-  /** A resource's entry in the registry of the run that owns it. The
-    * resource keeps this, so whichever run attempts its release reaches the
-    * registry that holds it.
+  /** A resource's entry in the registry of the run that owns it. The resource
+    * keeps this, so whichever run attempts its release reaches the registry
+    * that holds it.
     */
   sealed abstract class Ownership {
 
@@ -244,9 +251,9 @@ private[bosatsu] object ProgFibers {
     def end(): Unit
   }
 
-  /** What an effect evaluated outside any run gets: no run could release
-    * the resource, and a registry that outlives every run would keep it
-    * forever. That resource is the caller's to release.
+  /** What an effect evaluated outside any run gets: no run could release the
+    * resource, and a registry that outlives every run would keep it forever.
+    * That resource is the caller's to release.
     */
   val unowned: Ownership = new Ownership {
     def end(): Unit = ()
@@ -269,10 +276,9 @@ private[bosatsu] object ProgFibers {
     def end(): Unit = owned.disownChild(order)
   }
 
-  /** The handles and child processes one run owns. A host operation
-    * registers the way to release what it acquired and ends the ownership
-    * when the program closes or collects it. The registry never looks
-    * inside a resource.
+  /** The handles and child processes one run owns. A host operation registers
+    * the way to release what it acquired and ends the ownership when the
+    * program closes or collects it. The registry never looks inside a resource.
     */
   final private class Owned {
     // Acquisition order across both maps, which is also the key.
@@ -309,8 +315,8 @@ private[bosatsu] object ProgFibers {
       val _ = children.remove(order)
     }
 
-    /** Release everything still owned and return the failures in the order
-      * they happened. One failure does not skip the other releases.
+    /** Release everything still owned and return the failures in the order they
+      * happened. One failure does not skip the other releases.
       */
     def teardown(): List[TeardownFailed] = {
       val failed = List.newBuilder[TeardownFailed]
@@ -354,19 +360,19 @@ private[bosatsu] object ProgFibers {
       override def initialValue(): Option[Owned] = None
     }
 
-  /** The run on this thread now owns a handle. If the program has not
-    * closed it when the run ends, the run calls `close`, which throws if the
-    * host close fails. The handle keeps the result and ends it when a close
-    * is attempted, whether or not that close succeeds.
+  /** The run on this thread now owns a handle. If the program has not closed it
+    * when the run ends, the run calls `close`, which throws if the host close
+    * fails. The handle keeps the result and ends it when a close is attempted,
+    * whether or not that close succeeds.
     */
   def ownHandle(close: () => Unit): Ownership =
     currentOwned.get().fold(unowned)(_.ownHandle(close))
 
-  /** The run on this thread now owns a child. If the program has not
-    * collected its exit status when the run ends, the run calls `kill` and
-    * then `collect`, which returns once the child is gone. Each throws if
-    * the host operation fails. The child keeps the result and ends it when
-    * its exit status has been collected.
+  /** The run on this thread now owns a child. If the program has not collected
+    * its exit status when the run ends, the run calls `kill` and then
+    * `collect`, which returns once the child is gone. Each throws if the host
+    * operation fails. The child keeps the result and ends it when its exit
+    * status has been collected.
     */
   def ownChild(kill: () => Unit, collect: () => Unit): Ownership =
     currentOwned.get().fold(unowned)(_.ownChild(kill, collect))
@@ -500,7 +506,12 @@ private[bosatsu] object ProgFibers {
 
     // Decide between delivery and cancellation and apply finish in one
     // transition (ProgScope Handoff).
-    private def handoff(f: Fiber, body: Value, settled: Value, finish: Value): Unit = {
+    private def handoff(
+        f: Fiber,
+        body: Value,
+        settled: Value,
+        finish: Value
+    ): Unit = {
       if (deliverable(f)) f.canceling = true
       val unwinding = f.canceling && (f.mask == 0)
       val seen =
@@ -546,7 +557,7 @@ private[bosatsu] object ProgFibers {
         case Frame.FlatMap(fn, tail) =>
           f.stack = tail
           f.prog = callFn1(fn, value)
-        case Frame.Recover(_, tail)                    => f.stack = tail
+        case Frame.Recover(_, tail)                   => f.stack = tail
         case Frame.Acquire(use, settle, finish, tail) =>
           // Install the settlement frame and commit the reserved children
           // before unmasking, even if a request is pending.
@@ -572,8 +583,8 @@ private[bosatsu] object ProgFibers {
 
     private def fail(f: Fiber, err: Value): Unit =
       f.stack match {
-        case Frame.Done             => publish(f, errored(err))
-        case Frame.FlatMap(_, tail) => f.stack = tail
+        case Frame.Done              => publish(f, errored(err))
+        case Frame.FlatMap(_, tail)  => f.stack = tail
         case Frame.Recover(fn, tail) =>
           if (f.canceling && (f.mask == 0)) {
             // A real failure crossed a handler during cancellation.
@@ -603,9 +614,9 @@ private[bosatsu] object ProgFibers {
 
     private def unwind(f: Fiber): Unit =
       f.stack match {
-        case Frame.Done             => publish(f, Canceled)
-        case Frame.FlatMap(_, tail) => f.stack = tail
-        case Frame.Recover(_, tail) => f.stack = tail
+        case Frame.Done                                => publish(f, Canceled)
+        case Frame.FlatMap(_, tail)                    => f.stack = tail
+        case Frame.Recover(_, tail)                    => f.stack = tail
         case Frame.Use(resource, settle, finish, tail) =>
           startSettle(f, Canceled, resource, settle, finish, tail)
         // $COVERAGE-OFF$ only a finish that cancels inside a masked region
@@ -657,12 +668,19 @@ private[bosatsu] object ProgFibers {
           // transition. The earlier publication wins. When the fiber is
           // woken it runs this request again.
           (left.outcome, right.outcome) match {
-            case (Some(l), Some(_)) if (left eq right) || (left.sequence < right.sequence) =>
+            case (Some(l), Some(_))
+                if (left eq right) || (left.sequence < right.sequence) =>
               f.prog = pure(leftFirst(l))
             case (_, Some(r))    => f.prog = pure(rightFirst(r))
             case (Some(l), None) => f.prog = pure(leftFirst(l))
             case (None, None)    =>
-              park(f, new Wait(f, if (left eq right) left :: Nil else left :: right :: Nil))
+              park(
+                f,
+                new Wait(
+                  f,
+                  if (left eq right) left :: Nil else left :: right :: Nil
+                )
+              )
           }
         case Request.WaitFiber(target, cancel) =>
           target.outcome match {
@@ -740,7 +758,9 @@ private[bosatsu] object ProgFibers {
 
     // Deliver every timer that is due, so a busy fiber cannot starve one.
     private def fireDue(): Unit =
-      while (timers.nonEmpty && (!timers.head.registration.live || (timers.head.deadline <= elapsed()))) {
+      while (
+        timers.nonEmpty && (!timers.head.registration.live || (timers.head.deadline <= elapsed()))
+      ) {
         val timer = timers.dequeue()
         if (timer.registration.live) fire(timer)
       }
@@ -775,15 +795,15 @@ private[bosatsu] object ProgFibers {
     }
   }
 
-  /** Run a Prog to its result on a fresh scheduler: Left is the program's
-    * typed error.
+  /** Run a Prog to its result on a fresh scheduler: Left is the program's typed
+    * error.
     *
-    * Before returning, the run kills and collects the children it still
-    * owns, in spawn order, and then closes the handles it still owns,
-    * newest first. If any of that fails the run throws [[TeardownFailed]]
-    * for the first failure even though the program has a result. A run that
-    * leaves with an exception tears down as well and keeps that exception:
-    * the teardown failures are added to it as suppressed exceptions.
+    * Before returning, the run kills and collects the children it still owns,
+    * in spawn order, and then closes the handles it still owns, newest first.
+    * If any of that fails the run throws [[TeardownFailed]] for the first
+    * failure even though the program has a result. A run that leaves with an
+    * exception tears down as well and keeps that exception: the teardown
+    * failures are added to it as suppressed exceptions.
     */
   def run(prog: Value): Either[Value, Value] = {
     val owned = new Owned

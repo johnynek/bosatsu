@@ -130,13 +130,13 @@ object SeqPattern {
       Cat(h, tail)
     }
 
-  /** Find the first pair (i, j), i < j, in lexicographic order, for which
-    * unify returns Some(u). Remove items i and j, put u at the front, and
-    * repeat until no pair unifies. unify must be pure.
+  /** Find the first pair (i, j), i < j, in lexicographic order, for which unify
+    * returns Some(u). Remove items i and j, put u at the front, and repeat
+    * until no pair unifies. unify must be pure.
     *
     * Checking every pair again after each unification costs O(k n^2) for k
-    * unifications of n items, and the unions missingBranches builds can have
-    * a thousand items. This makes the same unifications in the same order but
+    * unifications of n items, and the unions missingBranches builds can have a
+    * thousand items. This makes the same unifications in the same order but
     * checks each pair at most once. A new item goes to the front, so the items
     * after any item only ever shrink: once x failed with every item after it,
     * that stays true. So the list is always front ::: done ::: todo, where
@@ -325,7 +325,7 @@ object SeqPattern {
       def relate(p1: SeqPattern[A], p2: SeqPattern[A]): Rel =
         relateList(p1.toList, p2.toList)
 
-      inline final def isAny(p: SeqPart1[A]): Boolean =
+      final inline def isAny(p: SeqPart1[A]): Boolean =
         part1SetOps.isTop(p)
 
       /** If two wilds are adjacent, the left one will always match empty string

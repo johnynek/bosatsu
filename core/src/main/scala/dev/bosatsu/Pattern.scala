@@ -7,7 +7,12 @@ import org.typelevel.paiges.{Doc, Document}
 import dev.bosatsu.pattern.{NamedSeqPattern, SeqPattern, SeqPart}
 import java.util.regex.{Pattern => RegexPattern}
 
-import Parser.{Combinators, maybeSpace, maybeSpacesAndCommentLines, MaybeTupleOrParens}
+import Parser.{
+  Combinators,
+  maybeSpace,
+  maybeSpacesAndCommentLines,
+  MaybeTupleOrParens
+}
 import cats.implicits._
 
 import Identifier.{Bindable, Constructor}
@@ -21,8 +26,8 @@ sealed abstract class Pattern[+N, +T] derives CanEqual {
   def mapType[U](fn: T => U): Pattern[N, U] =
     (new Pattern.InvariantPattern(this)).traverseType[cats.Id, U](fn)
 
-  /** Syntactic check for patterns that are guaranteed to match any value.
-    * This is intentionally conservative and does not consult type information.
+  /** Syntactic check for patterns that are guaranteed to match any value. This
+    * is intentionally conservative and does not consult type information.
     */
   lazy val definitelyTotal: Boolean =
     this match {
@@ -42,10 +47,10 @@ sealed abstract class Pattern[+N, +T] derives CanEqual {
         false
     }
 
-  /** True if this pattern looks inside the value it matches, rather than
-    * only naming all of it. A wildcard or a var doesn't, and neither does a
-    * name, an annotation or a union whose patterns all don't. Every other
-    * pattern does, even one that matches anything, such as `[*_]`.
+  /** True if this pattern looks inside the value it matches, rather than only
+    * naming all of it. A wildcard or a var doesn't, and neither does a name, an
+    * annotation or a union whose patterns all don't. Every other pattern does,
+    * even one that matches anything, such as `[*_]`.
     *
     * A match whose patterns don't destructure its scrutinee binds it at the
     * scrutinee's own type (Infer.unpackScrutinee).
@@ -88,7 +93,7 @@ sealed abstract class Pattern[+N, +T] derives CanEqual {
       case Pattern.PositionalStruct(_, ps) => ps.exists(_.hasUnion)
       case Pattern.ListPat(parts)          =>
         parts.exists {
-          case Pattern.ListPart.Item(p)  => p.hasUnion
+          case Pattern.ListPart.Item(p) => p.hasUnion
           case _: Pattern.ListPart.Glob => false
         }
       case Pattern.WildCard | Pattern.Literal(_) | Pattern.Var(_) |
@@ -97,8 +102,8 @@ sealed abstract class Pattern[+N, +T] derives CanEqual {
     }
 
   /** True when this pattern can match one value in more than one way, with
-    * different bindings: a search can match at several positions and a
-    * union by several arms. A pattern without either has at most one match.
+    * different bindings: a search can match at several positions and a union by
+    * several arms. A pattern without either has at most one match.
     */
   def hasChoice: Boolean =
     isSearchPattern || hasUnion
@@ -583,7 +588,9 @@ object Pattern {
       case PositionalStruct(_, ps) =>
         ps.iterator.map(searchInfo(_)).foldLeft(NotSearch)(mergeSearchInfo)
       case Union(h, t) =>
-        (h :: t.toList).iterator.map(searchInfo(_)).foldLeft(NotSearch)(mergeSearchInfo)
+        (h :: t.toList).iterator
+          .map(searchInfo(_))
+          .foldLeft(NotSearch)(mergeSearchInfo)
       case sp @ StrPat(_) =>
         strSearchInfo(sp)
       case lp @ ListPat(_) =>
@@ -717,14 +724,16 @@ object Pattern {
       parts: List[ListPart[Pattern[N, T]]]
   ): Boolean =
     parts match {
-      case Nil                      => false
-      case ListPart.WildList :: Nil => false
+      case Nil                          => false
+      case ListPart.WildList :: Nil     => false
       case ListPart.NamedList(_) :: Nil =>
         false
       case ListPart.Item(p) :: tail =>
         p.isSearchPattern || listIsSearchPattern(tail)
       case ListPart.WildList :: ListPart.Item(WildCard) :: tail =>
-        listIsSearchPattern(ListPart.Item(WildCard) :: ListPart.WildList :: tail)
+        listIsSearchPattern(
+          ListPart.Item(WildCard) :: ListPart.WildList :: tail
+        )
       case (_: ListPart.Glob) :: _ =>
         true
     }
@@ -1130,14 +1139,14 @@ object Pattern {
 
         def compare(a: StrPart, b: StrPart) =
           (a, b) match {
-            case (WildStr, WildStr)                      => 0
-            case (WildStr, _)                            => -1
-            case (WildChar, WildStr)                     => 1
-            case (WildChar, WildChar)                    => 0
-            case (WildChar, _)                           => -1
-            case (LitStr(_), WildStr | WildChar)         => 1
-            case (LitStr(sa), LitStr(sb))                => StringUtil.codePointCompare(sa, sb)
-            case (LitStr(_), NamedStr(_) | NamedChar(_)) => -1
+            case (WildStr, WildStr)              => 0
+            case (WildStr, _)                    => -1
+            case (WildChar, WildStr)             => 1
+            case (WildChar, WildChar)            => 0
+            case (WildChar, _)                   => -1
+            case (LitStr(_), WildStr | WildChar) => 1
+            case (LitStr(sa), LitStr(sb)) => StringUtil.codePointCompare(sa, sb)
+            case (LitStr(_), NamedStr(_) | NamedChar(_))        => -1
             case (NamedChar(_), WildStr | WildChar | LitStr(_)) => 1
             case (NamedChar(na), NamedChar(nb)) => ordBin.compare(na, nb)
             case (NamedChar(_), NamedStr(_))    => -1
@@ -1549,7 +1558,8 @@ object Pattern {
     // Foo(1 or more patterns, ...)
     // Foo(...)
 
-    val oneOrMore = recurse.nonEmptyListOfWs(patternWs).map(_.toList) ~ maybePartial
+    val oneOrMore =
+      recurse.nonEmptyListOfWs(patternWs).map(_.toList) ~ maybePartial
     val onlyPartial = P.string("...").as {
       (
         Nil,
@@ -1589,25 +1599,27 @@ object Pattern {
       case MaybeTupleOrParens.Tuple(p)  => tuple(p)
     }
 
-  /**
-   * After we have parsed a constructor, if this succeeds then we have parsed a pattern
-   */
-  val structAfterCons: P0[Constructor => PositionalStruct[StructKind, TypeRef]] =
-    (parseTupleStruct(bindParser) <+> parseRecordStruct(bindParser)).?
-      .map {
-        case None =>
-          (n: Constructor) =>
-            PositionalStruct(
-              StructKind.Named(n, StructKind.Style.TupleLike),
-              Nil
-            )
-        case Some(fn) => fn
-      }
+  /** After we have parsed a constructor, if this succeeds then we have parsed a
+    * pattern
+    */
+  val structAfterCons
+      : P0[Constructor => PositionalStruct[StructKind, TypeRef]] =
+    (parseTupleStruct(bindParser) <+> parseRecordStruct(bindParser)).?.map {
+      case None =>
+        (n: Constructor) =>
+          PositionalStruct(
+            StructKind.Named(n, StructKind.Style.TupleLike),
+            Nil
+          )
+      case Some(fn) => fn
+    }
 
   private def matchOrNot(isMatch: Boolean): P[Parsed] = {
     val recurse = P.defer(bindParser)
 
-    val positional = (Identifier.consParser ~ structAfterCons).map { case (c, fn) => fn(c) }
+    val positional = (Identifier.consParser ~ structAfterCons).map {
+      case (c, fn) => fn(c)
+    }
 
     val tupleOrParens = recurse.tupleOrParens.map(fromTupleOrParens)
 

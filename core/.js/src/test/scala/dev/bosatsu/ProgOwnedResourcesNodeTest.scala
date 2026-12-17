@@ -4,8 +4,8 @@ import cats.data.NonEmptyList
 import dev.bosatsu.Value.{FnValue, Str, SumValue, UnitValue, VInt, VOption}
 import scala.scalajs.js
 
-/** What a run on Node does with the files and directories its program
-  * leaves open. Scala.js cannot spawn a process, so a run owns only handles.
+/** What a run on Node does with the files and directories its program leaves
+  * open. Scala.js cannot spawn a process, so a run owns only handles.
   */
 class ProgOwnedResourcesNodeTest extends munit.FunSuite {
   private val badFileDescriptor = 14
@@ -70,7 +70,9 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
 
   // A use of a handle after the run that owned it has ended.
   private def assertClosed(what: String, handle: Value): Unit =
-    UnownedEffect(PredefIoCorePlatform.prog_core_read_utf8(handle, VInt(1))) match {
+    UnownedEffect(
+      PredefIoCorePlatform.prog_core_read_utf8(handle, VInt(1))
+    ) match {
       case Left(err: SumValue) =>
         assertEquals(err.variant, badFileDescriptor, s"$what: $err")
       case other => fail(s"$what is still usable: $other")
@@ -133,10 +135,11 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
             Str(".tmp")
           )
         ) { temp =>
-          bind(PredefIoCorePlatform.prog_core_open_dir(pathValue(dir))) { dirHandle =>
-            bind(check(assertEquals(ProgFibers.ownedHandles, 2)))(_ =>
-              pure(Value.Tuple(temp.asProduct.get(1), dirHandle))
-            )
+          bind(PredefIoCorePlatform.prog_core_open_dir(pathValue(dir))) {
+            dirHandle =>
+              bind(check(assertEquals(ProgFibers.ownedHandles, 2)))(_ =>
+                pure(Value.Tuple(temp.asProduct.get(1), dirHandle))
+              )
           }
         }
 
@@ -162,12 +165,17 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
 
       val thrown = intercept[IllegalStateException](PredefImpl.runProg(prog))
       assertEquals(thrown.getMessage, "boom")
-      assertClosed("the leaked file", file.getOrElse(fail("no file was opened")))
+      assertClosed(
+        "the leaked file",
+        file.getOrElse(fail("no file was opened"))
+      )
       assertEquals(nextDescriptor(probe), free)
     }
   }
 
-  test("a host close that fails in teardown fails the run and the rest is still closed") {
+  test(
+    "a host close that fails in teardown fails the run and the rest is still closed"
+  ) {
     withTempDir { dir =>
       val probe = newFile(dir, "probe")
       val free = nextDescriptor(probe)
@@ -179,14 +187,20 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
             // Close the newest descriptor behind the runtime's back. The
             // teardown reaches it first and the host rejects that close.
             bind(
-              check(newest.foreach { fd => val _ = fs.closeSync(fd) })
+              check(newest.foreach { fd =>
+                val _ = fs.closeSync(fd)
+              })
             )(_ => pure(Value.Tuple(first, second)))
           }
         }
       }
 
-      val failed = intercept[ProgFibers.TeardownFailed](PredefImpl.runProg(prog))
-      assertEquals(failed.getMessage, "Prog teardown failed: closing an owned handle")
+      val failed =
+        intercept[ProgFibers.TeardownFailed](PredefImpl.runProg(prog))
+      assertEquals(
+        failed.getMessage,
+        "Prog teardown failed: closing an owned handle"
+      )
       assert(Option(failed.getCause).nonEmpty, "the host error is the cause")
       // The older file was closed all the same.
       assertEquals(nextDescriptor(probe), free)
@@ -207,9 +221,10 @@ class ProgOwnedResourcesNodeTest extends munit.FunSuite {
           }
         ) { _ =>
           // The inner teardown left this run's file open.
-          bind(PredefIoCorePlatform.prog_core_read_utf8(outer, VInt(1))) { read =>
-            assertEquals(read, VOption.some(Str("a")))
-            pure(outer)
+          bind(PredefIoCorePlatform.prog_core_read_utf8(outer, VInt(1))) {
+            read =>
+              assertEquals(read, VOption.some(Str("a")))
+              pure(outer)
           }
         }
       }

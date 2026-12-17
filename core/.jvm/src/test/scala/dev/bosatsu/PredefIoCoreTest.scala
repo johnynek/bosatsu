@@ -24,7 +24,7 @@ class PredefIoCoreTest extends munit.FunSuite {
 
   private def expectRight(result: Either[Value, Value]): Value =
     result match {
-      case Right(v) => v
+      case Right(v)  => v
       case Left(err) =>
         fail(s"expected success, got error: $err")
     }
@@ -32,7 +32,7 @@ class PredefIoCoreTest extends munit.FunSuite {
   private def expectLeft(result: Either[Value, Value]): Value =
     result match {
       case Left(err) => err
-      case Right(v) =>
+      case Right(v)  =>
         fail(s"expected error, got success: $v")
     }
 
@@ -86,7 +86,8 @@ class PredefIoCoreTest extends munit.FunSuite {
       val _ = ProgFibers.run(sleep)
       fail("an interrupted sleep returned a program outcome")
     } catch {
-      case _: InterruptedException => assert(Thread.currentThread().isInterrupted)
+      case _: InterruptedException =>
+        assert(Thread.currentThread().isInterrupted)
     } finally {
       // Do not let the interrupt reach the test runner.
       val _ = Thread.interrupted()
@@ -105,7 +106,10 @@ class PredefIoCoreTest extends munit.FunSuite {
         Array[Byte](0, 47, 120, 37, 43, -1, 0)
       )
       val p = JvmPathBytes.toPath(PredefImpl.BytesValue(raw, 1, 5))
-      assertEquals(JvmPathBytes.fromPath(p).copyToArray.toList, List[Byte](47, 120, 37, 43, -1))
+      assertEquals(
+        JvmPathBytes.fromPath(p).copyToArray.toList,
+        List[Byte](47, 120, 37, 43, -1)
+      )
       val _ = intercept[CharacterCodingException](JvmPathBytes.text(p))
       val relative = JvmPathBytes.toPath(PredefImpl.BytesValue(raw, 2, 4))
       assertEquals(relative, p.getFileName)
@@ -117,7 +121,8 @@ class PredefIoCoreTest extends munit.FunSuite {
       // ProcessBuilder only accepts a File. Reject the unrepresentable
       // directory before trying to start a process in a different one.
       val cwd = VOption.some(ExternalValue(PredefImpl.BytesValue(raw, 1, 5)))
-      val command = Value.Tuple(Str("/missing"), VList.VNil, cwd, False, VList.VNil)
+      val command =
+        Value.Tuple(Str("/missing"), VList.VNil, cwd, False, VList.VNil)
       val stdio = Value.Tuple(UnitValue, UnitValue, UnitValue)
       val err = expectLeft(runProg(JvmCommands.spawnPrepared(command, stdio)))
       assertEquals(ioErrorTagAndContext(err)._1, 13)
@@ -145,10 +150,13 @@ class PredefIoCoreTest extends munit.FunSuite {
         assertEquals(found, VList(List(unicode, raw)))
         val parent = expectRight(runProg(PredefImpl.prog_core_open_dir(base)))
         try {
-          val names = expectRight(runProg(PredefImpl.prog_core_list_dir_at(parent)))
-          val name = PredefImpl.pathValue(Bytes.unsafeFromArray(Array[Byte](120, -1)))
+          val names =
+            expectRight(runProg(PredefImpl.prog_core_list_dir_at(parent)))
+          val name =
+            PredefImpl.pathValue(Bytes.unsafeFromArray(Array[Byte](120, -1)))
           assertEquals(names, VList(List(bytesValue("x�"), name)))
-          val _ = expectRight(runProg(PredefImpl.prog_core_stat_at(parent, name)))
+          val _ =
+            expectRight(runProg(PredefImpl.prog_core_stat_at(parent, name)))
         } finally {
           val _ = expectRight(runProg(PredefImpl.prog_core_close(parent)))
         }
@@ -180,12 +188,18 @@ class PredefIoCoreTest extends munit.FunSuite {
     assertEquals(readAll.result, Right(bytesValue("hello")))
 
     val wroteOut = PredefImpl.runProg(
-      PredefImpl.prog_core_write_bytes(PredefImpl.core_stdout, bytesValue("out ☃"))
+      PredefImpl.prog_core_write_bytes(
+        PredefImpl.core_stdout,
+        bytesValue("out ☃")
+      )
     )
     assertEquals(wroteOut.stdout, "out ☃")
 
     val wroteErr = PredefImpl.runProg(
-      PredefImpl.prog_core_write_bytes(PredefImpl.core_stderr, bytesValue("err"))
+      PredefImpl.prog_core_write_bytes(
+        PredefImpl.core_stderr,
+        bytesValue("err")
+      )
     )
     assertEquals(wroteErr.stderr, "err")
 
@@ -205,9 +219,14 @@ class PredefIoCoreTest extends munit.FunSuite {
     val file = Files.createTempFile("bosatsu-utf8-", ".txt")
     try {
       val _ = Files.writeString(file, "🙂z")
-      val reader = expectRight(runProg(
-        PredefImpl.prog_core_open_file(bytesValue(file.toString), SumValue(0, UnitValue))
-      ))
+      val reader = expectRight(
+        runProg(
+          PredefImpl.prog_core_open_file(
+            bytesValue(file.toString),
+            SumValue(0, UnitValue)
+          )
+        )
+      )
       try {
         def one = runProg(PredefImpl.prog_core_read_utf8(reader, VInt(1)))
         assertEquals(one, Right(VOption.some(Str("🙂"))))
@@ -219,14 +238,18 @@ class PredefIoCoreTest extends munit.FunSuite {
     } finally Files.delete(file)
   }
 
-  test("open_file rejects a final symlink and open_file_follow reads through it") {
+  test(
+    "open_file rejects a final symlink and open_file_follow reads through it"
+  ) {
     val dir = Files.createTempDirectory("bosatsu-follow-")
     try {
       val target = Files.writeString(dir.resolve("data.txt"), "hello")
-      val link = Files.createSymbolicLink(dir.resolve("data-link"), target.getFileName)
+      val link =
+        Files.createSymbolicLink(dir.resolve("data-link"), target.getFileName)
       val linkPath = bytesValue(link.toString)
       val read = SumValue(0, UnitValue)
-      val _ = expectLeft(runProg(PredefImpl.prog_core_open_file(linkPath, read)))
+      val _ =
+        expectLeft(runProg(PredefImpl.prog_core_open_file(linkPath, read)))
       val reader = expectRight(
         runProg(PredefImpl.prog_core_open_file_follow(linkPath, read))
       )
@@ -243,15 +266,23 @@ class PredefIoCoreTest extends munit.FunSuite {
         ioErrAlreadyExists
       )
       val made = dir.resolve("made.txt")
-      val dangling = Files.createSymbolicLink(dir.resolve("made-link"), made.getFileName)
-      val appendOrCreate = SumValue(4, ProductValue.single(SumValue(0, UnitValue)))
+      val dangling =
+        Files.createSymbolicLink(dir.resolve("made-link"), made.getFileName)
+      val appendOrCreate =
+        SumValue(4, ProductValue.single(SumValue(0, UnitValue)))
       val appender = expectRight(
         runProg(
-          PredefImpl.prog_core_open_file_follow(bytesValue(dangling.toString), appendOrCreate)
+          PredefImpl.prog_core_open_file_follow(
+            bytesValue(dangling.toString),
+            appendOrCreate
+          )
         )
       )
       val _ = expectRight(runProg(PredefImpl.prog_core_close(appender)))
-      assert(Files.isRegularFile(made), "AppendOrCreate creates a dangling link's target")
+      assert(
+        Files.isRegularFile(made),
+        "AppendOrCreate creates a dangling link's target"
+      )
     } finally deleteTree(dir)
   }
 
@@ -278,7 +309,9 @@ class PredefIoCoreTest extends munit.FunSuite {
     } finally deleteTree(tempDir)
   }
 
-  test("file operations preserve the logical position and reject stale handles") {
+  test(
+    "file operations preserve the logical position and reject stale handles"
+  ) {
     val file = Files.createTempFile("bosatsu-cursor-", ".txt")
     try {
       val _ = Files.writeString(file, "a€z")
@@ -294,21 +327,33 @@ class PredefIoCoreTest extends munit.FunSuite {
           runProg(PredefImpl.prog_core_read_utf8(h, VInt(2))),
           Right(VOption.some(Str("a")))
         )
-        val _ = expectRight(runProg(PredefImpl.prog_core_write_utf8(h, Str("123"))))
+        val _ =
+          expectRight(runProg(PredefImpl.prog_core_write_utf8(h, Str("123"))))
         assertEquals(Files.readString(file), "a123z")
         assertIoError(PredefImpl.prog_core_seek(h, huge), ioErrInvalidArgument)
-        assertIoError(PredefImpl.prog_core_truncate(h, VInt(-1)), ioErrInvalidArgument)
-        assertIoError(PredefImpl.prog_core_truncate(h, VInt(6)), ioErrUnsupported)
+        assertIoError(
+          PredefImpl.prog_core_truncate(h, VInt(-1)),
+          ioErrInvalidArgument
+        )
+        assertIoError(
+          PredefImpl.prog_core_truncate(h, VInt(6)),
+          ioErrUnsupported
+        )
         val _ = expectRight(runProg(PredefImpl.prog_core_truncate(h, VInt(2))))
         // A successful truncate must leave the logical offset at four.
-        val _ = expectRight(runProg(PredefImpl.prog_core_write_bytes(h, bytesValue("!"))))
+        val _ = expectRight(
+          runProg(PredefImpl.prog_core_write_bytes(h, bytesValue("!")))
+        )
         val _ = expectRight(runProg(PredefImpl.prog_core_seek(h, VInt.Zero)))
         assertEquals(
           runProg(PredefImpl.prog_core_read_bytes(h, huge)),
           Right(VOption.some(bytesValue("a1\u0000\u0000!")))
         )
         assertIoError(PredefImpl.prog_core_stat_handle(h), ioErrUnsupported)
-        assertIoError(PredefImpl.prog_core_set_mode(h, VInt(384)), ioErrUnsupported)
+        assertIoError(
+          PredefImpl.prog_core_set_mode(h, VInt(384)),
+          ioErrUnsupported
+        )
         assertIoError(PredefImpl.prog_core_same_file(h, h), ioErrUnsupported)
       } finally {
         val _ = expectRight(runProg(PredefImpl.prog_core_close(h)))
@@ -329,7 +374,11 @@ class PredefIoCoreTest extends munit.FunSuite {
       val reader = expectRight(
         runProg(PredefImpl.prog_core_open_file(path, SumValue(0, UnitValue)))
       )
-      try assertIoError(PredefImpl.prog_core_truncate(reader, VInt.Zero), ioErrBadFileDescriptor)
+      try
+        assertIoError(
+          PredefImpl.prog_core_truncate(reader, VInt.Zero),
+          ioErrBadFileDescriptor
+        )
       finally {
         val _ = expectRight(runProg(PredefImpl.prog_core_close(reader)))
       }
@@ -337,7 +386,9 @@ class PredefIoCoreTest extends munit.FunSuite {
     } finally Files.delete(file)
   }
 
-  test("directory operations stay on the opened parent after path replacement") {
+  test(
+    "directory operations stay on the opened parent after path replacement"
+  ) {
     val root = Files.createTempDirectory("bosatsu-parent-")
     try {
       val path = Files.createDirectory(root.resolve("parent"))
@@ -363,10 +414,17 @@ class PredefIoCoreTest extends munit.FunSuite {
                 runProg(PredefImpl.prog_core_same_file(child, child)),
                 Right(True)
               )
-              val _ = expectRight(runProg(PredefImpl.prog_core_stat_handle(child)))
-              val _ = expectRight(runProg(PredefImpl.prog_core_set_mode(child, VInt(448))))
+              val _ =
+                expectRight(runProg(PredefImpl.prog_core_stat_handle(child)))
+              val _ = expectRight(
+                runProg(PredefImpl.prog_core_set_mode(child, VInt(448)))
+              )
               assertIoError(
-                PredefImpl.prog_core_create_dir_at(child, bytesValue("new"), SumValue(0, UnitValue)),
+                PredefImpl.prog_core_create_dir_at(
+                  child,
+                  bytesValue("new"),
+                  SumValue(0, UnitValue)
+                ),
                 ioErrUnsupported
               )
               assertEquals(
@@ -393,7 +451,9 @@ class PredefIoCoreTest extends munit.FunSuite {
               PredefImpl.prog_core_stat_handle(child),
               ioErrBadFileDescriptor
             )
-            val _ = expectRight(runProg(PredefImpl.prog_core_remove_at(parent, name, True)))
+            val _ = expectRight(
+              runProg(PredefImpl.prog_core_remove_at(parent, name, True))
+            )
             assertEquals(
               runProg(PredefImpl.prog_core_stat_at(parent, name)),
               Right(VOption.none)
@@ -411,20 +471,28 @@ class PredefIoCoreTest extends munit.FunSuite {
     } finally deleteTree(root)
   }
 
-  test("prog_core_open_file CreateNew is atomic and returns context-rich errors") {
+  test(
+    "prog_core_open_file CreateNew is atomic and returns context-rich errors"
+  ) {
     val tempDir = Files.createTempDirectory("bosatsu-open-file")
     try {
       val path = tempDir.resolve("lock")
       val handle = expectRight(
         runProg(
-          PredefImpl.prog_core_open_file(bytesValue(path.toString), createNewOpenMode)
+          PredefImpl.prog_core_open_file(
+            bytesValue(path.toString),
+            createNewOpenMode
+          )
         )
       )
       val _ = expectRight(runProg(PredefImpl.prog_core_close(handle)))
 
       val alreadyExistsErr = expectLeft(
         runProg(
-          PredefImpl.prog_core_open_file(bytesValue(path.toString), createNewOpenMode)
+          PredefImpl.prog_core_open_file(
+            bytesValue(path.toString),
+            createNewOpenMode
+          )
         )
       )
       val (alreadyExistsTag, alreadyExistsContext) =
@@ -483,7 +551,9 @@ class PredefIoCoreTest extends munit.FunSuite {
     } finally deleteTree(tempDir)
   }
 
-  test("prog_core_create_temp_file supports default and explicit dirs with rich argument validation") {
+  test(
+    "prog_core_create_temp_file supports default and explicit dirs with rich argument validation"
+  ) {
     val tempDir = Files.createTempDirectory("bosatsu-temp-file")
     var explicitTemp: Option[JPath] = None
     var defaultTemp: Option[JPath] = None
@@ -629,7 +699,9 @@ class PredefIoCoreTest extends munit.FunSuite {
     }
   }
 
-  test("prog_core_create_temp_dir supports default and explicit dirs with rich argument validation") {
+  test(
+    "prog_core_create_temp_dir supports default and explicit dirs with rich argument validation"
+  ) {
     val tempDir = Files.createTempDirectory("bosatsu-temp-dir")
     var explicitTempDir: Option[JPath] = None
     var defaultTempDir: Option[JPath] = None

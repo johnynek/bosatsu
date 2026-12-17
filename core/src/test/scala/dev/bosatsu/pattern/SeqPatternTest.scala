@@ -975,7 +975,10 @@ class SeqPatternTest extends SeqPatternLaws[Int, Int, String, Unit] {
         mod <- Gen.choose(1, 8)
       } yield { (a: Int, b: Int) =>
         val h =
-          MurmurHash3.finalizeHash(MurmurHash3.mix(MurmurHash3.mix(salt, a), b), 2)
+          MurmurHash3.finalizeHash(
+            MurmurHash3.mix(MurmurHash3.mix(salt, a), b),
+            2
+          )
         if (Math.floorMod(h, mod) == 0) Some(3 * a + b) else None
       }
 

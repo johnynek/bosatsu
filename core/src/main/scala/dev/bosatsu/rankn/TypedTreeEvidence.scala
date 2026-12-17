@@ -20,21 +20,21 @@ private[rankn] object TypedTreeEvidence {
 
   /** Make every connection in `expr` explicit, and prove each one.
     *
-    * A connection is a place where a term is used at a type: a name against
-    * the type it was bound at, the function of a call against the arrow of
-    * the call's argument and result types, and a branch against its match.
-    * Where the two types are the same type the tree is left as it is. Where they
-    * differ, the term gets an Annotation at the type it is used at, carrying
-    * a proof that its own type is a subtype of it. An Annotation already in
-    * the tree without a proof gets one too.
+    * A connection is a place where a term is used at a type: a name against the
+    * type it was bound at, the function of a call against the arrow of the
+    * call's argument and result types, and a branch against its match. Where
+    * the two types are the same type the tree is left as it is. Where they
+    * differ, the term gets an Annotation at the type it is used at, carrying a
+    * proof that its own type is a subtype of it. An Annotation already in the
+    * tree without a proof gets one too.
     *
-    * `expr` is zonked, and `env` gives the types of the names free in it.
-    * The result is the same program: only annotations are added.
+    * `expr` is zonked, and `env` gives the types of the names free in it. The
+    * result is the same program: only annotations are added.
     *
-    * This runs after inference has accepted the term, so it rejects
-    * nothing: a connection it cannot prove gets an Annotation with no proof,
-    * and a branch whose pattern it cannot type is left as it is. Both are
-    * for TypeValidator to report.
+    * This runs after inference has accepted the term, so it rejects nothing: a
+    * connection it cannot prove gets an Annotation with no proof, and a branch
+    * whose pattern it cannot type is left as it is. Both are for TypeValidator
+    * to report.
     */
   def certify[A: HasRegion](
       expr: TypedExpr[A],
@@ -75,7 +75,8 @@ private[rankn] object TypedTreeEvidence {
     // without a proof, for TypeValidator to report.
     def connect(term: Term, to: Type, scope: Scope): Infer[Term] = {
       val at = region(term.tag)
-      Infer.subtypeProof(term.getType, to, scope, at, at)
+      Infer
+        .subtypeProof(term.getType, to, scope, at, at)
         .map(SubtypeEvidence(_))
         .recoverWithReset(_ => pure(SubtypeEvidence.Unrecorded))
         .map(Annotation(term, to, _))
@@ -107,11 +108,19 @@ private[rankn] object TypedTreeEvidence {
         parts.flatMap(_.choices)
       )
 
-    def checkPattern(p: Pat, expected: Type, scope: Scope, at: Region): Infer[Checked] =
+    def checkPattern(
+        p: Pat,
+        expected: Type,
+        scope: Scope,
+        at: Region
+    ): Infer[Checked] =
       checkAt(p, expected, scope, Map.empty, Nil, at).flatMap { checked =>
         PatternProof.conflict(checked.choices, eqv) match {
           case Some((_, _, l, r)) =>
-            fail(Infer.Error.NotUnifiable(l, r, at, at, Infer.Error.Direction.ExpectRight))
+            fail(
+              Infer.Error
+                .NotUnifiable(l, r, at, at, Infer.Error.Direction.ExpectRight)
+            )
           case None => pure(checked)
         }
       }
@@ -133,38 +142,64 @@ private[rankn] object TypedTreeEvidence {
         case Pattern.Annotation(inner, to) =>
           val slots =
             if (eqv(expected, to)) pure(List.empty[Type])
-            else PatternProof.derive(expected, to, scope, expand, at).map(_.slots)
+            else
+              PatternProof.derive(expected, to, scope, expand, at).map(_.slots)
           slots.flatMap { used =>
             val (opened, choices) =
-              if (used.isEmpty) (Map.empty[Type.Var.Bound, Kind], List.empty[Choice])
+              if (used.isEmpty)
+                (Map.empty[Type.Var.Bound, Kind], List.empty[Choice])
               else {
                 val (fs, es, _) = Type.usedQuantifiers(expand(expected))
                 val (ws, names) = used.splitAt(fs.size)
-                val opened = es.zip(names).collect { case ((_, k), Type.TyVar(n: Type.Var.Bound)) => n -> k }.toMap
+                val opened = es
+                  .zip(names)
+                  .collect { case ((_, k), Type.TyVar(n: Type.Var.Bound)) =>
+                    n -> k
+                  }
+                  .toMap
                 val picked = fs.map(_._1).zip(ws)
-                (opened, es.flatMap { case (name, _) => pending.get(name).map((_, picked)) })
+                (
+                  opened,
+                  es.flatMap { case (name, _) =>
+                    pending.get(name).map((_, picked))
+                  }
+                )
               }
             checkAt(inner, to, scope ++ opened, Map.empty, 0 :: path, at)
-              .map(i => i.copy(kinds = i.kinds ++ opened, choices = choices ::: i.choices))
+              .map(i =>
+                i.copy(
+                  kinds = i.kinds ++ opened,
+                  choices = choices ::: i.choices
+                )
+              )
           }
-        case Pattern.Var(n)       => pure(Checked(Map(n -> expected), Map.empty, Nil))
+        case Pattern.Var(n) => pure(Checked(Map(n -> expected), Map.empty, Nil))
         case Pattern.Named(n, in) =>
           checkAt(in, expected, scope, pending, 0 :: path, at).map { i =>
-            val binding = PatternProof.singleton(in).flatMap { case (pkg, cons) =>
-              env.vars.get((Some(pkg), cons))
-            }
+            val binding =
+              PatternProof.singleton(in).flatMap { case (pkg, cons) =>
+                env.vars.get((Some(pkg), cons))
+              }
             i.copy(locals = i.locals.updated(n, binding.getOrElse(expected)))
           }
         case Pattern.Union(h, t) =>
           (h :: t).toList.zipWithIndex
-            .traverse { case (alt, idx) => checkAt(alt, expected, scope, pending, idx :: path, at) }
+            .traverse { case (alt, idx) =>
+              checkAt(alt, expected, scope, pending, idx :: path, at)
+            }
             .map { alts =>
               // a name has the type every alternative allows. Where two
               // disagree outright the later one stays, for the validator
               // to report.
               val locals = alts.foldLeft(Map.empty[Name, Type]) { (seen, alt) =>
                 alt.locals.foldLeft(seen) { case (acc, (name, tpe)) =>
-                  acc.updated(name, acc.get(name).flatMap(PatternProof.unionBinding(_, tpe)).getOrElse(tpe))
+                  acc.updated(
+                    name,
+                    acc
+                      .get(name)
+                      .flatMap(PatternProof.unionBinding(_, tpe))
+                      .getOrElse(tpe)
+                  )
                 }
               }
               joined(alts).copy(locals = locals)
@@ -183,13 +218,22 @@ private[rankn] object TypedTreeEvidence {
             ) match {
             case Some(fields) if fields.items.size == args.size =>
               // This pattern owns the hidden types no enclosing one does.
-              val next = fields.outer.iterator.map(n => n -> pending.getOrElse(n, path)).toMap ++
+              val next = fields.outer.iterator
+                .map(n => n -> pending.getOrElse(n, path))
+                .toMap ++
                 fields.constructor.iterator.map { case (_, n) => n -> path }
               args
                 .zip(fields.items)
                 .zipWithIndex
                 .traverse { case ((a, f), idx) =>
-                  checkAt(a, f.tpe, scope, next.filter(kv => f.inherited(kv._1)), idx :: path, at)
+                  checkAt(
+                    a,
+                    f.tpe,
+                    scope,
+                    next.filter(kv => f.inherited(kv._1)),
+                    idx :: path,
+                    at
+                  )
                 }
                 .map(joined)
             case Some(fields) =>
@@ -221,9 +265,11 @@ private[rankn] object TypedTreeEvidence {
             case Some(item) =>
               parts.zipWithIndex
                 .traverse {
-                  case (Pattern.ListPart.Item(in), idx)      => checkAt(in, item, scope, pending, idx :: path, at)
-                  case (Pattern.ListPart.NamedList(name), _) => pure(Checked(Map(name -> expected), Map.empty, Nil))
-                  case (Pattern.ListPart.WildList, _)        => pure(nothing)
+                  case (Pattern.ListPart.Item(in), idx) =>
+                    checkAt(in, item, scope, pending, idx :: path, at)
+                  case (Pattern.ListPart.NamedList(name), _) =>
+                    pure(Checked(Map(name -> expected), Map.empty, Nil))
+                  case (Pattern.ListPart.WildList, _) => pure(nothing)
                 }
                 .map(joined)
             case None =>
@@ -266,7 +312,8 @@ private[rankn] object TypedTreeEvidence {
           child(in).flatMap { term =>
             // Inference proves every annotation where it builds it. One
             // that has no proof gets it here.
-            if (ann.evidence == SubtypeEvidence.Unrecorded) connect(term, to, scope)
+            if (ann.evidence == SubtypeEvidence.Unrecorded)
+              connect(term, to, scope)
             else pure(ann.copy(term = term))
           }
         case AnnotatedLambda(args, res, tag) =>
@@ -319,37 +366,43 @@ private[rankn] object TypedTreeEvidence {
         // recursive definitions afterwards, by a pass that makes its own
         // connections. One given to this pass is left as it is.
         case Loop(_, _, _) | Recur(_, _, _) => pure(e)
-        case m @ Match(arg, branches, tag) =>
+        case m @ Match(arg, branches, tag)  =>
           // None for a pattern this pass cannot type: its branch stays as
           // inference built it
-          def typed(p: Pat, tpe: Type, k: Scope, at: Region): Infer[Option[Checked]] = {
-            checkPattern(p, tpe, k, at).map(Option(_)).recoverWithReset(_ => pure(None))
-          }
+          def typed(
+              p: Pat,
+              tpe: Type,
+              k: Scope,
+              at: Region
+          ): Infer[Option[Checked]] =
+            checkPattern(p, tpe, k, at)
+              .map(Option(_))
+              .recoverWithReset(_ => pure(None))
           def branch(b: Branch[A]): Infer[Branch[A]] =
             typed(b.pattern, arg.getType, scope, b.patternRegion).flatMap {
               case None      => pure(b)
               case Some(pat) => certified(b, pat)
             }
           def certified(b: Branch[A], pat: Checked): Infer[Branch[A]] = {
-              val outer = locals ++ pat.locals
-              val kinds = scope ++ pat.kinds
-              def body(k: Scope, l: Locals) =
-                go(b.expr, k, l).flatMap(widen(_, m.getType, k))
-              b.guardNode match {
-                case None =>
-                  body(kinds, outer).map(
-                    b.copyNode(b.pattern, None, _)(using b.patternRegion)
-                  )
-                case Some(BoolGuard(g)) =>
-                  (go(g, kinds, outer), body(kinds, outer)).mapN {
-                    (guard, result) =>
-                      b.copyNode(b.pattern, Some(BoolGuard(guard)), result)(using
-                        b.patternRegion
-                      )
-                  }
-                case Some(g @ MatchGuard(a, gp, cond)) =>
-                  typed(gp, a.getType, kinds, g.patternRegion)
-                    .flatMap {
+            val outer = locals ++ pat.locals
+            val kinds = scope ++ pat.kinds
+            def body(k: Scope, l: Locals) =
+              go(b.expr, k, l).flatMap(widen(_, m.getType, k))
+            b.guardNode match {
+              case None =>
+                body(kinds, outer).map(
+                  b.copyNode(b.pattern, None, _)(using b.patternRegion)
+                )
+              case Some(BoolGuard(g)) =>
+                (go(g, kinds, outer), body(kinds, outer)).mapN {
+                  (guard, result) =>
+                    b.copyNode(b.pattern, Some(BoolGuard(guard)), result)(using
+                      b.patternRegion
+                    )
+                }
+              case Some(g @ MatchGuard(a, gp, cond)) =>
+                typed(gp, a.getType, kinds, g.patternRegion)
+                  .flatMap {
                     case None          => pure(b)
                     case Some(checked) =>
                       val inner = outer ++ checked.locals
@@ -370,8 +423,8 @@ private[rankn] object TypedTreeEvidence {
                             result
                           )(using b.patternRegion)
                         }
-                    }
-              }
+                  }
+            }
           }
           (child(arg), branches.traverse(branch))
             .mapN(Match(m.matchKind, _, _, tag))
