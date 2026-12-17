@@ -32,6 +32,16 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     )
   }
 
+  // Choosing bottom for x leaves f and g hidden. The checked term
+  // quantifies g before f, in order of use, but the proof opens f first.
+  test("packing at a bound respects the order of the remaining existentials") {
+    accepted(
+      """def use(v: forall t. exists a, b. a -> b -> t) -> exists x, f: -* -> +* -> *, g: -* -> +* -> *. g[x, f[x, Int]]:
+        |  v
+        |""".stripMargin
+    )
+  }
+
   test("an unused existential in an alternating parameter annotation is vacuous") {
     accepted(
       "def use[f: * -> *](_: exists a. forall b. exists c. forall d. exists e. f[(a, b, c, d)]) -> Int: 0\n"
