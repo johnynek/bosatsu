@@ -687,7 +687,8 @@ object TypedExprNormalization {
     // is none, which is how a rewrite that does not preserve types shows up.
 
     /** `expr` where a rewrite needs a term of type `tpe`. In a well typed
-      * tree the two differ at most in weak-prenex spelling.
+      * tree the two differ at most in weak-prenex spelling, possibly
+      * parameter by parameter for a function.
       */
     def asType[A](expr: TypedExpr[A], tpe: Type): TypedExpr[A] =
       asType(expr, tpe, None)
@@ -702,7 +703,12 @@ object TypedExprNormalization {
         Annotation(expr, tpe, SubtypeEvidence(
           SubtypeProof.Derivation.Rebase(tpe, SubtypeProof.Derivation.Same)
         ))
-      else Annotation(expr, tpe, proof.fold[SubtypeEvidence](SubtypeEvidence.Unrecorded)(SubtypeEvidence(_)))
+      else {
+        val evidence = proof.orElse(
+          SubtypeProof.restateArrow(expr.getType, tpe, kindOf, typeEnv.normalizeAliasHead)
+        )
+        Annotation(expr, tpe, evidence.fold[SubtypeEvidence](SubtypeEvidence.Unrecorded)(SubtypeEvidence(_)))
+      }
 
     /** `evidence` proves `proved <: target`, and a rewrite has left a term
       * of type `actual` where the proof's operand was. The proof for
