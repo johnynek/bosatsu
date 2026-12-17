@@ -6,7 +6,7 @@ from Bosatsu/IO/Path import (
 )
 from Bosatsu/IO/Bytes import concat_all_Bytes, ends_with_Bytes, utf8_bytes_from_String, from_List_Int
 from Bosatsu/IO/Random import random_hex
-from Bosatsu/IO/Time import Instant
+from Bosatsu/IO/Time import Instant, now_wall
 from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
 from Bosatsu/IO/Handle import Handle, with_handle, close, flush, read_utf8, write_utf8, write_bytes
 from Bosatsu/Prog import ProgTest, Prog, Var, recover, raise_error, pure, recursive, await, map, map_err, new_var, get, set, modify
@@ -17,7 +17,9 @@ export (
   CreationMode(), OpenMode(), RenameMode(), FileKind(), FileStat(), TempFile(),
   open_file, open_file_follow, open_at, create_file, create_file_at,
   with_file, with_file_follow, with_new_file,
-  stat, stat_at, stat_handle, same_file, set_mode, seek, truncate, sync,
+  stat, stat_at, stat_handle, same_file, canonicalize,
+  set_mode, set_mtime, set_mtime_at, seek, truncate, sync,
+  create_hard_link, create_hard_link_at,
   create_symlink, create_symlink_at, read_link, read_link_at,
   open_dir, open_dir_at, with_dir, list_dir, list_dir_at,
   create_dir, create_dir_at, ensure_dirs, ensure_dirs_no_follow,
@@ -66,13 +68,16 @@ enum FileKind:
 struct FileStat(kind: FileKind, size_bytes: Int, mtime: Instant, posix_mode: Option[PosixMode])
 struct TempFile(path: Path, handle: Handle)
 
-struct Child(dir: Handle, name: Path)
-
 external def native_open_file(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_open_file_follow(path: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_open_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]
 external def native_stat(path: Path) -> Prog[IOError, Option[FileStat]]
 external def native_stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]
+external def native_set_mtime_at(dir: Handle, name: Path, mtime: Instant) -> Prog[IOError, Unit]
+external def native_create_hard_link(existing: Path, link: Path) -> Prog[IOError, Unit]
+external def native_create_hard_link_at(
+  existing_dir: Handle, existing_name: Path, link_dir: Handle, link_name: Path
+) -> Prog[IOError, Unit]
 external def native_create_symlink(target: Path, link: Path) -> Prog[IOError, Unit]
 external def native_create_symlink_at(dir: Handle, name: Path, target: Path) -> Prog[IOError, Unit]
 external def native_read_link(link: Path) -> Prog[IOError, Path]
@@ -88,10 +93,22 @@ external def stat_handle(h: Handle) -> Prog[IOError, FileStat]
 # `cmp_Path`. No portable comparison of paths establishes file identity.
 external def same_file(left: Handle, right: Handle) -> Prog[IOError, Bool]
 
+# Resolve symlinks, "." and ".." to an absolute path. A missing component
+# or dangling link gives NotFound. Use this snapshot for display or a cache
+# key. A later lookup can resolve elsewhere. For confinement, open a trusted
+# directory and descend with *_at. For identity use same_file.
+external def canonicalize(path: Path) -> Prog[IOError, Path]
+
 # Change the mode of this open object. If unsupported, choose `Private`
 # or `WithMode` at creation on POSIX. There is no portable way to change
 # permissions on an existing object without risking a different lookup.
 external def set_mode(h: Handle, mode: PosixMode) -> Prog[IOError, Unit]
+
+# Change the open object's modification time, preserving its access time.
+# The host can round the time (by up to two seconds on some filesystems).
+# An unrepresentable time gives InvalidArgument. If unsupported, as for
+# regular files on the JVM, use set_mtime_at with the open parent.
+external def set_mtime(h: Handle, mtime: Instant) -> Prog[IOError, Unit]
 
 # Set an absolute byte offset on a seekable file. If unsupported, consume
 # bytes sequentially with `read_bytes`. To revisit data, keep the bytes
@@ -126,7 +143,9 @@ external def native_create_dir_at(dir: Handle, name: Path, permissions: Creation
 external def native_remove(path: Path, directory: Bool) -> Prog[IOError, Unit]
 external def native_remove_at(dir: Handle, name: Path, directory: Bool) -> Prog[IOError, Unit]
 external def native_rename(src: Path, dst: Path, mode: RenameMode) -> Prog[IOError, Unit]
-external def native_rename_at(src: Child, dst: Child, mode: RenameMode) -> Prog[IOError, Unit]
+external def native_rename_at(
+  src_dir: Handle, src_name: Path, dst_dir: Handle, dst_name: Path, mode: RenameMode
+) -> Prog[IOError, Unit]
 
 # Create a private file and return its original read/write handle.
 # If suffixes are unsupported, pass an empty suffix. If private creation
@@ -225,6 +244,27 @@ def stat(path: Path) -> Prog[IOError, Option[FileStat]]:
 def stat_at(dir: Handle, name: Path) -> Prog[IOError, Option[FileStat]]:
   checked(name, native_stat_at(dir, name))
 
+# Change one child's modification time. A final symlink is itself the
+# object changed. If the host cannot do this safely, return Unsupported.
+def set_mtime_at(dir: Handle, name: Path, mtime: Instant) -> Prog[IOError, Unit]:
+  checked(name, native_set_mtime_at(dir, name, mtime))
+
+# Create a second name for an existing file or symlink. A symlink itself
+# gets the new name. Directories are errors, a name in use gives AlreadyExists
+# and crossing filesystems gives CrossDeviceLink. Never replaces a name.
+def create_hard_link(existing: Path, link: Path) -> Prog[IOError, Unit]:
+  if and(file_target(existing), file_target(link)): native_create_hard_link(existing, link)
+  else: raise_error(invalid_name)
+
+# Link one child into an open directory. If unsupported, create_hard_link
+# resolves both parents again and requires trusted, stable paths.
+def create_hard_link_at(
+  existing_dir: Handle, existing_name: Path, link_dir: Handle, link_name: Path
+) -> Prog[IOError, Unit]:
+  checked(existing_name, checked(link_name,
+    native_create_hard_link_at(existing_dir, existing_name, link_dir, link_name)
+  ))
+
 # Create a symlink exclusively. The target is stored byte for byte and may
 # be missing. A relative target is interpreted from the link's directory
 # when followed. Use a trusted parent path. An existing entry is AlreadyExists.
@@ -315,7 +355,7 @@ def rename(src: Path, dst: Path, mode: RenameMode) -> Prog[IOError, Unit]:
 # exclusive new output choose `create_file`. Never emulate `NoReplace`
 # with an existence check.
 def rename_at(src_dir: Handle, src_name: Path, dst_dir: Handle, dst_name: Path, mode: RenameMode) -> Prog[IOError, Unit]:
-  checked(src_name, checked(dst_name, native_rename_at(Child(src_dir, src_name), Child(dst_dir, dst_name), mode)))
+  checked(src_name, checked(dst_name, native_rename_at(src_dir, src_name, dst_dir, dst_name, mode)))
 
 def in_parent[a](path: Path, use: (Handle, Path) -> Prog[IOError, a]) -> Prog[IOError, a]:
   parent = match path_parent(path):
@@ -712,6 +752,8 @@ def handle_test(h: Handle, path: Path, dst: Path) -> Prog[IOError, Test]:
     old <- with_file(dst, Read, other -> same_file(h, other)).await()
     fresh <- with_file(path, Read, other -> same_file(h, other)).await()
     _ <- set_mode(h, PosixMode(384)).await()
+    time <- now_wall.await()
+    _ <- set_mtime(h, time).await()
     info <- stat_handle(h).await()
     pure(TestSuite("open object", [
       Assertion((old, fresh) matches (True, False), "identity follows the open file across a rename"),
@@ -720,6 +762,91 @@ def handle_test(h: Handle, path: Path, dst: Path) -> Prog[IOError, Test]:
   ), err -> match err:
     case Unsupported(_): pure(TestSuite("no file descriptor metadata", []))
     case _: raise_error(err)
+  )
+
+def if_supported[a](action: Prog[IOError, a]) -> Prog[IOError, Option[a]]:
+  recover(action.map(value -> Some(value)), err ->
+    pure(None) if err matches Unsupported(_) else raise_error(err)
+  )
+
+def hard_link_test(path: Path, other: Path, create: Prog[IOError, Unit]) -> Prog[IOError, Test]:
+  (
+    made <- if_supported(create).await()
+    match made:
+      case None: pure(TestSuite("no hard link support", []))
+      case Some(_):
+        (
+          duplicate <- expect_error(create, e -> e matches AlreadyExists(_)).await()
+          identity <- with_file(path, Read, a ->
+            with_file(other, Read, b -> if_supported(same_file(a, b)))
+          ).await()
+          # Regular files lack same_file on the JVM. A write through the
+          # second name must still be visible through the first.
+          _ <- with_file(other, WriteExisting, h -> write_utf8(h, "alias")).await()
+          _ <- remove_file(other).await()
+          observed <- read_text(path).await()
+          pure(TestSuite("hard links", [
+            Assertion(duplicate, "creating a second name is exclusive"),
+            Assertion(identity matches (Some(True) | None), "both handles identify the same file"),
+            Assertion(observed matches Some("alias"), "the first name retains the write after unlink"),
+          ]))
+        )
+  )
+
+def canonical_parent_test(path: Path, folder: Path, name: Path) -> Prog[IOError, Test]:
+  match string_to_Path(".."):
+    case Some(parent):
+      (
+        direct <- canonicalize(path).await()
+        through <- canonicalize(path_join(path_join(folder, parent), name)).await()
+        invalid <- expect_error(canonicalize(path_join(path, parent)), _ -> True).await()
+        pure(TestSuite("canonical parent", [
+          Assertion(cmp_Path(direct, through) matches EQ, "resolve .. through an existing directory"),
+          Assertion(invalid, "a regular file before .. fails lookup"),
+        ]))
+      )
+    case None: pure(Assertion(False, "valid parent path"))
+
+def metadata_test(root: Path, name: Path, moved: Path, bad: Path, sub: Path, closed: Handle) -> Prog[IOError, Test]:
+  path = path_join(root, name)
+  link = path_join(root, moved)
+  folder = path_join(root, sub)
+  (
+    time <- now_wall.await()
+    missing <- expect_error(canonicalize(link), e -> e matches NotFound(_)).await()
+    stale <- expect_error(set_mtime(closed, time), e -> e matches BadFileDescriptor(_)).await()
+    invalid_time <- expect_error(set_mtime_at(closed, bad, time), e -> e matches InvalidArgument(_)).await()
+    invalid_src <- expect_error(create_hard_link_at(closed, bad, closed, name), e -> e matches InvalidArgument(_)).await()
+    invalid_dst <- expect_error(create_hard_link_at(closed, name, closed, bad), e -> e matches InvalidArgument(_)).await()
+    invalid_path <- expect_error(create_hard_link(path, folder), e -> e matches InvalidArgument(_)).await()
+    hard <- hard_link_test(path, link, create_hard_link(path, link)).await()
+    _ <- create_dir(folder, Private).await()
+    canonical <- canonical_parent_test(path, folder, name).await()
+    relative <- if_supported(with_dir(root, src -> with_dir(folder, dst -> (
+      _ <- if_supported(set_mtime_at(src, name, time)).await()
+      links <- hard_link_test(path, path_join(folder, moved), create_hard_link_at(src, name, dst, moved)).await()
+      _ <- rename_at(src, name, dst, moved, ReplaceExisting).await()
+      old <- stat_at(src, name).await()
+      new <- stat_at(dst, moved).await()
+      _ <- rename_at(dst, moved, src, name, ReplaceExisting).await()
+      pure(TestSuite("distinct open parents", [
+        links,
+        Assertion((old, new) matches (None, Some(_)), "rename_at moves between the two directories"),
+      ]))
+    )))).await()
+    _ <- remove_dir(folder).await()
+    pure(TestSuite("metadata", [
+      Assertion(missing, "canonicalize requires the last entry"),
+      Assertion(stale, "set_mtime rejects a closed handle"),
+      Assertion(invalid_time, "set_mtime_at checks the child before the handle"),
+      Assertion(and(invalid_src, invalid_dst), "check both hard link names before the handles"),
+      Assertion(invalid_path, "a hard link requires a file name"),
+      canonical,
+      hard,
+      match relative:
+        case Some(test): test
+        case None: TestSuite("no directory handles", []),
+    ]))
   )
 
 def relative_symlink_test(before: Path, after: Path, name: Path, target: Path) -> Prog[IOError, Test]:
@@ -772,7 +899,7 @@ def relative_symlink_test(before: Path, after: Path, name: Path, target: Path) -
         )
   )
 
-def symlink_test(path: Path, link: Path, moved: Path, name: Path, bad: Path) -> Prog[IOError, Test]:
+def symlink_test(path: Path, link: Path, link_name: Path, moved: Path, name: Path, bad: Path) -> Prog[IOError, Test]:
   dot_slash = utf8_bytes_from_String("./")
   raw_bytes = concat_all_Bytes([*[dot_slash for _ in range(150)], from_List_Int([255, 47, 47])])
   match (string_to_Path("./original"), bytes_to_Path(raw_bytes)):
@@ -795,6 +922,23 @@ def symlink_test(path: Path, link: Path, moved: Path, name: Path, bad: Path) -> 
               case _: raise_error(err)
             ).await()
             info <- stat(link).await()
+            _ <- create_symlink(link_name, moved).await()
+            actual <- canonicalize(moved).await()
+            expected_path <- canonicalize(path).await()
+            _ <- remove_file(link).await()
+            broken <- expect_error(canonicalize(moved), e -> e matches NotFound(_)).await()
+            _ <- remove_file(moved).await()
+            _ <- create_symlink(target, link).await()
+            linked <- if_supported(create_hard_link(link, moved)).await()
+            linked_kind <- (match linked:
+              case None: pure(True)
+              case Some(_):
+                (
+                  entry <- stat(moved).await()
+                  _ <- remove_file(moved).await()
+                  pure(entry matches Some(FileStat { kind: Symlink, ... }))
+                )
+            ).await()
             duplicate <- expect_error(create_symlink(raw_target, path), e -> e matches AlreadyExists(_)).await()
             rejected <- expect_error(with_file(link, Read, _ -> pure(())), e ->
               match e:
@@ -840,6 +984,10 @@ def symlink_test(path: Path, link: Path, moved: Path, name: Path, bad: Path) -> 
               case (Some(a), Some(b), Some(c)): and(cmp_String(a, b) matches EQ, cmp_String(a, c) matches EQ)
               case _: False
             pure(TestSuite("symlinks", [
+              Assertion(cmp_Path(actual, expected_path) matches EQ, "canonicalize resolves a chain of symlinks"),
+              Assertion(cmp_Path(path_join(path, actual), actual) matches EQ, "the canonical path is absolute"),
+              Assertion(broken, "canonicalize rejects a dangling symlink"),
+              Assertion(linked_kind, "a hard link to a symlink names the symlink itself"),
               Assertion(info matches Some(FileStat { kind: Symlink, ... }), "stat describes the link"),
               Assertion(moved_info matches Some(FileStat { kind: Symlink, ... }), "rename moves the link"),
               *read_errors,
@@ -1092,7 +1240,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
   path = path_join(root, name)
   dst = path_join(root, moved)
   link_test = match string_to_Path("link-moved"):
-    case Some(next): symlink_test(path, dst, path_join(root, next), name, bad)
+    case Some(next): symlink_test(path, dst, moved, path_join(root, next), name, bad)
     case None: pure(Assertion(False, "valid moved link name"))
   (
     _ <- with_new_file(path, Private, h -> write_utf8(h, "original")).await()
@@ -1127,6 +1275,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
     _ <- remove_file(dst).await()
     escaped <- with_file(path, Read, h -> pure(h)).await()
     closed <- expect_error(read_utf8(escaped, 1), e -> e matches BadFileDescriptor(_)).await()
+    file_metadata <- metadata_test(root, name, moved, bad, sub, escaped).await()
     roundtrip <- with_temp_file(Some(root), "tmp", ".bin", file -> (
       TempFile(tmp, h) = file
       _ <- write_utf8(h, "temp").await()
@@ -1188,6 +1337,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
       Assertion(invalid, "reject a multi-component child before any IO"),
       Assertion(wrong_kind, "a file cannot be used as a directory"),
       identity,
+      file_metadata,
       replacement,
       relative,
       tree,

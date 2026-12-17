@@ -70,6 +70,8 @@ POSIX paths store nonempty, NUL-free bytes, including names that contain invalid
 
 `cmp_Path` compares spellings. An absolute child passed to `path_join` replaces the base. Neither function establishes identity or containment. Use `path_parent` and `path_file_name` to split a path lexically.
 
+`canonicalize(path)` resolves symlinks, `.` and `..` to the absolute path of an existing entry. A missing component or dangling link gives `NotFound`. Use the result for display or as a cache key. Checking its prefix cannot confine later operations because the path can change between lookups. To stay inside a trusted directory, open it and descend one name at a time with `open_dir_at`.
+
 A name argument to an `_at` operation must satisfy `is_file_name`. This checks the entire path for a single ordinary component, rejecting roots, separators, trailing separators, `.`, `..` and Windows drive prefixes. A backslash is an ordinary byte on POSIX. Both names to `rename_at` are checked before mutation. Invalid names yield `InvalidArgument` and a file used as a parent yields `NotDirectory`. Extracting the basename first would silently accept inputs such as `../child`.
 
 ## Creation and access
@@ -107,6 +109,12 @@ When the host binding can have truncated a target, the read returns `NameTooLong
 
 A target returned by `read_link` is a snapshot of the stored spelling. A later open by name performs a new lookup. Treat link targets from untrusted directories as input, including absolute targets and relative targets containing `..`.
 
+## Hard links
+
+`create_hard_link(existing, link)` gives the same file a second name. Writes through either name change the same file. Removing one name leaves the other intact. A symlink at `existing` gets a second name for the symlink itself. The operation fails for directories, returns `AlreadyExists` if the destination is occupied and returns `CrossDeviceLink` across filesystems.
+
+Use `create_hard_link_at(existing_dir, existing_name, link_dir, link_name)` to keep both lookups relative to open parents. Both names must be single ordinary components. The two handles may refer to the same directory.
+
 ## Working with an open object
 
 `with_handle(acquire, use)` acquires an owned handle on each execution. It lends that handle to the callback and closes it afterward. The callback must leave closing to the owner. Repeated close is harmless. A retained handle used after closure yields `BadFileDescriptor`.
@@ -122,6 +130,16 @@ def error_to_String(err: IOError) -> String
 The pair contains the first leaf and all remaining leaves in order. A single error gives `(err, [])`. Rendering retains the context of each composite. Flattening and rendering use a trampoline for deeply nested values.
 
 `stat` and `stat_at` observe the current entry, including a final symlink, and return `None` for a missing name. Another process can replace that entry immediately. `stat_handle`, `set_mode` and `same_file` use the open object even if it has moved. A handle preserves identity while other writers can still modify the contents.
+
+`set_mtime(h, time)` sets the modification time of the open object. Supply an `Instant` from another file's `FileStat` or use `now_wall` to mark the object as modified now. With an open parent, `set_mtime_at(dir, name, time)` changes the named entry itself, including a final symlink. Both operations preserve the access time to host precision. The host can round timestamps, by up to two seconds on some filesystems. Use the value read back from the filesystem for comparisons.
+
+```bosatsu
+# Mark one entry as modified now, without opening it for writing.
+with_dir(parent, dir -> (
+  time <- now_wall.await()
+  set_mtime_at(dir, name, time)
+))
+```
 
 `seek` takes an absolute byte offset. `truncate` sets the size and preserves the offset. Reads can be short. `None` signals end of input and malformed text produces `InvalidUtf8`. `flush` drains runtime buffers. `sync` requests filesystem synchronization.
 
@@ -168,7 +186,7 @@ No runtime reconstructs a path from a directory handle to emulate relative IO.
 |---|---|
 | C on POSIX | Exclusive rename needs OS support such as Linux `renameat2` or macOS `renameatx_np`. Filesystems can impose additional restrictions. |
 | Python on POSIX | Relative operations require the corresponding descriptor support in Python. Atomic `NoReplace` is unavailable. |
-| JVM | Path-based symlink operations use native bytes on Linux and macOS. Directory handles, relative IO, `replace_file_at` and tree removal require `SecureDirectoryStream`. Even then, `create_dir_at`, `create_symlink_at`, `read_link_at` and creating missing components with `ensure_dirs_no_follow` are unavailable. Regular files lack `stat_handle`, `same_file` and `set_mode`. Directory sync, extending with `truncate`, and `NoReplace` are unavailable. |
-| Node on POSIX | The evaluator can operate on directory descriptors but lacks child lookup through them. This rules out the `_at` operations, `ensure_dirs_no_follow` and `remove_tree`. No atomic `NoReplace`. Offsets must fit a safe JavaScript integer. |
+| JVM | Path-based symlink and hard link operations use native bytes on Linux and macOS. Directory handles, relative IO, `replace_file_at` and tree removal require `SecureDirectoryStream`. Even then, `create_dir_at`, `create_symlink_at`, `create_hard_link_at`, `read_link_at` and creating missing components with `ensure_dirs_no_follow` are unavailable. Regular files lack `stat_handle`, `same_file`, `set_mode` and `set_mtime`. Use `set_mtime_at` for a regular file or directory. Symlink timestamps are unsupported. Directory sync, extending with `truncate`, and `NoReplace` are unavailable. |
+| Node on POSIX | The evaluator can operate on directory descriptors but lacks child lookup through them. This rules out the `_at` operations, `ensure_dirs_no_follow` and `remove_tree`. Hard links are supported on Linux. On macOS the host call follows a source symlink, so `create_hard_link` returns `Unsupported`. No atomic `NoReplace`. Offsets must fit a safe JavaScript integer. |
 
 On the macOS JDK tested here, directory streams lack secure relative operations. Ordinary file and directory removal use separate native calls on that platform. JVM providers without either implementation can return `Unsupported` for typed removal, including temporary cleanup. The new symlink operations return `Unsupported` on Windows. Windows backends may also lack private creation, no-follow opens or POSIX mode support.

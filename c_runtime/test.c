@@ -2380,6 +2380,22 @@ static BValue io_core_stat_dir_test_fn(BValue arg) {
       alloc_boxed_pure_fn1(io_core_stat_dir_assert_fn));
 }
 
+static BValue stat_open_file(BValue* slots, BValue ignored) {
+  (void)ignored;
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(slots[0]);
+}
+
+static BValue set_and_stat_mtime(BValue* slots, BValue handle) {
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_set__mtime(handle, slots[0]),
+      alloc_closure1(1, &handle, stat_open_file));
+}
+
+static BValue set_link_mtime(BValue dir) {
+  return ___bsts_g_Bosatsu_l_IO_l_File_l_native__set__mtime__at(
+      dir, io_core_path_value("stat-link"), bsts_integer_from_int(2000000000));
+}
+
 static BValue io_core_stat_symlink_assert_fn(BValue stat_opt) {
   assert_stat_kind(stat_opt, 2, "IO/Core stat should classify symlinks without following them");
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
@@ -4009,6 +4025,31 @@ static void test_io_native_wait_withdrawal(void) {
 }
 #endif
 
+static BSTS_Prog_Test_Result prog_runner_run_target(BValue prog);
+
+static void test_file_mtime(void) {
+  struct stat before, after, link;
+  assert(stat(io_core_dir_stat_file_path, &before) == 0, "read original access time");
+  BValue open = ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
+      io_core_path_value(io_core_dir_stat_file_path), alloc_enum0(0));
+  BValue time = bsts_integer_from_int(-1250000000);
+  BValue info = assert_prog_success(prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_flat__map(open, alloc_closure1(1, &time, set_and_stat_mtime))),
+      "set and read back a pre-epoch mtime");
+  assert(bsts_integer_cmp(get_struct_index(info, 2), time) == 0, "negative fractional timestamp");
+  BValue huge = bsts_integer_shift_left(bsts_integer_from_int(1), bsts_integer_from_int(120));
+  assert_prog_error_variant(prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_flat__map(open, alloc_closure1(1, &huge, set_and_stat_mtime))),
+      12, "unrepresentable seconds give InvalidArgument");
+  BValue dir = ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(io_core_path_value(io_core_dir_root_path));
+  (void)assert_prog_success(prog_runner_run_target(
+      ___bsts_g_Bosatsu_l_Prog_l_flat__map(dir, alloc_boxed_pure_fn1(set_link_mtime))),
+      "set the symlink's own time");
+  assert(lstat(io_core_dir_stat_symlink_path, &link) == 0 && link.st_mtime == 2, "link mtime changed");
+  assert(stat(io_core_dir_stat_file_path, &after) == 0 && after.st_mtime == -2, "target mtime unchanged");
+  assert(after.st_atime == before.st_atime, "set_mtime preserves access time");
+}
+
 void test_io_core_libuv_effects() {
   BValue wall_test = alloc_boxed_pure_fn1(io_core_now_wall_test_fn);
   BValue wall = assert_prog_success(
@@ -4432,6 +4473,7 @@ void test_io_core_libuv_effects() {
   io_core_write_fixture(io_core_dir_remove_tree_file_path, bytes_payload, sizeof(bytes_payload));
   io_core_write_fixture(io_core_dir_rename_from_path, bytes_payload, sizeof(bytes_payload));
   assert(symlink(io_core_dir_stat_file_path, io_core_dir_stat_symlink_path) == 0, "creating IO/Core symlink fixture should succeed");
+  test_file_mtime();
 
   assert_prog_error_variant(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_core_open_missing_read_test_fn)),
@@ -4849,7 +4891,7 @@ static void assert_prog_worker_dispatch(BValue prog, const char *message) {
   assert_prog_error_variant(result, prog_runner_descriptor_error, message);
 }
 
-static void test_symlink_worker_dispatch(void) {
+static void test_file_worker_dispatch(void) {
   // "." is an existing directory. An inline syscall would report EEXIST
   // or EINVAL without changing the directory or allocating a descriptor.
   BValue dot = io_core_path_value(".");
@@ -4860,6 +4902,25 @@ static void test_symlink_worker_dispatch(void) {
   // operation looks at the handle, where an inline call would report that
   // the stream is not a directory.
   BValue dir = ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout();
+  BValue time = bsts_integer_from_int(0);
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_canonicalize(dot),
+      "canonicalize should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_set__mtime(dir, time),
+      "set_mtime should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__set__mtime__at(dir, dot, time),
+      "set_mtime_at should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link(dot, dot),
+      "create_hard_link should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(dir, dot, dir, dot),
+      "create_hard_link_at should report IO worker startup failure");
+  assert_prog_worker_dispatch(
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(dir, dot, dir, dot, alloc_enum0(1)),
+      "rename_at should report IO worker startup failure");
   assert_prog_worker_dispatch(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(dot, dot),
       "create_symlink should report IO worker startup failure");
@@ -6217,7 +6278,7 @@ void test_prog_runner_loop() {
   close(prog_runner_worker_pipe[0]);
   close(prog_runner_worker_pipe[1]);
   test_random_worker();
-  test_symlink_worker_dispatch();
+  test_file_worker_dispatch();
   test_compute_worker_startup();
   test_root_sleep();
   test_runner_fault_unwinds();

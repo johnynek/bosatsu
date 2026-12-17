@@ -47,6 +47,7 @@ import java.nio.file.{
   Path => JPath,
   StandardOpenOption
 }
+import java.time.Instant
 import java.util.{EnumSet, Locale}
 import java.util.concurrent.{ExecutionException, FutureTask, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
@@ -1574,6 +1575,7 @@ object PredefImpl {
   private val IOErrorTagAlreadyExists = 2
   private val IOErrorTagNotDirectory = 3
   private val IOErrorTagNotEmpty = 5
+  private val IOErrorTagCrossDeviceLink = 8
   private val IOErrorTagBadFileDescriptor = 14
   private val IOErrorTagInterrupted = 15
   private val IOErrorTagBrokenPipe = 18
@@ -1862,6 +1864,9 @@ object PredefImpl {
           Option(other.getMessage).getOrElse(other.getClass.getSimpleName)
         )
     }
+
+  private[bosatsu] def ioerror_cross_device_link(context: String): Value =
+    ioerror_known(IOErrorTagCrossDeviceLink, context)
 
   private inline def asJavaPath(
       path: Value,
@@ -3169,13 +3174,19 @@ object PredefImpl {
         }
     }
 
-  def prog_core_rename_at(from: Value, to: Value, mode: Value): Value =
+  def prog_core_rename_at(
+      srcDir: Value,
+      srcName: Value,
+      dstDir: Value,
+      dstName: Value,
+      mode: Value
+  ): Value =
     fileEffect("rename_at") {
       for {
-        a <- directory(from.asProduct.get(0))
-        b <- directory(to.asProduct.get(0))
-        src <- asJavaPath(from.asProduct.get(1), "rename_at")
-        dst <- asJavaPath(to.asProduct.get(1), "rename_at")
+        a <- directory(srcDir)
+        b <- directory(dstDir)
+        src <- asJavaPath(srcName, "rename_at")
+        dst <- asJavaPath(dstName, "rename_at")
         _ <-
           if (mode.asSum.variant == 0)
             Left(ioerror_known(IOErrorTagUnsupported, "exclusive rename"))
@@ -3187,6 +3198,30 @@ object PredefImpl {
       d: SecureDirectoryStream[JPath]
   ): BasicFileAttributes =
     d.getFileAttributeView(classOf[BasicFileAttributeView]).readAttributes()
+
+  def prog_core_canonicalize(path: Value): Value =
+    fileEffect("canonicalize") {
+      asJavaPath(path, "canonicalize").map { p =>
+        // Path drops trailing slashes, and on macOS toRealPath can
+        // discard a non-directory before "..". Require the original
+        // lookup to succeed before accepting a canonical spelling.
+        val bytes = asBytes(path)
+        val trailing = bytes.data(bytes.offset + bytes.len - 1) == 47
+        if (trailing || System.getProperty("os.name") == "Mac OS X") {
+          val attrs = Files.readAttributes(p, classOf[BasicFileAttributes])
+          if (trailing && !attrs.isDirectory)
+            throw new NotDirectoryException(p.toString)
+        }
+        pathValue(JvmPathBytes.fromPath(p.toRealPath()))
+      }
+    }
+
+  def prog_core_create_hard_link_at(srcDir: Value, dstDir: Value): Value =
+    fileEffect("create_hard_link_at") {
+      directory(srcDir)
+        .flatMap(_ => directory(dstDir))
+        .flatMap(_ => Left(ioerror_known(IOErrorTagUnsupported, "create_hard_link_at")))
+    }
 
   def prog_core_stat_at(parent: Value, name: Value): Value =
     fileEffect("stat_at") {
@@ -3260,6 +3295,47 @@ object PredefImpl {
         }
         UnitValue
       case _ => throw new UnsupportedOperationException
+    }
+
+  private def setMtime(view: BasicFileAttributeView, mtime: Value): Value = {
+    // UnixSecureDirectoryStream passes signed microseconds to futimes.
+    // Check before FileTime.to can silently saturate at a Long boundary.
+    val time = mtime match {
+      case VInt(ns) if ns.divide(BigInteger.valueOf(1000L)).bitLength <= 63 =>
+        val parts = ns.divideAndRemainder(OneBillionBI)
+        FileTime.from(Instant.ofEpochSecond(parts(0).longValue, parts(1).longValue))
+      case _ => throw new IllegalArgumentException("unrepresentable mtime")
+    }
+    view.setTimes(time, null, null)
+    UnitValue
+  }
+
+  def prog_core_set_mtime(h: Value, mtime: Value): Value =
+    onResource(h, "set_mtime") {
+      case d: DirectoryHandle =>
+        setMtime(d.stream.getFileAttributeView(classOf[BasicFileAttributeView]), mtime)
+      case _ => throw new UnsupportedOperationException
+    }
+
+  def prog_core_set_mtime_at(parent: Value, name: Value, mtime: Value): Value =
+    fileEffect("set_mtime_at") {
+      for {
+        d <- directory(parent)
+        p <- asJavaPath(name, "set_mtime_at")
+      } yield {
+        val view = d.getFileAttributeView(
+          p,
+          classOf[BasicFileAttributeView],
+          LinkOption.NOFOLLOW_LINKS
+        )
+        // The Unix JDK opens the child read-only to set times. It cannot
+        // open a symlink this way and can block opening a FIFO. Keep
+        // NOFOLLOW_LINKS on the view to protect against a later link swap.
+        val attrs = view.readAttributes()
+        if (!attrs.isRegularFile && !attrs.isDirectory)
+          throw new UnsupportedOperationException
+        setMtime(view, mtime)
+      }
     }
 
   private def filePosition(h: Value, n: Value, truncating: Boolean): Value =
