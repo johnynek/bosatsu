@@ -1,9 +1,31 @@
 package dev.bosatsu
 
+import dev.bosatsu.Value.{Str, VInt}
 import java.lang.Double.doubleToLongBits
 import munit.Location
 
 class PredefImplTest extends munit.FunSuite {
+  test("random_bytes checks the entire count and draws on each execution") {
+    val draw = PredefImpl.prog_random_bytes(VInt(32))
+    def sample(): String =
+      UnownedEffect(draw) match {
+        case Right(bytes) =>
+          PredefImpl.hex_String(bytes) match {
+            case Str(hex) => hex
+            case other    => fail(s"expected hex string, got $other")
+          }
+        case Left(err) => fail(s"random_bytes failed: $err")
+      }
+
+    val first = sample()
+    assertEquals(first.length, 64)
+    assertNotEquals(first, sample())
+    List(BigInt(-1), BigInt(1) << 31, BigInt(1) << 100).foreach { count =>
+      val result = UnownedEffect(PredefImpl.prog_random_bytes(VInt(count)))
+      assertEquals(result.left.toOption.map(_.asSum.variant), Some(12))
+    }
+  }
+
   private val Inf = Double.PositiveInfinity
   private val NegInf = Double.NegativeInfinity
   private val NaN = Double.NaN

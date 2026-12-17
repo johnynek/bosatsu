@@ -13,7 +13,7 @@ BSTS_Bytes *bsts_bytes_unbox(BValue bytes)
   return BSTS_PTR(BSTS_Bytes, bytes);
 }
 
-static uint8_t *bsts_bytes_alloc_data(int len)
+uint8_t *bsts_bytes_alloc_data(int len)
 {
   if (len <= 0)
   {
@@ -297,6 +297,22 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_size__Bytes(BValue bytes)
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
   return bsts_integer_from_int(b->len);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_hex__String(BValue bytes)
+{
+  static const char digits[] = "0123456789abcdef";
+  BSTS_Bytes *src = bsts_bytes_unbox(bytes);
+  size_t len = (size_t)src->len;
+  BValue result = bsts_string_mut(2 * len);
+  char *out = bsts_string_utf8_bytes_mut(result);
+  for (size_t i = 0; i < len; ++i)
+  {
+    uint8_t byte = src->data[src->offset + i];
+    out[2 * i] = digits[byte >> 4];
+    out[2 * i + 1] = digits[byte & 15];
+  }
+  return result;
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_Bytes_l_get__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)

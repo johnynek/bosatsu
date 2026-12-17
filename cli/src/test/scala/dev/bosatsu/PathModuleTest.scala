@@ -12,6 +12,11 @@ import cats.effect.unsafe.implicits.global
 class PathModuleTest extends munit.FunSuite {
   override def munitTimeout: Duration = 6.minutes
 
+  private val workspaceInputs = List(
+    "IO/Error", "Collection/Array", "Eval", "Lazy", "IO/Path", "Prog/Concurrent",
+    "IO/Handle", "IO/Time", "IO/Process", "IO/Random", "IO/File", "IO/Bytes", "IO/Std"
+  ).map(name => s"--input test_workspace/Bosatsu/$name.bosatsu").mkString(" ")
+
   private def writeFile(path: Path, content: String): Unit = {
     Files.createDirectories(path.getParent)
     Files.writeString(path, content): Unit
@@ -292,7 +297,7 @@ class PathModuleTest extends munit.FunSuite {
 
   test("tool eval --run executes Bosatsu/FibBench::main") {
     val cmd =
-      "tool eval --run --main Bosatsu/FibBench::main --input_dir test_workspace --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu 20"
+      s"tool eval --run --main Bosatsu/FibBench::main --input_dir test_workspace $workspaceInputs 20"
         .split("\\s+")
         .toSeq
     val exitCode = runAndReport(cmd*)
@@ -301,7 +306,7 @@ class PathModuleTest extends munit.FunSuite {
 
   test("tool eval --run accepts delimiter-separated args") {
     val cmd =
-      "tool eval --run --main Bosatsu/FibBench::main --input_dir test_workspace --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu -- 20"
+      s"tool eval --run --main Bosatsu/FibBench::main --input_dir test_workspace $workspaceInputs -- 20"
         .split("\\s+")
         .toSeq
     val exitCode = runAndReport(cmd*)
@@ -310,7 +315,7 @@ class PathModuleTest extends munit.FunSuite {
 
   test("tool eval delimiter args without --run return trailing args error") {
     val cmd =
-      "tool eval --main Bosatsu/FibBench::main --input_dir test_workspace --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu -- --compact"
+      s"tool eval --main Bosatsu/FibBench::main --input_dir test_workspace $workspaceInputs -- --compact"
         .split("\\s+")
         .toList
 
@@ -330,7 +335,7 @@ class PathModuleTest extends munit.FunSuite {
 
   test("tool test python transpile on the entire test_workspace") {
     val out = run(
-      "tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu python --outdir pyout --externals test_workspace/Prog.bosatsu_externals --evaluators test_workspace/Prog.bosatsu_eval"
+      s"tool transpile --input_dir test_workspace/ $workspaceInputs python --outdir pyout --externals test_workspace/Prog.bosatsu_externals --evaluators test_workspace/Prog.bosatsu_eval"
         .split("\\s+")
         .toSeq*
     )
@@ -382,7 +387,7 @@ class PathModuleTest extends munit.FunSuite {
 
   test("tool test search json apply") {
     val cmd =
-      "tool json apply --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu --main Bosatsu/Num/Nat::mult --json_string"
+      s"tool json apply --input_dir test_workspace/ $workspaceInputs --main Bosatsu/Num/Nat::mult --json_string"
         .split("\\s+")
         .toList :+ "[2, 4]"
 
@@ -394,7 +399,7 @@ class PathModuleTest extends munit.FunSuite {
 
   test("tool test search json traverse") {
     val cmd =
-      "tool json traverse --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu --main Bosatsu/Num/Nat::mult --json_string"
+      s"tool json traverse --input_dir test_workspace/ $workspaceInputs --main Bosatsu/Num/Nat::mult --json_string"
         .split("\\s+")
         .toList :+ "[[2, 4], [3, 5]]"
 
@@ -421,7 +426,7 @@ class PathModuleTest extends munit.FunSuite {
 
     // ill-typed json fails
     val cmd =
-      "tool json apply --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu --main Bosatsu/Num/Nat::mult --json_string"
+      s"tool json apply --input_dir test_workspace/ $workspaceInputs --main Bosatsu/Num/Nat::mult --json_string"
     fails(cmd, "[\"2\", 4]")
     fails(cmd, "[2, \"4\"]")
     // wrong arity
@@ -430,17 +435,17 @@ class PathModuleTest extends munit.FunSuite {
     fails(cmd, "[]")
     // unknown command fails
     val badName =
-      "tool json apply --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu --main Bosatsu/Num/Nat::foooooo --json_string 23"
+      s"tool json apply --input_dir test_workspace/ $workspaceInputs --main Bosatsu/Num/Nat::foooooo --json_string 23"
     fails(badName)
     val badPack =
-      "tool json apply --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu --main Bosatsu/DoesNotExist --json_string 23"
+      s"tool json apply --input_dir test_workspace/ $workspaceInputs --main Bosatsu/DoesNotExist --json_string 23"
     fails(badPack)
     // bad json fails
     fails(cmd, "[\"2\", foo, bla]")
     fails(cmd, "[42, 31] and some junk")
     // exercise unsupported, we cannot write mult, it is a function
     fails(
-      "tool json write --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu --main Bosatsu/Num/Nat::mult"
+      s"tool json write --input_dir test_workspace/ $workspaceInputs --main Bosatsu/Num/Nat::mult"
     )
     // a bad main name triggers help
     PathModule.run(
@@ -462,7 +467,7 @@ class PathModuleTest extends munit.FunSuite {
   test("tool test running all test in test_workspace") {
 
     val out = run(
-      "tool test --input_dir test_workspace --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu"
+      s"tool test --input_dir test_workspace $workspaceInputs"
         .split("\\s+")
         .toSeq*
     )

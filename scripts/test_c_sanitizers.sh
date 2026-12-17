@@ -74,7 +74,7 @@ emit_c_tests() {
 }
 
 rm -rf c_out
-emit_c_tests --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/Eval.bosatsu --src test_workspace/Bosatsu/Lazy.bosatsu --src test_workspace/Bosatsu/IO/Path.bosatsu --src test_workspace/Bosatsu/Prog/Concurrent.bosatsu --src test_workspace/Bosatsu/IO/Handle.bosatsu --src test_workspace/Bosatsu/IO/Time.bosatsu --src test_workspace/Bosatsu/IO/Process.bosatsu --src test_workspace/Bosatsu/IO/File.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu
+emit_c_tests --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/Eval.bosatsu --src test_workspace/Bosatsu/Lazy.bosatsu --src test_workspace/Bosatsu/IO/Path.bosatsu --src test_workspace/Bosatsu/Prog/Concurrent.bosatsu --src test_workspace/Bosatsu/IO/Handle.bosatsu --src test_workspace/Bosatsu/IO/Time.bosatsu --src test_workspace/Bosatsu/IO/Process.bosatsu --src test_workspace/Bosatsu/IO/Random.bosatsu --src test_workspace/Bosatsu/IO/File.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu
 
 rm -rf issue1642_repro
 mkdir issue1642_repro

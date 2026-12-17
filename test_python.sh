@@ -40,6 +40,7 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input test_workspace/Bosatsu/IO/Handle.bosatsu \
   --input test_workspace/Bosatsu/IO/Time.bosatsu \
   --input test_workspace/Bosatsu/IO/Process.bosatsu \
+  --input test_workspace/Bosatsu/IO/Random.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
@@ -86,6 +87,15 @@ def in_one_run(steps):
             return ProgExt.flat_map(attempt, lambda result: advance(lambda: gen.send(result)))
         return advance(lambda: next(gen))
     assert ProgExt._run_prog_value(ProgExt.effect(start)) == (True, ())
+
+# Constructing a program must not draw, and an unavailable system
+# generator must not fall back to another source.
+with patch.object(os, "urandom", side_effect=NotImplementedError) as draw:
+    request = ProgExt.random_bytes(32)
+    draw.assert_not_called()
+    ok, err = ProgExt._run_prog_value(request)
+    assert not ok and err[0] == ProgExt._IOERR_UNSUPPORTED
+    draw.assert_called_once_with(32)
 
 # Exercise the POSIX bytes API even on filesystems that reject byte FF.
 if os.name == "posix":

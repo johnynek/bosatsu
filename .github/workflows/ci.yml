@@ -195,7 +195,7 @@ jobs:
           cp target/out/jvm/scala-*/compiler-cli/native-image/bosatsu-cli bosatsu
       - name: "run bosatsu tests"
         run: |
-          ./bosatsu tool test --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu
+          ./bosatsu tool test --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/Random.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu
     strategy:
       matrix:
         java:
@@ -217,7 +217,7 @@ jobs:
           sbt "cliJSJS/fullOptJS"
       - name: "run bosatsu tests"
         run: |
-          ./bosatsu_node tool test --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu
+          ./bosatsu_node tool test --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/Random.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu
       - name: "install c runtime"
         run: |
           export SHA=$(git rev-parse HEAD)
@@ -341,7 +341,7 @@ jobs:
       - name: "link and run tests emitted from compiled package bundles"
         run: 'python3 scripts/test_emit_c.py --jar "$RUNNER_TEMP/staged/bosatsu.jar" --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'
       - name: "run workspace tests emitted from compiled package bundles"
-        run: 'python3 scripts/emit_c_tests.py --jar "$RUNNER_TEMP/staged/bosatsu.jar" --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/Eval.bosatsu --src test_workspace/Bosatsu/Lazy.bosatsu --src test_workspace/Bosatsu/IO/Path.bosatsu --src test_workspace/Bosatsu/Prog/Concurrent.bosatsu --src test_workspace/Bosatsu/IO/Handle.bosatsu --src test_workspace/Bosatsu/IO/Time.bosatsu --src test_workspace/Bosatsu/IO/Process.bosatsu --src test_workspace/Bosatsu/IO/File.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm'
+        run: 'python3 scripts/emit_c_tests.py --jar "$RUNNER_TEMP/staged/bosatsu.jar" --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Collection/Array.bosatsu --src test_workspace/Bosatsu/Eval.bosatsu --src test_workspace/Bosatsu/Lazy.bosatsu --src test_workspace/Bosatsu/IO/Path.bosatsu --src test_workspace/Bosatsu/Prog/Concurrent.bosatsu --src test_workspace/Bosatsu/IO/Handle.bosatsu --src test_workspace/Bosatsu/IO/Time.bosatsu --src test_workspace/Bosatsu/IO/Process.bosatsu --src test_workspace/Bosatsu/IO/Random.bosatsu --src test_workspace/Bosatsu/IO/File.bosatsu --src test_workspace/Bosatsu/IO/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm'
       - name: "check single assertion test output"
         run: |
           rm -rf issue1642_repro
@@ -529,7 +529,7 @@ jobs:
       - name: "link and run tests emitted from compiled package bundles"
         run: 'python3 scripts/test_emit_c.py --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'
       - name: "generate and compile c code"
-        run: "./bosatsuj tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu c --outdir c_out --test --exe_out test_exe --cc_flag=-O0 --cc_lib=-lm"
+        run: "./bosatsuj tool transpile --input_dir test_workspace/ --input test_workspace/Bosatsu/IO/Error.bosatsu --input test_workspace/Bosatsu/Collection/Array.bosatsu --input test_workspace/Bosatsu/Eval.bosatsu --input test_workspace/Bosatsu/Lazy.bosatsu --input test_workspace/Bosatsu/IO/Path.bosatsu --input test_workspace/Bosatsu/Prog/Concurrent.bosatsu --input test_workspace/Bosatsu/IO/Handle.bosatsu --input test_workspace/Bosatsu/IO/Time.bosatsu --input test_workspace/Bosatsu/IO/Process.bosatsu --input test_workspace/Bosatsu/IO/Random.bosatsu --input test_workspace/Bosatsu/IO/File.bosatsu --input test_workspace/Bosatsu/IO/Bytes.bosatsu --input test_workspace/Bosatsu/IO/Std.bosatsu c --outdir c_out --test --exe_out test_exe --cc_flag=-O0 --cc_lib=-lm"
       - name: "run generated c code"
         run: ./c_out/test_exe
       - name: "run test"

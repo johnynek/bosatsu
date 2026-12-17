@@ -5,6 +5,7 @@ from Bosatsu/IO/Path import (
   path_to_Bytes, path_to_String, path_join, cmp_Path,
 )
 from Bosatsu/IO/Bytes import concat_all_Bytes, ends_with_Bytes, utf8_bytes_from_String, from_List_Int
+from Bosatsu/IO/Random import random_hex
 from Bosatsu/IO/Time import Instant
 from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
 from Bosatsu/IO/Handle import Handle, with_handle, close, flush, read_utf8, write_utf8, write_bytes
@@ -139,7 +140,12 @@ external def create_temp_file(dir: Option[Path], prefix: String, suffix: String)
 external def create_temp_dir(dir: Option[Path], prefix: String) -> Prog[IOError, Path]
 
 # Generate a fresh candidate on each execution. Only exclusive creation reserves it.
-external native_stage_name: Prog[IOError, Path]
+stage_name: Prog[IOError, Path] = (
+  suffix <- random_hex(16).await()
+  match string_to_Path(".bosatsu-${suffix}"):
+    case Some(path): pure(path)
+    case None: raise_error(InvalidArgument("invalid staging name"))
+)
 
 invalid_name = InvalidArgument("expected one ordinary file name")
 slash = utf8_bytes_from_String("/")
@@ -360,7 +366,7 @@ def stage(target: Path, create: Path -> Prog[IOError, Handle]) -> Prog[IOError, 
     if attempts matches 0: raise_error(AlreadyExists("temporary name collisions"))
     else:
       (
-        tmp <- native_stage_name.await()
+        tmp <- stage_name.await()
         if cmp_Path(tmp, target) matches EQ: next(attempts.sub(1))
         else:
           recover((

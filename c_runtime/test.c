@@ -4918,6 +4918,48 @@ static BValue prog_runner_keep_body(BValue body, BValue settled) {
   return body;
 }
 
+extern void (*bsts_core_test_random_started)(void);
+static atomic_bool random_started;
+static atomic_bool random_timer_fired;
+
+static void hold_random_draw(void) {
+  atomic_store(&random_started, 1);
+  for (int i = 0; i < 10000 && !atomic_load(&random_timer_fired); ++i)
+    usleep(1000);
+  assert(atomic_load(&random_timer_fired), "the timer must run while the draw is in flight");
+}
+
+static BValue random_timer(BValue unit) {
+  if (atomic_load(&random_started)) {
+    atomic_store(&random_timer_fired, 1);
+    return ___bsts_g_Bosatsu_l_Prog_l_pure(unit);
+  }
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      prog_runner_sleep_ms(1), alloc_boxed_pure_fn1(random_timer));
+}
+
+static void test_random_worker(void) {
+  assert_prog_worker_dispatch(___bsts_g_Bosatsu_l_IO_l_Random_l_random__bytes(bsts_integer_from_int(0)),
+      "even an empty random draw should dispatch to the IO worker");
+  assert_prog_worker_dispatch(___bsts_g_Bosatsu_l_IO_l_Random_l_random__bytes(bsts_integer_from_int(32)),
+      "random_bytes should report IO worker startup failure");
+
+  atomic_store(&random_started, 0);
+  atomic_store(&random_timer_fired, 0);
+  bsts_core_test_random_started = hold_random_draw;
+  int count = 1024 * 1024;
+  BValue draw = ___bsts_g_Bosatsu_l_IO_l_Random_l_random__bytes(bsts_integer_from_int(count));
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(
+      ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(random_timer(bsts_unit_value())),
+      prog_runner_const(draw),
+      alloc_boxed_pure_fn1(prog_runner_stop),
+      alloc_boxed_pure_fn2(prog_runner_keep_body)));
+  bsts_core_test_random_started = NULL;
+  BValue bytes = assert_prog_success(result, "random draw with concurrent timer");
+  assert(atomic_load(&random_timer_fired), "the IO worker should have waited for the timer");
+  assert(bsts_bytes_unbox(bytes)->len == count, "the draw must be complete");
+}
+
 static int prog_runner_releases;
 
 static BValue prog_runner_release_effect(BValue arg) {
@@ -6139,8 +6181,7 @@ void test_prog_runner_loop() {
       "worker result", "worker should keep the suspended request alive across collection");
   close(prog_runner_worker_pipe[0]);
   close(prog_runner_worker_pipe[1]);
-  assert_prog_worker_dispatch(___bsts_g_Bosatsu_l_IO_l_File_l_native__stage__name(),
-      "IO worker startup should report the native descriptor error");
+  test_random_worker();
   test_symlink_worker_dispatch();
   test_compute_worker_startup();
   test_runner_fault_unwinds();

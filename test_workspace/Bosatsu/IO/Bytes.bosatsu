@@ -11,6 +11,7 @@ export (
   to_List_Int,
   to_Array_Int,
   size_Bytes,
+  hex_String,
   cmp_Bytes,
   get_map_Bytes,
   get_or_Bytes,
@@ -36,6 +37,11 @@ external def from_Array_Int(ints: Array[Int]) -> Bytes
 external def to_List_Int(bytes: Bytes) -> List[Int]
 external def to_Array_Int(bytes: Bytes) -> Array[Int]
 external def size_Bytes(bytes: Bytes) -> Int
+
+# Two lowercase hex digits per byte, high digit first. For example,
+# hex_String(from_List_Int([0, 171, 255])) is "00abff".
+# A result too long for the host String fails like running out of memory.
+external def hex_String(bytes: Bytes) -> String
 
 # Compare unsigned bytes lexicographically. A proper prefix sorts first.
 external def cmp_Bytes(left: Bytes, right: Bytes) -> Comparison
@@ -77,7 +83,21 @@ utf8_sample = utf8_bytes_from_String("Aé🙂")
 # 54 bytes, so the C runtime validates its first 32 bytes as a block
 long_utf8 = utf8_bytes_from_String("ASCII, then é, 中文, and 🙂: longer than 32 bytes")
 
+all_hex = concat_String([
+  "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+  "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+  "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+  "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+  "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+])
+
 tests = TestSuite("Bytes tests", [
+  Assertion(hex_String(empty_Bytes) matches "", "empty hex"),
+  Assertion(eq_String(hex_String(from_List_Int(range(256))), all_hex), "hex of every byte"),
+  Assertion(hex_String(slice_Bytes(norm_bytes, 1, 4)) matches "0001ff", "hex of a slice"),
   Assertion(cmp_Bytes(empty_Bytes, empty_Bytes) matches EQ, "empty values compare equal"),
   Assertion(cmp_Bytes(empty_Bytes, base) matches LT, "empty prefix"),
   Assertion(cmp_Bytes(base, slice_Bytes(base, 0, 4)) matches GT, "proper prefix"),

@@ -1,9 +1,23 @@
 package dev.bosatsu
 
 import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoFile}
+import java.security.{ProviderException, SecureRandom}
 import java.util.Arrays
 
 private[bosatsu] object PredefIoCorePlatform {
+  val maxStringLength: Int = Int.MaxValue
+
+  private lazy val secureRandom = new SecureRandom()
+
+  def randomBytes(count: Int): Option[Bytes] =
+    try {
+      val bytes = new Array[Byte](count)
+      secureRandom.nextBytes(bytes)
+      Some(Bytes.unsafeFromArray(bytes))
+    } catch {
+      case _: ProviderException | _: SecurityException => None
+    }
+
   private def remove(path: Value, directory: Value): Value =
     if (System.getProperty("os.name") != "Mac OS X")
       PredefImpl.prog_core_remove(path, directory)
@@ -220,10 +234,6 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoFile.external("create_temp_dir"),
         FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
-      )
-      .add(
-        IoFile.external("native_stage_name"),
-        FfiCall.Const(PredefImpl.prog_core_stage_name)
       )
       .add(
         IoProcess.external("get_env"),

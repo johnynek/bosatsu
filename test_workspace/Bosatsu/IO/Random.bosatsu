@@ -1,0 +1,112 @@
+package Bosatsu/IO/Random
+
+from Bosatsu/IO/Bytes import Bytes, cmp_Bytes, foldl_Bytes, from_List_Int, hex_String, size_Bytes
+from Bosatsu/IO/Error import IOError, InvalidArgument, error_to_String
+from Bosatsu/Prog import Prog, ProgTest, await, map, new_var, pure, raise_error, recover, recursive, get_and_update
+from Bosatsu/Prog/Concurrent import both
+
+export (random_bytes, random_below, random_hex)
+exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
+
+# Exactly count bytes from the host's cryptographic generator, suitable
+# for tokens, keys and unguessable names. Zero returns empty_Bytes.
+# Counts outside 0 through 2^31 - 1 give InvalidArgument. A host without
+# a cryptographic generator gives Unsupported and never substitutes a
+# weaker source.
+external def random_bytes(count: Int) -> Prog[IOError, Bytes]
+
+# 2 * byte_count lowercase hex digits. A result too long for the host
+# String fails like running out of memory, as in hex_String.
+def random_hex(byte_count: Int) -> Prog[IOError, String]:
+  random_bytes(byte_count).map(hex_String)
+
+def bit_length(n: Int, bits: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 256) matches GT | EQ: bit_length(n.div(256), bits.add(8))
+    case _ if cmp_Int(n, 0) matches GT: bit_length(n.div(2), bits.add(1))
+    case _: bits
+
+def sample_below(bound: Int, draw: Int -> Prog[IOError, Bytes]) -> Prog[IOError, Int]:
+  # Use the width of the largest possible result. Every candidate has
+  # the same number of preimages after masking. More than half are in
+  # range, and for powers of two every candidate is in range.
+  bits = bit_length(bound.sub(1), 0)
+  mask = shift_left_Int(1, bits).sub(1)
+  sample = draw(bits.add(7).div(8))
+  recursive(retry -> _ -> (
+    bytes <- sample.await()
+    value = foldl_Bytes(bytes, 0, (acc, byte) -> acc.shift_left_Int(8).or_Int(byte)).and_Int(mask)
+    if cmp_Int(value, bound) matches LT: pure(value)
+    else: retry(())
+  ))(())
+
+# A uniform Int in [0, bound). Nonpositive bounds give InvalidArgument.
+# Out-of-range draws are retried to avoid modulo bias.
+def random_below(bound: Int) -> Prog[IOError, Int]:
+  if cmp_Int(bound, 0) matches LT | EQ:
+    raise_error(InvalidArgument("random_below bound must be positive"))
+  elif bound matches 1: pure(0)
+  else: sample_below(bound, random_bytes)
+
+########
+## test code below
+########
+
+def invalid[a](prog: Prog[IOError, a]) -> Prog[IOError, Bool]:
+  recover(prog.map(_ -> False), err -> pure(err matches InvalidArgument(_)))
+
+def check_bound(bound: Int) -> Prog[IOError, Test]:
+  checks = range(16).foldl_List(pure(True), (prev, _) -> (
+    ok <- prev.await()
+    value <- random_below(bound).await()
+    pure(and(ok, and(cmp_Int(value, 0) matches EQ | GT, cmp_Int(value, bound) matches LT)))
+  ))
+  checks.map(ok -> Assertion(ok, "below ${int_to_String(bound)}"))
+
+wide_bound = 0x1_0000_0000_0000_0001
+
+# Reject the bound itself, then mask the high byte down to one. The
+# accepted value needs all 65 bits. A third draw is a failure.
+rejection_test = (
+  draws <- new_var(0).await()
+  def draw(count):
+    (
+      i <- get_and_update(draws, i -> i.add(1)).await()
+      match (count, i):
+        case (9, 0): pure(from_List_Int([1, 0, 0, 0, 0, 0, 0, 0, 1]))
+        case (9, 1): pure(from_List_Int([255, 0, 0, 0, 0, 0, 0, 0, 0]))
+        case _: raise_error(InvalidArgument("unexpected draw"))
+    )
+  sample_below(wide_bound, draw).map(n -> Assertion(n.eq_Int(wide_bound.sub(1)), "retry and mask"))
+)
+
+tests = ProgTest(_ -> recover((
+  empty <- random_bytes(0).await()
+  one <- random_bytes(1).await()
+  large <- random_bytes(1048576).await()
+  draw = random_bytes(32)
+  (left, right) <- both(draw, draw, (err, _) -> err).await()
+  token <- random_hex(16).await()
+  negative <- invalid(random_bytes(-1)).await()
+  too_many <- invalid(random_bytes(2147483648)).await()
+  zero_bound <- invalid(random_below(0)).await()
+  negative_bound <- invalid(random_below(-1)).await()
+  retry <- rejection_test.await()
+  bounds <- [1, 2, 255, 256, 257, wide_bound].foldl_List(pure([]), (acc, n) -> (
+    rest <- acc.await()
+    check_bound(n).map(test -> [test, *rest])
+  )).await()
+  pure(TestSuite("Random", [
+    Assertion(size_Bytes(empty) matches 0, "empty"),
+    Assertion(size_Bytes(one) matches 1, "one byte"),
+    Assertion(size_Bytes(large) matches 1048576, "large draw"),
+    Assertion(cmp_Bytes(left, right) matches LT | GT, "fresh bytes on each execution"),
+    Assertion(length_String(token) matches 32, "hex length"),
+    Assertion(negative, "negative count"),
+    Assertion(too_many, "count above 2^31 - 1"),
+    Assertion(zero_bound, "zero bound"),
+    Assertion(negative_bound, "negative bound"),
+    retry,
+    *bounds,
+  ]))
+), err -> pure(Assertion(False, error_to_String(err)))))

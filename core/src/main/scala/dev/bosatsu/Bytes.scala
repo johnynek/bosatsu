@@ -49,18 +49,32 @@ object Bytes {
     leftLength - rightLength
   }
 
-  /** Render binary content as lowercase hexadecimal. */
-  given Show[Bytes] = Show.show { bytes =>
+  // Check before narrowing so an unrepresentable string fails like an
+  // allocation failure, including on hosts with a smaller string limit.
+  private[bosatsu] def hexLength(length: Int, limit: Int): Int = {
+    val size = 2L * length
+    if (size > limit) throw new OutOfMemoryError("hex string too long")
+    size.toInt
+  }
+
+  private[bosatsu] def hexSlice(
+      bytes: Bytes, offset: Int, length: Int, limit: Int
+  ): String = {
     val digits = "0123456789abcdef"
-    val result = new StringBuilder(bytes.length * 2)
+    val result = new Array[Char](hexLength(length, limit))
     var index = 0
-    while (index < bytes.length) {
-      val byte = bytes(index) & 0xff
-      result.append(digits.charAt(byte >>> 4))
-      result.append(digits.charAt(byte & 0x0f))
+    while (index < length) {
+      val byte = bytes(offset + index) & 0xff
+      result(2 * index) = digits.charAt(byte >>> 4)
+      result(2 * index + 1) = digits.charAt(byte & 0x0f)
       index += 1
     }
-    result.toString
+    new String(result)
+  }
+
+  /** Render binary content as lowercase hexadecimal. */
+  given Show[Bytes] = Show.show { bytes =>
+    hexSlice(bytes, 0, bytes.length, Int.MaxValue)
   }
 
   extension (bytes: Bytes) {

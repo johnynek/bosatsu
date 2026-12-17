@@ -14,7 +14,6 @@ import io
 import math
 import os
 import select
-import secrets
 import stat as _stat
 import struct as _struct
 import subprocess
@@ -829,6 +828,9 @@ def to_Array_Int(bytes_value):
     view = _bytes_view_slice(b)
     return (tuple(view), 0, len(view))
 
+def hex_String(value: _BosatsuBytes):
+    return memoryview(value.data)[value.offset:value.offset + value.length].hex()
+
 def cmp_Bytes(left: _BosatsuBytes, right: _BosatsuBytes):
     lhs = _bytes_view_slice(left)
     rhs = _bytes_view_slice(right)
@@ -1458,8 +1460,19 @@ def native_open_dir(path):
 def native_open_dir_at(parent, name):
     return _file_effect("open_dir_at", lambda: _open_dir(parent, name))
 
-native_stage_name = _file_effect("stage name", lambda:
-    _BosatsuBytes(b".bosatsu-" + secrets.token_hex(16).encode("ascii")))
+def random_bytes(count):
+    def draw():
+        if not 0 <= count <= 0x7fffffff:
+            raise ValueError("random_bytes count")
+        if count == 0:
+            return empty_Bytes
+        try:
+            return _BosatsuBytes(os.urandom(count))
+        except OSError as exc:
+            if exc.errno == _errno.ENOSYS:
+                raise NotImplementedError from exc
+            raise
+    return _file_effect("random_bytes", draw)
 
 def native_create_temp_file(dir_opt, prefix, suffix):
     def fn():

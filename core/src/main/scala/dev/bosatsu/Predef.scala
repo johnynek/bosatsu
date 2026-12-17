@@ -7,6 +7,7 @@ import dev.bosatsu.ReservedPackage.{
   Float64 as Float64Package,
   Int64 as Int64Package,
   IoBytes as IoBytesPackage,
+  IoRandom as IoRandomPackage,
   Lazy as LazyPackage,
   Prog as ProgPackage,
   ProgConcurrent as ProgConcurrentPackage
@@ -96,6 +97,10 @@ object Predef {
         FfiCall.Fn1(PredefImpl.size_Bytes(_))
       )
       .add(
+        IoBytesPackage.external("hex_String"),
+        FfiCall.Fn1(PredefImpl.hex_String(_))
+      )
+      .add(
         IoBytesPackage.external("get_map_Bytes"),
         FfiCall.Fn4(PredefImpl.get_map_Bytes(_, _, _, _))
       )
@@ -141,7 +146,10 @@ object Predef {
       )
 
   private def addIoCoreExternals(externals: Externals): Externals =
-    PredefIoCorePlatform.addIoCoreExternals(externals)
+    PredefIoCorePlatform.addIoCoreExternals(externals).add(
+      IoRandomPackage.external("random_bytes"),
+      FfiCall.Fn1(PredefImpl.prog_random_bytes(_))
+    )
 
   val evalExternals: Externals =
     addIoCoreExternals(
@@ -3086,11 +3094,19 @@ object PredefImpl {
     throw new FileAlreadyExistsException("temporary name collisions")
   }
 
-  def prog_core_stage_name: Value =
-    fileEffect("stage name") {
-      val name = ".bosatsu-" + java.util.UUID.randomUUID().toString
-      Right(pathValue(Bytes.fromUTF8String(name)))
-    }
+  def prog_random_bytes(count: Value): Value =
+    prog_effect(count, {
+      case VInt(n) if n.signum >= 0 && n.bitLength <= 31 =>
+        if (n.signum == 0) prog_pure(emptyBytes)
+        else
+          PredefIoCorePlatform.randomBytes(n.intValue) match {
+            case Some(bytes) =>
+              prog_pure(bytesValue(BytesValue(bytes, 0, bytes.length)))
+            case None =>
+              prog_raise_error(ioerror_known(IOErrorTagUnsupported, "random_bytes"))
+          }
+      case _ => prog_raise_error(ioerror_invalid_argument("random_bytes count"))
+    })
 
   def prog_core_create_dir(path: Value, mode: Value): Value =
     fileEffect("create_dir")(asJavaPath(path, "create_dir").map { p =>
@@ -4035,6 +4051,13 @@ object PredefImpl {
 
   def size_Bytes(bytesValue: Value): Value =
     VInt(asBytes(bytesValue).len)
+
+  def hex_String(bytesValue: Value): Value = {
+    val bytes = asBytes(bytesValue)
+    Value.Str(Bytes.hexSlice(
+      bytes.data, bytes.offset, bytes.len, PredefIoCorePlatform.maxStringLength
+    ))
+  }
 
   def get_map_Bytes(
       bytesValue: Value,
