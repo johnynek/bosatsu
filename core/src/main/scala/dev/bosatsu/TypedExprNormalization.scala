@@ -2060,6 +2060,11 @@ object TypedExprNormalization {
     loop(in)
   }
 
+  private val Fn2Int = Type.Fun(
+    NonEmptyList.of(Type.IntType, Type.IntType),
+    Type.IntType
+  )
+
   private def isListSpineFn[A](fn: TypedExpr[A], scope: Scope[A]): Boolean =
     fn match {
       case Global(PackageName.PredefName, PredefNames.NonEmptyList, _, _) =>
@@ -2314,6 +2319,22 @@ object TypedExprNormalization {
           Option.when(!(f1 eq fn) || tpe != tpe0 || !(a1 eq args))(App(f1, a1, tpe, tag))
 
         f1 match {
+          case Global(PackageName.PredefName, PredefNames.div, Fn2Int, ftag) =>
+            // Both div by 2^k and arithmetic right shift by k round toward
+            // negative infinity, even for a negative dividend. Inspect the
+            // normalized divisor so constant arithmetic also qualifies.
+            a1 match {
+              case NonEmptyList(x, Literal(Lit.Integer(d), _, dtag) :: Nil)
+                  if d.signum > 0 && d.bitCount == 1 =>
+                val k = d.bitLength - 1
+                if (k == 0) Some(x)
+                else {
+                  val shift = Global(PackageName.PredefName, PredefNames.shift_right_Int, Fn2Int, ftag)
+                  val count = Literal(Lit.fromInt(k), Type.IntType, dtag)
+                  Some(App(shift, NonEmptyList.of(x, count), tpe, tag))
+                }
+              case _ => rebuild
+            }
           case Impl.DirectLambdaExpr(Nil, args1, body, ftag) =>
             val lam = AnnotatedLambda(args1, body, ftag)
             // a lambda applied where it is written has no widening of its own
@@ -4277,11 +4298,6 @@ object TypedExprNormalization {
       case class OpaqueInt[A](intValue: TypedExpr[A]) extends IntAlgebraic[A] {
         def tag: A = intValue.tag
       }
-
-      private val Fn2Int = Type.Fun(
-        NonEmptyList(Type.IntType, Type.IntType :: Nil),
-        Type.IntType
-      )
 
       def optimize[A](
           root: IntAlgebraic[A],

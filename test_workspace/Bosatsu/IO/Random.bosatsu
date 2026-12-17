@@ -22,9 +22,10 @@ def random_hex(byte_count: Int) -> Prog[IOError, String]:
 
 def bit_length(n: Int, bits: Int) -> Int:
   loop n:
-    case _ if cmp_Int(n, 256) matches GT | EQ: bit_length(n.div(256), bits.add(8))
-    case _ if cmp_Int(n, 0) matches GT: bit_length(n.div(2), bits.add(1))
-    case _: bits
+    # At least eight bits remain, even if this is the final byte.
+    if cmp_Int(n, 127) matches GT: bit_length(n.div(256), bits.add(8))
+    if cmp_Int(n, 0) matches GT: bit_length(n.div(2), bits.add(1))
+    else: bits
 
 def sample_below(bound: Int, draw: Int -> Prog[IOError, Bytes]) -> Prog[IOError, Int]:
   # Use the width of the largest possible result. Every candidate has
@@ -75,7 +76,7 @@ rejection_test = (
       match (count, i):
         case (9, 0): pure(from_List_Int([1, 0, 0, 0, 0, 0, 0, 0, 1]))
         case (9, 1): pure(from_List_Int([255, 0, 0, 0, 0, 0, 0, 0, 0]))
-        case _: raise_error(InvalidArgument("unexpected draw"))
+        else: raise_error(InvalidArgument("unexpected draw"))
     )
   sample_below(wide_bound, draw).map(n -> Assertion(n.eq_Int(wide_bound.sub(1)), "retry and mask"))
 )
@@ -106,6 +107,9 @@ tests = ProgTest(_ -> recover((
     Assertion(too_many, "count above 2^31 - 1"),
     Assertion(zero_bound, "zero bound"),
     Assertion(negative_bound, "negative bound"),
+    Assertion(
+      [0, 127, 128, 255, 256, 65535, 65536].map_List(n -> bit_length(n, 0)) matches [0, 7, 8, 8, 9, 16, 17],
+      "bit lengths at byte boundaries"),
     retry,
     *bounds,
   ]))

@@ -1917,6 +1917,29 @@ main = match two:
     }
   }
 
+  test("normalize div by a constant positive power of two to an arithmetic shift") {
+    val x = varTE("x", intTpe)
+    def op(name: Bindable) =
+      TypedExpr.Global(PackageName.PredefName, name, PredefAdd.getType, ())
+    val div = op(PredefNames.div)
+    val shift = op(PredefNames.shift_right_Int)
+    def divideBy(d: TypedExpr[Unit]) =
+      TypedExprNormalization.normalize(arith(div, x, d))
+
+    assertEquals(divideBy(int(1)), Some(x))
+    List(1, 3, 8, 65, 128).foreach { k =>
+      val divisor = lit(Lit((BigInt(1) << k).bigInteger))
+      assertEquals(divideBy(divisor), Some(arith(shift, x, int(k))))
+    }
+    assertEquals(
+      divideBy(arith(PredefAdd, int(5), int(3))),
+      Some(arith(shift, x, int(3)))
+    )
+    List(int(0), int(-2), int(-8), int(3), int(255), varTE("y", intTpe)).foreach { d =>
+      assertEquals(divideBy(d), None, d.reprString)
+    }
+  }
+
   test("normalizing multiplication by a small constant") {
     // an Int mul costs about what an add does: x * 2 becomes x + x, but
     // x * 3 stays one mul, and 2 * w + 2 * h becomes 2 * (w + h)
