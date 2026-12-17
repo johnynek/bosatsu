@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-0a3a4462*
+0.0.0+1-0561e219*
 </div>
 </div>
 <div class="nav-toc">
@@ -81,7 +81,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-0a3a4462*
+0.0.0+1-0561e219*
 </div>
 </div>
 <div class="nav-toc">
@@ -125,8 +125,8 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" name="host-io-additions-for-cli-tools-timeouts-system-info-randomness-file-metadata-and-terminals" class="anchor"><span class="anchor-link"></span></a>Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</h1>
-<p>Sections 1 and 2, timeouts and system information, are implemented on all four backends. The remaining sections are proposals.</p>
-<p>Date: 2026-12-15, updated 2026-12-16</p>
+<p>Sections 1 through 4 are implemented. The backend tables describe which operations are available on each host. Section 5 remains a proposal.</p>
+<p>Date: 2026-12-15, updated 2026-12-17</p>
 <h2><a href="#problem" name="problem" class="anchor"><span class="anchor-link"></span></a>Problem</h2>
 <p><code>core_alpha</code> has files, directories, symlinks, child processes, clocks and structured concurrency. A simple command-line tool still cannot do several ordinary things:</p>
 <ol>
@@ -193,7 +193,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
     </tr>
   </tbody>
 </table>
-<p>That is 15 new externals and one change to an existing external. Fourteen are a single host call each. <code>hex_String</code> is a pure function that is external for speed.</p>
+<p>The design adds 15 externals and changes two existing ones. <code>sleep</code> becomes infallible. The private <code>native_rename_at</code> takes each directory handle and name directly, as does <code>native_create_hard_link_at</code>, to avoid allocating two wrappers per call.</p>
 <p>&ldquo;JVM&rdquo; and &ldquo;Node&rdquo; below mean the evaluator on each platform. Both run programs through the shared <code>ProgFibers</code> runner, so they differ only in the host calls in <code>Predef.scala</code> and the two <code>PredefIoCorePlatform.scala</code> files.</p>
 <h2><a href="#1-timeouts" name="1-timeouts" class="anchor"><span class="anchor-link"></span></a>1. Timeouts</h2>
 <h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
@@ -895,7 +895,7 @@ def create_hard_link_at(
   <li><code>canonicalize</code> then &ldquo;check the prefix&rdquo; then &ldquo;open the path&rdquo; is the  classic insecure sandbox. The doc comment names the safe alternative,  and that alternative already exists.</li>
   <li>Mode and time changes have no form that silently follows a final  symlink.</li>
   <li><code>create_hard_link</code> is exclusive. Swapping its arguments yields  <code>NotFound</code> or <code>AlreadyExists</code>, never a replaced file.</li>
-  <li>A time that cannot be stored exactly is rounded by the filesystem, not  by Bosatsu. The comment tells callers to compare against what <code>stat</code>  reports afterwards, not against the value they passed.</li>
+  <li>The filesystem and host binding can round a timestamp. Compare against  the stored value read back with <code>stat</code>.</li>
 </ul>
 <h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
 <table>
@@ -934,8 +934,8 @@ def create_hard_link_at(
       <td><code>native_create_hard_link</code> </td>
       <td><code>linkat</code> with flags <code>0</code> </td>
       <td><code>os.link(..., follow_symlinks=False)</code> </td>
-      <td><code>Files.createLink(link, existing)</code> </td>
-      <td><code>fs.linkSync</code> </td>
+      <td><code>linkat</code> on Linux and macOS </td>
+      <td><code>fs.linkSync</code> on Linux </td>
     </tr>
     <tr>
       <td><code>native_create_hard_link_at</code> </td>
@@ -948,10 +948,11 @@ def create_hard_link_at(
 </table>
 <p>Notes:</p>
 <ul>
-  <li>The C runtime should call <code>futimens</code> and <code>utimensat</code> directly.  <code>uv_fs_futime</code> takes seconds as a <code>double</code>, which cannot hold nanosecond  times, and only recent libuv can leave the access time unchanged.</li>
-  <li>POSIX lets <code>link()</code> follow or not follow a symlink, and hosts differ.  <code>linkat</code> with flags <code>0</code> gives one behavior everywhere.</li>
-  <li>Python and Node set both times in one call, so they read the access time  from the same descriptor first and pass it back.</li>
-  <li>The JVM cells match what <code>set_mode</code> and <code>stat_handle</code> already do there.</li>
+  <li>The C runtime calls <code>futimens</code> and <code>utimensat</code> directly.  <code>uv_fs_futime</code> takes seconds as a <code>double</code>, which cannot hold nanosecond  times, and only recent libuv can leave the access time unchanged.</li>
+  <li>On macOS and in Python, <code>realpath</code> can resolve <code>regular-file/..</code> even  though the lookup fails. Check the original spelling with <code>stat</code> first.  Python 3.9 lacks the strict option and uses <code>Path.resolve(strict=True)</code>.</li>
+  <li>POSIX leaves the behavior of <code>link()</code> on symlinks to the host. On macOS  it follows the symlink. The JVM uses <code>linkat</code> with flags <code>0</code> to link the  entry itself and to identify <code>EXDEV</code> without parsing an error message.  Node has no <code>linkat</code> and returns <code>Unsupported</code> outside Linux.</li>
+  <li>Python and Node set both times in one call. They read the access time  from the same descriptor or directory-relative entry and pass it back.  Node takes seconds as a double. Passing numeric strings preserves the  sign of pre-epoch times that Node would otherwise replace with &ldquo;now&rdquo;.</li>
+  <li>The JVM needs a secure directory stream to set times. Its no-follow  attribute view opens the child to change its times, so <code>set_mtime_at</code>  supports regular files and directories and returns <code>Unsupported</code> for  symlinks and special files.</li>
 </ul>
 <h2><a href="#5-terminals" name="5-terminals" class="anchor"><span class="anchor-link"></span></a>5. Terminals</h2>
 <h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
@@ -1215,7 +1216,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-0a3a4462-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-0561e219-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

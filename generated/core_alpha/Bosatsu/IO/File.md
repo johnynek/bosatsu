@@ -14,13 +14,15 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 - Types: [`CreationMode`](#type-creationmode), [`FileKind`](#type-filekind),
 [`FileStat`](#type-filestat), [`OpenMode`](#type-openmode), [`PosixMode`](#type-posixmode),
 [`RenameMode`](#type-renamemode), [`TempFile`](#type-tempfile)
-- Values: [`create_dir`](#value-create-dir), [`create_dir_at`](#value-create-dir-at),
-[`create_file`](#value-create-file), [`create_file_at`](#value-create-file-at),
-[`create_symlink`](#value-create-symlink), [`create_symlink_at`](#value-create-symlink-at),
-[`create_temp_dir`](#value-create-temp-dir), [`create_temp_file`](#value-create-temp-file),
-[`ensure_dirs`](#value-ensure-dirs), [`ensure_dirs_no_follow`](#value-ensure-dirs-no-follow),
-[`list_dir`](#value-list-dir), [`list_dir_at`](#value-list-dir-at), [`open_at`](#value-open-at),
-[`open_dir`](#value-open-dir), [`open_dir_at`](#value-open-dir-at), [`open_file`](#value-open-file),
+- Values: [`canonicalize`](#value-canonicalize), [`create_dir`](#value-create-dir),
+[`create_dir_at`](#value-create-dir-at), [`create_file`](#value-create-file),
+[`create_file_at`](#value-create-file-at), [`create_hard_link`](#value-create-hard-link),
+[`create_hard_link_at`](#value-create-hard-link-at), [`create_symlink`](#value-create-symlink),
+[`create_symlink_at`](#value-create-symlink-at), [`create_temp_dir`](#value-create-temp-dir),
+[`create_temp_file`](#value-create-temp-file), [`ensure_dirs`](#value-ensure-dirs),
+[`ensure_dirs_no_follow`](#value-ensure-dirs-no-follow), [`list_dir`](#value-list-dir),
+[`list_dir_at`](#value-list-dir-at), [`open_at`](#value-open-at), [`open_dir`](#value-open-dir),
+[`open_dir_at`](#value-open-dir-at), [`open_file`](#value-open-file),
 [`open_file_follow`](#value-open-file-follow), [`posix_mode`](#value-posix-mode),
 [`posix_mode_to_Int`](#value-posix-mode-to-int), [`read_link`](#value-read-link),
 [`read_link_at`](#value-read-link-at), [`remove_dir`](#value-remove-dir),
@@ -29,7 +31,8 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 [`remove_tree_at`](#value-remove-tree-at), [`rename`](#value-rename),
 [`rename_at`](#value-rename-at), [`replace_file`](#value-replace-file),
 [`replace_file_at`](#value-replace-file-at), [`same_file`](#value-same-file), [`seek`](#value-seek),
-[`set_mode`](#value-set-mode), [`stat`](#value-stat), [`stat_at`](#value-stat-at),
+[`set_mode`](#value-set-mode), [`set_mtime`](#value-set-mtime),
+[`set_mtime_at`](#value-set-mtime-at), [`stat`](#value-stat), [`stat_at`](#value-stat-at),
 [`stat_handle`](#value-stat-handle), [`sync`](#value-sync), [`truncate`](#value-truncate),
 [`with_dir`](#value-with-dir), [`with_file`](#value-with-file),
 [`with_file_follow`](#value-with-file-follow), [`with_new_file`](#value-with-new-file),
@@ -135,6 +138,21 @@ type TempFile
 
 ## Values
 
+<a id="value-canonicalize"></a>
+
+### `canonicalize`
+
+Resolve symlinks, "." and ".." to an absolute path. A missing component
+or dangling link gives NotFound. Use this snapshot for display or a cache
+key. A later lookup can resolve elsewhere. For confinement, open a trusted
+directory and descend with *_at. For identity use same_file.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
+
+```bosatsu
+def canonicalize(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
+```
+
 <a id="value-create-dir"></a>
 
 ### `create_dir`
@@ -189,6 +207,38 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 
 ```bosatsu
 def create_file_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, permissions: CreationMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
+```
+
+<a id="value-create-hard-link"></a>
+
+### `create_hard_link`
+
+Create a second name for an existing file or symlink. A symlink itself
+gets the new name. Directories are errors, a name in use gives AlreadyExists
+and crossing filesystems gives CrossDeviceLink. Never replaces a name.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def create_hard_link(existing: Bosatsu/IO/Path::Path, link: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
+```
+
+<a id="value-create-hard-link-at"></a>
+
+### `create_hard_link_at`
+
+Link one child into an open directory. If unsupported, create_hard_link
+resolves both parents again and requires trusted, stable paths.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def create_hard_link_at(
+    existing_dir: Bosatsu/IO/Handle::Handle,
+    existing_name: Bosatsu/IO/Path::Path,
+    link_dir: Bosatsu/IO/Handle::Handle,
+    link_name: Bosatsu/IO/Path::Path
+) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ```
 
 <a id="value-create-symlink"></a>
@@ -635,6 +685,34 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 
 ```bosatsu
 def set_mode(h: Bosatsu/IO/Handle::Handle, mode: PosixMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
+```
+
+<a id="value-set-mtime"></a>
+
+### `set_mtime`
+
+Change the open object's modification time, preserving its access time.
+The host can round the time (by up to two seconds on some filesystems).
+An unrepresentable time gives InvalidArgument. If unsupported, as for
+regular files on the JVM, use set_mtime_at with the open parent.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Time::Instant`](Time.html#type-instant), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def set_mtime(h: Bosatsu/IO/Handle::Handle, mtime: Bosatsu/IO/Time::Instant) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
+```
+
+<a id="value-set-mtime-at"></a>
+
+### `set_mtime_at`
+
+Change one child's modification time. A final symlink is itself the
+object changed. If the host cannot do this safely, return Unsupported.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/IO/Time::Instant`](Time.html#type-instant), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
+
+```bosatsu
+def set_mtime_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, mtime: Bosatsu/IO/Time::Instant) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ```
 
 <a id="value-stat"></a>
