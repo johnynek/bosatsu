@@ -2849,6 +2849,59 @@ static BValue bsts_core_stat_at_effect(BValue pair)
   return stat_entry(dir_fd(get_struct_index(pair, 0)), get_struct_index(pair, 1));
 }
 
+static BValue bsts_core_canonicalize_effect(BValue path)
+{
+  char *input = bsts_path_to_cstr(path);
+  if (!input) return file_error(errno, "canonicalize");
+#if defined(__APPLE__)
+  // Darwin realpath can reduce regular-file/.. to its parent even
+  // though the original path fails lookup with ENOTDIR.
+  struct stat st;
+  if (stat(input, &st) < 0)
+  {
+    int err = errno;
+    free(input);
+    return file_error(err, "canonicalize");
+  }
+#endif
+  char *resolved = realpath(input, NULL);
+  int err = errno;
+  free(input);
+  if (!resolved) return file_error(err, "canonicalize");
+  BValue result = bsts_path_from_cstr(resolved);
+  free(resolved);
+  return file_ok(result);
+}
+
+static BValue create_hard_link_entry(int src_fd, BValue src, int dst_fd, BValue dst, const char *op)
+{
+  char *existing = bsts_path_to_cstr(src);
+  if (!existing) return file_error(errno, op);
+  char *link = bsts_path_to_cstr(dst);
+  // Zero flags link the entry itself even where link() follows a symlink.
+  int rc = link ? linkat(src_fd, existing, dst_fd, link, 0) : -1;
+  int err = errno;
+  free(link);
+  free(existing);
+  return rc < 0 ? file_error(err, op) : file_ok(bsts_unit_value());
+}
+
+static BValue bsts_core_create_hard_link_effect(BValue pair)
+{
+  return create_hard_link_entry(AT_FDCWD, get_struct_index(pair, 0),
+      AT_FDCWD, get_struct_index(pair, 1), "create_hard_link");
+}
+
+static BValue bsts_core_create_hard_link_at_effect(BValue args)
+{
+  int from = dir_fd(get_struct_index(args, 0));
+  if (from < 0) return file_error(errno, "create_hard_link_at");
+  int to = dir_fd(get_struct_index(args, 2));
+  if (to < 0) return file_error(errno, "create_hard_link_at");
+  return create_hard_link_entry(from, get_struct_index(args, 1),
+      to, get_struct_index(args, 3), "create_hard_link_at");
+}
+
 static BValue create_symlink_entry(int fd, BValue name, BValue target, const char *op)
 {
   if (fd == -1) return file_error(errno, op);
@@ -2954,6 +3007,43 @@ static BValue bsts_core_set_mode_effect(BValue pair)
   int bits;
   if (!bsts_posix_mode_arg(get_struct_index(pair, 1), &bits)) return file_error(EINVAL, "set_mode");
   return file_result(fchmod(h->file, (mode_t)bits), "set_mode");
+}
+
+static _Bool mtime_times(BValue instant, struct timespec times[2])
+{
+  // Floor division keeps tv_nsec nonnegative even before the epoch.
+  // Only the seconds need to fit time_t, not the full nanosecond count.
+  BValue parts = bsts_integer_div_mod(instant, bsts_integer_from_int(1000000000));
+  BValue seconds = get_struct_index(parts, 0);
+  time_t sec = (time_t)bsts_integer_to_low_uint64(seconds);
+  if (bsts_integer_cmp(seconds, bsts_integer_from_int64((int64_t)sec)) != 0) return 0;
+  times[0] = (struct timespec){.tv_nsec = UTIME_OMIT};
+  times[1] = (struct timespec){.tv_sec = sec,
+      .tv_nsec = (long)bsts_integer_to_low_uint64(get_struct_index(parts, 1))};
+  return 1;
+}
+
+static BValue bsts_core_set_mtime_effect(BValue pair)
+{
+  BSTS_Core_Handle *h = bsts_core_unbox_handle(get_struct_index(pair, 0));
+  if (h->closed) return file_error(EBADF, "set_mtime");
+  struct timespec times[2];
+  if (!mtime_times(get_struct_index(pair, 1), times)) return file_error(EINVAL, "set_mtime");
+  return file_result(futimens(h->file, times), "set_mtime");
+}
+
+static BValue bsts_core_set_mtime_at_effect(BValue args)
+{
+  int fd = dir_fd(get_struct_index(args, 0));
+  if (fd < 0) return file_error(errno, "set_mtime_at");
+  struct timespec times[2];
+  if (!mtime_times(get_struct_index(args, 2), times)) return file_error(EINVAL, "set_mtime_at");
+  char *path = bsts_path_to_cstr(get_struct_index(args, 1));
+  if (!path) return file_error(errno, "set_mtime_at");
+  int rc = utimensat(fd, path, times, AT_SYMLINK_NOFOLLOW);
+  int err = errno;
+  free(path);
+  return rc < 0 ? file_error(err, "set_mtime_at") : file_ok(bsts_unit_value());
 }
 
 static BValue file_position(BValue pair, int truncate_file)
@@ -3066,12 +3156,12 @@ static BValue bsts_core_rename_effect(BValue args)
 
 static BValue bsts_core_rename_at_effect(BValue args)
 {
-  BValue a = get_struct_index(args, 0), b = get_struct_index(args, 1);
-  int source = dir_fd(get_struct_index(a, 0));
+  int source = dir_fd(get_struct_index(args, 0));
   if (source < 0) return file_error(errno, "rename source");
-  int target = dir_fd(get_struct_index(b, 0));
+  int target = dir_fd(get_struct_index(args, 2));
   if (target < 0) return file_error(errno, "rename target");
-  return rename_entry(source, get_struct_index(a, 1), target, get_struct_index(b, 1), get_struct_index(args, 2));
+  return rename_entry(source, get_struct_index(args, 1), target,
+      get_struct_index(args, 3), get_struct_index(args, 4));
 }
 
 // get_env's result for the variable name, which is set to value. A value that
@@ -5167,6 +5257,31 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_stat_at_effect);
 }
 
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_canonicalize(BValue a)
+{
+  return bsts_core_io_effect(a, bsts_core_canonicalize_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mtime(BValue a, BValue b)
+{
+  return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_set_mtime_effect, a, 0);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__set__mtime__at(BValue a, BValue b, BValue c)
+{
+  return bsts_core_io_handle_effect(alloc_struct3(a, b, c), bsts_core_set_mtime_at_effect, a, 0);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link(BValue a, BValue b)
+{
+  return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_hard_link_effect);
+}
+
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(BValue a, BValue b, BValue c, BValue d)
+{
+  return bsts_core_io_effect(alloc_struct4(a, b, c, d), bsts_core_create_hard_link_at_effect);
+}
+
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_symlink_effect);
@@ -5262,9 +5377,9 @@ BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue
   return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_rename_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c)
+BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c, BValue d, BValue e)
 {
-  return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_rename_at_effect);
+  return bsts_core_io_effect(alloc_struct5(a, b, c, d, e), bsts_core_rename_at_effect);
 }
 
 BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c)

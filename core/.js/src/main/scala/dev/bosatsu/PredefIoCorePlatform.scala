@@ -82,6 +82,7 @@ private[bosatsu] object PredefIoCorePlatform {
     val dev: js.BigInt = js.native
     val ino: js.BigInt = js.native
     val mode: js.BigInt = js.native
+    val atimeNs: js.BigInt = js.native
     val mtimeNs: js.BigInt = js.native
     val size: js.BigInt = js.native
   }
@@ -105,10 +106,13 @@ private[bosatsu] object PredefIoCorePlatform {
     def readdirSync(dir: Uint8Array, options: js.Object): js.Array[Uint8Array] = js.native
     def mkdtempSync(prefix: Uint8Array, options: js.Object): Uint8Array = js.native
     def lstatSync(path: Uint8Array, options: js.Object): FileStats = js.native
+    def statSync(path: Uint8Array, options: js.Object): FileStats = js.native
     def symlinkSync(target: Uint8Array, link: Uint8Array): Unit = js.native
+    def linkSync(existing: Uint8Array, link: Uint8Array): Unit = js.native
     def readlinkSync(link: Uint8Array, options: js.Object): Uint8Array = js.native
     def fstatSync(fd: Int, options: js.Object): FileStats = js.native
     def fchmodSync(fd: Int, mode: Int): Unit = js.native
+    def futimesSync(fd: Int, atime: String, mtime: String): Unit = js.native
     def ftruncateSync(fd: Int, size: Double): Unit = js.native
     def fsyncSync(fd: Int): Unit = js.native
     def mkdirSync(path: Uint8Array, mode: Int): Unit = js.native
@@ -1574,13 +1578,38 @@ private[bosatsu] object PredefIoCorePlatform {
 
   // Node has no directory-relative filesystem calls. A saved path cannot
   // stand in for a directory descriptor, even after a realpath check.
-  private def relative(dir: Value, op: String): Value = fileEffect(op) {
+  private def directory(dir: Value, op: String): Either[Value, Unit] =
     file(dir).flatMap { f =>
       if (f.readable || f.writable)
         Left(ioerror_known(IOErrorTagNotDirectory, op))
-      else unsupported(op)
+      else Right(())
     }
+
+  private def relative(dir: Value, op: String): Value = fileEffect(op) {
+    directory(dir, op).flatMap(_ => unsupported(op))
   }
+
+  private def relativeToBoth(srcDir: Value, dstDir: Value, op: String): Value =
+    fileEffect(op) {
+      directory(srcDir, op)
+        .flatMap(_ => directory(dstDir, op))
+        .flatMap(_ => unsupported(op))
+    }
+
+  private def createHardLink(existing: Value, link: Value): Value =
+    fileEffect("create_hard_link") {
+      // linkSync calls link(2), which follows a source symlink on macOS.
+      // There is no linkat flag in Node and a preliminary lstat would race.
+      if (nodeProcess.platform.toString != "linux") unsupported("create_hard_link")
+      else
+        for {
+          src <- asPathBuffer(existing)
+          dst <- asPathBuffer(link)
+        } yield {
+          nodeFs.linkSync(src.raw, dst.raw)
+          UnitValue
+        }
+    }
 
   private def createSymlink(target: Value, link: Value): Value =
     fileEffect("create_symlink") {
@@ -1637,11 +1666,6 @@ private[bosatsu] object PredefIoCorePlatform {
       @scala.annotation.unused name: Value,
       @scala.annotation.unused flag: Value
   ): Value = relative(dir, "remove_at")
-  def prog_core_rename_at(
-      src: Value,
-      @scala.annotation.unused dst: Value,
-      @scala.annotation.unused mode: Value
-  ): Value = relative(src.asProduct.get(0), "rename_at")
 
   def prog_core_stat_handle(h: Value): Value =
     fileEffect("stat_handle")(
@@ -1668,6 +1692,28 @@ private[bosatsu] object PredefIoCorePlatform {
         else Right(nodeFs.fchmodSync(f.fd, bits))
     } yield UnitValue
   }
+
+  def prog_core_set_mtime(h: Value, mtime: Value): Value =
+    fileEffect("set_mtime") {
+      // Node interprets negative numbers as "now". Numeric strings pass
+      // negative seconds through to libuv, including a pre-epoch atime.
+      def seconds(ns: BigInteger): Either[Value, String] = {
+        val sec = ns.doubleValue / 1e9
+        if (sec < Long.MinValue.toDouble || sec >= -Long.MinValue.toDouble)
+          Left(ioerror_invalid_argument("set_mtime"))
+        else Right(sec.toString)
+      }
+      for {
+        f <- file(h)
+        ns <- asInt(mtime, "set_mtime")
+        modified <- seconds(ns)
+        attrs = nodeFs.fstatSync(f.fd, exactStats)
+        accessed <- seconds(new BigInteger(attrs.atimeNs.toString))
+      } yield {
+        nodeFs.futimesSync(f.fd, accessed, modified)
+        UnitValue
+      }
+    }
 
   private def position(h: Value, n: Value, truncate: Boolean): Value =
     fileEffect("file position") {
@@ -1818,6 +1864,30 @@ private[bosatsu] object PredefIoCorePlatform {
       )
     )
 
+  private def realPath(path: Uint8Array): Bytes = {
+    val resolved = nodeFs.realpathSync.native(
+      path,
+      js.Dynamic.literal(encoding = "buffer")
+    )
+    bytesFromBuffer(resolved, resolved.length).data
+  }
+
+  def prog_core_canonicalize(path: Value): Value =
+    fileEffect("canonicalize") {
+      asPathBuffer(path).flatMap { p =>
+        // Darwin realpath can discard a non-directory before "..".
+        // Check the original spelling, keeping trailing slashes.
+        if (nodeProcess.platform.toString == "darwin") {
+          val _ = nodeFs.statSync(p.raw, exactStats)
+        }
+        val resolved = realPath(p.raw)
+        if (isNodeWindows)
+          resolved.decodeUtf8.left.map(_ => ioerror_invalid_utf8("canonicalize"))
+            .map(hostPathValue)
+        else Right(PredefImpl.pathValue(resolved))
+      }
+    }
+
   // process.cwd() answers from a cache that only process.chdir refreshes,
   // so it still names a directory that was removed, and it decodes the
   // name as UTF-8 with U+FFFD for the bytes that are not. The physical path
@@ -1829,13 +1899,7 @@ private[bosatsu] object PredefIoCorePlatform {
         val dir = nodeProcess.cwd().toString
         if (PredefImpl.isUnicode(dir)) Right(hostPathValue(dir))
         else Left(ioerror_invalid_utf8("working_dir"))
-      } else {
-        val dir = nodeFs.realpathSync.native(
-          NodeBuffer.from("."),
-          js.Dynamic.literal(encoding = "buffer")
-        )
-        Right(PredefImpl.pathValue(bytesFromBuffer(dir, dir.length).data))
-      }
+      } else Right(PredefImpl.pathValue(realPath(NodeBuffer.from("."))))
     }
 
   // os.homedir returns an empty $HOME as it is. The rule for every backend
@@ -2028,6 +2092,28 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn2(prog_core_stat_at(_, _))
       )
       .add(
+        IoFile.external("canonicalize"),
+        FfiCall.Fn1(prog_core_canonicalize(_))
+      )
+      .add(
+        IoFile.external("set_mtime"),
+        FfiCall.Fn2(prog_core_set_mtime(_, _))
+      )
+      .add(
+        IoFile.external("native_set_mtime_at"),
+        FfiCall.Fn3((dir, _, _) => relative(dir, "set_mtime_at"))
+      )
+      .add(
+        IoFile.external("native_create_hard_link"),
+        FfiCall.Fn2(createHardLink(_, _))
+      )
+      .add(
+        IoFile.external("native_create_hard_link_at"),
+        FfiCall.Fn4((srcDir, _, dstDir, _) =>
+          relativeToBoth(srcDir, dstDir, "create_hard_link_at")
+        )
+      )
+      .add(
         IoFile.external("native_create_symlink"),
         FfiCall.Fn2(createSymlink(_, _))
       )
@@ -2105,7 +2191,9 @@ private[bosatsu] object PredefIoCorePlatform {
       )
       .add(
         IoFile.external("native_rename_at"),
-        FfiCall.Fn3(prog_core_rename_at(_, _, _))
+        FfiCall.Fn5((srcDir, _, dstDir, _, _) =>
+          relativeToBoth(srcDir, dstDir, "rename_at")
+        )
       )
       .add(
         IoFile.external("create_temp_file"),

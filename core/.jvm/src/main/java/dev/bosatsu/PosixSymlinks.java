@@ -23,8 +23,8 @@ import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.WordFactory;
 
-/** The JDK's Path API can rewrite the spelling of a link target. Use
- * POSIX bytes directly even when the entire target is valid Unicode.
+/** The JDK's Path API can rewrite the spelling of a link target, and
+ * Files.createLink can follow a source symlink on macOS.
  */
 final class PosixSymlinks {
     private PosixSymlinks() {}
@@ -32,6 +32,7 @@ final class PosixSymlinks {
     private interface LibC extends Library {
         LibC LIB = Native.load("c", LibC.class);
         int symlink(byte[] target, byte[] link);
+        int linkat(int from, byte[] existing, int to, byte[] link, int flags);
         NativeLong readlink(byte[] link, byte[] target, NativeLong capacity);
     }
 
@@ -48,6 +49,26 @@ final class PosixSymlinks {
             throw new UnsupportedOperationException("symlink unavailable", e);
         }
         if (result < 0) throw error(-result, "symlink", darwin);
+    }
+
+    static final class CrossDeviceLinkException extends IOException {}
+
+    static void hardLink(byte[] existing, byte[] link) throws IOException {
+        boolean darwin = isDarwin();
+        // linkat with flags 0 links the entry itself on both platforms.
+        int cwd = darwin ? -2 : -100; // AT_FDCWD
+        byte[] src = cString(existing);
+        byte[] dst = cString(link);
+        int result;
+        try {
+            result = ImageInfo.inImageCode()
+                    ? Linked.hardLink(cwd, src, dst)
+                    : withErrno(LibC.LIB.linkat(cwd, src, cwd, dst, 0));
+        } catch (LinkageError e) {
+            throw new UnsupportedOperationException("linkat unavailable", e);
+        }
+        if (result == -18) throw new CrossDeviceLinkException(); // EXDEV
+        if (result < 0) throw error(-result, "linkat", darwin);
     }
 
     static byte[] read(byte[] link) throws IOException {
@@ -108,6 +129,8 @@ final class PosixSymlinks {
     @CContext(Headers.class)
     private static final class Linked {
         @CFunction private static native int symlink(CCharPointer target, CCharPointer link);
+        @CFunction private static native int linkat(
+                int from, CCharPointer existing, int to, CCharPointer link, int flags);
         @CFunction private static native SignedWord readlink(
                 CCharPointer link, CCharPointer target, UnsignedWord capacity);
 
@@ -126,6 +149,14 @@ final class PosixSymlinks {
             try (var a = CTypeConversion.toCBytes(target); var b = CTypeConversion.toCBytes(link)) {
                 CIntPointer errno = errnoAddress();
                 int result = symlink(a.get(), b.get());
+                return result < 0 ? -errno.read() : result;
+            }
+        }
+
+        static int hardLink(int cwd, byte[] existing, byte[] link) {
+            try (var a = CTypeConversion.toCBytes(existing); var b = CTypeConversion.toCBytes(link)) {
+                CIntPointer errno = errnoAddress();
+                int result = linkat(cwd, a.get(), cwd, b.get(), 0);
                 return result < 0 ? -errno.read() : result;
             }
         }

@@ -10,6 +10,8 @@ class PredefIoCoreTest extends munit.FunSuite {
   private val createNewOpenMode: Value =
     SumValue(5, ProductValue.single(SumValue(0, UnitValue)))
   private val ioErrAlreadyExists = 2
+  private val ioErrNotDirectory = 3
+  private val ioErrCrossDeviceLink = 8
   private val ioErrInvalidArgument = 12
   private val ioErrBadFileDescriptor = 14
   private val ioErrUnsupported = 19
@@ -124,6 +126,42 @@ class PredefIoCoreTest extends munit.FunSuite {
     }
   }
 
+  test("canonicalize requires a directory before a trailing slash") {
+    if (Platform.detectOs() ne OsPlatformId.Windows) {
+      val dir = Files.createTempDirectory("bosatsu-canonical-")
+      try {
+        val file = Files.createFile(dir.resolve("leaf"))
+        def withSlash(path: JPath): Value =
+          PredefImpl.prog_core_canonicalize(bytesValue(path.toString + "/"))
+
+        assertEquals(asPath(expectRight(runProg(withSlash(dir)))), dir.toRealPath())
+        assertIoError(withSlash(file), ioErrNotDirectory)
+      } finally deleteTree(dir)
+    }
+  }
+
+  test("a hard link across filesystems reports CrossDeviceLink") {
+    // Linux procfs provides a second filesystem without requiring a
+    // writable second mount. Only the destination needs to be writable.
+    val source = JPath.of("/proc/self/status")
+    if ((Platform.detectOs() eq OsPlatformId.Linux) && Files.isRegularFile(source)) {
+      val dir = Files.createTempDirectory("bosatsu-hard-link-")
+      try {
+        val dest = dir.resolve("link")
+        val key = ReservedPackage.IoFile.external("native_create_hard_link")
+        Predef.jvmExternals.toMap(key) match {
+          case FfiCall.Fn2(link) =>
+            assertIoError(
+              link(bytesValue(source.toString), bytesValue(dest.toString)),
+              ioErrCrossDeviceLink
+            )
+            assert(!Files.exists(dest))
+          case other => fail(s"expected a two-argument hard link operation, got $other")
+        }
+      } finally deleteTree(dir)
+    }
+  }
+
   test(
     "list_dir and rename distinguish invalid bytes from a real replacement character"
   ) {
@@ -143,6 +181,10 @@ class PredefIoCoreTest extends munit.FunSuite {
         }
         val found = expectRight(runProg(PredefImpl.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
+        assertEquals(
+          asPath(expectRight(runProg(PredefImpl.prog_core_canonicalize(raw)))),
+          asPath(raw).toRealPath()
+        )
         val parent = expectRight(runProg(PredefImpl.prog_core_open_dir(base)))
         try {
           val names = expectRight(runProg(PredefImpl.prog_core_list_dir_at(parent)))
@@ -309,6 +351,7 @@ class PredefIoCoreTest extends munit.FunSuite {
         )
         assertIoError(PredefImpl.prog_core_stat_handle(h), ioErrUnsupported)
         assertIoError(PredefImpl.prog_core_set_mode(h, VInt(384)), ioErrUnsupported)
+        assertIoError(PredefImpl.prog_core_set_mtime(h, VInt.Zero), ioErrUnsupported)
         assertIoError(PredefImpl.prog_core_same_file(h, h), ioErrUnsupported)
       } finally {
         val _ = expectRight(runProg(PredefImpl.prog_core_close(h)))
@@ -323,6 +366,8 @@ class PredefIoCoreTest extends munit.FunSuite {
         PredefImpl.prog_core_sync(h),
         PredefImpl.prog_core_stat_handle(h),
         PredefImpl.prog_core_set_mode(h, VInt(384)),
+        PredefImpl.prog_core_set_mtime(h, VInt.Zero),
+        PredefImpl.prog_core_set_mtime_at(h, bytesValue("child"), VInt.Zero),
         PredefImpl.prog_core_same_file(h, h),
         PredefImpl.prog_core_list_dir_at(h)
       ).foreach(assertIoError(_, ioErrBadFileDescriptor))
@@ -365,6 +410,22 @@ class PredefIoCoreTest extends munit.FunSuite {
               )
               val _ = expectRight(runProg(PredefImpl.prog_core_stat_handle(child)))
               val _ = expectRight(runProg(PredefImpl.prog_core_set_mode(child, VInt(448))))
+              val _ = expectRight(runProg(PredefImpl.prog_core_set_mtime(child, VInt.Zero)))
+              val actual = moved.resolve("child")
+              assertEquals(Files.getLastModifiedTime(actual).toMillis, 0L)
+              val when = VInt(2000000000)
+              val _ = expectRight(runProg(PredefImpl.prog_core_set_mtime_at(parent, name, when)))
+              assertEquals(Files.getLastModifiedTime(actual).toMillis, 2000L)
+              assertIoError(
+                PredefImpl.prog_core_set_mtime_at(parent, name, VInt(BigInt(1) << 120)),
+                ioErrInvalidArgument
+              )
+              val _ = Files.createSymbolicLink(moved.resolve("link"), actual.getFileName)
+              assertIoError(
+                PredefImpl.prog_core_set_mtime_at(parent, bytesValue("link"), VInt.Zero),
+                ioErrUnsupported
+              )
+              assertEquals(Files.getLastModifiedTime(actual).toMillis, 2000L)
               assertIoError(
                 PredefImpl.prog_core_create_dir_at(child, bytesValue("new"), SumValue(0, UnitValue)),
                 ioErrUnsupported

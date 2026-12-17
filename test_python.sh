@@ -184,12 +184,28 @@ if os.name == "posix":
             os.symlink(d, original)
             ok, child = yield ProgExt.native_open_at(directory, name, (5, (0,)))
             assert ok
+            fd = child.stream.fileno()
+            before = os.fstat(fd).st_atime_ns
+            assert (yield ProgExt.set_mtime(child, -1250000000))[0]
+            ok, metadata = yield ProgExt.stat_handle(child)
+            assert ok and metadata[2] == -1250000000
+            assert os.fstat(fd).st_atime_ns == before
+            ok, err = yield ProgExt.set_mtime(child, 1 << 120)
+            assert not ok and err[0] == ProgExt._IOERR_INVALID_ARGUMENT
             assert (yield ProgExt.close_handle(child))[0]
             assert os.path.isfile(os.path.join(moved, "child"))
             assert not os.path.exists(os.path.join(d, "child"))
             assert not (yield ProgExt.native_open_dir(base))[0]
             os.symlink("child", os.path.join(moved, "link"))
-            assert not (yield ProgExt.native_open_at(directory, ProgExt._BosatsuBytes(b"link"), (0,)))[0]
+            link = ProgExt._BosatsuBytes(b"link")
+            assert not (yield ProgExt.native_open_at(directory, link, (0,)))[0]
+            assert (yield ProgExt.native_set_mtime_at(directory, link, 2000000000))[0]
+            assert os.lstat(os.path.join(moved, "link")).st_mtime_ns == 2000000000
+            assert os.stat(os.path.join(moved, "child")).st_mtime_ns == -1250000000
+            alias = ProgExt._BosatsuBytes(b"alias")
+            assert (yield ProgExt.native_create_hard_link_at(directory, link, directory, alias))[0]
+            assert os.path.islink(os.path.join(moved, "alias"))
+            assert not os.path.lexists(os.path.join(d, "alias"))
             assert (yield ProgExt.close_handle(directory))[0]
         in_one_run(stay_with_descriptor)
 

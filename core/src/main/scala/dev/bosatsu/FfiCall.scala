@@ -57,4 +57,19 @@ object FfiCall {
 
     def call(t: rankn.Type): Value = evalFn
   }
+
+  final case class Fn5(fn: (Value, Value, Value, Value, Value) => Value)
+      extends FfiCall(5) {
+    import Value.FnValue
+
+    private val evalFn: FnValue =
+      FnValue {
+        case NonEmptyList(e1, e2 :: e3 :: e4 :: e5 :: _) =>
+          fn(e1, e2, e3, e4, e5)
+        case badShape =>
+          sys.error(s"expected five arguments, found: $badShape")
+      }
+
+    def call(t: rankn.Type): Value = evalFn
+  }
 }
