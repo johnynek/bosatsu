@@ -6,7 +6,17 @@ import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource, Idents}
 import dev.bosatsu.rankn.{DataRepr, Type}
-import dev.bosatsu.{Identifier, InSetCompiler, Int64Intrinsics, Lit, Matchless, Package, Predef, PackageName, TypeName}
+import dev.bosatsu.{
+  Identifier,
+  InSetCompiler,
+  Int64Intrinsics,
+  Lit,
+  Matchless,
+  Package,
+  Predef,
+  PackageName,
+  TypeName
+}
 import dev.bosatsu.Matchless.Expr
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.hashing.{Algo, HashValue}
@@ -32,7 +42,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         b: Bindable
     ): Option[(Code.Include, Code.Ident, Int)]
 
-    final def filter(keep: (K, PackageName, Bindable) => Boolean): ExternalResolver = {
+    final def filter(
+        keep: (K, PackageName, Bindable) => Boolean
+    ): ExternalResolver = {
       val underlying = this
       new ExternalResolver {
         def names: Iterable[(K, PackageName, SortedSet[Bindable])] =
@@ -40,7 +52,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             (k, pack, values.filter(keep(k, pack, _)))
           }
 
-        def apply(k: K, pack: PackageName, name: Bindable): Option[(Code.Include, Code.Ident, Int)] =
+        def apply(
+            k: K,
+            pack: PackageName,
+            name: Bindable
+        ): Option[(Code.Include, Code.Ident, Int)] =
           if (keep(k, pack, name)) underlying(k, pack, name) else None
       }
     }
@@ -59,8 +75,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       val includeRuntime =
         Doc.intercalate(Doc.hardLine, includes.map(Code.toDoc))
 
-      val declarations: List[(String, Code.Ident, Int)] = names.iterator
-        .flatMap { case (k, p, binds) =>
+      val declarations: List[(String, Code.Ident, Int)] =
+        names.iterator.flatMap { case (k, p, binds) =>
           binds.iterator
             .flatMap { n =>
               apply(k, p, n)
@@ -68,8 +84,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             .map { case (include, ident, arity) =>
               (include.filename, ident, arity)
             }
-        }
-        .toList
+        }.toList
 
       val byHeader = declarations.groupBy(_._1).toList
       SortedMap.from(byHeader.map { case (header, entries) =>
@@ -79,9 +94,12 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           .sortBy { case (ident, arity) => (ident.name, arity) }
         header -> (includeRuntime +
           line2 +
-          Doc.intercalate(line2, unique.map { case (ident, arity) =>
-            Code.toDoc(toStmt(ident, arity))
-          }))
+          Doc.intercalate(
+            line2,
+            unique.map { case (ident, arity) =>
+              Code.toDoc(toStmt(ident, arity))
+            }
+          ))
       })
     }
 
@@ -135,8 +153,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       }
     }
 
-    /** Build a resolver for native providers whose hashes were verified by
-      * the runtime loader. A type's resolved package owner is part of its ABI
+    /** Build a resolver for native providers whose hashes were verified by the
+      * runtime loader. A type's resolved package owner is part of its ABI
       * identity: checked package ownership fixes the interface and layout used
       * when that nominal type was lowered.
       */
@@ -153,39 +171,63 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       )
       val bindingMap = SortedMap.from(bindings)(using keyOrdering)
       if (bindings.exists(_._1._2.isPredef))
-        Left(Error.NativeBindingConflict("Predef externals use the existing runtime contract"))
+        Left(
+          Error.NativeBindingConflict(
+            "Predef externals use the existing runtime contract"
+          )
+        )
       else if (bindingMap.size != bindings.size)
-        Left(Error.NativeBindingConflict("duplicate scoped native external mapping"))
+        Left(
+          Error.NativeBindingConflict(
+            "duplicate scoped native external mapping"
+          )
+        )
       else {
         val declarations = (for {
           (key, packages) <- ns.externals.iterator
           packageName <- packages.keysIterator.toList.sorted
-          (name, tpe) <- packages(packageName).sortBy(_._1)(using Identifier.Bindable.bindableOrdering)
+          (name, tpe) <- packages(packageName).sortBy(_._1)(using
+            Identifier.Bindable.bindableOrdering
+          )
         } yield ((key, packageName, name), tpe)).toList
 
         val declarationMap = SortedMap.from(declarations)(using keyOrdering)
         if (declarationMap.size != declarations.size)
-          Left(Error.NativeBindingConflict("duplicate scoped external declaration"))
+          Left(
+            Error.NativeBindingConflict("duplicate scoped external declaration")
+          )
         else {
-          val missingDeclarations = bindingMap.keysIterator.find(key => !declarationMap.contains(key))
+          val missingDeclarations =
+            bindingMap.keysIterator.find(key => !declarationMap.contains(key))
           missingDeclarations match {
             case Some((key, packageName, name)) =>
-              Left(Error.NativeBindingConflict(
-                show"native provider for ${Show[K].show(key)}:$packageName::${name.sourceCodeRepr} " +
-                  "has no external declaration in that scope"
-              ))
+              Left(
+                Error.NativeBindingConflict(
+                  show"native provider for ${Show[K].show(key)}:$packageName::${name.sourceCodeRepr} " +
+                    "has no external declaration in that scope"
+                )
+              )
             case None =>
-              val predef = stdExternals.filter((_, packageName, _) => packageName.isPredef)
-              val predefSymbols = predef.names.iterator.flatMap { case (key, packageName, names) =>
-                names.iterator.flatMap(name => predef(key, packageName, name).map(_._2.name))
+              val predef =
+                stdExternals.filter((_, packageName, _) => packageName.isPredef)
+              val predefSymbols = predef.names.iterator.flatMap {
+                case (key, packageName, names) =>
+                  names.iterator.flatMap(name =>
+                    predef(key, packageName, name).map(_._2.name)
+                  )
               }.toSet
               // allValues holds the values retained after tree shaking, keyed by
               // their exact scopes (library keys give version-qualified names).
               // Each may emit an accessor, a static cache and an initializer at
               // file scope.
-              val generatedValueSymbols = allValues.keysIterator.flatMap { case (k, p, b) =>
-                Iterator(generatedName(k, p, b), staticValueIdent(k, p, b), constructorIdent(k, p, b))
-                  .map(_.name)
+              val generatedValueSymbols = allValues.keysIterator.flatMap {
+                case (k, p, b) =>
+                  Iterator(
+                    generatedName(k, p, b),
+                    staticValueIdent(k, p, b),
+                    constructorIdent(k, p, b)
+                  )
+                    .map(_.name)
               }.toSet
 
               // Both emit modes define main, and every counter-named helper
@@ -194,9 +236,12 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               // depend on the rendering order.
               def occupiedBy(symbol: String): Option[String] =
                 if (symbol == "main") Some("the emitted C entry point")
-                else if (symbol.startsWith("__bsts_")) Some("compiler-private generated C helpers")
-                else if (predefSymbols.contains(symbol)) Some("the implicit Predef runtime")
-                else if (generatedValueSymbols.contains(symbol)) Some("an emitted Bosatsu value")
+                else if (symbol.startsWith("__bsts_"))
+                  Some("compiler-private generated C helpers")
+                else if (predefSymbols.contains(symbol))
+                  Some("the implicit Predef runtime")
+                else if (generatedValueSymbols.contains(symbol))
+                  Some("an emitted Bosatsu value")
                 else None
 
               final case class ResolvedNative(
@@ -212,13 +257,19 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               def resolvedTypes(key: K, tpe: Type): List[ResolvedType] =
                 Type.constantsOf(tpe).map { constant =>
                   val defined = constant.toDefined
-                  (ns.depFor(key, defined.packageName), defined.packageName, defined.name)
+                  (
+                    ns.depFor(key, defined.packageName),
+                    defined.packageName,
+                    defined.name
+                  )
                 }
 
               val resolved = bindingMap.iterator.map { case (key, binding) =>
                 val tpe = declarationMap(key)
                 val (scope, packageName, name) = key
-                val ident = binding.cSymbol.fold(generatedName(ns.rootKey, packageName, name))(
+                val ident = binding.cSymbol.fold(
+                  generatedName(ns.rootKey, packageName, name)
+                )(
                   Code.Ident(_)
                 )
                 ResolvedNative(
@@ -232,52 +283,74 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 )
               }.toList
 
-              def sameResolvedTypes(left: List[ResolvedType], right: List[ResolvedType]): Boolean =
+              def sameResolvedTypes(
+                  left: List[ResolvedType],
+                  right: List[ResolvedType]
+              ): Boolean =
                 left.length == right.length && left.zip(right).forall {
-                  case ((leftScope, leftPackage, leftName), (rightScope, rightPackage, rightName)) =>
+                  case (
+                        (leftScope, leftPackage, leftName),
+                        (rightScope, rightPackage, rightName)
+                      ) =>
                     ns.keyOrder.equiv(leftScope, rightScope) &&
-                      Ordering[PackageName].equiv(leftPackage, rightPackage) &&
-                      Ordering[TypeName].equiv(leftName, rightName)
+                    Ordering[PackageName].equiv(leftPackage, rightPackage) &&
+                    Ordering[TypeName].equiv(leftName, rightName)
                 }
 
-              def sameAbi(left: ResolvedNative, right: ResolvedNative): Boolean =
+              def sameAbi(
+                  left: ResolvedNative,
+                  right: ResolvedNative
+              ): Boolean =
                 left.arity == right.arity && left.tpe.sameAs(right.tpe) &&
                   sameResolvedTypes(left.resolvedTypes, right.resolvedTypes)
 
               // Check the effective symbol, so a default standard name gets the
               // same check as an explicit alias.
-              val occupiedSymbolConflict = resolved.iterator.flatMap { value =>
-                val symbol = value.ident.name
-                occupiedBy(symbol).map(owner => show"C symbol $symbol is already owned by $owner")
-              }.nextOption()
-
-              val conflicts = occupiedSymbolConflict.orElse(
-                resolved.groupBy(_.ident.name).toList.sortBy(_._1).iterator
-                .flatMap { case (symbol, sameSymbol) =>
-                  val first = sameSymbol.head
-                  sameSymbol.iterator.drop(1).collectFirst {
-                    case other if first.binding.implementationIdentity.hex !=
-                        other.binding.implementationIdentity.hex =>
-                      show"C symbol $symbol is assigned to distinct verified native implementations"
-                    case other if !sameAbi(first, other) =>
-                      show"C symbol $symbol has incompatible scoped external declarations"
-                  }
+              val occupiedSymbolConflict = resolved.iterator
+                .flatMap { value =>
+                  val symbol = value.ident.name
+                  occupiedBy(symbol).map(owner =>
+                    show"C symbol $symbol is already owned by $owner"
+                  )
                 }
                 .nextOption()
+
+              val conflicts = occupiedSymbolConflict.orElse(
+                resolved
+                  .groupBy(_.ident.name)
+                  .toList
+                  .sortBy(_._1)
+                  .iterator
+                  .flatMap { case (symbol, sameSymbol) =>
+                    val first = sameSymbol.head
+                    sameSymbol.iterator.drop(1).collectFirst {
+                      case other
+                          if first.binding.implementationIdentity.hex !=
+                            other.binding.implementationIdentity.hex =>
+                        show"C symbol $symbol is assigned to distinct verified native implementations"
+                      case other if !sameAbi(first, other) =>
+                        show"C symbol $symbol has incompatible scoped external declarations"
+                    }
+                  }
+                  .nextOption()
               )
 
               conflicts match {
                 case Some(message) => Left(Error.NativeBindingConflict(message))
-                case None =>
-                  val resolvedMap = SortedMap.from(resolved.map(value => value.key -> value))(
-                    using keyOrdering
+                case None          =>
+                  val resolvedMap = SortedMap.from(
+                    resolved.map(value => value.key -> value)
+                  )(using
+                    keyOrdering
                   )
                   val nameOrdering = Ordering.Tuple2(using
                     ns.keyOrder,
                     Ordering[PackageName]
                   )
                   val nativeNames = resolved.foldLeft(
-                    SortedMap.empty[(K, PackageName), SortedSet[Bindable]](using nameOrdering)
+                    SortedMap.empty[(K, PackageName), SortedSet[Bindable]](using
+                      nameOrdering
+                    )
                   ) { (acc, value) =>
                     val (key, packageName, name) = value.key
                     val pair = key -> packageName
@@ -285,15 +358,18 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                       pair,
                       acc.getOrElse(
                         pair,
-                        SortedSet.empty[Bindable](using Identifier.Bindable.bindableOrdering)
+                        SortedSet.empty[Bindable](using
+                          Identifier.Bindable.bindableOrdering
+                        )
                       ) + name
                     )
                   }
 
                   Right(new ExternalResolver {
                     def names: Iterable[(K, PackageName, SortedSet[Bindable])] =
-                      nativeNames.iterator.map { case ((key, packageName), binds) =>
-                        (key, packageName, binds)
+                      nativeNames.iterator.map {
+                        case ((key, packageName), binds) =>
+                          (key, packageName, binds)
                       }.toList ::: predef.names.toList
 
                     def apply(
@@ -301,9 +377,12 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                         packageName: PackageName,
                         name: Bindable
                     ): Option[(Code.Include, Code.Ident, Int)] =
-                      resolvedMap.get((key, packageName, name)).map { value =>
-                        (value.include, value.ident, value.arity)
-                      }.orElse(predef(key, packageName, name))
+                      resolvedMap
+                        .get((key, packageName, name))
+                        .map { value =>
+                          (value.include, value.ident, value.arity)
+                        }
+                        .orElse(predef(key, packageName, name))
                   })
               }
           }
@@ -390,7 +469,10 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       }
   }
 
-  private def render(res: env.T[Unit], externals: ExternalResolver): Either[Error, Doc] = {
+  private def render(
+      res: env.T[Unit],
+      externals: ExternalResolver
+  ): Either[Error, Doc] = {
     import env.monadImpl
     env.run(allValues, externals, deps *> res)
   }
@@ -661,8 +743,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
               .map {
-                case expr: Code.Expression
-                    if rel == Matchless.CompareRel.Ne =>
+                case expr: Code.Expression if rel == Matchless.CompareRel.Ne =>
                   !expr
                 case other =>
                   other
@@ -673,7 +754,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 RuntimeIdent("bsts_integer_cmp"),
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
-              .flatMap(_.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName))
+              .flatMap(
+                _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+              )
         }
 
       def compareIntZeroExpr(
@@ -685,7 +768,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             RuntimeIdent("bsts_integer_cmp_zero"),
             NonEmptyList.one(left)
           )(newLocalName)
-          .flatMap(_.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName))
+          .flatMap(
+            _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+          )
 
       def compareInt64Expr(
           left: Code.Expression,
@@ -710,8 +795,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
               .map {
-                case expr: Code.Expression
-                    if rel == Matchless.CompareRel.Ne =>
+                case expr: Code.Expression if rel == Matchless.CompareRel.Ne =>
                   !expr
                 case other =>
                   other
@@ -722,7 +806,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 RuntimeIdent("bsts_float64_cmp_total"),
                 NonEmptyList(left, right :: Nil)
               )(newLocalName)
-              .flatMap(_.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName))
+              .flatMap(
+                _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+              )
         }
 
       def boolToValue(boolExpr: BoolExpr[K]): T[Code.ValueLike] =
@@ -732,13 +818,19 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               lit match {
                 case c: Lit.Chr =>
                   vl.onExpr { e =>
-                    pv(charCodePoint(e).bin(compareRelBinOp(rel), Code.IntLiteral(c.toCodePoint)))
+                    pv(
+                      charCodePoint(e).bin(
+                        compareRelBinOp(rel),
+                        Code.IntLiteral(c.toCodePoint)
+                      )
+                    )
                   }(newLocalName)
                 case Lit.Str(_) =>
                   vl.onExpr { e =>
                     literal(lit).flatMap { litStr =>
                       rel match {
-                        case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
+                        case Matchless.CompareRel.Eq |
+                            Matchless.CompareRel.Ne =>
                           Code.ValueLike
                             .applyArgs(
                               RuntimeIdent("bsts_string_equals"),
@@ -758,7 +850,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                               NonEmptyList(e, litStr :: Nil)
                             )(newLocalName)
                             .flatMap(
-                              _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
+                              _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(
+                                newLocalName
+                              )
                             )
                       }
                     }
@@ -793,13 +887,17 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             }
           case CompareInt64(left, rel, right) =>
             (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
-              lv.onExpr(leftExpr => rv.onExpr(compareInt64Expr(leftExpr, rel, _))(newLocalName))(
+              lv.onExpr(leftExpr =>
+                rv.onExpr(compareInt64Expr(leftExpr, rel, _))(newLocalName)
+              )(
                 newLocalName
               )
             }
           case CompareFloat64(left, rel, right) =>
             (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
-              lv.onExpr(leftExpr => rv.onExpr(compareFloat64Expr(leftExpr, rel, _))(newLocalName))(
+              lv.onExpr(leftExpr =>
+                rv.onExpr(compareFloat64Expr(leftExpr, rel, _))(newLocalName)
+              )(
                 newLocalName
               )
             }
@@ -889,7 +987,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               name <- getAnon(idx)
               vl <- innerToValue(expr)
             } yield (name := vl) +: Code.TrueLit
-          case TrueConst               => pv(Code.TrueLit)
+          case TrueConst => pv(Code.TrueLit)
           case LetBool(name @ Left(LocalAnon(_)), argV, in)
               if !Matchless.BoolExpr.usesBinding(in, name) =>
             (innerToValue(argV), boolToValue(in)).mapN { (value, result) =>
@@ -911,9 +1009,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         }
 
       object StringApi {
-        def fromString(s: String): T[Code.ValueLike] = {
+        def fromString(s: String): T[Code.ValueLike] =
           staticStringLiteral(s)
-        }
 
       }
 
@@ -1022,7 +1119,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
           case Lit.Str(toStr) => StringApi.fromString(toStr)
           case f: Lit.Float64 =>
-            val rawBits = BigInt(java.lang.Long.toUnsignedString(f.toRawLongBits))
+            val rawBits = BigInt(
+              java.lang.Long.toUnsignedString(f.toRawLongBits)
+            )
             pv(
               RuntimeIdent("bsts_float64_from_bits")(
                 Code.Ident("UINT64_C")(Code.IntLiteral(rawBits))
@@ -1074,10 +1173,17 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           case _ => None
         }
 
-      def bindValue(nameHint: String, value: Code.ValueLike): T[Code.ValueLike] =
+      def bindValue(
+          nameHint: String,
+          value: Code.ValueLike
+      ): T[Code.ValueLike] =
         for {
           name <- newLocalName(nameHint)
-          assign <- Code.ValueLike.declareVar(Code.TypeIdent.BValue, name, value)(
+          assign <- Code.ValueLike.declareVar(
+            Code.TypeIdent.BValue,
+            name,
+            value
+          )(
             newLocalName
           )
         } yield assign +: name
@@ -1105,18 +1211,20 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           arguments: T[NonEmptyList[CallArgument]],
           ordered: Boolean
       ): T[Code.ValueLike] = {
-        val args: T[NonEmptyList[Code.ValueLike]] = arguments.flatMap { values =>
-          // A spill can also come from a nested call in an argument. Its
-          // setup must run after the earlier operands have been evaluated.
-          val before =
-            if (ordered) values.length - 1
-            else values.toList.lastIndexWhere(arg => hasSetup(arg.value))
-          if (before <= 0) monadImpl.pure(values.map(_.value))
-          else
-            values.zipWithIndex.traverse { case (arg, index) =>
-              if (index < before && !arg.canDelay) bindValue("app_arg", arg.value)
-              else pv(arg.value)
-            }
+        val args: T[NonEmptyList[Code.ValueLike]] = arguments.flatMap {
+          values =>
+            // A spill can also come from a nested call in an argument. Its
+            // setup must run after the earlier operands have been evaluated.
+            val before =
+              if (ordered) values.length - 1
+              else values.toList.lastIndexWhere(arg => hasSetup(arg.value))
+            if (before <= 0) monadImpl.pure(values.map(_.value))
+            else
+              values.zipWithIndex.traverse { case (arg, index) =>
+                if (index < before && !arg.canDelay)
+                  bindValue("app_arg", arg.value)
+                else pv(arg.value)
+              }
         }
 
         def applyIndirect(
@@ -1203,7 +1311,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         app match {
           case App(fn @ Global(_, pack, fnName), args @ NonEmptyList(_, Nil)) =>
             optimizeInt64LiteralCall(pack, fnName, args)
-              .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
+              .getOrElse(
+                applyExpr(fn, args.traverse(lowerArgument), ordered = false)
+              )
           case App(fn, args) =>
             Matchless.flattenApp2(app) match {
               case Some((steps, last)) =>
@@ -1211,18 +1321,23 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 // nesting depth bounded across long chains of calls.
                 val maxDepth = 32
                 val spills = steps.tail.lengthCompare(maxDepth) >= 0
-                steps.toList.foldRight((0, innerToValue(last))) {
-                  case ((callee, arg), (depth, tail)) =>
-                    val tail1 =
-                      if (depth < maxDepth) tail
-                      else tail.flatMap(bindValue("app_tail", _))
-                    val args1 =
-                      (lowerArgument(arg), tail1).mapN { (left, right) =>
-                        NonEmptyList.of(left, CallArgument(right, canDelay = false))
-                      }
-                    val depth1 = if (depth < maxDepth) depth + 1 else 1
-                    (depth1, applyExpr(callee, args1, ordered = spills))
-                }._2
+                steps.toList
+                  .foldRight((0, innerToValue(last))) {
+                    case ((callee, arg), (depth, tail)) =>
+                      val tail1 =
+                        if (depth < maxDepth) tail
+                        else tail.flatMap(bindValue("app_tail", _))
+                      val args1 =
+                        (lowerArgument(arg), tail1).mapN { (left, right) =>
+                          NonEmptyList.of(
+                            left,
+                            CallArgument(right, canDelay = false)
+                          )
+                        }
+                      val depth1 = if (depth < maxDepth) depth + 1 else 1
+                      (depth1, applyExpr(callee, args1, ordered = spills))
+                  }
+                  ._2
               case None =>
                 applyExpr(fn, args.traverse(lowerArgument), ordered = false)
             }
@@ -1239,7 +1354,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 case None         => result
               }
             }
-          case Let(name, argV, in)     =>
+          case Let(name, argV, in) =>
             handleLet(name, argV, innerToValue(in))
           case app @ App(_, _)       => innerApp(app)
           case Global(k, pack, name) =>
@@ -1308,7 +1423,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     Code.Switch(
                       variantName,
                       caseBlocks,
-                      defaultVL.map(v => Code.block(resultName := v, Code.Break))
+                      defaultVL.map(v =>
+                        Code.block(resultName := v, Code.Break)
+                      )
                     )
 
                   Code.WithValue(
@@ -1853,7 +1970,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   state: State,
                   key: (K, PackageName, Bindable),
                   seen: Set[(K, PackageName, Bindable)]
-              ): EitherT[Eval, Error, (State, Option[(Code.Ident, Int)])] = {
+              ): EitherT[Eval, Error, (State, Option[(Code.Ident, Int)])] =
                 if (seen(key)) result(state, None)
                 else
                   state.allValues.get(key) match {
@@ -1861,7 +1978,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                         if fn.captures.isEmpty =>
                       result(state, Some((ident, fn.arity)))
                     case Some((Matchless.Global(nextK, nextPack, nextB), _)) =>
-                      val nextKey = (ns.depFor(nextK, nextPack), nextPack, nextB)
+                      val nextKey =
+                        (ns.depFor(nextK, nextPack), nextPack, nextB)
                       loop(state, nextKey, seen + key)
                     case None =>
                       // this is external
@@ -1875,7 +1993,6 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     case _ =>
                       result(state, None)
                   }
-              }
 
               loop(s, (ns.depFor(k, pack), pack, b), Set.empty)
             }
@@ -1962,7 +2079,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 cached <- read(_.staticStringCache.get(key))
                 ident <- cached match {
                   case Some(i) => monadImpl.pure(i)
-                  case None =>
+                  case None    =>
                     for {
                       ident <- newTopName("strlit")
                       _ <- declareStaticStringObject(ident)
@@ -2062,7 +2179,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   val runFn = entry match {
                     case Package.TestEntry.PlainTest(_, _, _) =>
                       RuntimeIdent("bsts_test_run")
-                    case Package.TestEntry.ProgTest(_, _, _)  =>
+                    case Package.TestEntry.ProgTest(_, _, _) =>
                       RuntimeIdent("bsts_test_run_prog")
                   }
                   (Code.StrLiteral(p.asString), i, runFn)

@@ -23,9 +23,12 @@ private[bosatsu] object PrecompiledPredef {
     else if (char >= 'A' && char <= 'F') char - 'A' + 10
     else -1
 
-  private[bosatsu] def decodeHex(chunks: List[String]): Either[String, Bytes] = {
+  private[bosatsu] def decodeHex(
+      chunks: List[String]
+  ): Either[String, Bytes] = {
     val hex = chunks.mkString
-    if ((hex.length & 1) != 0) Left("hexadecimal content has an odd number of digits")
+    if ((hex.length & 1) != 0)
+      Left("hexadecimal content has an odd number of digits")
     else {
       val decoded = new Array[Byte](hex.length / 2)
       var index = 0
@@ -57,10 +60,11 @@ private[bosatsu] object PrecompiledPredef {
       message => fail(mode, message),
       identity
     )
-    val packageProto = Try(proto.Package.parseFrom(bytes.unsafeReadOnlyView)).fold(
-      error => fail(mode, "invalid protobuf package", Some(error)),
-      identity
-    )
+    val packageProto =
+      Try(proto.Package.parseFrom(bytes.unsafeReadOnlyView)).fold(
+        error => fail(mode, "invalid protobuf package", Some(error)),
+        identity
+      )
 
     val packageName = ProtoConverter.pname(packageProto)
     if (packageName != PackageName.PredefName.asString)
@@ -87,15 +91,19 @@ private[bosatsu] object PrecompiledPredef {
 
     packages match {
       case pack :: Nil if pack.name == PackageName.PredefName => pack
-      case _ =>
-        fail(mode, s"expected one decoded ${PackageName.PredefName.asString} package")
+      case _                                                  =>
+        fail(
+          mode,
+          s"expected one decoded ${PackageName.PredefName.asString} package"
+        )
     }
   }
 
   def load(mode: CompileOptions.Mode): Package.Compiled = {
     val chunks = mode match {
       case CompileOptions.Mode.Emit          => PrecompiledPredefData.emit
-      case CompileOptions.Mode.TypeCheckOnly => PrecompiledPredefData.typeCheckOnly
+      case CompileOptions.Mode.TypeCheckOnly =>
+        PrecompiledPredefData.typeCheckOnly
     }
     decode(mode, chunks)
   }
