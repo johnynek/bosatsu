@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ffc8ff49*
+0.0.0+1-2c5a1a28*
 </div>
 </div>
 <div class="nav-toc">
@@ -42,6 +42,7 @@
   <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="active page">Language Guide</a></li>
+  <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
   <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
   <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
@@ -81,7 +82,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ffc8ff49*
+0.0.0+1-2c5a1a28*
 </div>
 </div>
 <div class="nav-toc">
@@ -91,6 +92,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="active page">Language Guide</a></li>
+  <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
   <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
   <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
@@ -242,27 +244,7 @@ first = &quot;first letter: $.{letter}&quot;
 <p>Note this is a difference from python: in python capturing works by reference, not by value, so if the original value is changed, so is the capture. Not so in Bosatsu: lexical scope is always in play.</p>
 <p>Bosatsu enforces that shadowing for <code>let</code> bindings and <code>match</code> pattern bindings within a <code>def</code>, and within the body of a top-level binding, keeps the same type. <code>def</code> and lambda parameters may always start a new shadow.</p>
 <h3><a href="#naming-style" name="naming-style" class="anchor"><span class="anchor-link"></span></a>Naming style</h3>
-<p>For consistency across the bosatsu compiler repository, prefer these naming conventions:</p>
-<ol>
-  <li>
-  <p>Bindable names (defs, values, parameters, locals) use lowercase with  underscore separation.</p></li>
-  <li>
-  <p>Type and constructor names use UpperCamelCase.</p></li>
-  <li>If a bindable name includes a type name, put the full type name at the end  after an underscore.</li>
-</ol>
-<p>Examples:</p>
-<pre class="prettyprint"><code class="language-bosatsu"># preferred bindable names
-def fold_left_Tree(t: Tree[a], init: b, fn: (b, a) -&gt; b) -&gt; b: ...
-def one_of(ps: List[Parser[a]]) -&gt; Parser[a]: ...
-def string_to_Int(s: String) -&gt; Option[Int]: ...
-eq_TreeList_Int = eq_TreeList(eq_Int)
-
-# avoid
-def foldTree(...): ...     # camelCase bindable
-def Tree_fold(...): ...    # type name in first position
-def fold_T(...): ...       # partial/abbreviated type name
-</code></pre>
-<p>This convention keeps names readable and searchable, especially when multiple implementations of a common operation exist for different types.</p>
+<p>Use <code>UpperCamelCase</code> for types and constructors and <code>snake_case</code> for functions, values, parameters and locals. When callers need to distinguish operations by type, put the full type name last, as in <code>words.map_List(length_String)</code>. Keep names like <code>open_file</code> short. Use <code>as</code> for a clash specific to one file. See <a href="naming_conventions.html">Naming Bosatsu APIs</a> for the decision rules.</p>
 <h3><a href="#block-expressions" name="block-expressions" class="anchor"><span class="anchor-link"></span></a>Block expressions</h3>
 <p>You can group a sequence of bindings and defs in parentheses to produce a value. The last expression is the result:</p>
 <pre><code>result = (
@@ -281,24 +263,26 @@ p &lt;- x.await().map(f)       # map(await(x), f, p -&gt; ...)
 </code></pre>
 <p>This is the Bosatsu form of await-style code, monadic-do notation, and Scala for-comprehensions.</p>
 <p>Await-style example:</p>
-<pre><code>def await(p, fn): p.flat_map(fn)
+<pre><code>from Bosatsu/Prog import await, pure
+from Bosatsu/IO/Std import println
 
-main = (
-  args &lt;- read_env.await()
-  _ &lt;- println(&quot;args = ${args}&quot;).await()
-  pure(0)
+greeting = (
+  name &lt;- pure(&quot;Bosatsu&quot;).await()
+  println(&quot;Hello, ${name}&quot;)
 )
 </code></pre>
-<p>List <code>flat_map</code> example:</p>
+<p>List <code>flat_map_List</code> example:</p>
 <pre><code>pair_sums = (
-  x &lt;- [1, 2, 3].flat_map()
-  y &lt;- [x, x.add(10)].flat_map()
+  x &lt;- [1, 2, 3].flat_map_List()
+  y &lt;- [x, x.add(10)].flat_map_List()
   [add(x, y)]
 )
 </code></pre>
 <p><code>Option</code> helper example:</p>
 <pre><code>def if_Some(opt: Option[a], fn: a -&gt; Option[b]) -&gt; Option[b]:
-  flat_map(opt, fn)
+  match opt:
+    case Some(a): fn(a)
+    case None: None
 
 sum_if_both_some = (oa: Option[Int], ob: Option[Int]) -&gt; (
   a &lt;- oa.if_Some()
@@ -726,7 +710,7 @@ def run[a](fa: FreeF[a]) -&gt; a:
   <p>To return or store values that must remain opaque to callers while keeping  internal consistency inside a match branch.</p></li>
 </ul>
 <h2><a href="#the-bosatsu-predef" name="the-bosatsu-predef" class="anchor"><span class="anchor-link"></span></a>The Bosatsu Predef</h2>
-<p>The predef includes Int, String, List, Option, Either types and some associated functions. It also defines the built-in test types <code>Assertion</code> and <code>TestSuite</code>.</p>
+<p><code>Bosatsu/Predef</code> includes <code>Int</code>, <code>String</code>, <code>List</code>, <code>Option</code>, <code>Dict</code> and their associated functions. It also defines the built-in <code>Test</code> type with constructors <code>Assertion</code> and <code>TestSuite</code>.</p>
 <h2><a href="#packages" name="packages" class="anchor"><span class="anchor-link"></span></a>Packages</h2>
 <p>All names are private unless exported. All names from external packages must be imported. There can be no cycles in the dependency graph of Bosatsu packages.</p>
 <pre><code>package Animals/Favorites
@@ -851,7 +835,7 @@ def foldO(oo, if_none, if_some):
 <p><code>--filter</code> matches package names and can be provided more than once.</p>
 <h2><a href="#purity-effects-and-prog" name="purity-effects-and-prog" class="anchor"><span class="anchor-link"></span></a>Purity, Effects, and <code>Prog</code></h2>
 <p>Bosatsu expressions are pure: evaluating Bosatsu code does not directly read stdin, write stdout, mutate state, or throw exceptions.</p>
-<p>Instead, effectful behavior is represented as data using <code>Prog[env, err, a]</code>. When you write I/O-heavy code, you are building a program description inside Bosatsu. That description can be transformed and composed (for example with <code>map</code>, <code>flat_map</code>, or <code>await</code>-style syntax), but it is not executed by Bosatsu itself.</p>
+<p>Instead, effectful behavior is represented as data using <code>Prog[err, a]</code>. When you write I/O-heavy code, you are building a program description inside Bosatsu. That description can be transformed and composed (for example with <code>map</code> or <code>await</code>-style syntax), but it is not executed by Bosatsu itself.</p>
 <p>Execution happens only when a runtime is given a <code>Main</code> program entrypoint. In other words, Bosatsu builds the effectful program, and the runtime executes it.</p>
 <p>This is the same core idea used in pure functional programming (for example, Haskell <code>IO</code> or Scala <code>cats.effect.IO</code>): represent effects explicitly and keep core language evaluation pure. Bosatsu goes further by not exposing a general in-language escape hatch to &ldquo;unsafely run&rdquo; a <code>Prog</code> immediately.</p>
 <p>You can think of Bosatsu as a pure language for constructing executable programs with effects at the boundary. The goal is practical usability with strong safety: if pieces typecheck, they can be composed with confidence.</p>
@@ -859,7 +843,7 @@ def foldO(oo, if_none, if_some):
 <ol>
   <li><code>observe[a](a: a) -&gt; forall err. Prog[err, Unit]</code></li>
 </ol>
-<p><code>observe</code> is an effectful consume barrier. It only runs when sequenced into an executed <code>Prog</code> (for example inside <code>Main</code> or <code>ProgTest</code> via <code>await</code>/<code>flat_map</code>). If you call <code>observe</code> but never execute that <code>Prog</code>, it has no effect.</p>
+<p><code>observe</code> is an effectful consume barrier. It only runs when sequenced into an executed <code>Prog</code> (for example inside <code>Main</code> or <code>ProgTest</code> via <code>await</code>). If you call <code>observe</code> but never execute that <code>Prog</code>, it has no effect.</p>
 <p><code>Bosatsu/Prog</code> also exposes <code>Var[a]</code> for effectful mutable cells. Allocate a cell with <code>new_var</code>, read with <code>get</code>, transform atomically with <code>update</code>, and write with either <code>set</code> or <code>swap</code>. The return values differ:</p>
 <ol>
   <li><code>set(v, next)</code> stores <code>next</code> and returns <code>()</code>.</li>
@@ -905,7 +889,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 </div>
 
 <div class="nav-next">
-<p><strong>Next:</strong> <a href="recursion.html">Recursion in Bosatsu</a></p>
+<p><strong>Next:</strong> <a href="naming_conventions.html">Naming Bosatsu APIs</a></p>
 </div>
 </div>
 <div class="large-3 show-for-large column" data-sticky-container>
@@ -981,7 +965,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ffc8ff49-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-2c5a1a28-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
