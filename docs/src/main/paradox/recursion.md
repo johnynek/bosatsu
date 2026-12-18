@@ -91,21 +91,26 @@ At a high level:
    Int) -> Int)`, `f` can hand `x` to a callback as a `T`; in `Step[b](x: b, k:
    b -> Int)` nothing can. This is conservative: in `Step[b](x: b, out: b ->
    T)`, `x` needs a smaller value too, though `out(x)` is never read as smaller.
-   Only callback arguments and the results of `th()`, `get_Lazy` and `eval` are.
+   Only `th()`, and what the callback rule below says a function hands out, are.
 
-1. Bosatsu also accepts two trusted strict-child projections:
-   1. `th()` (canonical `th(())`) when `th: () -> T`.
-   1. `get_Lazy(l)` when callee resolves to trusted
-      `Bosatsu/Lazy.get_Lazy` and `l: Lazy[T]`.
-   If the wrapper expression is already known equal to or smaller than the
-   current recur-target component, forcing it yields a smaller value.
+1. Forcing a thunk gives a smaller value: `th()` (canonical `th(())`) when
+   `th: () -> T` is already known equal to or smaller than the current
+   recur-target component.
    This composes through intermediate `let` bindings and nested `match`
    destructuring, so a recursive call can use fields extracted from the forced
-   result.
-   This does not generalize to arbitrary wrappers or arbitrary `Lazy[T] -> T`
-   helper functions.
-   The same force recognizers also apply when `T` changes through polymorphic
-   recursion (for example `FreeF[a] -> FreeF[b]`).
+   result. It also applies when `T` changes through polymorphic recursion (for
+   example `FreeF[a] -> FreeF[b]`).
+
+1. A function that is polymorphic in a type `a` can only hand out the `a`
+   values it was handed. So when a value that is the recur target or a part
+   of it is passed to such a function, the `a` values it passes to a callback,
+   or returns, are smaller. This covers `foldl_List`, `map_List`, `get_Lazy`
+   and a fold a package writes for itself, with no list of trusted names. See
+   [Recursion through callbacks](#recursion-through-callbacks).
+
+1. A `def` written inside a recur branch keeps what the branch knows about the
+   names it captures, so it can call the enclosing `def`. See
+   [Local defs in a recur branch](#local-defs-in-a-recur-branch).
 
 1. With a tuple target (`recur (x0, x1, ..., xk)`), recursive calls must be
    lexicographically smaller in that target order.
@@ -128,10 +133,10 @@ source tags while preserving a clear trust boundary before optimization.
 Tuple targets are useful for nested-recursive definitions where one argument is
 allowed to reset or increase only after an earlier argument decreases.
 
-### Trusted Delayed Projections
-The checker treats thunk forcing and trusted `Lazy` forcing as exposing a
-strictly smaller child value. This lets structural recursion continue through
-delayed nodes without manually reshaping the data first.
+### Delayed Values
+The checker treats forcing a thunk as exposing a strictly smaller child value.
+This lets structural recursion continue through delayed nodes without manually
+reshaping the data first.
 
 ```bosatsu
 enum Stream[a]:
@@ -150,10 +155,161 @@ def consume(s: Stream[a]) -> Stream[a]:
           consume(next())
 ```
 
-The same rule applies to trusted `Bosatsu/Lazy.get_Lazy` calls. In both cases,
-the projection can be bound in a `let`, matched immediately, or destructured
-further before the recursive call. Bosatsu does not extend this trust to
-arbitrary helper functions, even if they have the same type.
+The projection can be bound in a `let`, matched immediately, or destructured
+further before the recursive call.
+
+`Lazy[T]` and `Eval[T]` values work the same way, through the callback rule
+below: `get_Lazy: forall a. Lazy[a] -> a` can only return the value inside the
+`Lazy` it was given, so `get_Lazy(l)` is smaller when `l` is the target or a
+part of it. Any function with such a type does the same. A function written
+for one type, `Lazy[Tree] -> Tree`, does not: its type does not say where the
+tree it returns came from.
+
+### Recursion Through Callbacks
+Recursive data often holds its children in a container, and the natural code
+passes the recursive call to a fold or a map:
+
+```bosatsu
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      children.foldl_List(1, (n, c) -> n.add(count(c)))
+```
+
+`count(c)` is accepted because of the type of the fold:
+`foldl_List: forall a, b. (List[a], b, (b, a) -> b) -> b`. A function of that
+type knows nothing about `a`. It can't make an `a`, so every `a` it passes to
+the callback came out of the list it was given. `children` is a part of `t`,
+so its elements are too, and `c` is smaller than `t`.
+
+The rule reads only the type, so it applies to any function, not a fixed list
+of library functions. A fold written in the same package, a function imported
+from another package, or a function passed in at a polymorphic type all work:
+
+```bosatsu
+def my_fold[a, b](xs: List[a], init: b, fn: (b, a) -> b) -> b:
+  def loop(xs, acc):
+    loop xs:
+      case []: acc
+      case [h, *t]: loop(t, fn(acc, h))
+  loop(xs, init)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      my_fold(children, 1, (n, c) -> n.add(count(c)))
+```
+
+For a call `f(args)` with `f: forall a. (A1, ..., An) -> R`, the rule applies
+to `a` when both of these hold:
+
+1. Every argument whose type mentions `a` is the recur target or a part of it,
+   and its type holds `a` only as content: under type constructors whose
+   values really contain it (`List[a]`, `Option[a]`, `(String, a)`, a
+   user-defined `enum` with a covariant parameter), or as the result of a
+   thunk, `Lazy` or `Eval`. An argument whose type is `a` itself must be a
+   strict part of the target, not the target.
+
+1. The caller supplies no `a` any other way. A callback that returns an `a`
+   (`a -> a`), a function argument that produces one and is not a thunk
+   (`Int -> a`), or an `a` under a type variable (`f[a]`) could each hand the
+   function a value that is not a part of the target, so the rule does not
+   apply.
+
+Then the parameters of type `a` of lambdas passed to `f` are smaller than the
+target, and so is the result when `R` is `a`. A parameter of another type gets
+nothing: in `foldl_List` the accumulator has type `b`, and may hold anything.
+
+The function must be parametric in the element. For a function written for
+one type, such as `(List[Tree], Tree -> Int) -> Int`, the type says nothing
+about which trees the callback is given. Those are covered, inside one
+package, by [helpers in the same package](#helpers-in-the-same-package).
+
+### Local Defs In A Recur Branch
+A `def` written inside a recur branch runs with the values that were in scope
+where it was written. What the branch knows about those values still holds
+when the `def` runs, so it can call the enclosing `def` on them:
+
+```bosatsu
+def depth(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(n): depth(first).add(n)
+      go(1)
+```
+
+A parameter of the local `def` is a new name, and nothing is known about it
+when the `def` is read alone. But a local `def` that is only ever called (not
+stored, returned or passed to another function) is called only where the
+checker can see. If every call passes a part of the target for a parameter,
+that parameter is a part of the target in the body. This is what a work loop
+over the children needs:
+
+```bosatsu
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def go(items, acc):
+        loop items:
+          case []: acc
+          case [h, *rest]: go(rest, acc.add(count(h)))
+      go(children, 1)
+```
+
+Every call of `go` passes a part of `t` as `items`: `children` from outside,
+and `rest` from inside. So `h` is a part of `t`, and `count(h)` is accepted.
+The checker tries this only when the local `def` is not accepted as written,
+and it reports the errors that remain with the facts assumed.
+
+### Helpers In The Same Package
+A helper written for one type has nothing in its type for the callback rule
+to read. Inside one package the checker reads the helper's body instead:
+
+```bosatsu
+def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(sum_over(t, fn))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, c -> count(c)).add(1)
+```
+
+While `sum_over` is checked, the checker records what `fn` is applied to. Here
+it is only ever applied to parts of `items`. A later `def` in the package that
+calls `sum_over` with a part of its recur target can then treat the callback's
+parameter as smaller, as if `sum_over` had been polymorphic.
+
+A helper gets such a summary for a callback parameter when:
+
+1. It is a top-level `def` with one parameter group, checked before the `def`
+   that uses it.
+1. The callback parameter has a function type, is never rebound, and is used
+   only by calling it, or by passing it on unchanged in a recursive call of
+   the helper. A callback that is stored, returned or passed to another
+   function could be applied to anything.
+1. Every value the callback is applied to is the source parameter or a part
+   of it, and a recursive call of the helper passes the source parameter or a
+   part of it on.
+
+If the helper applies the callback to its argument itself (`fn(x)` rather
+than `fn(part_of_x)`), the caller must pass a strict part of its target.
+
+These summaries are not part of a package's interface. Another package that
+imports the helper sees only its type, so across packages a helper needs a
+polymorphic type for the callback rule to apply. Changing a helper's body can
+therefore only affect the recursion check of its own package.
 
 ## The `loop` Form
 `loop` has the same termination checks as `recur`, and adds one extra

@@ -424,11 +424,18 @@ def len(lst):
 keeps the same termination checks but allows valid non-tail recursion. Use
 `match` when the branch structure is not recursive at all.
 
-`recur` can also follow trusted delayed-value projections. If a branch binds
-`th: () -> T` or `l: Lazy[T]`, then `th()` and trusted
-`Bosatsu/Lazy.get_Lazy(l)` are treated like smaller children of the current
-value. Those facts compose through `let` bindings and nested `match`
-destructuring.
+`recur` can also follow delayed values. If a branch binds `th: () -> T` or
+`l: Lazy[T]`, then `th()` and `get_Lazy(l)` are treated like smaller children
+of the current value. Those facts compose through `let` bindings and nested
+`match` destructuring.
+
+A recursive call can also be made from a callback. A function that is
+polymorphic in its element type, such as `foldl_List` or a fold you write
+yourself, can only hand its callback the elements it was given, so
+`children.foldl_List(0, (n, c) -> n.add(size(c)))` is accepted when `children`
+is a part of the value being recurred on. See
+[Recursion in Bosatsu](recursion.md) for the rule, and for local defs and
+same-package helpers.
 
 ```bosatsu
 enum Stream[a]:
