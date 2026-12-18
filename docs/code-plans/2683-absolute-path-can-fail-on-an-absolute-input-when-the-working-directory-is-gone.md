@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2683` absolute_path can fail on an absolute input when the working directory is gone
-- Pending steps: `1`
-- Completed steps: `2`
+- Pending steps: `0`
+- Completed steps: `3`
 - Total steps: `3`
 
 ## Summary
@@ -99,7 +99,7 @@ Rerun the step 1 regressions and properties, first with `sbt "coreJVM/testOnly d
 
 Exported and reused `Path.is_absolute` so absolute paths return `pure(path)` before `working_dir`; relative paths retain the existing effect and lexical join. A pre-fix JVM run reproduced the absolute-path failures. After a clean rebuild refreshed the compile-time embedded workspace sources, `sbt "clean; coreJVM/testOnly dev.bosatsu.EvaluationTest"` passed, covering POSIX bytes, lexical `..`, simulated Windows paths, and relative controls. CLI assembly, `./test_python.sh`, the Node IO workspace suite (7,259 tests), the emitted-C workspace suite (7,322 tests), and `git diff --check` passed.
 
-3. [ ] `step_3` Expose Python regressions in an executed test module
+3. [x] `step_3` Expose Python regressions in an executed test module
 
 Close the reported regression-coverage gap by preserving the existing tests in a conventional test source file, without adding another production mechanism. Both earlier steps are completed and no pending step can absorb this work. The gate disposition does not establish that behavioral coverage is absent: the current diff already tests the reported failure in `EvaluationTest.scala` and inline in `test_python.sh`.
 
@@ -130,3 +130,7 @@ Validate the extracted tests against freshly transpiled candidate sources throug
 - With cwd `/base`, `/link/../child` remains unchanged without a cwd read, and `link/../child` becomes `/base/link/../child` after one read.
 - The extracted module fails the absolute regression against freshly transpiled main sources and passes against freshly transpiled candidate sources.
 - test_python.sh executes the new unittest methods on POSIX and exits unsuccessfully if they fail; the final diff contains scripts/test_absolute_path.py.
+
+#### Completion Notes
+
+Moved the Python `absolute_path` regressions into `scripts/test_absolute_path.py` with four POSIX unittest cases and wired `test_python.sh` to discover them after transpilation; removed the duplicate inline checks. `./test_python.sh` passed and ran all four methods. In an isolated copy using `origin/main`'s Path/System sources, the absolute-root ENOENT case and zero-cwd absolute control failed, while the relative error and lexical-join controls passed. `sh -n test_python.sh` and `git diff --check` passed; the existing `EvaluationTest.scala` regression coverage remains present.
