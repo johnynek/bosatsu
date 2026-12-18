@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2684` Python spawn reports a host permission error for an empty program name
-- Pending steps: `2`
-- Completed steps: `0`
+- Pending steps: `1`
+- Completed steps: `1`
 - Total steps: `2`
 
 ## Summary
@@ -37,7 +37,7 @@ The short Python spawn API lets the host interpret an empty program name, produc
 
 ## Steps
 
-1. [ ] `step_1` Add regression coverage for validation before launch
+1. [x] `step_1` Add regression coverage for validation before launch
 
 Extend the existing Python assertion block in `test_python.sh`; keep all coverage in that existing harness. Import the transpiled `Bosatsu.IO.Process` module alongside `ProgExt`. Exercise the short API through its shipped external binding, `ProgExt.spawn_process`, and the configured API through the generated `spawn_command`, constructing `Command` with inherited cwd and environment. Also exercise `ProgExt.spawn_prepared` directly to cover the other caller of the shared runtime boundary. Use the existing tuple and Bosatsu-list encodings, inherited streams `((0,), (0,), (0,))`, and `_run_prog_value` to evaluate each action.
 
@@ -65,6 +65,10 @@ Build the existing CLI assembly with `sbt "cli/assembly"` if needed, then run `.
 - A program containing an embedded NUL returns InvalidArgument before Popen is called.
 - An otherwise valid program with an embedded NUL in an argument returns InvalidArgument before Popen is called.
 - Action construction makes no launch attempt.
+
+#### Completion Notes
+
+Added regression coverage in `test_python.sh` for empty and NUL-containing inputs across `spawn_process`, `spawn_command`, and `spawn_prepared`, plus launch laziness and valid argv/NotFound controls. Built `sbt "cli/assembly"`. `./test_python.sh` reached the fail-first regression and showed unrepaired empty `spawn_process` returned AccessDenied (tag 1), confirming the mocked launcher was reached instead of returning InvalidArgument. `git diff --check` and `sh -n test_python.sh` passed.
 
 2. [ ] `step_2` Validate command strings in the shared Python spawn boundary
 

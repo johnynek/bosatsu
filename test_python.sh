@@ -61,16 +61,95 @@ create_mode_output=$(PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -c "impor
 check_create_mode_output "$create_mode_output"
 
 PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 - <<'PY'
+import errno
 import math
 import threading
 
 import ProgExt
 import Bosatsu.IO.File as FileIO
+import Bosatsu.IO.Process as ProcessIO
 
 import os
 import sys
 import tempfile
 from unittest.mock import patch
+
+inherited_stdio = ((0,), (0,), (0,))
+
+def spawn_actions(program, args):
+    bosatsu_args = ProgExt.py_to_bosatsu_list(args)
+    # Structs are tuples; mixed-arity enums use tagged tuples in Python.
+    command = (program, bosatsu_args, (0,), (0,))
+    prepared = (
+        program,
+        bosatsu_args,
+        ProgExt._none,
+        False,
+        ProgExt.py_to_bosatsu_list([]),
+    )
+    return (
+        ("spawn_process", ProgExt.spawn_process(
+            program, bosatsu_args, inherited_stdio)),
+        ("spawn_command", ProcessIO.spawn_command(command, inherited_stdio)),
+        ("spawn_prepared", ProgExt.spawn_prepared(prepared, inherited_stdio)),
+    )
+
+# Invalid command strings must be rejected before the host launcher sees them.
+invalid_spawn_cases = [
+    ("empty program", "", []),
+    ("NUL in program", "program\0name", []),
+    ("NUL in argument", "program", ["argument\0value"]),
+]
+
+def nul_variants(value):
+    return [
+        value[:index] + "\0" + value[index:]
+        for index in range(len(value) + 1)
+    ]
+
+for value in ("", "plain", "two words", "λ🙂"):
+    for invalid_value in nul_variants(value):
+        invalid_spawn_cases.append(("generated NUL program", invalid_value, ["safe"]))
+        for argument_index in range(3):
+            args = (
+                ["safe"] * argument_index
+                + [invalid_value]
+                + ["safe"] * (2 - argument_index)
+            )
+            invalid_spawn_cases.append(("generated NUL argument", "program", args))
+
+with patch.object(
+    ProgExt.subprocess,
+    "Popen",
+    side_effect=PermissionError(errno.EACCES, "launcher sentinel"),
+) as launch:
+    spawn_actions("valid-program", ["argument"])
+    launch.assert_not_called()
+
+    for case_name, program, args in invalid_spawn_cases:
+        for path_name, action in spawn_actions(program, args):
+            launch.assert_not_called()
+            ok, err = ProgExt._run_prog_value(action)
+            assert not ok and err[0] == ProgExt._IOERR_INVALID_ARGUMENT, (
+                case_name, path_name, err)
+            launch.assert_not_called()
+
+# A valid command preserves empty, spaced, and Unicode arguments and still
+# maps a missing executable to NotFound.
+valid_program = "bosatsu-missing-test-command"
+valid_args = ["", "two words", "λ🙂"]
+expected_argv = [valid_program, *valid_args]
+for path_name, action in spawn_actions(valid_program, valid_args):
+    with patch.object(
+        ProgExt.subprocess,
+        "Popen",
+        side_effect=FileNotFoundError(errno.ENOENT, "missing executable"),
+    ) as launch:
+        ok, err = ProgExt._run_prog_value(action)
+        assert not ok and err[0] == ProgExt._IOERR_NOT_FOUND, (path_name, err)
+        launch.assert_called_once()
+        assert launch.call_args.args[0] == expected_argv, (
+            path_name, launch.call_args.args[0])
 
 # A handle belongs to the run that opened it, and that run closes it on
 # the way out. Steps that share a handle are therefore one program: each
