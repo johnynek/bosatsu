@@ -35,7 +35,11 @@ class BosatsuJsonTest extends munit.ScalaCheckSuite with ParTest {
   Nullable(),
   json_test_node_count,
   json_test_shared_rows_count,
-  json_test_deep_node_count
+  json_test_shared_rows_value,
+  json_test_deep_node_count,
+  json_test_deep_json,
+  json_test_render_budget,
+  json_test_render_with_budget
 )"""
       ) +
       """
@@ -45,14 +49,28 @@ class BosatsuJsonTest extends munit.ScalaCheckSuite with ParTest {
 def json_test_node_count(value: Json) -> Int:
   json_node_count(value)
 
-def json_test_shared_rows_count() -> Int:
+def json_test_shared_rows_value() -> Json:
   row = JArray(replicate_List(JNull, 334))
-  value = JArray(replicate_List(row, 1000))
-  json_node_count(value)
+  JArray(replicate_List(row, 1000))
+
+def json_test_shared_rows_count() -> Int:
+  json_node_count(json_test_shared_rows_value())
+
+def json_test_deep_json(depth: Int) -> Json:
+  range(depth).foldl_List(JNull, (child, _) -> JArray([child]))
 
 def json_test_deep_node_count(depth: Int) -> Int:
-  value = range(depth).foldl_List(JNull, (child, _) -> JArray([child]))
-  json_node_count(value)
+  json_node_count(json_test_deep_json(depth))
+
+def json_test_render_budget(value: Json) -> Int:
+  render_budget(value)
+
+def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
+  match render_tasks_with_budget(budget, [EmitValue(value)], []):
+    case Some(rev_parts):
+      Some(concat_String(rev_parts.reverse()))
+    case None:
+      None
 """
 
   private lazy val compiledModule: PackageMap.Compiled = {
@@ -78,12 +96,47 @@ def json_test_deep_node_count(depth: Int) -> Int:
     topLevelValue("json_test_shared_rows_count")
   private lazy val deepNodeCountFunction =
     topLevelValue("json_test_deep_node_count")
+  private lazy val sharedRowsValueFunction =
+    topLevelValue("json_test_shared_rows_value")
+  private lazy val deepJsonFunction = topLevelValue("json_test_deep_json")
+  private lazy val renderBudgetFunction =
+    topLevelValue("json_test_render_budget")
+  private lazy val renderWithBudgetFunction =
+    topLevelValue("json_test_render_with_budget")
+  private lazy val publicRenderFunction = topLevelValue("render_Json")
 
   private def callIntFunction(fn: Value, arg: Value): Int =
     fn.applyAll(NonEmptyList.one(arg)) match {
       case Value.VInt(value) => value.intValueExact()
       case other              => fail(s"expected an Int result, got $other")
     }
+
+  private def callStringFunction(fn: Value, arg: Value): String =
+    fn.applyAll(NonEmptyList.one(arg)) match {
+      case Value.Str(value) => value
+      case other            => fail(s"expected a String result, got $other")
+    }
+
+  private def callOptionalStringFunction(
+      fn: Value,
+      arg1: Value,
+      arg2: Value
+  ): Option[String] =
+    fn.applyAll(NonEmptyList.of(arg1, arg2)) match {
+      case Value.VOption(Some(Value.Str(value))) => Some(value)
+      case Value.VOption(None)                   => None
+      case other => fail(s"expected an Option[String] result, got $other")
+    }
+
+  private def callPublicRender(value: Value): String =
+    callStringFunction(publicRenderFunction, value)
+
+  private def callRenderWithBudget(value: Value, budget: Int): Option[String] =
+    callOptionalStringFunction(
+      renderWithBudgetFunction,
+      value,
+      Value.VInt(budget)
+    )
 
   private sealed trait JsonModel derives CanEqual
   private case object NullModel extends JsonModel
@@ -105,6 +158,46 @@ def json_test_deep_node_count(depth: Int) -> Int:
       case ObjectModel(entries) =>
         1 + entries.iterator.map { case (_, child) => nodeCount(child) }.sum
     }
+
+  private def expectedJsonString(value: String): String = {
+    val escaped = value.iterator.map {
+      case '"'  => "\\\""
+      case '\\' => "\\\\"
+      case '\b' => "\\b"
+      case '\f' => "\\f"
+      case '\n' => "\\n"
+      case '\r' => "\\r"
+      case '\t' => "\\t"
+      case c if c < ' ' => f"\\u${c.toInt}%04x"
+      case c => c.toString
+    }.mkString
+    s"\"$escaped\""
+  }
+
+  private def expectedFloat(value: Double): String = {
+    val raw = java.lang.Double.toString(value)
+    if (raw.exists(c => c == '.' || c == 'e' || c == 'E')) raw
+    else raw + ".0"
+  }
+
+  private def expectedJson(value: JsonModel): String =
+    value match {
+      case NullModel         => "null"
+      case BoolModel(value)  => if (value) "true" else "false"
+      case StringModel(text) => expectedJsonString(text)
+      case IntModel(number)  => number.toString
+      case FloatModel(number) => expectedFloat(number)
+      case ArrayModel(items) => items.iterator.map(expectedJson).mkString("[", ",", "]")
+      case ObjectModel(entries) =>
+        entries.iterator
+          .map { case (key, child) =>
+            s"${expectedJsonString(key)}:${expectedJson(child)}"
+          }
+          .mkString("{", ",", "}")
+    }
+
+  private def callZeroArgFunction(fn: Value): Value =
+    fn.applyAll(NonEmptyList.one(Value.UnitValue))
 
   private def toBosatsuValue(value: JsonModel): Value =
     value match {
@@ -222,6 +315,64 @@ def json_test_deep_node_count(depth: Int) -> Int:
     assertEquals(
       callIntFunction(deepNodeCountFunction, Value.VInt(4096)),
       4097
+    )
+  }
+
+  property("computed render budgets complete generated values with stable output") {
+    forAllNoShrink(genJson) { model =>
+      val value = toBosatsuValue(model)
+      val budget = callIntFunction(renderBudgetFunction, value)
+      val expected = expectedJson(model)
+      val workerOutput = callRenderWithBudget(value, budget)
+      val largerBudgetOutput = callRenderWithBudget(value, budget + 1)
+
+      budget == nodeCount(model) * 6 + 1 &&
+      workerOutput.contains(expected) &&
+      largerBudgetOutput == workerOutput &&
+      callPublicRender(value) == expected
+    }
+  }
+
+  test("the reported repeated-row array renders completely beyond the old budget") {
+    val value = callZeroArgFunction(sharedRowsValueFunction)
+    val rowText = List.fill(334)("null").mkString("[", ",", "]")
+    val expected = List.fill(1000)(rowText).mkString("[", ",", "]")
+    val budget = callIntFunction(renderBudgetFunction, value)
+
+    assertEquals(expected.length, 1672001)
+    assertEquals(budget, 2010007)
+    assertEquals(callRenderWithBudget(value, 1000000), None)
+    assertEquals(callRenderWithBudget(value, budget), Some(expected))
+    assertEquals(callPublicRender(value), expected)
+  }
+
+  test("rendering 4,096 singleton arrays preserves every delimiter") {
+    val value = deepJsonFunction
+      .applyAll(NonEmptyList.one(Value.VInt(4096)))
+    val expected =
+      List.fill(4096)("[").mkString + "null" + List.fill(4096)("]").mkString
+    val budget = callIntFunction(renderBudgetFunction, value)
+
+    assertEquals(callRenderWithBudget(value, budget), Some(expected))
+    assertEquals(callPublicRender(value), expected)
+  }
+
+  test("rendered object entries retain their order and duplicate keys") {
+    val value = ObjectModel(
+      List(
+        "z" -> IntModel(1),
+        "a" -> NullModel,
+        "z" -> BoolModel(false)
+      )
+    )
+    assertEquals(callPublicRender(toBosatsuValue(value)), expectedJson(value))
+  }
+
+  test("JSON null and the string null render as distinct values") {
+    assertEquals(callPublicRender(toBosatsuValue(NullModel)), "null")
+    assertEquals(
+      callPublicRender(toBosatsuValue(StringModel("null"))),
+      "\"null\""
     )
   }
 }

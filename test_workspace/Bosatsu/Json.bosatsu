@@ -459,6 +459,13 @@ def json_node_count_eval(value: Json) -> Eval[Int]:
 def json_node_count(value: Json) -> Int:
   eval(json_node_count_eval(value))
 
+# For N node occurrences, the worker expands N EmitValue tasks and emits at
+# most 2*N scalar/delimiter tasks. Each of the N-1 parent-child edges adds at
+# most three punctuation/key tasks. One positive unit remains to recognize the
+# final empty task list, so 6*N+1 is a conservative bound.
+def render_budget(value: Json) -> Int:
+  json_node_count(value).mul(6).add(1)
+
 enum RenderTask:
   Emit(text: String)
   EmitValue(value: Json)
@@ -527,13 +534,20 @@ def render_tasks_with_budget(
           expanded = render_value_tasks(value)
           render_tasks_with_budget(budget.sub(1), [*expanded, *tail], rev_parts)
 
+def render_tasks_output(budget: Int, tasks: List[RenderTask]) -> Option[String]:
+  match render_tasks_with_budget(budget, tasks, []):
+    case Some(rev_parts):
+      Some(concat_String(rev_parts.reverse()))
+    case None:
+      None
+
 def render_Json(j: Json) -> String:
-  # This is intentionally generous; each step emits output or expands one value.
-  budget = 1000000
+  budget = render_budget(j)
   match render_tasks_with_budget(budget, [EmitValue(j)], []):
     case Some(rev_parts):
       concat_String(rev_parts.reverse())
     case None:
+      # render_budget includes every task and the terminal check, so this is unreachable.
       "null"
 
 def eq_Json(left: Json, right: Json) -> Bool:
@@ -617,6 +631,60 @@ def parses_to_json(input: String, expected: Json) -> Bool:
       False
 
 tests = TestSuite("Bosatsu/Json parse+render", [
+  Assertion(
+    render_tasks_output(0, []) matches None,
+    "zero budget cannot recognize an empty task list"
+  ),
+  Assertion(
+    render_tasks_output(1, []) matches Some(""),
+    "one unit recognizes an empty task list"
+  ),
+  Assertion(
+    render_tasks_output(2, [EmitValue(JNull)]) matches None,
+    "null fails immediately below its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(3, [EmitValue(JNull)]) matches Some("null"),
+    "null renders at its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(3, [EmitValue(JArray([]))]) matches None,
+    "empty array fails immediately below its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(4, [EmitValue(JArray([]))]) matches Some("[]"),
+    "empty array renders at its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(3, [EmitValue(JObject([]))]) matches None,
+    "empty object fails immediately below its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(4, [EmitValue(JObject([]))]) matches Some("{}"),
+    "empty object renders at its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(8, [EmitValue(JArray([JNull, JNull]))]) matches None,
+    "two-null array fails immediately below its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(9, [EmitValue(JArray([JNull, JNull]))]) matches Some("[null,null]"),
+    "two-null array renders at its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(
+      12,
+      [EmitValue(JObject([("a", JNull), ("b", JBool(True))]))]
+    ) matches None,
+    "two-field object fails immediately below its minimum budget"
+  ),
+  Assertion(
+    render_tasks_output(
+      13,
+      [EmitValue(JObject([("a", JNull), ("b", JBool(True))]))]
+    ) matches Some("{\"a\":null,\"b\":true}"),
+    "two-field object renders at its minimum budget"
+  ),
   Assertion(parses_to_json("null", JNull), "parse null"),
   Assertion(parses_to_json("true", JBool(True)), "parse true"),
   Assertion(parses_to_json("false", JBool(False)), "parse false"),

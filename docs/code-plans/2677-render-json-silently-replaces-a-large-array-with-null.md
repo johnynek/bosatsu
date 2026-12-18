@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2677` render_Json silently replaces a large array with null
-- Pending steps: `1`
-- Completed steps: `1`
+- Pending steps: `0`
+- Completed steps: `2`
 - Total steps: `2`
 
 ## Summary
@@ -96,7 +96,7 @@ Compile with `sbt "coreJVM/Test/compile"` and run `sbt "coreJVM/testOnly dev.bos
 
 Extended `checkApply` for fully applied canonical `Bosatsu/Predef.foldl_List` calls, granting strict descent only to the element binder; added acceptance and rejection regressions for nested visitors, accumulator shadowing, unrelated lists, and noncanonical folds. Added the private Eval-deferred JSON node counter and a cached TestUtils ScalaCheck suite against the actual Json module. Verified the 335,001-node shared-row value and 4,096 nested arrays; `sbt "coreJVM/Test/compile"` and `sbt "coreJVM/testOnly dev.bosatsu.TypedExprRecursionCheckTest dev.bosatsu.BosatsuJsonTest"` passed, including existing tuple-target ordering tests.
 
-2. [ ] `step_3_sufficient_budget_regressions` Wire sufficient budgets and verify complete rendering
+2. [x] `step_3_sufficient_budget_regressions` Wire sufficient budgets and verify complete rendering
 
 Use the complete private counter from the preceding step to repair `render_Json` in `test_workspace/Bosatsu/Json.bosatsu`. Preserve `RenderTask`, `render_value_tasks`, task builders, scalar formatting, and `render_tasks_with_budget` as the rendering mechanism.
 
@@ -134,3 +134,7 @@ This step completes the existing renderer repair; parser changes, equality redes
 - The reported array exhausts the original 1,000,000-unit budget but renders exactly the independently constructed 1,672,001-character string with the computed budget.
 - The 4,096-deep singleton-array value renders its complete independently expected string without stack overflow.
 - JNull, JString("null"), and all existing module rendering and round-trip assertions retain their established behavior.
+
+#### Completion Notes
+
+Added the private input-derived `6*N+1` render budget and wired it through the existing renderer. Added worker boundary assertions and independent output checks for generated values, the 1,000-row reproduction, and 4,096 nested arrays. Verified the original 1,000,000-unit worker budget returns `None` for the reproduction and the derived budget returns the complete 1,672,001-character output. `sbt "coreJVM/Test/compile"` and `sbt "coreJVM/testOnly dev.bosatsu.BosatsuJsonTest"` passed; the suite report shows 11 tests with no failures or errors.
