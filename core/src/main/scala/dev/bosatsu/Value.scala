@@ -390,13 +390,16 @@ object Value {
         // $COVERAGE-ON$
       }
 
+    private val stringKeyOrdering: Ordering[String] =
+      (left, right) => StringUtil.codePointCompare(left, right)
+
     val strOrdFn: FnValue =
       FnValue {
         case NonEmptyList(
               Tuple(ExternalValue(k1: String) :: _),
               Tuple(ExternalValue(k2: String) :: _) :: _
             ) =>
-          Comparison.fromInt(StringUtil.codePointCompare(k1, k2))
+          Comparison.fromInt(stringKeyOrdering.compare(k1, k2))
         case badShape =>
           // $COVERAGE-OFF$
           sys.error(s"ill-typed in String Dict order: $badShape")
@@ -405,8 +408,8 @@ object Value {
 
     def fromStringKeys(kvs: List[(String, Value)]): Value = {
       val allItems: Array[(String, Value)] = kvs.toMap.toArray
-      java.util.Arrays
-        .sort(allItems, Ordering[String].on((kv: (String, Value)) => kv._1))
+      // The tree must use the same ordering that strOrdFn uses for lookup.
+      java.util.Arrays.sort(allItems, stringKeyOrdering.on(_._1))
 
       val empty = (BigInteger.ZERO, BigInteger.ZERO, SumValue(0, UnitValue))
 

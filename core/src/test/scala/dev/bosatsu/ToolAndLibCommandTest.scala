@@ -6008,6 +6008,46 @@ main = depBox
     }
   }
 
+  test("tool json apply builds Dicts in Unicode code point order") {
+    val bmp = "\uE000"
+    val supplementary = StringUtil.fromCodePoints(List(0x10000))
+    val src =
+      s"""main = (dict: Dict[String, Int]) -> (
+         |  dict.get_key("$bmp"),
+         |  dict.get_key("$supplementary"),
+         |  dict.items().map_List(((key, _)) -> key),
+         |)
+         |""".stripMargin
+
+    runWithFiles(List(Chain("src", "Json", "Foo.bosatsu") -> src))(
+      List(
+        "tool",
+        "json",
+        "apply",
+        "--input",
+        "src/Json/Foo.bosatsu",
+        "--main",
+        "Json/Foo",
+        "--json_string",
+        s"""[{"$supplementary":2,"$bmp":1}]"""
+      )
+    ) match {
+      case Right(Output.JsonOutput(json, _)) =>
+        assertEquals(
+          json,
+          Json.JArray(
+            Vector(
+              Json.JNumberStr("1"),
+              Json.JNumberStr("2"),
+              Json.JArray(Vector(Json.JString(bmp), Json.JString(supplementary)))
+            )
+          )
+        )
+      case Right(other) => fail(s"unexpected output: $other")
+      case Left(err)    => fail(err.getMessage)
+    }
+  }
+
   test("tool json traverse supports object inputs") {
     val src =
       """main = (x) -> x.add(1)

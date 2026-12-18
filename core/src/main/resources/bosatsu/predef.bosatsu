@@ -550,6 +550,7 @@ def remove_item(ord: Order[a], tree: Tree[a], item: a) -> Tree[a]:
         recur tree:
             case Empty: Empty
             case Branch { size, key, left, right, ... }:
+                # A recursive call can miss the key without shrinking the child.
                 match fn(item, key):
                     case EQ:
                         # replace this node with the smallest item on the right
@@ -559,10 +560,10 @@ def remove_item(ord: Order[a], tree: Tree[a], item: a) -> Tree[a]:
                                 branch(size.sub(1), next, left, remove_min(right)).balance()
                     case LT:
                         left = loop(left)
-                        branch(size.sub(1), key, left, right).balance()
+                        branch_s(key, left, right).balance()
                     case GT:
                         right = loop(right)
-                        branch(size.sub(1), key, left, right).balance()
+                        branch_s(key, left, right).balance()
 
     loop(tree)
 
