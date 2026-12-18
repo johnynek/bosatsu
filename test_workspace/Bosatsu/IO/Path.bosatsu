@@ -25,6 +25,7 @@ export (
   cmp_Path,
   path_to_String,
   path_join,
+  is_absolute,
   path_parent,
   path_file_name,
   is_file_name,

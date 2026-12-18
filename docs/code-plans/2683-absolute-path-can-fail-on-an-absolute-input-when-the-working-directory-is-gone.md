@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2683` absolute_path can fail on an absolute input when the working directory is gone
-- Pending steps: `1`
-- Completed steps: `1`
+- Pending steps: `0`
+- Completed steps: `2`
 - Total steps: `2`
 
 ## Summary
@@ -70,7 +70,7 @@ Run the new focused JVM regressions and the Python checks against the unchanged 
 
 Added JVM evaluator regressions using the real Path and System workspace sources, plus Python ENOENT checks. `sbt "coreJVM / Test / compile"` passed. Against unchanged production, JVM absolute-input checks failed as expected: `/` and Windows absolute paths received injected `NotFound`, and the healthy-cwd absolute case read cwd once. Relative error, deferred-effect, lexical-join, and POSIX/Windows relative controls passed. `./test_python.sh` reached the expected `(0, 'working_dir')` failure for `/` after its relative-error and healthy-cwd controls passed.
 
-2. [ ] `step_2` Short-circuit absolute inputs using the existing path predicate
+2. [x] `step_2` Short-circuit absolute inputs using the existing path predicate
 
 In `test_workspace/Bosatsu/IO/Path.bosatsu`, export the existing `is_absolute` function without changing its implementation or `path_join`. In `test_workspace/Bosatsu/IO/System.bosatsu`, import that predicate and `Bosatsu/Prog.pure`. Change `absolute_path` to return `pure(path)` when `is_absolute(path)` is true; retain `working_dir.map(cwd -> path_join(cwd, path))` as the relative branch. Clarify the function comment that absolute inputs do not read the working directory.
 
@@ -94,3 +94,7 @@ Rerun the step 1 regressions and properties, first with `sbt "coreJVM/testOnly d
 
 - All concrete regressions from step 1 pass, including the transpiled Python ENOENT test and simulated Windows cases.
 - Existing Path and System workspace tests continue passing across the repository's backend validation targets.
+
+#### Completion Notes
+
+Exported and reused `Path.is_absolute` so absolute paths return `pure(path)` before `working_dir`; relative paths retain the existing effect and lexical join. A pre-fix JVM run reproduced the absolute-path failures. After a clean rebuild refreshed the compile-time embedded workspace sources, `sbt "clean; coreJVM/testOnly dev.bosatsu.EvaluationTest"` passed, covering POSIX bytes, lexical `..`, simulated Windows paths, and relative controls. CLI assembly, `./test_python.sh`, the Node IO workspace suite (7,259 tests), the emitted-C workspace suite (7,322 tests), and `git diff --check` passed.
