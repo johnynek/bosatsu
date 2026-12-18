@@ -7,9 +7,9 @@
 
 - Flow: `bugfix`
 - Issue: `#2683` absolute_path can fail on an absolute input when the working directory is gone
-- Pending steps: `0`
+- Pending steps: `1`
 - Completed steps: `2`
-- Total steps: `2`
+- Total steps: `3`
 
 ## Summary
 
@@ -21,13 +21,13 @@ Plan trajectory: initial steps 2; review revisions 0; review-origin steps 0.
 
 ## Current State
 
-The checkout is at `ffc8ff495` on the supplied base, with no repository edits made during planning. The issue context contains no additional human decisions or ancestor dependencies. `coding_style.md` and `pre_pr_review_guidance.md` have been reviewed.
+At candidate head `4922f9c5e76223a5b4b1984cfc4d82ec47f2409f`, both original steps are completed. Production exports the existing `Path.is_absolute` predicate and uses it in `System.absolute_path` to return absolute inputs through `pure` before selecting the cwd effect. The relative branch retains its original implementation.
 
-`test_workspace/Bosatsu/IO/System.bosatsu` implements `absolute_path` as `working_dir.map(cwd -> path_join(cwd, path))`. `test_workspace/Bosatsu/IO/Path.bosatsu` already defines a private, byte-aware `is_absolute` predicate that `path_join` uses, including Windows drive-path handling. Exporting that existing predicate makes it available to `System` without duplicating classification.
+The candidate diff already contains meaningful regression coverage: JVM evaluator examples and generated-byte properties in `core/src/test/scala/dev/bosatsu/EvaluationTest.scala`, plus transpiled Python assertions embedded in `test_python.sh`. The existing evaluator report records 132 tests with zero failures or errors, including all nine new regression tests. Completed-step notes record the original failing baseline and subsequent backend validation; this planning revision did not rerun those checks.
 
-Planning reproduced the defect through freshly transpiled workspace packages and the checked-in Python external bindings. Injecting `ENOENT` from `os.getcwdb` made both `/` and `/link/../child` return `NotFound("working_dir")`, with one cwd read each. Relative inputs `child` and `../child` propagated the same failure. Running from an actually removed empty directory also made `absolute_path("/")` return `NotFound`. With a healthy mocked cwd, absolute inputs retained their bytes and `link/../child` became `/base/link/../child` without normalization.
+The regression-test gate nevertheless reported missing coverage. No detailed gate diagnostic was supplied, and no custom test-file patterns are configured. The corrective work will preserve the existing behavioral coverage while extracting the inline Python checks into an executed, conventionally named test module visible in the final candidate diff. There are no existing pending steps to revise, so one closure step is added without changing completed history.
 
-`test_python.sh` already tests removed-directory failure for `working_dir`, but does not exercise `absolute_path` there. `core/src/test/scala/dev/bosatsu/EvaluationTest.scala` already loads real IO workspace sources and evaluates them through `TestUtils.testInferred`, `LibraryEvaluation`, and configurable `Externals`; its IO source inventory currently omits `System.bosatsu`.
+The supplied issue context contains no ancestor dependencies or additional retained human decisions. Repository coding and review guidelines have been reviewed. No repository files were edited during this planning turn.
 
 ## Problem
 
@@ -98,3 +98,35 @@ Rerun the step 1 regressions and properties, first with `sbt "coreJVM/testOnly d
 #### Completion Notes
 
 Exported and reused `Path.is_absolute` so absolute paths return `pure(path)` before `working_dir`; relative paths retain the existing effect and lexical join. A pre-fix JVM run reproduced the absolute-path failures. After a clean rebuild refreshed the compile-time embedded workspace sources, `sbt "clean; coreJVM/testOnly dev.bosatsu.EvaluationTest"` passed, covering POSIX bytes, lexical `..`, simulated Windows paths, and relative controls. CLI assembly, `./test_python.sh`, the Node IO workspace suite (7,259 tests), the emitted-C workspace suite (7,322 tests), and `git diff --check` passed.
+
+3. [ ] `step_3` Expose Python regressions in an executed test module
+
+Close the reported regression-coverage gap by preserving the existing tests in a conventional test source file, without adding another production mechanism. Both earlier steps are completed and no pending step can absorb this work. The gate disposition does not establish that behavioral coverage is absent: the current diff already tests the reported failure in `EvaluationTest.scala` and inline in `test_python.sh`.
+
+Extract only the newly added Python `absolute_path` regression block and its exclusive imports/helpers from `test_python.sh` into `scripts/test_absolute_path.py`. Use Python 3.9-compatible `unittest.TestCase` methods with a POSIX skip condition. Retain independent assertions for `/` succeeding with unchanged bytes and zero cwd reads under injected `ENOENT`; a relative `link/../child` propagating the exact `NotFound("working_dir")` runtime result after one read; and healthy-cwd absolute and relative cases preserving their existing lexical bytes and read counts. Import the actual transpiled `Bosatsu.IO.Path` and `Bosatsu.IO.System` modules and checked-in `ProgExt` bindings. Keep patches local to each test.
+
+Reuse the existing transpilation and unittest mechanisms in `test_python.sh`: after its IO workspace transpilation, invoke `python3 -m unittest discover -s scripts -p 'test_absolute_path.py' -v` with the same generated-module and `test_workspace` PYTHONPATH used by its other runtime checks. A failure must propagate through the shell script. Remove the extracted inline block rather than retaining duplicate checks; preserve the unrelated removed-directory and system-information assertions.
+
+This step preserves all JVM regression examples and generated-byte properties already visible in the candidate diff, and relocates the existing Python regression coverage into a newly added `test_*.py` file retained in the PR. Leave the shared classifier and production fix unchanged. The issue authorizes this coverage explicitly: "A deterministic regression test can instead make `working_dir` fail with `NotFound` in the test runtime." On `main`, `/` reaches the unconditional cwd effect and fails in that case; the candidate must succeed without executing it.
+
+Validate the extracted tests against freshly transpiled candidate sources through `./test_python.sh`, confirming that the new methods execute on POSIX rather than being skipped. Check regression sensitivity by transpiling `main`'s Path/System source pair in an isolated source copy and running the same new module: the absolute-path regression must fail for the injected cwd error while relative and lexical controls retain their baseline behavior. Keep the real checkout's production sources unchanged. Finish with `git diff --check` and inspect the final diff against `main` to confirm that the executed Python test module and existing Scala regression coverage are present. MergeXO owns the subsequent configured required-tests and bugfix gates; this step does not schedule or await them.
+
+#### Invariants
+
+- The extracted tests execute the real transpiled absolute_path through the existing Python runtime and harness.
+- Absolute inputs succeed with identical stored bytes and zero cwd reads; relative inputs retain deferred cwd execution, unchanged failure propagation, and lexical joining.
+- All existing JVM regression examples and generated-byte properties remain enabled.
+- Extraction removes duplicate inline assertions without changing unrelated runtime tests or production behavior.
+- The new Python test module remains committed and its failures propagate through test_python.sh.
+
+#### Property Tests
+
+- Preserve the existing generated POSIX-byte absolute-independence and relative-error/lexical-join properties in EvaluationTest.scala.
+
+#### Assertion Tests
+
+- With os.getcwdb raising ENOENT, `/` returns its original bytes and the mock records zero calls.
+- With the same failure injection, `link/../child` returns the exact existing NotFound runtime result after one cwd read.
+- With cwd `/base`, `/link/../child` remains unchanged without a cwd read, and `link/../child` becomes `/base/link/../child` after one read.
+- The extracted module fails the absolute regression against freshly transpiled main sources and passes against freshly transpiled candidate sources.
+- test_python.sh executes the new unittest methods on POSIX and exits unsuccessfully if they fail; the final diff contains scripts/test_absolute_path.py.
