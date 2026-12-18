@@ -2,10 +2,16 @@ package dev.bosatsu
 
 import cats.data.NonEmptyList
 import Value._
+import dev.bosatsu.library.LibraryEvaluation
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Paths}
+import java.util.concurrent.atomic.AtomicInteger
+import org.scalacheck.Gen
+import org.scalacheck.Prop.forAllNoShrink
 
 import scala.concurrent.duration.DurationInt
 
-class EvaluationTest extends munit.FunSuite with ParTest {
+class EvaluationTest extends munit.ScalaCheckSuite with ParTest {
   override val munitTimeout = 180.seconds
 
   import TestUtils._
@@ -4251,7 +4257,7 @@ tests = ProgTest(_ -> (
 
   // IO/Path uses Bytes operations on native paths. Exercise the actual
   // workspace package and its dependencies in every IO evaluation test.
-  private lazy val ioPackages = List(
+  private lazy val ioPackageDependencies = List(
     Predef.loadFileInCompile("test_workspace/Prog.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Char.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/Collection/Array.bosatsu"),
@@ -4267,7 +4273,6 @@ tests = ProgTest(_ -> (
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Bytes.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu"),
-    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Path.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Time.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/Prog/Concurrent.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Handle.bosatsu"),
@@ -4276,6 +4281,196 @@ tests = ProgTest(_ -> (
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Process.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Std.bosatsu")
   )
+
+  private lazy val ioPackages =
+    ioPackageDependencies :+
+      Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Path.bosatsu")
+
+  private val absolutePathEvalPack = """
+package Evaluation/AbsolutePath
+
+from Bosatsu/IO/Bytes import Bytes
+from Bosatsu/IO/Error import IOError, NotFound
+from Bosatsu/IO/Path import Path, bytes_to_Path, path_to_Bytes
+from Bosatsu/IO/System import absolute_path
+from Bosatsu/Prog import Prog, map, raise_error
+
+export (path_from_bytes, absolute_bytes, not_found)
+exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/IO/Path, Bosatsu/Prog
+
+def path_from_bytes(bytes: Bytes) -> Option[Path]:
+  bytes_to_Path(bytes)
+
+def absolute_bytes(bytes: Bytes) -> Prog[IOError, Bytes]:
+  match bytes_to_Path(bytes):
+    case Some(path): absolute_path(path).map(path_to_Bytes)
+    case None: raise_error(NotFound("invalid fixture path"))
+
+not_found: IOError = NotFound("fixture working_dir")
+"""
+
+  private val absolutePathEvalPackage =
+    PackageName.parse("Evaluation/AbsolutePath").get
+
+  private lazy val absolutePathPackageMap: PackageMap.Compiled = {
+    // Read the code under test at runtime so that incremental Scala builds
+    // observe changes to these Bosatsu sources.
+    val sources =
+      List(ReservedPackage.IoPath.source, ReservedPackage.IoSystem.source)
+        .map(source => Files.readString(Paths.get(source), StandardCharsets.UTF_8))
+    var compiled: Option[PackageMap.Compiled] = None
+    testInferred(
+      ioPackageDependencies ::: sources ::: List(absolutePathEvalPack),
+      "Evaluation/AbsolutePath",
+      (pm, _) => compiled = Some(pm)
+    )
+    compiled.getOrElse(fail("absolute_path evaluator fixture did not compile"))
+  }
+
+  private final case class AbsolutePathFixture(
+      absoluteBytes: Value,
+      notFound: Value,
+      cwdReads: AtomicInteger
+  ) {
+    def check(input: Array[Byte], expected: Either[Value, Value], reads: Int): Unit = {
+      val before = cwdReads.get()
+      val program = absoluteBytes.applyAll(NonEmptyList.one(bytesValue(input)))
+      assertEquals(cwdReads.get(), before, "constructing the Prog must defer cwd")
+      assertEquals(PredefImpl.runProg(program, stdin = "").result, expected)
+      assertEquals(cwdReads.get() - before, reads)
+    }
+
+    def succeeds(input: Array[Byte], expected: Array[Byte], reads: Int): Unit =
+      check(input, Right(bytesValue(expected)), reads)
+  }
+
+  private def bytesValue(bytes: Array[Byte]): Value =
+    ExternalValue(
+      PredefImpl.BytesValue(Bytes.copyFromArray(bytes), 0, bytes.length)
+    )
+
+  private def evaluatedFixtureValue(
+      evaluator: LibraryEvaluation[Unit],
+      name: String
+  ): Value =
+    evaluator
+      .evaluateNameValue(absolutePathEvalPackage, Identifier.Name(name))
+      .fold(
+        err => fail(s"could not evaluate $name: $err"),
+        { case (evaluated, _) => evaluated.value }
+      )
+
+  private def absolutePathFixture(
+      pathSep: String,
+      cwdBytes: Option[Array[Byte]]
+  )(implicit ec: Par.EC): AbsolutePathFixture = {
+    val pathExternals = Predef.jvmExternals.add(
+      ReservedPackage.IoPath.external("path_sep"),
+      FfiCall.Const(Str(pathSep))
+    )
+    val pathEvaluator = LibraryEvaluation.fromPackageMap(
+      absolutePathPackageMap,
+      pathExternals
+    )
+    val pathFromBytes = evaluatedFixtureValue(pathEvaluator, "path_from_bytes")
+    val notFound = evaluatedFixtureValue(pathEvaluator, "not_found")
+    val cwdValue = cwdBytes match {
+      case None => Left(notFound)
+      case Some(bytes) => Right(
+          pathFromBytes.applyAll(NonEmptyList.one(bytesValue(bytes))) match {
+            case VOption(Some(path)) => path
+            case other => fail(s"expected a valid cwd Path, found: $other")
+          }
+        )
+    }
+
+    val cwdReads = new AtomicInteger(0)
+    val cwdEffect = PredefImpl.prog_effect(UnitValue, _ => {
+      cwdReads.incrementAndGet()
+      cwdValue match {
+        case Left(err) => PredefImpl.prog_raise_error(err)
+        case Right(path) => PredefImpl.prog_pure(path)
+      }
+    })
+    val systemExternals = pathExternals.add(
+      ReservedPackage.IoSystem.external("working_dir"),
+      FfiCall.Const(cwdEffect)
+    )
+    val systemEvaluator = LibraryEvaluation.fromPackageMap(
+      absolutePathPackageMap,
+      systemExternals
+    )
+
+    AbsolutePathFixture(
+      evaluatedFixtureValue(systemEvaluator, "absolute_bytes"),
+      notFound,
+      cwdReads
+    )
+  }
+
+  private val genPathTail: Gen[Array[Byte]] =
+    for {
+      size <- Gen.choose(1, 12)
+      bytes <- Gen.listOfN(size, Gen.choose(1, 255).map(_.toByte))
+      invalidUtf8Index <- Gen.choose(0, size - 1)
+    } yield bytes.updated(invalidUtf8Index, 0xff.toByte).toArray
+
+  private def utf8(text: String): Array[Byte] =
+    text.getBytes(StandardCharsets.UTF_8)
+
+  if (Platform.isScalaJvm) {
+    test("absolute_path returns / without reading a failed working directory") {
+      val fixture = absolutePathFixture("/", None)
+      val root = utf8("/")
+      fixture.succeeds(root, root, reads = 0)
+    }
+
+    test("absolute_path preserves .. in absolute and relative paths") {
+      val fixture = absolutePathFixture("/", Some(utf8("/base")))
+      val path = utf8("/link/../child")
+      fixture.succeeds(path, path, reads = 0)
+      fixture.succeeds(utf8("link/../child"), utf8("/base/link/../child"), reads = 1)
+    }
+
+    property("absolute_path preserves generated POSIX bytes under a failing cwd") {
+      val fixture = absolutePathFixture("/", None)
+      forAllNoShrink(genPathTail) { tail =>
+        val path = Array('/'.toByte) ++ tail
+        fixture.succeeds(path, path, reads = 0)
+      }
+    }
+
+    property("absolute_path propagates cwd errors and joins relative bytes lexically") {
+      val failedCwd = absolutePathFixture("/", None)
+      val joinedPrefix = utf8("/base/")
+      val healthyCwd = absolutePathFixture("/", Some(utf8("/base")))
+      val healthyCwdWithSlash = absolutePathFixture("/", Some(joinedPrefix))
+
+      forAllNoShrink(genPathTail) { tail =>
+        val relative = utf8("relative/") ++ tail
+        val expected = joinedPrefix ++ relative
+        failedCwd.check(relative, Left(failedCwd.notFound), reads = 1)
+        healthyCwd.succeeds(relative, expected, reads = 1)
+        healthyCwdWithSlash.succeeds(relative, expected, reads = 1)
+      }
+    }
+
+    test("absolute_path skips cwd for Windows drive and UNC paths") {
+      val fixture = absolutePathFixture("\\", None)
+      val drive = utf8("C:/child")
+      val unc = utf8("//server/share/child")
+      fixture.succeeds(drive, drive, reads = 0)
+      fixture.succeeds(unc, unc, reads = 0)
+    }
+
+    test("absolute_path preserves Windows and POSIX relative classifications") {
+      val windows = absolutePathFixture("\\", Some(utf8("C:/base")))
+      windows.succeeds(utf8("child"), utf8("C:/base/child"), reads = 1)
+
+      val posix = absolutePathFixture("/", Some(utf8("/base")))
+      posix.succeeds(utf8("C:/child"), utf8("/base/C:/child"), reads = 1)
+    }
+  }
 
   if (Platform.isScalaJvm)
     test("prog and io/std externals evaluate and run recursively") {

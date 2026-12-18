@@ -2,7 +2,9 @@ package SystemInfoTest
 
 from Bosatsu/Prog import Prog, ProgTest, pure, await, map, recover, raise_error
 from Bosatsu/IO/Error import IOError, Unsupported, TimedOut, error_to_String
-from Bosatsu/IO/Path import Path, path_sep, string_to_Path, path_join, cmp_Path, path_to_Bytes
+from Bosatsu/IO/Path import (
+  Path, path_sep, string_to_Path, is_absolute, path_join, cmp_Path, path_to_Bytes,
+)
 from Bosatsu/IO/Bytes import Bytes, cmp_Bytes, concat_all_Bytes, utf8_bytes_from_String
 from Bosatsu/IO/File import stat, FileStat, Dir
 from Bosatsu/IO/Time import duration_from_nanos
@@ -39,23 +41,17 @@ from Bosatsu/IO/System import (
 def same_path(left: Path, right: Path) -> Bool:
   cmp_Path(left, right) matches EQ
 
-# absolute_path returns an absolute path unchanged and puts the working
-# directory in front of any other, so only an absolute path survives it.
-def is_absolute(path: Path) -> Prog[IOError, Bool]:
-  absolute_path(path).map(joined -> same_path(joined, path))
-
 def working_dir_test() -> Prog[IOError, Test]:
   (
     cwd <- working_dir.await()
     again <- working_dir.await()
-    absolute <- is_absolute(cwd).await()
     found <- stat(cwd).await()
     joined <- (match string_to_Path("some/child"):
       case Some(child): absolute_path(child).map(path -> same_path(path, path_join(cwd, child)))
       case None: pure(False)
     ).await()
     pure(TestSuite("working_dir", [
-      Assertion(absolute, "working_dir is absolute"),
+      Assertion(is_absolute(cwd), "working_dir is absolute"),
       Assertion(found matches Some(FileStat(Dir, _, _, _)), "stat finds the working directory"),
       Assertion(same_path(cwd, again), "two reads of working_dir agree"),
       Assertion(joined, "absolute_path joins a relative path to the working directory"),
@@ -96,10 +92,9 @@ def inherited_dir_test() -> Prog[IOError, Test]:
 def home_dir_test() -> Prog[IOError, Test]:
   (
     home <- home_dir.await()
-    absolute <- (match home:
+    absolute = match home:
       case Some(path): is_absolute(path)
-      case None: pure(True)
-    ).await()
+      case None: True
     from_env <- get_env("HOME").await()
     env_path = match from_env:
       case Some(text): string_to_Path(text)
@@ -107,14 +102,9 @@ def home_dir_test() -> Prog[IOError, Test]:
     # On POSIX a $HOME that is an absolute path is the answer. A backend
     # may spell it differently, as the JVM drops a trailing slash, so this
     # checks only that there is an answer.
-    follows_env <- (match (path_sep, env_path):
-      case ("/", Some(env_home)):
-        is_absolute(env_home).map(env_absolute -> match (env_absolute, home):
-          case (True, None): False
-          case _: True
-        )
-      case _: pure(True)
-    ).await()
+    follows_env = match (path_sep, env_path, home):
+      case ("/", Some(env_home), None): is_absolute(env_home) matches False
+      case _: True
     pure(TestSuite("home_dir", [
       Assertion(absolute, "home_dir is absolute when there is one"),
       Assertion(follows_env, "there is a home_dir when $HOME is an absolute path"),
