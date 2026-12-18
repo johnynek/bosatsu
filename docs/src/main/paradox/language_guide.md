@@ -180,6 +180,26 @@ top_animal = match new_favorites:
   case []: "no favorites, :("
 ```
 
+### Dictionary literals and comprehensions
+
+Dictionary entries are inserted in source order, just like repeated `add_key`
+calls. If two entries evaluate to the same string key, the later value replaces
+the earlier one. Comprehensions follow the same rule in iteration order, and a
+filtered-out entry is not inserted.
+
+For example, each lookup below returns `Some(2)`:
+
+```bosatsu
+main = (
+  get_key({"k": 1, "k": 2}, "k"),
+  get_key({"k": n for n in [1, 2]}, "k"),
+  empty_Dict(string_Order).add_key("k", 1).add_key("k", 2).get_key("k"),
+)
+```
+
+Literals previously kept the first value for a duplicate key; they now keep the
+last value, matching comprehensions.
+
 ## Bindings
 All bindings start with a lowercase character and do not contain whitespace.
 
