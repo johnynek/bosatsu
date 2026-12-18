@@ -62520,7 +62520,7 @@ function $p_Ldev_bosatsu_SourceConverter__fromDecl__Ldev_bosatsu_Declaration__sc
       var empty$2 = new $c_Ldev_bosatsu_Expr$App($x_45, new $c_Lcats_data_NonEmptyList(head$3, $m_sci_Nil$()), decl);
       if ((x414 instanceof $c_Ldev_bosatsu_ListLang$Cons)) {
         var x348 = x414.wx;
-        var this$241 = new $c_Lcats_Traverse$ToTraverseOps$$anon$3(x348.ah(), ($m_Lcats_UnorderedFoldable$(), $m_Lcats_instances_package$list$().ae));
+        var this$241 = new $c_Lcats_Traverse$ToTraverseOps$$anon$3(x348, ($m_Lcats_UnorderedFoldable$(), $m_Lcats_instances_package$list$().ae));
         var f$4 = new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((x$1$2$6) => {
           $m_Ldev_bosatsu_ListLang$KVPair$();
           var x325 = x$1$2$6.zV;
@@ -467825,9 +467825,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.apz = null;
   this.bO1 = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.XI = "0.0.0+1-2c5a1a28-SNAPSHOT";
+  this.XI = "0.0.0+1-e4e55ad9-SNAPSHOT";
   this.b6T = "3.8.2";
-  this.a74 = new $c_s_Some("2c5a1a28383fc2656e0f5d68c89512bcc36211ad");
+  this.a74 = new $c_s_Some("e4e55ad94ec302861a9f6595067af9676a033185");
   this.apz = "";
   this.bO1 = ((((((("version: " + this.XI) + ", scalaVersion: ") + this.b6T) + ", gitHeadCommit: ") + this.a74) + ", cRuntimeArchiveHash: ") + this.apz);
 }
