@@ -41,6 +41,12 @@ class SourceConverterBindingStackSafetyTest extends munit.FunSuite {
       )
     )(region)
 
+    // Initialize TestUtils on this thread. Its initializer decodes the
+    // precompiled predef, which does not fit on the small stack and is not
+    // what this test measures. If it overflowed there, TestUtils would be
+    // unusable for every later suite in the JVM.
+    val pack = TestUtils.testPackage
+
     @volatile var failure: Option[Throwable] = None
 
     val thread = new Thread(
@@ -49,7 +55,7 @@ class SourceConverterBindingStackSafetyTest extends munit.FunSuite {
         def run(): Unit =
           try {
             SourceConverter.toProgram(
-              TestUtils.testPackage,
+              pack,
               Nil,
               topLevel :: Nil
             ): Unit
