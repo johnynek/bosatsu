@@ -30,31 +30,30 @@ class ProtoToBosatsuTest extends munit.FunSuite {
   override val munitTimeout = 2.minutes
 
   private val bytesStub: String =
-    """package Bosatsu/IO/Bytes
+    """package Bosatsu/Bytes
       |
       |export (
       |  Bytes,
       |  concat_all_Bytes,
       |  empty_Bytes,
-      |  utf8_bytes_from_String,
-      |  utf8_bytes_to_String,
+      |  string_to_utf8_Bytes,
+      |  utf8_Bytes_to_String,
       |)
       |
       |external type Bytes
       |external empty_Bytes: Bytes
       |external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
-      |external def utf8_bytes_from_String(str: String) -> Bytes
-      |external def utf8_bytes_to_String(bytes: Bytes) -> Option[String]
+      |external def string_to_utf8_Bytes(str: String) -> Bytes
+      |external def utf8_Bytes_to_String(bytes: Bytes) -> Option[String]
       |""".stripMargin
 
   private val wireStub: String =
     """package Bosatsu/Proto/Wire
       |
-      |from Bosatsu/IO/Bytes import Bytes
+      |from Bosatsu/Bytes import Bytes
       |
       |export (
       |  FieldValue(),
-      |  if_Some,
       |  encode_varint_u64,
       |  encode_fixed32,
       |  encode_fixed64,
@@ -95,18 +94,13 @@ class ProtoToBosatsuTest extends munit.FunSuite {
       |  decode_double,
       |  decode_float,
       |)
-      |exposes Bosatsu/IO/Bytes
+      |exposes Bosatsu/Bytes
       |
       |enum FieldValue:
       |  Varint(bits: Int)
       |  Fixed64(bits: Int)
       |  LengthDelimited(payload: Bytes)
       |  Fixed32(bits: Int)
-      |
-      |def if_Some(o: Option[a], fn: a -> Option[b]) -> Option[b]:
-      |  match o:
-      |    case Some(a): fn(a)
-      |    case None: None
       |
       |external def encode_varint_u64(value: Int) -> Bytes
       |external def encode_fixed32(value: Int) -> Bytes
@@ -154,7 +148,12 @@ class ProtoToBosatsuTest extends munit.FunSuite {
   ): Unit = {
     val parsedSources =
       (List(
-        "Bosatsu/IO/Bytes.bosatsu" -> bytesStub,
+        "Bosatsu/Bytes.bosatsu" -> bytesStub,
+        "Bosatsu/Option.bosatsu" ->
+          """package Bosatsu/Option
+            |export if_Some
+            |external def if_Some[a, b](o: Option[a], fn: a -> Option[b]) -> Option[b]
+            |""".stripMargin,
         "Bosatsu/Proto/Wire.bosatsu" -> wireStub
       ) ++ generated.toList.map(g => g.outputFilePath -> g.content))
         .map { case (name, source) =>
@@ -211,6 +210,14 @@ class ProtoToBosatsuTest extends munit.FunSuite {
             number = 2,
             cardinality = Cardinality.Singular,
             fieldType = FieldType.Scalar(ScalarType.UInt32Type),
+            packed = false
+          ),
+          FieldModel(
+            protoName = "if_Some",
+            bosatsuName = "if_Some",
+            number = 3,
+            cardinality = Cardinality.Singular,
+            fieldType = FieldType.Scalar(ScalarType.StringType),
             packed = false
           )
         ),
@@ -307,6 +314,10 @@ class ProtoToBosatsuTest extends munit.FunSuite {
 
     val content = rendered.head.content
     assert(content.contains("package Proto/Config/V1"), content)
+    assert(content.contains("from Bosatsu/Bytes import "), content)
+    assert(content.contains("string_to_utf8_Bytes"), content)
+    assert(content.contains("utf8_Bytes_to_String"), content)
+    assert(!content.contains("from Bosatsu/Option import "), content)
     assert(content.contains("enum Mode:"), content)
     assert(content.contains("Mode_Unknown(value: Int)"), content)
     assert(content.contains("enum AppConfig_Transport:"), content)

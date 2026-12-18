@@ -393,7 +393,7 @@ class ReservedNamesTest extends munit.FunSuite {
         |val a = ReservedPackage.Json.typeName("Json")
         |val b = IoPath.external("path_sep")
         |val c = ArrayPackage
-        |  .value("size_Array")
+        |  .value("length_Array")
         |val d = Prog.name
         |val e = RuntimeIdent("bsts_integer_cmp")
         |// IoPath.external(notALiteral) in a comment is ignored
@@ -405,7 +405,7 @@ class ReservedNamesTest extends munit.FunSuite {
       Set(
         Use("Json", "typeName", "Json", 7),
         Use("IoPath", "external", "path_sep", 8),
-        Use("Array", "value", "size_Array", 9)
+        Use("Array", "value", "length_Array", 9)
       )
     )
     assertEquals(result.runtimeUses, List(RuntimeUse("bsts_integer_cmp", 12)))

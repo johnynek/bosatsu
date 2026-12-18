@@ -6,12 +6,12 @@
 #include "bosatsu_runtime.h"
 #include "bosatsu_array_internal.h"
 #include <limits.h>
-#include "bosatsu_ext_Bosatsu_l_Collection_l_Array.h"
+#include "bosatsu_ext_Bosatsu_l_Array.h"
 #include "bosatsu_ext_Bosatsu_l_Predef.h"
 #include "bosatsu_ext_Bosatsu_l_Num_l_Float64.h"
 #include "bosatsu_ext_Bosatsu_l_Num_l_Int64.h"
 #include "bosatsu_ext_Bosatsu_l_IO_l_Core.h"
-#include "bosatsu_ext_Bosatsu_l_IO_l_Bytes.h"
+#include "bosatsu_ext_Bosatsu_l_Bytes.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_l_Concurrent.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_internal.h"
@@ -583,27 +583,33 @@ static BValue io_core_now_mono_test_fn(BValue arg) {
       alloc_boxed_pure_fn1(io_core_now_mono_first_fn));
 }
 
+static BValue spawn_inherited(BValue program, BValue args, BValue stdio) {
+  // PreparedCommand with no directory override, no replacement and no edits.
+  BValue cmd = alloc_struct5(program, args, alloc_enum0(0), alloc_enum0(0), alloc_enum0(0));
+  return ___bsts_g_Bosatsu_l_IO_l_Process_l_native__spawn__prepared(cmd, stdio);
+}
+
 static BValue io_core_get_env_present_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(
       bsts_string_from_utf8_bytes_static(26, "BOSATSU_C_RUNTIME_TEST_ENV"));
 }
 
 static BValue io_core_get_env_empty_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(
       bsts_string_from_utf8_bytes_static(32, "BOSATSU_C_RUNTIME_TEST_ENV_EMPTY"));
 }
 
 static BValue io_core_get_env_long_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(
       bsts_string_from_utf8_bytes_static(31, "BOSATSU_C_RUNTIME_TEST_ENV_LONG"));
 }
 
 static BValue io_core_get_env_absent_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(
       bsts_string_from_utf8_bytes_static(33, "BOSATSU_C_RUNTIME_TEST_ENV_ABSENT"));
 }
 
@@ -688,7 +694,7 @@ static BValue io_core_spawn_wait_shell_exit(int exit_code) {
   char script[32];
   snprintf(script, sizeof(script), "exit %d", exit_code);
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", script),
           io_core_null_stdio_config()),
@@ -740,7 +746,7 @@ static BValue io_core_spawn_wait_repeated_shell_exit(int exit_code) {
   snprintf(script, sizeof(script), "exit %d", exit_code);
   BValue slots[1] = { bsts_integer_from_int(exit_code) };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", script),
           io_core_null_stdio_config()),
@@ -842,7 +848,7 @@ static BValue io_core_spawn_poll_process_fn(BValue spawn_result) {
 static BValue io_core_spawn_poll_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 3"),
           io_core_null_stdio_config()),
@@ -874,7 +880,7 @@ static BValue io_core_spawn_wait_timeout_process_fn(BValue spawn_result) {
 static BValue io_core_spawn_wait_timeout_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 4"),
           io_core_null_stdio_config()),
@@ -916,7 +922,7 @@ static BValue io_core_spawn_wait_timeout_zero_process_fn(BValue spawn_result) {
 static BValue io_core_spawn_wait_timeout_zero_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 10"),
           io_core_null_stdio_config()),
@@ -951,7 +957,7 @@ static BValue io_core_spawn_terminate_process_fn(BValue spawn_result) {
 static BValue io_core_spawn_terminate_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 10"),
           io_core_null_stdio_config()),
@@ -979,7 +985,7 @@ static BValue io_core_spawn_kill_process_fn(BValue spawn_result) {
 static BValue io_core_spawn_kill_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 10"),
           io_core_null_stdio_config()),
@@ -1025,7 +1031,7 @@ static BValue io_core_spawn_already_exited_process_fn(BValue spawn_result) {
 static BValue io_core_spawn_already_exited_stop_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "exit 0"),
           io_core_null_stdio_config()),
@@ -1041,7 +1047,7 @@ static BValue io_core_spawn_drop_process_after_fn(BValue spawn_result) {
 static BValue io_core_spawn_drop_process_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 0"),
           io_core_null_stdio_config()),
@@ -1059,7 +1065,7 @@ static BValue io_core_wait_after_gc_fn(BValue spawn_result) {
 static BValue io_core_spawn_wait_after_gc_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "sleep 1; exit 5"),
           io_core_null_stdio_config()),
@@ -1069,7 +1075,7 @@ static BValue io_core_spawn_wait_after_gc_test_fn(BValue arg) {
 static BValue io_core_spawn_missing_test_fn(BValue arg) {
   (void)arg;
   const char *missing = "/tmp/bosatsu-missing-command-2358";
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+  return spawn_inherited(
       bsts_string_from_utf8_bytes_static(strlen(missing), missing),
       alloc_enum0(0),
       io_core_null_stdio_config());
@@ -1275,7 +1281,7 @@ static BValue io_core_spawn_pipe_stdout_read_fn(BValue spawn_result) {
 static BValue io_core_spawn_pipe_stdout_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "printf 'out\\n'"),
           alloc_struct3(alloc_enum0(2), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1313,7 +1319,7 @@ static BValue io_core_spawn_pipe_stderr_read_fn(BValue spawn_result) {
 static BValue io_core_spawn_pipe_stderr_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "printf 'err\\n' >&2"),
           alloc_struct3(alloc_enum0(2), alloc_enum0(2), io_core_stdio_pipe())),
@@ -1371,7 +1377,7 @@ static BValue io_core_spawn_pipe_stdin_write_fn(BValue spawn_result) {
 static BValue io_core_spawn_pipe_stdin_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "cat"),
           alloc_struct3(io_core_stdio_pipe(), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1469,7 +1475,7 @@ static BValue io_core_spawn_low_level_pipe_owner_fn(BValue spawn_result) {
 static BValue io_core_spawn_low_level_pipe_owner_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "trap '' TERM; printf 'ready\\n'; cat"),
           alloc_struct3(io_core_stdio_pipe(), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1544,7 +1550,7 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_fn(BValue spawn_result) {
 static BValue io_core_spawn_low_level_pipe_owner_kill_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_string_list2("-c", "printf 'ready\\n'; sleep 10"),
           alloc_struct3(io_core_stdio_pipe(), io_core_stdio_pipe(), alloc_enum0(2))),
@@ -1553,7 +1559,7 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_test_fn(BValue arg) {
 
 static BValue io_core_spawn_existing_handle_invalid_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+  return spawn_inherited(
       bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
       io_core_string_list2("-c", "exit 0"),
       alloc_struct3(
@@ -3258,13 +3264,13 @@ void test_int64() {
   }
 
   assert_int64_bits(
-      ___bsts_g_Bosatsu_l_Num_l_Int64_l_min__i64(),
+      ___bsts_g_Bosatsu_l_Num_l_Int64_l_min__value__Int64(),
       UINT64_C(0x8000000000000000),
-      "min_i64 bits");
+      "min_value_Int64 bits");
   assert_int64_bits(
-      ___bsts_g_Bosatsu_l_Num_l_Int64_l_max__i64(),
+      ___bsts_g_Bosatsu_l_Num_l_Int64_l_max__value__Int64(),
       UINT64_C(0x7fffffffffffffff),
-      "max_i64 bits");
+      "max_value_Int64 bits");
 
   assert_option_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_int__to__Int64(bsts_integer_from_int64(INT64_MIN)),
@@ -3303,19 +3309,19 @@ void test_int64() {
           bsts_int64_from_int64(INT64_MAX),
           bsts_int64_from_int64(1)),
       UINT64_C(0x8000000000000000),
-      "add wraps to min_i64");
+      "add wraps to min_value_Int64");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_sub__Int64(
           bsts_int64_from_int64(INT64_MIN),
           bsts_int64_from_int64(1)),
       UINT64_C(0x7fffffffffffffff),
-      "sub wraps to max_i64");
+      "sub wraps to max_value_Int64");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_mul__Int64(
           bsts_int64_from_int64(INT64_MIN),
           bsts_int64_from_int64(-1)),
       UINT64_C(0x8000000000000000),
-      "mul wraps min_i64 * -1");
+      "mul wraps min_value_Int64 * -1");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_div__Int64(
           bsts_int64_from_int64(-5),
@@ -3327,7 +3333,7 @@ void test_int64() {
           bsts_int64_from_int64(INT64_MIN),
           bsts_int64_from_int64(-1)),
       UINT64_C(0x8000000000000000),
-      "division overflow wraps to min_i64");
+      "division overflow wraps to min_value_Int64");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_div__Int64(
           bsts_int64_from_int64(1234),
@@ -3541,7 +3547,7 @@ void test_array_int64() {
   BValue float_mul_fn = alloc_boxed_pure_fn2(array_float_mul_fn);
 
   BValue tabulated =
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_tabulate__Array(
+      ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(
           bsts_int64_from_int64(3),
           tabulate_fn);
   uint64_t tabulated_bits[] = { 0, 1, 2 };
@@ -3551,18 +3557,18 @@ void test_array_int64() {
       3,
       "tabulate_Array uses visible Int64 indices");
   assert_int64_bits(
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_size__Array(tabulated),
+      ___bsts_g_Bosatsu_l_Array_l_length__Array(tabulated),
       3,
-      "size_Array returns Int64");
+      "length_Array returns Int64");
 
   BValue tabulated_empty =
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_tabulate__Array(
+      ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(
           bsts_int64_from_int64(-1),
           tabulate_fn);
   assert(test_array_unbox(tabulated_empty)->len == 0, "tabulate_Array rejects negative sizes");
 
   BValue tabulated_oversized =
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_tabulate__Array(
+      ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(
           bsts_int64_from_int64((int64_t)INT_MAX + 1),
           tabulate_fn);
   assert(test_array_unbox(tabulated_oversized)->len == 0, "tabulate_Array rejects oversized sizes");
@@ -3576,20 +3582,20 @@ void test_array_int64() {
   };
   BValue base_ints = test_array_from_values(5, ints);
   BValue sliced =
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_slice__Array(
+      ___bsts_g_Bosatsu_l_Array_l_slice__Array(
           base_ints,
           bsts_int64_from_int64(2),
           bsts_int64_from_int64(5));
 
   assert_int_string(
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_get__or__Array(
+      ___bsts_g_Bosatsu_l_Array_l_get__or__Array(
           sliced,
           bsts_int64_from_int64(0),
           default_fn),
       "2",
       "get_or_Array uses slice-relative visible indices");
   assert_int64_bits(
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_get__or__Array(
+      ___bsts_g_Bosatsu_l_Array_l_get__or__Array(
           sliced,
           bsts_int64_from_int64(9),
           default_fn),
@@ -3597,7 +3603,7 @@ void test_array_int64() {
       "get_or_Array forwards the original miss index");
 
   assert_int_string(
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_foldl__with__index__Array(
+      ___bsts_g_Bosatsu_l_Array_l_foldl__with__index__Array(
           sliced,
           bsts_integer_from_int(0),
           fold_index_fn),
@@ -3605,7 +3611,7 @@ void test_array_int64() {
       "foldl_with_index_Array uses visible slice indices");
 
   BValue mapped =
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_map__with__index__Array(
+      ___bsts_g_Bosatsu_l_Array_l_map__with__index__Array(
           sliced,
           map_index_fn);
   const int mapped_expected[] = { 2, 4, 6 };
@@ -3618,7 +3624,7 @@ void test_array_int64() {
   };
   BValue right_prefix = test_array_from_values(3, right_ints);
   BValue zipped =
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__map__Array(
+      ___bsts_g_Bosatsu_l_Array_l_zip__map__Array(
           base_ints,
           right_prefix,
           zip_add_fn);
@@ -3626,7 +3632,7 @@ void test_array_int64() {
   assert_int_array_equals(zipped, zipped_expected, 3, "zip_map_Array truncates to the shorter input");
 
   assert_int_string(
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__foldl__Array(
+      ___bsts_g_Bosatsu_l_Array_l_zip__foldl__Array(
           base_ints,
           right_prefix,
           bsts_integer_from_int(0),
@@ -3634,7 +3640,7 @@ void test_array_int64() {
       "36",
       "zip_foldl_Array truncates to the shorter input");
   assert_int_string(
-      ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__foldl__Array(
+      ___bsts_g_Bosatsu_l_Array_l_zip__foldl__Array(
           test_array_from_values(0, NULL),
           base_ints,
           bsts_integer_from_int(99),
@@ -3646,17 +3652,17 @@ void test_array_int64() {
   BValue neg_zero_array = test_array_from_values(1, neg_zero_items);
   assert_u64_equals(
       bsts_float64_to_bits(
-          ___bsts_g_Bosatsu_l_Collection_l_Array_l_sumf__Array(neg_zero_array)),
+          ___bsts_g_Bosatsu_l_Array_l_sumf__Array(neg_zero_array)),
       UINT64_C(0x8000000000000000),
       "sumf_Array preserves negative zero");
   assert(
       bsts_float64_to_double(
-          ___bsts_g_Bosatsu_l_Collection_l_Array_l_sumf__Array(
+          ___bsts_g_Bosatsu_l_Array_l_sumf__Array(
               test_array_from_values(0, NULL))) == 0.0,
       "sumf_Array returns 0.0 on empty arrays");
   assert(
       bsts_float64_to_double(
-          ___bsts_g_Bosatsu_l_Collection_l_Array_l_sumsqf__Array(
+          ___bsts_g_Bosatsu_l_Array_l_sumsqf__Array(
               test_array_from_values(0, NULL))) == 0.0,
       "sumsqf_Array returns 0.0 on empty arrays");
 
@@ -3670,13 +3676,13 @@ void test_array_int64() {
 
   assert(
       isinf(bsts_float64_to_double(
-          ___bsts_g_Bosatsu_l_Collection_l_Array_l_dotf__Array(
+          ___bsts_g_Bosatsu_l_Array_l_dotf__Array(
               left_float_array,
               right_float_array))),
       "dotf_Array truncates before reading past the shorter input");
   assert(
       isinf(bsts_float64_to_double(
-          ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__sumf__Array(
+          ___bsts_g_Bosatsu_l_Array_l_zip__sumf__Array(
               left_float_array,
               right_float_array,
               float_mul_fn))),
@@ -3910,7 +3916,7 @@ static BValue io_cancel_wait_child(BValue result) {
 static BValue io_cancel_wait_test(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
+      spawn_inherited(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
           alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
           io_core_null_stdio_config()),
       alloc_boxed_pure_fn1(io_cancel_wait_child));
@@ -3944,7 +3950,7 @@ static BValue io_borrow_test_child(BValue result) {
 static BValue io_borrow_test(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
+      spawn_inherited(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
           alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
           alloc_struct3(alloc_enum0(2), io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
               alloc_enum0(2))),
@@ -3960,7 +3966,7 @@ static BValue io_borrow_failed_spawn_test(BValue arg) {
   (void)arg;
   const char *missing = "/dev/bosatsu-missing-executable";
   return ___bsts_g_Bosatsu_l_Prog_l_recover(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(strlen(missing), missing), alloc_enum0(0),
           alloc_struct3(alloc_enum0(2), io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
               alloc_enum0(2))),
@@ -5783,7 +5789,7 @@ static BValue teardown_note_new_fd(BValue arg) {
 static BValue teardown_spawn_sleeper(BValue stdio) {
   char script[PATH_MAX + 64];
   snprintf(script, sizeof(script), "echo $$ > '%s'; exec sleep 30", teardown_gate_path);
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+  return spawn_inherited(
       bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
       io_core_list_cons(bsts_string_from_utf8_bytes_static(2, "-c"),
           io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), alloc_enum0(0))),
@@ -5911,7 +5917,7 @@ static void test_teardown_collects_exited_child(void) {
   char script[PATH_MAX + 32];
   snprintf(script, sizeof(script), "read line < '%s'", teardown_gate_path);
   BSTS_Prog_Test_Result result = prog_runner_run_target(teardown_then(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_list_cons(bsts_string_from_utf8_bytes_static(2, "-c"),
               io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), alloc_enum0(0))),
@@ -5973,7 +5979,7 @@ static void test_teardown_owns_child_of_canceled_fiber(void) {
   // for it is canceled, nobody receives the Process, and the run stops it.
   teardown_reset();
   BValue child = ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+      spawn_inherited(
           bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
           alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
           io_core_null_stdio_config()),
@@ -6178,7 +6184,7 @@ static void test_teardown_of_halted_run(void) {
   // it, so the run stops the child instead of outliving it.
   teardown_reset();
   uint64_t start = uv_hrtime();
-  BSTS_Prog_Test_Result result = teardown_halt_during(___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(
+  BSTS_Prog_Test_Result result = teardown_halt_during(spawn_inherited(
       bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
       alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
       io_core_null_stdio_config()));
@@ -6901,7 +6907,7 @@ static void assert_prog_error_context(
 
 static BValue os_bytes_get_env_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(
       bsts_string_from_utf8_bytes_static(sizeof(os_bytes_env_name) - 1, os_bytes_env_name));
 }
 
@@ -6912,7 +6918,7 @@ static BValue os_bytes_list_dir_test_fn(BValue arg) {
 
 static BValue os_nul_name_test_fn(BValue arg) {
   (void)arg;
-  return ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(
+  return ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(
       bsts_string_from_utf8_bytes_static(6, "HOME\0x"));
 }
 

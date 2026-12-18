@@ -106,11 +106,6 @@ private[bosatsu] object JvmCommands {
       (child, child.getOutputStream)
     }
 
-  def spawn(program: Value, args: Value, stdio: Value): Value =
-    prog_effect3(program, args, stdio, (p, a, s) =>
-      result(launch(command(p, a).flatMap(startProcess(_, s, start))))
-    )
-
   def spawnPrepared(cmd: Value, stdio: Value): Value =
     prog_effect2(cmd, stdio, (c, s) =>
       result(launch(prepared(c).flatMap(startProcess(_, s, start))))

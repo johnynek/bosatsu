@@ -11,7 +11,7 @@ from Bosatsu/Prog import (
   new_var,
   set,
   get,
-  map_err,
+  map_error,
 )
 from Bosatsu/IO/Error import IOError, InvalidArgument, MultipleErrors
 from Bosatsu/IO/Std import show_error
@@ -41,7 +41,7 @@ from Bosatsu/IO/Process import (
   with_process,
 )
 from Bosatsu/IO/File import TempFile, create_temp_file, remove_file
-from Bosatsu/IO/Time import Duration, duration_from_nanos
+from Bosatsu/IO/Time import Duration, nanos_to_Duration
 
 def stop_result_eq(left: StopResult, right: StopResult) -> Bool:
   match (left, right):
@@ -66,8 +66,8 @@ def post_recorded_status_is_stable(proc: Process, code: Int) -> Prog[IOError, Bo
   (
     second <- wait(proc).await()
     poll_after <- poll(proc).await()
-    zero_timeout_after <- wait_timeout(proc, duration_from_nanos(0)).await()
-    negative_timeout_after <- wait_timeout(proc, duration_from_nanos(-1)).await()
+    zero_timeout_after <- wait_timeout(proc, nanos_to_Duration(0)).await()
+    negative_timeout_after <- wait_timeout(proc, nanos_to_Duration(-1)).await()
     terminated <- terminate(proc).await()
     killed <- kill(proc).await()
     third <- wait(proc).await()
@@ -101,11 +101,11 @@ def poll_timeout_case() -> Prog[IOError, Bool]:
   (
     SpawnResult(proc, ...) <- spawn("python3", short_sleep_args, StdioConfig(Pipe, Pipe, Pipe)).await()
     poll_before <- poll(proc).await()
-    negative_timeout <- wait_timeout(proc, duration_from_nanos(-1)).await()
-    zero_timeout <- wait_timeout(proc, duration_from_nanos(0)).await()
-    tiny_timeout <- wait_timeout(proc, duration_from_nanos(1)).await()
+    negative_timeout <- wait_timeout(proc, nanos_to_Duration(-1)).await()
+    zero_timeout <- wait_timeout(proc, nanos_to_Duration(0)).await()
+    tiny_timeout <- wait_timeout(proc, nanos_to_Duration(1)).await()
     first <- wait(proc).await()
-    timeout_after <- wait_timeout(proc, duration_from_nanos(92233720368547758079223372036854775807)).await()
+    timeout_after <- wait_timeout(proc, nanos_to_Duration(92233720368547758079223372036854775807)).await()
     stable <- post_recorded_status_is_stable(proc, first).await()
     pure(and(
       option_code_eq(poll_before, None),
@@ -165,7 +165,7 @@ def low_level_pipe_ownership_case() -> Prog[IOError, Bool]:
       StdioConfig(Pipe, Pipe, Pipe),
     ).await()
     poll_before <- poll(proc).await()
-    timeout_before <- wait_timeout(proc, duration_from_nanos(0)).await()
+    timeout_before <- wait_timeout(proc, nanos_to_Duration(0)).await()
     stopped <- terminate(proc).await()
     stdin_write_ok <- recover(
       (
@@ -300,7 +300,7 @@ def with_process_success_case() -> Prog[IOError, Bool]:
       "true",
       [],
       StdioConfig(Pipe, Pipe, Pipe),
-      duration_from_nanos(1000000),
+      nanos_to_Duration(1000000),
       err -> err,
       both_errors,
       _ -> pure(42),
@@ -314,7 +314,7 @@ def with_process_nonzero_exit_case() -> Prog[IOError, Bool]:
       "false",
       [],
       StdioConfig(Pipe, Pipe, Pipe),
-      duration_from_nanos(1000000),
+      nanos_to_Duration(1000000),
       err -> err,
       both_errors,
       _ -> pure(42),
@@ -328,7 +328,7 @@ def with_process_use_failure_case() -> Prog[IOError, Bool]:
       "python3",
       sleep_args,
       StdioConfig(Pipe, Pipe, Pipe),
-      duration_from_nanos(0),
+      nanos_to_Duration(0),
       _ -> InvalidArgument("helper-owned error"),
       both_errors,
       _ -> raise_error(InvalidArgument("use-failed")),
@@ -342,7 +342,7 @@ def with_process_already_exited_case() -> Prog[IOError, Bool]:
       "true",
       [],
       StdioConfig(Pipe, Pipe, Pipe),
-      duration_from_nanos(0),
+      nanos_to_Duration(0),
       err -> err,
       both_errors,
       SpawnResult(proc, ...) -> (
@@ -359,7 +359,7 @@ def with_process_kill_escalation_case() -> Prog[IOError, Bool]:
       "python3",
       sleep_args,
       StdioConfig(Pipe, Pipe, Pipe),
-      duration_from_nanos(0),
+      nanos_to_Duration(0),
       err -> err,
       both_errors,
       SpawnResult(proc, ...) -> (
@@ -379,7 +379,7 @@ def with_process_returned_handle_close_case() -> Prog[IOError, Bool]:
       "true",
       [],
       StdioConfig(Pipe, Pipe, Pipe),
-      duration_from_nanos(1000000),
+      nanos_to_Duration(1000000),
       err -> err,
       both_errors,
       SpawnResult(_, stdin_h, stdout_h, stderr_h) -> (
@@ -400,7 +400,7 @@ def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
       "true",
       [],
       StdioConfig(UseHandle(handle), Pipe, Pipe),
-      duration_from_nanos(1000000),
+      nanos_to_Duration(1000000),
       err -> err,
       both_errors,
       _ -> pure(31),
@@ -441,7 +441,7 @@ def buffered_cleanup_case(fail_use: Bool) -> Prog[IOError, Bool]:
     saved <- new_var(None).await()
     ok <- recover(with_command(
       Command("python3", ["-c", script], InheritCwd, InheritEnv),
-      StdioConfig(Pipe, Pipe, Pipe), duration_from_nanos(-1),
+      StdioConfig(Pipe, Pipe, Pipe), nanos_to_Duration(-1),
       scope_failure,
       Both,
       spawned -> (match spawned:
@@ -464,7 +464,7 @@ def buffered_cleanup_case(fail_use: Bool) -> Prog[IOError, Bool]:
               case None: pure(False)
           )
         case _: pure(False)
-      ).map_err(Use)
+      ).map_error(Use)
     ), err -> pure(match err:
       # A failed callback keeps its error first, and the cleanup failure
       # is not dropped.

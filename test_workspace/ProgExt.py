@@ -22,7 +22,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Optional, Tuple, Union
+from typing import Optional
 
 def pure(a): return (0, a)
 def raise_error(e): return (1, e)
@@ -325,8 +325,8 @@ def _popcount_int64(value: int) -> int:
         count += 1
     return count
 
-min_i64 = _box_int64(_INT64_MIN)
-max_i64 = _box_int64(_INT64_MAX)
+min_value_Int64 = _box_int64(_INT64_MIN)
+max_value_Int64 = _box_int64(_INT64_MAX)
 
 def _bytes_view_slice(value: _BosatsuBytes):
     start = value.offset
@@ -799,37 +799,37 @@ def eval_loop(loop):
         stack = (_EVAL_STACK_LAST, next_eval[2])
         run_eval = True
 
-# Bosatsu/IO/Bytes externals
+# Bosatsu/Bytes externals
 empty_Bytes = _BosatsuBytes(b"", 0, 0)
 
-def from_List_Int(ints):
+def int_List_to_Bytes(ints):
     values = _bosatsu_list_to_pylist(ints)
     data = bytes((_normalize_byte_int(v) for v in values))
     if len(data) == 0:
         return empty_Bytes
     return _BosatsuBytes(data, 0, len(data))
 
-def from_Array_Int(ints):
+def int_Array_to_Bytes(ints):
     values = _array_to_pylist(ints)
     data = bytes((_normalize_byte_int(v) for v in values))
     if len(data) == 0:
         return empty_Bytes
     return _BosatsuBytes(data, 0, len(data))
 
-def to_List_Int(bytes_value):
+def bytes_to_Int_List(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
     return py_to_bosatsu_list(list(_bytes_view_slice(b)))
 
-def to_Array_Int(bytes_value):
+def bytes_to_Int_Array(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
     view = _bytes_view_slice(b)
     return (tuple(view), 0, len(view))
 
-def hex_String(value: _BosatsuBytes):
+def bytes_to_hex_String(value: _BosatsuBytes):
     return memoryview(value.data)[value.offset:value.offset + value.length].hex()
 
 def cmp_Bytes(left: _BosatsuBytes, right: _BosatsuBytes):
@@ -841,7 +841,7 @@ def cmp_Bytes(left: _BosatsuBytes, right: _BosatsuBytes):
         return 2
     return 1
 
-def size_Bytes(bytes_value):
+def length_Bytes(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
@@ -854,7 +854,7 @@ def get_map_Bytes(bytes_value, idx, default, fn):
     i = int(idx)
     if 0 <= i < b.length:
         return fn(int(b.data[b.offset + i]))
-    return default(())
+    return default(idx)
 
 def get_or_Bytes(bytes_value, idx, default):
     b = _as_bosatsu_bytes(bytes_value)
@@ -863,7 +863,7 @@ def get_or_Bytes(bytes_value, idx, default):
     i = int(idx)
     if 0 <= i < b.length:
         return int(b.data[b.offset + i])
-    return default(())
+    return default(idx)
 
 def foldl_Bytes(bytes_value, init, fn):
     b = _as_bosatsu_bytes(bytes_value)
@@ -939,7 +939,7 @@ def ends_with_Bytes(bytes_value, suffix_value):
     s_end = s.offset + s.length
     return b.data[start:end] == s.data[s_start:s_end]
 
-def find_Bytes(bytes_value, needle_value, start):
+def index_of_Bytes(bytes_value, needle_value, start):
     b = _as_bosatsu_bytes(bytes_value)
     n = _as_bosatsu_bytes(needle_value)
     if b is None or n is None:
@@ -952,23 +952,21 @@ def find_Bytes(bytes_value, needle_value, start):
         start_i = b.length
 
     if n.length == 0:
-        return int(start_i)
+        return _some(start_i)
 
     haystack_start = b.offset + start_i
     haystack_end = b.offset + b.length
     needle_bytes = n.data[n.offset:n.offset + n.length]
     found = b.data.find(needle_bytes, haystack_start, haystack_end)
-    if found < 0:
-        return -1
-    return int(found - b.offset)
+    return _none if found < 0 else _some(found - b.offset)
 
-def utf8_bytes_from_String(str_value):
+def string_to_utf8_Bytes(str_value):
     data = str_value.encode("utf-8")
     if len(data) == 0:
         return empty_Bytes
     return _BosatsuBytes(data, 0, len(data))
 
-def utf8_bytes_to_String(bytes_value):
+def utf8_Bytes_to_String(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError("invalid Bytes value")
@@ -1868,9 +1866,6 @@ def spawn_prepared(prepared, stdio):
         return _spawn(program, args, stdio, cwd, env)
     return effect(fn)
 
-def spawn_process(cmd, args, stdio):
-    return effect(lambda: _spawn(cmd, args, stdio, None, None))
-
 def _spawn(cmd, args, stdio, cwd, env):
     if not isinstance(stdio, tuple) or len(stdio) < 3:
         return raise_error(_invalid_argument("invalid StdioConfig value"))
@@ -2297,124 +2292,6 @@ def print_errln(s):
       return _pure_unit
     except OSError as exc:
       return raise_error(_ioerror_from_errno(exc.errno, "writing to stderr"))
-
-  return effect(fn)
-
-def _read_utf8_chunk(requested: int) -> Tuple[bool, Union[str, tuple]]:
-    """
-    Read from standard input (or another binary stream) and return the shortest
-    valid UTF-8 string whose byte length is:
-
-      - >= 1 (n=0 behaves like n=1)
-      - <= requested + 4
-
-    Behavior:
-    - Tries to read up to `requested` bytes first.
-    - If decoding fails because we cut a code point at the end, we read up to
-      4 more bytes *one at a time* to complete the last character.
-    - We never drop bytes once read; if we return a string, it encodes back to
-      exactly the bytes we consumed from the stream.
-    - Any error (I/O error, still invalid UTF-8 after up to 4 extra bytes)
-      returns (False, IOError).
-    - If EOF is reached before `requested` bytes but the bytes we did get form
-      valid UTF-8, we return that string.
-    - If we immediately see EOF, we return "" (the only way to get empty string).
-    """
-
-    if requested < 0:
-        return (False, _ioerr(
-            _IOERR_INVALID_ARGUMENT,
-            f"read_stdin_utf8_bytes negative argument: {requested}"
-        ))
-    if requested == 0:
-        # n=0 behaves like n=1 (there is no empty read command)
-        requested = 1
-
-    # Use the raw bytes interface to stdin
-    stream = getattr(sys.stdin, "buffer", sys.stdin)
-
-    buf = bytearray()
-
-    # Helper: try to decode the current buffer as UTF-8
-    def decode_buf() -> Optional[str]:
-        try:
-            return bytes(buf).decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-
-    # 1. Try to read up to `requested` bytes
-    while len(buf) < requested:
-        to_read = requested - len(buf)
-        try:
-            chunk = stream.read(to_read)
-        except OSError as exc:
-            return (False, _ioerror_from_errno(exc.errno, "reading from stdin"))
-
-        if chunk is None:
-            return (False, _ioerror_other("reading from stdin", 0, "unexpected None from read"))
-
-        if not chunk:  # EOF
-            break
-
-        if not isinstance(chunk, (bytes, bytearray)):
-            # Stream wasn't binary; this is a misuse, treat as error
-            return (False, _ioerror_other("reading from stdin", 0, "stdin is not a binary stream"))
-
-        buf.extend(chunk)
-
-    # 2. First attempt to decode whatever we have
-    s = decode_buf()
-    if s is not None:
-        # Covers:
-        #   - Got exactly `requested` bytes and they're valid
-        #   - Got fewer than `requested` bytes due to EOF but still valid
-        #   - requested == 0 -> empty buffer -> ""
-        return (True, s)
-
-    # 3. Decode failed.
-    # If we didn't even reach `requested`, we hit EOF with invalid/truncated
-    # UTF-8; nothing more to read, so treat as error.
-    if len(buf) < requested:
-        return (False, _ioerr(_IOERR_INVALID_UTF8, "decoding bytes from stdin"))
-
-    # 4. We have at least `requested` bytes, but they don't decode yet.
-    #    Assume we may have cut the last code point. Read up to 4 more bytes,
-    #    *one at a time*, retrying decode each time. This guarantees:
-    #      - We never exceed requested + 4 bytes.
-    #      - We stop as soon as we have the shortest valid UTF-8 prefix.
-    extra = 0
-    while extra < 4:
-        try:
-            chunk = stream.read(1)
-        except OSError as exc:
-            return (False, _ioerror_from_errno(exc.errno, "reading from stdin"))
-
-        if chunk is None:
-            return (False, _ioerror_other("reading from stdin", 0, "unexpected None from read"))
-
-        if not chunk:  # EOF
-            break
-
-        if not isinstance(chunk, (bytes, bytearray)):
-            return (False, _ioerror_other("reading from stdin", 0, "stdin is not a binary stream"))
-
-        buf.extend(chunk)
-        extra += 1
-
-        s = decode_buf()
-        if s is not None:
-            return (True, s)
-
-    # Still invalid after up to 4 extra bytes -> true UTF-8 error
-    return (False, _ioerr(_IOERR_INVALID_UTF8, "decoding bytes from stdin"))
-
-def read_stdin_utf8_bytes(cnt):
-  def fn():
-    ok, value = _read_utf8_chunk(cnt)
-    if ok:
-      return pure(value)
-    else:
-      return raise_error(value)
 
   return effect(fn)
 

@@ -1,7 +1,7 @@
 package Bosatsu/Prog/ConcurrentTest
 
 from Bosatsu/Prog import (
-  Prog, ProgTest, Var, pure, raise_error, recover, await, map, map_err,
+  Prog, ProgTest, Var, pure, raise_error, recover, await, map, map_error,
   recursive, new_var, get, set, modify,
 )
 from Bosatsu/Prog/Concurrent import (
@@ -9,7 +9,7 @@ from Bosatsu/Prog/Concurrent import (
   race, cancel_when, Fiber, join, cancel, with_fiber, bracket, uncancelable,
 )
 from Bosatsu/IO/Time import (
-  sleep, duration_from_nanos, duration_from_millis, duration_from_seconds,
+  sleep, nanos_to_Duration, millis_to_Duration, seconds_to_Duration,
   duration_to_nanos, now_mono, timeout, timeout_or,
 )
 
@@ -90,7 +90,7 @@ def held[a](
     combine)
 
 def observe_fiber[a](waited: Prog[a, Outcome[Int, String]]) -> Prog[Int, String]:
-  waited.map(show).map_err(_ -> 99)
+  waited.map(show).map_error(_ -> 99)
 
 def run_case(
   name: String,
@@ -404,8 +404,8 @@ fiber_two_joiners = run_case("simultaneous joins see the same outcome",
 fiber_joiners_wake_in_order = run_case("joiners of one fiber resume in the order they parked",
   log -> with_fiber(cedes(2).map(_ -> "t"), target ->
     race(
-      join(target).map_err(_ -> 9).await(_ -> note(log, "first")).map(_ -> "l"),
-      join(target).map_err(_ -> 9).await(_ -> note(log, "second")).map(_ -> "r"),
+      join(target).map_error(_ -> 9).await(_ -> note(log, "first")).map(_ -> "l"),
+      join(target).map_error(_ -> 9).await(_ -> note(log, "second")).map(_ -> "r"),
       combine),
     combine),
   "ok:l", "first,second")
@@ -618,9 +618,9 @@ recover_while_canceling = run_case("a handler reached while canceling runs maske
   ),
   "ok:canceled", "c+,c-,handler 3,handler done")
 
-# A close failure keeps its type: it passes through map_err while the
+# A close failure keeps its type: it passes through map_error while the
 # fiber is being canceled.
-map_err_while_canceling = run_case("a release failure passes through map_err during cancellation",
+map_err_while_canceling = run_case("a release failure passes through map_error during cancellation",
   log -> (
     started <- new_var(False).await()
     inner: Prog[String, String] = bracket(
@@ -628,7 +628,7 @@ map_err_while_canceling = run_case("a release failure passes through map_err dur
       _ -> forever(()),
       _ -> raise_error("close"),
       (first, second) -> "${first}+${second}")
-    child = inner.map_err(text -> (
+    child = inner.map_error(text -> (
       if text matches "close": 42
       else: 0
     ))
@@ -889,13 +889,13 @@ many_scopes = run_case("many sequential scopes leave nothing behind",
 sleep_loses = run_case("race cancels a sleeping loser",
   log -> (
     slow = (
-      _ <- sleep(duration_from_seconds(20)).await()
+      _ <- sleep(seconds_to_Duration(20)).await()
       _ <- note(log, "woke").await()
       pure("slow")
     )
-    before <- now_mono.map_err(_ -> 8).await()
+    before <- now_mono.map_error(_ -> 8).await()
     out <- race(slow, cedes(2).map(_ -> "fast"), combine).await()
-    after <- now_mono.map_err(_ -> 8).await()
+    after <- now_mono.map_error(_ -> 8).await()
     waited = duration_to_nanos(after).sub(duration_to_nanos(before))
     match cmp_Int(waited, 10000000000):
       case LT: pure(out)
@@ -907,7 +907,7 @@ sleep_wins = run_case("a short sleep completes while another fiber runs",
   log -> (
     done <- new_var(False).await()
     napper = (
-      _ <- sleep(duration_from_millis(1)).await()
+      _ <- sleep(millis_to_Duration(1)).await()
       _ <- note(log, "woke").await()
       _ <- open(done).await()
       pure("nap")
@@ -919,7 +919,7 @@ sleep_wins = run_case("a short sleep completes while another fiber runs",
 # With nothing else to run, the scheduler itself waits for the timer.
 sleep_alone = run_case("a lone sleep completes",
   log -> (
-    _ <- sleep(duration_from_millis(1)).await()
+    _ <- sleep(millis_to_Duration(1)).await()
     note(log, "woke").map(_ -> "nap")
   ),
   "ok:nap", "woke")
@@ -928,8 +928,8 @@ sleep_alone = run_case("a lone sleep completes",
 sleep_immediate = run_case("nonpositive sleeps do not park",
   log -> (
     left = (
-      _ <- sleep(duration_from_millis(-1)).await()
-      _ <- sleep(duration_from_seconds(0)).await()
+      _ <- sleep(millis_to_Duration(-1)).await()
+      _ <- sleep(seconds_to_Duration(0)).await()
       note(log, "left")
     )
     both(left, note(log, "right"), combine).map(_ -> "done")
@@ -938,8 +938,8 @@ sleep_immediate = run_case("nonpositive sleeps do not park",
 
 duration_units = run_case("duration constructors preserve units and sign",
   _ -> (
-    ms = duration_to_nanos(duration_from_millis(-3))
-    s = duration_to_nanos(duration_from_seconds(7))
+    ms = duration_to_nanos(millis_to_Duration(-3))
+    s = duration_to_nanos(seconds_to_Duration(7))
     pure("${int_to_String(ms)}|${int_to_String(s)}")
   ),
   "ok:-3000000|7000000000", "")
@@ -950,10 +950,10 @@ def timed(result: Option[String]) -> String:
     case Some(value): value
 
 # Exceeds both a host timer's range and the largest finite float.
-huge = duration_from_nanos(shift_left_Int(1, 4096))
+huge = nanos_to_Duration(shift_left_Int(1, 4096))
 
 timeout_wins = run_case("a short timer cancels a parked sleep of arbitrary length",
-  _ -> timeout(sleep(huge).map(_ -> "early"), duration_from_millis(1)).map(timed),
+  _ -> timeout(sleep(huge).map(_ -> "early"), millis_to_Duration(1)).map(timed),
   "ok:expired", "")
 
 timeout_value = run_case("a finished program keeps its result and stops the timer",
@@ -962,11 +962,11 @@ timeout_value = run_case("a finished program keeps its result and stops the time
 
 # FIFO: even with an immediate timer, the program gets the first turn.
 timeout_zero_value = run_case("a zero limit preserves an immediate value",
-  _ -> timeout(pure("value"), duration_from_nanos(0)).map(timed),
+  _ -> timeout(pure("value"), nanos_to_Duration(0)).map(timed),
   "ok:value", "")
 
 timeout_negative_error = run_case("a negative limit preserves an immediate failure",
-  _ -> timeout(fails(4), duration_from_millis(-1)).map(timed),
+  _ -> timeout(fails(4), millis_to_Duration(-1)).map(timed),
   "err:4", "")
 
 timeout_error = run_case("a program failure is raised without running the fallback",
@@ -976,7 +976,7 @@ timeout_error = run_case("a program failure is raised without running the fallba
 timeout_release_error = run_case("a failed release takes precedence over the timer",
   log -> (
     started <- new_var(False).await()
-    timeout_or(held(log, "p", started, raise_error(7)), duration_from_seconds(0),
+    timeout_or(held(log, "p", started, raise_error(7)), seconds_to_Duration(0),
       note(log, "fallback").map(_ -> "default"))
   ),
   "err:7", "p+,p-")
@@ -1010,10 +1010,10 @@ timeout_or_fallback = run_case("the fallback runs once after release and has no 
     started <- new_var(False).await()
     fallback = (
       _ <- note(log, "fallback").await()
-      sleep(duration_from_millis(1)).map(_ -> "default")
+      sleep(millis_to_Duration(1)).map(_ -> "default")
     )
     release = cede.await(_ -> note(log, "released"))
-    timeout_or(held(log, "p", started, release), duration_from_millis(-1), fallback)
+    timeout_or(held(log, "p", started, release), millis_to_Duration(-1), fallback)
   ),
   "ok:default", "p+,p-,released,fallback")
 
@@ -1040,7 +1040,7 @@ timeout_canceled_error = run_case("a release failure survives cancellation of th
 timeout_or_canceled = run_case("canceling the caller also cancels a running fallback",
   log -> (
     started <- new_var(False).await()
-    child = timeout_or(sleep(huge).map(_ -> "early"), duration_from_nanos(0),
+    child = timeout_or(sleep(huge).map(_ -> "early"), nanos_to_Duration(0),
       held(log, "fallback", started, pure(())))
     with_fiber(child, fiber -> (
       _ <- pass(started).await()

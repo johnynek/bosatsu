@@ -3,8 +3,7 @@ package Bosatsu/Eval
 from Bosatsu/Lazy import Lazy, lazy, get_Lazy
 
 export (
-  Eval, done, from_Lazy, lazy_Eval, always, map, flat_map, eval, unit_Eval,
-  defer, true_Eval, false_Eval, zero_Eval, one_Eval
+  Eval, done, lazy_to_Eval, lazy_Eval, always, map, flat_map, eval, defer
 )
 exposes Bosatsu/Lazy
 # port of cats.Eval to bosatsu
@@ -24,9 +23,9 @@ enum Eval[a: +*]:
 
 def done(a: a) -> Eval[a]: Pure(Done(a))
 # this lifts a Lazy into an Eval
-def from_Lazy(lzy: Lazy[a]) -> Eval[a]: Pure(LazyLeaf(lzy))
+def lazy_to_Eval(lzy: Lazy[a]) -> Eval[a]: Pure(LazyLeaf(lzy))
 # this makes an Eval that evaluates the thunk one time
-def lazy_Eval(fn: () -> a) -> Eval[a]: from_Lazy(lazy(fn))
+def lazy_Eval(fn: () -> a) -> Eval[a]: lazy_to_Eval(lazy(fn))
 # this calls the thunk every time it is needed
 def always(fn: () -> a) -> Eval[a]: Pure(Always(fn))
 
@@ -38,10 +37,7 @@ def map[a, b](e: Eval[a], fn: a -> b) -> Eval[b]:
     done(fn(x))
 
 unit_Eval: Eval[Unit] = done(())
-true_Eval: Eval[Bool] = done(True)
-false_Eval: Eval[Bool] = done(False)
 zero_Eval: Eval[Int] = done(0)
-one_Eval: Eval[Int] = done(1)
 
 def defer(fn: () -> Eval[a]) -> Eval[a]:
     unit_Eval.flat_map(fn)   

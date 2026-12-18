@@ -1,6 +1,8 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import dev.bosatsu.IorMethods.IorExtension
+import dev.bosatsu.library.LibraryEvaluation
 import Value._
 
 import scala.concurrent.duration.DurationInt
@@ -669,8 +671,8 @@ from Bosatsu/Num/Int64 import (
   int64_to_Int,
   int_low_bits_to_Int64,
   int_to_Int64,
-  max_i64,
-  min_i64,
+  max_value_Int64,
+  min_value_Int64,
   shift_right_Int64,
 )
 from Bosatsu/Rand import (
@@ -700,12 +702,12 @@ test = TestSuite("int64-eval", [
   Assertion(float64_to_Int64(9223372036854775808.0) matches None, "float conversion rejects 2^63"),
   Assertion(eq_i64_opt(float64_to_Int64(-9223372036854775808.0), -9223372036854775808),
     "float conversion accepts -2^63"),
-  Assertion(int64_to_Int(div_Int64(min_i64, int_low_bits_to_Int64(-1))) matches -9223372036854775808,
-    "division overflow wraps to min_i64"),
+  Assertion(int64_to_Int(div_Int64(min_value_Int64, int_low_bits_to_Int64(-1))) matches -9223372036854775808,
+    "division overflow wraps to min_value_Int64"),
   Assertion(int64_to_Int(shift_right_Int64(int_low_bits_to_Int64(1), -63)) matches -9223372036854775808,
     "negative right shift becomes wrapped left shift"),
   Assertion(eq_i64_opt(float64_to_Int64(2.5), 2), "float conversion uses ties-to-even"),
-  Assertion(cmp_Int64(min_i64, max_i64) matches LT, "signed comparison"),
+  Assertion(cmp_Int64(min_value_Int64, max_value_Int64) matches LT, "signed comparison"),
   Assertion(bools_42 matches [False, False, True, True, False, False, False, True, True, True],
     "bool_Rand deterministic sequence after popcount parity change"),
   Assertion(range_42 matches [891, 934, 750, 416, 109],
@@ -3807,6 +3809,57 @@ test = TestSuite("recursive bool guards", [
     )
   }
 
+  test("List and Option skip callbacks with and without optimization") {
+    val client = """package ShortCircuit
+      |from Bosatsu/List import exists_List, for_all_List, find_List, sort_List, split_at_List
+      |from Bosatsu/Option import get_or_Option, or_else_Option, if_Some, map_Option
+      |
+      |external def unexpected(n: Int) -> Int
+      |
+      |def pred(n: Int) -> Bool:
+      |  if eq_Int(n, 0): True
+      |  else: eq_Int(unexpected(n), 0)
+      |
+      |main = (
+      |  exists_List([0, 1], pred),
+      |  for_all_List([0, 2], n -> not(pred(n))),
+      |  find_List([0, 3], pred),
+      |  get_or_Option(Some(1), () -> unexpected(4)),
+      |  or_else_Option(Some(2), () -> Some(unexpected(5))),
+      |  if_Some(None, n -> Some(unexpected(n))),
+      |  map_Option(None, unexpected),
+      |  sort_List([(1, 0), (0, 1), (1, 2)], ((x, _), (y, _)) -> cmp_Int(x, y)) matches [(0, 1), (1, 0), (1, 2)],
+      |  split_at_List([1, 2, 3], 1) matches ([1], [2, 3]),
+      |  split_at_List([], 0) matches ([], []),
+      |)
+      |""".stripMargin
+    val inputs = NonEmptyList.of(
+      Predef.loadFileInCompile("test_workspace/List.bosatsu"),
+      Predef.loadFileInCompile("test_workspace/Option.bosatsu"),
+      client
+    ).map { source =>
+      val pack = Parser.unsafeParse(Package.parser, source)
+      ((pack.name.asString, LocationMap(source)), pack)
+    }
+    val name = PackageName.parts("ShortCircuit")
+    val externals = Predef.jvmExternals.add(
+      name,
+      Identifier.Name("unexpected"),
+      FfiCall.Fn1(n => fail(s"evaluated skipped callback with $n"))
+    )
+    val expected = Tuple(
+      True, False, VOption.some(VInt(0)), VInt(1), VOption.some(VInt(2)),
+      VOption.none, VOption.none, True, True, True
+    )
+    List(CompileOptions.NoOptimize, CompileOptions.Default).foreach { options =>
+      val pm = PackageMap.typeCheckParsed(inputs, Nil, "<predef>", options)
+        .strictToValidated.fold(errs => fail(errs.toList.mkString("\n")), identity)
+      val (result, _) = LibraryEvaluation.fromPackageMap(pm, externals)
+        .evaluateMainValue(name).fold(err => fail(err.toString), identity)
+      assertEquals(result.value, expected: Value)
+    }
+  }
+
   test("array externals evaluate") {
     runBosatsuTest(
       List(
@@ -3834,7 +3887,7 @@ external def is_nan(x: Float64) -> Bool
 def eq_Float64(a, b): eq_Float64_predef(a, b)
 """,
         """
-package Bosatsu/Collection/Array
+package Bosatsu/Array
 
 from Bosatsu/Num/Float64 import (
   eq_Float64,
@@ -3853,13 +3906,13 @@ external type Array[a: +*]
 
 external empty_Array: forall a. Array[a]
 external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
-external def from_List_Array[a](xs: List[a]) -> Array[a]
-external def to_List_Array[a](ary: Array[a]) -> List[a]
-external def size_Array[a](ary: Array[a]) -> Int64
+external def list_to_Array[a](xs: List[a]) -> Array[a]
+external def array_to_List[a](ary: Array[a]) -> List[a]
+external def length_Array[a](ary: Array[a]) -> Int64
 external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
 external def foldl_Array[a, b](ary: Array[a], init: b, fn: (b, a) -> b) -> b
 external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
-external def foldr_Array[a, b](ary: Array[a], init: b, fn: (a, b) -> b) -> b
+external def foldr_Array[a, b](ary: Array[a], fn: (a, b) -> b, init: b) -> b
 external def map_Array[a, b](ary: Array[a], fn: a -> b) -> Array[b]
 external def map_with_index_Array[a, b](ary: Array[a], fn: (a, Int64) -> b) -> Array[b]
 external def filter_Array[a](ary: Array[a], fn: a -> Bool) -> Array[a]
@@ -3892,11 +3945,11 @@ f5 = map_Array(a5, int_to_Float64)
 f3 = map_Array(range_from_Array(10, 3), int_to_Float64)
 
 tests = TestSuite("array eval", [
-  Assertion(to_List_Array(a5) matches [0, 1, 2, 3, 4], "tabulate"),
-  Assertion(eq_Int64(size_Array(a5), i64(5)), "size"),
-  Assertion(to_List_Array(tabulate_Array(i64(-3), int64_to_Int)) matches [], "tabulate negative"),
+  Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "tabulate"),
+  Assertion(eq_Int64(length_Array(a5), i64(5)), "size"),
+  Assertion(array_to_List(tabulate_Array(i64(-3), int64_to_Int)) matches [], "tabulate negative"),
   Assertion(
-    to_List_Array(tabulate_Array(i64(2147483648), int64_to_Int)) matches [],
+    array_to_List(tabulate_Array(i64(2147483648), int64_to_Int)) matches [],
     "tabulate oversized"
   ),
   Assertion(get_or_Array(a5, i64(20), int64_to_Int) matches 20, "get_or forwards miss idx"),
@@ -3910,18 +3963,18 @@ tests = TestSuite("array eval", [
     ) matches 12,
     "foldl_with_index"
   ),
-  Assertion(foldr_Array(a5, 0, (x, acc) -> sub(x, acc)) matches 2, "foldr"),
+  Assertion(foldr_Array(a5, (x, acc) -> sub(x, acc), 0) matches 2, "foldr"),
   Assertion(
-    to_List_Array(map_with_index_Array(a5_tail, (x, idx) -> sub(x, int64_to_Int(idx)))) matches [2, 2, 2],
+    array_to_List(map_with_index_Array(a5_tail, (x, idx) -> sub(x, int64_to_Int(idx)))) matches [2, 2, 2],
     "map_with_index"
   ),
-  Assertion(to_List_Array(filter_Array(a5, x -> x.mod_Int(2) matches 0)) matches [0, 2, 4], "filter"),
+  Assertion(array_to_List(filter_Array(a5, x -> x.mod_Int(2) matches 0)) matches [0, 2, 4], "filter"),
   Assertion(
-    to_List_Array(flat_map_Array(a5_tail, x -> from_List_Array([x, x.add(20)]))) matches [2, 22, 3, 23, 4, 24],
+    array_to_List(flat_map_Array(a5_tail, x -> list_to_Array([x, x.add(20)]))) matches [2, 22, 3, 23, 4, 24],
     "flat_map slice"
   ),
   Assertion(
-    to_List_Array(zip_map_Array(a5, range_from_Array(10, 3), (x, y) -> add(x, y))) matches [10, 12, 14],
+    array_to_List(zip_map_Array(a5, range_from_Array(10, 3), (x, y) -> add(x, y))) matches [10, 12, 14],
     "zip_map"
   ),
   Assertion(
@@ -3942,16 +3995,16 @@ tests = TestSuite("array eval", [
   Assertion(eq_Float64(sumf_Array(f5), 10.0), "sumf"),
   Assertion(eq_Float64(sumsqf_Array(f5), 30.0), "sumsqf"),
   Assertion(eq_Float64(dotf_Array(f5, f3), 35.0), "dotf"),
-  Assertion(eq_Float64(dotf_Array(from_List_Array([∞]), from_List_Array([1.0, .NaN])), ∞), "dotf truncates"),
-  Assertion(float64_bits_to_Int(sumf_Array(from_List_Array([-0.0]))) matches 0x8000_0000_0000_0000, "negative zero"),
-  Assertion(is_nan(sumf_Array(from_List_Array([.NaN, 1.0]))), "nan propagates"),
-  Assertion(to_List_Array(set_or_self_Array(a5, i64(1), 9)) matches [0, 9, 2, 3, 4], "set in range"),
-  Assertion(to_List_Array(slice_Array(a5, i64(1), i64(4))) matches [1, 2, 3], "slice"),
-  Assertion(to_List_Array(concat_all_Array([a5, tabulate_Array(i64(2), int64_to_Int)])) matches [0, 1, 2, 3, 4, 0, 1], "concat"),
+  Assertion(eq_Float64(dotf_Array(list_to_Array([∞]), list_to_Array([1.0, .NaN])), ∞), "dotf truncates"),
+  Assertion(float64_bits_to_Int(sumf_Array(list_to_Array([-0.0]))) matches 0x8000_0000_0000_0000, "negative zero"),
+  Assertion(is_nan(sumf_Array(list_to_Array([.NaN, 1.0]))), "nan propagates"),
+  Assertion(array_to_List(set_or_self_Array(a5, i64(1), 9)) matches [0, 9, 2, 3, 4], "set in range"),
+  Assertion(array_to_List(slice_Array(a5, i64(1), i64(4))) matches [1, 2, 3], "slice"),
+  Assertion(array_to_List(concat_all_Array([a5, tabulate_Array(i64(2), int64_to_Int)])) matches [0, 1, 2, 3, 4, 0, 1], "concat"),
   Assertion(
-    to_List_Array(
+    array_to_List(
       sort_Array(
-        from_List_Array([(1, "a"), (0, "z"), (1, "b"), (1, "c")]),
+        list_to_Array([(1, "a"), (0, "z"), (1, "b"), (1, "c")]),
         cmp_pair
       )
     ) matches [(0, "z"), (1, "a"), (1, "b"), (1, "c")],
@@ -3960,7 +4013,7 @@ tests = TestSuite("array eval", [
 ])
 """
       ),
-      "Bosatsu/Collection/Array",
+      "Bosatsu/Array",
       29
     )
   }
@@ -3969,71 +4022,71 @@ tests = TestSuite("array eval", [
     runBosatsuTest(
       List(
         """
-package Bosatsu/Collection/Array
+package Bosatsu/Array
 
 export (
   Array,
-  from_List_Array,
-  to_List_Array,
+  list_to_Array,
+  array_to_List,
 )
 
 external type Array[a: +*]
 
-external def from_List_Array[a](xs: List[a]) -> Array[a]
-external def to_List_Array[a](ary: Array[a]) -> List[a]
+external def list_to_Array[a](xs: List[a]) -> Array[a]
+external def array_to_List[a](ary: Array[a]) -> List[a]
 """,
         """
-package Bosatsu/IO/Bytes
+package Bosatsu/Bytes
 
-from Bosatsu/Collection/Array import Array, from_List_Array, to_List_Array
+from Bosatsu/Array import Array, list_to_Array, array_to_List
 
 external type Bytes
 
 external empty_Bytes: Bytes
-external def from_List_Int(ints: List[Int]) -> Bytes
-external def from_Array_Int(ints: Array[Int]) -> Bytes
-external def to_List_Int(bytes: Bytes) -> List[Int]
-external def to_Array_Int(bytes: Bytes) -> Array[Int]
-external def size_Bytes(bytes: Bytes) -> Int
-external def get_map_Bytes[a](bytes: Bytes, idx: Int, default: Unit -> a, fn: Int -> a) -> a
-external def get_or_Bytes(bytes: Bytes, idx: Int, default: Unit -> Int) -> Int
+external def int_List_to_Bytes(ints: List[Int]) -> Bytes
+external def int_Array_to_Bytes(ints: Array[Int]) -> Bytes
+external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
+external def bytes_to_Int_Array(bytes: Bytes) -> Array[Int]
+external def length_Bytes(bytes: Bytes) -> Int
+external def get_map_Bytes[a](bytes: Bytes, idx: Int, default: Int -> a, fn: Int -> a) -> a
+external def get_or_Bytes(bytes: Bytes, idx: Int, default: Int -> Int) -> Int
 external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int) -> a) -> a
 external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
 external def slice_Bytes(bytes: Bytes, start: Int, end: Int) -> Bytes
 external def starts_with_Bytes(bytes: Bytes, prefix: Bytes) -> Bool
 external def ends_with_Bytes(bytes: Bytes, suffix: Bytes) -> Bool
-external def find_Bytes(bytes: Bytes, needle: Bytes, start: Int) -> Int
+external def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int) -> Option[Int]
 
 def get_Bytes(bytes: Bytes, idx: Int) -> Option[Int]:
   get_map_Bytes(bytes, idx, _ -> None, x -> Some(x))
 
-b = from_List_Int([-1, 0, 1, 255, 256, 257])
+b = int_List_to_Bytes([-1, 0, 1, 255, 256, 257])
 
 tests = TestSuite("bytes eval", [
-  Assertion(to_List_Int(b) matches [255, 0, 1, 255, 0, 1], "normalize"),
-  Assertion(to_List_Array(to_Array_Int(b)) matches [255, 0, 1, 255, 0, 1], "to array"),
-  Assertion(size_Bytes(b) matches 6, "size"),
+  Assertion(bytes_to_Int_List(b) matches [255, 0, 1, 255, 0, 1], "normalize"),
+  Assertion(array_to_List(bytes_to_Int_Array(b)) matches [255, 0, 1, 255, 0, 1], "to array"),
+  Assertion(length_Bytes(b) matches 6, "size"),
   Assertion(get_Bytes(b, 1) matches Some(0), "get some"),
   Assertion(get_Bytes(b, 6) matches None, "get none"),
   Assertion(get_or_Bytes(b, 100, _ -> 7) matches 7, "get_or"),
   Assertion(foldl_Bytes(b, 0, add) matches 512, "foldl"),
-  Assertion(to_List_Int(slice_Bytes(b, 1, 4)) matches [0, 1, 255], "slice"),
-  Assertion(starts_with_Bytes(b, from_List_Int([255, 0])), "starts_with"),
-  Assertion(ends_with_Bytes(b, from_List_Int([0, 1])), "ends_with"),
-  Assertion(find_Bytes(b, from_List_Int([1, 255]), 0) matches 2, "find"),
-  Assertion(find_Bytes(b, from_List_Int([]), -3) matches 0, "find empty"),
+  Assertion(bytes_to_Int_List(slice_Bytes(b, 1, 4)) matches [0, 1, 255], "slice"),
+  Assertion(starts_with_Bytes(b, int_List_to_Bytes([255, 0])), "starts_with"),
+  Assertion(ends_with_Bytes(b, int_List_to_Bytes([0, 1])), "ends_with"),
+  Assertion(index_of_Bytes(b, int_List_to_Bytes([1, 255]), 0) matches Some(2), "find"),
+  Assertion(index_of_Bytes(b, int_List_to_Bytes([]), -3) matches Some(0), "find empty"),
   Assertion(
-    to_List_Int(concat_all_Bytes([from_List_Int([1]), from_List_Int([2, 3]), empty_Bytes])) matches [1, 2, 3],
+    bytes_to_Int_List(concat_all_Bytes([int_List_to_Bytes([1]), int_List_to_Bytes([2, 3]), empty_Bytes])) matches [1, 2, 3],
     "concat"
   ),
   Assertion(
-    to_List_Int(from_Array_Int(from_List_Array([511, -1, 0, 1]))) matches [255, 255, 0, 1],
+    bytes_to_Int_List(int_Array_to_Bytes(list_to_Array([511, -1, 0, 1]))) matches [255, 255, 0, 1],
     "from array"
   ),
 ])
 """
       ),
-      "Bosatsu/IO/Bytes",
+      "Bosatsu/Bytes",
       14
     )
   }
@@ -4254,7 +4307,7 @@ tests = ProgTest(_ -> (
   private lazy val ioPackages = List(
     Predef.loadFileInCompile("test_workspace/Prog.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Char.bosatsu"),
-    Predef.loadFileInCompile("test_workspace/Bosatsu/Collection/Array.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Array.bosatsu"),
     Predef.loadFileInCompile("test_workspace/List.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Option.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Properties.bosatsu"),
@@ -4264,7 +4317,7 @@ tests = ProgTest(_ -> (
     Predef.loadFileInCompile("test_workspace/Nat.bosatsu"),
     Predef.loadFileInCompile("test_workspace/BinNat.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu"),
-    Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Bytes.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Bytes.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu"),
     Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Path.bosatsu"),
@@ -4283,7 +4336,9 @@ tests = ProgTest(_ -> (
 package ProgRun
 
 from Bosatsu/Prog import Prog, Main, pure, recover, await, recursive, observe
-from Bosatsu/IO/Std import println, print, print_err, print_errln, read_stdin_utf8_bytes
+from Bosatsu/IO/Std import println, print, print_err, print_errln
+from Bosatsu/IO/Handle import stdin, read_utf8
+from Bosatsu/Option import get_or_Option
 from Bosatsu/IO/Error import IOError
 
 sum_to = recursive(loop -> (
@@ -4297,10 +4352,12 @@ sum_to = recursive(loop -> (
   ))
 
 main = Main(args -> (
-    bad <- read_stdin_utf8_bytes(-1).recover(_ -> pure("<bad>")).await()
-    stdin <- read_stdin_utf8_bytes(1).await()
+    bad_chunk <- read_utf8(stdin, -1).recover(_ -> pure(Some("<bad>"))).await()
+    chunk <- read_utf8(stdin, 1).await()
+    bad = get_or_Option(bad_chunk, () -> "")
+    text = get_or_Option(chunk, () -> "")
     _ <- print("start|").await()
-    _ <- println("stdin=${stdin}|bad=${bad}").await()
+    _ <- println("stdin=${text}|bad=${bad}").await()
     arg_count = args.foldl_List(0, (n, _) -> add(n, 1))
     _ <- print_err("args=").await()
     _ <- print_errln(int_to_String(arg_count)).await()
@@ -4389,7 +4446,7 @@ from Bosatsu/IO/File import (
   create_dir,
   WithMode,
   remove_dir,
-  posix_mode,
+  int_to_PosixMode,
   posix_mode_to_Int,
 )
 
@@ -4418,7 +4475,7 @@ def mkdir_unsupported(path: Path, mode: PosixMode) -> Prog[IOError, Bool]:
   )
 
 main = Main(_ ->
-  match (string_to_Path("leaf"), posix_mode(488)):
+  match (string_to_Path("leaf"), int_to_PosixMode(488)):
     case (Some(leaf_name), Some(mode)):
       recover(
         (

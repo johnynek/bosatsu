@@ -1,5 +1,6 @@
 package Bosatsu/Json
 
+from Bosatsu/Option import if_Some
 from Bosatsu/Char import (
   char_to_Int,
   from_digit,
@@ -53,13 +54,6 @@ def gte_Int(left: Int, right: Int) -> Bool:
 
 def in_range_Int(item: Int, low: Int, high: Int) -> Bool:
   andb(gte_Int(item, low), lte_Int(item, high))
-
-def if_Some(o: Option[a], fn: a -> Option[b]) -> Option[b]:
-  match o:
-    case Some(a):
-      fn(a)
-    case None:
-      None
 
 def drop_ws(s: String) -> String:
   def trim_chars(chars: List[Char]) -> String:

@@ -3,9 +3,9 @@ package SystemInfoTest
 from Bosatsu/Prog import Prog, ProgTest, pure, await, map, recover, raise_error
 from Bosatsu/IO/Error import IOError, Unsupported, TimedOut, error_to_String
 from Bosatsu/IO/Path import Path, path_sep, string_to_Path, path_join, cmp_Path, path_to_Bytes
-from Bosatsu/IO/Bytes import Bytes, cmp_Bytes, concat_all_Bytes, utf8_bytes_from_String
+from Bosatsu/Bytes import Bytes, cmp_Bytes, concat_all_Bytes, string_to_utf8_Bytes
 from Bosatsu/IO/File import stat, FileStat, Dir
-from Bosatsu/IO/Time import duration_from_nanos
+from Bosatsu/IO/Time import nanos_to_Duration
 from Bosatsu/IO/Process import (
   Command,
   InheritCwd,
@@ -16,9 +16,9 @@ from Bosatsu/IO/Process import (
   RunFailed,
   CommunicationFailed,
   run_capture,
-  get_env,
 )
 from Bosatsu/IO/System import (
+  get_env,
   working_dir,
   absolute_path,
   home_dir,
@@ -67,7 +67,7 @@ def working_dir_test() -> Prog[IOError, Test]:
 # where the backend cannot start a process.
 def inherited_dir() -> Prog[IOError, Option[Bytes]]:
   second = 1000000000
-  limits = CaptureLimits(Some(duration_from_nanos(mul(15, second))), None, duration_from_nanos(second), 65536)
+  limits = CaptureLimits(Some(nanos_to_Duration(mul(15, second))), None, nanos_to_Duration(second), 65536)
   pwd = Command("/bin/sh", ["-c", "pwd -P"], InheritCwd, InheritEnv)
   recover(
     run_capture(pwd, None, limits).map(done -> (
@@ -85,7 +85,7 @@ def inherited_dir_test() -> Prog[IOError, Test]:
   (
     cwd <- working_dir.await()
     printed <- inherited_dir().await()
-    expected = concat_all_Bytes([path_to_Bytes(cwd), utf8_bytes_from_String("\n")])
+    expected = concat_all_Bytes([path_to_Bytes(cwd), string_to_utf8_Bytes("\n")])
     pure(match printed:
       case Some(stdout):
         Assertion(cmp_Bytes(stdout, expected) matches EQ, "a child that inherits the directory reports working_dir")

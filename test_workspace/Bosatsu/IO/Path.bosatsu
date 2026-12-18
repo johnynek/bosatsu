@@ -1,9 +1,9 @@
 package Bosatsu/IO/Path
 
-from Bosatsu/IO/Bytes import (
-  Bytes, from_List_Int, size_Bytes, find_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes, get_Bytes,
+from Bosatsu/Bytes import (
+  Bytes, int_List_to_Bytes, length_Bytes, index_of_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes, get_Bytes,
   starts_with_Bytes, ends_with_Bytes, concat_all_Bytes,
-  utf8_bytes_from_String, utf8_bytes_to_String,
+  string_to_utf8_Bytes, utf8_Bytes_to_String,
 )
 from Bosatsu/Char import (
   string_to_Char_List,
@@ -29,7 +29,7 @@ export (
   path_file_name,
   is_file_name,
 )
-exposes Bosatsu/IO/Bytes
+exposes Bosatsu/Bytes
 
 # The host separator is exactly "\\" on Windows and "/" on POSIX.
 # Stored paths use "/" as their separator on both. On POSIX a backslash
@@ -265,22 +265,22 @@ def string_to_portable_Path(s: String) -> Option[Path]:
     elif valid_components(normalized) matches False:
       None
     else:
-      Some(Path(utf8_bytes_from_String(normalized)))
+      Some(Path(string_to_utf8_Bytes(normalized)))
 
-slash = utf8_bytes_from_String("/")
-nul = utf8_bytes_from_String("\u0000")
+slash = string_to_utf8_Bytes("/")
+nul = string_to_utf8_Bytes("\u0000")
 
 # On POSIX return None only for empty input or an embedded NUL.
 # On Windows also return None for invalid UTF-8 or a path rejected by
 # string_to_portable_Path. No filesystem access is involved.
 def bytes_to_Path(bytes: Bytes) -> Option[Path]:
   if path_sep matches "\\":
-    match utf8_bytes_to_String(bytes):
+    match utf8_Bytes_to_String(bytes):
       case None: None
       case Some(s): string_to_portable_Path(s)
-  elif size_Bytes(bytes) matches 0:
+  elif length_Bytes(bytes) matches 0:
     None
-  elif find_Bytes(bytes, nul, 0) matches -1:
+  elif index_of_Bytes(bytes, nul, 0) matches None:
     Some(Path(bytes))
   else:
     None
@@ -291,7 +291,7 @@ def string_to_Path(s: String) -> Option[Path]:
   if path_sep matches "\\":
     string_to_portable_Path(s)
   else:
-    bytes_to_Path(utf8_bytes_from_String(s))
+    bytes_to_Path(string_to_utf8_Bytes(s))
 
 def path_to_Bytes(path: Path) -> Bytes:
   Path { bytes } = path
@@ -299,7 +299,7 @@ def path_to_Bytes(path: Path) -> Bytes:
 
 # Return None exactly when the stored bytes are not valid UTF-8.
 def path_to_String(path: Path) -> Option[String]:
-  utf8_bytes_to_String(path_to_Bytes(path))
+  utf8_Bytes_to_String(path_to_Bytes(path))
 
 def hex_digit(d: Int) -> String:
   match from_digit(d, 16):
@@ -373,11 +373,11 @@ def last_component(path: Path) -> Option[(Int, Int)]:
             else: (i, end)
           case _: scan(i.sub(1), i if end matches 0 else end)
 
-  (start, end) = scan(size_Bytes(bytes), 0)
+  (start, end) = scan(length_Bytes(bytes), 0)
   if end matches 0:
     None
   elif path_sep matches "\\":
-    match utf8_bytes_to_String(slice_Bytes(bytes, 0, end)):
+    match utf8_Bytes_to_String(slice_Bytes(bytes, 0, end)):
       case Some(s) if orb(is_drive_prefix(s), is_unc_root(s)): None
       case _: Some((start, end))
   else:
@@ -395,7 +395,7 @@ def path_parent(path: Path) -> Option[Path]:
     case Some((start, _)):
       parent = slice_Bytes(bytes, 0, start.sub(1))
       if path_sep matches "\\":
-        match utf8_bytes_to_String(parent):
+        match utf8_Bytes_to_String(parent):
           case Some(s) if is_drive_prefix(s): Some(Path(slice_Bytes(bytes, 0, start)))
           case _: Some(Path(parent))
       elif last_component(Path(parent)) matches None:
@@ -417,7 +417,7 @@ def path_file_name(path: Path) -> Option[Path]:
 # Validate the whole input. Taking its basename would accept "../child".
 def is_file_name(path: Path) -> Bool:
   bytes = path_to_Bytes(path)
-  if find_Bytes(bytes, slash, 0) matches -1:
+  if index_of_Bytes(bytes, slash, 0) matches None:
     match path_to_String(path):
       case Some(".") | Some(".."): False
       case Some(name) if path_sep matches "\\": is_drive_prefix(name) matches False
@@ -427,25 +427,25 @@ def is_file_name(path: Path) -> Bool:
 
 def path_tests() -> Test:
   common = [
-    Assertion(path_file_name(Path(utf8_bytes_from_String("a//b///"))) matches Some(p) if path_to_String(p) matches Some("b"), "ignore trailing separators"),
-    Assertion(path_parent(Path(utf8_bytes_from_String("a//b///"))) matches Some(p) if path_to_String(p) matches Some("a/"), "preserve repeated separators in a parent"),
-    Assertion(is_file_name(Path(utf8_bytes_from_String("."))) matches False, "dot"),
-    Assertion(is_file_name(Path(utf8_bytes_from_String(".."))) matches False, "parent"),
-    Assertion(is_file_name(Path(utf8_bytes_from_String("a/"))) matches False, "trailing slash"),
-    Assertion(is_file_name(Path(utf8_bytes_from_String("../x"))) matches False, "multiple components"),
+    Assertion(path_file_name(Path(string_to_utf8_Bytes("a//b///"))) matches Some(p) if path_to_String(p) matches Some("b"), "ignore trailing separators"),
+    Assertion(path_parent(Path(string_to_utf8_Bytes("a//b///"))) matches Some(p) if path_to_String(p) matches Some("a/"), "preserve repeated separators in a parent"),
+    Assertion(is_file_name(Path(string_to_utf8_Bytes("."))) matches False, "dot"),
+    Assertion(is_file_name(Path(string_to_utf8_Bytes(".."))) matches False, "parent"),
+    Assertion(is_file_name(Path(string_to_utf8_Bytes("a/"))) matches False, "trailing slash"),
+    Assertion(is_file_name(Path(string_to_utf8_Bytes("../x"))) matches False, "multiple components"),
     Assertion(string_to_Path("") matches None, "empty path"),
-    Assertion(bytes_to_Path(from_List_Int([97, 0, 98])) matches None, "no byte path truncation"),
+    Assertion(bytes_to_Path(int_List_to_Bytes([97, 0, 98])) matches None, "no byte path truncation"),
     Assertion(string_to_Path("🙂") matches Some(p) if path_to_String(p) matches Some("🙂"), "Unicode round trip"),
     Assertion(string_to_Path("a\u0000b") matches None, "no NUL truncation"),
     Assertion(string_to_portable_Path("NUL.txt") matches None, "portable device names"),
     Assertion(path_file_name(Path(slash)) matches None, "root has no file name"),
     Assertion(path_parent(Path(slash)) matches None, "root has no parent"),
-    Assertion(path_parent(Path(utf8_bytes_from_String("foo"))) matches None, "single relative component"),
-    Assertion(path_parent(Path(utf8_bytes_from_String(".."))) matches None, "single dot-dot"),
-    Assertion(path_parent(Path(utf8_bytes_from_String("../foo"))) matches Some(p) if path_to_String(p) matches Some(".."), "preserve dot-dot parent"),
-    Assertion(path_parent(Path(utf8_bytes_from_String("foo/.."))) matches Some(p) if path_to_String(p) matches Some("foo"), "lexical parent"),
+    Assertion(path_parent(Path(string_to_utf8_Bytes("foo"))) matches None, "single relative component"),
+    Assertion(path_parent(Path(string_to_utf8_Bytes(".."))) matches None, "single dot-dot"),
+    Assertion(path_parent(Path(string_to_utf8_Bytes("../foo"))) matches Some(p) if path_to_String(p) matches Some(".."), "preserve dot-dot parent"),
+    Assertion(path_parent(Path(string_to_utf8_Bytes("foo/.."))) matches Some(p) if path_to_String(p) matches Some("foo"), "lexical parent"),
   ]
-  bad = from_List_Int([120, 255])
+  bad = int_List_to_Bytes([120, 255])
   specific = if path_sep matches "\\":
     [Assertion(bytes_to_Path(bad) matches None, "unsupported Win32 encoding")]
   else:
@@ -456,17 +456,17 @@ def path_tests() -> Test:
           Assertion(is_file_name(name), "non-UTF-8 file name"),
           Assertion(path_to_String(base) matches Some("a\\b"), "literal POSIX backslash"),
           Assertion(path_display(name) matches "x\\xff", "display non-UTF-8 byte"),
-          Assertion(path_display(Path(utf8_bytes_from_String("x\\xff"))) matches "x\\\\xff", "escape a literal backslash"),
-          Assertion(path_display(Path(utf8_bytes_from_String("a\nb"))) matches "a\\x0ab", "escape newlines"),
+          Assertion(path_display(Path(string_to_utf8_Bytes("x\\xff"))) matches "x\\\\xff", "escape a literal backslash"),
+          Assertion(path_display(Path(string_to_utf8_Bytes("a\nb"))) matches "a\\x0ab", "escape newlines"),
           Assertion(path_to_String(child) matches None, "invalid bytes stay out of String"),
-          Assertion(path_to_String(Path(from_List_Int([237, 160, 128]))) matches None, "reject encoded surrogate"),
-          Assertion(path_to_String(Path(from_List_Int([192, 175]))) matches None, "reject overlong slash"),
-          Assertion(path_parent(Path(utf8_bytes_from_String("//x"))) matches Some(p) if path_to_String(p) matches Some("//"), "double slash root"),
-          Assertion(path_parent(Path(utf8_bytes_from_String("///x"))) matches Some(p) if path_to_String(p) matches Some("///"), "triple slash root"),
+          Assertion(path_to_String(Path(int_List_to_Bytes([237, 160, 128]))) matches None, "reject encoded surrogate"),
+          Assertion(path_to_String(Path(int_List_to_Bytes([192, 175]))) matches None, "reject overlong slash"),
+          Assertion(path_parent(Path(string_to_utf8_Bytes("//x"))) matches Some(p) if path_to_String(p) matches Some("//"), "double slash root"),
+          Assertion(path_parent(Path(string_to_utf8_Bytes("///x"))) matches Some(p) if path_to_String(p) matches Some("///"), "triple slash root"),
           Assertion(path_display(child) matches "a\\\\b/x\\xff", "display escapes raw bytes"),
           Assertion(path_file_name(child) matches Some(n) if cmp_Path(n, name) matches EQ, "preserve file name bytes"),
           Assertion(path_parent(child) matches Some(p) if cmp_Path(p, base) matches EQ, "preserve parent bytes"),
-          Assertion(cmp_Path(name, Path(from_List_Int([120, 254]))) matches GT, "unsigned byte order"),
+          Assertion(cmp_Path(name, Path(int_List_to_Bytes([120, 254]))) matches GT, "unsigned byte order"),
         ]
       case _: [Assertion(False, "POSIX path construction")]
   TestSuite("native paths", [*common, *specific])

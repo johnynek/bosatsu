@@ -1,7 +1,5 @@
 package Euler/Two
 
-from Bosatsu/List import sum
-
 # see:
 # https://projecteuler.net/problem=2
 # By considering the terms in the Fibonacci sequence whose values do not exceed four million,
@@ -31,6 +29,6 @@ def keep(i):
 # lazy val fibStream: Stream[BigInt] = BigInt(1) #:: BigInt(1) #:: (fibStream.drop(1).zip(fibStream).map { case (a, b) => a + b })
 # fibStream.filter(_ < BigInt(4000000)).filter(_ % 2 == 0).sum
 # 4613732
-computed = sum([f for f in fib(35) if keep(f)])
+computed = [f for f in fib(35) if keep(f)].foldl_List(0, add)
 
 test = Assertion(computed.eq_Int(4613732), "expected 4613732")

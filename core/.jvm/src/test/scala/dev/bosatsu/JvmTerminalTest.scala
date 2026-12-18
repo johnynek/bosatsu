@@ -165,7 +165,10 @@ class JvmTerminalTest extends munit.FunSuite {
   test("neither end of a pipe to a child is a terminal") {
     if (Platform.detectOs() ne OsPlatformId.Windows) {
       val spawned = success(
-        JvmCommands.spawn(Str("/bin/sh"), VList(List(Str("-c"), Str("cat"))), Tuple(pipe, pipe, discard))
+        JvmCommands.spawnPrepared(
+          Tuple(Str("/bin/sh"), VList(List(Str("-c"), Str("cat"))), VOption.none, False, VList(Nil)),
+          Tuple(pipe, pipe, discard)
+        )
       ).asProduct
       val child = spawned.get(0)
       try {

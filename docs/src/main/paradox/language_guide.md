@@ -262,10 +262,7 @@ pair_sums = (
 
 `Option` helper example:
 ```
-def if_Some(opt: Option[a], fn: a -> Option[b]) -> Option[b]:
-  match opt:
-    case Some(a): fn(a)
-    case None: None
+from Bosatsu/Option import if_Some
 
 sum_if_both_some = (oa: Option[Int], ob: Option[Int]) -> (
   a <- oa.if_Some()

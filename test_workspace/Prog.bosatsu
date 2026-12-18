@@ -1,6 +1,6 @@
 package Bosatsu/Prog
 
-export (unit, pure, raise_error, recover, ignore_err, await, recursive, map, map_err, observe, Var, new_var, update, set, get, swap, modify, get_and_update, update_and_get, Prog, Main(), ProgTest())
+export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, observe, Var, new_var, update, set, get, swap, modify, get_and_update, update_and_get, Prog, Main(), ProgTest())
 
 external type Prog[err: +*, res: +*]
 
@@ -16,10 +16,10 @@ def map(prog: Prog[err, res], fn: res -> res1) -> Prog[err, res1]:
 
 external def recover(prog: Prog[err, res], fn: err -> Prog[err1, res]) -> Prog[err1, res]
 
-def map_err(prog: Prog[err, res], fn: err -> err1) -> Prog[err1, res]:
+def map_error(prog: Prog[err, res], fn: err -> err1) -> Prog[err1, res]:
   prog.recover(res -> raise_error(fn(res)))
 
-def ignore_err[err, res](prog: Prog[err, res], default: res) -> forall e. Prog[e, res]:
+def ignore_error[err, res](prog: Prog[err, res], default: res) -> forall e. Prog[e, res]:
   prog.recover(_ -> pure(default))
 
 external def apply_fix(a: a,

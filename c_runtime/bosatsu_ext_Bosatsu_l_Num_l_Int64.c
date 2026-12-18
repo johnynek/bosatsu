@@ -79,11 +79,11 @@ static BValue bsts_int64_sign_fill(uint64_t bits) {
       (bits & UINT64_C(0x8000000000000000)) ? UINT64_MAX : UINT64_C(0));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_min__i64() {
+BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_min__value__Int64() {
   return bsts_int64_from_int64(INT64_MIN);
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_max__i64() {
+BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_max__value__Int64() {
   return bsts_int64_from_int64(INT64_MAX);
 }
 

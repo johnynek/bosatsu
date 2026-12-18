@@ -1,7 +1,7 @@
 #include "bosatsu_runtime.h"
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_min__i64();
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_max__i64();
+BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_min__value__Int64();
+BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_max__value__Int64();
 BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_int__to__Int64(BValue a);
 BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_int__low__bits__to__Int64(BValue a);
 BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_int64__to__Int(BValue a);

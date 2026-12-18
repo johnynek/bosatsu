@@ -2291,7 +2291,7 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("from_List_Array"),
+            ReservedPackage.Array.value("list_to_Array"),
             (
               { input =>
                 Env.newAssignableVar.flatMap { pyList =>
@@ -2313,7 +2313,7 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("to_List_Array"),
+            ReservedPackage.Array.value("array_to_List"),
             (
               { input =>
                 (
@@ -2347,7 +2347,7 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("size_Array"),
+            ReservedPackage.Array.value("length_Array"),
             (
               { input =>
                 Env.onLastM(input.head)(ary => boxInt64(arrayLen(ary)))
@@ -2538,7 +2538,7 @@ object PythonGen {
                   Env.newAssignableVar
                 ).tupled.flatMap { case (data, offset, size, idx, acc) =>
                   Env.onLasts(input) {
-                    case ary :: init :: fn :: Nil =>
+                    case ary :: fn :: init :: Nil =>
                       Code
                         .block(
                           data := arrayData(ary),
