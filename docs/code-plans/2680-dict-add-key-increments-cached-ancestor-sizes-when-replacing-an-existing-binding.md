@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2680` Dict.add_key increments cached ancestor sizes when replacing an existing binding
-- Pending steps: `1`
-- Completed steps: `1`
+- Pending steps: `0`
+- Completed steps: `2`
 - Total steps: `2`
 
 ## Summary
@@ -73,7 +73,7 @@ Run `sbt 'coreJVM/testOnly dev.bosatsu.DictTest'` before changing production cod
 
 Added the Predef-backed `DictTest` with independent subtree counts, overwrite and rotation cases, and a bounded insertion-history property. Before any production edit, ran `sbt 'coreJVM/testOnly dev.bosatsu.DictTest'`: public bindings and lookups passed before metadata assertions; left/right and deeper overwrites reported cached size 3 versus actual 2, and repeating the same pair reported 4 versus 2. The property shrank to `(-1,0), (0,0), (0,0)` and reproduced 3 versus 2. Empty/fresh insertion, root overwrite, and all four rotation controls had no failures. The suite exits failed on the intended regressions; `git diff --check` passed.
 
-2. [ ] `step_2` Recompute insertion ancestor sizes with branch_s
+2. [x] `step_2` Recompute insertion ancestor sizes with branch_s
 
 In `core/src/main/resources/bosatsu/predef.bosatsu`, change both recursive return branches of `add_item`: after updating the left or right child, construct the ancestor with `branch_s(item0, left, right).balance()` instead of `branch(s.add(1), item0, left, right).balance()`. Preserve the empty case, the matched-node replacement case, comparator behavior, and balancing algorithm. This extends the existing child-derived metadata construction used by rotations and fixes both manifestations at their shared insertion boundary. It requires no preliminary membership lookup, growth flag, recursive size traversal, public API change, or snapshot-generation change.
 
@@ -98,3 +98,7 @@ The family should remain a small production change plus one focused test suite, 
 - Run all explicit cache regressions and rotation controls from DictTest; the original counterexample must now have cached size 2 and actual binding count 2.
 - Run EvaluationTest to preserve existing public dictionary operations.
 - Run PrecompiledPredefTest to verify generated snapshots still agree with independently source-compiled Predef packages.
+
+#### Completion Notes
+
+Changed both recursive `LT` and `GT` returns in `add_item` to rebuild ancestors with `branch_s(...).balance()`, retaining the matched-node case. Before the edit, `DictTest` reproduced cached sizes 3 vs. 2 for overwrites and 4 vs. 2 for repeated writes. The planned `coreJVM/test:compile` syntax was rejected by sbt; `sbt 'coreJVM/Test/compile'` passed. The focused `DictTest`, `EvaluationTest`, and `PrecompiledPredefTest` suites passed, and `git diff --check` passed. The generator rebuilt managed Predef snapshots; no generated files were tracked.
