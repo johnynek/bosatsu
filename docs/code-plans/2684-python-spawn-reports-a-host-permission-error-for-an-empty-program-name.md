@@ -7,9 +7,9 @@
 
 - Flow: `bugfix`
 - Issue: `#2684` Python spawn reports a host permission error for an empty program name
-- Pending steps: `0`
+- Pending steps: `1`
 - Completed steps: `2`
-- Total steps: `2`
+- Total steps: `3`
 
 ## Summary
 
@@ -23,13 +23,13 @@ Plan trajectory: initial steps 2; review revisions 0; review-origin steps 0.
 
 ## Current State
 
-Initial authoring inspected clean HEAD `ffc8ff495b012a59f303ba48df608a2a7a5810a5`, the commit reported in the issue. The issue context contains no later human amendments or ancestor requirements. Repository coding and pre-PR review guidance have been read.
+Gate revision inspected candidate `1446463e828bf56da40cf015e853d9af1c5cb138` against `main`. The issue-tree manifest lists no ancestor or dependency requirements, and the supplied human-context history contains no amendments. Repository coding and pre-PR review guidance have been read.
 
-`test_workspace/Prog.bosatsu_externals` maps short `spawn` to `ProgExt.spawn_process` and prepared launch to `ProgExt.spawn_prepared`. These are the complete two callers of `_spawn` in `test_workspace/ProgExt.py`. `_spawn` converts arguments, prepares stdio, and calls `subprocess.Popen` without checking for an empty program or embedded NULs. `prepare_command` in `test_workspace/Bosatsu/IO/Process.bosatsu` already rejects these inputs before `spawn_command` invokes its native binding. `JvmCommands.command` also validates them.
+Both original steps are completed and remain immutable history. The candidate adds validation in the existing `_spawn` boundary after argument conversion and before stdio preparation. Its complete native caller inventory remains `spawn_process` and `spawn_prepared`; public `spawn_command` retains its earlier Bosatsu validation.
 
-Reproduction with Python 3.11.2 on Linux, using `_run_prog_value`, an empty Bosatsu argument list, and inherited streams, returned `(False, (1, 'spawning process: '))`: `AccessDenied`, rather than constructor tag 12 (`InvalidArgument`). Embedded-NUL program and argument examples returned tag 12 through Python's `Popen` exception handling. Replacing `Popen` with a `PermissionError` sentinel showed that all three invalid cases reached it once and returned `AccessDenied`; the same occurred through `spawn_prepared`. A valid control preserved empty, spaced, and Unicode arguments and mapped a simulated missing executable to `NotFound`.
+A read-only comparison loaded the base and candidate runtimes separately and exercised empty-program, NUL-program, and NUL-argument cases through both native bindings with a `PermissionError` launcher sentinel. Every base case returned `AccessDenied` (tag 1) after one launcher call. Every candidate case returned `InvalidArgument` (tag 12) with zero launcher calls.
 
-`test_python.sh` already transpiles the process package, runs Python assertions with `unittest.mock.patch`, and exercises real process launches and resource cleanup. It provides the regression harness without adding a test framework or entry point.
+The supplied regression-test gate failed. The candidate already contains explicit and generated regression assertions, but all added coverage is embedded in `test_python.sh`; its changed files contain no Python test source, and no test-file regex is configured. There are no pending steps covering this gap. One corrective step will relocate the existing coverage into `scripts/test_python_spawn.py` and invoke it through the existing Python harness, preserving the current assertions without duplicating them or changing production behavior. This planning revision did not run the full Python harness or supervised required-tests command.
 
 ## Problem
 
@@ -99,3 +99,33 @@ Run `./test_python.sh` and confirm the preceding regressions and existing succes
 #### Completion Notes
 
 Added empty-program and embedded-NUL validation in `_spawn` after the single argv conversion and before stdio preparation or launch. Extended regression coverage to check `InvalidArgument` and verify invalid calls skip stdio preparation and `Popen`. The pre-fix run reproduced the empty-program `AccessDenied`; after the fix, `./test_python.sh` passed, as did `git diff --check` and `sh -n test_python.sh`.
+
+3. [ ] `step_3` Expose spawn regressions in a Python test file
+
+Preserve the candidate's regression coverage while making it visible in a Python test source file in the final diff against `main`. The regression gate failed with changes limited to `test_python.sh` and the runtime; no test-file regex is configured. Both existing steps are completed, so there is no pending step to revise. This corrective step serves the issue's requirement: “Cover the empty name and embedded NULs in program names and arguments, checking the error constructor before any attempt to launch.”
+
+Move the spawn-specific helpers, generated cases, assertions, and imports currently added near the beginning of the Python assertion block in `test_python.sh` into `scripts/test_python_spawn.py`. Use standard-library `unittest.TestCase` methods and `subTest` for cases and launch paths, with `unittest.main()` for execution. Retain coverage through `ProgExt.spawn_process`, generated `Bosatsu.IO.Process.spawn_command` with inherited settings, and `ProgExt.spawn_prepared`. Preserve the explicit invalid cases, generated NUL insertion cases, error-constructor assertions, uncalled launcher and stdio checks, action-construction laziness, exact valid argv checks, and simulated missing-executable mapping. The committed test file remains in the PR.
+
+Invoke the test file from `test_python.sh` after the existing process-module transpilation, using the same generated-module and runtime `PYTHONPATH` as the adjacent assertions: `PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 scripts/test_python_spawn.py`. Remove the relocated shell-embedded coverage and imports that become unused; retain the remaining harness tests. Extend the existing Python CI entry point without adding dependencies, changing gate configuration, duplicating assertions, or changing production behavior.
+
+Run the relocated tests against `main`'s runtime with the same generated modules to confirm the native empty-name and NUL cases fail, then run `./test_python.sh` against the candidate and require success. The demonstrated baseline is that all three invalid categories reach a mocked `Popen` and return `AccessDenied` through both native bindings on `main`, while the candidate returns `InvalidArgument` without calling it. Also run `sh -n test_python.sh` and `git diff --check`. Keep Python 3.9 compatibility and existing CI coverage intact. MergeXO owns the supervised required-tests run; this step does not schedule or wait for it.
+
+#### Invariants
+
+- The final candidate diff contains executable regression assertions in scripts/test_python_spawn.py, and the existing test_python.sh entry point runs them.
+- Safety: invalid command strings return InvalidArgument without attempting launch; existing checks that stdio preparation is skipped remain covered.
+- Progress: evaluating invalid actions terminates through the existing Prog error channel.
+- All three currently covered launch paths retain their invalid-input, laziness, valid-argv, and NotFound checks.
+- The relocation preserves existing runtime behavior and unrelated Python harness coverage.
+
+#### Property Tests
+
+- Insert NUL at every position in the existing representative strings and at each covered argument-list position; every launch path returns InvalidArgument without calling Popen or preparing stdio.
+
+#### Assertion Tests
+
+- Explicit empty-program, embedded-NUL program, and embedded-NUL argument cases assert the InvalidArgument constructor across all three launch paths.
+- Constructing spawn actions does not call Popen.
+- Valid empty, spaced, and Unicode arguments reach Popen unchanged exactly once, and FileNotFoundError remains NotFound.
+- The relocated native regressions fail against main's runtime and pass against the candidate.
+- ./test_python.sh, sh -n test_python.sh, and git diff --check pass.
