@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2680` Dict.add_key increments cached ancestor sizes when replacing an existing binding
-- Pending steps: `2`
-- Completed steps: `0`
+- Pending steps: `1`
+- Completed steps: `1`
 - Total steps: `2`
 
 ## Summary
@@ -37,7 +37,7 @@ Separate follow-up proposal: repair cached sizes when removing an absent key. `r
 
 ## Steps
 
-1. [ ] `step_1` Add failing cache regressions and insertion-history properties
+1. [x] `step_1` Add failing cache regressions and insertion-history properties
 
 Add `core/src/test/scala/dev/bosatsu/DictTest.scala` as a focused `munit.ScalaCheckSuite` using `ParTest`. Exercise the actual bundled Predef through `LibraryEvaluation.fromPackageMap(PackageMap.empty + PackageMap.predefCompiled, Predef.jvmExternals)`. Resolve `empty_Dict`, `add_key`, `get_key`, and `items` with `evaluateNameValue`, and invoke the resulting functions with `Value.applyAll` and `NonEmptyList`. Supply the integer `Order` as its existing single-field function representation, using a `Value.FnValue` that delegates comparison to `PredefImpl.cmp_Int`. Initialize evaluated functions lazily after the suite's execution context is available and reuse them across generated examples.
 
@@ -68,6 +68,10 @@ Run `sbt 'coreJVM/testOnly dev.bosatsu.DictTest'` before changing production cod
 - Mirror the regression with key 3 below root 2, and repeat an identical existing pair twice; cardinality must remain 2.
 - Overwrite the root and a deeper descendant after inserting keys [4, 2, 6, 1]; validate every subtree and preserve the original dictionaries.
 - Validate empty dictionaries, fresh insertions, and all four three-key rotation orders with independent subtree counts and expected public bindings.
+
+#### Completion Notes
+
+Added the Predef-backed `DictTest` with independent subtree counts, overwrite and rotation cases, and a bounded insertion-history property. Before any production edit, ran `sbt 'coreJVM/testOnly dev.bosatsu.DictTest'`: public bindings and lookups passed before metadata assertions; left/right and deeper overwrites reported cached size 3 versus actual 2, and repeating the same pair reported 4 versus 2. The property shrank to `(-1,0), (0,0), (0,0)` and reproduced 3 versus 2. Empty/fresh insertion, root overwrite, and all four rotation controls had no failures. The suite exits failed on the intended regressions; `git diff --check` passed.
 
 2. [ ] `step_2` Recompute insertion ancestor sizes with branch_s
 
