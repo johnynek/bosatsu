@@ -384,6 +384,76 @@ structure Model (E : Env) (Ext : Interp) (Op : Nat → List Prop → Prop) where
 def Model.HasValue {E Ext Op} (M : Model E Ext Op) (t : Ty) : Prop :=
   sem Op (M.W []) [] t
 
+/-! ### What the soundness proof uses of a `Model`
+
+`Model` asks for `fix`, `discharge` and `cov` at every data type, in every
+world. The soundness proof uses less, and the difference matters: some
+environments have no `Model` at all (`InhabitednessModels.cex_no_model`), and
+then a theorem about every `Model` says nothing. `WModel` keeps only what the
+proof uses:
+
+* worlds whose assumptions were all made at a prefix of the current variables
+  (`Pre`), which is how the checker's `seen` stack grows;
+* data types whose arguments are in a fragment `F` that the checker stays
+  inside, once the type it was asked about is in it.
+
+Every `Model` is a `WModel` of the fragment of all types (`Model.toW`), so
+`uninhabited_sound` for a `WModel` is the stronger theorem.
+`InhabitednessModels.goodModel` builds a `WModel` for every environment of a
+fragment, with no hypotheses left to assume.
+-/
+
+/-- The assumptions in `X` were all made at a prefix of `ρ`. -/
+def Pre (X : List Point) (ρ : List Prop) : Prop :=
+  ∀ d args ρ0, (d, args, ρ0) ∈ X → ∃ xs, ρ = ρ0 ++ xs
+
+/--
+A fragment of the types of `E`: the types `A` the checker may be asked about
+and the argument lists `P` of the data types it then expands. The checker
+never leaves a fragment: it only looks at the two sides of a function type,
+the opened body of a quantifier, and the instantiated fields of a data type.
+-/
+structure Frag (E : Env) where
+  A : Ty → Prop
+  P : List Ty → Prop
+  arr : ∀ {a b}, A (.arr a b) → A a ∧ A b
+  all : ∀ {n b}, A (.all n b) → ∀ l, A (openAt l n b)
+  ex : ∀ {n b}, A (.ex n b) → ∀ l, A (openAt l n b)
+  data : ∀ {t d args}, A t → asData t = some (d, args) → P args
+  field : ∀ {d dt c f args}, P args → E d = some dt → c ∈ dt.ctors → f ∈ c.fields →
+    ∀ l, A (inst 0 (levels l c.nex ++ args) f)
+
+/-- The fragment of all types. -/
+def Frag.every (E : Env) : Frag E where
+  A := fun _ => True
+  P := fun _ => True
+  arr := fun _ => ⟨trivial, trivial⟩
+  all := fun _ _ => trivial
+  ex := fun _ _ => trivial
+  data := fun _ _ => trivial
+  field := fun _ _ _ _ _ => trivial
+
+/-- `Model`, asked only at the data types of the fragment `F` and in worlds
+whose assumptions were made at a prefix of the current variables. -/
+structure WModel (E : Env) (Ext : Interp) (Op : Nat → List Prop → Prop) (F : Frag E) where
+  W : List Point → Interp
+  fix : ∀ X d args ρ, Scoped ρ args → F.P args → Pre X ρ →
+    (W X d args ρ ↔ (¬Forced X d args ρ ∧ Body E Ext Op (W X) d args ρ))
+  discharge : ∀ X d args ρ, Scoped ρ args → F.P args → Pre X ρ → ¬Forced X d args ρ →
+    ¬Body E Ext Op (W ((d, args, ρ) :: X)) d args ρ → ¬W X d args ρ
+  cov : ∀ X d args ρ, Scoped ρ args → F.P args → Pre X ρ → ¬Forced X d args ρ →
+    Body E Ext Op (W ((d, args, ρ) :: X)) d args ρ → Body E Ext Op (W X) d args ρ
+
+def Model.toW {E Ext Op} (M : Model E Ext Op) : WModel E Ext Op (Frag.every E) where
+  W := M.W
+  fix := fun X d args ρ hs _ _ => M.fix X d args ρ hs
+  discharge := fun X d args ρ hs _ _ => M.discharge X d args ρ hs
+  cov := fun X d args ρ hs _ _ => M.cov X d args ρ hs
+
+/-- The closed type `t` has a value. -/
+def WModel.HasValue {E Ext Op} {F : Frag E} (M : WModel E Ext Op F) (t : Ty) : Prop :=
+  sem Op (M.W []) [] t
+
 /-! ### Scoping lemmas -/
 
 theorem WF.mono {k k' : Nat} (hk : k ≤ k') :
@@ -584,21 +654,25 @@ theorem exists_assign : ∀ xs : List Prop, ∃ a ∈ assigns xs.length, Compat 
       · exact ⟨.inh :: a, hmem _ (.inl rfl), .cons (fun _ => hP) (fun h => by cases h) hc⟩
       · exact ⟨.un :: a, hmem _ (.inr rfl), .cons (fun h => by cases h) (fun _ => hP) hc⟩
 
-/-- `seen` and the assumptions `X` describe the same types. -/
+/-- `seen` and the assumptions `X` describe the same types, and every
+assumption was made at a prefix of the current variables. -/
 def SeenInv (seen : List (Nat × List Ty)) (X : List Point) (ρ : List Prop) : Prop :=
   (∀ d args, (d, args) ∈ seen → Forced X d args ρ) ∧
-  (∀ d args ρ0, (d, args, ρ0) ∈ X → (d, args) ∈ seen)
+  (∀ d args ρ0, (d, args, ρ0) ∈ X → (d, args) ∈ seen) ∧
+  Pre X ρ
 
 theorem SeenInv.extend {seen X ρ} (h : SeenInv seen X ρ) (xs : List Prop) :
     SeenInv seen X (ρ ++ xs) := by
-  refine ⟨fun d args hm => ?_, h.2⟩
-  obtain ⟨ρ0, ys, hx, rfl⟩ := h.1 d args hm
-  exact ⟨ρ0, ys ++ xs, hx, by simp⟩
+  refine ⟨fun d args hm => ?_, h.2.1, fun d args ρ0 hm => ?_⟩
+  · obtain ⟨ρ0, ys, hx, rfl⟩ := h.1 d args hm
+    exact ⟨ρ0, ys ++ xs, hx, by simp⟩
+  · obtain ⟨ys, rfl⟩ := h.2.2 d args ρ0 hm
+    exact ⟨ys ++ xs, by simp⟩
 
 theorem SeenInv.push {seen X ρ} (h : SeenInv seen X ρ) (d : Nat) (args : List Ty)
     (ws : List Prop) :
     SeenInv ((d, args) :: seen) ((d, args, ρ) :: X) (ρ ++ ws) := by
-  refine ⟨fun d' args' hm => ?_, fun d' args' ρ0 hm => ?_⟩
+  refine ⟨fun d' args' hm => ?_, fun d' args' ρ0 hm => ?_, fun d' args' ρ0 hm => ?_⟩
   · simp only [List.mem_cons] at hm
     rcases hm with heq | hm
     · cases heq
@@ -609,12 +683,18 @@ theorem SeenInv.push {seen X ρ} (h : SeenInv seen X ρ) (d : Nat) (args : List 
     rcases hm with heq | hm
     · cases heq
       exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (h.2 d' args' ρ0 hm)
+    · exact List.mem_cons_of_mem _ (h.2.1 d' args' ρ0 hm)
+  · simp only [List.mem_cons] at hm
+    rcases hm with heq | hm
+    · cases heq
+      exact ⟨ws, rfl⟩
+    · obtain ⟨ys, rfl⟩ := h.2.2 d' args' ρ0 hm
+      exact ⟨ys ++ ws, by simp⟩
 
 theorem SeenInv.not_forced {seen X ρ d args} (h : SeenInv seen X ρ)
     (hs : (d, args) ∉ seen) : ¬Forced X d args ρ := by
   rintro ⟨ρ0, _, hx, _⟩
-  exact hs (h.2 d args ρ0 hx)
+  exact hs (h.2.1 d args ρ0 hx)
 
 /-! ## Soundness
 
@@ -625,17 +705,18 @@ needs an Inhabited argument.
 -/
 
 /-- What the soundness proof needs of a recursive checker. -/
-def Sound {E Ext Op} (M : Model E Ext Op)
+def Sound {E Ext Op} {F : Frag E} (M : WModel E Ext Op F)
     (rec : List (Nat × List Ty) → List St → Ty → St) : Prop :=
-  ∀ seen σ t X ρ, Compat σ ρ → SeenInv seen X ρ → WF ρ.length 0 t →
+  ∀ seen σ t X ρ, Compat σ ρ → SeenInv seen X ρ → WF ρ.length 0 t → F.A t →
     (rec seen σ t = .un → ¬sem Op (M.W X) ρ t) ∧
     (rec seen σ t = .inh → sem Op (M.W X) ρ t)
 
 /-- The data-type case, including the cycle rule. -/
-theorem sound_dataState {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : Nat)
+theorem sound_dataState {E Ext Op} {F : Frag E} (M : WModel E Ext Op F) (hEnv : EnvWF E)
+    (cap : Nat)
     {rec : List (Nat × List Ty) → List St → Ty → St} (IH : Sound M rec)
     {seen σ X ρ} (d : Nat) (args : List Ty) (hc : Compat σ ρ) (hs : SeenInv seen X ρ)
-    (hargs : Scoped ρ args) :
+    (hargs : Scoped ρ args) (hP : F.P args) :
     (dataState E cap rec seen σ d args = .un → ¬M.W X d args ρ) ∧
     (dataState E cap rec seen σ d args = .inh → M.W X d args ρ) := by
   unfold dataState
@@ -646,7 +727,7 @@ theorem sound_dataState {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : 
     by_cases hseen : (d, args) ∈ seen
     · -- cycle rule: `D[args]` is assumed empty, and `fix` says so
       simp only [hseen, ite_true]
-      refine ⟨fun _ hW => ((M.fix X d args ρ hargs).1 hW).1 (hs.1 d args hseen), fun h => by cases h⟩
+      refine ⟨fun _ hW => ((M.fix X d args ρ hargs hP hs.2.2).1 hW).1 (hs.1 d args hseen), fun h => by cases h⟩
     · simp only [hseen, ite_false]
       by_cases hp : dt.nparams ≠ args.length
       · simp [hp]
@@ -683,10 +764,11 @@ theorem sound_dataState {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : 
                 obtain ⟨f, hfmem, rfl⟩ := List.mem_map.1 hsmem
                 rw [hlen] at hsun
                 exact (IH _ _ _ ((d, args, ρ) :: X) (ρ ++ ws) (hc.append hcomp)
-                  (hs.push d args ws) (WF.field hEnv hE hcmem hfmem hnp hargs ws hws)).1 hsun
+                  (hs.push d args ws) (WF.field hEnv hE hcmem hfmem hnp hargs ws hws)
+                  (F.field hP hE hcmem hfmem _)).1 hsun
                   (hf f hfmem)
             -- so it cannot be built at all (induction on finite values)
-            exact M.discharge X d args ρ hargs hnf hnb hW
+            exact M.discharge X d args ρ hargs hP hs.2.2 hnf hnb hW
           · -- some constructor is Inhabited even assuming `D[args]` is empty
             intro hinh
             obtain ⟨s, hsmem, hsinh⟩ := orS_inh hinh
@@ -705,15 +787,17 @@ theorem sound_dataState {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : 
                 rw [hlen] at hfi
                 exact (IH _ _ _ ((d, args, ρ) :: X) (ρ ++ as.map stProp) (hc.append hcomp)
                   (hs.push d args _)
-                  (WF.field hEnv hE hcmem hf hnp hargs _ (by simp [haslen]))).2 hfi
-              exact (M.fix X d args ρ hargs).2 ⟨hnf, M.cov X d args ρ hargs hnf hbody⟩
+                  (WF.field hEnv hE hcmem hf hnp hargs _ (by simp [haslen]))
+                  (F.field hP hE hcmem hf _)).2 hfi
+              exact (M.fix X d args ρ hargs hP hs.2.2).2
+                ⟨hnf, M.cov X d args ρ hargs hP hs.2.2 hnf hbody⟩
 
 /-- Soundness of the checker at every fuel, `seen` set and `varState`. -/
-theorem sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : Nat) :
+theorem sound {E Ext Op} {F : Frag E} (M : WModel E Ext Op F) (hEnv : EnvWF E) (cap : Nat) :
     ∀ fuel, Sound M (check E cap fuel)
-  | 0 => by intro seen σ t X ρ _ _ _; simp [check]
+  | 0 => by intro seen σ t X ρ _ _ _ _; simp [check]
   | fuel + 1 => by
-    intro seen σ t X ρ hc hs ht
+    intro seen σ t X ρ hc hs ht hA
     have IH := sound M hEnv cap fuel
     have hlen : σ.length = ρ.length := hc.length
     cases t with
@@ -724,8 +808,8 @@ theorem sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : Nat) :
     | prim _ => simp [check, sem]
     | «opaque» _ => simp [check]
     | arr a b =>
-        have ha := IH seen σ a X ρ hc hs ht.1
-        have hb := IH seen σ b X ρ hc hs ht.2
+        have ha := IH seen σ a X ρ hc hs ht.1 (F.arr hA).1
+        have hb := IH seen σ b X ρ hc hs ht.2 (F.arr hA).2
         simp only [check, sem]
         constructor
         · intro h hf
@@ -747,14 +831,16 @@ theorem sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : Nat) :
             obtain ⟨haslen, hcomp⟩ := assigns_compat has
             have h' := (IH seen _ _ X _ (hc.append hcomp) (hs.extend _)
               (by rw [List.length_append, List.length_map, haslen, ← hlen]
-                  rw [hlen]; exact WF.openAt (by simpa [WF] using ht))).1 hsun
+                  rw [hlen]; exact WF.openAt (by simpa [WF] using ht))
+              (F.all hA _)).1 hsun
             rw [hlen] at h'
             exact h' (hall _ (by simp [haslen]))
           · intro h xs hxs
             obtain ⟨as, has, hcomp⟩ := exists_assign xs
             rw [hxs] at has
             have h' := (IH seen _ _ X _ (hc.append hcomp) (hs.extend _)
-              (by rw [List.length_append, hxs, hlen]; exact WF.openAt (by simpa [WF] using ht))).2
+              (by rw [List.length_append, hxs, hlen]; exact WF.openAt (by simpa [WF] using ht))
+              (F.all hA _)).2
               (andS_inh h _ (List.mem_map_of_mem has))
             rwa [hlen] at h'
     | ex n b =>
@@ -767,7 +853,8 @@ theorem sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : Nat) :
             obtain ⟨as, has, hcomp⟩ := exists_assign xs
             rw [hxs] at has
             have h' := (IH seen _ _ X _ (hc.append hcomp) (hs.extend _)
-              (by rw [List.length_append, hxs, hlen]; exact WF.openAt (by simpa [WF] using ht))).1
+              (by rw [List.length_append, hxs, hlen]; exact WF.openAt (by simpa [WF] using ht))
+              (F.ex hA _)).1
               (orS_un h _ (List.mem_map_of_mem has))
             rw [hlen] at h'
             exact h' hv
@@ -777,13 +864,15 @@ theorem sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : Nat) :
             obtain ⟨haslen, hcomp⟩ := assigns_compat has
             have h' := (IH seen _ _ X _ (hc.append hcomp) (hs.extend _)
               (by rw [List.length_append, List.length_map, haslen, hlen]
-                  exact WF.openAt (by simpa [WF] using ht))).2 hsinh
+                  exact WF.openAt (by simpa [WF] using ht))
+              (F.ex hA _)).2 hsinh
             rw [hlen] at h'
             exact ⟨_, by simp [haslen], h'⟩
     | con d =>
         rw [sem_data (.inl ⟨d, rfl⟩)]
         simp only [check, asData, spine, semData]
         exact sound_dataState M hEnv cap IH d [] hc hs (by simp [Scoped])
+          (F.data hA (t := .con d) rfl)
     | app f a =>
         rw [sem_data (.inr ⟨f, a, rfl⟩)]
         cases hd : asData (.app f a) with
@@ -791,7 +880,7 @@ theorem sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E) (cap : Nat) :
         | some p =>
             obtain ⟨d, args⟩ := p
             simp only [check, semData, hd]
-            exact sound_dataState M hEnv cap IH d args hc hs (WF.asData hd ht)
+            exact sound_dataState M hEnv cap IH d args hc hs (WF.asData hd ht) (F.data hA hd)
 
 /--
 **Soundness.** If the checker says a closed type is Uninhabited, the type has
@@ -799,17 +888,28 @@ no value, in every semantics `M` of a well-formed environment, for every cap
 and fuel. (`TotalityCheck` closes a scrutinee's free type variables with
 `exists` before checking it, so its types are closed.)
 -/
-theorem uninhabited_sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E)
-    (cap fuel : Nat) (t : Ty) (ht : WF 0 0 t)
+theorem WModel.uninhabited_sound {E Ext Op} {F : Frag E} (M : WModel E Ext Op F)
+    (hEnv : EnvWF E) (cap fuel : Nat) (t : Ty) (ht : WF 0 0 t) (hA : F.A t)
     (h : check E cap fuel [] [] t = .un) : ¬M.HasValue t :=
-  (sound M hEnv cap fuel [] [] t [] [] .nil ⟨by simp, by simp⟩ ht).1 h
+  (sound M hEnv cap fuel [] [] t [] [] .nil ⟨by simp, by simp, by simp [Pre]⟩ ht hA).1 h
 
 /-- Inhabited answers are also sound for this semantics. (TotalityCheck does
 not rely on them; see "Assumptions".) -/
+theorem WModel.inhabited_sound {E Ext Op} {F : Frag E} (M : WModel E Ext Op F)
+    (hEnv : EnvWF E) (cap fuel : Nat) (t : Ty) (ht : WF 0 0 t) (hA : F.A t)
+    (h : check E cap fuel [] [] t = .inh) : M.HasValue t :=
+  (sound M hEnv cap fuel [] [] t [] [] .nil ⟨by simp, by simp, by simp [Pre]⟩ ht hA).2 h
+
+/-- Soundness for a `Model`, which is a `WModel` of every type. -/
+theorem uninhabited_sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E)
+    (cap fuel : Nat) (t : Ty) (ht : WF 0 0 t)
+    (h : check E cap fuel [] [] t = .un) : ¬M.HasValue t :=
+  M.toW.uninhabited_sound hEnv cap fuel t ht trivial h
+
 theorem inhabited_sound {E Ext Op} (M : Model E Ext Op) (hEnv : EnvWF E)
     (cap fuel : Nat) (t : Ty) (ht : WF 0 0 t)
     (h : check E cap fuel [] [] t = .inh) : M.HasValue t :=
-  (sound M hEnv cap fuel [] [] t [] [] .nil ⟨by simp, by simp⟩ ht).2 h
+  M.toW.inhabited_sound hEnv cap fuel t ht trivial h
 
 /-! ## Example: `P` is uninhabited through the cycle rule and function arguments
 
@@ -1076,9 +1176,38 @@ Division of labour: the induction principle behind the cycle rule is
 `Model.discharge` and `Model.cov`, which are assumed. That the checker's use
 of `seen` respects them (assumptions made under binders, inside constructor
 fields, and across nested expansions), and everything about functions,
-quantifiers, existentials and the cap, is proved. A `Model` is constructed
-only for `exampleEnv`; constructing one for every well-formed covariant
-environment is not done here.
+quantifiers, existentials and the cap, is proved.
+
+Which environments have a semantics is the subject of `InhabitednessModels`:
+
+* `Model` asks for `discharge` in every world, and that is too much: the
+  environment `enum U: UA`, `enum T: C1[x](t: T, w: x -> Int), C0[x](u: U, v: x)`
+  has no `Model` (`cex_no_model`), so a theorem about every `Model` says
+  nothing there. The soundness proof is therefore stated for `WModel`, which
+  asks only in worlds whose assumptions were made at a prefix of the current
+  variables, and only at the data types of a fragment. Every `Model` is a
+  `WModel`.
+* For environments whose constructors have no existentials and whose fields
+  have no quantifiers and no data type or type parameter in a function
+  argument, the least fixed point of the data type equations is a `WModel`
+  (`goodModel`), for every `Ext` and `Op`. There `good_uninhabited_sound`
+  needs none of `fix`, `discharge` and `cov` as assumptions.
+* Not done: constructors with existentials and fields with quantifiers. The
+  least fixed point should still be a `WModel` there, but `discharge` then
+  needs it to be unchanged by dropping variables a type does not mention,
+  which also has to be asked of `Ext` and `Op`.
+* Not done: a data type or type parameter in a function argument, as in
+  `struct P(f: (P -> Never) -> Never)` (for which `exampleModel` is built by
+  hand). One unfolding is then not monotone in the other data types, so the
+  semantics has to nest fixed points by type level, and the search modelled
+  here is not sound for all of them (the `Neg[R]` environment of item 1).
+
+The proof follows the search: `Sound` is an invariant of `check`'s `seen`, `σ`
+and fuel. A change to how the checker searches therefore breaks it, and the
+Scala checker has changed since (item 1). A theorem about the answer would not
+break that way: the checker hands over a certificate for the types it calls
+Uninhabited, and the theorem is that a certificate passing a simple check
+means no value in `sem`. That has not been tried.
 -/
 
 end Inhabitedness
