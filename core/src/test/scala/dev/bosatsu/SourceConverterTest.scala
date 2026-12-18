@@ -112,11 +112,16 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
       case other => fail(s"expected match expression, got: $other")
     }
 
-  private def mainExpr(code: String): Expr[Declaration] =
-    convertProgram(code)
+  private def mainOf(
+      program: TestUtils.SourceConvertedProgram
+  ): Expr[Declaration] =
+    program
       .getLet(Identifier.Name("main"))
       .getOrElse(fail("expected a `main` binding"))
       ._2
+
+  private def mainExpr(code: String): Expr[Declaration] =
+    mainOf(convertProgram(code))
 
   private def assertBoolGuardLocal(
       branch: Expr.Branch[Declaration],
@@ -830,6 +835,40 @@ main = later()""",
   1
 main = later(())"""
     )
+  }
+
+  test("dict literals desugar to add_key calls in source order") {
+    // Later duplicate keys must replace earlier ones, exactly as chained
+    // add_key calls do, so the literal must insert entries left to right.
+    val genEntries = for {
+      size <- Gen.choose(0, 8)
+      entries <- Gen.listOfN(
+        size,
+        Gen.zip(Gen.oneOf("a", "b", "c"), Gen.choose(0, 10))
+      )
+    } yield entries
+
+    def mainWithPredef(code: String): Expr[Unit] =
+      mainOf(TestUtils.sourceConvertedProgramWithPredefOf(code)).eraseTags
+
+    def law(entries: List[(String, Int)]): Unit = {
+      val literal = entries
+        .map { case (key, value) => s"\"$key\": $value" }
+        .mkString("{", ", ", "}")
+      val inserted = entries.foldLeft("empty_Dict(string_Order)") {
+        case (dict, (key, value)) => s"$dict.add_key(\"$key\", $value)"
+      }
+      assertEquals(
+        mainWithPredef(s"main = $literal"),
+        mainWithPredef(s"main = $inserted")
+      )
+    }
+
+    law(Nil)
+    law(List("a" -> 1))
+    law(List("a" -> 1, "b" -> 2, "a" -> 3))
+
+    forAll(genEntries)(law)
   }
 
   test("constructor empty-parens syntax is rejected in source conversion") {

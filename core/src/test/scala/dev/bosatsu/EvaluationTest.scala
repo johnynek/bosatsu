@@ -2086,6 +2086,70 @@ main = [Foo(1), Bar("1")]
     )
   }
 
+  test("Dict duplicate keys retain the last source-order value") {
+    evalTest(
+      List("""
+package A
+
+literal = {"k": 1, "k": 2}
+comprehension = {"k": n for n in [1, 2]}
+explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+
+main = (
+  literal.get_key("k"),
+  comprehension.get_key("k"),
+  explicit.get_key("k"),
+)
+"""),
+      "A",
+      Tuple(
+        VOption.some(VInt(2)),
+        VOption.some(VInt(2)),
+        VOption.some(VInt(2))
+      )
+    )
+  }
+
+  test("Dict duplicate keys compare evaluated keys, not key expressions") {
+    val expectedItems = VList(
+      List(Tuple(Str("k"), VInt(2)), Tuple(Str("other"), VInt(9)))
+    )
+
+    evalTest(
+      List("""
+package A
+
+def items_for(k):
+  pairs = [(k, 1), ("other", 9), (concat_String(["", k]), 2)]
+  literal = {k: 1, "other": 9, concat_String(["", k]): 2}
+  comprehension = {key: value for (key, value) in pairs}
+  explicit = pairs.foldl_List(
+    empty_Dict(string_Order),
+    (dict, (key, value)) -> dict.add_key(key, value))
+  (literal.items(), comprehension.items(), explicit.items())
+
+main = items_for("k")
+"""),
+      "A",
+      Tuple(expectedItems, expectedItems, expectedItems)
+    )
+  }
+
+  test("Dict comprehensions insert only the entries their filter keeps") {
+    evalTest(
+      List("""
+package A
+
+kept = {"k": n for n in [1, 2, 3] if n.cmp_Int(3) matches LT}
+none_kept = {"k": n for n in [1, 2, 3] if n.cmp_Int(0) matches LT}
+
+main = (kept.get_key("k"), none_kept.items())
+"""),
+      "A",
+      Tuple(VOption.some(VInt(2)), VList.VNil)
+    )
+  }
+
   test("json handling of Nat special case") {
     evalTestJson(
       List("""

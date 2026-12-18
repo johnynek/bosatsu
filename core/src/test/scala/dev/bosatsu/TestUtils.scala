@@ -120,20 +120,32 @@ object TestUtils {
       : Import[PackageName, NonEmptyList[Referant[Kind.Arg]]] =
     importAllPredef(PackageName.PredefName)
 
-  def sourceConvertedProgramOf(
+  private def sourceConvertedProgramOf(
       pack: PackageName,
+      imports: List[Import[PackageName, NonEmptyList[Referant[Kind.Arg]]]],
       str: String
   ): SourceConvertedProgram = {
     val stmt = statementsOf(str)
-    SourceConverter.toProgram(pack, Nil, stmt) match {
+    SourceConverter.toProgram(pack, imports, stmt) match {
       case Ior.Right(prog)   => prog
       case Ior.Both(_, prog) => prog
       case Ior.Left(err)     => fail(s"source conversion failed: $err")
     }
   }
 
+  def sourceConvertedProgramOf(
+      pack: PackageName,
+      str: String
+  ): SourceConvertedProgram =
+    sourceConvertedProgramOf(pack, Nil, str)
+
   def sourceConvertedProgramOf(str: String): SourceConvertedProgram =
     sourceConvertedProgramOf(testPackage, str)
+
+  // Converts `str` with all of Predef imported, so names written in the
+  // source resolve to the same Predef globals that desugaring emits.
+  def sourceConvertedProgramWithPredefOf(str: String): SourceConvertedProgram =
+    sourceConvertedProgramOf(testPackage, predefSourceImport :: Nil, str)
 
   def parsedTypeEnvOf(
       pack: PackageName,

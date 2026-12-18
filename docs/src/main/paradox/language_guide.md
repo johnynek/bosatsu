@@ -180,6 +180,30 @@ top_animal = match new_favorites:
   case []: "no favorites, :("
 ```
 
+### Dictionary literals and comprehensions
+Dictionaries with `String` keys also have literals and comprehensions:
+
+```
+ages = {"mammoth": 4000, "dog": 12}
+name_lengths = {name: length_String(name) for name in favorite_animals}
+```
+
+Entries are inserted in order, exactly like chained `add_key` calls, so when two
+entries have equal keys the later value replaces the earlier one. Keys are
+compared by value, not by how they are written. A comprehension inserts in
+iteration order, and with an `if` filter it inserts only the entries the filter
+keeps. All three of these map `"k"` to `2`:
+
+```
+literal = {"k": 1, "k": 2}
+comprehension = {"k": n for n in [1, 2]}
+explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+```
+
+Earlier versions kept the first value when a literal repeated a key, while
+comprehensions kept the last. A literal that relied on that should drop its
+later duplicate entries.
+
 ## Bindings
 All bindings start with a lowercase character and do not contain whitespace.
 
