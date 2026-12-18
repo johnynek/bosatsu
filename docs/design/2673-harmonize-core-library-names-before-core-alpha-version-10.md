@@ -238,13 +238,29 @@ Existing functions are renamed before the first export, so nothing public breaks
 | `sort(ord: Order[a], list)` | `sort_List(list, fn: (a, a) -> Comparison)`, matching `sort_Array` |
 | `get_List`, `set_List`, `eq_List` | unchanged |
 
-New: `filter_List`, `find_List`, `take_List`, `drop_List`, `last_List`, `zip_with_index_List`.
+New:
+
+- `filter_List`, `find_List`, `last_List`, `zip_with_index_List`.
+- `take_List(list, count)` and `drop_List(list, count)`.
+- `split_at_List(list, count) -> (List[a], List[a])`, which is `take_List` and `drop_List` in one pass.
+- `partition_List(list, fn: a -> Bool) -> (List[a], List[a])`, with the items where `fn` is `True` first and the rest second. Both lists keep their order.
+
+`partition_List` splits by a predicate, as in Scala and Haskell. Predef's `partition_String` splits at a separator, as Python's `str.partition` does. The two share a word and not a meaning. Each matches what users of that type expect, so both keep the name.
 
 `sort` keeps using `Nat` internally. A private import does not force an export, so the `exposes Bosatsu/Num/Nat` line goes away with `size`.
 
 ### B2. `Bosatsu/Option`
 
-`eq_Option` (existing), `if_Some` (moved, and the name the language guide teaches for `<-`), `map_Option`, `get_or_Option(opt, default)`, `or_else_Option(opt, alternative)`.
+- `eq_Option(eq)(left, right)`, existing.
+- `cmp_Option(cmp: (a, a) -> Comparison)(left, right) -> Comparison`, curried like `eq_Option`. `None` sorts before every `Some`.
+- `if_Some`, moved from `Proto/Wire`. It is the name the language guide teaches for `<-`.
+- `map_Option(opt, fn)`.
+- `get_or_Option(opt: Option[a], default: a) -> a`.
+- `or_else_Option(opt, alternative: Option[a]) -> Option[a]`.
+
+`get_or_Option` takes a plain value, not a thunk `() -> a`. A thunk would spare an expensive default when the option is `Some`, but it makes every call site noisier. The optimizer can give the same result. `get_or_Option` is a small pure function, so Matchless global inlining turns the call into an `if`/`else`, and `sinkBranchOnlyLets` then moves a default that only the `else` branch uses into that branch. Both passes exist today. A test must show it: the final Matchless for `get_or_Option(opt, expensive(x))` evaluates `expensive(x)` only in the `None` branch. If the test cannot be made to pass, the signature changes to a thunk before the package is exported. `or_else_Option` follows the same reasoning.
+
+This gives a rule for defaults. A helper written in Bosatsu takes the value. An `external` cannot be inlined, so `get_or_Array` and `get_or_Bytes` keep their thunks.
 
 ### B3. `Bosatsu/Num/Int` (new)
 
@@ -277,7 +293,7 @@ Invalid input raises `InvalidUtf8`. The writers go through `replace_file` with `
 ### B6. Smaller additions
 
 - **`Prog`:** `traverse(items, fn) -> Prog[e, List[b]]` and `for_each(items, fn) -> Prog[e, Unit]`. `LsExample` writes this loop by hand.
-- **`IO/Time`:** `instant_to_epoch_nanos`, `epoch_nanos_to_Instant`, `cmp_Instant`, `cmp_Duration`, `add_Duration`, `sub_Duration`, `duration_to_millis`, `duration_between(start, end)`. `Instant` is opaque with no accessor today, so a modification time can be neither printed nor compared.
+- **`IO/Time`:** `instant_to_epoch_nanos`, `epoch_nanos_to_Instant`, `cmp_Instant`, `cmp_Duration`, `add_Duration`, `sub_Duration`, `mul_Duration(d, factor: Int)`, `duration_to_millis`, `duration_between(start, end)`. `Instant` is opaque with no accessor today, so a modification time can be neither printed nor compared.
 - **`IO/Process`:** `command(program, args) -> Command` with inherited directory and environment, and `default_capture_limits`.
 - **`IO/Path`:** export the existing private `is_absolute`, and add `eq_Path`.
 
@@ -310,6 +326,7 @@ Steps 2 to 6 are independent of each other, except that step 6 uses the names fr
 - `Bosatsu/Array` and `Bosatsu/Bytes` exist, and `Bosatsu/Collection/Array` and `Bosatsu/IO/Bytes` do not. `get_env` and `env_names` are exported by `IO/System` only.
 - `Bosatsu/List` and `Bosatsu/Option` are exported, and `Bosatsu/Num/Nat` is not.
 - `if_Some` is exported by `Bosatsu/Option` only, and generated protobuf code compiles against it.
+- A Matchless test shows that a non-trivial default passed to `get_or_Option` is evaluated only in the `None` branch.
 - No constructor name is exported by two packages of `core_alpha`.
 - `ReservedNamesTest`, the export allowlist test, and the JVM, Node, Python and C test suites pass.
 
