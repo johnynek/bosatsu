@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2682` The unknown == hint suggests ordering functions for String and Float64
-- Pending steps: `1`
-- Completed steps: `0`
+- Pending steps: `0`
+- Completed steps: `1`
 - Total steps: `1`
 
 ## Summary
@@ -31,7 +31,7 @@ Follow-up proposal: distinguish Char from String in the existing literal classif
 
 ## Steps
 
-1. [ ] `step_1` Correct equality hints and cover their diagnostic and import behavior
+1. [x] `step_1` Correct equality hints and cover their diagnostic and import behavior
 
 Extend the existing `OperatorHints` mechanism in `core/src/main/scala/dev/bosatsu/OperatorHints.scala`. In `equalityFns`, replace `cmp_Float64` with `eq_Float64` and `cmp_String` with `eq_String` in both the single-kind and mixed-kind branches. Make the no-evidence fallback contain exactly `eq_Int`, `eq_Float64`, and `eq_String`, retaining deterministic ordering and the existing formatter. Preserve `CallSite.has` checking both operands: a recognized literal on either side must suffice even when the other side is an unannotated bound parameter.
 
@@ -62,3 +62,7 @@ Add focused diagnostic coverage beside the existing unknown-operator cases in `c
 - Compile `def same(left, right): 1 if left == right else 0` without an operator definition; assert the fallback lists only the three equality predicates and explains the absence of built-in equality and the need for an equality function plus operator alias.
 - Call `OperatorHints.hint` for `==` with empty lets and assert that the no-call-site fallback supplies the same equality examples and explanatory guidance.
 - Run String and Float64 programs importing `eq_String` or `eq_Float64` as `operator ==`; use equal and unequal operands in conditions and verify the resulting values.
+
+#### Completion Notes
+
+Corrected String and Float64 equality suggestions, limited fallback candidates to `eq_Int`, `eq_Float64`, and `eq_String`, and added explicit equality and operator-alias guidance when operand evidence is absent. Added diagnostic coverage for both operand orders, mixed and annotated literals, fallback behavior, and relational-hint separation, plus working String and Float64 import-alias tests. SBT 2.1.3 rejected the plan's `coreJVM/test:compile` syntax; equivalent `sbt "coreJVM / Test / compile"` passed. `sbt "coreJVM / Test / testOnly dev.bosatsu.ErrorMessageTest dev.bosatsu.OperatorTest"` passed all 107 and 4 tests, respectively.
