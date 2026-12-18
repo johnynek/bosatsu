@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2683` absolute_path can fail on an absolute input when the working directory is gone
-- Pending steps: `2`
-- Completed steps: `0`
+- Pending steps: `1`
+- Completed steps: `1`
 - Total steps: `2`
 
 ## Summary
@@ -37,7 +37,7 @@ The required safety behavior is that an absolute input succeeds unchanged withou
 
 ## Steps
 
-1. [ ] `step_1` Add failing regressions for cwd-independent absolute paths
+1. [x] `step_1` Add failing regressions for cwd-independent absolute paths
 
 Extend `core/src/test/scala/dev/bosatsu/EvaluationTest.scala` using its existing IO evaluation mechanism. Add the real `test_workspace/Bosatsu/IO/System.bosatsu` source to the test fixture's package inventory. Use `munit.ScalaCheckSuite` in place of `munit.FunSuite` so this suite can express generated-path contracts alongside its existing example tests. Compile the fixture once and reuse evaluated functions across generated inputs rather than recompiling Bosatsu per trial.
 
@@ -65,6 +65,10 @@ Run the new focused JVM regressions and the Python checks against the unchanged 
 - Check absolute `/link/../child` and relative `link/../child` without collapsing `..`, including healthy-cwd absolute behavior.
 - With a mocked Windows separator, cover drive-absolute `C:/child`, UNC `//server/share/child`, and an ordinary relative input; with a POSIX separator, verify that `C:/child` retains its existing relative classification.
 - Verify that constructing a relative-path Prog does not execute cwd, and running it executes the existing cwd effect once.
+
+#### Completion Notes
+
+Added JVM evaluator regressions using the real Path and System workspace sources, plus Python ENOENT checks. `sbt "coreJVM / Test / compile"` passed. Against unchanged production, JVM absolute-input checks failed as expected: `/` and Windows absolute paths received injected `NotFound`, and the healthy-cwd absolute case read cwd once. Relative error, deferred-effect, lexical-join, and POSIX/Windows relative controls passed. `./test_python.sh` reached the expected `(0, 'working_dir')` failure for `/` after its relative-error and healthy-cwd controls passed.
 
 2. [ ] `step_2` Short-circuit absolute inputs using the existing path predicate
 

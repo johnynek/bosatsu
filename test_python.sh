@@ -266,10 +266,63 @@ def home_bytes():
     return None if home == ProgExt._none else ProgExt._bytes_view_slice(home[1])
 
 if os.name == "posix":
+    import errno
     import pwd
     import platform
     import socket
+    import Bosatsu.IO.Path as PathIO
+    import Bosatsu.IO.System as SystemIO
     from types import SimpleNamespace
+
+    def path_from_text(text):
+        parsed = PathIO.string_to_Path(text)
+        assert parsed[0] == 1, parsed
+        return parsed[1]
+
+    def path_bytes(path):
+        return ProgExt._bytes_view_slice(PathIO.path_to_Bytes(path))
+
+    root = path_from_text("/")
+    absolute_with_dotdot = path_from_text("/link/../child")
+    relative_with_dotdot = path_from_text("link/../child")
+    with patch.object(
+        os,
+        "getcwdb",
+        side_effect=OSError(errno.ENOENT, "working directory removed"),
+    ) as failed_cwd:
+        root_result = ProgExt._run_prog_value(SystemIO.absolute_path(root))
+        root_cwd_calls = failed_cwd.call_count
+        relative_result = ProgExt._run_prog_value(
+            SystemIO.absolute_path(relative_with_dotdot)
+        )
+        relative_cwd_calls = failed_cwd.call_count - root_cwd_calls
+
+    assert not relative_result[0]
+    assert relative_result[1] == (ProgExt._IOERR_NOT_FOUND, "working_dir")
+    assert relative_cwd_calls == 1
+
+    with patch.object(os, "getcwdb", return_value=b"/base") as healthy_cwd:
+        absolute_control = ProgExt._run_prog_value(
+            SystemIO.absolute_path(absolute_with_dotdot)
+        )
+        absolute_cwd_calls = healthy_cwd.call_count
+        relative_control = ProgExt._run_prog_value(
+            SystemIO.absolute_path(relative_with_dotdot)
+        )
+        healthy_relative_cwd_calls = healthy_cwd.call_count - absolute_cwd_calls
+
+    assert absolute_control[0]
+    assert path_bytes(absolute_control[1]) == b"/link/../child"
+    assert relative_control[0]
+    assert path_bytes(relative_control[1]) == b"/base/link/../child"
+    assert healthy_relative_cwd_calls == 1
+
+    # These root assertions intentionally run after the relative and healthy
+    # cwd controls so a failing regression still exercises both controls.
+    assert root_result[0], root_result[1]
+    assert path_bytes(root_result[1]) == b"/"
+    assert root_cwd_calls == 0
+    assert absolute_cwd_calls == 0
 
     start_dir = os.getcwd()
     moved_dir = tempfile.mkdtemp()
