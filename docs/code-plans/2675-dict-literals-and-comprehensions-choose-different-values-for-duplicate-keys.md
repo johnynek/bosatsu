@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2675` Dict literals and comprehensions choose different values for duplicate keys
-- Pending steps: `1`
-- Completed steps: `1`
+- Pending steps: `0`
+- Completed steps: `2`
 - Total steps: `2`
 
 ## Summary
@@ -63,7 +63,7 @@ Run `sbt "coreJVM/testOnly dev.bosatsu.SourceConverterTest dev.bosatsu.Evaluatio
 
 Added evaluator regressions for duplicate values, differently expressed equal keys, filtered entries, and an all-excluded comprehension, plus a bounded SourceConverter property with deterministic empty, singleton, and repeated-key cases. The focused `sbt "coreJVM/testOnly dev.bosatsu.SourceConverterTest dev.bosatsu.EvaluationTest"` run compiled and failed on the expected literal-order regressions: the literal returned `Some(1)` while comprehension and explicit insertion returned `Some(2)`, and the converter property showed reversed literal insertions. The filtered comprehension returned `Some(2)` and the all-excluded comprehension was empty.
 
-2. [ ] `step_2` Preserve literal insertion order and document duplicate-key semantics
+2. [x] `step_2` Preserve literal insertion order and document duplicate-key semantics
 
 In `core/src/main/scala/dev/bosatsu/SourceConverter.scala`, change only the `DictDecl` / `ListLang.Cons(items)` lowering: traverse `items` in source order instead of `items.reverse`, rename `revDecs` to reflect its new ordering, and retain the existing `foldLeft(empty)` and local `add` helper. Add a short comment explaining that forward insertion makes later duplicate keys replace earlier values. Continue converting and inserting every entry through the existing mechanism; do not deduplicate syntax, introduce a new dictionary constructor, or change `add_key`.
 
@@ -88,3 +88,7 @@ Compile with `sbt "coreJVM/test:compile"`, rerun the two focused suites from ste
 #### Assertion Tests
 
 - None recorded.
+
+#### Completion Notes
+
+Changed `DictDecl` literal lowering to traverse and insert entries in source order through the existing `add` helper, and documented last-write-wins behavior with literal, comprehension, and explicit insertion examples. The pre-fix focused suites reproduced the defect (`Some(1)` for the literal versus `Some(2)` for the comprehension and explicit insertion). After the fix, `sbt "coreJVM/Test/compile"`, `sbt "coreJVM/testOnly dev.bosatsu.SourceConverterTest dev.bosatsu.EvaluationTest"`, and `sbt "doc; paradox"` passed. The plan's `coreJVM/test:compile` syntax was rejected by this sbt parser before compilation.
