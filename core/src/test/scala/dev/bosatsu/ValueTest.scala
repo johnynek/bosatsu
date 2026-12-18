@@ -74,13 +74,16 @@ class ValueTest extends munit.ScalaCheckSuite {
     Prop.all(propList, propUnapply)
   }
 
+  private val stringOrder: Ordering[String] =
+    (left, right) => StringUtil.codePointCompare(left, right)
+
   val stringValue: Gen[List[(String, Value)]] =
     Gen.listOf(Gen.zip(Arbitrary.arbitrary[String], genValue))
 
   test("VDict round trips") {
     forAll(stringValue) { svs =>
       val dictv = VDict.fromStringKeys(svs)
-      val svsDedup = svs.toMap.toList.sortBy(_._1)
+      val svsDedup = svs.toMap.toList.sortBy(_._1)(using stringOrder)
 
       dictv match {
         case VDict(asMap) =>
@@ -112,7 +115,7 @@ class ValueTest extends munit.ScalaCheckSuite {
 
     // the above should compare keys of tuples
     forAll(stringValue) { svs =>
-      val svsSorted = svs.sortBy(_._1)
+      val svsSorted = svs.sortBy(_._1)(using stringOrder)
 
       val sortByOrd =
         svs.sortBy { case (k, _) => ExternalValue(k): Value }(using ord)
