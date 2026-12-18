@@ -207,33 +207,11 @@ bindings within a `def`, and within the body of a top-level binding, keeps the
 same type. `def` and lambda parameters may always start a new shadow.
 
 ### Naming style
-For consistency across the bosatsu compiler repository, prefer these naming
-conventions:
-
-1. Bindable names (defs, values, parameters, locals) use lowercase with
-   underscore separation.
-
-1. Type and constructor names use UpperCamelCase.
-1. If a bindable name includes a type name, put the full type name at the end
-   after an underscore.
-
-Examples:
-
-```bosatsu
-# preferred bindable names
-def fold_left_Tree(t: Tree[a], init: b, fn: (b, a) -> b) -> b: ...
-def one_of(ps: List[Parser[a]]) -> Parser[a]: ...
-def string_to_Int(s: String) -> Option[Int]: ...
-eq_TreeList_Int = eq_TreeList(eq_Int)
-
-# avoid
-def foldTree(...): ...     # camelCase bindable
-def Tree_fold(...): ...    # type name in first position
-def fold_T(...): ...       # partial/abbreviated type name
-```
-
-This convention keeps names readable and searchable, especially when multiple
-implementations of a common operation exist for different types.
+Use `UpperCamelCase` for types and constructors and `snake_case` for functions,
+values, parameters and locals. When callers need to distinguish operations
+by type, put the full type name last, as in `words.map_List(length_String)`.
+Keep names like `open_file` short. Use `as` for a clash specific to one file.
+See [Naming Bosatsu APIs](naming_conventions.html) for the decision rules.
 
 ### Block expressions
 You can group a sequence of bindings and defs in parentheses to produce a
@@ -264,20 +242,20 @@ for-comprehensions.
 
 Await-style example:
 ```
-def await(p, fn): p.flat_map(fn)
+from Bosatsu/Prog import await, pure
+from Bosatsu/IO/Std import println
 
-main = (
-  args <- read_env.await()
-  _ <- println("args = ${args}").await()
-  pure(0)
+greeting = (
+  name <- pure("Bosatsu").await()
+  println("Hello, ${name}")
 )
 ```
 
-List `flat_map` example:
+List `flat_map_List` example:
 ```
 pair_sums = (
-  x <- [1, 2, 3].flat_map()
-  y <- [x, x.add(10)].flat_map()
+  x <- [1, 2, 3].flat_map_List()
+  y <- [x, x.add(10)].flat_map_List()
   [add(x, y)]
 )
 ```
@@ -285,7 +263,9 @@ pair_sums = (
 `Option` helper example:
 ```
 def if_Some(opt: Option[a], fn: a -> Option[b]) -> Option[b]:
-  flat_map(opt, fn)
+  match opt:
+    case Some(a): fn(a)
+    case None: None
 
 sum_if_both_some = (oa: Option[Int], ob: Option[Int]) -> (
   a <- oa.if_Some()
@@ -973,8 +953,9 @@ When to use existentials:
   internal consistency inside a match branch.
 
 ## The Bosatsu Predef
-The predef includes Int, String, List, Option, Either types and some associated
-functions. It also defines the built-in test types `Assertion` and `TestSuite`.
+`Bosatsu/Predef` includes `Int`, `String`, `List`, `Option`, `Dict` and their
+associated functions. It also defines the built-in `Test` type with
+constructors `Assertion` and `TestSuite`.
 
 ## Packages
 All names are private unless exported. All names from external packages must be
@@ -1153,10 +1134,10 @@ expression filter:
 Bosatsu expressions are pure: evaluating Bosatsu code does not directly read
 stdin, write stdout, mutate state, or throw exceptions.
 
-Instead, effectful behavior is represented as data using `Prog[env, err, a]`.
+Instead, effectful behavior is represented as data using `Prog[err, a]`.
 When you write I/O-heavy code, you are building a program description inside
 Bosatsu. That description can be transformed and composed (for example with
-`map`, `flat_map`, or `await`-style syntax), but it is not executed by Bosatsu
+`map` or `await`-style syntax), but it is not executed by Bosatsu
 itself.
 
 Execution happens only when a runtime is given a `Main` program entrypoint. In
@@ -1176,7 +1157,7 @@ For benchmarks, `Bosatsu/Prog` also exposes:
 1. `observe[a](a: a) -> forall err. Prog[err, Unit]`
 
 `observe` is an effectful consume barrier. It only runs when sequenced into an
-executed `Prog` (for example inside `Main` or `ProgTest` via `await`/`flat_map`).
+executed `Prog` (for example inside `Main` or `ProgTest` via `await`).
 If you call `observe` but never execute that `Prog`, it has no effect.
 
 `Bosatsu/Prog` also exposes `Var[a]` for effectful mutable cells. Allocate a

@@ -7,13 +7,20 @@ touch_paths:
   - docs/src/main/paradox/index.md
   - docs/src/main/paradox/language_guide.md
   - docs/src/main/paradox/generating_protobuf.md
+  - docs/src/main/paradox/files_and_directories.md
   - core/src/main/resources/bosatsu/predef.bosatsu
   - core/src/main/scala/dev/bosatsu/Predef.scala
+  - core/src/main/scala/dev/bosatsu/PredefName.scala
+  - core/src/main/scala/dev/bosatsu/SourceConverter.scala
+  - core/src/main/scala/dev/bosatsu/Matchless.scala
+  - core/src/main/scala/dev/bosatsu/OperatorHints.scala
   - core/src/main/scala/dev/bosatsu/ReservedPackage.scala
   - core/src/main/scala/dev/bosatsu/codegen/python/PythonGen.scala
   - core/src/main/scala/dev/bosatsu/protobuf/ProtoToBosatsu.scala
   - core/.jvm/src/main/scala/dev/bosatsu/PredefIoCorePlatform.scala
   - core/.js/src/main/scala/dev/bosatsu/PredefIoCorePlatform.scala
+  - core/.jvm/src/test/scala/dev/bosatsu/ReservedNamesTest.scala
+  - core/.jvm/src/test/scala/dev/bosatsu/library/LibConfigJvmTest.scala
   - c_runtime/bosatsu_ext_Bosatsu_l_Collection_l_Array.c
   - c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Bytes.c
   - c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core.c
@@ -35,6 +42,10 @@ touch_paths:
   - test_workspace/Bosatsu/Proto/Wire.bosatsu
   - test_workspace/Bosatsu/Json.bosatsu
   - test_workspace/Char.bosatsu
+  - test_workspace/Prog.bosatsu
+  - test_workspace/Bosatsu/IO/Std.bosatsu
+  - test_workspace/Bosatsu/String.bosatsu
+  - test_workspace/Int.bosatsu
   - test_workspace/Int64.bosatsu
   - test_workspace/List.bosatsu
   - test_workspace/Option.bosatsu
@@ -43,304 +54,389 @@ estimated_size: L
 generated_at: 2026-12-17T00:00:00Z
 ---
 
-# Issue #2673 Design: Harmonize core library names before core_alpha version 10
+# Naming the core library for core_alpha 10
 
-_Issue: #2673 (https://github.com/johnynek/bosatsu/issues/2673)_
+[Issue #2673](https://github.com/johnynek/bosatsu/issues/2673) · [Naming Bosatsu APIs](../src/main/paradox/naming_conventions.md)
 
-## Summary
+**Include the type when an ordinary caller needs it to choose an operation.**
+Use `as` when the clash belongs to one caller. A repeated name across packages
+is fine.
 
-`core_alpha` goes from 9.0.2 to 10.0.0 because the `IO/Core` split already broke compatibility. This design uses that release to adopt one written naming rule, rename the 33 public names that break it, settle `length` versus `size` and the fold argument order, move two packages and two functions, and decide the names of the everyday helpers we want to add (`Bosatsu/List`, `Bosatsu/Option`, `Bosatsu/Num/Int`, `Bosatsu/String`, whole-file UTF-8 IO).
+The `IO/Core` split already requires [core_alpha 10.0.0](../../test_workspace/core_alpha_conf.json).
+Use that release to make conversions predictable, align related collection
+operations and remove redundant exports. Publish a small List and Option API.
+Keep the shared constructors, the `path_*` family and Eval's `map` and
+`flat_map`.
 
-The work splits in two. Part A is every breaking change, and all of it must land before version 10. Part B is additions. They can land later without a major version, but their names are fixed here so they follow the rule from the start.
+There are three independent decisions.
 
-## Context
-
-The audit compared `origin/main` (ffc8ff495) with v0.0.71.
-
-- 21 packages are exported, up from 13. `IO/Core` became `File`, `Handle`, `Path`, `Process`, `Random`, `System`, `Terminal` and `Time`, and `Prog/Concurrent` is new.
-- Those packages and Predef export 422 values, of which 189 are `external`.
-- Predef is unchanged since v0.0.71. It ships with the compiler, not with `core_alpha`, so a Predef rename breaks every program whatever the library version.
-- Each renamed `external` changes in four runtimes: the JVM evaluator, Node, Python and C. The C symbol is derived from the package and the name.
-- Bosatsu has no qualified access. A program that wants `map` from two packages must alias one with `as`. Today 74 of 1,037 imported names in the repository use `as`, so the exported name is nearly always the name people read.
-
-## Goals
-
-1. One short naming rule that the existing code mostly follows already.
-2. Every public name follows it at version 10.
-3. The rule is published in the user documentation so new code is reviewed against it.
-4. Helpers that almost every small program needs have a home and a decided name.
-
-## Non-goals
-
-1. Changing behavior, except the two argument orders and the validation noted below.
-2. Exporting `Bosatsu/Num/Nat`. Recursion on `Int` is checked now, so `Nat` is a special case and stays private.
-3. A qualified-import feature in the language.
-4. Keeping the old names as deprecated aliases. See the open questions.
-
-## The naming rule
-
-This section is the text for the new user-facing page (see Documentation).
-
-1. **Case.** Types and constructors are `CamelCase`. Values and functions are `snake_case`.
-2. **A type in a function name goes last, spelled as the type.** Add it only when the verb is generic, meaning it applies to many types: `map`, `foldl`, `get`, `set`, `length`, `empty`, `cmp`, `eq`, `concat`, `slice`, `sort`, `range`, `reverse`. Examples: `foldl_List`, `length_Bytes`, `cmp_Path`.
-3. **A name that already says its domain stays bare.** `open_file`, `list_dir`, `spawn`, `sleep`, `is_ascii_digit`, `sin`. Most functions in the effect packages (`Prog`, `Prog/Concurrent`, `IO/*`) are of this kind.
-4. **Conversions are `<source>_to_<Target>`, never `from_`.** The source is lowercase only because an identifier must start lowercase. This is the one place a type is lowercased. A compound type reads as it is written: `char_List_to_String`, `int_Array_to_Bytes`. A target that is a unit or an encoding, not a type, is lowercase: `duration_to_nanos`, `bytes_to_hex_String`.
-5. **Predef follows point 2 strictly**, because every file imports it. Only the names behind operators and logic stay bare: `add`, `sub`, `mul`, `div`, `div_mod`, `addf`, `subf`, `mulf`, `divf`, `and`, `or`, `not`, `xor`, `implies`, `trace`. `range` also stays bare, because it matches the Python builtin.
-6. **One word for one idea.** `length`, not `size` or `len`. `cmp_T` and `eq_T` for comparison. `empty_T` for the empty value.
-7. **Folds differ on purpose.** `foldl_T(container, init, fn)` where `fn` is `(acc, item) -> acc`, and `foldr_T(container, fn, init)` where `fn` is `(item, acc) -> acc`. The two calls have different types, so the type checker catches a mix-up.
-8. **A type's home package may re-export Predef functions for that type.** `Bosatsu/Num/Float64` exports `addf` so that a reader sees one grouped import, such as `from Bosatsu/Num/Float64 import addf as operator +`. Two names for one function inside the same package are not allowed.
-9. **Name the encoding.** Text IO says `utf8`, so another encoding can be added later without renaming.
-
-### Rules considered and rejected
-
-| Rule | Names renamed | Externals | Use sites in `.bosatsu` files | Why not |
-|---|---|---|---|---|
-| Bare names outside Predef, alias with `as` | about 120 | 70 | about 1,500 in 34 files | With no qualified access the suffix returns at every import, spelled differently in each file. |
-| No capitals in function names | 157 | 99 | about 2,350 in 74 of 174 files | Largest change, loses the cue that separates type from verb, and does not fix the prefix or suffix position. |
-
-## Part A: breaking changes before version 10
-
-### A1. Package placement
-
-| Change | Reason | Cost |
-|---|---|---|
-| `Bosatsu/Collection/Array` becomes `Bosatsu/Array` | It is the only exported `Collection`, and none is planned. It then matches `Bosatsu/Lazy` and `Bosatsu/Eval`. | 29 files, 139 occurrences, including the C runtime file names |
-| `Bosatsu/IO/Bytes` becomes `Bosatsu/Bytes` | `Bytes` is pure data. `Proto/Wire` and `IO/Path` use it without doing IO. | 41 files, 130 occurrences, including the C runtime file names |
-| `get_env` and `env_names` move from `IO/Process` to `IO/System` | They describe the host, like `working_dir` and `home_dir`. `IO/Terminal` imports `IO/Process` only for `get_env`. | 2 externals, 19 uses in `.bosatsu` files |
-| `Bosatsu/List` and `Bosatsu/Option` become exported | See Part B. | Additive |
-
-`Bosatsu/Num/Float64` and `Bosatsu/Num/Int64` stay where they are. `Bosatsu/Num/Int` joins them (Part B).
-
-### A2. Renames
-
-Use counts are whole-word matches in `.bosatsu` files on `origin/main`. For the Predef names they are upper bounds, because `items` and `reverse` are also ordinary words. The package column uses the names after A1.
-
-| Package | Old name | New name | External | Uses |
-|---|---|---|---|---|
-| Predef | `concat` | `concat_List` | no | 8 |
-| Predef | `reverse` | `reverse_List` | no | 56 |
-| Predef | `reverse_concat` | `reverse_concat_List` | no | 5 |
-| Predef | `items` | `items_Dict` | no | 51 |
-| Predef | `add_key` | `set_Dict` | no | 5 |
-| Predef | `get_key` | `get_Dict` | no | 6 |
-| Predef | `remove_key` | `remove_Dict` | no | 4 |
-| Predef | `string_Order` | `order_String` | no | 2 |
-| `Bytes` | `from_List_Int` | `int_List_to_Bytes` | yes | 46 |
-| `Bytes` | `to_List_Int` | `bytes_to_Int_List` | yes | 19 |
-| `Bytes` | `from_Array_Int` | `int_Array_to_Bytes` | yes | 4 |
-| `Bytes` | `to_Array_Int` | `bytes_to_Int_Array` | yes | 4 |
-| `Bytes` | `hex_String` | `bytes_to_hex_String` | yes | 9 |
-| `Bytes` | `utf8_bytes_from_String` | `string_to_utf8_Bytes` | yes | 34 |
-| `Bytes` | `utf8_bytes_to_String` | `utf8_Bytes_to_String` | yes | 23 |
-| `Bytes` | `size_Bytes` | `length_Bytes` | yes | 17 |
-| `Array` | `from_List_Array` | `list_to_Array` | yes | 32 |
-| `Array` | `to_List_Array` | `array_to_List` | yes | 40 |
-| `Array` | `size_Array` | `length_Array` | yes | 7 |
-| `Num/Int64` | `min_i64` | `min_Int64` | yes | 14 |
-| `Num/Int64` | `max_i64` | `max_Int64` | yes | 6 |
-| `IO/Path` | `path_join` | `join_Path` | no | 45 |
-| `IO/Path` | `path_parent` | `parent_Path` | no | 17 |
-| `IO/Path` | `path_file_name` | `file_name_Path` | no | 11 |
-| `IO/Path` | `path_display` | `display_Path` | no | 10 |
-| `IO/Time` | `duration_from_nanos` | `nanos_to_Duration` | no | 30 |
-| `IO/Time` | `duration_from_millis` | `millis_to_Duration` | no | 11 |
-| `IO/Time` | `duration_from_seconds` | `seconds_to_Duration` | no | 9 |
-| `IO/File` | `posix_mode` | `int_to_PosixMode` | no | 4 |
-| `Char` | `utf8_len` | `utf8_length` | no | 6 |
-| `Eval` | `from_Lazy` | `lazy_to_Eval` | no | 3 |
-| `Eval` | `map` | `map_Eval` | no | not counted |
-| `Eval` | `flat_map` | `flat_map_Eval` | no | not counted |
-
-Totals: 33 names, 13 of them externals, about 540 use sites plus the two `Eval` verbs.
-
-Notes:
-
-- The compiler names `concat` and `reverse` (through `PredefName.value`) and `Eval`'s `flat_map`. Those references change in the same commit, and `ReservedNamesTest` checks them.
-- `Eval` and `Prog` both export `map`. It is the only real collision between two exported packages. `Eval` is a data type, so it takes the suffix. `Prog` is the ambient effect and stays bare under point 3.
-- `range` stays (rule point 5). `range_Array` and `range_Char` keep their suffixes, since they are not in Predef.
-- `path_sep` stays. It is a `String` constant and reads as the English phrase "path separator", not as a function on `Path`.
-- `error_to_String` stays. `IOError` has no natural lowercase spelling, and the package name already says which error.
-- The Dict names could instead keep the word `key` (`add_key_Dict`, `get_key_Dict`). `set_Dict` and `get_Dict` were chosen to match `set_Array` and `get_Array`.
-
-### A3. `length`, not `size`
-
-`length_List` and `length_String` are in Predef and stay. `size_Array`, `size_Bytes` and `utf8_len` change as listed above. `len` was considered because it is what Python uses, but the names are already long and are not Python's exactly, so the full word reads better.
-
-Not affected: the field `FileStat.size_bytes`, `TerminalSize` and `terminal_size`. These are sizes of things, not element counts.
-
-### A4. Fold argument order
-
-`foldl_List(list, init, fn)` and `foldr_List(list, fn, init)` differ on purpose (rule point 7).
-
-| Function | Today | Version 10 |
-|---|---|---|
-| `foldl_Array` | `(ary, init, fn)` | unchanged |
-| `foldl_with_index_Array` | `(ary, init, fn)` | unchanged |
-| `foldl_Bytes` | `(bytes, init, fn)` | unchanged |
-| `foldr_Array` | `(ary, init, fn)` | `(ary, fn, init)` |
-
-`foldr_Array` is an external with 4 uses in `.bosatsu` files. The private `range_foldr` in `Bosatsu/Loops` should follow when it is next touched.
-
-### A5. Exports removed or moved
-
-| Name | Package | Change | Reason |
-|---|---|---|---|
-| `if_Some` | `Proto/Wire` | Move to `Bosatsu/Option` | A generic `Option` helper. `Json` has a private copy and the language guide defines a third. `ProtoToBosatsu.scala` changes the import it generates. |
-| `is_digit`, `is_hex` | `Char` | Remove | `to_digit` is ASCII-only, so these are the same functions as `is_ascii_digit` and `is_ascii_hex` (rule point 8). |
-| `true_Eval`, `false_Eval`, `zero_Eval`, `one_Eval`, `unit_Eval` | `Eval` | Stop exporting | They exist to share one allocation, but nothing outside `Eval` uses them and there is no measurement. Removing an export later is breaking and adding one is not, so they come back when a benchmark asks for them. |
-| `size` | `Bosatsu/List` | Remove | It returns `Nat`, which would force `Nat` to be exported. `length_List` exists. |
-
-### A6. Names reviewed and kept
-
-- **Predef re-exports in `Num/Float64` and `Char`.** `addf`, `subf`, `mulf`, `divf`, `cmp_Float64`, `eq_Float64`, `char_to_Int`, `int_to_Char` and `cmp_Char` stay (rule point 8).
-- **`random_hex`.** A common utility, used by `IO/File` for temporary names.
-- **`read_stdin_utf8_bytes`.** The name is right and the documentation is wrong. `read_utf8(h, max_chars)` is documented as a limit in Unicode scalars, but the JVM, Python and C runtimes all read at most `min(n, 8192)` bytes and then finish a split scalar. So `n` is a byte budget, which is cheap to count in bulk, and a scalar is 1 to 4 bytes. Change: rename the parameter of `read_utf8` to `max_bytes`, fix its comment, and document the 8192 cap.
-- **`spawn` and `with_process`.** See the next section.
-
-### A7. `spawn` and `with_process`
-
-They are not redundant, and both stay.
-
-- `spawn(cmd, args, stdio)` is `spawn_command` with the working directory and environment inherited. In the repository's own tests `spawn` has 14 uses and `spawn_command` has 2, and `with_process` has 10 uses against 13 for `with_command`. The short forms are what people reach for.
-- `with_process` also gives a simpler error contract. Its `map_error` takes a plain `IOError`, where `with_command` makes the caller handle `LaunchFailed` and `CleanupFailed`.
-
-Two things should change:
-
-1. `spawn` is its own `external`, so each runtime has two launch paths, and only `spawn_command` rejects an empty program or a NUL byte before launch. Define `spawn` in Bosatsu as `spawn_command(command(cmd, args), stdio)`. That removes one external from four runtimes and gives both forms the same validation. `with_process` is already such a wrapper.
-2. Add `command(program, args)` (Part B), so the full form does not need three constructor imports for the common case.
-
-### A8. Constructor collisions
-
-Two constructor names are exported by two packages that programs import together.
-
-| Constructor | Today | Proposed |
-|---|---|---|
-| `Other` | `IOError.Other(context, code, message)` and `FileKind.Other` | `OtherError(...)` and `OtherKind`, following `OtherOs` and `OtherArch` in `IO/System` |
-| `Null` | `Stdio.Null` and `Json.Nullable.Null` | `Stdio.DevNull`; `Nullable.Null` stays because the JSON commands know it |
-
-## Part B: additions
-
-None of these break anything. They are listed so their names follow the rule. Each new package exports the Predef functions for its type as well (rule point 8), so one import line can name everything a file uses for that type.
-
-### B1. `Bosatsu/List` (export the existing package)
-
-Existing functions are renamed before the first export, so nothing public breaks.
-
-| Today (private) | Exported as |
+| When | Scope |
 |---|---|
-| `any` | `any_List` |
-| `exists` | `exists_List` |
-| `for_all` | `for_all_List` |
-| `head` | `head_List` |
-| `uncons` | `uncons_List` |
-| `sum` | `sum_List` |
-| `zip` | `zip_List` |
-| `sort(ord: Order[a], list)` | `sort_List(list, fn: (a, a) -> Comparison)`, matching `sort_Array` |
-| `get_List`, `set_List`, `eq_List` | unchanged |
+| [Before 10](#before-10) | Breaking library changes, including moving `if_Some` into Option. Publish the first List and Option exports together. |
+| [Compatible additions](#compatible-additions) | Add operations that unlock opaque values, remove repeated work or give an everyday task a reliable contract. These can ship after 10. |
+| [Compiler migration](#compiler-migration) | Change the eight Predef names on a compiler release schedule. Pinning an older library cannot protect a program from changes to Predef. |
 
-New:
+This document decides the API. Correctness reports and their fixes are tracked separately.
 
-- `filter_List`, `find_List`, `last_List`, `zip_with_index_List`.
-- `take_List(list, count)` and `drop_List(list, count)`.
-- `split_at_List(list, count) -> (List[a], List[a])`, which is `take_List` and `drop_List` in one pass.
-- `partition_List(list, fn: a -> Bool) -> (List[a], List[a])`, with the items where `fn` is `True` first and the rest second. Both lists keep their order.
+## Deciding when to name the type
 
-`partition_List` splits by a predicate, as in Scala and Haskell. Predef's `partition_String` splits at a separator, as Python's `str.partition` does. The two share a word and not a meaning. Each matches what users of that type expect, so both keep the name.
+Use `UpperCamelCase` for types and constructors and `snake_case` for values.
+Start with a typical call and its imports. Include a use as a function argument
+when that is how people choose the operation. Apply the first rule that settles
+the choice. The [user guide](../src/main/paradox/naming_conventions.md) is the
+reference for future reviews.
 
-`sort` keeps using `Nat` internally. A private import does not force an export, so the `exposes Bosatsu/Num/Nat` line goes away with `size`.
+1. **Conversion.** Identify both representations with `source_to_Target`.
+   Start the source with a lowercase letter and keep full type names in
+   compound representations, as in `int_List_to_Bytes`. A checked conversion
+   still names its successful result, as in `string_to_Int`. Spell out units
+   and encodings, as in `duration_to_nanos` and `string_to_utf8_Bytes`.
+2. **Existing family.** Match the closest contract, including argument order.
+   Use `eq_T`, `cmp_T`, `length_T`, `empty_T` and `foldl_T` for peers.
+   A shared verb alone is weak evidence. Specify behavior in words when
+   that is the distinction, as in `open_file_follow`.
+3. **Predef.** Every file sees the name. Include the type on a new operation
+   there if it would make sense for several types. Prefer an explicit package
+   for domain helpers.
+4. **Ordinary use.** Add `_Type` if callers repeatedly need to distinguish
+   operations in one scope or select a function by type, as in
+   `words.map_List(length_String)`. Otherwise use the short name, such as
+   `sleep` or `spawn`.
 
-### B2. `Bosatsu/Option`
+On a tie, use the shorter new name or keep the existing published name.
+For a rename, show what readers lose when the suffix is removed. For a clash,
+show a caller that needs both names and try a local alias first.
 
-- `eq_Option(eq)(left, right)`, existing.
-- `cmp_Option(cmp: (a, a) -> Comparison)(left, right) -> Comparison`, curried like `eq_Option`. `None` sorts before every `Some`.
-- `if_Some`, moved from `Proto/Wire`. It is the name the language guide teaches for `<-`.
-- `map_Option(opt, fn)`.
-- `get_or_Option(opt: Option[a], default: a) -> a`.
-- `or_else_Option(opt, alternative: Option[a]) -> Option[a]`.
+```bosatsu
+from Bosatsu/IO/File import list_dir
+from Bosatsu/IO/Path import path_display
+from Bosatsu/Prog import map
 
-`get_or_Option` takes a plain value, not a thunk `() -> a`. A thunk would spare an expensive default when the option is `Some`, but it makes every call site noisier. The optimizer can give the same result. `get_or_Option` is a small pure function, so Matchless global inlining turns the call into an `if`/`else`, and `sinkBranchOnlyLets` then moves a default that only the `else` branch uses into that branch. Both passes exist today. A test must show it: the final Matchless for `get_or_Option(opt, expensive(x))` evaluates `expensive(x)` only in the `None` branch. If the test cannot be made to pass, the signature changes to a thunk before the package is exported. `or_else_Option` follows the same reasoning.
-
-This gives a rule for defaults. A helper written in Bosatsu takes the value. An `external` cannot be inlined, so `get_or_Array` and `get_or_Bytes` keep their thunks.
-
-### B3. `Bosatsu/Num/Int` (new)
-
-`lt_Int`, `lte_Int`, `gt_Int`, `gte_Int`, `min_Int`, `max_Int`, `abs_Int`, `negate_Int`. `lte_Int` and `gte_Int` are written by hand in three files today. The package also exports the Predef `Int` functions and `operator +`, `-`, `*`, `/`, as `Num/Int64` and `Num/Float64` do.
-
-### B4. `Bosatsu/String` (new)
-
-`split_String(s, sep)`, `join_String(items, sep)`, `lines_String`, `trim_String`, `trim_start_String`, `trim_end_String`, `starts_with_String`, `ends_with_String`, `contains_String`, `replace_String(s, target, replacement)`, `repeat_String(s, count)`, `to_ascii_lower_case_String`, `to_ascii_upper_case_String`.
-
-`starts_with` and `ends_with` match the `Bytes` names. `IO/Path` and `IO/System` each have a private ASCII lowercase function, `IO/Path` has a private splitter, and `IO/Std` has a private trailing-CR trim. They switch to this package.
-
-### B5. Whole-file and whole-stream UTF-8 IO
-
-There is one family, and every name says `utf8` or `bytes`:
-
-```
-# Bosatsu/IO/Handle
-def read_all_utf8(h: Handle) -> Prog[IOError, String]
-def read_line_utf8(h: Handle) -> Prog[IOError, Option[String]]
-
-# Bosatsu/IO/File
-def read_file_utf8(path: Path) -> Prog[IOError, String]
-def read_file_bytes(path: Path) -> Prog[IOError, Bytes]
-def write_file_utf8(path: Path, text: String) -> Prog[IOError, Unit]
-def write_file_bytes(path: Path, bytes: Bytes) -> Prog[IOError, Unit]
+def display_entries(dir):
+  list_dir(dir).map(paths -> paths.map_List(path_display))
 ```
 
-Invalid input raises `InvalidUtf8`. The writers go through `replace_file` with `DefaultPermissions`, so a failed write leaves the old file intact. `IO/Std`'s `read_line` and `read_all_stdin` become calls to the `Handle` functions. `read_line` reads one scalar per call today, so `read_line_utf8` may need an external to be fast.
+The outer `map` transforms the program result and the inner `map_List` visits
+each path. The same distinction motivates `map_Option` for a program returning
+`Option[String]`, such as `get_env("USER")`. In a file combining Prog and Eval
+one can write `from Bosatsu/Eval import map as map_Eval`.
 
-### B6. Smaller additions
+### Evidence from imports
 
-- **`Prog`:** `traverse(items, fn) -> Prog[e, List[b]]` and `for_each(items, fn) -> Prog[e, Unit]`. `LsExample` writes this loop by hand.
-- **`IO/Time`:** `instant_to_epoch_nanos`, `epoch_nanos_to_Instant`, `cmp_Instant`, `cmp_Duration`, `add_Duration`, `sub_Duration`, `mul_Duration(d, factor: Int)`, `duration_to_millis`, `duration_between(start, end)`. `Instant` is opaque with no accessor today, so a modification time can be neither printed nor compared.
-- **`IO/Process`:** `command(program, args) -> Command` with inherited directory and environment, and `default_capture_limits`.
-- **`IO/Path`:** export the existing private `is_absolute`, and add `eq_Path`.
+At [ffc8ff495](https://github.com/johnynek/bosatsu/tree/ffc8ff495b012a59f303ba48df608a2a7a5810a5),
+21 exported packages have 356 named values and 13 operator exports. Predef
+adds 66 named values. Of those 422 named exports, 189 are externals. This
+counts each re-export in its own package and excludes constructors.
 
-## Documentation
+The table counts explicit imports in the 84 tracked Bosatsu files under
+`test_workspace`, including examples and tests. Aliases count toward the
+original name.
 
-Add `docs/src/main/paradox/naming_conventions.md` with the nine points above and a short table of examples, link it from `index.md`, and reference it from the library section of `language_guide.md`. The language guide's own `if_Some` definition becomes an import from `Bosatsu/Option`. `generating_protobuf.md` is updated for the new import.
+| Pair under review | Files importing both packages | Files importing both names | Decision |
+|---|---:|---:|---|
+| `IO/File.Other` and `IO/Error.Other` | 6 | 0 | Keep both. Use `Other as OtherKind` or `Other as OtherError` locally. |
+| `IO/Process.Null` and `Json.Null` | 0 | 0 | Keep both. A process caller can use `Null as DevNull`. |
+| `Eval.map` and `Prog.map` | 0 | 0 | Keep both. Prog exposes `await` for bind, so Eval's `flat_map` has no public Prog counterpart. |
+| `Num/Int64` and `Num/Float64`, both `operator +` | 2 | 0 | Keep both. Choose the operator in the importing file. |
 
-The release notes for version 10 carry the full old-to-new table from A2, A4, A5 and A8.
+For example, [LsExample](../../test_workspace/LsExample.bosatsu) imports both
+File and Error but only one `Other`. These counts describe repository callers.
+A common downstream example would also be good evidence.
 
-## Implementation plan
+## Before 10
 
-Each step is one pull request that keeps every backend green.
+### Package moves
 
-1. **Rule page.** Add `naming_conventions.md`. No code changes.
-2. **Pure renames.** `IO/Path`, `IO/Time`, `IO/File`, `Eval`, `Char`, and the constructor renames in A8. No runtime changes except the `Eval` name in `ReservedPackage.scala`.
-3. **External renames.** `Bytes`, `Array` and `Num/Int64`, including `length_` and the `foldr_Array` order, across the JVM, Node, Python and C runtimes.
-4. **Package moves.** `Bosatsu/Array`, `Bosatsu/Bytes`, and `get_env` and `env_names` into `IO/System`.
-5. **Predef renames.** The eight names, the compiler's references to `concat` and `reverse`, and every use in the repository.
-6. **Export changes.** Export `Bosatsu/List` and `Bosatsu/Option` with the renames in B1 and B2, move `if_Some`, remove the exports in A5, redefine `spawn`, fix the `read_utf8` parameter and comment.
-7. **Release.** Set the allowlist test to the new export set and publish 10.0.0.
-8. **Additions.** B3 to B6, each in its own pull request, before or after the release.
+| Current location | Destination | Reason and migration cost |
+|---|---|---|
+| `Bosatsu/Collection/Array` | `Bosatsu/Array` | Put pure collections alongside List. Six tracked Bosatsu files name the old package. |
+| `Bosatsu/IO/Bytes` | `Bosatsu/Bytes` | Wire and Path use Bytes as data. Twelve tracked Bosatsu files name the old package. |
+| `IO/Process.get_env` and `env_names` | `IO/System` | Both query the host. Four workspace files explicitly import `get_env` and one imports `env_names`. Terminal can drop its Process dependency. |
 
-Steps 2 to 6 are independent of each other, except that step 6 uses the names from steps 3 and 5.
+Move imports, `exposes` declarations and external registrations together.
+A package move changes the generated C symbols for **every** external in
+that package, including functions whose own names stay the same. Keep
+`Num/Int64` and `Num/Float64` in the numeric family.
 
-## Acceptance criteria
+### Library renames
 
-- Every value exported by Predef and by `core_alpha` follows the nine points, or is named in A2's notes or A6 as a reviewed exception.
-- `naming_conventions.md` is published and linked from the index.
-- No exported package uses `size_` for an element count, and `foldr_Array` takes `(ary, fn, init)`.
-- `Bosatsu/Array` and `Bosatsu/Bytes` exist, and `Bosatsu/Collection/Array` and `Bosatsu/IO/Bytes` do not. `get_env` and `env_names` are exported by `IO/System` only.
-- `Bosatsu/List` and `Bosatsu/Option` are exported, and `Bosatsu/Num/Nat` is not.
-- `if_Some` is exported by `Bosatsu/Option` only, and generated protobuf code compiles against it.
-- A Matchless test shows that a non-trivial default passed to `get_or_Option` is evaluated only in the `None` branch.
-- No constructor name is exported by two packages of `core_alpha`.
-- `ReservedNamesTest`, the export allowlist test, and the JVM, Node, Python and C test suites pass.
+Of the original 33 proposals, adopt 17 unchanged, revise the two Int64
+bounds, keep six Path and Eval names, and schedule eight Predef changes
+separately. Add three renames from the audit for the Char bound and Prog
+error helpers. That gives 22 spelling changes, including 13 externals.
 
-## Risks
+Counts here and in the compiler table are whole-word matches in all 174 tracked
+`.bosatsu` files at the audit revision. They include declarations, tests,
+comments and unrelated names, so they estimate editing effort. The import
+counts above answer a different question about caller overlap.
 
-1. **Every downstream program breaks on the Predef renames**, most visibly `reverse` and `items`. Mitigation: one release, a complete table in the release notes, and the compiler's "unknown name" error. See the first open question.
-2. **A runtime keeps an old external name.** Mitigation: `ReservedNamesTest` already compares the names the compiler registers with the sources, and the C build fails to link on a missing symbol.
-3. **The `foldr_Array` change is silent where `init` and `fn` could unify.** They cannot: one is a function of two arguments and the other is the accumulator, so a stale call is a type error.
-4. **The scope grows.** Mitigation: Part B is explicitly not required for version 10.
+| Package after moves | Current | Version 10 | External | Matches |
+|---|---|---|---|---:|
+| Bytes | `from_List_Int` | `int_List_to_Bytes` | yes | 46 |
+| Bytes | `to_List_Int` | `bytes_to_Int_List` | yes | 19 |
+| Bytes | `from_Array_Int` | `int_Array_to_Bytes` | yes | 4 |
+| Bytes | `to_Array_Int` | `bytes_to_Int_Array` | yes | 4 |
+| Bytes | `hex_String` | `bytes_to_hex_String` | yes | 9 |
+| Bytes | `utf8_bytes_from_String` | `string_to_utf8_Bytes` | yes | 34 |
+| Bytes | `utf8_bytes_to_String` | `utf8_Bytes_to_String` | yes | 23 |
+| Bytes | `size_Bytes` | `length_Bytes` | yes | 17 |
+| Array | `from_List_Array` | `list_to_Array` | yes | 32 |
+| Array | `to_List_Array` | `array_to_List` | yes | 40 |
+| Array | `size_Array` | `length_Array` | yes | 7 |
+| Num/Int64 | `min_i64` | `min_value_Int64` | yes | 14 |
+| Num/Int64 | `max_i64` | `max_value_Int64` | yes | 6 |
+| Char | `max_Char` | `max_value_Char` | no | 7 |
+| Char | `utf8_len` | `utf8_length` | no | 6 |
+| IO/Time | `duration_from_nanos` | `nanos_to_Duration` | no | 30 |
+| IO/Time | `duration_from_millis` | `millis_to_Duration` | no | 11 |
+| IO/Time | `duration_from_seconds` | `seconds_to_Duration` | no | 9 |
+| IO/File | `posix_mode` | `int_to_PosixMode` | no | 4 |
+| Eval | `from_Lazy` | `lazy_to_Eval` | no | 3 |
+| Prog | `map_err` | `map_error` | no | 19 |
+| Prog | `ignore_err` | `ignore_error` | no | 4 |
 
-## Open questions
+#### Applying the rule
 
-1. Should the eight old Predef names stay for one release as deprecated aliases? The design says no, because they are exactly the generic words we want out of the shared namespace.
-2. `set_Dict`, `get_Dict`, `remove_Dict`, or keep the word `key`?
-3. Should `sort_List` and `sort_Array` both take a plain `(a, a) -> Comparison`, as proposed, or both take `Order[a]`?
-4. Should every home package re-export all Predef functions for its type (B1 to B4), or only `Num/Int` for the operator imports?
-5. Are `OtherError`, `OtherKind` and `DevNull` the right replacements in A8?
+- `min_value_T` and `max_value_T` denote bounds. Reserve `min_Int64(x, y)`
+  and `max_Int64(x, y)` for binary operations, matching `min_Int` and
+  `max_Int`. The same distinction applies to Char.
+- `length_T` counts elements, just as `length_List` and `length_String` do.
+  `utf8_length(c)` counts encoded bytes for one scalar. Keep `FileStat.size_bytes`,
+  `TerminalSize` and `terminal_size` for physical sizes and dimensions.
+- The integer conversions into Bytes keep the low eight bits. The inverse
+  returns unsigned values. UTF-8 decoding and `int_to_PosixMode` remain
+  checked. Show truncation and failure in their examples.
+- `map_error` and `ignore_error` align with `raise_error` and `show_error`.
+  Use `on_scope_error` for the callbacks currently called `map_error` in
+  `with_command` and `with_process` so a parameter cannot hide the import.
+
+| Keep | Declined rename | Reason |
+|---|---|---|
+| `path_join`, `path_parent`, `path_file_name`, `path_display` | `join_Path`, `parent_Path`, `file_name_Path`, `display_Path` | Moving the same word changes 45, 17, 11 and 10 matches respectively without helping callers choose. Keep this family with `path_sep`. Diagnostic display serves a different purpose from the checked `path_to_String` conversion. |
+| Eval's `map`, `flat_map` | `map_Eval`, `flat_map_Eval` | Zero and one explicit workspace imports respectively. The import review found no recurring clash. Leave compiler references alone. |
+
+Keep `to_digit` and `from_digit` as radix operations, `error_to_String` for
+IO errors and `random_hex` for temporary names.
+
+### Collection contracts that change
+
+These are source migrations beyond the 22 spelling changes. The four
+current entry points are externals.
+
+| Current API | Version 10 | Matches |
+|---|---|---:|
+| `foldr_Array(xs, init, fn)` | `foldr_Array(xs, fn, init)`, with `fn(item, acc)` like `foldr_List` | 4 |
+| `get_or_Bytes(bs, i, default)` | On a miss call `default(i)` with the requested `Int` index | 3 |
+| `get_map_Bytes(bs, i, default, fn)` | Same fallback. On a hit call `fn(byte)` only | 3 |
+| `find_Bytes(bs, needle, start)` | `index_of_Bytes(bs, needle, start) -> Option[Int]` | 9 |
+
+Use `foldl_T(xs, init, fn)` with `fn(acc, item)` and `foldr_T(xs, fn, init)`
+with `fn(item, acc)`. Keep `foldl_List`, `foldl_Array`, `foldl_Bytes` and
+`foldl_with_index_Array` as they are. Follow the right-fold convention
+when next touching the private `range_foldr`.
+
+`get_or_Array` and `get_map_Array` already pass the original index to a
+fallback. Preserve Array's
+[deliberate Int64 indexing](2307-leverage-int64-in-array.md) and use `Int`
+for Bytes and List. A constant Bytes fallback changes from `() -> value` to
+`_ -> value`. A failed lookup on a slice passes the caller's index even if
+the backing storage has a different offset.
+
+`index_of_Bytes` returns an index while `find_List` returns an element. Clamp
+the start to `[0, length_Bytes(bs)]` and return that position for an empty
+needle. Translate the native −1 sentinel to `None` behind the package
+boundary. Update Path's sentinel check to match on the option.
+
+### Move or retire exports
+
+| Existing export | Migration | Matches |
+|---|---|---:|
+| `Proto/Wire.if_Some` | Move to `Bosatsu/Option` as the single option bind for `<-`. Wire and Json import it. Remove Json's local copy. | 17 |
+| `Char.is_digit` and `is_hex` | Use `is_ascii_digit` and `is_ascii_hex`. The accepted characters are identical and the scope is explicit. | 6, 7 |
+| `Eval.true_Eval`, `false_Eval`, `zero_Eval`, `one_Eval` and `unit_Eval` | Use `done(value)`. Keep allocation sharing private. No workspace caller imports these constants. | 2, 2, 3, 2, 3 |
+| `IO/Std.read_stdin_utf8_bytes(n)` | Use `read_utf8(stdin, n)` for positive `n`. Code relying on the wrapper should map a zero limit to one and `None` at EOF to `""`. Keep `read_line` and `read_all_stdin`. | 2 |
+
+Keep `read_utf8(h, max_chars)`. A positive limit bounds the number of
+Unicode scalars. One scalar can take four bytes. Short reads are legal,
+and a caller reading the whole stream must loop until `None`. The initial
+buffer sizes differ across backends. Neither a byte limit nor a fixed
+8192-byte cap belongs in the public contract.
+
+### Keep distinct entry points
+
+- Keep `spawn` for inherited settings. Add `command(program, args)` for an
+  inherited working directory and environment. Define `spawn` in Bosatsu as
+  `spawn_command(command(program, args), stdio)` and retire the extra native
+  entry point in all four runtimes. Keep `with_process` for an `IOError`
+  callback and `with_command` for callers distinguishing launch and cleanup.
+- Keep the distinct ownership and cancellation contracts of the scoped File,
+  Handle and Concurrent helpers. Keep the specialized Float64 Array reductions
+  with their tested prefix and signed-zero semantics. Json's `Optional` and
+  `Nullable` distinguish an absent field from an explicit null.
+- Retain the Float64 forwards (`addf`, `subf`, `mulf`, `divf`, `cmp_Float64`,
+  `eq_Float64`) and Char forwards (`char_to_Int`, `int_to_Char`, `cmp_Char`).
+  New packages export their own operations. Callers can select Predef names
+  directly, including `from Bosatsu/Predef import add as operator +`.
+
+### First public List and Option packages
+
+Use the [export allowlist](2224-remove-unneeded-packages-from-exports.md).
+An operation earns a place if it unlocks an opaque value, replaces work
+repeated across unrelated packages, or gives an everyday operation a single
+reliable contract. Prefer an equally clear and efficient expression in the
+language when one exists. Keep Nat, the Bool helpers, generic traversal
+machinery, alternative collections and test utilities private.
+
+#### Bosatsu/List
+
+| Existing or proposed operation | Decision |
+|---|---|
+| `eq_List`, `get_List`, `set_List` | Export unchanged. Seven workspace files import `eq_List`. Invalid indices return `None` for get and set. |
+| `exists`, `for_all`, `zip` | Export as `exists_List`, `for_all_List`, `zip_List`. Short-circuit the predicates. Zip stops at the shorter input. |
+| `find_List` | Return the first matching element as an option and stop there. |
+| `split_at_List(xs, n)`, `take_List`, `drop_List` | Clamp counts to the endpoints. Split in one pass, share the suffix and let drop skip allocating the discarded prefix. |
+| `partition_List(xs, pred)` | Return matches first and the rest second, preserving order in both. `partition_String` keeps its separator contract. |
+| `sort(ord, xs)` | Publish `sort_List(xs, cmp)` with the same plain `(a, a) -> Comparison` argument as `sort_Array`. Use a stable merge sort. |
+| `size` | Drop the Nat-valued export and the corresponding `exposes` declaration. Use Predef's `length_List`. |
+| `any` → `any_List`, `sum` → `sum_List` | Omit. Use `exists_List(flags, x -> x)` and `xs.foldl_List(0, add)`. Migrate the existing `sum` import in `Euler/Two`. |
+| `head` → `head_List`, `uncons` → `uncons_List`, `filter_List` | Omit. A list pattern handles empty and nonempty cases. A comprehension handles filtering. |
+| `last_List`, `zip_with_index_List` | Defer until repeated callers justify specialized traversal or avoiding an intermediate index list. |
+
+Implement sort in List. The existing first-pivot sort does quadratic work
+on sorted and all-equal input. Array currently imports List for its tests,
+so a List implementation through Array would also introduce a package cycle.
+
+#### Bosatsu/Option
+
+| Export | Contract |
+|---|---|
+| `eq_Option(eq)(left, right)` | Keep the existing curried equality. |
+| `cmp_Option(cmp)(left, right)` | Order `None` before every `Some` and compare two present values with `cmp`. |
+| `map_Option(opt, fn)`, `if_Some(opt, fn)` | Map a present value or chain an option-returning function. Skip the callback on `None`. `if_Some` already covers flat-map. |
+| `get_or_Option(opt, default: () -> a) -> a` | Evaluate the default only for `None`. |
+| `or_else_Option(opt, alternative: () -> Option[a]) -> Option[a]` | Apply the same rule to a fallback option. |
+
+The thunk makes the guarantee part of the API. Inlining and moving an
+expression into a branch are conditional optimizations. A fallback here
+takes unit because there is no requested index to pass.
+
+## Compatible additions
+
+Start with timestamps, equality and reads. These let callers do things
+they cannot express through an opaque type or would otherwise have to
+implement repeatedly. Each group can ship independently.
+
+### Time, paths and equality
+
+- Add `instant_to_epoch_nanos`, `epoch_nanos_to_Instant`, `cmp_Instant` and
+  `duration_between(start, end)`. The conversions round-trip signed epoch
+  nanoseconds. The difference is end minus start. `FileStat` and `now_wall`
+  already produce opaque instants.
+- Add `cmp_Duration` and `sub_Duration(end, start)` for `now_mono` readings.
+  Follow with `add_Duration` and `mul_Duration(d, factor: Int)` for combining
+  and scaling delays in nanoseconds. Defer `duration_to_millis` until the
+  rounding rule for negative fractional milliseconds is specified.
+- Export `eq_Array(eq)` from the existing implementation. Derive `eq_Bytes`
+  from `cmp_Bytes` and `eq_Path` from `cmp_Path`. Path equality is lexical.
+  Use `same_file` on open handles for file identity. Export `is_absolute`
+  with the host-specific Path rules.
+
+### Programs, streams and files
+
+| Package | Add | Contract |
+|---|---|---|
+| Prog | `traverse(items, fn) -> Prog[e, List[b]]` and `for_each(items, fn) -> Prog[e, Unit]` | Run sequentially in input order and stop at the first error. Collect results only for traverse. [LsExample](../../test_workspace/LsExample.bosatsu) writes this loop by hand. |
+| IO/Handle | `read_all_utf8(h) -> Prog[IOError, String]` and `read_line_utf8(h) -> Prog[IOError, Option[String]]` | Borrow the handle. Read to EOF or return one optional line, leaving the next line available. Raise `InvalidUtf8` on invalid input. |
+| IO/File | `read_file_bytes(path) -> Prog[IOError, Bytes]` and `read_file_utf8(path) -> Prog[IOError, String]` | Use `with_file(path, Read, ...)` to scope the handle, including on failure. Use `read_all_bytes` or `read_all_utf8`. |
+
+Have `IO/Std.read_line` and `read_all_stdin` delegate to the Handle helpers.
+Preserve the current handling of CRLF, an unterminated last line and EOF
+before any input. Use a buffered implementation only if switching readers
+preserves the next unread byte.
+
+Defer `write_file_utf8` and `write_file_bytes`. `replace_file` already takes
+an explicit `CreationMode`. Replacing a private file under
+`DefaultPermissions` can change its permissions. Any future shortcut must
+make the creation policy explicit. Also defer `default_capture_limits`.
+An appropriate deadline and output budget depend on the child and caller.
+
+### Bosatsu/String
+
+| Decision | Names and rationale |
+|---|---|
+| Add splitting and joining | `split_String(s, sep)` preserves empty fields, including trailing ones, for Path. Define an empty separator to return `[s]`. `join_String(items, sep)` returns `""` for an empty list. |
+| Add line handling | `lines_String` recognizes LF and CRLF. Preserve internal blank lines and a final unterminated line. Empty input yields `[]`. A final newline adds no extra line. |
+| Add predicates and ASCII transforms | `starts_with_String` and `ends_with_String` match Bytes. `to_ascii_lower_case_String` and `to_ascii_upper_case_String` extend the Char pair. Replace the duplicate ASCII lowering in Path and System. |
+| Defer whitespace policy | `trim_String`, `trim_start_String` and `trim_end_String` need a named whitespace set. Json accepts a narrower set than `is_ascii_whitespace`. |
+| Defer conveniences | `contains_String` is expressible with `partition_String` for nonempty needles. Revisit `replace_String` with an empty-target and overlap policy. `repeat_String` can use `replicate_List` and `concat_String`. |
+
+### Bosatsu/Num/Int
+
+Add `lt_Int`, `lte_Int`, `gt_Int`, `gte_Int`, `min_Int`, `max_Int`, `abs_Int`
+and `negate_Int`. Char, Json and Wire repeat inclusive comparisons. The
+remaining operations complete the comparison and sign families and are
+useful as function arguments. Keep Predef's existing arithmetic. Omit
+duplicate `+`, `-`, `*` and `/` exports here since callers can already
+alias `add`, `sub`, `mul` and `div` at import.
+
+## Compiler migration
+
+Predef ships with the compiler. Keep the following names valid throughout
+the core 10 work. Introduce the target spellings in a separate compiler
+release, retain the old spellings as forwarding definitions for one compiler
+release and announce their removal. If coexistence cannot be supported,
+defer the migration. None of these names is an external.
+
+| Predef today | Target | Matches | Reason |
+|---|---|---:|---|
+| `concat` | `concat_List` | 8 | Distinguish list concatenation from `concat_String`. |
+| `reverse` | `reverse_List` | 56 | Match `reverse_Array`. |
+| `reverse_concat` | `reverse_concat_List` | 5 | Keep the fused list operation in the same family. |
+| `items` | `items_Dict` | 51 | Identify the source of the ordered key/value pairs. |
+| `add_key` | `set_Dict` | 5 | Name insertion or replacement, including overwriting a binding. |
+| `get_key` | `get_Dict` | 6 | Match the optional lookup family. |
+| `remove_key` | `remove_Dict` | 4 | Use the same key vocabulary as get and set. |
+| `string_Order` | `order_String` | 2 | Name the ordering instance by the type it orders. |
+
+`set_Dict` always returns a dictionary. Indexed updates can return `None`
+for a missing position. Keep `range` as the familiar integer entry point
+alongside `range_Array` and `range_Char`. Leave the established arithmetic,
+logic, `trace`, `build_List` and string-pattern helpers in place.
+
+Consider `length_Dict` and a key-ordered `foldl_Dict` in the compiler work.
+Check cached counts against traversal before promising constant time.
+[DictTools.merge](../../test_workspace/dicttools.bosatsu) could fold directly
+without allocating `items`. Derive keys and values as projections for now.
+Leave `eq_Dict` private until its contract specifies whether iteration order
+affects equality.
+
+## Implementation and acceptance
+
+1. **Publish the rule.** Link [Naming Bosatsu APIs](../src/main/paradox/naming_conventions.md)
+   from the documentation index and language guide. A review should show a
+   realistic use, the closest API, and the result of trying a local alias.
+2. **Migrate the library.** Apply package and external changes together across
+   the JVM, Node, Python and C. Check compiler registrations, generated symbols,
+   `exposes` declarations and example imports. Run `ReservedNamesTest` and
+   the four runtime suites. Test a noncommutative fold, both bounds on slices,
+   empty needles, absent matches and UTF-8 reads split across scalar boundaries.
+3. **Publish the exports.** Update the [allowlist test](../../core/.jvm/src/test/scala/dev/bosatsu/library/LibConfigJvmTest.scala)
+   and configuration. At this stage List and Option are public, Nat stays
+   private and only Option exports `if_Some`. Migrate workspace consumers.
+   Exercise sort stability, empty and uneven splits, short-circuiting, and
+   fallback evaluation with optimizations enabled and disabled.
+4. **Compile downstream examples.** Update [ProtoToBosatsu](../../core/src/main/scala/dev/bosatsu/protobuf/ProtoToBosatsu.scala)
+   for the Bytes package and UTF-8 conversions. Remove `if_Some` from the
+   Wire import candidates and import it from Option only when emitted.
+   Compile regenerated examples. Update the protobuf and file guides, and
+   replace the language guide's local `if_Some` definition with the import.
+5. **Release 10.** Publish the package, name, signature and removal tables in
+   the migration notes. Test both shared names with `as` in one client.
+   No permanent compatibility aliases are needed for the library changes.
+   Schedule compatible additions independently.
+6. **Migrate Predef separately.** Update `PredefName`, `Matchless` and
+   `OperatorHints` references. Replace `SourceConverter`'s literal strings
+   for `string_Order` and `add_key` with checked names. Update generated
+   `reverse` and `reverse_concat` calls. Exercise dictionary syntax, list
+   splices, operator hints and generated clients with both spellings during
+   the transition. Publish the compiler migration table before removal.
