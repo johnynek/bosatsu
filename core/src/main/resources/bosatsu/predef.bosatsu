@@ -504,14 +504,15 @@ def add_item(ord: Order[a], tree: Tree[a], item: a) -> Tree[a]:
         recur tree:
             case Empty: Branch(1, 1, item, Empty, Empty)
             case Branch(s, h, item0, left, right):
+                # A recursive call can replace a key without growing the child.
                 match fn(item, item0):
                     case EQ: Branch(s, h, item, left, right)
                     case LT:
                         left = loop(left)
-                        branch(s.add(1), item0, left, right).balance()
+                        branch_s(item0, left, right).balance()
                     case GT:
                         right = loop(right)
-                        branch(s.add(1), item0, left, right).balance()
+                        branch_s(item0, left, right).balance()
 
     loop(tree)
 
