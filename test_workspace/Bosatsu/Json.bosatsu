@@ -20,6 +20,7 @@ from Bosatsu/Num/Float64 import (
   neg_inf,
   string_to_Float64,
 )
+from Bosatsu/Eval import Eval, defer, done, eval, flat_map
 
 export Json(), parse_Json, render_Json, eq_Json, Optional(), Nullable()
 
@@ -428,6 +429,35 @@ def render_escaped_string(s: String) -> String:
 
 def render_string_literal(s: String) -> String:
   concat_String(["\"", render_escaped_string(s), "\""])
+
+def json_node_count_eval(value: Json) -> Eval[Int]:
+  recur value:
+    case JNull:
+      done(1)
+    case JBool(_):
+      done(1)
+    case JString(_):
+      done(1)
+    case JInt(_):
+      done(1)
+    case JFloat(_):
+      done(1)
+    case JArray(items):
+      items.foldl_List(done(1), (acc, child) -> (
+        n <- acc.flat_map()
+        child_n <- defer(_ -> json_node_count_eval(child)).flat_map()
+        done(n.add(child_n))
+      ))
+    case JObject(items):
+      items.foldl_List(done(1), (acc, item) -> (
+        n <- acc.flat_map()
+        (_, child) = item
+        child_n <- defer(_ -> json_node_count_eval(child)).flat_map()
+        done(n.add(child_n))
+      ))
+
+def json_node_count(value: Json) -> Int:
+  eval(json_node_count_eval(value))
 
 enum RenderTask:
   Emit(text: String)

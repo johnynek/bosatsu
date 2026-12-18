@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2677` render_Json silently replaces a large array with null
-- Pending steps: `2`
-- Completed steps: `0`
+- Pending steps: `1`
+- Completed steps: `1`
 - Total steps: `2`
 
 ## Summary
@@ -41,7 +41,7 @@ Separate follow-up proposal: render_json_items_tasks and render_object_items_tas
 
 ## Steps
 
-1. [ ] `step_2_safe_fold_counting` Support complete deferred node counting
+1. [x] `step_2_safe_fold_counting` Support complete deferred node counting
 
 Replace the unimplementable sibling-recursion design with a narrowly scoped extension of existing trusted-callback checking, followed by a private deferred counter.
 
@@ -91,6 +91,10 @@ Compile with `sbt "coreJVM/Test/compile"` and run `sbt "coreJVM/testOnly dev.bos
 - The 1,000-by-334 shared-row value counts as 335,001 nodes.
 - A value with 4,096 singleton-array wrappers counts as 4,097 without stack overflow.
 - The existing TypedExprRecursionCheckTest suite continues to pass.
+
+#### Completion Notes
+
+Extended `checkApply` for fully applied canonical `Bosatsu/Predef.foldl_List` calls, granting strict descent only to the element binder; added acceptance and rejection regressions for nested visitors, accumulator shadowing, unrelated lists, and noncanonical folds. Added the private Eval-deferred JSON node counter and a cached TestUtils ScalaCheck suite against the actual Json module. Verified the 335,001-node shared-row value and 4,096 nested arrays; `sbt "coreJVM/Test/compile"` and `sbt "coreJVM/testOnly dev.bosatsu.TypedExprRecursionCheckTest dev.bosatsu.BosatsuJsonTest"` passed, including existing tuple-target ordering tests.
 
 2. [ ] `step_3_sufficient_budget_regressions` Wire sufficient budgets and verify complete rendering
 

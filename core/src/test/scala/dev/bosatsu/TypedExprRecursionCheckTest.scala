@@ -2063,6 +2063,122 @@ def walk(t: Tree) -> Eval[Int]:
     )(msg => assert(msg.contains("not lexicographically smaller"), msg))
   }
 
+  test("foldl_List proves only source-list elements are strict children") {
+    val evalPack = PackageName.parts("Bosatsu", "Eval")
+    allowed(
+      """#
+external type Eval[a: +*]
+external def done[a](a: a) -> Eval[a]
+external def defer[a](fn: () -> Eval[a]) -> Eval[a]
+external def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
+
+enum Tree:
+  Leaf
+  Arr(items: List[Tree])
+  Obj(items: List[(String, Tree)])
+
+def node_count(tree: Tree) -> Eval[Int]:
+  recur tree:
+    case Leaf:
+      done(1)
+    case Arr(items):
+      items.foldl_List(done(1), (acc, child) -> (
+        n <- acc.flat_map()
+        child_n <- defer(_ -> node_count(child)).flat_map()
+        done(n.add(child_n))
+      ))
+    case Obj(items):
+      items.foldl_List(done(1), (acc, item) -> (
+        n <- acc.flat_map()
+        (_, child) = item
+        child_n <- defer(_ -> node_count(child)).flat_map()
+        done(n.add(child_n))
+      ))
+""",
+      evalPack
+    )
+
+    // The list expression is read before the lambda binders enter scope. Its
+    // second callback argument still denotes an element when it shadows the
+    // source list's name.
+    allowed(
+      """#
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def count(tree: Tree) -> Int:
+  recur tree:
+    case Leaf: 1
+    case Branch(children):
+      children.foldl_List(1, (n, children) -> n.add(count(children)))
+"""
+    )
+
+    // The accumulator starts at the target, so its binder cannot inherit the
+    // element descent proof, even when it shadows the source list name.
+    disallowedWithMessage("""#
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def bad_accumulator(tree: Tree) -> Tree:
+  recur tree:
+    case Leaf: Leaf
+    case Branch(children):
+      children.foldl_List(tree, (acc, _) -> bad_accumulator(acc))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+
+    disallowedWithMessage("""#
+def bad_shadowed_accumulator(items: List[Int]) -> List[Int]:
+  recur items:
+    case []: []
+    case [_, *_]:
+      items.foldl_List(items, (items, _) -> bad_shadowed_accumulator(items))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
+  test("foldl_List trusts only the canonical function over a smaller list") {
+    disallowedWithMessage("""#
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def bad_unrelated_list(tree: Tree) -> Tree:
+  recur tree:
+    case Leaf: Leaf
+    case Branch(_):
+      [tree].foldl_List(Leaf, (_, child) -> bad_unrelated_list(child))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+
+    disallowedWithMessage("""#
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def foldl_List(
+  items: List[Tree],
+  initial: Tree,
+  callback: (Tree, Tree) -> Tree
+) -> Tree:
+  callback(initial, initial)
+
+def bad_local_fold(tree: Tree) -> Tree:
+  recur tree:
+    case Leaf: Leaf
+    case Branch(children):
+      foldl_List(children, tree, (_, child) -> bad_local_fold(child))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
   test("Int recursion rejects non-decreasing recursive calls") {
     disallowedWithMessage("""#
 def bad(i: Int) -> Int:

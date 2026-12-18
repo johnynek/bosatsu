@@ -249,6 +249,7 @@ object TypedExprRecursionCheck {
     private val evalPackageName = ReservedPackage.Eval.name
     private val evalName = ReservedPackage.Eval.value("eval")
     private val flatMapName = ReservedPackage.Eval.value("flat_map")
+    private val foldlListName = PredefName.value("foldl_List")
     private val evalTypeConst =
       Type.Const.Defined(evalPackageName, ReservedPackage.Eval.typeName("Eval"))
 
@@ -4401,6 +4402,26 @@ object TypedExprRecursionCheck {
           None
       }
 
+    private def trustedPredefFoldlListCall(
+        fn: TypedExpr[Declaration],
+        args: NonEmptyList[TypedExpr[Declaration]]
+    ): Option[(
+        TypedExpr[Declaration],
+        TypedExpr[Declaration],
+        TypedExpr.AnnotatedLambda[Declaration]
+    )] =
+      args.toList match {
+        case listArg :: initialArg :: callbackArg :: Nil
+            if isTrustedGlobalFn(fn, PackageName.PredefName, foldlListName) =>
+          asAnnotatedLambda(callbackArg).collect {
+            case lam @ TypedExpr.AnnotatedLambda(lambdaArgs, _, _)
+                if lambdaArgs.tail.nonEmpty && lambdaArgs.tail.tail.isEmpty =>
+              (listArg, initialArg, lam)
+          }
+        case _ =>
+          None
+      }
+
     /*
      * The callback rule treats the binders of lambdas passed to a reachable
      * function f as smaller than the recur target. That is sound only when
@@ -4531,90 +4552,126 @@ object TypedExprRecursionCheck {
                     }
                 }
             case None =>
-              argsOnDefName(currentPackage, fn, NonEmptyList.one(args)) match {
-                case Some((nm, groups)) =>
-                  // every argument group of a curried call
-                  val allArgs = groups.iterator.flatMap(_.iterator).toList
-                  if (nm == irb.defname) {
-                    val targetArgsV: Res[NonEmptyList[TypedExpr[Declaration]]] =
-                      inrec.target.traverse { targetItem =>
-                        groups
-                          .get(targetItem.group.toLong)
-                          .flatMap(_.get(targetItem.index.toLong))
-                          .toValidNec(RecursionCheck.NotEnoughRecurArgs(nm, region))
-                      }
-
-                    // toSt leaves the state as it was, irb
-                    toSt(targetArgsV).flatMap { targetArgs =>
-                      recurAllowedByLexOrder(
-                        irb.defname,
-                        irb,
-                        targetArgs,
-                        region
-                      )
-                    } *> allArgs.parTraverse_(
-                      checkExpr(currentPackage, _, wrappers)
-                    )
-                  } else if (irb.defNamesContain(nm)) {
-                    failSt(RecursionCheck.InvalidRecursion(nm, region))
-                  } else if (
-                    smallerNamesFromProofs(proofsPerTarget).contains(nm) &&
-                    reachableCallbackRuleApplies(
-                      inrec,
-                      allArgs.map(_.getType),
-                      resultType
-                    )
-                  ) {
-                    // we are calling a reachable function. Any lambda args are new names
-                    // that may only see values the reachable function builds itself
-                    // (see reachableCallbackRuleApplies), so they are smaller.
-                    // Every argument group of a curried call is checked.
-                    allArgs.parTraverse_[St, Unit] {
-                      case argExpr =>
-                        asAnnotatedLambda(argExpr) match {
-                          case Some(TypedExpr.AnnotatedLambda(lambdaArgs, body, lambdaTag)) =>
-                            val names1 = lambdaArgs.toList.map(_._1)
-                            bindingNames(names1, lambdaTag.region)(
-                              withLambdaBinders(
-                                lambdaArgs,
-                                checkReachableLambdaBody(
-                                  currentPackage,
-                                  body,
-                                  wrappers,
-                                  lambdaTag
-                                )
-                              )(smallerIfSingleTarget(_, names1))
-                            )
-                          case None =>
-                            localOrLocalPackageGlobalNameOf(
-                              currentPackage,
-                              argExpr
-                            ) match {
-                              case Some(fnname) if irb.defname == fnname =>
-                                val asLambda = irb.inDef.asLambda(argExpr.tag.region)
-                                val names1 = asLambda.args.toList.map(_._1)
-                                withLambdaBinders(
-                                  asLambda.args,
-                                  checkExpr(currentPackage, asLambda.expr, wrappers)
-                                )(smallerIfSingleTarget(_, names1))
-                              case _ =>
-                                checkExpr(currentPackage, argExpr, wrappers)
-                            }
+              trustedPredefFoldlListCall(fn, args) match {
+                case Some((
+                      listArg,
+                      initialArg,
+                      TypedExpr.AnnotatedLambda(lambdaArgs, body, lambdaTag)
+                    )) =>
+                  val elementBinder = lambdaArgs.tail.head._1
+                  checkExpr(currentPackage, fn, wrappers) *>
+                    checkExpr(currentPackage, listArg, wrappers) *>
+                    checkExpr(currentPackage, initialArg, wrappers) *>
+                    checkAnnotatedLambdaWithProofs(
+                      currentPackage,
+                      lambdaArgs,
+                      body,
+                      wrappers,
+                      lambdaTag.region
+                    ) { innerProofs =>
+                      inrec.target
+                        .zip(proofsPerTarget.zip(innerProofs))
+                        .map { case (targetItem, (callProof, innerProof)) =>
+                          // The canonical list fold passes only source-list
+                          // elements as its second callback argument. The
+                          // accumulator may contain the original target, so
+                          // it receives no descent proof.
+                          extendProofWithStrictChildExpr(
+                            inrec,
+                            targetItem,
+                            callProof,
+                            innerProof,
+                            elementBinder,
+                            listArg
+                          )
                         }
                     }
-                  } else {
-                    // not a recursive call, or a call to a reachable function
-                    // whose type could hand its callbacks values chosen by the caller.
-                    // Every argument group of a curried call is checked.
-                    allArgs.parTraverse_(
-                      checkExpr(currentPackage, _, wrappers)
-                    )
-                  }
                 case None =>
-                  // this isn't a recursive call
-                  checkExpr(currentPackage, fn, wrappers) *> args.parTraverse_(
-                    checkExpr(currentPackage, _, wrappers)
-                  )
+                  argsOnDefName(currentPackage, fn, NonEmptyList.one(args)) match {
+                    case Some((nm, groups)) =>
+                      // every argument group of a curried call
+                      val allArgs = groups.iterator.flatMap(_.iterator).toList
+                      if (nm == irb.defname) {
+                        val targetArgsV: Res[NonEmptyList[TypedExpr[Declaration]]] =
+                          inrec.target.traverse { targetItem =>
+                            groups
+                              .get(targetItem.group.toLong)
+                              .flatMap(_.get(targetItem.index.toLong))
+                              .toValidNec(RecursionCheck.NotEnoughRecurArgs(nm, region))
+                          }
+
+                        // toSt leaves the state as it was, irb
+                        toSt(targetArgsV).flatMap { targetArgs =>
+                          recurAllowedByLexOrder(
+                            irb.defname,
+                            irb,
+                            targetArgs,
+                            region
+                          )
+                        } *> allArgs.parTraverse_(
+                          checkExpr(currentPackage, _, wrappers)
+                        )
+                      } else if (irb.defNamesContain(nm)) {
+                        failSt(RecursionCheck.InvalidRecursion(nm, region))
+                      } else if (
+                        smallerNamesFromProofs(proofsPerTarget).contains(nm) &&
+                        reachableCallbackRuleApplies(
+                          inrec,
+                          allArgs.map(_.getType),
+                          resultType
+                        )
+                      ) {
+                        // we are calling a reachable function. Any lambda args are new names
+                        // that may only see values the reachable function builds itself
+                        // (see reachableCallbackRuleApplies), so they are smaller.
+                        // Every argument group of a curried call is checked.
+                        allArgs.parTraverse_[St, Unit] {
+                          case argExpr =>
+                            asAnnotatedLambda(argExpr) match {
+                              case Some(TypedExpr.AnnotatedLambda(lambdaArgs, body, lambdaTag)) =>
+                                val names1 = lambdaArgs.toList.map(_._1)
+                                bindingNames(names1, lambdaTag.region)(
+                                  withLambdaBinders(
+                                    lambdaArgs,
+                                    checkReachableLambdaBody(
+                                      currentPackage,
+                                      body,
+                                      wrappers,
+                                      lambdaTag
+                                    )
+                                  )(smallerIfSingleTarget(_, names1))
+                                )
+                              case None =>
+                                localOrLocalPackageGlobalNameOf(
+                                  currentPackage,
+                                  argExpr
+                                ) match {
+                                  case Some(fnname) if irb.defname == fnname =>
+                                    val asLambda = irb.inDef.asLambda(argExpr.tag.region)
+                                    val names1 = asLambda.args.toList.map(_._1)
+                                    withLambdaBinders(
+                                      asLambda.args,
+                                      checkExpr(currentPackage, asLambda.expr, wrappers)
+                                    )(smallerIfSingleTarget(_, names1))
+                                  case _ =>
+                                    checkExpr(currentPackage, argExpr, wrappers)
+                                }
+                            }
+                        }
+                      } else {
+                        // not a recursive call, or a call to a reachable function
+                        // whose type could hand its callbacks values chosen by the caller.
+                        // Every argument group of a curried call is checked.
+                        allArgs.parTraverse_(
+                          checkExpr(currentPackage, _, wrappers)
+                        )
+                      }
+                    case None =>
+                      // this isn't a recursive call
+                      checkExpr(currentPackage, fn, wrappers) *> args.parTraverse_(
+                        checkExpr(currentPackage, _, wrappers)
+                      )
+                  }
               }
           }
         case ir: InDefState =>
