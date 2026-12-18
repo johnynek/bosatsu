@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2675` Dict literals and comprehensions choose different values for duplicate keys
-- Pending steps: `2`
-- Completed steps: `0`
+- Pending steps: `1`
+- Completed steps: `1`
 - Total steps: `2`
 
 ## Summary
@@ -31,7 +31,7 @@ The same ordered entries produce different dictionaries depending on whether the
 
 ## Steps
 
-1. [ ] `step_1` Add regressions for source-order dictionary insertion
+1. [x] `step_1` Add regressions for source-order dictionary insertion
 
 Add tests before changing production code.
 
@@ -58,6 +58,10 @@ Run `sbt "coreJVM/testOnly dev.bosatsu.SourceConverterTest dev.bosatsu.Evaluatio
 - Non-adjacent entries using k and concat_String(["", k]) produce identical expected items in all three construction forms.
 - A filtered comprehension excluding the final duplicate agrees with a literal and explicit insertion of the included entries.
 - An all-excluded comprehension is empty; deterministic empty, singleton, and repeated-key literals satisfy the lowering contract.
+
+#### Completion Notes
+
+Added evaluator regressions for duplicate values, differently expressed equal keys, filtered entries, and an all-excluded comprehension, plus a bounded SourceConverter property with deterministic empty, singleton, and repeated-key cases. The focused `sbt "coreJVM/testOnly dev.bosatsu.SourceConverterTest dev.bosatsu.EvaluationTest"` run compiled and failed on the expected literal-order regressions: the literal returned `Some(1)` while comprehension and explicit insertion returned `Some(2)`, and the converter property showed reversed literal insertions. The filtered comprehension returned `Some(2)` and the all-excluded comprehension was empty.
 
 2. [ ] `step_2` Preserve literal insertion order and document duplicate-key semantics
 
