@@ -31,7 +31,14 @@ object OperatorHints {
 
     val predefFns = predefFunctions(op.asString, callSite)
     if (predefFns.isEmpty) None
-    else {
+    else if (op.asString == "==" && !hasEqualityEvidence(callSite)) {
+      Some(
+        "hint: Bosatsu has no built-in equality operator. Each type needs its own " +
+          "equality function. Import it as `operator ==` or define a local " +
+          s"`operator ==` alias for it. The Predef predicates below are possible " +
+          s"choices, not universal equality: ${formatPredefFns(predefFns)}."
+      )
+    } else {
       val opname = op.sourceCodeRepr
       Some(
         s"hint: `$opname` is often defined with ${formatPredefFns(predefFns)}. You can also define `$opname` locally."
@@ -118,6 +125,9 @@ object OperatorHints {
   private def hasStringLikeLit(site: Option[CallSite]): Boolean =
     site.exists(_.has(LitKind.StringLikeLit))
 
+  private def hasEqualityEvidence(site: Option[CallSite]): Boolean =
+    hasIntLit(site) || hasFloatLit(site) || hasStringLikeLit(site)
+
   private def numericFns(
       site: Option[CallSite],
       intFn: String,
@@ -153,14 +163,14 @@ object OperatorHints {
     val strLit = hasStringLikeLit(site)
 
     if (intLit && !floatLit && !strLit) "eq_Int" :: Nil
-    else if (floatLit && !intLit && !strLit) "cmp_Float64" :: Nil
-    else if (strLit && !intLit && !floatLit) "cmp_String" :: Nil
+    else if (floatLit && !intLit && !strLit) "eq_Float64" :: Nil
+    else if (strLit && !intLit && !floatLit) "eq_String" :: Nil
     else if (intLit || floatLit || strLit) {
       (if (intLit) "eq_Int" :: Nil else Nil) :::
-        (if (floatLit) "cmp_Float64" :: Nil else Nil) :::
-        (if (strLit) "cmp_String" :: Nil else Nil)
+        (if (floatLit) "eq_Float64" :: Nil else Nil) :::
+        (if (strLit) "eq_String" :: Nil else Nil)
     } else {
-      "eq_Int" :: "cmp_Int" :: "cmp_Float64" :: "cmp_String" :: Nil
+      "eq_Int" :: "eq_Float64" :: "eq_String" :: Nil
     }
   }
 
