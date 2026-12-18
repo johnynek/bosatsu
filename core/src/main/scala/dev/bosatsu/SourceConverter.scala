@@ -1096,12 +1096,14 @@ final class SourceConverter(
         }
         dict match {
           case ListLang.Cons(items) =>
-            val sourceOrderDecs: Result[List[KVPair[Expr[Declaration]]]] =
+            // Insert in source order, like chained add_key calls and the
+            // comprehension fold below, so a later duplicate key replaces an
+            // earlier one.
+            val decs: Result[List[KVPair[Expr[Declaration]]]] =
               items.traverse { case KVPair(k, v) =>
                 (loop(k), loop(v)).mapN(KVPair(_, _))
               }
-            // Inserting in source order makes later duplicate keys replace earlier values.
-            sourceOrderDecs.map(_.foldLeft(empty) { case (dict, KVPair(k, v)) =>
+            decs.map(_.foldLeft(empty) { case (dict, KVPair(k, v)) =>
               add(dict, k, v)
             })
           case ListLang.Comprehension(KVPair(k, v), binding, in, filter) =>

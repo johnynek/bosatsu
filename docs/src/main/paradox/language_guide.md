@@ -181,24 +181,28 @@ top_animal = match new_favorites:
 ```
 
 ### Dictionary literals and comprehensions
+Dictionaries with `String` keys also have literals and comprehensions:
 
-Dictionary entries are inserted in source order, just like repeated `add_key`
-calls. If two entries evaluate to the same string key, the later value replaces
-the earlier one. Comprehensions follow the same rule in iteration order, and a
-filtered-out entry is not inserted.
-
-For example, each lookup below returns `Some(2)`:
-
-```bosatsu
-main = (
-  get_key({"k": 1, "k": 2}, "k"),
-  get_key({"k": n for n in [1, 2]}, "k"),
-  empty_Dict(string_Order).add_key("k", 1).add_key("k", 2).get_key("k"),
-)
+```
+ages = {"mammoth": 4000, "dog": 12}
+name_lengths = {name: length_String(name) for name in favorite_animals}
 ```
 
-Literals previously kept the first value for a duplicate key; they now keep the
-last value, matching comprehensions.
+Entries are inserted in order, exactly like chained `add_key` calls, so when two
+entries have equal keys the later value replaces the earlier one. Keys are
+compared by value, not by how they are written. A comprehension inserts in
+iteration order, and with an `if` filter it inserts only the entries the filter
+keeps. All three of these map `"k"` to `2`:
+
+```
+literal = {"k": 1, "k": 2}
+comprehension = {"k": n for n in [1, 2]}
+explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+```
+
+Earlier versions kept the first value when a literal repeated a key, while
+comprehensions kept the last. A literal that relied on that should drop its
+later duplicate entries.
 
 ## Bindings
 All bindings start with a lowercase character and do not contain whitespace.
