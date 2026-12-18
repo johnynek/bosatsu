@@ -126,13 +126,19 @@ with patch.object(
     spawn_actions("valid-program", ["argument"])
     launch.assert_not_called()
 
-    for case_name, program, args in invalid_spawn_cases:
-        for path_name, action in spawn_actions(program, args):
-            launch.assert_not_called()
-            ok, err = ProgExt._run_prog_value(action)
-            assert not ok and err[0] == ProgExt._IOERR_INVALID_ARGUMENT, (
-                case_name, path_name, err)
-            launch.assert_not_called()
+    with patch.object(
+        ProgExt,
+        "_stdio_to_popen_arg",
+        side_effect=AssertionError("stdio prepared for invalid command"),
+    ) as prepare_stdio:
+        for case_name, program, args in invalid_spawn_cases:
+            for path_name, action in spawn_actions(program, args):
+                launch.assert_not_called()
+                ok, err = ProgExt._run_prog_value(action)
+                assert not ok and err[0] == ProgExt._IOERR_INVALID_ARGUMENT, (
+                    case_name, path_name, err)
+                launch.assert_not_called()
+        prepare_stdio.assert_not_called()
 
 # A valid command preserves empty, spaced, and Unicode arguments and still
 # maps a missing executable to NotFound.

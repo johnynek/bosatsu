@@ -1877,6 +1877,8 @@ def _spawn(cmd, args, stdio, cwd, env):
 
     try:
         py_args = [str(a) for a in _bosatsu_list_to_pylist(args)]
+        if not cmd or "\0" in cmd or any("\0" in arg for arg in py_args):
+            return raise_error(_invalid_argument("invalid command"))
         stdin_arg, stdin_mode = _stdio_to_popen_arg(stdio[0], "stdin")
         stdout_arg, stdout_mode = _stdio_to_popen_arg(stdio[1], "stdout")
         stderr_arg, stderr_mode = _stdio_to_popen_arg(stdio[2], "stderr")
