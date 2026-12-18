@@ -72,9 +72,9 @@ type Platform
 
 ### `absolute_path`
 
-Join a relative path to the working directory. An absolute path is
-returned unchanged. This is lexical: no symlink is resolved and no ".."
-is removed, since removing one is wrong when its parent is a symlink.
+Return an absolute path unchanged without reading the working directory.
+Join a relative path to the working directory lexically. Preserve ".."
+because removing it can change where a symlinked path leads.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 

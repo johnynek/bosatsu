@@ -13,9 +13,9 @@ public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html)
 
 - Types: [`Path`](#type-path)
 - Values: [`bytes_to_Path`](#value-bytes-to-path), [`cmp_Path`](#value-cmp-path),
-[`is_file_name`](#value-is-file-name), [`path_display`](#value-path-display),
-[`path_file_name`](#value-path-file-name), [`path_join`](#value-path-join),
-[`path_parent`](#value-path-parent), [`path_sep`](#value-path-sep),
+[`is_absolute`](#value-is-absolute), [`is_file_name`](#value-is-file-name),
+[`path_display`](#value-path-display), [`path_file_name`](#value-path-file-name),
+[`path_join`](#value-path-join), [`path_parent`](#value-path-parent), [`path_sep`](#value-path-sep),
 [`path_to_Bytes`](#value-path-to-bytes), [`path_to_String`](#value-path-to-string),
 [`string_to_Path`](#value-string-to-path),
 [`string_to_portable_Path`](#value-string-to-portable-path)
@@ -58,6 +58,18 @@ references: [`Comparison`](../Predef.html#type-comparison), [`Path`](#type-path)
 
 ```bosatsu
 def cmp_Path(left: Path, right: Path) -> Comparison
+```
+
+<a id="value-is-absolute"></a>
+
+### `is_absolute`
+
+Classify the stored path lexically using the host's path syntax.
+
+references: [`Bool`](../Predef.html#type-bool), [`Path`](#type-path)
+
+```bosatsu
+def is_absolute(path: Path) -> Bool
 ```
 
 <a id="value-is-file-name"></a>

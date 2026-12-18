@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-e4e55ad9*
+0.0.0+1-719257e1*
 </div>
 </div>
 <div class="nav-toc">
@@ -82,7 +82,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-e4e55ad9*
+0.0.0+1-719257e1*
 </div>
 </div>
 <div class="nav-toc">
@@ -169,7 +169,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-absolute-path"></a>
 <h3><a href="#absolute-path" name="absolute-path" class="anchor"><span class="anchor-link"></span></a><code>absolute_path</code></h3>
-<p>Join a relative path to the working directory. An absolute path is returned unchanged. This is lexical: no symlink is resolved and no &ldquo;..&rdquo; is removed, since removing one is wrong when its parent is a symlink.</p>
+<p>Return an absolute path unchanged without reading the working directory. Join a relative path to the working directory lexically. Preserve &ldquo;..&rdquo; because removing it can change where a symlinked path leads.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def absolute_path(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
 </code></pre>
@@ -286,7 +286,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-e4e55ad9-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-719257e1-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
