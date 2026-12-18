@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import cats.{Eval, Order, StackSafeMonad}
+import cats.{Eval, Foldable, Order, StackSafeMonad}
 import cats.data.{NonEmptyChain, NonEmptyList, Validated, ValidatedNec}
 import cats.implicits._
 import dev.bosatsu.pattern.NameMap
@@ -1204,8 +1204,18 @@ object TypedExprRecursionCheck {
           state
       }
 
+    @annotation.tailrec
+    private def localDefArgs(
+        tag: Declaration
+    ): Option[NonEmptyList[NonEmptyList[Pattern.Parsed]]] =
+      tag match {
+        case Declaration.Parens(inner) => localDefArgs(inner)
+        case Declaration.DefFn(defstmt) => Some(normalizedDefArgs(defstmt.args))
+        case _ => None
+      }
+
     private def isDefLike(rec: RecursionKind, tag: Declaration): Boolean =
-      rec.isRecursive || tag.isInstanceOf[Declaration.DefFn]
+      rec.isRecursive || localDefArgs(tag).nonEmpty
 
     private def recurTargetNames(
         target: Declaration
@@ -3557,16 +3567,24 @@ object TypedExprRecursionCheck {
     final class ParametricFlow(typeEnv: TypeEnv[Kind.Arg]) {
       import TargetContainment.isOutput
 
-      // `source`: the caller supplies the variable somewhere in the type.
-      // `bad`: at a position where the value need not be a part.
-      private case class Occ(source: Boolean, bad: Boolean) {
-        def +(that: Occ): Occ =
-          Occ(source || that.source, bad || that.bad)
-      }
-      private val noOcc = Occ(false, false)
-      private val badOcc = Occ(true, true)
+      private case class ContentParam(owner: Type.Const, index: Int)
 
-      private val contentCache = mutable.Map.empty[(Type.Const, Int), Boolean]
+      // A source occurs at a position where the caller supplies the variable.
+      // It can supply parts there only if the path is through content.
+      private case class Occ(
+          source: Boolean,
+          bad: Boolean,
+          requiresContent: Set[ContentParam]
+      ) {
+        def +(that: Occ): Occ =
+          Occ(source || that.source, bad || that.bad, requiresContent ++ that.requiresContent)
+      }
+      private val noOcc = Occ(false, false, Set.empty)
+      private val badOcc = Occ(true, true, Set.empty)
+
+      private val contentCache = mutable.Map.empty[ContentParam, Boolean]
+      private val contentRequirementsCache =
+        mutable.Map.empty[ContentParam, Option[Set[ContentParam]]]
       private val flowCache = mutable.Map.empty[Type, List[ParamFlow]]
 
       private def paramVariance(c: Type.Const, idx: Int): Variance =
@@ -3575,103 +3593,103 @@ object TypedExprRecursionCheck {
           .flatMap(_.annotatedTypeParams.lift(idx))
           .fold(Variance.in)(_._2.variance)
 
-      // A value at parameter `idx` of `c` is a part of the `c` value: it is
-      // reached through constructor fields, and results of `() -> x`
-      // thunks, `Lazy` and `Eval`, which the checker already reads as
-      // parts. A type the package can't see the constructors of has no
-      // content parameters. This is a greatest fixed point: a recursive
-      // occurrence is assumed to hold while it is being decided.
-      private def contentParam(
-          c: Type.Const,
-          idx: Int,
-          open: Set[(Type.Const, Int)]
-      ): Boolean = {
-        val key = (c, idx)
-        if (open(key)) true
-        else
-          contentCache.get(key) match {
-            case Some(res) => res
-            case None      =>
-              val res =
-                if ((c == lazyTypeConst) || (c == evalTypeConst)) idx == 0
-                else
-                  typeEnv.getType(Type.TyConst(c)) match {
-                    case Some(dt) if dt.constructors.nonEmpty =>
-                      dt.typeParams.lift(idx).exists { param =>
-                        val open1 = open + key
-                        dt.constructors.forall { cf =>
-                          cf.args.forall { arg =>
-                            !walk(arg.tpe, param, Variance.co, true, open1).bad
-                          }
-                        }
-                      }
-                    case _ => false
-                  }
-              // a result that assumed an open key is not final
-              if (open.isEmpty) contentCache.update(key, res)
-              res
-          }
-      }
+      // A parameter holds parts if all paths to its occurrences are through
+      // content. Each field contributes the content parameters it depends on.
+      private def contentRequirements(key: ContentParam): Option[Set[ContentParam]] =
+        contentRequirementsCache.getOrElseUpdate(
+          key,
+          if ((key.owner == lazyTypeConst) || (key.owner == evalTypeConst))
+            Option.when(key.index == 0)(Set.empty)
+          else
+            typeEnv.getType(Type.TyConst(key.owner)).flatMap { dt =>
+              if (dt.constructors.isEmpty) None
+              else
+                dt.typeParams.lift(key.index).flatMap { param =>
+                  val occ = dt.constructors.iterator
+                    .flatMap(_.args.iterator)
+                    .foldLeft(noOcc) { (acc, arg) =>
+                      acc + walk(arg.tpe, param, Variance.co, Some(Nil))
+                    }
+                  Option.when(!occ.bad)(occ.requiresContent)
+                }
+            }
+        )
 
-      // Where the caller supplies `a` in `t`, which is at polarity `v`
-      // (covariant: the caller supplies a value of type `t`). `content` is
-      // whether a value here is a part of the argument.
+      // The greatest fixed point of the content constraints. Revisiting a
+      // node in a cycle is fine if every reachable node has valid fields.
+      // Cache the whole successful walk. On failure only the root is known
+      // to depend on the invalid node.
+      private def isContent(root: ContentParam): Boolean =
+        contentCache.getOrElseUpdate(
+          root, {
+            @annotation.tailrec
+            def loop(
+                todo: List[ContentParam],
+                seen: Set[ContentParam]
+            ): Boolean =
+              todo match {
+                case Nil =>
+                  seen.foreach(contentCache.update(_, true))
+                  true
+                case key :: rest if seen(key) =>
+                  loop(rest, seen)
+                case key :: rest =>
+                  contentCache.get(key) match {
+                    case Some(false) => false
+                    case Some(true) => loop(rest, seen)
+                    case None =>
+                      contentRequirements(key) match {
+                        case Some(deps) =>
+                          loop(deps.iterator.toList ::: rest, seen + key)
+                        case None => false
+                      }
+                  }
+              }
+            loop(root :: Nil, Set.empty)
+          }
+        )
+
+      // `path` holds the content requirements accumulated on a covariant
+      // path. An arrow argument, a non-thunk result, or a non-covariant type
+      // parameter removes that path. Only actual output occurrences create
+      // dependencies, so phantom positions need no content information.
       private def walk(
           t: Type,
           a: Type.Var.Bound,
           v: Variance,
-          content: Boolean,
-          open: Set[(Type.Const, Int)]
+          path: Option[List[ContentParam]]
       ): Occ =
         if (v == Variance.Phantom) noOcc
         else if (!Type.freeBoundTyVars(t :: Nil).contains(a)) noOcc
         else
           expandAliasHead(typeEnv, t) match {
             case None => badOcc
-            // Under a quantifier nothing is read as content. That is
-            // the cautious choice, not one a known counterexample
-            // forces: the checker reads parts through constructor fields
-            // and forced thunks, not through an instantiation or an
-            // unpacking.
-            case Some(Type.ForAll(_, in)) =>
-              // `a` is free in t, so these binders don't bind it
-              walk(in, a, v, false, open)
-            case Some(Type.Exists(_, in)) =>
-              walk(in, a, v, false, open)
+            // A quantified field is not a content projection.
+            case Some(Type.ForAll(_, in)) => walk(in, a, v, None)
+            case Some(Type.Exists(_, in)) => walk(in, a, v, None)
             case Some(Type.Fun(args, res)) =>
               val thunk = args.tail.isEmpty && args.head.sameAs(Type.UnitType)
-              args.foldLeft(walk(res, a, v, content && thunk, open)) {
-                (acc, arg) => acc + walk(arg, a, -v, false, open)
+              args.foldLeft(walk(res, a, v, if (thunk) path else None)) {
+                (acc, arg) => acc + walk(arg, a, -v, None)
               }
             case Some(t1) =>
               Type.unapplyAll(t1) match {
                 case (Type.TyVar(b), Nil) =>
-                  // `content` is only true at a covariant position: it
-                  // starts there, and is kept only through covariant
-                  // parameters and results of thunks
-                  if (sameVar(b, a) && isOutput(v)) Occ(true, !content)
+                  if (sameVar(b, a) && isOutput(v))
+                    path.fold(badOcc)(deps => Occ(true, false, deps.toSet))
                   else noOcc
                 case (Type.TyConst(c), targs) =>
                   targs.zipWithIndex.foldLeft(noOcc) {
                     case (acc, (targ, idx)) =>
                       val pv = paramVariance(c, idx)
-                      // Only a covariant parameter holds parts. A
-                      // contravariant one, `Sink[a](f: a -> Int)`, has no
-                      // output occurrence for contentParam to reject, and
-                      // two of them make an output position under two
-                      // arrows: the same place a bare `(a -> Int) -> Int`
-                      // is rejected.
-                      acc + walk(
-                        targ,
-                        a,
-                        v * pv,
-                        content && (pv == Variance.co) &&
-                          contentParam(c, idx, open),
-                        open
-                      )
+                      val next =
+                        if (pv == Variance.co) path.map(ContentParam(c, idx) :: _)
+                        else None
+                      acc + walk(targ, a, v * pv, next)
                   }
                 case _ =>
-                  // under an application of a type variable
+                  // Under an application of a type variable, variance is
+                  // determined by an instantiation this walk cannot see.
                   badOcc
               }
           }
@@ -3691,10 +3709,11 @@ object TypedExprRecursionCheck {
           res: Type
       ): Option[ParamFlow] =
         // in the result the roles flip: the caller supplies at inputs
-        if (walk(res, a, Variance.contra, false, Set.empty).source) None
+        if (walk(res, a, Variance.contra, None).source) None
         else {
-          val occs = params.map(walk(_, a, Variance.co, true, Set.empty))
-          if (occs.exists(_.bad)) None
+          val occs = params.map(walk(_, a, Variance.co, Some(Nil)))
+          if (occs.exists(occ => occ.bad || !occ.requiresContent.forall(isContent)))
+            None
           else {
             val sources =
               params.zip(occs).zipWithIndex.collect {
@@ -3845,12 +3864,7 @@ object TypedExprRecursionCheck {
           strictPart: Map[(Int, Int, Int), Boolean],
           failed: Set[(Int, Int, Int)],
           failedSources: Set[Int]
-      ) {
-        // nothing failed here that had not failed in `that`
-        def failsNoMoreThan(that: Recorded): Boolean =
-          failed.subsetOf(that.failed) &&
-            failedSources.subsetOf(that.failedSources)
-      }
+      )
     }
 
     // Which fields may hold target values, in order, and the dangerous
@@ -3963,7 +3977,7 @@ object TypedExprRecursionCheck {
         currentCtor: KnownCtor,
         arg: TypedExpr[Declaration],
         argType: Type
-    ): ArgLexOrder = {
+    ): Eval[ArgLexOrder] = {
       val types = inrec.inRec.types
       // A `forall` is stripped: a let-generalized `n = None` has type
       // `forall a. Option[a]`, and by parametricity a value of that type
@@ -4010,25 +4024,23 @@ object TypedExprRecursionCheck {
           // the value is read at its own type. That is conservative for the
           // rest of such a field's type: a type variable of the def beside
           // the existential (`x: T[w, b]`) loses its opacity too.
-          if rankFields.mayHold.iterator
-            .zip(fieldTypes.iterator)
-            .zip(argCtorApp.args.iterator)
-            .forall { case ((mayHold, fieldType), fieldArg) =>
-              !mayHold || {
-                val payloadType =
-                  if (
-                    Type
-                      .freeBoundTyVars(fieldType :: Nil)
-                      .exists(rankFields.dangerous)
-                  ) fieldArg.getType
-                  else fieldType
-                classifyExprAt(inrec, target, proof, fieldArg, payloadType) ==
-                  Smaller
+        } yield {
+          val fields = rankFields.mayHold.zip(fieldTypes).zip(argCtorApp.args)
+          Foldable[List].foldRight(fields, Eval.now[ArgLexOrder](Smaller)) {
+            case (((false, _), _), rest) => rest
+            case (((true, fieldType), fieldArg), rest) =>
+              val payloadType =
+                if (Type.freeBoundTyVars(fieldType :: Nil).exists(rankFields.dangerous))
+                  fieldArg.getType
+                else fieldType
+              classifyExprAt(inrec, target, proof, fieldArg, payloadType).flatMap {
+                case Smaller => rest
+                case _ => Eval.now(Other)
               }
-            }
-        } yield Smaller
+          }
+        }
 
-      maybeSmaller.getOrElse(Other)
+      maybeSmaller.getOrElse(Eval.now(Other))
     }
 
     private def isCanonicalUnitLiteral(
@@ -4076,14 +4088,16 @@ object TypedExprRecursionCheck {
         target: RecurTargetItem,
         proof: TargetProof,
         arg: TypedExpr[Declaration]
-    ): Option[ArgLexOrder] =
+    ): Eval[ArgLexOrder] =
       // Trusted destructor: forcing a thunk yields a strict child of the thunk.
-      oneArgApp(arg).collect {
-        case (fnExpr, unitArg)
-            if isCanonicalUnitLiteral(unitArg) &&
-              (classifyExpr(inrec, target, proof, fnExpr) != Other) &&
-              hasUnitArgFunction(fnExpr) =>
-          Smaller
+      oneArgApp(arg) match {
+        case Some((fnExpr, unitArg))
+            if isCanonicalUnitLiteral(unitArg) && hasUnitArgFunction(fnExpr) =>
+          classifyExprAt(inrec, target, proof, fnExpr, fnExpr.getType).map {
+            case Other => Other
+            case Smaller | Equal => Smaller
+          }
+        case _ => Eval.now(Other)
       }
 
     // The flows of the call `fn(args)` (see ParamFlow), when `fn` names a
@@ -4139,15 +4153,18 @@ object TypedExprRecursionCheck {
         proof: TargetProof,
         flow: ParamFlow,
         args: NonEmptyList[TypedExpr[Declaration]]
-    ): Boolean =
-      flow.sources.forall { case (idx, bare) =>
-        args.get(idx.toLong).exists { arg =>
-          classifyExpr(inrec, target, proof, arg) match {
-            case Smaller => true
-            case Equal   => !bare
-            case Other   => false
+    ): Eval[Boolean] =
+      Foldable[List].foldRight(flow.sources, Eval.now(true)) {
+        case ((idx, bare), rest) =>
+          args.get(idx.toLong) match {
+            case Some(arg) =>
+              classifyExprAt(inrec, target, proof, arg, arg.getType).flatMap {
+                case Smaller => rest
+                case Equal if !bare => rest
+                case _ => Eval.now(false)
+              }
+            case None => Eval.now(false)
           }
-        }
       }
 
     // `f(args)` with `f: forall a. (...) -> a`: the result is one of the
@@ -4157,7 +4174,7 @@ object TypedExprRecursionCheck {
         target: RecurTargetItem,
         proof: TargetProof,
         arg: TypedExpr[Declaration]
-    ): Option[ArgLexOrder] =
+    ): Eval[ArgLexOrder] =
       stripExprWrappers(arg) match {
         case TypedExpr.App(fn, args, _, _) =>
           val flows =
@@ -4167,13 +4184,40 @@ object TypedExprRecursionCheck {
               fn,
               args.length
             )
-          val holds =
-            flows.exists { flow =>
-              flow.resultIsVar && flowHolds(inrec, target, proof, flow, args)
-            }
-          if (holds) Some(Smaller) else None
-        case _ => None
+          Foldable[List].foldRight(flows, Eval.now[ArgLexOrder](Other)) {
+            case (flow, rest) =>
+              if (flow.resultIsVar)
+                flowHolds(inrec, target, proof, flow, args).flatMap {
+                  case true => Eval.now(Smaller)
+                  case false => rest
+                }
+              else rest
+          }
+        case _ => Eval.now(Other)
       }
+
+    private def immediateRelation(
+        proof: TargetProof,
+        arg: TypedExpr[Declaration]
+    ): Option[ArgLexOrder] =
+      localNameOf(arg)
+        .flatMap(proof.relationOf)
+        .map {
+          case ProvenRel.Equal => Equal
+          case ProvenRel.Smaller => Smaller
+        }
+        .orElse {
+          proof.singletonCtorIfEqual.collect {
+            case ctor if singletonCtorFromArgExpr(arg).contains(ctor) => Equal
+          }
+        }
+        .orElse {
+          stripExprWrappers(arg) match {
+            case TypedExpr.App(_, _, _, _) => None
+            case _ if proof.currentCtorIfEqual.nonEmpty => None
+            case _ => Some(Other)
+          }
+        }
 
     private def classifyExpr(
         inrec: TargetScope,
@@ -4181,7 +4225,9 @@ object TypedExprRecursionCheck {
         proof: TargetProof,
         arg: TypedExpr[Declaration]
     ): ArgLexOrder =
-      classifyExprAt(inrec, target, proof, arg, arg.getType)
+      immediateRelation(proof, arg).getOrElse {
+        classifyProjection(inrec, target, proof, arg, arg.getType).value
+      }
 
     // The constructor-rank rule reads a constructor application's fields at
     // `argType`, the type whatever later matches on the value reads it at:
@@ -4204,27 +4250,36 @@ object TypedExprRecursionCheck {
         proof: TargetProof,
         arg: TypedExpr[Declaration],
         argType: Type
-    ): ArgLexOrder = {
-      localNameOf(arg)
-        .flatMap(proof.relationOf(_))
-        .map {
-          case ProvenRel.Equal   => Equal
-          case ProvenRel.Smaller => Smaller
+    ): Eval[ArgLexOrder] =
+      immediateRelation(proof, arg) match {
+        case Some(rel) => Eval.now(rel)
+        case None => classifyProjection(inrec, target, proof, arg, argType)
+      }
+
+    private def classifyProjection(
+        inrec: TargetScope,
+        target: RecurTargetItem,
+        proof: TargetProof,
+        arg: TypedExpr[Declaration],
+        argType: Type
+    ): Eval[ArgLexOrder] =
+      // A projection can lead back to expression classification. Trampoline
+      // projections and leave the direct name lookup on the immediate path.
+      Eval.defer {
+        classifyThunkForceArg(inrec, target, proof, arg).flatMap {
+          case Other =>
+            classifyParametricResult(inrec, target, proof, arg).flatMap {
+              case Other =>
+                proof.currentCtorIfEqual match {
+                  case Some(ctor) =>
+                    classifyConstructorRankArg(inrec, target, proof, ctor, arg, argType)
+                  case None => Eval.now(Other)
+                }
+              case known => Eval.now(known)
+            }
+          case known => Eval.now(known)
         }
-        .orElse {
-          proof.singletonCtorIfEqual.collect {
-            case s0 if singletonCtorFromArgExpr(arg).contains(s0) => Equal
-          }
-        }
-        .orElse(classifyThunkForceArg(inrec, target, proof, arg))
-        .orElse(classifyParametricResult(inrec, target, proof, arg))
-        .orElse(
-          proof.currentCtorIfEqual.map(
-            classifyConstructorRankArg(inrec, target, proof, _, arg, argType)
-          )
-        )
-        .getOrElse(Other)
-    }
+      }
 
     // `name = expr`: expr is classified in the outer scope, then `name` loses
     // what was known about the name it shadows.
@@ -4287,13 +4342,9 @@ object TypedExprRecursionCheck {
         arg: TypedExpr[Declaration]
     ): LexStep =
       LexStep(
-        classifyExprAt(
-          inrec,
-          target,
-          proof,
-          arg,
-          target.tpe
-        ),
+        immediateRelation(proof, arg).getOrElse {
+          classifyProjection(inrec, target, proof, arg, target.tpe).value
+        },
         None,
         None
       )
@@ -4769,7 +4820,9 @@ object TypedExprRecursionCheck {
     // be parts of in the same way.
     private def withFrameProofs[A](in: St[A])(update: ProofUpdate): St[A] =
       getSt.flatMap {
-        case TopLevel(_, _, _)      => in
+        case TopLevel(_, _, _) => in
+        case id: InDef if id.outerFrames.isEmpty => in
+        case idr: InDefRecurred if idr.inDef.outerFrames.isEmpty => in
         case start: InDefState =>
           val startOuter = start.inDef.outerFrames
           val entered0 =
@@ -5201,9 +5254,10 @@ object TypedExprRecursionCheck {
               (arg, paramIdx) <- args1.toList.zipWithIndex
               // a strict part is also "the target or a part of it"
               strict <- classifyExpr(frame.inrec, target, proof, arg) match {
+                case Smaller if frame.isRecur => true :: Nil
                 case Smaller => true :: false :: Nil
-                case Equal   => false :: Nil
-                case Other   => Nil
+                case Equal if !frame.isRecur => false :: Nil
+                case _ => Nil
               }
             } yield ParamFact(frame.key, targetIdx, paramIdx, strict)
           tracked.record(nm, here.toSet)
@@ -5241,7 +5295,7 @@ object TypedExprRecursionCheck {
             flow.sinks.collect { case (`argIdx`, j) => j }
           if (
             binders.nonEmpty &&
-            flowHolds(inrec, targetItem, callProof, flow, args)
+            flowHolds(inrec, targetItem, callProof, flow, args).value
           ) binders
           else Nil
         }
@@ -5479,13 +5533,8 @@ object TypedExprRecursionCheck {
             wrappers
           )
         case TypedExpr.Let(arg, ex, in, rec, tag) =>
-          if (isDefLike(rec, tag)) {
-            val fromSource =
-              tag match {
-                case Declaration.DefFn(defstmt) =>
-                  Some(normalizedDefArgs(defstmt.args))
-                case _                          => None
-              }
+          val fromSource = localDefArgs(tag)
+          if (rec.isRecursive || fromSource.nonEmpty) {
             // In `in`, arg is the new def: a `recur arg` there can't name
             // a parameter it shadows, and facts about the shadowed name
             // are dropped. checkDef already reports arg shadowing an outer
@@ -5509,64 +5558,40 @@ object TypedExprRecursionCheck {
                     Some(ids.inDef.types.trackedCalls)
                   case _                                      => None
                 }
-              // The scope is checked once. When a frame is in scope the
-              // calls of the def in it are recorded, in case the def is
-              // tried again below: checking the scope again for that would
-              // double the work for each def of a run of them.
+              // Classify calls in the continuation before checking the body.
+              // Start the body with those facts so a nest of defs whose
+              // hypotheses all hold is visited once.
               tracked.foreach(t => t.restore(t.snapshot.updated(arg, None)))
               val checkedIn =
                 Validated.fromEither(inCheck.run(state).value).map(_._1)
-              val atCallsInScope = tracked.map(_.snapshot)
-              // the def's body as written says nothing of its calls: there
-              // its parameters are unknown
-              tracked.foreach(t => t.restore(t.snapshot - arg))
-              val summaryInScope = summary.map(_.snapshot)
-              val checkedDef0 =
-                checkDef(currentPackage, state, arg, ex, fromSource, Set.empty)
-              val summaryAsWritten = summary.map(_.snapshot)
-              // A def is tried again, with what its calls say of its
-              // parameters, only when that could change something: it
-              // fails as written, or it passes but in its body a callback
-              // of the flow summary being recorded is applied to a value
-              // nothing is known of (see FlowSummary).
-              val lostFlow =
-                checkedDef0.isValid &&
-                  (summaryInScope, summaryAsWritten).mapN { (inScope, written) =>
-                    !written.failsNoMoreThan(inScope)
-                  }.getOrElse(false)
-              val checkedDef =
-                (state, atCallsInScope) match {
+              val callsInScope = tracked.map(_.snapshot)
+              tracked.zip(callsInScope).foreach { case (calls, snapshot) =>
+                calls.restore(snapshot - arg)
+              }
+              val withFacts =
+                (state, callsInScope) match {
                   case (ids: InDefState, Some(atCalls))
-                      if (checkedDef0.isInvalid || lostFlow) &&
-                        checkedIn.isValid &&
+                      if checkedIn.isValid &&
+                        atCalls.get(arg).flatten.exists(_.nonEmpty) &&
                         isOnlyCalled(arg, ex :: in :: Nil) =>
-                    val retried =
-                      checkLocalDefWithParamFacts(
-                        currentPackage,
-                        ids,
-                        arg,
-                        ex,
-                        fromSource,
-                        atCalls,
-                        summary.zip(summaryInScope)
-                      )
-                    retried match {
-                      // A def that failed as written is rejected either
-                      // way, and what fails with the facts is the better
-                      // report: the check as written stops at the first
-                      // call the facts allow.
-                      case Some(res) if checkedDef0.isInvalid || res.isValid =>
-                        res
-                      case _                                                 =>
-                        // the def stands as written, and so does what its
-                        // body recorded as written
-                        summary.zip(summaryAsWritten).foreach {
-                          case (sum, written) => sum.restore(written)
-                        }
-                        checkedDef0
-                    }
-                  case _ =>
-                    checkedDef0
+                    checkLocalDefWithParamFacts(
+                      currentPackage,
+                      ids,
+                      arg,
+                      ex,
+                      fromSource,
+                      atCalls,
+                      summary.map(sum => (sum, sum.snapshot))
+                    )
+                  case _ => None
+                }
+              // These facts only strengthen enclosing frames. In
+              // particular they cannot switch on the reachable callback
+              // rule, which reads the local def's own recur frame. A
+              // failed proof with facts cannot pass without them.
+              val checkedDef =
+                withFacts.getOrElse {
+                  checkDef(currentPackage, state, arg, ex, fromSource, Set.empty)
                 }
 
               (checkedDef *> checkedIn) match {
@@ -6040,8 +6065,9 @@ object TypedExprRecursionCheck {
           // keep what the passing check recorded for the defs around this
           // one
           tracked.restore(tracked.snapshot - fnname)
-        case _                              =>
+        case _ =>
           tracked.restore(before)
+          summaryInScope.foreach { case (sum, recorded) => sum.restore(recorded) }
       }
       res
     }

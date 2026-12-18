@@ -6098,33 +6098,33 @@ def bad(t: Tree) -> Int:
 """)
   }
 
-  test("local defs: a repeated parameter name gets no fact") {
-    // the name is the last parameter with it, not the first: every call of
-    // go passes a part first, and the target second
-    localDisallowed("""
-def bad(t: Tree) -> Int:
+  test("callback binders cannot reuse a parameter name") {
+    val source = paramTree + """
+def call[a, b](part: a, whole: b, fn: (a, b) -> Int) -> Int:
+  fn(part, whole)
+
+def count(t: Tree) -> Int:
   recur t:
     case Leaf: 0
     case Branch([]): 1
-    case Branch([c, *_]):
-      def go(x, x): bad(x)
-      go(c, t)
-""")
+    case Branch([c, *_]): call(c, t, (x, x) -> count(x)).add(1)
+"""
+    recursionErrorsOf(source, pack) match {
+      case Left(errors) =>
+        val message = formatErrors(source, errors)
+        assert(message.contains("duplicate parameter names: x"), message)
+      case Right(_) => fail("expected duplicate parameter error")
+    }
   }
 
-  test("package flows: a helper with a repeated parameter name has no summary") {
-    // the callback is applied to the second x, which the caller passes the
-    // target
-    localDisallowed("""
-def on_tree(x: Tree, x: Tree, fn: Tree -> Int) -> Int:
-  fn(x)
-
-def bad(t: Tree) -> Int:
-  recur t:
-    case Leaf: 0
-    case Branch([]): 1
-    case Branch([c, *_]): on_tree(c, t, y -> bad(y))
-""")
+  test("union parameter alternatives must bind the same names") {
+    val source = "main = (((0, e) | (x, 0)), n) -> n\n"
+    recursionErrorsOf(source, pack) match {
+      case Left(errors) =>
+        val message = formatErrors(source, errors)
+        assert(message.contains("not all union elements bind the same names"), message)
+      case Right(_) => fail("expected union bind mismatch")
+    }
   }
 
   test("parametricity: an import with the name of the def being checked") {
@@ -6276,6 +6276,49 @@ def count(t: Tree) -> Int:
     case Branch(children):
 $defs
       $calls.foldl_List(0, (a, b) -> a.add(b))
+""")
+  }
+
+  test("local defs: nested bodies that need parameter facts are checked without doubling") {
+    val depth = 27
+    val defs = (0 until depth).foldRight("") { (i, inner) =>
+      val indent = " " * (6 + 4 * i)
+      val body =
+        if (i == depth - 1) s"${indent}  count(p$i)"
+        else
+          s"""${indent}  subtotal = (
+$inner
+${indent}    go${i + 1}(c)
+${indent}  )
+${indent}  count(p$i).add(subtotal)"""
+      s"""${indent}def go$i(p$i):
+$body"""
+    }
+    val program = s"""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+$defs
+      go0(c).add(1)
+"""
+    paramAllowed(program)
+    localDisallowed(
+      program.replace(s"count(p${depth - 1})", s"count(p${depth - 1}).add(count(t))")
+    )
+  }
+
+  test("local defs: a parenthesized block retains its parameter facts") {
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]): (
+      def go(y): count(y)
+      go(c).add(1)
+    )
 """)
   }
 
@@ -6863,6 +6906,75 @@ def count(t: Tree) -> Int:
   recur t:
     case Leaf: 1
     case Branch(children): each(children, c -> count(c)).add(1)
+""")
+  }
+
+  test("parametricity: deep result projections are stack safe") {
+    import Identifier.Name
+
+    given Region = Region.empty
+    val source = Name("source")
+    val callback = Name("callback")
+    val helper = Name("helper")
+    val identity = Name("identity")
+    val a = Type.Var.Bound("a")
+    val aType = Type.TyVar(a)
+    val idType = Type.forAll(List((a, Kind.Type)), Type.Fun(aType, aType))
+    val id = TypedExpr.Global(pack, identity, idType, Declaration.Var(identity))
+    val sourceTag = Declaration.Var(source)
+    val int = Type.IntType
+    val callbackType = Type.Fun(int, int)
+    val start: TypedExpr[Declaration] = TypedExpr.Local(source, int, sourceTag)
+    val argument = (0 until 5000).foldLeft(start) { (inner, _) =>
+      TypedExpr.App(id, NonEmptyList.one(inner), int, sourceTag)
+    }
+    val body = TypedExpr.App(
+      TypedExpr.Local(callback, callbackType, Declaration.Var(callback)),
+      NonEmptyList.one(argument),
+      int,
+      sourceTag
+    )
+    val expr = TypedExpr.AnnotatedLambda(
+      NonEmptyList.of((source, int), (callback, callbackType)),
+      body,
+      sourceTag
+    )
+    val patterns = NonEmptyList.one(NonEmptyList.of(Pattern.Var(source), Pattern.Var(callback)))
+    val result = TypedExprRecursionCheck.checkLets(
+      pack,
+      TypeEnv.empty,
+      TypeEnv.empty,
+      List((helper, RecursionKind.NonRecursive, expr)),
+      Map(helper -> patterns)
+    )
+    assert(result.isValid, result)
+  }
+
+  test("parametricity: shared content constraints are visited once") {
+    val depth = 32
+    val structs = (1 to depth)
+      .map(i => s"struct W$i[a](left: W${i - 1}[a], right: W${i - 1}[a])")
+      .mkString("\n")
+    val projections = (depth to 1 by -1)
+      .map(i => s"  W$i(w${i - 1}, _) = w$i")
+      .mkString("\n")
+    allowed(s"""#
+struct W0[a](value: a)
+$structs
+
+enum Tree:
+  Leaf
+  Branch(children: W$depth[Tree])
+
+def first[a](w$depth: W$depth[a], fn: a -> Int) -> Int:
+$projections
+  W0(x) = w0
+  fn(x)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): first(children, c -> count(c)).add(1)
 """)
   }
 

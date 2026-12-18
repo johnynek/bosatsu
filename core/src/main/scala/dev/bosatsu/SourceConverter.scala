@@ -103,6 +103,23 @@ final class SourceConverter(
       case _                      => false
     }
 
+  private def checkParameterNames(
+      names: List[Bindable],
+      region: Region
+  ): Result[Unit] = {
+    val (_, repeated) =
+      names.foldLeft((Set.empty[Bindable], Set.empty[Bindable])) {
+        case ((seen, repeated), name) =>
+          if (seen(name)) (seen, repeated + name)
+          else (seen + name, repeated)
+      }
+    NonEmptyList.fromList(repeated.toList.sorted) match {
+      case None => SourceConverter.successUnit
+      case Some(names) =>
+        SourceConverter.failure(SourceConverter.DuplicateParameters(names, region))
+    }
+  }
+
   /*
    * This ignores the name completely and just returns the lambda expression here
    */
@@ -146,8 +163,9 @@ final class SourceConverter(
         }
       }
 
-    (convertedArgs, bodyExp, tag, maybeFullyTyped).parMapN {
-      (groups, b, t, fullType) =>
+    val checkedNames = checkParameterNames(ds.args.toList.flatMap(_.patternNames), region)
+    (checkedNames, convertedArgs, bodyExp, tag, maybeFullyTyped).parMapN {
+      (_, groups, b, t, fullType) =>
         val lambda0 = groups.toList.foldRight(b) { case (as, b) =>
           Expr.buildPatternLambda(as, b, t)
         }
@@ -810,8 +828,11 @@ final class SourceConverter(
           )
         )
       case Lambda(args, body) =>
-        val argsRes = args.traverse(convertPattern(_, decl.region))
-        val bodyRes = withBound(body, args.patternNames)
+        val names = args.patternNames
+        val argsRes = checkParameterNames(names, decl.region).flatMap { _ =>
+          args.traverse(convertPattern(_, decl.region))
+        }
+        val bodyRes = withBound(body, names)
         (argsRes, bodyRes).parMapN { (args, body) =>
           Expr.buildPatternLambda(args, body, decl)
         }
@@ -2812,7 +2833,9 @@ final class SourceConverter(
       .toList
       .collect { case ed @ Statement.ExternalDef(name, ta, params, result) =>
         (
-          params.traverse(p => toType(p._2, ed.region)),
+          checkParameterNames(params.map(_._1), ed.region).flatMap { _ =>
+            params.traverse(p => toType(p._2, ed.region))
+          },
           toType(result, ed.region)
         )
           .flatMapN { (paramTypes, resType) =>
@@ -3505,6 +3528,16 @@ object SourceConverter {
       extends Error {
     def message =
       s"invariant violation: empty-paren apply should have exactly one synthetic unit argument, found $argCount"
+  }
+
+  final case class DuplicateParameters(
+      names: NonEmptyList[Bindable],
+      region: Region
+  ) extends Error {
+    def message: String = {
+      val repeated = names.toList.map(_.sourceCodeRepr).mkString(", ")
+      s"duplicate parameter names: $repeated"
+    }
   }
 
   final case class InvalidArity(size: Int, region: Region) extends Error {

@@ -267,8 +267,8 @@ def count(t: Tree) -> Int:
 
 Every call of `go` passes a part of `t` as `items`: `children` from outside,
 and `rest` from inside. So `h` is a part of `t`, and `count(h)` is accepted.
-The checker tries this only when the local `def` is not accepted as written,
-and it reports the errors that remain with the facts assumed.
+The checker starts with facts from the calls in the surrounding scope. It
+keeps the facts that also hold at every self call of the local `def`.
 
 ### Helpers In The Same Package
 A helper written for one type has nothing in its type for the callback rule

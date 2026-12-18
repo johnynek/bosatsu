@@ -175,10 +175,11 @@ target at a parameter, the parameter is a strict part of that target.
 That is induction on the calls of the local def: the first one is in the
 scope, and each later one comes from a body that ran with the facts.
 
-This is tried only when it could change something: the def fails as written,
-or it passes but worsens the flow summary being recorded (rule 3). The scope
-of a def is checked once either way, so a run of local defs costs the same as
-before.
+The checker starts with the facts from the continuation. If those facts hold
+through self calls, it uses that check directly. A failed proof with assumed
+facts needs no second check without them. The facts strengthen enclosing
+frames, while the reachable callback rule reads the local def's own frame.
+The continuation is checked once.
 
 ## Rule 3: package flow summaries
 
@@ -319,9 +320,9 @@ These are rejected today and could be accepted later:
   function type are summarized;
 - a helper in another package needs a polymorphic type.
 
-Cost: a local def nested inside the body of a local def that is tried again
-is checked once per round of the outer def's fixed point. Nesting depth is
-small in practice.
+When the facts hold on the first pass, each nested def body is checked once.
+Each later round of an outer def's fixed point can revisit the nested defs
+under the reduced facts.
 
 ## Non-goals
 
