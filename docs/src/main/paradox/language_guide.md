@@ -434,7 +434,7 @@ polymorphic in its element type, such as `foldl_List` or a fold you write
 yourself, can only hand its callback the elements it was given, so
 `children.foldl_List(0, (n, c) -> n.add(size(c)))` is accepted when `children`
 is a part of the value being recurred on. See
-[Recursion in Bosatsu](recursion.md) for the rule, and for local defs and
+[Recursion in Bosatsu](recursion.html) for the rule, and for local defs and
 same-package helpers.
 
 ```bosatsu
