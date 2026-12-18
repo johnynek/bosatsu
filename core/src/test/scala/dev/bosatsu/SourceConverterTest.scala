@@ -46,6 +46,69 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
       case Ior.Right(_)      => Nil
     }
 
+  private def convertProgramWithPredef(code: String): Program[
+    (rankn.TypeEnv[Kind.Arg], rankn.ParsedTypeEnv[Option[Kind.Arg]]),
+    Expr[Declaration],
+    List[Statement]
+  ] =
+    SourceConverter.toProgram(
+      TestUtils.testPackage,
+      List(
+        Import(
+          PackageName.PredefName,
+          TestUtils.predefResolvedImport.items
+        )
+      ),
+      Parser.unsafeParse(Statement.parser, code)
+    ) match {
+      case Ior.Right(program)   => program
+      case Ior.Both(_, program) => program
+      case Ior.Left(errors)     => fail(s"source conversion failed: $errors")
+    }
+
+  private def mainExprWithPredef(code: String): Expr[Declaration] =
+    convertProgramWithPredef(code)
+      .getLet(Identifier.Name("main"))
+      .getOrElse(fail("expected a `main` binding"))
+      ._2
+
+  test("dictionary literals follow source-order insertion") {
+    val pairGen = Gen.zip(
+      Gen.oneOf("a", "b", "c"),
+      Gen.choose(0, 10)
+    )
+    val entriesGen = for {
+      size <- Gen.choose(0, 8)
+      entries <- Gen.listOfN(size, pairGen)
+    } yield entries
+
+    def assertMatchesExplicitInsertion(entries: List[(String, Int)]): Unit = {
+      val literalEntries = entries
+        .map { case (key, value) => s"\"$key\": $value" }
+        .mkString(", ")
+      val inserted = entries.foldLeft("empty_Dict(string_Order)") {
+        case (dict, (key, value)) =>
+          s"$dict.add_key(\"$key\", $value)"
+      }
+
+      assertEquals(
+        mainExprWithPredef(s"main = {$literalEntries}").eraseTags,
+        mainExprWithPredef(s"main = $inserted").eraseTags
+      )
+    }
+
+    val examples: List[List[(String, Int)]] = List(
+      Nil,
+      List("a" -> 1),
+      List("a" -> 1, "a" -> 2)
+    )
+    examples.foreach(assertMatchesExplicitInsertion)
+
+    forAll(entriesGen) { entries =>
+      assertMatchesExplicitInsertion(entries)
+    }
+  }
+
   private def defaultBindingAt(
       code: String,
       constructorName: Identifier.Constructor,

@@ -2086,6 +2086,87 @@ main = [Foo(1), Bar("1")]
     )
   }
 
+  test("Dict duplicate keys retain the last source-order value") {
+    evalTest(
+      List("""
+package A
+
+literal = {"k": 1, "k": 2}
+comprehension = {"k": n for n in [1, 2]}
+explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+
+main = (
+  literal.get_key("k"),
+  comprehension.get_key("k"),
+  explicit.get_key("k"),
+)
+"""),
+      "A",
+      Tuple(
+        VOption.some(VInt(2)),
+        VOption.some(VInt(2)),
+        VOption.some(VInt(2))
+      )
+    )
+  }
+
+  test("Dict literals and comprehensions compare evaluated duplicate keys") {
+    val expectedItems = VList(
+      List(Tuple(Str("k"), VInt(2)), Tuple(Str("other"), VInt(9)))
+    )
+
+    evalTest(
+      List("""
+package A
+
+def add_pair(dict, pair):
+  (key, value) = pair
+  dict.add_key(key, value)
+
+def items_for(k):
+  pairs = [(k, 1), ("other", 9), (concat_String(["", k]), 2)]
+  literal = {k: 1, "other": 9, concat_String(["", k]): 2}
+  comprehension = {key: value for (key, value) in pairs}
+  explicit = pairs.foldl_List(empty_Dict(string_Order), add_pair)
+  (literal.items(), comprehension.items(), explicit.items())
+
+main = items_for("k")
+"""),
+      "A",
+      Tuple(expectedItems, expectedItems, expectedItems)
+    )
+  }
+
+  test("Dict comprehensions insert only included entries") {
+    evalTest(
+      List("""
+package A
+
+def less_than_three(n):
+  n.cmp_Int(3) matches LT
+
+filtered = {"k": n for n in [1, 2, 3] if less_than_three(n)}
+literal = {"k": 1, "k": 2}
+explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+empty = {"k": n for n in [1, 2, 3] if n.cmp_Int(0) matches LT}
+
+main = (
+  filtered.get_key("k"),
+  literal.get_key("k"),
+  explicit.get_key("k"),
+  empty.items(),
+)
+"""),
+      "A",
+      Tuple(
+        VOption.some(VInt(2)),
+        VOption.some(VInt(2)),
+        VOption.some(VInt(2)),
+        VList.VNil
+      )
+    )
+  }
+
   test("json handling of Nat special case") {
     evalTestJson(
       List("""
