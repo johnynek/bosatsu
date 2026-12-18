@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2684` Python spawn reports a host permission error for an empty program name
-- Pending steps: `1`
-- Completed steps: `2`
+- Pending steps: `0`
+- Completed steps: `3`
 - Total steps: `3`
 
 ## Summary
@@ -100,7 +100,7 @@ Run `./test_python.sh` and confirm the preceding regressions and existing succes
 
 Added empty-program and embedded-NUL validation in `_spawn` after the single argv conversion and before stdio preparation or launch. Extended regression coverage to check `InvalidArgument` and verify invalid calls skip stdio preparation and `Popen`. The pre-fix run reproduced the empty-program `AccessDenied`; after the fix, `./test_python.sh` passed, as did `git diff --check` and `sh -n test_python.sh`.
 
-3. [ ] `step_3` Expose spawn regressions in a Python test file
+3. [x] `step_3` Expose spawn regressions in a Python test file
 
 Preserve the candidate's regression coverage while making it visible in a Python test source file in the final diff against `main`. The regression gate failed with changes limited to `test_python.sh` and the runtime; no test-file regex is configured. Both existing steps are completed, so there is no pending step to revise. This corrective step serves the issue's requirement: “Cover the empty name and embedded NULs in program names and arguments, checking the error constructor before any attempt to launch.”
 
@@ -129,3 +129,7 @@ Run the relocated tests against `main`'s runtime with the same generated modules
 - Valid empty, spaced, and Unicode arguments reach Popen unchanged exactly once, and FileNotFoundError remains NotFound.
 - The relocated native regressions fail against main's runtime and pass against the candidate.
 - ./test_python.sh, sh -n test_python.sh, and git diff --check pass.
+
+#### Completion Notes
+
+Moved the spawn helpers, explicit and generated NUL cases, assertions, and launch controls into `scripts/test_python_spawn.py`; `test_python.sh` invokes it after Process transpilation. Against `main`'s runtime with the same transpiled modules, empty and NUL inputs returned `AccessDenied` and called `Popen` through `spawn_process` and `spawn_prepared`; `spawn_command` returned `InvalidArgument`. Candidate `./test_python.sh` passed, including the four spawn tests and 102 generated-module tests. `sh -n test_python.sh`, AST and whitespace checks, and `git diff --check` passed.
