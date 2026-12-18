@@ -471,26 +471,27 @@ enum RenderTask:
   EmitValue(value: Json)
 
 def render_json_items_tasks(items: List[Json]) -> List[RenderTask]:
-  recur items:
-    case []:
-      []
-    case [head]:
-      [EmitValue(head)]
-    case [head, *tail]:
-      [EmitValue(head), Emit(","), *render_json_items_tasks(tail)]
+  # Prepend from right to left without a call stack proportional to item count.
+  items.reverse().foldl_List([], (tasks, item) -> (
+    match tasks:
+      case []:
+        [EmitValue(item)]
+      case _:
+        [EmitValue(item), Emit(","), *tasks]
+  ))
 
 def render_object_item_tasks(item: (String, Json)) -> List[RenderTask]:
   (k, v) = item
   [Emit(render_string_literal(k)), Emit(":"), EmitValue(v)]
 
 def render_object_items_tasks(items: List[(String, Json)]) -> List[RenderTask]:
-  recur items:
-    case []:
-      []
-    case [head]:
-      render_object_item_tasks(head)
-    case [head, *tail]:
-      [*render_object_item_tasks(head), Emit(","), *render_object_items_tasks(tail)]
+  items.reverse().foldl_List([], (tasks, item) -> (
+    match tasks:
+      case []:
+        render_object_item_tasks(item)
+      case _:
+        [*render_object_item_tasks(item), Emit(","), *tasks]
+  ))
 
 def render_value_tasks(value: Json) -> List[RenderTask]:
   match value:

@@ -357,6 +357,19 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(callPublicRender(value), expected)
   }
 
+  test("rendering a wide array preserves every item without growing the call stack") {
+    // Distinct values also catch accidental reversal by the task builder.
+    val model = ArrayModel(List.tabulate(4096)(IntModel(_)))
+    assertEquals(callPublicRender(toBosatsuValue(model)), expectedJson(model))
+  }
+
+  test("rendering a wide object preserves entry order without growing the call stack") {
+    val model = ObjectModel(List.tabulate(4096) { index =>
+      s"key${index % 7}" -> IntModel(index)
+    })
+    assertEquals(callPublicRender(toBosatsuValue(model)), expectedJson(model))
+  }
+
   test("rendered object entries retain their order and duplicate keys") {
     val value = ObjectModel(
       List(
