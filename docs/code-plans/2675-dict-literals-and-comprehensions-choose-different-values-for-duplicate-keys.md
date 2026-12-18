@@ -7,23 +7,23 @@
 
 - Flow: `bugfix`
 - Issue: `#2675` Dict literals and comprehensions choose different values for duplicate keys
-- Pending steps: `0`
+- Pending steps: `1`
 - Completed steps: `2`
-- Total steps: `2`
+- Total steps: `3`
 
 ## Summary
 
-Make dictionary literals retain the last value for duplicate keys, matching comprehensions and repeated `add_key` calls in source order. Add failing regression coverage first, remove the reversal in the existing literal lowering, and document the behavior change.
+Retain the implemented source-order dictionary literal repair, duplicate-key documentation, and regression tests. Resolve the reported coverage gate failure through existing Scala test-file discovery, preserving the substantive tests already visible in the candidate diff and respecting the pre-publication configuration boundary.
 
 Plan trajectory: initial steps 2; review revisions 0; review-origin steps 0.
 
 ## Current State
 
-The checkout is at the reported commit, `ffc8ff495`, with no tracked changes. Read `coding_style.md`, `pre_pr_review_guidance.md`, and the supplied issue and human-context artifacts; no conflicting ancestor requirements or later scope amendments were supplied.
+At candidate head `2f20fe0bf1a50002ad5c6a87d0c9e3f1bde3f371`, both original steps are completed and the worktree is clean. The candidate removes literal-entry reversal in the existing SourceConverter lowering and documents last-write-wins semantics. Its diff against `main` contains evaluator regressions for the reported example, differently expressed equal keys, unrelated bindings, and filtered comprehensions, plus a bounded converter insertion-order property with deterministic edge cases. Completion notes record the expected pre-fix failures and successful focused tests after the repair; this planning turn did not rerun those suites.
 
-Reproduced the bug using the current JVM CLI: the literal `{"k": 1, "k": 2}`, comprehension `{"k": n for n in [1, 2]}`, and explicit `empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)` return lookups `(Some(1), Some(2), Some(2))`. A second reproduction with non-adjacent entries and distinct expressions `k` and `concat_String(["", k])`, called with `k = "k"`, also retains `1` in the literal and `2` in both other constructions. A filtered comprehension over `[1, 2, 3]` excluding `3` correctly retains `2`.
+The regression-test gate nevertheless reported missing coverage. No detailed detector report was supplied, so absent semantic coverage is not established. The supplied configuration lists no `repo.test_file_regex` patterns, and `.mergexo.toml` contains none. A locally checked Scala test-path regex recognizes both changed test files while rejecting the changed production and documentation files. The corrective pending step addresses discovery while preserving the existing regression coverage and explicitly handles the default-branch configuration lifecycle.
 
-`ListLang.genParser` preserves entry order. In `core/src/main/scala/dev/bosatsu/SourceConverter.scala`, the `DictDecl` literal branch reverses entries before traversing and folding with `add_key`. The comprehension branch uses `foldl_List`, with an optional filter that preserves the accumulator for excluded entries. Predef's `add_key` already replaces an existing binding. Existing evaluator dictionary tests cover distinct keys but miss duplicate-key precedence.
+Read the issue, available human-context history, coding guidelines, and review guidance. No conflicting ancestor requirement or accepted scope amendment was supplied.
 
 ## Problem
 
@@ -92,3 +92,33 @@ Compile with `sbt "coreJVM/test:compile"`, rerun the two focused suites from ste
 #### Completion Notes
 
 Changed `DictDecl` literal lowering to traverse and insert entries in source order through the existing `add` helper, and documented last-write-wins behavior with literal, comprehension, and explicit insertion examples. The pre-fix focused suites reproduced the defect (`Some(1)` for the literal versus `Some(2)` for the comprehension and explicit insertion). After the fix, `sbt "coreJVM/Test/compile"`, `sbt "coreJVM/testOnly dev.bosatsu.SourceConverterTest dev.bosatsu.EvaluationTest"`, and `sbt "doc; paradox"` passed. The plan's `coreJVM/test:compile` syntax was rejected by this sbt parser before compilation.
+
+3. [ ] `step_3` Resolve Scala regression-test discovery
+
+Resolve the reported regression-test coverage gate failure through the existing `repo.test_file_regex` configuration mechanism. Both existing steps are completed, so no pending step can absorb this correction. The candidate already adds substantive regressions in `core/src/test/scala/dev/bosatsu/EvaluationTest.scala` and `core/src/test/scala/dev/bosatsu/SourceConverterTest.scala`; the supplied configuration lists no test-file patterns. Missing test content has not been demonstrated. This step serves the issue's requirement: “Test both forms against explicit insertion, including distinct expressions that evaluate to the same key.”
+
+Check the available gate diagnostics and supported configuration source before changing classification. If candidate-owned `.mergexo.toml` settings are consumed by this pre-PR gate, add a top-level `test_file_regex` array containing the TOML literal string `'(^|/)src/test/scala/.*Test\.scala$'`. This extends existing test discovery; do not add another detector, rename tests to evade classification, broaden matching to production files, or duplicate existing tests.
+
+Preserve the current candidate diff's evaluator assertions for literal/comprehension/explicit-insertion agreement, differently expressed equal keys, unrelated bindings, and filtered comprehensions. Preserve the bounded converter property and deterministic empty, singleton, and repeated-key cases. Keep the source-order lowering repair and duplicate-key documentation.
+
+Validate the TOML with `tomllib`, compile the configured regex with `re`, and apply it to paths from `git diff --name-only main...HEAD`. Both changed Scala test files must match; `SourceConverter.scala`, documentation, and plan artifacts must not. These repository-local checks establish classification before publication. The completed steps record focused red/green test runs; rerun the focused suites only if their test code changes. MergeXO owns the supervised required-tests run.
+
+Respect the configuration lifecycle: `.mergexo.toml` says policy is refreshed from the default branch. Do not assume a candidate-only setting changes the active gate. If this gate requires default-branch or service policy that the candidate cannot supply before publication, preserve this step as pending and return a human-required `replan_request` identifying the independent configuration prerequisite and the existing test evidence. Never require this candidate's own merge, mark that prerequisite satisfied without evidence, or weaken the coverage gate.
+
+#### Invariants
+
+- The current candidate retains executable regressions for the reported duplicate-key behavior and differently expressed equal keys.
+- Test discovery classifies Scala test sources without treating production code or documentation as regression coverage.
+- The correction extends existing test discovery without changing dictionary semantics or adding duplicate test machinery.
+- Completion does not depend on this candidate merging before publication.
+
+#### Property Tests
+
+- Preserve the existing bounded property that literal lowering equals explicit insertion in source order after erasing tags.
+
+#### Assertion Tests
+
+- The configured regex matches EvaluationTest.scala and SourceConverterTest.scala in the candidate diff.
+- The regex rejects the changed production Scala file, language guide, and code-plan artifacts.
+- Preserve the existing assertions that literal, comprehension, and explicit insertion retain Some(2), including differently expressed equal keys.
+- Any claim that configuration repairs the active gate identifies a supported pre-publication configuration source.
