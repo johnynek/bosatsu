@@ -89,11 +89,12 @@ bytes. A short read can precede more data, so keep reading until `None`.
 ## Use List and Option
 
 `Bosatsu/List` exports `eq_List`, `get_List`, `set_List`, `zip_List`,
-`exists_List`, `for_all_List`, `find_List`, `take_List`, `drop_List`,
-`split_at_List`, `partition_List` and `sort_List`. Counts clamp to the list
-endpoints. Partition preserves order on each side. Sort is stable and takes
-a comparison function, as in `sort_List(xs, cmp_Int)`. Use Predef's
-`length_List` for the element count.
+`any_List`, `exists_List`, `for_all_List`, `find_List`, `take_List`,
+`drop_List`, `split_at_List`, `partition_List` and `sort_List`.
+`any_List` stops at the first `True` in a `List[Bool]` and returns `False`
+for an empty list. Counts clamp to the list endpoints. Partition preserves
+order on each side. Sort is stable and takes a comparison function, as in
+`sort_List(xs, cmp_Int)`. Use Predef's `length_List` for the element count.
 
 `Bosatsu/Option` exports `eq_Option`, `cmp_Option`, `map_Option`, `if_Some`,
 `get_or_Option` and `or_else_Option`. `None` orders before every `Some`.

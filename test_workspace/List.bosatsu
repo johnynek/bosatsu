@@ -1,8 +1,8 @@
 package Bosatsu/List
 
 export (
-  eq_List, get_List, set_List, exists_List, for_all_List, find_List, zip_List,
-  split_at_List, take_List, drop_List, partition_List, sort_List,
+  eq_List, get_List, set_List, any_List, exists_List, for_all_List, find_List,
+  zip_List, split_at_List, take_List, drop_List, partition_List, sort_List,
 )
 
 # Stop at the first match.
@@ -19,6 +19,10 @@ def exists_List(xs: List[a], pred: a -> Bool) -> Bool:
     case [h, *tail]:
       if pred(h): True
       else: exists_List(tail, pred)
+
+# Stop at the first True. An empty list returns False.
+def any_List(flags: List[Bool]) -> Bool:
+  exists_List(flags, flag -> flag)
 
 def for_all_List(xs: List[a], pred: a -> Bool) -> Bool:
   loop xs:
@@ -200,6 +204,9 @@ tests = TestSuite("List tests", [
   Assertion(not(exists_List([2, 4, 6], i -> mod_Int(i, 2).eq_Int(1))), "exists_List no odd"),
   Assertion(range(6).exists_List(v -> v.eq_Int(5)), "range(6) does have 5"),
   Assertion(not(range(6).exists_List(v -> v.eq_Int(6))), "range(6) does not have 6"),
+  Assertion(any_List([]) matches False, "any_List on an empty list"),
+  Assertion(any_List([False, False]) matches False, "any_List with all False"),
+  Assertion(any_List([False, True, False]), "any_List with a True item"),
   Assertion(find_List([1, 2, 4], n -> mod_Int(n, 2).eq_Int(0)) matches Some(2), "first match"),
   Assertion(find_List([], n -> eq_Int(n, 1)) matches None, "empty search"),
   Assertion(find_List([0, 2], n -> eq_Int(n, 1)) matches None, "no match"),
