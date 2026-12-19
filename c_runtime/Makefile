@@ -135,8 +135,11 @@ bosatsu_ext_Bosatsu_l_Lazy.o: bosatsu_ext_Bosatsu_l_Lazy.c bosatsu_runtime.o
 bosatsu_ext_Bosatsu_l_Eval.o: bosatsu_ext_Bosatsu_l_Eval.c bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Eval.c
 
-bosatsu_platform.a: bosatsu_ext_Bosatsu_l_Predef.o bosatsu_ext_Bosatsu_l_Prog.o bosatsu_ext_Bosatsu_l_IO_l_Core.o bosatsu_ext_Bosatsu_l_Bytes.o bosatsu_ext_Bosatsu_l_Array.o bosatsu_ext_Bosatsu_l_Num_l_Float64.o bosatsu_ext_Bosatsu_l_Num_l_Int64.o bosatsu_ext_Bosatsu_l_Lazy.o bosatsu_ext_Bosatsu_l_Eval.o bosatsu_runtime.o
-	ar rcs bosatsu_platform.a bosatsu_ext_Bosatsu_l_Predef.o bosatsu_ext_Bosatsu_l_Prog.o bosatsu_ext_Bosatsu_l_IO_l_Core.o bosatsu_ext_Bosatsu_l_Bytes.o bosatsu_ext_Bosatsu_l_Array.o bosatsu_ext_Bosatsu_l_Num_l_Float64.o bosatsu_ext_Bosatsu_l_Num_l_Int64.o bosatsu_ext_Bosatsu_l_Lazy.o bosatsu_ext_Bosatsu_l_Eval.o bosatsu_runtime.o
+# Recreate the archive so renamed objects do not survive an incremental build.
+bosatsu_platform.a: bosatsu_ext_Bosatsu_l_Predef.o bosatsu_ext_Bosatsu_l_Prog.o bosatsu_ext_Bosatsu_l_IO_l_Core.o bosatsu_ext_Bosatsu_l_Bytes.o bosatsu_ext_Bosatsu_l_Array.o bosatsu_ext_Bosatsu_l_Num_l_Float64.o bosatsu_ext_Bosatsu_l_Num_l_Int64.o bosatsu_ext_Bosatsu_l_Lazy.o bosatsu_ext_Bosatsu_l_Eval.o bosatsu_runtime.o Makefile
+	rm -f $@.tmp
+	ar rcs $@.tmp $(filter %.o,$^)
+	mv -f $@.tmp $@
 
 boehm_example: boehm_example.c
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) boehm_example.c $(LDFLAGS) $(ALL_LIBS) -o boehm_example

@@ -4406,14 +4406,14 @@ tests = ProgTest(_ -> (
   private val absolutePathEvalPack = """
 package Evaluation/AbsolutePath
 
-from Bosatsu/IO/Bytes import Bytes
+from Bosatsu/Bytes import Bytes
 from Bosatsu/IO/Error import IOError, NotFound
 from Bosatsu/IO/Path import Path, bytes_to_Path, path_to_Bytes
 from Bosatsu/IO/System import absolute_path
 from Bosatsu/Prog import Prog, map, raise_error
 
 export (path_from_bytes, absolute_bytes, not_found)
-exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/IO/Path, Bosatsu/Prog
+exposes Bosatsu/Bytes, Bosatsu/IO/Error, Bosatsu/IO/Path, Bosatsu/Prog
 
 def path_from_bytes(bytes: Bytes) -> Option[Path]:
   bytes_to_Path(bytes)
