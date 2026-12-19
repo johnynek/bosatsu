@@ -11,7 +11,7 @@ from Bosatsu/Char import (
   to_digit,
 )
 from Bosatsu/Num/Float64 import (
-  cmp_Float64,
+  eq_Float64,
   float64_to_String,
   inf,
   is_finite,
@@ -578,22 +578,17 @@ def eq_json_eval(left: Json, right: Json) -> Eval[Bool]:
     case (JNull, JNull) | (JBool(True), JBool(True)) | (JBool(False), JBool(False)):
       true_Eval
     case (JString(ls), JString(rs)):
-      done(cmp_String(ls, rs) matches EQ)
+      done(eq_String(ls, rs))
     case (JInt(li), JInt(ri)):
-      done(cmp_Int(li, ri) matches EQ)
+      done(eq_Int(li, ri))
     case (JFloat(lf), JFloat(rf)):
-      if is_nan(lf):
-        done(is_nan(rf))
-      elif is_nan(rf):
-        false_Eval
-      else:
-        done(cmp_Float64(lf, rf) matches EQ)
+      done(eq_Float64(lf, rf))
     # Defer container descent so Eval can handle deeply nested values.
     case (JArray(ls), JArray(rs)):
       defer(_ -> eq_items_eval(ls, rs, (l, r) -> eq_json_eval(l, r)))
     case (JObject(ls), JObject(rs)):
       defer(_ -> eq_items_eval(ls, rs, ((lk, lv), (rk, rv)) -> (
-        if cmp_String(lk, rk) matches EQ:
+        if eq_String(lk, rk):
           eq_json_eval(lv, rv)
         else:
           false_Eval
