@@ -7,7 +7,7 @@ github.base_url=
 source code:
 - [`test_workspace/Bosatsu/Proto/Wire.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Proto/Wire.bosatsu)
 
-public dependencies: [`Bosatsu/Bytes`](../Bytes.html)
+public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/Num/Int64`](../Num/Int64.html)
 
 ## Index
 
@@ -40,16 +40,19 @@ public dependencies: [`Bosatsu/Bytes`](../Bytes.html)
 
 ### `FieldValue`
 
+Numeric wire values carry bit patterns. In particular uint64 and fixed64
+use the high bit of Int64 too. Field numbers and byte offsets are Int.
+
 ```bosatsu
 type FieldValue
 ```
 
 #### Constructors
 
-- `Fixed32(bits: Int)`
-- `Fixed64(bits: Int)`
+- `Fixed32(bits: Bosatsu/Num/Int64::Int64)`
+- `Fixed64(bits: Bosatsu/Num/Int64::Int64)`
 - `LengthDelimited(payload: Bosatsu/Bytes::Bytes)`
-- `Varint(bits: Int)`
+- `Varint(bits: Bosatsu/Num/Int64::Int64)`
 
 ## Values
 
@@ -57,30 +60,30 @@ type FieldValue
 
 ### `decode_bool`
 
-references: [`Bool`](../Predef.html#type-bool), [`Int`](../Predef.html#type-int)
+references: [`Bool`](../Predef.html#type-bool), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_bool(bits: Int) -> Bool
+def decode_bool(bits: Bosatsu/Num/Int64::Int64) -> Bool
 ```
 
 <a id="value-decode-double"></a>
 
 ### `decode_double`
 
-references: [`Float64`](../Predef.html#type-float64), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
-def decode_double(bits: Int) -> Float64
+def decode_double(bits: Bosatsu/Num/Int64::Int64) -> Float64
 ```
 
 <a id="value-decode-enum"></a>
 
 ### `decode_enum`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_enum(bits: Int) -> Int
+def decode_enum(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-fields"></a>
@@ -97,330 +100,330 @@ def decode_fields(bytes: Bosatsu/Bytes::Bytes) -> Option[List[(Int, FieldValue)]
 
 ### `decode_fixed32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_fixed32(bits: Int) -> Int
+def decode_fixed32(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-fixed64"></a>
 
 ### `decode_fixed64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_fixed64(bits: Int) -> Int
+def decode_fixed64(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-float"></a>
 
 ### `decode_float`
 
-references: [`Float64`](../Predef.html#type-float64), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
-def decode_float(bits: Int) -> Float64
+def decode_float(bits: Bosatsu/Num/Int64::Int64) -> Float64
 ```
 
 <a id="value-decode-int32"></a>
 
 ### `decode_int32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_int32(bits: Int) -> Int
+def decode_int32(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-int64"></a>
 
 ### `decode_int64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_int64(bits: Int) -> Int
+def decode_int64(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-packed-fixed32"></a>
 
 ### `decode_packed_fixed32`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
 
 ```bosatsu
-def decode_packed_fixed32(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Int]]
+def decode_packed_fixed32(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Bosatsu/Num/Int64::Int64]]
 ```
 
 <a id="value-decode-packed-fixed64"></a>
 
 ### `decode_packed_fixed64`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
 
 ```bosatsu
-def decode_packed_fixed64(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Int]]
+def decode_packed_fixed64(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Bosatsu/Num/Int64::Int64]]
 ```
 
 <a id="value-decode-packed-varints"></a>
 
 ### `decode_packed_varints`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
 
 ```bosatsu
-def decode_packed_varints(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Int]]
+def decode_packed_varints(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Bosatsu/Num/Int64::Int64]]
 ```
 
 <a id="value-decode-sfixed32"></a>
 
 ### `decode_sfixed32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_sfixed32(bits: Int) -> Int
+def decode_sfixed32(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-sfixed64"></a>
 
 ### `decode_sfixed64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_sfixed64(bits: Int) -> Int
+def decode_sfixed64(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-sint32"></a>
 
 ### `decode_sint32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_sint32(bits: Int) -> Int
+def decode_sint32(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-sint64"></a>
 
 ### `decode_sint64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_sint64(bits: Int) -> Int
+def decode_sint64(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-uint32"></a>
 
 ### `decode_uint32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_uint32(bits: Int) -> Int
+def decode_uint32(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-decode-uint64"></a>
 
 ### `decode_uint64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def decode_uint64(bits: Int) -> Int
+def decode_uint64(bits: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-bool"></a>
 
 ### `encode_bool`
 
-references: [`Bool`](../Predef.html#type-bool), [`Int`](../Predef.html#type-int)
+references: [`Bool`](../Predef.html#type-bool), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_bool(value: Bool) -> Int
+def encode_bool(value: Bool) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-double-bits"></a>
 
 ### `encode_double_bits`
 
-references: [`Float64`](../Predef.html#type-float64), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
-def encode_double_bits(value: Float64) -> Int
+def encode_double_bits(value: Float64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-enum"></a>
 
 ### `encode_enum`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_enum(value: Int) -> Int
+def encode_enum(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-fixed32"></a>
 
 ### `encode_fixed32`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_fixed32(value: Int) -> Bosatsu/Bytes::Bytes
+def encode_fixed32(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-encode-fixed32-bits"></a>
 
 ### `encode_fixed32_bits`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_fixed32_bits(value: Int) -> Int
+def encode_fixed32_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-fixed64"></a>
 
 ### `encode_fixed64`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_fixed64(value: Int) -> Bosatsu/Bytes::Bytes
+def encode_fixed64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-encode-fixed64-bits"></a>
 
 ### `encode_fixed64_bits`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_fixed64_bits(value: Int) -> Int
+def encode_fixed64_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-float-bits"></a>
 
 ### `encode_float_bits`
 
-references: [`Float64`](../Predef.html#type-float64), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
-def encode_float_bits(value: Float64) -> Int
+def encode_float_bits(value: Float64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-int32"></a>
 
 ### `encode_int32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_int32(value: Int) -> Int
+def encode_int32(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-int64"></a>
 
 ### `encode_int64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_int64(value: Int) -> Int
+def encode_int64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-sfixed32-bits"></a>
 
 ### `encode_sfixed32_bits`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_sfixed32_bits(value: Int) -> Int
+def encode_sfixed32_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-sfixed64-bits"></a>
 
 ### `encode_sfixed64_bits`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_sfixed64_bits(value: Int) -> Int
+def encode_sfixed64_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-sint32"></a>
 
 ### `encode_sint32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_sint32(value: Int) -> Int
+def encode_sint32(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-sint64"></a>
 
 ### `encode_sint64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_sint64(value: Int) -> Int
+def encode_sint64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-uint32"></a>
 
 ### `encode_uint32`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_uint32(value: Int) -> Int
+def encode_uint32(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-uint64"></a>
 
 ### `encode_uint64`
 
-references: [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_uint64(value: Int) -> Int
+def encode_uint64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-varint-u64"></a>
 
 ### `encode_varint_u64`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_varint_u64(value: Int) -> Bosatsu/Bytes::Bytes
+def encode_varint_u64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-field-fixed32"></a>
 
 ### `field_fixed32`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def field_fixed32(field_number: Int, value: Int) -> Bosatsu/Bytes::Bytes
+def field_fixed32(field_number: Int, value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-field-fixed64"></a>
 
 ### `field_fixed64`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def field_fixed64(field_number: Int, value: Int) -> Bosatsu/Bytes::Bytes
+def field_fixed64(field_number: Int, value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-field-length-delimited"></a>
@@ -437,8 +440,8 @@ def field_length_delimited(field_number: Int, payload: Bosatsu/Bytes::Bytes) -> 
 
 ### `field_varint`
 
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def field_varint(field_number: Int, value: Int) -> Bosatsu/Bytes::Bytes
+def field_varint(field_number: Int, value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
 ```

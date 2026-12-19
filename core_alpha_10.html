@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-bd104afb*
+0.0.0+1-8e0c1f9e*
 </div>
 </div>
 <div class="nav-toc">
@@ -83,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-bd104afb*
+0.0.0+1-8e0c1f9e*
 </div>
 </div>
 <div class="nav-toc">
@@ -294,6 +294,8 @@ test = Assertion(
   &quot;low bytes, invalid UTF-8 and invalid mode&quot;
 )
 </code></pre>
+<h2><a href="#adjust-protobuf-values" name="adjust-protobuf-values" class="anchor"><span class="anchor-link"></span></a>Adjust protobuf values</h2>
+<p>Regenerate bindings and update callers of <code>Bosatsu/Proto/Wire</code>. Integer fields, enum numbers and raw numeric bits now use <code>Int64</code> from <code>Bosatsu/Num/Int64</code>. Use <code>int_to_Int64</code> for checked signed values or <code>int_low_bits_to_Int64</code> to keep the low 64 bits. The <a href="generating_protobuf.html#numeric-fields">numeric field table</a> covers unsigned values and 32-bit conversions. Field numbers still use <code>Int</code>.</p>
 <h2><a href="#adjust-arguments-and-results" name="adjust-arguments-and-results" class="anchor"><span class="anchor-link"></span></a>Adjust arguments and results</h2>
 <table>
   <thead>
@@ -439,7 +441,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-bd104afb-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-8e0c1f9e-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
