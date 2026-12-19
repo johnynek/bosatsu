@@ -14,8 +14,9 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Path`](Path.
 - Types: [`Architecture`](#type-architecture), [`OperatingSystem`](#type-operatingsystem),
 [`Platform`](#type-platform)
 - Values: [`absolute_path`](#value-absolute-path),
-[`available_parallelism`](#value-available-parallelism), [`home_dir`](#value-home-dir),
-[`hostname`](#value-hostname), [`platform`](#value-platform), [`process_id`](#value-process-id),
+[`available_parallelism`](#value-available-parallelism), [`env_names`](#value-env-names),
+[`get_env`](#value-get-env), [`home_dir`](#value-home-dir), [`hostname`](#value-hostname),
+[`platform`](#value-platform), [`process_id`](#value-process-id),
 [`working_dir`](#value-working-dir)
 
 ## Types
@@ -94,6 +95,33 @@ references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.ht
 
 ```bosatsu
 available_parallelism: forall e: *. Bosatsu/Prog::Prog[e, Int]
+```
+
+<a id="value-env-names"></a>
+
+### `env_names`
+
+List environment variable names. When enumeration is unsupported
+(as in the Node evaluator), use `get_env(name)` for each known key.
+This cannot discover unknown keys.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list), [`String`](../Predef.html#type-string)
+
+```bosatsu
+env_names: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[String]]
+```
+
+<a id="value-get-env"></a>
+
+### `get_env`
+
+Read one environment variable by name. Hosts without an environment
+can pass configuration as an explicit argument instead.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string)
+
+```bosatsu
+def get_env(name: String) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
 ```
 
 <a id="value-home-dir"></a>

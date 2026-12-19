@@ -12,7 +12,7 @@ source code:
 - Types: [`Main`](#type-main), [`Prog`](#type-prog), [`ProgTest`](#type-progtest),
 [`Var`](#type-var)
 - Values: [`await`](#value-await), [`get`](#value-get), [`get_and_update`](#value-get-and-update),
-[`ignore_err`](#value-ignore-err), [`map`](#value-map), [`map_err`](#value-map-err),
+[`ignore_error`](#value-ignore-error), [`map`](#value-map), [`map_error`](#value-map-error),
 [`modify`](#value-modify), [`new_var`](#value-new-var), [`observe`](#value-observe),
 [`pure`](#value-pure), [`raise_error`](#value-raise-error), [`recover`](#value-recover),
 [`recursive`](#value-recursive), [`set`](#value-set), [`swap`](#value-swap), [`unit`](#value-unit),
@@ -98,14 +98,14 @@ references: [`Prog`](#type-prog), [`Var`](#type-var)
 def get_and_update[a](v: Var[a], fn: a -> a) -> forall b: *. Prog[b, a]
 ```
 
-<a id="value-ignore-err"></a>
+<a id="value-ignore-error"></a>
 
-### `ignore_err`
+### `ignore_error`
 
 references: [`Prog`](#type-prog)
 
 ```bosatsu
-def ignore_err[a, b](prog: Prog[a, b], default: b) -> forall a: *. Prog[a, b]
+def ignore_error[a, b](prog: Prog[a, b], default: b) -> forall a: *. Prog[a, b]
 ```
 
 <a id="value-map"></a>
@@ -118,14 +118,14 @@ references: [`Prog`](#type-prog)
 def map[a, b, c](prog: Prog[a, b], fn: b -> c) -> Prog[a, c]
 ```
 
-<a id="value-map-err"></a>
+<a id="value-map-error"></a>
 
-### `map_err`
+### `map_error`
 
 references: [`Prog`](#type-prog)
 
 ```bosatsu
-def map_err[a, b, c](prog: Prog[a, b], fn: a -> c) -> Prog[c, b]
+def map_error[a, b, c](prog: Prog[a, b], fn: a -> c) -> Prog[c, b]
 ```
 
 <a id="value-modify"></a>

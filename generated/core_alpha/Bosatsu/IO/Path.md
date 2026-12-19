@@ -7,7 +7,7 @@ github.base_url=
 source code:
 - [`test_workspace/Bosatsu/IO/Path.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/IO/Path.bosatsu)
 
-public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html)
+public dependencies: [`Bosatsu/Bytes`](../Bytes.html)
 
 ## Index
 
@@ -44,10 +44,10 @@ On POSIX return None only for empty input or an embedded NUL.
 On Windows also return None for invalid UTF-8 or a path rejected by
 string_to_portable_Path. No filesystem access is involved.
 
-references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Option`](../Predef.html#type-option), [`Path`](#type-path)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Option`](../Predef.html#type-option), [`Path`](#type-path)
 
 ```bosatsu
-def bytes_to_Path(bytes: Bosatsu/IO/Bytes::Bytes) -> Option[Path]
+def bytes_to_Path(bytes: Bosatsu/Bytes::Bytes) -> Option[Path]
 ```
 
 <a id="value-cmp-path"></a>
@@ -154,10 +154,10 @@ path_sep: String
 
 ### `path_to_Bytes`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Path`](#type-path)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Path`](#type-path)
 
 ```bosatsu
-def path_to_Bytes(path: Path) -> Bosatsu/IO/Bytes::Bytes
+def path_to_Bytes(path: Path) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-path-to-string"></a>

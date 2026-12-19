@@ -20,16 +20,16 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 [`create_hard_link_at`](#value-create-hard-link-at), [`create_symlink`](#value-create-symlink),
 [`create_symlink_at`](#value-create-symlink-at), [`create_temp_dir`](#value-create-temp-dir),
 [`create_temp_file`](#value-create-temp-file), [`ensure_dirs`](#value-ensure-dirs),
-[`ensure_dirs_no_follow`](#value-ensure-dirs-no-follow), [`list_dir`](#value-list-dir),
+[`ensure_dirs_no_follow`](#value-ensure-dirs-no-follow),
+[`int_to_PosixMode`](#value-int-to-posixmode), [`list_dir`](#value-list-dir),
 [`list_dir_at`](#value-list-dir-at), [`open_at`](#value-open-at), [`open_dir`](#value-open-dir),
 [`open_dir_at`](#value-open-dir-at), [`open_file`](#value-open-file),
-[`open_file_follow`](#value-open-file-follow), [`posix_mode`](#value-posix-mode),
-[`posix_mode_to_Int`](#value-posix-mode-to-int), [`read_link`](#value-read-link),
-[`read_link_at`](#value-read-link-at), [`remove_dir`](#value-remove-dir),
-[`remove_dir_at`](#value-remove-dir-at), [`remove_file`](#value-remove-file),
-[`remove_file_at`](#value-remove-file-at), [`remove_tree`](#value-remove-tree),
-[`remove_tree_at`](#value-remove-tree-at), [`rename`](#value-rename),
-[`rename_at`](#value-rename-at), [`replace_file`](#value-replace-file),
+[`open_file_follow`](#value-open-file-follow), [`posix_mode_to_Int`](#value-posix-mode-to-int),
+[`read_link`](#value-read-link), [`read_link_at`](#value-read-link-at),
+[`remove_dir`](#value-remove-dir), [`remove_dir_at`](#value-remove-dir-at),
+[`remove_file`](#value-remove-file), [`remove_file_at`](#value-remove-file-at),
+[`remove_tree`](#value-remove-tree), [`remove_tree_at`](#value-remove-tree-at),
+[`rename`](#value-rename), [`rename_at`](#value-rename-at), [`replace_file`](#value-replace-file),
 [`replace_file_at`](#value-replace-file-at), [`same_file`](#value-same-file), [`seek`](#value-seek),
 [`set_mode`](#value-set-mode), [`set_mtime`](#value-set-mtime),
 [`set_mtime_at`](#value-set-mtime-at), [`stat`](#value-stat), [`stat_at`](#value-stat-at),
@@ -327,6 +327,16 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 def ensure_dirs_no_follow(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ```
 
+<a id="value-int-to-posixmode"></a>
+
+### `int_to_PosixMode`
+
+references: [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option), [`PosixMode`](#type-posixmode)
+
+```bosatsu
+def int_to_PosixMode(bits: Int) -> Option[PosixMode]
+```
+
 <a id="value-list-dir"></a>
 
 ### `list_dir`
@@ -427,16 +437,6 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 
 ```bosatsu
 def open_file_follow(path: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
-```
-
-<a id="value-posix-mode"></a>
-
-### `posix_mode`
-
-references: [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option), [`PosixMode`](#type-posixmode)
-
-```bosatsu
-def posix_mode(bits: Int) -> Option[PosixMode]
 ```
 
 <a id="value-posix-mode-to-int"></a>

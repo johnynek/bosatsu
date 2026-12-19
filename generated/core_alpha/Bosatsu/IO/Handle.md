@@ -7,7 +7,7 @@ github.base_url=
 source code:
 - [`test_workspace/Bosatsu/IO/Handle.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/IO/Handle.bosatsu)
 
-public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html), [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.html)
+public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.html)
 
 ## Index
 
@@ -80,10 +80,10 @@ def flush(h: Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 Read to EOF. Without host streams, accept the input as `Bytes`,
 or use `concat_all_Bytes` on chunks already in memory.
 
-references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def read_all_bytes(h: Handle, chunk_size: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Bytes::Bytes]
+def read_all_bytes(h: Handle, chunk_size: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/Bytes::Bytes]
 ```
 
 <a id="value-read-bytes"></a>
@@ -93,18 +93,19 @@ def read_all_bytes(h: Handle, chunk_size: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/
 Read at most max_bytes. On hosts without streams, accept `Bytes`
 as input and use `slice_Bytes` to select a range.
 
-references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option)
 
 ```bosatsu
-def read_bytes(h: Handle, max_bytes: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[Bosatsu/IO/Bytes::Bytes]]
+def read_bytes(h: Handle, max_bytes: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[Bosatsu/Bytes::Bytes]]
 ```
 
 <a id="value-read-utf8"></a>
 
 ### `read_utf8`
 
-Read up to max_chars Unicode scalars. If host streams are unsupported,
-decode a complete in-memory buffer with `utf8_bytes_to_String`.
+Read up to max_chars Unicode scalars (one to four bytes each). Use a
+positive limit. Short reads are legal, so repeat until None for EOF.
+Without host streams, decode a complete in-memory buffer with `utf8_Bytes_to_String`.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string)
 
@@ -170,17 +171,17 @@ def with_handle[a](
 Write bytes. Without host streams, return the bytes to the caller
 or collect chunks with `concat_all_Bytes`.
 
-references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Unit`](../Predef.html#type-unit)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Unit`](../Predef.html#type-unit)
 
 ```bosatsu
-def write_bytes(h: Handle, bytes: Bosatsu/IO/Bytes::Bytes) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
+def write_bytes(h: Handle, bytes: Bosatsu/Bytes::Bytes) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 ```
 
 <a id="value-write-utf8"></a>
 
 ### `write_utf8`
 
-Write UTF-8. Without host streams, return `utf8_bytes_from_String(s)`
+Write UTF-8. Without host streams, return `string_to_utf8_Bytes(s)`
 to the caller for delivery.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`String`](../Predef.html#type-string), [`Unit`](../Predef.html#type-unit)

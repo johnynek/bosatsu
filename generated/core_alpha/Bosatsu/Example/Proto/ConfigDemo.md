@@ -9,7 +9,7 @@ private package
 source code:
 - [`test_workspace/Bosatsu/Example/Proto/ConfigDemo.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Example/Proto/ConfigDemo.bosatsu)
 
-public dependencies: [`Bosatsu/IO/Bytes`](../../IO/Bytes.html)
+public dependencies: [`Bosatsu/Bytes`](../../Bytes.html)
 
 ## Index
 
@@ -24,10 +24,10 @@ public dependencies: [`Bosatsu/IO/Bytes`](../../IO/Bytes.html)
 
 Example payload: field 1 (varint) set to the value 3.
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../../IO/Bytes.html#type-bytes)
+references: [`Bosatsu/Bytes::Bytes`](../../Bytes.html#type-bytes)
 
 ```bosatsu
-config_payload: Bosatsu/IO/Bytes::Bytes
+config_payload: Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-config-payload-bytes"></a>

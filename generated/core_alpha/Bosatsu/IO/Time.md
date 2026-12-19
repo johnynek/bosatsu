@@ -12,12 +12,11 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.
 ## Index
 
 - Types: [`Duration`](#type-duration), [`Instant`](#type-instant)
-- Values: [`duration_from_millis`](#value-duration-from-millis),
-[`duration_from_nanos`](#value-duration-from-nanos),
-[`duration_from_seconds`](#value-duration-from-seconds),
-[`duration_to_nanos`](#value-duration-to-nanos), [`now_mono`](#value-now-mono),
-[`now_wall`](#value-now-wall), [`sleep`](#value-sleep), [`timeout`](#value-timeout),
-[`timeout_or`](#value-timeout-or)
+- Values: [`duration_to_nanos`](#value-duration-to-nanos),
+[`millis_to_Duration`](#value-millis-to-duration), [`nanos_to_Duration`](#value-nanos-to-duration),
+[`now_mono`](#value-now-mono), [`now_wall`](#value-now-wall),
+[`seconds_to_Duration`](#value-seconds-to-duration), [`sleep`](#value-sleep),
+[`timeout`](#value-timeout), [`timeout_or`](#value-timeout-or)
 
 ## Types
 
@@ -41,36 +40,6 @@ type Instant
 
 ## Values
 
-<a id="value-duration-from-millis"></a>
-
-### `duration_from_millis`
-
-references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
-
-```bosatsu
-def duration_from_millis(millis: Int) -> Duration
-```
-
-<a id="value-duration-from-nanos"></a>
-
-### `duration_from_nanos`
-
-references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
-
-```bosatsu
-def duration_from_nanos(nanos: Int) -> Duration
-```
-
-<a id="value-duration-from-seconds"></a>
-
-### `duration_from_seconds`
-
-references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
-
-```bosatsu
-def duration_from_seconds(seconds: Int) -> Duration
-```
-
 <a id="value-duration-to-nanos"></a>
 
 ### `duration_to_nanos`
@@ -79,6 +48,26 @@ references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
 def duration_to_nanos(d: Duration) -> Int
+```
+
+<a id="value-millis-to-duration"></a>
+
+### `millis_to_Duration`
+
+references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
+
+```bosatsu
+def millis_to_Duration(millis: Int) -> Duration
+```
+
+<a id="value-nanos-to-duration"></a>
+
+### `nanos_to_Duration`
+
+references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
+
+```bosatsu
+def nanos_to_Duration(nanos: Int) -> Duration
 ```
 
 <a id="value-now-mono"></a>
@@ -99,6 +88,16 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Pr
 
 ```bosatsu
 now_wall: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Instant]
+```
+
+<a id="value-seconds-to-duration"></a>
+
+### `seconds_to_Duration`
+
+references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
+
+```bosatsu
+def seconds_to_Duration(seconds: Int) -> Duration
 ```
 
 <a id="value-sleep"></a>

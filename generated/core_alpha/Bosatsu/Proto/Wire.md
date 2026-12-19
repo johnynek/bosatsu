@@ -7,7 +7,7 @@ github.base_url=
 source code:
 - [`test_workspace/Bosatsu/Proto/Wire.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Proto/Wire.bosatsu)
 
-public dependencies: [`Bosatsu/IO/Bytes`](../IO/Bytes.html)
+public dependencies: [`Bosatsu/Bytes`](../Bytes.html)
 
 ## Index
 
@@ -32,8 +32,7 @@ public dependencies: [`Bosatsu/IO/Bytes`](../IO/Bytes.html)
 [`encode_sint64`](#value-encode-sint64), [`encode_uint32`](#value-encode-uint32),
 [`encode_uint64`](#value-encode-uint64), [`encode_varint_u64`](#value-encode-varint-u64),
 [`field_fixed32`](#value-field-fixed32), [`field_fixed64`](#value-field-fixed64),
-[`field_length_delimited`](#value-field-length-delimited), [`field_varint`](#value-field-varint),
-[`if_Some`](#value-if-some)
+[`field_length_delimited`](#value-field-length-delimited), [`field_varint`](#value-field-varint)
 
 ## Types
 
@@ -49,7 +48,7 @@ type FieldValue
 
 - `Fixed32(bits: Int)`
 - `Fixed64(bits: Int)`
-- `LengthDelimited(payload: Bosatsu/IO/Bytes::Bytes)`
+- `LengthDelimited(payload: Bosatsu/Bytes::Bytes)`
 - `Varint(bits: Int)`
 
 ## Values
@@ -88,10 +87,10 @@ def decode_enum(bits: Int) -> Int
 
 ### `decode_fields`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`FieldValue`](#type-fieldvalue), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option), [`Tuple2`](../Predef.html#type-tuple2)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`FieldValue`](#type-fieldvalue), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option), [`Tuple2`](../Predef.html#type-tuple2)
 
 ```bosatsu
-def decode_fields(bytes: Bosatsu/IO/Bytes::Bytes) -> Option[List[(Int, FieldValue)]]
+def decode_fields(bytes: Bosatsu/Bytes::Bytes) -> Option[List[(Int, FieldValue)]]
 ```
 
 <a id="value-decode-fixed32"></a>
@@ -148,30 +147,30 @@ def decode_int64(bits: Int) -> Int
 
 ### `decode_packed_fixed32`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
 
 ```bosatsu
-def decode_packed_fixed32(bytes: Bosatsu/IO/Bytes::Bytes) -> Option[List[Int]]
+def decode_packed_fixed32(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Int]]
 ```
 
 <a id="value-decode-packed-fixed64"></a>
 
 ### `decode_packed_fixed64`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
 
 ```bosatsu
-def decode_packed_fixed64(bytes: Bosatsu/IO/Bytes::Bytes) -> Option[List[Int]]
+def decode_packed_fixed64(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Int]]
 ```
 
 <a id="value-decode-packed-varints"></a>
 
 ### `decode_packed_varints`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int), [`List`](../Predef.html#type-list), [`Option`](../Predef.html#type-option)
 
 ```bosatsu
-def decode_packed_varints(bytes: Bosatsu/IO/Bytes::Bytes) -> Option[List[Int]]
+def decode_packed_varints(bytes: Bosatsu/Bytes::Bytes) -> Option[List[Int]]
 ```
 
 <a id="value-decode-sfixed32"></a>
@@ -268,10 +267,10 @@ def encode_enum(value: Int) -> Int
 
 ### `encode_fixed32`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def encode_fixed32(value: Int) -> Bosatsu/IO/Bytes::Bytes
+def encode_fixed32(value: Int) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-encode-fixed32-bits"></a>
@@ -288,10 +287,10 @@ def encode_fixed32_bits(value: Int) -> Int
 
 ### `encode_fixed64`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def encode_fixed64(value: Int) -> Bosatsu/IO/Bytes::Bytes
+def encode_fixed64(value: Int) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-encode-fixed64-bits"></a>
@@ -398,58 +397,48 @@ def encode_uint64(value: Int) -> Int
 
 ### `encode_varint_u64`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def encode_varint_u64(value: Int) -> Bosatsu/IO/Bytes::Bytes
+def encode_varint_u64(value: Int) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-field-fixed32"></a>
 
 ### `field_fixed32`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def field_fixed32(field_number: Int, value: Int) -> Bosatsu/IO/Bytes::Bytes
+def field_fixed32(field_number: Int, value: Int) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-field-fixed64"></a>
 
 ### `field_fixed64`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def field_fixed64(field_number: Int, value: Int) -> Bosatsu/IO/Bytes::Bytes
+def field_fixed64(field_number: Int, value: Int) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-field-length-delimited"></a>
 
 ### `field_length_delimited`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def field_length_delimited(field_number: Int, payload: Bosatsu/IO/Bytes::Bytes) -> Bosatsu/IO/Bytes::Bytes
+def field_length_delimited(field_number: Int, payload: Bosatsu/Bytes::Bytes) -> Bosatsu/Bytes::Bytes
 ```
 
 <a id="value-field-varint"></a>
 
 ### `field_varint`
 
-references: [`Bosatsu/IO/Bytes::Bytes`](../IO/Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def field_varint(field_number: Int, value: Int) -> Bosatsu/IO/Bytes::Bytes
-```
-
-<a id="value-if-some"></a>
-
-### `if_Some`
-
-references: [`Option`](../Predef.html#type-option)
-
-```bosatsu
-def if_Some[a, b](o: Option[a], fn: a -> Option[b]) -> Option[b]
+def field_varint(field_number: Int, value: Int) -> Bosatsu/Bytes::Bytes
 ```

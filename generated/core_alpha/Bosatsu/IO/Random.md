@@ -7,7 +7,7 @@ github.base_url=
 source code:
 - [`test_workspace/Bosatsu/IO/Random.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/IO/Random.bosatsu)
 
-public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html), [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.html)
+public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.html)
 
 ## Index
 
@@ -39,10 +39,10 @@ Counts outside 0 through 2^31 - 1 give InvalidArgument. A host without
 a cryptographic generator gives Unsupported and never substitutes a
 weaker source.
 
-references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
-def random_bytes(count: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Bytes::Bytes]
+def random_bytes(count: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/Bytes::Bytes]
 ```
 
 <a id="value-random-hex"></a>
@@ -50,7 +50,7 @@ def random_bytes(count: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bo
 ### `random_hex`
 
 2 * byte_count lowercase hex digits. A result too long for the host
-String fails like running out of memory, as in hex_String.
+String fails like running out of memory, as in bytes_to_hex_String.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int), [`String`](../Predef.html#type-string)
 

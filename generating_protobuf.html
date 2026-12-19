@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -50,6 +50,7 @@
   <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -82,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -100,6 +101,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -126,61 +128,51 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#generating-protobuf-from-bosatsu-values" name="generating-protobuf-from-bosatsu-values" class="anchor"><span class="anchor-link"></span></a>Generating Protobuf from Bosatsu Values</h1>
-<p>Bosatsu supports protobuf value generation through a standard <code>protoc</code> plugin: <code>protoc-gen-bosatsu</code>.</p>
-<p>The plugin generates Bosatsu <code>struct</code>/<code>enum</code> models from <code>.proto</code> files and also emits per-message codec functions:</p>
+<p>The <code>protoc-gen-bosatsu</code> plugin generates protobuf codecs for Bosatsu.</p>
+<p>The plugin generates Bosatsu <code>struct</code>/<code>enum</code> models from <code>.proto</code> files and also emits two codec functions for each message.</p>
 <ul>
-  <li><code>encode_&lt;Message&gt;: &lt;Message&gt; -&gt; Bosatsu/IO/Bytes::Bytes</code></li>
-  <li><code>decode_&lt;Message&gt;: Bosatsu/IO/Bytes::Bytes -&gt; Option[&lt;Message&gt;]</code></li>
+  <li><code>encode_&lt;Message&gt;: &lt;Message&gt; -&gt; Bosatsu/Bytes::Bytes</code></li>
+  <li><code>decode_&lt;Message&gt;: Bosatsu/Bytes::Bytes -&gt; Option[&lt;Message&gt;]</code></li>
 </ul>
 <p>The generated codecs use <code>Bosatsu/Proto/Wire</code>, so they run in JVM eval, Python transpile, and C transpile flows without linking protobuf runtime libraries in those targets.</p>
 <h2><a href="#quick-start" name="quick-start" class="anchor"><span class="anchor-link"></span></a>Quick Start</h2>
 <ol>
-  <li>Build the CLI assembly:</li>
+  <li>Build the CLI assembly.</li>
 </ol>
 <pre class="prettyprint"><code class="language-bash">sbt cli/assembly
 </code></pre>
 <ol>
-  <li>Run <code>protoc</code> with the Bosatsu plugin:</li>
+  <li>Run <code>protoc</code> with the Bosatsu plugin.</li>
 </ol>
-<pre class="prettyprint"><code class="language-bash">PATH=&quot;$PWD:$PATH&quot; protoc \
-  --plugin=protoc-gen-bosatsu=&quot;$PWD/protoc-gen-bosatsu&quot; \
-  --bosatsu_out=. \
+<pre class="prettyprint"><code class="language-bash">generated_dir=&quot;$(mktemp -d)&quot;
+protoc \
+  --plugin=protoc-gen-bosatsu=./protoc-gen-bosatsu \
+  --bosatsu_out=&quot;$generated_dir&quot; \
   --proto_path=. \
   core/src/test/resources/protobuf/config_v1.proto
 </code></pre>
-<p>The <code>protoc-gen-bosatsu</code> wrapper invokes the main CLI plugin command:</p>
-<pre class="prettyprint"><code class="language-bash">./bosatsu tool protoc-plugin
-</code></pre>
-<p>The same plugin subcommand is also available from the Node CLI build:</p>
-<pre class="prettyprint"><code class="language-bash">./bosatsu_node tool protoc-plugin
-</code></pre>
-<p>This writes a Bosatsu package under <code>Proto/...</code> that corresponds to the protobuf package (for example <code>config.v1</code> -&gt; <code>Proto/Config/V1</code>).</p>
+<p>The wrapper runs <code>./bosatsuj tool protoc-plugin</code>. The Node CLI also supports <code>./bosatsu_node tool protoc-plugin</code>. The protobuf package <code>config.v1</code> becomes <code>Proto/Config/V1</code>. Regenerate existing clients when upgrading to core_alpha 10 so their imports refer to <code>Bosatsu/Bytes</code> and the new UTF-8 conversions.</p>
 <ol>
-  <li>Typecheck your workspace:</li>
+  <li>Check the generated package against the local library sources.</li>
 </ol>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj lib check --name core_alpha
+<pre class="prettyprint"><code class="language-bash">./bosatsuj tool check \
+  --input_all_subdir test_workspace \
+  --input_all_subdir &quot;$generated_dir&quot;
 </code></pre>
 <ol>
-  <li>Use generated codecs in Bosatsu:</li>
+  <li>Decode a message and verify the encoding of its nonzero <code>replicas</code> field.  The first byte encodes field 2 with wire type 0. The second is its value.</li>
 </ol>
-<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/IO/Bytes import to_List_Int
-from Proto/Config/V1 import AppConfig, encode_AppConfig, decode_AppConfig
+<pre class="prettyprint"><code class="language-bosatsu">package ConfigExample
 
-encoded = encode_AppConfig(AppConfig {
-  name: &quot;api&quot;,
-  replicas: 3,
-  weights: [-1, 0, 7],
-  mode: Mode_ModeActive,
-  transport: AppConfig_Transport_NotSet,
-  ratio: 0.5,
-  epsilon: 1.25,
-  labels: [(&quot;env&quot;, &quot;prod&quot;)],
-})
+from Bosatsu/Bytes import int_List_to_Bytes, bytes_to_Int_List
+from Proto/Config/V1 import encode_AppConfig, decode_AppConfig
 
-roundtrip_ok =
-  match decode_AppConfig(encoded):
-    case Some(value): encode_AppConfig(value) == encoded
-    case None: False
+payload = int_List_to_Bytes([16, 3])
+roundtrip_ok = match decode_AppConfig(payload):
+  case Some(value): bytes_to_Int_List(encode_AppConfig(value)) matches [16, 3]
+  case None: False
+
+test = Assertion(roundtrip_ok, &quot;replicas round trip&quot;)
 </code></pre>
 <h2><a href="#notes" name="notes" class="anchor"><span class="anchor-link"></span></a>Notes</h2>
 <ul>
@@ -270,7 +262,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-010af31c-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-847ae1c5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -50,6 +50,7 @@
   <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="files_and_directories.html" class="active page">Files and directories in core_alpha 10</a></li>
+  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -82,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -100,6 +101,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="files_and_directories.html" class="active page">Files and directories in core_alpha 10</a></li>
+  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -147,7 +149,7 @@ with_dir(root, dir -&gt;
 </code></pre>
 <p>The last example observes the same opened file twice. Its contents can still change.</p>
 <h2><a href="#migrating-from-bosatsu-io-core" name="migrating-from-bosatsu-io-core" class="anchor"><span class="anchor-link"></span></a>Migrating from Bosatsu/IO/Core</h2>
-<p>Use a matching core_alpha library, compiler and runtime. The five packages below replace <code>Bosatsu/IO/Core</code>. Their C symbols include the new package names, so an incompatible runtime fails at link time.</p>
+<p>Use a matching core_alpha library, compiler and runtime. The six packages below replace <code>Bosatsu/IO/Core</code>. Their C symbols include the new package names, so an incompatible runtime fails at link time.</p>
 <table>
   <thead>
     <tr>
@@ -170,7 +172,11 @@ with_dir(root, dir -&gt;
     </tr>
     <tr>
       <td><code>Bosatsu/IO/Process</code> </td>
-      <td>Commands, environment, child processes, pipes and capture </td>
+      <td>Commands, child processes, pipes and capture </td>
+    </tr>
+    <tr>
+      <td><code>Bosatsu/IO/System</code> </td>
+      <td>Environment queries (<code>get_env</code>, <code>env_names</code>), working directory and host information </td>
     </tr>
     <tr>
       <td><code>Bosatsu/IO/Time</code> </td>
@@ -178,7 +184,7 @@ with_dir(root, dir -&gt;
     </tr>
   </tbody>
 </table>
-<p><code>Bosatsu/IO/Bytes</code>, <code>Bosatsu/IO/Error</code>, <code>Bosatsu/IO/Std</code> and <code>Bosatsu/Prog</code> keep their package names.</p>
+<p><code>Bosatsu/IO/Bytes</code> moves to <code>Bosatsu/Bytes</code>. See <a href="core_alpha_10.html">Migrating to core_alpha 10</a> for conversions and lookup changes. <code>Bosatsu/IO/Error</code>, <code>Bosatsu/IO/Std</code> and <code>Bosatsu/Prog</code> keep their package names.</p>
 <table>
   <thead>
     <tr>
@@ -221,7 +227,7 @@ with_dir(root, dir -&gt;
 <p>Use <code>timeout</code> from <code>Bosatsu/IO/Time</code> for an optional result, or <code>timeout_or</code> to supply a fallback. For example, this read raises <code>TimedOut</code> if the timer cancels it.</p>
 <pre class="prettyprint"><code class="language-bosatsu">timeout_or(
   with_file(input, Read, h -&gt; read_all_bytes(h, 65536)),
-  duration_from_seconds(30),
+  seconds_to_Duration(30),
   raise_error(TimedOut(&quot;reading input&quot;))
 )
 </code></pre>
@@ -426,7 +432,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 </div>
 
 <div class="nav-next">
-<p><strong>Next:</strong> <a href="generated/core_alpha/index.html">Core Alpha API</a></p>
+<p><strong>Next:</strong> <a href="core_alpha_10.html">Migrating to core_alpha 10</a></p>
 </div>
 </div>
 <div class="large-3 show-for-large column" data-sticky-container>
@@ -502,7 +508,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-010af31c-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-847ae1c5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

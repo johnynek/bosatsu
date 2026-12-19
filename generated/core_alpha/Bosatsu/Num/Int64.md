@@ -14,13 +14,14 @@ source code:
 [`cmp_Int64`](#value-cmp-int64), [`div_Int64`](#value-div-int64), [`eq_Int64`](#value-eq-int64),
 [`float64_to_Int64`](#value-float64-to-int64), [`int64_to_Float64`](#value-int64-to-float64),
 [`int64_to_Int`](#value-int64-to-int), [`int_low_bits_to_Int64`](#value-int-low-bits-to-int64),
-[`int_to_Int64`](#value-int-to-int64), [`max_i64`](#value-max-i64), [`min_i64`](#value-min-i64),
-[`mod_Int64`](#value-mod-int64), [`mul_Int64`](#value-mul-int64), [`not_Int64`](#value-not-int64),
-[`operator &`](#value-operator), [`operator *`](#value-operator), [`operator +`](#value-operator),
-[`operator -`](#value-operator), [`operator /`](#value-operator), [`operator <<`](#value-operator),
-[`operator >>`](#value-operator), [`operator ^`](#value-operator), [`operator |`](#value-operator),
-[`or_Int64`](#value-or-int64), [`popcount_Int64`](#value-popcount-int64),
-[`shift_left_Int64`](#value-shift-left-int64), [`shift_right_Int64`](#value-shift-right-int64),
+[`int_to_Int64`](#value-int-to-int64), [`max_value_Int64`](#value-max-value-int64),
+[`min_value_Int64`](#value-min-value-int64), [`mod_Int64`](#value-mod-int64),
+[`mul_Int64`](#value-mul-int64), [`not_Int64`](#value-not-int64), [`operator &`](#value-operator),
+[`operator *`](#value-operator), [`operator +`](#value-operator), [`operator -`](#value-operator),
+[`operator /`](#value-operator), [`operator <<`](#value-operator), [`operator >>`](#value-operator),
+[`operator ^`](#value-operator), [`operator |`](#value-operator), [`or_Int64`](#value-or-int64),
+[`popcount_Int64`](#value-popcount-int64), [`shift_left_Int64`](#value-shift-left-int64),
+[`shift_right_Int64`](#value-shift-right-int64),
 [`shift_right_unsigned_Int64`](#value-shift-right-unsigned-int64), [`sub_Int64`](#value-sub-int64),
 [`xor_Int64`](#value-xor-int64)
 
@@ -136,24 +137,24 @@ references: [`Int`](../Predef.html#type-int), [`Int64`](#type-int64), [`Option`]
 def int_to_Int64(i: Int) -> Option[Int64]
 ```
 
-<a id="value-max-i64"></a>
+<a id="value-max-value-int64"></a>
 
-### `max_i64`
+### `max_value_Int64`
 
 references: [`Int64`](#type-int64)
 
 ```bosatsu
-max_i64: Int64
+max_value_Int64: Int64
 ```
 
-<a id="value-min-i64"></a>
+<a id="value-min-value-int64"></a>
 
-### `min_i64`
+### `min_value_Int64`
 
 references: [`Int64`](#type-int64)
 
 ```bosatsu
-min_i64: Int64
+min_value_Int64: Int64
 ```
 
 <a id="value-mod-int64"></a>

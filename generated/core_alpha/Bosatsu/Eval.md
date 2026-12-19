@@ -13,10 +13,8 @@ public dependencies: [`Bosatsu/Lazy`](Lazy.html)
 
 - Types: [`Eval`](#type-eval)
 - Values: [`always`](#value-always), [`defer`](#value-defer), [`done`](#value-done),
-[`eval`](#value-eval), [`false_Eval`](#value-false-eval), [`flat_map`](#value-flat-map),
-[`from_Lazy`](#value-from-lazy), [`lazy_Eval`](#value-lazy-eval), [`map`](#value-map),
-[`one_Eval`](#value-one-eval), [`true_Eval`](#value-true-eval), [`unit_Eval`](#value-unit-eval),
-[`zero_Eval`](#value-zero-eval)
+[`eval`](#value-eval), [`flat_map`](#value-flat-map), [`lazy_Eval`](#value-lazy-eval),
+[`lazy_to_Eval`](#value-lazy-to-eval), [`map`](#value-map)
 
 ## Types
 
@@ -83,16 +81,6 @@ references: [`Eval`](#type-eval)
 def eval[a](e: Eval[a]) -> a
 ```
 
-<a id="value-false-eval"></a>
-
-### `false_Eval`
-
-references: [`Bool`](Predef.html#type-bool), [`Eval`](#type-eval)
-
-```bosatsu
-false_Eval: Eval[Bool]
-```
-
 <a id="value-flat-map"></a>
 
 ### `flat_map`
@@ -101,18 +89,6 @@ references: [`Eval`](#type-eval)
 
 ```bosatsu
 def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
-```
-
-<a id="value-from-lazy"></a>
-
-### `from_Lazy`
-
-this lifts a Lazy into an Eval
-
-references: [`Bosatsu/Lazy::Lazy`](Lazy.html#type-lazy), [`Eval`](#type-eval)
-
-```bosatsu
-def from_Lazy[a](lzy: Bosatsu/Lazy::Lazy[a]) -> Eval[a]
 ```
 
 <a id="value-lazy-eval"></a>
@@ -127,6 +103,18 @@ references: [`Eval`](#type-eval), [`Unit`](Predef.html#type-unit)
 def lazy_Eval[a](fn: () -> a) -> Eval[a]
 ```
 
+<a id="value-lazy-to-eval"></a>
+
+### `lazy_to_Eval`
+
+this lifts a Lazy into an Eval
+
+references: [`Bosatsu/Lazy::Lazy`](Lazy.html#type-lazy), [`Eval`](#type-eval)
+
+```bosatsu
+def lazy_to_Eval[a](lzy: Bosatsu/Lazy::Lazy[a]) -> Eval[a]
+```
+
 <a id="value-map"></a>
 
 ### `map`
@@ -135,44 +123,4 @@ references: [`Eval`](#type-eval)
 
 ```bosatsu
 def map[a, b](e: Eval[a], fn: a -> b) -> Eval[b]
-```
-
-<a id="value-one-eval"></a>
-
-### `one_Eval`
-
-references: [`Eval`](#type-eval), [`Int`](Predef.html#type-int)
-
-```bosatsu
-one_Eval: Eval[Int]
-```
-
-<a id="value-true-eval"></a>
-
-### `true_Eval`
-
-references: [`Bool`](Predef.html#type-bool), [`Eval`](#type-eval)
-
-```bosatsu
-true_Eval: Eval[Bool]
-```
-
-<a id="value-unit-eval"></a>
-
-### `unit_Eval`
-
-references: [`Eval`](#type-eval), [`Unit`](Predef.html#type-unit)
-
-```bosatsu
-unit_Eval: Eval[()]
-```
-
-<a id="value-zero-eval"></a>
-
-### `zero_Eval`
-
-references: [`Eval`](#type-eval), [`Int`](Predef.html#type-int)
-
-```bosatsu
-zero_Eval: Eval[Int]
 ```

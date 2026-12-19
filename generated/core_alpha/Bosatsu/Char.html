@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -50,6 +50,7 @@
   <li><a href="../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../../../transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -82,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -100,6 +101,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><a href="../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../../../transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -130,7 +132,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Char.bosatsu"><code>test_workspace/Char.bosatsu</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
-  <li>Values: <a href="#value-char-list-to-int-list"><code>char_List_to_Int_List</code></a>, <a href="#value-char-to-int"><code>char_to_Int</code></a>, <a href="#value-cmp-char"><code>cmp_Char</code></a>, <a href="#value-eq-ignore-ascii-case"><code>eq_ignore_ascii_case</code></a>, <a href="#value-from-digit"><code>from_digit</code></a>, <a href="#value-int-list-to-char-list"><code>int_List_to_Char_List</code></a>, <a href="#value-int-list-to-string"><code>int_List_to_String</code></a>, <a href="#value-int-to-char"><code>int_to_Char</code></a>, <a href="#value-is-ascii"><code>is_ascii</code></a>, <a href="#value-is-ascii-alnum"><code>is_ascii_alnum</code></a>, <a href="#value-is-ascii-alpha"><code>is_ascii_alpha</code></a>, <a href="#value-is-ascii-control"><code>is_ascii_control</code></a>, <a href="#value-is-ascii-digit"><code>is_ascii_digit</code></a>, <a href="#value-is-ascii-hex"><code>is_ascii_hex</code></a>, <a href="#value-is-ascii-lower"><code>is_ascii_lower</code></a>, <a href="#value-is-ascii-punctuation"><code>is_ascii_punctuation</code></a>, <a href="#value-is-ascii-upper"><code>is_ascii_upper</code></a>, <a href="#value-is-ascii-whitespace"><code>is_ascii_whitespace</code></a>, <a href="#value-is-digit"><code>is_digit</code></a>, <a href="#value-is-hex"><code>is_hex</code></a>, <a href="#value-is-scalar-value"><code>is_scalar_value</code></a>, <a href="#value-last-string"><code>last_String</code></a>, <a href="#value-max-char"><code>max_Char</code></a>, <a href="#value-range-char"><code>range_Char</code></a>, <a href="#value-string-to-char"><code>string_to_Char</code></a>, <a href="#value-string-to-char-list"><code>string_to_Char_List</code></a>, <a href="#value-string-to-int-list"><code>string_to_Int_List</code></a>, <a href="#value-to-ascii-lower-case"><code>to_ascii_lower_case</code></a>, <a href="#value-to-ascii-upper-case"><code>to_ascii_upper_case</code></a>, <a href="#value-to-digit"><code>to_digit</code></a>, <a href="#value-utf8-len"><code>utf8_len</code></a></li>
+  <li>Values: <a href="#value-char-list-to-int-list"><code>char_List_to_Int_List</code></a>, <a href="#value-char-to-int"><code>char_to_Int</code></a>, <a href="#value-cmp-char"><code>cmp_Char</code></a>, <a href="#value-eq-ignore-ascii-case"><code>eq_ignore_ascii_case</code></a>, <a href="#value-from-digit"><code>from_digit</code></a>, <a href="#value-int-list-to-char-list"><code>int_List_to_Char_List</code></a>, <a href="#value-int-list-to-string"><code>int_List_to_String</code></a>, <a href="#value-int-to-char"><code>int_to_Char</code></a>, <a href="#value-is-ascii"><code>is_ascii</code></a>, <a href="#value-is-ascii-alnum"><code>is_ascii_alnum</code></a>, <a href="#value-is-ascii-alpha"><code>is_ascii_alpha</code></a>, <a href="#value-is-ascii-control"><code>is_ascii_control</code></a>, <a href="#value-is-ascii-digit"><code>is_ascii_digit</code></a>, <a href="#value-is-ascii-hex"><code>is_ascii_hex</code></a>, <a href="#value-is-ascii-lower"><code>is_ascii_lower</code></a>, <a href="#value-is-ascii-punctuation"><code>is_ascii_punctuation</code></a>, <a href="#value-is-ascii-upper"><code>is_ascii_upper</code></a>, <a href="#value-is-ascii-whitespace"><code>is_ascii_whitespace</code></a>, <a href="#value-is-scalar-value"><code>is_scalar_value</code></a>, <a href="#value-last-string"><code>last_String</code></a>, <a href="#value-max-value-char"><code>max_value_Char</code></a>, <a href="#value-range-char"><code>range_Char</code></a>, <a href="#value-string-to-char"><code>string_to_Char</code></a>, <a href="#value-string-to-char-list"><code>string_to_Char_List</code></a>, <a href="#value-string-to-int-list"><code>string_to_Int_List</code></a>, <a href="#value-to-ascii-lower-case"><code>to_ascii_lower_case</code></a>, <a href="#value-to-ascii-upper-case"><code>to_ascii_upper_case</code></a>, <a href="#value-to-digit"><code>to_digit</code></a>, <a href="#value-utf8-length"><code>utf8_length</code></a></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-char-list-to-int-list"></a>
@@ -224,16 +226,6 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_whitespace(c: Char) -&gt; Bool
 </code></pre>
-<a id="value-is-digit"></a>
-<h3><a href="#is-digit" name="is-digit" class="anchor"><span class="anchor-link"></span></a><code>is_digit</code></h3>
-<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def is_digit(c: Char) -&gt; Bool
-</code></pre>
-<a id="value-is-hex"></a>
-<h3><a href="#is-hex" name="is-hex" class="anchor"><span class="anchor-link"></span></a><code>is_hex</code></h3>
-<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def is_hex(c: Char) -&gt; Bool
-</code></pre>
 <a id="value-is-scalar-value"></a>
 <h3><a href="#is-scalar-value" name="is-scalar-value" class="anchor"><span class="anchor-link"></span></a><code>is_scalar_value</code></h3>
 <p>Unicode scalar value = [0, 0x10FFFF] excluding UTF-16 surrogate code points.</p>
@@ -245,10 +237,10 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def last_String(s: String) -&gt; Option[Char]
 </code></pre>
-<a id="value-max-char"></a>
-<h3><a href="#max-char" name="max-char" class="anchor"><span class="anchor-link"></span></a><code>max_Char</code></h3>
+<a id="value-max-value-char"></a>
+<h3><a href="#max-value-char" name="max-value-char" class="anchor"><span class="anchor-link"></span></a><code>max_value_Char</code></h3>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">max_Char: Char
+<pre class="prettyprint"><code class="language-bosatsu">max_value_Char: Char
 </code></pre>
 <a id="value-range-char"></a>
 <h3><a href="#range-char" name="range-char" class="anchor"><span class="anchor-link"></span></a><code>range_Char</code></h3>
@@ -287,13 +279,13 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def to_digit(c: Char, radix: Int) -&gt; Option[Int]
 </code></pre>
-<a id="value-utf8-len"></a>
-<h3><a href="#utf8-len" name="utf8-len" class="anchor"><span class="anchor-link"></span></a><code>utf8_len</code></h3>
+<a id="value-utf8-length"></a>
+<h3><a href="#utf8-length" name="utf8-length" class="anchor"><span class="anchor-link"></span></a><code>utf8_length</code></h3>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def utf8_len(c: Char) -&gt; Int
+<pre class="prettyprint"><code class="language-bosatsu">def utf8_length(c: Char) -&gt; Int
 </code></pre>
 <div class="nav-next">
-<p><strong>Next:</strong> <a href="../../../generated/core_alpha/Bosatsu/Collection/Array.html"><code>Bosatsu/Collection/Array</code></a></p>
+<p><strong>Next:</strong> <a href="../../../generated/core_alpha/Bosatsu/Collection/Queue.html"><code>Bosatsu/Collection/Queue</code></a></p>
 </div>
 </div>
 <div class="large-3 show-for-large column" data-sticky-container>
@@ -369,7 +361,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-010af31c-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-847ae1c5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

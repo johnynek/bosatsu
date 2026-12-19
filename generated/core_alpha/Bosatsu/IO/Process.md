@@ -7,7 +7,7 @@ github.base_url=
 source code:
 - [`test_workspace/Bosatsu/IO/Process.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/IO/Process.bosatsu)
 
-public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html), [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Handle.html), [`Bosatsu/IO/Path`](Path.html), [`Bosatsu/IO/Time`](Time.html), [`Bosatsu/Prog`](../Prog.html)
+public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Handle.html), [`Bosatsu/IO/Path`](Path.html), [`Bosatsu/IO/Time`](Time.html), [`Bosatsu/Prog`](../Prog.html)
 
 ## Index
 
@@ -17,8 +17,8 @@ public dependencies: [`Bosatsu/IO/Bytes`](Bytes.html), [`Bosatsu/IO/Error`](Erro
 [`Partial`](#type-partial), [`Process`](#type-process), [`RunError`](#type-runerror),
 [`SpawnResult`](#type-spawnresult), [`Stdio`](#type-stdio), [`StdioConfig`](#type-stdioconfig),
 [`StopResult`](#type-stopresult), [`WorkingDirectory`](#type-workingdirectory)
-- Values: [`env_names`](#value-env-names), [`get_env`](#value-get-env), [`kill`](#value-kill),
-[`poll`](#value-poll), [`run_capture`](#value-run-capture), [`spawn`](#value-spawn),
+- Values: [`command`](#value-command), [`kill`](#value-kill), [`poll`](#value-poll),
+[`run_capture`](#value-run-capture), [`spawn`](#value-spawn),
 [`spawn_command`](#value-spawn-command), [`terminate`](#value-terminate), [`wait`](#value-wait),
 [`wait_timeout`](#value-wait-timeout), [`with_command`](#value-with-command),
 [`with_process`](#value-with-process)
@@ -77,7 +77,7 @@ type Completed
 
 #### Constructors
 
-- `Completed(exit_code: Int, stdout: Bosatsu/IO/Bytes::Bytes, stderr: Bosatsu/IO/Bytes::Bytes)`
+- `Completed(exit_code: Int, stdout: Bosatsu/Bytes::Bytes, stderr: Bosatsu/Bytes::Bytes)`
 
 <a id="type-environment"></a>
 
@@ -118,7 +118,7 @@ type Partial
 
 #### Constructors
 
-- `Partial(exit_code: Option[Int], stdout: Bosatsu/IO/Bytes::Bytes, stderr: Bosatsu/IO/Bytes::Bytes)`
+- `Partial(exit_code: Option[Int], stdout: Bosatsu/Bytes::Bytes, stderr: Bosatsu/Bytes::Bytes)`
 
 <a id="type-process"></a>
 
@@ -215,31 +215,16 @@ type WorkingDirectory
 
 ## Values
 
-<a id="value-env-names"></a>
+<a id="value-command"></a>
 
-### `env_names`
+### `command`
 
-List environment variable names. When enumeration is unsupported
-(as in the Node evaluator), use `get_env(name)` for each known key.
-This cannot discover unknown keys.
+Inherit the parent working directory and environment.
 
-references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list), [`String`](../Predef.html#type-string)
+references: [`Command`](#type-command), [`List`](../Predef.html#type-list), [`String`](../Predef.html#type-string)
 
 ```bosatsu
-env_names: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[String]]
-```
-
-<a id="value-get-env"></a>
-
-### `get_env`
-
-Read one environment variable by name. Hosts without an environment
-can pass configuration as an explicit argument instead.
-
-references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string)
-
-```bosatsu
-def get_env(name: String) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
+def command(program: String, args: List[String]) -> Command
 ```
 
 <a id="value-kill"></a>
@@ -278,10 +263,10 @@ exit is a Completed result, provided both streams were captured completely.
 Scala.js reports `StartFailed(Unsupported(...))`. Accept precomputed
 `Bytes` for portable processing. No stream helper can run a command there.
 
-references: [`Bosatsu/IO/Bytes::Bytes`](Bytes.html#type-bytes), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CaptureLimits`](#type-capturelimits), [`Command`](#type-command), [`Completed`](#type-completed), [`Option`](../Predef.html#type-option), [`RunError`](#type-runerror)
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CaptureLimits`](#type-capturelimits), [`Command`](#type-command), [`Completed`](#type-completed), [`Option`](../Predef.html#type-option), [`RunError`](#type-runerror)
 
 ```bosatsu
-def run_capture(cmd: Command, input: Option[Bosatsu/IO/Bytes::Bytes], limits: CaptureLimits) -> Bosatsu/Prog::Prog[RunError, Completed]
+def run_capture(cmd: Command, input: Option[Bosatsu/Bytes::Bytes], limits: CaptureLimits) -> Bosatsu/Prog::Prog[RunError, Completed]
 ```
 
 <a id="value-spawn"></a>
@@ -301,7 +286,7 @@ cannot spawn children. For portable code, accept the result as input.
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list), [`SpawnResult`](#type-spawnresult), [`StdioConfig`](#type-stdioconfig), [`String`](../Predef.html#type-string)
 
 ```bosatsu
-def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, SpawnResult]
+def spawn(program: String, args: List[String], stdio: StdioConfig) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, SpawnResult]
 ```
 
 <a id="value-spawn-command"></a>
@@ -369,14 +354,14 @@ or cancellation of use, stop the direct child if it is still running,
 reap it and close all returned pipes. A child that is still running
 gets terminate, then grace to exit, then kill. Handles borrowed through
 UseHandle remain caller-owned.
-The scope has no error type of its own. map_error turns
+The scope has no error type of its own. on_scope_error turns
 `LaunchFailed(err)` and `CleanupFailed(err)` into the caller's type. If
 use fails with `first` and cleanup with `second`, the error is
-`combine_errors(first, map_error(CleanupFailed(second)))`. Several
+`combine_errors(first, on_scope_error(CleanupFailed(second)))`. Several
 cleanup failures arrive as one MultipleErrors, in the order they
 happened. CleanupFailed means the command was launched, so do not
 restart it on that basis.
-map_error is a pure function, where core_alpha 9 took a handler that
+on_scope_error is a pure function, where core_alpha 9 took a handler that
 returned a Prog. Keep it pure. The two failures are raised inside the
 bracket's protected acquire and release, whose results are a
 SpawnResult and Unit, so a handler's `a` has nowhere to go there.
@@ -398,7 +383,7 @@ def with_command[a, b](
     cmd: Command,
     stdio: StdioConfig,
     grace: Bosatsu/IO/Time::Duration,
-    map_error: CommandScopeError -> a,
+    on_scope_error: CommandScopeError -> a,
     combine_errors: (a, a) -> a,
     use: SpawnResult -> Bosatsu/Prog::Prog[a, b]
 ) -> Bosatsu/Prog::Prog[a, b]
@@ -409,7 +394,7 @@ def with_command[a, b](
 ### `with_process`
 
 Scope a child with inherited working directory and environment, as
-`with_command` does. map_error receives a launch or cleanup failure.
+`with_command` does. on_scope_error receives a launch or cleanup failure.
 Use `Pipe` for explicit transfers when `UseHandle` is unsupported.
 Scala.js cannot launch a child. Supply the data directly there.
 
@@ -421,7 +406,7 @@ def with_process[a, b](
     args: List[String],
     stdio: StdioConfig,
     grace: Bosatsu/IO/Time::Duration,
-    map_error: Bosatsu/IO/Error::IOError -> a,
+    on_scope_error: Bosatsu/IO/Error::IOError -> a,
     combine_errors: (a, a) -> a,
     use: SpawnResult -> Bosatsu/Prog::Prog[a, b]
 ) -> Bosatsu/Prog::Prog[a, b]

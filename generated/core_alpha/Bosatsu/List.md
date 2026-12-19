@@ -4,30 +4,40 @@ github.base_url=
 
 # `Bosatsu/List`
 
-private package
-
 source code:
 - [`test_workspace/List.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/List.bosatsu)
 
-public dependencies: [`Bosatsu/Num/Nat`](Num/Nat.html)
-
 ## Index
 
-- Values: [`any`](#value-any), [`eq_List`](#value-eq-list), [`exists`](#value-exists),
-[`for_all`](#value-for-all), [`get_List`](#value-get-list), [`head`](#value-head),
-[`set_List`](#value-set-list), [`size`](#value-size), [`sort`](#value-sort), [`sum`](#value-sum),
-[`uncons`](#value-uncons), [`zip`](#value-zip)
+- Values: [`any_List`](#value-any-list), [`drop_List`](#value-drop-list),
+[`eq_List`](#value-eq-list), [`exists_List`](#value-exists-list), [`find_List`](#value-find-list),
+[`for_all_List`](#value-for-all-list), [`get_List`](#value-get-list),
+[`partition_List`](#value-partition-list), [`set_List`](#value-set-list),
+[`sort_List`](#value-sort-list), [`split_at_List`](#value-split-at-list),
+[`take_List`](#value-take-list), [`zip_List`](#value-zip-list)
 
 ## Values
 
-<a id="value-any"></a>
+<a id="value-any-list"></a>
 
-### `any`
+### `any_List`
+
+Stop at the first True. An empty list returns False.
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
 ```bosatsu
-def any(as: List[Bool]) -> Bool
+def any_List(flags: List[Bool]) -> Bool
+```
+
+<a id="value-drop-list"></a>
+
+### `drop_List`
+
+references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list)
+
+```bosatsu
+def drop_List[a](xs: List[a], n: Int) -> List[a]
 ```
 
 <a id="value-eq-list"></a>
@@ -40,24 +50,36 @@ references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 def eq_List[a](fn: (a, a) -> Bool) -> (List[a], List[a]) -> Bool
 ```
 
-<a id="value-exists"></a>
+<a id="value-exists-list"></a>
 
-### `exists`
+### `exists_List`
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
 ```bosatsu
-def exists[a](xs: List[a], fn: a -> Bool) -> Bool
+def exists_List[a](xs: List[a], pred: a -> Bool) -> Bool
 ```
 
-<a id="value-for-all"></a>
+<a id="value-find-list"></a>
 
-### `for_all`
+### `find_List`
+
+Stop at the first match.
+
+references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def find_List[a](xs: List[a], pred: a -> Bool) -> Option[a]
+```
+
+<a id="value-for-all-list"></a>
+
+### `for_all_List`
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
 ```bosatsu
-def for_all[a](xs: List[a], fn: a -> Bool) -> Bool
+def for_all_List[a](xs: List[a], pred: a -> Bool) -> Bool
 ```
 
 <a id="value-get-list"></a>
@@ -70,14 +92,16 @@ references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Op
 def get_List[a](xs: List[a], idx: Int) -> Option[a]
 ```
 
-<a id="value-head"></a>
+<a id="value-partition-list"></a>
 
-### `head`
+### `partition_List`
 
-references: [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option)
+Keep input order on both sides, with matches first.
+
+references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list), [`Tuple2`](Predef.html#type-tuple2)
 
 ```bosatsu
-def head[a](xs: List[a]) -> Option[a]
+def partition_List[a](xs: List[a], pred: a -> Bool) -> (List[a], List[a])
 ```
 
 <a id="value-set-list"></a>
@@ -90,52 +114,48 @@ references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Op
 def set_List[a](xs: List[a], idx: Int, value: a) -> Option[List[a]]
 ```
 
-<a id="value-size"></a>
+<a id="value-sort-list"></a>
 
-### `size`
+### `sort_List`
 
-references: [`Bosatsu/Num/Nat::Nat`](Num/Nat.html#type-nat), [`List`](Predef.html#type-list)
+Stable merge sort. Consume contiguous runs so ties always go to the left.
 
-```bosatsu
-def size[a](list: List[a]) -> Bosatsu/Num/Nat::Nat
-```
-
-<a id="value-sort"></a>
-
-### `sort`
-
-references: [`List`](Predef.html#type-list), [`Order`](Predef.html#type-order)
+references: [`Comparison`](Predef.html#type-comparison), [`List`](Predef.html#type-list)
 
 ```bosatsu
-def sort[a](ord: Order[a], list: List[a]) -> List[a]
+def sort_List[a](xs: List[a], cmp: (a, a) -> Comparison) -> List[a]
 ```
 
-<a id="value-sum"></a>
+<a id="value-split-at-list"></a>
 
-### `sum`
+### `split_at_List`
+
+Clamp n to the length of xs and share the unconsumed suffix.
+
+references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Tuple2`](Predef.html#type-tuple2)
+
+```bosatsu
+def split_at_List[a](xs: List[a], n: Int) -> (List[a], List[a])
+```
+
+<a id="value-take-list"></a>
+
+### `take_List`
 
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list)
 
 ```bosatsu
-def sum(as: List[Int]) -> Int
+def take_List[a](xs: List[a], n: Int) -> List[a]
 ```
 
-<a id="value-uncons"></a>
+<a id="value-zip-list"></a>
 
-### `uncons`
+### `zip_List`
 
-references: [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option), [`Tuple2`](Predef.html#type-tuple2)
-
-```bosatsu
-def uncons[a](xs: List[a]) -> Option[(a, List[a])]
-```
-
-<a id="value-zip"></a>
-
-### `zip`
+Stop when either list runs out.
 
 references: [`List`](Predef.html#type-list), [`Tuple2`](Predef.html#type-tuple2)
 
 ```bosatsu
-def zip[a, b](left: List[a], right: List[b]) -> List[(a, b)]
+def zip_List[a, b](left: List[a], right: List[b]) -> List[(a, b)]
 ```

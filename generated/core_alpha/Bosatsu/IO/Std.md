@@ -14,7 +14,7 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.
 - Values: [`print`](#value-print), [`print_err`](#value-print-err),
 [`print_errln`](#value-print-errln), [`println`](#value-println),
 [`read_all_stdin`](#value-read-all-stdin), [`read_line`](#value-read-line),
-[`read_stdin_utf8_bytes`](#value-read-stdin-utf8-bytes), [`show_error`](#value-show-error)
+[`show_error`](#value-show-error)
 
 ## Values
 
@@ -95,20 +95,6 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Pr
 
 ```bosatsu
 read_line: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
-```
-
-<a id="value-read-stdin-utf8-bytes"></a>
-
-### `read_stdin_utf8_bytes`
-
-Read UTF-8 text from standard input.
-Zero behaves like one. An empty string indicates EOF.
-Without stdin, pass a String to the reader directly.
-
-references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int), [`String`](../Predef.html#type-string)
-
-```bosatsu
-def read_stdin_utf8_bytes(n: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, String]
 ```
 
 <a id="value-show-error"></a>

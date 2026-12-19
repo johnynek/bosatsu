@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -50,6 +50,7 @@
   <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../../../../transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="../../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="../../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -82,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -100,6 +101,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../../../../transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="../../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="../../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -132,7 +134,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
   <li>Types: <a href="#type-architecture"><code>Architecture</code></a>, <a href="#type-operatingsystem"><code>OperatingSystem</code></a>, <a href="#type-platform"><code>Platform</code></a></li>
-  <li>Values: <a href="#value-absolute-path"><code>absolute_path</code></a>, <a href="#value-available-parallelism"><code>available_parallelism</code></a>, <a href="#value-home-dir"><code>home_dir</code></a>, <a href="#value-hostname"><code>hostname</code></a>, <a href="#value-platform"><code>platform</code></a>, <a href="#value-process-id"><code>process_id</code></a>, <a href="#value-working-dir"><code>working_dir</code></a></li>
+  <li>Values: <a href="#value-absolute-path"><code>absolute_path</code></a>, <a href="#value-available-parallelism"><code>available_parallelism</code></a>, <a href="#value-env-names"><code>env_names</code></a>, <a href="#value-get-env"><code>get_env</code></a>, <a href="#value-home-dir"><code>home_dir</code></a>, <a href="#value-hostname"><code>hostname</code></a>, <a href="#value-platform"><code>platform</code></a>, <a href="#value-process-id"><code>process_id</code></a>, <a href="#value-working-dir"><code>working_dir</code></a></li>
 </ul>
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-architecture"></a>
@@ -178,6 +180,18 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <p>How many CPUs this process may use, always at least 1. It respects CPU affinity where the host reports it. Use it to size a fan-out of child processes. <code>compute</code> already bounds its own workers.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">available_parallelism: forall e: *. Bosatsu/Prog::Prog[e, Int]
+</code></pre>
+<a id="value-env-names"></a>
+<h3><a href="#env-names" name="env-names" class="anchor"><span class="anchor-link"></span></a><code>env_names</code></h3>
+<p>List environment variable names. When enumeration is unsupported (as in the Node evaluator), use <code>get_env(name)</code> for each known key. This cannot discover unknown keys.</p>
+<p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">env_names: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[String]]
+</code></pre>
+<a id="value-get-env"></a>
+<h3><a href="#get-env" name="get-env" class="anchor"><span class="anchor-link"></span></a><code>get_env</code></h3>
+<p>Read one environment variable by name. Hosts without an environment can pass configuration as an explicit argument instead.</p>
+<p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def get_env(name: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
 </code></pre>
 <a id="value-home-dir"></a>
 <h3><a href="#home-dir" name="home-dir" class="anchor"><span class="anchor-link"></span></a><code>home_dir</code></h3>
@@ -286,7 +300,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-010af31c-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-847ae1c5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

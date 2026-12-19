@@ -19,14 +19,13 @@ source code:
 [`is_ascii_digit`](#value-is-ascii-digit), [`is_ascii_hex`](#value-is-ascii-hex),
 [`is_ascii_lower`](#value-is-ascii-lower), [`is_ascii_punctuation`](#value-is-ascii-punctuation),
 [`is_ascii_upper`](#value-is-ascii-upper), [`is_ascii_whitespace`](#value-is-ascii-whitespace),
-[`is_digit`](#value-is-digit), [`is_hex`](#value-is-hex),
 [`is_scalar_value`](#value-is-scalar-value), [`last_String`](#value-last-string),
-[`max_Char`](#value-max-char), [`range_Char`](#value-range-char),
+[`max_value_Char`](#value-max-value-char), [`range_Char`](#value-range-char),
 [`string_to_Char`](#value-string-to-char), [`string_to_Char_List`](#value-string-to-char-list),
 [`string_to_Int_List`](#value-string-to-int-list),
 [`to_ascii_lower_case`](#value-to-ascii-lower-case),
 [`to_ascii_upper_case`](#value-to-ascii-upper-case), [`to_digit`](#value-to-digit),
-[`utf8_len`](#value-utf8-len)
+[`utf8_length`](#value-utf8-length)
 
 ## Values
 
@@ -212,26 +211,6 @@ references: [`Bool`](Predef.html#type-bool), [`Char`](Predef.html#type-char)
 def is_ascii_whitespace(c: Char) -> Bool
 ```
 
-<a id="value-is-digit"></a>
-
-### `is_digit`
-
-references: [`Bool`](Predef.html#type-bool), [`Char`](Predef.html#type-char)
-
-```bosatsu
-def is_digit(c: Char) -> Bool
-```
-
-<a id="value-is-hex"></a>
-
-### `is_hex`
-
-references: [`Bool`](Predef.html#type-bool), [`Char`](Predef.html#type-char)
-
-```bosatsu
-def is_hex(c: Char) -> Bool
-```
-
 <a id="value-is-scalar-value"></a>
 
 ### `is_scalar_value`
@@ -254,14 +233,14 @@ references: [`Char`](Predef.html#type-char), [`Option`](Predef.html#type-option)
 def last_String(s: String) -> Option[Char]
 ```
 
-<a id="value-max-char"></a>
+<a id="value-max-value-char"></a>
 
-### `max_Char`
+### `max_value_Char`
 
 references: [`Char`](Predef.html#type-char)
 
 ```bosatsu
-max_Char: Char
+max_value_Char: Char
 ```
 
 <a id="value-range-char"></a>
@@ -339,12 +318,12 @@ references: [`Char`](Predef.html#type-char), [`Int`](Predef.html#type-int), [`Op
 def to_digit(c: Char, radix: Int) -> Option[Int]
 ```
 
-<a id="value-utf8-len"></a>
+<a id="value-utf8-length"></a>
 
-### `utf8_len`
+### `utf8_length`
 
 references: [`Char`](Predef.html#type-char), [`Int`](Predef.html#type-int)
 
 ```bosatsu
-def utf8_len(c: Char) -> Int
+def utf8_length(c: Char) -> Int
 ```

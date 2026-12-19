@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -50,6 +50,7 @@
   <li><a href="../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../../../transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -82,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-010af31c*
+0.0.0+1-847ae1c5*
 </div>
 </div>
 <div class="nav-toc">
@@ -100,6 +101,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><a href="../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
   <li><a href="../../../transpile_python.html" class="page">Compiling to Python</a></li>
   <li><a href="../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="../../../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   <li><a href="../../../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
 </ul>
 </div>
@@ -127,17 +129,45 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#bosatsu-option" name="bosatsu-option" class="anchor"><span class="anchor-link"></span></a><code>Bosatsu/Option</code></h1>
-<p>private package</p>
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Option.bosatsu"><code>test_workspace/Option.bosatsu</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
-  <li>Values: <a href="#value-eq-option"><code>eq_Option</code></a></li>
+  <li>Values: <a href="#value-cmp-option"><code>cmp_Option</code></a>, <a href="#value-eq-option"><code>eq_Option</code></a>, <a href="#value-get-or-option"><code>get_or_Option</code></a>, <a href="#value-if-some"><code>if_Some</code></a>, <a href="#value-map-option"><code>map_Option</code></a>, <a href="#value-or-else-option"><code>or_else_Option</code></a></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
+<a id="value-cmp-option"></a>
+<h3><a href="#cmp-option" name="cmp-option" class="anchor"><span class="anchor-link"></span></a><code>cmp_Option</code></h3>
+<p>None sorts before any present value.</p>
+<p>references: <a href="Predef.html#type-comparison"><code>Comparison</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def cmp_Option[a](cmp: (a, a) -&gt; Comparison) -&gt; (Option[a], Option[a]) -&gt; Comparison
+</code></pre>
 <a id="value-eq-option"></a>
 <h3><a href="#eq-option" name="eq-option" class="anchor"><span class="anchor-link"></span></a><code>eq_Option</code></h3>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Option[a](eq: (a, a) -&gt; Bool) -&gt; (Option[a], Option[a]) -&gt; Bool
+</code></pre>
+<a id="value-get-or-option"></a>
+<h3><a href="#get-or-option" name="get-or-option" class="anchor"><span class="anchor-link"></span></a><code>get_or_Option</code></h3>
+<p>Evaluate default only when the value is absent.</p>
+<p>references: <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def get_or_Option[a](opt: Option[a], default: () -&gt; a) -&gt; a
+</code></pre>
+<a id="value-if-some"></a>
+<h3><a href="#if-some" name="if-some" class="anchor"><span class="anchor-link"></span></a><code>if_Some</code></h3>
+<p>Chain an optional computation with &lt;-, skipping fn for None.</p>
+<p>references: <a href="Predef.html#type-option"><code>Option</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def if_Some[a, b](opt: Option[a], fn: a -&gt; Option[b]) -&gt; Option[b]
+</code></pre>
+<a id="value-map-option"></a>
+<h3><a href="#map-option" name="map-option" class="anchor"><span class="anchor-link"></span></a><code>map_Option</code></h3>
+<p>references: <a href="Predef.html#type-option"><code>Option</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def map_Option[a, b](opt: Option[a], fn: a -&gt; b) -&gt; Option[b]
+</code></pre>
+<a id="value-or-else-option"></a>
+<h3><a href="#or-else-option" name="or-else-option" class="anchor"><span class="anchor-link"></span></a><code>or_else_Option</code></h3>
+<p>Evaluate alternative only when the value is absent.</p>
+<p>references: <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def or_else_Option[a](opt: Option[a], alternative: () -&gt; Option[a]) -&gt; Option[a]
 </code></pre>
 <div class="nav-next">
 <p><strong>Next:</strong> <a href="../../../generated/core_alpha/Bosatsu/Predef.html"><code>Bosatsu/Predef</code></a></p>
@@ -216,7 +246,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <script type="text/javascript" src="../../../lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="../../../lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-010af31c-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-847ae1c5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
