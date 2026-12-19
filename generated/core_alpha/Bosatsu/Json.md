@@ -11,7 +11,7 @@ source code:
 
 - Types: [`Json`](#type-json), [`Nullable`](#type-nullable), [`Optional`](#type-optional)
 - Values: [`eq_Json`](#value-eq-json), [`parse_Json`](#value-parse-json),
-[`render_Json`](#value-render-json)
+[`render_Json`](#value-render-json), [`render_Json_to_List`](#value-render-json-to-list)
 
 ## Types
 
@@ -89,4 +89,16 @@ references: [`Json`](#type-json), [`String`](Predef.html#type-string)
 
 ```bosatsu
 def render_Json(j: Json) -> String
+```
+
+<a id="value-render-json-to-list"></a>
+
+### `render_Json_to_List`
+
+Returns JSON fragments in output order so callers can write them individually.
+
+references: [`Json`](#type-json), [`List`](Predef.html#type-list), [`String`](Predef.html#type-string)
+
+```bosatsu
+def render_Json_to_List(j: Json) -> List[String]
 ```
