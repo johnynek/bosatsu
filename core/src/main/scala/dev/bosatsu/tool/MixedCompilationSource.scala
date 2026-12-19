@@ -1,11 +1,11 @@
 package dev.bosatsu.tool
 
-import cats.{Order, Show}
+import cats.{Eval, Order, Show}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.graph.{Dag, Toposort}
-import dev.bosatsu.library.{LibraryIdentity, libraryIdentityOrdering}
+import dev.bosatsu.library.{LibraryEvaluation, LibraryIdentity, libraryIdentityOrdering}
 import dev.bosatsu.{
   ExportedName,
   Identifier,
@@ -17,11 +17,16 @@ import dev.bosatsu.{
   PackageMap,
   PackageName,
   Par,
+  Predef,
   Referant,
-  TypedExpr
+  TypedExpr,
+  Value,
+  ValueToJson
 }
-import dev.bosatsu.rankn.{Type, TypeEnv}
+import dev.bosatsu.rankn.{DefinedType, Type, TypeEnv}
+import scala.annotation.tailrec
 import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.mutable.TreeMap
 
 /** Runtime lowering scopes. Loose packages keep their ordinary generated
   * names, while library implementations retain their exact release identity.
@@ -159,11 +164,11 @@ private[bosatsu] object MixedCompilationSource {
   ): SortedMap[PackageName, ScopeKey] = {
     val bindings = mixed.memberContexts.getOrElse(member,
       throw CliException.Basic(show"missing checked context for loose member $member"))
-    val owners = scala.collection.mutable.TreeMap.empty[
+    val owners = TreeMap.empty[
       PackageName,
       PackageBindings.PackageOwner
     ](using summon[Ordering[PackageName]])
-    val resolution = scala.collection.mutable.TreeMap.empty[PackageName, ScopeKey](
+    val resolution = TreeMap.empty[PackageName, ScopeKey](
       using summon[Ordering[PackageName]]
     )
 
@@ -277,7 +282,7 @@ private[bosatsu] object MixedCompilationSource {
       mixed: LocalRuntime.CheckedMixed[P],
       packages: Packages
   ): Resolution = {
-    val entries = scala.collection.mutable.TreeMap.empty[PackageRef, ScopeKey]
+    val entries = TreeMap.empty[PackageRef, ScopeKey]
     val memberResolutions = SortedMap.from(
       mixed.memberContexts.keysIterator.map(member =>
         member -> checkedMemberResolution(mixed, member)
@@ -340,6 +345,143 @@ private[bosatsu] object MixedCompilationSource {
     }
 
     SortedMap.from(entries)
+  }
+
+  def jsonValue[P](
+      mixed: LocalRuntime.CheckedMixed[P],
+      scope: ScopeKey,
+      pack: PackageName,
+      binding: Identifier.Bindable,
+      renderScope: ScopeKey => String
+  )(using Par.EC): Either[LibraryEvaluation.LookupError, (Eval[Value], Type, ValueToJson)] = {
+    val packages = packageScopes(mixed)
+    val resolution = checkedResolution(mixed, packages)
+    val scopes = packages.transform { (source, contents) =>
+      LibraryEvaluation.ScopeData(contents, name =>
+        if (name.isPredef) Some(PredefKey) else resolution.get((source, name))
+      )
+    }
+    val evaluator = LibraryEvaluation.fromScopes(
+      scope,
+      scopes,
+      renderScope,
+      (owner, pn, name) => {
+        val trusted = owner == PredefKey ||
+          mixed.core.exists(core => MixedScopeKey.ordering.equiv(owner, LibraryKey(core.identity)))
+        if (trusted) Predef.pureExternals.toMap.get((pn, name))
+        else None
+      }
+    )
+
+    evaluator.evaluateNameInScope(scope, pack, binding).map { case (_, value, tpe) =>
+      val codec = new ScopedJsonTypes(mixed, packages, resolution)
+      (value, codec.qualify(scope, tpe), ValueToJson(codec.definedType))
+    }
+  }
+
+  /** The codec's type substitutions and caches use nominal constants as keys.
+    * Preserve the owning scope in those keys when a private library package
+    * has more than one implementation in the graph.
+    */
+  private final class ScopedJsonTypes[P](
+      mixed: LocalRuntime.CheckedMixed[P],
+      packages: Packages,
+      resolution: Resolution
+  ) {
+    private val repeatedPackages = packages.valuesIterator
+      .flatMap(_.toMap.keysIterator).toList.groupMapReduce(identity)(_ => 1)(_ + _)
+    private val references = TreeMap.empty[PackageName, PackageRef]
+    private val qualifiedNames = TreeMap.empty[PackageRef, PackageName]
+    private lazy val scopeIds = SortedMap.from(packages.keysIterator.zipWithIndex)
+    private lazy val scopeDependencies = resolution.iterator
+      .foldLeft(SortedMap.empty[ScopeKey, SortedSet[ScopeKey]]) {
+        case (edges, ((source, _), target)) if !MixedScopeKey.ordering.equiv(source, target) =>
+          edges.updated(source, edges.getOrElse(source, SortedSet.empty[ScopeKey]) + target)
+        case (edges, _) => edges
+      }
+
+    // A binding may infer a type exposed through another package's API.
+    // Prefer its checked binding, then look through its import contexts.
+    private def owner(from: ScopeKey, pack: PackageName): Option[ScopeKey] = {
+      def direct(source: ScopeKey): Option[ScopeKey] =
+        resolution.get((source, pack)).orElse {
+          source match {
+            case LooseMember(member) if !mixed.memberContexts.contains(member) =>
+              unscopedOwner(mixed, pack)
+            case _ => None
+          }
+        }
+
+      // Direct bindings are authoritative. An inferred type can also come
+      // through a referenced package's API. A nominal constant carries no
+      // path, so the fallback must agree across all reachable bindings.
+      @tailrec
+      def search(
+          frontier: List[ScopeKey],
+          seen: SortedSet[ScopeKey],
+          found: SortedSet[ScopeKey]
+      ): Option[ScopeKey] =
+        frontier match {
+          case source :: rest if seen(source) => search(rest, seen, found)
+          case source :: rest =>
+            val next = scopeDependencies.getOrElse(source, SortedSet.empty[ScopeKey]).toList
+            search(next ::: rest, seen + source, found ++ resolution.get((source, pack)))
+          case Nil if found.size <= 1 => found.headOption
+          case Nil =>
+            val owners = found.iterator.map(MixedScopeKey.show.show).mkString(", ")
+            throw CliException.Basic(show"ambiguous JSON type from $pack: $owners")
+        }
+
+      if (pack.isPredef) Some(PredefKey)
+      else direct(from).orElse(search(List(from), SortedSet.empty, SortedSet.empty))
+    }
+
+    def qualify(from: ScopeKey, tpe: Type): Type = {
+      def loop(t: Type): Eval[Type] = t match {
+        case Type.TyConst(const) =>
+          val defined = const.toDefined
+          val original = defined.packageName
+          val qualified = qualifiedNames.getOrElseUpdate((from, original), {
+            val provider = owner(from, original).getOrElse(
+              throw CliException.Basic(show"no implementation owner for JSON type $original")
+            )
+            // Brackets are outside the source package grammar. The ordinal
+            // comes from the sorted scope index, independent of diagnostics.
+            val qualified =
+              if (repeatedPackages.getOrElse(original, 0) > 1)
+                PackageName.parts(s"${original.asString}[${scopeIds(provider)}]")
+              else original
+            references.update(qualified, (provider, original))
+            qualified
+          })
+          Eval.now(Type.TyConst(defined.copy(packageName = qualified)))
+        case Type.TyApply(on, arg) =>
+          Eval.defer(loop(on)).flatMap(fn => Eval.defer(loop(arg)).map(Type.apply1(fn, _)))
+        case Type.ForAll(vars, in) =>
+          Eval.defer(loop(in)).map(Type.forAll(vars.toList, _))
+        case Type.Exists(vars, in) =>
+          Eval.defer(loop(in)).map(Type.exists(vars, _))
+        case leaf => Eval.now(leaf)
+      }
+      loop(tpe).value
+    }
+
+    def definedType(const: Type.Const): Option[DefinedType[Any]] = {
+      val defined = const.toDefined
+      val qualified = defined.packageName
+      for {
+        (scope, name) <- references.get(qualified)
+        pack <- packages.get(scope).flatMap(_.toMap.get(name))
+        dt <- pack.types.getType(name, defined.name)
+      } yield dt.copy(
+        packageName = qualified,
+        constructors = dt.constructors.map { ctor =>
+          ctor.copy(args = ctor.args.map(param =>
+            param.copy(tpe = qualify(scope, param.tpe))
+          ))
+        }
+      )
+    }
   }
 
   private final class MixedCompilationNamespace[P](

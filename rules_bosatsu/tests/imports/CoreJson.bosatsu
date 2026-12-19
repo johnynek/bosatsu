@@ -1,0 +1,7 @@
+package Demo/CoreJson
+
+from Bosatsu/Json import JNull, parse_Json
+
+rendered = match parse_Json("{\"number\":1.5,\"enabled\":true}"):
+  case Some(json): json
+  case None: JNull

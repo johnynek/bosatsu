@@ -268,7 +268,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
       Nil,
-      HashValue[Algo.Sha256]("0" * 64)
+      Some(HashValue[Algo.Sha256]("0" * 64))
     )
     Par.withEC {
       import MixedCompilationSource.compilationSource
@@ -394,7 +394,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
       Nil,
-      HashValue[Algo.Sha256]("0" * 64)
+      Some(HashValue[Algo.Sha256]("0" * 64))
     )
 
     Par.withEC {
@@ -587,7 +587,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
       Nil,
-      HashValue[Algo.Sha256]("0" * 64)
+      Some(HashValue[Algo.Sha256]("0" * 64))
     )
 
     Par.withEC {

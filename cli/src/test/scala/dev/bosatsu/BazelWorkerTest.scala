@@ -470,7 +470,8 @@ class BazelWorkerTest extends FileCommandFixtures {
         "validate-graph",
         "verify-toolchain",
         "inspect-library",
-        "emit-c"
+        "emit-c",
+        "render-json"
       )
     )
     assertEquals(

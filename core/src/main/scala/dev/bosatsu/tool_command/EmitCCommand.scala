@@ -112,7 +112,9 @@ object EmitCCommand {
         .flatMap { case (scope, packageName, names) =>
           names.iterator.map(name => (scope, packageName, name)).filterNot(explicit).map { external =>
             external -> gen.ExternalResolver.NativeBinding(
-              mixed.runtimeSha256,
+              mixed.runtimeSha256.getOrElse(
+                throw CliException.Basic("native emission needs a toolchain manifest")
+              ),
               gen.ExternalResolver.stdExtFileName(packageName),
               None
             )
@@ -360,9 +362,10 @@ object EmitCCommand {
           for {
             manifest <- LocalRuntimeManifest.read(platform, file)
             labels <- labelsFile.traverse(
-              InterfaceLabels.readImplementations(platform, _, manifest.packages.toList)
+              InterfaceLabels.readImplementations(platform, _, manifest.packages)
             )
-            labeled = LocalRuntime.labeledShow(showPath, labels.getOrElse(Map.empty[P, String]))
+            bundleLabels = labels.getOrElse(SortedMap.empty[P, String])
+            labeled = LocalRuntime.labeledShow(showPath, bundleLabels)
             _ <- moduleIOMonad.raiseUnless(manifest.packages.exists(pathOrdering.equiv(_, selected)))(
               mode match {
                 case Left(_) =>
@@ -375,8 +378,8 @@ object EmitCCommand {
             _ <- moduleIOMonad.raiseWhen(SortedSet.from(outputs).size != outputs.size)(
               CliException.Basic("emit-c requires distinct C and header output paths"))
             headers = headerPaths.map(path => OutputPathChecks.fileName(platform, path) -> path)
-            scope <- LocalRuntime.load(platform, manifest, labels.getOrElse(Map.empty[P, String]))
-            inputs = SortedSet.from(manifest.packages.toList ::: (file :: labelsFile.toList)) ++
+            scope <- LocalRuntime.load(platform, manifest, bundleLabels)
+            inputs = SortedSet.from(manifest.packages ::: (file :: labelsFile.toList)) ++
               scope.mixed.fold(SortedSet.empty[P](using pathOrdering))(_.declaredInputs)
             _ <- outputs.find(inputs).traverse_(p =>
               moduleIOMonad.raiseError[Unit](CliException.Basic(show"output $p is also a runtime input")))

@@ -91,6 +91,37 @@ supplies a local copy, which a local release manifest requires. Core is
 fetched only when a group depends on it, and the C runtime is never needed to
 compile. A toolchain selected by a jar alone has no core.
 
+## Generating JSON
+
+Use a compiler jar that supports `tool render-json` and the normal compiler
+toolchain registration. A group or a verified import can supply the selected
+binding. Each target writes `<name>.json` in its Bazel package's output
+directory and can be used as a file dependency.
+
+```starlark
+load("@rules_bosatsu//:defs.bzl", "bosatsu_json")
+
+bosatsu_json(
+    name = "settings",
+    deps = [":config"],
+    main = "Demo/Config::settings",
+)
+
+bosatsu_json(
+    name = "merged",
+    deps = [":config"],
+    main = "Demo/Config::merge",
+    json_args = [":settings", "overrides.json"],
+)
+```
+
+`json_args` supplies one file per argument, in order. For a batch, use
+`traverse_input` with an array or object of argument arrays. Select
+`--strategy=Bosatsu=worker,sandboxed` to reuse the compiler JVM across package
+compilation, library inspection, JSON rendering, and C emission with
+compatible launch configurations. Use `--worker_max_instances=Bosatsu=1`
+to cap each compatible worker pool at one JVM.
+
 ## The C runtime
 
 `@bosatsu_toolchains//:runtime` is a `cc_library` holding the release

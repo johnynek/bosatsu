@@ -152,10 +152,10 @@ object Predef {
       FfiCall.Fn1(PredefImpl.prog_random_bytes(_))
     )
 
-  val evalExternals: Externals =
-    addIoCoreExternals(
-      addBytesExternals(
-        Externals.empty
+  // Shared with file-only evaluators. Keep host effects in evalExternals.
+  private[bosatsu] val pureExternals: Externals =
+    addBytesExternals(
+      Externals.empty
       .add(PredefName.external("add"), FfiCall.Fn2(PredefImpl.add(_, _)))
       .add(PredefName.external("addf"), FfiCall.Fn2(PredefImpl.addf(_, _)))
       .add(PredefName.external("div"), FfiCall.Fn2(PredefImpl.div(_, _)))
@@ -219,7 +219,6 @@ object Predef {
         PredefName.external("string_to_Int"),
         FfiCall.Fn1(PredefImpl.string_to_Int(_))
       )
-      .add(PredefName.external("trace"), FfiCall.Fn2(PredefImpl.trace(_, _)))
       .add(
         PredefName.external("cmp_String"),
         FfiCall.Fn2(PredefImpl.cmp_String(_, _))
@@ -579,6 +578,12 @@ object Predef {
         EvalPackage.external("eval_loop"),
         FfiCall.Fn1(PredefImpl.eval_loop_Eval(_))
       )
+    )
+
+  val evalExternals: Externals =
+    addIoCoreExternals(
+      pureExternals
+      .add(PredefName.external("trace"), FfiCall.Fn2(PredefImpl.trace(_, _)))
       .add(ProgPackage.external("pure"), FfiCall.Fn1(PredefImpl.prog_pure(_)))
       .add(
         ProgPackage.external("raise_error"),
@@ -647,7 +652,6 @@ object Predef {
       .add(
         ProgConcurrentPackage.external("scoped"),
         FfiCall.Fn4(ProgFibers.scoped(_, _, _, _))
-      )
       )
     )
 
