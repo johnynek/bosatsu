@@ -236,8 +236,15 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         _ = assert(redundant.stderr.contains("unused direct interfaces: types.sig"), redundant.stderr)
         extra <- runner.run(root, exporting)
         _ = assert(extra.stderr.contains("unused exported interfaces: types.sig"), extra.stderr)
-        unavailable <- runner.run(root, base ::: List("--exported-interface", "other.sig"))
-        _ = assert(unavailable.stderr.contains("expected a direct or implicit interface"), unavailable.stderr)
+        unavailable <- runner.run(root, base ::: List(
+          "--exported-interface", "z.sig", "--exported-interface", "a.sig",
+          "--exported-interface", "z.sig", "--exported-interface", "types.sig"
+        ))
+        _ = failure(unavailable)
+        _ = assertEquals(unavailable.stderr.trim.linesIterator.toList, List(
+          "unused exported interface a.sig: expected a direct or implicit interface",
+          "unused exported interface z.sig: expected a direct or implicit interface"
+        ))
         _ <- write(root, "App.bosatsu", app + "export result\nexposes Types\nresult = make_box(42)\n")
         missing <- runner.run(root, base)
         _ = assert(missing.stderr.contains("App exposes Types from types.sig"), missing.stderr)
@@ -245,6 +252,17 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         _ = success(forwarded)
         _ <- write(root, "App.bosatsu", app +
           "from Types import Box\nexport result\nexposes Types\nresult: Box = make_box(42)\n")
+        _ <- IOPlatformIO.writeInterfaceBundle(proto.Interfaces(), root.resolve("extra.sig"))
+        misdeclared <- runner.run(root, base ::: List(
+          "--direct-interface", "extra.sig", "--exported-interface", "api.sig"
+        ))
+        _ = failure(misdeclared)
+        _ = assertEquals(misdeclared.stderr.trim.linesIterator.toList, List(
+          "App imports Types from implicit interface types.sig; add its provider to deps",
+          "App exposes Types from types.sig; add its provider to exports",
+          "unused direct interfaces: extra.sig",
+          "unused exported interfaces: api.sig"
+        ))
         indirect <- runner.run(root, exporting)
         _ = assert(indirect.stderr.contains("App imports Types from implicit interface types.sig"), indirect.stderr)
         both <- runner.run(root, naming ::: List("--exported-interface", "types.sig"))

@@ -923,9 +923,11 @@ object CompilerApi {
       })
       files <- paths.traverse { case (path, label) =>
         val input = PackageSignatures.Input(path, label)
-        platform.readInterfaceBundle(path).adaptError { case e =>
-          CliException.Basic(s"cannot read signature ${input.display}: ${e.getMessage}")
-        }.map(input -> _)
+        for {
+          bundle <- platform.readInterfaceBundle(path).adaptError { case e =>
+            CliException.Basic(s"cannot read signature ${input.display}: ${e.getMessage}")
+          }
+        } yield input -> bundle
       }
       bundles = files ::: libraries.map { case (path, entries) =>
         PackageSignatures.Input(path, None) -> entries
@@ -933,8 +935,8 @@ object CompilerApi {
       explicitPredef = useExplicitPredef && bundles.exists(_._2.interfaces.exists(i =>
         ProtoConverter.iname(i) == PackageName.PredefName.asString))
       builtin = !explicitPredef
-      resolution <- platform.canPromiseF.compute(PackageSignatures.plan(bundles, requirements, builtin))
-        .flatMap(moduleIOMonad.fromTry)
+      tryResolution <- platform.canPromiseF.compute(PackageSignatures.plan(bundles, requirements, builtin))
+      resolution <- moduleIOMonad.fromTry(tryResolution)
       _ <- roles match {
         case Some(policy) =>
           moduleIOMonad.fromTry(policy.check(headers, files.map(_._1), errorUnusedInterfaces)(
@@ -950,12 +952,14 @@ object CompilerApi {
       result <- resolution.stages.foldLeftM((initial, List.empty[Package.Compiled])) {
         case ((available, members), stage) =>
           for {
-            bound <- platform.canPromiseF.compute(stage.bind(available)).flatMap(moduleIOMonad.fromTry)
+            tryBound <- platform.canPromiseF.compute(stage.bind(available))
+            bound <- moduleIOMonad.fromTry(tryBound)
             batch = NonEmptyList.fromList(stage.sources.map(byName.toSortedMap))
-            compiled <- batch.toList.flatTraverse { inputs =>
+            checked <- batch.traverse { inputs =>
               typeCheckLoaded(platform, inputs, bound.valuesIterator.map(_.iface).toList,
-                color, options, cache).map(_._1.toMap.valuesIterator.toList)
+                color, options, cache)
             }
+            compiled = checked.iterator.flatMap(_._1.toMap.valuesIterator).toList
             next = compiled.foldLeft(bound) { (acc, pack) =>
               acc.updated(pack.name, PackageSignatures.PublicInterface(
                 PackageSignatures.canonical(Package.interfaceOf(pack))
@@ -1013,7 +1017,7 @@ object CompilerApi {
     }.toMap
 
     for {
-      _ <- platform.canPromiseF.compute {
+      tryCheck <- platform.canPromiseF.compute {
         val declared = plan.signatureInputs.map(_._1)
         roles match {
           case Some(policy) =>
@@ -1025,7 +1029,8 @@ object CompilerApi {
           case None if errorUnusedInterfaces => plan.selection.checkUsed(declared)
           case None => Success(())
         }
-      }.flatMap(moduleIOMonad.fromTry)
+      }
+      _ <- moduleIOMonad.fromTry(tryCheck)
       selectedImports <- platform.canPromiseF.compute(scopedImports)
       context = PackageMap.ScopedInference(
         selectedImports,
@@ -1037,9 +1042,12 @@ object CompilerApi {
           if (member == PackageName.PredefName && !plan.selection.members.contains(member))
             moduleIOMonad.pure(Nil)
           else
-            platform.canPromiseF.compute(
-              plan.selection.bindMember(member, sourceInterfaces, plan.builtinPredef)
-            ).flatMap(moduleIOMonad.fromTry),
+            for {
+              tryInterfaces <- platform.canPromiseF.compute(
+                plan.selection.bindMember(member, sourceInterfaces, plan.builtinPredef)
+              )
+              interfaces <- moduleIOMonad.fromTry(tryInterfaces)
+            } yield interfaces,
         plan.builtinPredef
       )
       checked <- typeCheckLoadedScoped(

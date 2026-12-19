@@ -53,17 +53,18 @@ object CompilePackagesCommand {
       importedPaths = SortedSet.from(scopeMap.imports.valuesIterator.map(_.signature.path))
       localPaths = interfacePaths.filterNot(importedPaths.contains)
       localBundles <- localPaths.traverse { path =>
-        platform.readInterfaceBundle(path).adaptError { case error =>
-          CliException.Basic(showPath.show(path) + s": cannot read signature: ${error.getMessage}")
-        }.map { bundle =>
-          PackageSignatures.Input(path, labels.get(path)) -> bundle
-        }
+        for {
+          bundle <- platform.readInterfaceBundle(path).adaptError { case error =>
+            CliException.Basic(showPath.show(path) + s": cannot read signature: ${error.getMessage}")
+          }
+        } yield PackageSignatures.Input(path, labels.get(path)) -> bundle
       }
-      plan <- platform.canPromiseF.compute(
+      tryPlan <- platform.canPromiseF.compute(
         CompilerApi.prepareScopedCompilation(
           sources, scopeMap, imported, localBundles, builtinPredef = true
         )
-      ).flatMap(moduleIOMonad.fromTry)
+      )
+      plan <- moduleIOMonad.fromTry(tryPlan)
       group <- CompilerApi.compileScopedWithSignatures(
         platform,
         sources,
@@ -108,12 +109,13 @@ object CompilePackagesCommand {
             val roles = Option.when(exact || exports.nonEmpty || inherited.nonEmpty) {
               PackageSignatures.InterfaceRoles(direct, Option.when(exact || exports.nonEmpty)(exported))
             }
+            val unavailable = exported -- available
             for {
-              _ <- (exported -- available).headOption.traverse_ { path =>
-                moduleIOMonad.raiseError[Unit](CliException.Basic(
+              _ <- moduleIOMonad.raiseWhen(unavailable.nonEmpty)(
+                CliException.Basic(unavailable.iterator.map { path =>
                   s"unused exported interface ${platform.showPath.show(path)}: expected a direct or implicit interface"
-                ))
-              }
+                }.mkString("\n"))
+              )
               loaded <- CompilerApi.loadSources(
                 platform, sourcePaths, PackageResolver.ExplicitOnly(), color
               )

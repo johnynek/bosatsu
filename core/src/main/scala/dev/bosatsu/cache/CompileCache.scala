@@ -184,14 +184,15 @@ object CompileCache {
 
     final override def generateKey(input: K): F[Key] = {
       statsUpdate { keyGenCalls.incrementAndGet(); () }
-      platformIO.canPromiseF
-        .compute {
+      for {
+        tryKey <- platformIO.canPromiseF.compute {
           buildKey(input).recoverWith { case err =>
             statsUpdate { keyGenFailures.incrementAndGet(); () }
             Failure(err)
           }
         }
-        .flatMap(moduleIOMonad.fromTry(_))
+        key <- moduleIOMonad.fromTry(tryKey)
+      } yield key
     }
 
     final override def get(key: Key): F[Option[V]] = {
@@ -227,16 +228,14 @@ object CompileCache {
           moduleIOMonad.pure(None)
         case Some(outputHash) =>
           val packagePath = casPath(outputHash)
-          val read = platformIO.readBytes(packagePath).flatMap { bytes =>
-            platformIO.canPromiseF
-              .compute(decodeValue(key, bytes))
-              .flatMap(moduleIOMonad.fromTry)
-              .map {
-                case some @ Some(_) => some
-                case None           =>
-                  statsUpdate { getCasDecodeMisses.incrementAndGet(); () }
-                  None
-              }
+          val read = for {
+            bytes <- platformIO.readBytes(packagePath)
+            tryDecoded <- platformIO.canPromiseF.compute(decodeValue(key, bytes))
+            decoded <- moduleIOMonad.fromTry(tryDecoded)
+          } yield {
+            if (decoded.isEmpty)
+              statsUpdate { getCasDecodeMisses.incrementAndGet(); () }
+            decoded
           }
           onError(
             read,

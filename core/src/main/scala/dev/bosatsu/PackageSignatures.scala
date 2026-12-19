@@ -420,12 +420,14 @@ object PackageSignatures {
           case proto.Referant.Referant.DefinedType(dt) =>
             for {
               i <- dt.value.localDefinedTypePtr
-              tc <- dts.lift(i - 1).flatMap(_.typeConst) if foreign(tc)
+              definition <- dts.lift(i - 1)
+              tc <- definition.typeConst if foreign(tc)
             } yield ref.withDefinedType(dt.withImportedDefinedType(tc))
           case proto.Referant.Referant.TypeAlias(alias) =>
             for {
               i <- alias.value.localTypeAliasPtr
-              tc <- aliases.lift(i - 1).flatMap(_.typeConst) if foreign(tc)
+              definition <- aliases.lift(i - 1)
+              tc <- definition.typeConst if foreign(tc)
             } yield ref.withTypeAlias(alias.withImportedTypeAlias(tc))
           case proto.Referant.Referant.Constructor(ctor) =>
             for {
@@ -652,46 +654,46 @@ object PackageSignatures {
         sources: List[SourceRequirements],
         declared: List[Input[P]],
         errorUnused: Boolean
-    )(origins: PackageName => Map[PackageName, Input[P]])(using Show[P], Ordering[P]): Try[Unit] =
-      Try {
-        val imported = mutable.TreeSet.empty[P]
-        val exposed = mutable.TreeSet.empty[P]
-        // Check every source edge, even if another path already visited
-        // the same package through an exposure. Local members and Predef
-        // have no external origin in the checked resolution.
-        sources.foreach { source =>
-          val providers = origins(source.member)
-          source.imports.foreach { name =>
+    )(origins: PackageName => Map[PackageName, Input[P]])(using Show[P], Ordering[P]): Try[Unit] = {
+      val errors = mutable.LinkedHashSet.empty[String]
+      val imported = mutable.TreeSet.empty[P]
+      val exposed = mutable.TreeSet.empty[P]
+      // Check every source edge, even if another path already visited
+      // the same package through an exposure. Local members and Predef
+      // have no external origin in the checked resolution.
+      sources.foreach { source =>
+        val providers = origins(source.member)
+        source.imports.foreach { name =>
+          providers.get(name).foreach { input =>
+            if (!direct(input.path))
+              errors +=
+                s"${source.member.asString} imports ${name.asString} from implicit interface ${input.display}; add its provider to deps"
+            imported += input.path
+          }
+        }
+        exported.foreach { expected =>
+          source.exposes.foreach { name =>
             providers.get(name).foreach { input =>
-              if (!direct(input.path))
-                throw CliException.Basic(
-                  s"${source.member.asString} imports ${name.asString} from implicit interface ${input.display}; add its provider to deps"
-                )
-              imported += input.path
-            }
-          }
-          exported.foreach { expected =>
-            source.exposes.foreach { name =>
-              providers.get(name).foreach { input =>
-                if (!expected(input.path))
-                  throw CliException.Basic(
-                    s"${source.member.asString} exposes ${name.asString} from ${input.display}; add its provider to exports"
-                  )
-                exposed += input.path
-              }
+              if (!expected(input.path))
+                errors +=
+                  s"${source.member.asString} exposes ${name.asString} from ${input.display}; add its provider to exports"
+              exposed += input.path
             }
           }
         }
-        def rejectUnused(role: String, expected: SortedSet[P], used: mutable.TreeSet[P]): Unit = {
-          val extra = declared.collect {
-            case input if expected(input.path) && !used(input.path) => input.display
-          }
-          if (extra.nonEmpty)
-            throw CliException.Basic(s"unused $role interfaces: ${extra.sorted.mkString(", ")}")
-        }
-        if (errorUnused) rejectUnused("direct", direct, imported)
-        exported.foreach(rejectUnused("exported", _, exposed))
       }
+      def reportUnused(role: String, expected: SortedSet[P], used: mutable.TreeSet[P]): Unit = {
+        val extra = declared.collect {
+          case input if expected(input.path) && !used(input.path) => input.display
+        }
+        if (extra.nonEmpty)
+          errors += s"unused $role interfaces: ${extra.sorted.mkString(", ")}"
+      }
+      if (errorUnused) reportUnused("direct", direct, imported)
+      exported.foreach(reportUnused("exported", _, exposed))
+      if (errors.isEmpty) Success(())
+      else Failure(CliException.Basic(errors.mkString("\n")))
+    }
   }
 
   private[bosatsu] final case class SelectedInterface[P](
