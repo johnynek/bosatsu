@@ -66,7 +66,6 @@ def emit_c(ctx, info, selector):
         args = args,
         inputs = graph.inputs,
         outputs = [generated],
-        mnemonic = "BosatsuEmitC",
         progress_message = "Emitting C for %{label}",
     )
     return generated

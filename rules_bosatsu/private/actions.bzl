@@ -16,7 +16,7 @@ def bosatsu_tool_args(ctx, operation):
     args.add(operation)
     return args
 
-def run_bosatsu_tool(ctx, *, args, inputs, outputs, mnemonic, progress_message):
+def run_bosatsu_tool(ctx, *, args, inputs, outputs, progress_message):
     """Runs one `tool bazel-worker` operation through the compiler toolchain.
 
     The command is `java -jar bosatsu.jar tool bazel-worker @params`. The
@@ -30,7 +30,6 @@ def run_bosatsu_tool(ctx, *, args, inputs, outputs, mnemonic, progress_message):
       args: the Args from `bosatsu_tool_args`, with the operation's arguments.
       inputs: a depset of the files the operation reads.
       outputs: the declared files the operation writes.
-      mnemonic: the action mnemonic.
       progress_message: the action progress message.
     """
     compiler = bosatsu_compiler(ctx)
@@ -49,7 +48,9 @@ def run_bosatsu_tool(ctx, *, args, inputs, outputs, mnemonic, progress_message):
         tools = compiler.tools,
         outputs = outputs,
         env = compiler.env,
-        mnemonic = mnemonic,
+        # Share both strategy selection and the JVM across compiler operations.
+        # Everything specific to a request is in the final params file.
+        mnemonic = "Bosatsu",
         progress_message = progress_message,
         execution_requirements = {
             "requires-worker-protocol": "json",

@@ -101,7 +101,7 @@ bosatsu_binary(
 bosatsu_json(
     name = "parser_json",
     main = "Parser::parse_score",
-    root = "@parser//:lib",
+    deps = ["@parser//:lib"],
 )
 
 bosatsu_packages(
@@ -116,13 +116,13 @@ bosatsu_packages(
 bosatsu_json(
     name = "mixed_json",
     main = "Demo/Json::rendered",
-    root = ":json",
+    deps = [":json"],
 )
 
 bosatsu_json(
     name = "private_library_json",
     main = "Parser::private_helper",
-    root = "@parser//:lib",
+    deps = ["@parser//:lib"],
     tags = ["manual"],
 )
 
@@ -135,5 +135,5 @@ bosatsu_packages(
 bosatsu_json(
     name = "core_json",
     main = "Demo/CoreJson::rendered",
-    root = ":core_json_src",
+    deps = [":core_json_src"],
 )

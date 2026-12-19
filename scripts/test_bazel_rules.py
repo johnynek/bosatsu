@@ -153,13 +153,20 @@ BAZEL_VERSION = (REPO / ".bazelversion").read_text().strip()
 MANIFEST = "bosatsu-toolchain.json"
 JAR = "bosatsu.jar"
 OUTPUTS = ("hello.bosatsu_package", "hello.bosatsig")
-COMPILE = "BosatsuCompile"
-INSPECT = "BosatsuInspectLibrary"
+BOSATSU = "Bosatsu"
+COMPILE = "compile-packages"
+INSPECT = "inspect-library"
 CORE = "core.bosatsu_lib"
 C_RUNTIME = "bosatsu-c-runtime.tar.gz"
 CPP_COMPILE = "CppCompile"
-EMIT = "BosatsuEmitC"
-RENDER = "BosatsuRenderJson"
+EMIT = "emit-c"
+RENDER = "render-json"
+# The compiler shares one mnemonic across all file commands. Distinguish
+# their actions by the declared outputs, including on disk-cache hits.
+BOSATSU_OUTPUT_KINDS = (
+    (".bosatsu_package", COMPILE), (".exposures.json", INSPECT),
+    (".c", EMIT), (".json", RENDER),
+)
 # The shorter of the two chains whose emission inputs are compared.
 CHAIN = 5
 
@@ -231,6 +238,20 @@ def json_objects(text: str) -> list[dict]:
             return objects
         value, index = decoder.raw_decode(text, index)
         objects.append(value)
+
+
+def bosatsu_operation(outputs: list[str]) -> str:
+    for suffix, operation in BOSATSU_OUTPUT_KINDS:
+        if any(path.endswith(suffix) for path in outputs):
+            return operation
+    raise Failure(f"unrecognized Bosatsu action outputs: {outputs}")
+
+
+def action_kind(spawn: dict) -> str:
+    mnemonic = spawn.get("mnemonic", "")
+    if mnemonic == BOSATSU:
+        return bosatsu_operation(spawn.get("listedOutputs", []))
+    return mnemonic
 
 
 class Bazel:
@@ -351,13 +372,12 @@ class Workspace:
         return matches[0]
 
     def action_key(self) -> str:
-        self.run("aquery", f'mnemonic("{COMPILE}", //app:hello)', "--output=jsonproto")
-        actions = json.loads(self.stdout).get("actions", [])
+        _, actions, _ = self.query_bosatsu_actions("//app:hello", COMPILE)
         check(len(actions) == 1, f"expected one {COMPILE} action, found {len(actions)}")
         return actions[0]["actionKey"]
 
     def compile_spawns(self, log: Path) -> list[dict]:
-        return [s for s in json_objects(log.read_text()) if s.get("mnemonic") == COMPILE]
+        return [s for s in json_objects(log.read_text()) if action_kind(s) == COMPILE]
 
     def group_outputs(self, targets: list[str]) -> dict[str, bytes]:
         """The implementation and signature bytes of each //package:name group."""
@@ -369,22 +389,10 @@ class Workspace:
                 outputs[f"{package}/{name}{suffix}"] = path.read_bytes()
         return outputs
 
-    def action_labels(self, query: str, mnemonic: str) -> list[str]:
-        """The target label of each action that the aquery expression selects."""
-        self.run("aquery", f'mnemonic("{mnemonic}", {query})', "--output=jsonproto")
+    def query_bosatsu_actions(self, query: str, operation: str) -> tuple[dict, list[dict], dict[int, str]]:
+        self.run("aquery", f'mnemonic("{BOSATSU}", {query})', "--output=jsonproto")
         data = json.loads(self.stdout)
-        labels = {target["id"]: target["label"] for target in data.get("targets", [])}
-        return sorted(labels[action["targetId"]] for action in data.get("actions", []))
-
-    def action_inputs(self, query: str, mnemonic: str) -> list[str]:
-        """The exec paths of the inputs of the one action that the aquery expression selects."""
-        self.run("aquery", f'mnemonic("{mnemonic}", {query})', "--output=jsonproto")
-        data = json.loads(self.stdout)
-        actions = data.get("actions", [])
-        check(len(actions) == 1, f"expected one {mnemonic} action for {query}, found {len(actions)}")
         fragments = {f["id"]: f for f in data.get("pathFragments", [])}
-        artifacts = {a["id"]: a["pathFragmentId"] for a in data.get("artifacts", [])}
-        depsets = {d["id"]: d for d in data.get("depSetOfFiles", [])}
 
         def path(fragment: int) -> str:
             parts = []
@@ -392,6 +400,23 @@ class Workspace:
                 parts.append(fragments[fragment]["label"])
                 fragment = fragments[fragment].get("parentId", 0)
             return "/".join(reversed(parts))
+
+        artifacts = {a["id"]: path(a["pathFragmentId"]) for a in data.get("artifacts", [])}
+        actions = [a for a in data.get("actions", [])
+                   if bosatsu_operation([artifacts[output_id] for output_id in a.get("outputIds", [])]) == operation]
+        return data, actions, artifacts
+
+    def action_labels(self, query: str, operation: str) -> list[str]:
+        """The target label of each action of the selected kind in the query."""
+        data, actions, _ = self.query_bosatsu_actions(query, operation)
+        labels = {target["id"]: target["label"] for target in data.get("targets", [])}
+        return sorted(labels[action["targetId"]] for action in actions)
+
+    def action_inputs(self, query: str, operation: str) -> list[str]:
+        """The exec paths of the inputs of the one action of the selected kind."""
+        data, actions, artifacts = self.query_bosatsu_actions(query, operation)
+        check(len(actions) == 1, f"expected one {operation} action for {query}, found {len(actions)}")
+        depsets = {d["id"]: d for d in data.get("depSetOfFiles", [])}
 
         found, pending, seen = set(), list(actions[0].get("inputDepSetIds", [])), set()
         while pending:
@@ -401,7 +426,7 @@ class Workspace:
             seen.add(depset_id)
             found.update(depsets[depset_id].get("directArtifactIds", []))
             pending.extend(depsets[depset_id].get("transitiveDepSetIds", []))
-        return sorted(path(artifacts[artifact]) for artifact in found)
+        return sorted(artifacts[artifact] for artifact in found)
 
     def rules_bosatsu_repositories(self) -> list[str]:
         """The repositories the bosatsu extension created in this output base."""
@@ -493,9 +518,9 @@ def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
     for strategy in ("worker", "sandboxed"):
         ws = bazel.workspace(f"json-{strategy}", tags, layout=JSON_LAYOUT)
         log = ws.root.parent / "execution.json"
-        flags = [f"--strategy={RENDER}={strategy}"]
+        flags = [f"--strategy={BOSATSU}={strategy}"]
         if strategy == "worker":
-            flags += [f"--worker_max_instances={RENDER}=1", "--worker_sandboxing"]
+            flags += [f"--worker_max_instances={BOSATSU}=1", "--worker_sandboxing"]
         else:
             flags.append(f"--disk_cache={disk_cache}")
         ws.build(*targets, *flags, f"--execution_log_json_file={log}")
@@ -503,14 +528,19 @@ def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
         results[strategy] = {name: (output_dir / f"{name}.json").read_bytes() for name in expected}
         check({name: json.loads(result) for name, result in results[strategy].items()} == expected,
               f"{strategy} JSON rendering yielded {results[strategy]}")
-        spawns = [s for s in json_objects(log.read_text()) if s.get("mnemonic") == RENDER]
+        spawns = [s for s in json_objects(log.read_text()) if action_kind(s) == RENDER]
         check(len(spawns) == len(targets), f"expected {len(targets)} JSON actions, got {len(spawns)}")
         check(all(("worker" in s.get("runner", "")) == (strategy == "worker") for s in spawns),
               f"wrong runners for {strategy}: {[s.get('runner') for s in spawns]}")
         check(ws.rules_bosatsu_repositories() == ["bosatsu_compiler", "bosatsu_toolchains"],
               "JSON rendering fetched a component besides the compiler")
         if strategy == "worker":
+            compiles = ws.compile_spawns(log)
+            check(len(compiles) == 2 and all("worker" in spawn.get("runner", "") for spawn in compiles),
+                  "initial JSON build did not compile both groups in worker mode")
             failures = {
+                "too_many_deps": ("deps must contain exactly one",),
+                "no_deps": ("deps must contain exactly one",),
                 "not_in_root": ("Fixture/Json/Types", "not in the selected bundle", "//config:render"),
                 "unusable": ("no evaluator external", "Fixture/Json::host_value"),
                 "logged": ("no evaluator external", "Bosatsu/Predef::trace"),
@@ -542,19 +572,31 @@ def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
             compiles = ws.compile_spawns(log)
             check(len(compiles) == 1 and compiles[0].get("targetLabel") == "//config:types",
                   f"an implementation-only edit reran the dependent compile: {compiles}")
-            workers = sorted(ws.output_base.glob(f"bazel-workers/worker-*-{RENDER}.log"))
-            check(len(workers) == 1, f"expected one JSON worker across successes and failures, found {workers}")
+            workers = sorted(ws.output_base.glob(f"bazel-workers/worker-*-{BOSATSU}.log"))
+            check(len(workers) == 1, f"expected one JVM across compilation, rendering and failures, found {workers}")
+            (ws.root / "BUILD.bazel").touch()
+            (ws.root / "deps_probe.bzl").write_text(
+                'load("@rules_bosatsu//:defs.bzl", "BosatsuPackagesInfo")\n'
+                'def _probe(target, ctx):\n'
+                '    if BosatsuPackagesInfo in target:\n'
+                '        print("Bosatsu deps aspect reached " + target.label.name)\n'
+                '    return []\n'
+                'probe = aspect(implementation = _probe, attr_aspects = ["deps"])\n'
+            )
+            ws.build("//config:defaults", "--nobuild", "--aspects=//:deps_probe.bzl%probe",
+                     expect=("Bosatsu deps aspect reached render",))
+
     check(results["worker"] == results["sandboxed"], "worker and sandboxed JSON bytes differ")
     relocated = bazel.workspace("json-relocated", tags, layout=JSON_LAYOUT)
     log = relocated.root.parent / "execution.json"
     relocated.build(*targets, f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
-    spawns = [s for s in json_objects(log.read_text()) if s.get("mnemonic") == RENDER]
+    spawns = [s for s in json_objects(log.read_text()) if action_kind(s) == RENDER]
     check(len(spawns) == len(targets) and all(s.get("cacheHit") for s in spawns),
           "relocated JSON build missed the disk cache")
     output_dir = relocated.root / "bazel-bin" / "config"
     check({name: (output_dir / f"{name}.json").read_bytes() for name in expected} == results["sandboxed"],
           "relocated JSON outputs differ from the first build")
-    print("ok: JSON write, apply and traverse share one warm JVM, match sandboxed bytes and reuse the disk cache")
+    print("ok: compilation and JSON write, apply and traverse share one warm JVM, match sandboxed bytes and reuse the disk cache")
 
 
 def local_jar_cases(bazel: Bazel, candidate: Path, candidate_sha256: str, catalog_jar_sha256: str) -> None:
@@ -571,7 +613,7 @@ def local_jar_cases(bazel: Bazel, candidate: Path, candidate_sha256: str, catalo
         log = ws.root.parent / "execution.json"
         # Changing worker flags between builds starts a new worker, so every
         # worker build below uses exactly these.
-        flags = [f"--strategy={COMPILE}={strategy}"]
+        flags = [f"--strategy={BOSATSU}={strategy}"]
         if strategy == "worker":
             flags.append("--worker_sandboxing")
         ws.build("//app:hello", f"--execution_log_json_file={log}", *flags)
@@ -588,7 +630,7 @@ def local_jar_cases(bazel: Bazel, candidate: Path, candidate_sha256: str, catalo
             )
             ws.build("//app:hello", *flags)
             check(ws.outputs() != results["worker"], "an edited source produced unchanged outputs")
-            workers = sorted(path.name for path in ws.output_base.glob(f"bazel-workers/worker-*-{COMPILE}.log"))
+            workers = sorted(path.name for path in ws.output_base.glob(f"bazel-workers/worker-*-{BOSATSU}.log"))
             check(len(workers) == 1, f"expected one {COMPILE} worker across the three builds, found {workers}")
     check(results["worker"] == results["sandboxed"], "worker and sandboxed compiles produced different bytes")
     print("ok: a local jar by path resolves offline; worker and sandboxed compiles agree")
@@ -740,7 +782,7 @@ def packages_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: s
     for strategy in ("worker", "sandboxed"):
         ws = bazel.workspace(f"packages-{strategy}", jar_only, layout=PACKAGES_LAYOUT)
         log = ws.root.parent / "execution.json"
-        ws.build("//app:all", "//strict:all", f"--strategy={COMPILE}={strategy}", f"--execution_log_json_file={log}")
+        ws.build("//app:all", "//strict:all", f"--strategy={BOSATSU}={strategy}", f"--execution_log_json_file={log}")
         runners = [spawn.get("runner", "") for spawn in ws.compile_spawns(log)]
         check(len(runners) == len(GOOD_GROUPS), f"expected {len(GOOD_GROUPS)} compiles, found {runners}")
         check(all(("worker" in runner) == (strategy == "worker") for runner in runners),
@@ -794,7 +836,7 @@ def packages_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: s
     # runs them sandboxed, so the comparison also covers both strategies.
     for name, tags, flags in [
         ("core-path", tag(version=version, core_library_path=str(staged_core)),
-         [f"--strategy={COMPILE}=sandboxed", f"--strategy={INSPECT}=sandboxed"]),
+         [f"--strategy={BOSATSU}=sandboxed"]),
         ("core-local-manifest", tag(core_library_path=str(staged_core), **staged), []),
     ]:
         ws = bazel.workspace(name, tags, layout=PACKAGES_LAYOUT)
@@ -847,7 +889,7 @@ def cache_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
         log = ws.root.parent / "execution.json"
         ws.build("//cache:all", f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
         spawns = json_objects(log.read_text())
-        mnemonics = {spawn.get("mnemonic") for spawn in spawns}
+        mnemonics = {action_kind(spawn) for spawn in spawns}
         check(mnemonics <= {COMPILE}, f"a group build ran {sorted(mnemonics - {COMPILE})} actions")
         return ({s["targetLabel"] for s in spawns if not s.get("cacheHit")},
                 {s["targetLabel"] for s in spawns if s.get("cacheHit")})
@@ -983,7 +1025,7 @@ def native_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: str
     log = ws.root.parent / "execution-define.json"
     ws.build("//native:smoke", "//app:hello", "--copt=-DRULES_BOSATSU_HARNESS=1",
              f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
-    ran = {spawn.get("mnemonic") for spawn in json_objects(log.read_text()) if spawn.get("cacheHit") is not True}
+    ran = {action_kind(spawn) for spawn in json_objects(log.read_text()) if spawn.get("cacheHit") is not True}
     check(CPP_COMPILE in ran and COMPILE not in ran,
           f"changing a C define ran {sorted(m for m in ran if m)}; expected C compiles and no {COMPILE}")
     target, machine = cross_target()
@@ -1005,7 +1047,7 @@ def native_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: str
         ws = bazel.workspace(name, tags, staged=staged_files, layout=NATIVE_LAYOUT, c_toolchain=True)
         log = ws.root.parent / "execution.json"
         ws.test("//native:smoke", f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
-        compiles = [spawn for spawn in json_objects(log.read_text()) if spawn.get("mnemonic") == CPP_COMPILE]
+        compiles = [spawn for spawn in json_objects(log.read_text()) if action_kind(spawn) == CPP_COMPILE]
         missed = sorted({spawn.get("targetLabel", "") for spawn in compiles if spawn.get("cacheHit") is not True})
         check(compiles and not missed, f"{name} recompiled C the catalog build had cached: {missed}")
     print("ok: staged runtime archives, with the catalog or a local manifest, reuse the catalog build's C objects")
@@ -1136,8 +1178,8 @@ def relocation_cases(bazel: Bazel, tags: str) -> None:
     # The second workspace has another execution root, output base and
     # sandbox, so any absolute path in a command line, environment or
     # generated input file would miss the cache.
-    mnemonics = {s.get("mnemonic") for s in spawns}
-    missed = sorted({(s.get("mnemonic", ""), s.get("targetLabel", "")) for s in spawns if not s.get("cacheHit")})
+    mnemonics = {action_kind(s) for s in spawns}
+    missed = sorted({(action_kind(s), s.get("targetLabel", "")) for s in spawns if not s.get("cacheHit")})
     check({COMPILE, INSPECT, EMIT, CPP_COMPILE, "CppLink"} <= mnemonics,
           f"the relocated build ran only {sorted(m for m in mnemonics if m)}")
     check(not missed, f"a workspace at another path missed the disk cache for {missed}")
@@ -1148,7 +1190,7 @@ def relocation_cases(bazel: Bazel, tags: str) -> None:
     log = ws.root.parent / "execution-suffix.json"
     ws.build(*targets, "--output_groups=bosatsu_c", "--platform_suffix=relocated",
              f"--execution_log_json_file={log}")
-    ran = {s.get("mnemonic") for s in json_objects(log.read_text()) if not s.get("cacheHit")}
+    ran = {action_kind(s) for s in json_objects(log.read_text()) if not s.get("cacheHit")}
     check({COMPILE, INSPECT, EMIT} <= ran, f"the relocated configuration ran only {sorted(m for m in ran if m)}")
     moved = list((ws.root / "bazel-out").glob("*-relocated/bin"))
     check(len(moved) == 1, f"expected one *-relocated output directory, found {moved}")
@@ -1255,7 +1297,7 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
     ws = native_tests_workspace(bazel, "tests", tags)
 
     passing = ("//suites:math_test", "//suites:prog_test", "//suites:files_test", "//suites:parallel_test")
-    output = ws.test(f"--strategy={EMIT}=worker", "//suites:math_test")
+    output = ws.test(f"--strategy={BOSATSU}=worker", "//suites:math_test")
     check("//suites:math_test" in output and "PASSED" in output, f"//suites:math_test did not pass:\n{output}")
     output = ws.test("//suites/...")
     for target in passing:
@@ -1311,11 +1353,21 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
     for strategy in ("worker", "sandboxed"):
         other = native_tests_workspace(bazel, f"tests-emit-{strategy}", tags)
         log = other.root.parent / "execution.json"
-        other.build("--output_groups=bosatsu_c", f"--strategy={EMIT}={strategy}", *passing,
-                    f"--execution_log_json_file={log}")
-        runners = [s.get("runner", "") for s in json_objects(log.read_text()) if s.get("mnemonic") == EMIT]
+        flags = [f"--strategy={BOSATSU}={strategy}"]
+        if strategy == "worker":
+            flags.append(f"--worker_max_instances={BOSATSU}=1")
+        other.build("--output_groups=bosatsu_c", *flags, *passing, f"--execution_log_json_file={log}")
+        spawns = [spawn for spawn in json_objects(log.read_text()) if spawn.get("mnemonic") == BOSATSU]
+        runners = [spawn.get("runner", "") for spawn in spawns if action_kind(spawn) == EMIT]
         check(len(runners) == len(passing) and all(("worker" in r) == (strategy == "worker") for r in runners),
               f"{strategy} emission ran with runners {runners}")
+        if strategy == "worker":
+            check({action_kind(spawn) for spawn in spawns} == {COMPILE, INSPECT, EMIT},
+                  "expected compilation and library inspection in the C emission fixture")
+            check(all("worker" in spawn.get("runner", "") for spawn in spawns),
+                  "a compiler action ran outside the worker")
+            workers = list(other.output_base.glob(f"bazel-workers/worker-*-{BOSATSU}.log"))
+            check(len(workers) == 1, f"expected one JVM across compilation, inspection and C emission, found {workers}")
         emitted[strategy] = {t: (other.root / "bazel-bin" / "suites" / (t.split(":")[1] + ".c")).read_bytes()
                              for t in passing}
     check(emitted["worker"] == emitted["sandboxed"], "worker and sandboxed emission produced different C")
@@ -1330,8 +1382,8 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
     log = ws.root.parent / "execution-assertion.json"
     ws.test("//suites:math_test", "//suites:use", f"--execution_log_json_file={log}")
     spawns = json_objects(log.read_text())
-    compiled = sorted(s["targetLabel"] for s in spawns if s.get("mnemonic") == COMPILE)
-    emitted_for = sorted(s["targetLabel"] for s in spawns if s.get("mnemonic") == EMIT)
+    compiled = sorted(s["targetLabel"] for s in spawns if action_kind(s) == COMPILE)
+    emitted_for = sorted(s["targetLabel"] for s in spawns if action_kind(s) == EMIT)
     check(compiled == ["//suites:math"] and emitted_for == ["//suites:math_test"],
           f"a private assertion edit compiled {compiled} and emitted C for {emitted_for}")
     check((ws.root / "bazel-bin" / "suites" / "math.bosatsig").read_bytes() == signature,
@@ -1346,7 +1398,7 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
     # Bazel writes test.xml with a second TestRunner spawn when the test
     # itself does not.
     spawns = json_objects(log.read_text())
-    ran = sorted({(s.get("mnemonic", ""), s.get("targetLabel", "")) for s in spawns})
+    ran = sorted({(action_kind(s), s.get("targetLabel", "")) for s in spawns})
     runs = [s for s in spawns if "suites/files_test" in s.get("commandArgs", [])]
     check(ran == [("TestRunner", "//suites:files_test")] and len(runs) == 1,
           f"a data-only edit ran {ran}, running the test {len(runs)} times")
@@ -1364,7 +1416,7 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
         counts[length] = len(inputs)
         log = ws.root.parent / f"execution-chain-{length}.json"
         ws.build(f"//chain:c{length - 1}", f"--execution_log_json_file={log}")
-        mnemonics = {s.get("mnemonic") for s in json_objects(log.read_text())}
+        mnemonics = {action_kind(s) for s in json_objects(log.read_text())}
         check(mnemonics == {COMPILE}, f"building the {length}-group chain ran {sorted(mnemonics)}")
         ws.test("//chain:chain_test")
     check(counts[2 * CHAIN] - counts[CHAIN] == CHAIN,
@@ -1376,7 +1428,9 @@ def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) 
 
     # bosatsu_test links with the runtime, which a jar-only toolchain lacks.
     ws.set_tags(tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256))
-    for target in ("//suites:math_test", "//programs:demo"):
+    # These two targets reach the runtime without also reaching core. Bazel
+    # may surface either missing component first when both are dependencies.
+    for target in ("//suites:math_test", "//programs:source_demo"):
         ws.build(target, ok=False, expect=("@bosatsu_toolchains//:runtime needs a release manifest",))
     ws.build("//suites:math")
     print("ok: a jar-only toolchain compiles groups but cannot build a bosatsu_test or bosatsu_binary")
@@ -1401,7 +1455,7 @@ def binary_cases(bazel: Bazel, tags: str) -> None:
     log = ws.root.parent / "execution.json"
     output = ws.test("//programs/...", f"--execution_log_json_file={log}")
     check(re.search(r"^//programs:main_test\s.*PASSED", output, re.M), f"//programs:main_test did not pass:\n{output}")
-    compiled = [s["targetLabel"] for s in json_objects(log.read_text()) if s.get("mnemonic") == COMPILE]
+    compiled = [s["targetLabel"] for s in json_objects(log.read_text()) if action_kind(s) == COMPILE]
     check(compiled.count("//programs:main") == 1, f"building //programs/... compiled //programs:main "
           f"{compiled.count('//programs:main')} times")
     shared = ws.action_labels("deps(//programs:demo) + deps(//programs:main_test)", COMPILE)
@@ -1531,7 +1585,15 @@ def replaced(libraries: list[dict], name: str, **changes: object) -> list[dict]:
 def json_import_cases(bazel: Bazel, tags: str, *, with_core: bool = False) -> None:
     """Builds mixed and direct imported JSON targets without a native toolchain."""
     ws = bazel.workspace("json-imports", tags, layout=IMPORTS_LAYOUT)
-    ws.build("//imports:parser_json", "//imports:mixed_json")
+    log = ws.root.parent / "execution.json"
+    ws.build("//imports:parser_json", "//imports:mixed_json", f"--strategy={BOSATSU}=worker",
+             f"--worker_max_instances={BOSATSU}=1", f"--execution_log_json_file={log}")
+    spawns = [spawn for spawn in json_objects(log.read_text()) if spawn.get("mnemonic") == BOSATSU]
+    check({action_kind(spawn) for spawn in spawns} == {COMPILE, INSPECT, RENDER},
+          "expected the import build to compile, inspect libraries and render JSON")
+    check(all("worker" in spawn.get("runner", "") for spawn in spawns), "a compiler action ran outside the worker")
+    workers = list(ws.output_base.glob(f"bazel-workers/worker-*-{BOSATSU}.log"))
+    check(len(workers) == 1, f"expected one JVM across compilation, inspection and rendering, found {workers}")
     out = ws.root / "bazel-bin" / "imports"
     check(json.loads((out / "parser_json.json").read_bytes()) == [40, 40, 1, 2],
           "direct library JSON failed to evaluate Parser's private-version diamond")
@@ -1627,7 +1689,7 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
           f"@shared_v2's BUILD.bazel is\n{shared}")
     print("ok: each tag writes one bosatsu_import, and MODULE.bazel.lock records no bosatsu_imports entry")
 
-    # Each rejection names the import and fails its BosatsuInspectLibrary
+    # Each rejection names the import and fails its library inspection
     # action, in a worker and sandboxed, except the pin, which the download
     # checks.
     parser_label = f"@@{IMPORT_REPO}parser//:lib"
@@ -1650,7 +1712,7 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     ]:
         ws.set_tags(toolchain_tags + import_tags(tags))
         for strategy in strategies:
-            flags = [f"--strategy={INSPECT}={strategy}"] if strategy else []
+            flags = [f"--strategy={BOSATSU}={strategy}"] if strategy else []
             ws.build(target, *flags, ok=False, expect=expect)
     ws.set_tags(toolchain_tags + import_tags(libraries))
     ws.build("//imports:fork_demo", ok=False, expect=(

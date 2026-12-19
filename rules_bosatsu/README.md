@@ -103,13 +103,13 @@ load("@rules_bosatsu//:defs.bzl", "bosatsu_json")
 
 bosatsu_json(
     name = "settings",
-    root = ":config",
+    deps = [":config"],
     main = "Demo/Config::settings",
 )
 
 bosatsu_json(
     name = "merged",
-    root = ":config",
+    deps = [":config"],
     main = "Demo/Config::merge",
     json_args = [":settings", "overrides.json"],
 )
@@ -117,8 +117,10 @@ bosatsu_json(
 
 `json_args` supplies one file per argument, in order. For a batch, use
 `traverse_input` with an array or object of argument arrays. Select
-`--strategy=BosatsuRenderJson=worker` to reuse a warm compiler JVM across JSON
-targets.
+`--strategy=Bosatsu=worker,sandboxed` to reuse the compiler JVM across package
+compilation, library inspection, JSON rendering, and C emission with
+compatible launch configurations. Use `--worker_max_instances=Bosatsu=1`
+to cap each compatible worker pool at one JVM.
 
 ## The C runtime
 

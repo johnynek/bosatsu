@@ -23,8 +23,10 @@ import dev.bosatsu.{
   Value,
   ValueToJson
 }
-import dev.bosatsu.rankn.{Type, TypeEnv}
+import dev.bosatsu.rankn.{DefinedType, Type, TypeEnv}
+import scala.annotation.tailrec
 import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.mutable.TreeMap
 
 /** Runtime lowering scopes. Loose packages keep their ordinary generated
   * names, while library implementations retain their exact release identity.
@@ -162,11 +164,11 @@ private[bosatsu] object MixedCompilationSource {
   ): SortedMap[PackageName, ScopeKey] = {
     val bindings = mixed.memberContexts.getOrElse(member,
       throw CliException.Basic(show"missing checked context for loose member $member"))
-    val owners = scala.collection.mutable.TreeMap.empty[
+    val owners = TreeMap.empty[
       PackageName,
       PackageBindings.PackageOwner
     ](using summon[Ordering[PackageName]])
-    val resolution = scala.collection.mutable.TreeMap.empty[PackageName, ScopeKey](
+    val resolution = TreeMap.empty[PackageName, ScopeKey](
       using summon[Ordering[PackageName]]
     )
 
@@ -280,7 +282,7 @@ private[bosatsu] object MixedCompilationSource {
       mixed: LocalRuntime.CheckedMixed[P],
       packages: Packages
   ): Resolution = {
-    val entries = scala.collection.mutable.TreeMap.empty[PackageRef, ScopeKey]
+    val entries = TreeMap.empty[PackageRef, ScopeKey]
     val memberResolutions = SortedMap.from(
       mixed.memberContexts.keysIterator.map(member =>
         member -> checkedMemberResolution(mixed, member)
@@ -355,7 +357,9 @@ private[bosatsu] object MixedCompilationSource {
     val packages = packageScopes(mixed)
     val resolution = checkedResolution(mixed, packages)
     val scopes = packages.transform { (source, contents) =>
-      LibraryEvaluation.ScopeData(contents, name => resolution.get((source, name)))
+      LibraryEvaluation.ScopeData(contents, name =>
+        if (name.isPredef) Some(PredefKey) else resolution.get((source, name))
+      )
     }
     val evaluator = LibraryEvaluation.fromScopes(
       scope,
@@ -363,7 +367,7 @@ private[bosatsu] object MixedCompilationSource {
       renderScope,
       (owner, pn, name) => {
         val trusted = owner == PredefKey ||
-          mixed.core.exists(core => owner == LibraryKey(core.identity))
+          mixed.core.exists(core => MixedScopeKey.ordering.equiv(owner, LibraryKey(core.identity)))
         if (trusted) Predef.pureExternals.toMap.get((pn, name))
         else None
       }
@@ -386,10 +390,15 @@ private[bosatsu] object MixedCompilationSource {
   ) {
     private val repeatedPackages = packages.valuesIterator
       .flatMap(_.toMap.keysIterator).toList.groupMapReduce(identity)(_ => 1)(_ + _)
-    private val references = scala.collection.mutable.Map.empty[PackageName, PackageRef]
-    private val scopeDependencies = resolution.iterator
-      .collect { case ((source, _), target) if source != target => (source, target) }
-      .toList.groupMap(_._1)(_._2).view.mapValues(_.distinct).toMap
+    private val references = TreeMap.empty[PackageName, PackageRef]
+    private val qualifiedNames = TreeMap.empty[PackageRef, PackageName]
+    private lazy val scopeIds = SortedMap.from(packages.keysIterator.zipWithIndex)
+    private lazy val scopeDependencies = resolution.iterator
+      .foldLeft(SortedMap.empty[ScopeKey, SortedSet[ScopeKey]]) {
+        case (edges, ((source, _), target)) if !MixedScopeKey.ordering.equiv(source, target) =>
+          edges.updated(source, edges.getOrElse(source, SortedSet.empty[ScopeKey]) + target)
+        case (edges, _) => edges
+      }
 
     // A binding may infer a type exposed through another package's API.
     // Prefer its checked binding, then look through its import contexts.
@@ -403,22 +412,28 @@ private[bosatsu] object MixedCompilationSource {
           }
         }
 
-      @scala.annotation.tailrec
-      def search(frontier: List[ScopeKey], seen: Set[ScopeKey]): Option[ScopeKey] =
-        frontier.flatMap(direct).distinct match {
-          case only :: Nil => Some(only)
-          case Nil if frontier.nonEmpty =>
-            val visited = seen ++ frontier
-            val next = frontier.flatMap(scopeDependencies.getOrElse(_, Nil)).distinct.filterNot(visited)
-            search(next, visited)
-          case Nil => None
-          case many =>
-            throw CliException.Basic(
-              show"ambiguous JSON type from $pack: ${many.map(MixedScopeKey.show.show).mkString(", ")}"
-            )
+      // Direct bindings are authoritative. An inferred type can also come
+      // through a referenced package's API. A nominal constant carries no
+      // path, so the fallback must agree across all reachable bindings.
+      @tailrec
+      def search(
+          frontier: List[ScopeKey],
+          seen: SortedSet[ScopeKey],
+          found: SortedSet[ScopeKey]
+      ): Option[ScopeKey] =
+        frontier match {
+          case source :: rest if seen(source) => search(rest, seen, found)
+          case source :: rest =>
+            val next = scopeDependencies.getOrElse(source, SortedSet.empty[ScopeKey]).toList
+            search(next ::: rest, seen + source, found ++ resolution.get((source, pack)))
+          case Nil if found.size <= 1 => found.headOption
+          case Nil =>
+            val owners = found.iterator.map(MixedScopeKey.show.show).mkString(", ")
+            throw CliException.Basic(show"ambiguous JSON type from $pack: $owners")
         }
 
-      if (pack.isPredef) Some(PredefKey) else search(from :: Nil, Set.empty)
+      if (pack.isPredef) Some(PredefKey)
+      else direct(from).orElse(search(List(from), SortedSet.empty, SortedSet.empty))
     }
 
     def qualify(from: ScopeKey, tpe: Type): Type = {
@@ -426,16 +441,20 @@ private[bosatsu] object MixedCompilationSource {
         case Type.TyConst(const) =>
           val defined = const.toDefined
           val original = defined.packageName
-          owner(from, original) match {
-            case Some(provider) =>
-              val qualified =
-                if (repeatedPackages.getOrElse(original, 0) > 1)
-                  PackageName.parts(s"${original.asString}[${MixedScopeKey.show.show(provider)}]")
-                else original
-              references.update(qualified, (provider, original))
-              Eval.now(Type.TyConst(defined.copy(packageName = qualified)))
-            case None => throw CliException.Basic(show"no implementation owner for JSON type $original")
-          }
+          val qualified = qualifiedNames.getOrElseUpdate((from, original), {
+            val provider = owner(from, original).getOrElse(
+              throw CliException.Basic(show"no implementation owner for JSON type $original")
+            )
+            // Brackets are outside the source package grammar. The ordinal
+            // comes from the sorted scope index, independent of diagnostics.
+            val qualified =
+              if (repeatedPackages.getOrElse(original, 0) > 1)
+                PackageName.parts(s"${original.asString}[${scopeIds(provider)}]")
+              else original
+            references.update(qualified, (provider, original))
+            qualified
+          })
+          Eval.now(Type.TyConst(defined.copy(packageName = qualified)))
         case Type.TyApply(on, arg) =>
           Eval.defer(loop(on)).flatMap(fn => Eval.defer(loop(arg)).map(Type.apply1(fn, _)))
         case Type.ForAll(vars, in) =>
@@ -447,7 +466,7 @@ private[bosatsu] object MixedCompilationSource {
       loop(tpe).value
     }
 
-    def definedType(const: Type.Const): Option[dev.bosatsu.rankn.DefinedType[Any]] = {
+    def definedType(const: Type.Const): Option[DefinedType[Any]] = {
       val defined = const.toDefined
       val qualified = defined.packageName
       for {

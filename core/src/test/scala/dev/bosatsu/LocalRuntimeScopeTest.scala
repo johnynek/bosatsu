@@ -282,7 +282,10 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val manifest = checked(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
       nativeProvider("native/run_main.c", implementationHash, "native.h", Some("native_run_main"), "run_main")
     ))))
-    val mixed = manifest.mixed.get
+    val mixed = manifest match {
+      case mixed: LocalRuntimeManifest.Mixed[Path] => mixed
+      case _ => fail("expected a mixed manifest")
+    }
     assertEquals(manifest.packages.toList, List(file("gen/main.bosatsu_package"), file("gen/prog.bosatsu_package")))
     assertEquals(mixed.scopeMaps(file("gen/main.bosatsu_package")).scopeMap, file("gen/member.scope-map.json"))
     assertEquals(mixed.scopeMaps(file("gen/main.bosatsu_package")).directInterfaces, List(file("gen/api.bosatsig")))
@@ -313,7 +316,10 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val parsed = checked(readManifest(mixedGraph(mainScopeMaps, Nil, Vector(
       nativeProvider("native/provider.c", hash.hex, "native.h", None, "run_main")
     ))))
-    val providers = parsed.mixed.get.nativeProviders
+    val providers = parsed match {
+      case mixed: LocalRuntimeManifest.Mixed[Path] => mixed.nativeProviders
+      case _ => fail("expected a mixed manifest")
+    }
     val input = "native/provider.c" -> MemoryMain.FileContent.Bytes(bytes)
     val verified = LocalRuntime.verifyNativeProviders(platform, providers)
       .runA(state("{}", List(input)))

@@ -29,5 +29,5 @@ bosatsu_binary(
 bosatsu_json(
     name = "config",
     main = "Gz/Kept::config",
-    root = ":kept",
+    deps = [":kept"],
 )

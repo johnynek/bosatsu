@@ -73,27 +73,39 @@ private[bosatsu] object LocalRuntime {
       scopedRequirements: Option[List[PackageSignatures.MemberRequirements]]
   )
 
+  final case class LoadedMixed[P](
+      packages: PackageMap.Compiled,
+      members: SortedMap[P, NonEmptyList[PackageName]],
+      checked: CheckedMixed[P]
+  )
+
   /** Renders a declared bundle with its build label, when one was supplied. */
-  def labeledShow[P](base: Show[P], labels: Map[P, String]): Show[P] =
+  def labeledShow[P](base: Show[P], labels: SortedMap[P, String]): Show[P] =
     if (labels.isEmpty) base
     else Show.show(path => labels.get(path).fold(base.show(path))(label => s"${base.show(path)} ($label)"))
 
   def load[F[_], P](
       platform: PlatformIO[F, P],
+      manifest: LocalRuntimeManifest[P]
+  ): F[LocalRuntime[P]] =
+    load(platform, manifest, SortedMap.empty[P, String](using platform.pathOrdering))
+
+  def load[F[_], P](
+      platform: PlatformIO[F, P],
       manifest: LocalRuntimeManifest[P],
-      labels: Map[P, String] = Map.empty[P, String]
+      labels: SortedMap[P, String]
   ): F[LocalRuntime[P]] = {
     import platform.moduleIOMonad
     given Show[P] = labeledShow(platform.showPath, labels)
     given Order[P] = Order.fromOrdering(using platform.pathOrdering)
-    manifest.mixed match {
-      case Some(mixed) => loadMixed(platform, manifest, mixed)
-      case None =>
+    manifest match {
+      case mixed: LocalRuntimeManifest.Mixed[P] =>
+        loadMixed(platform, mixed, labels).map { loaded =>
+          new LocalRuntime(loaded.packages, loaded.members,
+            SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]], Some(loaded.checked))
+        }
+      case LocalRuntimeManifest.Local(paths, externals) =>
         for {
-          paths <- moduleIOMonad.fromOption(
-            NonEmptyList.fromList(manifest.packages),
-            CliException.Basic("expected at least one implementation bundle")
-          )
           bundles <- paths.traverse { path =>
             platform.readPackageBundle(path)
               .map(path -> _)
@@ -101,20 +113,22 @@ private[bosatsu] object LocalRuntime {
                 CliException.Basic(show"cannot read implementation bundle $path: ${err.getMessage}")
               }
           }
-          scope <- platform.canPromiseF.compute(decode(bundles, manifest.externals)).flatMap(moduleIOMonad.fromTry)
+          scope <- platform.canPromiseF.compute(decode(bundles, externals)).flatMap(moduleIOMonad.fromTry)
         } yield scope
     }
   }
 
-  private def loadMixed[F[_], P: Order: Show](
+  def loadMixed[F[_], P](
       platform: PlatformIO[F, P],
-      manifest: LocalRuntimeManifest[P],
-      mixed: LocalRuntimeManifest.Mixed[P]
-  ): F[LocalRuntime[P]] = {
+      mixed: LocalRuntimeManifest.Mixed[P],
+      labels: SortedMap[P, String]
+  ): F[LoadedMixed[P]] = {
+    given Order[P] = Order.fromOrdering(using platform.pathOrdering)
+    given Show[P] = labeledShow(platform.showPath, labels)
     import platform.{moduleIOMonad, pathOrdering}
     import platform.canPromiseF
     for {
-      bundles <- manifest.packages.traverse { path =>
+      bundles <- mixed.packages.traverse { path =>
         platform.readPackageBundle(path)
           .map(path -> _)
           .adaptError { case err =>
@@ -370,7 +384,7 @@ private[bosatsu] object LocalRuntime {
       declaredLibraryPaths: List[P],
       otherDeclaredInputs: List[P],
       pathText: P => String
-  ): Try[LocalRuntime[P]] = Try {
+  ): Try[LoadedMixed[P]] = Try {
     given Ordering[P] = Order[P].toOrdering
     given Ordering[LibraryIdentity] = libraryIdentityOrdering
 
@@ -663,12 +677,7 @@ private[bosatsu] object LocalRuntime {
       unscopedLibraries,
       runtimeSha256
     )
-    new LocalRuntime(
-      allPackages,
-      members,
-      SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]],
-      Some(checkedMixed)
-    )
+    LoadedMixed(allPackages, members, checkedMixed)
   }
 
   private def wireImportNames(wire: proto.Package, member: PackageName): List[PackageName] =

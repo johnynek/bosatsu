@@ -12,15 +12,17 @@ def _single_file(ctx, target):
     return files[0]
 
 def _bosatsu_json_impl(ctx):
-    root = ctx.attr.root
+    if len(ctx.attr.deps) != 1:
+        fail("{}: deps must contain exactly one bosatsu_packages or bosatsu_import target".format(ctx.label))
+    dep = ctx.attr.deps[0]
     args = bosatsu_tool_args(ctx, "render-json")
-    if BosatsuPackagesInfo in root:
-        info = root[BosatsuPackagesInfo]
+    if BosatsuPackagesInfo in dep:
+        info = dep[BosatsuPackagesInfo]
         implementations = info.transitive_implementations
         roots = info.transitive_library_roots
         args.add("--root-bundle", info.implementation)
     else:
-        info = root[BosatsuLibraryInfo]
+        info = dep[BosatsuLibraryInfo]
         implementations = depset()
         roots = depset([] if info.toolchain_core else [library_identity(info.name, info.version)])
         args.add("--root-library", "{}@{}".format(info.name, info.version))
@@ -35,7 +37,7 @@ def _bosatsu_json_impl(ctx):
     )
     args.add("--manifest", graph.manifest)
     args.add("--implementation-labels", graph.labels)
-    args.add("--root-label", display_label(root.label))
+    args.add("--root-label", display_label(dep.label))
     args.add("--main", ctx.attr.main)
     json_inputs = [_single_file(ctx, target) for target in ctx.attr.json_args]
     batch = ctx.file.traverse_input
@@ -54,7 +56,6 @@ def _bosatsu_json_impl(ctx):
         args = args,
         inputs = depset(json_inputs, transitive = [graph.inputs]),
         outputs = [out],
-        mnemonic = "BosatsuRenderJson",
         progress_message = "Rendering JSON for %{label}",
     )
     return [DefaultInfo(files = depset([out]))]
@@ -69,12 +70,12 @@ bosatsu_json = rule(
         ),
         "main": attr.string(
             mandatory = True,
-            doc = "Package::binding to evaluate from the selected root.",
+            doc = "Package::binding to evaluate from the declared dependency.",
         ),
-        "root": attr.label(
+        "deps": attr.label_list(
             mandatory = True,
             providers = [[BosatsuPackagesInfo], [BosatsuLibraryInfo]],
-            doc = "Compiled group containing the binding or verified Bosatsu library exporting it.",
+            doc = "Exactly one compiled group containing the binding or verified Bosatsu library exporting it.",
         ),
         "traverse_input": attr.label(
             allow_single_file = True,
