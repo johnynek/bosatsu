@@ -552,7 +552,9 @@ object TypedExprRecursionCheck {
           fnname :: typedArgs.iterator.flatMap(_.iterator.map(_._1)).toList
         // A fact is about a position, and is given to the name there. A
         // name written twice is the last parameter with it, so it gets no
-        // fact.
+        // fact. Source conversion rejects a def or lambda that repeats a
+        // parameter name (SourceConverter.DuplicateParameters): this is
+        // for lets that reach checkLets another way.
         val repeated = rebound.diff(rebound.distinct).toSet
         val firstGroup =
           typedArgs.head.toList.map(_._1).zipWithIndex.filterNot {
@@ -579,11 +581,8 @@ object TypedExprRecursionCheck {
                 proof
                   .without(rebound)
                   .copy(innerDefs = proof.innerDefs + fnname)
-                  .withFacts(
-                    // not in a recur branch: see ParamFact
-                    if (frame.isRecur) Nil else named(false),
-                    ProvenRel.Equal
-                  )
+                  // only a flow source's frame has these: see ParamFact
+                  .withFacts(named(false), ProvenRel.Equal)
                   .withFacts(named(true), ProvenRel.Smaller)
               }
             )
@@ -710,13 +709,15 @@ object TypedExprRecursionCheck {
     // def. `strict`: it is a strict part of the target. Not `strict`: it
     // is the target or a part of it.
     //
-    // A fact that is not strict is used only in a flow source's frame
-    // (see State.inDef), where it makes the parameter a name equal to the
-    // target. There an equal name means no more than that (see
-    // Frame.withProofs): the first call of a local loop passes the
+    // A fact that is not strict is recorded only for a flow source's
+    // frame (see recordTrackedCall), where it makes the parameter a name
+    // equal to the target. There an equal name means no more than that
+    // (see Frame.withProofs): the first call of a local loop passes the
     // parameter itself, and the later ones its parts. In a recur branch a
     // match on an equal name says which constructor the target has, which
-    // a parameter that is only sometimes the target does not tell.
+    // a parameter that is only sometimes the target does not tell. So for
+    // a recur branch a call that passes the target itself records nothing,
+    // and the parameter then has no fact for that target.
     case class ParamFact(
         frame: FrameKey,
         targetIdx: Int,
@@ -3619,35 +3620,40 @@ object TypedExprRecursionCheck {
       // node in a cycle is fine if every reachable node has valid fields.
       // Cache the whole successful walk. On failure only the root is known
       // to depend on the invalid node.
-      private def isContent(root: ContentParam): Boolean =
-        contentCache.getOrElseUpdate(
-          root, {
-            @annotation.tailrec
-            def loop(
-                todo: List[ContentParam],
-                seen: Set[ContentParam]
-            ): Boolean =
-              todo match {
-                case Nil =>
-                  seen.foreach(contentCache.update(_, true))
-                  true
-                case key :: rest if seen(key) =>
-                  loop(rest, seen)
-                case key :: rest =>
-                  contentCache.get(key) match {
-                    case Some(false) => false
-                    case Some(true) => loop(rest, seen)
-                    case None =>
-                      contentRequirements(key) match {
-                        case Some(deps) =>
-                          loop(deps.iterator.toList ::: rest, seen + key)
-                        case None => false
-                      }
+      private def isContent(root: ContentParam): Boolean = {
+        @annotation.tailrec
+        def loop(
+            todo: List[ContentParam],
+            seen: Set[ContentParam]
+        ): Boolean =
+          todo match {
+            case Nil =>
+              seen.foreach(contentCache.update(_, true))
+              true
+            case key :: rest if seen(key) =>
+              loop(rest, seen)
+            case key :: rest =>
+              contentCache.get(key) match {
+                case Some(false) => false
+                case Some(true) => loop(rest, seen)
+                case None =>
+                  contentRequirements(key) match {
+                    case Some(deps) =>
+                      loop(deps.iterator.toList ::: rest, seen + key)
+                    case None => false
                   }
               }
-            loop(root :: Nil, Set.empty)
           }
-        )
+
+        contentCache.get(root) match {
+          case Some(known) => known
+          case None        =>
+            // a walk that succeeds caches every node it saw, root included
+            val res = loop(root :: Nil, Set.empty)
+            if (!res) contentCache.update(root, false)
+            res
+        }
+      }
 
       // `path` holds the content requirements accumulated on a covariant
       // path. An arrow argument, a non-thunk result, or a non-covariant type
@@ -6015,15 +6021,18 @@ object TypedExprRecursionCheck {
     // `state` is the state at the def, and `sourceArgPatterns` its
     // parameters as written, as for checkDef. `summaryInScope` is the flow
     // summary being recorded, if there is one, with what it had recorded
-    // before the def's body was checked as written: each check of the body
-    // here starts from that, so the summary ends with what the last one
-    // saw.
+    // before the def's body was checked: each check of the body here
+    // starts from that, so the summary ends with what the last one saw,
+    // and it is put back when no check here stands.
     //
     // The result is the check of the body with the facts, or None when no
-    // fact holds at every call. A check that is not valid has an error
-    // (see Checked) and stopped there, so it has not seen every call and
-    // its facts need not be a fixed point: the def is rejected either way.
-    // A check that is valid saw every call of the body.
+    // fact holds at every call: then the caller checks the body as
+    // written. A check that is not valid has an error (see Checked) and
+    // stopped there, so it has not seen every call and its facts need not
+    // be a fixed point. The def is rejected all the same: a fact only adds
+    // to what the frames around the def know, so a body that fails with
+    // more facts assumed fails with fewer, and as written. A check that is
+    // valid saw every call of the body.
     private def checkLocalDefWithParamFacts(
         currentPackage: PackageName,
         state: InDefState,

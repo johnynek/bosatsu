@@ -6978,6 +6978,58 @@ def count(t: Tree) -> Int:
 """)
   }
 
+  test("parametricity: a parameter known not to hold parts stays so inside another type") {
+    // Bad's parameter is decided first, by the call of use_bad, and is not
+    // content: its `a` is the result of a function. Wrap's parameter is
+    // decided after it and reaches it.
+    disallowedWithMessage("""#
+struct Bad[a](get: Int -> a)
+struct Wrap[a](inner: Bad[a])
+
+enum Tree:
+  Leaf
+  Node(direct: Bad[Tree], wrapped: Wrap[Tree])
+
+def use_bad[a](b: Bad[a], cb: a -> Int) -> Int:
+  Bad(get) = b
+  cb(get(0))
+
+def use_wrap[a](w: Wrap[a], cb: a -> Int) -> Int:
+  Wrap(Bad(get)) = w
+  cb(get(0))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Node(direct, wrapped):
+      first = use_bad(direct, _ -> 0)
+      first.add(use_wrap(wrapped, c -> bad(c)))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
+  test("parametricity: a function's argument is not a content position") {
+    val cont = """#
+enum Cont:
+  Stop
+  More(k: (Cont -> Int) -> Int)
+
+def run[a](k: (a -> Int) -> Int, cb: a -> Int) -> Int:
+  k(cb)
+"""
+    // k is a part of the target, but the values it hands its callback are
+    // ones it builds, not fields of it: nothing here says they are parts
+    disallowedWithMessage(cont + """
+def bad(c: Cont) -> Int:
+  recur c:
+    case Stop: 0
+    case More(k): run(k, x -> bad(x))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
   test("parametricity: a quantified function that returns the variable") {
     // pick's result is an `a` the caller supplies, and not as a part of
     // an argument
