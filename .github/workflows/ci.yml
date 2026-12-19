@@ -406,6 +406,8 @@ jobs:
   bazelRules:
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      package_cache: ${{ steps.qualify.outputs.package_cache }}
     strategy:
       matrix:
         java:
@@ -433,15 +435,20 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - name: "qualify rules_bosatsu with Bazel"
+        id: qualify
         run: |
           set -euo pipefail
           jar_path="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
-          python3 scripts/test_bazel_rules.py --jar "$jar_path" --bazel "$RUNNER_TEMP/bazelisk"
+          python3 scripts/test_bazel_rules.py --jar "$jar_path" --bazel "$RUNNER_TEMP/bazelisk" \
+            --cache-report "$RUNNER_TEMP/package-cache.json"
+          echo "package_cache=$(cat "$RUNNER_TEMP/package-cache.json")" >> "$GITHUB_OUTPUT"
     # Runs took 16 to 27 minutes here before the import cases; allow macOS's 45.
     timeout-minutes: 45
   bazelRulesMacOS:
     needs: test
     runs-on: macos-latest
+    outputs:
+      package_cache: ${{ steps.qualify.outputs.package_cache }}
     strategy:
       matrix:
         java:
@@ -464,11 +471,28 @@ jobs:
           printf '%s  %s\n' c3e737c6728970d967a9b0a06d1314fe1b829224f13ffc2360b9b97dae8db0d8 "$RUNNER_TEMP/bazelisk" | shasum -a 256 --check --status
           chmod 0755 "$RUNNER_TEMP/bazelisk"
       - name: "qualify rules_bosatsu with Bazel"
+        id: qualify
         run: |
           set -euo pipefail
           jar_path="$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
-          python3 scripts/test_bazel_rules.py --jar "$jar_path" --bazel "$RUNNER_TEMP/bazelisk"
+          python3 scripts/test_bazel_rules.py --jar "$jar_path" --bazel "$RUNNER_TEMP/bazelisk" \
+            --cache-report "$RUNNER_TEMP/package-cache.json"
+          echo "package_cache=$(cat "$RUNNER_TEMP/package-cache.json")" >> "$GITHUB_OUTPUT"
     timeout-minutes: 45
+  bazelPackageCache:
+    name: Compare Bosatsu package cache keys and outputs on Linux and macOS
+    needs: [bazelRules, bazelRulesMacOS]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare independent cold builds with the same catalog jar
+        env:
+          LINUX: ${{ needs.bazelRules.outputs.package_cache }}
+          MACOS: ${{ needs.bazelRulesMacOS.outputs.package_cache }}
+        run: |
+          set -euo pipefail
+          jq -eS . <<< "$LINUX" > linux.json
+          jq -eS . <<< "$MACOS" > macos.json
+          diff -u linux.json macos.json
   testCMacOS:
     needs: test
     runs-on: macos-latest

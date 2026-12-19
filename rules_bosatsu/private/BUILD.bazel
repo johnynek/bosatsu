@@ -1,5 +1,3 @@
-load(":toolchain.bzl", "bosatsu_exec_env")
-
 # The compiler toolchain reaches these targets through exec-configured
 # attributes, so each select() below matches the execution platform.
 
@@ -47,16 +45,5 @@ alias(
         },
         no_match_error = "rules_bosatsu pins a JDK for Linux and macOS execution platforms on x86_64 and aarch64 only",
     ),
-    visibility = ["//visibility:public"],
-)
-
-# Java decodes file names with the platform locale, and the default action
-# environment has none. These are the UTF-8 locales rules_java uses.
-bosatsu_exec_env(
-    name = "exec_env",
-    env = select({
-        "@platforms//os:macos": {"LC_CTYPE": "en_US.UTF-8"},
-        "//conditions:default": {"LC_CTYPE": "C.UTF-8"},
-    }),
     visibility = ["//visibility:public"],
 )

@@ -164,6 +164,70 @@ The usual `deps` and `exports` rules apply. Use
 to inspect the generated sources. See the [round-trip fixture](tests/gazelle/roundtrip)
 and [Gazelle setup](../rules_bosatsu_gazelle/README.md#protobuf).
 
+## Sharing compiler outputs between Linux and macOS
+
+Start with the same pinned `bosatsu.jar` and a shared cache. Package
+compilation, library inspection, JSON rendering and C emission support
+[Bazel path mapping](https://github.com/bazelbuild/bazel/discussions/22658).
+Enable it in the consumer's `.bazelrc` on both machines. No changes to
+`BUILD.bazel` or the Bosatsu toolchain registration are needed.
+
+```text
+build:bosatsu-mapped --experimental_output_paths=strip
+build:bosatsu-mapped --worker_sandboxing
+```
+
+Run `bazel build --config=bosatsu-mapped //app:main` with your existing
+cache settings. Bazel normalizes configuration directories in the compiler
+arguments and generated JSON inputs. It still puts each target's outputs
+in its own directory. Use sandboxed actions, sandboxed workers or remote
+execution. The path mapping flag also affects other rules that opt in.
+
+### Remote execution on BuildBuddy
+
+With [BuildBuddy remote execution](https://www.buildbuddy.io/docs/rbe-setup/),
+select the **same Linux execution platform** for the Bosatsu compiler on
+both clients. This selects the same pinned Linux JDK. Keep execution
+properties such as the container image consistent. For example, with an
+existing `rbe` configuration that selects that platform, run
+`bazel build --config=rbe --config=bosatsu-mapped //app:main`.
+
+The execution platform determines where the compiler runs. Keep the
+desired target platform for the native executable. C compilation and
+linking still need a suitable C toolchain for that target.
+
+### Local execution with a shared disk or remote cache
+
+When each machine runs its own JDK, path mapping alone leaves different
+Java launchers and JDK files in the cache keys. If you have verified that
+the pinned JDKs produce byte-identical packages and signatures, you can
+opt into [cache key scrubbing](https://bazel.build/versions/9.2.0/reference/command-line-reference#flag--experimental_remote_scrubbing_config).
+Copy [bosatsu-jdk17.textproto](bosatsu-jdk17.textproto) to
+`tools/bazel/bosatsu-jdk17.textproto` in the consumer workspace and add
+these lines to its `.bazelrc`.
+
+```text
+build:bosatsu-local --config=bosatsu-mapped
+build:bosatsu-local --experimental_remote_scrubbing_config=tools/bazel/bosatsu-jdk17.textproto
+build:bosatsu-local --strategy=Bosatsu=worker,sandboxed
+```
+
+From the workspace root, run `bazel build --config=bosatsu-local //app:main`
+with the same cache and scrubbing settings on both machines. The example
+only matches `bosatsu_packages` compiles in the target configuration. It
+normalizes the launcher path and omits the four supported JDK 17 file sets
+from the cache key. The full JDK still runs the action. The compiler JAR,
+source files, interface signatures, arguments and environment still count.
+The rules use `LC_CTYPE=C.UTF-8` for compiler actions on both systems.
+
+**Bazel runs scrubbed actions locally on a cache miss.** Use the remote
+execution configuration above when you want Linux workers to build misses.
+Scrubbed builds have their own cache entries. Bump the example's `salt`
+when changing which JDKs you trust, and use a fresh output base when
+testing changes to the policy. Check the launcher and JDK paths in
+`--execution_log_json_file` after upgrading Bazel or `rules_java`, since
+the example matches their canonical repository names.
+
 ## Generating JSON
 
 Use a compiler jar that supports `tool render-json` and the normal compiler
@@ -489,12 +553,26 @@ C for a composition root and links it with the runtime for `bosatsu_test` and
 `bosatsu_binary`. [`private/library.bzl`](private/library.bzl) verifies the
 core and every `bosatsu_import`.
 
+If a custom rule reads `BosatsuPackagesInfo.transitive_library_context` or
+`BosatsuLibraryInfo.transitive_library_context`, its entries are now structs
+with `library` (a Bazel `File`), `name`, `version` and `sha256` fields.
+The previous JSON strings embedded paths before Bazel could map them.
+Pass the depset to [`write_dependency_context`](private/providers.bzl) to
+write the compiler's JSON format with mapped paths. Similarly, entries in
+`exported_interfaces.labels` are now `(signature_file, display_label)` pairs.
+
 ## Testing
 
 ```sh
 sbt "cli/assembly"
 python3 scripts/test_bazel_rules.py --jar "$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)"
 ```
+
+Pass `--cache-report report.json` to the script to record the action and
+output digests of a cold package build with the catalog JAR and the
+example scrubber. CI compares these reports from Linux and macOS. Before
+sharing entries for your own compiler, compare the `.bosatsu_package` and
+`.bosatsig` bytes from independent clean builds of your packages too.
 
 The script builds throwaway workspaces with `bazel --ignore_all_rc_files`.
 It needs network access for its first build, its first core build and its

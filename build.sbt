@@ -683,6 +683,9 @@ lazy val core =
     )
     .dependsOn(base, proto, intdecide % "compile->compile;test->test")
     .jvmSettings(
+      // The CLI assembly includes core's Java helpers and runs on the
+      // rules_bosatsu JDK 17 even when sbt runs on a newer JDK.
+      Compile / javacOptions ++= Seq("--release", "17"),
       libraryDependencies ++= Seq(jna.value, nativeImageSdk.value),
       // see reservedNamesDigest
       Test / extraTestDigests += (ThisBuild / reservedNamesDigest).value

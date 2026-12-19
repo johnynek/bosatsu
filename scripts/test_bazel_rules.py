@@ -40,7 +40,9 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    including an edit to a package another package in the same group imports,
    while an interface edit recompiles every group that reads the interface,
    directly or through `exposes`. Reverted edits and a fresh output base are
-   served from the disk cache with the same bytes.
+   served from the disk cache with the same bytes. Mapped builds reuse the
+   same actions across output prefixes. With the example JDK scrubber and
+   the same catalog jar, CI compares action and output digests across hosts.
 7. Native: with hermetic_cc_toolchain registered and C toolchain detection
    off, the catalog runtime builds and a C test using BDWGC, libuv and the
    runtime passes, as does the archive's own test. Every header comes from
@@ -526,7 +528,7 @@ def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
         if strategy == "worker":
             flags += [f"--worker_max_instances={BOSATSU}=1", "--worker_sandboxing"]
         else:
-            flags.append(f"--disk_cache={disk_cache}")
+            flags += [f"--disk_cache={disk_cache}", "--experimental_output_paths=strip"]
         ws.build(*targets, *flags, f"--execution_log_json_file={log}")
         output_dir = ws.root / "bazel-bin" / "config"
         results[strategy] = {name: (output_dir / f"{name}.json").read_bytes() for name in expected}
@@ -593,7 +595,8 @@ def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
     check(results["worker"] == results["sandboxed"], "worker and sandboxed JSON bytes differ")
     relocated = bazel.workspace("json-relocated", tags, layout=JSON_LAYOUT)
     log = relocated.root.parent / "execution.json"
-    relocated.build(*targets, f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
+    relocated.build(*targets, f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}",
+                    "--experimental_output_paths=strip", "--platform_suffix=relocated", "--worker_sandboxing")
     spawns = [s for s in json_objects(log.read_text()) if action_kind(s) == RENDER]
     check(len(spawns) == len(targets) and all(s.get("cacheHit") for s in spawns),
           "relocated JSON build missed the disk cache")
@@ -968,6 +971,54 @@ def cache_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
     print("ok: reverted edits and fresh output bases are served from the disk cache")
 
 
+def mapped_cache_cases(bazel: Bazel, version: str, candidate: Path, candidate_sha256: str,
+                       report: Path | None) -> None:
+    """Compare cold catalog builds across CI hosts and keep compiler bytes in the key."""
+    ws = bazel.workspace("mapped-cache", tag(version=version), layout=CACHE_LAYOUT)
+    groups = [f"//cache:{name}" for name in CACHE_GROUPS]
+    # Exercise the shared Java UTF-8 locale on both hosts.
+    package = ws.root / "cache"
+    (package / "Base.bosatsu").rename(package / "Base_水.bosatsu")
+    build_file = package / "BUILD.bazel"
+    current = build_file.read_text().replace("Base.bosatsu", "Base_水.bosatsu")
+    # The old catalog compiler needs every signature as a direct dep.
+    # Restore the exports edge for the candidate to exercise inherited paths.
+    if version == "0.0.71":
+        build_file.write_text(current.replace('    exports = [":base"],\n', '')
+                              .replace('deps = [":mid"]', 'deps = [":base", ":mid"]'))
+    else:
+        build_file.write_text(current)
+
+    def build(suffix: str, hit: bool) -> list[dict]:
+        log = ws.root.parent / f"{suffix}.json"
+        ws.build("//cache:all", "--experimental_output_paths=strip", f"--platform_suffix={suffix}",
+                 "--worker_sandboxing", f"--disk_cache={ws.root.parent}/disk-cache",
+                 f"--experimental_remote_scrubbing_config={RULES}/bosatsu-jdk17.textproto",
+                 f"--execution_log_json_file={log}")
+        spawns = ws.compile_spawns(log)
+        actual = [(s["targetLabel"], s["cacheHit"]) for s in spawns]
+        check(sorted(actual) == [(label, hit) for label in groups],
+              f"{suffix}: expected cacheHit={hit} for every group, got {actual}")
+        return spawns
+
+    # The candidate assemblies may differ across CI hosts. Use the identical
+    # catalog jar and an empty disk cache on each host for the comparison.
+    cold = build("cold", False)
+    outputs = ws.group_outputs(groups)
+    if report:
+        report.write_text(json.dumps({
+            "actions": {s["targetLabel"]: s["digest"]["hash"] for s in cold},
+            "outputs": {path: hashlib.sha256(data).hexdigest() for path, data in outputs.items()},
+        }, sort_keys=True) + "\n")
+    build("warm", True)
+    check(ws.group_outputs(groups) == outputs, "mapped package cache returned different bytes")
+    ws.set_tags(tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256))
+    build_file.write_text(current)
+    build("changed-jar", False)
+    build("candidate-warm", True)
+    print("ok: mapped package actions share cached results across output prefixes and miss on a new jar")
+
+
 def c_dependency_sha256s() -> list[str]:
     """The SHA-256 of each upstream C source archive in the catalog."""
     digests = re.findall(r'"blake3:[0-9a-f]{64}": "([0-9a-f]{64})"', CATALOG.read_text())
@@ -1202,11 +1253,14 @@ def relocation_cases(bazel: Bazel, tags: str) -> None:
     check(not missed, f"a workspace at another path missed the disk cache for {missed}")
     check(built["relocation-a"] == built["relocation-b"], "a workspace at another path built different bytes")
 
-    # Another output directory name changes every exec path the actions read,
-    # but the outputs must not record them. Only the C is built.
+    # Change the output prefix and turn on path mapping. The compiler and
+    # every JSON input must agree on mapped paths, including core signatures.
+    # Request only generated C so this check is independent of C toolchains.
     log = ws.root.parent / "execution-suffix.json"
-    ws.build(*targets, "--output_groups=bosatsu_c", "--platform_suffix=relocated",
-             f"--execution_log_json_file={log}")
+    mapped = [*targets, "--output_groups=bosatsu_c", "--experimental_output_paths=strip",
+              "--worker_sandboxing", f"--disk_cache={disk_cache}", "--remote_download_outputs=all",
+              f"--execution_log_json_file={log}"]
+    ws.build(*mapped, "--platform_suffix=relocated")
     ran = {action_kind(s) for s in json_objects(log.read_text()) if not s.get("cacheHit")}
     check({COMPILE, INSPECT, EMIT} <= ran, f"the relocated configuration ran only {sorted(m for m in ran if m)}")
     moved = list((ws.root / "bazel-out").glob("*-relocated/bin"))
@@ -1217,8 +1271,11 @@ def relocation_cases(bazel: Bazel, tags: str) -> None:
         check(data == built["relocation-a"][path], f"{path} depends on the output directory's name")
         found = [text.decode() for text in forbidden if text in data]
         check(not found, f"{path} records {found}")
-    print("ok: a relocated workspace takes every Bosatsu and C action from the disk cache; another output "
-          "directory gives the same Bosatsu outputs, which record no paths")
+    ws.build(*mapped, "--platform_suffix=mapped")
+    spawns = [s for s in json_objects(log.read_text()) if s.get("mnemonic") == BOSATSU]
+    check({action_kind(s) for s in spawns} == {COMPILE, INSPECT, EMIT} and all(s.get("cacheHit") for s in spawns),
+          f"mapped build missed the cache: {[(s['targetLabel'], action_kind(s)) for s in spawns if not s.get('cacheHit')]}")
+    print("ok: relocation preserves outputs and mapped compiles, core inspection and C emission share cache entries")
 
 
 UNRELEASED_URI_BASE = "https://example.invalid/unreleased/"
@@ -1604,6 +1661,7 @@ def json_import_cases(bazel: Bazel, tags: str, *, with_core: bool = False) -> No
     ws = bazel.workspace("json-imports", tags, layout=IMPORTS_LAYOUT)
     log = ws.root.parent / "execution.json"
     ws.build("//imports:parser_json", "//imports:mixed_json", f"--strategy={BOSATSU}=worker",
+             "--experimental_output_paths=strip", "--worker_sandboxing",
              f"--worker_max_instances={BOSATSU}=1", f"--execution_log_json_file={log}")
     spawns = [spawn for spawn in json_objects(log.read_text()) if spawn.get("mnemonic") == BOSATSU]
     check({action_kind(spawn) for spawn in spawns} == {COMPILE, INSPECT, RENDER},
@@ -2090,6 +2148,7 @@ def main() -> None:
     parser.add_argument("--bazel", default="bazel", help="bazel or bazelisk executable")
     parser.add_argument("--work-dir", type=Path, help="keep workspaces and caches here instead of a temporary directory")
     parser.add_argument("--version", default="0.0.71", help="catalog release to qualify")
+    parser.add_argument("--cache-report", type=Path, help="write cold catalog action and output digests as JSON")
     args = parser.parse_args()
     # A pipe would otherwise buffer every "ok:" line until exit, so a CI log
     # cut off by a timeout could not show which case was running.
@@ -2126,6 +2185,7 @@ def main() -> None:
         packages_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()
         cache_cases(bazel, candidate, candidate_sha256)
+        mapped_cache_cases(bazel, args.version, candidate, candidate_sha256, args.cache_report)
         bazel.shutdown()
         native_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()

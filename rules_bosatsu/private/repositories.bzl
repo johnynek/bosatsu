@@ -37,8 +37,7 @@ _ARCHES = {"aarch64": "aarch64", "amd64": "x86_64", "arm64": "aarch64", "x86_64"
 
 _HASH_COPY = Label("//private:HashCopy.java")
 
-# The UTF-8 locale each host spells reliably; compile actions use the same
-# values (see exec_env in BUILD.bazel).
+# Repository verification runs on the host, outside the compiler action cache.
 _UTF8_CTYPE = {"linux": "C.UTF-8", "macos": "en_US.UTF-8"}
 
 def _host(rctx):
