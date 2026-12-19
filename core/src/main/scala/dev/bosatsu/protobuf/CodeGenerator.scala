@@ -1,5 +1,7 @@
 package dev.bosatsu.protobuf
 
+import cats.data.NonEmptyChain
+import cats.syntax.all._
 import com.google.protobuf.descriptor.{
   DescriptorProto,
   EnumDescriptorProto,
@@ -24,6 +26,7 @@ import dev.bosatsu.protobuf.ProtoDescriptorModel.{
   ScalarType,
   Syntax
 }
+import dev.bosatsu.protobuf.ProtoNaming.NameScope
 import scala.collection.mutable
 import scala.util.control.NonFatal
 
@@ -64,7 +67,7 @@ object CodeGenerator {
       file => ProtoNaming.packageName(optionNonEmpty(file.getPackage), file.getName)
     ) match {
       case Left(errors) =>
-        CodeGeneratorResponse.defaultInstance.withError(errors.mkString("\n"))
+        CodeGeneratorResponse.defaultInstance.withError(errors.mkString_("\n"))
 
       case Right(models) =>
         val generated = ProtoToBosatsu.renderAll(models)
@@ -100,7 +103,7 @@ object CodeGenerator {
   def generateFiles(
       direct: Vector[FileDescriptorProto],
       dependencies: Vector[FileDescriptorProto]
-  ): Either[Vector[String], Vector[ProtoToBosatsu.GeneratedFile]] = {
+  ): Either[NonEmptyChain[String], Vector[ProtoToBosatsu.GeneratedFile]] = {
     val files = direct ++ dependencies
     val packages = files.iterator.map(f => f.getName -> ProtoNaming.filePackage(f.getName)).toMap
     val collisions = files.groupBy(f => packages(f.getName))
@@ -108,20 +111,18 @@ object CodeGenerator {
         case (pkg, group) if group.size > 1 =>
           s"multiple proto files map to ${pkg.asString}: ${group.map(_.getName).sorted.mkString(", ")}"
       }
-    if (collisions.nonEmpty) Left(collisions)
-    else
+    NonEmptyChain.fromSeq(collisions).toLeft(()).flatMap { _ =>
       buildModels(files, direct.iterator.map(_.getName).toSet, file => packages(file.getName))
         .map(_.map(ProtoToBosatsu.renderFile))
+    }
   }
 
   private def buildModels(
       descriptors: Vector[FileDescriptorProto],
       requested: Set[String],
       packageOf: FileDescriptorProto => PackageName
-  ): Either[Vector[String], Vector[ProtoFileModel]] = {
-    val validations = descriptors.flatMap(validateFile)
-    if (validations.nonEmpty) Left(validations)
-    else {
+  ): Either[NonEmptyChain[String], Vector[ProtoFileModel]] = {
+    NonEmptyChain.fromSeq(descriptors.flatMap(validateFile)).toLeft(()).map { _ =>
       val packageByFileName = descriptors.map { file =>
         file.getName -> packageOf(file)
       }.toMap
@@ -136,10 +137,11 @@ object CodeGenerator {
       val rootTypeNames = descriptors.iterator.flatMap { file =>
         val enums = enumsByFile.getOrElse(file.getName, Vector.empty)
         val messages = messagesByFile.getOrElse(file.getName, Vector.empty)
-        ProtoNaming.dedupeNames(
-          enums.map(info => info.fullName -> ProtoNaming.flattenedTypeName(info.path)) ++
-            messages.map(info => info.fullName -> ProtoNaming.flattenedTypeName(info.path))
-        )
+        val names = new NameScope(Set.empty, "")
+        def assign(fullName: String, path: List[String]): (String, String) =
+          fullName -> names.fresh(ProtoNaming.flattenedTypeName(path))
+        enums.iterator.map(info => assign(info.fullName, info.path)) ++
+          messages.iterator.map(info => assign(info.fullName, info.path))
       }.toMap
 
       val typeIndex = TypeIndex(
@@ -155,37 +157,17 @@ object CodeGenerator {
         cyclicMessageReferenceEdges(allMessages.filter(m => requested(m.fileName)), typeIndex)
 
       val selected = descriptors.filter(f => requested(f.getName)).sortBy(_.getName)
-      val fileModels = selected.map { file =>
+      selected.map { file =>
         val fileEnums = enumsByFile.getOrElse(file.getName, Vector.empty).sortBy(_.fullName)
         val fileMessages = messagesByFile.getOrElse(file.getName, Vector.empty).sortBy(_.fullName)
-        val enumModels = fileEnums.map(convertEnum(_, typeIndex))
-        var usedTypeNames = enumModels.iterator.map(_.bosatsuName).toSet ++
-          fileMessages.iterator.map(info => rootTypeNames(info.fullName))
+        // Reserve all schema types before allocating oneofs and variants.
+        // For example, Payload.BodyText and Payload.body.text flatten alike.
+        val reserved = fileEnums.iterator.map(e => rootTypeNames(e.fullName)).toSet ++
+          fileMessages.iterator.map(m => rootTypeNames(m.fullName))
+        val names = new NameScope(reserved, "")
+        val enumModels = fileEnums.map(convertEnum(_, typeIndex, names))
         val messageModels = fileMessages.map { info =>
-          val messageType = rootTypeNames(info.fullName)
-          val oneofDecls = info.descriptor.oneofDecl.toVector
-          val activeOneofIndexes =
-            info.descriptor.field.iterator
-              .filter(field => field.oneofIndex.nonEmpty && !field.getProto3Optional)
-              .map(_.getOneofIndex)
-              .toSet
-
-          val names = oneofDecls.zipWithIndex.collect {
-            case (decl, idx) if activeOneofIndexes(idx) =>
-              val base =
-                s"${messageType}_${ProtoNaming.constructorBaseName(decl.getName)}"
-              val unique = ProtoNaming.uniqueName(base, usedTypeNames)
-              usedTypeNames = usedTypeNames + unique
-              idx -> unique
-          }
-
-          convertMessage(
-            info,
-            typeIndex,
-            messageType,
-            names,
-            cyclicMessageRefEdges
-          )
+          convertMessage(info, typeIndex, names, cyclicMessageRefEdges)
         }
 
         val protoPackage = optionNonEmpty(file.getPackage)
@@ -201,8 +183,6 @@ object CodeGenerator {
           messages = messageModels
         )
       }
-
-      Right(fileModels)
     }
   }
 
@@ -311,18 +291,17 @@ object CodeGenerator {
 
   private def convertEnum(
       enumInfo: EnumInfo,
-      typeIndex: TypeIndex
+      typeIndex: TypeIndex,
+      names: NameScope
   ): EnumModel = {
     val enumTypeName = typeIndex.typeNameByFullName(enumInfo.fullName)
     val packageName = typeIndex.packageByFileName(enumInfo.fileName)
-    val values = enumInfo.descriptor.value.toVector
-
-    val valueNames = ProtoNaming.variantNames(enumTypeName, "Unknown", values.map(_.getName))
-
-    val valueModels = values.zipWithIndex.map { case (valueDescriptor, idx) =>
+    val unknownCaseName = names.fresh(enumTypeName + "Unknown")
+    val valueModels = enumInfo.descriptor.value.toVector.map { valueDescriptor =>
+      val raw = valueDescriptor.getName
       EnumValueModel(
-        protoName = valueDescriptor.getName,
-        bosatsuName = valueNames(idx),
+        protoName = raw,
+        bosatsuName = names.fresh(ProtoNaming.enumCaseName(enumInfo.path.last, enumTypeName, raw)),
         number = valueDescriptor.getNumber
       )
     }
@@ -331,6 +310,7 @@ object CodeGenerator {
       protoName = enumInfo.path.last,
       bosatsuName = enumTypeName,
       packageName = packageName,
+      unknownCaseName = unknownCaseName,
       values = valueModels
     )
   }
@@ -338,10 +318,10 @@ object CodeGenerator {
   private def convertMessage(
       messageInfo: MessageInfo,
       typeIndex: TypeIndex,
-      messageTypeName: String,
-      oneofTypeNames: Vector[(Int, String)],
+      names: NameScope,
       cyclicMessageRefEdges: Set[(String, String)]
   ): MessageModel = {
+    val messageTypeName = typeIndex.typeNameByFullName(messageInfo.fullName)
     val packageName = typeIndex.packageByFileName(messageInfo.fileName)
     val fields = messageInfo.descriptor.field.toVector
 
@@ -351,17 +331,12 @@ object CodeGenerator {
         .map(_.getOneofIndex)
         .toSet
 
-    val regularFields = fields.zipWithIndex.filterNot { case (field, _) =>
+    val regularFields = fields.filterNot { field =>
       field.oneofIndex.nonEmpty && realOneofIndexes(field.getOneofIndex)
     }
 
-    val regularFieldNames = ProtoNaming.dedupeNames(
-      regularFields.map { case (field, idx) =>
-        idx -> ProtoNaming.bindableBaseName(field.getName)
-      }
-    )
-
-    val regularModels = regularFields.map { case (field, idx) =>
+    val fieldNames = new NameScope(Set.empty, "_")
+    val regularModels = regularFields.map { field =>
       val resolvedType =
         resolveFieldType(
           field,
@@ -382,7 +357,7 @@ object CodeGenerator {
 
       FieldModel(
         protoName = field.getName,
-        bosatsuName = regularFieldNames(idx),
+        bosatsuName = fieldNames.fresh(ProtoNaming.bindableBaseName(field.getName)),
         number = field.getNumber,
         cardinality = cardinality,
         fieldType = resolvedType,
@@ -391,28 +366,19 @@ object CodeGenerator {
     }
 
     val oneofDecls = messageInfo.descriptor.oneofDecl.toVector
-    var usedFieldNames = regularModels.map(_.bosatsuName).toSet
-
-    val oneofTypeNameMap = oneofTypeNames.toMap
-
     val oneofModels = oneofDecls.zipWithIndex.collect {
       case (oneofDecl, oneofIdx) if realOneofIndexes(oneofIdx) =>
-        val oneofFieldNameBase = ProtoNaming.bindableBaseName(oneofDecl.getName)
-        val oneofFieldName = ProtoNaming.uniqueName(oneofFieldNameBase, usedFieldNames)
-        usedFieldNames = usedFieldNames + oneofFieldName
-
-        val oneofTypeName = oneofTypeNameMap(oneofIdx)
+        val oneofFieldName = fieldNames.fresh(ProtoNaming.bindableBaseName(oneofDecl.getName))
+        val oneofTypeName = names.fresh(messageTypeName + ProtoNaming.constructorBaseName(oneofDecl.getName))
+        val notSetCaseName = names.fresh(oneofTypeName + "NotSet")
         val oneofFields = fields.filter(field =>
           field.oneofIndex.contains(oneofIdx) && !field.getProto3Optional
         )
 
-        val caseNames =
-          ProtoNaming.variantNames(oneofTypeName, "NotSet", oneofFields.map(_.getName))
-
-        val oneofFieldModels = oneofFields.zipWithIndex.map { case (field, idx) =>
+        val oneofFieldModels = oneofFields.map { field =>
           OneofFieldModel(
             protoName = field.getName,
-            bosatsuCaseName = caseNames(idx),
+            bosatsuCaseName = names.fresh(oneofTypeName + ProtoNaming.constructorBaseName(field.getName)),
             number = field.getNumber,
             fieldType = resolveFieldType(
               field,
@@ -427,6 +393,7 @@ object CodeGenerator {
           protoName = oneofDecl.getName,
           bosatsuFieldName = oneofFieldName,
           bosatsuTypeName = oneofTypeName,
+          notSetCaseName = notSetCaseName,
           fields = oneofFieldModels
         )
     }

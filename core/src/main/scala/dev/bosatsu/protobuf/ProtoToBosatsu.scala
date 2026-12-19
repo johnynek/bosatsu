@@ -449,7 +449,7 @@ object ProtoToBosatsu {
             )
           ) :+
             Statement.EnumBranch(
-              constructor(unknownEnumCtor(enumModel)),
+              constructor(enumModel.unknownCaseName),
               None,
               constructorArg("value", typeNameRef("Int64")) :: Nil,
               generatedRegion
@@ -465,7 +465,7 @@ object ProtoToBosatsu {
       notSameLine(
         NonEmptyList.fromListUnsafe(
           (Statement.EnumBranch(
-            constructor(notSetCtor(oneofModel)),
+            constructor(oneofModel.notSetCaseName),
             None,
             Nil,
             generatedRegion
@@ -580,7 +580,7 @@ object ProtoToBosatsu {
         )(using generatedRegion)
       ) :+
         Declaration.MatchBranch(
-          constructorPattern(unknownEnumCtor(enumModel), Pattern.Var(bindable("unknown")) :: Nil),
+          constructorPattern(enumModel.unknownCaseName, Pattern.Var(bindable("unknown")) :: Nil),
           None,
           OptIndent.same(varRef("unknown"))
         )(using generatedRegion)).toList
@@ -603,7 +603,7 @@ object ProtoToBosatsu {
     val decodeBody =
       Declaration.IfElse(
         NonEmptyList.fromListUnsafe(decodeCases.toList),
-        notSameLine(constructorValue(unknownEnumCtor(enumModel), varRef("value") :: Nil): Declaration)
+        notSameLine(constructorValue(enumModel.unknownCaseName, varRef("value") :: Nil): Declaration)
       )(using generatedRegion)
 
     Vector(
@@ -1162,7 +1162,7 @@ object ProtoToBosatsu {
       ctx: RenderContext
   ): Declaration.NonBinding = {
     val branches =
-      (constructorPattern(notSetCtor(oneofModel), Nil) -> emptyListExpr) +:
+      (constructorPattern(oneofModel.notSetCaseName, Nil) -> emptyListExpr) +:
         oneofModel.fields.map(oneofField =>
           constructorPattern(
             oneofField.bosatsuCaseName,
@@ -1389,7 +1389,7 @@ object ProtoToBosatsu {
       ctx: RenderContext
   ): Vector[Declaration.NonBinding] =
     messageModel.fields.map(initialDecodeValue(_, ctx)) ++
-      messageModel.oneofs.map(oneofModel => varRef(notSetCtor(oneofModel)))
+      messageModel.oneofs.map(oneofModel => varRef(oneofModel.notSetCaseName))
 
   private def decodeFinalValues(
       messageModel: MessageModel
@@ -1438,12 +1438,6 @@ object ProtoToBosatsu {
 
   private def mapDecodeHelperName(fieldModel: FieldModel): String =
     s"decode_map_entry_${fieldModel.bosatsuName}"
-
-  private def notSetCtor(oneofModel: OneofModel): String =
-    s"${oneofModel.bosatsuTypeName}_NotSet"
-
-  private def unknownEnumCtor(enumModel: EnumModel): String =
-    s"${enumModel.bosatsuName}_Unknown"
 
   private def emptyListExpr: Declaration.NonBinding =
     Declaration.ListDecl(ListLang.Cons(Nil))(using generatedRegion)
@@ -1606,14 +1600,17 @@ object ProtoToBosatsu {
     var messages = file.messages.iterator.map { m =>
       (pack, m.bosatsuName) -> MessageCodecInfo(pack, m.bosatsuName)
     }.toMap
-    var used = localTypes
+    val enumCases = file.enums.flatMap(e => e.unknownCaseName +: e.values.map(_.bosatsuName))
+    val oneofCases = file.messages.flatMap(_.oneofs).flatMap { o =>
+      o.notSetCaseName +: o.fields.map(_.bosatsuCaseName)
+    }
+    val used = new ProtoNaming.NameScope(localTypes ++ enumCases ++ oneofCases, "")
     var names = Map.empty[(PackageName, String), String]
     val imports = Vector.newBuilder[(PackageName, String, String)]
 
     def imported(from: PackageName, name: String, codecs: String => (String, String)): String =
       names.getOrElse((from, name), {
-        val local = ProtoNaming.uniqueName(name, used)
-        used += local
+        val local = used.fresh(name)
         names = names.updated((from, name), local)
         val (encode, decode) = codecs(name)
         val (localEncode, localDecode) = codecs(local)

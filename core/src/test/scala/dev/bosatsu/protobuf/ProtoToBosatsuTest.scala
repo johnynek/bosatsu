@@ -1,6 +1,15 @@
 package dev.bosatsu.protobuf
 
-import com.google.protobuf.descriptor.{DescriptorProto, FieldDescriptorProto, FileDescriptorProto}
+import cats.data.NonEmptyChain
+import cats.syntax.all._
+import com.google.protobuf.descriptor.{
+  DescriptorProto,
+  EnumDescriptorProto,
+  EnumValueDescriptorProto,
+  FieldDescriptorProto,
+  FileDescriptorProto,
+  OneofDescriptorProto
+}
 import dev.bosatsu.{PackageName, Par, Predef, TestUtils}
 import dev.bosatsu.protobuf.ProtoDescriptorModel.{
   Cardinality,
@@ -78,30 +87,49 @@ class ProtoToBosatsuTest extends munit.FunSuite {
       })))
     val dependencies = Vector(left, right)
     val generated = CodeGenerator.generateFiles(Vector(wrapper), dependencies)
-      .fold(err => fail(err.mkString("\n")), identity)
+      .fold(err => fail(err.mkString_("\n")), identity)
     assertEquals(generated.size, 1)
     val source = generated.head.content
-    assert(source.contains("Item as Item_2"), source)
-    assert(source.contains("encode_Item as encode_Item_3"), source)
+    assert(source.contains("Item as Item2"), source)
+    assert(source.contains("encode_Item as encode_Item3"), source)
     val together = CodeGenerator.generateFiles(wrapper +: dependencies.reverse, Vector.empty)
-      .fold(err => fail(err.mkString("\n")), identity)
+      .fold(err => fail(err.mkString_("\n")), identity)
     assertEquals(together.last, generated.head)
     assertGeneratedCodeCompiles(together)
     val collision = CodeGenerator.generateFiles(Vector(left), Vector(right.withName("LEFT.proto")))
-    assertEquals(collision.left.toOption, Some(Vector(
-      "multiple proto files map to Proto/Left: LEFT.proto, left.proto"
-    )))
+    assertEquals(
+      collision.left.toOption,
+      Some(NonEmptyChain.one("multiple proto files map to Proto/Left: LEFT.proto, left.proto"))
+    )
   }
 
-  test("synthetic enum and oneof cases cannot shadow schema cases") {
-    assertEquals(
-      ProtoNaming.variantNames("State", "Unknown", Vector("UNKNOWN", "Unknown")),
-      Vector("State_Unknown_2", "State_Unknown_3")
+  test("schema types, variants and synthetic cases share one PascalCase namespace") {
+    val mode = EnumDescriptorProto.defaultInstance.withName("Mode").withValue(
+      Vector("UNKNOWN", "MODE_ACTIVE", "MODEL").zipWithIndex.map { case (name, idx) =>
+        EnumValueDescriptorProto.defaultInstance.withName(name).withNumber(idx)
+      }
     )
-    assertEquals(
-      ProtoNaming.variantNames("Body", "NotSet", Vector("not_set")),
-      Vector("Body_NotSet_2")
-    )
+    val payload = DescriptorProto.defaultInstance.withName("Payload")
+      .withNestedType(Vector(DescriptorProto.defaultInstance.withName("BodyText")))
+      .withOneofDecl(Vector(OneofDescriptorProto.defaultInstance.withName("body")))
+      .withField(Vector("text", "not_set").zipWithIndex.map { case (name, idx) =>
+        FieldDescriptorProto.defaultInstance.withName(name).withNumber(idx + 1)
+          .withType(FieldDescriptorProto.Type.TYPE_STRING).withOneofIndex(0)
+      })
+    val file = FileDescriptorProto.defaultInstance.withSyntax("proto3").withName("payload.proto")
+      .withEnumType(Vector(mode))
+      .withMessageType(Vector(payload, DescriptorProto.defaultInstance.withName("PayloadBodyText2")))
+    val generated = CodeGenerator.generateFiles(Vector(file), Vector.empty)
+      .fold(err => fail(err.mkString_("\n")), identity)
+    val source = generated.head.content
+    assert(source.contains("ModeUnknown(value: Int64)"), source)
+    assert(source.contains("case ModeUnknown2:"), source)
+    assert(source.contains("case ModeActive:"), source)
+    assert(source.contains("case ModeModel:"), source)
+    assert(source.contains("enum PayloadBody:"), source)
+    assert(source.contains("PayloadBodyText3("), source)
+    assert(source.contains("PayloadBodyNotSet2("), source)
+    assertGeneratedCodeCompiles(generated)
   }
 
   test("wire rejects malformed numbers and preserves all 64 bits") {
@@ -114,9 +142,9 @@ class ProtoToBosatsuTest extends munit.FunSuite {
   }
 
   test("schema types cannot shadow the generated numeric types") {
-    assertEquals(ProtoNaming.flattenedTypeName(List("Int64")), "Int64_")
-    assertEquals(ProtoNaming.flattenedTypeName(List("Float64")), "Float64_")
-    assertEquals(ProtoNaming.flattenedTypeName(List("Entry", "Int64")), "Entry_Int64")
+    assertEquals(ProtoNaming.flattenedTypeName(List("Int64")), "ProtoInt64")
+    assertEquals(ProtoNaming.flattenedTypeName(List("Float64")), "ProtoFloat64")
+    assertEquals(ProtoNaming.flattenedTypeName(List("Entry", "Int64")), "EntryInt64")
   }
 
   test("render emits enums, oneofs, maps, and codecs") {
@@ -127,9 +155,10 @@ class ProtoToBosatsuTest extends munit.FunSuite {
         protoName = "Mode",
         bosatsuName = "Mode",
         packageName = pkg,
+        unknownCaseName = "ModeUnknown",
         values = Vector(
-          EnumValueModel("MODE_UNSPECIFIED", "Mode_ModeUnspecified", 0),
-          EnumValueModel("MODE_ACTIVE", "Mode_ModeActive", 1)
+          EnumValueModel("MODE_UNSPECIFIED", "ModeUnspecified", 0),
+          EnumValueModel("MODE_ACTIVE", "ModeActive", 1)
         )
       )
 
@@ -179,17 +208,18 @@ class ProtoToBosatsuTest extends munit.FunSuite {
       OneofModel(
         protoName = "transport",
         bosatsuFieldName = "transport",
-        bosatsuTypeName = "AppConfig_Transport",
+        bosatsuTypeName = "AppConfigTransport",
+        notSetCaseName = "AppConfigTransportNotSet",
         fields = Vector(
           OneofFieldModel(
             protoName = "unix_socket",
-            bosatsuCaseName = "AppConfig_Transport_UnixSocket",
+            bosatsuCaseName = "AppConfigTransportUnixSocket",
             number = 6,
             fieldType = FieldType.Scalar(ScalarType.StringType)
           ),
           OneofFieldModel(
             protoName = "endpoint",
-            bosatsuCaseName = "AppConfig_Transport_Endpoint",
+            bosatsuCaseName = "AppConfigTransportEndpoint",
             number = 7,
             fieldType = FieldType.MessageRef(pkg, "Endpoint")
           )
@@ -271,17 +301,17 @@ class ProtoToBosatsuTest extends munit.FunSuite {
     assert(!content.contains("from Bosatsu/Option import "), content)
     assert(content.contains("Mode()"), content)
     assert(content.contains("AppConfig()"), content)
-    assert(content.contains("AppConfig_Transport()"), content)
+    assert(content.contains("AppConfigTransport()"), content)
     assert(content.contains("enum Mode:"), content)
-    assert(content.contains("Mode_Unknown(value: Int64)"), content)
+    assert(content.contains("ModeUnknown(value: Int64)"), content)
     assert(content.contains("from Bosatsu/Num/Int64 import "), content)
     assert(content.contains("exposes Bosatsu/Bytes, Bosatsu/Num/Int64"), content)
     assert(content.contains("port: Int64"), content)
     assert(content.contains("encode_int64: Option[Int64]"), content)
     assert(content.contains("weights: List[Int64]"), content)
     assert(content.contains("ratio: Float64"), content)
-    assert(content.contains("enum AppConfig_Transport:"), content)
-    assert(content.contains("AppConfig_Transport_NotSet"), content)
+    assert(content.contains("enum AppConfigTransport:"), content)
+    assert(content.contains("AppConfigTransportNotSet"), content)
     assert(content.contains("struct AppConfig("), content)
     assert(content.contains("labels: List[(String, String)]"), content)
     assert(content.contains("def encode_AppConfig"), content)
@@ -300,9 +330,10 @@ class ProtoToBosatsuTest extends munit.FunSuite {
         protoName = "Kind",
         bosatsuName = "Kind",
         packageName = sharedPkg,
+        unknownCaseName = "KindUnknown",
         values = Vector(
-          EnumValueModel("KIND_UNSPECIFIED", "Kind_KindUnspecified", 0),
-          EnumValueModel("KIND_A", "Kind_KindA", 1)
+          EnumValueModel("KIND_UNSPECIFIED", "KindUnspecified", 0),
+          EnumValueModel("KIND_A", "KindA", 1)
         )
       )
 

@@ -2,8 +2,7 @@ package dev.bosatsu.protobuf
 
 import dev.bosatsu.PackageName
 import java.util.Locale
-import scala.annotation.tailrec
-import scala.collection.immutable.SortedMap
+import scala.collection.mutable
 
 object ProtoNaming {
 
@@ -72,46 +71,30 @@ object ProtoNaming {
     if (bindableKeywords(joined)) s"${joined}_value" else joined
   }
 
-  private[protobuf] def uniqueName(baseName: String, usedNames: Set[String]): String =
-    if (!usedNames(baseName)) baseName
-    else {
-      @tailrec
-      def loop(idx: Int): String = {
-        val candidate = s"${baseName}_$idx"
-        if (!usedNames(candidate)) candidate else loop(idx + 1)
+  // A field scope uses snake_case suffixes. Types and constructors share
+  // a package-wide scope and use PascalCase, including numeric suffixes.
+  private[protobuf] final class NameScope(reserved: Set[String], separator: String) {
+    private val used = mutable.Set.from(reserved)
+    private val next = mutable.Map.empty[String, Int]
+
+    def fresh(base: String): String =
+      if (used.add(base)) base
+      else {
+        var n = next.getOrElse(base, 2)
+        while (!used.add(s"$base$separator$n")) n += 1
+        next.update(base, n + 1)
+        s"$base$separator$n"
       }
-
-      loop(2)
-    }
-
-  // A schema can have UNKNOWN = 0 or a oneof field named not_set.
-  // Reserve the synthetic case before assigning public constructor names.
-  private[protobuf] def variantNames(
-      typeName: String,
-      synthetic: String,
-      variants: Vector[String]
-  ): Vector[String] = {
-    var used = Set(synthetic)
-    variants.map { raw =>
-      val name = uniqueName(constructorBaseName(raw), used)
-      used += name
-      s"${typeName}_$name"
-    }
   }
 
-  def dedupeNames[A: Ordering](
-      items: Vector[(A, String)]
-  ): SortedMap[A, String] = {
-    val (_, out) =
-      items.foldLeft((Map.empty[String, Int], SortedMap.empty[A, String])) {
-      case ((counts, acc), (key, base0)) =>
-        val base = if (base0.nonEmpty) base0 else "value"
-        val nextCount = counts.getOrElse(base, 0) + 1
-        val name = if (nextCount == 1) base else s"${base}_$nextCount"
-        (counts.updated(base, nextCount), acc.updated(key, name))
-      }
-
-    out
+  // Protobuf enums commonly repeat their name in each value (MODE_ACTIVE).
+  // Only remove a complete sequence of words, e.g. keep MODE in MODEL.
+  private[protobuf] def enumCaseName(owner: String, typeName: String, value: String): String = {
+    val prefix = tokens(owner).map(capitalizeToken)
+    val words = tokens(value).map(capitalizeToken)
+    if (words.size > prefix.size && words.startsWith(prefix))
+      typeName + words.drop(prefix.size).mkString
+    else typeName + constructorBaseName(value)
   }
 
   // Shared with Gazelle's index. Only the logical proto path is needed.
@@ -144,10 +127,10 @@ object ProtoNaming {
   }
 
   def flattenedTypeName(path: List[String]): String =
-    path.map(constructorBaseName).mkString("_") match {
+    path.map(constructorBaseName).mkString match {
       // A schema type must not shadow the numeric type used by its fields.
-      case "Int64"   => "Int64_"
-      case "Float64" => "Float64_"
+      case "Int64"   => "ProtoInt64"
+      case "Float64" => "ProtoFloat64"
       case other     => other
     }
 

@@ -120,6 +120,7 @@ object ProtoDescriptorModel {
       protoName: String,
       bosatsuName: String,
       packageName: PackageName,
+      unknownCaseName: String,
       values: Vector[EnumValueModel]
   ) derives CanEqual
 
@@ -164,6 +165,7 @@ object ProtoDescriptorModel {
       protoName: String,
       bosatsuFieldName: String,
       bosatsuTypeName: String,
+      notSetCaseName: String,
       fields: Vector[OneofFieldModel]
   ) derives CanEqual
 

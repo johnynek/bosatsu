@@ -167,8 +167,8 @@ and [Gazelle setup](../rules_bosatsu_gazelle/README.md#protobuf).
 ## Sharing compiler outputs between Linux and macOS
 
 Start with the same pinned `bosatsu.jar` and a shared cache. Package
-compilation, library inspection, JSON rendering and C emission support
-[Bazel path mapping](https://github.com/bazelbuild/bazel/discussions/22658).
+compilation, protobuf generation, library inspection, JSON rendering and
+C emission support [Bazel path mapping](https://github.com/bazelbuild/bazel/discussions/22658).
 Enable it in the consumer's `.bazelrc` on both machines. No changes to
 `BUILD.bazel` or the Bosatsu toolchain registration are needed.
 

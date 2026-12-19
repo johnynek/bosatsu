@@ -1975,7 +1975,10 @@ def protobuf_cases(ws: Workspace) -> None:
     check(not list(schema_outputs.glob("*-descriptor-set.proto.bin")), "Gazelle built the proto descriptors")
     log = ws.root.parent / "protobuf.json"
     target = "//gazelle/roundtrip:read"
-    ws.build(target, PROTOC_FLAG, f"--execution_log_json_file={log}")
+    # Generated and handwritten groups must see the same mapped signature
+    # paths in the compiler arguments and in the interface label JSON.
+    ws.build(target, PROTOC_FLAG, "--experimental_output_paths=strip", "--worker_sandboxing",
+             f"--execution_log_json_file={log}")
     result = json.loads((ws.root / "bazel-bin/gazelle/roundtrip/read.json").read_bytes())
     check(result == ["Ada", "ok"], f"generated protobuf constructors/codecs failed to round-trip: {result}")
     generated = [s for s in json_objects(log.read_text()) if action_kind(s) == GENERATE_PROTOBUF]

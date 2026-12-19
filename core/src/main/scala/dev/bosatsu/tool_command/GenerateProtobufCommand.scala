@@ -48,7 +48,7 @@ object GenerateProtobufCommand {
             CliException.Basic(show"cannot generate protobuf sources for $input: ${err.getMessage}")
           }
           files <- moduleIOMonad.fromEither(
-            generated.leftMap(errors => CliException.Basic(errors.mkString("\n")))
+            generated.leftMap(errors => CliException.Basic(errors.mkString_("\n")))
           )
           _ <- moduleIOMonad.raiseWhen(files.size != dests.size)(
             CliException.Basic(show"$input contains ${files.size} direct files, output count was ${dests.size}")
