@@ -348,6 +348,29 @@ manifest does not list is ordinary code, and its externals have no runtime
 implementation. A program cannot use both: a group supplying `Bosatsu/Prog`
 beside a group that reaches `@bosatsu_toolchains//:core` fails emission.
 
+## Inspecting generated C
+
+Each `bosatsu_binary` and `bosatsu_test` generates one C file containing
+the entry point and the code it reaches. To inspect the program above
+without compiling or linking the C, request the `bosatsu_c` output group
+from the workspace root.
+
+```sh
+bazel build --output_groups=bosatsu_c //app:demo
+less bazel-bin/app/demo.c
+```
+
+Search for `int main(` to find the C entry point or `Demo_l_Main` to find
+symbols from the Bosatsu package `Demo/Main`.
+
+For `//pkg:name`, the file is `bazel-bin/pkg/name.c`. For example, the
+test runner for `//suites:math_test` is in `bazel-bin/suites/math_test.c`.
+Use the binary or test label in the build command. The generated file has
+no separate label such as `//app:demo.c`.
+
+To build the default executable along with its C source, use
+`bazel build --output_groups=+bosatsu_c //app:demo`.
+
 ## Using published libraries
 
 Declare each published `.bosatsu_lib` release in `MODULE.bazel`, with its pin
