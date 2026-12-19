@@ -25,11 +25,12 @@ class BosatsuJsonTest extends munit.ScalaCheckSuite with ParTest {
     Predef
       .loadFileInCompile("test_workspace/Bosatsu/Json.bosatsu")
       .replace(
-        "export Json(), parse_Json, render_Json, eq_Json, Optional(), Nullable()",
+        "export Json(), parse_Json, render_Json, render_Json_to_List, eq_Json, Optional(), Nullable()",
         """export (
   Json(),
   parse_Json,
   render_Json,
+  render_Json_to_List,
   eq_Json,
   Optional(),
   Nullable(),
