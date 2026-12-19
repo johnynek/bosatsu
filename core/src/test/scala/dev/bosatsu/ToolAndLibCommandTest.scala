@@ -668,7 +668,7 @@ class ToolAndLibCommandTest extends FunSuite {
   private val minimalProgModuleSrc: String =
     """package Bosatsu/Prog
 |
-|export (unit, pure, raise_error, recover, ignore_err, await, recursive, map, map_err, observe, Prog, Main(), ProgTest())
+|export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, observe, Prog, Main(), ProgTest())
 |
 |external type Prog[err: +*, res: +*]
 |
@@ -681,10 +681,10 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |external def recover(prog: Prog[err, res], fn: err -> Prog[err1, res]) -> Prog[err1, res]
 |
-|def map_err(prog: Prog[err, res], fn: err -> err1) -> Prog[err1, res]:
+|def map_error(prog: Prog[err, res], fn: err -> err1) -> Prog[err1, res]:
 |  prog.recover(res -> raise_error(fn(res)))
 |
-|def ignore_err[err, res](prog: Prog[err, res], default: res) -> forall e. Prog[e, res]:
+|def ignore_error[err, res](prog: Prog[err, res], default: res) -> forall e. Prog[e, res]:
 |  prog.recover(_ -> pure(default))
 |
 |external def apply_fix(a: a,
@@ -3639,7 +3639,7 @@ class ToolAndLibCommandTest extends FunSuite {
     val progSrc =
       """package Bosatsu/Prog
 |
-|export (unit, pure, raise_error, recover, ignore_err, await, recursive, map, map_err, Prog, Main(), ProgTest())
+|export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, Prog, Main(), ProgTest())
 |
 |external type Prog[err: +*, res: +*]
 |
@@ -3652,10 +3652,10 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |external def recover(prog: Prog[err, res], fn: err -> Prog[err1, res]) -> Prog[err1, res]
 |
-|def map_err(prog: Prog[err, res], fn: err -> err1) -> Prog[err1, res]:
+|def map_error(prog: Prog[err, res], fn: err -> err1) -> Prog[err1, res]:
 |  prog.recover(res -> raise_error(fn(res)))
 |
-|def ignore_err[err, res](prog: Prog[err, res], default: res) -> forall e. Prog[e, res]:
+|def ignore_error[err, res](prog: Prog[err, res], default: res) -> forall e. Prog[e, res]:
 |  prog.recover(_ -> pure(default))
 |
 |external def apply_fix(a: a,
@@ -3824,27 +3824,27 @@ class ToolAndLibCommandTest extends FunSuite {
 
   test("eval --run handles list_dir path newtype representation") {
     val bytesSrc =
-      """package Bosatsu/IO/Bytes
+      """package Bosatsu/Bytes
 |
-|export Bytes, utf8_bytes_from_String, size_Bytes
+|export Bytes, string_to_utf8_Bytes, length_Bytes
 |
 |external type Bytes
-|external def utf8_bytes_from_String(s: String) -> Bytes
-|external def size_Bytes(bytes: Bytes) -> Int
+|external def string_to_utf8_Bytes(s: String) -> Bytes
+|external def length_Bytes(bytes: Bytes) -> Int
 |""".stripMargin
     val ioCoreSrc =
       """package Bosatsu/IO/File
 |
 |from Bosatsu/Prog import Prog
 |from Bosatsu/IO/Error import IOError
-|from Bosatsu/IO/Bytes import Bytes, utf8_bytes_from_String
+|from Bosatsu/Bytes import Bytes, string_to_utf8_Bytes
 |
 |export Path, current_dir, path_to_Bytes, list_dir
-|exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
+|exposes Bosatsu/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
 |
 |struct Path(bytes: Bytes)
 |
-|current_dir = Path(utf8_bytes_from_String("."))
+|current_dir = Path(string_to_utf8_Bytes("."))
 |
 |def path_to_Bytes(path: Path) -> Bytes:
 |  Path(bytes) = path
@@ -3857,13 +3857,13 @@ class ToolAndLibCommandTest extends FunSuite {
       """package MyLib/ListDirPathRepr
 |
 |from Bosatsu/Prog import Main, await, pure, recover
-|from Bosatsu/IO/Bytes import size_Bytes
+|from Bosatsu/Bytes import length_Bytes
 |from Bosatsu/IO/File import current_dir, path_to_Bytes, list_dir
 |
 |main = Main(_ -> (
 |  paths <- list_dir(current_dir).await()
 |  match paths:
-|    case [h, *_] if cmp_Int(size_Bytes(path_to_Bytes(h)), 0) matches GT: pure(0)
+|    case [h, *_] if cmp_Int(length_Bytes(path_to_Bytes(h)), 0) matches GT: pure(0)
 |    case _: pure(1)
 |).recover(_ -> pure(1)))
 |""".stripMargin
@@ -3872,7 +3872,7 @@ class ToolAndLibCommandTest extends FunSuite {
       Chain("repo", "src", "MyLib", "ListDirPathRepr.bosatsu"),
       appSrc,
       ioCoreSrc
-    ) :+ (Chain("repo", "src", "Bosatsu", "IO", "Bytes.bosatsu") -> bytesSrc)
+    ) :+ (Chain("repo", "src", "Bosatsu", "Bytes.bosatsu") -> bytesSrc)
 
     val result = for {
       s0 <- stateFromFiles(files)
@@ -5086,9 +5086,9 @@ main = 1
   test("trimmed core_alpha exports stay visible through dependency interfaces") {
     val exportedPackages = List(
       "Bosatsu/Char",
-      "Bosatsu/Collection/Array",
+      "Bosatsu/Array",
       "Bosatsu/Eval",
-      "Bosatsu/IO/Bytes",
+      "Bosatsu/Bytes",
       "Bosatsu/IO/Core",
       "Bosatsu/IO/Error",
       "Bosatsu/IO/Std",
@@ -5096,6 +5096,8 @@ main = 1
       "Bosatsu/Lazy",
       "Bosatsu/Num/Float64",
       "Bosatsu/Num/Int64",
+      "Bosatsu/List",
+      "Bosatsu/Option",
       "Bosatsu/Prog"
     ).map(packageName)
 
@@ -5130,6 +5132,18 @@ main = 1
 |""".stripMargin
     val files = List(
       Chain("app", "App", "Allowed.bosatsu") -> allowedSrc,
+      Chain("app", "Client.bosatsu") ->
+        """package Client
+          |from Bosatsu/List import find_List
+          |from Bosatsu/Option import get_or_Option
+          |
+          |found = find_List([1, 2], x -> eq_Int(x, 2))
+          |main = get_or_Option(found, () -> 0)
+          |""".stripMargin,
+      Chain("repo", "src", "Bosatsu", "List.bosatsu") ->
+        Predef.loadFileInCompile("test_workspace/List.bosatsu"),
+      Chain("repo", "src", "Bosatsu", "Option.bosatsu") ->
+        Predef.loadFileInCompile("test_workspace/Option.bosatsu"),
       Chain("app", "App", "Blocked.bosatsu") -> blockedSrc,
       Chain("repo", "bosatsu_libs.json") -> renderJson(
         Libraries(SortedMap(Name("core_alpha") -> "src"))
@@ -5142,8 +5156,8 @@ main = 1
 |
 |char_tag = .'x'
 |""".stripMargin,
-      Chain("repo", "src", "Bosatsu", "Collection", "Array.bosatsu") ->
-        """package Bosatsu/Collection/Array
+      Chain("repo", "src", "Bosatsu", "Array.bosatsu") ->
+        """package Bosatsu/Array
 |
 |from Bosatsu/Char import char_tag
 |
@@ -5160,8 +5174,8 @@ main = 1
 |
 |eval_value = EvalInt(1)
 |""".stripMargin,
-      Chain("repo", "src", "Bosatsu", "IO", "Bytes.bosatsu") ->
-        """package Bosatsu/IO/Bytes
+      Chain("repo", "src", "Bosatsu", "Bytes.bosatsu") ->
+        """package Bosatsu/Bytes
 |
 |export Bytes(), bytes_value
 |
@@ -5303,6 +5317,19 @@ main = 1
         fail(err.getMessage)
       case Right((state, depPath)) =>
         val _ = readLibraryFile(state, depPath)
+
+        runWithState(
+          List(
+            "tool", "eval", "--input", "app/Client.bosatsu",
+            "--pub_dep", "out/core_alpha-v6.0.0.bosatsu_lib", "--main", "Client"
+          ),
+          state
+        ) match {
+          case Right((_, Output.EvaluationResult(value, _, _))) =>
+            assertEquals(value.value, Value.VInt(2): Value)
+          case Right((_, other)) => fail(s"expected client evaluation, got: $other")
+          case Left(err) => fail(err.getMessage)
+        }
 
         runWithState(
           List(
@@ -7819,21 +7846,21 @@ main = depBox
     }
 
     val arraySrc =
-      """from Bosatsu/Collection/Array import from_List_Array
+      """from Bosatsu/Array import list_to_Array
 
-main = from_List_Array([1, 2, 3])
+main = list_to_Array([1, 2, 3])
 """
     val arrayPkgSrc =
-      """package Bosatsu/Collection/Array
+      """package Bosatsu/Array
 
 from Bosatsu/Num/Int64 import Int64
 
-export Array, from_List_Array, size_Array
+export Array, list_to_Array, length_Array
 exposes Bosatsu/Num/Int64
 
 external type Array[a: +*]
-external def from_List_Array[a](xs: List[a]) -> Array[a]
-external def size_Array[a](ary: Array[a]) -> Int64
+external def list_to_Array[a](xs: List[a]) -> Array[a]
+external def length_Array[a](ary: Array[a]) -> Int64
 """
     val int64PkgSrc =
       """package Bosatsu/Num/Int64
@@ -7844,7 +7871,7 @@ external type Int64
 external def int64_to_Int(i: Int64) -> Int
 """
     val arrayFiles = coreLibFiles(arraySrc) ++ List(
-      Chain("repo", "src", "Bosatsu", "Collection", "Array.bosatsu") -> arrayPkgSrc,
+      Chain("repo", "src", "Bosatsu", "Array.bosatsu") -> arrayPkgSrc,
       Chain("repo", "src", "Bosatsu", "Num", "Int64.bosatsu") -> int64PkgSrc
     )
 
@@ -7876,21 +7903,21 @@ external def int64_to_Int(i: Int64) -> Int
     }
 
     val bytesSrc =
-      """from Bosatsu/IO/Bytes import from_List_Int
+      """from Bosatsu/Bytes import int_List_to_Bytes
 |
-|main = from_List_Int([-1, 0, 1, 255, 256])
+|main = int_List_to_Bytes([-1, 0, 1, 255, 256])
 |""".stripMargin
     val bytesPkgSrc =
-      """package Bosatsu/IO/Bytes
+      """package Bosatsu/Bytes
 |
-|export Bytes, from_List_Int, size_Bytes
+|export Bytes, int_List_to_Bytes, length_Bytes
 |
 |external type Bytes
-|external def from_List_Int(ints: List[Int]) -> Bytes
-|external def size_Bytes(bytes: Bytes) -> Int
+|external def int_List_to_Bytes(ints: List[Int]) -> Bytes
+|external def length_Bytes(bytes: Bytes) -> Int
 |""".stripMargin
     val bytesFiles = coreLibFiles(bytesSrc) :+ (
-      Chain("repo", "src", "Bosatsu", "IO", "Bytes.bosatsu") -> bytesPkgSrc
+      Chain("repo", "src", "Bosatsu", "Bytes.bosatsu") -> bytesPkgSrc
     )
 
     runWithFiles(bytesFiles)(
@@ -8262,22 +8289,22 @@ external def int64_to_Int(i: Int64) -> Int
     }
 
     val arrayFnSrc =
-      """from Bosatsu/Collection/Array import Array, size_Array
+      """from Bosatsu/Array import Array, length_Array
 from Bosatsu/Num/Int64 import int64_to_Int
 
-main = (xs: Array[Int]) -> int64_to_Int(size_Array(xs))
+main = (xs: Array[Int]) -> int64_to_Int(length_Array(xs))
 """
     val arrayPkgSrc =
-      """package Bosatsu/Collection/Array
+      """package Bosatsu/Array
 
 from Bosatsu/Num/Int64 import Int64
 
-export Array, from_List_Array, size_Array
+export Array, list_to_Array, length_Array
 exposes Bosatsu/Num/Int64
 
 external type Array[a: +*]
-external def from_List_Array[a](xs: List[a]) -> Array[a]
-external def size_Array[a](ary: Array[a]) -> Int64
+external def list_to_Array[a](xs: List[a]) -> Array[a]
+external def length_Array[a](ary: Array[a]) -> Int64
 """
     val int64PkgSrc =
       """package Bosatsu/Num/Int64
@@ -8288,7 +8315,7 @@ external type Int64
 external def int64_to_Int(i: Int64) -> Int
 """
     val arrayFnFiles = coreLibFiles(arrayFnSrc) ++ List(
-      Chain("repo", "src", "Bosatsu", "Collection", "Array.bosatsu") -> arrayPkgSrc,
+      Chain("repo", "src", "Bosatsu", "Array.bosatsu") -> arrayPkgSrc,
       Chain("repo", "src", "Bosatsu", "Num", "Int64.bosatsu") -> int64PkgSrc
     )
 
@@ -8312,22 +8339,22 @@ external def int64_to_Int(i: Int64) -> Int
     }
 
     val bytesFnSrc =
-      """from Bosatsu/IO/Bytes import Bytes, to_List_Int
+      """from Bosatsu/Bytes import Bytes, bytes_to_Int_List
 |
-|main = (bs: Bytes) -> to_List_Int(bs)
+|main = (bs: Bytes) -> bytes_to_Int_List(bs)
 |""".stripMargin
     val bytesPkgSrc =
-      """package Bosatsu/IO/Bytes
+      """package Bosatsu/Bytes
 |
-|export Bytes, from_List_Int, to_List_Int, size_Bytes
+|export Bytes, int_List_to_Bytes, bytes_to_Int_List, length_Bytes
 |
 |external type Bytes
-|external def from_List_Int(ints: List[Int]) -> Bytes
-|external def to_List_Int(bytes: Bytes) -> List[Int]
-|external def size_Bytes(bytes: Bytes) -> Int
+|external def int_List_to_Bytes(ints: List[Int]) -> Bytes
+|external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
+|external def length_Bytes(bytes: Bytes) -> Int
 |""".stripMargin
     val bytesFnFiles = coreLibFiles(bytesFnSrc) :+ (
-      Chain("repo", "src", "Bosatsu", "IO", "Bytes.bosatsu") -> bytesPkgSrc
+      Chain("repo", "src", "Bosatsu", "Bytes.bosatsu") -> bytesPkgSrc
     )
 
     runWithFiles(bytesFnFiles)(
@@ -8382,20 +8409,20 @@ external def int64_to_Int(i: Int64) -> Int
 
   test("Array interface exposes Bosatsu/Num/Int64 to downstream packages") {
     val appSrc =
-      """from Bosatsu/Collection/Array import Array, size_Array
+      """from Bosatsu/Array import Array, length_Array
 |
-|main = (xs: Array[Int]) -> size_Array(xs)
+|main = (xs: Array[Int]) -> length_Array(xs)
 |""".stripMargin
     val arrayPkgSrc =
-      """package Bosatsu/Collection/Array
+      """package Bosatsu/Array
 |
 |from Bosatsu/Num/Int64 import Int64
 |
-|export Array, size_Array
+|export Array, length_Array
 |exposes Bosatsu/Num/Int64
 |
 |external type Array[a: +*]
-|external def size_Array[a](ary: Array[a]) -> Int64
+|external def length_Array[a](ary: Array[a]) -> Int64
 |""".stripMargin
     val int64PkgSrc =
       """package Bosatsu/Num/Int64
@@ -8405,7 +8432,7 @@ external def int64_to_Int(i: Int64) -> Int
 |external type Int64
 |""".stripMargin
     val files = baseLibFiles(appSrc) ++ List(
-      Chain("repo", "src", "Bosatsu", "Collection", "Array.bosatsu") -> arrayPkgSrc,
+      Chain("repo", "src", "Bosatsu", "Array.bosatsu") -> arrayPkgSrc,
       Chain("repo", "src", "Bosatsu", "Num", "Int64.bosatsu") -> int64PkgSrc
     )
 
@@ -8418,7 +8445,7 @@ external def int64_to_Int(i: Int64) -> Int
           "--input",
           "repo/src/MyLib/Foo.bosatsu",
           "--input",
-          "repo/src/Bosatsu/Collection/Array.bosatsu",
+          "repo/src/Bosatsu/Array.bosatsu",
           "--input",
           "repo/src/Bosatsu/Num/Int64.bosatsu",
           "--output",
@@ -8432,7 +8459,7 @@ external def int64_to_Int(i: Int64) -> Int
           "tool",
           "deps",
           "--input",
-          "repo/src/Bosatsu/Collection/Array.bosatsu",
+          "repo/src/Bosatsu/Array.bosatsu",
           "--graph_format",
           "json",
           "--output",
@@ -8452,7 +8479,7 @@ external def int64_to_Int(i: Int64) -> Int
             val deps = items.toList.collectFirst {
               case Json.JObject(fields)
                   if fields.exists {
-                    case ("package", Json.JString("Bosatsu/Collection/Array")) =>
+                    case ("package", Json.JString("Bosatsu/Array")) =>
                       true
                     case _                                                     =>
                       false

@@ -13,8 +13,8 @@ class PathModuleTest extends munit.FunSuite {
   override def munitTimeout: Duration = 6.minutes
 
   private val workspaceInputs = List(
-    "IO/Error", "Collection/Array", "Eval", "Lazy", "IO/Path", "Prog/Concurrent",
-    "IO/Handle", "IO/Time", "IO/System", "IO/Process", "IO/Random", "IO/Terminal", "IO/File", "IO/Bytes", "IO/Std"
+    "IO/Error", "Array", "Eval", "Lazy", "IO/Path", "Prog/Concurrent",
+    "IO/Handle", "IO/Time", "IO/System", "IO/Process", "IO/Random", "IO/Terminal", "IO/File", "Bytes", "IO/Std"
   ).map(name => s"--input test_workspace/Bosatsu/$name.bosatsu").mkString(" ")
 
   private def writeFile(path: Path, content: String): Unit = {

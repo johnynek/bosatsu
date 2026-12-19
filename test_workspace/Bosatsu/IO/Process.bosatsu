@@ -1,12 +1,12 @@
 package Bosatsu/IO/Process
 
-from Bosatsu/Prog import Prog, pure, raise_error, recover, await, map, map_err
+from Bosatsu/Prog import Prog, pure, raise_error, recover, await, map, map_error
 from Bosatsu/Prog/Concurrent import bracket
 from Bosatsu/IO/Error import IOError, InvalidArgument, MultipleErrors
-from Bosatsu/IO/Bytes import Bytes
+from Bosatsu/Bytes import Bytes
 from Bosatsu/IO/Handle import Handle, close
 from Bosatsu/IO/Path import Path
-from Bosatsu/IO/Time import Duration, duration_from_nanos, duration_to_nanos
+from Bosatsu/IO/Time import Duration, nanos_to_Duration, duration_to_nanos
 
 export (
   Process,
@@ -23,8 +23,7 @@ export (
   FailureReason(),
   RunError(),
   CommandScopeError(),
-  get_env,
-  env_names,
+  command,
   spawn_command,
   run_capture,
   spawn,
@@ -36,7 +35,7 @@ export (
   with_command,
   with_process,
 )
-exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/IO/Handle, Bosatsu/IO/Path, Bosatsu/IO/Time, Bosatsu/Prog
+exposes Bosatsu/Bytes, Bosatsu/IO/Error, Bosatsu/IO/Handle, Bosatsu/IO/Path, Bosatsu/IO/Time, Bosatsu/Prog
 
 external type Process
 
@@ -107,27 +106,8 @@ struct PreparedCommand(
 
 struct CleanupStatus(cleanup_errors: Option[IOError], status: Option[Int])
 
-# Read one environment variable by name. Hosts without an environment
-# can pass configuration as an explicit argument instead.
-external def get_env(name: String) -> Prog[IOError, Option[String]]
-
-# List environment variable names. When enumeration is unsupported
-# (as in the Node evaluator), use `get_env(name)` for each known key.
-# This cannot discover unknown keys.
-external env_names: Prog[IOError, List[String]]
 external def native_spawn_prepared(cmd: PreparedCommand, stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 external def native_capture_prepared(cmd: PreparedCommand, input: Option[Bytes], limits: CaptureLimits) -> Prog[RunError, Completed]
-
-# Start a child with inherited working directory and environment.
-# The effect returns when launch succeeds or fails.
-# The caller owns the child and each `Pipe` handle in the result. Prefer
-# `with_process`, which stops, reaps and closes on every exit, including
-# cancellation. A child that has not been waited for when the run ends is
-# killed and reaped then, and pipes left open are closed.
-# If borrowing a handle is unsupported, choose `Pipe` and transfer data
-# explicitly, or `Inherit` for the parent's streams. The Scala.js evaluator
-# cannot spawn children. For portable code, accept the result as input.
-external def spawn(cmd: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]
 
 # Wait for the child to exit and return its status. On C this suspends
 # the calling Prog while the event loop continues. Scala.js has no child
@@ -197,6 +177,22 @@ def spawn_command(cmd: Command, stdio: StdioConfig) -> Prog[IOError, SpawnResult
     case None: raise_error(invalid_command)
     case Some(prepared): native_spawn_prepared(prepared, stdio)
 
+# Inherit the parent working directory and environment.
+def command(program: String, args: List[String]) -> Command:
+  Command(program, args, InheritCwd, InheritEnv)
+
+# Start a child with inherited working directory and environment.
+# The effect returns when launch succeeds or fails.
+# The caller owns the child and each `Pipe` handle in the result. Prefer
+# `with_process`, which stops, reaps and closes on every exit, including
+# cancellation. A child that has not been waited for when the run ends is
+# killed and reaped then, and pipes left open are closed.
+# If borrowing a handle is unsupported, choose `Pipe` and transfer data
+# explicitly, or `Inherit` for the parent's streams. The Scala.js evaluator
+# cannot spawn children. For portable code, accept the result as input.
+def spawn(program: String, args: List[String], stdio: StdioConfig) -> Prog[IOError, SpawnResult]:
+  spawn_command(command(program, args), stdio)
+
 def valid_timeout(timeout: Option[Duration]) -> Bool:
   match timeout:
     case None: True
@@ -204,7 +200,7 @@ def valid_timeout(timeout: Option[Duration]) -> Bool:
 
 def stop_grace(d: Duration) -> Duration:
   nanos = duration_to_nanos(d)
-  duration_from_nanos(0) if cmp_Int(nanos, 0) matches LT else d
+  nanos_to_Duration(0) if cmp_Int(nanos, 0) matches LT else d
 
 def prepare_limits(limits: CaptureLimits) -> Option[CaptureLimits]:
   CaptureLimits(total, idle, grace, cap) = limits
@@ -293,15 +289,15 @@ def cleanup_process(spawned: SpawnResult, grace: Duration) -> forall e. Prog[e, 
 # gets terminate, then grace to exit, then kill. Handles borrowed through
 # UseHandle remain caller-owned.
 #
-# The scope has no error type of its own. map_error turns
+# The scope has no error type of its own. on_scope_error turns
 # `LaunchFailed(err)` and `CleanupFailed(err)` into the caller's type. If
 # use fails with `first` and cleanup with `second`, the error is
-# `combine_errors(first, map_error(CleanupFailed(second)))`. Several
+# `combine_errors(first, on_scope_error(CleanupFailed(second)))`. Several
 # cleanup failures arrive as one MultipleErrors, in the order they
 # happened. CleanupFailed means the command was launched, so do not
 # restart it on that basis.
 #
-# map_error is a pure function, where core_alpha 9 took a handler that
+# on_scope_error is a pure function, where core_alpha 9 took a handler that
 # returned a Prog. Keep it pure. The two failures are raised inside the
 # bracket's protected acquire and release, whose results are a
 # SpawnResult and Unit, so a handler's `a` has nowhere to go there.
@@ -320,23 +316,23 @@ def with_command[e, a](
   cmd: Command,
   stdio: StdioConfig,
   grace: Duration,
-  map_error: CommandScopeError -> e,
+  on_scope_error: CommandScopeError -> e,
   combine_errors: (e, e) -> e,
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
   bracket(
-    spawn_command(cmd, stdio).map_err(err -> map_error(LaunchFailed(err))),
+    spawn_command(cmd, stdio).map_error(err -> on_scope_error(LaunchFailed(err))),
     use,
     spawned -> (
       failed <- cleanup_process(spawned, grace).await()
       match failed:
-        case Some(err): raise_error(map_error(CleanupFailed(err)))
+        case Some(err): raise_error(on_scope_error(CleanupFailed(err)))
         case None: pure(())
     ),
     combine_errors
   )
 
 # Scope a child with inherited working directory and environment, as
-# `with_command` does. map_error receives a launch or cleanup failure.
+# `with_command` does. on_scope_error receives a launch or cleanup failure.
 # Use `Pipe` for explicit transfers when `UseHandle` is unsupported.
 # Scala.js cannot launch a child. Supply the data directly there.
 def with_process[e, a](
@@ -344,11 +340,11 @@ def with_process[e, a](
   args: List[String],
   stdio: StdioConfig,
   grace: Duration,
-  map_error: IOError -> e,
+  on_scope_error: IOError -> e,
   combine_errors: (e, e) -> e,
   use: SpawnResult -> Prog[e, a]) -> Prog[e, a]:
   def scope_error(err: CommandScopeError) -> e:
     LaunchFailed(io) | CleanupFailed(io) = err
-    map_error(io)
+    on_scope_error(io)
 
-  with_command(Command(cmd, args, InheritCwd, InheritEnv), stdio, grace, scope_error, combine_errors, use)
+  with_command(command(cmd, args), stdio, grace, scope_error, combine_errors, use)

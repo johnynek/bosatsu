@@ -1,12 +1,12 @@
 package Bosatsu/IO/Random
 
-from Bosatsu/IO/Bytes import Bytes, cmp_Bytes, foldl_Bytes, from_List_Int, hex_String, size_Bytes
+from Bosatsu/Bytes import Bytes, cmp_Bytes, foldl_Bytes, int_List_to_Bytes, bytes_to_hex_String, length_Bytes
 from Bosatsu/IO/Error import IOError, InvalidArgument, error_to_String
 from Bosatsu/Prog import Prog, ProgTest, await, map, new_var, pure, raise_error, recover, recursive, get_and_update
 from Bosatsu/Prog/Concurrent import both
 
 export (random_bytes, random_below, random_hex)
-exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
+exposes Bosatsu/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
 
 # Exactly count bytes from the host's cryptographic generator, suitable
 # for tokens, keys and unguessable names. Zero returns empty_Bytes.
@@ -16,9 +16,9 @@ exposes Bosatsu/IO/Bytes, Bosatsu/IO/Error, Bosatsu/Prog
 external def random_bytes(count: Int) -> Prog[IOError, Bytes]
 
 # 2 * byte_count lowercase hex digits. A result too long for the host
-# String fails like running out of memory, as in hex_String.
+# String fails like running out of memory, as in bytes_to_hex_String.
 def random_hex(byte_count: Int) -> Prog[IOError, String]:
-  random_bytes(byte_count).map(hex_String)
+  random_bytes(byte_count).map(bytes_to_hex_String)
 
 def bit_length(n: Int, bits: Int) -> Int:
   loop n:
@@ -74,8 +74,8 @@ rejection_test = (
     (
       i <- get_and_update(draws, i -> i.add(1)).await()
       match (count, i):
-        case (9, 0): pure(from_List_Int([1, 0, 0, 0, 0, 0, 0, 0, 1]))
-        case (9, 1): pure(from_List_Int([255, 0, 0, 0, 0, 0, 0, 0, 0]))
+        case (9, 0): pure(int_List_to_Bytes([1, 0, 0, 0, 0, 0, 0, 0, 1]))
+        case (9, 1): pure(int_List_to_Bytes([255, 0, 0, 0, 0, 0, 0, 0, 0]))
         else: raise_error(InvalidArgument("unexpected draw"))
     )
   sample_below(wide_bound, draw).map(n -> Assertion(n.eq_Int(wide_bound.sub(1)), "retry and mask"))
@@ -98,9 +98,9 @@ tests = ProgTest(_ -> recover((
     check_bound(n).map(test -> [test, *rest])
   )).await()
   pure(TestSuite("Random", [
-    Assertion(size_Bytes(empty) matches 0, "empty"),
-    Assertion(size_Bytes(one) matches 1, "one byte"),
-    Assertion(size_Bytes(large) matches 1048576, "large draw"),
+    Assertion(length_Bytes(empty) matches 0, "empty"),
+    Assertion(length_Bytes(one) matches 1, "one byte"),
+    Assertion(length_Bytes(large) matches 1048576, "large draw"),
     Assertion(cmp_Bytes(left, right) matches LT | GT, "fresh bytes on each execution"),
     Assertion(length_String(token) matches 32, "hex length"),
     Assertion(negative, "negative count"),

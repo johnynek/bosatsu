@@ -33,7 +33,7 @@ python3 scripts/test_bazel_worker.py \
 time ./bosatsuj tool test \
   --input_dir test_workspace \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
-  --input test_workspace/Bosatsu/Collection/Array.bosatsu \
+  --input test_workspace/Bosatsu/Array.bosatsu \
   --input test_workspace/Bosatsu/Eval.bosatsu \
   --input test_workspace/Bosatsu/Lazy.bosatsu \
   --input test_workspace/Bosatsu/IO/Path.bosatsu \
@@ -45,7 +45,7 @@ time ./bosatsuj tool test \
   --input test_workspace/Bosatsu/IO/Random.bosatsu \
   --input test_workspace/Bosatsu/IO/Terminal.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
-  --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
+  --input test_workspace/Bosatsu/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu
 
 time ./bosatsuj fetch \

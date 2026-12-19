@@ -27,10 +27,10 @@ class LibConfigJvmTest extends munit.FunSuite {
       decodeConfig(Files.readString(path, StandardCharsets.UTF_8))
 
     val expectedPackages = List(
+      "Bosatsu/Array",
+      "Bosatsu/Bytes",
       "Bosatsu/Char",
-      "Bosatsu/Collection/Array",
       "Bosatsu/Eval",
-      "Bosatsu/IO/Bytes",
       "Bosatsu/IO/Error",
       "Bosatsu/IO/File",
       "Bosatsu/IO/Handle",
@@ -41,13 +41,15 @@ class LibConfigJvmTest extends munit.FunSuite {
       "Bosatsu/IO/System",
       "Bosatsu/IO/Terminal",
       "Bosatsu/IO/Time",
-      "Bosatsu/Proto/Wire",
       "Bosatsu/Json",
       "Bosatsu/Lazy",
+      "Bosatsu/List",
       "Bosatsu/Num/Float64",
       "Bosatsu/Num/Int64",
+      "Bosatsu/Option",
       "Bosatsu/Prog",
-      "Bosatsu/Prog/Concurrent"
+      "Bosatsu/Prog/Concurrent",
+      "Bosatsu/Proto/Wire"
     ).map(packageName)
 
     // Bosatsu/Json is command-known, Bosatsu/IO/Std is deliberate public

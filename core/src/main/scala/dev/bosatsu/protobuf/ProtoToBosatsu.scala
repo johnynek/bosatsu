@@ -163,16 +163,25 @@ object ProtoToBosatsu {
     val statements =
       (typeStatements ++ enumCodecStatements ++ messageCodecStatements).toList
 
-    val statementSources =
-      statements.iterator.map(Document[Statement].document(_).render(120)).toVector
+    val source =
+      statements.iterator.map(Document[Statement].document(_).render(120)).mkString("\n")
 
-    val bytesImports = usedNamesInSources(statementSources, bytesImportCandidates)
-    val usedWireImports = usedNamesInSources(statementSources, wireImports)
+    def usedNames(candidates: Set[String]): Vector[String] =
+      candidates.toVector.sorted.filter(name => containsIdentifier(source, name))
+
+    val bytesImports = usedNames(bytesImportCandidates)
+    val usedWireImports = usedNames(wireImports)
+    // A field name alone must not introduce an Option import.
+    val usesBind = containsIdentifier(source, "if_Some") &&
+      Statement.valuesOf(statements).exists(_.freeVars(bindable("if_Some")))
     val crossPackageImports = computeCrossPackageImports(fileModel, ctx)
     val imports =
       Vector(
         Option.when(bytesImports.nonEmpty) {
-          importOf(ReservedPackage.IoBytes.name, bytesImports)
+          importOf(ReservedPackage.Bytes.name, bytesImports)
+        },
+        Option.when(usesBind) {
+          importOf(PackageName.parts("Bosatsu", "Option"), Vector("if_Some"))
         },
         Option.when(usedWireImports.nonEmpty) {
           importOf(PackageName.parts("Bosatsu", "Proto", "Wire"), usedWireImports)
@@ -183,7 +192,7 @@ object ProtoToBosatsu {
         }
     val exposes =
       Option.when(bytesImports.nonEmpty) {
-        List(ReservedPackage.IoBytes.name)
+        List(ReservedPackage.Bytes.name)
       }.toList
 
     val parsedPack =
@@ -222,14 +231,6 @@ object ProtoToBosatsu {
         ExportedName.TypeName(constructor, ())
     }
 
-  private def usedNamesInSources(
-      statementSources: Vector[String],
-      candidates: Set[String]
-  ): Vector[String] = {
-    val source = statementSources.mkString("\n")
-    candidates.toVector.sorted.filter(name => containsIdentifier(source, name))
-  }
-
   private def containsIdentifier(source: String, name: String): Boolean = {
     def isIdentChar(ch: Char): Boolean =
       ch.isLetterOrDigit || ch == '_'
@@ -252,8 +253,8 @@ object ProtoToBosatsu {
     "Bytes",
     "concat_all_Bytes",
     "empty_Bytes",
-    "utf8_bytes_from_String",
-    "utf8_bytes_to_String"
+    "string_to_utf8_Bytes",
+    "utf8_Bytes_to_String"
   )
 
   private val wireImports: Set[String] = Set(
@@ -296,7 +297,6 @@ object ProtoToBosatsu {
     "field_fixed64",
     "field_length_delimited",
     "field_varint",
-    "if_Some",
     "Fixed32",
     "Fixed64",
     "LengthDelimited",
@@ -1356,7 +1356,7 @@ object ProtoToBosatsu {
       case ScalarType.SFixed32Type => call("encode_sfixed32_bits", valueExpr)
       case ScalarType.SFixed64Type => call("encode_sfixed64_bits", valueExpr)
       case ScalarType.BoolType     => call("encode_bool", valueExpr)
-      case ScalarType.StringType   => call("utf8_bytes_from_String", valueExpr)
+      case ScalarType.StringType   => call("string_to_utf8_Bytes", valueExpr)
       case ScalarType.BytesType    => valueExpr
     }
 
@@ -1378,7 +1378,7 @@ object ProtoToBosatsu {
       case ScalarType.SFixed32Type => someExpr(call("decode_sfixed32", sourceExpr))
       case ScalarType.SFixed64Type => someExpr(call("decode_sfixed64", sourceExpr))
       case ScalarType.BoolType     => someExpr(call("decode_bool", sourceExpr))
-      case ScalarType.StringType   => call("utf8_bytes_to_String", sourceExpr)
+      case ScalarType.StringType   => call("utf8_Bytes_to_String", sourceExpr)
       case ScalarType.BytesType    => someExpr(sourceExpr)
     }
 

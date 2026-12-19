@@ -1,10 +1,11 @@
 package Bosatsu/Proto/Wire
 
-from Bosatsu/IO/Bytes import (
+from Bosatsu/Option import if_Some
+from Bosatsu/Bytes import (
   Bytes,
   concat_all_Bytes,
-  from_List_Int,
-  to_List_Int,
+  int_List_to_Bytes,
+  bytes_to_Int_List,
 )
 from Bosatsu/Num/Float64 import (
   float32_bits_to_Float64,
@@ -15,7 +16,6 @@ from Bosatsu/Num/Float64 import (
 
 export (
   FieldValue(),
-  if_Some,
   encode_varint_u64,
   encode_fixed32,
   encode_fixed64,
@@ -56,20 +56,13 @@ export (
   decode_double,
   decode_float,
 )
-exposes Bosatsu/IO/Bytes
+exposes Bosatsu/Bytes
 
 enum FieldValue:
   Varint(bits: Int)
   Fixed64(bits: Int)
   LengthDelimited(payload: Bytes)
   Fixed32(bits: Int)
-
-def if_Some(o: Option[a], fn: a -> Option[b]) -> Option[b]:
-  match o:
-    case Some(a):
-      fn(a)
-    case None:
-      None
 
 def lte_Int(left: Int, right: Int) -> Bool:
   cmp_Int(left, right) matches LT | EQ
@@ -216,10 +209,10 @@ def encode_varint_u64(value: Int) -> Bytes:
   def loop(rem, rev_bytes, steps):
     loop steps:
       case []:
-        from_List_Int([rem, *rev_bytes].reverse())
+        int_List_to_Bytes([rem, *rev_bytes].reverse())
       case [_, *tail]:
         if lt_Int(rem, 128):
-          from_List_Int([rem, *rev_bytes].reverse())
+          int_List_to_Bytes([rem, *rev_bytes].reverse())
         else:
           next_byte = or_Int(and_Int(rem, 127), 128)
           loop(shift_right_Int(rem, 7), [next_byte, *rev_bytes], tail)
@@ -228,7 +221,7 @@ def encode_varint_u64(value: Int) -> Bytes:
 
 def encode_fixed32(value: Int) -> Bytes:
   bits = to_u32(value)
-  from_List_Int([
+  int_List_to_Bytes([
     and_Int(bits, 255),
     and_Int(shift_right_Int(bits, 8), 255),
     and_Int(shift_right_Int(bits, 16), 255),
@@ -237,7 +230,7 @@ def encode_fixed32(value: Int) -> Bytes:
 
 def encode_fixed64(value: Int) -> Bytes:
   bits = to_u64(value)
-  from_List_Int([
+  int_List_to_Bytes([
     and_Int(bits, 255),
     and_Int(shift_right_Int(bits, 8), 255),
     and_Int(shift_right_Int(bits, 16), 255),
@@ -266,7 +259,7 @@ def field_fixed64(field_number: Int, value: Int) -> Bytes:
 def field_length_delimited(field_number: Int, payload: Bytes) -> Bytes:
   concat_all_Bytes([
     field_key(field_number, 2),
-    encode_varint_u64(list_size(to_List_Int(payload))),
+    encode_varint_u64(list_size(bytes_to_Int_List(payload))),
     payload,
   ])
 
@@ -277,7 +270,7 @@ def field_fixed32(field_number: Int, value: Int) -> Bytes:
   ])
 
 def decode_fields(bytes: Bytes) -> Option[List[(Int, FieldValue)]]:
-  initial = to_List_Int(bytes)
+  initial = bytes_to_Int_List(bytes)
 
   def loop(step_fuel, rest, rev_items):
     loop step_fuel:
@@ -326,7 +319,7 @@ def decode_fields(bytes: Bytes) -> Option[List[(Int, FieldValue)]]:
                           case None:
                             None
                           case Some((payload_list, next_rest)):
-                            payload = from_List_Int(payload_list)
+                            payload = int_List_to_Bytes(payload_list)
                             loop(
                               tail_fuel,
                               next_rest,
@@ -344,7 +337,7 @@ def decode_fields(bytes: Bytes) -> Option[List[(Int, FieldValue)]]:
   loop(initial, initial, [])
 
 def decode_packed_varints(bytes: Bytes) -> Option[List[Int]]:
-  initial = to_List_Int(bytes)
+  initial = bytes_to_Int_List(bytes)
 
   def loop(step_fuel, rest, rev_items):
     loop step_fuel:
@@ -367,7 +360,7 @@ def decode_packed_varints(bytes: Bytes) -> Option[List[Int]]:
   loop(initial, initial, [])
 
 def decode_packed_fixed32(bytes: Bytes) -> Option[List[Int]]:
-  initial = to_List_Int(bytes)
+  initial = bytes_to_Int_List(bytes)
 
   def loop(step_fuel, rest, rev_items):
     loop step_fuel:
@@ -390,7 +383,7 @@ def decode_packed_fixed32(bytes: Bytes) -> Option[List[Int]]:
   loop(initial, initial, [])
 
 def decode_packed_fixed64(bytes: Bytes) -> Option[List[Int]]:
-  initial = to_List_Int(bytes)
+  initial = bytes_to_Int_List(bytes)
 
   def loop(step_fuel, rest, rev_items):
     loop step_fuel:

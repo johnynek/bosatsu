@@ -1,9 +1,59 @@
 package Bosatsu/Option
 
-export eq_Option
+export eq_Option, cmp_Option, map_Option, if_Some, get_or_Option, or_else_Option
 
 def eq_Option(eq: (a, a) -> Bool)(left: Option[a], right: Option[a]) -> Bool:
   match (left, right):
     case (Some(a), Some(b)): eq(a, b)
     case (None, None):       True
     case _:                  False
+
+# None sorts before any present value.
+def cmp_Option(cmp: (a, a) -> Comparison)(left: Option[a], right: Option[a]) -> Comparison:
+  match (left, right):
+    case (None, None): EQ
+    case (None, Some(_)): LT
+    case (Some(_), None): GT
+    case (Some(x), Some(y)): cmp(x, y)
+
+def map_Option(opt: Option[a], fn: a -> b) -> Option[b]:
+  match opt:
+    case Some(x): Some(fn(x))
+    case None: None
+
+# Chain an optional computation with <-, skipping fn for None.
+def if_Some(opt: Option[a], fn: a -> Option[b]) -> Option[b]:
+  match opt:
+    case Some(x): fn(x)
+    case None: None
+
+# Evaluate default only when the value is absent.
+def get_or_Option(opt: Option[a], default: () -> a) -> a:
+  match opt:
+    case Some(x): x
+    case None: default()
+
+# Evaluate alternative only when the value is absent.
+def or_else_Option(opt: Option[a], alternative: () -> Option[a]) -> Option[a]:
+  match opt:
+    case Some(_): opt
+    case None: alternative()
+
+tests = TestSuite("Option", [
+  Assertion(eq_Option(eq_Int)(None, None), "both absent"),
+  Assertion(not(eq_Option(eq_Int)(Some(1), None)), "one absent"),
+  Assertion(eq_Option(eq_Int)(Some(1), Some(1)), "both present"),
+  Assertion(cmp_Option(cmp_Int)(None, None) matches EQ, "absent tie"),
+  Assertion(cmp_Option(cmp_Int)(None, Some(-1)) matches LT, "absent first"),
+  Assertion(cmp_Option(cmp_Int)(Some(-1), None) matches GT, "present last"),
+  Assertion(cmp_Option(cmp_Int)(Some(2), Some(3)) matches LT, "compare values"),
+  Assertion(map_Option(Some(2), int_to_String) matches Some("2"), "map present"),
+  Assertion(map_Option(None, int_to_String) matches None, "map absent"),
+  Assertion(if_Some(Some("3"), string_to_Int) matches Some(3), "bind present"),
+  Assertion(if_Some(Some("x"), string_to_Int) matches None, "bind failure"),
+  Assertion(if_Some(None, string_to_Int) matches None, "bind absent"),
+  Assertion(get_or_Option(Some(1), () -> 2) matches 1, "keep value"),
+  Assertion(get_or_Option(None, () -> 2) matches 2, "use default"),
+  Assertion(or_else_Option(Some(1), () -> Some(2)) matches Some(1), "keep option"),
+  Assertion(or_else_Option(None, () -> Some(2)) matches Some(2), "use alternative"),
+])

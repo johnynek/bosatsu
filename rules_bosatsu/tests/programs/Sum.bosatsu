@@ -1,8 +1,8 @@
 package Demo/Sum
 
-from Bosatsu/Collection/Array import foldl_Array, from_List_Array
+from Bosatsu/Array import foldl_Array, list_to_Array
 
 export total
 
 # Uses the toolchain core, and exports only an Int.
-total = from_List_Array([3, 4]).foldl_Array(0, add)
+total = list_to_Array([3, 4]).foldl_Array(0, add)

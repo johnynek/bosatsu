@@ -4,16 +4,16 @@ from Bosatsu/IO/Path import (
   Path, path_sep, path_file_name, path_parent, is_file_name, string_to_Path, bytes_to_Path,
   path_to_Bytes, path_to_String, path_join, cmp_Path,
 )
-from Bosatsu/IO/Bytes import concat_all_Bytes, ends_with_Bytes, utf8_bytes_from_String, from_List_Int
+from Bosatsu/Bytes import concat_all_Bytes, ends_with_Bytes, string_to_utf8_Bytes, int_List_to_Bytes
 from Bosatsu/IO/Random import random_hex
 from Bosatsu/IO/Time import Instant, now_wall
 from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
 from Bosatsu/IO/Handle import Handle, with_handle, close, flush, read_utf8, write_utf8, write_bytes
-from Bosatsu/Prog import ProgTest, Prog, Var, recover, raise_error, pure, recursive, await, map, map_err, new_var, get, set, modify
+from Bosatsu/Prog import ProgTest, Prog, Var, recover, raise_error, pure, recursive, await, map, map_error, new_var, get, set, modify
 from Bosatsu/Prog/Concurrent import bracket, uncancelable, with_fiber, cancel, cede, Canceled
 
 export (
-  PosixMode, posix_mode, posix_mode_to_Int,
+  PosixMode, int_to_PosixMode, posix_mode_to_Int,
   CreationMode(), OpenMode(), RenameMode(), FileKind(), FileStat(), TempFile(),
   open_file, open_file_follow, open_at, create_file, create_file_at,
   with_file, with_file_follow, with_new_file,
@@ -31,7 +31,7 @@ exposes Bosatsu/IO/Error, Bosatsu/IO/Handle, Bosatsu/IO/Path, Bosatsu/IO/Time, B
 
 struct PosixMode(bits: Int)
 
-def posix_mode(bits: Int) -> Option[PosixMode]:
+def int_to_PosixMode(bits: Int) -> Option[PosixMode]:
   Some(PosixMode(bits)) if bits.and_Int(4095).eq_Int(bits) else None
 
 def posix_mode_to_Int(mode: PosixMode) -> Int:
@@ -167,7 +167,7 @@ stage_name: Prog[IOError, Path] = (
 )
 
 invalid_name = InvalidArgument("expected one ordinary file name")
-slash = utf8_bytes_from_String("/")
+slash = string_to_utf8_Bytes("/")
 
 def checked[a](name: Path, action: Prog[IOError, a]) -> Prog[IOError, a]:
   action if is_file_name(name) else raise_error(invalid_name)
@@ -900,8 +900,8 @@ def relative_symlink_test(before: Path, after: Path, name: Path, target: Path) -
   )
 
 def symlink_test(path: Path, link: Path, link_name: Path, moved: Path, name: Path, bad: Path) -> Prog[IOError, Test]:
-  dot_slash = utf8_bytes_from_String("./")
-  raw_bytes = concat_all_Bytes([*[dot_slash for _ in range(150)], from_List_Int([255, 47, 47])])
+  dot_slash = string_to_utf8_Bytes("./")
+  raw_bytes = concat_all_Bytes([*[dot_slash for _ in range(150)], int_List_to_Bytes([255, 47, 47])])
   match (string_to_Path("./original"), bytes_to_Path(raw_bytes)):
     case (Some(target), Some(raw_target)):
       (
@@ -1024,7 +1024,7 @@ def hold[a](gate: Var[Bool]) -> Prog[IOError, a]:
 def cancel_inside[a](gate: Var[Bool], scope: Prog[IOError, a]) -> Prog[IOError, Bool]:
   with_fiber(scope, fiber -> (
     _ <- pass_gate(gate).await()
-    out <- cancel(fiber).map_err(_ -> InvalidArgument("cancel was rejected")).await()
+    out <- cancel(fiber).map_error(_ -> InvalidArgument("cancel was rejected")).await()
     pure(out matches Canceled)
   ), cleanup_errors)
 
@@ -1287,7 +1287,7 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
     unicode <- with_temp_file(Some(root), "text", "", file -> (
       TempFile(_, h) = file
       _ <- write_utf8(h, "🙂z").await()
-      _ <- write_bytes(h, from_List_Int([255])).await()
+      _ <- write_bytes(h, int_List_to_Bytes([255])).await()
       _ <- seek(h, 0).await()
       first <- read_utf8(h, 1).await()
       second <- read_utf8(h, 1).await()

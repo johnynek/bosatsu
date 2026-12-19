@@ -4,13 +4,13 @@ from Bosatsu/Prog import Prog, ProgTest, pure, await, map, recover
 from Bosatsu/IO/Error import IOError, Unsupported, BadFileDescriptor, MultipleErrors, error_to_String
 from Bosatsu/IO/Handle import Handle, stdin, stdout, stderr, close
 from Bosatsu/IO/File import TempFile, with_temp_file, create_temp_dir, with_dir, remove_dir
-from Bosatsu/IO/Time import duration_from_seconds
+from Bosatsu/IO/Time import seconds_to_Duration
+from Bosatsu/IO/System import get_env
 from Bosatsu/IO/Process import (
   SpawnResult,
   StdioConfig,
   Pipe,
   Null,
-  get_env,
   with_process,
 )
 from Bosatsu/IO/Terminal import (
@@ -137,7 +137,7 @@ def directory_test() -> Prog[IOError, Test]:
 def pipe_test() -> Prog[IOError, Test]:
   recover(
     with_process(
-      "/bin/sh", ["-c", "cat"], StdioConfig(Pipe, Pipe, Null), duration_from_seconds(1),
+      "/bin/sh", ["-c", "cat"], StdioConfig(Pipe, Pipe, Null), seconds_to_Duration(1),
       err -> err,
       (first, second) -> MultipleErrors("terminal pipe test", first, second),
       spawned -> match spawned:

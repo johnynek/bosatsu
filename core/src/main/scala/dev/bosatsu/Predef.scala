@@ -6,7 +6,7 @@ import dev.bosatsu.ReservedPackage.{
   Eval as EvalPackage,
   Float64 as Float64Package,
   Int64 as Int64Package,
-  IoBytes as IoBytesPackage,
+  Bytes as BytesPackage,
   IoRandom as IoRandomPackage,
   Lazy as LazyPackage,
   Prog as ProgPackage,
@@ -67,82 +67,82 @@ object Predef {
   val predefString: String =
     loadFileInCompile(PredefName.source)
 
-  private def addIoBytesExternals(externals: Externals): Externals =
+  private def addBytesExternals(externals: Externals): Externals =
     externals
       .add(
-        IoBytesPackage.external("empty_Bytes"),
+        BytesPackage.external("empty_Bytes"),
         FfiCall.Const(PredefImpl.emptyBytes)
       )
       .add(
-        IoBytesPackage.external("from_List_Int"),
-        FfiCall.Fn1(PredefImpl.from_List_Int(_))
+        BytesPackage.external("int_List_to_Bytes"),
+        FfiCall.Fn1(PredefImpl.int_List_to_Bytes(_))
       )
       .add(
-        IoBytesPackage.external("from_Array_Int"),
-        FfiCall.Fn1(PredefImpl.from_Array_Int(_))
+        BytesPackage.external("int_Array_to_Bytes"),
+        FfiCall.Fn1(PredefImpl.int_Array_to_Bytes(_))
       )
       .add(
-        IoBytesPackage.external("to_List_Int"),
-        FfiCall.Fn1(PredefImpl.to_List_Int(_))
+        BytesPackage.external("bytes_to_Int_List"),
+        FfiCall.Fn1(PredefImpl.bytes_to_Int_List(_))
       )
       .add(
-        IoBytesPackage.external("to_Array_Int"),
-        FfiCall.Fn1(PredefImpl.to_Array_Int(_))
+        BytesPackage.external("bytes_to_Int_Array"),
+        FfiCall.Fn1(PredefImpl.bytes_to_Int_Array(_))
       )
       .add(
-        IoBytesPackage.external("cmp_Bytes"),
+        BytesPackage.external("cmp_Bytes"),
         FfiCall.Fn2(PredefImpl.cmp_Bytes(_, _))
       )
       .add(
-        IoBytesPackage.external("size_Bytes"),
-        FfiCall.Fn1(PredefImpl.size_Bytes(_))
+        BytesPackage.external("length_Bytes"),
+        FfiCall.Fn1(PredefImpl.length_Bytes(_))
       )
       .add(
-        IoBytesPackage.external("hex_String"),
-        FfiCall.Fn1(PredefImpl.hex_String(_))
+        BytesPackage.external("bytes_to_hex_String"),
+        FfiCall.Fn1(PredefImpl.bytes_to_hex_String(_))
       )
       .add(
-        IoBytesPackage.external("get_map_Bytes"),
+        BytesPackage.external("get_map_Bytes"),
         FfiCall.Fn4(PredefImpl.get_map_Bytes(_, _, _, _))
       )
       .add(
-        IoBytesPackage.external("get_or_Bytes"),
+        BytesPackage.external("get_or_Bytes"),
         FfiCall.Fn3(PredefImpl.get_or_Bytes(_, _, _))
       )
       .add(
-        IoBytesPackage.external("foldl_Bytes"),
+        BytesPackage.external("foldl_Bytes"),
         FfiCall.Fn3(PredefImpl.foldl_Bytes(_, _, _))
       )
       .add(
-        IoBytesPackage.external("concat_all_Bytes"),
+        BytesPackage.external("concat_all_Bytes"),
         FfiCall.Fn1(PredefImpl.concat_all_Bytes(_))
       )
       .add(
-        IoBytesPackage.external("slice_Bytes"),
+        BytesPackage.external("slice_Bytes"),
         FfiCall.Fn3(PredefImpl.slice_Bytes(_, _, _))
       )
       .add(
-        IoBytesPackage.external("starts_with_Bytes"),
+        BytesPackage.external("starts_with_Bytes"),
         FfiCall.Fn2(PredefImpl.starts_with_Bytes(_, _))
       )
       .add(
-        IoBytesPackage.external("ends_with_Bytes"),
+        BytesPackage.external("ends_with_Bytes"),
         FfiCall.Fn2(PredefImpl.ends_with_Bytes(_, _))
       )
       .add(
-        IoBytesPackage.external("find_Bytes"),
-        FfiCall.Fn3(PredefImpl.find_Bytes(_, _, _))
+        BytesPackage.external("index_of_Bytes"),
+        FfiCall.Fn3(PredefImpl.index_of_Bytes(_, _, _))
       )
       .add(
-        IoBytesPackage.external("utf8_bytes_from_String"),
-        FfiCall.Fn1(PredefImpl.utf8_bytes_from_String(_))
+        BytesPackage.external("string_to_utf8_Bytes"),
+        FfiCall.Fn1(PredefImpl.string_to_utf8_Bytes(_))
       )
       .add(
-        IoBytesPackage.external("utf8_bytes_to_String"),
-        FfiCall.Fn1(PredefImpl.utf8_bytes_to_String(_))
+        BytesPackage.external("utf8_Bytes_to_String"),
+        FfiCall.Fn1(PredefImpl.utf8_Bytes_to_String(_))
       )
       .add(
-        IoBytesPackage.external("utf8_Char_at"),
+        BytesPackage.external("utf8_Char_at"),
         FfiCall.Fn2(PredefImpl.utf8_Char_at(_, _))
       )
 
@@ -154,7 +154,7 @@ object Predef {
 
   // Shared with file-only evaluators. Keep host effects in evalExternals.
   private[bosatsu] val pureExternals: Externals =
-    addIoBytesExternals(
+    addBytesExternals(
       Externals.empty
       .add(PredefName.external("add"), FfiCall.Fn2(PredefImpl.add(_, _)))
       .add(PredefName.external("addf"), FfiCall.Fn2(PredefImpl.addf(_, _)))
@@ -276,16 +276,16 @@ object Predef {
         FfiCall.Fn2(PredefImpl.tabulate_Array(_, _))
       )
       .add(
-        ArrayPackage.external("from_List_Array"),
-        FfiCall.Fn1(PredefImpl.from_List_Array(_))
+        ArrayPackage.external("list_to_Array"),
+        FfiCall.Fn1(PredefImpl.list_to_Array(_))
       )
       .add(
-        ArrayPackage.external("to_List_Array"),
-        FfiCall.Fn1(PredefImpl.to_List_Array(_))
+        ArrayPackage.external("array_to_List"),
+        FfiCall.Fn1(PredefImpl.array_to_List(_))
       )
       .add(
-        ArrayPackage.external("size_Array"),
-        FfiCall.Fn1(PredefImpl.size_Array(_))
+        ArrayPackage.external("length_Array"),
+        FfiCall.Fn1(PredefImpl.length_Array(_))
       )
       .add(
         ArrayPackage.external("get_map_Array"),
@@ -487,8 +487,8 @@ object Predef {
         Float64Package.external("int_to_Float64"),
         FfiCall.Fn1(PredefImpl.int_to_Float64(_))
       )
-      .add(Int64Package.external("min_i64"), FfiCall.Const(PredefImpl.min_i64))
-      .add(Int64Package.external("max_i64"), FfiCall.Const(PredefImpl.max_i64))
+      .add(Int64Package.external("min_value_Int64"), FfiCall.Const(PredefImpl.min_value_Int64))
+      .add(Int64Package.external("max_value_Int64"), FfiCall.Const(PredefImpl.max_value_Int64))
       .add(
         Int64Package.external("int_to_Int64"),
         FfiCall.Fn1(PredefImpl.int_to_Int64(_))
@@ -1255,8 +1255,8 @@ object PredefImpl {
   def int_to_Float64(a: Value): Value =
     vf(intRaw(a).toDouble)
 
-  val min_i64: Value = vi64(Long.MinValue)
-  val max_i64: Value = vi64(Long.MaxValue)
+  val min_value_Int64: Value = vi64(Long.MinValue)
+  val max_value_Int64: Value = vi64(Long.MaxValue)
 
   def int_to_Int64(a: Value): Value = {
     val value = i(a)
@@ -4088,7 +4088,7 @@ object PredefImpl {
   private def copyView(arr: ArrayValue): Array[Value] =
     java.util.Arrays.copyOfRange(arr.data, arr.offset, arr.offset + arr.len)
 
-  def from_List_Int(items: Value): Value = {
+  def int_List_to_Bytes(items: Value): Value = {
     var current = items
     var count = 0
 
@@ -4127,7 +4127,7 @@ object PredefImpl {
     }
   }
 
-  def from_Array_Int(array: Value): Value = {
+  def int_Array_to_Bytes(array: Value): Value = {
     val arr = asArray(array)
     if (arr.len <= 0) emptyBytes
     else {
@@ -4141,7 +4141,7 @@ object PredefImpl {
     }
   }
 
-  def to_List_Int(bytesValue: Value): Value = {
+  def bytes_to_Int_List(bytesValue: Value): Value = {
     val bytes = asBytes(bytesValue)
     var idx = bytes.len - 1
     var res: Value = VList.VNil
@@ -4152,7 +4152,7 @@ object PredefImpl {
     res
   }
 
-  def to_Array_Int(bytesValue: Value): Value = {
+  def bytes_to_Int_Array(bytesValue: Value): Value = {
     val bytes = asBytes(bytesValue)
     if (bytes.len <= 0) emptyArray
     else {
@@ -4174,10 +4174,10 @@ object PredefImpl {
     )
   }
 
-  def size_Bytes(bytesValue: Value): Value =
+  def length_Bytes(bytesValue: Value): Value =
     VInt(asBytes(bytesValue).len)
 
-  def hex_String(bytesValue: Value): Value = {
+  def bytes_to_hex_String(bytesValue: Value): Value = {
     val bytes = asBytes(bytesValue)
     Value.Str(Bytes.hexSlice(
       bytes.data, bytes.offset, bytes.len, PredefIoCorePlatform.maxStringLength
@@ -4197,7 +4197,7 @@ object PredefImpl {
           NonEmptyList(byteToIntValue(bytes.data(bytes.offset + idx)), Nil)
         )
       case None =>
-        default.asFn(NonEmptyList(UnitValue, Nil))
+        default.asFn(NonEmptyList(index, Nil))
     }
   }
 
@@ -4327,7 +4327,7 @@ object PredefImpl {
     }
   }
 
-  def find_Bytes(bytesValue: Value, needleValue: Value, start: Value): Value = {
+  def index_of_Bytes(bytesValue: Value, needleValue: Value, start: Value): Value = {
     val bytes = asBytes(bytesValue)
     val needle = asBytes(needleValue)
     val lenBI = BigInteger.valueOf(bytes.len.toLong)
@@ -4337,11 +4337,11 @@ object PredefImpl {
       else if (startRaw.compareTo(lenBI) > 0) lenBI
       else startRaw
 
-    if (needle.len == 0) VInt(startClamped)
+    if (needle.len == 0) VOption.some(VInt(startClamped))
     else {
       val startIdx = startClamped.intValue
       val maxStart = bytes.len - needle.len
-      if (startIdx > maxStart) VInt(-1)
+      if (startIdx > maxStart) VOption.none
       else {
         var idx = startIdx
         var found = -1
@@ -4359,12 +4359,12 @@ object PredefImpl {
           if (matches) found = idx
           else idx = idx + 1
         }
-        VInt(found)
+        if (found < 0) VOption.none else VOption.some(VInt(found))
       }
     }
   }
 
-  def utf8_bytes_from_String(strValue: Value): Value =
+  def string_to_utf8_Bytes(strValue: Value): Value =
     strValue match {
       case Value.Str(str) =>
         val utf8 = Bytes.fromUTF8String(str)
@@ -4376,7 +4376,7 @@ object PredefImpl {
       // $COVERAGE-ON$
     }
 
-  def utf8_bytes_to_String(bytesValue: Value): Value = {
+  def utf8_Bytes_to_String(bytesValue: Value): Value = {
     val bytes = asBytes(bytesValue)
     bytes.data.decodeUtf8Slice(bytes.offset, bytes.len) match {
       case Right(str) => VOption.some(Value.Str(str))
@@ -4414,7 +4414,7 @@ object PredefImpl {
     }
   }
 
-  def from_List_Array(items: Value): Value = {
+  def list_to_Array(items: Value): Value = {
     val bldr = List.newBuilder[Value]
 
     @annotation.tailrec
@@ -4436,7 +4436,7 @@ object PredefImpl {
     else ExternalValue(ArrayValue(arr, 0, arr.length))
   }
 
-  def to_List_Array(array: Value): Value = {
+  def array_to_List(array: Value): Value = {
     val arr = asArray(array)
     var idx = arr.len - 1
     var res: Value = VList.VNil
@@ -4447,7 +4447,7 @@ object PredefImpl {
     res
   }
 
-  def size_Array(array: Value): Value =
+  def length_Array(array: Value): Value =
     vi64(asArray(array).len.toLong)
 
   def get_map_Array(
@@ -4498,7 +4498,7 @@ object PredefImpl {
     acc
   }
 
-  def foldr_Array(array: Value, init: Value, fn: Value): Value = {
+  def foldr_Array(array: Value, fn: Value, init: Value): Value = {
     val arr = asArray(array)
     val fnT = fn.asFn
     var idx = arr.len - 1

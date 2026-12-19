@@ -3,8 +3,10 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-TMPDIR_ROOT="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+TMPDIR_ROOT="${TMPDIR:-/tmp}"
 WORKDIR="$(mktemp -d "${TMPDIR_ROOT%/}/bosatsu-launcher-test.XXXXXX")"
+# The Java launcher resolves the repo root physically, including symlinked TMPDIRs.
+WORKDIR="$(cd "$WORKDIR" && pwd -P)"
 cleanup() {
   rm -rf "$WORKDIR"
 }
@@ -60,6 +62,7 @@ EOF
 chmod +x "$FAKE_BIN/java"
 
 PARAMS='@params file 雪'
+# Match bosatsuj and test_cli.sh when testing a staged candidate assembly.
 JAR_PATH="${BOSATSU_JAR:-}"
 if [ -z "$JAR_PATH" ]; then
   JAR_PATH="$(

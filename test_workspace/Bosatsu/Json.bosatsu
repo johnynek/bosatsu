@@ -1,5 +1,6 @@
 package Bosatsu/Json
 
+from Bosatsu/Option import if_Some
 from Bosatsu/Char import (
   char_to_Int,
   from_digit,
@@ -20,7 +21,7 @@ from Bosatsu/Num/Float64 import (
   neg_inf,
   string_to_Float64,
 )
-from Bosatsu/Eval import Eval, defer, done, eval, false_Eval, flat_map, true_Eval
+from Bosatsu/Eval import Eval, defer, done, eval, flat_map
 
 export Json(), parse_Json, render_Json, render_Json_to_List, eq_Json, Optional(), Nullable()
 
@@ -54,13 +55,6 @@ def gte_Int(left: Int, right: Int) -> Bool:
 
 def in_range_Int(item: Int, low: Int, high: Int) -> Bool:
   andb(gte_Int(item, low), lte_Int(item, high))
-
-def if_Some(o: Option[a], fn: a -> Option[b]) -> Option[b]:
-  match o:
-    case Some(a):
-      fn(a)
-    case None:
-      None
 
 def drop_ws(s: String) -> String:
   def trim_chars(chars: List[Char]) -> String:
@@ -554,6 +548,9 @@ def render_Json_to_List(j: Json) -> List[String]:
 
 def render_Json(j: Json) -> String:
   concat_String(render_Json_to_List(j))
+
+true_Eval: Eval[Bool] = done(True)
+false_Eval: Eval[Bool] = done(False)
 
 # Separate element types let the recursion checker track each item's source.
 def eq_items_eval(
