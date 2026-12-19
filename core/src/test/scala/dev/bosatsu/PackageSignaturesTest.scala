@@ -441,7 +441,7 @@ class PackageSignaturesTest extends munit.FunSuite {
       checked.scopeMap, index, checked.scopeMap.dependencies,
       Map(clientName -> Some(Nil)), List(localRoots.last)
     )
-    assert(missing.swap.toOption.get.contains("no directly declared interface contains local package Local/Facade"))
+    assert(missing.swap.toOption.get.contains("no declared interface contains local package Local/Facade"))
 
     val conflictingSource = PackageBindings.validateAgainstInspection(
       checked.scopeMap.copy(members = checked.scopeMap.members + facadeName),
@@ -703,15 +703,18 @@ class PackageSignaturesTest extends munit.FunSuite {
   }
 
   test("strict interface checks use path identity even when diagnostic names coincide") {
-    final case class FileId(id: Int)
+    final case class FileId(id: Int, spelling: String)
+    given Ordering[FileId] = Ordering.by(_.id)
     given Show[FileId] = Show.show(_ => "packages.sig")
-    val selected = PackageSignatures.Input(FileId(1), Some("//:group"))
-    val other = PackageSignatures.Input(FileId(2), Some("//:group"))
+    val selected = PackageSignatures.Input(FileId(1, "packages.sig"), Some("//:group"))
+    val other = PackageSignatures.Input(FileId(2, "other.sig"), Some("//:group"))
     val resolution = success(PackageSignatures.plan(
       List(selected -> signature(ownerIface), other -> signature()),
       List(client -> List(owner)), builtinPredef = true
     ))
     assertEquals(resolution.origins, Map(owner -> selected))
+    val alias = selected.copy(path = FileId(1, "./packages.sig"))
+    assert(resolution.checkUsed(List(alias)).isSuccess)
     assertEquals(resolution.checkUsed(List(selected, other)).failed.get.getMessage,
       "unused direct interfaces: packages.sig (//:group)")
   }

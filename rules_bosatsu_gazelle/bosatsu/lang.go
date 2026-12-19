@@ -1,9 +1,8 @@
 // Package bosatsu is a Gazelle language extension for rules_bosatsu.
 //
 // It groups each directory's .bosatsu files into a bosatsu_packages target,
-// keeping hand-chosen groups, and writes each group's deps from the package
-// headers: every package its files import, plus every package those expose,
-// recursively. Directives in a BUILD file select bosatsu_test and
+// keeping hand-chosen groups. Its headers determine deps (imports) and
+// exports (exposes) independently. Directives in a BUILD file select bosatsu_test and
 // bosatsu_binary targets for that directory only:
 //
 //	# gazelle:bosatsu_test GROUP
@@ -92,7 +91,7 @@ func (*bosatsuLang) Kinds() map[string]rule.KindInfo {
 			LoadedFrom:     defs,
 			NonEmptyAttrs:  map[string]bool{"srcs": true},
 			MergeableAttrs: map[string]bool{"srcs": true},
-			ResolveAttrs:   map[string]bool{"deps": true},
+			ResolveAttrs:   map[string]bool{"deps": true, "exports": true},
 		},
 		// Tests and binaries are generated only where none exists for the
 		// group or main package, so they are never merged.

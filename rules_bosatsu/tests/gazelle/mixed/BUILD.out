@@ -13,15 +13,16 @@ bosatsu_packages(
 genrule(
     name = "gen_source",
     outs = ["Gen.bosatsu"],
-    cmd = "printf 'package Gz/Gen\\n\\nfrom Gz/One import one\\n\\nexport gen\\n\\ngen = one\\n' > $@",
+    cmd = "printf 'package Gz/Gen\\n\\nfrom Gz/Base import make\\n\\nexport gen\\nexposes Gz/Base\\n\\ngen = make\\n' > $@",
 )
 
 # Gazelle cannot read a generated source, so it keeps this group's srcs and
-# deps as they are.
+# both dependency attributes as they are.
 bosatsu_packages(
     name = "generated",
     srcs = ["Gen.bosatsu"],
-    deps = [":pair"],
+    exports = ["//gazelle/base"],
+    deps = ["//gazelle/base"],
 )
 
 bosatsu_packages(

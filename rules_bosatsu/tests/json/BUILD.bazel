@@ -8,6 +8,7 @@ bosatsu_packages(
 bosatsu_packages(
     name = "render",
     srcs = ["Render.bosatsu"],
+    exports = [":types"],
     deps = [":types"],
 )
 

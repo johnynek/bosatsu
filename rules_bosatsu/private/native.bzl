@@ -11,8 +11,8 @@ manifest, the dependency context and the label map expand them when the
 action runs.
 
 Imported libraries join the same action. The groups compile against each
-import's interface with no scope map, so the manifest names the libraries
-they depend on directly as `library_roots`, and the dependency context pins
+import's interface with no scope map. The manifest names imported libraries
+and their public closures as `library_roots`. The dependency context pins
 every library file those reach. emit-c authenticates that whole graph again,
 binds each group import to the one root or core that exports the package,
 and keeps each library's private dependencies in its own scope, so two

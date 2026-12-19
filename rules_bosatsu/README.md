@@ -62,26 +62,38 @@ bosatsu_packages(name = "types", srcs = ["Types.bosatsu"])
 bosatsu_packages(
     name = "api",
     srcs = ["Api.bosatsu"],  # imports and exposes Demo/Types
+    exports = [":types"],
     deps = [":types"],
 )
 
 bosatsu_packages(
     name = "main",
     srcs = ["Main.bosatsu"],  # imports Demo/Api and Bosatsu/Prog
-    deps = [":api", ":types", "@bosatsu_toolchains//:core"],
+    deps = [":api", "@bosatsu_toolchains//:core"],
 )
 ```
 
 Each group compiles to `<name>.bosatsu_package` (typed implementations) and
-`<name>.bosatsig` (public interfaces). Dependent groups read only the
-signature, so an edit that leaves a group's signature bytes unchanged, such as
+`<name>.bosatsig` (public interfaces). Dependent groups read the signatures of their
+direct dependencies and their public closures. An edit that leaves a group's signature bytes unchanged, such as
 a body edit that keeps every exported type, recompiles only that group. The
-harness checks this with execution logs. `deps` must supply
-exactly the providers of the packages the sources import, plus every package
-those providers expose, transitively: `:main` needs `:types` because
-`Demo/Api` exposes `Demo/Types`. A missing provider fails with the import
-route; an unused one fails with its file and label. Bosatsu/Predef is
-implicit.
+harness checks this with execution logs.
+
+- Put the providers of all external source imports in `deps`.
+- Put the providers named in the group's own `exposes` declarations in
+  `exports`. A provider can appear in both lists.
+- Omit group-local packages and implicit `Bosatsu/Predef` from both lists.
+
+Here `:main` inherits the signature of `:types` through `:api`. It can use
+values of inferred types from `Demo/Types`. Importing a name directly from
+`Demo/Types` requires adding `:types` to `deps`. If `:main` exports a value
+whose inferred type exposes `Demo/Types`, declare `exposes Demo/Types` and
+add `:types` to `exports`. The compiler checks both sets exactly.
+
+Use a candidate compiler with `--check-exports` support for this example.
+The pinned 0.0.71 compiler supports the older convention only. With that
+compiler omit `exports` and include all signatures required by exposures
+in consumer `deps`. When upgrading, run Gazelle to migrate both lists.
 
 `@bosatsu_toolchains//:core` is the release manifest's core library. Its
 compile view is the library's exported interface, projected by
@@ -261,7 +273,7 @@ bosatsu_packages(name = "prog", srcs = ["Prog.bosatsu"])
 bosatsu_packages(
     name = "source_main",
     srcs = ["Main.bosatsu"],
-    deps = [":api", ":prog", ":types"],  # :prog in place of core
+    deps = [":api", ":prog"],  # :prog in place of core
 )
 ```
 
@@ -329,8 +341,9 @@ releases of one library declared as `shared_v1` and `shared_v2`. `exports`
 names the releases behind the library's public dependency edges, including
 legacy unused-transitive-public ones, and `deps` those behind its private
 edges. Each entry is another tag's name or `@bosatsu_toolchains//:core`. A
-group that imports Parser then lists `"@parser//:lib"` in its `deps`, plus
-`"@common//:lib"` if a Parser package it imports exposes a Common package.
+group importing Parser lists `"@parser//:lib"` in its `deps` and inherits
+Common's interface. Add `"@common//:lib"` to that group's `deps` only when
+it imports Common directly.
 
 The extension reads no library and adds nothing to `MODULE.bazel.lock`: the
 pins already live in `MODULE.bazel`. Only the root module's tags are used, and
@@ -365,18 +378,18 @@ against fails. Two different files claiming one name and version fail
 wherever they meet: in an import's action, or in the emission of a program
 whose groups reach both.
 Then it projects the library's exported interface, which groups compile
-against like core's. A test or program links the verified implementations,
-and each library keeps its private dependencies in its own scope: Parser's
-private `Left` and `Right` can use two releases of `Shared/Api` in one
-program, as long as no group imports both.
+against like core's. Native emission and JSON evaluation validate a group's
+interface digests against its imported libraries and their public closures.
+Private dependencies keep their own scopes. Parser's private `Left` and
+`Right` can use two releases of `Shared/Api` in one program without adding
+either release to the group's public namespace.
 
 ## Generating BUILD files
 
 [rules_bosatsu_gazelle](../rules_bosatsu_gazelle/README.md) is a Gazelle
 extension that groups each directory's sources into a `bosatsu_packages`
-target, keeps hand-chosen groups, and writes each group's deps from the
-package headers: every package its sources import and, through `exposes`,
-every package those expose. Tests and programs come from
+target, keeps hand-chosen groups, and writes each group's `deps` from
+imports and `exports` from `exposes` in its own source headers. Tests and programs come from
 `# gazelle:bosatsu_test` and `# gazelle:bosatsu_binary` directives. It is a
 separate module, so using these rules does not bring in rules_go or Gazelle.
 

@@ -1,0 +1,9 @@
+package Strict/Named
+
+from Strict/X import shared
+from Strict/Y import Token
+
+export value
+exposes Strict/Y
+
+value: Token = shared

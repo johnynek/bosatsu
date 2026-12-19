@@ -164,6 +164,22 @@ class CompilerApiScopedTest extends munit.FunSuite with ParTest {
     assertEquals(prepared.selection.members(sourceProvider).sourceDependencies, Nil)
   }
 
+  test("scoped preparation requires every declared signature to be loaded") {
+    val map = scopeMap(List(packageName("App")), Nil, Nil)
+    val result = CompilerApi.prepareScopedCompilation(
+      sourceFiles(parsed("package App\nvalue = 1")),
+      map.copy(directInterfaces = SortedSet(path("missing.sig"))),
+      importedInputs,
+      Nil,
+      builtinPredef = true
+    )
+
+    assertEquals(
+      result.failed.get.getMessage,
+      "loaded interface files do not match scope-map interface inputs"
+    )
+  }
+
   test("scoped preparation does not use declared edges as source evidence") {
     val app = packageName("App")
     val provider = packageName("Provider")

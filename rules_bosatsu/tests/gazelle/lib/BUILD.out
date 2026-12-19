@@ -11,6 +11,7 @@ bosatsu_packages(
         "LibUtil.bosatsu",
     ],
     visibility = ["//visibility:public"],
+    exports = ["//gazelle/base"],
     deps = ["//gazelle/base"],
 )
 

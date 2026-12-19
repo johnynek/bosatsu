@@ -73,10 +73,11 @@ trait PlatformIO[F[_], Path] {
     * The flag carries the implicit compiler implementation to runtime callers.
     */
   private[bosatsu] def readStandalonePackages(paths: List[Path]): F[(List[Package.Compiled], Boolean)] =
-    paths.parTraverse(readPackageBundle).flatMap { bundles =>
-      canPromiseF.compute(ProtoConverter.packagesFromProtoBundles(bundles, Nil)).flatMap(moduleIOMonad.fromTry)
-        .map { case (_, packages) => (packages, bundles.exists(ProtoConverter.usesCompilerPredef)) }
-    }
+    for {
+      bundles <- paths.parTraverse(readPackageBundle)
+      tryDecoded <- canPromiseF.compute(ProtoConverter.packagesFromProtoBundles(bundles, Nil))
+      decoded <- moduleIOMonad.fromTry(tryDecoded)
+    } yield (decoded._2, bundles.exists(ProtoConverter.usesCompilerPredef))
 
   def readPackageBundle(path: Path): F[proto.Packages] =
     readBytes(path).flatMap(bytes =>
