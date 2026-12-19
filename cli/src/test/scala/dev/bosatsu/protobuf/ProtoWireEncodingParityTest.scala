@@ -1,240 +1,128 @@
 package dev.bosatsu.protobuf
 
+import com.google.protobuf.{ByteString, Descriptors, DynamicMessage}
 import com.google.protobuf.DescriptorProtos.{
   DescriptorProto,
   FieldDescriptorProto,
   FieldOptions,
   FileDescriptorProto
 }
-import com.google.protobuf.Descriptors
-import com.google.protobuf.DynamicMessage
-import dev.bosatsu.PackageName
-import dev.bosatsu.protobuf.ProtoDescriptorModel.{
-  Cardinality,
-  FieldModel,
-  FieldType,
-  MessageModel,
-  ProtoFileModel,
-  ScalarType,
-  Syntax
-}
-import java.nio.charset.StandardCharsets
+import com.google.protobuf.DescriptorProtos.FieldDescriptorProto.{Label, Type}
+import com.google.protobuf.compiler.plugin.CodeGeneratorRequest
+import com.google.protobuf.descriptor.{FileDescriptorProto as ScalaFileDescriptor}
+import dev.bosatsu.TestUtils
+import scala.concurrent.duration.DurationInt
 
 class ProtoWireEncodingParityTest extends munit.FunSuite {
+  override val munitTimeout = 2.minutes
 
-  private val modelPackage = PackageName.parts("Proto", "Config", "V1")
+  private def field(name: String, number: Int, kind: Type) =
+    FieldDescriptorProto.newBuilder()
+      .setName(name)
+      .setNumber(number)
+      .setLabel(Label.LABEL_OPTIONAL)
+      .setType(kind)
 
-  private val generatedModel =
-    ProtoFileModel(
-      fileName = "config_v1.proto",
-      protoPackage = Some("config.v1"),
-      bosatsuPackage = modelPackage,
-      outputFilePath = "Proto/Config/V1.bosatsu",
-      syntax = Syntax.Proto3,
-      enums = Vector.empty,
-      messages = Vector(
-        MessageModel(
-          protoName = "SimpleConfig",
-          bosatsuName = "SimpleConfig",
-          packageName = modelPackage,
-          fields = Vector(
-            FieldModel(
-              protoName = "name",
-              bosatsuName = "name",
-              number = 1,
-              cardinality = Cardinality.Singular,
-              fieldType = FieldType.Scalar(ScalarType.StringType),
-              packed = false
-            ),
-            FieldModel(
-              protoName = "replicas",
-              bosatsuName = "replicas",
-              number = 2,
-              cardinality = Cardinality.Singular,
-              fieldType = FieldType.Scalar(ScalarType.UInt32Type),
-              packed = false
-            ),
-            FieldModel(
-              protoName = "weights",
-              bosatsuName = "weights",
-              number = 3,
-              cardinality = Cardinality.Repeated,
-              fieldType = FieldType.Scalar(ScalarType.SInt32Type),
-              packed = true
-            ),
-            FieldModel(
-              protoName = "ratio",
-              bosatsuName = "ratio",
-              number = 4,
-              cardinality = Cardinality.Singular,
-              fieldType = FieldType.Scalar(ScalarType.FloatType),
-              packed = false
-            ),
-            FieldModel(
-              protoName = "epsilon",
-              bosatsuName = "epsilon",
-              number = 5,
-              cardinality = Cardinality.Singular,
-              fieldType = FieldType.Scalar(ScalarType.DoubleType),
-              packed = false
-            )
-          ),
-          oneofs = Vector.empty
-        )
-      )
-    )
+  private def repeated(name: String, number: Int, kind: Type, packed: Boolean) =
+    field(name, number, kind)
+      .setLabel(Label.LABEL_REPEATED)
+      .setOptions(FieldOptions.newBuilder().setPacked(packed))
 
-  private lazy val generatedSrc: String =
-    ProtoToBosatsu.renderAll(Vector(generatedModel)).head.content
-
-  private def requireField(
-      descriptor: Descriptors.Descriptor,
-      fieldName: String
-  ): Descriptors.FieldDescriptor =
-    Option(descriptor.findFieldByName(fieldName))
-      .getOrElse(fail(s"missing field: $fieldName"))
-
-  private def encodeVarint(value: Long): List[Int] = {
-    var rem = value
-    val out = scala.collection.mutable.ListBuffer.empty[Int]
-    while ((rem & ~0x7fL) != 0L) {
-      out += (((rem & 0x7fL) | 0x80L).toInt & 0xff)
-      rem = rem >>> 7
-    }
-    out += (rem.toInt & 0xff)
-    out.toList
-  }
-
-  private def fieldKey(fieldNumber: Int, wireType: Int): List[Int] =
-    encodeVarint(((fieldNumber << 3) | wireType).toLong)
-
-  private def zigZag32(value: Int): Long =
-    ((value << 1) ^ (value >> 31)).toLong & 0xffffffffL
-
-  private def fixed32LE(value: Int): List[Int] =
-    List(
-      value & 0xff,
-      (value >>> 8) & 0xff,
-      (value >>> 16) & 0xff,
-      (value >>> 24) & 0xff
-    )
-
-  private def fixed64LE(value: Long): List[Int] =
-    List(
-      (value & 0xffL).toInt,
-      ((value >>> 8) & 0xffL).toInt,
-      ((value >>> 16) & 0xffL).toInt,
-      ((value >>> 24) & 0xffL).toInt,
-      ((value >>> 32) & 0xffL).toInt,
-      ((value >>> 40) & 0xffL).toInt,
-      ((value >>> 48) & 0xffL).toInt,
-      ((value >>> 56) & 0xffL).toInt
-    )
-
-  private lazy val manualSimpleConfigBytes: List[Int] = {
-    val nameBytes = "api".getBytes(StandardCharsets.UTF_8).toList.map(_ & 0xff)
-    val weightsPayload =
-      List(-1, 0, 7).flatMap(n => encodeVarint(zigZag32(n)))
-    val ratioBits = java.lang.Float.floatToRawIntBits(0.5f)
-    val epsilonBits = java.lang.Double.doubleToRawLongBits(1.25d)
-
-    fieldKey(1, 2) ++
-      encodeVarint(nameBytes.length.toLong) ++
-      nameBytes ++
-      fieldKey(2, 0) ++
-      encodeVarint(3L) ++
-      fieldKey(3, 2) ++
-      encodeVarint(weightsPayload.length.toLong) ++
-      weightsPayload ++
-      fieldKey(4, 5) ++
-      fixed32LE(ratioBits) ++
-      fieldKey(5, 1) ++
-      fixed64LE(epsilonBits)
-  }
-
-  private lazy val javaSimpleConfigBytes: List[Int] = {
-    val message =
+  // Use the same schema for the Java oracle and the actual protoc plugin.
+  private val file = FileDescriptorProto.newBuilder()
+    .setName("config_v1.proto")
+    .setPackage("config.v1")
+    .setSyntax("proto3")
+    .addMessageType(
       DescriptorProto.newBuilder()
         .setName("SimpleConfig")
-        .addField(
-          FieldDescriptorProto.newBuilder()
-            .setName("name")
-            .setNumber(1)
-            .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
-            .setType(FieldDescriptorProto.Type.TYPE_STRING)
-            .build()
-        )
-        .addField(
-          FieldDescriptorProto.newBuilder()
-            .setName("replicas")
-            .setNumber(2)
-            .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
-            .setType(FieldDescriptorProto.Type.TYPE_UINT32)
-            .build()
-        )
-        .addField(
-          FieldDescriptorProto.newBuilder()
-            .setName("weights")
-            .setNumber(3)
-            .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
-            .setType(FieldDescriptorProto.Type.TYPE_SINT32)
-            .setOptions(FieldOptions.newBuilder().setPacked(true).build())
-            .build()
-        )
-        .addField(
-          FieldDescriptorProto.newBuilder()
-            .setName("ratio")
-            .setNumber(4)
-            .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
-            .setType(FieldDescriptorProto.Type.TYPE_FLOAT)
-            .build()
-        )
-        .addField(
-          FieldDescriptorProto.newBuilder()
-            .setName("epsilon")
-            .setNumber(5)
-            .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
-            .setType(FieldDescriptorProto.Type.TYPE_DOUBLE)
-            .build()
-        )
-        .build()
+        .addField(field("name", 1, Type.TYPE_STRING))
+        .addField(field("bits", 2, Type.TYPE_UINT32))
+        .addField(repeated("weights", 3, Type.TYPE_SINT32, packed = true))
+        .addField(field("ratio", 4, Type.TYPE_FLOAT))
+        .addField(field("epsilon", 5, Type.TYPE_DOUBLE))
+        .addField(field("count", 6, Type.TYPE_UINT64))
+        .addField(field("change", 7, Type.TYPE_SINT64))
+        .addField(field("offset", 8, Type.TYPE_INT32))
+        .addField(repeated("words", 9, Type.TYPE_FIXED64, packed = false))
+        .addField(repeated("samples", 10, Type.TYPE_SFIXED32, packed = true))
+        .addField(field("data", 11, Type.TYPE_BYTES))
+        .addField(field("total", 12, Type.TYPE_INT64))
+        .addField(field("mask", 13, Type.TYPE_FIXED32))
+        .addField(field("delta", 14, Type.TYPE_SFIXED64))
+    )
+    .build()
 
-    val file =
-      FileDescriptorProto.newBuilder()
-        .setName("config_v1.proto")
-        .setPackage("config.v1")
-        .setSyntax("proto3")
-        .addMessageType(message)
-        .build()
+  private val descriptor =
+    Descriptors.FileDescriptor.buildFrom(file, Array.empty).getMessageTypes.get(0)
 
-    val fileDescriptor = Descriptors.FileDescriptor.buildFrom(file, Array.empty)
-    val descriptor =
-      Option(fileDescriptor.findMessageTypeByName("SimpleConfig"))
-        .getOrElse(fail("missing message descriptor: SimpleConfig"))
+  private def named(name: String): Descriptors.FieldDescriptor =
+    Option(descriptor.findFieldByName(name)).getOrElse(fail(s"missing field $name"))
 
-    val builder = DynamicMessage.newBuilder(descriptor)
-    builder.setField(requireField(descriptor, "name"), "api")
-    builder.setField(requireField(descriptor, "replicas"), Int.box(3))
-    builder.addRepeatedField(requireField(descriptor, "weights"), Int.box(-1))
-    builder.addRepeatedField(requireField(descriptor, "weights"), Int.box(0))
-    builder.addRepeatedField(requireField(descriptor, "weights"), Int.box(7))
-    builder.setField(requireField(descriptor, "ratio"), Float.box(0.5f))
-    builder.setField(requireField(descriptor, "epsilon"), Double.box(1.25d))
+  private def byteList(message: DynamicMessage): String =
+    message.toByteArray.iterator.map(_ & 0xff).mkString("[", ", ", "]")
 
-    builder.build().toByteArray.toList.map(b => b & 0xff)
-  }
+  test("generated codecs round trip protobuf-java bytes and normalize mixed packing") {
+    val request = CodeGeneratorRequest.defaultInstance
+      .withProtoFile(Vector(ScalaFileDescriptor.parseFrom(file.toByteArray)))
+      .withFileToGenerate(Vector(file.getName))
+    val response = ProtocPluginMain.generateResponse(request)
+    assertEquals(response.error, None)
+    val generated = response.file.head.getContent
 
-  test("manual wire encoding parity matches protobuf-java bytes") {
-    assertEquals(manualSimpleConfigBytes, javaSimpleConfigBytes)
-  }
+    val message = DynamicMessage.newBuilder(descriptor)
+      .setField(named("name"), "api")
+      // Later numeric fields must not shadow the accumulated "bits" field.
+      .setField(named("bits"), Int.box(-1))
+      .addRepeatedField(named("weights"), Int.box(-1))
+      .addRepeatedField(named("weights"), Int.box(0))
+      .addRepeatedField(named("weights"), Int.box(7))
+      .setField(named("ratio"), Float.box(-0.0f))
+      .setField(named("epsilon"), Double.box(-0.0d))
+      .setField(named("count"), Long.box(-1L))
+      .setField(named("change"), Long.box(Long.MinValue))
+      .setField(named("offset"), Int.box(-1))
+      .addRepeatedField(named("words"), Long.box(Long.MinValue))
+      .addRepeatedField(named("words"), Long.box(1L))
+      .addRepeatedField(named("samples"), Int.box(Int.MinValue))
+      .addRepeatedField(named("samples"), Int.box(7))
+      .setField(named("data"), ByteString.copyFromUtf8("payload"))
+      .setField(named("total"), Long.box(Long.MaxValue))
+      .setField(named("mask"), Int.box(-1))
+      .setField(named("delta"), Long.box(Long.MinValue))
+      .build()
 
-  test("generated source includes codec surface and wire hooks") {
-    assert(generatedSrc.contains("def encode_SimpleConfig"), generatedSrc)
-    assert(generatedSrc.contains("def decode_SimpleConfig"), generatedSrc)
-    assert(generatedSrc.contains("decode_fields"), generatedSrc)
-    assert(generatedSrc.contains("encode_float_bits"), generatedSrc)
-    assert(generatedSrc.contains("decode_float"), generatedSrc)
-    assert(generatedSrc.contains("encode_double_bits"), generatedSrc)
-    assert(generatedSrc.contains("decode_double"), generatedSrc)
+    // Split weights across two packed chunks and a single value, then
+    // pack two words despite packed=false. Compare with Java's re-encoding.
+    val mixed = List(
+      26, 2, 1, 0, 24, 14, 26, 2, 3, 4,
+      74, 16, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0
+    )
+    val canonical = DynamicMessage.parseFrom(descriptor, mixed.map(_.toByte).toArray)
+    val checks =
+      s"""package Proto/Check
+         |from Bosatsu/Bytes import int_List_to_Bytes, bytes_to_Int_List
+         |from Bosatsu/List import eq_List
+         |from Proto/Config/V1 import encode_SimpleConfig, decode_SimpleConfig
+         |
+         |def check(data, expected):
+         |  match decode_SimpleConfig(int_List_to_Bytes(data)):
+         |    case Some(value): eq_List(eq_Int)(bytes_to_Int_List(encode_SimpleConfig(value)), expected)
+         |    case None: False
+         |
+         |java_bytes = ${byteList(message)}
+         |tests = TestSuite("protobuf-java", [
+         |  Assertion(check(java_bytes, java_bytes), "generated round trip"),
+         |  Assertion(check(${mixed.mkString("[", ", ", "]")}, ${byteList(canonical)}), "mixed packing"),
+         |  Assertion(check([], []), "implicit defaults"),
+         |  Assertion(decode_SimpleConfig(int_List_to_Bytes([26, 1, 128])) matches None, "bad packed varint"),
+         |])
+         |""".stripMargin
+
+    TestUtils.runBosatsuTest(
+      ProtoTestSources.wire ++ List(generated, checks),
+      "Proto/Check",
+      4
+    )
   }
 }
