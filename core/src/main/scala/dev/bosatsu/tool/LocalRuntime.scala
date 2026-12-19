@@ -113,7 +113,8 @@ private[bosatsu] object LocalRuntime {
                 CliException.Basic(show"cannot read implementation bundle $path: ${err.getMessage}")
               }
           }
-          scope <- platform.canPromiseF.compute(decode(bundles, externals)).flatMap(moduleIOMonad.fromTry)
+          tryDecode <- platform.canPromiseF.compute(decode(bundles, externals))
+          scope <- moduleIOMonad.fromTry(tryDecode)
         } yield scope
     }
   }
@@ -191,7 +192,7 @@ private[bosatsu] object LocalRuntime {
         core
       )
       localSignatures <- readLocalSignatures(platform, mixed, scopeMaps)
-      result <- canPromiseF.compute(decodeMixed(
+      tryDecode <- canPromiseF.compute(decodeMixed(
         indexed,
         mixed,
         scopeMaps,
@@ -207,7 +208,8 @@ private[bosatsu] object LocalRuntime {
         mixed.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
           (mixed.dependencyContext :: mixed.toolchainManifest.toList),
         Show[P].show(_)
-      )).flatMap(moduleIOMonad.fromTry)
+      ))
+      result <- moduleIOMonad.fromTry(tryDecode)
     } yield result
   }
 
