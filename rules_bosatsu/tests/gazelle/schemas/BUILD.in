@@ -1,0 +1,29 @@
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_bosatsu//:defs.bzl", "bosatsu_protobuf")
+
+# gazelle:bosatsu_protobuf entity_proto
+# gazelle:bosatsu_protobuf payload_proto
+
+proto_library(
+    name = "entity_proto",
+    srcs = ["entity.proto"],
+    import_prefix = "demo/v1",
+    strip_import_prefix = "/gazelle/schemas",
+)
+
+bosatsu_protobuf(
+    name = "types",
+    visibility = ["//visibility:public"],
+    deps = [":entity_proto"],
+)
+
+proto_library(
+    name = "payload_proto",
+    srcs = [
+        "payload.proto",
+        "state.proto",
+    ],
+    import_prefix = "demo/v1",
+    strip_import_prefix = "/gazelle/schemas",
+    deps = [":entity_proto"],
+)

@@ -1,0 +1,27 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_json", "bosatsu_packages")
+
+bosatsu_packages(
+    name = "copy",
+    srcs = ["Copy.bosatsu"],
+    exports = ["//gazelle/schemas:payload_bosatsu_proto"],
+    deps = ["//gazelle/schemas:payload_bosatsu_proto"],
+)
+
+bosatsu_json(
+    name = "read",
+    main = "Gz/Roundtrip::result",
+    deps = [":roundtrip"],
+)
+
+bosatsu_packages(
+    name = "roundtrip",
+    srcs = ["Roundtrip.bosatsu"],
+    visibility = ["//visibility:public"],
+    exports = ["//gazelle/schemas:payload_bosatsu_proto"],
+    deps = [
+        ":copy",
+        "//gazelle/schemas:payload_bosatsu_proto",
+        "//gazelle/schemas:types",
+        "@bosatsu_toolchains//:core",
+    ],
+)

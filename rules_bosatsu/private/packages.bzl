@@ -11,13 +11,13 @@ def _providers(targets):
         by_path[info.signature.path] = info
     return [by_path[path] for path in sorted(by_path)]
 
-def _bosatsu_packages_impl(ctx):
-    name = ctx.label.name
-    srcs = sorted(ctx.files.srcs, key = lambda f: f.path)
+def compile_group(ctx, *, name, srcs, groups, libraries, exports):
+    """Compiles a group. Generated sources discover their exports at execution."""
+    direct = sorted(groups + libraries, key = lambda info: info.signature.path)
+    generated = exports == None
+    exported = direct if generated else exports
     implementation = ctx.actions.declare_file(name + ".bosatsu_package")
     signature = ctx.actions.declare_file(name + ".bosatsig")
-    direct = _providers(ctx.attr.deps)
-    exported = _providers(ctx.attr.exports)
     interfaces = public_interfaces(direct)
 
     args = bosatsu_tool_args(ctx, "compile-packages")
@@ -31,20 +31,26 @@ def _bosatsu_packages_impl(ctx):
         content.add_joined(interfaces.labels, join_with = ",")
         content.add("]}")
         ctx.actions.write(labels, content)
-        args.add_all([info.signature for info in direct], before_each = "--direct-interface")
+        # Protobuf public imports can reference a type in a forwarded
+        # descriptor. Only protoc knows which imports the schema uses.
+        candidates = interfaces.files if generated else [info.signature for info in direct]
+        args.add_all(candidates, before_each = "--direct-interface")
         args.add("--interface-labels", labels)
         inputs.append(labels)
     if bosatsu_compiler(ctx).legacy_interfaces:
+        if generated:
+            fail("{}: bosatsu_protobuf requires a compiler with tool generate-protobuf".format(ctx.label))
         if exported:
             fail("{}: exports requires a compiler newer than 0.0.71".format(ctx.label))
-    else:
+    elif not generated:
         # Diamond paths can make a file both direct and inherited. The
         # compiler indexes each path once, giving the direct role priority.
         inherited = depset(transitive = [info.exported_interfaces.files for info in direct])
         args.add_all(inherited, before_each = "--implicit-interface")
         args.add_all([info.signature for info in exported], before_each = "--exported-interface")
         args.add("--check-exports")
-    args.add("--error-unused-interfaces")
+    if not generated:
+        args.add("--error-unused-interfaces")
     args.add("--packages-out", implementation)
     args.add("--sig-out", signature)
     run_bosatsu_tool(
@@ -55,42 +61,55 @@ def _bosatsu_packages_impl(ctx):
         progress_message = "Compiling Bosatsu group %{label}",
     )
 
-    groups = [dep[BosatsuPackagesInfo] for dep in ctx.attr.deps if BosatsuPackagesInfo in dep]
-    libraries = [dep[BosatsuLibraryInfo] for dep in ctx.attr.deps if BosatsuLibraryInfo in dep]
-    return [
-        DefaultInfo(files = depset([signature, implementation])),
-        BosatsuPackagesInfo(
-            display_label = display_label(ctx.label),
-            exported_interfaces = public_interfaces(exported),
-            implementation = implementation,
-            signature = signature,
-            srcs = srcs,
-            transitive_cores = depset(
-                transitive = [library.transitive_cores for library in libraries] +
-                             [group.transitive_cores for group in groups],
-            ),
-            transitive_implementations = depset(
-                [implementation],
-                transitive = [group.transitive_implementations for group in groups],
-            ),
-            transitive_libraries = depset(
-                transitive = [library.transitive_libraries for library in libraries] +
-                             [group.transitive_libraries for group in groups],
-            ),
-            transitive_library_context = depset(
-                transitive = [library.transitive_library_context for library in libraries] +
-                             [group.transitive_library_context for group in groups],
-            ),
-            transitive_library_roots = depset(
-                transitive = [library.public_library_roots for library in libraries] +
-                             [group.transitive_library_roots for group in groups],
-            ),
+    return BosatsuPackagesInfo(
+        display_label = display_label(ctx.label),
+        exported_interfaces = interfaces if generated else public_interfaces(exported),
+        implementation = implementation,
+        signature = signature,
+        srcs = srcs,
+        transitive_cores = depset(
+            transitive = [library.transitive_cores for library in libraries] +
+                         [group.transitive_cores for group in groups],
         ),
+        transitive_implementations = depset(
+            [implementation],
+            transitive = [group.transitive_implementations for group in groups],
+        ),
+        transitive_libraries = depset(
+            transitive = [library.transitive_libraries for library in libraries] +
+                         [group.transitive_libraries for group in groups],
+        ),
+        transitive_library_context = depset(
+            transitive = [library.transitive_library_context for library in libraries] +
+                         [group.transitive_library_context for group in groups],
+        ),
+        transitive_library_roots = depset(
+            transitive = [library.public_library_roots for library in libraries] +
+                         [group.transitive_library_roots for group in groups],
+        ),
+    )
+
+def group_outputs(info):
+    """Expose the same package artifacts for handwritten and generated groups."""
+    return [
+        DefaultInfo(files = depset([info.signature, info.implementation])),
+        info,
         OutputGroupInfo(
-            bosatsu_implementation = depset([implementation]),
-            bosatsu_signature = depset([signature]),
+            bosatsu_implementation = depset([info.implementation]),
+            bosatsu_signature = depset([info.signature]),
+            bosatsu_sources = depset(info.srcs),
         ),
     ]
+
+def _bosatsu_packages_impl(ctx):
+    return group_outputs(compile_group(
+        ctx,
+        name = ctx.label.name,
+        srcs = sorted(ctx.files.srcs, key = lambda f: f.path),
+        groups = _providers([dep for dep in ctx.attr.deps if BosatsuPackagesInfo in dep]),
+        libraries = _providers([dep for dep in ctx.attr.deps if BosatsuLibraryInfo in dep]),
+        exports = _providers(ctx.attr.exports),
+    ))
 
 bosatsu_packages = rule(
     implementation = _bosatsu_packages_impl,

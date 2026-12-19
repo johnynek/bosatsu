@@ -1,0 +1,12 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_json", "bosatsu_packages")
+
+bosatsu_packages(
+    name = "copy",
+    srcs = ["Copy.bosatsu"],
+)
+
+bosatsu_json(
+    name = "read",
+    main = "Gz/Roundtrip::result",
+    deps = [":roundtrip"],
+)

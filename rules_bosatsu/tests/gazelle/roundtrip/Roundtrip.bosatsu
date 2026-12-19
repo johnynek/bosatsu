@@ -1,0 +1,16 @@
+package Gz/Roundtrip
+
+from Bosatsu/Num/Int64 import int_low_bits_to_Int64
+from Gz/Copy import copy
+from Proto/Demo/V1/Entity import Entity
+from Proto/Demo/V1/Payload import Payload, Payload_Body_Text
+from Proto/Demo/V1/State import State_Ready
+
+export payload, result
+exposes Proto/Demo/V1/Payload
+
+payload = Payload(Some(Entity("Ada", int_low_bits_to_Int64(7))), State_Ready, Payload_Body_Text("ok"))
+
+result = match copy(payload):
+  case Some(Payload(Some(Entity(name, _)), State_Ready, Payload_Body_Text(text))): (name, text)
+  case _: ("failed", "failed")

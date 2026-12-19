@@ -23,6 +23,7 @@ type binarySpec struct {
 // they are not inherited: a test or binary belongs to the directory whose
 // BUILD file asks for it.
 type dirConfig struct {
+	protos   []string
 	tests    []string
 	binaries []binarySpec
 }
@@ -35,7 +36,7 @@ func getDirConfig(c *config.Config) *dirConfig {
 }
 
 func (*bosatsuLang) KnownDirectives() []string {
-	return []string{testDirective, binaryDirective}
+	return []string{testDirective, binaryDirective, protobufKind}
 }
 
 func (*bosatsuLang) Configure(c *config.Config, rel string, f *rule.File) {
@@ -47,6 +48,14 @@ func (*bosatsuLang) Configure(c *config.Config, rel string, f *rule.File) {
 	for _, d := range f.Directives {
 		fields := strings.Fields(d.Value)
 		switch d.Key {
+		case protobufKind:
+			if len(fields) != 1 {
+				log.Printf("//%s: # gazelle:%s takes one proto_library name, got %q", rel, d.Key, d.Value)
+				continue
+			}
+			if !slices.Contains(cfg.protos, fields[0]) {
+				cfg.protos = append(cfg.protos, fields[0])
+			}
 		case testDirective:
 			if len(fields) != 1 {
 				log.Printf("//%s: # gazelle:%s takes one bosatsu_packages name, got %q", rel, d.Key, d.Value)

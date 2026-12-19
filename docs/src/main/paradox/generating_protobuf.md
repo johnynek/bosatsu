@@ -8,6 +8,13 @@ also emits two codec functions for each message.
 - `encode_<Message>: <Message> -> Bosatsu/Bytes::Bytes`
 - `decode_<Message>: Bosatsu/Bytes::Bytes -> Option[<Message>]`
 
+The generated packages export the message constructors, enum variants and
+oneof cases. Import them to build messages and pattern match decoded values.
+With Bazel, `bosatsu_protobuf` generates one Bosatsu package per logical
+proto import path. For example, `demo/v1/user_profile.proto` becomes
+`Proto/Demo/V1/UserProfile`. The standalone plugin below continues to use
+the protobuf package name.
+
 The generated codecs use `Bosatsu/Proto/Wire`, so they run in JVM eval, Python
 transpile, and C transpile flows without linking protobuf runtime libraries in
 those targets.

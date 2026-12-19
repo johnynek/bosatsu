@@ -6,6 +6,7 @@ go_library(
         "config.go",
         "generate.go",
         "lang.go",
+        "protobuf.go",
         "resolve.go",
     ],
     importpath = "github.com/johnynek/bosatsu/rules_bosatsu_gazelle/bosatsu",
@@ -26,8 +27,12 @@ go_test(
     size = "small",
     srcs = [
         "generate_test.go",
+        "protobuf_test.go",
         "resolve_test.go",
     ],
     embed = [":bosatsu"],
-    deps = ["@gazelle//config"],
+    deps = [
+        "@gazelle//config",
+        "@gazelle//rule",
+    ],
 )

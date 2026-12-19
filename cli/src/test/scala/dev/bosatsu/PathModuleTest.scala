@@ -165,6 +165,7 @@ class PathModuleTest extends munit.FunSuite {
       List(
         "check",
         "headers",
+        "generate-protobuf",
         "compile-packages",
         "validate-graph",
         "verify-toolchain",

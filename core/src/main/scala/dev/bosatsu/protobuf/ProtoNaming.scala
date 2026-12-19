@@ -1,6 +1,8 @@
 package dev.bosatsu.protobuf
 
 import dev.bosatsu.PackageName
+import java.util.Locale
+import scala.annotation.tailrec
 import scala.collection.immutable.SortedMap
 
 object ProtoNaming {
@@ -41,7 +43,7 @@ object ProtoNaming {
 
   private def capitalizeToken(token: String): String =
     token.headOption match {
-      case Some(ch) => ch.toUpper.toString + token.drop(1).toLowerCase
+      case Some(ch) => ch.toUpper.toString + token.drop(1).toLowerCase(Locale.ROOT)
       case None     => ""
     }
 
@@ -58,7 +60,7 @@ object ProtoNaming {
   }
 
   def bindableBaseName(raw: String): String = {
-    val parts = tokens(raw).map(_.toLowerCase)
+    val parts = tokens(raw).map(_.toLowerCase(Locale.ROOT))
     val head =
       parts.headOption match {
         case Some(h) if h.headOption.exists(_.isDigit) => s"v_$h"
@@ -68,6 +70,33 @@ object ProtoNaming {
 
     val joined = (head +: parts.drop(1)).mkString("_")
     if (bindableKeywords(joined)) s"${joined}_value" else joined
+  }
+
+  private[protobuf] def uniqueName(baseName: String, usedNames: Set[String]): String =
+    if (!usedNames(baseName)) baseName
+    else {
+      @tailrec
+      def loop(idx: Int): String = {
+        val candidate = s"${baseName}_$idx"
+        if (!usedNames(candidate)) candidate else loop(idx + 1)
+      }
+
+      loop(2)
+    }
+
+  // A schema can have UNKNOWN = 0 or a oneof field named not_set.
+  // Reserve the synthetic case before assigning public constructor names.
+  private[protobuf] def variantNames(
+      typeName: String,
+      synthetic: String,
+      variants: Vector[String]
+  ): Vector[String] = {
+    var used = Set(synthetic)
+    variants.map { raw =>
+      val name = uniqueName(constructorBaseName(raw), used)
+      used += name
+      s"${typeName}_$name"
+    }
   }
 
   def dedupeNames[A: Ordering](
@@ -83,6 +112,12 @@ object ProtoNaming {
       }
 
     out
+  }
+
+  // Shared with Gazelle's index. Only the logical proto path is needed.
+  def filePackage(fileName: String): PackageName = {
+    val parts = fileName.stripSuffix(".proto").split("/").toList.map(constructorBaseName)
+    PackageName.parts("Proto", parts*)
   }
 
   def packageName(

@@ -105,7 +105,10 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    deps and exports attribute stripped from the packages fixtures, Gazelle writes the
    hand-written edges back, gives each group written to fail the edges of the
    group with its sources, and every group builds. While a source does not
-   parse, a run changes no BUILD file. A lazily indexed run keeps the deps
+   parse, a run changes no BUILD file. Gazelle indexes a hand-written
+   protobuf wrapper and creates another before any descriptor is built.
+   A consumer constructs and decodes a nested message with both wrappers.
+   A lazily indexed run keeps the deps
    it cannot check, and a second run changes nothing.
 12. Invalid toolchain tags fail with specific messages.
 13. bosatsu_json renders source groups, verified imports and mixed graphs.
@@ -155,6 +158,7 @@ JAR = "bosatsu.jar"
 OUTPUTS = ("hello.bosatsu_package", "hello.bosatsig")
 BOSATSU = "Bosatsu"
 COMPILE = "compile-packages"
+GENERATE_PROTOBUF = "generate-protobuf"
 INSPECT = "inspect-library"
 CORE = "core.bosatsu_lib"
 C_RUNTIME = "bosatsu-c-runtime.tar.gz"
@@ -164,7 +168,7 @@ RENDER = "render-json"
 # The compiler shares one mnemonic across all file commands. Distinguish
 # their actions by the declared outputs, including on disk-cache hits.
 BOSATSU_OUTPUT_KINDS = (
-    (".bosatsu_package", COMPILE), (".exposures.json", INSPECT),
+    (".bosatsu", GENERATE_PROTOBUF), (".bosatsu_package", COMPILE), (".exposures.json", INSPECT),
     (".c", EMIT), (".json", RENDER),
 )
 # The shorter of the two chains whose emission inputs are compared.
@@ -1781,6 +1785,7 @@ REGENERATED = ("app", "cache", "prog", "strict")
 GAZELLE_LAYOUT = {**{name: PACKAGES / name for name in REGENERATED}, "gazelle": GAZELLE_FIXTURE}
 
 GAZELLE_MODULE = """
+bazel_dep(name = "protobuf", version = "33.4")
 bazel_dep(name = "rules_bosatsu_gazelle")
 local_path_override(module_name = "rules_bosatsu_gazelle", path = {path})
 bazel_dep(name = "gazelle", version = {version})
@@ -1902,6 +1907,41 @@ def build_files(root: Path) -> dict[str, str]:
     return {str(path.relative_to(root)): path.read_text() for path in sorted(root.rglob("BUILD.bazel"))}
 
 
+# Use the protobuf module's pinned executable on the CI platforms.
+PROTOC_FLAG = "--@protobuf//bazel/toolchains:prefer_prebuilt_protoc"
+
+
+def protobuf_cases(ws: Workspace) -> None:
+    """Build the wrappers Gazelle just indexed, sharing the entity aspect."""
+    schema_outputs = ws.root / "bazel-bin/gazelle/schemas"
+    check(not list(schema_outputs.glob("*-descriptor-set.proto.bin")), "Gazelle built the proto descriptors")
+    log = ws.root.parent / "protobuf.json"
+    target = "//gazelle/roundtrip:read"
+    ws.build(target, PROTOC_FLAG, f"--execution_log_json_file={log}")
+    result = json.loads((ws.root / "bazel-bin/gazelle/roundtrip/read.json").read_bytes())
+    check(result == ["Ada", "ok"], f"generated protobuf constructors/codecs failed to round-trip: {result}")
+    generated = [s for s in json_objects(log.read_text()) if action_kind(s) == GENERATE_PROTOBUF]
+    check(sorted(len(s["listedOutputs"]) for s in generated) == [1, 2],
+          f"expected one action per proto_library with one output per direct file: {generated}")
+    for spawn in generated:
+        inputs = [i["path"] for i in spawn["inputs"]]
+        check(any(p.endswith("-descriptor-set.proto.bin") for p in inputs), f"no descriptors: {inputs}")
+        check(not any(p.endswith((".proto", ".bosatsu_package")) for p in inputs),
+              f"unexpected protobuf generation inputs: {inputs}")
+    # Copy can use Entity through Payload's public signature. Roundtrip
+    # explicitly imports Entity, so leaving out its wrapper must fail.
+    build = ws.root / "gazelle/roundtrip/BUILD.bazel"
+    before = build.read_text()
+    try:
+        build.write_text(before.replace('        "//gazelle/schemas:types",\n', ""))
+        ws.build(target, PROTOC_FLAG, ok=False,
+                 expect=("Gz/Roundtrip imports Proto/Demo/V1/Entity from implicit interface",))
+    finally:
+        build.write_text(before)
+    print("ok: two proto libraries generate three packages once, round-trip a public message, enum and oneof, "
+          "and enforce direct imports")
+
+
 def gazelle_cases(bazel: Bazel, tags: str, candidate: Path) -> None:
     """Checks the Gazelle extension and its Go header reader (stage 2c).
 
@@ -1960,7 +2000,8 @@ def gazelle_cases(bazel: Bazel, tags: str, candidate: Path) -> None:
             twins = {tuple(other[attr]) for other in rewritten.values() if other["srcs"] == attrs["srcs"]}
             check(len(twins) == 1, f"groups with {label}'s sources got different {attr}: {twins}")
     buildable = bosatsu_rules(ws, f"{regenerated} + //gazelle/... - //gazelle/cycle/... - //gazelle/unresolved/...")
-    ws.build(*buildable, "//gazelle/kept:config")
+    protobuf_cases(ws)
+    ws.build(*buildable, "//gazelle/kept:config", PROTOC_FLAG)
     check(json.loads((ws.root / "bazel-bin/gazelle/kept/config.json").read_bytes()) == 4,
           "Gazelle changed the handwritten JSON target")
     repaired = sum("manual" in attrs["tags"] for attrs in written.values())

@@ -1,0 +1,9 @@
+package Gz/Copy
+
+from Proto/Demo/V1/Payload import decode_Payload, encode_Payload
+
+export copy
+exposes Proto/Demo/V1/Payload
+
+def copy(value):
+  decode_Payload(encode_Payload(value))

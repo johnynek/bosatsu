@@ -1,5 +1,6 @@
 package dev.bosatsu.protobuf
 
+import com.google.protobuf.descriptor.{DescriptorProto, FieldDescriptorProto, FileDescriptorProto}
 import dev.bosatsu.{PackageName, Par, Predef, TestUtils}
 import dev.bosatsu.protobuf.ProtoDescriptorModel.{
   Cardinality,
@@ -46,6 +47,62 @@ class ProtoToBosatsuTest extends munit.FunSuite {
         (_, _) => ()
       )
     }
+
+  test("logical proto paths have the same package names as the Gazelle index") {
+    val examples = List(
+      "book.proto" -> "Proto/Book",
+      "demo/v1/user_profile.proto" -> "Proto/Demo/V1/UserProfile",
+      "3d/httpServer/API-v1.proto" -> "Proto/T3d/HttpServer/ApiV1",
+      "___/n2Data.proto" -> "Proto/Value/N2Data"
+    )
+    examples.foreach { case (file, pkg) =>
+      assertEquals(ProtoNaming.filePackage(file).asString, pkg)
+    }
+  }
+
+  test("separate proto_library actions keep type names stable and alias conflicting imports") {
+    val message = DescriptorProto.defaultInstance.withName("Item")
+    val left = FileDescriptorProto.defaultInstance.withSyntax("proto3")
+      .withName("left.proto").withPackage("left")
+      .withMessageType(Vector(message.withField(Vector(
+        FieldDescriptorProto.defaultInstance.withName("name").withNumber(1)
+          .withType(FieldDescriptorProto.Type.TYPE_STRING)
+      ))))
+    val right = left.withName("right.proto").withPackage("right")
+    val wrapper = left.withName("wrapper.proto").withPackage("wrapper")
+      .withDependency(Vector(left.getName, right.getName))
+      .withMessageType(Vector(message.withField(Vector("left", "right").zipWithIndex.map {
+        case (name, idx) =>
+          FieldDescriptorProto.defaultInstance.withName(name).withNumber(idx + 1)
+            .withType(FieldDescriptorProto.Type.TYPE_MESSAGE).withTypeName(s".$name.Item")
+      })))
+    val dependencies = Vector(left, right)
+    val generated = CodeGenerator.generateFiles(Vector(wrapper), dependencies)
+      .fold(err => fail(err.mkString("\n")), identity)
+    assertEquals(generated.size, 1)
+    val source = generated.head.content
+    assert(source.contains("Item as Item_2"), source)
+    assert(source.contains("encode_Item as encode_Item_3"), source)
+    val together = CodeGenerator.generateFiles(wrapper +: dependencies.reverse, Vector.empty)
+      .fold(err => fail(err.mkString("\n")), identity)
+    assertEquals(together.last, generated.head)
+    assertGeneratedCodeCompiles(together)
+    val collision = CodeGenerator.generateFiles(Vector(left), Vector(right.withName("LEFT.proto")))
+    assertEquals(collision.left.toOption, Some(Vector(
+      "multiple proto files map to Proto/Left: LEFT.proto, left.proto"
+    )))
+  }
+
+  test("synthetic enum and oneof cases cannot shadow schema cases") {
+    assertEquals(
+      ProtoNaming.variantNames("State", "Unknown", Vector("UNKNOWN", "Unknown")),
+      Vector("State_Unknown_2", "State_Unknown_3")
+    )
+    assertEquals(
+      ProtoNaming.variantNames("Body", "NotSet", Vector("not_set")),
+      Vector("Body_NotSet_2")
+    )
+  }
 
   test("wire rejects malformed numbers and preserves all 64 bits") {
     TestUtils.runBosatsuTest(
@@ -212,6 +269,9 @@ class ProtoToBosatsuTest extends munit.FunSuite {
     assert(content.contains("string_to_utf8_Bytes"), content)
     assert(content.contains("utf8_Bytes_to_String"), content)
     assert(!content.contains("from Bosatsu/Option import "), content)
+    assert(content.contains("Mode()"), content)
+    assert(content.contains("AppConfig()"), content)
+    assert(content.contains("AppConfig_Transport()"), content)
     assert(content.contains("enum Mode:"), content)
     assert(content.contains("Mode_Unknown(value: Int64)"), content)
     assert(content.contains("from Bosatsu/Num/Int64 import "), content)

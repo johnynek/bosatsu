@@ -3,6 +3,7 @@ package dev.bosatsu
 import cats.effect.{Deferred, IO}
 import cats.syntax.all._
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.google.protobuf.descriptor.{DescriptorProto, FileDescriptorProto, FileDescriptorSet}
 import dev.bosatsu.tool.ExitCode
 import java.io.{
   ByteArrayInputStream,
@@ -466,6 +467,7 @@ class BazelWorkerTest extends FileCommandFixtures {
       BazelWorker.Operation.registered.map(_.commandName),
       List(
         "headers",
+        "generate-protobuf",
         "compile-packages",
         "validate-graph",
         "verify-toolchain",
@@ -481,6 +483,57 @@ class BazelWorkerTest extends FileCommandFixtures {
       BazelWorker.Operation.registered
     )
     assertEquals(BazelWorker.Operation.fromCommandName("check"), None)
+  }
+
+  test("protobuf generation writes only the ordered direct outputs and rejects a bad batch") {
+    withRunner { (root, runner) =>
+      def file(name: String): FileDescriptorProto =
+        FileDescriptorProto.defaultInstance.withSyntax("proto3").withName(s"$name.proto")
+          .withMessageType(Vector(DescriptorProto.defaultInstance.withName(name)))
+
+      def descriptors(name: String, files: FileDescriptorProto*): IO[Unit] =
+        IO.blocking {
+          val bytes = FileDescriptorSet.defaultInstance.withFile(files).toByteArray
+          Files.write(root.resolve(name), bytes)
+          ()
+        }
+
+      val args = List(
+        "generate-protobuf",
+        "--descriptor-set", "group.bin",
+        "--dependency-descriptor-set", "group.bin",
+        "--dependency-descriptor-set", "dep.bin",
+        "--out", "gen/a.bosatsu",
+        "--out", "gen/b.bosatsu"
+      )
+      for {
+        _ <- descriptors("dep.bin", file("Dep"))
+        _ <- descriptors("group.bin", file("B"), file("A"))
+        result <- parameterInvocation(runner, root, encoded(args, "\n", true))
+        _ = success(result)
+        a <- read(root, "gen/a.bosatsu")
+        b <- read(root, "gen/b.bosatsu")
+        _ = assert(a.startsWith("package Proto/A"), a)
+        _ = assert(b.startsWith("package Proto/B"), b)
+        mismatch <- runner.run(root, args.dropRight(2))
+        _ = failure(mismatch)
+        _ = assert(mismatch.stderr.contains("2 direct files, output count was 1"), mismatch.stderr)
+        duplicate <- runner.run(root, args.init :+ "gen/a.bosatsu")
+        _ = failure(duplicate)
+        _ = assert(duplicate.stderr.contains("multiple outputs"), duplicate.stderr)
+        _ <- descriptors("group.bin", file("A").withSyntax("proto2"), file("B").withSyntax("proto2"))
+        unsupported <- runner.runWorker(root, args)
+        _ = failure(unsupported)
+        _ = assert(unsupported.stderr.contains("A.proto: only proto3"), unsupported.stderr)
+        _ = assert(unsupported.stderr.contains("B.proto: only proto3"), unsupported.stderr)
+        _ <- write(root, "dep.bin", "invalid")
+        bad <- runner.runWorker(root, args)
+        _ = failure(bad)
+        _ = assert(bad.stderr.contains("cannot read descriptor set dep.bin"), bad.stderr)
+        previous <- read(root, "gen/a.bosatsu")
+        _ = assertEquals(previous, a)
+      } yield ()
+    }
   }
 
   test("worker and standalone operations produce the same outputs and diagnostics") {
