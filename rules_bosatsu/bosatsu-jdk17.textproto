@@ -1,0 +1,20 @@
+# Optional Bazel 9.2 remote/disk cache policy for local package compilation.
+# Use only after checking that these JDKs produce identical package bytes.
+# Matching actions cannot run on a remote executor. See README.md.
+rules {
+  matcher {
+    mnemonic: "Bosatsu"
+    kind: "bosatsu_packages( rule)?"
+  }
+  transform {
+    # Keep the compiler JAR, sources, signatures and params in the key.
+    # Match only the four rules_java execution runtimes in MODULE.bazel.
+    omitted_inputs: "external/rules_java[+][+]toolchains[+]remotejdk17_(linux|macos)(_aarch64)?/.*"
+    arg_replacements {
+      source: "^external/rules_java[+][+]toolchains[+]remotejdk17_(linux|macos)(_aarch64)?/bin/java$"
+      target: "jdk17/bin/java"
+    }
+    # Bump when changing the set of runtimes trusted to be equivalent.
+    salt: "bosatsu-packages-jdk17-v1"
+  }
+}

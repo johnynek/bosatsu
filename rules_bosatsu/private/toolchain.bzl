@@ -31,7 +31,9 @@ def _bosatsu_compiler_toolchain_impl(ctx):
     jar = ctx.file.compiler_jar
     compiler = BosatsuCompilerInfo(
         compiler_jar = jar,
-        env = ctx.attr._exec_env[_ExecEnvInfo].env,
+        # Java decodes file names using the locale. Keep the same UTF-8
+        # action environment across Linux and macOS for cache sharing.
+        env = {"LC_CTYPE": "C.UTF-8"},
         java_executable = runtime.java_executable_exec_path,
         jvm_flags = ctx.attr.jvm_flags,
         release_manifest = ctx.file.release_manifest,
@@ -51,18 +53,5 @@ bosatsu_compiler_toolchain = rule(
         ),
         "jvm_flags": attr.string_list(),
         "release_manifest": attr.label(allow_single_file = [".json"]),
-        "_exec_env": attr.label(cfg = "exec", default = "//private:exec_env"),
     },
-)
-
-_ExecEnvInfo = provider(doc = "The compiler action environment.", fields = ["env"])
-
-def _exec_env_impl(ctx):
-    return [_ExecEnvInfo(env = ctx.attr.env)]
-
-# Reached through an exec-configured attribute, so a select() on its env
-# matches the execution platform rather than the target.
-bosatsu_exec_env = rule(
-    implementation = _exec_env_impl,
-    attrs = {"env": attr.string_dict()},
 )

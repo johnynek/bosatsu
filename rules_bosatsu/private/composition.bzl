@@ -1,6 +1,6 @@
 """Declared implementation graphs shared by native emission and JSON evaluation."""
 
-load(":actions.bzl", "bosatsu_compiler")
+load(":actions.bzl", "bosatsu_compiler", "write_bosatsu_json")
 load(":providers.bzl", "display_label", "write_dependency_context")
 
 def _json_path(file):
@@ -9,19 +9,6 @@ def _json_path(file):
 def _json_attribution(file):
     # Each implementation is the output of the group that compiled it.
     return json.encode({"label": display_label(file.owner), "path": file.path})
-
-def _write_joined(ctx, output, segments, suffix):
-    """Writes each (text, values, map_each) segment's text and its values joined by commas, then suffix.
-
-    The values expand at execution; map_each may be None for strings.
-    """
-    content = ctx.actions.args()
-    content.set_param_file_format("multiline")
-    for text, values, map_each in segments:
-        content.add(text)
-        content.add_joined(values, join_with = ",", map_each = map_each, omit_if_empty = False)
-    content.add(suffix)
-    ctx.actions.write(output, content)
 
 def write_implementation_graph(ctx, *, implementations, libraries, library_context, library_roots, cores,
                                require_release_manifest = False):
@@ -40,28 +27,20 @@ def write_implementation_graph(ctx, *, implementations, libraries, library_conte
     context = ctx.actions.declare_file(name + ".dependency_context.json")
     write_dependency_context(ctx, context, library_context)
     inputs = [manifest, labels, context]
-    fields = {
-        "dependency_context": context.path,
-        "externals": [],
-        "scope_maps": [],
-    }
+    segments = [
+        ('{"schema_version":2,"kind":"mixed","packages":[', implementations, _json_path),
+        ('],"library_roots":[', library_roots, None),
+        ('],"dependency_context":', [context], _json_path),
+    ]
     if release != None:
-        fields["toolchain_manifest"] = release.path
+        segments.append((',"toolchain_manifest":', [release], _json_path))
         inputs.append(release)
     if core_files:
-        fields["core_library"] = core_files[0].path
+        segments.append((',"core_library":', core_files, _json_path))
         inputs.append(core_files[0])
 
-    _write_joined(
-        ctx,
-        manifest,
-        [
-            ('{"schema_version":2,"kind":"mixed","packages":[', implementations, _json_path),
-            ('],"library_roots":[', library_roots, None),
-        ],
-        "]," + json.encode(fields)[1:],
-    )
-    _write_joined(
+    write_bosatsu_json(ctx, manifest, segments, ',"externals":[],"scope_maps":[]}')
+    write_bosatsu_json(
         ctx,
         labels,
         [('{"schema_version":1,"implementations":[', implementations, _json_attribution)],

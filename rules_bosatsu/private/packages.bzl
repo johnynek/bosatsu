@@ -1,6 +1,6 @@
 """The bosatsu_packages rule: compile a group of Bosatsu sources."""
 
-load(":actions.bzl", "bosatsu_tool_args", "run_bosatsu_tool")
+load(":actions.bzl", "bosatsu_tool_args", "run_bosatsu_tool", "write_bosatsu_json")
 load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label", "library_identity")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
@@ -17,6 +17,10 @@ def _direct_interfaces(deps):
             by_path[info.signature.path] = (info.signature, info.display_label)
     return [by_path[path] for path in sorted(by_path)]
 
+def _json_interface(entry):
+    file, label = entry
+    return json.encode({"label": label, "path": file.path})
+
 def _bosatsu_packages_impl(ctx):
     name = ctx.label.name
     srcs = sorted(ctx.files.srcs, key = lambda f: f.path)
@@ -31,10 +35,12 @@ def _bosatsu_packages_impl(ctx):
         # The label map only adds provenance to diagnostics; it names exactly
         # the declared signatures and adds no files to the action.
         labels = ctx.actions.declare_file(name + ".interface_labels.json")
-        ctx.actions.write(labels, json.encode({
-            "interfaces": [{"label": label, "path": file.path} for file, label in interfaces],
-            "schema_version": 1,
-        }))
+        write_bosatsu_json(
+            ctx,
+            labels,
+            [('{"schema_version":1,"interfaces":[', interfaces, _json_interface)],
+            "]}",
+        )
         args.add_all([file for file, _ in interfaces], before_each = "--direct-interface")
         args.add("--interface-labels", labels)
         inputs.extend([file for file, _ in interfaces])

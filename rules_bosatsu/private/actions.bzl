@@ -2,6 +2,23 @@
 
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
+_PATH_MAPPING = {"supports-path-mapping": "1"}
+
+def write_bosatsu_json(ctx, output, segments, suffix):
+    """Writes JSON with the same exec paths as the compiler consuming it.
+
+    Each segment is (prefix, values, map_each). Keep Files in values until
+    map_each runs so Bazel can map their paths, including inside JSON strings.
+    Already encoded values without paths can use None for map_each.
+    """
+    content = ctx.actions.args()
+    content.set_param_file_format("multiline")
+    for prefix, values, map_each in segments:
+        content.add(prefix)
+        content.add_joined(values, join_with = ",", map_each = map_each, omit_if_empty = False)
+    content.add(suffix)
+    ctx.actions.write(output, content, execution_requirements = _PATH_MAPPING)
+
 def bosatsu_compiler(ctx):
     """Returns the BosatsuCompilerInfo of the resolved compiler toolchain."""
     return ctx.toolchains[COMPILER_TOOLCHAIN_TYPE].bosatsu_compiler
@@ -52,7 +69,7 @@ def run_bosatsu_tool(ctx, *, args, inputs, outputs, progress_message):
         # Everything specific to a request is in the final params file.
         mnemonic = "Bosatsu",
         progress_message = progress_message,
-        execution_requirements = {
+        execution_requirements = _PATH_MAPPING | {
             "requires-worker-protocol": "json",
             "supports-workers": "1",
         },

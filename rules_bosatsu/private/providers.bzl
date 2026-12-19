@@ -1,5 +1,7 @@
 """Providers shared by Bosatsu package groups and libraries."""
 
+load(":actions.bzl", "write_bosatsu_json")
+
 BosatsuPackagesInfo = provider(
     doc = "A compiled group of Bosatsu sources, from `bosatsu_packages`.",
     fields = {
@@ -10,7 +12,7 @@ BosatsuPackagesInfo = provider(
         "transitive_cores": "depset of Files: the toolchain core library, if this group or a library it reaches depends on it.",
         "transitive_implementations": "depset of Files: this group's implementation and those of the groups it reaches without crossing a library edge.",
         "transitive_libraries": "depset of Files: every library those groups depend on, with the libraries those reach through their exports and deps.",
-        "transitive_library_context": "depset of strings: one dependency-context entry for each file in transitive_libraries.",
+        "transitive_library_context": "depset of structs: one dependency-context entry for each file in transitive_libraries.",
         "transitive_library_roots": "depset of strings: the JSON identity of each library those groups depend on directly, except the toolchain core.",
     },
 )
@@ -27,7 +29,7 @@ BosatsuLibraryInfo = provider(
         "toolchain_core": "bool: whether this is the toolchain's core library, whose externals the C runtime implements.",
         "transitive_cores": "depset of Files: the toolchain core library, if this is it or its closure reaches it.",
         "transitive_libraries": "depset of Files: this library and every library its exports and deps reach.",
-        "transitive_library_context": "depset of strings: one dependency-context entry for each file in transitive_libraries.",
+        "transitive_library_context": "depset of structs: one dependency-context entry for each file in transitive_libraries.",
         "version": "string: the library version.",
     },
 )
@@ -42,13 +44,16 @@ def library_context_entry(library, name, version, sha256):
     """The `tool inspect-library` dependency-context entry for one library file.
 
     The entry pins the file by its SHA-256. A library reached along several
-    paths yields the same string, so depsets of entries hold it once.
+    paths yields the same struct, so depsets of entries hold it once.
     """
+    return struct(library = library, name = name, version = version, sha256 = sha256)
+
+def _json_library(entry):
     return json.encode({
-        "hashes": ["sha256:" + sha256],
-        "name": name,
-        "path": library.path,
-        "version": version,
+        "hashes": ["sha256:" + entry.sha256],
+        "name": entry.name,
+        "path": entry.library.path,
+        "version": entry.version,
     })
 
 def library_identity(name, version):
@@ -61,11 +66,11 @@ def write_dependency_context(ctx, output, entries):
     Args:
       ctx: the rule context.
       output: the file to write.
-      entries: a depset of strings from library_context_entry.
+      entries: a depset of structs from library_context_entry.
     """
-    content = ctx.actions.args()
-    content.set_param_file_format("multiline")
-    content.add('{"schema_version":1,"libraries":[')
-    content.add_joined(entries, join_with = ",", omit_if_empty = False)
-    content.add("]}")
-    ctx.actions.write(output, content)
+    write_bosatsu_json(
+        ctx,
+        output,
+        [('{"schema_version":1,"libraries":[', entries, _json_library)],
+        "]}",
+    )
