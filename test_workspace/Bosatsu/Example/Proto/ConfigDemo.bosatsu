@@ -1,6 +1,7 @@
 package Bosatsu/Example/Proto/ConfigDemo
 
 from Bosatsu/Bytes import Bytes, bytes_to_Int_List
+from Bosatsu/Num/Int64 import int_low_bits_to_Int64
 from Bosatsu/Proto/Wire import encode_uint32, field_varint
 
 export (
@@ -10,5 +11,5 @@ export (
 exposes Bosatsu/Bytes
 
 # Example payload: field 1 (varint) set to the value 3.
-config_payload: Bytes = field_varint(1, encode_uint32(3))
+config_payload: Bytes = field_varint(1, encode_uint32(int_low_bits_to_Int64(3)))
 config_payload_bytes: List[Int] = bytes_to_Int_List(config_payload)

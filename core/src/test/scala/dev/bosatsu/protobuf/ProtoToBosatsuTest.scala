@@ -1,16 +1,6 @@
 package dev.bosatsu.protobuf
 
-import cats.data.NonEmptyList
-import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.{
-  CompileOptions,
-  LocationMap,
-  Package,
-  PackageMap,
-  PackageName,
-  Par,
-  Parser
-}
+import dev.bosatsu.{PackageName, Par, Predef, TestUtils}
 import dev.bosatsu.protobuf.ProtoDescriptorModel.{
   Cardinality,
   EnumModel,
@@ -26,154 +16,50 @@ import dev.bosatsu.protobuf.ProtoDescriptorModel.{
 }
 import scala.concurrent.duration.DurationInt
 
+private[protobuf] object ProtoTestSources {
+  val wire: List[String] = List(
+    Predef.loadFileInCompile("test_workspace/Char.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Array.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/List.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Option.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Properties.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Float64.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Int64.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Rand.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Nat.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/BinNat.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Bytes.bosatsu"),
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Proto/Wire.bosatsu")
+  )
+}
+
 class ProtoToBosatsuTest extends munit.FunSuite {
   override val munitTimeout = 2.minutes
 
-  private val bytesStub: String =
-    """package Bosatsu/Bytes
-      |
-      |export (
-      |  Bytes,
-      |  concat_all_Bytes,
-      |  empty_Bytes,
-      |  string_to_utf8_Bytes,
-      |  utf8_Bytes_to_String,
-      |)
-      |
-      |external type Bytes
-      |external empty_Bytes: Bytes
-      |external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
-      |external def string_to_utf8_Bytes(str: String) -> Bytes
-      |external def utf8_Bytes_to_String(bytes: Bytes) -> Option[String]
-      |""".stripMargin
-
-  private val wireStub: String =
-    """package Bosatsu/Proto/Wire
-      |
-      |from Bosatsu/Bytes import Bytes
-      |
-      |export (
-      |  FieldValue(),
-      |  encode_varint_u64,
-      |  encode_fixed32,
-      |  encode_fixed64,
-      |  field_varint,
-      |  field_fixed32,
-      |  field_fixed64,
-      |  field_length_delimited,
-      |  decode_fields,
-      |  decode_packed_varints,
-      |  decode_packed_fixed32,
-      |  decode_packed_fixed64,
-      |  encode_int32,
-      |  encode_int64,
-      |  encode_uint32,
-      |  encode_uint64,
-      |  encode_sint32,
-      |  encode_sint64,
-      |  encode_fixed32_bits,
-      |  encode_fixed64_bits,
-      |  encode_sfixed32_bits,
-      |  encode_sfixed64_bits,
-      |  encode_bool,
-      |  encode_enum,
-      |  encode_double_bits,
-      |  encode_float_bits,
-      |  decode_int32,
-      |  decode_int64,
-      |  decode_uint32,
-      |  decode_uint64,
-      |  decode_sint32,
-      |  decode_sint64,
-      |  decode_fixed32,
-      |  decode_fixed64,
-      |  decode_sfixed32,
-      |  decode_sfixed64,
-      |  decode_bool,
-      |  decode_enum,
-      |  decode_double,
-      |  decode_float,
-      |)
-      |exposes Bosatsu/Bytes
-      |
-      |enum FieldValue:
-      |  Varint(bits: Int)
-      |  Fixed64(bits: Int)
-      |  LengthDelimited(payload: Bytes)
-      |  Fixed32(bits: Int)
-      |
-      |external def encode_varint_u64(value: Int) -> Bytes
-      |external def encode_fixed32(value: Int) -> Bytes
-      |external def encode_fixed64(value: Int) -> Bytes
-      |external def field_varint(field_number: Int, value: Int) -> Bytes
-      |external def field_fixed32(field_number: Int, value: Int) -> Bytes
-      |external def field_fixed64(field_number: Int, value: Int) -> Bytes
-      |external def field_length_delimited(field_number: Int, payload: Bytes) -> Bytes
-      |external def decode_fields(payload: Bytes) -> Option[List[(Int, FieldValue)]]
-      |external def decode_packed_varints(payload: Bytes) -> Option[List[Int]]
-      |external def decode_packed_fixed32(payload: Bytes) -> Option[List[Int]]
-      |external def decode_packed_fixed64(payload: Bytes) -> Option[List[Int]]
-      |external def encode_int32(value: Int) -> Int
-      |external def encode_int64(value: Int) -> Int
-      |external def encode_uint32(value: Int) -> Int
-      |external def encode_uint64(value: Int) -> Int
-      |external def encode_sint32(value: Int) -> Int
-      |external def encode_sint64(value: Int) -> Int
-      |external def encode_fixed32_bits(value: Int) -> Int
-      |external def encode_fixed64_bits(value: Int) -> Int
-      |external def encode_sfixed32_bits(value: Int) -> Int
-      |external def encode_sfixed64_bits(value: Int) -> Int
-      |external def encode_bool(value: Bool) -> Int
-      |external def encode_enum(value: Int) -> Int
-      |external def encode_double_bits(value: Float64) -> Int
-      |external def encode_float_bits(value: Float64) -> Int
-      |external def decode_int32(value: Int) -> Int
-      |external def decode_int64(value: Int) -> Int
-      |external def decode_uint32(value: Int) -> Int
-      |external def decode_uint64(value: Int) -> Int
-      |external def decode_sint32(value: Int) -> Int
-      |external def decode_sint64(value: Int) -> Int
-      |external def decode_fixed32(value: Int) -> Int
-      |external def decode_fixed64(value: Int) -> Int
-      |external def decode_sfixed32(value: Int) -> Int
-      |external def decode_sfixed64(value: Int) -> Int
-      |external def decode_bool(value: Int) -> Bool
-      |external def decode_enum(value: Int) -> Int
-      |external def decode_double(value: Int) -> Float64
-      |external def decode_float(value: Int) -> Float64
-      |""".stripMargin
-
   private def assertGeneratedCodeCompiles(
       generated: Vector[ProtoToBosatsu.GeneratedFile]
-  ): Unit = {
-    val parsedSources =
-      (List(
-        "Bosatsu/Bytes.bosatsu" -> bytesStub,
-        "Bosatsu/Option.bosatsu" ->
-          """package Bosatsu/Option
-            |export if_Some
-            |external def if_Some[a, b](o: Option[a], fn: a -> Option[b]) -> Option[b]
-            |""".stripMargin,
-        "Bosatsu/Proto/Wire.bosatsu" -> wireStub
-      ) ++ generated.toList.map(g => g.outputFilePath -> g.content))
-        .map { case (name, source) =>
-          val pack = Parser.unsafeParse(Package.parser, source)
-          ((name, LocationMap(source)), pack)
-        }
+  ): Unit =
+    Par.noParallelism {
+      TestUtils.testInferred(
+        ProtoTestSources.wire ++ generated.map(_.content),
+        generated.head.packageName.asString,
+        (_, _) => ()
+      )
+    }
 
-    val nel =
-      NonEmptyList
-        .fromList(parsedSources)
-        .getOrElse(fail("expected generated sources"))
+  test("wire rejects malformed numbers and preserves all 64 bits") {
+    TestUtils.runBosatsuTest(
+      ProtoTestSources.wire :+
+        Predef.loadFileInCompile("test_workspace/Bosatsu/Proto/WireTest.bosatsu"),
+      "Bosatsu/Proto/WireTest",
+      64
+    )
+  }
 
-    val checked =
-      Par.noParallelism {
-        PackageMap
-          .typeCheckParsed(nel, Nil, "<generated>", CompileOptions.Default)
-          .strictToValidated
-      }
-
-    checked.fold(errs => fail(errs.toList.mkString("\n")), _ => ())
+  test("schema types cannot shadow the generated numeric types") {
+    assertEquals(ProtoNaming.flattenedTypeName(List("Int64")), "Int64_")
+    assertEquals(ProtoNaming.flattenedTypeName(List("Float64")), "Float64_")
+    assertEquals(ProtoNaming.flattenedTypeName(List("Entry", "Int64")), "Entry_Int64")
   }
 
   test("render emits enums, oneofs, maps, and codecs") {
@@ -210,6 +96,14 @@ class ProtoToBosatsuTest extends munit.FunSuite {
             number = 2,
             cardinality = Cardinality.Singular,
             fieldType = FieldType.Scalar(ScalarType.UInt32Type),
+            packed = false
+          ),
+          FieldModel(
+            protoName = "encode_int64",
+            bosatsuName = "encode_int64",
+            number = 4,
+            cardinality = Cardinality.Optional,
+            fieldType = FieldType.Scalar(ScalarType.Int32Type),
             packed = false
           ),
           FieldModel(
@@ -319,7 +213,13 @@ class ProtoToBosatsuTest extends munit.FunSuite {
     assert(content.contains("utf8_Bytes_to_String"), content)
     assert(!content.contains("from Bosatsu/Option import "), content)
     assert(content.contains("enum Mode:"), content)
-    assert(content.contains("Mode_Unknown(value: Int)"), content)
+    assert(content.contains("Mode_Unknown(value: Int64)"), content)
+    assert(content.contains("from Bosatsu/Num/Int64 import "), content)
+    assert(content.contains("exposes Bosatsu/Bytes, Bosatsu/Num/Int64"), content)
+    assert(content.contains("port: Int64"), content)
+    assert(content.contains("encode_int64: Option[Int64]"), content)
+    assert(content.contains("weights: List[Int64]"), content)
+    assert(content.contains("ratio: Float64"), content)
     assert(content.contains("enum AppConfig_Transport:"), content)
     assert(content.contains("AppConfig_Transport_NotSet"), content)
     assert(content.contains("struct AppConfig("), content)

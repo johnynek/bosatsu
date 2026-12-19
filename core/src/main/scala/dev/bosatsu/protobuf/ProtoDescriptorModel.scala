@@ -39,7 +39,7 @@ object ProtoDescriptorModel {
         case Int32Type | Int64Type | UInt32Type | UInt64Type | SInt32Type |
             SInt64Type | Fixed32Type | Fixed64Type | SFixed32Type |
             SFixed64Type =>
-          "Int"
+          "Int64"
         case BoolType => "Bool"
         case StringType => "String"
         case BytesType => "Bytes"
