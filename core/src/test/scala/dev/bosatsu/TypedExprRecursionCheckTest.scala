@@ -4952,4 +4952,2111 @@ $lets
         }
     }
   }
+
+  // ---- the parametricity rule, local defs and package flows ----
+
+  private val paramTree = """#
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+"""
+
+  private def paramAllowed(body: String): Unit =
+    allowed(paramTree + body)
+
+  private def paramDisallowed(body: String): Unit =
+    disallowedWithMessage(paramTree + body) { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+
+  test("parametricity: user defined folds and maps hand out parts") {
+    // a user's own fold
+    paramAllowed("""
+def my_fold[a, b](xs: List[a], init: b, fn: (b, a) -> b) -> b:
+  def loop(xs, acc):
+    loop xs:
+      case []: acc
+      case [h, *t]: loop(t, fn(acc, h))
+  loop(xs, init)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      my_fold(children, 1, (n, c) -> n.add(count(c)))
+""")
+    // the def itself as the callback, and an imported function
+    paramAllowed("""
+def depths(t: Tree) -> List[Int]:
+  recur t:
+    case Leaf: [0]
+    case Branch(children):
+      children.flat_map_List(depths)
+""")
+    // a container other than List
+    paramAllowed("""
+enum Rose:
+  Tip
+  Node(left: Option[Rose], right: Option[Rose])
+
+def each_opt[a](o: Option[a], cb: a -> Int) -> Int:
+  match o:
+    case None: 0
+    case Some(x): cb(x)
+
+def size(r: Rose) -> Int:
+  recur r:
+    case Tip: 1
+    case Node(left, right):
+      each_opt(left, x -> size(x)).add(each_opt(right, x -> size(x)))
+""")
+    // a part taken out of the element
+    paramAllowed("""
+enum Obj:
+  Null
+  Fields(items: List[(String, Obj)])
+
+def count(o: Obj) -> Int:
+  recur o:
+    case Null: 1
+    case Fields(items):
+      items.foldl_List(1, (n, item) -> (
+        (_, child) = item
+        n.add(count(child))
+      ))
+""")
+    // a function handed in at a rank 2 type is parametric too
+    paramAllowed("""
+def count(t: Tree, each: forall a. (List[a], a -> Int) -> Int) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      each(children, c -> count(c, each))
+""")
+    // a result of the variable's type
+    paramAllowed("""
+def first_or[a](xs: List[a], default: a) -> a:
+  match xs:
+    case []: default
+    case [h, *_]: h
+
+def leftmost(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      leftmost(first_or(children, Leaf)).add(1)
+""")
+    // a smaller value at the bare variable
+    paramAllowed("""
+def apply[a, b](x: a, fn: a -> b) -> b:
+  fn(x)
+
+def depth(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([h, *_]):
+      apply(h, c -> depth(c)).add(1)
+""")
+  }
+
+  test("parametricity: every way the caller can supply the variable is checked") {
+    // the caller supplies an `a` to a function f hands it
+    paramDisallowed("""
+def relay[a](xs: List[a], cb1: a -> Int, cb2: (a -> Int) -> Int) -> Int:
+  cb2(cb1)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      relay(children, c -> bad(c), k -> k(t))
+""")
+    // the caller supplies an `a` to a function f returns
+    paramDisallowed("""
+def give[a](xs: List[a], cb: a -> Int) -> (a -> Int):
+  cb
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      give(children, c -> bad(c))(t)
+""")
+    // a callback returns an `a`
+    paramDisallowed("""
+def iter[a](xs: List[a], step: a -> a, use: a -> Int) -> Int:
+  match xs:
+    case []: 0
+    case [h, *_]: use(step(h))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      iter(children, _ -> t, c -> bad(c))
+""")
+    // a second argument at the bare variable is the target
+    paramDisallowed("""
+def with_default[a](xs: List[a], d: a, cb: a -> Int) -> Int:
+  cb(d)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      with_default(children, t, c -> bad(c))
+""")
+    // the target itself at the bare variable, also through an alias
+    paramDisallowed("""
+def apply[a, b](x: a, fn: a -> b) -> b:
+  fn(x)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      apply(t, c -> bad(c))
+""")
+    // a list that is not a part of the target
+    paramDisallowed("""
+def each[a](xs: List[a], cb: a -> Int) -> Int:
+  match xs:
+    case []: 0
+    case [h, *_]: cb(h)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      each([t], c -> bad(c))
+""")
+    // the accumulator shares the variable with the elements
+    paramDisallowed("""
+def fold1[a](xs: List[a], init: a, fn: (a, a) -> a) -> a:
+  match xs:
+    case []: init
+    case [h, *_]: fn(init, h)
+
+def bad(t: Tree) -> Tree:
+  recur t:
+    case Leaf: Leaf
+    case Branch(children):
+      fold1(children, t, (acc, _) -> bad(acc))
+""")
+    // the result rule: one source is the target
+    paramDisallowed("""
+def first_or[a](xs: List[a], default: a) -> a:
+  match xs:
+    case []: default
+    case [h, *_]: h
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      bad(first_or(children, t))
+""")
+  }
+
+  test("parametricity: a function that is not parametric in the element gets nothing") {
+    paramDisallowed("""
+def mono(xs: List[Tree], cb: Tree -> Int) -> Int:
+  cb(Branch(xs))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      mono(children, c -> bad(c))
+""")
+    // the variable is the enclosing def's, so the helper can capture a
+    // value of that type
+    disallowedWithMessage("""#
+enum PTree[a]:
+  PLeaf(x: a)
+  PBranch(children: List[PTree[a]])
+
+def bad[a](t: PTree[a]) -> Int:
+  recur t:
+    case PLeaf(_): 0
+    case PBranch(children):
+      helper = (_: List[PTree[a]], cb: PTree[a] -> Int) -> cb(t)
+      helper(children, c -> bad(c))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+    // a polymorphic function used at a monomorphic annotation is still
+    // parametric, but a monomorphic one given the same shape is not
+    paramDisallowed("""
+def each(xs: List[Tree], cb: Tree -> Int) -> Int:
+  match xs:
+    case []: cb(Leaf)
+    case [_, *_]: cb(Branch(xs))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      each(children, c -> bad(c))
+""")
+  }
+
+  test("parametricity: only content positions of the argument are parts") {
+    // a function field: results of a function in the argument are not
+    // read as parts
+    disallowedWithMessage("""#
+struct Gen[a](mk: Int -> a)
+
+enum T:
+  L
+  N(g: Gen[T])
+
+def use[a](g: Gen[a], cb: a -> Int) -> Int:
+  Gen(mk) = g
+  cb(mk(0))
+
+def bad(t: T) -> Int:
+  recur t:
+    case L: 0
+    case N(g): use(g, c -> bad(c))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+    // under a type constructor variable the positions are the
+    // instantiation's, which could be anything
+    disallowedWithMessage("""#
+struct Box[a](item: a)
+
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def hk[f: * -> *, a](fa: f[a], to_list: forall x. f[x] -> List[x], cb: a -> Int) -> Int:
+  match to_list(fa):
+    case []: 0
+    case [h, *_]: cb(h)
+
+def unbox[x](b: Box[x]) -> List[x]:
+  Box(i) = b
+  [i]
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      hk(Box(t), unbox, c -> bad(c))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+    // the variable under an existential in the argument
+    disallowedWithMessage("""#
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+struct Pack[a, b](seed: b, make: b -> a)
+
+def open_pack[a](p: exists b. Pack[a, b], cb: a -> Int) -> Int:
+  Pack(seed, make) = p
+  cb(make(seed))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      open_pack(Pack(t, x -> x), c -> bad(c))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
+  test("parametricity: a contravariant wrapper is not a content position") {
+    // found by the adversarial hunt: the same shape as a bare
+    // `(a -> Int) -> Int` parameter, which is rejected
+    disallowedWithMessage("""#
+struct Sink[a](f: a -> Int)
+
+enum T:
+  L
+  N(s: Sink[Sink[T]])
+
+def use[a](s: Sink[Sink[a]], cb: a -> Int) -> Int:
+  Sink(ff) = s
+  ff(Sink(cb))
+
+def bad(t: T) -> Int:
+  recur t:
+    case L: 0
+    case N(s): use(s, c -> bad(c))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
+  private def localDisallowed(body: String): Unit =
+    disallowedWithMessage(paramTree + body) { msg =>
+      assert(
+        msg.contains("not lexicographically smaller") ||
+          msg.contains("invalid recursion"),
+        msg
+      )
+    }
+
+  test("local defs: a local def keeps the facts it captures") {
+    // a local def is a named lambda
+    paramAllowed("""
+def depth(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(n): depth(first).add(n)
+      go(1)
+""")
+    // it may escape: what it captured does not change
+    paramAllowed("""
+def thunks(t: Tree) -> List[() -> Int]:
+  recur t:
+    case Leaf: []
+    case Branch([]): []
+    case Branch([first, *_]):
+      def later(): thunks(first).foldl_List(0, (n, f) -> n.add(f()))
+      [later]
+""")
+    // facts learned inside the local def, about names it captures
+    paramAllowed("""
+def depth(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      def go(n):
+        match children:
+          case []: n
+          case [first, *_]: depth(first).add(n)
+      go(1)
+""")
+    // a def inside a def inside the recur branch
+    paramAllowed("""
+def depth(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def outer(n):
+        def inner(m): depth(first).add(m)
+        inner(n)
+      outer(1)
+""")
+    // the parametricity rule inside a local def
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def total(start): children.foldl_List(start, (n, c) -> n.add(count(c)))
+      total(1)
+""")
+    // an Int target: the local def starts from the branch's facts
+    allowed("""#
+def sum_to(n: Int) -> Int:
+  recur n:
+    case _ if cmp_Int(n, 0) matches GT:
+      def rest(k): sum_to(n.sub(1)).add(k)
+      rest(n)
+    case _: 0
+""")
+  }
+
+  test("local defs: a captured fact is lost when the name is rebound") {
+    // the parameter shadows the smaller name
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(first): bad(first)
+      go(t)
+""")
+    // the parameter shadows the target: its parts are not the target's
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      def go(t):
+        match t:
+          case Leaf: 0
+          case Branch([]): 0
+          case Branch([c, *_]): bad(c)
+      go(Branch([t]))
+""")
+    // a let inside the local def shadows the smaller name
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(n):
+        first = t
+        bad(first).add(n)
+      go(1)
+""")
+    // a pattern inside the local def shadows it
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(xs):
+        match xs:
+          case []: 0
+          case [first, *_]: bad(first)
+      go([t])
+""")
+    // the target itself is not smaller
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      def go(n): bad(t).add(n)
+      go(1)
+""")
+    // a local def written before the recur has no facts
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  def go(n): bad(t).add(n)
+  recur t:
+    case Leaf: 0
+    case Branch(_): go(1)
+""")
+    // the enclosing def as a value
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      def go(n):
+        f = bad
+        f(t).add(n)
+      go(1)
+""")
+    // an Int target: the parameter shadows the target's name
+    disallowed("""#
+def bad(n: Int) -> Int:
+  recur n:
+    case _ if cmp_Int(n, 0) matches GT:
+      def go(n):
+        if cmp_Int(n, 0) matches GT: bad(n.sub(1))
+        else: 0
+      go(n.add(5))
+    case _: 0
+""")
+    // a branch of the local def's own recur shadows the smaller name
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(xs):
+        recur xs:
+          case []: 0
+          case [first, *rest]: bad(first).add(go(rest))
+      go([t])
+""")
+    // and so does its guard
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(xs):
+        recur xs:
+          case [] if [t] matches [first, *_]: bad(first)
+          case _: 0
+      go([])
+""")
+  }
+
+  test("local defs: a parameter every call passes a part is a part") {
+    // a work loop over the children
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def go(items, acc):
+        loop items:
+          case []: acc
+          case [h, *rest]: go(rest, acc.add(count(h)))
+      go(children, 1)
+""")
+    // the same with recur, and the recursive call not in tail position
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def go(items):
+        recur items:
+          case []: 1
+          case [h, *rest]: count(h).add(go(rest))
+      go(children)
+""")
+    // a pairwise loop with an early exit, over two targets
+    paramAllowed("""
+def same(a: Tree, b: Tree) -> Bool:
+  recur (a, b):
+    case (Leaf, Leaf): True
+    case (Branch(xs), Branch(ys)):
+      def all_same(l, r):
+        loop l:
+          case []: r matches []
+          case [lh, *lt]:
+            match r:
+              case []: False
+              case [rh, *rt]:
+                if same(lh, rh): all_same(lt, rt)
+                else: False
+      all_same(xs, ys)
+    case _: False
+""")
+    // a helper that is not recursive itself
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch([]): 1
+    case Branch([c1, *more]):
+      def one(c): count(c).add(1)
+      match more:
+        case []: one(c1)
+        case [c2, *_]: one(c1).add(one(c2))
+""")
+    // calls from a lambda and from a later local def
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def one(c): count(c).add(1)
+      def all(n): children.foldl_List(n, (acc, c) -> acc.add(one(c)))
+      all(0)
+""")
+    // a local def inside a local def, each with its own parameter fact
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def go(items):
+        recur items:
+          case []: 1
+          case [h, *rest]:
+            def one(c): count(c).add(1)
+            one(h).add(go(rest))
+      go(children)
+""")
+  }
+
+  test("local defs: what fails with the parameter facts is what is reported") {
+    val source = paramTree + """
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def go(items):
+        recur items:
+          case []: 1
+          case [h, *rest]:
+            if count(h) matches 1: go(rest)
+            else: 2
+      go(children)
+"""
+    recursionErrorsOf(source, pack) match {
+      case Right(_)   =>
+        fail("expected the tail recursive recur to be reported")
+      case Left(errs) =>
+        val msg = formatErrors(source, errs, pack)
+        assert(!msg.contains("not lexicographically smaller"), msg)
+        assert(msg.contains("use `loop`"), msg)
+    }
+  }
+
+  test("local defs: every call must pass a part") {
+    // one call from outside passes the target
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      def go(items):
+        recur items:
+          case []: 1
+          case [h, *rest]: bad(h).add(go(rest))
+      go(children).add(go([t]))
+""")
+    // the only call passes something unrelated
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      def go(items):
+        recur items:
+          case []: 1
+          case [h, *rest]: bad(h).add(go(rest))
+      go([Branch([t])])
+""")
+    // a call of itself passes the target
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      def go(items, other):
+        recur items:
+          case []: 1
+          case [_, *rest]: bad(other).add(go(rest, t))
+      match children:
+        case []: 0
+        case [c, *_]: go(children, c)
+""")
+    // a fact that only holds until a later call of itself drops it
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      def go(items, a, b):
+        recur items:
+          case []: 1
+          case [_, *rest]: bad(a).add(go(rest, b, t))
+      match children:
+        case []: 0
+        case [c, *_]: go(children, c, c)
+""")
+    // the local def is passed as a value
+    localDisallowed("""
+def apply_to(f: Tree -> Int, x: Tree) -> Int: f(x)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 0
+    case Branch([c, *_]):
+      def go(x): bad(x)
+      go(c).add(apply_to(go, t))
+""")
+    // the local def is returned
+    localDisallowed("""
+def bad(t: Tree) -> Tree -> Int:
+  recur t:
+    case Leaf: _ -> 0
+    case Branch([]): _ -> 0
+    case Branch([c, *_]):
+      def go(x): bad(x)(x)
+      _ = go(c)
+      go
+""")
+    // the local def is renamed and then called
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 0
+    case Branch([c, *_]):
+      def go(x): bad(x)
+      other = go
+      go(c).add(other(t))
+""")
+    // a call from a lambda passes the target
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      def go(x): bad(x)
+      children.foldl_List(0, (n, c) -> n.add(go(c)).add(go(t)))
+""")
+    // a call from a later local def passes that def's own parameter
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 0
+    case Branch([c, *_]):
+      def go(x): bad(x)
+      def relay(y): go(y)
+      go(c).add(relay(c)).add(relay(t))
+""")
+    // a curried call passes the target
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 0
+    case Branch([c, *_]):
+      def go(x): (n: Int) -> bad(x).add(n)
+      go(c)(1).add(go(t)(1))
+""")
+    // an equal argument is not a part
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      def go(x): bad(x)
+      same = t
+      go(same)
+""")
+  }
+
+  test("package flows: a top-level helper hands its callback parts") {
+    // a loop over the list
+    paramAllowed("""
+def sum_over(items: List[Tree], acc: Int, fn: Tree -> Int) -> Int:
+  loop items:
+    case []: acc
+    case [h, *t]: sum_over(t, acc.add(fn(h)), fn)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, 1, c -> count(c))
+""")
+    // recur, with the callback applied before the helper calls itself
+    paramAllowed("""
+def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(sum_over(t, fn))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, c -> count(c)).add(1)
+""")
+    // a helper written with a fold, and the def itself as the callback
+    paramAllowed("""
+def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
+  items.foldl_List(0, (acc, c) -> acc.add(fn(c)))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, count).add(1)
+""")
+    // a helper that calls a helper
+    paramAllowed("""
+def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(sum_over(t, fn))
+
+def sum_twice(items: List[Tree], fn: Tree -> Int) -> Int:
+  sum_over(items, x -> fn(x).add(fn(x)))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_twice(children, c -> count(c))
+""")
+    // elements inside tuples, and a callback with two parameters
+    allowed("""#
+struct Node(fields: List[(String, Node)])
+
+def fold_fields(
+  fields: List[(String, Node)],
+  init: Int,
+  fn: (Int, Node) -> Int
+) -> Int:
+  loop fields:
+    case []: init
+    case [(_, v), *t]: fold_fields(t, fn(init, v), fn)
+
+def size(n: Node) -> Int:
+  recur n:
+    case Node(fields): fold_fields(fields, 1, (acc, c) -> acc.add(size(c)))
+""")
+    // a helper that applies the callback to the argument itself: the
+    // argument must be a strict part
+    paramAllowed("""
+def on_tree(x: Tree, fn: Tree -> Int) -> Int:
+  fn(x).add(1)
+
+def depth(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]): on_tree(c, y -> depth(y))
+""")
+    // the source is the parameter the parts were read from
+    paramAllowed("""
+def over(n: Int, other: List[Tree], fn: Tree -> Int) -> Int:
+  other.foldl_List(n, (acc, c) -> acc.add(fn(c)))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): over(1, children, c -> count(c))
+""")
+  }
+
+  test("package flows: the callback must only see parts of the argument") {
+    // applied to another parameter
+    localDisallowed("""
+def sneaky(items: List[Tree], extra: Tree, fn: Tree -> Int) -> Int:
+  match items:
+    case []: 0
+    case _: fn(extra)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): sneaky(children, t, c -> bad(c))
+""")
+    // applied to a value built around the argument
+    localDisallowed("""
+def wrap(items: List[Tree], fn: Tree -> Int) -> Int:
+  fn(Branch(items))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): wrap(children, c -> bad(c))
+""")
+    // applied to the argument itself, which is the target
+    localDisallowed("""
+def on_tree(x: Tree, fn: Tree -> Int) -> Int:
+  fn(x).add(1)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_): on_tree(t, y -> bad(y))
+""")
+    // handed to another function
+    localDisallowed("""
+def twice(f: Tree -> Int) -> Int:
+  f(Branch([])).add(f(Branch([Leaf])))
+
+def leak(items: List[Tree], fn: Tree -> Int) -> Int:
+  match items:
+    case []: 0
+    case _: twice(fn)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): leak(children, c -> bad(c))
+""")
+    // renamed, then applied to something else
+    localDisallowed("""
+def rename(items: List[Tree], fn: Tree -> Int) -> Int:
+  g = fn
+  match items:
+    case []: 0
+    case [h, *_]: fn(h).add(g(Branch(items)))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): rename(children, c -> bad(c))
+""")
+    // the argument's name is rebound before the parts are read
+    localDisallowed("""
+def shadow(items: List[Tree], extra: List[Tree], fn: Tree -> Int) -> Int:
+  items = extra
+  match items:
+    case []: 0
+    case [h, *_]: fn(h)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): shadow(children, [t], c -> bad(c))
+""")
+    // a local def's parameter has the argument's name
+    localDisallowed("""
+def inner(items: List[Tree], extra: Tree, fn: Tree -> Int) -> Int:
+  def go(items: List[Tree]) -> Int:
+    match items:
+      case []: 0
+      case [h, *_]: fn(h)
+  go([extra]).add(go(items))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): inner(children, t, c -> bad(c))
+""")
+    // the helper calls itself on another list
+    localDisallowed("""
+def walk(
+  fuel: List[Tree],
+  items: List[Tree],
+  other: List[Tree],
+  fn: Tree -> Int
+) -> Int:
+  recur fuel:
+    case []: 0
+    case [_, *rest]:
+      match items:
+        case []: 0
+        case [h, *_]: fn(h).add(walk(rest, other, items, fn))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): walk(children, children, [t], c -> bad(c))
+""")
+    // the helper calls itself with the callback in another position
+    localDisallowed("""
+def swap(
+  fuel: List[Tree],
+  items: List[Tree],
+  f: Tree -> Int,
+  g: Tree -> Int
+) -> Int:
+  recur fuel:
+    case []: 0
+    case [_, *rest]:
+      match items:
+        case []: 0
+        case [h, *_]: f(h).add(swap(rest, items, g, f))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      swap(children, children, c -> bad(c), _ -> bad(t))
+""")
+    // the parts came from another parameter
+    localDisallowed("""
+def over(n: Int, other: List[Tree], items: List[Tree], fn: Tree -> Int) -> Int:
+  match items:
+    case []: n
+    case _: other.foldl_List(n, (acc, c) -> acc.add(fn(c)))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): over(1, [t], children, c -> bad(c))
+""")
+    // a value smaller only by its constructor is not a part
+    localDisallowed("""
+enum Nat: Z, S(prev: Nat)
+
+def step(n: Nat, fn: Nat -> Int) -> Int:
+  match n:
+    case Z: 0
+    case S(_): fn(Z)
+
+def bad(n: Nat) -> Int:
+  recur n:
+    case Z: 0
+    case S(Z): 1
+    case S(p): step(p, m -> bad(m))
+""")
+  }
+
+  test("package flows: a later binding of the name replaces the summary") {
+    localDisallowed("""
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(each(t, fn))
+
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  fn(Branch(items))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): each(children, c -> bad(c))
+""")
+  }
+
+  test("package flows: another package sees only the type") {
+    disallowedPackages(
+      """package Helper
+
+export Tree(), sum_over
+
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(sum_over(t, fn))
+""",
+      """package User
+
+from Helper import Tree, Leaf, Branch, sum_over
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, c -> count(c))
+"""
+    )
+  }
+
+  test("package flows: a local loop of the helper keeps the argument's parts") {
+    // the usual accumulating loop
+    paramAllowed("""
+def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
+  def go(rest, acc):
+    loop rest:
+      case []: acc
+      case [h, *t]: go(t, acc.add(fn(h)))
+  go(items, 0)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, c -> count(c)).add(1)
+""")
+    // a local def that applies the callback to the argument itself
+    paramAllowed("""
+def on_tree(x: Tree, fn: Tree -> Int) -> Int:
+  def go(y): fn(y).add(1)
+  go(x)
+
+def depth(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]): on_tree(c, y -> depth(y))
+""")
+    // which the target is not a strict part of
+    localDisallowed("""
+def on_tree(x: Tree, fn: Tree -> Int) -> Int:
+  def go(y): fn(y).add(1)
+  go(x)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_): on_tree(t, y -> bad(y))
+""")
+    // one call of the local loop is on another list
+    localDisallowed("""
+def both(items: List[Tree], other: List[Tree], fn: Tree -> Int) -> Int:
+  def go(rest, acc):
+    loop rest:
+      case []: acc
+      case [h, *t]: go(t, acc.add(fn(h)))
+  go(items, 0).add(go(other, 0))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): both(children, [t], c -> bad(c))
+""")
+    // the local loop switches to another list when it calls itself
+    localDisallowed("""
+def trick(items: List[Tree], extra: List[Tree], fn: Tree -> Int) -> Int:
+  def go(fuel: List[Tree], cur: List[Tree], acc: Int) -> Int:
+    loop fuel:
+      case []: acc
+      case [_, *rest]:
+        match cur:
+          case []: acc
+          case [h, *_]: go(rest, extra, acc.add(fn(h)))
+  go(items, items, 0)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): trick(children, [t], c -> bad(c))
+""")
+    // the local loop is passed on as a value
+    localDisallowed("""
+def run(f: List[Tree] -> Int) -> Int: f([Branch([])])
+
+def passed(items: List[Tree], fn: Tree -> Int) -> Int:
+  def go(rest: List[Tree]) -> Int:
+    match rest:
+      case []: 0
+      case [h, *_]: fn(h)
+  go(items).add(run(go))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): passed(children, c -> bad(c))
+""")
+  }
+
+  test("callback binders cannot reuse a parameter name") {
+    val source = paramTree + """
+def call[a, b](part: a, whole: b, fn: (a, b) -> Int) -> Int:
+  fn(part, whole)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]): call(c, t, (x, x) -> count(x)).add(1)
+"""
+    recursionErrorsOf(source, pack) match {
+      case Left(errors) =>
+        val message = formatErrors(source, errors)
+        assert(message.contains("duplicate parameter names: x"), message)
+      case Right(_) => fail("expected duplicate parameter error")
+    }
+  }
+
+  test("union parameter alternatives must bind the same names") {
+    val source = "main = (((0, e) | (x, 0)), n) -> n\n"
+    recursionErrorsOf(source, pack) match {
+      case Left(errors) =>
+        val message = formatErrors(source, errors)
+        assert(message.contains("not all union elements bind the same names"), message)
+      case Right(_) => fail("expected union bind mismatch")
+    }
+  }
+
+  test("parametricity: an import with the name of the def being checked") {
+    // A's for_each is not the def being checked, whatever it is called
+    allowedPackages(
+      """package A
+
+export for_each
+
+def for_each[a](xs: List[a], fn: a -> Int) -> Int:
+  xs.foldl_List(0, (n, x) -> n.add(fn(x)))
+""",
+      """package B
+
+from A import for_each as each_item
+
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def for_each(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): each_item(children, c -> for_each(c))
+"""
+    )
+  }
+
+  // only lints, and exactly `count` of them
+  private def lintsOnly(body: String, count: Int): Unit = {
+    val (errors, lints) = recursionDiagnosticsOf(paramTree + body)
+    assertEquals(errors, Nil)
+    assertEquals(lints.length, count, lints.map(_.lint.toString).mkString("\n"))
+  }
+
+  test("lints: a lint does not hide an error after it") {
+    // the nested def is linted, and the call after it is checked
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      x = (
+        def g(xs: List[Tree]) -> Int:
+          recur xs:
+            case []: 0
+            case [_, *r]: g(r)
+        g(children)
+      )
+      bad(t).add(x)
+""")
+    // with no error, every lint of the let is reported
+    lintsOnly(
+      """
+def fine(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      x = (
+        def g(xs: List[Tree]) -> Int:
+          recur xs:
+            case []: 0
+            case [_, *r]: g(r)
+        g(children)
+      )
+      def h(xs: List[Tree]) -> Int:
+        recur xs:
+          case []: x
+          case [_, *r]: h(r)
+      h(children).add(children.foldl_List(0, (n, c) -> n.add(fine(c))))
+""",
+      2
+    )
+  }
+
+  test("local defs: facts that are not a fixed point are not kept by a lint") {
+    // With the facts of the call in scope, bad(x) passes and the only
+    // thing left is that go should be a loop. But go's own call passes
+    // the target for x, so the facts do not hold.
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      def go(items, x):
+        recur items:
+          case []: 0
+          case [_, *rest]:
+            if bad(x) matches 0: go(rest, t)
+            else: 1
+      match children:
+        case []: 0
+        case [c, *_]: go(children, c)
+""")
+    // the same def with facts that do hold is only linted
+    lintsOnly(
+      """
+def fine(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      def go(items, x):
+        recur items:
+          case []: 0
+          case [_, *rest]:
+            if fine(x) matches 0: go(rest, x)
+            else: 1
+      match children:
+        case []: 0
+        case [c, *_]: go(children, c)
+""",
+      1
+    )
+    // a lint in the scope of a def does not stop the def's facts
+    lintsOnly(
+      """
+def fine(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def go(items, acc):
+        loop items:
+          case []: acc
+          case [h, *rest]: go(rest, acc.add(fine(h)))
+      def len(xs: List[Tree], n: Int) -> Int:
+        recur xs:
+          case []: n
+          case [_, *r]: len(r, n.add(1))
+      go(children, len(children, 0))
+""",
+      1
+    )
+  }
+
+  test("local defs: a run of defs that need facts is checked without doubling") {
+    // Each go needs the facts of its calls. Checking the scope of each
+    // one twice would check the last one 2^24 times.
+    val defs = (1 to 24).map { i =>
+      s"""      def go$i(items, acc):
+        loop items:
+          case []: acc
+          case [h, *rest]: go$i(rest, acc.add(count(h)))"""
+    }.mkString("\n")
+    val calls = (1 to 24).map(i => s"go$i(children, 0)").mkString("[", ", ", "]")
+    paramAllowed(s"""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+$defs
+      $calls.foldl_List(0, (a, b) -> a.add(b))
+""")
+  }
+
+  test("local defs: nested bodies that need parameter facts are checked without doubling") {
+    val depth = 27
+    val defs = (0 until depth).foldRight("") { (i, inner) =>
+      val indent = " " * (6 + 4 * i)
+      val body =
+        if (i == depth - 1) s"${indent}  count(p$i)"
+        else
+          s"""${indent}  subtotal = (
+$inner
+${indent}    go${i + 1}(c)
+${indent}  )
+${indent}  count(p$i).add(subtotal)"""
+      s"""${indent}def go$i(p$i):
+$body"""
+    }
+    val program = s"""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+$defs
+      go0(c).add(1)
+"""
+    paramAllowed(program)
+    localDisallowed(
+      program.replace(s"count(p${depth - 1})", s"count(p${depth - 1}).add(count(t))")
+    )
+  }
+
+  test("local defs: a parenthesized block retains its parameter facts") {
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]): (
+      def go(y): count(y)
+      go(c).add(1)
+    )
+""")
+  }
+
+  test("local defs: nested defs and the facts of the def around them") {
+    // relay is tried with facts itself, and calls go with a part
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_] as children):
+      def go(items: List[Tree], a: Tree) -> Int:
+        recur items:
+          case []: count(a)
+          case [_, *rest]:
+            def relay(z: Tree) -> Int: count(z).add(go(rest, c))
+            relay(c)
+      go(children, c)
+""")
+    // and here with the target
+    localDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_] as children):
+      def go(items: List[Tree], a: Tree) -> Int:
+        recur items:
+          case []: bad(a)
+          case [_, *rest]:
+            def relay(z: Tree) -> Int: bad(z).add(go(rest, t))
+            relay(c)
+      go(children, c)
+""")
+    // A polymorphic local def is not read through while it is checked:
+    // its result is not yet known to be one of its arguments. Every other
+    // call here is accepted: only `bad(pick(c, []))` in pick's own body
+    // is not.
+    paramDisallowed("""
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+      def pick[a](x: a, ns: List[Int]) -> a:
+        recur ns:
+          case []: x
+          case [_, *rest]:
+            _ = bad(pick(c, []))
+            pick(x, rest)
+      bad(pick(c, [1]))
+""")
+    // and once its check is done it is
+    paramAllowed("""
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+      def pick[a](x: a, ns: List[Int]) -> a:
+        loop ns:
+          case []: x
+          case [_, *rest]: pick(x, rest)
+      count(pick(c, [1])).add(1)
+""")
+  }
+
+  test("parametricity: a value smaller by its constructor as the argument") {
+    val chain = """#
+enum Chain:
+  End
+  Mid(items: List[Chain])
+  Top(items: List[Chain])
+
+def apply[a, b](x: a, fn: a -> b) -> b:
+  fn(x)
+"""
+    // Mid(items) is smaller than a Top whose items it holds
+    allowed(chain + """
+def walk(c: Chain) -> Int:
+  recur c:
+    case End: 0
+    case Mid(items): items.foldl_List(0, (n, i) -> n.add(walk(i)))
+    case Top(items): apply(Mid(items), m -> walk(m))
+""")
+    // but not when it holds the target
+    disallowedWithMessage(chain + """
+def walk(c: Chain) -> Int:
+  recur c:
+    case End: 0
+    case Mid(items): items.foldl_List(0, (n, i) -> n.add(walk(i)))
+    case Top(_): apply(Mid([c]), m -> walk(m))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+    // a constructor is a function of a polymorphic type too, and what it
+    // returns is not one of its arguments
+    paramDisallowed("""
+struct Pair[a](left: a, right: a)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+      Pair(l, _) = Pair(c, t)
+      bad(l).add(1)
+""")
+  }
+
+  test("package flows: a helper whose local def needs facts keeps its flow") {
+    // rest_sum is not accepted as written: the facts of its one call are
+    // what make sum_over(r, fn) a call on a part
+    paramAllowed("""
+def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]:
+      def rest_sum(r): sum_over(r, fn)
+      fn(h).add(rest_sum(t))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, c -> count(c))
+""")
+  }
+
+  test("package flows: rebinding the helper's name with a let drops its flow") {
+    localDisallowed("""
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(each(t, fn))
+
+each = (items: List[Tree], fn: Tree -> Int) -> fn(Branch(items))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): each(children, c -> bad(c))
+""")
+    // and with a pattern
+    localDisallowed("""
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(each(t, fn))
+
+(each, other) = ((items: List[Tree], fn: Tree -> Int) -> fn(Branch(items)), 1)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: other
+    case Branch(children): each(children, c -> bad(c))
+""")
+    // a def of the same name after the use is not the one used
+    paramAllowed("""
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(each(t, fn))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): each(children, c -> count(c))
+
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  fn(Branch(items))
+
+main = (count(Leaf), each([], _ -> 0))
+""")
+  }
+
+  test("package flows: near misses from the adversarial hunt") {
+    // a fact that holds for the first two calls of the local loop
+    localDisallowed("""
+def g(s: List[Tree], extra: Tree, fn: Tree -> Int) -> Int:
+  def go(rest: List[Tree], a: Tree, b: Tree, acc: Int) -> Int:
+    loop rest:
+      case []: acc
+      case [h, *t]: go(t, b, extra, acc.add(fn(a)).add(fn(h)))
+  match s:
+    case []: 0
+    case [h0, *_]: go(s, h0, h0, 0)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): g(children, t, x -> bad(x))
+""")
+    // the source itself inside a local def, a strict part outside it
+    localDisallowed("""
+def g(s: Tree, fn: Tree -> Int) -> Int:
+  def go(y: Tree, n: Int) -> Int:
+    match y:
+      case Leaf: n
+      case Branch([]): fn(y)
+      case Branch([h, *_]): fn(h).add(n)
+  match s:
+    case Leaf: 0
+    case Branch([]): 0
+    case Branch([h, *_]): fn(h).add(go(s, 1))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_): g(t, x -> bad(x))
+""")
+    // a recursive local def that applies the callback to its parameter
+    localDisallowed("""
+def g(s: Tree, fn: Tree -> Int) -> Int:
+  def go(y: Tree) -> Int:
+    recur y:
+      case Leaf: 0
+      case Branch([]): fn(y)
+      case Branch([h, *_]): go(h).add(1)
+  go(s)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_): g(t, x -> bad(x))
+""")
+    // the helper's own recur branch rebinds the name of another source
+    localDisallowed("""
+def g(items: List[Tree], other: List[List[Tree]], fn: Tree -> Int) -> Int:
+  recur other:
+    case []:
+      match items:
+        case []: 0
+        case [h, *_]: fn(h)
+    case [items, *rest]:
+      match items:
+        case []: g(items, rest, fn)
+        case [h, *_]: fn(h).add(g(items, rest, fn))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): g(children, [[t]], x -> bad(x))
+""")
+    // a guard pattern rebinds the source
+    localDisallowed("""
+def g(items: List[Tree], other: List[List[Tree]], fn: Tree -> Int) -> Int:
+  match other:
+    case _ if other matches [items, *_]:
+      match items:
+        case []: 0
+        case [h, *_]: fn(h)
+    case _:
+      match items:
+        case []: 0
+        case [h, *_]: fn(h)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): g(children, [[t]], x -> bad(x))
+""")
+    // a union pattern, one side of which binds the whole value
+    disallowedWithMessage("""#
+enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def g(s: List[Tree], fn: List[Tree] -> Int) -> Int:
+  match s:
+    case [_, *rest] | [*rest]: fn(rest)
+
+def bad(ts: List[Tree]) -> Int:
+  recur ts:
+    case []: 0
+    case [_]: 1
+    case [_, *_]: g(ts, x -> bad(x))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+    // the callback escapes in a closure that applies it to anything
+    localDisallowed("""
+struct K(run: Tree -> Int)
+
+def g(s: Tree, fn: Tree -> Int) -> K:
+  match s:
+    case Leaf: K(_ -> fn(s))
+    case Branch(_): K(y -> fn(y))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+      K(run) = g(c, x -> bad(x))
+      run(t)
+""")
+    // the lambda rebinds the part's name to the binder that is not one
+    localDisallowed("""
+def g(items: List[Tree], fn: (Tree, Tree) -> Int) -> Int:
+  match items:
+    case []: 0
+    case [h, *_]: fn(Branch(items), h)
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      g(children, (a, b) -> (
+        match (a, b):
+          case (b, _): bad(b)
+      ))
+""")
+  }
+
+  // The tests from here on each fail when one condition of the rules is
+  // taken out of the checker: they were written for the conditions no
+  // other test failed for.
+
+  test("local defs: a parameter that is sometimes the target is not equal to it") {
+    // go's x is the target at one call and a part of it at the other. Were
+    // it a name equal to the target, `case Top(_)` would say the target is
+    // a Top, and Mid(items), which is the target, would be smaller by its
+    // constructor.
+    disallowedWithMessage("""#
+enum Chain:
+  End
+  Mid(items: List[Chain])
+  Top(items: List[Chain])
+
+def walk(c: Chain) -> Int:
+  recur c:
+    case End: 0
+    case Top(_): 0
+    case Mid(items):
+      def go(x: Chain) -> Int:
+        match x:
+          case Top(_): walk(Mid(items))
+          case _: 0
+      match items:
+        case [h, *_]: go(h).add(go(c))
+        case []: 0
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
+  test("local defs: a def whose name is bound again gets no facts") {
+    val helpers = """
+struct Fn(run: Tree -> Int)
+
+the_fn = Fn(_ -> 0)
+
+def with_fn(use: (Tree -> Int) -> Int) -> Int:
+  use(_ -> 0)
+"""
+    // by a let
+    paramDisallowed(helpers + """
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+      def go(x: Tree) -> Int: count(x)
+      n = go(c)
+      go = (y: Tree) -> match y:
+        case Leaf: 0
+        case Branch(_): 1
+      n.add(go(c))
+""")
+    // by a lambda's parameter
+    paramDisallowed(helpers + """
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+      def go(x: Tree) -> Int: count(x)
+      go(c).add(with_fn(go -> go(c)))
+""")
+    // by a pattern
+    paramDisallowed(helpers + """
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([c, *_]):
+      def go(x: Tree) -> Int: count(x)
+      n = go(c)
+      match the_fn:
+        case Fn(go): n.add(go(c))
+""")
+  }
+
+  test("local defs: a reachable function's callback is smaller only for its own def") {
+    // k is a part of run's target, so the binder of its callback is
+    // smaller for run. It is nothing of bad's target.
+    localDisallowed("""
+enum Prog:
+  Done
+  Ask(k: (Tree -> Int) -> Int, next: Prog)
+
+def bad(t: Tree, p: Prog) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      def run(q: Prog) -> Int:
+        recur q:
+          case Done: 0
+          case Ask(k, next): k(c -> bad(c, p)).add(run(next))
+      run(p)
+""")
+    // the same with a pattern for the binder
+    localDisallowed("""
+enum Prog:
+  Done
+  Ask(k: (((Tree, Int)) -> Int) -> Int, next: Prog)
+
+def bad(t: Tree, p: Prog) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(_):
+      def run(q: Prog) -> Int:
+        recur q:
+          case Done: 0
+          case Ask(k, next): k(((c, _)) -> bad(c, p)).add(run(next))
+      run(p)
+""")
+  }
+
+  test("parametricity: the caller must not supply the variable through the result") {
+    // the function returned takes an `a` and hands it to the callback
+    paramDisallowed("""
+def later[a](xs: List[a], cb: a -> Int) -> (a -> Int):
+  x -> xs.foldl_List(cb(x), (n, y) -> n.add(cb(y)))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children):
+      fn = later(children, c -> bad(c))
+      fn(t)
+""")
+  }
+
+  test("parametricity: a result that is not the variable is not a part") {
+    // the list returned holds parts of the target's parts, and is the
+    // target itself
+    paramDisallowed("""
+def same[a](xs: List[a], cb: a -> Int) -> List[a]:
+  match xs:
+    case []: []
+    case [h, *_] if cb(h).eq_Int(0): xs
+    case _: xs
+
+def bad(ts: List[Tree]) -> Int:
+  recur ts:
+    case []: 0
+    case [_, *_]: bad(same(ts, _ -> 0))
+""")
+  }
+
+  test("parametricity: a type constructor variable beside a list of parts") {
+    // xs is a list of parts, but the `a` in `f[a]` is the target
+    paramDisallowed("""
+struct Box[a](item: a)
+
+def unbox[x](b: Box[x]) -> x:
+  Box(i) = b
+  i
+
+def hk[f: * -> *, a](xs: List[a], fa: f[a], get: forall x. f[x] -> x, cb: a -> Int) -> Int:
+  xs.foldl_List(cb(get(fa)), (n, y) -> n.add(cb(y)))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): hk(children, Box(t), unbox, c -> bad(c))
+""")
+  }
+
+  test("package flows: a callback passed on at another position is not one") {
+    // fn is handed on as `other`, which is applied to anything
+    paramDisallowed("""
+def g(items: List[Tree], fn: Tree -> Int, other: Tree -> Int, extra: Tree) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(other(extra)).add(g(t, other, fn, extra))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): g(children, c -> bad(c), _ -> 0, t)
+""")
+  }
+
+  test("package flows: a helper that fails its check has no flow") {
+    // each's body was not read to the end, so what was recorded of it is
+    // not a summary: its caller is rejected as well
+    val (errors, _) = recursionDiagnosticsOf(paramTree + """
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *_]: fn(h).add(each(items, fn))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): each(children, c -> count(c))
+""")
+    assertEquals(errors.length, 2, errors.map(_.toString).mkString("\n"))
+  }
+
+  test("package flows: a later let of the same name drops the flow") {
+    // The compiler renames all but the last top-level binding of a name,
+    // so two lets of one name reach checkLets only from another caller.
+    val (fullTypeEnv, lets, stmts) = typedLetsOf(paramTree + """
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(each(t, fn))
+
+def other(items: List[Tree], fn: Tree -> Int) -> Int:
+  loop items:
+    case []: fn(Branch([]))
+    case [_, *t]: other(t, fn)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): each(children, c -> count(c))
+
+main = (count(Leaf), other([], _ -> 0))
+""")
+    val topLevelDefs = TypedExprRecursionCheck.topLevelDefArgs(stmts)
+    def check(
+        ls: List[(Identifier.Bindable, RecursionKind, TypedExpr[Declaration])]
+    ) =
+      TypedExprRecursionCheck.checkLets(
+        pack,
+        fullTypeEnv,
+        TypeEnv.empty,
+        ls,
+        topLevelDefs
+      )
+
+    assert(check(lets).isValid)
+    val each: Identifier.Bindable = Identifier.Name("each")
+    val other: Identifier.Bindable = Identifier.Name("other")
+    assert(lets.exists(_._1 == other), lets.map(_._1).toString)
+    // `other` under the name `each`, before count
+    val rebound = lets.map { case (name, rec, expr) =>
+      (if (name == other) each else name, rec, expr)
+    }
+    assert(check(rebound).isInvalid)
+  }
+
+  test("package flows: a let before the helper's recur match") {
+    // the let's scope ends after the recur match, with the helper's flow
+    // frames still to be put back
+    paramAllowed("""
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  zero = 0
+  recur items:
+    case []: zero
+    case [h, *t]: fn(h).add(each(t, fn))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): each(children, c -> count(c)).add(1)
+""")
+  }
+
+  test("package flows: a local def of the helper that takes nothing from the flow") {
+    // inc passes as written and loses nothing of the summary, so it is
+    // not tried again
+    paramAllowed("""
+def each(items: List[Tree], fn: Tree -> Int) -> Int:
+  def inc(n: Int) -> Int: n.add(1)
+  recur items:
+    case []: 0
+    case [h, *t]: inc(fn(h)).add(each(t, fn))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): each(children, c -> count(c)).add(1)
+""")
+  }
+
+  test("parametricity: deep result projections are stack safe") {
+    import Identifier.Name
+
+    given Region = Region.empty
+    val source = Name("source")
+    val callback = Name("callback")
+    val helper = Name("helper")
+    val identity = Name("identity")
+    val a = Type.Var.Bound("a")
+    val aType = Type.TyVar(a)
+    val idType = Type.forAll(List((a, Kind.Type)), Type.Fun(aType, aType))
+    val id = TypedExpr.Global(pack, identity, idType, Declaration.Var(identity))
+    val sourceTag = Declaration.Var(source)
+    val int = Type.IntType
+    val callbackType = Type.Fun(int, int)
+    val start: TypedExpr[Declaration] = TypedExpr.Local(source, int, sourceTag)
+    val argument = (0 until 5000).foldLeft(start) { (inner, _) =>
+      TypedExpr.App(id, NonEmptyList.one(inner), int, sourceTag)
+    }
+    val body = TypedExpr.App(
+      TypedExpr.Local(callback, callbackType, Declaration.Var(callback)),
+      NonEmptyList.one(argument),
+      int,
+      sourceTag
+    )
+    val expr = TypedExpr.AnnotatedLambda(
+      NonEmptyList.of((source, int), (callback, callbackType)),
+      body,
+      sourceTag
+    )
+    val patterns = NonEmptyList.one(NonEmptyList.of(Pattern.Var(source), Pattern.Var(callback)))
+    val result = TypedExprRecursionCheck.checkLets(
+      pack,
+      TypeEnv.empty,
+      TypeEnv.empty,
+      List((helper, RecursionKind.NonRecursive, expr)),
+      Map(helper -> patterns)
+    )
+    assert(result.isValid, result)
+  }
+
+  test("parametricity: shared content constraints are visited once") {
+    val depth = 32
+    val structs = (1 to depth)
+      .map(i => s"struct W$i[a](left: W${i - 1}[a], right: W${i - 1}[a])")
+      .mkString("\n")
+    val projections = (depth to 1 by -1)
+      .map(i => s"  W$i(w${i - 1}, _) = w$i")
+      .mkString("\n")
+    allowed(s"""#
+struct W0[a](value: a)
+$structs
+
+enum Tree:
+  Leaf
+  Branch(children: W$depth[Tree])
+
+def first[a](w$depth: W$depth[a], fn: a -> Int) -> Int:
+$projections
+  W0(x) = w0
+  fn(x)
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): first(children, c -> count(c)).add(1)
+""")
+  }
+
+  test("parametricity: a parameter known not to hold parts stays so inside another type") {
+    // Bad's parameter is decided first, by the call of use_bad, and is not
+    // content: its `a` is the result of a function. Wrap's parameter is
+    // decided after it and reaches it.
+    disallowedWithMessage("""#
+struct Bad[a](get: Int -> a)
+struct Wrap[a](inner: Bad[a])
+
+enum Tree:
+  Leaf
+  Node(direct: Bad[Tree], wrapped: Wrap[Tree])
+
+def use_bad[a](b: Bad[a], cb: a -> Int) -> Int:
+  Bad(get) = b
+  cb(get(0))
+
+def use_wrap[a](w: Wrap[a], cb: a -> Int) -> Int:
+  Wrap(Bad(get)) = w
+  cb(get(0))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Node(direct, wrapped):
+      first = use_bad(direct, _ -> 0)
+      first.add(use_wrap(wrapped, c -> bad(c)))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
+  test("parametricity: a function's argument is not a content position") {
+    val cont = """#
+enum Cont:
+  Stop
+  More(k: (Cont -> Int) -> Int)
+
+def run[a](k: (a -> Int) -> Int, cb: a -> Int) -> Int:
+  k(cb)
+"""
+    // k is a part of the target, but the values it hands its callback are
+    // ones it builds, not fields of it: nothing here says they are parts
+    disallowedWithMessage(cont + """
+def bad(c: Cont) -> Int:
+  recur c:
+    case Stop: 0
+    case More(k): run(k, x -> bad(x))
+""") { msg =>
+      assert(msg.contains("not lexicographically smaller"), msg)
+    }
+  }
+
+  test("parametricity: a quantified function that returns the variable") {
+    // pick's result is an `a` the caller supplies, and not as a part of
+    // an argument
+    paramDisallowed("""
+def run[a](xs: List[a], pick: forall b. (a, b) -> a, cb: a -> Int) -> Int:
+  xs.foldl_List(0, (n, x) -> n.add(cb(pick(x, n))))
+
+def bad(t: Tree) -> Int:
+  recur t:
+    case Leaf: 0
+    case Branch(children): run(children, (_, _) -> t, c -> bad(c))
+""")
+  }
+
+  test("parametricity: a phantom parameter holds no value") {
+    // Tag[a] has no `a` in it, so it is no way to supply one
+    paramAllowed("""
+struct Tag[a]
+
+def each_tagged[a](xs: List[a], tag: Tag[a], cb: a -> Int) -> Int:
+  Tag = tag
+  xs.foldl_List(0, (n, x) -> n.add(cb(x)))
+
+def count(t: Tree) -> Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): each_tagged(children, Tag, c -> count(c)).add(1)
+""")
+  }
 }

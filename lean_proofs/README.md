@@ -47,6 +47,28 @@ in `Inhabitedness`:
   fixed point over keys that name no stated variable, which the proof does
   not cover yet
 
+`ParametricCallback` models the recursion checker's parametricity rule: a
+function of type `forall a. (A1, ..., An) -> R` only hands out values of type
+`a` that were handed to it, so when the caller supplies only strict parts of
+the recur target, callback binders and results of type `a` are parts too.
+
+- `Ty.call_restricts`: a parametric function called on arguments that restrict
+  to parts computes what it computes at the type of parts, so its callbacks
+  are only consulted on parts
+- `Example.count_eq`, `Example.count_unique`: a recursive def over a tree,
+  written through an arbitrary parametric fold of the children, has exactly
+  one solution, built by well founded recursion on children only
+- `Candidates.mono` and the theorems after it: the same rule for types with
+  `forall`, `exists` and type constructors with declared variance, over values
+  whose application may not terminate
+- the file's header says how these fit a proof for the language, and what is
+  assumed: the abstraction theorem (a term is parametric), and that parts
+  reached through constructor fields are smaller
+- not modeled: the checker's rules for local defs and for helpers of the same
+  package, which give the same conclusion from a def's calls and body instead
+  of a type. Their arguments are in
+  `docs/design/2694-recursion-checking-through-callbacks-by-parametricity.md`
+
 Run locally:
 
 ```bash

@@ -46,6 +46,35 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
       case Ior.Right(_)      => Nil
     }
 
+  test("duplicate parameters fail source conversion") {
+    val programs = List(
+      "main = (x, x) -> x",
+      "def main(x, x): x",
+      "def main(x)(x): x",
+      """def main():
+        |  def local(x, x): x
+        |  local(1, 2)""".stripMargin,
+      "external def main(x: Int, x: Int) -> Int"
+    )
+    programs.foreach { source =>
+      val code = source + "\n"
+      convertProgramResult(code) match {
+        case Ior.Left(errors) =>
+          assert(errors.exists(_.message == "duplicate parameter names: x"), code)
+        case other => fail(s"$code converted: $other")
+      }
+    }
+  }
+
+  test("union parameter alternatives can bind the same name") {
+    assertEquals(conversionErrors("main = (((_, e) | (e, _)), n) -> (e, n)\n"), Nil)
+    val repeated = conversionErrors("main = (((e, e) | (e, _)), n) -> (e, n)\n")
+    assert(repeated.exists {
+      case _: SourceConverter.PatternShadow => true
+      case _ => false
+    })
+  }
+
   private def defaultBindingAt(
       code: String,
       constructorName: Identifier.Constructor,
