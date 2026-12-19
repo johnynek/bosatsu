@@ -170,6 +170,7 @@ class PathModuleTest extends munit.FunSuite {
         "verify-toolchain",
         "inspect-library",
         "emit-c",
+        "render-json",
         "test",
         "transpile",
         "json",

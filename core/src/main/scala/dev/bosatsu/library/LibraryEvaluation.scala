@@ -7,8 +7,10 @@ import cats.implicits._
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.rankn.{DefinedType, Type}
+import dev.bosatsu.tool.CliException
 import dev.bosatsu.{
   Externals,
+  FfiCall,
   Identifier,
   Matchless,
   MatchlessGlobalInlining,
@@ -35,7 +37,8 @@ case class LibraryEvaluation[K] private (
     rootScope: K,
     scopes: SortedMap[K, LibraryEvaluation.ScopeData[K]],
     renderScope: K => String,
-    externals: Externals
+    externals: Externals,
+    scopedExternals: Option[(K, PackageName, Bindable) => Option[FfiCall]] = None
 )(implicit keyOrder: Ordering[K], ec: Par.EC) {
   given Order[K] = Order.fromOrdering(using keyOrder)
 
@@ -85,6 +88,7 @@ case class LibraryEvaluation[K] private (
     scopes.get(src).flatMap(_.depForPackage(pn)).getOrElse(rootScope)
 
   private def externalEnv(
+      scope: K,
       pack: Package.Typed[Any]
   ): Map[Identifier, Eval[Value]] = {
     val externalNames = pack.externalDefs
@@ -96,9 +100,14 @@ case class LibraryEvaluation[K] private (
           sys.error(s"from ${pack.name} import unknown external def: $n")
         // $COVERAGE-ON$
       }
-      externals.toMap.get((pack.name, n)) match {
+      val external = scopedExternals.fold(externals.toMap.get((pack.name, n)))(_(scope, pack.name, n))
+      external match {
         case Some(ext) => (n, Eval.later(ext.call(tpe)))
-        case None      =>
+        case None if scopedExternals.nonEmpty =>
+          (n, Eval.later(throw CliException.Basic(
+            s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
+          )))
+        case None =>
           // $COVERAGE-OFF$
           sys.error(s"from ${pack.name} no External for external def: $n")
         // $COVERAGE-ON$
@@ -148,7 +157,7 @@ case class LibraryEvaluation[K] private (
           .get(scope)
           .flatMap(_.get(packName))
           .getOrElse(Nil)
-      val environment = externalEnv(pack) ++ evalLets(scope, packName, lets)
+      val environment = externalEnv(scope, pack) ++ evalLets(scope, packName, lets)
       envCache.update(key, environment)
       environment
     }(identity)
@@ -226,8 +235,14 @@ case class LibraryEvaluation[K] private (
       pn: PackageName,
       name: Bindable
   ): Either[LookupError, (K, Eval[Value], Type)] =
+    selectScopeForEither(pn).flatMap(evaluateNameInScope(_, pn, name))
+
+  private[bosatsu] def evaluateNameInScope(
+      scope: K,
+      pn: PackageName,
+      name: Bindable
+  ): Either[LookupError, (K, Eval[Value], Type)] =
     for {
-      scope <- selectScopeForEither(pn)
       pack <- packageInScope(scope, pn).toRight(
         LookupError.PackageUnavailableInScope(pn, renderScope(scope))
       )
@@ -471,6 +486,14 @@ object LibraryEvaluation {
       packages: PackageMap.Typed[Any],
       depForPackage: PackageName => Option[K]
   )
+
+  private[bosatsu] def fromScopes[K: Ordering](
+      root: K,
+      scopes: SortedMap[K, ScopeData[K]],
+      renderScope: K => String,
+      externalFor: (K, PackageName, Bindable) => Option[FfiCall]
+  )(implicit ec: Par.EC): LibraryEvaluation[K] =
+    new LibraryEvaluation(root, scopes, renderScope, Externals.empty, Some(externalFor))
 
   def fromPackageMap[T](
       pm: PackageMap.Typed[T],

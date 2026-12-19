@@ -136,7 +136,7 @@ object FileCommandRunner {
     command match {
       case "check" | "compile-packages" | "validate-graph" | "verify-toolchain" |
           "inspect-library" | "emit-c" | "headers" | "deps" | "show" | "assemble" |
-          "extract-iface" =>
+          "extract-iface" | "render-json" =>
         true
       case _ => false
     }

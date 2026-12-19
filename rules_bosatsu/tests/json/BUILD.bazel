@@ -1,0 +1,137 @@
+load("@rules_bosatsu//:defs.bzl", "bosatsu_json", "bosatsu_packages")
+
+bosatsu_packages(
+    name = "types",
+    srcs = ["Types.bosatsu"],
+)
+
+bosatsu_packages(
+    name = "render",
+    srcs = ["Render.bosatsu"],
+    deps = [":types"],
+)
+
+bosatsu_json(
+    name = "defaults",
+    main = "Fixture/Json::defaults",
+    root = ":render",
+)
+
+bosatsu_json(
+    name = "private_value",
+    main = "Fixture/Json::private_value",
+    root = ":render",
+)
+
+bosatsu_json(
+    name = "merged",
+    json_args = [
+        ":defaults",
+        "number.json",
+    ],
+    main = "Fixture/Json::merge",
+    root = ":render",
+)
+
+bosatsu_json(
+    name = "ordered",
+    json_args = [
+        "text.json",
+        "number.json",
+    ],
+    main = "Fixture/Json::order",
+    root = ":render",
+)
+
+bosatsu_json(
+    name = "unary_array",
+    json_args = ["array.json"],
+    main = "Fixture/Json::count",
+    root = ":render",
+)
+
+bosatsu_json(
+    name = "array_batch",
+    main = "Fixture/Json::order",
+    root = ":render",
+    traverse_input = "array_batch.json",
+)
+
+bosatsu_json(
+    name = "object_batch",
+    main = "Fixture/Json::order",
+    root = ":render",
+    traverse_input = "object_batch.json",
+)
+
+bosatsu_json(
+    name = "not_in_root",
+    main = "Fixture/Json/Types::initial",
+    root = ":render",
+    tags = ["manual"],
+)
+
+bosatsu_json(
+    name = "unusable",
+    main = "Fixture/Json::unusable",
+    root = ":render",
+    tags = ["manual"],
+)
+
+bosatsu_json(
+    name = "logged",
+    main = "Fixture/Json::logged",
+    root = ":render",
+    tags = ["manual"],
+)
+
+bosatsu_json(
+    name = "wrong_mode",
+    main = "Fixture/Json::order",
+    root = ":render",
+    tags = ["manual"],
+)
+
+bosatsu_json(
+    name = "wrong_arity",
+    json_args = ["text.json"],
+    main = "Fixture/Json::order",
+    root = ":render",
+    tags = ["manual"],
+)
+
+bosatsu_json(
+    name = "wrong_type",
+    json_args = [
+        "number.json",
+        "text.json",
+    ],
+    main = "Fixture/Json::order",
+    root = ":render",
+    tags = ["manual"],
+)
+
+bosatsu_json(
+    name = "both_inputs",
+    json_args = ["array.json"],
+    main = "Fixture/Json::count",
+    root = ":render",
+    tags = ["manual"],
+    traverse_input = "array_batch.json",
+)
+
+filegroup(
+    name = "multiple",
+    srcs = [
+        "number.json",
+        "text.json",
+    ],
+)
+
+bosatsu_json(
+    name = "not_a_single_file",
+    json_args = [":multiple"],
+    main = "Fixture/Json::count",
+    root = ":render",
+    tags = ["manual"],
+)

@@ -1,4 +1,4 @@
-load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_packages", "bosatsu_test")
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_json", "bosatsu_packages", "bosatsu_test")
 
 # gazelle:bosatsu_test kept
 # gazelle:bosatsu_binary kept_main Gz/Kept
@@ -24,4 +24,10 @@ bosatsu_binary(
     name = "run",
     main_package = "Gz/Kept",
     packages = "//gazelle/kept",
+)
+
+bosatsu_json(
+    name = "config",
+    main = "Gz/Kept::config",
+    root = ":kept",
 )

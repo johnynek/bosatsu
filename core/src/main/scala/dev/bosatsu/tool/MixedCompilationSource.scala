@@ -1,11 +1,11 @@
 package dev.bosatsu.tool
 
-import cats.{Order, Show}
+import cats.{Eval, Order, Show}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.graph.{Dag, Toposort}
-import dev.bosatsu.library.{LibraryIdentity, libraryIdentityOrdering}
+import dev.bosatsu.library.{LibraryEvaluation, LibraryIdentity, libraryIdentityOrdering}
 import dev.bosatsu.{
   ExportedName,
   Identifier,
@@ -17,8 +17,11 @@ import dev.bosatsu.{
   PackageMap,
   PackageName,
   Par,
+  Predef,
   Referant,
-  TypedExpr
+  TypedExpr,
+  Value,
+  ValueToJson
 }
 import dev.bosatsu.rankn.{Type, TypeEnv}
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -340,6 +343,126 @@ private[bosatsu] object MixedCompilationSource {
     }
 
     SortedMap.from(entries)
+  }
+
+  def jsonValue[P](
+      mixed: LocalRuntime.CheckedMixed[P],
+      scope: ScopeKey,
+      pack: PackageName,
+      binding: Identifier.Bindable,
+      renderScope: ScopeKey => String
+  )(using Par.EC): Either[LibraryEvaluation.LookupError, (Eval[Value], Type, ValueToJson)] = {
+    val packages = packageScopes(mixed)
+    val resolution = checkedResolution(mixed, packages)
+    val scopes = packages.transform { (source, contents) =>
+      LibraryEvaluation.ScopeData(contents, name => resolution.get((source, name)))
+    }
+    val evaluator = LibraryEvaluation.fromScopes(
+      scope,
+      scopes,
+      renderScope,
+      (owner, pn, name) => {
+        val trusted = owner == PredefKey ||
+          mixed.core.exists(core => owner == LibraryKey(core.identity))
+        if (trusted) Predef.pureExternals.toMap.get((pn, name))
+        else None
+      }
+    )
+
+    evaluator.evaluateNameInScope(scope, pack, binding).map { case (_, value, tpe) =>
+      val codec = new ScopedJsonTypes(mixed, packages, resolution)
+      (value, codec.qualify(scope, tpe), ValueToJson(codec.definedType))
+    }
+  }
+
+  /** The codec's type substitutions and caches use nominal constants as keys.
+    * Preserve the owning scope in those keys when a private library package
+    * has more than one implementation in the graph.
+    */
+  private final class ScopedJsonTypes[P](
+      mixed: LocalRuntime.CheckedMixed[P],
+      packages: Packages,
+      resolution: Resolution
+  ) {
+    private val repeatedPackages = packages.valuesIterator
+      .flatMap(_.toMap.keysIterator).toList.groupMapReduce(identity)(_ => 1)(_ + _)
+    private val references = scala.collection.mutable.Map.empty[PackageName, PackageRef]
+    private val scopeDependencies = resolution.iterator
+      .collect { case ((source, _), target) if source != target => (source, target) }
+      .toList.groupMap(_._1)(_._2).view.mapValues(_.distinct).toMap
+
+    // A binding may infer a type exposed through another package's API.
+    // Prefer its checked binding, then look through its import contexts.
+    private def owner(from: ScopeKey, pack: PackageName): Option[ScopeKey] = {
+      def direct(source: ScopeKey): Option[ScopeKey] =
+        resolution.get((source, pack)).orElse {
+          source match {
+            case LooseMember(member) if !mixed.memberContexts.contains(member) =>
+              unscopedOwner(mixed, pack)
+            case _ => None
+          }
+        }
+
+      @scala.annotation.tailrec
+      def search(frontier: List[ScopeKey], seen: Set[ScopeKey]): Option[ScopeKey] =
+        frontier.flatMap(direct).distinct match {
+          case only :: Nil => Some(only)
+          case Nil if frontier.nonEmpty =>
+            val visited = seen ++ frontier
+            val next = frontier.flatMap(scopeDependencies.getOrElse(_, Nil)).distinct.filterNot(visited)
+            search(next, visited)
+          case Nil => None
+          case many =>
+            throw CliException.Basic(
+              show"ambiguous JSON type from $pack: ${many.map(MixedScopeKey.show.show).mkString(", ")}"
+            )
+        }
+
+      if (pack.isPredef) Some(PredefKey) else search(from :: Nil, Set.empty)
+    }
+
+    def qualify(from: ScopeKey, tpe: Type): Type = {
+      def loop(t: Type): Eval[Type] = t match {
+        case Type.TyConst(const) =>
+          val defined = const.toDefined
+          val original = defined.packageName
+          owner(from, original) match {
+            case Some(provider) =>
+              val qualified =
+                if (repeatedPackages.getOrElse(original, 0) > 1)
+                  PackageName.parts(s"${original.asString}[${MixedScopeKey.show.show(provider)}]")
+                else original
+              references.update(qualified, (provider, original))
+              Eval.now(Type.TyConst(defined.copy(packageName = qualified)))
+            case None => throw CliException.Basic(show"no implementation owner for JSON type $original")
+          }
+        case Type.TyApply(on, arg) =>
+          Eval.defer(loop(on)).flatMap(fn => Eval.defer(loop(arg)).map(Type.apply1(fn, _)))
+        case Type.ForAll(vars, in) =>
+          Eval.defer(loop(in)).map(Type.forAll(vars.toList, _))
+        case Type.Exists(vars, in) =>
+          Eval.defer(loop(in)).map(Type.exists(vars, _))
+        case leaf => Eval.now(leaf)
+      }
+      loop(tpe).value
+    }
+
+    def definedType(const: Type.Const): Option[dev.bosatsu.rankn.DefinedType[Any]] = {
+      val defined = const.toDefined
+      val qualified = defined.packageName
+      for {
+        (scope, name) <- references.get(qualified)
+        pack <- packages.get(scope).flatMap(_.toMap.get(name))
+        dt <- pack.types.getType(name, defined.name)
+      } yield dt.copy(
+        packageName = qualified,
+        constructors = dt.constructors.map { ctor =>
+          ctor.copy(args = ctor.args.map(param =>
+            param.copy(tpe = qualify(scope, param.tpe))
+          ))
+        }
+      )
+    }
   }
 
   private final class MixedCompilationNamespace[P](

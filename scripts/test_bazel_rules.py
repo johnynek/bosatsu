@@ -108,6 +108,9 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    parse, a run changes no BUILD file. A lazily indexed run keeps the deps
    it cannot check, and a second run changes nothing.
 12. Invalid toolchain tags fail with specific messages.
+13. bosatsu_json renders source groups, verified imports and mixed graphs.
+    A single worker JVM renders multiple outputs, agrees with sandboxed
+    actions and recovers from malformed inputs without stale results.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar and embed no runtime archive digest, as a plain `sbt cli/assembly`
@@ -139,6 +142,7 @@ PACKAGES_LAYOUT = {name: PACKAGES / name for name in ("app", "prog", "strict")}
 CACHE_LAYOUT = {"cache": PACKAGES / "cache"}
 NATIVE_LAYOUT = {"app": FIXTURE, "native": RULES / "tests" / "native"}
 NATIVE_TESTS_LAYOUT = {"suites": RULES / "tests" / "suites", "programs": RULES / "tests" / "programs"}
+JSON_LAYOUT = {"config": RULES / "tests" / "json"}
 IMPORTS_LAYOUT = {"imports": RULES / "tests" / "imports"}
 INSPECT_FIXTURES = REPO / "test_workspace" / "inspect_library"
 # The core source a release of this checkout pins in its manifest.
@@ -155,6 +159,7 @@ CORE = "core.bosatsu_lib"
 C_RUNTIME = "bosatsu-c-runtime.tar.gz"
 CPP_COMPILE = "CppCompile"
 EMIT = "BosatsuEmitC"
+RENDER = "BosatsuRenderJson"
 # The shorter of the two chains whose emission inputs are compared.
 CHAIN = 5
 
@@ -468,6 +473,88 @@ def catalog_cases(bazel: Bazel, version: str, manifest_sha256: str) -> dict:
     check((ws.root / "MODULE.bazel.lock").read_text() == updated, "the refreshed lock changed again")
     print("ok: catalog resolves offline after prefetch; locked builds reject a changed tag")
     return files
+
+
+def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
+    """Checks render inputs, transforms, and JVM reuse with the compiler alone."""
+    tags = tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256)
+    expected = {
+        "defaults": {"count": 2, "name": "base"},
+        "private_value": {"count": 1, "name": "private"},
+        "merged": {"count": 7, "name": "base"},
+        "ordered": ["first", 5],
+        "unary_array": 6,
+        "array_batch": [["second", 2], ["first", 1]],
+        "object_batch": {"z": ["second", 2], "a": ["first", 1]},
+    }
+    targets = [f"//config:{name}" for name in expected]
+    results = {}
+    disk_cache = bazel.work / "json-sandboxed" / "disk-cache"
+    for strategy in ("worker", "sandboxed"):
+        ws = bazel.workspace(f"json-{strategy}", tags, layout=JSON_LAYOUT)
+        log = ws.root.parent / "execution.json"
+        flags = [f"--strategy={RENDER}={strategy}"]
+        if strategy == "worker":
+            flags += [f"--worker_max_instances={RENDER}=1", "--worker_sandboxing"]
+        else:
+            flags.append(f"--disk_cache={disk_cache}")
+        ws.build(*targets, *flags, f"--execution_log_json_file={log}")
+        output_dir = ws.root / "bazel-bin" / "config"
+        results[strategy] = {name: (output_dir / f"{name}.json").read_bytes() for name in expected}
+        check({name: json.loads(result) for name, result in results[strategy].items()} == expected,
+              f"{strategy} JSON rendering yielded {results[strategy]}")
+        spawns = [s for s in json_objects(log.read_text()) if s.get("mnemonic") == RENDER]
+        check(len(spawns) == len(targets), f"expected {len(targets)} JSON actions, got {len(spawns)}")
+        check(all(("worker" in s.get("runner", "")) == (strategy == "worker") for s in spawns),
+              f"wrong runners for {strategy}: {[s.get('runner') for s in spawns]}")
+        check(ws.rules_bosatsu_repositories() == ["bosatsu_compiler", "bosatsu_toolchains"],
+              "JSON rendering fetched a component besides the compiler")
+        if strategy == "worker":
+            failures = {
+                "not_in_root": ("Fixture/Json/Types", "not in the selected bundle", "//config:render"),
+                "unusable": ("no evaluator external", "Fixture/Json::host_value"),
+                "logged": ("no evaluator external", "Bosatsu/Predef::trace"),
+                "wrong_mode": ("cannot convert type to JSON",),
+                "wrong_arity": ("expected a JSON argument array of size 2",),
+                "wrong_type": ("argument 1 (config/number.json)",),
+                "both_inputs": ("json_args and traverse_input are mutually exclusive",),
+                "not_a_single_file": ("must provide exactly one file",),
+            }
+            for name, diagnostics in failures.items():
+                ws.build(f"//config:{name}", *flags, ok=False, expect=diagnostics)
+                check(not (output_dir / f"{name}.json").exists(), f"{name} published on failure")
+            number = ws.root / "config" / "number.json"
+            number.write_text("{")
+            ws.build("//config:merged", *flags, ok=False, expect=("invalid JSON in config/number.json",))
+            number.write_text("8\n")
+            ws.build("//config:merged", *flags, f"--execution_log_json_file={log}")
+            check(json.loads((output_dir / "merged.json").read_bytes()) == {"count": 10, "name": "base"},
+                  "a warmed worker reused stale input JSON")
+            check(not ws.compile_spawns(log), "changing only JSON reran Bosatsu compilation")
+            (ws.root / "config" / "array_batch.json").write_text("[]")
+            ws.build("//config:array_batch", *flags)
+            check(json.loads((output_dir / "array_batch.json").read_bytes()) == [], "empty batch did not render")
+            types = ws.root / "config" / "Types.bosatsu"
+            types.write_text(types.read_text().replace('Settings(2, "base")', 'Settings(4, "base")'))
+            ws.build("//config:defaults", *flags, f"--execution_log_json_file={log}")
+            check(json.loads((output_dir / "defaults.json").read_bytes()) == {"count": 4, "name": "base"},
+                  "an implementation-only edit did not affect the JSON result")
+            compiles = ws.compile_spawns(log)
+            check(len(compiles) == 1 and compiles[0].get("targetLabel") == "//config:types",
+                  f"an implementation-only edit reran the dependent compile: {compiles}")
+            workers = sorted(ws.output_base.glob(f"bazel-workers/worker-*-{RENDER}.log"))
+            check(len(workers) == 1, f"expected one JSON worker across successes and failures, found {workers}")
+    check(results["worker"] == results["sandboxed"], "worker and sandboxed JSON bytes differ")
+    relocated = bazel.workspace("json-relocated", tags, layout=JSON_LAYOUT)
+    log = relocated.root.parent / "execution.json"
+    relocated.build(*targets, f"--disk_cache={disk_cache}", f"--execution_log_json_file={log}")
+    spawns = [s for s in json_objects(log.read_text()) if s.get("mnemonic") == RENDER]
+    check(len(spawns) == len(targets) and all(s.get("cacheHit") for s in spawns),
+          "relocated JSON build missed the disk cache")
+    output_dir = relocated.root / "bazel-bin" / "config"
+    check({name: (output_dir / f"{name}.json").read_bytes() for name in expected} == results["sandboxed"],
+          "relocated JSON outputs differ from the first build")
+    print("ok: JSON write, apply and traverse share one warm JVM, match sandboxed bytes and reuse the disk cache")
 
 
 def local_jar_cases(bazel: Bazel, candidate: Path, candidate_sha256: str, catalog_jar_sha256: str) -> None:
@@ -1441,6 +1528,27 @@ def replaced(libraries: list[dict], name: str, **changes: object) -> list[dict]:
     return [{**attrs, **changes} if attrs["name"] == name else attrs for attrs in libraries]
 
 
+def json_import_cases(bazel: Bazel, tags: str, *, with_core: bool = False) -> None:
+    """Builds mixed and direct imported JSON targets without a native toolchain."""
+    ws = bazel.workspace("json-imports", tags, layout=IMPORTS_LAYOUT)
+    ws.build("//imports:parser_json", "//imports:mixed_json")
+    out = ws.root / "bazel-bin" / "imports"
+    check(json.loads((out / "parser_json.json").read_bytes()) == [40, 40, 1, 2],
+          "direct library JSON failed to evaluate Parser's private-version diamond")
+    check(json.loads((out / "mixed_json.json").read_bytes()) == 40,
+          "mixed JSON failed to evaluate the imported value")
+    ws.build("//imports:private_library_json", ok=False, expect=("is not exported by", "Parser::"))
+    inputs = ws.action_inputs("//imports:mixed_json", RENDER)
+    check(any(path.endswith("/json.bosatsu_package") for path in inputs) and
+          any(path.endswith(".bosatsu_lib") for path in inputs),
+          f"JSON action does not take both local and imported implementations: {inputs}")
+    if with_core:
+        ws.build("//imports:core_json")
+        check(json.loads((out / "core_json.json").read_bytes()) == {"number": 1.5, "enabled": True},
+              "matched core JSON parsing and type-directed rendering disagree")
+    print("ok: JSON evaluates direct and mixed imports and respects library visibility")
+
+
 def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     """Imports the mirrored Parser graph with bosatsu_imports and bosatsu_import."""
     bazel.online = True
@@ -1448,6 +1556,7 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     graph = [import_library(mirror, *entry) for entry in IMPORT_GRAPH]
     fork = import_library(mirror, "common_fork", FORKED_COMMON, [], [], library_name="common")
     libraries = graph + [fork]
+    json_import_cases(bazel, toolchain_tags + import_tags(libraries), with_core=True)
     ws = bazel.workspace("imports", toolchain_tags + import_tags(libraries), layout=IMPORTS_LAYOUT, c_toolchain=True)
     shutil.copy2(INSPECT_FIXTURES / "public_child-v1.0.0.bosatsu_lib", ws.root / "imports")
 
@@ -1574,6 +1683,7 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     bazel.online = False
     try:
         run_program(fetched, "//imports:score_demo", 83)
+        fetched.build("//imports:parser_json", "//imports:mixed_json")
     finally:
         bazel.online = True
     print("ok: after bazel fetch, the program builds and runs without the network or the mirror")
@@ -1767,7 +1877,9 @@ def gazelle_cases(bazel: Bazel, tags: str, candidate: Path) -> None:
         twins = {tuple(other["deps"]) for other in rewritten.values() if other["srcs"] == attrs["srcs"]}
         check(len(twins) == 1, f"groups with {label}'s sources got different deps: {twins}")
     buildable = bosatsu_rules(ws, f"{regenerated} + //gazelle/... - //gazelle/cycle/... - //gazelle/unresolved/...")
-    ws.build(*buildable)
+    ws.build(*buildable, "//gazelle/kept:config")
+    check(json.loads((ws.root / "bazel-bin/gazelle/kept/config.json").read_bytes()) == 4,
+          "Gazelle changed the handwritten JSON target")
     repaired = sum("manual" in attrs["tags"] for attrs in written.values())
     print(f"ok: Gazelle writes back the packages fixtures' deps, repairing the {repaired} groups written to fail, "
           f"and all {len(buildable)} groups build")
@@ -1882,6 +1994,8 @@ def main() -> None:
         jar_sha256 = release["manifest_json"]["compiler"]["sha256"]
         check(candidate_sha256 != jar_sha256, "--jar must differ from the catalog jar")
         local_jar_cases(bazel, candidate, candidate_sha256, jar_sha256)
+        bazel.shutdown()
+        json_cases(bazel, candidate, candidate_sha256)
         bazel.shutdown()
         local_manifest_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()

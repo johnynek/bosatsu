@@ -56,7 +56,7 @@ private[bosatsu] object LocalRuntime {
       // The toolchain manifest's C runtime. It implements the externals of
       // the selected core and of every source replacement under their
       // standard C names.
-      runtimeSha256: HashValue[Algo.Sha256]
+      runtimeSha256: Option[HashValue[Algo.Sha256]]
   )
 
   /** The toolchain core selected by `core_library`. Bundles compiled without
@@ -90,7 +90,11 @@ private[bosatsu] object LocalRuntime {
       case Some(mixed) => loadMixed(platform, manifest, mixed)
       case None =>
         for {
-          bundles <- manifest.packages.traverse { path =>
+          paths <- moduleIOMonad.fromOption(
+            NonEmptyList.fromList(manifest.packages),
+            CliException.Basic("expected at least one implementation bundle")
+          )
+          bundles <- paths.traverse { path =>
             platform.readPackageBundle(path)
               .map(path -> _)
               .adaptError { case err =>
@@ -122,39 +126,43 @@ private[bosatsu] object LocalRuntime {
         SortedSet.from(mixed.scopeMaps.keysIterator)(using pathOrdering)
       )))
       dependencyContext <- LibraryInspection.readDependencyContext(platform, mixed.dependencyContext)
-      toolchain <- ToolchainManifest.read(platform, mixed.toolchainManifest)
+      toolchain <- mixed.toolchainManifest.traverse(ToolchainManifest.read(platform, _))
       nativeProviders <- verifyNativeProviders(platform, mixed.nativeProviders)
-      coreIdentity = mixed.coreLibrary.map(_ => toolchain.core.libraryName -> toolchain.core.version)
+      core = toolchain.map(_.core)
+      coreIdentity = mixed.coreLibrary.flatMap(_ => core.map(c => c.libraryName -> c.version))
       coreScope = coreIdentity.map(CoreScope(_))
-      verifiedContext = mixed.coreLibrary.fold(dependencyContext) { corePath =>
+      verifiedContext = (mixed.coreLibrary, core).mapN { (corePath, selected) =>
         dependencyContext.copy(libraries = dependencyContext.libraries :+
           LibraryInspection.DeclaredLibraryFile(
-            toolchain.core.libraryName,
-            toolchain.core.version,
+            selected.libraryName,
+            selected.version,
             corePath,
-            List(s"sha256:${toolchain.core.sha256.hex}")
+            List(s"sha256:${selected.sha256.hex}")
           ))
-      }
+      }.getOrElse(dependencyContext)
       scopeMaps <- mixed.scopeMaps.toList.traverse { case (bundlePath, input) =>
         PackageBindings.read(platform, input.scopeMap, input.directInterfaces)
           .map(bundlePath -> _)
       }.map(SortedMap.from(_)(using pathOrdering))
-      matchedOrigins <- readMatchedSources(platform, mixed, toolchain, indexed)
-      // With core_library selected, a loose core package is a duplicate of
-      // the library rather than a replacement; decoding rejects it.
+      matchedOrigins <- toolchain.fold(moduleIOMonad.pure(
+        SortedMap.empty[PackageName, HashValue[Algo.Sha256]]
+      ))(readMatchedSources(platform, mixed, _, indexed))
       replacementOrigins <- moduleIOMonad.fromEither(
-        if (mixed.coreLibrary.isEmpty) coreSourceReplacements(toolchain, indexed)
-        else Right(SortedMap.empty[PackageName, HashValue[Algo.Sha256]])
+        toolchain.filter(_ => mixed.coreLibrary.isEmpty)
+          .traverse(coreSourceReplacements(_, indexed))
+          .map(_.getOrElse(SortedMap.empty[PackageName, HashValue[Algo.Sha256]]))
       )
-      _ <- ToolchainManifest.verifySelections(
-        platform,
-        toolchain,
-        mixed.coreLibrary.fold[ToolchainManifest.CoreSelection[P]](
-          ToolchainManifest.CoreSelection.None
-        )(ToolchainManifest.CoreSelection.Binary(_)),
-        mixed.runtimeArchive,
-        mixed.advertisedRuntimeHash.getOrElse("")
-      )
+      _ <- toolchain.traverse_ { selected =>
+        ToolchainManifest.verifySelections(
+          platform,
+          selected,
+          mixed.coreLibrary.fold[ToolchainManifest.CoreSelection[P]](
+            ToolchainManifest.CoreSelection.None
+          )(ToolchainManifest.CoreSelection.Binary(_)),
+          mixed.runtimeArchive,
+          mixed.advertisedRuntimeHash.getOrElse("")
+        )
+      }
       _ <- moduleIOMonad.fromEither(Either.cond(
         mixed.matchedSources.isEmpty || matchedOrigins.size == mixed.matchedSources.size,
         (),
@@ -166,7 +174,7 @@ private[bosatsu] object LocalRuntime {
         scopeMaps.valuesIterator.toList,
         extraRoots,
         verifiedContext,
-        toolchain
+        core
       )
       localSignatures <- readLocalSignatures(platform, mixed, scopeMaps)
       result <- canPromiseF.compute(decodeMixed(
@@ -179,11 +187,11 @@ private[bosatsu] object LocalRuntime {
         nativeProviders,
         coreScope,
         mixed.libraryRoots,
-        toolchain.cRuntime.sha256,
+        toolchain.map(_.cRuntime.sha256),
         verifiedContext.libraries.map(_.path) ::: mixed.coreLibrary.toList :::
           mixed.runtimeArchive.toList ::: mixed.matchedSources.map(_.source),
         mixed.scopeMaps.valuesIterator.flatMap(input => input.scopeMap :: input.directInterfaces).toList :::
-          List(mixed.dependencyContext, mixed.toolchainManifest),
+          (mixed.dependencyContext :: mixed.toolchainManifest.toList),
         Show[P].show(_)
       )).flatMap(moduleIOMonad.fromTry)
     } yield result
@@ -358,7 +366,7 @@ private[bosatsu] object LocalRuntime {
       nativeProviders: SortedMap[PackageOwner, VerifiedNativeProvider[P]],
       core: Option[CoreScope],
       libraryRoots: List[LibraryIdentity],
-      runtimeSha256: HashValue[Algo.Sha256],
+      runtimeSha256: Option[HashValue[Algo.Sha256]],
       declaredLibraryPaths: List[P],
       otherDeclaredInputs: List[P],
       pathText: P => String
@@ -602,7 +610,7 @@ private[bosatsu] object LocalRuntime {
 
     val allPackages = PackageMap.fromIterable(PackageMap.predefCompiled :: local.valuesIterator.toList)
     checkRequirements(
-      NonEmptyList.fromList(bundles.map(bundle => bundle.path -> bundle.wireBundle)).get,
+      bundles.map(bundle => bundle.path -> bundle.wireBundle),
       members,
       allPackages,
       unscopedInterfaces
@@ -742,7 +750,7 @@ private[bosatsu] object LocalRuntime {
       }.get
     val packages = PackageMap.fromIterable(PackageMap.predefCompiled :: decoded)
     checkImports(packages)
-    checkRequirements(bundles, members, packages, SortedMap.empty[PackageName, Package.Interface])
+    checkRequirements(bundles.toList, members, packages, SortedMap.empty[PackageName, Package.Interface])
     bindings.foreach { case (name, symbols) =>
       val pack = packages.toMap.getOrElse(name,
         throw CliException.Basic(show"native bindings refer to missing package $name"))
@@ -806,7 +814,7 @@ private[bosatsu] object LocalRuntime {
     * interface.
     */
   private def checkRequirements[P: Show](
-      bundles: NonEmptyList[(P, proto.Packages)],
+      bundles: List[(P, proto.Packages)],
       members: SortedMap[P, NonEmptyList[PackageName]],
       packages: PackageMap.Compiled,
       libraries: SortedMap[PackageName, Package.Interface]
@@ -814,7 +822,7 @@ private[bosatsu] object LocalRuntime {
     // Cache only inside this graph load. Several callers can share a wide
     // provider and the next worker request can replace the bytes at its path.
     val verified = mutable.Map.empty[PackageName, (String, List[PackageName])]
-    bundles.toList.foreach { case (file, bundle) =>
+    bundles.foreach { case (file, bundle) =>
       val local = members(file).toList.toSet
       val imports = local.iterator.flatMap(packages.toMap(_).imports)
       bundle.buildRequirements match {

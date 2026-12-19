@@ -287,7 +287,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     assertEquals(mixed.scopeMaps(file("gen/main.bosatsu_package")).scopeMap, file("gen/member.scope-map.json"))
     assertEquals(mixed.scopeMaps(file("gen/main.bosatsu_package")).directInterfaces, List(file("gen/api.bosatsig")))
     assertEquals(mixed.dependencyContext, file("gen/dependencies.json"))
-    assertEquals(mixed.toolchainManifest, file("gen/toolchain.json"))
+    assertEquals(mixed.toolchainManifest, Some(file("gen/toolchain.json")))
     val owner = PackageBindings.PackageOwner(
       PackageBindings.Scope.Member(PackageName.parts("Bosatsu/Prog")),
       PackageName.parts("Bosatsu/Prog")
@@ -908,6 +908,64 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       ))*), "ambiguous providers")
   }
 
+  test("JSON codecs use the selected library owner for nested same-named types") {
+    val libraryName = Name("boxes")
+    val api = PackageName.parts("Shared/Api")
+    val binding = Identifier.Name("result")
+    def release(version: Version, fieldType: String, literal: String): DecodedLibrary[Algo.Blake3] = {
+      val inner = compilePackage(
+        s"""package Shared/Inner
+           |export Payload(), payload
+           |struct Payload(name: String, value: $fieldType)
+           |payload = Payload("item", $literal)
+           |""".stripMargin,
+        Nil
+      )
+      val outer = compilePackage(
+        """package Shared/Api
+          |from Shared/Inner import Payload, payload
+          |export Box(), result
+          |exposes Shared/Inner
+          |struct Box(payload: Payload, enabled: Bool)
+          |result = Box(payload, True)
+          |""".stripMargin,
+        List(Package.interfaceOf(inner))
+      )
+      DecodedLibrary(
+        libraryName, version, HashValue[Algo.Blake3]("0" * 64), proto.Library(name = libraryName.name),
+        List(Package.interfaceOf(outer)), PackageMap.fromIterable(List(inner, outer))
+      )
+    }
+    val first = Version(1, 0, 0)
+    val second = Version(2, 0, 0)
+    val mixed = LocalRuntime.CheckedMixed[Unit](
+      SortedMap.empty, SortedMap.empty, SortedMap.empty, None,
+      SortedMap(
+        (libraryName -> first) -> release(first, "Int", "34"),
+        (libraryName -> second) -> release(second, "Bool", "True")
+      )(using libraryIdentityOrdering),
+      SortedMap.empty,
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedMap.empty(using PackageBindings.packageOwnerOrdering),
+      SortedSet.empty[Unit](using Ordering.Unit),
+      None, Nil, None
+    )
+
+    Par.withEC {
+      List(first -> Json.JNumberStr("34"), second -> Json.JBool.True)
+        .foreach { case (version, expected) =>
+          val (value, tpe, codec) = MixedCompilationSource.jsonValue(
+            mixed, MixedScopeKey.Library(libraryName -> version), api, binding, MixedScopeKey.show.show
+          ).fold(err => fail(err.message), identity)
+          val rendered = codec.toJson(tpe).flatMap(_(value.value)).fold(err => fail(err.toString), identity)
+          assertEquals(rendered, Json.JObject(List(
+            "payload" -> Json.JObject(List("name" -> Json.JString("item"), "value" -> expected)),
+            "enabled" -> Json.JBool.True
+          )))
+        }
+    }
+  }
+
   test("mixed local-signature owners bind to the actual loose provider") {
     val fixture = LibraryInspectionFixtures.parsedLibraries.find(_._2.name == "common").get
     val (libraryPath, library, libraryBytes, hashes) = fixture
@@ -1116,7 +1174,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       SortedSet.empty[Unit](using Ordering.Unit),
       None,
       Nil,
-      Algo.hashBytes[Algo.Sha256](Array.emptyByteArray)
+      Some(Algo.hashBytes[Algo.Sha256](Array.emptyByteArray))
     )
 
     Par.withEC {
@@ -1567,7 +1625,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val linked = checked(load(runtime(List("use.pkg"), core = true), files*))
     val mixed = linked.mixed.get
     assertEquals(mixed.core.map(_.identity), Some(coreIdentity))
-    assertEquals(mixed.runtimeSha256.hex, runtimeSha256)
+    assertEquals(mixed.runtimeSha256.map(_.hex), Some(runtimeSha256))
     assertEquals(mixed.localImplementations.keySet, SortedSet(use))
     assert(MixedCompilationSource.typeEnvForMember(mixed, use, PackageName.parts("Core/Lib")).nonEmpty)
     Par.withEC {

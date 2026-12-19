@@ -17,6 +17,7 @@ object BazelWorker {
     case VerifyToolchain extends Operation("verify-toolchain")
     case InspectLibrary extends Operation("inspect-library")
     case EmitC extends Operation("emit-c")
+    case RenderJson extends Operation("render-json")
   }
 
   object Operation {
@@ -26,7 +27,8 @@ object BazelWorker {
       ValidateGraph,
       VerifyToolchain,
       InspectLibrary,
-      EmitC
+      EmitC,
+      RenderJson
     )
 
     def fromCommandName(command: String): Option[Operation] =

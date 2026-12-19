@@ -112,7 +112,9 @@ object EmitCCommand {
         .flatMap { case (scope, packageName, names) =>
           names.iterator.map(name => (scope, packageName, name)).filterNot(explicit).map { external =>
             external -> gen.ExternalResolver.NativeBinding(
-              mixed.runtimeSha256,
+              mixed.runtimeSha256.getOrElse(
+                throw CliException.Basic("native emission needs a toolchain manifest")
+              ),
               gen.ExternalResolver.stdExtFileName(packageName),
               None
             )
