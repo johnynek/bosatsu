@@ -188,13 +188,62 @@ install_bazelisk_macos_step = Step {
 
 qualify_bazel_rules_step = Step {
   name: Set("qualify rules_bosatsu with Bazel"),
+  id: Set("qualify"),
   run: Set(cat_lines([
     "set -euo pipefail",
     "jar_path=\"$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)\"",
-    "python3 scripts/test_bazel_rules.py --jar \"$jar_path\" --bazel \"$RUNNER_TEMP/bazelisk\"",
+    "python3 scripts/test_bazel_rules.py --jar \"$jar_path\" --bazel \"$RUNNER_TEMP/bazelisk\" \\",
+    "  --cache-report \"$RUNNER_TEMP/package-cache.json\"",
+    "echo \"package_cache=$(cat \"$RUNNER_TEMP/package-cache.json\")\" >> \"$GITHUB_OUTPUT\"",
     "",
   ])),
 }
+
+struct BazelRulesOutputs(package_cache: String)
+
+struct WorkflowJobsBazelRules(
+  needs: String,
+  `runs-on`: String,
+  outputs: BazelRulesOutputs,
+  strategy: JavaStrategy,
+  steps: List[Step[FetchJavaWith]],
+  `timeout-minutes`: Int,
+)
+
+bazel_rules_outputs = BazelRulesOutputs("\${{ steps.qualify.outputs.package_cache }}")
+
+struct CacheReports(`LINUX`: String, `MACOS`: String)
+
+struct CompareCacheStep(name: String, env: CacheReports, run: String)
+
+struct WorkflowJobsBazelPackageCache(
+  name: String,
+  needs: List[String],
+  `runs-on`: String,
+  steps: List[CompareCacheStep],
+)
+
+compare_package_cache = WorkflowJobsBazelPackageCache(
+  "Compare Bosatsu package cache keys and outputs on Linux and macOS",
+  ["bazelRules", "bazelRulesMacOS"],
+  runner_ubuntu_latest,
+  [
+    CompareCacheStep(
+      "Compare independent cold builds with the same catalog jar",
+      CacheReports(
+        "\${{ needs.bazelRules.outputs.package_cache }}",
+        "\${{ needs.bazelRulesMacOS.outputs.package_cache }}",
+      ),
+      cat_lines([
+        "set -euo pipefail",
+        "jq -eS . <<< \"$LINUX\" > linux.json",
+        "jq -eS . <<< \"$MACOS\" > macos.json",
+        "diff -u linux.json macos.json",
+        "",
+      ]),
+    ),
+  ],
+)
 
 struct WorkflowJobsTypedAstCompatibilityPermissions(contents: String)
 
@@ -284,8 +333,9 @@ struct WorkflowJobs(
   testC: WorkflowJobsNeedsRunStrategyStepsTimeout,
   `testC-sanitizers`: WorkflowJobsNeedsRunStrategyStepsTimeout,
   `testC-valgrind`: WorkflowJobsNeedsRunStrategyStepsTimeout,
-  bazelRules: WorkflowJobsNeedsRunStrategyStepsTimeout,
-  bazelRulesMacOS: WorkflowJobsNeedsRunStrategyStepsTimeout,
+  bazelRules: WorkflowJobsBazelRules,
+  bazelRulesMacOS: WorkflowJobsBazelRules,
+  bazelPackageCache: WorkflowJobsBazelPackageCache,
   testCMacOS: WorkflowJobsNeedsRunStrategyStepsTimeout,
   libPublishDryRun: WorkflowJobsLibPublishDryRun,
 )
@@ -620,9 +670,10 @@ workflow =
         ],
         90,
       ),
-      WorkflowJobsNeedsRunStrategyStepsTimeout(
+      WorkflowJobsBazelRules(
         needs_test,
         runner_ubuntu_latest,
+        bazel_rules_outputs,
         java_strategy_17,
         [
           *java_matrix_bootstrap_steps,
@@ -633,9 +684,10 @@ workflow =
         # Runs took 16 to 27 minutes here before the import cases; allow macOS's 45.
         45,
       ),
-      WorkflowJobsNeedsRunStrategyStepsTimeout(
+      WorkflowJobsBazelRules(
         needs_test,
         runner_macos_latest,
+        bazel_rules_outputs,
         java_strategy_17,
         [
           *java_matrix_bootstrap_steps,
@@ -645,6 +697,7 @@ workflow =
         ],
         45,
       ),
+      compare_package_cache,
       WorkflowJobsNeedsRunStrategyStepsTimeout(
         needs_test,
         runner_macos_latest,

@@ -1,6 +1,6 @@
 """The bosatsu_packages rule: compile a group of Bosatsu sources."""
 
-load(":actions.bzl", "bosatsu_compiler", "bosatsu_tool_args", "run_bosatsu_tool")
+load(":actions.bzl", "bosatsu_compiler", "bosatsu_tool_args", "run_bosatsu_tool", "write_bosatsu_json")
 load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label", "public_interfaces")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
@@ -10,6 +10,10 @@ def _providers(targets):
         info = target[BosatsuPackagesInfo] if BosatsuPackagesInfo in target else target[BosatsuLibraryInfo]
         by_path[info.signature.path] = info
     return [by_path[path] for path in sorted(by_path)]
+
+def _json_interface(entry):
+    file, label = entry
+    return json.encode({"label": label, "path": file.path})
 
 def _bosatsu_packages_impl(ctx):
     name = ctx.label.name
@@ -25,12 +29,12 @@ def _bosatsu_packages_impl(ctx):
     inputs = list(srcs)
     if direct:
         labels = ctx.actions.declare_file(name + ".interface_labels.json")
-        content = ctx.actions.args()
-        content.set_param_file_format("multiline")
-        content.add('{"schema_version":1,"interfaces":[')
-        content.add_joined(interfaces.labels, join_with = ",")
-        content.add("]}")
-        ctx.actions.write(labels, content)
+        write_bosatsu_json(
+            ctx,
+            labels,
+            [('{"schema_version":1,"interfaces":[', interfaces.labels, _json_interface)],
+            "]}",
+        )
         args.add_all([info.signature for info in direct], before_each = "--direct-interface")
         args.add("--interface-labels", labels)
         inputs.append(labels)
