@@ -3,6 +3,8 @@ package Gz/Kept
 from Bosatsu/Prog import Main, pure
 from Gz/Lib import count
 
+export config
+
 config = count
 
 checks = Assertion(eq_Int(config, 4), "count is 4")
