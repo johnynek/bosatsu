@@ -77,6 +77,53 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     (errs, PackageMap.buildSourceMap(withPre))
   }
 
+  private def unknownOperatorMessage(source: String, operator: String): String = {
+    val (errs, sourceMap) = compileErrors(source :: Nil)
+    val messages = errs.toList.map(_.message(sourceMap, Colorize.None))
+    val matching = messages.filter(
+      _.contains(s"Unknown name `operator $operator`.")
+    )
+    assert(matching.nonEmpty, messages.mkString("\n"))
+    matching.mkString("\n")
+  }
+
+  private def formatHintCandidates(functions: List[String]): String =
+    functions match {
+      case Nil                => ""
+      case one :: Nil         => one
+      case one :: two :: Nil => s"$one or $two"
+      case many               => s"${many.init.mkString(", ")}, or ${many.last}"
+    }
+
+  private def assertEqualityCandidates(
+      message: String,
+      expectedFunctions: List[String]
+  ): Unit = {
+    val rendered =
+      "Bosatsu/Predef::([^.]*)".r
+        .findFirstMatchIn(message)
+        .map(_.group(1))
+    assertEquals(rendered, Some(formatHintCandidates(expectedFunctions)), message)
+    assert(!message.contains("cmp_"), message)
+  }
+
+  private def assertNoEvidenceEqualityGuidance(message: String): Unit = {
+    assertEqualityCandidates(
+      message,
+      List("eq_Int", "eq_Float64", "eq_String")
+    )
+    assert(message.contains("Bosatsu has no built-in equality operator."), message)
+    assert(message.contains("Each type needs its own equality function"), message)
+    assert(message.contains("Import it as `operator ==`"), message)
+    assert(message.contains("define a local `operator ==` alias for it"), message)
+    assert(
+      message.contains(
+        "The Predef predicates below are possible choices, not universal equality"
+      ),
+      message
+    )
+  }
+
   private def exportSourceForm(exportName: ExportedName[?]): String =
     exportName match {
       case ExportedName.Binding(name, _) => s"binding:${name.sourceCodeRepr}"
@@ -3918,6 +3965,130 @@ x = 1.0 + 2.0
       assert(message.contains("Bosatsu/Predef::addf."), message)
       assert(!message.contains("Bosatsu/Predef::add or addf"), message)
       ()
+    }
+  }
+
+  test(
+    "unknown == in the issue's String and Float64 examples hints equality predicates"
+  ) {
+    val examples = List(
+      (
+        """
+package Repro/EqualityString
+
+main = 1 if "a" == "a" else 0
+""",
+        "eq_String"
+      ),
+      (
+        """
+package Repro/EqualityFloat64
+
+main = 1 if 1.0 == 1.0 else 0
+""",
+        "eq_Float64"
+      )
+    )
+
+    examples.foreach { case (source, expectedFunction) =>
+      val message = unknownOperatorMessage(source, "==")
+      assertEqualityCandidates(message, List(expectedFunction))
+      assert(message.contains("Unknown name `operator ==`."), message)
+    }
+  }
+
+  test("unknown == suggestions follow recognized literal evidence on either side") {
+    final case class Operand(
+        name: String,
+        literal: Option[String],
+        kind: Option[String]
+    )
+
+    val operands = List(
+      Operand("Int literal", Some("1"), Some("Int")),
+      Operand("Float64 literal", Some("1.0"), Some("Float64")),
+      Operand("String literal", Some("\"a\""), Some("String")),
+      Operand("unannotated parameter", None, None)
+    )
+    val typeFunctions = List(
+      "Int" -> "eq_Int",
+      "Float64" -> "eq_Float64",
+      "String" -> "eq_String"
+    )
+    val allEqualityFunctions = typeFunctions.map(_._2)
+
+    for (left <- operands; right <- operands) {
+      val leftExpression = left.literal.getOrElse("left")
+      val rightExpression = right.literal.getOrElse("right")
+      val source = s"""
+package Repro/EqualityEvidence
+
+def same(left, right): 1 if $leftExpression == $rightExpression else 0
+"""
+      val message = unknownOperatorMessage(source, "==")
+      val evidencedKinds = typeFunctions.collect {
+        case (kind, _)
+            if left.kind.contains(kind) || right.kind.contains(kind) =>
+          kind
+      }
+      val expectedFunctions =
+        if (evidencedKinds.isEmpty) allEqualityFunctions
+        else typeFunctions.collect {
+          case (kind, fn) if evidencedKinds.contains(kind) => fn
+        }
+
+      assert(message.contains("Unknown name `operator ==`."), message)
+      assertEqualityCandidates(message, expectedFunctions)
+      if (evidencedKinds.isEmpty) assertNoEvidenceEqualityGuidance(message)
+      else assert(!message.contains("no built-in equality operator"), message)
+    }
+  }
+
+  test("unknown == recognizes annotation-wrapped String and Float64 literals") {
+    val annotatedLiterals = List(
+      ("String", "(\"a\" : String)", "eq_String"),
+      ("Float64", "(1.0 : Float64)", "eq_Float64")
+    )
+
+    annotatedLiterals.foreach { case (kind, literal, equalityFunction) =>
+      List(true, false).foreach { literalOnLeft =>
+        val left = if (literalOnLeft) literal else "value"
+        val right = if (literalOnLeft) "value" else literal
+        val source = s"""
+package Repro/AnnotatedEquality
+
+def same(value): 1 if $left == $right else 0
+"""
+        val message = unknownOperatorMessage(source, "==")
+        assertEqualityCandidates(message, List(equalityFunction))
+        assert(message.contains(s"Unknown name `operator ==`."), s"$kind: $message")
+      }
+    }
+  }
+
+  test("unknown equality hints explain explicit aliases when no call site is available") {
+    val message =
+      OperatorHints
+        .hint(Identifier.Operator("=="), Region.empty, Nil)
+        .getOrElse(fail("expected equality hint without a call site"))
+
+    assertNoEvidenceEqualityGuidance(message)
+  }
+
+  test("relational operator hints keep their comparator suggestions") {
+    val operators = List("<>", "<", "<=", ">", ">=")
+    val expectedComparators =
+      "Bosatsu/Predef::cmp_Int, cmp_Float64, or cmp_String"
+
+    operators.foreach { operator =>
+      val message =
+        OperatorHints
+          .hint(Identifier.Operator(operator), Region.empty, Nil)
+          .getOrElse(fail(s"expected hint for operator $operator"))
+
+      assert(message.contains(expectedComparators), message)
+      assert(!message.contains("eq_"), message)
+      assert(!message.contains("built-in equality"), message)
     }
   }
 

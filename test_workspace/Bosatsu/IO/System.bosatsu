@@ -1,8 +1,8 @@
 package Bosatsu/IO/System
 
-from Bosatsu/Prog import Prog, map
+from Bosatsu/Prog import Prog, map, pure
 from Bosatsu/IO/Error import IOError
-from Bosatsu/IO/Path import Path, path_join
+from Bosatsu/IO/Path import Path, is_absolute, path_join
 from Bosatsu/Char import string_to_Char_List, to_ascii_lower_case
 
 export (
@@ -107,11 +107,14 @@ platform: forall e. Prog[e, Platform] =
     Platform(operating_system_from_name(os_name), architecture_from_name(arch_name))
   ))
 
-# Join a relative path to the working directory. An absolute path is
-# returned unchanged. This is lexical: no symlink is resolved and no ".."
-# is removed, since removing one is wrong when its parent is a symlink.
+# Return an absolute path unchanged without reading the working directory.
+# Join a relative path to the working directory lexically. Preserve ".."
+# because removing it can change where a symlinked path leads.
 def absolute_path(path: Path) -> Prog[IOError, Path]:
-  working_dir.map(cwd -> path_join(cwd, path))
+  if is_absolute(path):
+    pure(path)
+  else:
+    working_dir.map(cwd -> path_join(cwd, path))
 
 def os_test(name: String, expect: OperatingSystem -> Bool) -> Test:
   Assertion(expect(operating_system_from_name(name)), "operating system \"${name}\"")

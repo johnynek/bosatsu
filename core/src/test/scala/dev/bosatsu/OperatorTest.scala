@@ -171,4 +171,42 @@ test = TestSuite("precedence",
       2
     )
   }
+
+  test("String and Float64 equality predicates can be imported as operator ==") {
+    runBosatsuTest(
+      List("""
+package Test
+
+from Bosatsu/Predef import eq_String as operator ==
+
+equal = 1 if "a" == "a" else 0
+unequal = 1 if "a" == "b" else 0
+
+test = TestSuite("String equality alias", [
+  Assertion(equal matches 1, "equal strings"),
+  Assertion(unequal matches 0, "unequal strings")
+])
+"""),
+      "Test",
+      2
+    )
+
+    runBosatsuTest(
+      List("""
+package Test
+
+from Bosatsu/Predef import eq_Float64 as operator ==
+
+equal = 1 if 1.0 == 1.0 else 0
+unequal = 1 if 1.0 == 2.0 else 0
+
+test = TestSuite("Float64 equality alias", [
+  Assertion(equal matches 1, "equal floats"),
+  Assertion(unequal matches 0, "unequal floats")
+])
+"""),
+      "Test",
+      2
+    )
+  }
 }

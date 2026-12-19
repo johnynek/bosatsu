@@ -180,6 +180,30 @@ top_animal = match new_favorites:
   case []: "no favorites, :("
 ```
 
+### Dictionary literals and comprehensions
+Dictionaries with `String` keys also have literals and comprehensions:
+
+```
+ages = {"mammoth": 4000, "dog": 12}
+name_lengths = {name: length_String(name) for name in favorite_animals}
+```
+
+Entries are inserted in order, exactly like chained `add_key` calls, so when two
+entries have equal keys the later value replaces the earlier one. Keys are
+compared by value, not by how they are written. A comprehension inserts in
+iteration order, and with an `if` filter it inserts only the entries the filter
+keeps. All three of these map `"k"` to `2`:
+
+```
+literal = {"k": 1, "k": 2}
+comprehension = {"k": n for n in [1, 2]}
+explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+```
+
+Earlier versions kept the first value when a literal repeated a key, while
+comprehensions kept the last. A literal that relied on that should drop its
+later duplicate entries.
+
 ## Bindings
 All bindings start with a lowercase character and do not contain whitespace.
 
@@ -397,11 +421,18 @@ def len(lst):
 keeps the same termination checks but allows valid non-tail recursion. Use
 `match` when the branch structure is not recursive at all.
 
-`recur` can also follow trusted delayed-value projections. If a branch binds
-`th: () -> T` or `l: Lazy[T]`, then `th()` and trusted
-`Bosatsu/Lazy.get_Lazy(l)` are treated like smaller children of the current
-value. Those facts compose through `let` bindings and nested `match`
-destructuring.
+`recur` can also follow delayed values. If a branch binds `th: () -> T` or
+`l: Lazy[T]`, then `th()` and `get_Lazy(l)` are treated like smaller children
+of the current value. Those facts compose through `let` bindings and nested
+`match` destructuring.
+
+A recursive call can also be made from a callback. A function that is
+polymorphic in its element type, such as `foldl_List` or a fold you write
+yourself, can only hand its callback the elements it was given, so
+`children.foldl_List(0, (n, c) -> n.add(size(c)))` is accepted when `children`
+is a part of the value being recurred on. See
+[Recursion in Bosatsu](recursion.html) for the rule, and for local defs and
+same-package helpers.
 
 ```bosatsu
 enum Stream[a]:

@@ -54,6 +54,12 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --externals test_workspace/Prog.bosatsu_externals \
   --evaluators test_workspace/Prog.bosatsu_eval
 
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" \
+  python3 -B -m unittest discover -s scripts -p 'test_absolute_path.py' -v
+
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" \
+  python3 -B -m unittest discover -s scripts -p 'test_python_spawn.py' -v
+
 ls_output=$(PYTHONPATH="$tmp_dir:$PWD/test_workspace" python3 -c "import Bosatsu.LsExample as LsExample; import ProgExt; ProgExt.run(LsExample.main)")
 check_ls_output "$ls_output"
 

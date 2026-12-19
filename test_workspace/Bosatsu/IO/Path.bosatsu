@@ -25,6 +25,7 @@ export (
   cmp_Path,
   path_to_String,
   path_join,
+  is_absolute,
   path_parent,
   path_file_name,
   is_file_name,
@@ -336,6 +337,7 @@ def path_display(path: Path) -> String:
 def cmp_Path(left: Path, right: Path) -> Comparison:
   cmp_Bytes(path_to_Bytes(left), path_to_Bytes(right))
 
+# Classify the stored path lexically using the host's path syntax.
 def is_absolute(path: Path) -> Bool:
   if starts_with_Bytes(path_to_Bytes(path), slash):
     True
