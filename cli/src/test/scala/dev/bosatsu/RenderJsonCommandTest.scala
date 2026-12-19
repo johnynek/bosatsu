@@ -9,10 +9,11 @@ class RenderJsonCommandTest extends FileCommandFixtures {
   private val emptyContext = """{"schema_version":1,"libraries":[]}"""
   private val source =
     """package Demo/Config
-      |export greeting, pair, effect
+      |export greeting, pair, effect, identity
       |greeting = "雪"
       |def pair(label: String, count: Int) -> (String, Int):
       |  (label, count.add(1))
+      |def identity[a](value: a) -> a: value
       |external def host(i: Int) -> Int
       |effect = host(9)
       |""".stripMargin
@@ -87,6 +88,7 @@ class RenderJsonCommandTest extends FileCommandFixtures {
           List("--main", "Demo/Other::greeting") -> "not in the selected bundle",
           List("--main", "Demo/Config::absent") -> "not found",
           List("--main", "Demo/Config::effect") -> "no evaluator external for Demo/Config::host",
+          List("--main", "Demo/Config::identity", "--json-arg", "data/count.json") -> "cannot convert type to JSON",
           call -> "cannot convert type to JSON",
           (call ::: List("--json-arg", "data/bad.json")) -> "invalid JSON in data/bad.json",
           (call ::: List("--json-arg", "data/utf8.json")) -> "invalid UTF-8 in JSON file data/utf8.json",

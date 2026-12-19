@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-TMPDIR_ROOT="${TMPDIR:-/tmp}"
+TMPDIR_ROOT="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 WORKDIR="$(mktemp -d "${TMPDIR_ROOT%/}/bosatsu-launcher-test.XXXXXX")"
 cleanup() {
   rm -rf "$WORKDIR"
@@ -60,10 +60,13 @@ EOF
 chmod +x "$FAKE_BIN/java"
 
 PARAMS='@params file 雪'
-JAR_PATH="$(
-  ls -1t "$REPO_ROOT"/target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar 2>/dev/null | head -n 1 || true
-)"
+JAR_PATH="${BOSATSU_JAR:-}"
 if [ -z "$JAR_PATH" ]; then
+  JAR_PATH="$(
+    ls -1t "$REPO_ROOT"/target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar 2>/dev/null | head -n 1 || true
+  )"
+fi
+if [ ! -f "$JAR_PATH" ]; then
   echo "launcher passthrough test requires an assembled bosatsu jar" >&2
   exit 1
 fi

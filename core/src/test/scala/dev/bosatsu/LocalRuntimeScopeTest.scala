@@ -5,6 +5,7 @@ import cats.data.{Chain, Ior, NonEmptyList}
 import cats.implicits._
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.tool.{
+  CliException,
   LocalRuntime,
   LocalRuntimeManifest,
   MixedCompilationSource,
@@ -914,13 +915,17 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
       ))*), "ambiguous providers")
   }
 
-  test("JSON codecs use the selected library owner for nested same-named types") {
+  test("JSON codecs qualify nested types and require an unambiguous inferred owner") {
     val libraryName = Name("boxes")
-    val api = PackageName.parts("Shared/Api")
-    val binding = Identifier.Name("result")
-    def release(version: Version, fieldType: String, literal: String): DecodedLibrary[Algo.Blake3] = {
+    val innerName = PackageName.parts("Shared/Inner")
+    def release(
+        version: Version,
+        api: String,
+        fieldType: String,
+        literal: String
+    ): DecodedLibrary[Algo.Blake3] = {
       val inner = compilePackage(
-        s"""package Shared/Inner
+        s"""package ${innerName.asString}
            |export Payload(), payload
            |struct Payload(name: String, value: $fieldType)
            |payload = Payload("item", $literal)
@@ -928,13 +933,14 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
         Nil
       )
       val outer = compilePackage(
-        """package Shared/Api
-          |from Shared/Inner import Payload, payload
-          |export Box(), result
-          |exposes Shared/Inner
-          |struct Box(payload: Payload, enabled: Bool)
-          |result = Box(payload, True)
-          |""".stripMargin,
+        s"""package $api
+           |from ${innerName.asString} import Payload, payload
+           |export Box(), result, public_payload
+           |exposes ${innerName.asString}
+           |struct Box(payload: Payload, enabled: Bool)
+           |result = Box(payload, True)
+           |public_payload = payload
+           |""".stripMargin,
         List(Package.interfaceOf(inner))
       )
       DecodedLibrary(
@@ -942,33 +948,65 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
         List(Package.interfaceOf(outer)), PackageMap.fromIterable(List(inner, outer))
       )
     }
-    val first = Version(1, 0, 0)
-    val second = Version(2, 0, 0)
+    val first = release(Version(1, 0, 0), "First/Api", "Int", "34")
+    val second = release(Version(2, 0, 0), "Second/Api", "Bool", "True")
+    val firstId = libraryName -> first.version
+    val secondId = libraryName -> second.version
     val mixed = LocalRuntime.CheckedMixed[Unit](
       SortedMap.empty, SortedMap.empty, SortedMap.empty, None,
-      SortedMap(
-        (libraryName -> first) -> release(first, "Int", "34"),
-        (libraryName -> second) -> release(second, "Bool", "True")
-      )(using libraryIdentityOrdering),
+      SortedMap(firstId -> first, secondId -> second)(using libraryIdentityOrdering),
       SortedMap.empty,
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedMap.empty(using PackageBindings.packageOwnerOrdering),
       SortedSet.empty[Unit](using Ordering.Unit),
-      None, Nil, None
+      None, List(firstId, secondId), None
     )
 
+    val firstApi = first.interfaces.head
+    val secondApi = second.interfaces.head
+    val firstInner = Package.interfaceOf(first.implementations.toMap(innerName))
+    val client = compilePackage(
+      """package Demo/Client
+        |from First/Api import public_payload
+        |export result
+        |result = public_payload
+        |""".stripMargin,
+      List(firstApi, firstInner)
+    )
+    val ambiguous = compilePackage(
+      """package Demo/Ambiguous
+        |from First/Api import public_payload as left
+        |from Second/Api import public_payload as right
+        |export result
+        |result = (left, right)
+        |""".stripMargin,
+      List(firstApi, secondApi, firstInner)
+    )
+    val withClients = mixed.copy(localImplementations = SortedMap(
+      client.name -> client,
+      ambiguous.name -> ambiguous
+    ))
+
     Par.withEC {
-      List(first -> Json.JNumberStr("34"), second -> Json.JBool.True)
-        .foreach { case (version, expected) =>
-          val (value, tpe, codec) = MixedCompilationSource.jsonValue(
-            mixed, MixedScopeKey.Library(libraryName -> version), api, binding, MixedScopeKey.show.show
-          ).fold(err => fail(err.message), identity)
-          val rendered = codec.toJson(tpe).flatMap(_(value.value)).fold(err => fail(err.toString), identity)
-          assertEquals(rendered, Json.JObject(List(
-            "payload" -> Json.JObject(List("name" -> Json.JString("item"), "value" -> expected)),
-            "enabled" -> Json.JBool.True
-          )))
-        }
+      def render(scope: MixedScopeKey, pack: PackageName): Json = {
+        val (value, tpe, codec) = MixedCompilationSource.jsonValue(
+          withClients, scope, pack, Identifier.Name("result"), MixedScopeKey.show.show
+        ).fold(err => fail(err.message), identity)
+        codec.toJson(tpe).flatMap(_(value.value)).fold(err => fail(err.toString), identity)
+      }
+      val firstPayload = Json.JObject(List("name" -> Json.JString("item"), "value" -> Json.JNumberStr("34")))
+      val secondPayload = Json.JObject(List("name" -> Json.JString("item"), "value" -> Json.JBool.True))
+      assertEquals(render(MixedScopeKey.Library(firstId), firstApi.name), Json.JObject(List(
+        "payload" -> firstPayload, "enabled" -> Json.JBool.True
+      )))
+      assertEquals(render(MixedScopeKey.Library(secondId), secondApi.name), Json.JObject(List(
+        "payload" -> secondPayload, "enabled" -> Json.JBool.True
+      )))
+      assertEquals(render(MixedScopeKey.LooseMember(client.name), client.name), firstPayload)
+      val error = intercept[CliException.Basic] {
+        render(MixedScopeKey.LooseMember(ambiguous.name), ambiguous.name)
+      }
+      assertEquals(error.getMessage, "ambiguous JSON type from Shared/Inner: boxes@1.0.0, boxes@2.0.0")
     }
   }
 
@@ -1711,6 +1749,26 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     rejects(readManifest(mixedGraph(mainScopeMaps, List(
       "core_library" -> Json.JString("gen/core.bosatsu_lib")
     ), Vector.empty)), "cannot both qualify the selected core")
+  }
+
+  test("mixed native manifests require bundles and a toolchain and validate core source membership") {
+    rejects(readManifest(mixedRuntimeJson(Nil, Nil, "deps.json")), "expected at least one implementation bundle")
+    val base = jsonObject(mixedRuntimeJson(List("core.pkg"), Nil, "deps.json"))
+    rejects(readManifest(Json.JObject(base.items.filterNot(_._1 == "toolchain_manifest")).render),
+      "expected a toolchain manifest")
+
+    def matched(bundle: String, source: String): Json = Json.JObject(List(
+      "bundle" -> Json.JString(bundle),
+      "package" -> Json.JString("Bosatsu/Prog"),
+      "source" -> Json.JString(source)
+    ))
+    def withMatches(entries: Json*): String =
+      Json.JObject(base.items :+ ("matched_sources" -> Json.JArray(entries.toVector))).render
+
+    rejects(readManifest(withMatches(matched("absent.pkg", "Prog.bosatsu"))),
+      "matched source is associated with absent bundle absent.pkg")
+    rejects(readManifest(withMatches(matched("core.pkg", "Prog.bosatsu"), matched("core.pkg", "Other.bosatsu"))),
+      "duplicate package selection in matched_sources")
   }
 
   test("mixed manifests reject duplicate scoped external names and unmatched runtime hashes") {
