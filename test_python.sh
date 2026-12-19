@@ -33,7 +33,7 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
 ./bosatsuj tool transpile \
   --input_dir test_workspace \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
-  --input test_workspace/Bosatsu/Collection/Array.bosatsu \
+  --input test_workspace/Bosatsu/Array.bosatsu \
   --input test_workspace/Bosatsu/Eval.bosatsu \
   --input test_workspace/Bosatsu/Lazy.bosatsu \
   --input test_workspace/Bosatsu/IO/Path.bosatsu \
@@ -44,7 +44,7 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input test_workspace/Bosatsu/IO/Random.bosatsu \
   --input test_workspace/Bosatsu/IO/Terminal.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
-  --input test_workspace/Bosatsu/IO/Bytes.bosatsu \
+  --input test_workspace/Bosatsu/Bytes.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
   --input test_workspace/Bosatsu/IO/ProcessWaitMain.bosatsu \
@@ -113,7 +113,7 @@ if os.name == "posix":
         assert ok
         children = ProgExt._bosatsu_list_to_pylist(entries)
         assert [ProgExt._bytes_view_slice(c) for c in children] == [b"./x\xef\xbf\xbd", b"./x\xff"]
-        assert ProgExt.utf8_bytes_to_String(children[-1]) == ProgExt._none
+        assert ProgExt.utf8_Bytes_to_String(children[-1]) == ProgExt._none
     with patch.dict(os.environ, {"BOSATSU_TEST": os.fsdecode(b"\xff")}):
         ok, err = ProgExt._run_prog_value(ProgExt.get_env("BOSATSU_TEST"))
         assert not ok and err[0] == ProgExt._IOERR_INVALID_UTF8
@@ -543,7 +543,7 @@ def must(result):
 
 def spawn(code, stdio=(NULL, NULL, NULL)):
     args = ProgExt.py_to_bosatsu_list(["-c", code])
-    return ProgExt.spawn_process(sys.executable, args, stdio)
+    return ProgExt.spawn_prepared((sys.executable, args, ProgExt._none, False, ProgExt.py_to_bosatsu_list([])), stdio)
 
 def is_open(fd):
     try:

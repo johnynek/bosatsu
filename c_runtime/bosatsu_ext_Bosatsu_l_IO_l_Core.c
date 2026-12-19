@@ -3,7 +3,7 @@
 #endif
 
 #include "bosatsu_ext_Bosatsu_l_IO_l_Core.h"
-#include "bosatsu_ext_Bosatsu_l_IO_l_Bytes.h"
+#include "bosatsu_ext_Bosatsu_l_Bytes.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_internal.h"
 
@@ -5398,18 +5398,12 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Random_l_random__bytes(BValue count)
   return bsts_prog_effect1(count, bsts_core_random_bytes_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_get__env(BValue name)
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(BValue name)
 {
   return bsts_prog_effect1(name, bsts_core_get_env_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_spawn(BValue cmd, BValue args, BValue stdio)
-{
-  BValue command = alloc_struct5(cmd, args, bsts_option_none(), alloc_enum0(0), alloc_enum0(0));
-  return bsts_prog_effect2(command, stdio, bsts_core_spawn_effect);
-}
-
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_env__names()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_env__names()
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_env_names_effect);
 }

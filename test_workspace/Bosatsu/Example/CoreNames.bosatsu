@@ -1,0 +1,18 @@
+package Bosatsu/Example/CoreNames
+
+from Bosatsu/IO/File import Other as OtherKind
+from Bosatsu/IO/Error import Other
+from Bosatsu/IO/Process import Null as DevNull, command, Command, InheritCwd, InheritEnv
+from Bosatsu/Json import Null
+from Bosatsu/Eval import done, eval, map as map_Eval
+from Bosatsu/Prog import ProgTest, pure, map
+
+# Select a local alias only where both packages are used together.
+tests = ProgTest(_ -> pure(done(1).map_Eval(n -> n.add(1))).map(result ->
+  TestSuite("local aliases", [
+    Assertion(eval(result) matches 2, "Prog and Eval maps"),
+    Assertion((OtherKind, Other("io", 1, "msg")) matches (OtherKind, Other(_, 1, _)), "file and error"),
+    Assertion((DevNull, Null) matches (DevNull, Null), "stdio and JSON"),
+    Assertion(command("tool", ["x"]) matches Command("tool", ["x"], InheritCwd, InheritEnv), "inherited command"),
+  ])
+))

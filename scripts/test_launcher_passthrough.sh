@@ -5,6 +5,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 TMPDIR_ROOT="${TMPDIR:-/tmp}"
 WORKDIR="$(mktemp -d "${TMPDIR_ROOT%/}/bosatsu-launcher-test.XXXXXX")"
+# The Java launcher resolves the repo root physically, including symlinked TMPDIRs.
+WORKDIR="$(cd "$WORKDIR" && pwd -P)"
 cleanup() {
   rm -rf "$WORKDIR"
 }
@@ -60,10 +62,14 @@ EOF
 chmod +x "$FAKE_BIN/java"
 
 PARAMS='@params file 雪'
-JAR_PATH="$(
-  ls -1t "$REPO_ROOT"/target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar 2>/dev/null | head -n 1 || true
-)"
+# Match bosatsuj and test_cli.sh when testing a staged candidate assembly.
+JAR_PATH="${BOSATSU_JAR:-}"
 if [ -z "$JAR_PATH" ]; then
+  JAR_PATH="$(
+    ls -1t "$REPO_ROOT"/target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar 2>/dev/null | head -n 1 || true
+  )"
+fi
+if [ ! -f "$JAR_PATH" ]; then
   echo "launcher passthrough test requires an assembled bosatsu jar" >&2
   exit 1
 fi

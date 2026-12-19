@@ -9,17 +9,15 @@ from Bosatsu/Predef import (
 export (
   char_to_Int,
   int_to_Char,
-  max_Char,
+  max_value_Char,
   cmp_Char,
   range_Char,
   string_to_Char,
   last_String,
   is_scalar_value,
-  utf8_len,
+  utf8_length,
   to_digit,
   from_digit,
-  is_digit,
-  is_hex,
   is_ascii,
   is_ascii_digit,
   is_ascii_hex,
@@ -63,7 +61,7 @@ def in_range_Int(item: Int, low: Int, high: Int) -> Bool:
   andb(gte_Int(item, low), lte_Int(item, high))
 
 max_scalar_value = 1114111
-max_Char = match int_to_Char(max_scalar_value):
+max_value_Char = match int_to_Char(max_scalar_value):
   case Some(c): c
   case None: .'?'
 
@@ -77,7 +75,7 @@ def is_scalar_value(code_point: Int) -> Bool:
     in_range_Int(code_point, surrogate_start, surrogate_end) matches False
   )
 
-def utf8_len(c: Char) -> Int:
+def utf8_length(c: Char) -> Int:
   code_point = char_to_Int(c)
   if lte_Int(code_point, 127):
     1
@@ -146,12 +144,6 @@ def from_digit(digit: Int, radix: Int) -> Option[Char]:
   else:
     None
 
-def is_digit(c: Char) -> Bool:
-  to_digit(c, 10) matches Some(_)
-
-def is_hex(c: Char) -> Bool:
-  to_digit(c, 16) matches Some(_)
-
 ascii_max = 127
 ascii_lower_delta = 32
 
@@ -163,7 +155,7 @@ def is_ascii_digit(c: Char) -> Bool:
   in_range_Int(char_to_Int(c), code_point_0, code_point_9)
 
 def is_ascii_hex(c: Char) -> Bool:
-  is_hex(c)
+  to_digit(c, 16) matches Some(_)
 
 def is_ascii_lower(c: Char) -> Bool:
   in_range_Int(char_to_Int(c), code_point_a, code_point_z)
@@ -273,7 +265,7 @@ def range_Char(start: Char, end: Char) -> List[Char]:
 def max_char_round_trip() -> Bool:
   match int_to_Char(max_scalar_value):
     case Some(c):
-      eq_Int(char_to_Int(c), char_to_Int(max_Char))
+      eq_Int(char_to_Int(c), char_to_Int(max_value_Char))
     case None:
       False
 
@@ -307,8 +299,8 @@ code_point_tests = TestSuite("codepoint tests", [
   Assertion(int_to_Char(55296) matches None, "int_to_Char surrogate start"),
   Assertion(int_to_Char(57343) matches None, "int_to_Char surrogate end"),
   Assertion(int_to_Char(1114112) matches None, "int_to_Char too large"),
-  Assertion(eq_Int(char_to_Int(max_Char), max_scalar_value), "max_Char value"),
-  Assertion(max_char_round_trip(), "max_Char round trip"),
+  Assertion(eq_Int(char_to_Int(max_value_Char), max_scalar_value), "max_value_Char value"),
+  Assertion(max_char_round_trip(), "max_value_Char round trip"),
 
   Assertion(is_scalar_value(-1) matches False, "scalar negative"),
   Assertion(is_scalar_value(0), "scalar zero"),
@@ -319,10 +311,10 @@ code_point_tests = TestSuite("codepoint tests", [
   Assertion(is_scalar_value(1114111), "scalar max"),
   Assertion(is_scalar_value(1114112) matches False, "scalar too large"),
 
-  Assertion(utf8_len(.'A') matches 1, "utf8 ascii"),
-  Assertion(utf8_len(.'¢') matches 2, "utf8 two-byte"),
-  Assertion(utf8_len(.'€') matches 3, "utf8 three-byte"),
-  Assertion(utf8_len(.'👋') matches 4, "utf8 four-byte"),
+  Assertion(utf8_length(.'A') matches 1, "utf8 ascii"),
+  Assertion(utf8_length(.'¢') matches 2, "utf8 two-byte"),
+  Assertion(utf8_length(.'€') matches 3, "utf8 three-byte"),
+  Assertion(utf8_length(.'👋') matches 4, "utf8 four-byte"),
 ])
 
 radix_tests = TestSuite("radix tests", [
@@ -343,10 +335,10 @@ radix_tests = TestSuite("radix tests", [
   Assertion(from_digit(-1, 16) matches None, "from_digit negative"),
   Assertion(from_digit(1, 1) matches None, "from_digit invalid radix"),
 
-  Assertion(is_digit(.'9'), "is_digit 9"),
-  Assertion(is_digit(.'a') matches False, "is_digit a"),
-  Assertion(is_hex(.'F'), "is_hex F"),
-  Assertion(is_hex(.'G') matches False, "is_hex G"),
+  Assertion(is_ascii_digit(.'9'), "is_ascii_digit 9"),
+  Assertion(is_ascii_digit(.'a') matches False, "is_ascii_digit a"),
+  Assertion(is_ascii_hex(.'F'), "is_ascii_hex F"),
+  Assertion(is_ascii_hex(.'G') matches False, "is_ascii_hex G"),
 ])
 
 line_feed_char = match int_to_Char(10):
@@ -444,7 +436,7 @@ cmp_range_tests = TestSuite("cmp/range tests", [
     "range_Char skips surrogate code points"
   ),
   Assertion(
-    char_List_to_Int_List(range_Char(before_max_char, max_Char)) matches [1114110],
+    char_List_to_Int_List(range_Char(before_max_char, max_value_Char)) matches [1114110],
     "range_Char end exclusive"
   ),
 ])

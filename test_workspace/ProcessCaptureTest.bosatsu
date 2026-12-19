@@ -1,9 +1,11 @@
 package ProcessCaptureTest
 
-from Bosatsu/Prog import ProgTest, pure, await, recover, raise_error, new_var, get, set, map_err, recursive
+from Bosatsu/Prog import ProgTest, pure, await, recover, raise_error, new_var, get, set, map_error, recursive
 from Bosatsu/Prog/Concurrent import with_fiber, cancel, cede, Canceled
+from Bosatsu/IO/System import get_env, env_names
 from Bosatsu/IO/Process import (
   Command,
+  command,
   InheritCwd,
   InDirectory,
   InheritEnv,
@@ -22,8 +24,6 @@ from Bosatsu/IO/Process import (
   Partial,
   run_capture,
   spawn_command,
-  env_names,
-  get_env,
   StdioConfig,
   Null,
   UseHandle,
@@ -37,19 +37,19 @@ from Bosatsu/IO/Process import (
   AlreadyExited,
   wait_timeout,
 )
-from Bosatsu/IO/Time import duration_from_nanos
+from Bosatsu/IO/Time import nanos_to_Duration
 from Bosatsu/IO/Handle import read_bytes, read_utf8, close, flush, write_utf8, write_bytes, read_all_bytes
 from Bosatsu/IO/File import create_temp_dir, with_temp_file, TempFile, remove_dir, seek
 from Bosatsu/IO/Path import path_to_String
-from Bosatsu/IO/Bytes import (
-  utf8_bytes_from_String, utf8_bytes_to_String, size_Bytes, from_List_Int,
+from Bosatsu/Bytes import (
+  string_to_utf8_Bytes, utf8_Bytes_to_String, length_Bytes, int_List_to_Bytes,
   concat_all_Bytes, slice_Bytes, starts_with_Bytes, ends_with_Bytes,
 )
 from Bosatsu/IO/Error import InvalidArgument, MultipleErrors, NotFound, Unsupported, BrokenPipe, error_to_String
 
-ms = millis -> duration_from_nanos(mul(millis, 1000000))
+ms = millis -> nanos_to_Duration(mul(millis, 1000000))
 limits = CaptureLimits(Some(ms(15000)), None, ms(100), 3000000)
-shell = script -> Command("/bin/sh", ["-c", script], InheritCwd, InheritEnv)
+shell = script -> command("/bin/sh", ["-c", script])
 
 def scope_error(error):
   LaunchFailed(e) | CleanupFailed(e) = error
@@ -112,7 +112,7 @@ def settings():
     pure(TestSuite("child settings", [
       Assertion(listed, "enumerate environment names"),
       Assertion(status matches 0, "cwd and environment edits"),
-      Assertion(utf8_bytes_to_String(out) matches Some("child||two words $*"), "literal argv"),
+      Assertion(utf8_Bytes_to_String(out) matches Some("child||two words $*"), "literal argv"),
       Assertion(unchanged, "parent environment unchanged"),
       Assertion((a, b, c) matches (None, None, None), "no borrowed pipes"),
       Assertion((code, stable) matches (0, Some(0)), "replacement environment, EOF and stable status"),
@@ -169,7 +169,7 @@ def scoped_cancel():
           if is_open: pure(())
           else: cede.await(_ -> loop(()))
         ))(()).await()
-        out <- cancel(fiber).map_err(_ -> InvalidArgument("cancel was rejected")).await()
+        out <- cancel(fiber).map_error(_ -> InvalidArgument("cancel was rejected")).await()
         pure(out matches Canceled)
       ),
       both_errors
@@ -225,18 +225,18 @@ def borrowed_pipe():
 def borrowed_suffix(reader, n):
   with_temp_file(None, "bosatsu_prefix", "", file -> (
     TempFile(_, source) = file
-    _ <- write_bytes(source, utf8_bytes_from_String("aébcdef")).await()
+    _ <- write_bytes(source, string_to_utf8_Bytes("aébcdef")).await()
     _ <- seek(source, 0).await()
     prefix <- reader(source, n).await()
     result <- with_command(
-      Command("cat", [], InheritCwd, InheritEnv), StdioConfig(UseHandle(source), Pipe, Null),
+      command("cat", []), StdioConfig(UseHandle(source), Pipe, Null),
       ms(100), scope_error, both_errors,
       child -> match child:
         case SpawnResult(proc, _, Some(out), _):
           (
             data <- read_all_bytes(out, 8).await()
             code <- wait(proc).await()
-            pure((code, utf8_bytes_to_String(data)))
+            pure((code, utf8_Bytes_to_String(data)))
           )
         case _: raise_error(InvalidArgument("expected child stdout"))
     ).await()
@@ -266,17 +266,17 @@ def closed_pipe():
 # Mixing text and bytes must use one ordered stream in both directions.
 def mixed_pipe():
   with_command(
-    Command("cat", [], InheritCwd, InheritEnv), StdioConfig(Pipe, Pipe, Null),
+    command("cat", []), StdioConfig(Pipe, Pipe, Null),
     ms(100), scope_error, both_errors, child -> match child:
       case SpawnResult(proc, Some(input), Some(output), _):
         (
           _ <- write_utf8(input, "é").await()
-          _ <- write_bytes(input, utf8_bytes_from_String("tail")).await()
+          _ <- write_bytes(input, string_to_utf8_Bytes("tail")).await()
           _ <- close(input).await()
           first <- read_utf8(output, 1).await()
           tail <- read_all_bytes(output, 8).await()
           status <- wait(proc).await()
-          pure(Assertion((status, first, utf8_bytes_to_String(tail)) matches (0, Some("é"), Some("tail")), "text and bytes share a pipe cursor"))
+          pure(Assertion((status, first, utf8_Bytes_to_String(tail)) matches (0, Some("é"), Some("tail")), "text and bytes share a pipe cursor"))
         )
       case _: raise_error(InvalidArgument("expected child pipes"))
   )
@@ -293,7 +293,7 @@ def borrowed_handles():
       with_temp_file(None, "bosatsu_output", "", dst -> (
         TempFile(_, input) = src
         TempFile(_, output) = dst
-        message = utf8_bytes_from_String("copy")
+        message = string_to_utf8_Bytes("copy")
         _ <- write_bytes(input, message).await()
         _ <- seek(input, 0).await()
         SpawnResult(child, a, b, c) <- spawn("/bin/cat", [], StdioConfig(UseHandle(input), UseHandle(output), Null)).await()
@@ -311,7 +311,7 @@ def borrowed_handles():
       Assertion(binary matches (Some(_), (0, Some("ébcdef"))), "borrow after a binary read"),
       Assertion(split matches (Some("a"), (0, Some("ébcdef"))) | (Some("aé"), (0, Some("bcdef"))), "preserve a split UTF-8 scalar"),
       Assertion((code, a, b, c) matches (0, None, None, None), "redirection succeeds"),
-      Assertion(utf8_bytes_to_String(data) matches Some("copycopy"), "wait finishes copying and leaves caller handle open"),
+      Assertion(utf8_Bytes_to_String(data) matches Some("copycopy"), "wait finishes copying and leaves caller handle open"),
     ]))
   )
 
@@ -363,12 +363,12 @@ def late_input(data):
     ).await()
     Completed(status, out, _) <- capture(python(check), None).await()
     _ <- remove_dir(dir).await()
-    pure(Assertion((timed, status, utf8_bytes_to_String(out)) matches (True, 0, Some("ok\n")), "no writes after capture returns"))
+    pure(Assertion((timed, status, utf8_Bytes_to_String(out)) matches (True, 0, Some("ok\n")), "no writes after capture returns"))
   )
 
 def exchange():
   (
-    chunk = from_List_Int([0, 255, 13, 10])
+    chunk = int_List_to_Bytes([0, 255, 13, 10])
     block = concat_all_Bytes(replicate_List(chunk, 1024))
     data = concat_all_Bytes(replicate_List(block, 256))
     ignored <- ignored_file(data).await()
@@ -386,7 +386,7 @@ def exchange():
       ignored,
       late,
       Assertion(code matches 7, "complete input and EOF, nonzero status"),
-      Assertion(and(size_Bytes(out) matches 1048576, starts_with_Bytes(out, data)), "exact stdout"),
+      Assertion(and(length_Bytes(out) matches 1048576, starts_with_Bytes(out, data)), "exact stdout"),
       Assertion(ends_with_Bytes(err, data), "binary stderr"),
       Assertion(blocked, "deadline while blocked writing stdin"),
       Assertion(closed, "incomplete input is a communication failure"),
@@ -395,29 +395,29 @@ def exchange():
 
 def failures():
   (
-    absent = Command("/missing/bosatsu-command", [], InheritCwd, InheritEnv)
+    absent = command("/missing/bosatsu-command", [])
     missing <- failure(absent, None, limits, e -> e matches StartFailed(NotFound(_))).await()
     launch <- recover(with_command(
-      Command("bosatsu-no-such-command-2636", [], InheritCwd, InheritEnv),
+      command("bosatsu-no-such-command-2636", []),
       StdioConfig(Null, Null, Null), ms(0),
       e -> e, (first, _) -> first, _ -> pure(False)
     ), e -> pure(e matches LaunchFailed(NotFound(_)))).await()
-    invalid <- failure(Command("true", ["x\u0000y"], InheritCwd, InheritEnv), None, limits, e -> e matches StartFailed(InvalidArgument(_))).await()
+    invalid <- failure(command("true", ["x\u0000y"]), None, limits, e -> e matches StartFailed(InvalidArgument(_))).await()
     bad_env <- failure(Command("true", [], InheritCwd, ReplaceEnv({"A=B": ""})), None, limits, e -> e matches StartFailed(InvalidArgument(_))).await()
     invalid_limits <- failure(shell("exit 1"), None, CaptureLimits(Some(ms(0)), None, ms(0), 0), e ->
       e matches StartFailed(InvalidArgument(_))
     ).await()
     negative_grace <- failure(shell("trap '' TERM; exec sleep 10"), None,
-      CaptureLimits(Some(ms(300)), None, duration_from_nanos(-18446744073709551617), 0),
+      CaptureLimits(Some(ms(300)), None, nanos_to_Duration(-18446744073709551617), 0),
       e -> e matches RunFailed(DeadlineExpired, Partial(Some(_), _, _))
     ).await()
     exact <- recover((
       Completed(status, out, err) <- run_capture(shell("printf abc; printf de >&2"), None, CaptureLimits(None, None, ms(0), 5)).await()
-      pure((status, size_Bytes(out), size_Bytes(err)) matches (0, 3, 2))
+      pure((status, length_Bytes(out), length_Bytes(err)) matches (0, 3, 2))
     ), _ -> pure(False)).await()
     overflow <- failure(shell("printf 123; printf 456 >&2"), None, CaptureLimits(Some(ms(5000)), None, ms(0), 5), e ->
       match e:
-        case RunFailed(OutputLimitExceeded, Partial(_, out, err)): add(size_Bytes(out), size_Bytes(err)) matches 5
+        case RunFailed(OutputLimitExceeded, Partial(_, out, err)): add(length_Bytes(out), length_Bytes(err)) matches 5
         case _: False
     ).await()
     deadline <- failure(shell("exec 1>&- 2>&-; exec sleep 10"), None, CaptureLimits(Some(ms(300)), None, ms(0), 10), e -> e matches RunFailed(DeadlineExpired, _)).await()
@@ -428,7 +428,7 @@ def failures():
     ).await()
     idle <- failure(shell("printf ready; trap '' TERM; exec sleep 10"), None, CaptureLimits(Some(ms(5000)), Some(ms(500)), ms(30), 10), e ->
       match e:
-        case RunFailed(IdleExpired, Partial(Some(_), out, _)): utf8_bytes_to_String(out) matches Some("ready")
+        case RunFailed(IdleExpired, Partial(Some(_), out, _)): utf8_Bytes_to_String(out) matches Some("ready")
         case _: False
     ).await()
     pure(TestSuite("capture errors", [

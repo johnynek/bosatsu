@@ -298,7 +298,8 @@ machinery, alternative collections and test utilities private.
 | `partition_List(xs, pred)` | Return matches first and the rest second, preserving order in both. `partition_String` keeps its separator contract. |
 | `sort(ord, xs)` | Publish `sort_List(xs, cmp)` with the same plain `(a, a) -> Comparison` argument as `sort_Array`. Use a stable merge sort. |
 | `size` | Drop the Nat-valued export and the corresponding `exposes` declaration. Use Predef's `length_List`. |
-| `any` → `any_List`, `sum` → `sum_List` | Omit. Use `exists_List(flags, x -> x)` and `xs.foldl_List(0, add)`. Migrate the existing `sum` import in `Euler/Two`. |
+| `any` → `any_List` | Export a short-circuiting check for `List[Bool]`, with `False` for an empty list. |
+| `sum` → `sum_List` | Omit. Use `xs.foldl_List(0, add)`. Migrate the existing `sum` import in `Euler/Two`. |
 | `head` → `head_List`, `uncons` → `uncons_List`, `filter_List` | Omit. A list pattern handles empty and nonempty cases. A comprehension handles filtering. |
 | `last_List`, `zip_with_index_List` | Defer until repeated callers justify specialized traversal or avoiding an intermediate index list. |
 

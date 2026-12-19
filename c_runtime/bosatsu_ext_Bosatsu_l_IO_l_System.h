@@ -6,3 +6,5 @@ BValue ___bsts_g_Bosatsu_l_IO_l_System_l_hostname();
 BValue ___bsts_g_Bosatsu_l_IO_l_System_l_process__id();
 BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism();
 BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform();
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(BValue name);
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_env__names();

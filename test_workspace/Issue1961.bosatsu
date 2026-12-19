@@ -1,7 +1,7 @@
 package Issue1961
 
 from Bosatsu/List import eq_List
-from Bosatsu/Collection/Array import from_List_Array, to_List_Array
+from Bosatsu/Array import list_to_Array, array_to_List
 
 def eq_Int_List(left: List[Int], right: List[Int]) -> Bool:
   eq_List(eq_Int)(left, right)
@@ -9,7 +9,7 @@ def eq_Int_List(left: List[Int], right: List[Int]) -> Bool:
 def eq_Int_List_List(left: List[List[Int]], right: List[List[Int]]) -> Bool:
   eq_List(eq_Int_List)(left, right)
 
-roundtrip = [[1, 2], [3], []].map_List(from_List_Array).map_List(to_List_Array)
+roundtrip = [[1, 2], [3], []].map_List(list_to_Array).map_List(array_to_List)
 
 tests = TestSuite("Issue1961 tests", [
   Assertion(

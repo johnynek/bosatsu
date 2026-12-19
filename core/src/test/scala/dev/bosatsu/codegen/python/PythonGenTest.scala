@@ -418,11 +418,11 @@ main = mk
       Package.interfaceOf(int64Pm.toMap(PackageName.parts("Bosatsu", "Num", "Int64")))
 
     val arrayPm = typeCheckPackage(
-      """package Bosatsu/Collection/Array
+      """package Bosatsu/Array
         |
         |from Bosatsu/Num/Int64 import Int64
         |
-        |export Array, dotf_Array, foldl_with_index_Array, get_or_Array, map_with_index_Array, size_Array, sumf_Array, tabulate_Array, zip_sumf_Array
+        |export Array, dotf_Array, foldl_with_index_Array, get_or_Array, map_with_index_Array, length_Array, sumf_Array, tabulate_Array, zip_sumf_Array
         |exposes Bosatsu/Num/Int64
         |
         |external type Array[a: +*]
@@ -430,7 +430,7 @@ main = mk
         |external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
         |external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
         |external def map_with_index_Array[a, b](ary: Array[a], fn: (a, Int64) -> b) -> Array[b]
-        |external def size_Array[a](ary: Array[a]) -> Int64
+        |external def length_Array[a](ary: Array[a]) -> Int64
         |external def sumf_Array(ary: Array[Float64]) -> Float64
         |external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
         |external def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) -> Float64) -> Float64
@@ -439,19 +439,19 @@ main = mk
     )
     val arrayIface =
       Package.interfaceOf(
-        arrayPm.toMap(PackageName.parts("Bosatsu", "Collection", "Array"))
+        arrayPm.toMap(PackageName.parts("Bosatsu", "Array"))
       )
 
     val rootPm = typeCheckPackage(
       """package Test
         |
-        |from Bosatsu/Collection/Array import (
+        |from Bosatsu/Array import (
         |  Array,
         |  dotf_Array,
         |  foldl_with_index_Array,
         |  get_or_Array,
         |  map_with_index_Array,
-        |  size_Array,
+        |  length_Array,
         |  sumf_Array,
         |  tabulate_Array,
         |  zip_sumf_Array,
@@ -465,7 +465,7 @@ main = mk
         |  get_or_Array(xs, idx, _ -> 0)
         |
         |def size_only(xs: Array[Int]):
-        |  size_Array(xs)
+        |  length_Array(xs)
         |
         |def indexed(xs: Array[Int]):
         |  foldl_with_index_Array(xs, 0, (acc, _, _) -> acc)

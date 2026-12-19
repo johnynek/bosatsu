@@ -7,9 +7,9 @@ from Bosatsu/IO/Error import IOError
 export (
   Instant,
   Duration,
-  duration_from_nanos,
-  duration_from_millis,
-  duration_from_seconds,
+  nanos_to_Duration,
+  millis_to_Duration,
+  seconds_to_Duration,
   duration_to_nanos,
   now_wall,
   now_mono,
@@ -33,13 +33,13 @@ def duration_to_nanos(d: Duration) -> Int:
   Duration { to_nanos } = d
   to_nanos
 
-def duration_from_nanos(nanos: Int) -> Duration:
+def nanos_to_Duration(nanos: Int) -> Duration:
   Duration(nanos)
 
-def duration_from_millis(millis: Int) -> Duration:
+def millis_to_Duration(millis: Int) -> Duration:
   Duration(mul(millis, 1000000))
 
-def duration_from_seconds(seconds: Int) -> Duration:
+def seconds_to_Duration(seconds: Int) -> Duration:
   Duration(mul(seconds, 1000000000))
 
 # Start a timer when this program runs. After limit, request cancellation

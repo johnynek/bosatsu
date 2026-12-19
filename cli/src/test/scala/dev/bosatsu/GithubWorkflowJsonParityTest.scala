@@ -83,7 +83,7 @@ class GithubWorkflowJsonParityTest extends munit.FunSuite {
     }
   }
 
-  test("ci workflow uses the current top-level fetch command for protobuf validation") {
+  test("ci validates generated protobuf bindings against the current workspace") {
     val out = run(
       "json",
       "write",
@@ -93,15 +93,20 @@ class GithubWorkflowJsonParityTest extends munit.FunSuite {
       "Bosatsu/Example/Json/Github/Workflows/Ci::workflow"
     )
 
-    val rendered = out match {
-      case Output.JsonOutput(json, _) =>
-        json.render
-      case other =>
-        fail(s"expected JSON output, got: $other")
+    val workflow = out match {
+      case Output.JsonOutput(json, _) => jsonMapper.readTree(json.render)
+      case other => fail(s"expected JSON output, got: $other")
     }
 
-    assert(rendered.contains("./bosatsuj fetch --repo_root . --name core_alpha"))
-    assert(!rendered.contains("./bosatsuj lib fetch --repo_root . --name core_alpha"))
+    val check = workflow.path("jobs").path("testCli").path("steps")
+      .elements().asScala
+      .find(_.path("name").asText() == "check generated protobuf bindings")
+      .getOrElse(fail("missing protobuf validation step"))
+      .path("run").asText()
+    assert(check.contains("./bosatsuj tool check"))
+    assert(check.contains("--input_all_subdir test_workspace"))
+    assert(check.contains("--input_all_subdir \"$generated_dir\""))
+    assert(!check.contains("--pub_dep"))
   }
 
   test("ci workflow constrains native-image threads in the graal build step") {

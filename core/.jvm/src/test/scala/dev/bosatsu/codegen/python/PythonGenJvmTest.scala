@@ -114,7 +114,7 @@ class PythonGenJvmTest extends munit.FunSuite {
   test("array intrinsic representation uses tuple-backed storage") {
     Par.withEC {
       val pm = TestUtils.compileFile(
-        "test_workspace/Bosatsu/Collection/Array.bosatsu",
+        "test_workspace/Bosatsu/Array.bosatsu",
         "test_workspace/Float64.bosatsu",
         "test_workspace/List.bosatsu",
         "test_workspace/Option.bosatsu",
@@ -128,7 +128,7 @@ class PythonGenJvmTest extends munit.FunSuite {
       )
       val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
       val doc =
-        rendered(())(PackageName.parts("Bosatsu", "Collection", "Array"))._2
+        rendered(())(PackageName.parts("Bosatsu", "Array"))._2
       val code = doc.render(120)
 
       assert(
@@ -202,7 +202,7 @@ class PythonGenJvmTest extends munit.FunSuite {
   test("Array Int64 helpers work through the shipped ProgExt runtime") {
     runPythonTests(
       List(
-        "test_workspace/Bosatsu/Collection/Array.bosatsu",
+        "test_workspace/Bosatsu/Array.bosatsu",
         "test_workspace/Float64.bosatsu",
         "test_workspace/List.bosatsu",
         "test_workspace/Option.bosatsu",
@@ -214,7 +214,7 @@ class PythonGenJvmTest extends munit.FunSuite {
         "test_workspace/Rand.bosatsu",
         "test_workspace/Properties.bosatsu"
       ),
-      PackageName.parts("Bosatsu", "Collection", "Array"),
+      PackageName.parts("Bosatsu", "Array"),
       "tests"
     )
   }

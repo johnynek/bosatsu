@@ -594,7 +594,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     PredefIoCorePlatform.withNodeRuntimeForTest(false) {
       assertEquals(ioErrorTagAndContext(expectLeft(runProg(draw)))._1, ioErrUnsupported)
       val zero = expectRight(runProg(PredefImpl.prog_random_bytes(VInt.Zero)))
-      assertEquals(PredefImpl.size_Bytes(zero), VInt.Zero)
+      assertEquals(PredefImpl.length_Bytes(zero), VInt.Zero)
     }
   }
 

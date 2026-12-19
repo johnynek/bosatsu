@@ -1,77 +1,63 @@
 package Bosatsu/List
 
-from Bosatsu/Num/Nat import Nat, Zero, Succ
-export any, eq_List, exists, get_List, head, for_all, set_List, size, sum, sort, uncons, zip
-exposes Bosatsu/Num/Nat
+export (
+  eq_List, get_List, set_List, any_List, exists_List, for_all_List, find_List,
+  zip_List, split_at_List, take_List, drop_List, partition_List, sort_List,
+)
 
-def any(as: List[Bool]) -> Bool:
-    loop as:
-        case []: False
-        case [True, *_]: True
-        case [_, *tail]: any(tail)
+# Stop at the first match.
+def find_List(xs: List[a], pred: a -> Bool) -> Option[a]:
+  loop xs:
+    case []: None
+    case [h, *tail]:
+      if pred(h): Some(h)
+      else: find_List(tail, pred)
 
-def for_all(xs: List[a], fn: a -> Bool) -> Bool:
+def exists_List(xs: List[a], pred: a -> Bool) -> Bool:
+  loop xs:
+    case []: False
+    case [h, *tail]:
+      if pred(h): True
+      else: exists_List(tail, pred)
+
+# Stop at the first True. An empty list returns False.
+def any_List(flags: List[Bool]) -> Bool:
+  exists_List(flags, flag -> flag)
+
+def for_all_List(xs: List[a], pred: a -> Bool) -> Bool:
   loop xs:
     case []: True
-    case [head, *tail] if fn(head):
-      for_all(tail, fn)
-    case [_, *_]:
-      False
-
-def sum(as: List[Int]) -> Int:
-  as.foldl_List(0, add)
-
-def exists(xs: List[a], fn: a -> Bool) -> Bool:
-    loop xs:
-        case []: False
-        case [head, *_] if fn(head):
-            True
-        case [_, *tail]:
-            exists(tail, fn)
-
-def uncons(xs: List[a]) -> Option[(a, List[a])]:
-    match xs:
-        case []: None
-        case [h, *t]: Some((h, t))
-
-def head(xs: List[a]) -> Option[a]:
-    match xs:
-        case []: None
-        case [h, *_]: Some(h)
+    case [h, *tail]:
+      if pred(h): for_all_List(tail, pred)
+      else: False
 
 def get_List[a](xs: List[a], idx: Int) -> Option[a]:
-    if cmp_Int(idx, 0) matches LT:
-        None
-    else:
-        def loop(ys, i):
-            loop ys:
-                case []: None
-                case [h, *t]:
-                    if i.eq_Int(0):
-                        Some(h)
-                    else:
-                        loop(t, i.sub(1))
-        loop(xs, idx)
+  if cmp_Int(idx, 0) matches LT:
+    None
+  else:
+    def loop(ys, i):
+      loop ys:
+        case []: None
+        case [h, *t]:
+          if i.eq_Int(0):
+            Some(h)
+          else:
+            loop(t, i.sub(1))
+    loop(xs, idx)
 
 def set_List[a](xs: List[a], idx: Int, value: a) -> Option[List[a]]:
-    if cmp_Int(idx, 0) matches LT:
-        None
-    else:
-        def prepend_reversed(rev_prefix, suffix):
-            loop rev_prefix:
-                case []: suffix
-                case [h, *t]:
-                    prepend_reversed(t, [h, *suffix])
-
-        def loop(ys, i, rev_prefix):
-            loop ys:
-                case []: None
-                case [h, *t]:
-                    if i.eq_Int(0):
-                        Some(prepend_reversed(rev_prefix, [value, *t]))
-                    else:
-                        loop(t, i.sub(1), [h, *rev_prefix])
-        loop(xs, idx, [])
+  if cmp_Int(idx, 0) matches LT:
+    None
+  else:
+    def loop(ys, i, rev_prefix):
+      loop ys:
+        case []: None
+        case [h, *t]:
+          if i.eq_Int(0):
+            Some(reverse_concat(rev_prefix, [value, *t]))
+          else:
+            loop(t, i.sub(1), [h, *rev_prefix])
+    loop(xs, idx, [])
 
 def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
   def loop_eq(left: List[a], right: List[a]) -> Bool:
@@ -82,65 +68,75 @@ def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
 
   loop_eq(a, b)
 
-def zip(left: List[a], right: List[b]) -> List[(a, b)]:
-    def prepend_reversed_pairs(rev_prefix, suffix):
-        loop rev_prefix:
-            case []: suffix
-            case [h, *t]:
-                prepend_reversed_pairs(t, [h, *suffix])
+# Stop when either list runs out.
+def zip_List(left: List[a], right: List[b]) -> List[(a, b)]:
+  def go(ls, rs, rev):
+    loop (ls, rs):
+      case ([x, *xt], [y, *yt]): go(xt, yt, [(x, y), *rev])
+      case _: reverse(rev)
+  go(left, right, [])
 
-    def loop(ls, rs, rev_prefix):
-        loop (ls, rs):
-            case ([], _): prepend_reversed_pairs(rev_prefix, [])
-            case (_, []): prepend_reversed_pairs(rev_prefix, [])
-            case ([lh, *lt], [rh, *rt]):
-                loop(lt, rt, [(lh, rh), *rev_prefix])
-    loop(left, right, [])
+# Clamp n to the length of xs and share the unconsumed suffix.
+def split_at_List(xs: List[a], n: Int) -> (List[a], List[a]):
+  def go(rest, count, rev):
+    loop rest:
+      case [h, *tail] if cmp_Int(count, 0) matches GT:
+        go(tail, count.sub(1), [h, *rev])
+      case _: (reverse(rev), rest)
+  go(xs, n, [])
 
-# tail recursive size implementation
-def size1(list, acc):
-    loop list:
-        case []: acc
-        case [_, *t]: size1(t, Succ(acc))
+def take_List(xs: List[a], n: Int) -> List[a]:
+  (prefix, _) = split_at_List(xs, n)
+  prefix
 
-def size(list: List[a]) -> Nat:
-    size1(list, Zero)
+def drop_List(xs: List[a], n: Int) -> List[a]:
+  loop xs:
+    case [_, *tail] if cmp_Int(n, 0) matches GT:
+      drop_List(tail, n.sub(1))
+    case _: xs
 
-def sort(ord: Order[a], list: List[a]) -> List[a]:
-    Order(to_fn) = ord
+# Keep input order on both sides, with matches first.
+def partition_List(xs: List[a], pred: a -> Bool) -> (List[a], List[a]):
+  def go(rest, yes, no):
+    loop rest:
+      case []: (reverse(yes), reverse(no))
+      case [h, *tail]:
+        if pred(h): go(tail, [h, *yes], no)
+        else: go(tail, yes, [h, *no])
+  go(xs, [], [])
 
-    def lt(x, h): to_fn(x, h) matches LT
-    def gteq(x, h): to_fn(x, h) matches (GT | EQ)
+# Stable merge sort. Consume contiguous runs so ties always go to the left.
+def sort_List[a](xs: List[a], cmp: (a, a) -> Comparison) -> List[a]:
+  def merge(left: List[a], right: List[a], rev: List[a]) -> List[a]:
+    loop (left, right):
+      case ([], _): reverse_concat(rev, right)
+      case (_, []): reverse_concat(rev, left)
+      case ([x, *xt], [y, *yt]):
+        if cmp(x, y) matches GT: merge(left, yt, [y, *rev])
+        else: merge(xt, right, [x, *rev])
 
-    def loop(list: List[a], sz: Nat):
-        recur sz:
-            case Zero: list
-            case Succ(n):
-                match list:
-                    case []: []
-                    case [h, *t]:
-                        lesser = [ ta for ta in t if lt(ta, h) ]
-                        greater = [ ta for ta in t if gteq(ta, h) ]
-                        # each of the above are at most size n
-                        [ *loop(lesser, n), h, *loop(greater, n) ]
-    loop(list, size(list))
+  # Return the sorted first n items and the remaining input. Only the
+  # logarithmic recursion over run sizes uses the call stack.
+  def run(rest: List[a], n: Int) -> (List[a], List[a]):
+    recur n:
+      if cmp_Int(n, 1) matches GT:
+        half = n.div(2)
+        (left, mid) = run(rest, half)
+        (right, tail) = run(mid, n.sub(half))
+        (merge(left, right, []), tail)
+      else:
+        match rest:
+          case []: ([], [])
+          case [h, *tail]: ([h], tail)
+  (sorted, _) = run(xs, length_List(xs))
+  sorted
 
-##########################
-# Test code below
-##########################
+########
+## test code below
+########
 
 operator =*= = eq_List(eq_Int)
 eq_int_list = eq_List(eq_Int)
-
-head_test = (
-    res = head([1, 2, 3]) matches Some(1)
-    Assertion(res, "head test")
-)
-
-uncons_test = (
-    res = uncons([1, 2, 3]) matches Some((1, [2, 3]))
-    Assertion(res, "uncons test")
-)
 
 get_set_test = TestSuite("get/set tests", [
   Assertion(get_List([10, 11, 12], 0) matches Some(10), "get_List first"),
@@ -154,11 +150,11 @@ get_set_test = TestSuite("get/set tests", [
 ])
 
 zip_test = (
-    test1 = zip([1, 2], ["1", "2"]) matches [(1, "1"), (2, "2")]
+    test1 = zip_List([1, 2], ["1", "2"]) matches [(1, "1"), (2, "2")]
 
-    test2 = zip([1], ["1", "2"]) matches [(1, "1")]
+    test2 = zip_List([1], ["1", "2"]) matches [(1, "1")]
 
-    test3 = zip([1, 2], ["1"]) matches [(1, "1")]
+    test3 = zip_List([1, 2], ["1"]) matches [(1, "1")]
 
     TestSuite("zip tests", [
       Assertion(test1, "same size"),
@@ -167,20 +163,23 @@ zip_test = (
     ])
 )
 
-sort_test = (
-    sort_Int = list -> sort(Order(cmp_Int), list)
-    test1 = sort_Int([3, 1, 2]) matches [1, 2, 3]
-    test2 = sort_Int([1, 2, 3]) matches [1, 2, 3]
-    test3 = sort_Int([2, 3, 1]) matches [1, 2, 3]
-    test4 = sort_Int([1, 2, 1]) matches [1, 1, 2]
+def by_key(left: (Int, String), right: (Int, String)) -> Comparison:
+  (a, _) = left
+  (b, _) = right
+  cmp_Int(a, b)
 
-    TestSuite("sort tests", [
-      Assertion(test1, "3, 1, 2"),
-      Assertion(test2, "1, 2, 3"),
-      Assertion(test3, "2, 3, 1"),
-      Assertion(test4, "1, 2, 1"),
-    ])
-)
+sort_test = TestSuite("stable sort", [
+  Assertion(sort_List([], cmp_Int) matches [], "empty"),
+  Assertion(sort_List([1], cmp_Int) matches [1], "singleton"),
+  Assertion(sort_List([3, 1, 2], cmp_Int) matches [1, 2, 3], "odd length"),
+  Assertion(sort_List([1, 2, 1], cmp_Int) matches [1, 1, 2], "duplicates"),
+  Assertion(sort_List(range(1024), cmp_Int) =*= range(1024), "sorted"),
+  Assertion(sort_List(range(1024).reverse(), cmp_Int) =*= range(1024), "descending"),
+  Assertion(
+    sort_List([(2, "a"), (1, "b"), (2, "c"), (1, "d"), (2, "e")], by_key) matches [(1, "b"), (1, "d"), (2, "a"), (2, "c"), (2, "e")],
+    "equal keys retain their input order across runs"
+  ),
+])
 
 string_tests = TestSuite("string tests", [
   Assertion(int_to_String(0) matches "0", "int_to_String(0) == ${int_to_String(0)}"),
@@ -198,31 +197,31 @@ tests = TestSuite("List tests", [
   Assertion(range(1) matches [0], "range(1) matches [0]"),
   Assertion(range(2) matches [0, 1], "range(2) matches [0, 1]"),
   Assertion(range(6) =*= [0, 1, 2, 3, 4, 5], "range(6) == ${concat_String(range(6).map_List(i -> "${int_to_String(i)}, "))}"),
-  Assertion(size([]) matches Zero, "size([])"),
-  Assertion(size([1, 2, 3]) matches Succ(Succ(Succ(Zero))), "size([1,2,3])"),
-  Assertion(sum([]) matches 0, "sum([])"),
-  Assertion(sum([5]) matches 5, "sum([5])"),
-  Assertion(sum([5, 11]) matches 16, "sum([5, 11])"),
-  Assertion(sum([0, 1, 2, 3, 4, 5]) matches 15, "sum([0, 1, 2, 3, 4, 5])"),
-  Assertion(for_all([], i -> i.eq_Int(0)), "for_all([])"),
-  Assertion(for_all([2, 4, 6], i -> mod_Int(i, 2).eq_Int(0)), "for_all all even"),
-  Assertion(not(for_all([2, 3, 6], i -> mod_Int(i, 2).eq_Int(0))), "for_all mixed"),
-  Assertion(exists([2, 3, 6], i -> mod_Int(i, 2).eq_Int(1)), "exists odd"),
-  Assertion(not(exists([2, 4, 6], i -> mod_Int(i, 2).eq_Int(1))), "exists no odd"),
-  #Assertion(range(6).sum().eq_Int(15), "range(6).sum == 1 + 2 + 3 + 4 + 5 = 15"),
-  Assertion(range(6).exists(v -> v.eq_Int(5)), "range(6) does have 5"),
-  Assertion(not(range(6).exists(v -> v.eq_Int(6))), "range(6) does not have 6"),
+  Assertion(for_all_List([], i -> i.eq_Int(0)), "for_all_List([])"),
+  Assertion(for_all_List([2, 4, 6], i -> mod_Int(i, 2).eq_Int(0)), "for_all_List all even"),
+  Assertion(not(for_all_List([2, 3, 6], i -> mod_Int(i, 2).eq_Int(0))), "for_all_List mixed"),
+  Assertion(exists_List([2, 3, 6], i -> mod_Int(i, 2).eq_Int(1)), "exists_List odd"),
+  Assertion(not(exists_List([2, 4, 6], i -> mod_Int(i, 2).eq_Int(1))), "exists_List no odd"),
+  Assertion(range(6).exists_List(v -> v.eq_Int(5)), "range(6) does have 5"),
+  Assertion(not(range(6).exists_List(v -> v.eq_Int(6))), "range(6) does not have 6"),
+  Assertion(any_List([]) matches False, "any_List on an empty list"),
+  Assertion(any_List([False, False]) matches False, "any_List with all False"),
+  Assertion(any_List([False, True, False]), "any_List with a True item"),
+  Assertion(find_List([1, 2, 4], n -> mod_Int(n, 2).eq_Int(0)) matches Some(2), "first match"),
+  Assertion(find_List([], n -> eq_Int(n, 1)) matches None, "empty search"),
+  Assertion(find_List([0, 2], n -> eq_Int(n, 1)) matches None, "no match"),
+  Assertion(split_at_List([], 2) matches ([], []), "empty split"),
+  Assertion(split_at_List([1, 2], -1) matches ([], [1, 2]), "negative split"),
+  Assertion(split_at_List([1, 2, 3], 2) matches ([1, 2], [3]), "uneven split"),
+  Assertion(split_at_List([1, 2], 9) matches ([1, 2], []), "long split"),
+  Assertion(take_List([1, 2], 0) matches [], "take zero"),
+  Assertion(take_List([1, 2], 3) matches [1, 2], "take past end"),
+  Assertion(drop_List([1, 2], -1) matches [1, 2], "negative drop"),
+  Assertion(drop_List([1, 2], 1) matches [2], "drop prefix"),
+  Assertion(drop_List([1, 2], 3) matches [], "drop past end"),
+  Assertion(partition_List(range(5), n -> n.mod_Int(2).eq_Int(0)) matches ([0, 2, 4], [1, 3]), "stable partition"),
   string_tests,
-  head_test,
-  uncons_test,
   get_set_test,
   zip_test,
   sort_test,
-  Assertion(any([]) matches False, "any([])"),
-  Assertion(any([True]) matches True, "any([True])"),
-  Assertion(any([False]) matches False, "any([False])"),
-  Assertion(any([False, False]) matches False, "any([False, False])"),
-  Assertion(any([False, True]) matches True, "any([False, True])"),
-  Assertion(any([True, False]) matches True, "any([True, False])"),
-  Assertion(any([True, True]) matches True, "any([True, True])"),
-  ])
+])

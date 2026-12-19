@@ -45,7 +45,7 @@ Passing args to `--run`:
 Use `show` to discover exported values in a package:
 
 ```bash
-./bosatsuj show --name core_alpha --package Bosatsu/Collection/Array --color none
+./bosatsuj show --name core_alpha --package Bosatsu/Array --color none
 ```
 
 Then pass a package or package value to `--main`.
@@ -79,11 +79,11 @@ All examples below were run from this repository root.
 ### 3) External `Array` values
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Collection/Array::a5 --color none
+./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array::a5 --color none
 ```
 
 ```text
-[0, 1, 2, 3, 4]: Bosatsu/Collection/Array::Array[Bosatsu/Predef::Int]
+[0, 1, 2, 3, 4]: Bosatsu/Array::Array[Bosatsu/Predef::Int]
 ```
 
 ### 4) `Prog` values (opaque)
@@ -118,7 +118,7 @@ Workflow {
 You can also evaluate package mains that are large test structures:
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Collection/Array --color none
+./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array --color none
 ```
 
 ## Common gotchas

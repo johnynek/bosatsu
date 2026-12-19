@@ -26,17 +26,18 @@ The last example observes the same opened file twice. Its contents can still cha
 
 ## Migrating from Bosatsu/IO/Core
 
-Use a matching core_alpha library, compiler and runtime. The five packages below replace `Bosatsu/IO/Core`. Their C symbols include the new package names, so an incompatible runtime fails at link time.
+Use a matching core_alpha library, compiler and runtime. The six packages below replace `Bosatsu/IO/Core`. Their C symbols include the new package names, so an incompatible runtime fails at link time.
 
 | Package | Exports |
 |---|---|
 | `Bosatsu/IO/Path` | Native paths, conversions, comparison and lexical operations |
 | `Bosatsu/IO/Handle` | Open resources, streams, byte and UTF-8 IO, closing and `with_handle` |
 | `Bosatsu/IO/File` | Files, directories, modes, metadata, temporary files and replacement |
-| `Bosatsu/IO/Process` | Commands, environment, child processes, pipes and capture |
+| `Bosatsu/IO/Process` | Commands, child processes, pipes and capture |
+| `Bosatsu/IO/System` | Environment queries (`get_env`, `env_names`), working directory and host information |
 | `Bosatsu/IO/Time` | Instants, durations, clocks, sleep and timeouts |
 
-`Bosatsu/IO/Bytes`, `Bosatsu/IO/Error`, `Bosatsu/IO/Std` and `Bosatsu/Prog` keep their package names.
+`Bosatsu/IO/Bytes` moves to `Bosatsu/Bytes`. See [Migrating to core_alpha 10](core_alpha_10.html) for conversions and lookup changes. `Bosatsu/IO/Error`, `Bosatsu/IO/Std` and `Bosatsu/Prog` keep their package names.
 
 | Old call | v10 spelling |
 |---|---|
@@ -55,7 +56,7 @@ Use `timeout` from `Bosatsu/IO/Time` for an optional result, or `timeout_or` to 
 ```bosatsu
 timeout_or(
   with_file(input, Read, h -> read_all_bytes(h, 65536)),
-  duration_from_seconds(30),
+  seconds_to_Duration(30),
   raise_error(TimedOut("reading input"))
 )
 ```

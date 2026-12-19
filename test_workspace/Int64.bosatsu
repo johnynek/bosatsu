@@ -4,8 +4,8 @@ from Bosatsu/Predef import Float64
 
 export (
   Int64,
-  min_i64,
-  max_i64,
+  min_value_Int64,
+  max_value_Int64,
   int_to_Int64,
   int_low_bits_to_Int64,
   int64_to_Int,
@@ -39,8 +39,8 @@ export (
 
 external type Int64
 
-external min_i64: Int64
-external max_i64: Int64
+external min_value_Int64: Int64
+external max_value_Int64: Int64
 
 external def int_to_Int64(i: Int) -> Option[Int64]
 external def int_low_bits_to_Int64(i: Int) -> Int64

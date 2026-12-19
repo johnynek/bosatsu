@@ -1,6 +1,6 @@
 package Bosatsu/IO/Std
 
-from Bosatsu/Prog import Prog, pure, recover, ignore_err, await, recursive
+from Bosatsu/Prog import Prog, pure, recover, ignore_error, await, recursive
 from Bosatsu/IO/Error import IOError, error_to_String
 from Bosatsu/IO/Handle import stdin, stdout, stderr, read_utf8, write_utf8, flush
 
@@ -9,7 +9,6 @@ export (
   print,
   print_err,
   print_errln,
-  read_stdin_utf8_bytes,
   read_line,
   read_all_stdin,
   show_error,
@@ -46,20 +45,6 @@ def print_errln(str: String) -> Prog[IOError, Unit]:
   (
     _ <- write_utf8(stderr, "${str}\n").await()
     flush(stderr)
-  )
-
-# Read UTF-8 text from standard input.
-# Zero behaves like one. An empty string indicates EOF.
-# Without stdin, pass a String to the reader directly.
-def read_stdin_utf8_bytes(n: Int) -> Prog[IOError, String]:
-  size = if n matches 0:
-    1
-  else:
-    n
-  read_utf8(stdin, size).await(chunk ->
-    match chunk:
-      case Some(s): pure(s)
-      case None: pure("")
   )
 
 def trim_trailing_cr(s: String) -> String:
@@ -111,6 +96,6 @@ read_all_stdin: Prog[IOError, String] =
 def show_error[res](prog: Prog[IOError, res], default: res) -> forall e. Prog[e, res]:
   recover(prog, ioe -> (
     msg = error_to_String(ioe)
-    _ <- ignore_err(print_errln(msg), ()).await()
+    _ <- ignore_error(print_errln(msg), ()).await()
     pure(default)
   ))

@@ -21,7 +21,7 @@ def spawn_calls(program, args):
         ProgExt.py_to_bosatsu_list([]),
     )
     return (
-        ("spawn", lambda: ProgExt.spawn_process(program, bosatsu_args, INHERITED_STDIO)),
+        ("spawn", lambda: ProcessIO.spawn(program, bosatsu_args, INHERITED_STDIO)),
         ("spawn_command", lambda: ProcessIO.spawn_command(command, INHERITED_STDIO)),
         ("spawn_prepared", lambda: ProgExt.spawn_prepared(prepared, INHERITED_STDIO)),
     )

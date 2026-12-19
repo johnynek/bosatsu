@@ -11,13 +11,13 @@ class ValueToJsonTest extends munit.FunSuite {
   private val conv = ValueToJson(_ => None)
   private val arrayType: Type = Type.TyApply(
     Type.const(
-      PackageName.parts("Bosatsu", "Collection", "Array"),
+      PackageName.parts("Bosatsu", "Array"),
       TypeName("Array")
     ),
     Type.IntType
   )
   private val bytesType: Type =
-    Type.const(PackageName.parts("Bosatsu", "IO", "Bytes"), TypeName("Bytes"))
+    Type.const(PackageName.parts("Bosatsu", "Bytes"), TypeName("Bytes"))
 
   test("char toJson reports ill-typed runtime values") {
     val toJson = conv.toJson(Type.CharType) match {

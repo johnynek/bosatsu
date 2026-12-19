@@ -126,7 +126,7 @@ enum MyNat: Z, S(prev: MyNat)
     val conv = ValueToDoc(_ => None)
     val arrayType = Type.TyApply(
       Type.const(
-        PackageName.parts("Bosatsu", "Collection", "Array"),
+        PackageName.parts("Bosatsu", "Array"),
         TypeName("Array")
       ),
       Type.IntType
@@ -145,7 +145,7 @@ enum MyNat: Z, S(prev: MyNat)
     val conv = ValueToDoc(_ => None)
     val arrayType = Type.TyApply(
       Type.const(
-        PackageName.parts("Bosatsu", "Collection", "Array"),
+        PackageName.parts("Bosatsu", "Array"),
         TypeName("Array")
       ),
       Type.IntType
@@ -163,7 +163,7 @@ enum MyNat: Z, S(prev: MyNat)
   test("render Bytes external values") {
     val conv = ValueToDoc(_ => None)
     val bytesType =
-      Type.const(PackageName.parts("Bosatsu", "IO", "Bytes"), TypeName("Bytes"))
+      Type.const(PackageName.parts("Bosatsu", "Bytes"), TypeName("Bytes"))
     val bytes = Value.ExternalValue(
       PredefImpl.BytesValue(Bytes.copyFromArray(Array[Byte](0.toByte, 10.toByte, 255.toByte)), 0, 3)
     )
@@ -177,7 +177,7 @@ enum MyNat: Z, S(prev: MyNat)
   test("bytes rendering reports ill-typed runtime values") {
     val conv = ValueToDoc(_ => None)
     val bytesType =
-      Type.const(PackageName.parts("Bosatsu", "IO", "Bytes"), TypeName("Bytes"))
+      Type.const(PackageName.parts("Bosatsu", "Bytes"), TypeName("Bytes"))
 
     conv.toDoc(bytesType)(Value.UnitValue) match {
       case Left(_)    => ()

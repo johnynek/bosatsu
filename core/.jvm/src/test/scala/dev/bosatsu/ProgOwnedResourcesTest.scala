@@ -60,9 +60,14 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
     PredefImpl.prog_core_open_file(pathValue(path), readWrite)
 
   private def spawnShell(script: String, stdio: Value): Value =
-    JvmCommands.spawn(
-      Str(shell.toString),
-      VList(List(Str("-c"), Str(script))),
+    JvmCommands.spawnPrepared(
+      Value.Tuple(
+        Str(shell.toString),
+        VList(List(Str("-c"), Str(script))),
+        VOption.none,
+        Value.False,
+        VList(Nil)
+      ),
       stdio
     )
 

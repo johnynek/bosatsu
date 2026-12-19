@@ -22,8 +22,8 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
     )
   private val bytesTypeConst: Type.Const.Defined =
     Type.Const.Defined(
-      ReservedPackage.IoBytes.name,
-      ReservedPackage.IoBytes.typeName("Bytes")
+      ReservedPackage.Bytes.name,
+      ReservedPackage.Bytes.typeName("Bytes")
     )
   private val bosatsuJsonTypeConst: Type.Const.Defined =
     Type.Const.Defined(

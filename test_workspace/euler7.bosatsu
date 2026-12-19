@@ -1,6 +1,6 @@
 package Euler/P7
 
-from Bosatsu/List import for_all
+from Bosatsu/List import for_all_List
 
 # By listing the first six prime numbers: 2, 3, 5, 7, 11, and 13, we can see that the 6th prime is 13.
 # What is the 10 001st prime number?
@@ -26,7 +26,7 @@ def is_prime(x):
   loop_prime(x, 2)
 
 def none_divide(primes, x):
-  for_all(primes, p -> not(p.divides(x)))
+  for_all_List(primes, p -> not(p.divides(x)))
 
 # the gap between primes might be as small as (log N)^2, so
 # even if the gap is O(N), clearly false, we would only have

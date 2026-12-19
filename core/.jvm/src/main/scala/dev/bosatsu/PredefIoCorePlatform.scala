@@ -282,11 +282,11 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn2(PredefImpl.prog_core_create_temp_dir(_, _))
       )
       .add(
-        IoProcess.external("get_env"),
+        IoSystem.external("get_env"),
         FfiCall.Fn1(PredefImpl.prog_core_get_env(_))
       )
       .add(
-        IoProcess.external("env_names"),
+        IoSystem.external("env_names"),
         FfiCall.Const(JvmCommands.envNames)
       )
       .add(
@@ -296,10 +296,6 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoProcess.external("native_capture_prepared"),
         FfiCall.Fn3(JvmCommands.capturePrepared(_, _, _))
-      )
-      .add(
-        IoProcess.external("spawn"),
-        FfiCall.Fn3(JvmCommands.spawn(_, _, _))
       )
       .add(
         IoProcess.external("wait"),

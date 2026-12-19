@@ -100,8 +100,8 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     val module = cats.data.NonEmptyList.one(Code.Ident("Int64Ext"))
     val pack = PackageName.parts("Bosatsu", "Num", "Int64")
     List(
-      "min_i64",
-      "max_i64",
+      "min_value_Int64",
+      "max_value_Int64",
       "int_to_Int64",
       "int_low_bits_to_Int64",
       "int64_to_Int",
@@ -243,8 +243,8 @@ class PythonGenTest extends munit.ScalaCheckSuite {
 |        count += 1
 |    return count
 |
-|min_i64 = _INT64_MIN
-|max_i64 = _INT64_MAX
+|min_value_Int64 = _INT64_MIN
+|max_value_Int64 = _INT64_MAX
 |
 |def int_to_Int64(value):
 |    value = long(value)
@@ -536,7 +536,7 @@ class PythonGenTest extends munit.ScalaCheckSuite {
         "test_workspace/Issue1961.bosatsu",
         PackageName.parts("Issue1961"),
         "tests",
-        "test_workspace/Bosatsu/Collection/Array.bosatsu",
+        "test_workspace/Bosatsu/Array.bosatsu",
         "test_workspace/Float64.bosatsu",
         "test_workspace/Properties.bosatsu",
         "test_workspace/Int64.bosatsu",

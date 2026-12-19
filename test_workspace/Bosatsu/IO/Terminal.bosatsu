@@ -3,7 +3,7 @@ package Bosatsu/IO/Terminal
 from Bosatsu/Prog import Prog, pure, map, recover, await
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Handle import Handle
-from Bosatsu/IO/Process import get_env
+from Bosatsu/IO/System import get_env
 
 export (
   is_terminal,

@@ -148,11 +148,11 @@ static void bsts_array_stable_sort(BValue* data, int len, BValue cmp_fn) {
   }
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_empty__Array() {
+BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array() {
   return bsts_array_empty();
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_tabulate__Array(BValue n, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(BValue n, BValue fn) {
   int64_t len64 = (int64_t)bsts_int64_to_bits(n);
   if (len64 <= 0) {
     return bsts_array_empty();
@@ -172,7 +172,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_tabulate__Array(BValue n, BValue
   return bsts_array_wrap(data, 0, len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_from__List__Array(BValue items) {
+BValue ___bsts_g_Bosatsu_l_Array_l_list__to__Array(BValue items) {
   int count = 0;
   BValue current = items;
 
@@ -198,7 +198,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_from__List__Array(BValue items) 
   return bsts_array_wrap(data, 0, count);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_to__List__Array(BValue array) {
+BValue ___bsts_g_Bosatsu_l_Array_l_array__to__List(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   BValue result = alloc_enum0(0);
@@ -209,12 +209,12 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_to__List__Array(BValue array) {
   return result;
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_size__Array(BValue array) {
+BValue ___bsts_g_Bosatsu_l_Array_l_length__Array(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
   return bsts_int64_from_int64((int64_t)arr->len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_get__map__Array(BValue array, BValue index, BValue default_fn, BValue map_fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_get__map__Array(BValue array, BValue index, BValue default_fn, BValue map_fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (bsts_array_int64_index_in_range(index, arr->len)) {
@@ -225,7 +225,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_get__map__Array(BValue array, BV
   return call_fn1(default_fn, index);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_get__or__Array(BValue array, BValue index, BValue default_fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_get__or__Array(BValue array, BValue index, BValue default_fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (bsts_array_int64_index_in_range(index, arr->len)) {
@@ -236,7 +236,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_get__or__Array(BValue array, BVa
   return call_fn1(default_fn, index);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_foldl__with__index__Array(BValue array, BValue init, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_foldl__with__index__Array(BValue array, BValue init, BValue fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   BValue acc = init;
@@ -252,7 +252,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_foldl__with__index__Array(BValue
   return acc;
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_foldl__Array(BValue array, BValue init, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_foldl__Array(BValue array, BValue init, BValue fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   BValue acc = init;
@@ -263,7 +263,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_foldl__Array(BValue array, BValu
   return acc;
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_foldr__Array(BValue array, BValue init, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_foldr__Array(BValue array, BValue fn, BValue init) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   BValue acc = init;
@@ -274,7 +274,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_foldr__Array(BValue array, BValu
   return acc;
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_map__Array(BValue array, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_map__Array(BValue array, BValue fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (arr->len <= 0) {
@@ -289,7 +289,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_map__Array(BValue array, BValue 
   return bsts_array_wrap(data, 0, arr->len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_map__with__index__Array(BValue array, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_map__with__index__Array(BValue array, BValue fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (arr->len <= 0) {
@@ -307,7 +307,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_map__with__index__Array(BValue a
   return bsts_array_wrap(data, 0, arr->len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_filter__Array(BValue array, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_filter__Array(BValue array, BValue fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (arr->len <= 0) {
@@ -355,7 +355,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_filter__Array(BValue array, BVal
   return bsts_array_wrap(data, 0, out);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_flat__map__Array(BValue array, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_flat__map__Array(BValue array, BValue fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (arr->len <= 0) {
@@ -399,7 +399,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_flat__map__Array(BValue array, B
   return bsts_array_wrap(data, 0, total_len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__map__Array(BValue left, BValue right, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_zip__map__Array(BValue left, BValue right, BValue fn) {
   BSTS_Array* left_arr = bsts_array_unbox(left);
   BSTS_Array* right_arr = bsts_array_unbox(right);
   int pair_len = bsts_min_int(left_arr->len, right_arr->len);
@@ -419,7 +419,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__map__Array(BValue left, BVa
   return bsts_array_wrap(data, 0, pair_len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__foldl__Array(BValue left, BValue right, BValue init, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_zip__foldl__Array(BValue left, BValue right, BValue init, BValue fn) {
   BSTS_Array* left_arr = bsts_array_unbox(left);
   BSTS_Array* right_arr = bsts_array_unbox(right);
   int pair_len = bsts_min_int(left_arr->len, right_arr->len);
@@ -436,7 +436,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__foldl__Array(BValue left, B
   return acc;
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__sumf__Array(BValue left, BValue right, BValue fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_zip__sumf__Array(BValue left, BValue right, BValue fn) {
   BSTS_Array* left_arr = bsts_array_unbox(left);
   BSTS_Array* right_arr = bsts_array_unbox(right);
   int pair_len = bsts_min_int(left_arr->len, right_arr->len);
@@ -461,7 +461,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_zip__sumf__Array(BValue left, BV
   return bsts_boxf(acc);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_sumf__Array(BValue array) {
+BValue ___bsts_g_Bosatsu_l_Array_l_sumf__Array(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
   if (arr->len <= 0) {
     return bsts_boxf(0.0);
@@ -479,7 +479,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_sumf__Array(BValue array) {
   return bsts_boxf(acc);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_sumsqf__Array(BValue array) {
+BValue ___bsts_g_Bosatsu_l_Array_l_sumsqf__Array(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
   if (arr->len <= 0) {
     return bsts_boxf(0.0);
@@ -494,7 +494,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_sumsqf__Array(BValue array) {
   return bsts_boxf(acc);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_dotf__Array(BValue left, BValue right) {
+BValue ___bsts_g_Bosatsu_l_Array_l_dotf__Array(BValue left, BValue right) {
   BSTS_Array* left_arr = bsts_array_unbox(left);
   BSTS_Array* right_arr = bsts_array_unbox(right);
   int pair_len = bsts_min_int(left_arr->len, right_arr->len);
@@ -512,7 +512,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_dotf__Array(BValue left, BValue 
   return bsts_boxf(acc);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_set__or__self__Array(BValue array, BValue index, BValue value) {
+BValue ___bsts_g_Bosatsu_l_Array_l_set__or__self__Array(BValue array, BValue index, BValue value) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (!bsts_array_int64_index_in_range(index, arr->len)) {
@@ -530,7 +530,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_set__or__self__Array(BValue arra
   return bsts_array_wrap(data, 0, arr->len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_sort__Array(BValue array, BValue cmp_fn) {
+BValue ___bsts_g_Bosatsu_l_Array_l_sort__Array(BValue array, BValue cmp_fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   if (arr->len < 2) {
@@ -544,7 +544,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_sort__Array(BValue array, BValue
   return bsts_array_wrap(data, 0, arr->len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_concat__all__Array(BValue arrays) {
+BValue ___bsts_g_Bosatsu_l_Array_l_concat__all__Array(BValue arrays) {
   long total = 0;
   BValue current = arrays;
 
@@ -578,7 +578,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_concat__all__Array(BValue arrays
   return bsts_array_wrap(data, 0, total_len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_slice__Array(BValue array, BValue start, BValue end) {
+BValue ___bsts_g_Bosatsu_l_Array_l_slice__Array(BValue array, BValue start, BValue end) {
   BSTS_Array* arr = bsts_array_unbox(array);
   int64_t len64 = (int64_t)arr->len;
   int64_t start64 = (int64_t)bsts_int64_to_bits(start);
@@ -600,7 +600,7 @@ BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_slice__Array(BValue array, BValu
   return bsts_array_wrap(arr->data, arr->offset + start_idx, slice_len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Collection_l_Array_l_char__Array__to__String(BValue array) {
+BValue ___bsts_g_Bosatsu_l_Array_l_char__Array__to__String(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
   if (arr->len <= 0) {
     return bsts_string_from_utf8_bytes_static(0, NULL);

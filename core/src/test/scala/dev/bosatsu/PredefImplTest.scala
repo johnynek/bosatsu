@@ -10,7 +10,7 @@ class PredefImplTest extends munit.FunSuite {
     def sample(): String =
       UnownedEffect(draw) match {
         case Right(bytes) =>
-          PredefImpl.hex_String(bytes) match {
+          PredefImpl.bytes_to_hex_String(bytes) match {
             case Str(hex) => hex
             case other    => fail(s"expected hex string, got $other")
           }

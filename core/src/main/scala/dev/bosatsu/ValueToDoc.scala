@@ -21,8 +21,8 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
     )
   private val bytesTypeConst: Type.Const.Defined =
     Type.Const.Defined(
-      ReservedPackage.IoBytes.name,
-      ReservedPackage.IoBytes.typeName("Bytes")
+      ReservedPackage.Bytes.name,
+      ReservedPackage.Bytes.typeName("Bytes")
     )
   private val progTypeConst: Type.Const.Defined =
     Type.Const.Defined(

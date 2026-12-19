@@ -6,6 +6,8 @@ from Bosatsu/IO/Path import Path, is_absolute, path_join
 from Bosatsu/Char import string_to_Char_List, to_ascii_lower_case
 
 export (
+  get_env,
+  env_names,
   working_dir,
   absolute_path,
   home_dir,
@@ -18,6 +20,15 @@ export (
   platform,
 )
 exposes Bosatsu/IO/Error, Bosatsu/IO/Path, Bosatsu/Prog
+
+# Read one environment variable by name. Hosts without an environment
+# can pass configuration as an explicit argument instead.
+external def get_env(name: String) -> Prog[IOError, Option[String]]
+
+# List environment variable names. When enumeration is unsupported
+# (as in the Node evaluator), use `get_env(name)` for each known key.
+# This cannot discover unknown keys.
+external env_names: Prog[IOError, List[String]]
 
 # The absolute path of the working directory. It fails, usually with
 # NotFound, if the directory was removed. Nothing in Bosatsu changes it,

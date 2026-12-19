@@ -14,6 +14,7 @@
 * [Inspecting compiled output with show](debugging_with_show.md)
 * [Compiling to Python](transpile_python.md)
 * [Files and directories](files_and_directories.md)
+* [Migrating to core_alpha 10](core_alpha_10.md)
 * [Core Alpha API](generated/core_alpha/index.md)
 @@@
 

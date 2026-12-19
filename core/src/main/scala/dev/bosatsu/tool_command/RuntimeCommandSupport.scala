@@ -82,8 +82,18 @@ object RuntimeCommandSupport {
           }
         }
       (srcPacks, names) = sourceWithNames
+      // Published core libraries can carry a private copy of Predef. When
+      // compiling sources or loading a bundle that uses the compiler Predef,
+      // use that implementation once. An explicit dependency interface and
+      // all other duplicate owners still go through the usual checks.
+      runtimeDeps =
+        if (
+          (compilerPredef || srcPacks.toMap.contains(PackageName.PredefName)) &&
+          !depInterfaces.exists(_.name.isPredef)
+        ) depPackageList.filterNot(_.name.isPredef)
+        else depPackageList
       allPacks =
-        includePackages ::: depPackageList ::: srcPacks.toMap.values.toList
+        includePackages ::: runtimeDeps ::: srcPacks.toMap.values.toList
       _ <- CommandSupport.ensureDistinctPackages(
         platformIO,
         allPacks,

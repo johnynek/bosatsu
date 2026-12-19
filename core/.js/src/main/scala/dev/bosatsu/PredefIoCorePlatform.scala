@@ -1782,20 +1782,9 @@ private[bosatsu] object PredefIoCorePlatform {
           }
       )
 
-  def prog_core_spawn(cmd: Value, args: Value, stdio: Value): Value = {
-    val _ = (cmd, args, stdio)
-    // The Scala.js evaluator cannot safely provide blocking process orchestration.
-    PredefImpl.prog_raise_error(
-      ioerror_known(
-        IOErrorTagUnsupported,
-        "spawn is unsupported in the Scala.js evaluator runtime"
-      )
-    )
-  }
-
   def prog_core_wait(process: Value): Value = {
     val _ = process
-    // See prog_core_spawn above.
+    // The Scala.js evaluator cannot block waiting for a child.
     PredefImpl.prog_raise_error(
       ioerror_known(
         IOErrorTagUnsupported,
@@ -2204,11 +2193,11 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn2(prog_core_create_temp_dir(_, _))
       )
       .add(
-        IoProcess.external("get_env"),
+        IoSystem.external("get_env"),
         FfiCall.Fn1(prog_core_get_env(_))
       )
       .add(
-        IoProcess.external("env_names"),
+        IoSystem.external("env_names"),
         FfiCall.Const(unsupportedProg("env_names"))
       )
       .add(
@@ -2225,10 +2214,6 @@ private[bosatsu] object PredefIoCorePlatform {
             )
           )
         )
-      )
-      .add(
-        IoProcess.external("spawn"),
-        FfiCall.Fn3(prog_core_spawn(_, _, _))
       )
       .add(
         IoProcess.external("wait"),
