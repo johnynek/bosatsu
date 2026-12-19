@@ -66,6 +66,14 @@ test = Assertion(
 )
 ```
 
+## Adjust protobuf values
+
+Regenerate bindings and update callers of `Bosatsu/Proto/Wire`. Integer fields,
+enum numbers and raw numeric bits now use `Int64` from `Bosatsu/Num/Int64`.
+Use `int_to_Int64` for checked signed values or `int_low_bits_to_Int64` to keep
+the low 64 bits. The [numeric field table](generating_protobuf.html#numeric-fields)
+covers unsigned values and 32-bit conversions. Field numbers still use `Int`.
+
 ## Adjust arguments and results
 
 | Previous call | Replacement |

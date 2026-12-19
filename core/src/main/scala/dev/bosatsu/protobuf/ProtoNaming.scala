@@ -109,7 +109,12 @@ object ProtoNaming {
   }
 
   def flattenedTypeName(path: List[String]): String =
-    path.map(constructorBaseName).mkString("_")
+    path.map(constructorBaseName).mkString("_") match {
+      // A schema type must not shadow the numeric type used by its fields.
+      case "Int64"   => "Int64_"
+      case "Float64" => "Float64_"
+      case other     => other
+    }
 
   def outputFilePath(pkg: PackageName): String =
     pkg.parts.toList.mkString("/") + ".bosatsu"

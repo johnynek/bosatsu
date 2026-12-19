@@ -1,0 +1,140 @@
+package Bosatsu/Proto/WireTest
+
+from Bosatsu/Bytes import bytes_to_Int_List, int_List_to_Bytes as bytes, length_Bytes
+from Bosatsu/List import eq_List, for_all_List
+from Bosatsu/Num/Int64 import (
+  eq_Int64,
+  int_low_bits_to_Int64 as i64,
+  int64_to_Int as signed,
+  max_value_Int64,
+  min_value_Int64,
+)
+from Bosatsu/Option import eq_Option
+from Bosatsu/Proto/Wire import (
+  Fixed32,
+  Fixed64,
+  LengthDelimited,
+  Varint,
+  decode_bool,
+  decode_double,
+  decode_enum,
+  decode_fields,
+  decode_float,
+  decode_int32,
+  decode_packed_fixed32,
+  decode_packed_fixed64,
+  decode_packed_varints,
+  decode_sfixed32,
+  decode_sint32,
+  decode_sint64,
+  decode_uint32,
+  encode_double_bits,
+  encode_enum,
+  encode_fixed32,
+  encode_fixed64,
+  encode_float_bits,
+  encode_int32,
+  encode_sint32,
+  encode_sint64,
+  encode_uint32,
+  encode_varint_u64,
+  field_length_delimited,
+  field_varint,
+)
+
+def reject_varint(data, name):
+  TestSuite(name, [
+    Assertion(decode_packed_varints(bytes([1, *data])) matches None, "packed"),
+    Assertion(decode_fields(bytes([8, *data])) matches None, "field"),
+    Assertion(decode_fields(bytes([10, *data])) matches None, "length"),
+  ])
+
+def check_varint(value, data, name):
+  packed = decode_packed_varints(bytes([*data, 1]))
+  field_ok = match decode_fields(bytes([8, *data, 16, 1])):
+    case Some([(1, Varint(bits)), (2, Varint(next))]):
+      and(eq_Int64(bits, value), eq_Int64(next, i64(1)))
+    case _: False
+  TestSuite(name, [
+    Assertion(eq_List(eq_Int)(bytes_to_Int_List(encode_varint_u64(value)), data), "encoding"),
+    Assertion(eq_Option(eq_List(eq_Int64))(packed, Some([value, i64(1)])), "packed"),
+    Assertion(field_ok, "fields"),
+  ])
+
+nine = replicate_List(128, 9)
+all_ones = [*replicate_List(255, 9), 1]
+max_field = 0x1fffffff
+fixed_fields = bytes([10, 0, 13, 1, 2, 3, 4, 9, 1, 2, 3, 4, 5, 6, 7, 8])
+fixed64_bytes = bytes_to_Int_List(encode_fixed64(i64(0x8877665544332211)))
+
+# Include a terminator after byte ten so a reader cannot pass the test
+# just by rejecting a truncated input. A tag starting with 136 would
+# become the valid key 8 if excess bits were silently discarded.
+def rejects_tenth_byte(byte):
+  suffix = [*replicate_List(128, 8), byte, 0]
+  and(
+    decode_packed_varints(bytes([128, *suffix])) matches None,
+    decode_fields(bytes([136, *suffix])) matches None
+  )
+
+tests = TestSuite("Protobuf wire", [
+  reject_varint([*nine, 2], "overflow in byte ten"),
+  reject_varint([*nine, 127], "all excess payload bits set"),
+  reject_varint([*nine, 128, 1], "eleven bytes"),
+  reject_varint([*nine, 128, 0], "eleven bytes even for zero"),
+  reject_varint([128], "missing terminator"),
+  Assertion(
+    for_all_List(range(254), n -> rejects_tenth_byte(n.add(2))),
+    "all illegal tenth bytes"
+  ),
+  check_varint(i64(0), [0], "zero"),
+  check_varint(i64(127), [127], "one byte"),
+  check_varint(i64(128), [128, 1], "two bytes"),
+  check_varint(max_value_Int64, [*replicate_List(255, 8), 127], "int64 max"),
+  check_varint(min_value_Int64, [*nine, 1], "high bit"),
+  check_varint(i64(-1), all_ones, "uint64 max"),
+  Assertion(
+    eq_Option(eq_List(eq_Int64))(decode_packed_varints(bytes([*nine, 0])), Some([i64(0)])),
+    "nonminimal zero"
+  ),
+  Assertion(decode_fields(bytes([0, 0])) matches None, "zero field number"),
+  Assertion(decode_fields(bytes([128, 128, 128, 128, 16, 0])) matches None, "field number exceeds 29 bits"),
+  Assertion(decode_fields(field_varint(max_field, i64(1))) matches Some([(536870911, Varint(_))]), "maximum field number"),
+  Assertion(decode_fields(bytes([10, 128, 128, 128, 128, 8])) matches None, "length exceeds int32"),
+  Assertion(decode_fields(bytes([10, 2, 0])) matches None, "truncated payload"),
+  Assertion(decode_fields(bytes([10, *all_ones])) matches None, "unsigned length out of bounds"),
+  Assertion(decode_fields(bytes([9, 0])) matches None, "truncated fixed64 field"),
+  Assertion(decode_fields(bytes([13, 0])) matches None, "truncated fixed32 field"),
+  Assertion(decode_packed_fixed64(bytes([1, 2, 3, 4, 5, 6, 7])) matches None, "short fixed64"),
+  Assertion(decode_packed_fixed32(bytes([1, 2, 3])) matches None, "short fixed32"),
+  Assertion(
+    decode_fields(fixed_fields) matches Some([(1, LengthDelimited(_)), (1, Fixed32(_)), (1, Fixed64(_))]),
+    "empty payload advances to next field"
+  ),
+  Assertion(bytes_to_Int_List(encode_fixed32(i64(0x123456789))) matches [137, 103, 69, 35], "fixed32 low bytes"),
+  Assertion(
+    fixed64_bytes matches [17, 34, 51, 68, 85, 102, 119, 136],
+    "fixed64 little endian"
+  ),
+  Assertion(signed(encode_int32(i64(0xffffffff))) matches -1, "int32 sign extension"),
+  Assertion(signed(decode_int32(i64(0x180000000))) matches -2147483648, "int32 truncation"),
+  Assertion(signed(encode_uint32(i64(-1))) matches 4294967295, "uint32 truncation"),
+  Assertion(signed(decode_uint32(i64(-1))) matches 4294967295, "uint32 zero extension"),
+  Assertion(signed(decode_sfixed32(i64(0xffffffff))) matches -1, "sfixed32 sign extension"),
+  Assertion(signed(decode_enum(encode_enum(i64(-1)))) matches -1, "negative enum"),
+  Assertion(signed(encode_sint32(i64(0x80000000))) matches 4294967295, "ZigZag int32 min"),
+  Assertion(signed(decode_sint32(i64(0x100000001))) matches -1, "truncate before ZigZag"),
+  Assertion(signed(encode_sint64(min_value_Int64)) matches -1, "ZigZag int64 min"),
+  Assertion(eq_Int64(decode_sint64(i64(-1)), min_value_Int64), "ZigZag high bit"),
+  Assertion(decode_bool(min_value_Int64), "bool uses all 64 bits"),
+  Assertion(decode_float(encode_float_bits(16777217.0)) matches 16777216.0, "binary32 rounds to even"),
+  Assertion(decode_double(encode_double_bits(16777217.0)) matches 16777217.0, "binary64 retains precision"),
+  Assertion(eq_Int64(encode_double_bits(decode_double(min_value_Int64)), min_value_Int64), "double negative zero"),
+  Assertion(signed(encode_float_bits(decode_float(i64(0x80000000)))) matches 2147483648, "float negative zero"),
+  Assertion(
+    match decode_fields(field_length_delimited(1, bytes(replicate_List(1, 65536)))):
+      case Some([(1, LengthDelimited(payload))]): length_Bytes(payload) matches 65536
+      case _: False,
+    "large payload"
+  ),
+])
