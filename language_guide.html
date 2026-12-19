@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-20ae22f7*
+0.0.0+1-5ca9e357*
 </div>
 </div>
 <div class="nav-toc">
@@ -82,7 +82,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-20ae22f7*
+0.0.0+1-5ca9e357*
 </div>
 </div>
 <div class="nav-toc">
@@ -374,7 +374,8 @@ y = 1 == 1
   loop(0, lst)
 </code></pre>
 <p><code>loop</code> enforces that all recursive self-calls are in tail position. <code>recur</code> keeps the same termination checks but allows valid non-tail recursion. Use <code>match</code> when the branch structure is not recursive at all.</p>
-<p><code>recur</code> can also follow trusted delayed-value projections. If a branch binds <code>th: () -&gt; T</code> or <code>l: Lazy[T]</code>, then <code>th()</code> and trusted <code>Bosatsu/Lazy.get_Lazy(l)</code> are treated like smaller children of the current value. Those facts compose through <code>let</code> bindings and nested <code>match</code> destructuring.</p>
+<p><code>recur</code> can also follow delayed values. If a branch binds <code>th: () -&gt; T</code> or <code>l: Lazy[T]</code>, then <code>th()</code> and <code>get_Lazy(l)</code> are treated like smaller children of the current value. Those facts compose through <code>let</code> bindings and nested <code>match</code> destructuring.</p>
+<p>A recursive call can also be made from a callback. A function that is polymorphic in its element type, such as <code>foldl_List</code> or a fold you write yourself, can only hand its callback the elements it was given, so <code>children.foldl_List(0, (n, c) -&gt; n.add(size(c)))</code> is accepted when <code>children</code> is a part of the value being recurred on. See <a href="recursion.html">Recursion in Bosatsu</a> for the rule, and for local defs and same-package helpers.</p>
 <pre class="prettyprint"><code class="language-bosatsu">enum Stream[a]:
   End
   More(next: () -&gt; Stream[a])
@@ -976,7 +977,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-20ae22f7-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-5ca9e357-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

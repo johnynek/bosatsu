@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-20ae22f7*
+0.0.0+1-5ca9e357*
 </div>
 </div>
 <div class="nav-toc">
@@ -82,7 +82,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-20ae22f7*
+0.0.0+1-5ca9e357*
 </div>
 </div>
 <div class="nav-toc">
@@ -160,11 +160,13 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <p>For ADT targets, Bosatsu also accepts constructor-rank decreases in a  branch that proves the current constructor.  A recursive call can pass an earlier constructor in source order  (for example <code>Some(_) -&gt; None</code>, <code>Even(prev) -&gt; Odd(prev)</code>), including  zero-argument constructors.  Every field whose value could hand out a value of the target type must  get a value already proven smaller in the branch. That is a field whose  type has <code>T</code> at an output position: the target type itself  (<code>Fi == T</code>), <code>T</code> at other type arguments (<code>T[List[a]]</code>, or an  existential <code>T[b]</code>), a type that can hand one out (<code>List[T]</code>, or a type  declared after <code>T</code> with such a field), or a function that returns one or  passes one to a callback (<code>() -&gt; T</code>, <code>(T -&gt; Int) -&gt; Int</code>). So  <code>B(xs) -&gt; A(xs)</code> with <code>xs: List[T]</code> bound by the pattern is accepted,  but <code>B(x) -&gt; A([B(x)])</code> is not: the list is new, and so is its element.  A constructor nested inside a field is checked the same way, at that field&rsquo;s  type: with <code>D(y: T[T[Int]])</code>, the <code>E(t)</code> in <code>D(E(t))</code> is a <code>T[T[Int]]</code> whose  field holds a <code>T[Int]</code>. If that type mentions an existential that a sibling  field can hand back as a <code>T</code> (see below), the constructor is checked at its  own type instead, which is conservative for the rest of the field&rsquo;s type. One  bound by <code>let</code> or matched on is checked at its own type. That is conservative  when it is then passed to the recursive call under polymorphic recursion, as  in <code>u = E(t); g(u)</code> with <code>def g(t: T[a])</code>. Other fields can take any value,  since the <code>def</code> can never read a target value out of them. These include a  function that only takes a <code>T</code> (<code>T -&gt; Int</code>, or a type whose fields only take  one), and a type whose constructors the package can&rsquo;t name. So does a field  whose type is a type variable of the <code>def</code>, in the recursive call&rsquo;s own  argument: every call runs the same code, which can&rsquo;t look inside it. A field  holding an existential type can too (<code>b</code>, <code>List[b]</code>, <code>() -&gt; b</code>), unless a  field of the same constructor takes that existential as input and outputs a  <code>T</code>, directly or through another such existential. In <code>D[b](x: b, f: (b, T -&gt;
    Int) -&gt; Int)</code>, <code>f</code> can hand <code>x</code> to a callback as a <code>T</code>; in <code>Step[b](x: b, k:
    b -&gt; Int)</code> nothing can. This is conservative: in <code>Step[b](x: b, out: b -&gt;
-   T)</code>, <code>x</code> needs a smaller value too, though <code>out(x)</code> is never read as smaller.  Only callback arguments and the results of <code>th()</code>, <code>get_Lazy</code> and <code>eval</code> are.</p></li>
+   T)</code>, <code>x</code> needs a smaller value too, though <code>out(x)</code> is never read as smaller.  Only <code>th()</code>, and what the callback rule below says a function hands out, are.</p></li>
   <li>
-  <p>Bosatsu also accepts two trusted strict-child projections:</p></li>
-  <li><code>th()</code> (canonical <code>th(())</code>) when <code>th: () -&gt; T</code>.</li>
-  <li><code>get_Lazy(l)</code> when callee resolves to trusted  <code>Bosatsu/Lazy.get_Lazy</code> and <code>l: Lazy[T]</code>.  If the wrapper expression is already known equal to or smaller than the  current recur-target component, forcing it yields a smaller value.  This composes through intermediate <code>let</code> bindings and nested <code>match</code>  destructuring, so a recursive call can use fields extracted from the forced  result.  This does not generalize to arbitrary wrappers or arbitrary <code>Lazy[T] -&gt; T</code>  helper functions.  The same force recognizers also apply when <code>T</code> changes through polymorphic  recursion (for example <code>FreeF[a] -&gt; FreeF[b]</code>).</li>
+  <p>Forcing a thunk gives a smaller value: <code>th()</code> (canonical <code>th(())</code>) when  <code>th: () -&gt; T</code> is already known equal to or smaller than the current  recur-target component.  This composes through intermediate <code>let</code> bindings and nested <code>match</code>  destructuring, so a recursive call can use fields extracted from the forced  result. It also applies when <code>T</code> changes through polymorphic recursion (for  example <code>FreeF[a] -&gt; FreeF[b]</code>).</p></li>
+  <li>
+  <p>A function that is polymorphic in a type <code>a</code> can only hand out the <code>a</code>  values it was handed. So when a value that is the recur target or a part  of it is passed to such a function, the <code>a</code> values it passes to a callback,  or returns, are smaller. This covers <code>foldl_List</code>, <code>map_List</code>, <code>get_Lazy</code>  and a fold a package writes for itself, with no list of trusted names. See  <a href="#recursion-through-callbacks">Recursion through callbacks</a>.</p></li>
+  <li>
+  <p>A <code>def</code> written inside a recur branch keeps what the branch knows about the  names it captures, so it can call the enclosing <code>def</code>. See  <a href="#local-defs-in-a-recur-branch">Local defs in a recur branch</a>.</p></li>
   <li>
   <p>With a tuple target (<code>recur (x0, x1, ..., xk)</code>), recursive calls must be  lexicographically smaller in that target order.</p></li>
   <li>
@@ -177,8 +179,8 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 </ol>
 <p>Recursion validation runs after typechecking on typed IR, and before typed normalization/rewrite phases. This keeps recursion diagnostics anchored to source tags while preserving a clear trust boundary before optimization.</p>
 <p>Tuple targets are useful for nested-recursive definitions where one argument is allowed to reset or increase only after an earlier argument decreases.</p>
-<h3><a href="#trusted-delayed-projections" name="trusted-delayed-projections" class="anchor"><span class="anchor-link"></span></a>Trusted Delayed Projections</h3>
-<p>The checker treats thunk forcing and trusted <code>Lazy</code> forcing as exposing a strictly smaller child value. This lets structural recursion continue through delayed nodes without manually reshaping the data first.</p>
+<h3><a href="#delayed-values" name="delayed-values" class="anchor"><span class="anchor-link"></span></a>Delayed Values</h3>
+<p>The checker treats forcing a thunk as exposing a strictly smaller child value. This lets structural recursion continue through delayed nodes without manually reshaping the data first.</p>
 <pre class="prettyprint"><code class="language-bosatsu">enum Stream[a]:
   End
   More(next: () -&gt; Stream[a])
@@ -194,7 +196,87 @@ def consume(s: Stream[a]) -&gt; Stream[a]:
         case More(next):
           consume(next())
 </code></pre>
-<p>The same rule applies to trusted <code>Bosatsu/Lazy.get_Lazy</code> calls. In both cases, the projection can be bound in a <code>let</code>, matched immediately, or destructured further before the recursive call. Bosatsu does not extend this trust to arbitrary helper functions, even if they have the same type.</p>
+<p>The projection can be bound in a <code>let</code>, matched immediately, or destructured further before the recursive call.</p>
+<p><code>Lazy[T]</code> and <code>Eval[T]</code> values work the same way, through the callback rule below: <code>get_Lazy: forall a. Lazy[a] -&gt; a</code> can only return the value inside the <code>Lazy</code> it was given, so <code>get_Lazy(l)</code> is smaller when <code>l</code> is the target or a part of it. Any function with such a type does the same. A function written for one type, <code>Lazy[Tree] -&gt; Tree</code>, does not: its type does not say where the tree it returns came from.</p>
+<h3><a href="#recursion-through-callbacks" name="recursion-through-callbacks" class="anchor"><span class="anchor-link"></span></a>Recursion Through Callbacks</h3>
+<p>Recursive data often holds its children in a container, and the natural code passes the recursive call to a fold or a map:</p>
+<pre class="prettyprint"><code class="language-bosatsu">enum Tree:
+  Leaf
+  Branch(children: List[Tree])
+
+def count(t: Tree) -&gt; Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      children.foldl_List(1, (n, c) -&gt; n.add(count(c)))
+</code></pre>
+<p><code>count(c)</code> is accepted because of the type of the fold: <code>foldl_List: forall a, b. (List[a], b, (b, a) -&gt; b) -&gt; b</code>. A function of that type knows nothing about <code>a</code>. It can&rsquo;t make an <code>a</code>, so every <code>a</code> it passes to the callback came out of the list it was given. <code>children</code> is a part of <code>t</code>, so its elements are too, and <code>c</code> is smaller than <code>t</code>.</p>
+<p>The rule reads only the type, so it applies to any function, not a fixed list of library functions. A fold written in the same package, a function imported from another package, or a function passed in at a polymorphic type all work:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def my_fold[a, b](xs: List[a], init: b, fn: (b, a) -&gt; b) -&gt; b:
+  def loop(xs, acc):
+    loop xs:
+      case []: acc
+      case [h, *t]: loop(t, fn(acc, h))
+  loop(xs, init)
+
+def count(t: Tree) -&gt; Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      my_fold(children, 1, (n, c) -&gt; n.add(count(c)))
+</code></pre>
+<p>For a call <code>f(args)</code> with <code>f: forall a. (A1, ..., An) -&gt; R</code>, the rule applies to <code>a</code> when both of these hold:</p>
+<ol>
+  <li>
+  <p>Every argument whose type mentions <code>a</code> is the recur target or a part of it,  and its type holds <code>a</code> only as content: under type constructors whose  values really contain it (<code>List[a]</code>, <code>Option[a]</code>, <code>(String, a)</code>, a  user-defined <code>enum</code> with a covariant parameter), or as the result of a  thunk, <code>Lazy</code> or <code>Eval</code>. An argument whose type is <code>a</code> itself must be a  strict part of the target, not the target.</p></li>
+  <li>
+  <p>The caller supplies no <code>a</code> any other way. A callback that returns an <code>a</code>  (<code>a -&gt; a</code>), a function argument that produces one and is not a thunk  (<code>Int -&gt; a</code>), or an <code>a</code> under a type variable (<code>f[a]</code>) could each hand the  function a value that is not a part of the target, so the rule does not  apply.</p></li>
+</ol>
+<p>Then the parameters of type <code>a</code> of lambdas passed to <code>f</code> are smaller than the target, and so is the result when <code>R</code> is <code>a</code>. A parameter of another type gets nothing: in <code>foldl_List</code> the accumulator has type <code>b</code>, and may hold anything.</p>
+<p>The function must be parametric in the element. For a function written for one type, such as <code>(List[Tree], Tree -&gt; Int) -&gt; Int</code>, the type says nothing about which trees the callback is given. Those are covered, inside one package, by <a href="#helpers-in-the-same-package">helpers in the same package</a>.</p>
+<h3><a href="#local-defs-in-a-recur-branch" name="local-defs-in-a-recur-branch" class="anchor"><span class="anchor-link"></span></a>Local Defs In A Recur Branch</h3>
+<p>A <code>def</code> written inside a recur branch runs with the values that were in scope where it was written. What the branch knows about those values still holds when the <code>def</code> runs, so it can call the enclosing <code>def</code> on them:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def depth(t: Tree) -&gt; Int:
+  recur t:
+    case Leaf: 0
+    case Branch([]): 1
+    case Branch([first, *_]):
+      def go(n): depth(first).add(n)
+      go(1)
+</code></pre>
+<p>A parameter of the local <code>def</code> is a new name, and nothing is known about it when the <code>def</code> is read alone. But a local <code>def</code> that is only ever called (not stored, returned or passed to another function) is called only where the checker can see. If every call passes a part of the target for a parameter, that parameter is a part of the target in the body. This is what a work loop over the children needs:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def count(t: Tree) -&gt; Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children):
+      def go(items, acc):
+        loop items:
+          case []: acc
+          case [h, *rest]: go(rest, acc.add(count(h)))
+      go(children, 1)
+</code></pre>
+<p>Every call of <code>go</code> passes a part of <code>t</code> as <code>items</code>: <code>children</code> from outside, and <code>rest</code> from inside. So <code>h</code> is a part of <code>t</code>, and <code>count(h)</code> is accepted. The checker starts with facts from the calls in the surrounding scope. It keeps the facts that also hold at every self call of the local <code>def</code>.</p>
+<h3><a href="#helpers-in-the-same-package" name="helpers-in-the-same-package" class="anchor"><span class="anchor-link"></span></a>Helpers In The Same Package</h3>
+<p>A helper written for one type has nothing in its type for the callback rule to read. Inside one package the checker reads the helper&rsquo;s body instead:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def sum_over(items: List[Tree], fn: Tree -&gt; Int) -&gt; Int:
+  recur items:
+    case []: 0
+    case [h, *t]: fn(h).add(sum_over(t, fn))
+
+def count(t: Tree) -&gt; Int:
+  recur t:
+    case Leaf: 1
+    case Branch(children): sum_over(children, c -&gt; count(c)).add(1)
+</code></pre>
+<p>While <code>sum_over</code> is checked, the checker records what <code>fn</code> is applied to. Here it is only ever applied to parts of <code>items</code>. A later <code>def</code> in the package that calls <code>sum_over</code> with a part of its recur target can then treat the callback&rsquo;s parameter as smaller, as if <code>sum_over</code> had been polymorphic.</p>
+<p>A helper gets such a summary for a callback parameter when:</p>
+<ol>
+  <li>It is a top-level <code>def</code> with one parameter group, checked before the <code>def</code>  that uses it.</li>
+  <li>The callback parameter has a function type, is never rebound, and is used  only by calling it, or by passing it on unchanged in a recursive call of  the helper. A callback that is stored, returned or passed to another  function could be applied to anything.</li>
+  <li>Every value the callback is applied to is the source parameter or a part  of it, and a recursive call of the helper passes the source parameter or a  part of it on.</li>
+</ol>
+<p>If the helper applies the callback to its argument itself (<code>fn(x)</code> rather than <code>fn(part_of_x)</code>), the caller must pass a strict part of its target.</p>
+<p>These summaries are not part of a package&rsquo;s interface. Another package that imports the helper sees only its type, so across packages a helper needs a polymorphic type for the callback rule to apply. Changing a helper&rsquo;s body can therefore only affect the recursion check of its own package.</p>
 <h2><a href="#the-loop-form" name="the-loop-form" class="anchor"><span class="anchor-link"></span></a>The <code>loop</code> Form</h2>
 <p><code>loop</code> has the same termination checks as <code>recur</code>, and adds one extra requirement: every recursive self-call must be in tail position.</p>
 <p>Unlike <code>recur</code>, <code>loop</code> is also a stack-safety guarantee: accepted <code>loop</code> definitions are compiled to loops and run in constant stack space. If a recursive call is not in tail position, compilation fails.</p>
@@ -463,7 +545,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-20ae22f7-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-5ca9e357-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
