@@ -4,7 +4,6 @@ import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.library.LibraryEvaluation
 import Value._
-import dev.bosatsu.library.LibraryEvaluation
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 import java.util.concurrent.atomic.AtomicInteger
