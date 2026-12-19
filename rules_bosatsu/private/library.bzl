@@ -17,6 +17,8 @@ load(
     "BosatsuLibraryInfo",
     "display_label",
     "library_context_entry",
+    "library_identity",
+    "public_interfaces",
     "write_dependency_context",
 )
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
@@ -77,8 +79,16 @@ def _verified_library(ctx, *, library, library_name, version, sha256, label, exp
         BosatsuLibraryInfo(
             display_label = label,
             exposures = exposures,
+            exported_interfaces = public_interfaces(exports),
             library = library,
             name = library_name,
+            # Loose bundles record a digest for each exposed package they
+            # reach. Runtime validation needs those owners as well as the
+            # imported library, with core supplied separately.
+            public_library_roots = depset(
+                [] if toolchain_core else [library_identity(library_name, version)],
+                transitive = [info.public_library_roots for info in exports],
+            ),
             sha256 = sha256,
             signature = signature,
             toolchain_core = toolchain_core,

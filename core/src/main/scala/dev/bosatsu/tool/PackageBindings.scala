@@ -178,7 +178,7 @@ private[bosatsu] object PackageBindings {
 
   final case class InterfaceSource[Path](path: Path, label: Option[String])
 
-  /** One package root in a separately compiled, directly declared signature. */
+  /** One package root in a separately compiled signature input. */
   final case class LocalInterface[Path](
       packageName: PackageName,
       source: InterfaceSource[Path],
@@ -1009,7 +1009,7 @@ private[bosatsu] object PackageBindings {
         interface <- interfaceResult
         _ <- interface match {
           case Some(source) => Either.cond(directInterfaces.contains(source.path), (),
-            show"binding interface ${source.path} is not in --direct-interface")
+            show"binding interface ${source.path} is not in the declared interface inputs")
           case None => Right(())
         }
         _ <- Either.cond(
@@ -1140,7 +1140,7 @@ private[bosatsu] object PackageBindings {
       )
       _ <- localInterfaces.traverse_ { local =>
         Either.cond(scopeMap.directInterfaces.contains(local.source.path), (),
-          s"local signature ${local.packageName.asString} is not in --direct-interface")
+          s"local signature ${local.packageName.asString} is not in the declared interface inputs")
       }
       // Unselected roots contribute names for ambiguity checks. Only a local
       // scope named by a binding can supply or request a public interface.
@@ -1149,7 +1149,7 @@ private[bosatsu] object PackageBindings {
           Left(s"local signature ${name.asString} conflicts with a current source member")
         else localByName.getOrElse(name, Nil) match {
           case root :: Nil => root.readExposures().map(names => name -> names.distinct.sorted)
-          case Nil => Left(s"no directly declared interface contains local package ${name.asString}")
+          case Nil => Left(s"no declared interface contains local package ${name.asString}")
           case roots => Left(s"ambiguous local signature ${name.asString} in ${roots.size} declared interface roots")
         }
       }.map(_.toMap)
@@ -1211,7 +1211,8 @@ private[bosatsu] object PackageBindings {
 
   /** Read and check a version-1 scope map. Every public index and interface
     * path comes from an explicit path in the map; interface targets must also
-    * be present in the caller's direct-interface list.
+    * be present in the caller's declared interface inputs. For compilation
+    * these include signatures inherited through public dependencies.
     */
   def read[F[_], Path](
       platform: PlatformIO[F, Path],
@@ -1236,7 +1237,7 @@ private[bosatsu] object PackageBindings {
             signature <- pathFrom(imported.signaturePath, "signature path")
             exposures <- pathFrom(imported.exposuresPath, "exposures path")
             _ <- Either.cond(orderedInterfaces.contains(signature), (),
-              show"imported signature $signature is not in --direct-interface")
+              show"imported signature $signature is not in the declared interface inputs")
             _ <- Either.cond(!resolved.contains(imported.identity), (),
               s"duplicate imported scope ${libraryIdentityShow.show(imported.identity)}")
           } yield resolved.updated(imported.identity, ImportedScope(

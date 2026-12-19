@@ -8,7 +8,6 @@ bosatsu_packages(
     name = "kept",
     srcs = ["Kept.bosatsu"],
     deps = [
-        "//gazelle/base",
         "//gazelle/lib",
         "@bosatsu_toolchains//:core",
     ],

@@ -1,0 +1,8 @@
+package Strict/Forward
+
+from Strict/X import shared
+
+export value
+exposes Strict/Y
+
+value = shared

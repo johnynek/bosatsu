@@ -19,12 +19,12 @@ type group struct {
 	name string
 	// srcs are this directory's .bosatsu files in the group. other holds the
 	// entries Gazelle cannot read, such as labels and generated sources; they
-	// are kept as they are, and so are the group's deps.
+	// are kept as they are, along with both dependency attributes.
 	srcs  []string
 	other []string
 	isNew bool
-	// deps is an existing target's deps expression, or nil.
-	deps interface{}
+	// Keep the original expressions when Gazelle cannot resolve every source.
+	deps, exports interface{}
 }
 
 // groupImports is what Resolve needs for one group.
@@ -33,9 +33,9 @@ type groupImports struct {
 	own map[string]bool
 	// imports pairs each importing package with a package it imports.
 	imports []edge
-	// deps is the group's existing deps expression, which rule.Rule.Attr
-	// returned and SetAttr takes back unchanged, or nil.
-	deps interface{}
+	exposes []edge
+	// Expressions from rule.Rule.Attr, passed back to SetAttr unchanged.
+	deps, exports interface{}
 	// keepDeps is set when some of the group's sources cannot be read, so
 	// Resolve cannot know everything the group needs.
 	keepDeps bool
@@ -129,7 +129,7 @@ func (l *bosatsuLang) GenerateRules(args language.GenerateArgs) language.Generat
 		if g.isNew {
 			r.SetAttr("visibility", []string{"//visibility:public"})
 		}
-		info := &groupImports{own: map[string]bool{}, deps: g.deps, keepDeps: len(g.other) > 0}
+		info := &groupImports{own: map[string]bool{}, deps: g.deps, exports: g.exports, keepDeps: len(g.other) > 0}
 		for _, src := range g.srcs {
 			info.own[parsed[src].Package] = true
 		}
@@ -137,6 +137,9 @@ func (l *bosatsuLang) GenerateRules(args language.GenerateArgs) language.Generat
 			h := parsed[src]
 			for _, imp := range h.Imports {
 				info.imports = append(info.imports, edge{from: h.Package, to: imp.Package})
+			}
+			for _, exposed := range h.Exposes {
+				info.exposes = append(info.exposes, edge{from: h.Package, to: exposed})
 			}
 		}
 		res.Gen = append(res.Gen, r)
@@ -181,6 +184,9 @@ func (l *bosatsuLang) groups(args language.GenerateArgs, sources []string) ([]gr
 			g := group{name: r.Name()}
 			if deps := r.Attr("deps"); deps != nil {
 				g.deps = deps
+			}
+			if exports := r.Attr("exports"); exports != nil {
+				g.exports = exports
 			}
 			for _, src := range srcs {
 				switch classify(src, present, generated) {

@@ -5,33 +5,25 @@ import (
 	"testing"
 )
 
-func TestRequiredPackagesFollowsExposures(t *testing.T) {
-	l := &bosatsuLang{headers: newHeaderCache()}
-	// X imports Private but does not expose it, so only exposes reach the
-	// result. Y exposes X back, so the walk must stop at a visited package.
-	l.headers.exposes = map[string][]string{
-		"X":   {"Y"},
-		"Y":   {"Leaf", "X"},
-		"Lib": {"Own"},
-	}
+func TestImportsAndExposuresAreIndependent(t *testing.T) {
 	info := &groupImports{
 		own: map[string]bool{"A": true, "Own": true},
 		imports: []edge{
-			{from: "A", to: "X"},
-			{from: "A", to: predef},
-			{from: "Own", to: "Lib"},
-			{from: "A", to: "Own"},
+			{"A", "Private"}, {"A", predef}, {"Own", "Shared"}, {"A", "Own"}, {"A", "Shared"},
+		},
+		exposes: []edge{
+			{"A", "Shared"}, {"A", "Inferred"}, {"A", predef}, {"A", "Own"},
 		},
 	}
-	got := l.requiredPackages(info)
-	want := []required{
-		{pkg: "Leaf", why: []string{"A imports X", "X exposes Y", "Y exposes Leaf"}},
-		{pkg: "Lib", why: []string{"Own imports Lib"}},
-		{pkg: "X", why: []string{"A imports X"}},
-		{pkg: "Y", why: []string{"A imports X", "X exposes Y"}},
-	}
+	got := info.requiredPackages(info.imports, "imports")
+	want := []required{{"Private", "A imports Private"}, {"Shared", "Own imports Shared"}}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("requiredPackages = %+v, want %+v", got, want)
+		t.Errorf("imports = %+v, want %+v", got, want)
+	}
+	got = info.requiredPackages(info.exposes, "exposes")
+	want = []required{{"Inferred", "A exposes Inferred"}, {"Shared", "A exposes Shared"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("exposes = %+v, want %+v", got, want)
 	}
 }
 

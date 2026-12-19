@@ -210,6 +210,71 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
     }
   }
 
+  test("source imports and exports are independent even for an inferred type") {
+    withRunner { (root, runner) =>
+      val types = "package Types\nexport Box()\nstruct Box(value: Int)\n"
+      val api = "package Api\nfrom Types import Box\nexport make_box\nexposes Types\ndef make_box(n: Int) -> Box: Box(n)\n"
+      val app = "package App\nfrom Api import make_box\n"
+      val base = List("compile-packages", "--src", "App.bosatsu", "--packages-out", "app.pkg",
+        "--sig-out", "app.sig", "--error-unused-interfaces", "--check-exports",
+        "--direct-interface", "api.sig", "--implicit-interface", "types.sig")
+      val exporting = base ::: List("--exported-interface", "types.sig")
+      val naming = base ::: List("--direct-interface", "types.sig")
+      for {
+        _ <- write(root, "Types.bosatsu", types)
+        _ <- write(root, "Api.bosatsu", api)
+        _ <- write(root, "App.bosatsu", app + "result = make_box(42)\n")
+        built <- compile(runner, root, "types", List("Types"), Nil)
+        _ = success(built)
+        apiBuilt <- compile(runner, root, "api", List("Api"), List("types"))
+        _ = success(apiBuilt)
+        inferred <- runner.run(root, base)
+        _ = success(inferred)
+        permissive <- runner.run(root, naming.filterNot(_ == "--error-unused-interfaces"))
+        _ = success(permissive)
+        redundant <- runner.run(root, naming)
+        _ = assert(redundant.stderr.contains("unused direct interfaces: types.sig"), redundant.stderr)
+        extra <- runner.run(root, exporting)
+        _ = assert(extra.stderr.contains("unused exported interfaces: types.sig"), extra.stderr)
+        unavailable <- runner.run(root, base ::: List(
+          "--exported-interface", "z.sig", "--exported-interface", "a.sig",
+          "--exported-interface", "z.sig", "--exported-interface", "types.sig"
+        ))
+        _ = failure(unavailable)
+        _ = assertEquals(unavailable.stderr.trim.linesIterator.toList, List(
+          "unused exported interface a.sig: expected a direct or implicit interface",
+          "unused exported interface z.sig: expected a direct or implicit interface"
+        ))
+        _ <- write(root, "App.bosatsu", app + "export result\nexposes Types\nresult = make_box(42)\n")
+        missing <- runner.run(root, base)
+        _ = assert(missing.stderr.contains("App exposes Types from types.sig"), missing.stderr)
+        forwarded <- runner.run(root, exporting)
+        _ = success(forwarded)
+        _ <- write(root, "App.bosatsu", app +
+          "from Types import Box\nexport result\nexposes Types\nresult: Box = make_box(42)\n")
+        _ <- IOPlatformIO.writeInterfaceBundle(proto.Interfaces(), root.resolve("extra.sig"))
+        misdeclared <- runner.run(root, base ::: List(
+          "--direct-interface", "extra.sig", "--exported-interface", "api.sig"
+        ))
+        _ = failure(misdeclared)
+        _ = assertEquals(misdeclared.stderr.trim.linesIterator.toList, List(
+          "App imports Types from implicit interface types.sig; add its provider to deps",
+          "App exposes Types from types.sig; add its provider to exports",
+          "unused direct interfaces: extra.sig",
+          "unused exported interfaces: api.sig"
+        ))
+        indirect <- runner.run(root, exporting)
+        _ = assert(indirect.stderr.contains("App imports Types from implicit interface types.sig"), indirect.stderr)
+        both <- runner.run(root, naming ::: List("--exported-interface", "types.sig"))
+        _ = success(both)
+        local <- runner.run(root, List("compile-packages", "--check-exports", "--error-unused-interfaces",
+          "--src", "Types.bosatsu", "--src", "Api.bosatsu", "--src", "App.bosatsu",
+          "--packages-out", "local.pkg", "--sig-out", "local.sig"))
+        _ = success(local)
+      } yield ()
+    }
+  }
+
   test("unscoped compilation rejects outputs that alias each other or an input") {
     withRunner { (root, runner) =>
       for {
@@ -616,6 +681,11 @@ class CompilePackagesCommandTest extends FileCommandFixtures {
         )
         compiled <- runner.run(root, args)
         _ = success(compiled)
+        roles = args.patch(args.indexOf("types.sig") - 1, List("--implicit-interface", "types.sig"), 2)
+        missingExport <- runner.run(root, roles :+ "--check-exports")
+        _ = assert(missingExport.stderr.contains("Local/Client exposes Local/Types"), missingExport.stderr)
+        asExport <- runner.run(root, roles ::: List("--exported-interface", "types.sig"))
+        _ = success(asExport)
         bundle <- IOPlatformIO.read[proto.Packages](root.resolve("scoped.pkg"))
         requirements <- IO.fromTry(PackageSignatures.parseBuildRequirements(bundle.buildRequirements.get))
         _ = requirements match {

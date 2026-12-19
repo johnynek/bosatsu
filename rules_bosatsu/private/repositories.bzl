@@ -160,6 +160,10 @@ def _compiler_repository_impl(rctx):
     _fetch_verified(rctx, COMPILER_FILE, expected, "compiler jar")
     if manifest != None:
         _verify_toolchain(rctx, manifest, rctx.path(COMPILER_FILE), "release manifest", [])
+    # Match the verified compiler, since a local manifest can pin the
+    # same 0.0.71 jar with different metadata or formatting.
+    legacy = expected == "83184d0b724a9d109fa6164ace372d02103109378b20f82b60d40ab94444dad9"
+    rctx.file("features.bzl", "LEGACY_INTERFACES = {}\n".format(legacy))
     rctx.file("BUILD.bazel", _exports_build(COMPILER_FILE))
 
 bosatsu_compiler_repository = repository_rule(
@@ -321,11 +325,13 @@ bosatsu_c_runtime_repository = repository_rule(
 )
 
 _HUB_BUILD = """\
-{loads}load("@rules_bosatsu//private:toolchain.bzl", "bosatsu_compiler_toolchain")
+{loads}load("@bosatsu_compiler//:features.bzl", "LEGACY_INTERFACES")
+load("@rules_bosatsu//private:toolchain.bzl", "bosatsu_compiler_toolchain")
 
 bosatsu_compiler_toolchain(
     name = "compiler_toolchain",
     compiler_jar = "@bosatsu_compiler//:{compiler}",
+    legacy_interfaces = LEGACY_INTERFACES,
 {manifest}    visibility = ["//visibility:public"],
 )
 

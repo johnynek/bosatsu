@@ -5,11 +5,11 @@ bosatsu_packages(
     srcs = ["Types.bosatsu"],
 )
 
-# Demo/Api exposes Demo/Types, so every group importing Demo/Api also needs
-# :types.
+# Demo/Api imports and exposes Demo/Types.
 bosatsu_packages(
     name = "api",
     srcs = ["Api.bosatsu"],
+    exports = [":types"],
     deps = [":types"],
 )
 
@@ -19,7 +19,6 @@ bosatsu_packages(
     srcs = ["Main.bosatsu"],
     deps = [
         ":api",
-        ":types",
         "@bosatsu_toolchains//:core",
     ],
 )
@@ -74,7 +73,6 @@ bosatsu_packages(
     deps = [
         ":api",
         ":prog",
-        ":types",
     ],
 )
 
@@ -97,7 +95,6 @@ bosatsu_packages(
     deps = [
         ":api",
         ":modified_prog",
-        ":types",
     ],
 )
 
@@ -151,7 +148,6 @@ bosatsu_packages(
     deps = [
         ":api",
         ":spare",
-        ":types",
         "@bosatsu_toolchains//:core",
     ],
 )

@@ -16,6 +16,7 @@ bosatsu_packages(
         "Mid.bosatsu",
         "MidUtil.bosatsu",
     ],
+    exports = [":base"],
     deps = [":base"],
 )
 
@@ -30,8 +31,5 @@ bosatsu_packages(
 bosatsu_packages(
     name = "top",
     srcs = ["Top.bosatsu"],
-    deps = [
-        ":base",
-        ":mid",
-    ],
+    deps = [":mid"],
 )

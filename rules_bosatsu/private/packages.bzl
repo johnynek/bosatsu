@@ -1,20 +1,14 @@
 """The bosatsu_packages rule: compile a group of Bosatsu sources."""
 
-load(":actions.bzl", "bosatsu_tool_args", "run_bosatsu_tool", "write_bosatsu_json")
-load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label", "library_identity")
+load(":actions.bzl", "bosatsu_compiler", "bosatsu_tool_args", "run_bosatsu_tool", "write_bosatsu_json")
+load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label", "public_interfaces")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
-def _direct_interfaces(deps):
-    """Returns (signature File, label string) per distinct signature, sorted by path.
-
-    Aliases and repeated labels can reach the same signature; the label map
-    must name each file once.
-    """
+def _providers(targets):
     by_path = {}
-    for dep in deps:
-        info = dep[BosatsuPackagesInfo] if BosatsuPackagesInfo in dep else dep[BosatsuLibraryInfo]
-        if info.signature.path not in by_path:
-            by_path[info.signature.path] = (info.signature, info.display_label)
+    for target in targets:
+        info = target[BosatsuPackagesInfo] if BosatsuPackagesInfo in target else target[BosatsuLibraryInfo]
+        by_path[info.signature.path] = info
     return [by_path[path] for path in sorted(by_path)]
 
 def _json_interface(entry):
@@ -26,32 +20,41 @@ def _bosatsu_packages_impl(ctx):
     srcs = sorted(ctx.files.srcs, key = lambda f: f.path)
     implementation = ctx.actions.declare_file(name + ".bosatsu_package")
     signature = ctx.actions.declare_file(name + ".bosatsig")
-    interfaces = _direct_interfaces(ctx.attr.deps)
+    direct = _providers(ctx.attr.deps)
+    exported = _providers(ctx.attr.exports)
+    interfaces = public_interfaces(direct)
 
     args = bosatsu_tool_args(ctx, "compile-packages")
     args.add_all(srcs, before_each = "--src")
     inputs = list(srcs)
-    if interfaces:
-        # The label map only adds provenance to diagnostics; it names exactly
-        # the declared signatures and adds no files to the action.
+    if direct:
         labels = ctx.actions.declare_file(name + ".interface_labels.json")
         write_bosatsu_json(
             ctx,
             labels,
-            [('{"schema_version":1,"interfaces":[', interfaces, _json_interface)],
+            [('{"schema_version":1,"interfaces":[', interfaces.labels, _json_interface)],
             "]}",
         )
-        args.add_all([file for file, _ in interfaces], before_each = "--direct-interface")
+        args.add_all([info.signature for info in direct], before_each = "--direct-interface")
         args.add("--interface-labels", labels)
-        inputs.extend([file for file, _ in interfaces])
         inputs.append(labels)
+    if bosatsu_compiler(ctx).legacy_interfaces:
+        if exported:
+            fail("{}: exports requires a compiler newer than 0.0.71".format(ctx.label))
+    else:
+        # Diamond paths can make a file both direct and inherited. The
+        # compiler indexes each path once, giving the direct role priority.
+        inherited = depset(transitive = [info.exported_interfaces.files for info in direct])
+        args.add_all(inherited, before_each = "--implicit-interface")
+        args.add_all([info.signature for info in exported], before_each = "--exported-interface")
+        args.add("--check-exports")
     args.add("--error-unused-interfaces")
     args.add("--packages-out", implementation)
     args.add("--sig-out", signature)
     run_bosatsu_tool(
         ctx,
         args = args,
-        inputs = depset(inputs),
+        inputs = depset(inputs, transitive = [interfaces.files]),
         outputs = [implementation, signature],
         progress_message = "Compiling Bosatsu group %{label}",
     )
@@ -62,6 +65,7 @@ def _bosatsu_packages_impl(ctx):
         DefaultInfo(files = depset([signature, implementation])),
         BosatsuPackagesInfo(
             display_label = display_label(ctx.label),
+            exported_interfaces = public_interfaces(exported),
             implementation = implementation,
             signature = signature,
             srcs = srcs,
@@ -81,11 +85,9 @@ def _bosatsu_packages_impl(ctx):
                 transitive = [library.transitive_library_context for library in libraries] +
                              [group.transitive_library_context for group in groups],
             ),
-            # Emission binds the groups' imports to these libraries. The
-            # toolchain core is bound through its own manifest field.
             transitive_library_roots = depset(
-                [library_identity(library.name, library.version) for library in libraries if not library.toolchain_core],
-                transitive = [group.transitive_library_roots for group in groups],
+                transitive = [library.public_library_roots for library in libraries] +
+                             [group.transitive_library_roots for group in groups],
             ),
         ),
         OutputGroupInfo(
@@ -98,16 +100,19 @@ bosatsu_packages = rule(
     implementation = _bosatsu_packages_impl,
     doc = """Compiles a group of Bosatsu sources to one implementation bundle and one signature.
 
-Source headers name the packages; Bosatsu/Predef is implicit. `deps` must
-supply exactly the interfaces the group needs: the providers of every package
-its sources import, plus every package those providers expose, transitively.
-A missing provider fails the build with its import route; an unused one
-fails with its file and label.
-Dependent groups compile against the signature alone.
+Each external import needs its provider in deps. Each external package in
+a source exposes declaration needs its provider in exports, even if the
+type was inferred. A provider can occur in both. The compiler follows
+public signatures for inferred types without granting import permission.
+Group-local packages and Bosatsu/Predef need no label.
 """,
     attrs = {
         "deps": attr.label_list(
-            doc = "Groups and libraries that provide the packages the sources import or that those packages expose.",
+            doc = "Groups and libraries the sources import directly.",
+            providers = [[BosatsuPackagesInfo], [BosatsuLibraryInfo]],
+        ),
+        "exports": attr.label_list(
+            doc = "Groups and libraries named by the sources' exposes declarations.",
             providers = [[BosatsuPackagesInfo], [BosatsuLibraryInfo]],
         ),
         "srcs": attr.label_list(

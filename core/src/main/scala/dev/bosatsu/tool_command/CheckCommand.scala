@@ -58,7 +58,7 @@ object CheckCommand {
           sources <- CompilerApi.loadSources(platformIO, inputs, packageResolver, errColor)
           resPacks <- CompilerApi.compileWithSignatures(
             platformIO, sources, ifacePaths.map(_ -> None), libraries,
-            useExplicitPredef = true, errorUnusedInterfaces = false, errColor, CompileOptions.NoOptimize, compileCacheDirOpt
+            useExplicitPredef = true, errorUnusedInterfaces = false, roles = None, errColor, CompileOptions.NoOptimize, compileCacheDirOpt
           )
         } yield PackageMap.fromIterable(resPacks.members)
       }

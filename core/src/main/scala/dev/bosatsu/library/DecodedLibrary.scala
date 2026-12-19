@@ -226,7 +226,7 @@ object DecodedLibrary {
   ): F[DecodedLibrary[A]] =
     for {
       version <- F.fromEither(versionOf(protoLib))
-      decoded <- C
+      tryDecoded <- C
         .compute {
           ProtoConverter
             .packagesFromProto(
@@ -247,7 +247,7 @@ object DecodedLibrary {
               )
             }
         }
-        .flatMap(F.fromTry)
+      decoded <- F.fromTry(tryDecoded)
     } yield decoded
 
   def decodeWithDeps[F[_], A: Algo](
@@ -313,9 +313,10 @@ object DecodedLibrary {
         decoded <- cached match {
           case Some(dec) => StateT.pure[F, Cache, DecodedLibrary[A]](dec)
           case None      =>
-            StateT
-              .liftF(getDep(dep))
-              .flatMap(decodeOne)
+            for {
+              dependency <- StateT.liftF[F, Cache, Hashed[A, proto.Library]](getDep(dep))
+              result <- decodeOne(dependency)
+            } yield result
         }
         _ <-
           if (

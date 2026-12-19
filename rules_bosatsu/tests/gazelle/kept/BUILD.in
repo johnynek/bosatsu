@@ -7,6 +7,7 @@ load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_json", "bosatsu_pac
 bosatsu_packages(
     name = "kept",
     srcs = ["Kept.bosatsu"],
+    exports = [":stale"],
     deps = [":stale"],
 )
 

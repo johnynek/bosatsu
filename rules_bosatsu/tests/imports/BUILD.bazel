@@ -24,7 +24,6 @@ bosatsu_packages(
     srcs = ["Child.bosatsu"],
     deps = [
         "@bosatsu_toolchains//:core",
-        "@common//:lib",
         "@public_child//:lib",
     ],
 )
@@ -35,12 +34,13 @@ bosatsu_binary(
     packages = ":child",
 )
 
-# Fails to compile: Public/Child exposes Common/Util, which no dep supplies.
+# Even an interface used through an exposure is redundant in deps.
 bosatsu_packages(
-    name = "child_without_common",
+    name = "child_extra_common",
     srcs = ["Child.bosatsu"],
     deps = [
         "@bosatsu_toolchains//:core",
+        "@common//:lib",
         "@public_child//:lib",
     ],
     tags = ["manual"],
@@ -51,18 +51,18 @@ bosatsu_packages(
 # the interfaces match, so the group compiles.
 bosatsu_packages(
     name = "fork",
-    srcs = ["Child.bosatsu"],
+    srcs = ["Fork.bosatsu"],
     deps = [
+        ":json",
         "@bosatsu_toolchains//:core",
         "@common_fork//:lib",
-        "@public_child//:lib",
     ],
     tags = ["manual"],
 )
 
 bosatsu_binary(
     name = "fork_demo",
-    main_package = "Demo/Child",
+    main_package = "Demo/Fork",
     packages = ":fork",
     tags = ["manual"],
 )
@@ -87,7 +87,6 @@ bosatsu_packages(
     srcs = ["Child.bosatsu"],
     deps = [
         "@bosatsu_toolchains//:core",
-        "@common//:lib",
         ":vendored_child",
     ],
 )
@@ -107,10 +106,7 @@ bosatsu_json(
 bosatsu_packages(
     name = "json",
     srcs = ["Json.bosatsu"],
-    deps = [
-        "@common//:lib",
-        "@public_child//:lib",
-    ],
+    deps = ["@public_child//:lib"],
 )
 
 bosatsu_json(
