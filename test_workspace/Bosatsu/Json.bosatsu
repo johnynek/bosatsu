@@ -12,7 +12,7 @@ from Bosatsu/Char import (
   to_digit,
 )
 from Bosatsu/Num/Float64 import (
-  cmp_Float64,
+  eq_Float64,
   float64_to_String,
   inf,
   is_finite,
@@ -23,7 +23,7 @@ from Bosatsu/Num/Float64 import (
 )
 from Bosatsu/Eval import Eval, defer, done, eval, flat_map
 
-export Json(), parse_Json, render_Json, eq_Json, Optional(), Nullable()
+export Json(), parse_Json, render_Json, render_Json_to_List, eq_Json, Optional(), Nullable()
 
 enum Json:
   JNull
@@ -536,42 +536,65 @@ def render_tasks_output(budget: Int, tasks: List[RenderTask]) -> Option[String]:
     case None:
       None
 
-def render_Json(j: Json) -> String:
+# Returns JSON fragments in output order so callers can write them individually.
+def render_Json_to_List(j: Json) -> List[String]:
   budget = render_budget(j)
   match render_tasks_with_budget(budget, [EmitValue(j)], []):
     case Some(rev_parts):
-      concat_String(rev_parts.reverse())
+      rev_parts.reverse()
     case None:
       # render_budget includes every task and the terminal check, so this is unreachable.
-      "null"
+      ["null"]
+
+def render_Json(j: Json) -> String:
+  concat_String(render_Json_to_List(j))
+
+true_Eval: Eval[Bool] = done(True)
+false_Eval: Eval[Bool] = done(False)
+
+# Separate element types let the recursion checker track each item's source.
+def eq_items_eval(
+  left: List[a],
+  right: List[b],
+  eq_item: (a, b) -> Eval[Bool],
+) -> Eval[Bool]:
+  recur (left, right):
+    case ([], []):
+      true_Eval
+    case ([lh, *lt], [rh, *rt]):
+      equal <- eq_item(lh, rh).flat_map()
+      if equal:
+        eq_items_eval(lt, rt, eq_item)
+      else:
+        false_Eval
+    case _:
+      false_Eval
+
+def eq_json_eval(left: Json, right: Json) -> Eval[Bool]:
+  recur (left, right):
+    case (JNull, JNull) | (JBool(True), JBool(True)) | (JBool(False), JBool(False)):
+      true_Eval
+    case (JString(ls), JString(rs)):
+      done(eq_String(ls, rs))
+    case (JInt(li), JInt(ri)):
+      done(eq_Int(li, ri))
+    case (JFloat(lf), JFloat(rf)):
+      done(eq_Float64(lf, rf))
+    # Defer container descent so Eval can handle deeply nested values.
+    case (JArray(ls), JArray(rs)):
+      defer(_ -> eq_items_eval(ls, rs, (l, r) -> eq_json_eval(l, r)))
+    case (JObject(ls), JObject(rs)):
+      defer(_ -> eq_items_eval(ls, rs, ((lk, lv), (rk, rv)) -> (
+        if eq_String(lk, rk):
+          eq_json_eval(lv, rv)
+        else:
+          false_Eval
+      )))
+    case _:
+      false_Eval
 
 def eq_Json(left: Json, right: Json) -> Bool:
-  match (left, right):
-    case (JNull, JNull):
-      True
-    case (JBool(True), JBool(True)):
-      True
-    case (JBool(False), JBool(False)):
-      True
-    case (JBool(_), JBool(_)):
-      False
-    case (JString(ls), JString(rs)):
-      cmp_String(ls, rs) matches EQ
-    case (JInt(li), JInt(ri)):
-      cmp_Int(li, ri) matches EQ
-    case (JFloat(lf), JFloat(rf)):
-      if is_nan(lf):
-        is_nan(rf)
-      elif is_nan(rf):
-        False
-      else:
-        cmp_Float64(lf, rf) matches EQ
-    case (JArray(_), JArray(_)):
-      cmp_String(render_Json(left), render_Json(right)) matches EQ
-    case (JObject(_), JObject(_)):
-      cmp_String(render_Json(left), render_Json(right)) matches EQ
-    case _:
-      False
+  eval(eq_json_eval(left, right))
 
 def round_trips(value: Json) -> Bool:
   rendered = render_Json(value)
@@ -625,7 +648,80 @@ def parses_to_json(input: String, expected: Json) -> Bool:
     case None:
       False
 
+json_equality_tests = (
+  infinity = JFloat(inf)
+  infinity_text = JString(float64_to_String(inf))
+  negative_zero = JFloat(-0.0)
+  positive_zero = JFloat(0.0)
+
+  def nest(value: Json) -> Json:
+    range(4096).foldl_List(value, (child, _) -> JObject([("nested", JArray([child]))]))
+
+  TestSuite("Bosatsu/Json structural equality", [
+    Assertion(
+      not(eq_Json(JArray([infinity]), JArray([infinity_text]))),
+      "array float differs from its rendered string"
+    ),
+    Assertion(
+      eq_Json(JArray([negative_zero]), JArray([positive_zero])),
+      "array signed zeros compare equal"
+    ),
+    Assertion(
+      not(eq_Json(JObject([("value", infinity)]), JObject([("value", infinity_text)]))),
+      "object float differs from its rendered string at the same key"
+    ),
+    Assertion(
+      eq_Json(JObject([("value", negative_zero)]), JObject([("value", positive_zero)])),
+      "object signed zeros compare equal at the same key"
+    ),
+    Assertion(
+      not(eq_Json(JArray([JNull]), JArray([JNull, JNull]))),
+      "arrays with a shared prefix and different lengths differ"
+    ),
+    Assertion(
+      not(eq_Json(
+        JObject([("a", JNull), ("b", JNull)]),
+        JObject([("b", JNull), ("a", JNull)])
+      )),
+      "object entry order matters"
+    ),
+    Assertion(
+      not(eq_Json(
+        JObject([("a", JInt(1)), ("a", JNull)]),
+        JObject([("a", JInt(2)), ("a", JNull)])
+      )),
+      "earlier values at duplicate keys matter"
+    ),
+    Assertion(
+      not(eq_Json(JObject([("a", JNull)]), JObject([("a", JNull), ("a", JNull)]))),
+      "duplicate key occurrences matter"
+    ),
+    Assertion(
+      eq_Json(nest(negative_zero), nest(positive_zero)),
+      "equality handles deeply nested arrays and objects"
+    ),
+    Assertion(
+      eq_Json(
+        JArray(replicate_List(negative_zero, 4096)),
+        JArray(replicate_List(positive_zero, 4096))
+      ),
+      "equality handles wide arrays"
+    ),
+  ])
+)
+
 tests = TestSuite("Bosatsu/Json parse+render", [
+  Assertion(
+    concat_String(render_Json_to_List(JObject([
+      ("a", JArray([JString("line\nnext"), JNull])),
+      ("a", JBool(True)),
+    ]))) matches "{\"a\":[\"line\\nnext\",null],\"a\":true}",
+    "render fragments reconstruct an escaped nested object with duplicate keys"
+  ),
+  Assertion(
+    render_Json_to_List(JArray([JInt(1), JInt(2)])) matches [_, _, *_],
+    "render fragments can be written separately"
+  ),
   Assertion(
     render_tasks_output(0, []) matches None,
     "zero budget cannot recognize an empty task list"
@@ -715,4 +811,5 @@ tests = TestSuite("Bosatsu/Json parse+render", [
   Assertion(parses_to_json(render_Json(JFloat(neg_inf)), JFloat(neg_inf)), "negative infinity round trip via quoted float token"),
   Assertion(round_trips(JFloat(nan_value)), "nan round trip via quoted float token"),
   Assertion(all_round_trip(ast_round_trip_values), "round trip render(parse(.)) for representative AST values"),
+  json_equality_tests,
 ])
