@@ -12,7 +12,7 @@ BosatsuPackagesInfo = provider(
         "transitive_implementations": "depset of Files: this group's implementation and those of the groups it reaches without crossing a library edge.",
         "transitive_libraries": "depset of Files: every library those groups depend on, with the libraries those reach through their exports and deps.",
         "transitive_library_context": "depset of strings: one dependency-context entry for each file in transitive_libraries.",
-        "transitive_library_roots": "depset of strings: the JSON identity of each library those groups depend on directly, except the toolchain core.",
+        "transitive_library_roots": "depset of strings: the JSON identities of libraries visible to the groups through imports and public edges, except the toolchain core.",
     },
 )
 
@@ -24,6 +24,7 @@ BosatsuLibraryInfo = provider(
         "exposures": "File: per-package exposure index JSON from `tool inspect-library`.",
         "library": "File: the verified library artifact (.bosatsu_lib).",
         "name": "string: the Bosatsu library name.",
+        "public_library_roots": "depset of JSON identities for this library and its public closure, excluding the toolchain core.",
         "sha256": "string: the SHA-256 of `library`, as 64 lowercase hex digits.",
         "signature": "File: the library's exported package interfaces (.bosatsig).",
         "toolchain_core": "bool: whether this is the toolchain's core library, whose externals the C runtime implements.",

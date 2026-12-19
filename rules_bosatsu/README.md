@@ -355,10 +355,11 @@ against fails. Two different files claiming one name and version fail
 wherever they meet: in an import's action, or in the emission of a program
 whose groups reach both.
 Then it projects the library's exported interface, which groups compile
-against like core's. A test or program links the verified implementations,
-and each library keeps its private dependencies in its own scope: Parser's
-private `Left` and `Right` can use two releases of `Shared/Api` in one
-program, as long as no group imports both.
+against like core's. Native emission and JSON evaluation validate a group's
+interface digests against its imported libraries and their public closures.
+Private dependencies keep their own scopes. Parser's private `Left` and
+`Right` can use two releases of `Shared/Api` in one program without adding
+either release to the group's public namespace.
 
 ## Generating BUILD files
 

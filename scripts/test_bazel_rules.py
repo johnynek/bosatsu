@@ -1642,6 +1642,11 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     for version in ("1", "2"):
         symbol = f"___bsts_g___shared_l_{version}_k_0_k_0_l_Shared_l_Api_l_pick"
         check(symbol in generated, f"score_demo.c does not define {symbol}")
+    # Loose bundles need the public owners to validate their interface
+    # digests. Private dependencies must remain in the library's scope.
+    manifest = json.loads((ws.root / "bazel-bin" / "imports" / "score_demo.runtime.json").read_bytes())
+    check(sorted(root["name"] for root in manifest["library_roots"]) == ["common", "legacy", "parser", "public_child"],
+          f"unexpected library roots for score_demo: {manifest['library_roots']}")
     # Emission reads Parser's whole closure, legacy edge included, and core.
     emitted = ws.action_inputs("//imports:score_demo", EMIT)
     linked = sorted(path.split("/")[1].removeprefix(IMPORT_REPO) for path in emitted

@@ -1,7 +1,7 @@
 """The bosatsu_packages rule: compile a group of Bosatsu sources."""
 
 load(":actions.bzl", "bosatsu_compiler", "bosatsu_tool_args", "run_bosatsu_tool")
-load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label", "library_identity", "public_interfaces")
+load(":providers.bzl", "BosatsuLibraryInfo", "BosatsuPackagesInfo", "display_label", "public_interfaces")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
 
 def _providers(targets):
@@ -81,11 +81,9 @@ def _bosatsu_packages_impl(ctx):
                 transitive = [library.transitive_library_context for library in libraries] +
                              [group.transitive_library_context for group in groups],
             ),
-            # Emission binds the groups' imports to these libraries. The
-            # toolchain core is bound through its own manifest field.
             transitive_library_roots = depset(
-                [library_identity(library.name, library.version) for library in libraries if not library.toolchain_core],
-                transitive = [group.transitive_library_roots for group in groups],
+                transitive = [library.public_library_roots for library in libraries] +
+                             [group.transitive_library_roots for group in groups],
             ),
         ),
         OutputGroupInfo(

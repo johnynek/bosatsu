@@ -1088,15 +1088,18 @@ its imports must be Predef or another verified replacement. Explicit
 do for core. A loose package that `core_sources` does not list gets no
 runtime binding.
 
-`library_roots` lists `{"name", "version"}` identities, each at most once,
-that unscoped bundles import directly, as `bosatsu_packages` groups import
-from a `bosatsu_import`. Emission authenticates them with core as roots of
-one graph over the dependency context, which must declare a file for each.
-Unscoped bundles then see one flat namespace: core's and every root's
-exported packages. A package two roots export, or that a root and a loose
-bundle both supply, fails emission, naming both providers. A root's own
-dependencies keep their private scopes, so two releases of one library can
-link into one program as long as no unscoped bundle imports both. Paths are
+For unscoped bundles, `library_roots` lists the `{"name", "version"}` identities
+of direct library imports and their public closures, once each. Core has a
+separate field. A bundle records interface digests for inherited types too,
+so both C emission and JSON evaluation need their owners to check those
+digests. The dependency context supplies every file and authenticates the
+whole graph, including private dependencies.
+
+Unscoped bundles share one namespace containing the exported packages of
+core and every root. If two roots, or a root and a loose bundle, supply
+the same package, emission reports both providers. Private dependencies
+keep their scopes, so a program can link two releases of a library behind
+private edges without putting both releases in that shared namespace. Paths are
 declared inputs; the reader does not search for missing files or fetch URIs.
 The toolchain manifest's URIs are descriptive, and the local runtime manifest
 does not authenticate the manifest or running compiler jar by itself.
@@ -1453,7 +1456,7 @@ Add the binary rule with one root group and one main package. Build and run `//a
 
 **0s and 6a implemented.** Full `inspect-library` takes `--exact-dependencies`, with a `--public-dependency NAME@VERSION` for each public or legacy unused-transitive-public edge and a `--private-dependency NAME@VERSION` for each private one. Before it reads the dependency context, it compares them with the root's descriptor and reports every missing, unused or misclassified edge, in identity order. [`bosatsu_import`](../../rules_bosatsu/private/library.bzl) runs that inspection over its library and every file its `exports` and `deps` reach, which arrive as `BosatsuLibraryInfo` depsets, and projects the exported interface and exposures. Inspection is also a validation action, so a library reached only through private edges is still verified. The [`bosatsu_imports`](../../rules_bosatsu/extensions.bzl) extension writes one per `library` tag, in a repository that downloads the file against its pin. It declares itself reproducible and reports every repository as a direct dependency of the root module. The toolchain core goes through the same action without the exact-edge flags, which the catalog's compilers predate; its context is empty, so an edge would still fail.
 
-Groups compile against an import's projected interface with no scope map, as against core's, so no compile reads a library or a dependency context. `bosatsu_packages` carries the import closure, a dependency-context entry for each file, and the identities its groups import from directly. Emission writes the entries as its dependency context and the identities as the version-2 runtime manifest's new `library_roots`. `emit-c` authenticates core and those roots as one graph, binds each group import to the one root or core that exports the package, and rejects a package two of them export or a loose bundle duplicates. Each root's own dependencies keep their scopes. When an import reaches the toolchain core, emission selects `core_library` even if no group depends on core directly, so core's externals still bind to the runtime.
+Groups compile against an import's projected interface with no scope map, as against core's, so no compile reads a library or a dependency context. `bosatsu_packages` carries the import closure, a dependency-context entry for each file, and the identities its groups import from directly or inherit through public library edges. Emission writes the entries as its dependency context and the identities as the version-2 runtime manifest's new `library_roots`. `emit-c` authenticates core and those roots as one graph, binds each group import to the one root or core that exports the package, and rejects a package two of them export or a loose bundle duplicates. Each root's private dependencies keep their scopes. When an import reaches the toolchain core, emission selects `core_library` even if no group depends on core directly, so core's externals still bind to the runtime.
 
 The [imports fixture](../../rules_bosatsu/tests/imports) uses the Parser graph from `test_workspace/inspect_library`, whose root package is `Parser` rather than this section's illustrative `Parser/Text`. The harness serves the graph from a `file://` mirror and declares it with nine tags, `shared_v1` and `shared_v2` among them. `Demo/Score` sums `parse_score` and exits 83 under `bazel run`: Parser's private `Left` and `Right` link `Shared/Api` 1.0.0 and 2.0.0, whose `pick`s take different types, into one program. Emission reads all nine files and core; the group compiles against Parser and core with Parser's public signature closure available for resolution. `Demo/Child` imports `Public/Child`, which exposes `Common/Util`. It inherits Common through Public/Child’s exports and exits 40 with the downloaded Public/Child and with a vendored one, whose interface bytes are the same. The harness compares Parser's generated BUILD file with the expected text, and checks that `MODULE.bazel.lock` records no `bosatsu_imports` entry. It rejects, each naming the import:
 
