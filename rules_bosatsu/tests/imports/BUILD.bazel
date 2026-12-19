@@ -1,4 +1,4 @@
-load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_import", "bosatsu_packages")
+load("@rules_bosatsu//:defs.bzl", "bosatsu_binary", "bosatsu_import", "bosatsu_json", "bosatsu_packages")
 
 # The harness declares the Parser fixture graph from
 # test_workspace/inspect_library as bosatsu_imports tags, one repository per
@@ -96,4 +96,44 @@ bosatsu_binary(
     name = "vendored_demo",
     main_package = "Demo/Child",
     packages = ":vendored",
+)
+
+bosatsu_json(
+    name = "parser_json",
+    main = "Parser::parse_score",
+    deps = ["@parser//:lib"],
+)
+
+bosatsu_packages(
+    name = "json",
+    srcs = ["Json.bosatsu"],
+    deps = [
+        "@common//:lib",
+        "@public_child//:lib",
+    ],
+)
+
+bosatsu_json(
+    name = "mixed_json",
+    main = "Demo/Json::rendered",
+    deps = [":json"],
+)
+
+bosatsu_json(
+    name = "private_library_json",
+    main = "Parser::private_helper",
+    deps = ["@parser//:lib"],
+    tags = ["manual"],
+)
+
+bosatsu_packages(
+    name = "core_json_src",
+    srcs = ["CoreJson.bosatsu"],
+    deps = ["@bosatsu_toolchains//:core"],
+)
+
+bosatsu_json(
+    name = "core_json",
+    main = "Demo/CoreJson::rendered",
+    deps = [":core_json_src"],
 )

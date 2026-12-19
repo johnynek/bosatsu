@@ -1,0 +1,27 @@
+package Fixture/Json
+
+from Fixture/Json/Types import Settings, initial
+export defaults, merge, order, count, unusable, logged
+exposes Fixture/Json/Types
+
+defaults = initial
+
+def merge(settings: Settings, extra: Int) -> Settings:
+  match settings:
+    case Settings(n, label): Settings(n.add(extra), label)
+
+def order(text: String, n: Int) -> (String, Int):
+  (text, n)
+
+def count(values: List[Int]) -> Int:
+  foldl_List(values, 0, add)
+
+private_value = Settings(1, "private")
+
+external def host_value(i: Int) -> Int
+
+unusable = host_value(1)
+
+logged = trace("rendering must have no host effects", 1)
+
+main = private_value

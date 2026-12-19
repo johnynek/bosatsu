@@ -1,0 +1,5 @@
+package Demo/Json
+
+from Public/Child import public_value
+
+rendered = public_value

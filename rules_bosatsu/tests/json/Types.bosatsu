@@ -1,0 +1,7 @@
+package Fixture/Json/Types
+
+export Settings(), initial
+
+struct Settings(count: Int, name: String)
+
+initial = Settings(2, "base")

@@ -7,8 +7,10 @@ import cats.implicits._
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.rankn.{DefinedType, Type}
+import dev.bosatsu.tool.CliException
 import dev.bosatsu.{
   Externals,
+  FfiCall,
   Identifier,
   Matchless,
   MatchlessGlobalInlining,
@@ -25,8 +27,8 @@ import dev.bosatsu.{
   ValueToDoc,
   ValueToJson
 }
-import scala.collection.immutable.SortedMap
-import scala.collection.mutable.{Map => MMap}
+import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.mutable.TreeMap
 
 import Identifier.Bindable
 import LibraryEvaluation.LookupError
@@ -35,7 +37,8 @@ case class LibraryEvaluation[K] private (
     rootScope: K,
     scopes: SortedMap[K, LibraryEvaluation.ScopeData[K]],
     renderScope: K => String,
-    externals: Externals
+    externals: Externals,
+    scopedExternals: Option[(K, PackageName, Bindable) => Option[FfiCall]]
 )(implicit keyOrder: Ordering[K], ec: Par.EC) {
   given Order[K] = Order.fromOrdering(using keyOrder)
 
@@ -44,7 +47,7 @@ case class LibraryEvaluation[K] private (
       (scope, data) <- scopes
       pack <- data.packages.toMap.keySet
     } yield (scope, pack)
-    val allPackageSet = allPackages.toSet
+    val allPackageSet = SortedSet.from(allPackages)
 
     Toposort.sort(allPackages) { case (scope, pack) =>
       for {
@@ -71,9 +74,8 @@ case class LibraryEvaluation[K] private (
       Matchless.LocalPassOptions.Default
     )
 
-  private lazy val envCache
-      : MMap[(K, PackageName), Map[Identifier, Eval[Value]]] =
-    MMap.empty
+  private lazy val envCache =
+    TreeMap.empty[(K, PackageName), Map[Identifier, Eval[Value]]]
 
   private def packageInScope(
       scope: K,
@@ -82,9 +84,14 @@ case class LibraryEvaluation[K] private (
     scopes.get(scope).flatMap(_.packages.toMap.get(pack))
 
   private def depFor(src: K, pn: PackageName): K =
-    scopes.get(src).flatMap(_.depForPackage(pn)).getOrElse(rootScope)
+    scopes.get(src).flatMap(_.depForPackage(pn)).getOrElse {
+      if (scopedExternals.nonEmpty)
+        throw CliException.Basic(s"no checked implementation for ${pn.asString} from ${renderScope(src)}")
+      rootScope
+    }
 
   private def externalEnv(
+      scope: K,
       pack: Package.Typed[Any]
   ): Map[Identifier, Eval[Value]] = {
     val externalNames = pack.externalDefs
@@ -96,9 +103,14 @@ case class LibraryEvaluation[K] private (
           sys.error(s"from ${pack.name} import unknown external def: $n")
         // $COVERAGE-ON$
       }
-      externals.toMap.get((pack.name, n)) match {
+      val external = scopedExternals.fold(externals.toMap.get((pack.name, n)))(_(scope, pack.name, n))
+      external match {
         case Some(ext) => (n, Eval.later(ext.call(tpe)))
-        case None      =>
+        case None if scopedExternals.nonEmpty =>
+          (n, Eval.later(throw CliException.Basic(
+            s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
+          )))
+        case None =>
           // $COVERAGE-OFF$
           sys.error(s"from ${pack.name} no External for external def: $n")
         // $COVERAGE-ON$
@@ -148,7 +160,7 @@ case class LibraryEvaluation[K] private (
           .get(scope)
           .flatMap(_.get(packName))
           .getOrElse(Nil)
-      val environment = externalEnv(pack) ++ evalLets(scope, packName, lets)
+      val environment = externalEnv(scope, pack) ++ evalLets(scope, packName, lets)
       envCache.update(key, environment)
       environment
     }(identity)
@@ -226,8 +238,14 @@ case class LibraryEvaluation[K] private (
       pn: PackageName,
       name: Bindable
   ): Either[LookupError, (K, Eval[Value], Type)] =
+    selectScopeForEither(pn).flatMap(evaluateNameInScope(_, pn, name))
+
+  private[bosatsu] def evaluateNameInScope(
+      scope: K,
+      pn: PackageName,
+      name: Bindable
+  ): Either[LookupError, (K, Eval[Value], Type)] =
     for {
-      scope <- selectScopeForEither(pn)
       pack <- packageInScope(scope, pn).toRight(
         LookupError.PackageUnavailableInScope(pn, renderScope(scope))
       )
@@ -237,7 +255,9 @@ case class LibraryEvaluation[K] private (
           LookupError.ValueNotFound(
             pn,
             name,
-            validJsonValueNames(scope, pack)
+            // The file renderer reports the lookup error directly. The
+            // interactive suggestions use its legacy, unqualified codec.
+            if (scopedExternals.isEmpty) validJsonValueNames(scope, pack) else Nil
           )
         )
       value <- evaluate(scope, pn)
@@ -472,6 +492,14 @@ object LibraryEvaluation {
       depForPackage: PackageName => Option[K]
   )
 
+  private[bosatsu] def fromScopes[K: Ordering](
+      root: K,
+      scopes: SortedMap[K, ScopeData[K]],
+      renderScope: K => String,
+      externalFor: (K, PackageName, Bindable) => Option[FfiCall]
+  )(implicit ec: Par.EC): LibraryEvaluation[K] =
+    new LibraryEvaluation(root, scopes, renderScope, Externals.empty, Some(externalFor))
+
   def fromPackageMap[T](
       pm: PackageMap.Typed[T],
       externals: Externals
@@ -486,7 +514,8 @@ object LibraryEvaluation {
       rootScope = (),
       scopes = SortedMap(() -> data)(using Ordering.Unit),
       renderScope = _ => "root",
-      externals = externals
+      externals = externals,
+      scopedExternals = None
     )(using Ordering.Unit, ec)
   }
 
@@ -526,7 +555,8 @@ object LibraryEvaluation {
       renderScope = { case (name, version) =>
         s"${name.name}:${version.render}"
       },
-      externals = externals
+      externals = externals,
+      scopedExternals = None
     )
   }
 }

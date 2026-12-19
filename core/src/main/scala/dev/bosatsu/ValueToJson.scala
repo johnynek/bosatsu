@@ -1245,6 +1245,15 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
     UnsupportedType,
     (Int, Value => Either[DataError, Json.JArray => Either[DataError, Json]])
   ] =
+    valueFnToJsonFn(t, (_, err) => err)
+
+  private[bosatsu] def valueFnToJsonFn(
+      t: Type,
+      argumentError: (Int, DataError) => DataError
+  ): Either[
+    UnsupportedType,
+    (Int, Value => Either[DataError, Json.JArray => Either[DataError, Json]])
+  ] =
     t match {
       case Type.Fun((args, res)) =>
         (args.traverse(toValue(_)), toJson(res)).mapN { (argsFn, resFn) =>
@@ -1264,7 +1273,10 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                     // we know arity >= 1 because it is a function, so the fromListUnsafe will succeed
                     inputs.toVector
                       .zip(argsFnVector)
-                      .traverse { case (a, fn) => fn(a) }
+                      .zipWithIndex
+                      .traverse { case ((a, fn), index) =>
+                        fn(a).leftMap(argumentError(index, _))
+                      }
                       .map { vect =>
                         fn(NonEmptyList.fromListUnsafe(vect.toList))
                       }
@@ -1314,8 +1326,13 @@ object JsonEncodingError {
           show"ill-typed value at ${pathToString(path)} for expected type ${typeToString(tpe)}: ${value.getClass.getName}"
         case IllTypedJson(path, tpe, value) =>
           show"ill-typed json at ${pathToString(path)} for expected type ${typeToString(tpe)}: ${value.render}"
+        case BadArgument(location, error) =>
+          show"$location: ${showDataError.show(error)}"
       }
   }
+
+  private[bosatsu] final case class BadArgument(location: String, error: DataError)
+      extends DataError
 
   final case class UnsupportedType(path: NonEmptyList[Type])
       extends JsonEncodingError

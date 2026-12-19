@@ -47,7 +47,6 @@ def _bosatsu_packages_impl(ctx):
         args = args,
         inputs = depset(inputs),
         outputs = [implementation, signature],
-        mnemonic = "BosatsuCompile",
         progress_message = "Compiling Bosatsu group %{label}",
     )
 

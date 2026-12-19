@@ -28,7 +28,7 @@ object InspectLibraryCommand {
   )
 
   /** NAME@VERSION. Versions cannot contain '@', so split at the last one. */
-  private given Argument[LibraryIdentity] = new Argument[LibraryIdentity] {
+  private[tool_command] given Argument[LibraryIdentity] = new Argument[LibraryIdentity] {
     def defaultMetavar: String = "name@version"
     def read(string: String): ValidatedNel[String, LibraryIdentity] = {
       val at = string.lastIndexOf('@')

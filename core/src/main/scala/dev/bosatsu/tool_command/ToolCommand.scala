@@ -22,6 +22,7 @@ object ToolCommand {
         VerifyToolchainCommand.opts(platformIO) ::
         InspectLibraryCommand.opts(platformIO) ::
         EmitCCommand.opts(platformIO) ::
+        RenderJsonCommand.opts(platformIO) ::
         TestCommand.opts(platformIO, commonOpts) ::
         TranspileCommand.opts(platformIO, commonOpts) ::
         JsonCommand.opts(platformIO, commonOpts) ::

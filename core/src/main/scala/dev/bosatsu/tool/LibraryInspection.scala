@@ -513,7 +513,7 @@ private[bosatsu] object LibraryInspection {
       dependencyContext: DependencyContext[Path],
       toolchain: ToolchainManifest
   )(using CanPromise[F]): F[ImportedInputs[Path]] =
-    loadImportedInputs(platform, List(scopeMap), Nil, dependencyContext, toolchain)
+    loadImportedInputs(platform, List(scopeMap), Nil, dependencyContext, Some(toolchain.core))
 
   /** Authenticate the union of imported roots for several loose bundles in a
     * single graph operation. Additional roots are used for an explicitly
@@ -524,7 +524,7 @@ private[bosatsu] object LibraryInspection {
       scopeMaps: List[PackageBindings.ScopeMap[Path]],
       additionalRoots: List[LibraryIdentity],
       dependencyContext: DependencyContext[Path],
-      toolchain: ToolchainManifest
+      core: Option[ToolchainManifest.Core]
   )(using CanPromise[F]): F[ImportedInputs[Path]] = {
     import platform.{moduleIOMonad, pathOrdering, showPath}
 
@@ -543,7 +543,7 @@ private[bosatsu] object LibraryInspection {
         for {
           graph <- VerifiedLibraryGraph.verifyDeclaredRoots(platform, roots, dependencyContext)
           _ <- moduleIOMonad.fromEither(
-            ToolchainManifest.validateCoreReferences(graph, toolchain.core)
+            core.traverse_(ToolchainManifest.validateCoreReferences(graph, _))
               .leftMap(CliException.Basic(_))
           )
           (_, decoded) <- DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries(graph)

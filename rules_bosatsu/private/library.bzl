@@ -70,7 +70,6 @@ def _verified_library(ctx, *, library, library_name, version, sha256, label, exp
         args = args,
         inputs = depset([library, context], transitive = [closure]),
         outputs = [signature, exposures],
-        mnemonic = "BosatsuInspectLibrary",
         progress_message = "Verifying Bosatsu library %{label}",
     )
     return [

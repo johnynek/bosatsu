@@ -4620,6 +4620,60 @@ def check_escaped_json_request(
     assert_no_scratch(cwd, "escaped JSON request")
 
 
+def test_render_json(java: str, jar: Path, work: Path) -> None:
+    """Compares rendering and failed publication on all file command routes."""
+    cwd = work / "render JSON 雪"
+    cwd.mkdir()
+    source = "Config 雪.bosatsu"
+    bundle = "Config 雪.bosatsu_package"
+    args = "argument 雪.json"
+    out = "result 雪.json"
+    (cwd / source).write_text(
+        'package Demo/Config\nexport base, transform\n'
+        'base = range(2024)\n'
+        'def transform(i: Int) -> Int: i.add(1)\n',
+        encoding="utf-8",
+    )
+    (cwd / "deps.json").write_text('{"schema_version":1,"libraries":[]}', encoding="utf-8")
+    (cwd / "graph.json").write_text(json.dumps({
+        "schema_version": 2, "kind": "mixed", "packages": [bundle],
+        "dependency_context": "deps.json", "scope_maps": [], "externals": [],
+    }), encoding="utf-8")
+    compile_result = invoke(
+        java, jar, cwd, "tool", "compile-packages", "--src", source,
+        "--packages-out", bundle, "--sig-out", "Config.bosatsig",
+    )
+    if compile_result.returncode:
+        raise AssertionError(compile_result.stderr.decode("utf-8"))
+    render = ["render-json", "--manifest", "graph.json", "--root-bundle", bundle, "--out", out]
+    with PersistentWorker(java, jar, cwd) as persistent:
+        compare_command(java, jar, cwd, persistent, "render-value",
+                        render + ["--main", "Demo/Config::base"], [out])
+        written = (cwd / out).read_bytes()
+        if json.loads(written) != list(range(2024)):
+            raise AssertionError("large JSON value was not rendered")
+        cli = invoke(java, jar, cwd, "tool", "json", "write", "--input", source,
+                     "--main", "Demo/Config::base", "--output", "cli.json")
+        if cli.returncode or (cwd / "cli.json").read_bytes() != written:
+            raise AssertionError(f"render-json and json write disagree: {cli.stderr!r}")
+        transform = render + ["--main", "Demo/Config::transform", "--json-arg", args]
+        for text, expected in [("10", 11), ("{", None), ("25", 26)]:
+            (cwd / args).write_text(text, encoding="utf-8")
+            compare_command(java, jar, cwd, persistent, f"render-arg-{len(text)}-{expected}",
+                            transform, [out], expect_success=expected is not None)
+            if expected is None:
+                if (cwd / out).read_bytes() != written:
+                    raise AssertionError("failed rendering modified the previous output")
+            else:
+                written = (cwd / out).read_bytes()
+                if json.loads(written) != expected:
+                    raise AssertionError("render-json returned a stale or invalid transform")
+        alias = [args if option == out else option for option in transform]
+        compare_command(java, jar, cwd, persistent, "render-aliased-output",
+                        alias, [args], expect_success=False)
+    print("ok: direct, @params and warm render-json agree and preserve outputs on failure")
+
+
 def test_worker(java: str, jar: Path, work: Path) -> None:
     cwd = work / "candidate workspace"
     cwd.mkdir()
@@ -5038,6 +5092,7 @@ def main() -> None:
         work = Path(tmp)
         test_toolchain_verification(java, jar, work)
         test_worker(java, jar, work)
+        test_render_json(java, jar, work)
         test_bosatsuj(java, jar, work)
         test_library_inspection(java, jar, work, inspection_fixtures)
         test_scoped_worker(java, jar, work, inspection_fixtures)
