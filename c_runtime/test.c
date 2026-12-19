@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <pthread.h>
 #include <sys/socket.h>
@@ -3055,11 +3056,11 @@ void test_runtime_strings() {
   {
     BValue hello_world1 = bsts_string_from_utf8_bytes_static(11, "hello world");
     BValue hello1 = bsts_string_from_utf8_bytes_static(5, "world");
-    int find1 = bsts_string_find(hello_world1, hello1, 0);
+    int64_t find1 = bsts_string_find(hello_world1, hello1, 0);
     assert(find1 == 6, "find1");
-    int find2 = bsts_string_find(hello_world1, hello1, 1);
+    int64_t find2 = bsts_string_find(hello_world1, hello1, 1);
     assert(find2 == 6, "find2");
-    int find3 = bsts_string_find(hello_world1, hello1, 7);
+    int64_t find3 = bsts_string_find(hello_world1, hello1, 7);
     assert(find3 == -1, "find3");
   }
 
@@ -3116,6 +3117,16 @@ void test_runtime_strings() {
     assert_string_bytes(tail, "89", 2, "substring_tail long->small");
     assert(bsts_string_find(long_s, mid, 0) == 3, "find long with small needle");
     assert(bsts_string_rfind(long_s, bsts_string_from_utf8_bytes_static(2, "89"), 9) == 8, "rfind long with small needle");
+    assert(bsts_string_rfind(long_s, bsts_string_from_utf8_bytes_static(2, "89"), 100) == 8, "rfind clamps start");
+    // The empty string occurs at every offset from 0 to the length.
+    BValue empty = bsts_string_from_utf8_bytes_static(0, NULL);
+    BValue abc = bsts_string_from_utf8_bytes_static(3, "abc");
+    assert(bsts_string_find(long_s, empty, 10) == 10, "find empty at the end");
+    assert(bsts_string_find(long_s, empty, 11) == -1, "find empty past the end");
+    assert(bsts_string_rfind(long_s, empty, 4) == 4, "rfind empty");
+    assert(bsts_string_rfind(long_s, empty, 100) == 10, "rfind empty clamps start");
+    assert(bsts_string_rfind(abc, empty, 100) == 3, "rfind empty in tiny string clamps start");
+    assert(bsts_string_rfind(empty, empty, 0) == 0, "rfind empty in empty");
   }
 
   {
@@ -3167,6 +3178,91 @@ void test_runtime_strings() {
   }
 
 }
+
+#if !defined(_WIN32)
+// Offsets past INT_MAX once wrapped in the string helpers. The string's bytes
+// are a zero-filled mapping, which is valid UTF-8 (all NUL). Only its first
+// page and its last, which holds the byte at offset past = 2^31, are
+// readable, so an operation that reads any other byte faults: each one below
+// has to reach the end of the string without scanning it.
+static void test_strings_past_int_max(void) {
+  const size_t len = (size_t)INT_MAX + 2;
+  const size_t past = (size_t)INT_MAX + 1;
+  const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  void* mapping = mmap(NULL, len, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (mapping == MAP_FAILED) {
+    printf("skipping test_strings_past_int_max: mmap of %zu bytes failed\n", len);
+    return;
+  }
+  const char* zeros = (const char*)mapping;
+  // past is a power of two at least the page size, so zeros + past starts a
+  // page
+  if (mprotect(mapping, page, PROT_READ) != 0 ||
+      mprotect((char*)mapping + past, len - past, PROT_READ) != 0) {
+    printf("skipping test_strings_past_int_max: mprotect failed\n");
+    munmap(mapping, len);
+    return;
+  }
+  BValue value = bsts_string_from_utf8_bytes_static(len, zeros);
+  BValue nul = bsts_string_from_utf8_bytes_copy(1, zeros);
+  BValue nul_char = bsts_char_from_code_point(0);
+
+  assert(bsts_string_utf8_len_ref(&value) == len, "long string length");
+  assert(bsts_string_find(value, nul, 0) == 0, "find from 0 in long string");
+  assert(bsts_string_find(value, nul, past) == (int64_t)past, "find past INT_MAX");
+  assert(bsts_string_find(value, nul, len) == -1, "find past the end");
+  assert(bsts_string_rfind(value, nul, len) == (int64_t)(len - 1), "rfind from the end of a long string");
+  assert(bsts_string_rfind(value, nul, past) == (int64_t)past, "rfind past INT_MAX");
+  assert(bsts_string_char_at(value, past) == nul_char, "char_at past INT_MAX");
+  assert(bsts_string_code_point_bytes(value, len - 1) == 1, "code_point_bytes at the last byte");
+  assert(bsts_string_code_point_bytes(value, len) == -1, "code_point_bytes past the end");
+  assert(bsts_string_substring(value, past + 1, past) == 0, "substring with end before start");
+  assert(bsts_string_substring(value, 0, len + 1) == 0, "substring past the end");
+
+  BValue tail = bsts_string_substring_tail(value, past);
+  assert(bsts_string_utf8_len_ref(&tail) == len - past, "substring_tail past INT_MAX");
+  BValue middle = bsts_string_substring(value, 1, len - 1);
+  assert(bsts_string_utf8_len_ref(&middle) == len - 2, "substring longer than INT_MAX");
+
+  // A long slice shares the input's bytes, and find and rfind take a needle
+  // cut from the haystack at the first offset they try without comparing
+  // its bytes, so dropping a known prefix or suffix of a slice is O(1).
+  // Compared byte by byte, each search below would fault on the second page.
+  BSTS_String_View middle_view = bsts_string_view_ref(&middle);
+  assert(middle_view.bytes == zeros + 1, "long substring shares bytes");
+  assert(bsts_string_find(value, middle, 1) == 1, "find a slice where it was cut");
+  BValue suffix = bsts_string_substring_tail(value, 1);
+  assert(bsts_string_rfind(value, suffix, len) == 1, "rfind a slice where it was cut");
+
+  BValue uncons = ___bsts_g_Bosatsu_l_Predef_l_uncons__String(value);
+  assert(get_variant(uncons) == 1, "uncons long string is Some");
+  BValue uncons_pair = get_enum_index(uncons, 0);
+  assert(get_struct_index(uncons_pair, 0) == nul_char, "uncons long string head");
+  BValue uncons_tail = get_struct_index(uncons_pair, 1);
+  assert(bsts_string_utf8_len_ref(&uncons_tail) == len - 1, "uncons long string tail");
+
+  BValue tail_or_empty = ___bsts_g_Bosatsu_l_Predef_l_tail__or__empty__String(value);
+  assert(bsts_string_utf8_len_ref(&tail_or_empty) == len - 1, "tail_or_empty long string");
+
+  BValue part = ___bsts_g_Bosatsu_l_Predef_l_partition__String(value, nul);
+  assert(get_variant(part) == 1, "partition long string is Some");
+  BValue part_pair = get_enum_index(part, 0);
+  BValue part_left = get_struct_index(part_pair, 0);
+  BValue part_right = get_struct_index(part_pair, 1);
+  assert(bsts_string_utf8_len_ref(&part_left) == 0, "partition long string left");
+  assert(bsts_string_utf8_len_ref(&part_right) == len - 1, "partition long string right");
+
+  BValue rpart = ___bsts_g_Bosatsu_l_Predef_l_rpartition__String(value, nul);
+  assert(get_variant(rpart) == 1, "rpartition long string is Some");
+  BValue rpart_pair = get_enum_index(rpart, 0);
+  BValue rpart_left = get_struct_index(rpart_pair, 0);
+  BValue rpart_right = get_struct_index(rpart_pair, 1);
+  assert(bsts_string_utf8_len_ref(&rpart_left) == len - 1, "rpartition long string left");
+  assert(bsts_string_utf8_len_ref(&rpart_right) == 0, "rpartition long string right");
+
+  munmap(mapping, len);
+}
+#endif
 
 void test_float64() {
   uint64_t bits_cases[] = {
@@ -7405,6 +7501,9 @@ int main(int argc, char** argv) {
   GC_init();
   test_runtime_enum_struct();
   test_runtime_strings();
+#if !defined(_WIN32)
+  test_strings_past_int_max();
+#endif
   test_utf8_is_valid();
   test_utf8_is_valid_prefix();
   test_utf8_lossy();

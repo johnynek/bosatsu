@@ -1,12 +1,100 @@
 package dev.bosatsu.codegen.clang
 
 import cats.data.NonEmptyList
+import dev.bosatsu.StringUtil
+import java.nio.charset.StandardCharsets
+import org.scalacheck.Gen
+import org.scalacheck.Prop.forAll
+import scala.collection.mutable.ArrayBuffer
 import Code._
 
-class CodeTest extends munit.FunSuite {
+class CodeTest extends munit.ScalaCheckSuite {
 
   def checkCode(c: Code, str: String)(implicit loc: munit.Location) =
     assertEquals(toDoc(c).renderTrim(80), str)
+
+  // The bytes a C compiler reads from adjacent string literals separated by
+  // spaces, with only the escapes StrLiteral emits. A \x escape takes every
+  // hex digit that follows it, as in C.
+  private def cLiteralBytes(rendered: String): Either[String, Vector[Byte]] = {
+    val out = ArrayBuffer.empty[Byte]
+    val len = rendered.length
+    var idx = 0
+    var err: Option[String] = None
+    def isHex(c: Char): Boolean = Character.digit(c, 16) >= 0
+
+    while (err.isEmpty && idx < len) {
+      if (rendered.charAt(idx) == ' ') idx += 1
+      else if (rendered.charAt(idx) != '"') err = Some(s"expected a quote at $idx")
+      else {
+        idx += 1
+        var open = true
+        while (err.isEmpty && open) {
+          if (idx >= len) err = Some("unterminated literal")
+          else {
+            val c = rendered.charAt(idx)
+            if (c == '"') {
+              open = false
+              idx += 1
+            } else if (c == '\\') {
+              if (idx + 1 >= len) err = Some("dangling escape")
+              else
+                rendered.charAt(idx + 1) match {
+                  case esc @ ('\\' | '"' | '?') =>
+                    out += esc.toByte
+                    idx += 2
+                  case 'x' =>
+                    var end = idx + 2
+                    while (end < len && isHex(rendered.charAt(end))) end += 1
+                    val digits = rendered.substring(idx + 2, end)
+                    // C reads every hex digit after \x into one escape
+                    if (digits.isEmpty || BigInt(digits, 16) > 0xff)
+                      err = Some(s"bad hex escape at $idx")
+                    else out += BigInt(digits, 16).toByte
+                    idx = end
+                  case other =>
+                    err = Some(s"unexpected escape \\$other at $idx")
+                }
+            } else if (32 <= c && c <= 126) {
+              out += c.toByte
+              idx += 1
+            } else err = Some(s"unprintable character ${c.toInt} at $idx")
+          }
+        }
+      }
+    }
+
+    err.toLeft(out.toVector)
+  }
+
+  test("C literals keep question marks out of trigraphs") {
+    checkCode(StrLiteral("??=??/"), "\"\\?\\?=\\?\\?/\"")
+  }
+
+  property("C literals compile to the UTF-8 bytes of the string") {
+    val interesting =
+      Gen.oneOf(
+        StringUtil.codePoints(
+          "?=(/)'<!>-\\\"abcdefABCDEF0189 xX\u0000\u0007\u0019\u001f\u007f\u00e9\uffff"
+        ) :+ 0x1f60a
+      )
+    val scalar =
+      Gen.oneOf(Gen.choose(0, 0xd7ff), Gen.choose(0xe000, 0x10ffff))
+    val genStr =
+      Gen
+        .listOf(Gen.frequency((4, interesting), (1, scalar)))
+        .map(StringUtil.fromCodePoints)
+
+    forAll(genStr) { str =>
+      val rendered = toDoc(StrLiteral(str)).render(Int.MaxValue)
+      assert(!rendered.contains("??"), rendered)
+      assertEquals(
+        cLiteralBytes(rendered),
+        Right(str.getBytes(StandardCharsets.UTF_8).toVector),
+        rendered
+      )
+    }
+  }
 
   test("basic renders") {
     checkCode(Ident("foo"), "foo")

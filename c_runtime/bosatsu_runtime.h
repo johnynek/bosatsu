@@ -136,28 +136,36 @@ _Bool bsts_utf8_is_valid(const char* bytes, size_t len);
 // those bytes, which is len when bytes[0..len) is well-formed.
 _Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_len);
 
+// Byte offsets and lengths are size_t, since a string can be longer than
+// INT_MAX bytes. Searches return an int64_t, which holds every offset into a
+// string (they are at most BSTS_STRING_MAX_LEN) as well as -1 for no match.
+
 // How many bytes is the codepoint at this offset, 1, 2, 3, 4, or -1 on error
-// (&String, int) -> int
-int bsts_string_code_point_bytes(BValue, int offset);
+// (&String, size_t) -> int
+int bsts_string_code_point_bytes(BValue, size_t offset);
 
-// (&String, int) -> char
-BValue bsts_string_char_at(BValue, int);
+// (&String, size_t) -> char
+BValue bsts_string_char_at(BValue, size_t offset);
 
-// (&string, int, int) -> string
-BValue bsts_string_substring(BValue, int start, int end);
+// The bytes [start, end), or 0, which is not a String, if end < start or end
+// is past the end of the string.
+// (&string, size_t, size_t) -> string
+BValue bsts_string_substring(BValue, size_t start, size_t end);
 
-// (&String, int) -> String
-BValue bsts_string_substring_tail(BValue, int byte_offset);
+// (&String, size_t) -> String
+BValue bsts_string_substring_tail(BValue, size_t byte_offset);
 
-// return -1 if the needle isn't in the haystack, else the offset >= byteOffset it was found
-// (&string, string, int) -> int
-int bsts_string_find(BValue haystack, BValue needle, int start);
+// return -1 if the needle isn't in the haystack, else the least offset >= start it was found
+// (&string, string, size_t) -> int64_t
+int64_t bsts_string_find(BValue haystack, BValue needle, size_t start);
 /*
  * search from right to left.
- * return -1 if the needle isn't in the haystack, else the offset >= byteOffset it was found
- * (&string, string, int) -> int
+ * return -1 if the needle isn't in the haystack, else the greatest offset <= start it was found.
+ * A start past the last offset the needle fits at searches from that offset,
+ * so passing the haystack's length searches the whole haystack.
+ * (&string, string, size_t) -> int64_t
  */
-int bsts_string_rfind(BValue haystack, BValue needle, int start);
+int64_t bsts_string_rfind(BValue haystack, BValue needle, size_t start);
 // &String -> Unit
 void bsts_string_print(BValue v);
 // &String -> Unit

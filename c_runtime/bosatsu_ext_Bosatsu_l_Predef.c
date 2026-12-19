@@ -205,11 +205,12 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_partition__String(BValue a, BValue b) {
     // the result has to give proper substrings, so here we return None
     return alloc_enum0(0);
   }
-  int offset = bsts_string_find(a, b, 0);
-  if (offset < 0) {
+  int64_t found = bsts_string_find(a, b, 0);
+  if (found < 0) {
     // return None
     return alloc_enum0(0);
   }
+  size_t offset = (size_t)found;
   // we return substrings
   // Some((x, y)) with x = a[0:offset], y = a[offset + b.len():]
   BValue x = bsts_string_substring(a, 0, offset);
@@ -226,11 +227,12 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_rpartition__String(BValue a, BValue b) {
     return alloc_enum0(0);
   }
   size_t alen = bsts_string_utf8_len_ref(&a);
-  int offset = bsts_string_rfind(a, b, alen - 1);
-  if (offset < 0) {
+  int64_t found = bsts_string_rfind(a, b, alen);
+  if (found < 0) {
     // return None
     return alloc_enum0(0);
   }
+  size_t offset = (size_t)found;
   // we return substrings
   // Some((x, y)) with x = a[0:offset], y = a[offset + b.len():]
   BValue x = bsts_string_substring(a, 0, offset);
@@ -244,7 +246,8 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_uncons__String(BValue a) {
     return alloc_enum0(0);
   }
 
-  int head_bytes = bsts_string_code_point_bytes(a, 0);
+  // a is nonempty, valid UTF-8, so its first code point has 1 to 4 bytes
+  size_t head_bytes = (size_t)bsts_string_code_point_bytes(a, 0);
   BValue head = bsts_string_char_at(a, 0);
   BValue tail = bsts_string_substring_tail(a, head_bytes);
   return alloc_enum1(1, alloc_struct2(head, tail));
@@ -256,7 +259,8 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_tail__or__empty__String(BValue a) {
     return bsts_string_from_utf8_bytes_static(0, NULL);
   }
 
-  int head_bytes = bsts_string_code_point_bytes(a, 0);
+  // as in uncons_String, the first code point has 1 to 4 bytes
+  size_t head_bytes = (size_t)bsts_string_code_point_bytes(a, 0);
   return bsts_string_substring_tail(a, head_bytes);
 }
 

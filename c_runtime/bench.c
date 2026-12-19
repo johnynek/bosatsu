@@ -269,19 +269,19 @@ static void bench_string_cmp(const char* name, size_t iters, BValue left, BValue
   print_result(name, end - start, (uint64_t)iters);
 }
 
-static void bench_string_find(const char* name, size_t iters, BValue haystack, BValue needle, int start_idx) {
-  int acc = 0;
+static void bench_string_find(const char* name, size_t iters, BValue haystack, BValue needle, size_t start_idx) {
+  int64_t acc = 0;
   GC_gcollect();
   uint64_t start = now_ns();
   for (size_t i = 0; i < iters; i++) {
     acc += bsts_string_find(haystack, needle, start_idx);
   }
-  sink = bsts_integer_from_int(acc);
+  sink = bsts_integer_from_int64(acc);
   uint64_t end = now_ns();
   print_result(name, end - start, (uint64_t)iters);
 }
 
-static void bench_string_char_at(const char* name, size_t iters, BValue value, int offset) {
+static void bench_string_char_at(const char* name, size_t iters, BValue value, size_t offset) {
   BValue acc = 0;
   GC_gcollect();
   uint64_t start = now_ns();

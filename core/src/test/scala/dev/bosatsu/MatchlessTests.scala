@@ -748,6 +748,24 @@ class MatchlessTest extends munit.ScalaCheckSuite {
               fail(s"unexpected partition_String args: $args")
           }
         )
+      case ((), PackageName.PredefName, Identifier.Name("rpartition_String")) =>
+        Eval.now(
+          Value.FnValue {
+            case NonEmptyList(Value.Str(str), Value.Str(sep) :: Nil) =>
+              if (sep.isEmpty) Value.VOption.none
+              else {
+                val idx = str.lastIndexOf(sep)
+                if (idx < 0) Value.VOption.none
+                else {
+                  val left = str.substring(0, idx)
+                  val right = str.substring(idx + sep.length)
+                  Value.VOption.some(Value.Tuple(Value.Str(left), Value.Str(right)))
+                }
+              }
+            case args =>
+              fail(s"unexpected rpartition_String args: $args")
+          }
+        )
       case ((), PackageName.PredefName, Identifier.Name("uncons_String")) =>
         Eval.now(
           Value.FnValue {
@@ -4795,6 +4813,195 @@ def later_segment(s):
       got,
       Vector(Value.Str("c"), Value.Str("b"), Value.Str("k"), Value.Str("w"), Value.Str("#"))
     )
+  }
+
+  test("an anchored string literal is tested as a prefix, not searched for") {
+    // partition_String searches all of its argument, so a parser loop that
+    // stripped one character per step with it was quadratic. Every call left
+    // here finds its separator at offset 0, after the prefix test.
+    val source = """
+def escape(s):
+  match s:
+    case "\\n${tail}": tail
+    case "ab${tail}": tail
+    case "\U0010ffff${tail}": tail
+    case _: "#"
+
+def char_then_literal(s):
+  match s:
+    case "${_}$.{c}bar": char_to_String(c)
+    case _: "#"
+
+def segment_with_literal(s):
+  match s:
+    case "${_}$.{c}bar${_}$.{d}": concat_String([char_to_String(c), char_to_String(d)])
+    case _: "#"
+"""
+    val calls =
+      List(
+        "escape" -> List(mlStr("\\nzz")),
+        "escape" -> List(mlStr("xx\\nyy")),
+        "escape" -> List(mlStr("abab")),
+        "escape" -> List(mlStr("zab")),
+        "escape" -> List(mlStr("\uDBFF\uDFFFq")),
+        "escape" -> List(mlStr("\uDBFF\uDFFE")),
+        "escape" -> List(mlStr("")),
+        "char_then_literal" -> List(mlStr("xxbarcbar")),
+        "char_then_literal" -> List(mlStr("bar")),
+        "segment_with_literal" -> List(mlStr("xxcbaryyd")),
+        "segment_with_literal" -> List(mlStr("xxbar"))
+      )
+
+    val partitionOffsets = List.newBuilder[Int]
+    def resolve(from: Unit, pack: PackageName, ident: Identifier): Eval[Value] =
+      (pack, ident) match {
+        case (PackageName.PredefName, Identifier.Name("partition_String")) =>
+          matchlessEvalResolveReverseAndStrings(from, pack, ident).map {
+            case Value.FnValue(fn) =>
+              Value.FnValue {
+                case args @ NonEmptyList(Value.Str(str), Value.Str(sep) :: Nil) =>
+                  partitionOffsets += str.indexOf(sep)
+                  fn(args)
+                case args =>
+                  fail(s"unexpected partition_String args: $args")
+              }
+            case other =>
+              fail(s"expected partition_String to be a function: $other")
+          }
+        case _ =>
+          matchlessEvalResolveReverseAndStrings(from, pack, ident)
+      }
+
+    val got = TestUtils.checkMatchless(source) { binds =>
+      val byName = binds(TestUtils.testPackage).toMap
+      val exprs = calls.toVector.map { case (name, args) =>
+        Matchless.App(byName(Identifier.Name(name)), NonEmptyList.fromListUnsafe(args))
+      }
+      MatchlessToValue.traverse(exprs)(resolve).map(_.value)
+    }
+
+    assertEquals(
+      got,
+      Vector(
+        Value.Str("zz"),
+        Value.Str("#"),
+        Value.Str("ab"),
+        Value.Str("#"),
+        Value.Str("q"),
+        Value.Str("#"),
+        Value.Str("#"),
+        Value.Str("c"),
+        Value.Str("#"),
+        Value.Str("cd"),
+        Value.Str("#")
+      )
+    )
+    val offsets = partitionOffsets.result()
+    assert(offsets.nonEmpty)
+    assertEquals(offsets.filter(_ != 0), Nil, offsets)
+  }
+
+  test("a string search takes slices of its input instead of concatenating") {
+    // A search once built what a capturing glob skipped, and the position
+    // after a missed literal candidate, with concat_String, copying the
+    // input on every step. It now finds both as slices: the capture is the
+    // input before a suffix (rpartition_String finds that suffix at the end,
+    // which is O(1) in C when it shares the input's bytes), and the next
+    // position is the tail of the candidate.
+    val source = """
+def char_capture(s):
+  match s:
+    case "${a}$.{c}z": (a, char_to_String(c))
+    case _: ("#", "#")
+
+def literal_retry(s):
+  match s:
+    case "${a}aab$.{c}": (a, char_to_String(c))
+    case _: ("#", "#")
+
+def emoji_retry(s):
+  match s:
+    case "${a}\U0001F44B\U0001F44B$.{c}": (a, char_to_String(c))
+    case _: ("#", "#")
+
+def two_globs(s):
+  match s:
+    case "${a}ab${b}z": (a, b)
+    case _: ("#", "#")
+
+def guard_retry(s):
+  match s:
+    case "${a}ab${b}" if b matches "z${_}": (a, b)
+    case _: ("#", "#")
+"""
+    val wave = "\uD83D\uDC4B"
+    val calls =
+      List(
+        "char_capture" -> "xyzzz",
+        "char_capture" -> "xyz",
+        "char_capture" -> "z",
+        "literal_retry" -> "aaabaabq",
+        "literal_retry" -> "aabaab",
+        "emoji_retry" -> s"$wave$wave${wave}q",
+        "emoji_retry" -> s"$wave${wave}",
+        "two_globs" -> "xxabyz",
+        "two_globs" -> "abz",
+        "guard_retry" -> "abqabz1",
+        "guard_retry" -> "abqab1"
+      )
+
+    val rpartitions = List.newBuilder[(String, String)]
+    def resolve(from: Unit, pack: PackageName, ident: Identifier): Eval[Value] =
+      (pack, ident) match {
+        case (PackageName.PredefName, Identifier.Name("concat_String")) =>
+          Eval.now(fail("a string search called concat_String"))
+        case (PackageName.PredefName, Identifier.Name("rpartition_String")) =>
+          matchlessEvalResolveReverseAndStrings(from, pack, ident).map {
+            case Value.FnValue(fn) =>
+              Value.FnValue {
+                case args @ NonEmptyList(Value.Str(str), Value.Str(sep) :: Nil) =>
+                  rpartitions += ((str, sep))
+                  fn(args)
+                case args =>
+                  fail(s"unexpected rpartition_String args: $args")
+              }
+            case other =>
+              fail(s"expected rpartition_String to be a function: $other")
+          }
+        case _ =>
+          matchlessEvalResolveReverseAndStrings(from, pack, ident)
+      }
+
+    val got = TestUtils.checkMatchless(source) { binds =>
+      val byName = binds(TestUtils.testPackage).toMap
+      val exprs = calls.toVector.map { case (name, arg) =>
+        Matchless.App(byName(Identifier.Name(name)), NonEmptyList.one(mlStr(arg)))
+      }
+      MatchlessToValue.traverse(exprs)(resolve).map(_.value)
+    }
+
+    def pair(a: String, b: String): Value = Value.Tuple(Value.Str(a), Value.Str(b))
+    val miss = pair("#", "#")
+    assertEquals(
+      got,
+      Vector(
+        pair("xyz", "z"),
+        pair("x", "y"),
+        miss,
+        pair("aaab", "q"),
+        miss,
+        pair(wave, "q"),
+        miss,
+        pair("xx", "y"),
+        pair("", ""),
+        pair("abq", "z1"),
+        miss
+      )
+    )
+    val seen = rpartitions.result()
+    assert(seen.nonEmpty)
+    // every call drops a suffix that the search sliced from its input
+    assertEquals(seen.filterNot { case (str, sep) => str.endsWith(sep) }, Nil)
   }
 
   test("a failed guard backtracks into every glob of a list search") {

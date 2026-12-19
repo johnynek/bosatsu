@@ -330,6 +330,28 @@ object StringUtil extends GenericStringUtil {
     else 0
   }
 
+  /** The least string above every string that starts with `prefix`, in
+    * codePointCompare order, or None when `prefix` is empty or all U+10FFFF,
+    * since no string is above those. It drops the trailing U+10FFFF code
+    * points of `prefix`, then replaces the last code point left with the next
+    * scalar value.
+    *
+    * So, for a bound `upper`, a string s starts with `prefix` exactly when
+    * prefix <= s < upper. If prefix <= s and s does not start with `prefix`,
+    * s first differs from `prefix` at a code point that is greater. That is
+    * not a dropped U+10FFFF, and if it comes before the replaced code point
+    * then s > upper. If it is the replaced code point, it is at least the next
+    * scalar value, so s >= upper.
+    */
+  def prefixUpperBound(prefix: String): Option[String] =
+    codePoints(prefix).reverse.dropWhile(_ == Character.MAX_CODE_POINT) match {
+      case Nil             => None
+      case last :: initRev =>
+        // surrogates are not scalar values, so a String never holds one
+        val next = if (last == 0xd7ff) 0xe000 else last + 1
+        Some(fromCodePoints((next :: initRev).reverse))
+    }
+
   def fromCodePoints(it: Iterable[Int]): String = {
     val bldr = new java.lang.StringBuilder
     it.foreach(bldr.appendCodePoint(_))
