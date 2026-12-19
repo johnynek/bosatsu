@@ -32,7 +32,7 @@ import dev.bosatsu.LocationMap.Colorize
 import dev.bosatsu.rankn.Infer
 import org.typelevel.paiges.Doc
 import scala.collection.immutable.SortedMap
-import scala.util.Try
+import scala.util.{Success, Try}
 
 import cats.syntax.all._
 
@@ -802,27 +802,32 @@ object CompilerApi {
       builtinPredef: Boolean
   )
 
-  /** Derive the local dependency edges from parsed source headers, then compare
-    * them with the caller's scope map and the authenticated imported index.
-    * Imported signatures come only from LibraryInspection's checked snapshots;
-    * `directBundles` contains the remaining caller-declared interface files.
-    */
-  private[bosatsu] def prepareScopedCompilation[F[_], Path: Show: Ordering](
-      sourceFiles: NonEmptyList[PackageResolver.SourceFile[F, Path]],
-      scopeMap: PackageBindings.ScopeMap[Path],
-      imported: LibraryInspection.ImportedInputs[Path],
-      directBundles: List[(PackageSignatures.Input[Path], proto.Interfaces)],
-      builtinPredef: Boolean
-  ): Try[ScopedCompilationPlan[Path]] = {
-    import PackageBindings.{BindingKey, Scope, ScopeDependency}
-
-    val sources = sourceFiles.toList.map { source =>
+  private def sourceRequirements[F[_], Path](
+      sourceFiles: NonEmptyList[PackageResolver.SourceFile[F, Path]]
+  ): List[PackageSignatures.SourceRequirements] =
+    sourceFiles.toList.map { source =>
       PackageSignatures.SourceRequirements(
         source.packageName,
         source.imports.map(_.pack),
         source.exposes.flatten
       )
     }
+
+  /** Derive the local dependency edges from parsed source headers, then compare
+    * them with the caller's scope map and the authenticated imported index.
+    * Imported signatures come only from LibraryInspection's checked snapshots;
+    * `localBundles` contains the remaining caller-declared interface files.
+    */
+  private[bosatsu] def prepareScopedCompilation[F[_], Path: Show: Ordering](
+      sourceFiles: NonEmptyList[PackageResolver.SourceFile[F, Path]],
+      scopeMap: PackageBindings.ScopeMap[Path],
+      imported: LibraryInspection.ImportedInputs[Path],
+      localBundles: List[(PackageSignatures.Input[Path], proto.Interfaces)],
+      builtinPredef: Boolean
+  ): Try[ScopedCompilationPlan[Path]] = {
+    import PackageBindings.{BindingKey, Scope, ScopeDependency}
+
+    val sources = sourceRequirements(sourceFiles)
     val sourceDependencies = sources.flatMap { source =>
       val referrer = Scope.Member(source.member)
       (source.imports ::: source.exposes).distinct.flatMap { required =>
@@ -840,7 +845,7 @@ object CompilerApi {
       }
     }
 
-    val localInterfaces = PackageSignatures.localInterfaces(directBundles)
+    val localInterfaces = PackageSignatures.localInterfaces(localBundles)
 
     val signatureInputs = authenticatedBundles.flatMap { libraryBundles =>
       val order = summon[Ordering[Path]]
@@ -849,7 +854,7 @@ object CompilerApi {
       val libraryFiles = SortedMap.from(libraryBundles.iterator.map { pair =>
         pair._1.path -> pair
       })(using order)
-      val all = directBundles ::: libraryFiles.valuesIterator.toList
+      val all = localBundles ::: libraryFiles.valuesIterator.toList
       val loadedPaths = all.iterator.map(_._1.path).toList.sorted(using order)
       val declaredPaths = scopeMap.directInterfaces.toList
       val hasDuplicates = loadedPaths.zip(loadedPaths.drop(1)).exists { case (left, right) =>
@@ -862,7 +867,7 @@ object CompilerApi {
       Either.cond(
         samePaths,
         all,
-        CliException.Basic("loaded interface files do not match scope-map direct interfaces")
+        CliException.Basic("loaded interface files do not match scope-map interface inputs")
       )
     }
 
@@ -897,17 +902,19 @@ object CompilerApi {
       libraries: List[(Path, proto.Interfaces)],
       useExplicitPredef: Boolean,
       errorUnusedInterfaces: Boolean,
+      roles: Option[PackageSignatures.InterfaceRoles[Path]],
       color: Colorize,
       options: CompileOptions,
       cache: Option[Path]
   )(using Par.EC): F[CompiledGroup[Path]] = {
-    import platform.{moduleIOMonad, showPath}
+    import platform.{moduleIOMonad, pathOrdering, showPath}
     // The planner indexes requirements by package name. A duplicate must be
     // reported before one source's imports could replace the other's.
     val unique = CollectionUtils.uniqueByKey(sources)(_.packageName)
       .fold(Left(_), Right(_), (duplicates, _) => Left(duplicates))
-    val requirements = sources.toList.map { src =>
-      src.packageName -> (src.imports.map(_.pack) ::: src.exposes.flatten).distinct
+    val headers = sourceRequirements(sources)
+    val requirements = headers.map { src =>
+      src.member -> (src.imports ::: src.exposes).distinct
     }
     for {
       byName <- moduleIOMonad.fromEither(unique.leftMap { duplicates =>
@@ -928,9 +935,16 @@ object CompilerApi {
       builtin = !explicitPredef
       resolution <- platform.canPromiseF.compute(PackageSignatures.plan(bundles, requirements, builtin))
         .flatMap(moduleIOMonad.fromTry)
-      _ <- moduleIOMonad.whenA(errorUnusedInterfaces)(
-        moduleIOMonad.fromTry(resolution.checkUsed(files.map(_._1)))
-      )
+      _ <- roles match {
+        case Some(policy) =>
+          moduleIOMonad.fromTry(policy.check(headers, files.map(_._1), errorUnusedInterfaces)(
+            _ => resolution.origins
+          ))
+        case None =>
+          moduleIOMonad.whenA(errorUnusedInterfaces)(
+            moduleIOMonad.fromTry(resolution.checkUsed(files.map(_._1)))
+          )
+      }
       initial: PackageSignatures.Providers =
         if (builtin) PackageSignatures.implicitProviders else Map.empty
       result <- resolution.stages.foldLeftM((initial, List.empty[Package.Compiled])) {
@@ -969,6 +983,7 @@ object CompilerApi {
       sources: NonEmptyList[PackageResolver.SourceFile[F, Path]],
       plan: ScopedCompilationPlan[Path],
       errorUnusedInterfaces: Boolean,
+      roles: Option[PackageSignatures.InterfaceRoles[Path]],
       color: Colorize,
       options: CompileOptions,
       cache: Option[Path]
@@ -998,11 +1013,19 @@ object CompilerApi {
     }.toMap
 
     for {
-      _ <- moduleIOMonad.whenA(errorUnusedInterfaces)(
-        platform.canPromiseF.compute(
-          plan.selection.checkUsed(plan.signatureInputs.map(_._1))
-        ).flatMap(moduleIOMonad.fromTry)
-      )
+      _ <- platform.canPromiseF.compute {
+        val declared = plan.signatureInputs.map(_._1)
+        roles match {
+          case Some(policy) =>
+            policy.check(sourceRequirements(sources), declared, errorUnusedInterfaces) { member =>
+              plan.selection.members(member).interfaces.iterator.map { iface =>
+                iface.owner.packageName -> iface.input
+              }.toMap
+            }
+          case None if errorUnusedInterfaces => plan.selection.checkUsed(declared)
+          case None => Success(())
+        }
+      }.flatMap(moduleIOMonad.fromTry)
       selectedImports <- platform.canPromiseF.compute(scopedImports)
       context = PackageMap.ScopedInference(
         selectedImports,

@@ -48,20 +48,22 @@ lists go to the directory's group. A target left with no files is deleted.
 Entries in `srcs` that Gazelle cannot read are kept as they are: labels,
 target names, and sources that a rule in the same BUILD file generates in
 its `out` or `outs`. Gazelle cannot know what such a group needs, so it
-keeps the group's deps too, and a group that imports one of its packages
+keeps the group's `deps` and `exports` too, and a group that imports one of its packages
 needs a `resolve` directive for it.
 
-**Deps.** A group needs every package its files import and, following
-`exposes` recursively, every package those expose: the rule the compiler
-checks with `--error-unused-interfaces`. Gazelle writes exactly the targets
-that supply those packages, leaving out the group's own packages and
-`Bosatsu/Predef`, and replaces stale deps. A package with no supplier, or
-with two, is reported with the import and exposure path that needs it; a
-`# gazelle:resolve bosatsu PACKAGE LABEL` or `resolve_regexp` directive
-chooses a supplier, as the core directive above does. Packages cannot import
-each other in a cycle, but their groups can: Gazelle reports such a cycle
-with the import behind each edge, and Bazel will not build it until the
-packages are split or regrouped.
+**Deps and exports.** Gazelle resolves a group's own imports into `deps`
+and its `exposes` declarations into `exports`. It skips local packages and
+`Bosatsu/Predef`, deduplicates labels within each list and removes stale
+edges. A provider may appear in either list or both. When A imports X
+and X exposes Y, A needs only X in `deps`. The compiler follows X's public
+signatures for inferred types. A direct import of Y requires Y in `deps`.
+If A exposes Y, Gazelle adds Y to A's `exports`.
+
+Gazelle reports missing or ambiguous providers with the source import or
+exposure. Use `# gazelle:resolve bosatsu PACKAGE LABEL` or `resolve_regexp`
+to select a supplier. Gazelle checks group cycles across both attributes
+and reports the edge that caused each dependency. Split or regroup the
+packages to break the cycle.
 
 **Tests and programs** are declared, never inferred, with directives that
 apply only to the directory whose BUILD file holds them:
@@ -83,7 +85,7 @@ tests and programs are never changed.
 **Errors.** A source whose header does not parse is reported with its line
 and column, and Gazelle leaves that directory's targets unchanged. The
 package that source declares is then missing from the index, so until it
-parses every group keeps its deps rather than lose its edge to that
+parses every group keeps both dependency lists to preserve its edges to that
 directory. A `bosatsu_packages` target whose `srcs` is not a list of strings,
 such as a `glob`, also leaves its directory unchanged.
 
@@ -92,7 +94,7 @@ it, so the extension resolves imports from Gazelle's index of every
 directory. That is Gazelle 1's default, even when you name directories to
 update. With `-index=none`, or with `-index=lazy` when you name directories
 or pass `-r=false`, Gazelle indexes too little, so the extension keeps each
-group's existing deps, writes none for new groups, and says so.
+group's existing deps and exports, writes neither for new groups, and says so.
 
 ## The header reader
 
@@ -115,5 +117,5 @@ runs the unit tests from any workspace that depends on this module.
 runs them too, checks the header reader against the candidate jar, runs
 Gazelle on [`rules_bosatsu/tests/gazelle`](../rules_bosatsu/tests/gazelle)
 and compares each directory's BUILD file with its `BUILD.out`, regenerates
-the deps of the packages fixtures and builds every group, and runs Gazelle
+the deps and exports of the packages fixtures and builds every group, and runs Gazelle
 again to check that nothing changes.

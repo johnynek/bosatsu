@@ -102,8 +102,8 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    accepted fixture, and rejects every file the jar rejects. Gazelle writes
    the BUILD.out file of each directory of rules_bosatsu/tests/gazelle and
    reports its conflicts, unresolved imports and group cycle. With every
-   deps attribute stripped from the packages fixtures, Gazelle writes the
-   hand-written deps back, gives each group written to fail the deps of the
+   deps and exports attribute stripped from the packages fixtures, Gazelle writes the
+   hand-written edges back, gives each group written to fail the edges of the
    group with its sources, and every group builds. While a source does not
    parse, a run changes no BUILD file. A lazily indexed run keeps the deps
    it cannot check, and a second run changes nothing.
@@ -274,7 +274,7 @@ class Bazel:
         """
         root = self.work / name
         if root.exists():
-            shutil.rmtree(root)
+            remove_tree(root)
         ws = root / "ws"
         for package, fixture in (layout or {"app": FIXTURE}).items():
             shutil.copytree(fixture, ws / package)
@@ -682,11 +682,16 @@ def local_manifest_cases(bazel: Bazel, release: dict, version: str, manifest_sha
                          candidate: Path, candidate_sha256: str) -> None:
     jar_sha256 = release["manifest_json"]["compiler"]["sha256"]
     staged = {MANIFEST: release["manifest"], JAR: release["jar"]}
+    # Re-encoding a manifest changes its pin, but the compiler and its
+    # supported interface flags must stay the same.
+    reformatted = bazel.work / "reformatted" / MANIFEST
+    reformatted.parent.mkdir(exist_ok=True)
+    reformatted.write_text(json.dumps(release["manifest_json"], sort_keys=True))
     for name, tags, staged_files in [
         ("manifest-label", tag(release_manifest="//staged:" + MANIFEST, manifest_sha256=manifest_sha256,
                                compiler_jar="//staged:" + JAR), staged),
-        ("manifest-path", tag(release_manifest_path=str(release["manifest"]),
-                              manifest_sha256=manifest_sha256,
+        ("manifest-path", tag(release_manifest_path=str(reformatted),
+                              manifest_sha256=sha256(reformatted),
                               compiler_jar_path=str(release["jar"])), None),
         ("catalog-staged", tag(version=version, release_manifest_path=str(release["manifest"]),
                                compiler_jar_path=str(release["jar"]), compiler_sha256=jar_sha256), None),
@@ -761,16 +766,17 @@ def local_manifest_cases(bazel: Bazel, release: dict, version: str, manifest_sha
 # Non-manual groups in the packages fixture; //app:all and //strict:all build exactly these.
 GOOD_GROUPS = [
     "//app:api", "//app:consumer", "//app:ext", "//app:types",
-    "//strict:leaf", "//strict:private", "//strict:use_sibling", "//strict:use_x", "//strict:wide", "//strict:y",
+    "//strict:forward", "//strict:leaf", "//strict:private", "//strict:use_sibling", "//strict:use_x", "//strict:wide", "//strict:y",
 ]
 
 # Manual groups that must fail, with text their diagnostic must contain. The
 # matrix is step 0e's, run through bosatsu_packages and its label map.
 FAILING_GROUPS = [
-    ("//app:consumer_missing_types", ("missing interface: Demo/Consumer -> Demo/Api -> Demo/Types",)),
+    ("//app:consumer_extra_types", ("unused direct interfaces: ", "app/types.bosatsig (//app:types)")),
     ("//strict:use_sibling_extra_y", ("unused direct interfaces: ", "strict/y.bosatsig (//strict:y)")),
-    ("//strict:use_x_missing_y", ("missing interface: Strict/UseX -> Strict/X -> Strict/Y [",)),
-    ("//strict:use_x_missing_leaf", ("missing interface: Strict/UseX -> Strict/X -> Strict/Y -> Strict/Leaf",)),
+    ("//strict:use_x_extra_export", ("unused exported interfaces: ", "strict/y.bosatsig (//strict:y)")),
+    ("//strict:forward_missing_export", ("Strict/Forward exposes Strict/Y", "(//strict:y)", "add its provider to exports")),
+    ("//strict:named_missing_dep", ("Strict/Named imports Strict/Y", "(//strict:y)", "add its provider to deps")),
     ("//strict:use_x_private", ("unused direct interfaces: ", "strict/private.bosatsig (//strict:private)")),
 ]
 
@@ -801,8 +807,13 @@ def packages_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: s
           f"//app:consumer read an implementation bundle: {inputs}")
     for wanted in ("app/Consumer.bosatsu", "app/api.bosatsig", "app/types.bosatsig"):
         check(any(path.endswith(wanted) for path in inputs), f"//app:consumer does not read {wanted}: {inputs}")
+    inputs = ws.action_inputs("//strict:use_x", COMPILE)
+    signatures = {Path(path).name for path in inputs if path.endswith(".bosatsig")}
+    check(signatures == {"wide.bosatsig", "y.bosatsig", "leaf.bosatsig"},
+          f"expected the public closure without Private, got {signatures}")
     for target, expect in FAILING_GROUPS:
-        ws.build(target, ok=False, expect=expect)
+        for strategy in ("worker", "sandboxed"):
+            ws.build(target, f"--strategy={BOSATSU}={strategy}", ok=False, expect=expect)
     ws.build("//prog:main", ok=False, expect=("@bosatsu_toolchains//:core needs a release manifest",))
     print("ok: bosatsu_packages builds groups from signatures alone and enforces the 0e strict-interface matrix")
 
@@ -852,7 +863,9 @@ def packages_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: s
         f"core library SHA-256 mismatch for {tampered}: expected {core['sha256']}, found {sha256(tampered)}",
     ))
     ws = bazel.workspace("core-unsupplied", tag(**staged), layout=PACKAGES_LAYOUT)
-    ws.build("//app:consumer")
+    ws.build("//app:types")
+    if version == "0.0.71":
+        ws.build("//app:consumer", ok=False, expect=("exports requires a compiler newer than 0.0.71",))
     ws.build("//prog:main", ok=False, expect=(
         f"the release manifest selects core {core['library_name']} {core['version']}, "
         "but neither core_library nor core_library_path supplies it",
@@ -1641,13 +1654,16 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
           f"//imports:score's compile reads a library or dependency context: {compiled}")
     check(any(path.endswith(f"{IMPORT_REPO}parser/lib.bosatsig") for path in compiled),
           f"//imports:score does not compile against Parser's interface: {compiled}")
-    print("ok: bazel run exits 83 with the mirrored Parser, whose private diamond links Shared/Api 1.0.0 and "
-          "2.0.0; its group compiles against Parser's interface alone")
+    check(not any("private_child/lib.bosatsig" in path or "shared_v" in path for path in compiled),
+          f"Parser leaked a private dependency into the compile: {compiled}")
+    print("ok: the mirrored Parser links its private diamond without leaking private signatures")
 
     # Public/Child exposes Common/Util, so its importers need Common too.
     run_program(ws, "//imports:child_demo", 40)
-    ws.build("//imports:child_without_common", ok=False,
-             expect=("Demo/Child -> Public/Child -> Common/Util",))
+    ws.build("//imports:child_extra_common", ok=False, expect=("unused direct interfaces:", "common/lib.bosatsig"))
+    child_inputs = ws.action_inputs("//imports:child", COMPILE)
+    check(any(path.endswith(f"{IMPORT_REPO}common/lib.bosatsig") for path in child_inputs),
+          f"child did not inherit Common: {child_inputs}")
     # The vendored file is the mirrored one, so its interface is too.
     run_program(ws, "//imports:vendored_demo", 40)
     signatures = [ws.root / "bazel-bin" / "imports" / "vendored_child.bosatsig",
@@ -1808,7 +1824,7 @@ GAZELLE_DIAGNOSTICS = (
     "Gz/CycleAUtil), then //gazelle/cycle/a needs //gazelle/cycle/b (Gz/CycleA imports Gz/CycleB)",
 )
 
-DEPS_ATTR = re.compile(r"\n    deps = \[[^\]]*\],")
+DEPS_ATTR = re.compile(r"\n    (?:deps|exports) = \[[^\]]*\],")
 
 
 def read_headers(command: list[str], sources: list[Path], out: Path) -> tuple[bool, str]:
@@ -1866,14 +1882,14 @@ def header_parity_cases(ws: Workspace, candidate: Path) -> None:
 
 
 def bosatsu_rules(ws: Workspace, expression: str) -> dict[str, dict[str, list[str]]]:
-    """The explicitly set srcs, deps and tags of each bosatsu_packages target in expression."""
+    """The explicitly set srcs, deps, exports and tags of each bosatsu_packages target in expression."""
     ws.run("query", f"kind(bosatsu_packages, {expression})", "--output=streamed_jsonproto")
     rules = {}
     for target in json_objects(ws.stdout):
         rule = target["rule"]
         attrs = {attr["name"]: attr.get("stringListValue", []) for attr in rule.get("attribute", [])
                  if attr.get("explicitlySpecified")}
-        rules[rule["name"]] = {name: sorted(attrs.get(name, [])) for name in ("srcs", "deps", "tags")}
+        rules[rule["name"]] = {name: sorted(attrs.get(name, [])) for name in ("srcs", "deps", "exports", "tags")}
     return rules
 
 
@@ -1899,7 +1915,7 @@ def gazelle_cases(bazel: Bazel, tags: str, candidate: Path) -> None:
 
     header_parity_cases(ws, candidate)
 
-    # The packages fixtures lose every deps attribute; Gazelle must write
+    # The packages fixtures lose every deps and exports attribute; Gazelle must write
     # them back. The gazelle fixture's BUILD.in files become BUILD files, and
     # its BUILD.out files say what Gazelle writes there.
     regenerated = " + ".join(f"//{package}/..." for package in REGENERATED)
@@ -1924,26 +1940,26 @@ def gazelle_cases(bazel: Bazel, tags: str, candidate: Path) -> None:
     for name in sorted(set(expected) | set(generated)):
         check(generated.get(name) == expected.get(name),
               f"Gazelle wrote {name} as:\n{generated.get(name)}\nexpected:\n{expected.get(name)}")
-    print("ok: Gazelle writes the gazelle fixture's groups, deps, tests and binaries, and reports conflicts, "
+    print("ok: Gazelle writes the gazelle fixture's groups, deps, exports, tests and binaries, and reports conflicts, "
           "unresolved imports and a cycle between groups")
 
-    # Hand-written deps come back exactly. Each manual group was written
-    # with wrong deps to fail; it now gets the deps of the group with its
-    # sources, so every group builds.
+    # Both attributes come back exactly. Gazelle also repairs the manual
+    # groups with missing or redundant labels, so every group builds.
     rewritten = bosatsu_rules(ws, regenerated)
     check(sorted(rewritten) == sorted(written), f"Gazelle changed the groups: {sorted(written)} to {sorted(rewritten)}")
     for label, attrs in written.items():
-        if "manual" not in attrs["tags"]:
-            check(rewritten[label]["deps"] == attrs["deps"],
-                  f"Gazelle wrote {label}'s deps as {rewritten[label]['deps']}, not {attrs['deps']}")
-        twins = {tuple(other["deps"]) for other in rewritten.values() if other["srcs"] == attrs["srcs"]}
-        check(len(twins) == 1, f"groups with {label}'s sources got different deps: {twins}")
+        for attr in ("deps", "exports"):
+            if "manual" not in attrs["tags"]:
+                check(rewritten[label][attr] == attrs[attr],
+                      f"Gazelle wrote {label}'s {attr} as {rewritten[label][attr]}, expected {attrs[attr]}")
+            twins = {tuple(other[attr]) for other in rewritten.values() if other["srcs"] == attrs["srcs"]}
+            check(len(twins) == 1, f"groups with {label}'s sources got different {attr}: {twins}")
     buildable = bosatsu_rules(ws, f"{regenerated} + //gazelle/... - //gazelle/cycle/... - //gazelle/unresolved/...")
     ws.build(*buildable, "//gazelle/kept:config")
     check(json.loads((ws.root / "bazel-bin/gazelle/kept/config.json").read_bytes()) == 4,
           "Gazelle changed the handwritten JSON target")
     repaired = sum("manual" in attrs["tags"] for attrs in written.values())
-    print(f"ok: Gazelle writes back the packages fixtures' deps, repairing the {repaired} groups written to fail, "
+    print(f"ok: Gazelle writes back the packages fixtures' deps and exports, repairing the {repaired} groups written to fail, "
           f"and all {len(buildable)} groups build")
 
     # With -index=lazy, Gazelle indexes only the directory it updates, so

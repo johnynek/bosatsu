@@ -3,9 +3,10 @@
 BosatsuPackagesInfo = provider(
     doc = "A compiled group of Bosatsu sources, from `bosatsu_packages`.",
     fields = {
+        "exported_interfaces": "Public signature files and labels reachable through exports alone, as parallel depsets.",
         "display_label": "string: the group's label as diagnostics print it.",
         "implementation": "File: the typed implementations of the group's packages (.bosatsu_package).",
-        "signature": "File: the group's public package interfaces with their exposures (.bosatsig). Dependent compiles read only this file.",
+        "signature": "File: the group's public package interfaces with their exposures (.bosatsig).",
         "srcs": "list of Files: the group's own sources.",
         "transitive_cores": "depset of Files: the toolchain core library, if this group or a library it reaches depends on it.",
         "transitive_implementations": "depset of Files: this group's implementation and those of the groups it reaches without crossing a library edge.",
@@ -18,6 +19,7 @@ BosatsuPackagesInfo = provider(
 BosatsuLibraryInfo = provider(
     doc = "A verified Bosatsu library: the toolchain's core library or a `bosatsu_import`.",
     fields = {
+        "exported_interfaces": "Public signature files and labels reachable through exports alone, as parallel depsets.",
         "display_label": "string: the library's label as diagnostics print it.",
         "exposures": "File: per-package exposure index JSON from `tool inspect-library`.",
         "library": "File: the verified library artifact (.bosatsu_lib).",
@@ -31,6 +33,23 @@ BosatsuLibraryInfo = provider(
         "version": "string: the library version.",
     },
 )
+
+def public_interfaces(providers):
+    """Collects signatures and diagnostic labels, following only public edges.
+
+    Keep the two depsets shared until execution. A signature reached through
+    aliases or a diamond always has its defining provider's display label.
+    """
+    return struct(
+        files = depset(
+            [info.signature for info in providers],
+            transitive = [info.exported_interfaces.files for info in providers],
+        ),
+        labels = depset(
+            [json.encode({"label": info.display_label, "path": info.signature.path}) for info in providers],
+            transitive = [info.exported_interfaces.labels for info in providers],
+        ),
+    )
 
 def display_label(label):
     """Renders a label the way a user writes it: //pkg:name in the main repository."""

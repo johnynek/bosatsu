@@ -452,7 +452,7 @@ class PackageBindingsTest extends munit.FunSuite {
 
     val undeclared = read(apiScopeMap(importOrder = List(0, 1), bindingOrder = List(0, 1, 2)), index, List("api.sig")).left.toOption
       .map(_.getMessage).getOrElse("")
-    assert(undeclared.contains("not in --direct-interface"), undeclared)
+    assert(undeclared.contains("not in the declared interface inputs"), undeclared)
   }
 
   test("scope maps bind each provider kind to its declared package and interface path") {
@@ -469,7 +469,7 @@ class PackageBindingsTest extends munit.FunSuite {
       bindingJson(app, "Other", app, None) -> "does not own Other",
       bindingJson(app, "Api", local, None) -> "requires interface_path",
       bindingJson(app, "Other", local, Some("api.sig")) -> "does not own Other",
-      bindingJson(app, "Api", local, Some("other.sig")) -> "not in --direct-interface",
+      bindingJson(app, "Api", local, Some("other.sig")) -> "not in the declared interface inputs",
       bindingJson(app, "Other", Scope.Predef, None) -> "Predef can only provide",
       bindingJson(Scope.Predef, predef, Scope.Predef, None) -> "Predef cannot be a binding referrer"
     )

@@ -12,6 +12,7 @@ bosatsu_packages(
 bosatsu_packages(
     name = "y",
     srcs = ["Y.bosatsu"],
+    exports = [":leaf"],
     deps = [":leaf"],
 )
 
@@ -26,8 +27,8 @@ bosatsu_packages(
         "Sibling.bosatsu",
         "X.bosatsu",
     ],
+    exports = [":y"],
     deps = [
-        ":leaf",
         ":private",
         ":y",
     ],
@@ -50,32 +51,11 @@ bosatsu_packages(
     ],
 )
 
-bosatsu_packages(
-    name = "use_x_missing_y",
-    srcs = ["UseX.bosatsu"],
-    tags = ["manual"],
-    deps = [":wide"],
-)
-
-bosatsu_packages(
-    name = "use_x_missing_leaf",
-    srcs = ["UseX.bosatsu"],
-    tags = ["manual"],
-    deps = [
-        ":wide",
-        ":y",
-    ],
-)
-
-# X exposes Y and Y exposes Leaf; X's private import of Private stays out.
+# The signature of :wide makes Y and Leaf available for type inference.
 bosatsu_packages(
     name = "use_x",
     srcs = ["UseX.bosatsu"],
-    deps = [
-        ":leaf",
-        ":wide",
-        ":y",
-    ],
+    deps = [":wide"],
 )
 
 bosatsu_packages(
@@ -83,9 +63,39 @@ bosatsu_packages(
     srcs = ["UseX.bosatsu"],
     tags = ["manual"],
     deps = [
-        ":leaf",
         ":private",
         ":wide",
-        ":y",
     ],
+)
+
+bosatsu_packages(
+    name = "use_x_extra_export",
+    srcs = ["UseX.bosatsu"],
+    exports = [":y"],
+    tags = ["manual"],
+    deps = [":wide"],
+)
+
+# Forward exports the inferred Token without importing Strict/Y.
+bosatsu_packages(
+    name = "forward",
+    srcs = ["Forward.bosatsu"],
+    exports = [":y"],
+    deps = [":wide"],
+)
+
+bosatsu_packages(
+    name = "forward_missing_export",
+    srcs = ["Forward.bosatsu"],
+    tags = ["manual"],
+    deps = [":wide"],
+)
+
+# Naming the type requires a direct import even though it is also exposed.
+bosatsu_packages(
+    name = "named_missing_dep",
+    srcs = ["Named.bosatsu"],
+    exports = [":y"],
+    tags = ["manual"],
+    deps = [":wide"],
 )

@@ -7,7 +7,6 @@ bosatsu_packages(
     srcs = ["App.bosatsu"],
     visibility = ["//visibility:public"],
     deps = [
-        "//gazelle/base",
         "//gazelle/lib",
         "@bosatsu_toolchains//:core",
     ],

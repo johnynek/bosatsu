@@ -1,0 +1,9 @@
+package Demo/Fork
+
+from Bosatsu/Prog import Main, pure
+from Common/Util import common_value
+from Demo/Json import rendered
+
+# Demo/Json uses Public/Child privately. Its Common implementation meets
+# the fork imported here only when the executable is composed.
+main = Main(_ -> pure(add(common_value, rendered)))

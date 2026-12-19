@@ -626,8 +626,8 @@ object PackageSignatures {
     * supply several selected packages or just one root of a wide signature.
     */
   private[bosatsu] final case class Resolution[P](stages: List[Stage], origins: Map[PackageName, Input[P]]) {
-    def checkUsed(declared: List[Input[P]])(using Show[P]): Try[Unit] = {
-      val used = origins.valuesIterator.map(_.path).toSet
+    def checkUsed(declared: List[Input[P]])(using Show[P], Ordering[P]): Try[Unit] = {
+      val used = SortedSet.from(origins.valuesIterator.map(_.path))
       val extra = declared.filterNot(input => used(input.path)).map(_.display).sorted
       if (extra.isEmpty) Success(())
       else Failure(CliException.Basic(s"unused direct interfaces: ${extra.mkString(", ")}"))
@@ -639,6 +639,60 @@ object PackageSignatures {
       imports: List[PackageName],
       exposes: List[PackageName]
   )
+
+  /** A direct edge authorizes a source import. An exported edge advertises
+    * a provider to downstream groups. The sets may overlap. Neither role
+    * can be recovered from the union of the reachable interfaces.
+    */
+  private[bosatsu] final case class InterfaceRoles[P](
+      direct: SortedSet[P],
+      exported: Option[SortedSet[P]]
+  ) {
+    def check(
+        sources: List[SourceRequirements],
+        declared: List[Input[P]],
+        errorUnused: Boolean
+    )(origins: PackageName => Map[PackageName, Input[P]])(using Show[P], Ordering[P]): Try[Unit] =
+      Try {
+        val imported = mutable.TreeSet.empty[P]
+        val exposed = mutable.TreeSet.empty[P]
+        // Check every source edge, even if another path already visited
+        // the same package through an exposure. Local members and Predef
+        // have no external origin in the checked resolution.
+        sources.foreach { source =>
+          val providers = origins(source.member)
+          source.imports.foreach { name =>
+            providers.get(name).foreach { input =>
+              if (!direct(input.path))
+                throw CliException.Basic(
+                  s"${source.member.asString} imports ${name.asString} from implicit interface ${input.display}; add its provider to deps"
+                )
+              imported += input.path
+            }
+          }
+          exported.foreach { expected =>
+            source.exposes.foreach { name =>
+              providers.get(name).foreach { input =>
+                if (!expected(input.path))
+                  throw CliException.Basic(
+                    s"${source.member.asString} exposes ${name.asString} from ${input.display}; add its provider to exports"
+                  )
+                exposed += input.path
+              }
+            }
+          }
+        }
+        def rejectUnused(role: String, expected: SortedSet[P], used: mutable.TreeSet[P]): Unit = {
+          val extra = declared.collect {
+            case input if expected(input.path) && !used(input.path) => input.display
+          }
+          if (extra.nonEmpty)
+            throw CliException.Basic(s"unused $role interfaces: ${extra.sorted.mkString(", ")}")
+        }
+        if (errorUnused) rejectUnused("direct", direct, imported)
+        exported.foreach(rejectUnused("exported", _, exposed))
+      }
+  }
 
   private[bosatsu] final case class SelectedInterface[P](
       owner: PackageOwner,

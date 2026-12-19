@@ -17,6 +17,7 @@ load(
     "BosatsuLibraryInfo",
     "display_label",
     "library_context_entry",
+    "public_interfaces",
     "write_dependency_context",
 )
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
@@ -77,6 +78,7 @@ def _verified_library(ctx, *, library, library_name, version, sha256, label, exp
         BosatsuLibraryInfo(
             display_label = label,
             exposures = exposures,
+            exported_interfaces = public_interfaces(exports),
             library = library,
             name = library_name,
             sha256 = sha256,
