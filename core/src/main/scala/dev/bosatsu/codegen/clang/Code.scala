@@ -797,7 +797,12 @@ object Code {
             result.append("\\\\")
           } else if (cint == 34) { // this is "
             result.append("\\\"")
-          } else if (25 <= cint && cint <= 126) {
+          } else if (cint == 63) { // this is ?
+            // C11 and C17 replace trigraphs such as ??= before they parse a
+            // literal, which would change its bytes and leave the length we
+            // emit beside it wrong. \? is never part of a trigraph.
+            result.append("\\?")
+          } else if (32 <= cint && cint <= 126) {
             result.append(cint.toChar)
           } else {
             result.append(

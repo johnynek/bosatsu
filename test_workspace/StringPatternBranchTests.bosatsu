@@ -21,6 +21,29 @@ tests = TestSuite("String pattern branch tests", [
         False,
     "literal prefix with captured tail"),
 
+  # A literal prefix p is matched as p <= s < upper, where upper replaces the
+  # last code point of p, after dropping trailing U+10FFFF, with the next one.
+  # Each scrutinee is built with concat_String, so the match is not decided
+  # at compile time and these run the comparison of each backend.
+  Assertion(concat_String(["a", "\U0010ffff"]) matches "a${_}", "the greatest code point after a prefix"),
+  Assertion(notb(concat_String(["b", ""]) matches "a${_}"), "the upper bound does not start with the prefix"),
+  Assertion(notb(concat_String(["a", ""]) matches "ab${_}"), "a proper prefix of the literal"),
+  Assertion(concat_String(["\ud7ff", "z"]) matches "\ud7ff${_}", "literal prefix ending below the surrogates"),
+  Assertion(notb(concat_String(["\ue000", ""]) matches "\ud7ff${_}"), "the scalar value after U+D7FF"),
+  Assertion(concat_String(["a", "\U0010ffff"]) matches "a\U0010ffff${_}", "literal prefix ending in U+10FFFF"),
+  Assertion(notb(concat_String(["b", ""]) matches "a\U0010ffff${_}"), "upper bound of a prefix ending in U+10FFFF"),
+  Assertion(notb(concat_String(["a", "\U0010fffe"]) matches "a\U0010ffff${_}"), "below a prefix ending in U+10FFFF"),
+  Assertion(concat_String(["\U0010ffff", "\U0010ffffz"]) matches "\U0010ffff\U0010ffff${_}", "prefix of only U+10FFFF"),
+  Assertion(notb(concat_String(["\U0010ffff", "\U0010fffe"]) matches "\U0010ffff\U0010ffff${_}"), "below a prefix of only U+10FFFF"),
+  # C11 and C17 read ??= in a C literal as #, so the C backend escapes each ?
+  Assertion(
+    match concat_String(["?", "?=", "x"]):
+      case "??=${tail}":
+        tail matches "x"
+      case _:
+        False,
+    "literal prefix that is a C trigraph"),
+  Assertion(concat_String(["?", "?/"]) matches "??/", "literal that is a C trigraph"),
   Assertion(
     match "xy":
       case "$.{h}${t}":

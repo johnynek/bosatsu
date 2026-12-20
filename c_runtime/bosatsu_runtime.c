@@ -980,9 +980,9 @@ _Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_
 // Return the UTF-8 code point width at `offset`: 1, 2, 3, 4, or -1 for an
 // invalid byte offset/lead byte. String values are assumed valid UTF-8 by the
 // typed frontend, so we don't re-validate continuation bytes here.
-int bsts_string_code_point_bytes(BValue value, int offset) {
+int bsts_string_code_point_bytes(BValue value, size_t offset) {
     BSTS_String_View view = bsts_string_view_ref(&value);
-    if (offset < 0 || offset >= (int)view.len) return -1;
+    if (offset >= view.len) return -1;
     const unsigned char c = (const unsigned char)view.bytes[offset];
     if (c <= 0x7F) return 1;
     if ((c & 0xE0) == 0xC0) return 2;
@@ -996,9 +996,9 @@ int bsts_string_code_point_bytes(BValue value, int offset) {
  * String inputs are assumed valid UTF-8 from the type-directed pipeline, so
  * this decodes directly from the leading byte class.
  */
-BValue bsts_string_char_at(BValue value, int offset) {
+BValue bsts_string_char_at(BValue value, size_t offset) {
     BSTS_String_View view = bsts_string_view_ref(&value);
-    if (offset < 0 || offset >= (int)view.len) {
+    if (offset >= view.len) {
         // Invalid input
         return 0;
     }
@@ -1007,7 +1007,7 @@ BValue bsts_string_char_at(BValue value, int offset) {
     const char* bytes = view.bytes;
     const unsigned char *s = (const unsigned char*)(bytes + offset);
     unsigned char c = s[0];
-    int remaining = (int)view.len - offset;
+    size_t remaining = view.len - offset;
     uint32_t code_point = 0;
 
     if (c <= 0x7F) {
@@ -1034,11 +1034,11 @@ BValue bsts_string_char_at(BValue value, int offset) {
     return bsts_char_from_code_point(code_point);
 }
 
-// (&string, int, int) -> string
-BValue bsts_string_substring(BValue value, int start, int end) {
+// (&string, size_t, size_t) -> string
+BValue bsts_string_substring(BValue value, size_t start, size_t end) {
   BSTS_String_View view = bsts_string_view_ref(&value);
   size_t len = view.len;
-  if (start < 0 || end < start || (size_t)end > len) {
+  if (end < start || end > len) {
     // this is invalid
     return 0;
   }
@@ -1065,32 +1065,34 @@ BValue bsts_string_substring(BValue value, int start, int end) {
       abort();
     }
     bsts_string_set_len_meta(res, new_len, 0);
-    res->payload.ext.offset = str->payload.ext.offset + (size_t)start;
+    res->payload.ext.offset = str->payload.ext.offset + start;
     res->payload.ext.bytes = str->payload.ext.bytes;
     return BSTS_VALUE_FROM_PTR(res);
   }
 }
 
-// (String, int) -> String
-BValue bsts_string_substring_tail(BValue value, int byte_offset) {
-  return bsts_string_substring(value, byte_offset, (int)bsts_string_utf8_len_ref(&value));
+// (String, size_t) -> String
+BValue bsts_string_substring_tail(BValue value, size_t byte_offset) {
+  return bsts_string_substring(value, byte_offset, bsts_string_utf8_len_ref(&value));
 }
 
-int bsts_string_find(BValue haystack, BValue needle, int start) {
+// A string is shorter than BSTS_STRING_LEN_LIMIT = 2^63 bytes, so every offset
+// into one, and the length itself, fits in an int64_t and is never -1.
+int64_t bsts_string_find(BValue haystack, BValue needle, size_t start) {
     if (bsts_is_tiny_string(haystack) && bsts_is_tiny_string(needle)) {
       size_t haystack_len = bsts_tiny_string_len(haystack);
       size_t needle_len = bsts_tiny_string_len(needle);
       if (needle_len == 0) {
-        return (start <= (int)haystack_len) ? start : -1;
+        return (start <= haystack_len) ? (int64_t)start : -1;
       }
       if (haystack_len < needle_len) return -1;
-      if (start < 0 || start > (int)(haystack_len - needle_len)) return -1;
-      for (size_t i = (size_t)start; i <= haystack_len - needle_len; i++) {
+      if (start > haystack_len - needle_len) return -1;
+      for (size_t i = start; i <= haystack_len - needle_len; i++) {
         size_t j = 0;
         for (; j < needle_len; j++) {
           if (bsts_tiny_string_u8_at(haystack, i + j) != bsts_tiny_string_u8_at(needle, j)) break;
         }
-        if (j == needle_len) return (int)i;
+        if (j == needle_len) return (int64_t)i;
       }
       return -1;
     }
@@ -1104,18 +1106,20 @@ int bsts_string_find(BValue haystack, BValue needle, int start) {
     const char* needle_bytes = needle_view.bytes;
     if (needle_len == 0) {
         // Empty needle matches at start
-        return (start <= (int)haystack_len) ? start : -1;
+        return (start <= haystack_len) ? (int64_t)start : -1;
     }
 
     if (haystack_len < needle_len) return -1;
-    if (start < 0 || start > (int)(haystack_len - needle_len)) {
+    if (start > haystack_len - needle_len) {
         // Start position is out of bounds
         return -1;
     }
-
+    // A needle sliced from the haystack at `start` is the bytes there, so
+    // dropping a known prefix of a slice costs O(1) instead of O(needle_len).
+    if (haystack_bytes + start == needle_bytes) return (int64_t)start;
 
     // The maximum valid start index is haystack_len - needle_len
-    for (size_t i = (size_t)start; i <= haystack_len - needle_len; i++) {
+    for (size_t i = start; i <= haystack_len - needle_len; i++) {
         if (haystack_bytes[i] == needle_bytes[0]) {
             // Potential match found, check the rest of the needle
             size_t j;
@@ -1126,7 +1130,7 @@ int bsts_string_find(BValue haystack, BValue needle, int start) {
             }
             if (j == needle_len) {
                 // Full match found
-                return (int)i;
+                return (int64_t)i;
             }
         }
     }
@@ -1135,25 +1139,20 @@ int bsts_string_find(BValue haystack, BValue needle, int start) {
     return -1;
 }
 
-int bsts_string_rfind(BValue haystack, BValue needle, int start) {
+int64_t bsts_string_rfind(BValue haystack, BValue needle, size_t start) {
     if (bsts_is_tiny_string(haystack) && bsts_is_tiny_string(needle)) {
       size_t hlen = bsts_tiny_string_len(haystack);
       size_t nlen = bsts_tiny_string_len(needle);
-      if (nlen == 0) {
-        if (hlen == 0) return 0;
-        if (start < 0) start = (int)(hlen - 1);
-        if (start >= (int)hlen) return -1;
-        return start;
-      }
       if (hlen < nlen) return -1;
+      // Clamp start to last possible position where needle fits
       size_t max_pos = hlen - nlen;
-      size_t i = (start < 0) ? max_pos : (start > (int)max_pos ? max_pos : (size_t)start);
+      size_t i = (start > max_pos) ? max_pos : start;
       for (;; ) {
         size_t j = 0;
         for (; j < nlen; j++) {
           if (bsts_tiny_string_u8_at(haystack, i + j) != bsts_tiny_string_u8_at(needle, j)) break;
         }
-        if (j == nlen) return (int)i;
+        if (j == nlen) return (int64_t)i;
         if (i == 0) break;
         i--;
       }
@@ -1168,19 +1167,14 @@ int bsts_string_rfind(BValue haystack, BValue needle, int start) {
     const char* hbytes = h.bytes;
     const char* nbytes = n.bytes;
 
-    if (nlen == 0) {
-        if (hlen == 0) return 0;
-        if (start < 0) start = (int)(hlen - 1);
-        if (start >= (int)hlen) return -1;
-        return start;
-    }
-
     if (hlen < nlen) return -1;
 
     // Clamp start to last possible position where needle fits
     size_t max_pos = hlen - nlen;
-    size_t i = (start < 0) ? max_pos
-                           : (start > (int)max_pos ? max_pos : (size_t)start);
+    size_t i = (start > max_pos) ? max_pos : start;
+    if (nlen == 0) return (int64_t)i;
+    // as in bsts_string_find: this makes dropping a known suffix O(1)
+    if (hbytes + i == nbytes) return (int64_t)i;
 
     for (;; ) {
         if (hbytes[i] == nbytes[0]) {
@@ -1188,7 +1182,7 @@ int bsts_string_rfind(BValue haystack, BValue needle, int start) {
             for (; j < nlen; j++) {
                 if (hbytes[i + j] != nbytes[j]) break;
             }
-            if (j == nlen) return (int)i;
+            if (j == nlen) return (int64_t)i;
         }
         if (i == 0) break;
         i--;
@@ -1196,16 +1190,17 @@ int bsts_string_rfind(BValue haystack, BValue needle, int start) {
     return -1;
 }
 
+// fwrite, unlike printf's %.*s, writes embedded NUL bytes and takes a size_t
+// length.
 void bsts_string_println(BValue v) {
   BSTS_String_View view = bsts_string_view_ref(&v);
-  // TODO: if this string is somehow too big for an int this may fail
-  printf("%.*s\n", (int)view.len, view.bytes);
+  fwrite(view.bytes, 1, view.len, stdout);
+  fputc('\n', stdout);
 }
 
 void bsts_string_print(BValue v) {
   BSTS_String_View view = bsts_string_view_ref(&v);
-  // TODO: if this string is somehow too big for an int this may fail
-  printf("%.*s", (int)view.len, view.bytes);
+  fwrite(view.bytes, 1, view.len, stdout);
 }
 
 BValue bsts_integer_from_int(int32_t small_int) {
