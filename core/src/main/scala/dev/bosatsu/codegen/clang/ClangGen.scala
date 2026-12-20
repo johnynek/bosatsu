@@ -6,7 +6,18 @@ import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource, Idents}
 import dev.bosatsu.rankn.{DataRepr, Type}
-import dev.bosatsu.{Identifier, InSetCompiler, Int64Intrinsics, Lit, Matchless, Package, Predef, PackageName, TypeName}
+import dev.bosatsu.{
+  Identifier,
+  InSetCompiler,
+  Int64Intrinsics,
+  Lit,
+  Matchless,
+  MatchlessStringLoop,
+  Package,
+  PackageName,
+  Predef,
+  TypeName
+}
 import dev.bosatsu.Matchless.Expr
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.hashing.{Algo, HashValue}
@@ -1380,8 +1391,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             }
         }
 
-      def stringLoop(fold: StringLoop.Fold[K]): T[Code.ValueLike] = {
-        val count = StringLoop.countWhen(fold.state, fold.update)
+      def stringLoop(fold: MatchlessStringLoop.Fold[K]): T[Code.ValueLike] = {
+        val count = MatchlessStringLoop.countWhen(fold.state, fold.update)
         val fromZero = count.isDefined && fold.startsAtZero
         val size = TypeIdent.Named("size_t")
 
@@ -1531,7 +1542,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             pv(slotsArgName.bracket(Code.IntLiteral(BigInt(idx))))
           case LocalAnon(ident)              => getAnon(ident).widen
           case LocalAnonMut(ident)           => getAnon(ident).widen
-          case StringLoop(fold) => stringLoop(fold)
+          case MatchlessStringLoop(fold) => stringLoop(fold)
           case LetMut(LocalAnonMut(m), span) =>
             bindAnon(m) {
               for {

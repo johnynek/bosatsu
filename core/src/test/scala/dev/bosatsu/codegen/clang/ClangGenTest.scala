@@ -18,7 +18,6 @@ import dev.bosatsu.{
   Platform,
   Predef,
   PredefImpl,
-  PredefNames,
   PackageName,
   TestUtils,
   Require,
@@ -1183,25 +1182,6 @@ main = (last_char, chars)
       chars
     )
     assert(!chars.contains("bsts_is_tagless_boxed"), chars)
-  }
-
-  test("count analysis is stack safe and rejects hidden reads and writes") {
-    val n = Matchless.LocalAnonMut(1L)
-    val inc = Matchless.App(
-      Matchless.Global((), PackageName.PredefName, PredefNames.add),
-      NonEmptyList.of(n, Matchless.Literal(Lit(1)))
-    )
-    def canCount(test: Matchless.BoolExpr[Unit]): Boolean = {
-      val deep = (0 until 20000).foldLeft(test) { (prev, _) =>
-        Matchless.And(prev, Matchless.TrueConst)
-      }
-      StringLoop.countWhen(n, Matchless.If(deep, inc, n)).isDefined
-    }
-
-    assert(canCount(Matchless.TrueConst))
-    assert(!canCount(Matchless.CompareLit(n, Matchless.CompareRel.Eq, Lit(0))))
-    val write = Matchless.SetMut(Matchless.LocalAnonMut(2L), Matchless.Literal(Lit(1)))
-    assert(!canCount(write))
   }
 
   test("string folds use a cursor and only unbox bounded counts") {

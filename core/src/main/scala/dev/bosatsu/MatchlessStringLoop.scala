@@ -1,15 +1,14 @@
-package dev.bosatsu.codegen.clang
+package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.{Lit, PredefName, PredefNames}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.Matchless._
 
-/** Recognize a fold over code points before lowering the loop's temporaries
-  * to BValues. Only the input, accumulator and (optional) current Char need
-  * storage. No part of the remaining computation can observe a suffix.
+/** Recognize a fold over the code points of a string. The tail is only
+  * passed back to the loop, so backends can iterate over the original
+  * string without constructing a new suffix at each step.
   */
-private[clang] object StringLoop {
+private[bosatsu] object MatchlessStringLoop {
   private val tailName = PredefName.value("tail_or_empty_String")
   private val unconsName = PredefName.value("uncons_String")
   private val one = Literal(Lit.Integer(1))
@@ -97,8 +96,8 @@ private[clang] object StringLoop {
                 val hidden = slots - state.ident
                 for {
                   part <- readStep(rest, step)
-                  next <- updateArgs(a, b, part, inputFirst, hidden)
                   if avoids(first, slots) && avoids(second, slots) && avoids(finish, hidden)
+                  next <- updateArgs(a, b, part, inputFirst, hidden)
                 } yield Fold(input, seed, inputFirst, state, part.char, next, finish)
               case _ => None
             }
