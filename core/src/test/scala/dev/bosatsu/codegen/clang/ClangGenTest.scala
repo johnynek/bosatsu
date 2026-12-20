@@ -1207,11 +1207,16 @@ main = (plus, times, minus)
         .map(_.group(1))
         .toList
     assertEquals(builders, List("1", "0"), rendered)
+    // the words are data of the program: an array a function fills in on
+    // its stack costs the copy and a stack protector check
     assertEquals(
-      "= \\{ 1312754386, 3279151342, 2397638646, 1 \\};".r.findAllIn(rendered).length,
+      "static const uint32_t __bsts_l_int\\d+\\[4\\] = \\{ 1312754386, 3279151342, 2397638646, 1 \\};".r
+        .findAllIn(rendered)
+        .length,
       2,
       rendered
     )
+    assertEquals("uint32_t __bsts_l_int".r.findAllIn(rendered).length, 2, rendered)
     // built on first use and kept, as a top level value is
     val reads =
       "return bsts_read_or_build\\(&__bsts_t_lit\\d+, __bsts_t_lit__cons\\d+\\);".r
@@ -1223,6 +1228,75 @@ main = (plus, times, minus)
     assert(plus.nonEmpty, rendered)
     assertEquals(times, plus, rendered)
     assert(minus.nonEmpty && (minus != plus), rendered)
+  }
+
+  test("an integer literal is cached exactly when the runtime would allocate it") {
+    // The runtime holds a signed 63 bit Int in the BValue itself. Any other
+    // is allocated, also one that an int64_t holds.
+    val rendered = renderedC(
+      List("""package Test
+
+def int32_max(x: Int) -> Int: x.add(2147483647)
+def past_int32(x: Int) -> Int: x.add(2147483648)
+def below_int32(x: Int) -> Int: x.add(-2147483649)
+def immediate_max(x: Int) -> Int: x.add(4611686018427387903)
+def immediate_min(x: Int) -> Int: x.add(-4611686018427387904)
+def past_immediate(x: Int) -> Int: x.add(4611686018427387904)
+def below_immediate(x: Int) -> Int: x.add(-4611686018427387905)
+def int64_max(x: Int) -> Int: x.add(9223372036854775807)
+def int64_min(x: Int) -> Int: x.add(-9223372036854775808)
+
+main = (
+  int32_max, past_int32, below_int32, immediate_max, immediate_min,
+  past_immediate, below_immediate, int64_max, int64_min,
+)
+"""),
+      "main"
+    )
+    def body(name: String): String =
+      extractCFunction(rendered, s"_l_$name(BValue")
+
+    assert(body("int32__max").contains("bsts_integer_from_int(2147483647)"), rendered)
+    List(
+      "past__int32" -> "2147483648",
+      "below__int32" -> "-2147483649",
+      "immediate__max" -> "4611686018427387903",
+      "immediate__min" -> "-4611686018427387904"
+    ).foreach { case (name, value) =>
+      val fn = body(name)
+      assert(fn.contains(s"bsts_integer_from_int64($value)"), fn)
+      assert(!fn.contains("__bsts_t_lit__read"), fn)
+    }
+
+    val readFn = "__bsts_t_lit__read\\d+\\(\\)".r
+    val cached =
+      List("past__immediate", "below__immediate", "int64__max", "int64__min")
+        .map { name =>
+          val fn = body(name)
+          assert(!fn.contains("bsts_integer_from_int"), fn)
+          readFn.findFirstIn(fn).getOrElse(fail(s"$name builds its literal on each call: $fn"))
+        }
+    assertEquals(cached.distinct.length, 4, rendered)
+
+    // each is built from its sign and the words of its magnitude: 2^62,
+    // 2^62 + 1, 2^63 - 1 and 2^63
+    val builders =
+      "static const uint32_t (__bsts_l_int\\d+)\\[2\\] = \\{ (\\d+), (\\d+) \\};\\s+return bsts_integer_from_words_copy\\((\\d), 2, \\1\\);".r
+        .findAllMatchIn(rendered)
+        .map(m => (m.group(4).nn, m.group(2).nn, m.group(3).nn))
+        .toList
+    assertEquals(builders.length, 4, rendered)
+    assertEquals(
+      builders.toSet,
+      Set(
+        ("1", "0", "1073741824"),
+        ("0", "1", "1073741824"),
+        ("1", "4294967295", "2147483647"),
+        ("0", "0", "2147483648")
+      ),
+      rendered
+    )
+    assert(!rendered.contains("INT64_MIN"), rendered)
   }
 
   test("an Int64 conversion of a literal exposed by inlining a helper is folded") {

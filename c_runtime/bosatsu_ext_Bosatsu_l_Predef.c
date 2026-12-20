@@ -87,8 +87,8 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_gcd__Int(BValue a, BValue b) {
   while(!bsts_integer_equals(b, zero)) {
     BValue tb = b;
 
-    BValue divmod = bsts_integer_div_mod(a, b);
-    b = get_struct_index(divmod, 1);
+    // only the remainder is needed, and for small Ints this allocates nothing
+    b = bsts_integer_mod(a, b);
     a = tb;
   }
 

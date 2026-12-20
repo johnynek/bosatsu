@@ -21,6 +21,11 @@ object Code {
       a match {
         case Static => staticDoc
       }
+
+    // the attributes, and the space before what they apply to
+    def prefixDoc(attrs: List[Attr]): Doc =
+      if (attrs.isEmpty) Doc.empty
+      else Doc.intercalate(Doc.space, attrs.map(toDoc)) + Doc.space
   }
 
   sealed trait TypeIdent {
@@ -40,6 +45,7 @@ object Code {
     case class Ptr(tpe: TypeIdent) extends TypeIdent
     val Int: TypeIdent = Named("int")
     val UInt32: TypeIdent = Named("uint32_t")
+    val ConstUInt32: TypeIdent = Named("const uint32_t")
     val Char: TypeIdent = Named("char")
     val BValue: TypeIdent = Named("BValue")
     val AtomicBValue: TypeIdent = Named("_Atomic BValue")
@@ -444,7 +450,7 @@ object Code {
       def loop(values: List[ValueLike], acc: List[Expression]): F[Statement] =
         values match {
           case Nil =>
-            Monad[F].pure(DeclareArray(tpe, ident, Right(acc.reverse)))
+            Monad[F].pure(DeclareArray(Nil, tpe, ident, Right(acc.reverse)))
           case (e: Expression) :: tail =>
             loop(tail, e :: acc)
           case h :: tail =>
@@ -640,6 +646,7 @@ object Code {
 
   case class Assignment(target: Expression, value: Expression) extends Statement
   case class DeclareArray(
+      attrs: List[Attr],
       tpe: TypeIdent,
       ident: Ident,
       values: Either[Int, List[Expression]]
@@ -906,11 +913,13 @@ object Code {
         (d(cond) + (questionDoc + d(t) + colonDoc + d(f)).nested(4)).grouped
       // Statements
       case Assignment(t, v) => toDoc(t) + (equalsDoc + (toDoc(v) + semiDoc))
-      case DeclareArray(tpe, nm, values) =>
+      case DeclareArray(attrs, tpe, nm, values) =>
         // Foo bar[size] = {v(0), v(1), ...};
         // or
         // Foo bar[size];
-        val tpeName = TypeIdent.toDoc(tpe) + Doc.space + toDoc(nm)
+        // either one after its attributes, such as static
+        val tpeName =
+          Attr.prefixDoc(attrs) + TypeIdent.toDoc(tpe) + Doc.space + toDoc(nm)
         values match {
           case Right(init) =>
             val len = init.size
@@ -931,14 +940,7 @@ object Code {
             tpeName + leftBracket + Doc.str(len) + rightBracket + semiDoc
         }
       case DeclareVar(attrs, tpe, ident, v) =>
-        val attrDoc =
-          if (attrs.isEmpty) Doc.empty
-          else {
-            Doc.intercalate(
-              Doc.space,
-              attrs.map(a => Attr.toDoc(a))
-            ) + Doc.space
-          }
+        val attrDoc = Attr.prefixDoc(attrs)
 
         val prefix = Doc.intercalate(
           Doc.space,
@@ -952,14 +954,7 @@ object Code {
           case None      => prefix + semiDoc
         }
       case DeclareFn(attrs, tpe, ident, args, v) =>
-        val attrDoc =
-          if (attrs.isEmpty) Doc.empty
-          else {
-            Doc.intercalate(
-              Doc.space,
-              attrs.map(a => Attr.toDoc(a))
-            ) + Doc.space
-          }
+        val attrDoc = Attr.prefixDoc(attrs)
 
         val paramDoc =
           // f() declares a function without saying what its parameters

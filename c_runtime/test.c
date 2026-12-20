@@ -3014,6 +3014,72 @@ void test_integer() {
   }
 }
 
+static int bytes_to_string_finalized = 0;
+
+static void count_bytes_to_string_finalized(void* obj, void* client_data) {
+  (void)obj;
+  (void)client_data;
+  bytes_to_string_finalized++;
+}
+
+#define BYTES_TO_STRING_COUNT 64
+// longer than a String holds in its header, so the String shares the buffer
+#define BYTES_TO_STRING_LEN 64
+// a root for the collector: every String here stays reachable
+static BValue bytes_to_string_roots[BYTES_TO_STRING_COUNT];
+
+static int bytes_to_string_offset(int i) {
+  // half are slices, whose bytes start inside the buffer
+  return (i % 2) * 8;
+}
+
+static void bytes_to_string_make(int i) {
+  uint8_t* data = bsts_bytes_alloc_data(BYTES_TO_STRING_LEN);
+  memset(data, 'a' + (i % 26), BYTES_TO_STRING_LEN);
+  GC_register_finalizer_no_order(data, count_bytes_to_string_finalized, NULL, NULL, NULL);
+  int offset = bytes_to_string_offset(i);
+  BValue bytes = bsts_bytes_wrap(data, offset, BYTES_TO_STRING_LEN - offset);
+  BValue opt = ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(bytes);
+  assert(bsts_option_is_some(opt), "valid utf8 bytes should convert to a String");
+  bytes_to_string_roots[i] = bsts_option_get(opt);
+}
+
+// utf8_Bytes_to_String shares the buffer of its Bytes with the String. The
+// String has to keep that buffer alive after the Bytes is gone.
+static void test_bytes_to_string_keeps_buffer_alive(void) {
+  bytes_to_string_finalized = 0;
+  for (int i = 0; i < BYTES_TO_STRING_COUNT; i++) {
+    bytes_to_string_make(i);
+  }
+  for (int round = 0; round < 3; round++) {
+    GC_gcollect();
+    GC_invoke_finalizers();
+  }
+  if (bytes_to_string_finalized != 0) {
+    printf("%d of %d buffers were collected while their String was reachable\n",
+        bytes_to_string_finalized, BYTES_TO_STRING_COUNT);
+    exit(1);
+  }
+  // anything collected by mistake would be reused here
+  for (int i = 0; i < 8 * BYTES_TO_STRING_COUNT; i++) {
+    char* reuse = GC_malloc_atomic(BYTES_TO_STRING_LEN);
+    assert(reuse != NULL, "GC_malloc_atomic should succeed");
+    memset(reuse, '!', BYTES_TO_STRING_LEN);
+  }
+  char expected[BYTES_TO_STRING_LEN];
+  for (int i = 0; i < BYTES_TO_STRING_COUNT; i++) {
+    memset(expected, 'a' + (i % 26), BYTES_TO_STRING_LEN);
+    assert_string_bytes(
+        bytes_to_string_roots[i],
+        expected,
+        (size_t)(BYTES_TO_STRING_LEN - bytes_to_string_offset(i)),
+        "a String made from Bytes should keep its contents across collections");
+  }
+  for (int i = 0; i < BYTES_TO_STRING_COUNT; i++) {
+    bytes_to_string_roots[i] = 0;
+  }
+}
+
 void test_runtime_strings() {
 
   char* hello = "hello1";
@@ -7530,6 +7596,7 @@ int main(int argc, char** argv) {
   GC_init();
   test_runtime_enum_struct();
   test_runtime_strings();
+  test_bytes_to_string_keeps_buffer_alive();
 #if !defined(_WIN32)
   test_strings_past_int_max();
 #endif

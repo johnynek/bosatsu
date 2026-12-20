@@ -1126,54 +1126,53 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         lit match {
           case c @ Lit.Chr(_) => pv(charLiteral(c))
           case Lit.Integer(toBigInteger) =>
-            try {
-              val iv = toBigInteger.intValueExact()
-              pv(RuntimeIdent("bsts_integer_from_int")(Code.IntLiteral(iv)))
-            } catch {
-              case _: ArithmeticException =>
-                try {
-                  val lv = toBigInteger.longValueExact()
-                  val int64Const =
-                    if (lv == Long.MinValue) Code.Ident("INT64_MIN")
-                    else Code.IntLiteral(BigInt(lv))
-                  pv(
-                    RuntimeIdent("bsts_integer_from_int64")(
-                      int64Const
+            // bitLength leaves out the sign bit
+            val bits = toBigInteger.bitLength
+            if (bits < 32)
+              pv(ClangGen.integerFromInt(Code.IntLiteral(toBigInteger.intValue)))
+            else if (bits < ClangGen.smallIntPayloadBits)
+              // The runtime holds this in the BValue itself, and the test
+              // of the range in bsts_integer_from_int64 is of a constant.
+              pv(
+                RuntimeIdent("bsts_integer_from_int64")(
+                  Code.IntLiteral(BigInt(toBigInteger))
+                )
+              )
+            else {
+              // The runtime allocates any other Int, so each such literal
+              // is built on its first use and then kept, as a top level
+              // value is. It is built from its sign and the uint32 words
+              // of its magnitude, the least significant first:
+              // bsts_integer_from_words_copy(_Bool is_pos, size_t size, const uint32_t* words);
+              val isPos = toBigInteger.signum >= 0
+              val two32 = BigInteger.ONE.shiftLeft(32)
+              val words = List.unfold(toBigInteger.abs) { current =>
+                if (current.signum > 0)
+                  Some(
+                    (
+                      Code.IntLiteral(current.mod(two32).longValue()),
+                      current.shiftRight(32)
                     )
                   )
-                } catch {
-                  case _: ArithmeticException =>
-                    // emit the uint32 words and sign
-                    val isPos = toBigInteger.signum >= 0
-                    var current =
-                      if (isPos) toBigInteger else toBigInteger.negate()
-                    val two32 = BigInteger.ONE.shiftLeft(32)
-                    val bldr = List.newBuilder[Code.IntLiteral]
-                    while (current.compareTo(BigInteger.ZERO) > 0) {
-                      bldr += Code.IntLiteral(current.mod(two32).longValue())
-                      current = current.shiftRight(32)
-                    }
-                    val lits = bldr.result()
-                    // call:
-                    // bsts_integer_from_words_copy(_Bool is_pos, size_t size, int32_t* words);
-                    //
-                    // This allocates, so each such literal is built on its
-                    // first use and then kept, as a top level value is.
-                    staticLiteral(lit) {
-                      newLocalName("int").map { ident =>
-                        Code.DeclareArray(
-                          Code.TypeIdent.UInt32,
-                          ident,
-                          Right(lits)
-                        ) +:
-                          RuntimeIdent("bsts_integer_from_words_copy")(
-                            if (isPos) Code.TrueLit else Code.FalseLit,
-                            Code.IntLiteral(lits.length),
-                            ident
-                          )
-                      }
-                    }
+                else None
+              }
+              staticLiteral(lit) {
+                newLocalName("int").map { ident =>
+                  // static const, so the words are data of the program
+                  // and not an array each call fills in on its stack
+                  Code.DeclareArray(
+                    Code.Attr.Static :: Nil,
+                    Code.TypeIdent.ConstUInt32,
+                    ident,
+                    Right(words)
+                  ) +:
+                    RuntimeIdent("bsts_integer_from_words_copy")(
+                      if (isPos) Code.TrueLit else Code.FalseLit,
+                      Code.IntLiteral(words.length),
+                      ident
+                    )
                 }
+              }
             }
 
           case Lit.Str(toStr) => StringApi.fromString(toStr)
@@ -2150,7 +2149,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   Code.IntLiteral(byte.toInt & 0xff)
                 }.toList
               newLocalName("str").map { ident =>
-                Code.DeclareArray(Code.TypeIdent.Char, ident, Right(lits)) +:
+                Code.DeclareArray(Nil, Code.TypeIdent.Char, ident, Right(lits)) +:
                   RuntimeIdent("bsts_string_from_utf8_bytes_copy")(
                     Code.IntLiteral(lits.length),
                     ident
@@ -2297,6 +2296,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     Some(quietFn(Code.Ident("argc"), Code.Ident("argv")))
                   ),
                   Code.DeclareArray(
+                    Nil,
                     Code.TypeIdent.Named("BSTS_Test_Result"),
                     results,
                     Left(testCount)
@@ -2344,6 +2344,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 object ClangGen {
   private val integerFromInt: Code.Ident =
     RuntimeIdent("bsts_integer_from_int")
+
+  // BSTS_SMALL_INT_PAYLOAD_BITS in bosatsu_runtime.h: an Int that fits in
+  // this many bits, its sign among them, is held in the BValue itself, and
+  // the runtime allocates any other.
+  private[bosatsu] val smallIntPayloadBits: Int = 63
 
   sealed abstract class Error {
     def display: Doc =

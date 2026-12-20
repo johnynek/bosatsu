@@ -190,6 +190,10 @@ static inline BValue get_tagless_index(BValue v, int idx) {
 BValue bsts_string_from_utf8_bytes_copy(size_t len, const char* bytes);
 // This is dangerous, it should not be mutated after returned 
 BValue bsts_string_mut(size_t len);
+// A String of bytes[0..len) that does not copy them, unless it is short
+// enough to hold them itself. The bytes must not change, and must last as
+// long as the String: static storage does, and so does memory the collector
+// owns, which the String keeps alive.
 BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes);
 // A String of bytes[0..len), for bytes that may not be UTF-8, such as bytes
 // from the operating system. It replaces each maximal subpart of an
@@ -396,7 +400,7 @@ static inline BValue bsts_integer_from_int64(int64_t value) {
 }
 BValue bsts_integer_from_uint64(uint64_t value);
 int32_t bsts_integer_to_int32(BValue bint);
-BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, uint32_t* words);
+BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, const uint32_t* words);
 // Integer-specific helper: callers must already know the value is an Integer.
 static inline _Bool bsts_integer_is_small(BValue value) {
   return (value & (BValue)((uintptr_t)0x1)) == (BValue)((uintptr_t)0x1);
@@ -760,6 +764,12 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 // are only read at constant offsets, and need none. An external that
 // allocates a buffer of its own from the collector should use this too.
 #define BSTS_BUFFER_BYTES(bytes) ((size_t)(bytes) + 1)
+
+// GC_malloc_atomic is only for such buffers, and only when what they hold is
+// bytes or words and never a pointer. The collector does not look inside an
+// atomic allocation, so a pointer stored in one does not keep what it points
+// to alive. A struct that holds a pointer, such as the header of a String or
+// of a Bytes that shares another value's buffer, is allocated with GC_malloc.
 
 // should be called in main before accessing any BValue top level functions
 void init_statics(void);

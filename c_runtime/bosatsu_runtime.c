@@ -591,9 +591,13 @@ BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes) {
   if (len <= MEDIUM_STRING_MAX_LEN) {
     return bsts_string_inline16_from_bytes_copy(len, bytes);
   }
-  BSTS_String* str = GC_malloc_atomic(sizeof(BSTS_String));
+  // Not GC_malloc_atomic: the collector has to see the pointer to bytes,
+  // which may be memory it owns (utf8_Bytes_to_String shares the buffer of
+  // its Bytes). An atomic header would let that buffer be collected while
+  // the String is still in use.
+  BSTS_String* str = GC_malloc(sizeof(BSTS_String));
   if (str == NULL) {
-    perror("failed to GC_malloc_atomic in bsts_string_from_utf8_bytes_static");
+    perror("failed to GC_malloc in bsts_string_from_utf8_bytes_static");
     abort();
   }
   bsts_string_set_len_meta(str, len, 0);
@@ -1171,7 +1175,7 @@ static BValue bsts_maybe_small_int_words(_Bool is_pos, size_t size, const uint32
     return bsts_small_int_from_int64_unchecked(-(int64_t)magnitude);
 }
 
-BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, uint32_t* words) {
+BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, const uint32_t* words) {
     // remove any leading 0 words
     while ((size > 1) && (words[size - 1] == 0)) {
       size--;

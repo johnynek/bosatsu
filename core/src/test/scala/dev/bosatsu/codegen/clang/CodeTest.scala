@@ -254,6 +254,7 @@ class CodeTest extends munit.ScalaCheckSuite {
     checkCode(Ident("foo").bracket(IntLiteral(BigInt(42))), "foo[42]")
     checkCode(
       DeclareArray(
+        Nil,
         TypeIdent.Named("Foo"),
         "bar",
         Right(List(Ident("baz"), IntLiteral(BigInt(42))))
@@ -261,8 +262,17 @@ class CodeTest extends munit.ScalaCheckSuite {
       "Foo bar[2] = { baz, 42 };"
     )
     checkCode(
-      DeclareArray(TypeIdent.Named("Foo"), "bar", Left(42)),
+      DeclareArray(Nil, TypeIdent.Named("Foo"), "bar", Left(42)),
       "Foo bar[42];"
+    )
+    checkCode(
+      DeclareArray(
+        Attr.Static :: Nil,
+        TypeIdent.ConstUInt32,
+        "words",
+        Right(List(IntLiteral(BigInt(1)), IntLiteral(BigInt(2))))
+      ),
+      "static const uint32_t words[2] = { 1, 2 };"
     )
     checkCode(Ident("foo").addr, "&foo")
     checkCode(Ident("foo").select("bar").addr, "&foo.bar")
