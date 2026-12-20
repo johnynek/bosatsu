@@ -789,7 +789,14 @@ BValue bsts_read_or_build_slow(_Atomic BValue* target, BConstruct cons);
 // Read the cached top level value, building it on first use. This may build
 // twice when threads race, which is safe: Bosatsu values are pure, so a
 // second build only makes garbage.
-static inline BValue read_or_build(_Atomic BValue* target, BConstruct cons) {
+//
+// The name is part of the contract with generated C. Generated C that
+// starts its statics at zero, as the compiler did before
+// BSTS_TOP_LEVEL_UNINIT, calls read_or_build: that name is gone so that
+// such C fails to build against this runtime instead of reading every top
+// level value as zero. Rename this again when a change to the layout of
+// values would let C from an older compiler build and then run wrong.
+static inline BValue bsts_read_or_build(_Atomic BValue* target, BConstruct cons) {
   BValue result = atomic_load_explicit(target, memory_order_acquire);
   if (BSTS_LIKELY(result != BSTS_TOP_LEVEL_UNINIT)) return result;
   return bsts_read_or_build_slow(target, cons);

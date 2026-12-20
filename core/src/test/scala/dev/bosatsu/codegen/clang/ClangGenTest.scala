@@ -504,7 +504,7 @@ main = set_in_range_ok
               .isEmpty
           )
           assert(
-            "read_or_build\\(&___bsts_s_.*set__in__range__ok".r
+            "bsts_read_or_build\\(&___bsts_s_.*set__in__range__ok".r
               .findFirstIn(rendered)
               .isEmpty
           )
@@ -574,7 +574,7 @@ main = use
               .nonEmpty
           )
           assert(
-            "read_or_build\\(&___bsts_s_.*eq__int__alias".r
+            "bsts_read_or_build\\(&___bsts_s_.*eq__int__alias".r
               .findFirstIn(rendered)
               .nonEmpty
           )
@@ -695,7 +695,7 @@ main = set_in_range_ok
               .isEmpty
           )
           assert(
-            "read_or_build\\(&___bsts_s_.*set__in__range__ok".r
+            "bsts_read_or_build\\(&___bsts_s_.*set__in__range__ok".r
               .findFirstIn(rendered)
               .isEmpty
           )

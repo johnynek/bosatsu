@@ -380,6 +380,19 @@ class ReservedNamesTest extends munit.FunSuite {
     })
   }
 
+  test("the C runtime ships a header for each package with built-in externals") {
+    // `transpile c --gen_ext_headers` writes no stub for these packages and
+    // relies on the runtime's header, which defines some externals inline.
+    val packages = Predef.jvmExternals.toMap.keysIterator.map(_._1).toList.distinct
+    assert(packages.nonEmpty, "found no built-in externals")
+    failIfAny(packages.flatMap { pack =>
+      val header =
+        s"${codegen.Idents.escape("bosatsu_ext_", pack.parts.toList.mkString("/"))}.h"
+      if (Files.isRegularFile(Paths.get("c_runtime", header))) Nil
+      else List(s"c_runtime/$header is missing: ${pack.asString} has built-in externals")
+    })
+  }
+
   // the scan itself, on small sources
 
   test("the scan reads qualified, imported, renamed and multi-line uses") {

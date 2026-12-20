@@ -107,6 +107,37 @@ class ExternalNamespaceTest extends munit.FunSuite {
     assert(!rendered.contains(dep))
   }
 
+  test("supplied stubs leave out the packages the C runtime implements") {
+    val extType = Type.Fun(Type.IntType, Type.IntType)
+    val nativePackage = PackageName.parts("My", "Native")
+    val ns = namespace(SortedMap(
+      root -> Map(
+        PackageName.PredefName -> List((Identifier.Name("add"), extType)),
+        packageName -> List((externalName, extType)),
+        nativePackage -> List((Identifier.Name("twice"), extType))
+      )
+    ))
+    val gen = new ClangGen(ns)
+
+    // The runtime's own header defines add inline: a stub of prototypes
+    // beside the generated C would hide it and leave add undefined.
+    assertEquals(
+      gen.generateExternalsStub.keys.toList,
+      List(
+        "bosatsu_ext_Bosatsu_l_Predef.h",
+        "bosatsu_ext_Bosatsu_l_Prog.h",
+        "bosatsu_ext_My_l_Native.h"
+      )
+    )
+    val supplied = gen.generateSuppliedExternalsStub
+    assertEquals(supplied.keys.toList, List("bosatsu_ext_My_l_Native.h"))
+    assert(
+      supplied("bosatsu_ext_My_l_Native.h")
+        .render(80)
+        .contains("___bsts_g_My_l_Native_l_twice")
+    )
+  }
+
   test("native bindings share a C symbol only for one implementation and ABI") {
     val left = "release_1"
     val right = "release_2"

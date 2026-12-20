@@ -24,6 +24,20 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
   def generateExternalsStub: SortedMap[String, Doc] =
     ExternalResolver.stdExternals.generateExternalsStub
 
+  /** The stub headers for the externals a program has to supply itself.
+    *
+    * The C runtime ships the headers of the externals it implements, and
+    * defines some of those externals in them, inline. A stub for one of
+    * those packages, written next to the generated C, would be found first
+    * and declare functions that the runtime's library does not export.
+    */
+  def generateSuppliedExternalsStub: SortedMap[String, Doc] = {
+    val shipped = ExternalResolver.FromJvmExternals.names.iterator.map {
+      case (_, pack, _) => ExternalResolver.stdExtFileName(pack)
+    }.toSet
+    generateExternalsStub.filterNot { case (header, _) => shipped(header) }
+  }
+
   trait ExternalResolver {
     def names: Iterable[(K, PackageName, SortedSet[Bindable])]
     def apply(
@@ -1669,7 +1683,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               } yield ()
             case someValue =>
               // TODO: if we can create the value statically, we don't
-              // need the read_or_build trick
+              // need the bsts_read_or_build trick
               //
               // we materialize an Atomic value to hold the static data
               // then we generate a function to populate the value
@@ -1690,7 +1704,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           readFn: Code.Ident
       ): T[Unit] =
         // TODO: if we can create the value statically, we don't
-        // need the read_or_build trick
+        // need the bsts_read_or_build trick
         //
         // we materialize an Atomic value to hold the static data
         // then we generate a function to populate the value
@@ -1712,7 +1726,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               Some(Code.block(Code.returnValue(vl)))
             )
           )
-          res = RuntimeIdent("read_or_build")(value.addr, consFn)
+          res = RuntimeIdent("bsts_read_or_build")(value.addr, consFn)
           _ <- appendStatement(
             Code.DeclareFn(
               Code.Attr.Static :: Nil,

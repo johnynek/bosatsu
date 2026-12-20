@@ -22,11 +22,11 @@ static _Atomic BValue bsts_i64_min_bound_value = BSTS_TOP_LEVEL_UNINIT;
 static _Atomic BValue bsts_i64_max_bound_value = BSTS_TOP_LEVEL_UNINIT;
 
 static BValue bsts_i64_min_bound(void) {
-  return read_or_build(&bsts_i64_min_bound_value, bsts_i64_min_bound_cons);
+  return bsts_read_or_build(&bsts_i64_min_bound_value, bsts_i64_min_bound_cons);
 }
 
 static BValue bsts_i64_max_bound(void) {
-  return read_or_build(&bsts_i64_max_bound_value, bsts_i64_max_bound_cons);
+  return bsts_read_or_build(&bsts_i64_max_bound_value, bsts_i64_max_bound_cons);
 }
 
 static uint64_t bsts_int64_arithmetic_shift_right_bits(uint64_t bits, uint32_t shift) {

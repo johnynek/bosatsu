@@ -3276,7 +3276,7 @@ void free_statics(void) {
 }
 
 /**
- * The first read of a top level value: see read_or_build in bosatsu_runtime.h.
+ * The first read of a top level value: see bsts_read_or_build in bosatsu_runtime.h.
  * This may build twice in concurrency situations but recall Bosatsu is a statically typed
  * and pure language, so running a constructor twice is never a problem, it just creates
  * some extra garbage to collect.

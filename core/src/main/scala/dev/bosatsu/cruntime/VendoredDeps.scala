@@ -46,7 +46,12 @@ object VendoredDeps {
   // of two words up to four. The runtime asks for the byte itself where it
   // is needed (BSTS_BUFFER_BYTES in bosatsu_runtime.h), and the cells it
   // allocates most are then not padded.
+  //
+  // Only a runtime that asks for the byte can do without the padding. Its
+  // deps.json says so with recipe_version 2 or later; an older runtime gets
+  // the collector as it was built for it.
   private val dontAddByteAtEnd = "-DDONT_ADD_BYTE_AT_END"
+  private val firstUnpaddedRecipeVersion = 2
 
   def maybeLoadManifest[F[_], P](
       runtimeRoot: P
@@ -351,6 +356,7 @@ object VendoredDeps {
     else {
       val configureArgs =
         bdwgcConfigureArgs(
+          context.recipe_version,
           context.os,
           context.profile,
           platformIO.pathToString(sourceRoot),
@@ -373,6 +379,7 @@ object VendoredDeps {
   }
 
   private[cruntime] def bdwgcConfigureArgs(
+      recipeVersion: Int,
       normalizedHostOs: String,
       profile: String,
       sourceRoot: String,
@@ -383,8 +390,9 @@ object VendoredDeps {
     val buildType =
       if (profile.equalsIgnoreCase("debug")) "Debug" else "Release"
 
-    val cFlags =
-      s"-DCMAKE_C_FLAGS=${bdwgcCMakeCFlags(normalizedHostOs, inheritedCFlags)}"
+    val maybeCFlags =
+      bdwgcCMakeCFlags(recipeVersion, normalizedHostOs, inheritedCFlags).toList
+        .map(flags => s"-DCMAKE_C_FLAGS=$flags")
 
     List(
       "-S",
@@ -393,22 +401,27 @@ object VendoredDeps {
       buildDir,
       s"-DCMAKE_BUILD_TYPE=$buildType",
       s"-DCMAKE_INSTALL_PREFIX=$prefix"
-    ) ::: cFlags :: List(
+    ) ::: maybeCFlags ::: List(
       "-DBUILD_SHARED_LIBS=OFF",
       "-DBUILD_TESTING=OFF",
       "-Denable_threads=ON"
     )
   }
 
+  // None leaves CMAKE_C_FLAGS to CMake, which then takes CFLAGS from the
+  // environment itself.
   private def bdwgcCMakeCFlags(
+      recipeVersion: Int,
       normalizedHostOs: String,
       inheritedCFlags: Option[String]
-  ): String = {
+  ): Option[String] = {
     val forOs =
       if (CDeps.normalizeOs(normalizedHostOs) == "macos")
         Some(appendCFlag(inheritedCFlags, noDescCatchExceptionRaise))
-      else inheritedCFlags
-    appendCFlag(forOs, dontAddByteAtEnd)
+      else None
+    if (recipeVersion >= firstUnpaddedRecipeVersion)
+      Some(appendCFlag(forOs.orElse(inheritedCFlags), dontAddByteAtEnd))
+    else forOs
   }
 
   private def appendCFlag(

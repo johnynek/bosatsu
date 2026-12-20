@@ -265,6 +265,8 @@ class Bazel:
     def __init__(self, executable: str, work: Path) -> None:
         self.executable = executable
         self.work = work
+        # Set by checkout_runtime when this run first archives c_runtime.
+        self.checkout_runtime_archive: Path | None = None
         self.repository_cache = work / "repository-cache"
         self.disk_cache = work / "disk-cache"
         # Each output base maps to the workspace that started its server, so
@@ -1294,12 +1296,15 @@ def checkout_files(*paths: str) -> list[str]:
 def checkout_runtime(bazel: Bazel) -> Path:
     """Archives c_runtime as it is, as the release workflow does."""
     runtime = bazel.work / "checkout-runtime" / "bosatsu-c-runtime-checkout.tar.gz"
-    if not runtime.exists():
+    # Once for each run: a work directory kept from an earlier run may hold
+    # the archive of a c_runtime that has changed since.
+    if bazel.checkout_runtime_archive is None:
         runtime.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(runtime, "w:gz") as archive:
             for name in checkout_files("c_runtime"):
                 archive.add(REPO / name, arcname=name, recursive=False)
-    return runtime
+        bazel.checkout_runtime_archive = runtime
+    return bazel.checkout_runtime_archive
 
 
 def checkout_toolchain(bazel: Bazel, candidate: Path) -> str:
