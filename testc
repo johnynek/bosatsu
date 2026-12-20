@@ -77,7 +77,7 @@ done
 "$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Bytes.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Bytes.o"
 "$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Array.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Array.o"
 "$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_Num_l_Float64.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_Num_l_Float64.o"
-"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/output.o"
+"$CC" $GC_CFLAGS -O2 -Wall -Wno-unused-function -c "$tmp_dir/output.c" -o "$tmp_dir/output.o"
 "$CC" $GC_CFLAGS -O2 -Wall -o "$tmp_dir/test_exe" \
   "$tmp_dir/output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
@@ -111,7 +111,7 @@ done
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   c --main Bosatsu/LsExample --outdir "$tmp_dir"
 
-"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/ls_output.o"
+"$CC" $GC_CFLAGS -O2 -Wall -Wno-unused-function -c "$tmp_dir/output.c" -o "$tmp_dir/ls_output.o"
 "$CC" $GC_CFLAGS -O2 -Wall -o "$tmp_dir/ls_exe" \
   "$tmp_dir/ls_output.o" \
   "$tmp_dir/bosatsu_runtime.o" \
@@ -147,7 +147,7 @@ check_ls_output "$ls_output"
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
   c --main Bosatsu/IO/CreateModeMain --outdir "$tmp_dir"
 
-"$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/output.c" -o "$tmp_dir/create_mode_output.o"
+"$CC" $GC_CFLAGS -O2 -Wall -Wno-unused-function -c "$tmp_dir/output.c" -o "$tmp_dir/create_mode_output.o"
 "$CC" $GC_CFLAGS -O2 -Wall -o "$tmp_dir/create_mode_exe" \
   "$tmp_dir/create_mode_output.o" \
   "$tmp_dir/bosatsu_runtime.o" \

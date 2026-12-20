@@ -123,7 +123,7 @@ class CodeTest extends munit.ScalaCheckSuite {
 
     checkCode(
       DeclareFn(Nil, TypeIdent.Named("Foo").ptr, Ident("bar"), Nil, None),
-      "Foo* bar();"
+      "Foo* bar(void);"
     )
     checkCode(
       DeclareFn(
@@ -202,11 +202,11 @@ class CodeTest extends munit.ScalaCheckSuite {
     checkCode(
       Switch(
         Ident("tag"),
-        NonEmptyList.of(
+        List(
           IntLiteral(0) -> block(Ident("x") := IntLiteral(1), Break),
           IntLiteral(2) -> block(Ident("x") := IntLiteral(3), Break)
         ),
-        Some(block(Ident("x") := IntLiteral(4), Break))
+        block(Ident("x") := IntLiteral(4), Break)
       ),
       "switch (tag) {\n" +
         "    case 0: {\n" +
@@ -224,15 +224,9 @@ class CodeTest extends munit.ScalaCheckSuite {
         "}"
     )
     checkCode(
-      Switch(
-        Ident("tag"),
-        NonEmptyList.of(
-          IntLiteral(0) -> block(Break)
-        ),
-        None
-      ),
+      Switch(Ident("tag"), Nil, block(Break)),
       "switch (tag) {\n" +
-        "    case 0: {\n" +
+        "    default: {\n" +
         "        break;\n" +
         "    }\n" +
         "}"
@@ -260,6 +254,7 @@ class CodeTest extends munit.ScalaCheckSuite {
     checkCode(Ident("foo").bracket(IntLiteral(BigInt(42))), "foo[42]")
     checkCode(
       DeclareArray(
+        Nil,
         TypeIdent.Named("Foo"),
         "bar",
         Right(List(Ident("baz"), IntLiteral(BigInt(42))))
@@ -267,8 +262,17 @@ class CodeTest extends munit.ScalaCheckSuite {
       "Foo bar[2] = { baz, 42 };"
     )
     checkCode(
-      DeclareArray(TypeIdent.Named("Foo"), "bar", Left(42)),
+      DeclareArray(Nil, TypeIdent.Named("Foo"), "bar", Left(42)),
       "Foo bar[42];"
+    )
+    checkCode(
+      DeclareArray(
+        Attr.Static :: Nil,
+        TypeIdent.ConstUInt32,
+        "words",
+        Right(List(IntLiteral(BigInt(1)), IntLiteral(BigInt(2))))
+      ),
+      "static const uint32_t words[2] = { 1, 2 };"
     )
     checkCode(Ident("foo").addr, "&foo")
     checkCode(Ident("foo").select("bar").addr, "&foo.bar")

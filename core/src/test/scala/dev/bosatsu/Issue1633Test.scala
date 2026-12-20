@@ -92,7 +92,7 @@ main = parse_value(" null")
           loopBool(cond) || loopExpr(thenExpr)
         case Matchless.PrevNat(of) =>
           loopExpr(of)
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopExpr(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopExpr(arg)

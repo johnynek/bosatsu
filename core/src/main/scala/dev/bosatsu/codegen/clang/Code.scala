@@ -21,6 +21,11 @@ object Code {
       a match {
         case Static => staticDoc
       }
+
+    // the attributes, and the space before what they apply to
+    def prefixDoc(attrs: List[Attr]): Doc =
+      if (attrs.isEmpty) Doc.empty
+      else Doc.intercalate(Doc.space, attrs.map(toDoc)) + Doc.space
   }
 
   sealed trait TypeIdent {
@@ -40,6 +45,7 @@ object Code {
     case class Ptr(tpe: TypeIdent) extends TypeIdent
     val Int: TypeIdent = Named("int")
     val UInt32: TypeIdent = Named("uint32_t")
+    val ConstUInt32: TypeIdent = Named("const uint32_t")
     val Char: TypeIdent = Named("char")
     val BValue: TypeIdent = Named("BValue")
     val AtomicBValue: TypeIdent = Named("_Atomic BValue")
@@ -67,6 +73,15 @@ object Code {
         case e: Expression        => e.evalToInt.isDefined
         case WithValue(_, v)      => v.returnsBool
         case IfElseValue(_, t, f) => t.returnsBool && f.returnsBool
+      }
+
+    /** this value's statements and then `next`: what is left of a value
+      * that is computed and not read
+      */
+    def discardThen(next: ValueLike): ValueLike =
+      discardValue match {
+        case Some(effect) => effect +: next
+        case None         => next
       }
 
     def discardValue: Option[Statement] =
@@ -216,9 +231,27 @@ object Code {
 
   private val allocEnum0: Ident = RuntimeIdent("alloc_enum0")
 
-  private def allocEnum0Arg(expr: Expression): Option[Expression] =
+  /** The two ways a variant without fields is written: alloc_enum0(tag), or
+    * the tag itself as a BValue when no variant of the enum has fields. Both
+    * are a function of the tag, so a choice between two of the same kind is
+    * that function of a choice between the tags.
+    */
+  private enum EnumConstant derives CanEqual {
+    case Alloc0, Tag
+
+    def apply(tag: Expression): Expression =
+      this match {
+        case Alloc0 => allocEnum0(tag)
+        case Tag    => TypeIdent.BValue.cast(tag)
+      }
+  }
+
+  private def enumConstant(expr: Expression): Option[(EnumConstant, Expression)] =
     expr match {
-      case Apply(Ident(allocEnum0.name), arg :: Nil) => Some(arg)
+      case Apply(Ident(allocEnum0.name), tag :: Nil) =>
+        Some((EnumConstant.Alloc0, tag))
+      case Cast(TypeIdent.Named("BValue"), tag)       =>
+        Some((EnumConstant.Tag, tag))
       case _                                          => None
     }
 
@@ -417,7 +450,7 @@ object Code {
       def loop(values: List[ValueLike], acc: List[Expression]): F[Statement] =
         values match {
           case Nil =>
-            Monad[F].pure(DeclareArray(tpe, ident, Right(acc.reverse)))
+            Monad[F].pure(DeclareArray(Nil, tpe, ident, Right(acc.reverse)))
           case (e: Expression) :: tail =>
             loop(tail, e :: acc)
           case h :: tail =>
@@ -467,10 +500,10 @@ object Code {
               case None =>
                 (thenS, elseS) match {
                   case (thenX: Expression, elseX: Expression) =>
-                    (allocEnum0Arg(thenX), allocEnum0Arg(elseX)) match {
-                      case (Some(thenArg), Some(elseArg)) =>
-                        val enumArg = simplifyTernary(expr, thenArg, elseArg)
-                        allocEnum0(enumArg)
+                    (enumConstant(thenX), enumConstant(elseX)) match {
+                      case (Some((kind, thenTag)), Some((elseKind, elseTag)))
+                          if kind == elseKind =>
+                        kind(simplifyTernary(expr, thenTag, elseTag))
                       case _ =>
                         simplifyTernary(expr, thenX, elseX)
                     }
@@ -613,6 +646,7 @@ object Code {
 
   case class Assignment(target: Expression, value: Expression) extends Statement
   case class DeclareArray(
+      attrs: List[Attr],
       tpe: TypeIdent,
       ident: Ident,
       values: Either[Int, List[Expression]]
@@ -667,10 +701,13 @@ object Code {
       elseCond: Option[Block]
   ) extends Statement
   case class DoWhile(block: Block, whileCond: Expression) extends Statement
+  // Every switch ends in a default. The C compiler can then see that each
+  // path through it runs one of the blocks, and so that what they all
+  // assign is assigned.
   case class Switch(
       on: Expression,
-      cases: NonEmptyList[(IntLiteral, Block)],
-      default: Option[Block]
+      cases: List[(IntLiteral, Block)],
+      default: Block
   ) extends Statement
   case object Break extends Statement
   case class Effect(expr: Expression) extends Statement
@@ -760,6 +797,7 @@ object Code {
   private def leftAngleDoc = BinOp.Lt.toDoc
   private def rightAngleDoc = BinOp.Gt.toDoc
   private val includeDoc = Doc.text("#include")
+  private val voidDoc = Doc.text("void")
 
   private def par(d: Doc): Doc = leftPar + d + rightPar
 
@@ -875,11 +913,13 @@ object Code {
         (d(cond) + (questionDoc + d(t) + colonDoc + d(f)).nested(4)).grouped
       // Statements
       case Assignment(t, v) => toDoc(t) + (equalsDoc + (toDoc(v) + semiDoc))
-      case DeclareArray(tpe, nm, values) =>
+      case DeclareArray(attrs, tpe, nm, values) =>
         // Foo bar[size] = {v(0), v(1), ...};
         // or
         // Foo bar[size];
-        val tpeName = TypeIdent.toDoc(tpe) + Doc.space + toDoc(nm)
+        // either one after its attributes, such as static
+        val tpeName =
+          Attr.prefixDoc(attrs) + TypeIdent.toDoc(tpe) + Doc.space + toDoc(nm)
         values match {
           case Right(init) =>
             val len = init.size
@@ -900,14 +940,7 @@ object Code {
             tpeName + leftBracket + Doc.str(len) + rightBracket + semiDoc
         }
       case DeclareVar(attrs, tpe, ident, v) =>
-        val attrDoc =
-          if (attrs.isEmpty) Doc.empty
-          else {
-            Doc.intercalate(
-              Doc.space,
-              attrs.map(a => Attr.toDoc(a))
-            ) + Doc.space
-          }
+        val attrDoc = Attr.prefixDoc(attrs)
 
         val prefix = Doc.intercalate(
           Doc.space,
@@ -921,17 +954,14 @@ object Code {
           case None      => prefix + semiDoc
         }
       case DeclareFn(attrs, tpe, ident, args, v) =>
-        val attrDoc =
-          if (attrs.isEmpty) Doc.empty
-          else {
-            Doc.intercalate(
-              Doc.space,
-              attrs.map(a => Attr.toDoc(a))
-            ) + Doc.space
-          }
+        val attrDoc = Attr.prefixDoc(attrs)
 
         val paramDoc =
-          Doc.intercalate(commaLine, args.map(_.toDoc)).nested(4).grouped
+          // f() declares a function without saying what its parameters
+          // are, which stops the compiler from checking calls: f(void) is
+          // the function that takes none.
+          if (args.isEmpty) voidDoc
+          else Doc.intercalate(commaLine, args.map(_.toDoc)).nested(4).grouped
 
         val prefix = Doc.intercalate(
           Doc.space,
@@ -984,14 +1014,12 @@ object Code {
       case DoWhile(block, cond) =>
         doDoc + toDoc(block) + Doc.space + whileDoc + par(toDoc(cond)) + semiDoc
       case Switch(on, cases, defaultCase) =>
-        val caseDocs = cases.toList.map { case (value, body) =>
+        val caseDocs = cases.map { case (value, body) =>
           caseDoc + toDoc(value) + colon + Doc.space + toDoc(body)
         }
-        val defaultCaseDoc = defaultCase.map { block =>
-          defaultDoc + colon + Doc.space + toDoc(block)
-        }
+        val defaultCaseDoc = defaultDoc + colon + Doc.space + toDoc(defaultCase)
         switchDoc + Doc.space + par(toDoc(on)) + Doc.space + curlyBlock(
-          defaultCaseDoc.fold(caseDocs)(caseDocs :+ _)
+          caseDocs :+ defaultCaseDoc
         )(identity)
       case _: Break.type =>
         breakSemi

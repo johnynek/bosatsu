@@ -322,6 +322,33 @@ collection, which the runtime never enables. The libuv BUILD file is derived
 from the Bazel Central Registry's libuv 1.48.0 overlay (Apache License 2.0),
 updated for 1.52.1. All three live in [`private/c_runtime`](private/c_runtime).
 
+From recipe version 2 of `deps.json`, BDWGC is built with
+`DONT_ADD_BYTE_AT_END`: it does not pad each object by a byte, which would
+round a two word cell, such as a list node, up to four words. The runtime
+asks for the byte itself for the buffers that need it (`BSTS_BUFFER_BYTES` in
+`bosatsu_runtime.h`). A runtime archive at recipe version 1 keeps the padding.
+
+### Link-time optimization
+
+The runtime's headers define what generated code calls most (arithmetic,
+comparisons, field access, calls of function values) inline, so a program
+gets those without link-time optimization. To let the C compiler also
+optimize a program together with the rest of the runtime, BDWGC and libuv,
+pass the usual options: `--copt` reaches the generated C and the three
+libraries, and `--linkopt` reaches the link of a `bosatsu_binary` or a
+`bosatsu_test`.
+
+```sh
+# .bazelrc
+build:lto --compilation_mode=opt --copt=-flto --linkopt=-flto
+```
+
+The rules do not turn this on themselves, because it needs a linker that can
+read the compiler's LTO objects, and not every C toolchain has one. With the
+zig toolchain above it works for Linux targets and fails for macOS ones
+(`error: LTO requires using LLD`), and Bazel's own `thin_lto` feature is
+defined by only some toolchains.
+
 ## Testing Bosatsu code
 
 ```starlark

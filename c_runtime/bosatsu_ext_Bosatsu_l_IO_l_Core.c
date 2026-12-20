@@ -669,16 +669,6 @@ static BValue bsts_core_open_effect(BValue args, BValue (*work)(BValue), BValue 
   return bsts_core_io_operation(args, work, opened, (BValue)0, 0);
 }
 
-static BValue bsts_option_none(void)
-{
-  return alloc_enum0(0);
-}
-
-static BValue bsts_option_some(BValue v)
-{
-  return alloc_enum1(1, v);
-}
-
 static BSTS_Core_Handle *bsts_core_unbox_handle(BValue handle)
 {
   return BSTS_PTR(BSTS_Core_Handle, handle);
@@ -828,7 +818,7 @@ static int bsts_core_list_length(BValue list, int *out)
   BValue cursor = list;
   while (1)
   {
-    ENUM_TAG tag = get_variant(cursor);
+    ENUM_TAG tag = get_variant_tagless(cursor, 1);
     if (tag == 0)
     {
       *out = len;
@@ -839,7 +829,7 @@ static int bsts_core_list_length(BValue list, int *out)
       return 0;
     }
     len++;
-    cursor = get_enum_index(cursor, 1);
+    cursor = bsts_list_tail(cursor);
   }
 }
 
@@ -876,12 +866,12 @@ static int bsts_core_process_args_to_argv(
   BValue cursor = args_value;
   for (int i = 1; i < request->argc; i++)
   {
-    request->argv[i] = bsts_string_to_cstr(get_enum_index(cursor, 0));
+    request->argv[i] = bsts_string_to_cstr(bsts_list_head(cursor));
     if (request->argv[i] == NULL)
     {
       return 0;
     }
-    cursor = get_enum_index(cursor, 1);
+    cursor = bsts_list_tail(cursor);
   }
   request->argv[request->argc] = NULL;
   return 1;
@@ -995,7 +985,7 @@ static int bsts_core_spawn_use_handle_for_stdio(
     BValue stdio_value,
     BValue *error)
 {
-  BValue handle_value = get_enum_index(stdio_value, 0);
+  BValue handle_value = get_tagless_index(stdio_value, 0);
   BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
   if (handle->closed)
   {
@@ -1044,7 +1034,7 @@ static int bsts_core_decode_stdio_config(
   {
     BValue stdio_value = get_struct_index(stdio_config, i);
     request->stdio_results[i] = bsts_option_none();
-    switch (get_variant(stdio_value))
+    switch (get_variant_tagless(stdio_value, 3))
     {
     case 0: // Inherit
       request->stdio_flags[i] = UV_INHERIT_FD;
@@ -1091,7 +1081,7 @@ static BValue bsts_path_from_cstr(const char *path)
 {
   size_t len = strlen(path);
   // These paths came from a successful OS call and fit in a Bytes value.
-  uint8_t *data = GC_malloc_atomic(len);
+  uint8_t *data = GC_malloc_atomic(BSTS_BUFFER_BYTES(len));
   if (!data)
   {
     abort();
@@ -1122,7 +1112,7 @@ static int bsts_read_chunk_size(BValue value, int *out)
 
 static int bsts_option_int(BValue option, _Bool *is_some, BValue *out_value)
 {
-  ENUM_TAG tag = get_variant(option);
+  ENUM_TAG tag = get_variant_tagless(option, 1);
   if (tag == 0)
   {
     *is_some = 0;
@@ -1132,7 +1122,7 @@ static int bsts_option_int(BValue option, _Bool *is_some, BValue *out_value)
   if (tag == 1)
   {
     *is_some = 1;
-    *out_value = get_enum_index(option, 0);
+    *out_value = bsts_option_get(option);
     return 1;
   }
   return 0;
@@ -1140,7 +1130,7 @@ static int bsts_option_int(BValue option, _Bool *is_some, BValue *out_value)
 
 static int bsts_option_path(BValue option, _Bool *is_some, char **out_path)
 {
-  ENUM_TAG tag = get_variant(option);
+  ENUM_TAG tag = get_variant_tagless(option, 1);
   if (tag == 0)
   {
     *is_some = 0;
@@ -1149,7 +1139,7 @@ static int bsts_option_path(BValue option, _Bool *is_some, char **out_path)
   }
   if (tag == 1)
   {
-    BValue path_value = get_enum_index(option, 0);
+    BValue path_value = bsts_option_get(option);
     // bsts_path_to_cstr allocates with malloc; caller owns *out_path and must free it.
     char *path = bsts_path_to_cstr(path_value);
     if (!path)
@@ -1486,7 +1476,7 @@ static BValue bsts_core_transfer_bytes(uint8_t *data, size_t size, size_t capaci
   // A small short read should not keep its entire request buffer alive.
   if (size < capacity / 2)
   {
-    data = GC_realloc(data, size);
+    data = GC_realloc(data, BSTS_BUFFER_BYTES(size));
     if (data == NULL)
       abort();
   }
@@ -1586,7 +1576,7 @@ static void bsts_core_transfer_result(BSTS_Core_Transfer *t, ssize_t count)
   {
     size_t grown = t->capacity > INT_MAX / 2 ? INT_MAX : t->capacity * 2;
     t->capacity = needed > grown ? needed : grown;
-    t->acc = t->acc == NULL ? GC_malloc_atomic(t->capacity) : GC_realloc(t->acc, t->capacity);
+    t->acc = t->acc == NULL ? GC_malloc_atomic(BSTS_BUFFER_BYTES(t->capacity)) : GC_realloc(t->acc, BSTS_BUFFER_BYTES(t->capacity));
     if (t->acc == NULL)
       abort();
   }
@@ -1878,7 +1868,7 @@ static void bsts_core_transfer_setup_done(BSTS_Prog_Suspended *suspended, BValue
   {
     if (t->src->io_kind == BSTS_IO_STREAM && t->max_chunk > BSTS_STREAM_TURN_BYTES)
       t->max_chunk = BSTS_STREAM_TURN_BYTES;
-    t->buffer = GC_malloc_atomic(t->max_chunk + (t->kind == BSTS_READ_UTF8 ? BSTS_CORE_UTF8_PENDING_MAX : 0));
+    t->buffer = GC_malloc_atomic(BSTS_BUFFER_BYTES(t->max_chunk + (t->kind == BSTS_READ_UTF8 ? BSTS_CORE_UTF8_PENDING_MAX : 0)));
     if (t->buffer == NULL)
       abort();
   }
@@ -2094,14 +2084,14 @@ static int dir_fd(BValue value)
 
 static int creation_bits(BValue mode, int directory)
 {
-  switch (get_variant(mode))
+  switch (get_variant_tagless(mode, 2))
   {
   case 0: return directory ? 0700 : 0600;
   case 1: return directory ? 0777 : 0666;
   case 2:
   {
     int bits;
-    if (bsts_posix_mode_arg(get_enum_index(mode, 0), &bits) && bits <= 0777)
+    if (bsts_posix_mode_arg(get_tagless_index(mode, 0), &bits) && bits <= 0777)
       return bits;
     errno = ENOTSUP;
     return -1;
@@ -2246,11 +2236,11 @@ static BValue bsts_core_list_dir_at_effect(BValue parent)
   }
   if (closedir(dir) != 0 && !err) err = errno;
   if (!err && count > 1) qsort(names, count, sizeof(char *), bsts_cmp_cstr);
-  BValue result = alloc_enum0(0);
+  BValue result = bsts_list_empty();
   while (count)
   {
     char *name = names[--count];
-    if (!err) result = alloc_enum2(1, bsts_path_from_cstr(name), result);
+    if (!err) result = bsts_list_cons(bsts_path_from_cstr(name), result);
     free(name);
   }
   free(names);
@@ -2262,7 +2252,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
   BValue dir_option = get_struct_index(args3, 0);
   BValue prefix_value = get_struct_index(args3, 1);
   BValue suffix_value = get_struct_index(args3, 2);
-  ENUM_TAG dir_tag = get_variant(dir_option);
+  ENUM_TAG dir_tag = get_variant_tagless(dir_option, 1);
   const char *dir_tag_context = "<invalid dir option>";
   if (dir_tag == 0)
   {
@@ -2494,7 +2484,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
 {
   BValue dir_option = get_struct_index(pair, 0);
   BValue prefix_value = get_struct_index(pair, 1);
-  ENUM_TAG dir_tag = get_variant(dir_option);
+  ENUM_TAG dir_tag = get_variant_tagless(dir_option, 1);
   const char *dir_tag_context = "<invalid dir option>";
   if (dir_tag == 0)
   {
@@ -2768,11 +2758,11 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
   free(path);
   qsort(items, count, sizeof(char *), bsts_cmp_cstr);
 
-  BValue result = alloc_enum0(0);
+  BValue result = bsts_list_empty();
   for (size_t idx = count; idx > 0; idx--)
   {
     BValue child = bsts_path_from_cstr(items[idx - 1]);
-    result = alloc_enum2(1, child, result);
+    result = bsts_list_cons(child, result);
   }
 
   for (size_t i = 0; i < count; i++)
@@ -2804,7 +2794,7 @@ static BValue file_stat_value(struct stat st)
     kind_tag = 3; // Other
   }
 
-  BValue kind = alloc_enum0((ENUM_TAG)kind_tag);
+  BValue kind = bsts_tag_value((ENUM_TAG)kind_tag);
   BValue size_bytes = bsts_integer_from_int64((int64_t)st.st_size);
 
 #if defined(__APPLE__)
@@ -2997,7 +2987,7 @@ static BValue bsts_core_same_file_effect(BValue pair)
   if (handle_stat(get_struct_index(pair, 0), &a) < 0 ||
       handle_stat(get_struct_index(pair, 1), &b) < 0)
     return file_error(errno, "same_file");
-  return file_ok(alloc_enum0(a.st_dev == b.st_dev && a.st_ino == b.st_ino));
+  return file_ok(bsts_bool(a.st_dev == b.st_dev && a.st_ino == b.st_ino));
 }
 
 static BValue bsts_core_set_mode_effect(BValue pair)
@@ -3105,7 +3095,7 @@ static BValue remove_entry(int parent, BValue name, BValue directory)
   if (parent == -1) return file_error(errno, "remove_at");
   char *path = entry_path(name);
   if (!path) return file_error(errno, "remove");
-  int rc = unlinkat(parent, path, get_variant(directory) ? AT_REMOVEDIR : 0);
+  int rc = unlinkat(parent, path, bsts_bool_value(directory) ? AT_REMOVEDIR : 0);
   int err = errno;
   free(path);
   return rc < 0 ? file_error(err, "remove") : file_ok(bsts_unit_value());
@@ -3128,7 +3118,7 @@ static BValue rename_entry(int from_fd, BValue src, int to_fd, BValue dst, BValu
   char *b = bsts_path_to_cstr(dst);
   if (!b) { int err = errno; free(a); return file_error(err, "rename target"); }
   int rc;
-  if (get_variant(mode) == 1)
+  if (bsts_tag_of(mode) == 1)
     rc = renameat(from_fd, a, to_fd, b);
   else
   {
@@ -3191,7 +3181,7 @@ static BValue bsts_core_env_names_effect(BValue unit)
   if (rc < 0)
     return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "env_names"));
 
-  BValue names = alloc_enum0(0);
+  BValue names = bsts_list_empty();
   for (int i = count; i > 0; i--)
   {
     const char *name = items[i - 1].name;
@@ -3201,7 +3191,7 @@ static BValue bsts_core_env_names_effect(BValue unit)
       uv_os_free_environ(items, count);
       return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_invalid_utf8("env_names"));
     }
-    names = alloc_enum2(1, bsts_string_from_utf8_bytes_copy(len, name), names);
+    names = bsts_list_cons(bsts_string_from_utf8_bytes_copy(len, name), names);
   }
   uv_os_free_environ(items, count);
   return ___bsts_g_Bosatsu_l_Prog_l_pure(names);
@@ -3255,9 +3245,9 @@ static int bsts_core_child_env(BSTS_Core_Spawn_Request *req, int replace, BValue
     used++;
   }
 
-  for (; get_variant(edits) == 1; edits = get_enum_index(edits, 1))
+  for (; !bsts_list_is_empty(edits); edits = bsts_list_tail(edits))
   {
-    BValue edit = get_enum_index(edits, 0);
+    BValue edit = bsts_list_head(edits);
     BValue key = get_struct_index(edit, 0);
     BValue opt = get_struct_index(edit, 1);
     BSTS_String_View name = bsts_string_view_ref(&key);
@@ -3275,9 +3265,9 @@ static int bsts_core_child_env(BSTS_Core_Spawn_Request *req, int replace, BValue
         else i++;
       }
     }
-    if (get_variant(opt) == 1)
+    if (bsts_option_is_some(opt))
     {
-      BValue value = get_enum_index(opt, 0);
+      BValue value = bsts_option_get(opt);
       BSTS_String_View val = bsts_string_view_ref(&value);
       req->env[used] = bsts_core_env_entry(name.bytes, name.len, val.bytes, val.len);
       if (req->env[used] == NULL)
@@ -3300,7 +3290,7 @@ static int bsts_core_prepare_command(BSTS_Core_Spawn_Request *req, BValue comman
   _Bool has_cwd;
   if (!bsts_option_path(get_struct_index(command, 2), &has_cwd, &req->cwd))
     return errno == EINVAL ? UV_EINVAL : UV_ENOMEM;
-  return bsts_core_child_env(req, get_variant(get_struct_index(command, 3)), get_struct_index(command, 4));
+  return bsts_core_child_env(req, bsts_bool_value(get_struct_index(command, 3)), get_struct_index(command, 4));
 }
 
 static BValue bsts_core_get_env_effect(BValue name_value)
@@ -3386,12 +3376,12 @@ static BValue bsts_core_process_exit_value(BSTS_Core_Process *process)
 
 static BValue bsts_core_stop_sent(void)
 {
-  return alloc_enum0(0);
+  return bsts_tag_value(0);
 }
 
 static BValue bsts_core_already_exited(void)
 {
-  return alloc_enum0(1);
+  return bsts_tag_value(1);
 }
 
 static BValue bsts_core_process_exit_option(BSTS_Core_Process *process)
@@ -4185,9 +4175,9 @@ static BValue bsts_core_spawn_reserve_borrows(
   for (int i = 0; i < 3; i++)
   {
     BValue mode = get_struct_index(stdio, i);
-    if (get_variant(mode) != 3) // UseHandle
+    if (get_variant_tagless(mode, 3) != 3) // UseHandle
       continue;
-    BSTS_Core_Handle *h = bsts_core_unbox_handle(get_enum_index(mode, 0));
+    BSTS_Core_Handle *h = bsts_core_unbox_handle(get_tagless_index(mode, 0));
     if (h->closed || h->close_waiters != NULL || (i == 0 ? !h->readable : !h->writable))
       return bsts_ioerror_bad_fd("invalid handle for process stdio");
     bsts_core_bind_handle(suspended, h);
@@ -4391,7 +4381,7 @@ static void bsts_capture_fail(BSTS_Capture *c, BValue reason)
 static void bsts_capture_io_error(BSTS_Capture *c, int rc)
 {
   BValue error = bsts_ioerror_from_uv(rc, "communicating with child");
-  bsts_capture_fail(c, alloc_enum1(BSTS_CAPTURE_CommunicationFailed, error));
+  bsts_capture_fail(c, alloc_tagless1(error));
 }
 
 static void bsts_capture_timeout(uv_timer_t *timer)
@@ -4459,7 +4449,7 @@ static void bsts_capture_read(uv_stream_t *stream, ssize_t count, const uv_buf_t
       int capacity = dest->capacity > INT_MAX / 2 ? INT_MAX : 2 * dest->capacity;
       if (capacity < needed)
         capacity = needed;
-      uint8_t *data = GC_malloc_atomic((size_t)capacity);
+      uint8_t *data = GC_malloc_atomic(BSTS_BUFFER_BYTES(capacity));
       if (!data)
       {
         bsts_capture_io_error(c, UV_ENOMEM);
@@ -4491,7 +4481,7 @@ static void bsts_capture_write(uv_poll_t *poll, int status, int events)
     return;
   }
   BValue input = get_struct_index(c->args, 1);
-  BSTS_Bytes *bytes = bsts_bytes_unbox(get_enum_index(input, 0));
+  BSTS_Bytes *bytes = bsts_bytes_unbox(bsts_option_get(input));
   ssize_t sent = send(c->input_fd, bytes->data + bytes->offset + c->sent,
                       (size_t)(bytes->len - c->sent), MSG_NOSIGNAL);
   if (sent < 0)
@@ -4507,7 +4497,7 @@ static void bsts_capture_write(uv_poll_t *poll, int status, int events)
 
 static uint64_t bsts_capture_limit(BValue option)
 {
-  return get_variant(option) ? bsts_timeout_millis_from_nanos_value(get_enum_index(option, 0)) : UINT64_MAX;
+  return get_variant_tagless(option, 1) ? bsts_timeout_millis_from_nanos_value(bsts_option_get(option)) : UINT64_MAX;
 }
 
 static BValue bsts_capture_launch(BValue arg)
@@ -4529,7 +4519,7 @@ static BValue bsts_capture_launch(BValue arg)
   }
 
   BValue input = get_struct_index(c->args, 1);
-  if (rc == 0 && get_variant(input) && bsts_bytes_unbox(get_enum_index(input, 0))->len)
+  if (rc == 0 && get_variant_tagless(input, 1) && bsts_bytes_unbox(bsts_option_get(input))->len)
   {
     uv_os_sock_t fds[2];
     rc = uv_socketpair(SOCK_STREAM, 0, fds, UV_NONBLOCK_PIPE, 0);
@@ -5030,7 +5020,7 @@ static BValue bsts_core_is_terminal_effect(BValue value)
   if (bsts_core_terminal_handle_gone(h)) return file_error(EBADF, "is_terminal");
   // Every failure of isatty is "not a terminal". That includes a standard
   // descriptor the process was started without, as on the other backends.
-  return file_ok(alloc_enum0(isatty(h->file) ? 1 : 0));
+  return file_ok(bsts_bool(isatty(h->file) ? 1 : 0));
 }
 
 static BValue bsts_core_terminal_size_effect(BValue value)
@@ -5167,7 +5157,7 @@ static BValue bsts_core_sleep_effect(BValue duration)
   return suspended;
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Path_l_path__sep()
+BValue ___bsts_g_Bosatsu_l_IO_l_Path_l_path__sep(void)
 {
 #ifdef _WIN32
   static const BSTS_String sep = BSTS_STATIC_STRING_INIT(1, "\\");
@@ -5177,17 +5167,17 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Path_l_path__sep()
   return BSTS_VALUE_FROM_PTR(&sep);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin()
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(void)
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDIN, (uv_file)fileno(stdin), stdin, 1, 0, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(void)
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDOUT, (uv_file)fileno(stdout), stdout, 0, 1, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr()
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr(void)
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDERR, (uv_file)fileno(stderr), stderr, 0, 1, 0);
 }
@@ -5403,7 +5393,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(BValue name)
   return bsts_prog_effect1(name, bsts_core_get_env_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_env__names()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_env__names(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_env_names_effect);
 }
@@ -5456,12 +5446,12 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(BValue process, BValue d
   return bsts_prog_effect2(process, duration, bsts_core_wait_timeout_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__wall()
+BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__wall(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_wall_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono()
+BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_mono_effect);
 }
@@ -5475,32 +5465,32 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
   return bsts_prog_effect1(duration, bsts_core_sleep_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_working__dir()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_working__dir(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_working_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_home__dir()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_home__dir(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_home_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_hostname()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_hostname(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_hostname_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_process__id()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_process__id(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_process_id_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_available_parallelism_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform()
+BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_native_platform_effect);
 }

@@ -348,6 +348,74 @@ class PathModuleTest extends munit.FunSuite {
     }
   }
 
+  // test_workspace has shapes that no C snippet test has, and CI's C jobs,
+  // which compile and run this program, are not measured for coverage.
+  test("tool transpile c --test on the entire test_workspace") {
+    val out = run(
+      s"tool transpile --input_dir test_workspace/ $workspaceInputs c --test --emitmode all --gen_ext_headers --outdir cout"
+        .split("\\s+")
+        .toSeq*
+    )
+    out match {
+      // the C runtime implements every external of test_workspace, so
+      // --gen_ext_headers has no header to write
+      case Output.TranspileOut((path, doc) :: Nil) =>
+        assertEquals(path.getFileName.toString, "output.c")
+        val code = doc.render(100)
+        assert(code.contains("bsts_test_run(\"Bosatsu/Dict\""), code.takeRight(2000))
+      case other => fail(s"expected one transpiled C file: $other")
+    }
+  }
+
+  test("tool transpile c --gen_ext_headers writes headers only for externals the runtime lacks") {
+    val dir = Files.createTempDirectory("bosatsu-gen-ext-headers-")
+    try {
+      val src = dir.resolve("Native.bosatsu")
+      writeFile(
+        src,
+        """package My/Native
+          |
+          |export twice
+          |
+          |external def twice(x: Int) -> Int
+          |
+          |test = Assertion(twice(2).add(1).eq_Int(5), "twice")
+          |""".stripMargin
+      )
+      run(
+        "tool",
+        "transpile",
+        "--input",
+        src.toString,
+        "c",
+        "--test",
+        "--gen_ext_headers",
+        "--outdir",
+        dir.resolve("out").toString
+      ) match {
+        case Output.TranspileOut(outs) =>
+          val byName = outs.map { case (path, doc) =>
+            (path.getFileName.toString, doc.render(100))
+          }.toMap
+          // add and eq_Int are externals too, but the runtime's own header
+          // defines them, and a stub beside output.c would hide it
+          assertEquals(
+            byName.keySet,
+            Set("output.c", "bosatsu_ext_My_l_Native.h")
+          )
+          assert(
+            byName("bosatsu_ext_My_l_Native.h")
+              .contains("BValue ___bsts_g_My_l_Native_l_twice(BValue a);"),
+            byName("bosatsu_ext_My_l_Native.h")
+          )
+          val code = byName("output.c")
+          assert(code.contains("#include \"bosatsu_ext_Bosatsu_l_Predef.h\""), code)
+          assert(code.contains("#include \"bosatsu_ext_My_l_Native.h\""), code)
+        case other => fail(s"expected transpile output: $other")
+      }
+    } finally deleteRecursively(dir)
+  }
+
   test("tool test search with json write") {
 
     val out = run(

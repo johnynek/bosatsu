@@ -118,6 +118,10 @@ def link_executable(ctx, generated):
         cc_toolchain = cc_toolchain,
         compilation_outputs = compiled,
         linking_contexts = [runtime.linking_context],
+        # --copt reaches the compile above and the runtime's libraries. Pass
+        # --linkopt on as cc_binary does, so that an option that needs both
+        # halves, such as -flto, works for a Bosatsu program too.
+        user_link_flags = ctx.fragments.cpp.linkopts,
         output_type = "executable",
     )
     return linked.executable

@@ -56,62 +56,16 @@ or gced big integers
 #define TINY_STRING_TAG PURE_VALUE_TAG
 #define TINY_STRING_LEN_SHIFT ((uintptr_t)2)
 #define TINY_STRING_LEN_MASK ((uintptr_t)0x7)
-#define TINY_STRING_MAX_LEN ((size_t)5)
+#define TINY_STRING_MAX_LEN BSTS_TINY_STRING_MAX_LEN
 #define MEDIUM_STRING_MAX_LEN ((size_t)16)
 #define BSTS_STRING_LEN_LIMIT BSTS_STRING_INLINE16_FLAG
-
-static inline _Bool bsts_is_pure_value(BValue value) {
-  return (value & TAG_MASK) == PURE_VALUE_TAG;
-}
 
 static inline _Bool bsts_is_tiny_string(BValue value) {
   return (value & TAG_MASK) == TINY_STRING_TAG;
 }
 
-static inline BValue bsts_to_pure_value(uintptr_t value) {
-  return (BValue)((value << 2) | PURE_VALUE_TAG);
-}
-
-static inline uintptr_t bsts_pure_value(BValue value) {
-  return value >> 2;
-}
-
-#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
-#define BSTS_IS_LITTLE_ENDIAN 1
-#elif defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
-#define BSTS_IS_LITTLE_ENDIAN 0
-#elif defined(_WIN32)
-#define BSTS_IS_LITTLE_ENDIAN 1
-#else
-#error "Unsupported byte order for Bosatsu tiny string layout"
-#endif
-
-static inline size_t bsts_tiny_string_len(BValue value) {
-  return (size_t)((value >> TINY_STRING_LEN_SHIFT) & TINY_STRING_LEN_MASK);
-}
-
-static inline uintptr_t bsts_tiny_string_shift(size_t idx) {
-#if BSTS_IS_LITTLE_ENDIAN
-  return (uintptr_t)(8 * (idx + 1));
-#else
-  return (uintptr_t)(48 - (8 * idx));
-#endif
-}
-
-static inline BValue bsts_tiny_string_from_bytes(size_t len, const char* bytes) {
-  uintptr_t packed = TINY_STRING_TAG | ((uintptr_t)len << TINY_STRING_LEN_SHIFT);
-  for (size_t i = 0; i < len; i++) {
-    packed |= ((uintptr_t)(unsigned char)bytes[i]) << bsts_tiny_string_shift(i);
-  }
-  return (BValue)packed;
-}
-
 static inline const char* bsts_tiny_string_data_ptr(const BValue* value_ref) {
   return ((const char*)(const void*)value_ref) + 1;
-}
-
-static inline unsigned char bsts_tiny_string_u8_at(BValue value, size_t idx) {
-  return (unsigned char)((value >> bsts_tiny_string_shift(idx)) & 0xFF);
 }
 
 static inline void bsts_abort_string_len_too_large(size_t len, const char* fn_name) {
@@ -124,10 +78,6 @@ static inline void bsts_abort_string_len_too_large(size_t len, const char* fn_na
   }
 }
 
-// Compatibility aliases used by generated helpers.
-#define IS_PURE_VALUE(value) bsts_is_pure_value((value))
-#define TO_PURE_VALUE(value) bsts_to_pure_value((uintptr_t)(value))
-#define PURE_VALUE(value) bsts_pure_value((value))
 #define IS_POINTER(value) ((((value) & TAG_MASK)) == POINTER_TAG)
 
 #define DEFINE_BSTS_OBJ(name, fields) \
@@ -139,70 +89,6 @@ static inline void bsts_abort_string_len_too_large(size_t len, const char* fn_na
 #define DEFINE_BSTS_ENUM(name, fields) DEFINE_BSTS_OBJ(name, ENUM_TAG tag; int32_t pad; fields)
 
 DEFINE_BSTS_OBJ(BSTS_OBJ,);
-
-BValue bsts_unit_value() {
-  return (BValue)PURE_VALUE_TAG;
-}
-
-BValue bsts_char_from_code_point(int codepoint) {
-  char utf8[4];
-  size_t len;
-  // Char construction sites are type-directed: code points are valid Unicode
-  // scalar values by construction.
-  if (codepoint <= 0x7F) {
-    utf8[0] = (char)codepoint;
-    len = 1;
-  } else if (codepoint <= 0x7FF) {
-    utf8[0] = (char)(0xC0 | ((codepoint >> 6) & 0x1F));
-    utf8[1] = (char)(0x80 | (codepoint & 0x3F));
-    len = 2;
-  } else if (codepoint <= 0xFFFF) {
-    utf8[0] = (char)(0xE0 | ((codepoint >> 12) & 0x0F));
-    utf8[1] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
-    utf8[2] = (char)(0x80 | (codepoint & 0x3F));
-    len = 3;
-  } else {
-    utf8[0] = (char)(0xF0 | ((codepoint >> 18) & 0x07));
-    utf8[1] = (char)(0x80 | ((codepoint >> 12) & 0x3F));
-    utf8[2] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
-    utf8[3] = (char)(0x80 | (codepoint & 0x3F));
-    len = 4;
-  }
-  return bsts_tiny_string_from_bytes(len, utf8);
-}
-
-int bsts_char_code_point_from_value(BValue ch) {
-  // Char values are represented as tiny UTF-8 strings (len 1..4) by the
-  // typed frontend and runtime constructors. We decode directly without
-  // re-validating UTF-8 structure on each read.
-  size_t len = bsts_tiny_string_len(ch);
-  unsigned char b0 = bsts_tiny_string_u8_at(ch, 0);
-  switch (len) {
-    case 1:
-      return (int)b0;
-    case 2: {
-      unsigned char b1 = bsts_tiny_string_u8_at(ch, 1);
-      return (int)(((b0 & 0x1F) << 6) | (b1 & 0x3F));
-    }
-    case 3: {
-      unsigned char b1 = bsts_tiny_string_u8_at(ch, 1);
-      unsigned char b2 = bsts_tiny_string_u8_at(ch, 2);
-      return (int)(((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
-    }
-    case 4: {
-      unsigned char b1 = bsts_tiny_string_u8_at(ch, 1);
-      unsigned char b2 = bsts_tiny_string_u8_at(ch, 2);
-      unsigned char b3 = bsts_tiny_string_u8_at(ch, 3);
-      return (int)(((b0 & 0x07) << 18) |
-                   ((b1 & 0x3F) << 12) |
-                   ((b2 & 0x3F) << 6) |
-                   (b3 & 0x3F));
-    }
-    default:
-      // Unreachable under the type-system/runtime representation invariant.
-      return 0;
-  }
-}
 
 // Round finite Float64 to the nearest integer using IEEE-754 ties-to-even.
 // This matches the reference semantics used elsewhere in Bosatsu:
@@ -253,26 +139,52 @@ double bsts_round_ties_even(double d) {
   return (bits & BSTS_FLOAT64_SIGN_MASK) ? -rounded : rounded;
 }
 
-// Closures:
-DEFINE_BSTS_OBJ(Closure1Data, BClosure1 fn; size_t slot_len;);
-
-size_t closure_data_size(size_t slot_len) {
-  return sizeof(Closure1Data) + slot_len * sizeof(BValue);
+// Allocate one of the fixed layout cells (a struct, an enum variant or a
+// closure). The request is for exactly `size` bytes, and must be: when the
+// collector pads its objects (see BSTS_BUFFER_BYTES) it takes the padding
+// from the request, and does not scan the last word of an object for
+// pointers, so every word we store into has to be within the size asked for.
+static inline void* bsts_alloc_cell(size_t size, const char* fn_name) {
+    void* rc = GC_malloc(size);
+    if (rc == NULL) {
+        perror(fn_name);
+        abort();
+    }
+    return rc;
 }
-BValue* closure_data_of(Closure1Data* s) {
-  return (BValue*)(s + 1);
+
+// Closures: see BSTS_Closure in bosatsu_runtime.h
+BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn) {
+#if defined(BSTS_RUNTIME_DEBUG_CHECKS)
+    if (slot_len == 0) {
+        fprintf(stderr, "bsts_closure_alloc: a closure has at least one slot; use bsts_boxed_pure_fn for a function that captures nothing\n");
+        abort();
+    }
+#endif
+    BSTS_Closure* rc = bsts_alloc_cell(
+        sizeof(BSTS_Closure) + slot_len * sizeof(BValue),
+        "GC_malloc failure in bsts_closure_alloc");
+    rc->fn = fn;
+    rc->slot_len = slot_len;
+    return rc->slots;
 }
 
-// Given the slots variable return the closure fn value
-BValue bsts_closure_from_slots(BValue* slots) {
-  uintptr_t s = (uintptr_t)slots;
-  uintptr_t pointer_to_closure = s - sizeof(Closure1Data);
-  return (BValue)pointer_to_closure;
+BValue bsts_boxed_fn_alloc(BSTS_AnyFn fn) {
+    BSTS_Closure* rc = bsts_alloc_cell(
+        sizeof(BSTS_Closure),
+        "GC_malloc failure in bsts_boxed_fn_alloc");
+    rc->fn = fn;
+    rc->slot_len = 0;
+    return BSTS_VALUE_FROM_PTR(rc);
 }
 
 // ENUM0 can always be encoded into a BValue, but we define it to
 // be able to get sizeof() to skip the header
 DEFINE_BSTS_ENUM(Enum0,);
+// get_variant and get_enum_index in bosatsu_runtime.h rely on this layout:
+// the tag is at the start, and the fields follow one BValue later.
+_Static_assert(sizeof(Enum0) == sizeof(BValue), "an enum's tag word must be one BValue wide");
+_Static_assert(offsetof(Enum0, tag) == 0, "an enum's tag must be at the start of the object");
 
 #include "bosatsu_generated.h"
 
@@ -465,7 +377,7 @@ void free_on_close(BValue v) {
 }
 
 // Returns NULl when there is nothing to pop
-static BSTS_OBJ* pop() {
+static BSTS_OBJ* pop(void) {
   Stack next;
   Stack current;
   do {
@@ -480,36 +392,10 @@ static BSTS_OBJ* pop() {
   return rc;
 }
 
-void init_statics() {
+void init_statics(void) {
   Stack empty;
   empty.head = NULL;
   atomic_store(&statics, empty);
-}
-
-BValue get_struct_index(BValue v, int idx) {
-  uintptr_t rc = v;
-  BValue* ptr = (BValue*)(rc + sizeof(BSTS_OBJ) + idx * sizeof(BValue));
-  return *ptr;
-}
-
-ENUM_TAG get_variant(BValue v) {
-  if (IS_PURE_VALUE(v)) {
-    return (ENUM_TAG)PURE_VALUE(v);
-  }
-  else {
-    Enum0* real_v = BSTS_PTR(Enum0, v);
-    return real_v->tag;
-  }
-}
-
-ENUM_TAG get_variant_value(BValue v) {
-  return (ENUM_TAG)PURE_VALUE(v);
-}
-
-BValue get_enum_index(BValue v, int idx) {
-  uintptr_t rc = v;
-  BValue* ptr = (BValue*)(rc + sizeof(Enum0) + idx * sizeof(BValue));
-  return *ptr;
 }
 
 // Externals:
@@ -661,7 +547,7 @@ BValue bsts_string_mut(size_t len) {
   }
   bsts_string_set_len_meta(str, len, 0);
   str->payload.ext.offset = 0;
-  char* bytes = GC_malloc_atomic(sizeof(char) * len);
+  char* bytes = GC_malloc_atomic(BSTS_BUFFER_BYTES(sizeof(char) * len));
   if (bytes == NULL) {
       perror("failed to GC_malloc in bsts_string_mut");
       abort();
@@ -705,9 +591,13 @@ BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes) {
   if (len <= MEDIUM_STRING_MAX_LEN) {
     return bsts_string_inline16_from_bytes_copy(len, bytes);
   }
-  BSTS_String* str = GC_malloc_atomic(sizeof(BSTS_String));
+  // Not GC_malloc_atomic: the collector has to see the pointer to bytes,
+  // which may be memory it owns (utf8_Bytes_to_String shares the buffer of
+  // its Bytes). An atomic header would let that buffer be collected while
+  // the String is still in use.
+  BSTS_String* str = GC_malloc(sizeof(BSTS_String));
   if (str == NULL) {
-    perror("failed to GC_malloc_atomic in bsts_string_from_utf8_bytes_static");
+    perror("failed to GC_malloc in bsts_string_from_utf8_bytes_static");
     abort();
   }
   bsts_string_set_len_meta(str, len, 0);
@@ -822,7 +712,7 @@ int bsts_string_code_point_to_utf8(int code_point, char* output) {
     return -1;
 }
 
-_Bool bsts_string_equals(BValue left, BValue right) {
+_Bool bsts_string_equals_slow(BValue left, BValue right) {
   if (left == right) {
     return 1;
   }
@@ -1203,10 +1093,6 @@ void bsts_string_print(BValue v) {
   fwrite(view.bytes, 1, view.len, stdout);
 }
 
-BValue bsts_integer_from_int(int32_t small_int) {
-    return bsts_small_int_from_int64_unchecked((int64_t)small_int);
-}
-
 int32_t bsts_integer_to_int32(BValue bint) {
     if (IS_SMALL(bint)) {
         int64_t small = GET_SMALL_INT(bint);
@@ -1237,7 +1123,7 @@ int32_t bsts_integer_to_int32(BValue bint) {
 
 BSTS_Integer* bsts_integer_alloc(size_t size) {
     size_t bytes = sizeof(BSTS_Integer) + size * sizeof(uint32_t);
-    BSTS_Integer* integer = (BSTS_Integer*)GC_malloc_atomic(bytes);
+    BSTS_Integer* integer = (BSTS_Integer*)GC_malloc_atomic(BSTS_BUFFER_BYTES(bytes));
     if (integer == NULL) {
         perror("failed to alloc BSTS_Integer");
         abort();
@@ -1289,7 +1175,7 @@ static BValue bsts_maybe_small_int_words(_Bool is_pos, size_t size, const uint32
     return bsts_small_int_from_int64_unchecked(-(int64_t)magnitude);
 }
 
-BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, uint32_t* words) {
+BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, const uint32_t* words) {
     // remove any leading 0 words
     while ((size > 1) && (words[size - 1] == 0)) {
       size--;
@@ -1317,7 +1203,7 @@ static BValue bsts_integer_finish_allocated_words(_Bool is_pos, size_t size, BST
     return BSTS_VALUE_FROM_PTR(integer);
 }
 
-BValue bsts_integer_from_int64(int64_t result) {
+BValue bsts_integer_from_int64_slow(int64_t result) {
   BValue maybe = bsts_small_int_from_int64_maybe(result);
   if (maybe != BSTS_BVALUE_NULL) {
       return maybe;
@@ -1527,7 +1413,7 @@ BValue bsts_integral_float64_to_integer(double d) {
 }
 
 // Function to check equality between two BValues
-_Bool bsts_integer_equals(BValue left, BValue right) {
+_Bool bsts_integer_equals_slow(BValue left, BValue right) {
     if (left == right) { return 1; }
 
     _Bool l_is_small = IS_SMALL(left);
@@ -1733,7 +1619,7 @@ static BValue bsts_integer_add_loaded(BSTS_Int_Operand left_operand, BSTS_Int_Op
     return result;
 }
 
-BValue bsts_integer_add(BValue l, BValue r) {
+BValue bsts_integer_add_slow(BValue l, BValue r) {
     _Bool l_is_small = IS_SMALL(l);
     _Bool r_is_small = IS_SMALL(r);
 
@@ -1770,7 +1656,7 @@ BValue bsts_integer_add(BValue l, BValue r) {
     return bsts_integer_add_loaded(left_operand, right_operand);
 }
 
-BValue bsts_integer_sub(BValue l, BValue r) {
+BValue bsts_integer_sub_slow(BValue l, BValue r) {
     _Bool l_is_small = IS_SMALL(l);
     _Bool r_is_small = IS_SMALL(r);
 
@@ -2002,14 +1888,14 @@ BValue bsts_string_to_integer(BValue v) {
   BSTS_String_View view = bsts_string_view_ref(&v);
   size_t slen = view.len;
   const char* bytes = view.bytes;
-  if (slen == 0) return alloc_enum0(0);
+  if (slen == 0) return bsts_option_none();
 
   size_t pos = 0;
   _Bool sign = 0;
   if (bytes[pos] == '-') {
     sign = 1;
     pos++;
-    if (slen == 1) return alloc_enum0(0);
+    if (slen == 1) return bsts_option_none();
   }
   // at least 1 character
 
@@ -2027,7 +1913,7 @@ BValue bsts_string_to_integer(BValue v) {
     uint32_t chunk = 0U;
     for (size_t i = 0; i < chunk_len; i++) {
       int32_t digit = (int32_t)(bytes[pos + i] - '0');
-      if ((digit < 0) || (9 < digit)) return alloc_enum0(0);
+      if ((digit < 0) || (9 < digit)) return bsts_option_none();
       chunk = chunk * UINT32_C(10) + (uint32_t)digit;
     }
 
@@ -2046,9 +1932,9 @@ BValue bsts_string_to_integer(BValue v) {
   }
 
   if (!use_big_acc) {
-    return alloc_enum1(1, bsts_integer_from_int64(sign ? -acc : acc));
+    return bsts_option_some(bsts_integer_from_int64(sign ? -acc : acc));
   }
-  return alloc_enum1(1, sign ? bsts_integer_negate(bacc) : bacc);
+  return bsts_option_some(sign ? bsts_integer_negate(bacc) : bacc);
 }
 
 // Function to convert sign-magnitude to two's complement representation
@@ -2349,7 +2235,7 @@ BValue bsts_integer_and(BValue l, BValue r) {
 }
 
 // Function to multiply two BValues
-BValue bsts_integer_times(BValue left, BValue right) {
+BValue bsts_integer_times_slow(BValue left, BValue right) {
     _Bool left_is_small = IS_SMALL(left);
     _Bool right_is_small = IS_SMALL(right);
 
@@ -2606,7 +2492,7 @@ BValue bsts_integer_xor(BValue l, BValue r) {
 
 // Function to compare two BValues
 // (&Integer, &Integer) -> Integer
-int bsts_integer_cmp(BValue l, BValue r) {
+int bsts_integer_cmp_slow(BValue l, BValue r) {
     if (l == r) {
       // this is either same pointer or same packed value
       return 0;
@@ -3165,7 +3051,7 @@ _Bool bsts_integer_is_zero(BValue v) {
   return bsts_integer_cmp_zero(v) == 0;
 }
 
-int bsts_integer_cmp_zero(BValue v) {
+int bsts_integer_cmp_zero_slow(BValue v) {
   if (IS_SMALL(v)) {
     int64_t small = GET_SMALL_INT(v);
     return (small > 0) - (small < 0);
@@ -3345,7 +3231,47 @@ BValue bsts_integer_div_mod(BValue l, BValue r) {
     return alloc_struct2(div, mod);
 }
 
-void free_statics() {
+// Floor division of two small Ints, the common case of bsts_integer_div_mod,
+// without allocating its result pair. Returns 0 if either is not small or
+// the divisor is zero.
+static inline _Bool bsts_small_div_mod(BValue l, BValue r, int64_t* div_out, int64_t* mod_out) {
+    if (!(IS_SMALL(l) && IS_SMALL(r))) return 0;
+    int64_t rs = GET_SMALL_INT(r);
+    if (rs == 0) return 0;
+    int64_t ls = GET_SMALL_INT(l);
+    // Small Ints have 63 bits, so ls / rs cannot overflow, even for rs == -1.
+    // C rounds to 0, but bosatsu and python round to -inf
+    int64_t div = ls / rs;
+    int64_t mod = ls % rs;
+    if ((mod != 0) & ((ls >= 0) ^ (rs >= 0))) {
+      div = div - 1;
+      mod = mod + rs;
+    }
+    *div_out = div;
+    *mod_out = mod;
+    return 1;
+}
+
+BValue bsts_integer_div(BValue l, BValue r) {
+    int64_t div;
+    int64_t mod;
+    if (bsts_small_div_mod(l, r, &div, &mod)) {
+      return bsts_integer_from_int64(div);
+    }
+    return get_struct_index(bsts_integer_div_mod(l, r), 0);
+}
+
+BValue bsts_integer_mod(BValue l, BValue r) {
+    int64_t div;
+    int64_t mod;
+    if (bsts_small_div_mod(l, r, &div, &mod)) {
+      // |mod| < |r|, so it is small
+      return bsts_small_int_from_int64_unchecked(mod);
+    }
+    return get_struct_index(bsts_integer_div_mod(l, r), 1);
+}
+
+void free_statics(void) {
   BSTS_OBJ* rc;
   do {
     rc = pop();
@@ -3354,29 +3280,20 @@ void free_statics() {
 }
 
 /**
+ * The first read of a top level value: see bsts_read_or_build in bosatsu_runtime.h.
  * This may build twice in concurrency situations but recall Bosatsu is a statically typed
  * and pure language, so running a constructor twice is never a problem, it just creates
  * some extra garbage to collect.
  */
-BValue read_or_build(_Atomic BValue* target, BConstruct cons) {
-    BValue result = atomic_load(target);
-    if (result == BSTS_BVALUE_NULL) {
-        result = cons();
-        BValue expected = BSTS_BVALUE_NULL;
-        do {
-            if (atomic_compare_exchange_weak(target, &expected, result)) {
-                free_on_close(result);
-                break;
-            } else {
-                expected = atomic_load(target);
-                if (expected != BSTS_BVALUE_NULL) {
-                    result = expected;
-                    break;
-                }
-            }
-        } while (1);
+BValue bsts_read_or_build_slow(_Atomic BValue* target, BConstruct cons) {
+    BValue result = cons();
+    BValue expected = BSTS_TOP_LEVEL_UNINIT;
+    if (atomic_compare_exchange_strong(target, &expected, result)) {
+        free_on_close(result);
+        return result;
     }
-    return result;
+    // Another thread stored its value first: every reader uses that one.
+    return expected;
 }
 
 /*
@@ -3398,7 +3315,7 @@ typedef struct BSTS_PassFail {
   int fails;
 } BSTS_PassFail;
 
-static uint64_t bsts_monotonic_nanos() {
+static uint64_t bsts_monotonic_nanos(void) {
 #if defined(CLOCK_MONOTONIC)
   struct timespec ts;
   if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
@@ -3454,7 +3371,7 @@ BSTS_PassFail bsts_check_test(BValue v, int indent) {
   int passes = 0;
   int fails = 0;
   if (get_variant(v) == 0) {
-    _Bool success = get_variant(get_enum_index(v, 0));
+    _Bool success = bsts_bool_value(get_enum_index(v, 0));
     if (!success) {
       BValue message = get_enum_index(v, 1);
       print_indent(indent);
@@ -3479,9 +3396,9 @@ BSTS_PassFail bsts_check_test(BValue v, int indent) {
     int next_indent = indent + 4;
     int this_fails = 0;
     int this_passes = 0;
-    while(get_variant(suite_tests) != 0) {
-      BValue t1 = get_enum_index(suite_tests, 0);
-      suite_tests = get_enum_index(suite_tests, 1);
+    while(!bsts_list_is_empty(suite_tests)) {
+      BValue t1 = bsts_list_head(suite_tests);
+      suite_tests = bsts_list_tail(suite_tests);
       BSTS_PassFail tests = bsts_check_test(t1, next_indent);
       this_passes += tests.passes;
       this_fails += tests.fails;
@@ -3499,7 +3416,7 @@ static BSTS_PassFail bsts_count_test(BValue v) {
   int passes = 0;
   int fails = 0;
   if (get_variant(v) == 0) {
-    _Bool success = get_variant(get_enum_index(v, 0));
+    _Bool success = bsts_bool_value(get_enum_index(v, 0));
     if (success) {
       ++passes;
     }
@@ -3509,9 +3426,9 @@ static BSTS_PassFail bsts_count_test(BValue v) {
   }
   else {
     BValue suite_tests = get_enum_index(v, 1);
-    while(get_variant(suite_tests) != 0) {
-      BValue t1 = get_enum_index(suite_tests, 0);
-      suite_tests = get_enum_index(suite_tests, 1);
+    while(!bsts_list_is_empty(suite_tests)) {
+      BValue t1 = bsts_list_head(suite_tests);
+      suite_tests = bsts_list_tail(suite_tests);
       BSTS_PassFail tests = bsts_count_test(t1);
       passes += tests.passes;
       fails += tests.fails;
@@ -3524,7 +3441,7 @@ static BSTS_PassFail bsts_count_test(BValue v) {
 
 static void bsts_print_test_failures(BValue v, int indent) {
   if (get_variant(v) == 0) {
-    _Bool success = get_variant(get_enum_index(v, 0));
+    _Bool success = bsts_bool_value(get_enum_index(v, 0));
     if (!success) {
       BValue message = get_enum_index(v, 1);
       print_indent(indent);
@@ -3539,9 +3456,9 @@ static void bsts_print_test_failures(BValue v, int indent) {
   BValue suite_tests = get_enum_index(v, 1);
   _Bool wrote_header = 0;
   int next_indent = indent + 4;
-  while(get_variant(suite_tests) != 0) {
-    BValue t1 = get_enum_index(suite_tests, 0);
-    suite_tests = get_enum_index(suite_tests, 1);
+  while(!bsts_list_is_empty(suite_tests)) {
+    BValue t1 = bsts_list_head(suite_tests);
+    suite_tests = bsts_list_tail(suite_tests);
     BSTS_PassFail tests = bsts_count_test(t1);
     if (tests.fails > 0) {
       if (!wrote_header) {

@@ -76,16 +76,16 @@ void assert_string_bytes(BValue got, const char* expected, size_t expected_len, 
 }
 
 void assert_option_int(BValue opt, const char* expected, const char* message) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("%s\nexpected: Some(%s)\n", message, expected);
     exit(1);
   }
-  BValue v = get_enum_index(opt, 0);
+  BValue v = bsts_option_get(opt);
   assert_int_string(v, expected, message);
 }
 
 void assert_option_none(BValue opt, const char* message) {
-  if (get_variant(opt) != 0) {
+  if (bsts_option_is_some(opt)) {
     printf("%s\nexpected: None\n", message);
     exit(1);
   }
@@ -146,11 +146,11 @@ static void test_io_core_uv_chunk_sizes(void) {
 }
 
 void assert_option_int64_bits(BValue opt, uint64_t expected, const char* message) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("%s\nexpected: Some(Int64)\n", message);
     exit(1);
   }
-  assert_int64_bits(get_enum_index(opt, 0), expected, message);
+  assert_int64_bits(bsts_option_get(opt), expected, message);
 }
 
 void assert_is_small_int(BValue value, const char* message) {
@@ -192,32 +192,32 @@ static BValue prog_runner_main_success_fn(BValue arg) {
 }
 
 static BValue prog_runner_main_args_fn(BValue arg) {
-  if (get_variant(arg) != 1) {
+  if (bsts_list_is_empty(arg)) {
     printf("Prog main should receive argv as a non-empty list\n");
     exit(1);
   }
   assert_string_equals(
-      get_enum_index(arg, 0),
+      bsts_list_head(arg),
       "bosatsu",
       "Prog main should preserve argv[0]");
-  BValue second = get_enum_index(arg, 1);
-  if (get_variant(second) != 1) {
+  BValue second = bsts_list_tail(arg);
+  if (bsts_list_is_empty(second)) {
     printf("Prog main should receive argv[1]\n");
     exit(1);
   }
   assert_string_equals(
-      get_enum_index(second, 0),
+      bsts_list_head(second),
       "uv",
       "Prog main should preserve argv[1]");
   assert(
-      get_variant(get_enum_index(second, 1)) == 0,
+      bsts_list_is_empty(bsts_list_tail(second)),
       "Prog main should terminate argv list after argc entries");
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(9));
 }
 
 static BValue prog_runner_test_args_empty_fn(BValue arg) {
   assert(
-      get_variant(arg) == 0,
+      bsts_list_is_empty(arg),
       "Prog test runner should invoke tests with an empty argv list");
   return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(8));
 }
@@ -299,9 +299,9 @@ typedef struct {
 } ProgRunnerAsyncRequest;
 
 static void prog_runner_stress_gc_while_suspended(ProgRunnerAsyncRequest *request) {
-  BValue acc = alloc_enum0(0);
+  BValue acc = bsts_list_empty();
   for (int i = 0; i < 2048; i++) {
-    acc = alloc_enum2(1, bsts_integer_from_int(i), acc);
+    acc = bsts_list_cons(bsts_integer_from_int(i), acc);
     if ((i % 128) == 0) {
       GC_gcollect();
     }
@@ -586,7 +586,7 @@ static BValue io_core_now_mono_test_fn(BValue arg) {
 
 static BValue spawn_inherited(BValue program, BValue args, BValue stdio) {
   // PreparedCommand with no directory override, no replacement and no edits.
-  BValue cmd = alloc_struct5(program, args, alloc_enum0(0), alloc_enum0(0), alloc_enum0(0));
+  BValue cmd = alloc_struct5(program, args, bsts_option_none(), bsts_bool(0), bsts_list_empty());
   return ___bsts_g_Bosatsu_l_IO_l_Process_l_native__spawn__prepared(cmd, stdio);
 }
 
@@ -672,7 +672,7 @@ static BValue io_core_sleep_repeat_test_fn(BValue arg) {
 }
 
 static BValue io_core_list_cons(BValue head, BValue tail) {
-  return alloc_enum2(1, head, tail);
+  return bsts_list_cons(head, tail);
 }
 
 static BValue io_core_string_list2(const char *a, const char *b) {
@@ -680,7 +680,7 @@ static BValue io_core_string_list2(const char *a, const char *b) {
       bsts_string_from_utf8_bytes_static(strlen(a), a),
       io_core_list_cons(
           bsts_string_from_utf8_bytes_static(strlen(b), b),
-          alloc_enum0(0)));
+          bsts_list_empty()));
 }
 
 static BValue io_core_null_stdio_config(void) {
@@ -765,8 +765,8 @@ static BValue io_core_spawn_wait_repeated_nonzero_test_fn(BValue arg) {
 }
 
 static void io_core_assert_stop_result(BValue value, int expected, const char* message) {
-  if (get_variant(value) != expected) {
-    printf("%s\nexpected StopResult variant: %d\ngot: %u\n", message, expected, get_variant(value));
+  if (bsts_tag_of(value) != expected) {
+    printf("%s\nexpected StopResult variant: %d\ngot: %u\n", message, expected, bsts_tag_of(value));
     exit(1);
   }
 }
@@ -779,12 +779,12 @@ static BValue io_core_spawn_stable_status_final_wait_fn(BValue* slots, BValue st
 }
 
 static BValue io_core_spawn_stable_status_wait_timeout_fn(BValue* slots, BValue opt) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("IO/Core wait_timeout after recorded exit should return Some(cached status)\nexpected: Some\n");
     exit(1);
   }
   assert(
-      bsts_integer_cmp(get_enum_index(opt, 0), slots[1]) == 0,
+      bsts_integer_cmp(bsts_option_get(opt), slots[1]) == 0,
       "IO/Core wait_timeout after recorded exit should return the cached child status");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
@@ -792,12 +792,12 @@ static BValue io_core_spawn_stable_status_wait_timeout_fn(BValue* slots, BValue 
 }
 
 static BValue io_core_spawn_stable_status_second_poll_fn(BValue* slots, BValue opt) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("IO/Core repeated poll after recorded exit should return Some(cached status)\nexpected: Some\n");
     exit(1);
   }
   assert(
-      bsts_integer_cmp(get_enum_index(opt, 0), slots[1]) == 0,
+      bsts_integer_cmp(bsts_option_get(opt), slots[1]) == 0,
       "IO/Core repeated poll after recorded exit should return the cached child status");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(slots[0], bsts_integer_from_int(0)),
@@ -805,12 +805,12 @@ static BValue io_core_spawn_stable_status_second_poll_fn(BValue* slots, BValue o
 }
 
 static BValue io_core_spawn_stable_status_first_poll_fn(BValue* slots, BValue opt) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("IO/Core poll after recorded exit should return Some(cached status)\nexpected: Some\n");
     exit(1);
   }
   assert(
-      bsts_integer_cmp(get_enum_index(opt, 0), slots[1]) == 0,
+      bsts_integer_cmp(bsts_option_get(opt), slots[1]) == 0,
       "IO/Core poll after recorded exit should return the cached child status");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Process_l_poll(slots[0]),
@@ -1078,7 +1078,7 @@ static BValue io_core_spawn_missing_test_fn(BValue arg) {
   const char *missing = "/tmp/bosatsu-missing-command-2358";
   return spawn_inherited(
       bsts_string_from_utf8_bytes_static(strlen(missing), missing),
-      alloc_enum0(0),
+      bsts_list_empty(),
       io_core_null_stdio_config());
 }
 
@@ -1090,7 +1090,7 @@ static BValue io_core_spawn_missing_recover_after_gc_fn(BValue error) {
       "IO/Core spawn missing-command recovery should receive NotFound");
   GC_gcollect();
 
-  BValue acc = alloc_enum0(0);
+  BValue acc = bsts_list_empty();
   for (int i = 0; i < 4096; i++) {
     acc = io_core_list_cons(bsts_integer_from_int(i), acc);
     if ((i % 128) == 0) {
@@ -1229,11 +1229,11 @@ static void assert_bytes_equal(BValue bytes, const uint8_t* expected, int expect
 }
 
 static void assert_option_bytes_equal(BValue opt, const uint8_t* expected, int expected_len, const char* message) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("%s\nexpected: Some(Bytes)\n", message);
     exit(1);
   }
-  assert_bytes_equal(get_enum_index(opt, 0), expected, expected_len, message);
+  assert_bytes_equal(bsts_option_get(opt), expected, expected_len, message);
 }
 
 static BValue io_core_stdio_pipe(void) {
@@ -1241,11 +1241,11 @@ static BValue io_core_stdio_pipe(void) {
 }
 
 static BValue io_core_stdio_use_handle(BValue handle) {
-  return alloc_enum1(3, handle);
+  return alloc_tagless1(handle);
 }
 
 static void io_core_assert_some_handle(BValue opt, const char* message) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("%s\nexpected: Some(Handle)\n", message);
     exit(1);
   }
@@ -1273,7 +1273,7 @@ static BValue io_core_spawn_pipe_stdout_read_fn(BValue spawn_result) {
   io_core_assert_some_handle(stdout_opt, "IO/Core spawn stdout pipe should return a handle");
   BValue slots[2] = {
       get_struct_index(spawn_result, 0),
-      get_enum_index(stdout_opt, 0)};
+      bsts_option_get(stdout_opt)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(slots[1], bsts_integer_from_int(16)),
       alloc_closure1(2, slots, io_core_spawn_pipe_stdout_close_fn));
@@ -1311,7 +1311,7 @@ static BValue io_core_spawn_pipe_stderr_read_fn(BValue spawn_result) {
   io_core_assert_some_handle(stderr_opt, "IO/Core spawn stderr pipe should return a handle");
   BValue slots[2] = {
       get_struct_index(spawn_result, 0),
-      get_enum_index(stderr_opt, 0)};
+      bsts_option_get(stderr_opt)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(slots[1], bsts_integer_from_int(16)),
       alloc_closure1(2, slots, io_core_spawn_pipe_stderr_close_fn));
@@ -1365,8 +1365,8 @@ static BValue io_core_spawn_pipe_stdin_write_fn(BValue spawn_result) {
   io_core_assert_some_handle(stdout_opt, "IO/Core spawn stdout pipe should return a handle");
   BValue slots[3] = {
       get_struct_index(spawn_result, 0),
-      get_enum_index(stdin_opt, 0),
-      get_enum_index(stdout_opt, 0)};
+      bsts_option_get(stdin_opt),
+      bsts_option_get(stdout_opt)};
   static const uint8_t payload[] = {'r', 'o', 'u', 'n', 'd', '\n'};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(
@@ -1466,8 +1466,8 @@ static BValue io_core_spawn_low_level_pipe_owner_fn(BValue spawn_result) {
   io_core_assert_some_handle(stdout_opt, "IO/Core spawn stdout pipe should return a handle");
   BValue slots[3] = {
       get_struct_index(spawn_result, 0),
-      get_enum_index(stdin_opt, 0),
-      get_enum_index(stdout_opt, 0)};
+      bsts_option_get(stdin_opt),
+      bsts_option_get(stdout_opt)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(slots[2], bsts_integer_from_int(6)),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_ready_fn));
@@ -1541,8 +1541,8 @@ static BValue io_core_spawn_low_level_pipe_owner_kill_fn(BValue spawn_result) {
   io_core_assert_some_handle(stdout_opt, "IO/Core spawn stdout pipe should return a handle");
   BValue slots[3] = {
       get_struct_index(spawn_result, 0),
-      get_enum_index(stdin_opt, 0),
-      get_enum_index(stdout_opt, 0)};
+      bsts_option_get(stdin_opt),
+      bsts_option_get(stdout_opt)};
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(slots[2], bsts_integer_from_int(6)),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_kill_ready_fn));
@@ -1572,45 +1572,45 @@ static BValue io_core_spawn_existing_handle_invalid_test_fn(BValue arg) {
 static void assert_path_list_equals(BValue list, const char** expected, size_t expected_len, const char* message) {
   BValue cursor = list;
   for (size_t idx = 0; idx < expected_len; idx++) {
-    if (get_variant(cursor) != 1) {
+    if (bsts_list_is_empty(cursor)) {
       printf("%s\nexpected path list item at index: %zu\n", message, idx);
       exit(1);
     }
-    assert_bytes_equal(get_enum_index(cursor, 0), (const uint8_t*)expected[idx],
+    assert_bytes_equal(bsts_list_head(cursor), (const uint8_t*)expected[idx],
                        (int)strlen(expected[idx]), message);
-    cursor = get_enum_index(cursor, 1);
+    cursor = bsts_list_tail(cursor);
   }
-  if (get_variant(cursor) != 0) {
+  if (!bsts_list_is_empty(cursor)) {
     printf("%s\nexpected end of path list\n", message);
     exit(1);
   }
 }
 
 static void assert_stat_kind(BValue stat_opt, unsigned char expected_kind, const char* message) {
-  if (get_variant(stat_opt) != 1) {
+  if (!bsts_option_is_some(stat_opt)) {
     printf("%s\nexpected Some(FileStat)\n", message);
     exit(1);
   }
-  BValue stat_value = get_enum_index(stat_opt, 0);
+  BValue stat_value = bsts_option_get(stat_opt);
   BValue kind = get_struct_index(stat_value, 0);
-  if (get_variant(kind) != expected_kind) {
-    printf("%s\nexpected kind: %u\ngot: %u\n", message, expected_kind, get_variant(kind));
+  if (bsts_tag_of(kind) != expected_kind) {
+    printf("%s\nexpected kind: %u\ngot: %u\n", message, expected_kind, bsts_tag_of(kind));
     exit(1);
   }
 }
 
 static int stat_mode_bits_from_option(BValue stat_opt) {
-  if (get_variant(stat_opt) != 1) {
+  if (!bsts_option_is_some(stat_opt)) {
     printf("expected Some(FileStat) while reading mode bits\n");
     exit(1);
   }
-  BValue stat_value = get_enum_index(stat_opt, 0);
+  BValue stat_value = bsts_option_get(stat_opt);
   BValue mode_opt = get_struct_index(stat_value, 3);
-  if (get_variant(mode_opt) != 1) {
+  if (!bsts_option_is_some(mode_opt)) {
     printf("expected stat posix_mode on this C runtime target\n");
     exit(1);
   }
-  return bsts_integer_to_int32(get_enum_index(mode_opt, 0));
+  return bsts_integer_to_int32(bsts_option_get(mode_opt));
 }
 
 static BValue io_core_open_missing_read_test_fn(BValue arg) {
@@ -1712,12 +1712,12 @@ static BValue io_core_read_utf8_eof_assert_fn(BValue* slots, BValue arg) {
 }
 
 static BValue io_core_read_utf8_after_some_fn(BValue* slots, BValue arg) {
-  if (get_variant(arg) != 1) {
+  if (!bsts_option_is_some(arg)) {
     printf("IO/Core read_utf8 should return Some text before EOF\n");
     exit(1);
   }
   assert_string_equals(
-      get_enum_index(arg, 0),
+      bsts_option_get(arg),
       "hello-\xc2\xb5",
       "IO/Core read_utf8 should preserve UTF-8 text");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
@@ -1919,7 +1919,7 @@ static BValue io_core_copy_bytes_run_fn(BValue* slots, BValue dst) {
           slots[0],
           dst,
           bsts_integer_from_int(4),
-          alloc_enum0(0)),
+          bsts_option_none()),
       alloc_closure1(2, next_slots, io_core_copy_bytes_close_src_fn));
 }
 
@@ -1960,7 +1960,7 @@ static BValue io_core_copy_bytes_limit_run_fn(BValue* slots, BValue dst) {
           slots[0],
           dst,
           bsts_integer_from_int(3),
-          alloc_enum1(1, bsts_integer_from_int(5))),
+          bsts_option_some(bsts_integer_from_int(5))),
       alloc_closure1(2, next_slots, io_core_copy_bytes_limit_close_src_fn));
 }
 
@@ -2017,10 +2017,10 @@ static BValue io_core_read_utf8_split_next(BValue* slots) {
 
 // Checks and appends a chunk, then reads the next one, until EOF.
 static BValue io_core_read_utf8_split_chunk_fn(BValue* slots, BValue arg) {
-  if (get_variant(arg) == 0) {
+  if (!bsts_option_is_some(arg)) {
     return ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(slots[0]);
   }
-  BValue chunk = get_enum_index(arg, 0);
+  BValue chunk = bsts_option_get(arg);
   BSTS_String_View view = bsts_string_view_ref(&chunk);
   int code_points = 0;
   for (size_t i = 0; i < view.len; i++) {
@@ -2113,11 +2113,11 @@ static BValue io_core_utf8_then_bytes_first_fn(BValue* slots, BValue arg) {
 }
 
 static void assert_option_string_equals(BValue opt, const char* expected, const char* message) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("%s\nexpected: Some(%s)\n", message, expected);
     exit(1);
   }
-  assert_string_equals(get_enum_index(opt, 0), expected, message);
+  assert_string_equals(bsts_option_get(opt), expected, message);
 }
 
 static BValue io_core_utf8_then_bytes_text_fn(BValue* slots, BValue arg) {
@@ -2248,7 +2248,7 @@ static BValue io_core_create_temp_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(
-          alloc_enum0(0),
+          bsts_option_none(),
           bsts_string_from_utf8_bytes_static(13, "bosatsu_test_"),
           bsts_string_from_utf8_bytes_static(4, ".tmp")),
       alloc_boxed_pure_fn1(io_core_temp_file_assert_fn));
@@ -2279,7 +2279,7 @@ static BValue io_core_create_temp_dir_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(
-          alloc_enum0(0),
+          bsts_option_none(),
           bsts_string_from_utf8_bytes_static(17, "bosatsu_test_dir_")),
       alloc_boxed_pure_fn1(io_core_create_temp_dir_assert_fn));
 }
@@ -2287,7 +2287,7 @@ static BValue io_core_create_temp_dir_test_fn(BValue arg) {
 static BValue io_core_create_temp_dir_invalid_prefix_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(
-      alloc_enum0(0),
+      bsts_option_none(),
       bsts_string_from_utf8_bytes_static(4, "bad/"));
 }
 
@@ -2308,14 +2308,14 @@ static BValue io_core_remove_missing_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_missing_path),
-      alloc_enum0(0));
+      bsts_bool(0));
 }
 
 static BValue io_core_rename_missing_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(
       io_core_path_value(io_core_dir_missing_path),
-      io_core_path_value(io_core_dir_rename_to_path), alloc_enum0(1));
+      io_core_path_value(io_core_dir_rename_to_path), bsts_tag_value(1));
 }
 
 static BValue io_core_stat_missing_test_fn(BValue arg) {
@@ -2342,7 +2342,7 @@ static BValue io_core_mkdir_with_mode_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(
       io_core_path_value(io_core_dir_mode_path),
-      alloc_enum1(2, bsts_integer_from_int(0700)));
+      alloc_tagless1(bsts_integer_from_int(0700)));
 }
 
 static BValue io_core_list_dir_assert_fn(BValue list) {
@@ -2442,28 +2442,28 @@ static BValue io_core_remove_file_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_remove_file_path),
-      alloc_enum0(0));
+      bsts_bool(0));
 }
 
 static BValue io_core_remove_nonempty_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_remove_nonempty_path),
-      alloc_enum0(1));
+      bsts_bool(1));
 }
 
 static BValue io_core_remove_recursive_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(
       io_core_path_value(io_core_dir_remove_tree_path),
-      alloc_enum0(1));
+      bsts_bool(1));
 }
 
 static BValue io_core_rename_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(
       io_core_path_value(io_core_dir_rename_from_path),
-      io_core_path_value(io_core_dir_rename_to_path), alloc_enum0(1));
+      io_core_path_value(io_core_dir_rename_to_path), bsts_tag_value(1));
 }
 
 #if !defined(_WIN32)
@@ -2518,11 +2518,11 @@ static void call_alloc_closure_zero() {
 #endif
 
 void assert_option_float_bits(BValue opt, uint64_t expected, const char* message) {
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("%s\nexpected: Some(float64)\ngot: None\n", message);
     exit(1);
   }
-  BValue v = get_enum_index(opt, 0);
+  BValue v = bsts_option_get(opt);
   assert_u64_equals(bsts_float64_to_bits(v), expected, message);
 }
 
@@ -3014,6 +3014,72 @@ void test_integer() {
   }
 }
 
+static int bytes_to_string_finalized = 0;
+
+static void count_bytes_to_string_finalized(void* obj, void* client_data) {
+  (void)obj;
+  (void)client_data;
+  bytes_to_string_finalized++;
+}
+
+#define BYTES_TO_STRING_COUNT 64
+// longer than a String holds in its header, so the String shares the buffer
+#define BYTES_TO_STRING_LEN 64
+// a root for the collector: every String here stays reachable
+static BValue bytes_to_string_roots[BYTES_TO_STRING_COUNT];
+
+static int bytes_to_string_offset(int i) {
+  // half are slices, whose bytes start inside the buffer
+  return (i % 2) * 8;
+}
+
+static void bytes_to_string_make(int i) {
+  uint8_t* data = bsts_bytes_alloc_data(BYTES_TO_STRING_LEN);
+  memset(data, 'a' + (i % 26), BYTES_TO_STRING_LEN);
+  GC_register_finalizer_no_order(data, count_bytes_to_string_finalized, NULL, NULL, NULL);
+  int offset = bytes_to_string_offset(i);
+  BValue bytes = bsts_bytes_wrap(data, offset, BYTES_TO_STRING_LEN - offset);
+  BValue opt = ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(bytes);
+  assert(bsts_option_is_some(opt), "valid utf8 bytes should convert to a String");
+  bytes_to_string_roots[i] = bsts_option_get(opt);
+}
+
+// utf8_Bytes_to_String shares the buffer of its Bytes with the String. The
+// String has to keep that buffer alive after the Bytes is gone.
+static void test_bytes_to_string_keeps_buffer_alive(void) {
+  bytes_to_string_finalized = 0;
+  for (int i = 0; i < BYTES_TO_STRING_COUNT; i++) {
+    bytes_to_string_make(i);
+  }
+  for (int round = 0; round < 3; round++) {
+    GC_gcollect();
+    GC_invoke_finalizers();
+  }
+  if (bytes_to_string_finalized != 0) {
+    printf("%d of %d buffers were collected while their String was reachable\n",
+        bytes_to_string_finalized, BYTES_TO_STRING_COUNT);
+    exit(1);
+  }
+  // anything collected by mistake would be reused here
+  for (int i = 0; i < 8 * BYTES_TO_STRING_COUNT; i++) {
+    char* reuse = GC_malloc_atomic(BYTES_TO_STRING_LEN);
+    assert(reuse != NULL, "GC_malloc_atomic should succeed");
+    memset(reuse, '!', BYTES_TO_STRING_LEN);
+  }
+  char expected[BYTES_TO_STRING_LEN];
+  for (int i = 0; i < BYTES_TO_STRING_COUNT; i++) {
+    memset(expected, 'a' + (i % 26), BYTES_TO_STRING_LEN);
+    assert_string_bytes(
+        bytes_to_string_roots[i],
+        expected,
+        (size_t)(BYTES_TO_STRING_LEN - bytes_to_string_offset(i)),
+        "a String made from Bytes should keep its contents across collections");
+  }
+  for (int i = 0; i < BYTES_TO_STRING_COUNT; i++) {
+    bytes_to_string_roots[i] = 0;
+  }
+}
+
 void test_runtime_strings() {
 
   char* hello = "hello1";
@@ -3104,9 +3170,9 @@ void test_runtime_strings() {
     assert(bsts_string_cmp(u_e000, u_10000) == -1, "cmp U+E000 < U+10000");
     assert(bsts_string_cmp(u_ffff, u_10000) == -1, "cmp U+FFFF < U+10000");
     assert(bsts_string_cmp(a_u_e000, a_u_10000) == -1, "cmp a+U+E000 < a+U+10000");
-    assert(___bsts_g_Bosatsu_l_Predef_l_cmp__Char(u_e000, u_10000) == alloc_enum0(0), "cmp_Char U+E000 < U+10000");
-    assert(___bsts_g_Bosatsu_l_Predef_l_eq__Char(u_e000, u_e000) == alloc_enum0(1), "eq_Char same");
-    assert(___bsts_g_Bosatsu_l_Predef_l_eq__Char(u_e000, u_10000) == alloc_enum0(0), "eq_Char different");
+    assert(___bsts_g_Bosatsu_l_Predef_l_cmp__Char(u_e000, u_10000) == bsts_tag_value(0), "cmp_Char U+E000 < U+10000");
+    assert(___bsts_g_Bosatsu_l_Predef_l_eq__Char(u_e000, u_e000) == bsts_bool(1), "eq_Char same");
+    assert(___bsts_g_Bosatsu_l_Predef_l_eq__Char(u_e000, u_10000) == bsts_bool(0), "eq_Char different");
   }
 
   {
@@ -3155,6 +3221,35 @@ void test_runtime_strings() {
     assert(view.len == 5, "tiny view length");
     assert(view.bytes == expected, "tiny view points inside BValue storage");
     assert(view.bytes[5] == '\0', "tiny view is NUL terminated");
+  }
+
+  {
+    // generated code writes a short literal as the constant the runtime
+    // would build for the same bytes
+    assert(BSTS_TINY_STRING_LITERAL(0, 0, 0, 0, 0, 0) ==
+           bsts_string_from_utf8_bytes_static(0, ""), "tiny literal: empty");
+    assert(BSTS_TINY_STRING_LITERAL(1, 'a', 0, 0, 0, 0) ==
+           bsts_string_from_utf8_bytes_static(1, "a"), "tiny literal: one byte");
+    assert(BSTS_TINY_STRING_LITERAL(5, 'a', 'b', 'c', 'd', 'e') ==
+           bsts_string_from_utf8_bytes_static(5, "abcde"), "tiny literal: five bytes");
+    assert(BSTS_TINY_STRING_LITERAL(2, 0xc3, 0xa9, 0, 0, 0) ==
+           bsts_string_from_utf8_bytes_copy(2, "\xc3\xa9"), "tiny literal: two byte code point");
+    assert(BSTS_TINY_STRING_LITERAL(1, 'a', 0, 0, 0, 0) ==
+           bsts_char_from_code_point('a'), "tiny literal: a Char is its one code point string");
+
+    // equality by word for two tiny strings, by bytes when a pointer is involved
+    static const BSTS_String short_static = BSTS_STATIC_STRING_INIT(3, "abc");
+    BValue behind_pointer = BSTS_VALUE_FROM_PTR(&short_static);
+    BValue tiny_abc = BSTS_TINY_STRING_LITERAL(3, 'a', 'b', 'c', 0, 0);
+    assert(bsts_string_equals(tiny_abc, tiny_abc), "tiny equals itself");
+    assert(!bsts_string_equals(tiny_abc, BSTS_TINY_STRING_LITERAL(3, 'a', 'b', 'd', 0, 0)),
+           "different tiny strings differ");
+    assert(!bsts_string_equals(tiny_abc, BSTS_TINY_STRING_LITERAL(2, 'a', 'b', 0, 0, 0)),
+           "tiny strings of different lengths differ");
+    assert(bsts_string_equals(tiny_abc, behind_pointer), "tiny equals the same bytes behind a pointer");
+    assert(bsts_string_equals(behind_pointer, tiny_abc), "and the other way around");
+    assert(!bsts_string_equals(behind_pointer, BSTS_TINY_STRING_LITERAL(3, 'a', 'b', 'd', 0, 0)),
+           "a pointer and a different tiny string differ");
   }
 
   {
@@ -3235,8 +3330,8 @@ static void test_strings_past_int_max(void) {
   assert(bsts_string_rfind(value, suffix, len) == 1, "rfind a slice where it was cut");
 
   BValue uncons = ___bsts_g_Bosatsu_l_Predef_l_uncons__String(value);
-  assert(get_variant(uncons) == 1, "uncons long string is Some");
-  BValue uncons_pair = get_enum_index(uncons, 0);
+  assert(bsts_option_is_some(uncons), "uncons long string is Some");
+  BValue uncons_pair = bsts_option_get(uncons);
   assert(get_struct_index(uncons_pair, 0) == nul_char, "uncons long string head");
   BValue uncons_tail = get_struct_index(uncons_pair, 1);
   assert(bsts_string_utf8_len_ref(&uncons_tail) == len - 1, "uncons long string tail");
@@ -3245,16 +3340,16 @@ static void test_strings_past_int_max(void) {
   assert(bsts_string_utf8_len_ref(&tail_or_empty) == len - 1, "tail_or_empty long string");
 
   BValue part = ___bsts_g_Bosatsu_l_Predef_l_partition__String(value, nul);
-  assert(get_variant(part) == 1, "partition long string is Some");
-  BValue part_pair = get_enum_index(part, 0);
+  assert(bsts_option_is_some(part), "partition long string is Some");
+  BValue part_pair = bsts_option_get(part);
   BValue part_left = get_struct_index(part_pair, 0);
   BValue part_right = get_struct_index(part_pair, 1);
   assert(bsts_string_utf8_len_ref(&part_left) == 0, "partition long string left");
   assert(bsts_string_utf8_len_ref(&part_right) == len - 1, "partition long string right");
 
   BValue rpart = ___bsts_g_Bosatsu_l_Predef_l_rpartition__String(value, nul);
-  assert(get_variant(rpart) == 1, "rpartition long string is Some");
-  BValue rpart_pair = get_enum_index(rpart, 0);
+  assert(bsts_option_is_some(rpart), "rpartition long string is Some");
+  BValue rpart_pair = bsts_option_get(rpart);
   BValue rpart_left = get_struct_index(rpart_pair, 0);
   BValue rpart_right = get_struct_index(rpart_pair, 1);
   assert(bsts_string_utf8_len_ref(&rpart_left) == len - 1, "rpartition long string left");
@@ -3296,11 +3391,11 @@ void test_float64() {
   assert(bsts_float64_cmp_total(one, two) < 0, "1.0 < 2.0");
   assert(bsts_float64_equals(neg_zero, pos_zero) == 1, "float equality treats signed zeros as equal");
   assert(bsts_float64_equals(nan1, nan2) == 1, "float equality matches all nan values");
-  assert(get_variant_value(___bsts_g_Bosatsu_l_Predef_l_eq__Float64(neg_zero, pos_zero)) == 1,
+  assert(bsts_bool_value(___bsts_g_Bosatsu_l_Predef_l_eq__Float64(neg_zero, pos_zero)),
       "predef eq_Float64 treats signed zeros as equal");
-  assert(get_variant_value(___bsts_g_Bosatsu_l_Predef_l_eq__Float64(nan1, nan2)) == 1,
+  assert(bsts_bool_value(___bsts_g_Bosatsu_l_Predef_l_eq__Float64(nan1, nan2)),
       "predef eq_Float64 treats all nan values as equal");
-  assert(get_variant_value(___bsts_g_Bosatsu_l_Predef_l_eq__Float64(one, two)) == 0,
+  assert(!bsts_bool_value(___bsts_g_Bosatsu_l_Predef_l_eq__Float64(one, two)),
       "predef eq_Float64 is false for different finite values");
 
   for (size_t i = 0; i < sizeof(bits_cases) / sizeof(bits_cases[0]); i++) {
@@ -3334,13 +3429,13 @@ void test_float64() {
   {
     BValue nan_lit = bsts_string_from_utf8_bytes_static(4, ".NaN");
     BValue parsed = ___bsts_g_Bosatsu_l_Num_l_Float64_l_string__to__Float64(nan_lit);
-    assert(get_variant(parsed) == 1, "parse .NaN returns Some");
-    assert(isnan(bsts_float64_to_double(get_enum_index(parsed, 0))), "parse .NaN produces NaN");
+    assert(bsts_option_is_some(parsed), "parse .NaN returns Some");
+    assert(isnan(bsts_float64_to_double(bsts_option_get(parsed))), "parse .NaN produces NaN");
   }
   {
     BValue bad = bsts_string_from_utf8_bytes_static(6, "nope42");
     BValue parsed = ___bsts_g_Bosatsu_l_Num_l_Float64_l_string__to__Float64(bad);
-    assert(get_variant(parsed) == 0, "invalid float string returns None");
+    assert(!bsts_option_is_some(parsed), "invalid float string returns None");
   }
 }
 
@@ -3549,26 +3644,26 @@ void test_int64() {
       "64",
       "popcount_Int64 counts raw bits");
   assert(
-      get_variant(
+      bsts_bool_value(
           ___bsts_g_Bosatsu_l_Num_l_Int64_l_eq__Int64(
               bsts_int64_from_int64(7),
-              bsts_int64_from_int64(7))) == 1,
+              bsts_int64_from_int64(7))),
       "eq_Int64 true");
   assert(
-      get_variant(
+      !bsts_bool_value(
           ___bsts_g_Bosatsu_l_Num_l_Int64_l_eq__Int64(
               bsts_int64_from_int64(7),
-              bsts_int64_from_int64(8))) == 0,
+              bsts_int64_from_int64(8))),
       "eq_Int64 false");
 
   assert(
-      get_variant(
+      bsts_tag_of(
           ___bsts_g_Bosatsu_l_Num_l_Int64_l_cmp__Int64(
               bsts_int64_from_int64(-1),
               bsts_int64_from_int64(1))) == 0,
       "cmp_Int64 sorts signed values");
   assert(
-      get_variant(
+      bsts_tag_of(
           ___bsts_g_Bosatsu_l_Num_l_Int64_l_cmp__Int64(
               bsts_int64_from_int64(7),
               bsts_int64_from_int64(7))) == 1,
@@ -3847,16 +3942,16 @@ static BValue assert_prog_success(BSTS_Prog_Test_Result result, const char* mess
 
 static void assert_prog_success_option_string(BSTS_Prog_Test_Result result, const char* expected, const char* message) {
   BValue opt = assert_prog_success(result, message);
-  if (get_variant(opt) != 1) {
+  if (!bsts_option_is_some(opt)) {
     printf("%s\nexpected: Some(%s)\n", message, expected);
     exit(1);
   }
-  assert_string_equals(get_enum_index(opt, 0), expected, message);
+  assert_string_equals(bsts_option_get(opt), expected, message);
 }
 
 static void assert_prog_success_option_none(BSTS_Prog_Test_Result result, const char* message) {
   BValue opt = assert_prog_success(result, message);
-  if (get_variant(opt) != 0) {
+  if (bsts_option_is_some(opt)) {
     printf("%s\nexpected: None\n", message);
     exit(1);
   }
@@ -3990,7 +4085,7 @@ static BValue io_cancel_partial_utf8(BValue arg) {
 }
 
 static BValue io_cancel_wait_killed(BValue *slots, BValue stopped) {
-  assert(get_variant(stopped) == 0, "cancellation must leave the child alive for an explicit kill");
+  assert(bsts_tag_of(stopped) == 0, "cancellation must leave the child alive for an explicit kill");
   return ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]);
 }
 
@@ -4013,7 +4108,7 @@ static BValue io_cancel_wait_test(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       spawn_inherited(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
-          alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+          bsts_list_cons(bsts_string_from_utf8_bytes_static(2, "30"), bsts_list_empty()),
           io_core_null_stdio_config()),
       alloc_boxed_pure_fn1(io_cancel_wait_child));
 }
@@ -4024,7 +4119,7 @@ static BValue io_borrow_after_exit(BValue arg) {
 }
 
 static BValue io_borrow_wait(BValue *slots, BValue stopped) {
-  assert(get_variant(stopped) == 0, "borrow test should stop a live child");
+  assert(bsts_tag_of(stopped) == 0, "borrow test should stop a live child");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(slots[0]),
       alloc_boxed_pure_fn1(io_borrow_after_exit));
@@ -4047,7 +4142,7 @@ static BValue io_borrow_test(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       spawn_inherited(bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
-          alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+          bsts_list_cons(bsts_string_from_utf8_bytes_static(2, "30"), bsts_list_empty()),
           alloc_struct3(alloc_enum0(2), io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
               alloc_enum0(2))),
       alloc_boxed_pure_fn1(io_borrow_test_child));
@@ -4063,7 +4158,7 @@ static BValue io_borrow_failed_spawn_test(BValue arg) {
   const char *missing = "/dev/bosatsu-missing-executable";
   return ___bsts_g_Bosatsu_l_Prog_l_recover(
       spawn_inherited(
-          bsts_string_from_utf8_bytes_static(strlen(missing), missing), alloc_enum0(0),
+          bsts_string_from_utf8_bytes_static(strlen(missing), missing), bsts_list_empty(),
           alloc_struct3(alloc_enum0(2), io_core_stdio_use_handle(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
               alloc_enum0(2))),
       alloc_boxed_pure_fn1(io_borrow_failed_spawn_recover));
@@ -4120,8 +4215,8 @@ static void test_io_native_wait_withdrawal(void) {
   close(fds[1]);
   io_cancel_read_fd = -1;
   BValue text = assert_prog_success(read_result, "read can resume after cancellation");
-  assert(get_variant(text) == 1, "read should return buffered UTF-8");
-  assert_string_equals(get_enum_index(text, 0), "\342\202\254", "withdrawal must preserve the UTF-8 prefix");
+  assert(bsts_option_is_some(text), "read should return buffered UTF-8");
+  assert_string_equals(bsts_option_get(text), "\342\202\254", "withdrawal must preserve the UTF-8 prefix");
 
   assert_prog_success_int(bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_cancel_wait_test)),
       "137", "canceling a timed wait must leave the child available for a later wait");
@@ -5026,7 +5121,7 @@ static void test_file_worker_dispatch(void) {
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(dir, dot, dir, dot),
       "create_hard_link_at should report IO worker startup failure");
   assert_prog_worker_dispatch(
-      ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(dir, dot, dir, dot, alloc_enum0(1)),
+      ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(dir, dot, dir, dot, bsts_tag_value(1)),
       "rename_at should report IO worker startup failure");
   assert_prog_worker_dispatch(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(dot, dot),
@@ -5088,7 +5183,7 @@ static BValue prog_runner_sleep_ms(int ms) {
 static BValue prog_runner_stop(BValue owned) {
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_request__cancel(owned),
-      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(0))));
+      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, bsts_tag_value(0))));
 }
 
 static BValue prog_runner_keep_body(BValue body, BValue settled) {
@@ -5293,7 +5388,7 @@ static BValue prog_runner_cancel_after_nap(BValue owned) {
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       prog_runner_sleep_ms(5),
       prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_flat__map(
-          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(1)),
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, bsts_tag_value(1)),
           alloc_boxed_pure_fn1(prog_runner_outcome_variant))));
 }
 
@@ -5489,7 +5584,7 @@ static atomic_int prog_runner_wait_streak;
 
 // Wait for an owned child without asking it to stop.
 static BValue prog_runner_await(BValue owned) {
-  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(0));
+  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, bsts_tag_value(0));
 }
 
 static BValue prog_runner_relay_thunk(BValue unit) {
@@ -5627,7 +5722,7 @@ static BValue prog_runner_keep_settled(BValue body, BValue settled) {
 }
 
 static BValue prog_runner_observe(BValue owned) {
-  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(0));
+  return ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, bsts_tag_value(0));
 }
 
 // A scope whose only child loses its wait. The child ends canceled and
@@ -5888,7 +5983,7 @@ static BValue teardown_spawn_sleeper(BValue stdio) {
   return spawn_inherited(
       bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
       io_core_list_cons(bsts_string_from_utf8_bytes_static(2, "-c"),
-          io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), alloc_enum0(0))),
+          io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), bsts_list_empty())),
       stdio);
 }
 
@@ -6016,7 +6111,7 @@ static void test_teardown_collects_exited_child(void) {
       spawn_inherited(
           bsts_string_from_utf8_bytes_static(7, "/bin/sh"),
           io_core_list_cons(bsts_string_from_utf8_bytes_static(2, "-c"),
-              io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), alloc_enum0(0))),
+              io_core_list_cons(bsts_string_from_utf8_bytes_copy(strlen(script), script), bsts_list_empty())),
           io_core_null_stdio_config()),
       teardown_effect(teardown_let_child_exit, 0)));
   (void)assert_prog_success(result, "a run whose child exited by itself succeeds");
@@ -6038,7 +6133,7 @@ static BValue teardown_cancel_after_cede(BValue owned) {
   // worker's result.
   return teardown_then(___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede(),
       ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, alloc_enum0(1)),
+          ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(owned, bsts_tag_value(1)),
           alloc_boxed_pure_fn1(prog_runner_outcome_variant)));
 }
 
@@ -6077,7 +6172,7 @@ static void test_teardown_owns_child_of_canceled_fiber(void) {
   BValue child = ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       spawn_inherited(
           bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
-          alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+          bsts_list_cons(bsts_string_from_utf8_bytes_static(2, "30"), bsts_list_empty()),
           io_core_null_stdio_config()),
       alloc_boxed_pure_fn1(teardown_receive));
   uint64_t start = uv_hrtime();
@@ -6198,7 +6293,7 @@ static void test_teardown_order(void) {
 }
 
 static BValue teardown_leak_every_open(BValue dir) {
-  BValue temp_dir = alloc_enum1(1, io_core_path_value(teardown_dir));
+  BValue temp_dir = bsts_option_some(io_core_path_value(teardown_dir));
   return teardown_then(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(dir, io_core_path_value("at"), alloc_enum1(5, alloc_enum0(0))),
       teardown_then(___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir__at(dir, io_core_path_value(".")),
@@ -6282,7 +6377,7 @@ static void test_teardown_of_halted_run(void) {
   uint64_t start = uv_hrtime();
   BSTS_Prog_Test_Result result = teardown_halt_during(spawn_inherited(
       bsts_string_from_utf8_bytes_static(10, "/bin/sleep"),
-      alloc_enum2(1, bsts_string_from_utf8_bytes_static(2, "30"), alloc_enum0(0)),
+      bsts_list_cons(bsts_string_from_utf8_bytes_static(2, "30"), bsts_list_empty()),
       io_core_null_stdio_config()));
   uint64_t elapsed = uv_hrtime() - start;
   assert(result.is_error, "a halted run must fail");
@@ -7027,17 +7122,17 @@ static BValue os_nul_path_test_fn(BValue arg) {
 static BValue os_bytes_long_prefix_test_fn(BValue arg) {
   (void)arg;
   return ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(
-      alloc_enum1(1, io_core_path_value("/tmp")),
+      bsts_option_some(io_core_path_value("/tmp")),
       bsts_string_from_utf8_bytes_copy(strlen(os_bytes_long_prefix), os_bytes_long_prefix));
 }
 
 // main for argv {"prog", "a F1 80 80 E1 80 C2 b"}: one U+FFFD for each
 // maximal subpart, as in Unicode Table 3-8
 static BValue os_bytes_main_fn(BValue args) {
-  assert_string_equals(get_enum_index(args, 0), "prog", "run_main should pass argv[0] first");
+  assert_string_equals(bsts_list_head(args), "prog", "run_main should pass argv[0] first");
   static const char replaced_arg[] = "a" FFFD FFFD FFFD "b";
   assert_string_bytes(
-      get_enum_index(get_enum_index(args, 1), 0),
+      bsts_list_head(bsts_list_tail(args)),
       replaced_arg,
       sizeof(replaced_arg) - 1,
       "run_main should replace argv bytes that are not UTF-8 with U+FFFD");
@@ -7206,11 +7301,11 @@ static void assert_home_dir(const char* expected, const char* message) {
     return;
   }
   BValue home = assert_prog_success(result, message);
-  if (get_variant(home) != 1) {
+  if (!bsts_option_is_some(home)) {
     printf("%s\nexpected: Some(%s)\n", message, expected);
     exit(1);
   }
-  assert_path_equals(get_enum_index(home, 0), expected, message);
+  assert_path_equals(bsts_option_get(home), expected, message);
 }
 
 static void test_io_system(void) {
@@ -7360,7 +7455,7 @@ static void io_terminal_restore_stdin(int saved) {
 static void assert_stdin_is_terminal(_Bool expected, const char* message) {
   BValue terminal = assert_prog_success(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(io_terminal_is_terminal_fn)), message);
-  assert(get_variant(terminal) == (expected ? 1 : 0), message);
+  assert(bsts_bool_value(terminal) == expected, message);
 }
 
 // terminal_size's answer for stdin: Some(TerminalSize(columns, rows)), or
@@ -7373,8 +7468,8 @@ static void assert_stdin_size(int columns, int rows, const char* message) {
     return;
   }
   BValue size = assert_prog_success(result, message);
-  assert(get_variant(size) == 1, message);
-  BValue fields = get_enum_index(size, 0);
+  assert(bsts_option_is_some(size), message);
+  BValue fields = bsts_option_get(size);
   assert(bsts_integer_cmp(get_struct_index(fields, 0), bsts_integer_from_int(columns)) == 0, message);
   assert(bsts_integer_cmp(get_struct_index(fields, 1), bsts_integer_from_int(rows)) == 0, message);
 }
@@ -7383,7 +7478,7 @@ static char io_terminal_file_path[256];
 
 static BValue io_terminal_ask_closed_fn(BValue* slots, BValue arg) {
   (void)arg;
-  return get_variant(slots[1]) == 0
+  return !bsts_bool_value(slots[1])
       ? ___bsts_g_Bosatsu_l_IO_l_Terminal_l_is__terminal(slots[0])
       : ___bsts_g_Bosatsu_l_IO_l_Terminal_l_terminal__size(slots[0]);
 }
@@ -7399,7 +7494,7 @@ static BValue io_terminal_close_then_ask_fn(BValue* slots, BValue handle) {
 // False and terminal_size for True.
 static BValue io_terminal_closed_is_terminal_fn(BValue arg) {
   (void)arg;
-  BValue slots[1] = { alloc_enum0(0) };
+  BValue slots[1] = { bsts_bool(0) };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_terminal_file_path), alloc_enum0(0)),
@@ -7408,7 +7503,7 @@ static BValue io_terminal_closed_is_terminal_fn(BValue arg) {
 
 static BValue io_terminal_closed_size_fn(BValue arg) {
   (void)arg;
-  BValue slots[1] = { alloc_enum0(1) };
+  BValue slots[1] = { bsts_bool(1) };
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
       ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(
           io_core_path_value(io_terminal_file_path), alloc_enum0(0)),
@@ -7501,6 +7596,7 @@ int main(int argc, char** argv) {
   GC_init();
   test_runtime_enum_struct();
   test_runtime_strings();
+  test_bytes_to_string_keeps_buffer_alive();
 #if !defined(_WIN32)
   test_strings_past_int_max();
 #endif

@@ -381,7 +381,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             default.exists(loopExpr)
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
-        case Matchless.GetEnumElement(of, _, _, _) =>
+        case Matchless.GetEnumElement(of, _, _, _, _) =>
           loopExpr(of)
         case Matchless.GetStructElement(of, _, _) =>
           loopExpr(of)
@@ -817,7 +817,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     def loopCheap(c: Matchless.CheapExpr[Unit]): Unit = {
       select.lift(c).foreach(indices.addOne)
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg)
@@ -1163,7 +1163,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
   ): Int = {
     def loopCheap(c: Matchless.CheapExpr[Unit]): Int =
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg)
@@ -1243,7 +1243,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
   ): Boolean = {
     def loopCheap(c: Matchless.CheapExpr[Unit], inConditionalBranch: Boolean): Boolean =
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg, inConditionalBranch)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg, inConditionalBranch)
@@ -1351,7 +1351,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
   ): Int = {
     def loopCheap(c: Matchless.CheapExpr[Unit]): Int =
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg)
@@ -1756,7 +1756,7 @@ main = select
     def countBoolEnumConstructors(expr: Matchless.Expr[Unit]): Int = {
       def loopCheap(c: Matchless.CheapExpr[Unit]): Int =
         c match {
-          case Matchless.GetEnumElement(arg, _, _, _) =>
+          case Matchless.GetEnumElement(arg, _, _, _, _) =>
             loopCheap(arg)
           case Matchless.GetStructElement(arg, _, _) =>
             loopCheap(arg)
@@ -2205,7 +2205,7 @@ main = (cmp_guard, enum_guard)
     )
     assertNotEquals(
       Matchless.Expr.exprOrder[Unit].compare(
-        Matchless.GetEnumElement(Matchless.Local(on), 0, 0, 1),
+        Matchless.GetEnumElement(Matchless.Local(on), 0, 0, 1, 1 :: 0 :: Nil),
         Matchless.GetStructElement(Matchless.Local(on), 0, 1)
       ),
       0
@@ -2842,7 +2842,13 @@ main = (cmp_guard, enum_guard)
       Matchless.App(
         Matchless.MakeStruct(1),
         NonEmptyList.one(
-          Matchless.GetEnumElement(Matchless.LocalAnonMut(12), 1, 0, 2)
+          Matchless.GetEnumElement(
+            Matchless.LocalAnonMut(12),
+            1,
+            0,
+            2,
+            0 :: 2 :: Nil
+          )
         )
       )
     val input: Matchless.Expr[Unit] =
@@ -3435,7 +3441,7 @@ main = (cmp_guard, enum_guard)
   ) {
     def hasNestedProjectionCheap(e: Matchless.CheapExpr[Unit]): Boolean =
       e match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           arg match {
             case _: Matchless.GetEnumElement[?] |
                 _: Matchless.GetStructElement[?] =>
@@ -3622,7 +3628,7 @@ def matches_five(xs):
 
       val projected =
         collectProjectionIndices(lowered) {
-          case Matchless.GetEnumElement(_, 0, idx, 3) => idx
+          case Matchless.GetEnumElement(_, 0, idx, 3, _) => idx
         }
 
       assertEquals(projected, usedIdx.toSet)
@@ -4013,7 +4019,7 @@ def pick(v):
       assert(switches.nonEmpty, s"expected SwitchVariant in payload case match, got: $expr")
       assert(
         collectProjectionIndices(expr) {
-          case Matchless.GetEnumElement(_, 0, idx, 1) => idx
+          case Matchless.GetEnumElement(_, 0, idx, 1, _) => idx
         }.contains(0),
         s"expected payload projection GetEnumElement for variant A in: $expr"
       )
@@ -6556,7 +6562,8 @@ ${tmpLines}
         Matchless.Global((), helperPack, helperName),
         1,
         0,
-        1
+        1,
+        famArities
       )
 
     val rawCompiled =
@@ -6586,6 +6593,137 @@ ${tmpLines}
 
     assertEquals(containsGlobal(useExpr, helperPack, helperName), false)
     assertEquals(useExpr, Matchless.Literal(Lit.fromInt(9)))
+  }
+
+  test("optimized Matchless inlines a helper whose body reads an enum field of its argument") {
+    // No Bosatsu source lowers to a function whose whole body reads a field
+    // of an enum: a variant is checked before its fields are read. This is
+    // what the inliner does with that shape if a lowering produces it.
+    val helperPack = PackageName.parts("Helper", "EnumField")
+    val callerPack = PackageName.parts("Caller", "EnumField")
+    val helperName = Identifier.Name("payload")
+    val useName = Identifier.Name("use")
+    val opt = Identifier.Name("opt")
+    val famArities = 0 :: 1 :: Nil
+
+    val helperExpr: Matchless.Expr[Unit] =
+      Matchless.Lambda(
+        captures = Nil,
+        recursiveName = None,
+        args = NonEmptyList.one(opt),
+        body = Matchless.GetEnumElement(Matchless.Local(opt), 1, 0, 1, famArities)
+      )
+
+    val callerExpr: Matchless.Expr[Unit] =
+      Matchless.App(
+        Matchless.Global((), helperPack, helperName),
+        NonEmptyList.one(
+          Matchless.App(
+            Matchless.MakeEnum(1, 1, famArities),
+            NonEmptyList.one(Matchless.Literal(Lit.fromInt(9)))
+          )
+        )
+      )
+
+    val rawCompiled =
+      SortedMap(
+        () -> Map(
+          helperPack -> List((helperName, helperExpr)),
+          callerPack -> List((useName, callerExpr))
+        )
+      )
+    val topoSort =
+      dev.bosatsu.graph.Toposort.sort(
+        List(((), helperPack), ((), callerPack))
+      ) { case (_, pack) =>
+        if (pack == callerPack) List(((), helperPack)) else Nil
+      }
+
+    val optimized =
+      Par.withEC {
+        MatchlessGlobalInlining.optimize(
+          rawCompiled,
+          topoSort,
+          (_, _) => (),
+          Matchless.LocalPassOptions.Default
+        )
+      }
+    val useExpr = optimized(())(callerPack).toMap.apply(useName)
+
+    // the call is gone, and the read of the field it exposed is folded
+    assertEquals(useExpr, Matchless.Literal(Lit.fromInt(9)))
+  }
+
+  test("optimized Matchless knows a value read out of a struct of one field as what it wraps") {
+    // A struct of one field is represented by that field, so reading it is
+    // the identity. The cleanup that runs on each definition folds the read,
+    // whatever passes are enabled, so the value summary has no case for it.
+    val helperPack = PackageName.parts("Helper", "OneField")
+    val callerPack = PackageName.parts("Caller", "OneField")
+    val wrappedName = Identifier.Name("wrapped")
+    val innerName = Identifier.Name("inner")
+    val useName = Identifier.Name("use")
+    // not a known value: it is computed by a call
+    val wrapped: Matchless.Expr[Unit] =
+      Matchless.App(
+        Matchless.MakeStruct(1),
+        NonEmptyList.one(
+          Matchless.App(
+            Matchless.Global((), PackageName.PredefName, Identifier.Name("add")),
+            NonEmptyList.of(
+              Matchless.Literal(Lit.fromInt(1)),
+              Matchless.Literal(Lit.fromInt(2))
+            )
+          )
+        )
+      )
+    val wrappedRef = Matchless.Global((), helperPack, wrappedName)
+    val inner: Matchless.Expr[Unit] =
+      Matchless.GetStructElement(wrappedRef, 0, 1)
+    val use: Matchless.Expr[Unit] =
+      Matchless.App(
+        Matchless.MakeStruct(2),
+        NonEmptyList.of(
+          Matchless.Global((), helperPack, innerName),
+          Matchless.Literal(Lit.fromInt(3))
+        )
+      )
+
+    val rawCompiled =
+      SortedMap(
+        () -> Map(
+          helperPack -> List((wrappedName, wrapped), (innerName, inner)),
+          callerPack -> List((useName, use))
+        )
+      )
+    val topoSort =
+      dev.bosatsu.graph.Toposort.sort(
+        List(((), helperPack), ((), callerPack))
+      ) { case (_, pack) =>
+        if (pack == callerPack) List(((), helperPack)) else Nil
+      }
+
+    def optimizedWith(
+        options: Matchless.LocalPassOptions
+    ): Map[PackageName, Map[Bindable, Matchless.Expr[Unit]]] =
+      Par.withEC {
+        MatchlessGlobalInlining.optimize(rawCompiled, topoSort, (_, _) => (), options)
+      }.apply(()).view.mapValues(_.toMap).toMap
+
+    List(Matchless.LocalPassOptions.Default, Matchless.LocalPassOptions.None)
+      .foreach { options =>
+        val optimized = optimizedWith(options)
+        // the value is still computed once, where it is defined
+        assertEquals(optimized(helperPack)(wrappedName), wrapped)
+        // and a use of the read is a use of that value
+        assertEquals(
+          optimized(callerPack)(useName),
+          Matchless.App(
+            Matchless.MakeStruct(2),
+            NonEmptyList.of(wrappedRef, Matchless.Literal(Lit.fromInt(3)))
+          )
+        )
+      }
   }
 
   test("optimized Matchless inlines cross-package helpers with deferrable arguments") {
@@ -6939,7 +7077,7 @@ ${tmpLines}
                   ),
                   Matchless.If(
                     Matchless.CheckVariant(checkArg, 1, 1, checkFamArities),
-                    Matchless.GetEnumElement(getArg, 1, 0, 1),
+                    Matchless.GetEnumElement(getArg, 1, 0, 1, _),
                     Matchless.Literal(lit)
                   )
                 )

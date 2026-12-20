@@ -357,7 +357,7 @@ object MatchlessGlobalInlining {
           knownSummaryValue(of, seen).collect {
             case Matchless.App(Matchless.SuccNat, NonEmptyList(prev, Nil)) => prev
           }
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
+        case Matchless.GetEnumElement(arg, variant, index, size, _) =>
           knownSummaryValue(arg, seen).flatMap {
             case Matchless.App(Matchless.MakeEnum(v, arity, _), args)
                 if (v == variant) && (arity == size) =>
@@ -453,9 +453,9 @@ object MatchlessGlobalInlining {
         case global @ Matchless.Global(from, pack, name) =>
           inlineReferenceExpr(from, pack, name)
             .fold(global: Expr[K])(loop)
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
+        case Matchless.GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten =
-            Matchless.GetEnumElement(loopCheap(arg), variant, index, size)
+            Matchless.GetEnumElement(loopCheap(arg), variant, index, size, famArities)
           knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
         case Matchless.GetStructElement(arg, index, size) =>
           val rewritten =
@@ -473,9 +473,9 @@ object MatchlessGlobalInlining {
         case global @ Matchless.Global(from, pack, name) =>
           inlineCheapReference(from, pack, name)
             .fold(global: Matchless.CheapExpr[K])(loopCheap)
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
+        case Matchless.GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
-            Matchless.GetEnumElement(loopCheap(arg), variant, index, size)
+            Matchless.GetEnumElement(loopCheap(arg), variant, index, size, famArities)
           )
         case Matchless.GetStructElement(arg, index, size) =>
           foldKnownCheap(Matchless.GetStructElement(loopCheap(arg), index, size))
@@ -724,7 +724,7 @@ object MatchlessGlobalInlining {
                 false
             }) =>
         true
-      case Matchless.GetEnumElement(arg, _, _, _) if isDirectForwardedValue(arg) =>
+      case Matchless.GetEnumElement(arg, _, _, _, _) if isDirectForwardedValue(arg) =>
         true
       case Matchless.GetStructElement(arg, _, _) if isDirectForwardedValue(arg) =>
         true
@@ -809,23 +809,12 @@ object MatchlessGlobalInlining {
           knownValue(of).collect {
             case Matchless.App(Matchless.SuccNat, NonEmptyList(prev, Nil)) => prev
           }
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
-          knownValue(arg).flatMap {
-            case Matchless.App(Matchless.MakeEnum(v, arity, _), args)
-                if (v == variant) && (arity == size) =>
-              args.toList.lift(index)
-            case _ =>
-              None
-          }
-        case Matchless.GetStructElement(arg, index, size) =>
-          knownValue(arg).flatMap {
-            case Matchless.App(Matchless.MakeStruct(arity), args) if arity == size =>
-              args.toList.lift(index)
-            case value if (size == 1) && (index == 0) =>
-              Some(value)
-            case _ =>
-              None
-          }
+        // There is no case for the read of a field. A field is read out of
+        // a CheapExpr, and the only ones with a known value here are a
+        // literal and a global, which is known as itself, never as the
+        // constructor it was built with. That leaves the read of a struct
+        // of one field, which is the identity, and postLoweringCleanup has
+        // replaced that read by its argument before a value is summarized.
         case _ =>
           None
       }

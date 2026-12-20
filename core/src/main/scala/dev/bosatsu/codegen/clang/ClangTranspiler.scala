@@ -280,7 +280,10 @@ case object ClangTranspiler extends Transpiler {
   object GenExternalsMode {
     val opts: Opts[GenExternalsMode] =
       Opts
-        .flag("gen_ext_headers", "generate externals header files")
+        .flag(
+          "gen_ext_headers",
+          "generate header files for the externals the C runtime does not implement"
+        )
         .as(GenExternalsMode(true))
         .orElse(Opts(GenExternalsMode(false)))
   }
@@ -894,7 +897,7 @@ case object ClangTranspiler extends Transpiler {
               else args.output.cOut
             val externalHeaders =
               if (args.generateExternals.generate) {
-                (new ClangGen(ns)).generateExternalsStub.iterator.map {
+                (new ClangGen(ns)).generateSuppliedExternalsStub.iterator.map {
                   case (n, d) =>
                     resolve(args.outDir, n) -> d
                 }.toList

@@ -55,7 +55,7 @@ class CDepsJvmTest extends munit.FunSuite {
     val parsed = CDeps.parseManifestString(content)
 
     assertEquals(parsed.map(_.schema_version), Right(1))
-    assertEquals(parsed.map(_.recipe_version), Right(1))
+    assertEquals(parsed.map(_.recipe_version), Right(2))
     assertEquals(
       parsed.map(_.dependencies),
       Right(bdwgcDependency :: libuvDependency :: Nil)

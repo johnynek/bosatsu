@@ -380,6 +380,64 @@ class ReservedNamesTest extends munit.FunSuite {
     })
   }
 
+  test("the C code generator and the C runtime agree on which Ints are immediate") {
+    // The generator caches the literals the runtime would allocate. If the
+    // two disagree the program is still right, but it builds a literal on
+    // each use, or reads a cache for one that needs none.
+    val define = raw"#define\s+BSTS_SMALL_INT_PAYLOAD_BITS\s+(\d+)".r
+    val bits =
+      define
+        .findFirstMatchIn(read(Paths.get("c_runtime", "bosatsu_runtime.h")))
+        .map(_.group(1).nn.toInt)
+    assertEquals(bits, Some(codegen.clang.ClangGen.smallIntPayloadBits))
+  }
+
+  test("the C runtime allocates only buffers of bytes or words as atomic") {
+    // The collector does not look inside a GC_malloc_atomic allocation, so
+    // a pointer stored in one does not keep its target alive. The header of
+    // a String that shared the buffer of a Bytes was allocated that way,
+    // and the buffer was collected under the String. A buffer is sized with
+    // BSTS_BUFFER_BYTES, so a call that is not is a struct: allocate it
+    // with GC_malloc, or if it can never hold a pointer, say so here.
+    val call = raw"GC_malloc_atomic\s*\(".r
+    val stream = Files.list(Paths.get("c_runtime"))
+    val sources =
+      try
+        stream.iterator().asScala
+          .filter { p =>
+            val name = p.getFileName.toString
+            // the tests and examples allocate what they like
+            (name.endsWith(".c") || name.endsWith(".h")) &&
+            !Set("test.c", "bench.c", "boehm_example.c")(name)
+          }
+          .toList
+      finally stream.close()
+    val calls = sources.flatMap { path =>
+      val text = read(path)
+      call.findAllMatchIn(text).map { m =>
+        val line = text.substring(0, m.start).count(_ == '\n') + 1
+        (s"$path:$line", text.substring(m.end).trim.startsWith("BSTS_BUFFER_BYTES("))
+      }
+    }
+    assert(calls.nonEmpty, "found no GC_malloc_atomic call in c_runtime")
+    failIfAny(calls.collect { case (where, false) =>
+      s"$where: GC_malloc_atomic of something that is not a BSTS_BUFFER_BYTES buffer"
+    })
+  }
+
+  test("the C runtime ships a header for each package with built-in externals") {
+    // `transpile c --gen_ext_headers` writes no stub for these packages and
+    // relies on the runtime's header, which defines some externals inline.
+    val packages = Predef.jvmExternals.toMap.keysIterator.map(_._1).toList.distinct
+    assert(packages.nonEmpty, "found no built-in externals")
+    failIfAny(packages.flatMap { pack =>
+      val header =
+        s"${codegen.Idents.escape("bosatsu_ext_", pack.parts.toList.mkString("/"))}.h"
+      if (Files.isRegularFile(Paths.get("c_runtime", header))) Nil
+      else List(s"c_runtime/$header is missing: ${pack.asString} has built-in externals")
+    })
+  }
+
   // the scan itself, on small sources
 
   test("the scan reads qualified, imported, renamed and multi-line uses") {

@@ -96,7 +96,7 @@ class Int64IntrinsicsTest extends munit.FunSuite {
           loopBool(cond) || loop(thenExpr)
         case Matchless.PrevNat(of) =>
           loop(of)
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loop(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loop(arg)

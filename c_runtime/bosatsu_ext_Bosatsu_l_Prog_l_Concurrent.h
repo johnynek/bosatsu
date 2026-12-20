@@ -1,6 +1,6 @@
 #include "bosatsu_runtime.h"
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede();
+BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede(void);
 
 BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue a);
 

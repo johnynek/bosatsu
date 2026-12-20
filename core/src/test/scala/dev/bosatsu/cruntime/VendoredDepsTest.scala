@@ -14,6 +14,7 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
       .fold(err => fail(err.toString), identity)
 
   private val noDescCatchExceptionRaise = "-DNO_DESC_CATCH_EXCEPTION_RAISE"
+  private val dontAddByteAtEnd = "-DDONT_ADD_BYTE_AT_END"
 
   private def dependency(
       name: String,
@@ -201,9 +202,10 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("bdwgc configure args add the Darwin-only define and keep common switches") {
+  test("bdwgc configure args add the Darwin-only define, turn off padding and keep common switches") {
     val macosArgs =
       VendoredDeps.bdwgcConfigureArgs(
+        recipeVersion = 2,
         normalizedHostOs = "macos",
         profile = "release",
         sourceRoot = "/tmp/src",
@@ -213,6 +215,7 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
       )
     val linuxArgs =
       VendoredDeps.bdwgcConfigureArgs(
+        recipeVersion = 2,
         normalizedHostOs = "linux",
         profile = "release",
         sourceRoot = "/tmp/src",
@@ -238,14 +241,36 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     assert(commonArgs.forall(linuxArgs.contains(_)))
     assertEquals(
       cFlagsArg(macosArgs),
+      Some(s"-O2 -g $noDescCatchExceptionRaise $dontAddByteAtEnd")
+    )
+    assertEquals(cFlagsArg(linuxArgs), Some(s"-O2 -g $dontAddByteAtEnd"))
+  }
+
+  test("bdwgc configure args keep the padding for a runtime at recipe version 1") {
+    def args(os: String, inherited: Option[String]) =
+      VendoredDeps.bdwgcConfigureArgs(
+        recipeVersion = 1,
+        normalizedHostOs = os,
+        profile = "release",
+        sourceRoot = "/tmp/src",
+        buildDir = "/tmp/build",
+        prefix = "/tmp/prefix",
+        inheritedCFlags = inherited
+      )
+
+    assertEquals(
+      cFlagsArg(args("macos", Some("-O2 -g"))),
       Some(s"-O2 -g $noDescCatchExceptionRaise")
     )
-    assertEquals(cFlagsArg(linuxArgs), None)
+    // CMake reads CFLAGS from the environment when it is given no flags
+    assertEquals(cFlagsArg(args("linux", Some("-O2 -g"))), None)
+    assertEquals(cFlagsArg(args("linux", None)), None)
   }
 
   test("bdwgc configure args use the expected CMake build type for debug and release") {
     val debugArgs =
       VendoredDeps.bdwgcConfigureArgs(
+        recipeVersion = 2,
         normalizedHostOs = "macos",
         profile = "debug",
         sourceRoot = "/tmp/src",
@@ -255,6 +280,7 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
       )
     val releaseArgs =
       VendoredDeps.bdwgcConfigureArgs(
+        recipeVersion = 2,
         normalizedHostOs = "macos",
         profile = "release",
         sourceRoot = "/tmp/src",
@@ -270,6 +296,7 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
   test("bdwgc configure args emit a valid Darwin CFLAGS entry when inherited flags are empty") {
     val args =
       VendoredDeps.bdwgcConfigureArgs(
+        recipeVersion = 2,
         normalizedHostOs = "macos",
         profile = "release",
         sourceRoot = "/tmp/src",
@@ -278,12 +305,16 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
         inheritedCFlags = None
       )
 
-    assertEquals(cFlagsArg(args), Some(noDescCatchExceptionRaise))
+    assertEquals(
+      cFlagsArg(args),
+      Some(s"$noDescCatchExceptionRaise $dontAddByteAtEnd")
+    )
   }
 
   test("bdwgc configure args do not duplicate the Darwin define when it is already inherited") {
     val args =
       VendoredDeps.bdwgcConfigureArgs(
+        recipeVersion = 2,
         normalizedHostOs = "macos",
         profile = "release",
         sourceRoot = "/tmp/src",
@@ -292,7 +323,10 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
         inheritedCFlags = Some(s"-O2 $noDescCatchExceptionRaise")
       )
 
-    assertEquals(cFlagsArg(args), Some(s"-O2 $noDescCatchExceptionRaise"))
+    assertEquals(
+      cFlagsArg(args),
+      Some(s"-O2 $noDescCatchExceptionRaise $dontAddByteAtEnd")
+    )
   }
 
   test("libuv configure args keep common static CMake switches") {
@@ -391,6 +425,7 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
         Option.when(tokens.nonEmpty)(tokens.mkString(" "))
       val args =
         VendoredDeps.bdwgcConfigureArgs(
+          recipeVersion = 2,
           normalizedHostOs = "macos",
           profile = "release",
           sourceRoot = "/tmp/src",
@@ -401,7 +436,10 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
       val actualTokens =
         cFlagsArg(args).toList.flatMap(_.split("\\s+")).filter(_.nonEmpty)
 
-      assertEquals(actualTokens, tokens :+ noDescCatchExceptionRaise)
+      assertEquals(
+        actualTokens,
+        tokens :+ noDescCatchExceptionRaise :+ dontAddByteAtEnd
+      )
     }
   }
 

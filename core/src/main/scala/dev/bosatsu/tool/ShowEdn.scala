@@ -1904,7 +1904,7 @@ object ShowEdn {
             encodeMatchlessExpr(thenExpr, quotePackageNames)
           )
         )
-      case Matchless.GetEnumElement(arg, variant, index, size) =>
+      case Matchless.GetEnumElement(arg, variant, index, size, _) =>
         EList(
           List(
             sym("get-enum"),

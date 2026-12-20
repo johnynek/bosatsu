@@ -1,8 +1,8 @@
 #include "bosatsu_runtime.h"
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin();
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout();
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr();
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(void);
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(void);
+BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr(void);
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(BValue h, BValue max_chars);
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(BValue h, BValue s);
 BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(BValue h, BValue max_bytes);

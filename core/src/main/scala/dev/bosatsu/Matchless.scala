@@ -238,8 +238,8 @@ object Matchless {
             else compareExpr(thenL, thenR)
 
           case (
-                GetEnumElement(argL, variantL, indexL, sizeL),
-                GetEnumElement(argR, variantR, indexR, sizeR)
+                GetEnumElement(argL, variantL, indexL, sizeL, _),
+                GetEnumElement(argR, variantR, indexR, sizeR, _)
               ) =>
             val c1 = compareExpr(argL, argR)
             if (c1 != 0) c1
@@ -2704,7 +2704,7 @@ object Matchless {
             (PrevNat(of1), st1)
           case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
               Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
-              SuccNat | ZeroNat | GetEnumElement(_, _, _, _) |
+              SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
               GetStructElement(_, _, _) =>
             (ex, st)
         }
@@ -2833,7 +2833,7 @@ object Matchless {
           PrevNat(recurExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
             Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat | GetEnumElement(_, _, _, _) |
+            SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           ex
       }
@@ -2963,7 +2963,7 @@ object Matchless {
           PrevNat(loopExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
             Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat | GetEnumElement(_, _, _, _) |
+            SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           ex
       }
@@ -3034,7 +3034,7 @@ object Matchless {
           knownValue(of, env, seenBindables, seenAnons).collect {
             case App(SuccNat, NonEmptyList(prev, Nil)) => prev
           }
-        case GetEnumElement(arg, variant, index, size) =>
+        case GetEnumElement(arg, variant, index, size, _) =>
           knownValue(arg, env, seenBindables, seenAnons).flatMap {
             case App(MakeEnum(v, arity, _), args)
                 if (v == variant) && (arity == size) =>
@@ -3205,9 +3205,15 @@ object Matchless {
     // it allocates, so the projection stays.
     def recurExprCheap(ex: CheapExpr[A], env: KnownEnv): CheapExpr[A] =
       ex match {
-        case GetEnumElement(arg, variant, index, size) =>
+        case GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
-            GetEnumElement(recurExprCheap(arg, env), variant, index, size),
+            GetEnumElement(
+              recurExprCheap(arg, env),
+              variant,
+              index,
+              size,
+              famArities
+            ),
             env
           )
         case GetStructElement(arg, index, size) =>
@@ -3373,8 +3379,14 @@ object Matchless {
             Always(cond1, recurExpr(thenExpr, env))
         case PrevNat(of) =>
           PrevNat(recurExpr(of, env))
-        case GetEnumElement(arg, variant, index, size) =>
-          val rewritten = GetEnumElement(recurExprCheap(arg, env), variant, index, size)
+        case GetEnumElement(arg, variant, index, size, famArities) =>
+          val rewritten = GetEnumElement(
+            recurExprCheap(arg, env),
+            variant,
+            index,
+            size,
+            famArities
+          )
           knownValue(rewritten, env, Set.empty, Set.empty).fold(rewritten: Expr[A])(recurExpr(_, env))
         case GetStructElement(arg, index, size) =>
           val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
@@ -3981,7 +3993,11 @@ object Matchless {
       arg: CheapExpr[A],
       variant: Int,
       index: Int,
-      size: Int
+      size: Int,
+      // the arity of every variant of the enum, as on CheckVariant: a
+      // backend picks the layout of a variant by its whole family, and has
+      // to read a field out of the layout it built
+      famArities: List[Int]
   ) extends CheapExpr[A]
   case class GetStructElement[A](arg: CheapExpr[A], index: Int, size: Int)
       extends CheapExpr[A]
@@ -4020,10 +4036,10 @@ object Matchless {
       CheckVariant(e, 1, 2, listFamArities)
 
     def head[A](arg: CheapExpr[A]): CheapExpr[A] =
-      GetEnumElement(arg, 1, 0, 2)
+      GetEnumElement(arg, 1, 0, 2, listFamArities)
 
     def tail[A](arg: CheapExpr[A]): CheapExpr[A] =
-      GetEnumElement(arg, 1, 1, 2)
+      GetEnumElement(arg, 1, 1, 2, listFamArities)
   }
   case class MakeStruct(arity: Int) extends ConsExpr
   case object ZeroNat extends ConsExpr {
@@ -4090,8 +4106,8 @@ object Matchless {
       }
 
       def optionGetSome(opt: CheapExpr[A]): CheapExpr[A] = {
-        val (variant, size, _) = optionSomeData
-        GetEnumElement(opt, variant, 0, size)
+        val (variant, size, famArities) = optionSomeData
+        GetEnumElement(opt, variant, 0, size, famArities)
       }
 
       def getFromTuple2(tuple: CheapExpr[A], idx: Int): CheapExpr[A] =
@@ -5983,7 +5999,7 @@ object Matchless {
             // in is in tail position
             loop(in).map(Let(b, v, _))
           // the rest cannot have a call in tail position
-          case App(_, _) | ClosureSlot(_) | GetEnumElement(_, _, _, _) |
+          case App(_, _) | ClosureSlot(_) | GetEnumElement(_, _, _, _, _) |
               GetStructElement(_, _, _) | Global(_, _, _) | Lambda(_, _, _, _) |
               Literal(_) | LitInt64(_) | Local(_) | LocalAnon(_) | LocalAnonMut(_) |
               MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | SuccNat |
@@ -7300,7 +7316,7 @@ object Matchless {
               val cv: BoolExpr[B] =
                 if (mustMatch) TrueConst
                 else CheckVariant(arg, vidx, size, f)
-              asStruct(pos => GetEnumElement(arg, vidx, pos, size)).run
+              asStruct(pos => GetEnumElement(arg, vidx, pos, size, f)).run
                 .map { case (anons, ums) =>
                   if (isWildMatch(ums)) {
                     // we just need to check the variant
@@ -7649,7 +7665,7 @@ object Matchless {
             case DataRepr.Enum(vidx, size, famArities) =>
               fieldsK(
                 params.zipWithIndex.map { case (p, idx) =>
-                  (GetEnumElement(arg, vidx, idx, size), p)
+                  (GetEnumElement(arg, vidx, idx, size, famArities), p)
                 },
                 Nil
               ).map(CheckVariant(arg, vidx, size, famArities) && _)
@@ -8499,7 +8515,7 @@ object Matchless {
                   params.toList.zipWithIndex
                     .traverse { case (param, idx) =>
                       bindingFreePatternBool(
-                        GetEnumElement(arg, vidx, idx, size),
+                        GetEnumElement(arg, vidx, idx, size, famArities),
                         param,
                         mustMatch
                       )
@@ -8884,7 +8900,7 @@ object Matchless {
                       val (newRows, keepOffsets) =
                         minimizeSpecializedRows(sig, rows, colIdx, s)
                       val fields = keepOffsets.map(i =>
-                        GetEnumElement(occ, v, i, s)
+                        GetEnumElement(occ, v, i, s, f)
                       )
                       val newOccs = occs.patch(colIdx, fields, 1)
                       val cond =
@@ -9152,7 +9168,7 @@ object Matchless {
                         val (newRows, keepOffsets) =
                           minimizeSpecializedRows(enumSig, rows, colIdx, arity)
                         val fields = keepOffsets.map(i =>
-                          GetEnumElement(occ, variant, i, arity)
+                          GetEnumElement(occ, variant, i, arity, famArities)
                         )
                         val newOccs = occs.patch(colIdx, fields, 1)
 
@@ -9357,10 +9373,10 @@ object Matchless {
           colIdx: Int
       ): (List[TaggedRow[Pat]], List[CheapExpr[B]]) =
         sig match {
-          case EnumSig(_, v, s, _) =>
+          case EnumSig(_, v, s, f) =>
             val (newRows, keepOffsets) =
               minimizeSpecializedTaggedRows(sig, rows, colIdx, s)
-            val fields = keepOffsets.map(i => GetEnumElement(occ, v, i, s))
+            val fields = keepOffsets.map(i => GetEnumElement(occ, v, i, s, f))
             (newRows, occs.patch(colIdx, fields, 1))
           case StructSig(_, s) =>
             val (newRows, keepOffsets) =
