@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ac395362*
+0.0.0+1-a4fa81c6*
 </div>
 </div>
 <div class="nav-toc">
@@ -83,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-ac395362*
+0.0.0+1-a4fa81c6*
 </div>
 </div>
 <div class="nav-toc">
@@ -134,6 +134,9 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><code>encode_&lt;Message&gt;: &lt;Message&gt; -&gt; Bosatsu/Bytes::Bytes</code></li>
   <li><code>decode_&lt;Message&gt;: Bosatsu/Bytes::Bytes -&gt; Option[&lt;Message&gt;]</code></li>
 </ul>
+<p>The generated packages export the message constructors, enum variants and oneof cases. Import them to build messages and pattern match decoded values.</p>
+<p>Type and constructor names use PascalCase. Nested names include their owner, so the <code>text</code> case of <code>oneof body</code> in <code>Payload</code> becomes <code>PayloadBodyText</code>. An enum value already prefixed with its enum name uses that prefix once, so <code>Mode.MODE_ACTIVE</code> becomes <code>ModeActive</code>. When names collide in a package, the generator adds a numeric suffix starting at <code>2</code>. Field names use snake case.</p>
+<p>With Bazel, <code>bosatsu_protobuf</code> generates one Bosatsu package per logical proto import path. For example, <code>demo/v1/user_profile.proto</code> becomes <code>Proto/Demo/V1/UserProfile</code>. The standalone plugin below continues to use the protobuf package name.</p>
 <p>The generated codecs use <code>Bosatsu/Proto/Wire</code>, so they run in JVM eval, Python transpile, and C transpile flows without linking protobuf runtime libraries in those targets.</p>
 <h2><a href="#quick-start" name="quick-start" class="anchor"><span class="anchor-link"></span></a>Quick Start</h2>
 <ol>
@@ -318,7 +321,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-ac395362-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-a4fa81c6-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
