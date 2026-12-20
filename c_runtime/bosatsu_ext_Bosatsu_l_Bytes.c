@@ -20,7 +20,7 @@ uint8_t *bsts_bytes_alloc_data(int len)
     return NULL;
   }
 
-  uint8_t *data = (uint8_t *)GC_malloc_atomic((size_t)len);
+  uint8_t *data = (uint8_t *)GC_malloc_atomic(BSTS_BUFFER_BYTES(len));
   if (data == NULL)
   {
     perror("GC_malloc_atomic failure in bsts_bytes_alloc_data");
@@ -56,7 +56,7 @@ static BValue *bsts_array_alloc_data(int len)
     return NULL;
   }
 
-  BValue *data = (BValue *)GC_malloc(sizeof(BValue) * (size_t)len);
+  BValue *data = (BValue *)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BValue) * (size_t)len));
   if (data == NULL)
   {
     perror("GC_malloc failure in bsts_array_alloc_data");
@@ -93,15 +93,6 @@ static uint8_t bsts_byte_from_int(BValue value)
 {
   uint64_t low = bsts_integer_to_low_uint64(value);
   return (uint8_t)(low & 0xffULL);
-}
-
-static BValue bsts_bool(_Bool b)
-{
-  if (b)
-  {
-    return alloc_enum0(1);
-  }
-  return alloc_enum0(0);
 }
 
 static _Bool bsts_decode_utf8_code_point(
@@ -196,7 +187,7 @@ static _Bool bsts_decode_utf8_code_point(
   return 0;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes()
+BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes(void)
 {
   return bsts_bytes_empty();
 }
@@ -206,10 +197,10 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
   int count = 0;
   BValue current = ints;
 
-  while (get_variant(current) != 0)
+  while (!bsts_list_is_empty(current))
   {
     count += 1;
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   if (count <= 0)
@@ -220,11 +211,11 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
   uint8_t *data = bsts_bytes_alloc_data(count);
   current = ints;
   int idx = 0;
-  while (get_variant(current) != 0)
+  while (!bsts_list_is_empty(current))
   {
-    data[idx] = bsts_byte_from_int(get_enum_index(current, 0));
+    data[idx] = bsts_byte_from_int(bsts_list_head(current));
     idx += 1;
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   return bsts_bytes_wrap(data, 0, count);
@@ -251,11 +242,11 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes)
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
 
-  BValue result = alloc_enum0(0);
+  BValue result = bsts_list_empty();
   for (int idx = b->len - 1; idx >= 0; idx--)
   {
     int value = (int)b->data[b->offset + idx];
-    result = alloc_enum2(1, bsts_integer_from_int(value), result);
+    result = bsts_list_cons(bsts_integer_from_int(value), result);
   }
 
   return result;
@@ -290,7 +281,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right)
   {
     cmp = a->len - b->len;
   }
-  return alloc_enum0(cmp < 0 ? 0 : cmp > 0 ? 2 : 1);
+  return bsts_tag_value(cmp < 0 ? 0 : cmp > 0 ? 2 : 1);
 }
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_length__Bytes(BValue bytes)
@@ -362,15 +353,15 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
   long total = 0;
   BValue current = chunks;
 
-  while (get_variant(current) != 0)
+  while (!bsts_list_is_empty(current))
   {
-    BSTS_Bytes *b = bsts_bytes_unbox(get_enum_index(current, 0));
+    BSTS_Bytes *b = bsts_bytes_unbox(bsts_list_head(current));
     total += (long)b->len;
     if (total > (long)INT_MAX)
     {
       return bsts_bytes_empty();
     }
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   if (total <= 0)
@@ -382,15 +373,15 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
   uint8_t *data = bsts_bytes_alloc_data(total_len);
   int write = 0;
   current = chunks;
-  while (get_variant(current) != 0)
+  while (!bsts_list_is_empty(current))
   {
-    BSTS_Bytes *b = bsts_bytes_unbox(get_enum_index(current, 0));
+    BSTS_Bytes *b = bsts_bytes_unbox(bsts_list_head(current));
     if (b->len > 0)
     {
       memcpy(data + write, b->data + b->offset, (size_t)b->len);
       write += b->len;
     }
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   return bsts_bytes_wrap(data, 0, total_len);
@@ -435,11 +426,11 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue pref
 
   if (p->len > b->len)
   {
-    return alloc_enum0(0);
+    return bsts_bool(0);
   }
   if (p->len == 0)
   {
-    return alloc_enum0(1);
+    return bsts_bool(1);
   }
 
   _Bool equal = memcmp(
@@ -456,11 +447,11 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_ends__with__Bytes(BValue bytes, BValue suffix
 
   if (s->len > b->len)
   {
-    return alloc_enum0(0);
+    return bsts_bool(0);
   }
   if (s->len == 0)
   {
-    return alloc_enum0(1);
+    return bsts_bool(1);
   }
 
   int start = b->len - s->len;
@@ -490,14 +481,14 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle,
 
   if (n->len == 0)
   {
-    return alloc_enum1(1, start1);
+    return bsts_option_some(start1);
   }
 
   int start_idx = (int)bsts_integer_to_int32(start1);
   int max_start = b->len - n->len;
   if (start_idx > max_start)
   {
-    return alloc_enum0(0);
+    return bsts_option_none();
   }
 
   const uint8_t *haystack = b->data + b->offset;
@@ -507,21 +498,17 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle,
   {
     if (memcmp(haystack + idx, needle_data, (size_t)n->len) == 0)
     {
-      return alloc_enum1(1, bsts_integer_from_int(idx));
+      return bsts_option_some(bsts_integer_from_int(idx));
     }
   }
 
-  return alloc_enum0(0);
+  return bsts_option_none();
 }
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str)
 {
   // Tiny strings (<= 5 bytes) are immediate values and their byte view points
   // into the current stack slot, so we must copy those bytes.
-  enum
-  {
-    BSTS_TINY_STRING_MAX_LEN = 5
-  };
   size_t raw_len = bsts_string_utf8_len_ref(&str);
   if (raw_len == 0)
   {
@@ -550,18 +537,18 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
   if (b->len == 0)
   {
-    return alloc_enum1(1, bsts_string_from_utf8_bytes_static(0, NULL));
+    return bsts_option_some(bsts_string_from_utf8_bytes_static(0, NULL));
   }
 
   const uint8_t *data = b->data + b->offset;
   if (!bsts_utf8_is_valid((const char *)data, (size_t)b->len))
   {
-    return alloc_enum0(0);
+    return bsts_option_none();
   }
 
   // This constructor shares storage for long strings and only copies for
   // small inline string representations.
-  return alloc_enum1(1, bsts_string_from_utf8_bytes_static((size_t)b->len, (const char *)data));
+  return bsts_option_some(bsts_string_from_utf8_bytes_static((size_t)b->len, (const char *)data));
 }
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
@@ -569,7 +556,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
   if (!bsts_bytes_index_in_range(index, b->len))
   {
-    return alloc_enum0(0);
+    return bsts_option_none();
   }
 
   int idx = (int)bsts_integer_to_int32(index);
@@ -577,8 +564,8 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
   int width = 0;
   if (!bsts_decode_utf8_code_point(b->data + b->offset, b->len, idx, &cp, &width))
   {
-    return alloc_enum0(0);
+    return bsts_option_none();
   }
 
-  return alloc_enum1(1, bsts_char_from_code_point(cp));
+  return bsts_option_some(bsts_char_from_code_point(cp));
 }

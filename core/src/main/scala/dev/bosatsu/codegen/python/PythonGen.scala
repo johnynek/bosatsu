@@ -4245,7 +4245,7 @@ object PythonGen {
             )
               .mapN(_.withValue(_))
 
-          case GetEnumElement(expr, _, idx, _) =>
+          case GetEnumElement(expr, _, idx, _, _) =>
             // nonempty enums are just structs with the first element being the variant
             // we could assert the v matches when debugging, but typechecking
             // should assure this

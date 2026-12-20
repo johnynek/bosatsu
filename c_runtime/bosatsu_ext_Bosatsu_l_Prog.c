@@ -1947,7 +1947,7 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
   case BSTS_PROG_REQ_WAIT_FIBER:
   {
     BSTS_Prog_Fiber *target = BSTS_PTR(BSTS_Prog_Fiber, get_struct_index(payload, 0));
-    _Bool cancel = get_variant(get_struct_index(payload, 1)) == 1;
+    _Bool cancel = bsts_tag_of(get_struct_index(payload, 1)) == 1;
     if (target->published)
     {
       fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(target->outcome);
@@ -2209,7 +2209,7 @@ BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue thunk)
 }
 #endif
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede()
+BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede(void)
 {
   return bsts_prog_cede_request();
 }
@@ -2442,14 +2442,14 @@ static BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run(BValue prog)
 
 int bsts_Bosatsu_Prog_run_main(BValue main_fn, int argc, char **argv)
 {
-  BValue arg_list = alloc_enum0(0);
+  BValue arg_list = bsts_list_empty();
   for (int i = argc; i > 0; i--)
   {
     // The OS hands us bytes, which may not be UTF-8. main gets a List[String]
     // before any Prog runs, so there is no IOError to raise: replace invalid
     // bytes with U+FFFD, as the JVM launcher does.
     BValue arg = bsts_string_from_utf8_lossy(strlen(argv[i - 1]), argv[i - 1]);
-    arg_list = alloc_enum2(1, arg, arg_list);
+    arg_list = bsts_list_cons(arg, arg_list);
   }
 
   BSTS_Prog_Test_Result result = bsts_Bosatsu_Prog_run(call_fn1(main_fn, arg_list));
@@ -2463,6 +2463,6 @@ int bsts_Bosatsu_Prog_run_main(BValue main_fn, int argc, char **argv)
 
 BSTS_Prog_Test_Result bsts_Bosatsu_Prog_run_test(BValue test_fn)
 {
-  BValue arg_list = alloc_enum0(0);
+  BValue arg_list = bsts_list_empty();
   return bsts_Bosatsu_Prog_run(call_fn1(test_fn, arg_list));
 }

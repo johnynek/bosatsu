@@ -41,6 +41,12 @@ object VendoredDeps {
   private val successFileName = "success"
   private val pkgConfigDir = List("lib", "pkgconfig")
   private val noDescCatchExceptionRaise = "-DNO_DESC_CATCH_EXCEPTION_RAISE"
+  // By default the collector pads every object by a byte, so that a pointer
+  // just past the end of an object still points into it. That rounds a cell
+  // of two words up to four. The runtime asks for the byte itself where it
+  // is needed (BSTS_BUFFER_BYTES in bosatsu_runtime.h), and the cells it
+  // allocates most are then not padded.
+  private val dontAddByteAtEnd = "-DDONT_ADD_BYTE_AT_END"
 
   def maybeLoadManifest[F[_], P](
       runtimeRoot: P
@@ -377,10 +383,8 @@ object VendoredDeps {
     val buildType =
       if (profile.equalsIgnoreCase("debug")) "Debug" else "Release"
 
-    val maybeCFlags =
-      bdwgcCMakeCFlags(normalizedHostOs, inheritedCFlags).toList.map { flags =>
-        s"-DCMAKE_C_FLAGS=$flags"
-      }
+    val cFlags =
+      s"-DCMAKE_C_FLAGS=${bdwgcCMakeCFlags(normalizedHostOs, inheritedCFlags)}"
 
     List(
       "-S",
@@ -389,7 +393,7 @@ object VendoredDeps {
       buildDir,
       s"-DCMAKE_BUILD_TYPE=$buildType",
       s"-DCMAKE_INSTALL_PREFIX=$prefix"
-    ) ::: maybeCFlags ::: List(
+    ) ::: cFlags :: List(
       "-DBUILD_SHARED_LIBS=OFF",
       "-DBUILD_TESTING=OFF",
       "-Denable_threads=ON"
@@ -399,10 +403,13 @@ object VendoredDeps {
   private def bdwgcCMakeCFlags(
       normalizedHostOs: String,
       inheritedCFlags: Option[String]
-  ): Option[String] =
-    if (CDeps.normalizeOs(normalizedHostOs) == "macos")
-      Some(appendCFlag(inheritedCFlags, noDescCatchExceptionRaise))
-    else None
+  ): String = {
+    val forOs =
+      if (CDeps.normalizeOs(normalizedHostOs) == "macos")
+        Some(appendCFlag(inheritedCFlags, noDescCatchExceptionRaise))
+      else inheritedCFlags
+    appendCFlag(forOs, dontAddByteAtEnd)
+  }
 
   private def appendCFlag(
       inheritedCFlags: Option[String],

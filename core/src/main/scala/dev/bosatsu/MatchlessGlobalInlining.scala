@@ -357,7 +357,7 @@ object MatchlessGlobalInlining {
           knownSummaryValue(of, seen).collect {
             case Matchless.App(Matchless.SuccNat, NonEmptyList(prev, Nil)) => prev
           }
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
+        case Matchless.GetEnumElement(arg, variant, index, size, _) =>
           knownSummaryValue(arg, seen).flatMap {
             case Matchless.App(Matchless.MakeEnum(v, arity, _), args)
                 if (v == variant) && (arity == size) =>
@@ -453,9 +453,9 @@ object MatchlessGlobalInlining {
         case global @ Matchless.Global(from, pack, name) =>
           inlineReferenceExpr(from, pack, name)
             .fold(global: Expr[K])(loop)
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
+        case Matchless.GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten =
-            Matchless.GetEnumElement(loopCheap(arg), variant, index, size)
+            Matchless.GetEnumElement(loopCheap(arg), variant, index, size, famArities)
           knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
         case Matchless.GetStructElement(arg, index, size) =>
           val rewritten =
@@ -473,9 +473,9 @@ object MatchlessGlobalInlining {
         case global @ Matchless.Global(from, pack, name) =>
           inlineCheapReference(from, pack, name)
             .fold(global: Matchless.CheapExpr[K])(loopCheap)
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
+        case Matchless.GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
-            Matchless.GetEnumElement(loopCheap(arg), variant, index, size)
+            Matchless.GetEnumElement(loopCheap(arg), variant, index, size, famArities)
           )
         case Matchless.GetStructElement(arg, index, size) =>
           foldKnownCheap(Matchless.GetStructElement(loopCheap(arg), index, size))
@@ -724,7 +724,7 @@ object MatchlessGlobalInlining {
                 false
             }) =>
         true
-      case Matchless.GetEnumElement(arg, _, _, _) if isDirectForwardedValue(arg) =>
+      case Matchless.GetEnumElement(arg, _, _, _, _) if isDirectForwardedValue(arg) =>
         true
       case Matchless.GetStructElement(arg, _, _) if isDirectForwardedValue(arg) =>
         true
@@ -809,7 +809,7 @@ object MatchlessGlobalInlining {
           knownValue(of).collect {
             case Matchless.App(Matchless.SuccNat, NonEmptyList(prev, Nil)) => prev
           }
-        case Matchless.GetEnumElement(arg, variant, index, size) =>
+        case Matchless.GetEnumElement(arg, variant, index, size, _) =>
           knownValue(arg).flatMap {
             case Matchless.App(Matchless.MakeEnum(v, arity, _), args)
                 if (v == variant) && (arity == size) =>

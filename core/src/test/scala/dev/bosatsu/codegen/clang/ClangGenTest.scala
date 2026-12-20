@@ -177,11 +177,11 @@ x = 1
 #include <stdlib.h>
 #include "gc.h"
 
-BValue __bsts_t_lambda0(BValue __bsts_b_a0, BValue __bsts_b_b0) {
-    return alloc_enum2(1, __bsts_b_a0, __bsts_b_b0);
+static BValue __bsts_t_lambda0(BValue __bsts_b_a0, BValue __bsts_b_b0) {
+    return alloc_tagless2(__bsts_b_a0, __bsts_b_b0);
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_build__List(BValue __bsts_b_fn0) {
+static BValue ___bsts_g_Bosatsu_l_Predef_l_build__List(BValue __bsts_b_fn0) {
     return call_fn2(__bsts_b_fn0,
         alloc_boxed_pure_fn2(__bsts_t_lambda0),
         alloc_enum0(0));
@@ -203,15 +203,15 @@ int main(int argc, char** argv) {
 #include <stdlib.h>
 #include "gc.h"
 
-BValue __bsts_t_lambda__loop0(BValue __bsts_b___a0,
+static BValue __bsts_t_lambda__loop0(BValue __bsts_b___a0,
     BValue __bsts_b___b0,
     BValue __bsts_b_list00) {
-    if (get_variant(__bsts_b_list00) == 0) {
+    if (__bsts_b_list00 == alloc_enum0(0)) {
         return __bsts_b___a0;
     }
     else {
-        BValue __bsts_a_0 = get_enum_index(__bsts_b_list00, 0);
-        BValue __bsts_a_1 = get_enum_index(__bsts_b_list00, 1);
+        BValue __bsts_a_0 = get_tagless_index(__bsts_b_list00, 0);
+        BValue __bsts_a_1 = get_tagless_index(__bsts_b_list00, 1);
         BValue __bsts_b_h0 = __bsts_a_0;
         BValue __bsts_b_t0 = __bsts_a_1;
         return call_fn2(__bsts_b___b0,
@@ -220,7 +220,7 @@ BValue __bsts_t_lambda__loop0(BValue __bsts_b___a0,
     }
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_foldr__List(BValue __bsts_b_list0,
+static BValue ___bsts_g_Bosatsu_l_Predef_l_foldr__List(BValue __bsts_b_list0,
     BValue __bsts_b_fn0,
     BValue __bsts_b_acc0) {
     return __bsts_t_lambda__loop0(__bsts_b_acc0, __bsts_b_fn0, __bsts_b_list0);
@@ -301,7 +301,7 @@ main = has_two
         val hasTwo = extractCFunction(rendered, "_l_has__two(BValue")
 
         val loopPattern =
-          """(?s)while \(__bsts_l_cond\d+\) \{\s*BValue __bsts_b_x\d+ = get_enum_index\(__bsts_a_\d+, 0\);\s*if \(bsts_integer_equals\(__bsts_b_x\d+,\s*bsts_integer_from_int\(2\)\)\) \{\s*__bsts_a_\d+ = alloc_enum0\(0\);\s*__bsts_a_\d+ = alloc_enum0\(1\);\s*\}\s*else if \(get_variant\(__bsts_a_\d+\) == 1\) \{\s*__bsts_a_\d+ = __bsts_a_\d+;\s*__bsts_a_\d+ = get_enum_index\(__bsts_a_\d+, 1\);""".r
+          """(?s)while \(__bsts_l_cond\d+\) \{\s*BValue __bsts_b_x\d+ = get_tagless_index\(__bsts_a_\d+, 0\);\s*if \(bsts_integer_equals\(__bsts_b_x\d+,\s*bsts_integer_from_int\(2\)\)\) \{\s*__bsts_a_\d+ = \(BValue\)\(0\);\s*__bsts_a_\d+ = \(BValue\)\(1\);\s*\}\s*else if \(bsts_is_tagless_boxed\(__bsts_a_\d+\)\) \{\s*__bsts_a_\d+ = __bsts_a_\d+;\s*__bsts_a_\d+ = get_tagless_index\(__bsts_a_\d+, 1\);""".r
 
         assert(loopPattern.findFirstIn(hasTwo).nonEmpty, hasTwo)
         assertEquals(deadCTemps(hasTwo), Set.empty, hasTwo)
@@ -334,12 +334,12 @@ main = find_before_one
         val findBeforeOne = extractCFunction(rendered, "_l_find__before__one(BValue")
         val whileCount = "while \\(".r.findAllMatchIn(findBeforeOne).length
         val selfAdvancingTemps =
-          """(__bsts_a_\d+) = get_enum_index\(\1, 1\);""".r
+          """(__bsts_a_\d+) = get_tagless_index\(\1, 1\);""".r
             .findAllMatchIn(findBeforeOne)
             .map(_.group(1))
             .toSet
         val trailingOnePattern =
-          """(?s)bsts_integer_equals\(__bsts_a_\d+,\s*bsts_integer_from_int\(1\)\) && \(get_variant\(__bsts_a_\d+\) == 0\);""".r
+          """(?s)bsts_integer_equals\(__bsts_a_\d+,\s*bsts_integer_from_int\(1\)\) && \(__bsts_a_\d+ == alloc_enum0\(0\)\);""".r
 
         assertEquals(whileCount, 2, findBeforeOne)
         assert(
@@ -351,6 +351,64 @@ main = find_before_one
           findBeforeOne
         )
         assertEquals(deadCTemps(findBeforeOne), Set.empty, findBeforeOne)
+    }
+  }
+
+  test("string literals of at most five bytes are immediates") {
+    val pm = typeCheckPackage("""package Test
+
+def classify(s):
+  match s:
+    case "": 0
+    case "abcde": 1
+    case "abcdef": 2
+    case "\u00e9": 3
+    case _: 4
+
+main = classify
+""")
+    val renderedE = Par.withEC {
+      ClangGen(pm).renderMain(
+        TestUtils.testPackage,
+        Identifier.Name("classify"),
+        Code.Ident("run_main")
+      )
+    }
+
+    renderedE match {
+      case Left(err) =>
+        fail(err.toString)
+      case Right(doc) =>
+        // a long call can be laid out over several lines
+        val rendered = doc.render(120).replaceAll("\\s+", " ")
+        assert(
+          rendered.contains("BSTS_TINY_STRING_LITERAL(0, 0, 0, 0, 0, 0)"),
+          rendered
+        )
+        assert(
+          rendered.contains("BSTS_TINY_STRING_LITERAL(5, 97, 98, 99, 100, 101)"),
+          rendered
+        )
+        // one code point, two bytes of UTF-8
+        assert(
+          rendered.contains("BSTS_TINY_STRING_LITERAL(2, 195, 169, 0, 0, 0)"),
+          rendered
+        )
+        // six bytes do not fit in the value, so this one is a static object
+        assert(
+          rendered.contains("BSTS_STATIC_STRING_INIT(6, \"abcdef\")"),
+          rendered
+        )
+        // and it is the only literal classify reads from memory
+        val classify =
+          extractCFunction(doc.render(120), "_l_classify(BValue")
+            .takeWhile(_ != '}')
+        assertEquals("__bsts_t_strlit".r.findAllIn(classify).length, 1, classify)
+        assertEquals(
+          "BSTS_TINY_STRING_LITERAL".r.findAllIn(classify).length,
+          3,
+          classify
+        )
     }
   }
 
@@ -818,11 +876,13 @@ main = pick
         assert(rendered.contains("||"), rendered)
         assert(rendered.contains("&&"), rendered)
         assert(
-          "int __bsts_l_variant\\d+ = get_variant_value\\(".r
+          // no variant of this enum has fields: the value is the variant
+          "int __bsts_l_variant\\d+ = \\(int\\)__bsts_b_v\\d+;".r
             .findFirstIn(rendered)
             .nonEmpty,
           rendered
         )
+        assert(!rendered.contains("get_variant"), rendered)
     }
   }
 
@@ -869,8 +929,16 @@ main = pick
           assert(rendered.contains("switch ("), rendered)
           assert(rendered.contains("case 0:"), rendered)
           assert(rendered.contains("case 7:"), rendered)
-          assertEquals(rendered.contains("default:"), false, rendered)
+          // the match is total, so the last variant is the default: the C
+          // compiler then sees that every path through the switch assigns
+          assertEquals(rendered.contains("case 8:"), false, rendered)
+          assertEquals(
+            "default:".r.findAllIn(rendered).length,
+            "switch \\(".r.findAllIn(rendered).length,
+            rendered
+          )
           assert(rendered.contains("break;"), rendered)
+          assert(!rendered.contains("get_variant"), rendered)
       }
     }
   }
@@ -908,8 +976,10 @@ main = pick
         case Right(doc) =>
           val rendered = doc.render(120)
           assert(rendered.contains("switch ("), rendered)
+          // A is the only variant with fields, so it is stored without a
+          // tag, and the variant comes from get_variant_tagless
           assert(
-            "int __bsts_l_variant\\d+ = get_variant\\(".r
+            "int __bsts_l_variant\\d+ = get_variant_tagless\\(__bsts_b_v\\d+, 0\\);".r
               .findFirstIn(rendered)
               .nonEmpty,
             rendered
@@ -1047,69 +1117,69 @@ main = pick
 #include <stdlib.h>
 #include "gc.h"
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_foldl__List(BValue __bsts_b_lst0,
+static BValue ___bsts_g_Bosatsu_l_Predef_l_foldl__List(BValue __bsts_b_lst0,
     BValue __bsts_b_item0,
     BValue __bsts_b_fn0) {
+    BValue __bsts_a_0;
+    BValue __bsts_a_1;
     BValue __bsts_a_2;
     BValue __bsts_a_3;
-    BValue __bsts_a_5;
-    BValue __bsts_a_7;
-    __bsts_a_5 = __bsts_b_lst0;
-    __bsts_a_7 = __bsts_b_item0;
-    __bsts_a_2 = alloc_enum0(1);
+    __bsts_a_2 = __bsts_b_lst0;
+    __bsts_a_3 = __bsts_b_item0;
+    __bsts_a_0 = (BValue)(1);
     _Bool __bsts_l_cond0;
-    __bsts_l_cond0 = get_variant_value(__bsts_a_2) == 1;
+    __bsts_l_cond0 = __bsts_a_0 == 1;
     while (__bsts_l_cond0) {
-        if (get_variant(__bsts_a_5) == 0) {
-            __bsts_a_2 = alloc_enum0(0);
+        if (__bsts_a_2 == alloc_enum0(0)) {
+            __bsts_a_0 = (BValue)(0);
+            __bsts_a_1 = __bsts_a_3;
+        }
+        else {
+            BValue __bsts_a_4 = get_tagless_index(__bsts_a_2, 0);
+            BValue __bsts_a_5 = get_tagless_index(__bsts_a_2, 1);
+            BValue __bsts_b_head0 = __bsts_a_4;
+            BValue __bsts_b_tail0 = __bsts_a_5;
+            BValue __bsts_a_6 = __bsts_b_tail0;
+            BValue __bsts_a_7 = call_fn2(__bsts_b_fn0,
+                __bsts_a_3,
+                __bsts_b_head0);
+            __bsts_a_2 = __bsts_a_6;
             __bsts_a_3 = __bsts_a_7;
         }
-        else {
-            BValue __bsts_a_0 = get_enum_index(__bsts_a_5, 0);
-            BValue __bsts_a_1 = get_enum_index(__bsts_a_5, 1);
-            BValue __bsts_b_head0 = __bsts_a_0;
-            BValue __bsts_b_tail0 = __bsts_a_1;
-            BValue __bsts_a_4 = __bsts_b_tail0;
-            BValue __bsts_a_6 = call_fn2(__bsts_b_fn0,
-                __bsts_a_7,
-                __bsts_b_head0);
-            __bsts_a_5 = __bsts_a_4;
-            __bsts_a_7 = __bsts_a_6;
-        }
-        __bsts_l_cond0 = get_variant_value(__bsts_a_2) == 1;
+        __bsts_l_cond0 = __bsts_a_0 == 1;
     }
-    return __bsts_a_3;
+    return __bsts_a_1;
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_reverse__concat(BValue __bsts_b_front0,
+static BValue ___bsts_g_Bosatsu_l_Predef_l_reverse__concat(BValue __bsts_b_front0,
     BValue __bsts_b_back0) {
+    BValue __bsts_a_8;
+    BValue __bsts_a_9;
     BValue __bsts_a_10;
     BValue __bsts_a_11;
-    BValue __bsts_a_13;
-    BValue __bsts_a_15;
-    __bsts_a_13 = __bsts_b_front0;
-    __bsts_a_15 = __bsts_b_back0;
-    __bsts_a_10 = alloc_enum0(1);
+    __bsts_a_10 = __bsts_b_front0;
+    __bsts_a_11 = __bsts_b_back0;
+    __bsts_a_8 = (BValue)(1);
     _Bool __bsts_l_cond1;
-    __bsts_l_cond1 = get_variant_value(__bsts_a_10) == 1;
+    __bsts_l_cond1 = __bsts_a_8 == 1;
     while (__bsts_l_cond1) {
-        if (get_variant(__bsts_a_13) == 0) {
-            __bsts_a_10 = alloc_enum0(0);
-            __bsts_a_11 = __bsts_a_15;
+        if (__bsts_a_10 == alloc_enum0(0)) {
+            __bsts_a_8 = (BValue)(0);
+            __bsts_a_9 = __bsts_a_11;
         }
         else {
-            BValue __bsts_a_8 = get_enum_index(__bsts_a_13, 0);
-            BValue __bsts_a_9 = get_enum_index(__bsts_a_13, 1);
-            BValue __bsts_b_head0 = __bsts_a_8;
-            BValue __bsts_b_tail0 = __bsts_a_9;
-            BValue __bsts_a_12 = __bsts_b_tail0;
-            BValue __bsts_a_14 = alloc_enum2(1, __bsts_b_head0, __bsts_a_15);
-            __bsts_a_13 = __bsts_a_12;
-            __bsts_a_15 = __bsts_a_14;
+            BValue __bsts_a_12 = get_tagless_index(__bsts_a_10, 0);
+            BValue __bsts_a_13 = get_tagless_index(__bsts_a_10, 1);
+            BValue __bsts_b_head0 = __bsts_a_12;
+            BValue __bsts_b_tail0 = __bsts_a_13;
+            BValue __bsts_a_14 = __bsts_b_tail0;
+            BValue __bsts_a_15 = alloc_tagless2(__bsts_b_head0, __bsts_a_11);
+            __bsts_a_10 = __bsts_a_14;
+            __bsts_a_11 = __bsts_a_15;
         }
-        __bsts_l_cond1 = get_variant_value(__bsts_a_10) == 1;
+        __bsts_l_cond1 = __bsts_a_8 == 1;
     }
-    return __bsts_a_11;
+    return __bsts_a_9;
 }
 
 int run_main(BValue main_value, int argc, char** argv);
@@ -1303,7 +1373,7 @@ main = a
       case Right(doc) =>
         val rendered = doc.render(120)
         assert(
-          rendered.contains("alloc_enum1(1, bsts_int64_from_int64(INT64_MIN))"),
+          rendered.contains("alloc_tagless1(bsts_int64_from_int64(INT64_MIN))"),
           rendered
         )
         assert(rendered.contains("alloc_enum0(0)"), rendered)

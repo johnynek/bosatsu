@@ -17,7 +17,7 @@ static BValue* bsts_array_alloc_data(int len) {
     return NULL;
   }
 
-  BValue* data = (BValue*)GC_malloc(sizeof(BValue) * (size_t)len);
+  BValue* data = (BValue*)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BValue) * (size_t)len));
   if (data == NULL) {
     perror("GC_malloc failure in bsts_array_alloc_data");
     abort();
@@ -30,7 +30,7 @@ static BSTS_Array** bsts_array_alloc_parts(int len) {
     return NULL;
   }
 
-  BSTS_Array** parts = (BSTS_Array**)GC_malloc(sizeof(BSTS_Array*) * (size_t)len);
+  BSTS_Array** parts = (BSTS_Array**)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BSTS_Array*) * (size_t)len));
   if (parts == NULL) {
     perror("GC_malloc failure in bsts_array_alloc_parts");
     abort();
@@ -62,7 +62,7 @@ static _Bool bsts_array_int64_index_in_range(BValue index, int len) {
 
 static int bsts_array_cmp(BValue cmp_fn, BValue left, BValue right) {
   BValue cmp = call_fn2(cmp_fn, left, right);
-  ENUM_TAG tag = get_variant(cmp);
+  ENUM_TAG tag = bsts_tag_of(cmp);
 
   if (tag == 0) {
     return -1;
@@ -148,7 +148,7 @@ static void bsts_array_stable_sort(BValue* data, int len, BValue cmp_fn) {
   }
 }
 
-BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array() {
+BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array(void) {
   return bsts_array_empty();
 }
 
@@ -176,9 +176,9 @@ BValue ___bsts_g_Bosatsu_l_Array_l_list__to__Array(BValue items) {
   int count = 0;
   BValue current = items;
 
-  while (get_variant(current) != 0) {
+  while (!bsts_list_is_empty(current)) {
     count += 1;
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   if (count <= 0) {
@@ -189,10 +189,10 @@ BValue ___bsts_g_Bosatsu_l_Array_l_list__to__Array(BValue items) {
   current = items;
 
   int idx = 0;
-  while (get_variant(current) != 0) {
-    data[idx] = get_enum_index(current, 0);
+  while (!bsts_list_is_empty(current)) {
+    data[idx] = bsts_list_head(current);
     idx += 1;
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   return bsts_array_wrap(data, 0, count);
@@ -201,9 +201,9 @@ BValue ___bsts_g_Bosatsu_l_Array_l_list__to__Array(BValue items) {
 BValue ___bsts_g_Bosatsu_l_Array_l_array__to__List(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
-  BValue result = alloc_enum0(0);
+  BValue result = bsts_list_empty();
   for (int idx = arr->len - 1; idx >= 0; idx--) {
-    result = alloc_enum2(1, arr->data[arr->offset + idx], result);
+    result = bsts_list_cons(arr->data[arr->offset + idx], result);
   }
 
   return result;
@@ -318,7 +318,7 @@ BValue ___bsts_g_Bosatsu_l_Array_l_filter__Array(BValue array, BValue fn) {
   while (idx < arr->len) {
     BValue item = arr->data[arr->offset + idx];
     BValue keep = call_fn1(fn, item);
-    if (get_variant(keep) != 1) {
+    if (!bsts_bool_value(keep)) {
       break;
     }
     idx += 1;
@@ -341,7 +341,7 @@ BValue ___bsts_g_Bosatsu_l_Array_l_filter__Array(BValue array, BValue fn) {
   while (idx < arr->len) {
     BValue item = arr->data[arr->offset + idx];
     BValue keep = call_fn1(fn, item);
-    if (get_variant(keep) == 1) {
+    if (bsts_bool_value(keep)) {
       data[out] = item;
       out += 1;
     }
@@ -548,13 +548,13 @@ BValue ___bsts_g_Bosatsu_l_Array_l_concat__all__Array(BValue arrays) {
   long total = 0;
   BValue current = arrays;
 
-  while (get_variant(current) != 0) {
-    BSTS_Array* arr = bsts_array_unbox(get_enum_index(current, 0));
+  while (!bsts_list_is_empty(current)) {
+    BSTS_Array* arr = bsts_array_unbox(bsts_list_head(current));
     total += (long)arr->len;
     if (total > (long)INT_MAX) {
       return bsts_array_empty();
     }
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   if (total <= 0) {
@@ -566,13 +566,13 @@ BValue ___bsts_g_Bosatsu_l_Array_l_concat__all__Array(BValue arrays) {
 
   int write = 0;
   current = arrays;
-  while (get_variant(current) != 0) {
-    BSTS_Array* arr = bsts_array_unbox(get_enum_index(current, 0));
+  while (!bsts_list_is_empty(current)) {
+    BSTS_Array* arr = bsts_array_unbox(bsts_list_head(current));
     if (arr->len > 0) {
       memcpy(data + write, arr->data + arr->offset, sizeof(BValue) * (size_t)arr->len);
       write += arr->len;
     }
-    current = get_enum_index(current, 1);
+    current = bsts_list_tail(current);
   }
 
   return bsts_array_wrap(data, 0, total_len);

@@ -14,7 +14,7 @@ uint8_t *bsts_bytes_alloc_data(int len);
 BValue bsts_bytes_wrap(uint8_t *data, int offset, int len);
 BValue bsts_bytes_empty(void);
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes();
+BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes(void);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes);

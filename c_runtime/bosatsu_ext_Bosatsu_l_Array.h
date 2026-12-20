@@ -1,6 +1,6 @@
 #include "bosatsu_runtime.h"
 
-BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array();
+BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array(void);
 
 BValue ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(BValue n, BValue fn);
 

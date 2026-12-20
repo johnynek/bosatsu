@@ -252,7 +252,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
           loopBool(cond, activeRecNames) + loopExpr(thenExpr, activeRecNames)
         case Matchless.PrevNat(of) =>
           loopExpr(of, activeRecNames)
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopExpr(arg, activeRecNames)
         case Matchless.GetStructElement(arg, _, _) =>
           loopExpr(arg, activeRecNames)
@@ -273,7 +273,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
   ): List[Matchless.BoolExpr[Unit]] = {
     def loopCheap(cheap: Matchless.CheapExpr[Unit]): List[Matchless.BoolExpr[Unit]] =
       cheap match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg)

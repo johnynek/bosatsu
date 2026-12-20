@@ -441,6 +441,76 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
   private object Impl {
     type AllValues = Map[(K, PackageName, Bindable), (Expr[K], Code.Ident)]
 
+    /** How the C runtime represents the variants of an enum, which it
+      * chooses by the shape of the whole family: see the encodings
+      * documented in bosatsu_runtime.h. Every node that builds or inspects a
+      * variant carries the family's arities, so they all agree.
+      */
+    final class EnumLayout(family: DataRepr.EnumFamily) {
+      import DataRepr.EnumFamily.{AllConstants, ManyBoxed, SingleBoxed}
+
+      /** the variant number of a value of this enum, as a C int */
+      def variantOf(value: Code.Expression): Code.Expression =
+        family match {
+          // the value is the variant number
+          case AllConstants       => Code.TypeIdent.Int.cast(value)
+          case SingleBoxed(boxed) =>
+            RuntimeIdent("get_variant_tagless")(value, Code.IntLiteral(boxed))
+          case ManyBoxed          => RuntimeIdent("get_variant")(value)
+        }
+
+      /** a C boolean: is this value the given variant */
+      def isVariant(value: Code.Expression, variant: Int): Code.Expression =
+        family match {
+          case AllConstants       => value =:= Code.IntLiteral(variant)
+          case SingleBoxed(boxed) =>
+            // only the variant with fields is a pointer, and the others
+            // are constants: neither test reads memory
+            if (variant == boxed) RuntimeIdent("bsts_is_tagless_boxed")(value)
+            else value =:= constant(variant)
+          case ManyBoxed          =>
+            RuntimeIdent("get_variant")(value) =:= Code.IntLiteral(variant)
+        }
+
+      /** a variant that has no fields */
+      def constant(variant: Int): Code.Expression =
+        family match {
+          case AllConstants =>
+            Code.TypeIdent.BValue.cast(Code.IntLiteral(variant))
+          case SingleBoxed(_) | ManyBoxed =>
+            // an immediate, which is never mistaken for a pointer
+            RuntimeIdent("alloc_enum0")(Code.IntLiteral(variant))
+        }
+
+      /** the function, and its leading arguments, that allocates a variant
+        * with arity > 0 fields
+        */
+      def allocator(
+          variant: Int,
+          arity: Int
+      ): (Code.Ident, List[Code.Expression]) =
+        family match {
+          case SingleBoxed(boxed) if boxed == variant =>
+            // just the fields: no tag is stored
+            (Code.Ident(s"alloc_tagless$arity"), Nil)
+          case _ =>
+            (Code.Ident(s"alloc_enum$arity"), Code.IntLiteral(variant) :: Nil)
+        }
+
+      /** read a field of a value known to be a variant with fields */
+      def field(value: Code.Expression, index: Int): Code.Expression =
+        family match {
+          case SingleBoxed(_) =>
+            RuntimeIdent("get_tagless_index")(value, Code.IntLiteral(index))
+          case AllConstants | ManyBoxed =>
+            RuntimeIdent("get_enum_index")(value, Code.IntLiteral(index))
+        }
+    }
+    object EnumLayout {
+      def of(famArities: List[Int]): EnumLayout =
+        new EnumLayout(DataRepr.EnumFamily.fromArities(famArities))
+    }
+
     trait Env {
       import Matchless._
 
@@ -483,6 +553,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       def staticValueName(k: K, p: PackageName, b: Bindable): T[Code.Ident]
       def constructorFn(k: K, p: PackageName, b: Bindable): T[Code.Ident]
       def staticStringLiteral(s: String): T[Code.ValueLike]
+      // A literal whose value has to be allocated: build it once, on first
+      // use, and return the expression that reads it.
+      def staticLiteral(lit: Lit)(build: T[Code.ValueLike]): T[Code.ValueLike]
 
       def cachedIdent(key: Expr[K])(value: => T[Code.Ident]): T[Code.Ident]
 
@@ -732,7 +805,16 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               lit match {
                 case c: Lit.Chr =>
                   vl.onExpr { e =>
-                    pv(charCodePoint(e).bin(compareRelBinOp(rel), Code.IntLiteral(c.toCodePoint)))
+                    rel match {
+                      case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
+                        // each code point has exactly one Char value, and
+                        // this one is a constant to the C compiler
+                        literal(c).flatMap(_.onExpr { litChar =>
+                          pv(e.bin(compareRelBinOp(rel), litChar))
+                        }(newLocalName))
+                      case _ =>
+                        pv(charCodePoint(e).bin(compareRelBinOp(rel), Code.IntLiteral(c.toCodePoint)))
+                    }
                   }(newLocalName)
                 case Lit.Str(_) =>
                   vl.onExpr { e =>
@@ -817,18 +899,14 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
           case CheckVariant(expr, expect, _, famArities) =>
             innerToValue(expr).flatMap { vl =>
-              val fn =
-                if (famArities.forall(_ == 0)) "get_variant_value"
-                else "get_variant"
+              val layout = EnumLayout.of(famArities)
               vl.onExpr { expr =>
-                pv(Code.Ident(fn)(expr) =:= Code.IntLiteral(expect))
+                pv(layout.isVariant(expr, expect))
               }(newLocalName)
             }
           case CheckVariantSet(expr, expect, _, famArities) =>
             innerToValue(expr).flatMap { vl =>
-              val fn =
-                if (famArities.forall(_ == 0)) "get_variant_value"
-                else "get_variant"
+              val layout = EnumLayout.of(famArities)
               val inSet = InSetCompiler.compile(famArities.length, expect)
 
               def renderMembership(
@@ -870,7 +948,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 }
 
               vl.onExpr { expr =>
-                val variant = Code.Ident(fn)(expr)
+                val variant = layout.variantOf(expr)
                 if (InSetCompiler.comparisonCount(inSet) <= 1)
                   pv(renderMembership(variant, inSet))
                 else
@@ -910,6 +988,60 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             }
         }
 
+      // What a condition that is known to hold does: its bindings and
+      // assignments, without any of its tests. Always(cond, _) is such a
+      // condition, for instance the last branch of a total match. Emitting
+      // the tests would leave the C compiler unable to see that the
+      // variables assigned under them are always initialized.
+      def trueBoolEffects(boolExpr: BoolExpr[K]): T[Option[Code.Statement]] =
+        boolExpr match {
+          case TrueConst | CheckVariant(_, _, _, _) |
+              CheckVariantSet(_, _, _, _) | CompareLit(_, _, _) |
+              CompareInt(_, _, _) | CompareInt64(_, _, _) |
+              CompareFloat64(_, _, _) | EqualsNat(_, _) =>
+            // these only read: see Matchless.hasSideEffect
+            monadImpl.pure(None)
+          case And(e1, e2) =>
+            (trueBoolEffects(e1), trueBoolEffects(e2)).mapN {
+              case (Some(s1), Some(s2)) => Some(s1 + s2)
+              case (s1, s2)             => s1.orElse(s2)
+            }
+          case SetMut(LocalAnonMut(idx), expr) =>
+            for {
+              name <- getAnon(idx)
+              vl <- innerToValue(expr)
+            } yield Some(name := vl)
+          case LetBool(name @ Left(LocalAnon(_)), argV, in)
+              if !Matchless.BoolExpr.usesBinding(in, name) =>
+            (innerToValue(argV), trueBoolEffects(in)).mapN { (value, rest) =>
+              (value.discardValue, rest) match {
+                case (Some(s1), Some(s2)) => Some(s1 + s2)
+                case (s1, s2)             => s1.orElse(s2)
+              }
+            }
+          case LetBool(name, argV, in) =>
+            if (Matchless.hasSideEffect(in))
+              handleLet(
+                name,
+                argV,
+                trueBoolEffects(in).map {
+                  case Some(effect) => effect +: Code.TrueLit
+                  case None         => Code.TrueLit
+                }
+              ).map(_.discardValue)
+            else
+              // the binding is only read by tests we do not run
+              innerToValue(argV).map(_.discardValue)
+          case LetMutBool(LocalAnonMut(m), span) =>
+            bindAnon(m) {
+              for {
+                ident <- getAnon(m)
+                decl = Code.DeclareVar(Nil, Code.TypeIdent.BValue, ident, None)
+                res <- trueBoolEffects(span)
+              } yield Some(res.fold(decl: Code.Statement)(decl + _))
+            }
+        }
+
       object StringApi {
         def fromString(s: String): T[Code.ValueLike] = {
           staticStringLiteral(s)
@@ -943,26 +1075,45 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             boxFn(ident, fn.arity);
           }
         } else {
-          // we create the function, then we allocate
-          // values for the capture
-          // alloc_closure<n>(capLen, captures, fnName)
+          // we create the function, then we allocate the closure and
+          // store the captured values into its slots:
+          //
+          // BValue* slots = alloc_closure<n>_slots(capLen, fnName);
+          // slots[0] = capture0;
+          // ...
+          // bsts_closure_from_slots(slots)
+          //
+          // The values are stored one by one, not passed in a local array,
+          // because an array whose address escapes into a call stops the C
+          // compiler from making a tail call from the enclosing function,
+          // and makes it add a stack protector check.
           for {
             ident <- liftedFnName(fn)
-            capName <- newLocalName("captures")
+            slots <- newLocalName("captures")
             capValues <- fn.captures.traverse(innerToValue(_))
-            decl <- Code.ValueLike.declareArray(
-              capName,
-              Code.TypeIdent.BValue,
-              capValues
-            )(newLocalName)
-          } yield Code.WithValue(
-            decl,
-            Code.Ident(s"alloc_closure${fn.arity}")(
-              Code.IntLiteral(BigInt(fn.captures.length)),
-              capName,
-              ident
+          } yield {
+            val alloc = Code.DeclareVar(
+              Nil,
+              Code.TypeIdent.BValue.ptr,
+              slots,
+              Some(
+                Code.Ident(s"alloc_closure${fn.arity}_slots")(
+                  Code.IntLiteral(BigInt(fn.captures.length)),
+                  ident
+                )
+              )
             )
-          )
+            // The slots are zero until they are stored, so it is safe for
+            // a capture's own statements to run, and to allocate, after the
+            // closure exists.
+            val stores = capValues.zipWithIndex.map { case (value, idx) =>
+              slots.bracket(Code.IntLiteral(idx)) := value
+            }
+            Code.WithValue(
+              alloc ++ stores,
+              RuntimeIdent("bsts_closure_from_slots")(slots)
+            )
+          }
         }
 
       def literal(lit: Lit): T[Code.ValueLike] =
@@ -1005,17 +1156,22 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     val lits = bldr.result()
                     // call:
                     // bsts_integer_from_words_copy(_Bool is_pos, size_t size, int32_t* words);
-                    newLocalName("int").map { ident =>
-                      Code.DeclareArray(
-                        Code.TypeIdent.UInt32,
-                        ident,
-                        Right(lits)
-                      ) +:
-                        RuntimeIdent("bsts_integer_from_words_copy")(
-                          if (isPos) Code.TrueLit else Code.FalseLit,
-                          Code.IntLiteral(lits.length),
-                          ident
-                        )
+                    //
+                    // This allocates, so each such literal is built on its
+                    // first use and then kept, as a top level value is.
+                    staticLiteral(lit) {
+                      newLocalName("int").map { ident =>
+                        Code.DeclareArray(
+                          Code.TypeIdent.UInt32,
+                          ident,
+                          Right(lits)
+                        ) +:
+                          RuntimeIdent("bsts_integer_from_words_copy")(
+                            if (isPos) Code.TrueLit else Code.FalseLit,
+                            Code.IntLiteral(lits.length),
+                            ident
+                          )
+                      }
                     }
                 }
             }
@@ -1038,15 +1194,10 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       }
 
       def int64SomeLiteral(value: Long): T[Code.ValueLike] =
-        pv(
-          RuntimeIdent("alloc_enum1")(
-            Code.IntLiteral(1),
-            int64LiteralExpr(value)
-          )
-        )
+        pv(RuntimeIdent("bsts_option_some")(int64LiteralExpr(value)))
 
       def int64NoneLiteral: T[Code.ValueLike] =
-        pv(RuntimeIdent("alloc_enum0")(Code.IntLiteral(0)))
+        pv(RuntimeIdent("bsts_option_none")())
 
       // Lowering folds literal calls it can see; Matchless optimizations such
       // as global inlining can expose more. Folding by name relies on the
@@ -1165,13 +1316,14 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 // the ref be holding the result of another function call
                 (getBinding(fnName), args).flatMapN(applyIndirect)
             }
-          case MakeEnum(variant, arity, _) =>
+          case MakeEnum(variant, arity, famArities) =>
             // to type check, we know that the arity must have the same length as args
             args.flatMap { argsVL =>
-              val tag = Code.IntLiteral(variant)
+              val (allocFn, leading) =
+                EnumLayout.of(famArities).allocator(variant, arity)
               Code.ValueLike.applyArgs(
-                Code.Ident(s"alloc_enum$arity"),
-                tag :: argsVL
+                allocFn,
+                leading.foldRight(argsVL)(_ :: _)
               )(newLocalName)
             }
           case MakeStruct(arity) =>
@@ -1300,23 +1452,36 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   }
                   defaultVL <- default.traverse(innerToValue)
                 } yield {
-                  val variantGetter =
-                    if (famArities.forall(_ == 0)) "get_variant_value"
-                    else "get_variant"
+                  val layout = EnumLayout.of(famArities)
 
                   val switchStmt =
-                    Code.Switch(
-                      variantName,
-                      caseBlocks,
-                      defaultVL.map(v => Code.block(resultName := v, Code.Break))
-                    )
+                    defaultVL match {
+                      case Some(v) =>
+                        Code.Switch(
+                          variantName,
+                          caseBlocks,
+                          Some(Code.block(resultName := v, Code.Break))
+                        )
+                      case None =>
+                        // Only the listed variants can reach a switch
+                        // without a default. Making the last of them the
+                        // default label tells the C compiler that, so it
+                        // does not range check the variant, and can see
+                        // that the result is always assigned.
+                        NonEmptyList.fromList(caseBlocks.init) match {
+                          case Some(init) =>
+                            Code.Switch(variantName, init, Some(caseBlocks.last._2))
+                          case None =>
+                            Code.Switch(variantName, caseBlocks, None)
+                        }
+                    }
 
                   Code.WithValue(
                     Code.DeclareVar(
                       Nil,
                       Code.TypeIdent.Int,
                       variantName,
-                      Some(Code.Ident(variantGetter)(onExpr))
+                      Some(layout.variantOf(onExpr))
                     ) +
                       Code.DeclareVar(
                         Nil,
@@ -1343,18 +1508,14 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               Code.Statements(assigns) +: result
             }
           case Always(cond, thenExpr) =>
-            boolToValue(cond).flatMap { bv =>
-              bv.discardValue match {
-                case None         => innerToValue(thenExpr)
-                case Some(effect) => innerToValue(thenExpr).map(effect +: _)
-              }
+            (trueBoolEffects(cond), innerToValue(thenExpr)).mapN {
+              case (None, result)         => result
+              case (Some(effect), result) => effect +: result
             }
-          case GetEnumElement(arg, _, index, _) =>
-            // call get_enum_index(v, index)
+          case GetEnumElement(arg, _, index, _, famArities) =>
+            val layout = EnumLayout.of(famArities)
             innerToValue(arg).flatMap { v =>
-              v.onExpr(e =>
-                pv(RuntimeIdent("get_enum_index")(e, Code.IntLiteral(index)))
-              )(newLocalName)
+              v.onExpr(e => pv(layout.field(e, index)))(newLocalName)
             }
           case GetStructElement(arg, index, size) =>
             if (size == 1) {
@@ -1370,10 +1531,10 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 }(newLocalName)
               }
             }
-          case makeEnum @ MakeEnum(variant, arity, _) =>
+          case makeEnum @ MakeEnum(variant, arity, famArities) =>
             // this is a closure over variant, we rewrite this
             if (arity == 0)
-              pv(RuntimeIdent("alloc_enum0")(Code.IntLiteral(variant)))
+              pv(EnumLayout.of(famArities).constant(variant))
             else {
               val named =
                 // safe because arity > 0
@@ -1485,7 +1646,10 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     ) :: argParams
                   }
               } yield Code.DeclareFn(
-                Nil,
+                // Nothing outside this file calls generated functions, and
+                // saying so lets the C compiler specialize them, or drop
+                // them once they are inlined.
+                Code.Attr.Static :: Nil,
                 Code.TypeIdent.BValue,
                 fnName,
                 allArgs.toList,
@@ -1536,7 +1700,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               Code.Attr.Static :: Nil,
               Code.TypeIdent.AtomicBValue,
               value,
-              Some(Code.IntLiteral.Zero)
+              Some(RuntimeIdent("BSTS_TOP_LEVEL_UNINIT"))
             )
           )
           _ <- appendStatement(
@@ -1634,7 +1798,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               binds: Map[Bindable, BindState],
               counter: Long,
               identCache: Map[Expr[K], Code.Ident],
-              staticStringCache: Map[List[Int], Code.Ident]
+              staticStringCache: Map[List[Int], Code.Ident],
+              // the function that reads each allocated literal
+              staticLiteralCache: Map[Lit, Code.Ident]
           ) {
             def finalFile: Doc =
               Doc.intercalate(
@@ -1673,6 +1839,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 None,
                 Map.empty,
                 0L,
+                Map.empty,
                 Map.empty,
                 Map.empty
               )
@@ -1934,11 +2101,23 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           def constructorFn(k: K, p: PackageName, b: Bindable): T[Code.Ident] =
             monadImpl.pure(constructorIdent(k, p, b))
 
+          // BSTS_TINY_STRING_MAX_LEN in bosatsu_runtime.h
+          val tinyStringMaxBytes: Int = 5
+
           def staticStringLiteral(s: String): T[Code.ValueLike] = {
             val bytes = s.getBytes(StandardCharsets.UTF_8)
             val key = bytes.iterator.map(byte => byte.toInt & 0xff).toList
 
-            if (bytes.forall(_.toInt != 0)) {
+            if (bytes.length <= tinyStringMaxBytes) {
+              // the runtime holds a string this short in the BValue itself,
+              // so the literal is a constant: nothing to declare or to load
+              val padded = key.padTo(tinyStringMaxBytes, 0)
+              monadImpl.pure(
+                RuntimeIdent("BSTS_TINY_STRING_LITERAL")(
+                  (Code.IntLiteral(bytes.length) :: padded.map(Code.IntLiteral(_)))*
+                )
+              )
+            } else if (bytes.forall(_.toInt != 0)) {
               val dataExpr =
                 if (bytes.isEmpty) Code.Ident("NULL")
                 else Code.StrLiteral(s)
@@ -1992,6 +2171,34 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               }
             }
           }
+
+          def staticLiteral(lit: Lit)(
+              build: T[Code.ValueLike]
+          ): T[Code.ValueLike] =
+            for {
+              cached <- read(_.staticLiteralCache.get(lit))
+              readFn <- cached match {
+                case Some(readFn) => monadImpl.pure(readFn)
+                case None         =>
+                  for {
+                    value <- newTopName("lit")
+                    consFn <- newTopName("lit_cons")
+                    readFn <- newTopName("lit_read")
+                    // the literal's statements go inside its constructor,
+                    // which is not the function being rendered
+                    vl <- inFnStatement(build)
+                    _ <- makeConstructorsStatement(value, consFn, vl, readFn)
+                    _ <- update { state =>
+                      (
+                        state.copy(staticLiteralCache =
+                          state.staticLiteralCache.updated(lit, readFn)
+                        ),
+                        ()
+                      )
+                    }
+                  } yield readFn
+              }
+            } yield readFn()
 
           // the Code.Ident should be a function with signature:
           // int run_main(BValue main_value, int argc, char** argv)

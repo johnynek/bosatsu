@@ -216,10 +216,28 @@ object Code {
 
   private val allocEnum0: Ident = RuntimeIdent("alloc_enum0")
 
-  private def allocEnum0Arg(expr: Expression): Option[Expression] =
+  /** The two ways a variant without fields is written: alloc_enum0(tag), or
+    * the tag itself as a BValue when no variant of the enum has fields. Both
+    * are a function of the tag, so a choice between two of the same kind is
+    * that function of a choice between the tags.
+    */
+  private def enumConstantArg(
+      expr: Expression
+  ): Option[(Expression, Expression => Expression)] =
     expr match {
-      case Apply(Ident(allocEnum0.name), arg :: Nil) => Some(arg)
-      case _                                          => None
+      case Apply(Ident(allocEnum0.name), arg :: Nil) =>
+        Some((arg, allocEnum0(_)))
+      case Cast(TypeIdent.Named("BValue"), arg)               =>
+        Some((arg, TypeIdent.BValue.cast(_)))
+      case _                                         => None
+    }
+
+  private def sameEnumConstantKind(left: Expression, right: Expression): Boolean =
+    (left, right) match {
+      case (Apply(Ident(allocEnum0.name), _ :: Nil), Apply(Ident(allocEnum0.name), _ :: Nil)) =>
+        true
+      case (Cast(TypeIdent.Named("BValue"), _), Cast(TypeIdent.Named("BValue"), _)) => true
+      case _                                                      => false
     }
 
   private def isBoolLike(expr: Expression): Boolean =
@@ -467,10 +485,10 @@ object Code {
               case None =>
                 (thenS, elseS) match {
                   case (thenX: Expression, elseX: Expression) =>
-                    (allocEnum0Arg(thenX), allocEnum0Arg(elseX)) match {
-                      case (Some(thenArg), Some(elseArg)) =>
-                        val enumArg = simplifyTernary(expr, thenArg, elseArg)
-                        allocEnum0(enumArg)
+                    (enumConstantArg(thenX), enumConstantArg(elseX)) match {
+                      case (Some((thenArg, wrap)), Some((elseArg, _)))
+                          if sameEnumConstantKind(thenX, elseX) =>
+                        wrap(simplifyTernary(expr, thenArg, elseArg))
                       case _ =>
                         simplifyTernary(expr, thenX, elseX)
                     }
@@ -760,6 +778,7 @@ object Code {
   private def leftAngleDoc = BinOp.Lt.toDoc
   private def rightAngleDoc = BinOp.Gt.toDoc
   private val includeDoc = Doc.text("#include")
+  private val voidDoc = Doc.text("void")
 
   private def par(d: Doc): Doc = leftPar + d + rightPar
 
@@ -931,7 +950,11 @@ object Code {
           }
 
         val paramDoc =
-          Doc.intercalate(commaLine, args.map(_.toDoc)).nested(4).grouped
+          // f() declares a function without saying what its parameters
+          // are, which stops the compiler from checking calls: f(void) is
+          // the function that takes none.
+          if (args.isEmpty) voidDoc
+          else Doc.intercalate(commaLine, args.map(_.toDoc)).nested(4).grouped
 
         val prefix = Doc.intercalate(
           Doc.space,

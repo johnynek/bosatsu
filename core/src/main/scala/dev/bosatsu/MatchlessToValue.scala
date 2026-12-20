@@ -625,7 +625,7 @@ object MatchlessToValue {
               assert(cond)
               res
             }
-          case GetEnumElement(expr, v, idx, _) =>
+          case GetEnumElement(expr, v, idx, _, _) =>
             loop(expr).mapI { e =>
               val sum = e.asSum
               // we could assert e.asSum.variant == v

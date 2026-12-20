@@ -220,12 +220,33 @@ bosatsu_core_repository = repository_rule(
 )
 
 # The C dependencies a runtime's deps.json must select. Each BUILD template
-# reproduces one recipe (at recipe_version 1) for one upstream version, so a
-# runtime that moves to another version needs its template updated first.
+# reproduces one recipe for one upstream version, so a runtime that moves to
+# another version needs its template updated first.
 _C_DEPENDENCIES = {
     "bdwgc": struct(build = Label("//private/c_runtime:bdwgc.BUILD.bazel"), recipe = "bdwgc-cmake-static", version = "8.2.8"),
     "libuv": struct(build = Label("//private/c_runtime:libuv.BUILD.bazel"), recipe = "libuv-cmake-static", version = "1.52.1"),
 }
+
+# What each recipe_version of a runtime's deps.json adds to the BUILD
+# templates. From recipe_version 2 the collector does not pad its objects:
+# those runtimes ask for the byte themselves where they need it
+# (BSTS_BUFFER_BYTES in bosatsu_runtime.h), and an older runtime does not.
+_C_RECIPES = {
+    1: struct(bdwgc_local_defines = []),
+    2: struct(bdwgc_local_defines = ["DONT_ADD_BYTE_AT_END"]),
+}
+
+def _c_recipe(content, source):
+    """The entry of _C_RECIPES that c_runtime/deps.json selects."""
+    deps = json.decode(content, default = None)
+    recipe = _C_RECIPES.get(deps.get("recipe_version")) if type(deps) == "dict" else None
+    if recipe == None or deps.get("schema_version") != 1:
+        fail(("invalid c_runtime/deps.json in the C runtime archive {}: expected a JSON object with " +
+              "schema_version 1 and a recipe_version in {}, which the BUILD files reproduce").format(
+            source,
+            sorted(_C_RECIPES),
+        ))
+    return recipe
 
 def _c_dependencies(content, source):
     """Reads c_runtime/deps.json and pins each dependency through the catalog.
@@ -242,9 +263,8 @@ def _c_dependencies(content, source):
     def invalid(message):
         fail("invalid c_runtime/deps.json in the C runtime archive {}: {}".format(source, message))
 
-    deps = json.decode(content, default = None)
-    if type(deps) != "dict" or deps.get("schema_version") != 1 or deps.get("recipe_version") != 1:
-        invalid("expected a JSON object with schema_version 1 and recipe_version 1, which the BUILD files reproduce")
+    _c_recipe(content, source)
+    deps = json.decode(content)
     entries = deps.get("dependencies")
     if type(entries) != "list":
         invalid("dependencies must be a list")
@@ -302,9 +322,14 @@ def _c_runtime_repository_impl(rctx):
     )
     rctx.extract(C_RUNTIME_FILE, strip_prefix = "c_runtime")
     rctx.delete(C_RUNTIME_FILE)
-    for name, dep in _c_dependencies(rctx.read("deps.json"), source).items():
+    deps_json = rctx.read("deps.json")
+    for name, dep in _c_dependencies(deps_json, source).items():
         rctx.download_and_extract(url = dep.urls, sha256 = dep.sha256, strip_prefix = dep.strip_prefix, output = name)
         rctx.file(name + "/BUILD.bazel", rctx.read(dep.build))
+    rctx.file(
+        "bdwgc/recipe.bzl",
+        "RECIPE_LOCAL_DEFINES = {}\n".format(repr(_c_recipe(deps_json, source).bdwgc_local_defines)),
+    )
     rctx.file("bdwgc/darwin/mach-o/getsect.h", rctx.read(Label("//private/c_runtime:getsect.h")))
     rctx.file("BUILD.bazel", rctx.read(Label("//private/c_runtime:runtime.BUILD.bazel")))
 

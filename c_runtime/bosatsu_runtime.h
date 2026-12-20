@@ -1,15 +1,47 @@
 #ifndef BOSATSU_RUNTIME_H
 #define BOSATSU_RUNTIME_H
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
 
+/*
+ * How Bosatsu values are represented.
+ *
+ * Every value is one 64-bit word, a BValue. Generated code and externals know
+ * the type of each value they touch, so the encodings below only have to be
+ * distinguishable within one type.
+ *
+ *   - A pointer to a garbage collected object. Its low two bits are 00.
+ *   - An immediate, with low two bits 01: the payload is in the upper 62 bits.
+ *
+ * By type:
+ *   - enums none of whose variants has fields (Bool, Comparison, ...): the
+ *     variant number itself, 0, 1, 2, ... (bsts_tag_value, bsts_tag_of).
+ *   - other enums: a variant without fields is the immediate (tag << 2) | 1
+ *     (alloc_enum0). A variant with fields is a pointer to the fields. If
+ *     more than one variant of the enum has fields the object starts with a
+ *     word holding the tag (alloc_enumN, get_variant, get_enum_index). If
+ *     exactly one variant has fields (Option, List, ...) being a pointer
+ *     already identifies it, and the object is just the fields
+ *     (alloc_taglessN, get_variant_tagless, get_tagless_index).
+ *   - structs: a pointer to the fields, with no header. A struct with one
+ *     field is its field, and a struct with no fields is the immediate 1.
+ *   - Int: any odd word is a small integer, the value in the upper 63 bits.
+ *     Larger values are pointers to a sign and magnitude.
+ *   - Nat-like enums (zero, succ(n)): the small integer encoding.
+ *   - Int64 and Float64: the raw 64 bits.
+ *   - Char: the code point's UTF-8 bytes, packed into an immediate.
+ *   - String: an immediate for up to 5 bytes of UTF-8, else a pointer to a
+ *     BSTS_String.
+ *   - functions: a function that captures nothing is its address, shifted
+ *     into an immediate. A closure is a pointer to a BSTS_Closure.
+ */
 typedef uintptr_t BValue;
 // Bosatsu requires a 64-bit platform: Int64 and Float64 values are packed
 // directly into a BValue, so a narrower BValue would silently truncate them.
 _Static_assert(sizeof(BValue) == 8, "Bosatsu requires a 64-bit platform (BValue must be 64 bits)");
 typedef uint32_t ENUM_TAG;
-#include "bosatsu_decls_generated.h"
 
 // First-class single-field constructors (e.g. Duration) are boxed as
 // functions. Their values use the same erased representation as direct calls.
@@ -18,6 +50,14 @@ static inline BValue alloc_struct1(BValue value) {
 }
 
 #define BSTS_BVALUE_NULL ((BValue)0)
+
+#if defined(__GNUC__) || defined(__clang__)
+#define BSTS_LIKELY(cond) __builtin_expect(!!(cond), 1)
+#define BSTS_UNLIKELY(cond) __builtin_expect(!!(cond), 0)
+#else
+#define BSTS_LIKELY(cond) (cond)
+#define BSTS_UNLIKELY(cond) (cond)
+#endif
 
 static inline BValue bsts_bvalue_from_ptr(const void* ptr) {
   return (BValue)(uintptr_t)ptr;
@@ -73,27 +113,78 @@ typedef struct BSTS_String {
 // Finalizer for non-GC payloads stored via alloc_external.
 typedef void (*BSTS_FreeFn)(void*);
 // A function which constructs a BValue
-typedef BValue (*BConstruct)();
+typedef BValue (*BConstruct)(void);
 
 // delta may be negative or positive
 void bsts_increment_value(BValue value, int delta);
 
-// (&BValue, int) -> &BValue
-BValue get_struct_index(BValue v, int idx);
+// The accessors below are defined here, not in bosatsu_runtime.c, so that
+// generated code can inline them: each is one or two instructions, and
+// pattern matching does little else.
 
-// &BValue -> Tag
-ENUM_TAG get_variant(BValue v);
-// This is only safe if all enums have zero args
-ENUM_TAG get_variant_value(BValue v);
-// (&BValue, int) -> &BValue
-BValue get_enum_index(BValue v, int idx);
+// Whether a value is an immediate (low bits 01) and not a pointer (low bits
+// 00). No other low bits occur among enum, struct and function values, so
+// testing the lowest bit is enough.
+static inline _Bool bsts_is_immediate(BValue v) {
+  return (v & (BValue)0x1) != 0;
+}
 
-// This one is not auto generated because it can always be fit into the BValue directly.
-// Keep it header-only so call sites can expand this to a value equivalent to
-// TO_PURE_VALUE(tag). NOTE: keep this encoding in sync with TO_PURE_VALUE in
-// bosatsu_runtime.c.
+// (&BValue, int) -> &BValue
+static inline BValue get_struct_index(BValue v, int idx) {
+  return BSTS_CONST_PTR(BValue, v)[idx];
+}
+
+// Enums none of whose variants has fields, such as Bool and Comparison: the
+// value is the variant number.
+static inline BValue bsts_tag_value(ENUM_TAG tag) {
+  return (BValue)tag;
+}
+static inline ENUM_TAG bsts_tag_of(BValue v) {
+  return (ENUM_TAG)v;
+}
+
+// A variant without fields, of an enum that also has variants with fields.
+// It is an immediate, so that it is never mistaken for one of those.
 static inline BValue alloc_enum0(ENUM_TAG tag) {
   return (BValue)((((uintptr_t)tag) << 2) | ((uintptr_t)0x1));
+}
+
+// The tag of a variant made by alloc_enum0.
+static inline ENUM_TAG get_variant_value(BValue v) {
+  return (ENUM_TAG)(v >> 2);
+}
+
+// Enums with two or more variants that have fields. Such a variant is a
+// pointer to a word holding its tag, followed by its fields (alloc_enumN).
+// The tag and the fields are read as a plain ENUM_TAG and as plain BValues,
+// which is what alloc_enumN stores, whichever variant it built.
+
+// &BValue -> Tag
+static inline ENUM_TAG get_variant(BValue v) {
+  if (bsts_is_immediate(v)) return get_variant_value(v);
+  return *BSTS_CONST_PTR(ENUM_TAG, v);
+}
+// (&BValue, int) -> &BValue
+static inline BValue get_enum_index(BValue v, int idx) {
+  return BSTS_CONST_PTR(BValue, v)[idx + 1];
+}
+
+// Enums with exactly one variant that has fields, such as Option and List.
+// Only that variant is a pointer, so it needs no tag: it is a pointer to its
+// fields (alloc_taglessN), and telling the variants apart reads no memory.
+
+// Whether v is the variant that has fields.
+static inline _Bool bsts_is_tagless_boxed(BValue v) {
+  return !bsts_is_immediate(v);
+}
+// boxed_variant is the tag of the one variant that has fields.
+// (&BValue, Tag) -> Tag
+static inline ENUM_TAG get_variant_tagless(BValue v, ENUM_TAG boxed_variant) {
+  return bsts_is_immediate(v) ? get_variant_value(v) : boxed_variant;
+}
+// (&BValue, int) -> &BValue
+static inline BValue get_tagless_index(BValue v, int idx) {
+  return BSTS_CONST_PTR(BValue, v)[idx];
 }
 
 BValue bsts_string_from_utf8_bytes_copy(size_t len, const char* bytes);
@@ -115,8 +206,9 @@ BValue bsts_string_from_utf8_lossy(size_t len, const char* bytes);
  * and return the number of bytes written
  */
 int bsts_string_code_point_to_utf8(int codepoint, char* bytes);
-// (&String, &String) -> Bool
-_Bool bsts_string_equals(BValue left, BValue right);
+// (&String, &String) -> Bool: the comparison of the bytes, which
+// bsts_string_equals, below, reaches only when a word compare cannot decide
+_Bool bsts_string_equals_slow(BValue left, BValue right);
 // (&String, &String) -> int in {-1, 0, 1}
 int bsts_string_cmp(BValue left, BValue right);
 // &String -> int (length in bytes)
@@ -171,14 +263,137 @@ void bsts_string_print(BValue v);
 // &String -> Unit
 void bsts_string_println(BValue v);
 
-BValue bsts_unit_value();
+static inline BValue bsts_unit_value(void) {
+  return (BValue)0x1;
+}
 
-BValue bsts_char_from_code_point(int codepoint);
-int bsts_char_code_point_from_value(BValue ch);
+// Tiny strings: up to 5 bytes of UTF-8 packed into an immediate. The low
+// byte holds the tag and the length, and the bytes follow in memory order,
+// so that the address of a tiny string's BValue, plus one, is its bytes.
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+#define BSTS_IS_LITTLE_ENDIAN 1
+#elif defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define BSTS_IS_LITTLE_ENDIAN 0
+#elif defined(_WIN32)
+#define BSTS_IS_LITTLE_ENDIAN 1
+#else
+#error "Unsupported byte order for Bosatsu tiny string layout"
+#endif
 
-BValue bsts_integer_from_int(int32_t small_int);
+#define BSTS_TINY_STRING_MAX_LEN ((size_t)5)
+
+static inline uintptr_t bsts_tiny_string_shift(size_t idx) {
+#if BSTS_IS_LITTLE_ENDIAN
+  return (uintptr_t)(8 * (idx + 1));
+#else
+  return (uintptr_t)(48 - (8 * idx));
+#endif
+}
+
+static inline size_t bsts_tiny_string_len(BValue value) {
+  return (size_t)((value >> 2) & (BValue)0x7);
+}
+
+static inline unsigned char bsts_tiny_string_u8_at(BValue value, size_t idx) {
+  return (unsigned char)((value >> bsts_tiny_string_shift(idx)) & 0xFF);
+}
+
+static inline BValue bsts_tiny_string_from_bytes(size_t len, const char* bytes) {
+  uintptr_t packed = (uintptr_t)0x1 | ((uintptr_t)len << 2);
+  for (size_t i = 0; i < len; i++) {
+    packed |= ((uintptr_t)(unsigned char)bytes[i]) << bsts_tiny_string_shift(i);
+  }
+  return (BValue)packed;
+}
+
+// The same value as a constant expression, which is how generated code
+// writes a string literal of at most BSTS_TINY_STRING_MAX_LEN bytes. The
+// bytes past len are 0, as bsts_tiny_string_from_bytes leaves them.
+#if BSTS_IS_LITTLE_ENDIAN
+#define BSTS_TINY_STRING_BYTE(idx, byte) \
+  (((uintptr_t)(unsigned char)(byte)) << (8 * ((idx) + 1)))
+#else
+#define BSTS_TINY_STRING_BYTE(idx, byte) \
+  (((uintptr_t)(unsigned char)(byte)) << (48 - (8 * (idx))))
+#endif
+#define BSTS_TINY_STRING_LITERAL(len, b0, b1, b2, b3, b4) \
+  ((BValue)((uintptr_t)0x1 | ((uintptr_t)(len) << 2) | \
+            BSTS_TINY_STRING_BYTE(0, b0) | BSTS_TINY_STRING_BYTE(1, b1) | \
+            BSTS_TINY_STRING_BYTE(2, b2) | BSTS_TINY_STRING_BYTE(3, b3) | \
+            BSTS_TINY_STRING_BYTE(4, b4)))
+
+// (&String, &String) -> Bool
+static inline _Bool bsts_string_equals(BValue left, BValue right) {
+  if (left == right) return 1;
+  // A string that is not a pointer is a tiny string, and two tiny strings
+  // with the same bytes are the same word. A string behind a pointer can be
+  // as short as a tiny one, so a tiny string and a pointer need the bytes.
+  if (bsts_is_immediate(left) && bsts_is_immediate(right)) return 0;
+  return bsts_string_equals_slow(left, right);
+}
+
+// A Char is the tiny string of its UTF-8 bytes, so each code point has
+// exactly one Char value, and two Chars are equal when their BValues are.
+static inline BValue bsts_char_from_code_point(int codepoint) {
+  // Char construction sites are type-directed: code points are valid Unicode
+  // scalar values by construction.
+  uintptr_t cp = (uintptr_t)codepoint;
+  uintptr_t len;
+  uintptr_t b0;
+  uintptr_t b1 = 0;
+  uintptr_t b2 = 0;
+  uintptr_t b3 = 0;
+  if (codepoint <= 0x7F) {
+    b0 = cp;
+    len = 1;
+  } else if (codepoint <= 0x7FF) {
+    b0 = 0xC0 | ((cp >> 6) & 0x1F);
+    b1 = 0x80 | (cp & 0x3F);
+    len = 2;
+  } else if (codepoint <= 0xFFFF) {
+    b0 = 0xE0 | ((cp >> 12) & 0x0F);
+    b1 = 0x80 | ((cp >> 6) & 0x3F);
+    b2 = 0x80 | (cp & 0x3F);
+    len = 3;
+  } else {
+    b0 = 0xF0 | ((cp >> 18) & 0x07);
+    b1 = 0x80 | ((cp >> 12) & 0x3F);
+    b2 = 0x80 | ((cp >> 6) & 0x3F);
+    b3 = 0x80 | (cp & 0x3F);
+    len = 4;
+  }
+  return (BValue)((uintptr_t)0x1 | (len << 2) |
+      (b0 << bsts_tiny_string_shift(0)) |
+      (b1 << bsts_tiny_string_shift(1)) |
+      (b2 << bsts_tiny_string_shift(2)) |
+      (b3 << bsts_tiny_string_shift(3)));
+}
+
+static inline int bsts_char_code_point_from_value(BValue ch) {
+  // Char values are tiny UTF-8 strings (len 1..4) by the typed frontend and
+  // runtime constructors. We decode without re-validating the UTF-8.
+  unsigned int b0 = bsts_tiny_string_u8_at(ch, 0);
+  if (BSTS_LIKELY(b0 < 0x80)) return (int)b0;
+  unsigned int b1 = bsts_tiny_string_u8_at(ch, 1);
+  if (b0 < 0xE0) return (int)(((b0 & 0x1F) << 6) | (b1 & 0x3F));
+  unsigned int b2 = bsts_tiny_string_u8_at(ch, 2);
+  if (b0 < 0xF0) return (int)(((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
+  unsigned int b3 = bsts_tiny_string_u8_at(ch, 3);
+  return (int)(((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F));
+}
+
+// A small Int: any value that fits in 63 bits, which every int32_t does.
+static inline BValue bsts_integer_from_int(int32_t small_int) {
+  return (BValue)((((uint64_t)(int64_t)small_int) << 1) | (uint64_t)0x1);
+}
 // Construct from 64-bit values, using immediate representation when possible.
-BValue bsts_integer_from_int64(int64_t value);
+BValue bsts_integer_from_int64_slow(int64_t value);
+static inline BValue bsts_integer_from_int64(int64_t value) {
+  if (BSTS_LIKELY((value >= BSTS_SMALL_INT_MIN) && (value <= BSTS_SMALL_INT_MAX))) {
+    return (BValue)((((uint64_t)value) << 1) | (uint64_t)0x1);
+  }
+  return bsts_integer_from_int64_slow(value);
+}
 BValue bsts_integer_from_uint64(uint64_t value);
 int32_t bsts_integer_to_int32(BValue bint);
 BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, uint32_t* words);
@@ -190,15 +405,105 @@ static inline _Bool bsts_integer_is_small(BValue value) {
 static inline int64_t bsts_integer_small_value(BValue value) {
   return ((int64_t)value) >> 1;
 }
-int bsts_integer_cmp_zero(BValue v);
+
+// Arithmetic and comparison on Ints. Almost every Int is small, so the small
+// cases are defined here, where generated code can inline them, and the rest
+// is in bosatsu_runtime.c (the functions named _slow, which accept any Int).
+//
+// A small Int n is the word 2n + 1. Small Ints compare as their words do, as
+// signed numbers, and the sums below are arranged to produce the encoded
+// result directly: (2a + 1 - 1) + (2b + 1) is 2(a + b) + 1, and it overflows
+// 64 bits exactly when a + b does not fit in 63.
+#if defined(__GNUC__) || defined(__clang__)
+#define BSTS_ADD_OVERFLOW(a, b, out) __builtin_add_overflow((a), (b), (out))
+#define BSTS_SUB_OVERFLOW(a, b, out) __builtin_sub_overflow((a), (b), (out))
+#define BSTS_MUL_OVERFLOW(a, b, out) __builtin_mul_overflow((a), (b), (out))
+#else
+static inline _Bool bsts_add_overflow_i64(int64_t a, int64_t b, int64_t* out) {
+  if ((b > 0) ? (a > INT64_MAX - b) : (a < INT64_MIN - b)) return 1;
+  *out = a + b;
+  return 0;
+}
+static inline _Bool bsts_sub_overflow_i64(int64_t a, int64_t b, int64_t* out) {
+  if ((b > 0) ? (a < INT64_MIN + b) : (a > INT64_MAX + b)) return 1;
+  *out = a - b;
+  return 0;
+}
+static inline _Bool bsts_mul_overflow_i64(int64_t a, int64_t b, int64_t* out) {
+  if ((a == 0) || (b == 0)) {
+    *out = 0;
+    return 0;
+  }
+  if (a > 0) {
+    if ((b > 0) ? (a > INT64_MAX / b) : (b < INT64_MIN / a)) return 1;
+  } else {
+    if ((b > 0) ? (a < INT64_MIN / b) : (a < INT64_MAX / b)) return 1;
+  }
+  *out = a * b;
+  return 0;
+}
+#define BSTS_ADD_OVERFLOW(a, b, out) bsts_add_overflow_i64((a), (b), (out))
+#define BSTS_SUB_OVERFLOW(a, b, out) bsts_sub_overflow_i64((a), (b), (out))
+#define BSTS_MUL_OVERFLOW(a, b, out) bsts_mul_overflow_i64((a), (b), (out))
+#endif
+
+static inline _Bool bsts_integer_both_small(BValue left, BValue right) {
+  return (left & right & (BValue)0x1) != 0;
+}
+
+int bsts_integer_cmp_zero_slow(BValue v);
+// &Integer -> int in {-1, 0, 1}
+static inline int bsts_integer_cmp_zero(BValue v) {
+  if (BSTS_LIKELY(bsts_integer_is_small(v))) {
+    // the word of zero is 1
+    int64_t word = (int64_t)v;
+    return (word > 1) - (word < 1);
+  }
+  return bsts_integer_cmp_zero_slow(v);
+}
 _Bool bsts_integer_is_zero(BValue v);
-_Bool bsts_integer_equals(BValue left, BValue right);
+
+_Bool bsts_integer_equals_slow(BValue left, BValue right);
+static inline _Bool bsts_integer_equals(BValue left, BValue right) {
+  if (left == right) return 1;
+  // two different small Ints are different numbers
+  if (BSTS_LIKELY(bsts_integer_both_small(left, right))) return 0;
+  return bsts_integer_equals_slow(left, right);
+}
+
+BValue bsts_integer_add_slow(BValue left, BValue right);
 // (&Integer, &Integer) -> Integer
-BValue bsts_integer_add(BValue left, BValue right);
+static inline BValue bsts_integer_add(BValue left, BValue right) {
+  int64_t result;
+  if (BSTS_LIKELY(bsts_integer_both_small(left, right)) &&
+      BSTS_LIKELY(!BSTS_ADD_OVERFLOW((int64_t)(left - 1), (int64_t)right, &result))) {
+    return (BValue)result;
+  }
+  return bsts_integer_add_slow(left, right);
+}
+
+BValue bsts_integer_sub_slow(BValue left, BValue right);
 // (&Integer, &Integer) -> Integer
-BValue bsts_integer_sub(BValue left, BValue right);
+static inline BValue bsts_integer_sub(BValue left, BValue right) {
+  int64_t result;
+  if (BSTS_LIKELY(bsts_integer_both_small(left, right)) &&
+      BSTS_LIKELY(!BSTS_SUB_OVERFLOW((int64_t)left, (int64_t)(right - 1), &result))) {
+    return (BValue)result;
+  }
+  return bsts_integer_sub_slow(left, right);
+}
+
+BValue bsts_integer_times_slow(BValue left, BValue right);
 // (&Integer, &Integer) -> Integer
-BValue bsts_integer_times(BValue left, BValue right);
+static inline BValue bsts_integer_times(BValue left, BValue right) {
+  int64_t result;
+  // 2a * b is the word of a * b, less its low bit
+  if (BSTS_LIKELY(bsts_integer_both_small(left, right)) &&
+      BSTS_LIKELY(!BSTS_MUL_OVERFLOW((int64_t)(left - 1), bsts_integer_small_value(right), &result))) {
+    return (BValue)(result | 1);
+  }
+  return bsts_integer_times_slow(left, right);
+}
 // (&Integer, &Integer) -> Integer
 BValue bsts_integer_or(BValue left, BValue right);
 // (&Integer, &Integer) -> Integer
@@ -209,8 +514,16 @@ BValue bsts_integer_and(BValue l, BValue r);
 BValue bsts_integer_shift_left(BValue l, BValue r);
 // &Integer -> Integer
 BValue bsts_integer_popcount(BValue v);
-// (&Integer, &Integer) -> int
-int bsts_integer_cmp(BValue l, BValue r);
+int bsts_integer_cmp_slow(BValue l, BValue r);
+// (&Integer, &Integer) -> int in {-1, 0, 1}
+static inline int bsts_integer_cmp(BValue l, BValue r) {
+  if (BSTS_LIKELY(bsts_integer_both_small(l, r))) {
+    int64_t lw = (int64_t)l;
+    int64_t rw = (int64_t)r;
+    return (lw > rw) - (lw < rw);
+  }
+  return bsts_integer_cmp_slow(l, r);
+}
 // return the negative of this
 // Integer -> Integer
 BValue bsts_integer_negate(BValue v);
@@ -223,6 +536,12 @@ BValue bsts_string_to_integer(BValue v);
 // (&Integer, &Integer) -> (Integer, Integer)
 // div_mod(l, r) == (d, m) <=> l = r * d + m
 BValue bsts_integer_div_mod(BValue l, BValue r);
+// The two halves of bsts_integer_div_mod. For small Ints they allocate
+// nothing.
+// (&Integer, &Integer) -> Integer
+BValue bsts_integer_div(BValue l, BValue r);
+// (&Integer, &Integer) -> Integer
+BValue bsts_integer_mod(BValue l, BValue r);
 // Integer -> uint64, taking low 64 bits in two's complement for negatives.
 uint64_t bsts_integer_to_low_uint64(BValue bint);
 // Integer -> Float64 using round-to-nearest, ties-to-even semantics.
@@ -336,20 +655,145 @@ BValue alloc_external(void* eval, BSTS_FreeFn free_fn);
 // Unwrap payloads created by alloc_external.
 void* get_external(BValue v);
 
+// Function values.
+//
+// A function that captures nothing is its address, shifted into an
+// immediate. A closure is a pointer to a BSTS_Closure: the function, which
+// takes the captured values (the slots) as its first argument, then the
+// slots. A function whose address is too wide for an immediate is boxed as
+// a BSTS_Closure with no slots.
+//
+// The function is stored without its type, since closures of every arity
+// share this layout. It is always called through the type it was given:
+// BClosureN when there are slots, BPureFnN when there are none.
+typedef void (*BSTS_AnyFn)(void);
+typedef struct BSTS_Closure {
+  BSTS_AnyFn fn;
+  size_t slot_len;
+  BValue slots[];
+} BSTS_Closure;
+
+// A new closure with slot_len > 0 slots, returned as its slots, which the
+// caller then fills in: they are all zero until it does. Use
+// bsts_closure_from_slots for the closure's value.
+BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn);
+// A BSTS_Closure with no slots, for a function that captures nothing.
+BValue bsts_boxed_fn_alloc(BSTS_AnyFn fn);
+
 // Given the slots variable return the closure fn value
-BValue bsts_closure_from_slots(BValue*);
+static inline BValue bsts_closure_from_slots(BValue* slots) {
+  return (BValue)((uintptr_t)slots - offsetof(BSTS_Closure, slots));
+}
+
+static inline _Bool bsts_fn_is_immediate(BValue fn) {
+  return (fn & (BValue)0x3) == (BValue)0x1;
+}
+
+static inline BValue bsts_boxed_pure_fn(BSTS_AnyFn fn) {
+  uintptr_t fn_int = (uintptr_t)fn;
+  if (BSTS_LIKELY(fn_int <= (UINTPTR_MAX >> 2))) {
+    return (BValue)((fn_int << 2) | (uintptr_t)0x1);
+  }
+  return bsts_boxed_fn_alloc(fn);
+}
+
+// The typed constructors and callers for each arity:
+// alloc_structN, alloc_enumN, alloc_taglessN, alloc_closureN,
+// alloc_closureN_slots, alloc_boxed_pure_fnN and call_fnN.
+#include "bosatsu_decls_generated.h"
+
+// Option and List are tagless enums. These name their two variants for
+// hand-written externals.
+static inline BValue bsts_option_none(void) {
+  return alloc_enum0(0);
+}
+static inline BValue bsts_option_some(BValue value) {
+  return alloc_tagless1(value);
+}
+static inline _Bool bsts_option_is_some(BValue option) {
+  return bsts_is_tagless_boxed(option);
+}
+// Only for a Some.
+static inline BValue bsts_option_get(BValue some) {
+  return get_tagless_index(some, 0);
+}
+
+static inline BValue bsts_list_empty(void) {
+  return alloc_enum0(0);
+}
+static inline BValue bsts_list_cons(BValue head, BValue tail) {
+  return alloc_tagless2(head, tail);
+}
+static inline _Bool bsts_list_is_empty(BValue list) {
+  return !bsts_is_tagless_boxed(list);
+}
+// Only for a non-empty list.
+static inline BValue bsts_list_head(BValue list) {
+  return get_tagless_index(list, 0);
+}
+// Only for a non-empty list.
+static inline BValue bsts_list_tail(BValue list) {
+  return get_tagless_index(list, 1);
+}
+
+// Bool is False, True: 0 and 1.
+static inline BValue bsts_bool(_Bool value) {
+  return bsts_tag_value(value ? 1 : 0);
+}
+static inline _Bool bsts_bool_value(BValue value) {
+  return value != 0;
+}
+
+// Comparison is LT, EQ, GT: 0, 1 and 2. cmp is negative, zero or positive.
+static inline BValue bsts_comparison_from_int(int cmp) {
+  return bsts_tag_value((ENUM_TAG)((cmp > 0) - (cmp < 0) + 1));
+}
+
+// The size to ask the collector for a buffer whose length varies: string
+// bytes, array elements, the words of an integer. Such buffers are walked
+// with pointers, and a loop can be left holding only the pointer just past
+// the end of one, which the collector must still see as pointing into it.
+// The collector's default build pads every object by a byte for this. That
+// rounds a cell of two words up to four, so the collector built with
+// Bosatsu leaves the padding out (DONT_ADD_BYTE_AT_END), and the buffers
+// ask for the byte here. The fixed cells (structs, enum variants, closures)
+// are only read at constant offsets, and need none. An external that
+// allocates a buffer of its own from the collector should use this too.
+#define BSTS_BUFFER_BYTES(bytes) ((size_t)(bytes) + 1)
 
 // should be called in main before accessing any BValue top level functions
-void init_statics();
+void init_statics(void);
 
 // should be called immediately before returning.
-void free_statics();
+void free_statics(void);
 
 // This should only be called immediately on allocated values
 // on top level allocations that are made
 void free_on_close(BValue v);
 
-BValue read_or_build(_Atomic BValue* v, BConstruct cons);
+// Top level values are built on first use and cached in a static, which
+// starts as BSTS_TOP_LEVEL_UNINIT. No sentinel is free: an Int64 or a
+// Float64 is its raw bits, so every word is a value of some type. This one
+// is chosen to be a value that is very unlikely to be computed:
+//   - as a Float64 it is a negative signalling NaN with an arbitrary
+//     payload. Arithmetic only makes quiet NaNs.
+//   - as an Int64 it is an arbitrary number near -3.2e15.
+//   - its low bits are 10, which no pointer, enum, Int, Char, String or
+//     function value has.
+// A top level value that is this exact word is still correct: it is just
+// rebuilt on each read.
+#define BSTS_TOP_LEVEL_UNINIT ((BValue)UINT64_C(0xFFF4A7C15E9B3D62))
+
+BValue bsts_read_or_build_slow(_Atomic BValue* target, BConstruct cons);
+
+// Read the cached top level value, building it on first use. This may build
+// twice when threads race, which is safe: Bosatsu values are pure, so a
+// second build only makes garbage.
+static inline BValue read_or_build(_Atomic BValue* target, BConstruct cons) {
+  BValue result = atomic_load_explicit(target, memory_order_acquire);
+  if (BSTS_LIKELY(result != BSTS_TOP_LEVEL_UNINIT)) return result;
+  return bsts_read_or_build_slow(target, cons);
+}
 
 typedef struct BSTS_Test_Result {
   char* package_name;

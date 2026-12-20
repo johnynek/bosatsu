@@ -5,8 +5,12 @@
 # and -Denable_threads=ON. This target compiles the same collector as one
 # translation unit, extra/gc.c, with the definitions that CMake configuration
 # adds on Linux and macOS. Consumers get GC_THREADS, as the recipe requires.
+#
+# recipe.bzl is written next to this file with the definitions that the
+# runtime's recipe_version adds: from version 2, DONT_ADD_BYTE_AT_END.
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load(":recipe.bzl", "RECIPE_LOCAL_DEFINES")
 
 cc_library(
     name = "getsect",
@@ -57,7 +61,7 @@ cc_library(
         "USE_MMAP",
         "USE_MUNMAP",
         "_REENTRANT",
-    ] + select(
+    ] + RECIPE_LOCAL_DEFINES + select(
         {
             "@platforms//os:linux": [
                 "HAVE_DL_ITERATE_PHDR",

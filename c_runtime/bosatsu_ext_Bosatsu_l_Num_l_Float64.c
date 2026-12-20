@@ -1,4 +1,4 @@
-#include "bosatsu_runtime.h"
+#include "bosatsu_ext_Bosatsu_l_Num_l_Float64.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -13,16 +13,12 @@ static double bsts_unboxf(BValue v) {
   return bsts_float64_to_double(v);
 }
 
-static BValue bsts_bool(_Bool b) {
-  return alloc_enum0(b ? 1 : 0);
-}
-
 static BValue bsts_none(void) {
-  return alloc_enum0(0);
+  return bsts_option_none();
 }
 
 static BValue bsts_some(BValue value) {
-  return alloc_enum1(1, value);
+  return bsts_option_some(value);
 }
 
 static BValue bsts_uint64_to_int(uint64_t bits) {
@@ -48,10 +44,6 @@ static _Bool parse_hex_64(const char* bytes, size_t len, uint64_t* out) {
   return 1;
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_abs(BValue a) {
-  return bsts_boxf(fabs(bsts_unboxf(a)));
-}
-
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_acos(BValue a) {
   return bsts_boxf(acos(bsts_unboxf(a)));
 }
@@ -68,14 +60,6 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_atan2(BValue a, BValue b) {
   return bsts_boxf(atan2(bsts_unboxf(a), bsts_unboxf(b)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_ceil(BValue a) {
-  return bsts_boxf(ceil(bsts_unboxf(a)));
-}
-
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_copy__sign(BValue a, BValue b) {
-  return bsts_boxf(copysign(bsts_unboxf(a), bsts_unboxf(b)));
-}
-
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_cos(BValue a) {
   return bsts_boxf(cos(bsts_unboxf(a)));
 }
@@ -88,20 +72,8 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_exp(BValue a) {
   return bsts_boxf(exp(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_floor(BValue a) {
-  return bsts_boxf(floor(bsts_unboxf(a)));
-}
-
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_hypot(BValue a, BValue b) {
   return bsts_boxf(hypot(bsts_unboxf(a), bsts_unboxf(b)));
-}
-
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_is__infinite(BValue a) {
-  return bsts_bool(isinf(bsts_unboxf(a)) != 0);
-}
-
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_is__nan(BValue a) {
-  return bsts_bool(isnan(bsts_unboxf(a)) != 0);
 }
 
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__String(BValue a) {
@@ -259,10 +231,6 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_sin(BValue a) {
 
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_sinh(BValue a) {
   return bsts_boxf(sinh(bsts_unboxf(a)));
-}
-
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_sqrt(BValue a) {
-  return bsts_boxf(sqrt(bsts_unboxf(a)));
 }
 
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_tan(BValue a) {

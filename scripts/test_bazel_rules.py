@@ -54,10 +54,11 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    catalog does not pin, and a missing or unsupplied archive are rejected,
    while a Predef-only group still builds without the archive and recompiles
    under a different jar.
-8. bosatsu_test. Against the catalog core and runtime, under a local
-   manifest that substitutes the candidate jar, a plain Test and a group
-   that uses only what core_alpha 9 and 10 share pass, and a bosatsu_binary
-   program exits 7. Then the candidate
+8. bosatsu_test. Against the catalog core, under a local manifest that
+   substitutes the candidate jar and an archive of c_runtime (the C a
+   compiler emits needs the runtime of the same checkout), a plain Test and
+   a group that uses only what core_alpha 9 and 10 share pass, and a
+   bosatsu_binary program exits 7. Then the candidate
    jar publishes core_alpha from test_workspace, and with that core and an
    archive of c_runtime, as a release of this checkout would pin them:
    targeted and wildcard runs pass a private plain Test, a group whose
@@ -1290,6 +1291,17 @@ def checkout_files(*paths: str) -> list[str]:
     return sorted({name for name in listed if name and (REPO / name).is_file()})
 
 
+def checkout_runtime(bazel: Bazel) -> Path:
+    """Archives c_runtime as it is, as the release workflow does."""
+    runtime = bazel.work / "checkout-runtime" / "bosatsu-c-runtime-checkout.tar.gz"
+    if not runtime.exists():
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(runtime, "w:gz") as archive:
+            for name in checkout_files("c_runtime"):
+                archive.add(REPO / name, arcname=name, recursive=False)
+    return runtime
+
+
 def checkout_toolchain(bazel: Bazel, candidate: Path) -> str:
     """Builds the toolchain a release of this checkout would publish.
 
@@ -1304,10 +1316,7 @@ def checkout_toolchain(bazel: Bazel, candidate: Path) -> str:
     if out.exists():
         remove_tree(out)
     (out / "lib").mkdir(parents=True)
-    runtime = out / "bosatsu-c-runtime-checkout.tar.gz"
-    with tarfile.open(runtime, "w:gz") as archive:
-        for name in checkout_files("c_runtime"):
-            archive.add(REPO / name, arcname=name, recursive=False)
+    runtime = checkout_runtime(bazel)
     copy = out / "repo"
     for name in checkout_files("bosatsu_libs.json", "test_workspace"):
         (copy / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1337,22 +1346,26 @@ def checkout_toolchain(bazel: Bazel, candidate: Path) -> str:
 
 
 def published_test_cases(bazel: Bazel, release: dict, version: str, candidate: Path, candidate_sha256: str) -> None:
-    """Runs tests against the catalog release's core and C runtime.
+    """Runs tests against the catalog release's core.
 
     bosatsu_test needs a compiler newer than the catalog's, so the candidate
-    jar stands in for it; it embeds no runtime digest and accepts the
-    catalog's archive. The tests use only what core_alpha 9 and 10 share.
-    The core and runtime are the copies earlier cases staged, so this runs
+    jar stands in for it. The C it emits calls the runtime of its own
+    checkout, not the catalog's, so the archive is this checkout's c_runtime;
+    the jar embeds no runtime digest and accepts it. The tests use only what
+    core_alpha 9 and 10 share. The core is the copy an earlier case staged,
+    and the archive selects the C sources the catalog's does, so this runs
     offline.
     """
+    runtime = checkout_runtime(bazel)
     manifest = write_manifest(bazel.work / "published-test-inputs" / MANIFEST, dict(
         release["manifest_json"],
         compiler=dict(release["manifest_json"]["compiler"], sha256=candidate_sha256),
+        c_runtime=dict(release["manifest_json"]["c_runtime"], sha256=sha256(runtime)),
     ))
     tags = tag(release_manifest_path=str(manifest), manifest_sha256=sha256(manifest),
                compiler_jar_path=str(candidate),
                core_library_path=str(release["manifest"].parent / CORE),
-               c_runtime_archive_path=str(release["manifest"].parent / C_RUNTIME))
+               c_runtime_archive_path=str(runtime))
     ws = native_tests_workspace(bazel, "published-tests", tags)
     output = ws.test("//suites:math_test", "//suites:prog_test")
     for target in ("//suites:math_test", "//suites:prog_test"):
@@ -1362,7 +1375,7 @@ def published_test_cases(bazel: Bazel, release: dict, version: str, candidate: P
           f"unexpected //suites:prog_test log:\n{prog_log}")
     run_program(ws, "//programs:demo", 7)
     print(f"ok: bosatsu_test runs Test and ProgTest suites, and a bosatsu_binary exits 7, against the published "
-          f"{version} core and C runtime")
+          f"{version} core and the checkout's C runtime")
 
 
 def test_cases(bazel: Bazel, tags: str, candidate: Path, candidate_sha256: str) -> None:

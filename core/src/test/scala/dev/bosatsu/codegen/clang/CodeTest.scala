@@ -123,7 +123,7 @@ class CodeTest extends munit.ScalaCheckSuite {
 
     checkCode(
       DeclareFn(Nil, TypeIdent.Named("Foo").ptr, Ident("bar"), Nil, None),
-      "Foo* bar();"
+      "Foo* bar(void);"
     )
     checkCode(
       DeclareFn(

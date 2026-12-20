@@ -14,6 +14,7 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
       .fold(err => fail(err.toString), identity)
 
   private val noDescCatchExceptionRaise = "-DNO_DESC_CATCH_EXCEPTION_RAISE"
+  private val dontAddByteAtEnd = "-DDONT_ADD_BYTE_AT_END"
 
   private def dependency(
       name: String,
@@ -201,7 +202,7 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("bdwgc configure args add the Darwin-only define and keep common switches") {
+  test("bdwgc configure args add the Darwin-only define, turn off padding and keep common switches") {
     val macosArgs =
       VendoredDeps.bdwgcConfigureArgs(
         normalizedHostOs = "macos",
@@ -238,9 +239,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     assert(commonArgs.forall(linuxArgs.contains(_)))
     assertEquals(
       cFlagsArg(macosArgs),
-      Some(s"-O2 -g $noDescCatchExceptionRaise")
+      Some(s"-O2 -g $noDescCatchExceptionRaise $dontAddByteAtEnd")
     )
-    assertEquals(cFlagsArg(linuxArgs), None)
+    assertEquals(cFlagsArg(linuxArgs), Some(s"-O2 -g $dontAddByteAtEnd"))
   }
 
   test("bdwgc configure args use the expected CMake build type for debug and release") {
@@ -278,7 +279,10 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
         inheritedCFlags = None
       )
 
-    assertEquals(cFlagsArg(args), Some(noDescCatchExceptionRaise))
+    assertEquals(
+      cFlagsArg(args),
+      Some(s"$noDescCatchExceptionRaise $dontAddByteAtEnd")
+    )
   }
 
   test("bdwgc configure args do not duplicate the Darwin define when it is already inherited") {
@@ -292,7 +296,10 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
         inheritedCFlags = Some(s"-O2 $noDescCatchExceptionRaise")
       )
 
-    assertEquals(cFlagsArg(args), Some(s"-O2 $noDescCatchExceptionRaise"))
+    assertEquals(
+      cFlagsArg(args),
+      Some(s"-O2 $noDescCatchExceptionRaise $dontAddByteAtEnd")
+    )
   }
 
   test("libuv configure args keep common static CMake switches") {
@@ -401,7 +408,10 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
       val actualTokens =
         cFlagsArg(args).toList.flatMap(_.split("\\s+")).filter(_.nonEmpty)
 
-      assertEquals(actualTokens, tokens :+ noDescCatchExceptionRaise)
+      assertEquals(
+        actualTokens,
+        tokens :+ noDescCatchExceptionRaise :+ dontAddByteAtEnd
+      )
     }
   }
 

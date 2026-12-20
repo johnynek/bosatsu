@@ -381,7 +381,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             default.exists(loopExpr)
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
-        case Matchless.GetEnumElement(of, _, _, _) =>
+        case Matchless.GetEnumElement(of, _, _, _, _) =>
           loopExpr(of)
         case Matchless.GetStructElement(of, _, _) =>
           loopExpr(of)
@@ -817,7 +817,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     def loopCheap(c: Matchless.CheapExpr[Unit]): Unit = {
       select.lift(c).foreach(indices.addOne)
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg)
@@ -1163,7 +1163,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
   ): Int = {
     def loopCheap(c: Matchless.CheapExpr[Unit]): Int =
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg)
@@ -1243,7 +1243,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
   ): Boolean = {
     def loopCheap(c: Matchless.CheapExpr[Unit], inConditionalBranch: Boolean): Boolean =
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg, inConditionalBranch)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg, inConditionalBranch)
@@ -1351,7 +1351,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
   ): Int = {
     def loopCheap(c: Matchless.CheapExpr[Unit]): Int =
       c match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
         case Matchless.GetStructElement(arg, _, _) =>
           loopCheap(arg)
@@ -1756,7 +1756,7 @@ main = select
     def countBoolEnumConstructors(expr: Matchless.Expr[Unit]): Int = {
       def loopCheap(c: Matchless.CheapExpr[Unit]): Int =
         c match {
-          case Matchless.GetEnumElement(arg, _, _, _) =>
+          case Matchless.GetEnumElement(arg, _, _, _, _) =>
             loopCheap(arg)
           case Matchless.GetStructElement(arg, _, _) =>
             loopCheap(arg)
@@ -2205,7 +2205,7 @@ main = (cmp_guard, enum_guard)
     )
     assertNotEquals(
       Matchless.Expr.exprOrder[Unit].compare(
-        Matchless.GetEnumElement(Matchless.Local(on), 0, 0, 1),
+        Matchless.GetEnumElement(Matchless.Local(on), 0, 0, 1, 1 :: 0 :: Nil),
         Matchless.GetStructElement(Matchless.Local(on), 0, 1)
       ),
       0
@@ -2842,7 +2842,13 @@ main = (cmp_guard, enum_guard)
       Matchless.App(
         Matchless.MakeStruct(1),
         NonEmptyList.one(
-          Matchless.GetEnumElement(Matchless.LocalAnonMut(12), 1, 0, 2)
+          Matchless.GetEnumElement(
+            Matchless.LocalAnonMut(12),
+            1,
+            0,
+            2,
+            0 :: 2 :: Nil
+          )
         )
       )
     val input: Matchless.Expr[Unit] =
@@ -3435,7 +3441,7 @@ main = (cmp_guard, enum_guard)
   ) {
     def hasNestedProjectionCheap(e: Matchless.CheapExpr[Unit]): Boolean =
       e match {
-        case Matchless.GetEnumElement(arg, _, _, _) =>
+        case Matchless.GetEnumElement(arg, _, _, _, _) =>
           arg match {
             case _: Matchless.GetEnumElement[?] |
                 _: Matchless.GetStructElement[?] =>
@@ -3622,7 +3628,7 @@ def matches_five(xs):
 
       val projected =
         collectProjectionIndices(lowered) {
-          case Matchless.GetEnumElement(_, 0, idx, 3) => idx
+          case Matchless.GetEnumElement(_, 0, idx, 3, _) => idx
         }
 
       assertEquals(projected, usedIdx.toSet)
@@ -4013,7 +4019,7 @@ def pick(v):
       assert(switches.nonEmpty, s"expected SwitchVariant in payload case match, got: $expr")
       assert(
         collectProjectionIndices(expr) {
-          case Matchless.GetEnumElement(_, 0, idx, 1) => idx
+          case Matchless.GetEnumElement(_, 0, idx, 1, _) => idx
         }.contains(0),
         s"expected payload projection GetEnumElement for variant A in: $expr"
       )
@@ -6556,7 +6562,8 @@ ${tmpLines}
         Matchless.Global((), helperPack, helperName),
         1,
         0,
-        1
+        1,
+        famArities
       )
 
     val rawCompiled =
@@ -6939,7 +6946,7 @@ ${tmpLines}
                   ),
                   Matchless.If(
                     Matchless.CheckVariant(checkArg, 1, 1, checkFamArities),
-                    Matchless.GetEnumElement(getArg, 1, 0, 1),
+                    Matchless.GetEnumElement(getArg, 1, 0, 1, _),
                     Matchless.Literal(lit)
                   )
                 )
