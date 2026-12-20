@@ -69,6 +69,15 @@ object Code {
         case IfElseValue(_, t, f) => t.returnsBool && f.returnsBool
       }
 
+    /** this value's statements and then `next`: what is left of a value
+      * that is computed and not read
+      */
+    def discardThen(next: ValueLike): ValueLike =
+      discardValue match {
+        case Some(effect) => effect +: next
+        case None         => next
+      }
+
     def discardValue: Option[Statement] =
       this match {
         case _: Expression       => None
@@ -221,23 +230,23 @@ object Code {
     * are a function of the tag, so a choice between two of the same kind is
     * that function of a choice between the tags.
     */
-  private def enumConstantArg(
-      expr: Expression
-  ): Option[(Expression, Expression => Expression)] =
-    expr match {
-      case Apply(Ident(allocEnum0.name), arg :: Nil) =>
-        Some((arg, allocEnum0(_)))
-      case Cast(TypeIdent.Named("BValue"), arg)               =>
-        Some((arg, TypeIdent.BValue.cast(_)))
-      case _                                         => None
-    }
+  private enum EnumConstant derives CanEqual {
+    case Alloc0, Tag
 
-  private def sameEnumConstantKind(left: Expression, right: Expression): Boolean =
-    (left, right) match {
-      case (Apply(Ident(allocEnum0.name), _ :: Nil), Apply(Ident(allocEnum0.name), _ :: Nil)) =>
-        true
-      case (Cast(TypeIdent.Named("BValue"), _), Cast(TypeIdent.Named("BValue"), _)) => true
-      case _                                                      => false
+    def apply(tag: Expression): Expression =
+      this match {
+        case Alloc0 => allocEnum0(tag)
+        case Tag    => TypeIdent.BValue.cast(tag)
+      }
+  }
+
+  private def enumConstant(expr: Expression): Option[(EnumConstant, Expression)] =
+    expr match {
+      case Apply(Ident(allocEnum0.name), tag :: Nil) =>
+        Some((EnumConstant.Alloc0, tag))
+      case Cast(TypeIdent.Named("BValue"), tag)       =>
+        Some((EnumConstant.Tag, tag))
+      case _                                          => None
     }
 
   private def isBoolLike(expr: Expression): Boolean =
@@ -485,10 +494,10 @@ object Code {
               case None =>
                 (thenS, elseS) match {
                   case (thenX: Expression, elseX: Expression) =>
-                    (enumConstantArg(thenX), enumConstantArg(elseX)) match {
-                      case (Some((thenArg, wrap)), Some((elseArg, _)))
-                          if sameEnumConstantKind(thenX, elseX) =>
-                        wrap(simplifyTernary(expr, thenArg, elseArg))
+                    (enumConstant(thenX), enumConstant(elseX)) match {
+                      case (Some((kind, thenTag)), Some((elseKind, elseTag)))
+                          if kind == elseKind =>
+                        kind(simplifyTernary(expr, thenTag, elseTag))
                       case _ =>
                         simplifyTernary(expr, thenX, elseX)
                     }
@@ -685,10 +694,13 @@ object Code {
       elseCond: Option[Block]
   ) extends Statement
   case class DoWhile(block: Block, whileCond: Expression) extends Statement
+  // Every switch ends in a default. The C compiler can then see that each
+  // path through it runs one of the blocks, and so that what they all
+  // assign is assigned.
   case class Switch(
       on: Expression,
-      cases: NonEmptyList[(IntLiteral, Block)],
-      default: Option[Block]
+      cases: List[(IntLiteral, Block)],
+      default: Block
   ) extends Statement
   case object Break extends Statement
   case class Effect(expr: Expression) extends Statement
@@ -1007,14 +1019,12 @@ object Code {
       case DoWhile(block, cond) =>
         doDoc + toDoc(block) + Doc.space + whileDoc + par(toDoc(cond)) + semiDoc
       case Switch(on, cases, defaultCase) =>
-        val caseDocs = cases.toList.map { case (value, body) =>
+        val caseDocs = cases.map { case (value, body) =>
           caseDoc + toDoc(value) + colon + Doc.space + toDoc(body)
         }
-        val defaultCaseDoc = defaultCase.map { block =>
-          defaultDoc + colon + Doc.space + toDoc(block)
-        }
+        val defaultCaseDoc = defaultDoc + colon + Doc.space + toDoc(defaultCase)
         switchDoc + Doc.space + par(toDoc(on)) + Doc.space + curlyBlock(
-          defaultCaseDoc.fold(caseDocs)(caseDocs :+ _)
+          caseDocs :+ defaultCaseDoc
         )(identity)
       case _: Break.type =>
         breakSemi

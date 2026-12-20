@@ -6595,6 +6595,137 @@ ${tmpLines}
     assertEquals(useExpr, Matchless.Literal(Lit.fromInt(9)))
   }
 
+  test("optimized Matchless inlines a helper whose body reads an enum field of its argument") {
+    // No Bosatsu source lowers to a function whose whole body reads a field
+    // of an enum: a variant is checked before its fields are read. This is
+    // what the inliner does with that shape if a lowering produces it.
+    val helperPack = PackageName.parts("Helper", "EnumField")
+    val callerPack = PackageName.parts("Caller", "EnumField")
+    val helperName = Identifier.Name("payload")
+    val useName = Identifier.Name("use")
+    val opt = Identifier.Name("opt")
+    val famArities = 0 :: 1 :: Nil
+
+    val helperExpr: Matchless.Expr[Unit] =
+      Matchless.Lambda(
+        captures = Nil,
+        recursiveName = None,
+        args = NonEmptyList.one(opt),
+        body = Matchless.GetEnumElement(Matchless.Local(opt), 1, 0, 1, famArities)
+      )
+
+    val callerExpr: Matchless.Expr[Unit] =
+      Matchless.App(
+        Matchless.Global((), helperPack, helperName),
+        NonEmptyList.one(
+          Matchless.App(
+            Matchless.MakeEnum(1, 1, famArities),
+            NonEmptyList.one(Matchless.Literal(Lit.fromInt(9)))
+          )
+        )
+      )
+
+    val rawCompiled =
+      SortedMap(
+        () -> Map(
+          helperPack -> List((helperName, helperExpr)),
+          callerPack -> List((useName, callerExpr))
+        )
+      )
+    val topoSort =
+      dev.bosatsu.graph.Toposort.sort(
+        List(((), helperPack), ((), callerPack))
+      ) { case (_, pack) =>
+        if (pack == callerPack) List(((), helperPack)) else Nil
+      }
+
+    val optimized =
+      Par.withEC {
+        MatchlessGlobalInlining.optimize(
+          rawCompiled,
+          topoSort,
+          (_, _) => (),
+          Matchless.LocalPassOptions.Default
+        )
+      }
+    val useExpr = optimized(())(callerPack).toMap.apply(useName)
+
+    // the call is gone, and the read of the field it exposed is folded
+    assertEquals(useExpr, Matchless.Literal(Lit.fromInt(9)))
+  }
+
+  test("optimized Matchless knows a value read out of a struct of one field as what it wraps") {
+    // A struct of one field is represented by that field, so reading it is
+    // the identity. The cleanup that runs on each definition folds the read,
+    // whatever passes are enabled, so the value summary has no case for it.
+    val helperPack = PackageName.parts("Helper", "OneField")
+    val callerPack = PackageName.parts("Caller", "OneField")
+    val wrappedName = Identifier.Name("wrapped")
+    val innerName = Identifier.Name("inner")
+    val useName = Identifier.Name("use")
+    // not a known value: it is computed by a call
+    val wrapped: Matchless.Expr[Unit] =
+      Matchless.App(
+        Matchless.MakeStruct(1),
+        NonEmptyList.one(
+          Matchless.App(
+            Matchless.Global((), PackageName.PredefName, Identifier.Name("add")),
+            NonEmptyList.of(
+              Matchless.Literal(Lit.fromInt(1)),
+              Matchless.Literal(Lit.fromInt(2))
+            )
+          )
+        )
+      )
+    val wrappedRef = Matchless.Global((), helperPack, wrappedName)
+    val inner: Matchless.Expr[Unit] =
+      Matchless.GetStructElement(wrappedRef, 0, 1)
+    val use: Matchless.Expr[Unit] =
+      Matchless.App(
+        Matchless.MakeStruct(2),
+        NonEmptyList.of(
+          Matchless.Global((), helperPack, innerName),
+          Matchless.Literal(Lit.fromInt(3))
+        )
+      )
+
+    val rawCompiled =
+      SortedMap(
+        () -> Map(
+          helperPack -> List((wrappedName, wrapped), (innerName, inner)),
+          callerPack -> List((useName, use))
+        )
+      )
+    val topoSort =
+      dev.bosatsu.graph.Toposort.sort(
+        List(((), helperPack), ((), callerPack))
+      ) { case (_, pack) =>
+        if (pack == callerPack) List(((), helperPack)) else Nil
+      }
+
+    def optimizedWith(
+        options: Matchless.LocalPassOptions
+    ): Map[PackageName, Map[Bindable, Matchless.Expr[Unit]]] =
+      Par.withEC {
+        MatchlessGlobalInlining.optimize(rawCompiled, topoSort, (_, _) => (), options)
+      }.apply(()).view.mapValues(_.toMap).toMap
+
+    List(Matchless.LocalPassOptions.Default, Matchless.LocalPassOptions.None)
+      .foreach { options =>
+        val optimized = optimizedWith(options)
+        // the value is still computed once, where it is defined
+        assertEquals(optimized(helperPack)(wrappedName), wrapped)
+        // and a use of the read is a use of that value
+        assertEquals(
+          optimized(callerPack)(useName),
+          Matchless.App(
+            Matchless.MakeStruct(2),
+            NonEmptyList.of(wrappedRef, Matchless.Literal(Lit.fromInt(3)))
+          )
+        )
+      }
+  }
+
   test("optimized Matchless inlines cross-package helpers with deferrable arguments") {
     val helperPack = PackageName.parts("Helper", "Branch")
     val callerPack = PackageName.parts("Caller", "Branch")

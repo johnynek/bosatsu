@@ -202,11 +202,11 @@ class CodeTest extends munit.ScalaCheckSuite {
     checkCode(
       Switch(
         Ident("tag"),
-        NonEmptyList.of(
+        List(
           IntLiteral(0) -> block(Ident("x") := IntLiteral(1), Break),
           IntLiteral(2) -> block(Ident("x") := IntLiteral(3), Break)
         ),
-        Some(block(Ident("x") := IntLiteral(4), Break))
+        block(Ident("x") := IntLiteral(4), Break)
       ),
       "switch (tag) {\n" +
         "    case 0: {\n" +
@@ -224,15 +224,9 @@ class CodeTest extends munit.ScalaCheckSuite {
         "}"
     )
     checkCode(
-      Switch(
-        Ident("tag"),
-        NonEmptyList.of(
-          IntLiteral(0) -> block(Break)
-        ),
-        None
-      ),
+      Switch(Ident("tag"), Nil, block(Break)),
       "switch (tag) {\n" +
-        "    case 0: {\n" +
+        "    default: {\n" +
         "        break;\n" +
         "    }\n" +
         "}"

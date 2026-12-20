@@ -823,9 +823,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                       case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
                         // each code point has exactly one Char value, and
                         // this one is a constant to the C compiler
-                        literal(c).flatMap(_.onExpr { litChar =>
-                          pv(e.bin(compareRelBinOp(rel), litChar))
-                        }(newLocalName))
+                        pv(e.bin(compareRelBinOp(rel), charLiteral(c)))
                       case _ =>
                         pv(charCodePoint(e).bin(compareRelBinOp(rel), Code.IntLiteral(c.toCodePoint)))
                     }
@@ -984,12 +982,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           case TrueConst               => pv(Code.TrueLit)
           case LetBool(name @ Left(LocalAnon(_)), argV, in)
               if !Matchless.BoolExpr.usesBinding(in, name) =>
-            (innerToValue(argV), boolToValue(in)).mapN { (value, result) =>
-              value.discardValue match {
-                case Some(effect) => effect +: result
-                case None         => result
-              }
-            }
+            (innerToValue(argV), boolToValue(in)).mapN(_.discardThen(_))
           case LetBool(name, argV, in) =>
             handleLet(name, argV, boolToValue(in))
           case LetMutBool(LocalAnonMut(m), span) =>
@@ -1002,57 +995,52 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             }
         }
 
-      // What a condition that is known to hold does: its bindings and
-      // assignments, without any of its tests. Always(cond, _) is such a
-      // condition, for instance the last branch of a total match. Emitting
-      // the tests would leave the C compiler unable to see that the
-      // variables assigned under them are always initialized.
-      def trueBoolEffects(boolExpr: BoolExpr[K]): T[Option[Code.Statement]] =
+      // `result`, after what a condition that is known to hold does: its
+      // bindings and assignments, without any of its tests. Always(cond, _)
+      // is such a condition, for instance the last branch of a total match.
+      // Emitting the tests would leave the C compiler unable to see that
+      // the variables assigned under them are always initialized.
+      //
+      // `result` is already lowered because it is not in the scope of what
+      // the condition binds.
+      def afterTrueBool(
+          boolExpr: BoolExpr[K],
+          result: Code.ValueLike
+      ): T[Code.ValueLike] =
         boolExpr match {
           case TrueConst | CheckVariant(_, _, _, _) |
               CheckVariantSet(_, _, _, _) | CompareLit(_, _, _) |
               CompareInt(_, _, _) | CompareInt64(_, _, _) |
               CompareFloat64(_, _, _) | EqualsNat(_, _) =>
             // these only read: see Matchless.hasSideEffect
-            monadImpl.pure(None)
+            pv(result)
           case And(e1, e2) =>
-            (trueBoolEffects(e1), trueBoolEffects(e2)).mapN {
-              case (Some(s1), Some(s2)) => Some(s1 + s2)
-              case (s1, s2)             => s1.orElse(s2)
-            }
+            afterTrueBool(e2, result).flatMap(afterTrueBool(e1, _))
           case SetMut(LocalAnonMut(idx), expr) =>
             for {
               name <- getAnon(idx)
               vl <- innerToValue(expr)
-            } yield Some(name := vl)
-          case LetBool(name @ Left(LocalAnon(_)), argV, in)
-              if !Matchless.BoolExpr.usesBinding(in, name) =>
-            (innerToValue(argV), trueBoolEffects(in)).mapN { (value, rest) =>
-              (value.discardValue, rest) match {
-                case (Some(s1), Some(s2)) => Some(s1 + s2)
-                case (s1, s2)             => s1.orElse(s2)
-              }
-            }
+            } yield (name := vl) +: result
           case LetBool(name, argV, in) =>
-            if (Matchless.hasSideEffect(in))
-              handleLet(
-                name,
-                argV,
-                trueBoolEffects(in).map {
-                  case Some(effect) => effect +: Code.TrueLit
-                  case None         => Code.TrueLit
-                }
-              ).map(_.discardValue)
+            if (
+              Matchless.hasSideEffect(in) &&
+              Matchless.BoolExpr.usesBinding(in, name)
+            )
+              // what `in` does reads the binding
+              handleLet(name, argV, afterTrueBool(in, result))
             else
-              // the binding is only read by tests we do not run
-              innerToValue(argV).map(_.discardValue)
+              // only tests read the binding, and they do not run: what is
+              // left of it is what computing it does, such as the
+              // assignments of a search loop
+              (innerToValue(argV), afterTrueBool(in, result))
+                .mapN(_.discardThen(_))
           case LetMutBool(LocalAnonMut(m), span) =>
             bindAnon(m) {
               for {
                 ident <- getAnon(m)
                 decl = Code.DeclareVar(Nil, Code.TypeIdent.BValue, ident, None)
-                res <- trueBoolEffects(span)
-              } yield Some(res.fold(decl: Code.Statement)(decl + _))
+                res <- afterTrueBool(span, result)
+              } yield decl +: res
             }
         }
 
@@ -1130,15 +1118,13 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           }
         }
 
+      // encoded as integers in pure values
+      def charLiteral(c: Lit.Chr): Code.Expression =
+        RuntimeIdent("bsts_char_from_code_point")(Code.IntLiteral(c.toCodePoint))
+
       def literal(lit: Lit): T[Code.ValueLike] =
         lit match {
-          case c @ Lit.Chr(_) =>
-            // encoded as integers in pure values
-            pv(
-              RuntimeIdent("bsts_char_from_code_point")(
-                Code.IntLiteral(c.toCodePoint)
-              )
-            )
+          case c @ Lit.Chr(_) => pv(charLiteral(c))
           case Lit.Integer(toBigInteger) =>
             try {
               val iv = toBigInteger.intValueExact()
@@ -1399,12 +1385,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           case fn @ Lambda(_, _, _, _) => innerFn(fn)
           case Let(name @ Left(LocalAnon(_)), argV, in)
               if !Expr.usesBinding(in, name) =>
-            (innerToValue(argV), innerToValue(in)).mapN { (value, result) =>
-              value.discardValue match {
-                case Some(effect) => effect +: result
-                case None         => result
-              }
-            }
+            (innerToValue(argV), innerToValue(in)).mapN(_.discardThen(_))
           case Let(name, argV, in)     =>
             handleLet(name, argV, innerToValue(in))
           case app @ App(_, _)       => innerApp(app)
@@ -1468,13 +1449,12 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 } yield {
                   val layout = EnumLayout.of(famArities)
 
-                  val switchStmt =
+                  val (labeled, last) =
                     defaultVL match {
                       case Some(v) =>
-                        Code.Switch(
-                          variantName,
-                          caseBlocks,
-                          Some(Code.block(resultName := v, Code.Break))
+                        (
+                          caseBlocks.toList,
+                          Code.block(resultName := v, Code.Break)
                         )
                       case None =>
                         // Only the listed variants can reach a switch
@@ -1482,13 +1462,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                         // default label tells the C compiler that, so it
                         // does not range check the variant, and can see
                         // that the result is always assigned.
-                        NonEmptyList.fromList(caseBlocks.init) match {
-                          case Some(init) =>
-                            Code.Switch(variantName, init, Some(caseBlocks.last._2))
-                          case None =>
-                            Code.Switch(variantName, caseBlocks, None)
-                        }
+                        (caseBlocks.init, caseBlocks.last._2)
                     }
+                  val switchStmt = Code.Switch(variantName, labeled, last)
 
                   Code.WithValue(
                     Code.DeclareVar(
@@ -1522,10 +1498,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               Code.Statements(assigns) +: result
             }
           case Always(cond, thenExpr) =>
-            (trueBoolEffects(cond), innerToValue(thenExpr)).mapN {
-              case (None, result)         => result
-              case (Some(effect), result) => effect +: result
-            }
+            innerToValue(thenExpr).flatMap(afterTrueBool(cond, _))
           case GetEnumElement(arg, _, index, _, famArities) =>
             val layout = EnumLayout.of(famArities)
             innerToValue(arg).flatMap { v =>

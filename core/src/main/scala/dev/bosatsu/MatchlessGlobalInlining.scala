@@ -809,23 +809,12 @@ object MatchlessGlobalInlining {
           knownValue(of).collect {
             case Matchless.App(Matchless.SuccNat, NonEmptyList(prev, Nil)) => prev
           }
-        case Matchless.GetEnumElement(arg, variant, index, size, _) =>
-          knownValue(arg).flatMap {
-            case Matchless.App(Matchless.MakeEnum(v, arity, _), args)
-                if (v == variant) && (arity == size) =>
-              args.toList.lift(index)
-            case _ =>
-              None
-          }
-        case Matchless.GetStructElement(arg, index, size) =>
-          knownValue(arg).flatMap {
-            case Matchless.App(Matchless.MakeStruct(arity), args) if arity == size =>
-              args.toList.lift(index)
-            case value if (size == 1) && (index == 0) =>
-              Some(value)
-            case _ =>
-              None
-          }
+        // There is no case for the read of a field. A field is read out of
+        // a CheapExpr, and the only ones with a known value here are a
+        // literal and a global, which is known as itself, never as the
+        // constructor it was built with. That leaves the read of a struct
+        // of one field, which is the identity, and postLoweringCleanup has
+        // replaced that read by its argument before a value is summarized.
         case _ =>
           None
       }
