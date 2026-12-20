@@ -49,6 +49,9 @@ func (hc *headerCache) read(path string) (*headers.Header, error) {
 // declare. Gazelle calls it for the targets it generates and for those in
 // BUILD files it only indexes, so it reads sources itself.
 func (l *bosatsuLang) Imports(c *config.Config, r *rule.Rule, f *rule.File) []resolve.ImportSpec {
+	if r.Kind() == protobufKind {
+		return protobufImports(r, f)
+	}
 	if r.Kind() != packagesKind {
 		return nil
 	}
@@ -201,7 +204,7 @@ func display(c *config.Config, l label.Label) string {
 }
 
 // provider finds the one target supplying a package: a resolve directive
-// first, then the indexed bosatsu_packages targets.
+// first, then the indexed handwritten and generated package groups.
 func provider(c *config.Config, ix *resolve.RuleIndex, need required, from label.Label) (label.Label, bool) {
 	spec := resolve.ImportSpec{Lang: languageName, Imp: need.pkg}
 	if l, found := resolve.FindRuleWithOverride(c, spec, languageName); found {

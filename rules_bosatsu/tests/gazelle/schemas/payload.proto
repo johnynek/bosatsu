@@ -1,0 +1,14 @@
+syntax = "proto3";
+package demo;
+
+import "demo/v1/entity.proto";
+import "demo/v1/state.proto";
+
+message Payload {
+  Entity entity = 1;
+  State state = 2;
+  oneof body {
+    string text = 3;
+    bytes blob = 4;
+  }
+}

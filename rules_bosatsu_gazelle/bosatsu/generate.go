@@ -147,6 +147,9 @@ func (l *bosatsuLang) GenerateRules(args language.GenerateArgs) language.Generat
 	}
 
 	cfg := getDirConfig(args.Config)
+	for _, name := range cfg.protos {
+		generateProtobuf(args, &res, name)
+	}
 	for _, name := range cfg.tests {
 		l.generateTest(args, &res, byName, name)
 	}

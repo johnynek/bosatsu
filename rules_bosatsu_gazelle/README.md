@@ -96,6 +96,33 @@ update. With `-index=none`, or with `-index=lazy` when you name directories
 or pass `-r=false`, Gazelle indexes too little, so the extension keeps each
 group's existing deps and exports, writes neither for new groups, and says so.
 
+## Protobuf
+
+Gazelle indexes existing [`bosatsu_protobuf`](../rules_bosatsu/README.md#generating-bosatsu-from-proto3)
+wrappers. To ask it to write one, add a directive next to a `proto_library`
+in the same BUILD file.
+
+```starlark
+# gazelle:bosatsu_protobuf user_proto
+```
+
+This generates a public `user_bosatsu_proto` target with
+`deps = [":user_proto"]`. Gazelle keeps a hand-written wrapper under any
+name. The directive applies only to its own directory.
+
+The index uses the proto target's literal `srcs`, `strip_import_prefix` and
+`import_prefix`. Every file maps to a Bosatsu package through its logical
+import path. For example, an import from `Proto/Demo/V1/UserProfile` resolves
+to the wrapper for `demo/v1/user_profile.proto`. An `exposes` declaration
+resolves to the same label in `exports`. This works before the first build
+and reads no descriptors or generated sources. For wrappers in another
+directory from their proto target, aliases, macros or computed source lists,
+provide the mapping explicitly.
+
+```starlark
+# gazelle:resolve bosatsu Proto/Demo/V1/UserProfile //demo/v1:user_bosatsu_proto
+```
+
 ## The header reader
 
 [`headers`](headers) parses the header grammar of the compiler's

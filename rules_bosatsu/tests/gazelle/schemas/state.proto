@@ -1,0 +1,7 @@
+syntax = "proto3";
+package demo;
+
+enum State {
+  UNKNOWN = 0;
+  READY = 1;
+}

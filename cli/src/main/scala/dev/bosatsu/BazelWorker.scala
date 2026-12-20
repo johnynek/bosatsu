@@ -11,6 +11,7 @@ import java.util.Base64
 /** The file operations available through Bazel's worker entry point. */
 object BazelWorker {
   enum Operation(val commandName: String) {
+    case GenerateProtobuf extends Operation("generate-protobuf")
     case Headers extends Operation("headers")
     case CompilePackages extends Operation("compile-packages")
     case ValidateGraph extends Operation("validate-graph")
@@ -23,6 +24,7 @@ object BazelWorker {
   object Operation {
     val registered: List[Operation] = List(
       Headers,
+      GenerateProtobuf,
       CompilePackages,
       ValidateGraph,
       VerifyToolchain,

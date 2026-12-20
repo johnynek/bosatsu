@@ -17,6 +17,7 @@ object ToolCommand {
     MonoidK[Opts].combineAllK(
       CheckCommand.opts(platformIO, commonOpts) ::
         HeadersCommand.opts(platformIO) ::
+        GenerateProtobufCommand.opts(platformIO) ::
         CompilePackagesCommand.opts(platformIO) ::
         ValidateGraphCommand.opts(platformIO) ::
         VerifyToolchainCommand.opts(platformIO) ::

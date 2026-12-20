@@ -64,40 +64,16 @@ object ProtoToBosatsu {
 
   private val generatedRegion: Region = Region(0, 1)
 
-  def renderAll(files: Vector[ProtoFileModel]): Vector[GeneratedFile] = {
-    val ctx = buildContext(files)
-    files.sortBy(_.outputFilePath).map(renderFile(_, ctx))
-  }
+  def renderAll(files: Vector[ProtoFileModel]): Vector[GeneratedFile] =
+    files.sortBy(_.outputFilePath).map(renderFile)
 
-  private def buildContext(files: Vector[ProtoFileModel]): RenderContext = {
-    val enumCodecs = files.iterator
-      .flatMap(_.enums)
-      .map { enumModel =>
-        val key = (enumModel.packageName, enumModel.bosatsuName)
-        key -> EnumCodecInfo(enumModel.packageName, enumModel.bosatsuName)
-      }
-      .toMap
-
-    val messageCodecs = files.iterator
-      .flatMap(_.messages)
-      .map { messageModel =>
-        val key = (messageModel.packageName, messageModel.bosatsuName)
-        key -> MessageCodecInfo(messageModel.packageName, messageModel.bosatsuName)
-      }
-      .toMap
-
-    RenderContext(enumCodecs, messageCodecs)
-  }
-
-  private def renderFile(
-      fileModel: ProtoFileModel,
-      ctx: RenderContext
-  ): GeneratedFile = {
+  private[protobuf] def renderFile(raw: ProtoFileModel): GeneratedFile = {
     val typeExports =
-      fileModel.enums.map(_.bosatsuName) ++
-        fileModel.messages.flatMap(messageModel =>
+      raw.enums.map(_.bosatsuName) ++
+        raw.messages.flatMap(messageModel =>
           messageModel.bosatsuName +: messageModel.oneofs.map(_.bosatsuTypeName)
         )
+    val (fileModel, ctx, crossPackageImports) = resolveImports(raw, typeExports.toSet)
 
     val enumCodecExports = fileModel.enums.flatMap { enumModel =>
       val info = ctx.enumCodecs((enumModel.packageName, enumModel.bosatsuName))
@@ -179,7 +155,6 @@ object ProtoToBosatsu {
     val bytesImports = usedNames(bytesImportCandidates)
     val int64Imports = usedNames(Set("Int64", "int_low_bits_to_Int64", "eq_Int64"))
     val usedWireImports = usedNames(wireImports)
-    val crossPackageImports = computeCrossPackageImports(fileModel, ctx)
     val imports =
       Vector(
         Option.when(bytesImports.nonEmpty) {
@@ -195,15 +170,11 @@ object ProtoToBosatsu {
           importOf(PackageName.parts("Bosatsu", "Proto", "Wire"), usedWireImports)
         }
       ).flatten ++
-        crossPackageImports.map { case (pack, items) =>
-          importOf(pack, items.toVector.sorted)
-        }
+        crossPackageImports
     val exposedPackages = List(
       Option.when(bytesImports.nonEmpty)(ReservedPackage.Bytes.name),
-      // Models export their types without constructors. Only the public
-      // enum conversion functions mention Int64 in their signatures.
-      Option.when(fileModel.enums.nonEmpty)(ReservedPackage.Int64.name)
-    ).flatten
+      Option.when(int64Imports.contains("Int64"))(ReservedPackage.Int64.name)
+    ).flatten ++ crossPackageImports.map(_.pack)
     val exposes = Option.when(exposedPackages.nonEmpty)(exposedPackages).toList
 
     val parsedPack =
@@ -239,7 +210,7 @@ object ProtoToBosatsu {
       case bindable: Identifier.Bindable =>
         ExportedName.Binding(bindable, ())
       case constructor: Identifier.Constructor =>
-        ExportedName.TypeName(constructor, ())
+        ExportedName.Constructor(constructor, ())
     }
 
   private def containsIdentifier(source: String, name: String): Boolean = {
@@ -478,7 +449,7 @@ object ProtoToBosatsu {
             )
           ) :+
             Statement.EnumBranch(
-              constructor(unknownEnumCtor(enumModel)),
+              constructor(enumModel.unknownCaseName),
               None,
               constructorArg("value", typeNameRef("Int64")) :: Nil,
               generatedRegion
@@ -494,7 +465,7 @@ object ProtoToBosatsu {
       notSameLine(
         NonEmptyList.fromListUnsafe(
           (Statement.EnumBranch(
-            constructor(notSetCtor(oneofModel)),
+            constructor(oneofModel.notSetCaseName),
             None,
             Nil,
             generatedRegion
@@ -609,7 +580,7 @@ object ProtoToBosatsu {
         )(using generatedRegion)
       ) :+
         Declaration.MatchBranch(
-          constructorPattern(unknownEnumCtor(enumModel), Pattern.Var(bindable("unknown")) :: Nil),
+          constructorPattern(enumModel.unknownCaseName, Pattern.Var(bindable("unknown")) :: Nil),
           None,
           OptIndent.same(varRef("unknown"))
         )(using generatedRegion)).toList
@@ -632,7 +603,7 @@ object ProtoToBosatsu {
     val decodeBody =
       Declaration.IfElse(
         NonEmptyList.fromListUnsafe(decodeCases.toList),
-        notSameLine(constructorValue(unknownEnumCtor(enumModel), varRef("value") :: Nil): Declaration)
+        notSameLine(constructorValue(enumModel.unknownCaseName, varRef("value") :: Nil): Declaration)
       )(using generatedRegion)
 
     Vector(
@@ -1191,7 +1162,7 @@ object ProtoToBosatsu {
       ctx: RenderContext
   ): Declaration.NonBinding = {
     val branches =
-      (constructorPattern(notSetCtor(oneofModel), Nil) -> emptyListExpr) +:
+      (constructorPattern(oneofModel.notSetCaseName, Nil) -> emptyListExpr) +:
         oneofModel.fields.map(oneofField =>
           constructorPattern(
             oneofField.bosatsuCaseName,
@@ -1418,7 +1389,7 @@ object ProtoToBosatsu {
       ctx: RenderContext
   ): Vector[Declaration.NonBinding] =
     messageModel.fields.map(initialDecodeValue(_, ctx)) ++
-      messageModel.oneofs.map(oneofModel => varRef(notSetCtor(oneofModel)))
+      messageModel.oneofs.map(oneofModel => varRef(oneofModel.notSetCaseName))
 
   private def decodeFinalValues(
       messageModel: MessageModel
@@ -1467,12 +1438,6 @@ object ProtoToBosatsu {
 
   private def mapDecodeHelperName(fieldModel: FieldModel): String =
     s"decode_map_entry_${fieldModel.bosatsuName}"
-
-  private def notSetCtor(oneofModel: OneofModel): String =
-    s"${oneofModel.bosatsuTypeName}_NotSet"
-
-  private def unknownEnumCtor(enumModel: EnumModel): String =
-    s"${enumModel.bosatsuName}_Unknown"
 
   private def emptyListExpr: Declaration.NonBinding =
     Declaration.ListDecl(ListLang.Cons(Nil))(using generatedRegion)
@@ -1621,76 +1586,76 @@ object ProtoToBosatsu {
       )
     )(using generatedRegion)
 
-  private def computeCrossPackageImports(
-      fileModel: ProtoFileModel,
-      ctx: RenderContext
-  ): Vector[(PackageName, Set[String])] = {
-    val refs = referencedCodecs(fileModel, ctx)
-
-    refs.toVector
-      .collect { case (pack, names) if pack != fileModel.bosatsuPackage =>
-        (pack, names)
-      }
-      .sortBy(_._1.asString)
-  }
-
-  private def referencedCodecs(
-      fileModel: ProtoFileModel,
-      ctx: RenderContext
-  ): Map[PackageName, Set[String]] = {
-    val referencedTypes =
-      fileModel.messages.iterator.flatMap { messageModel =>
-        messageModel.fields.iterator.map(_.fieldType) ++
-          messageModel.oneofs.iterator.flatMap(_.fields.iterator.map(_.fieldType))
-      }.toVector
-
-    referencedTypes.foldLeft(Map.empty[PackageName, Set[String]]) {
-      case (acc, FieldType.Scalar(_)) => acc
-      case (acc, enumRef: FieldType.EnumRef) =>
-        val enumCodec = ctx.enumCodecs((enumRef.packageName, enumRef.typeName))
-        val names =
-          Set(enumRef.typeName, enumCodec.encodeFnName, enumCodec.decodeFnName)
-        acc.updated(enumRef.packageName, acc.getOrElse(enumRef.packageName, Set.empty) ++ names)
-      case (acc, messageRef: FieldType.MessageRef) =>
-        val messageCodec =
-          ctx.messageCodecs((messageRef.packageName, messageRef.typeName))
-        val names =
-          Set(messageRef.typeName, messageCodec.encodeFnName, messageCodec.decodeFnName)
-        acc.updated(
-          messageRef.packageName,
-          acc.getOrElse(messageRef.packageName, Set.empty) ++ names
-        )
-      case (acc, mapEntry: FieldType.MapEntry) =>
-        val next = addMapValueRefs(acc, mapEntry.valueType, ctx)
-        next
+  // Imported types and both codec functions must be renamed together.
+  // Rewrite references before ordering declarations so a foreign Foo cannot
+  // accidentally introduce a dependency on a local Foo.
+  private def resolveImports(
+      file: ProtoFileModel,
+      localTypes: Set[String]
+  ): (ProtoFileModel, RenderContext, Vector[Import[PackageName, Unit]]) = {
+    val pack = file.bosatsuPackage
+    var enums = file.enums.iterator.map { e =>
+      (pack, e.bosatsuName) -> EnumCodecInfo(pack, e.bosatsuName)
+    }.toMap
+    var messages = file.messages.iterator.map { m =>
+      (pack, m.bosatsuName) -> MessageCodecInfo(pack, m.bosatsuName)
+    }.toMap
+    val enumCases = file.enums.flatMap(e => e.unknownCaseName +: e.values.map(_.bosatsuName))
+    val oneofCases = file.messages.flatMap(_.oneofs).flatMap { o =>
+      o.notSetCaseName +: o.fields.map(_.bosatsuCaseName)
     }
-  }
+    val used = new ProtoNaming.NameScope(localTypes ++ enumCases ++ oneofCases, "")
+    var names = Map.empty[(PackageName, String), String]
+    val imports = Vector.newBuilder[(PackageName, String, String)]
 
-  private def addMapValueRefs(
-      input: Map[PackageName, Set[String]],
-      valueType: FieldType,
-      ctx: RenderContext
-  ): Map[PackageName, Set[String]] =
-    valueType match {
-      case FieldType.Scalar(_) => input
-      case enumRef: FieldType.EnumRef =>
-        val enumCodec = ctx.enumCodecs((enumRef.packageName, enumRef.typeName))
-        val names =
-          Set(enumRef.typeName, enumCodec.encodeFnName, enumCodec.decodeFnName)
-        input.updated(
-          enumRef.packageName,
-          input.getOrElse(enumRef.packageName, Set.empty) ++ names
-        )
-      case messageRef: FieldType.MessageRef =>
-        val messageCodec =
-          ctx.messageCodecs((messageRef.packageName, messageRef.typeName))
-        val names =
-          Set(messageRef.typeName, messageCodec.encodeFnName, messageCodec.decodeFnName)
-        input.updated(
-          messageRef.packageName,
-          input.getOrElse(messageRef.packageName, Set.empty) ++ names
-        )
-      case nestedMap: FieldType.MapEntry =>
-        addMapValueRefs(input, nestedMap.valueType, ctx)
+    def imported(from: PackageName, name: String, codecs: String => (String, String)): String =
+      names.getOrElse((from, name), {
+        val local = used.fresh(name)
+        names = names.updated((from, name), local)
+        val (encode, decode) = codecs(name)
+        val (localEncode, localDecode) = codecs(local)
+        imports += ((from, name, local))
+        imports += ((from, encode, localEncode))
+        imports += ((from, decode, localDecode))
+        local
+      })
+
+    def resolve(tpe: FieldType): FieldType = tpe match {
+      case FieldType.EnumRef(from, name) if from != pack =>
+        val local = imported(from, name, n => {
+          val codec = EnumCodecInfo(from, n)
+          (codec.encodeFnName, codec.decodeFnName)
+        })
+        enums = enums.updated((from, local), EnumCodecInfo(from, local))
+        FieldType.EnumRef(from, local)
+      case FieldType.MessageRef(from, name) if from != pack =>
+        val local = imported(from, name, n => {
+          val codec = MessageCodecInfo(from, n)
+          (codec.encodeFnName, codec.decodeFnName)
+        })
+        messages = messages.updated((from, local), MessageCodecInfo(from, local))
+        FieldType.MessageRef(from, local)
+      case FieldType.MapEntry(key, value) => FieldType.MapEntry(key, resolve(value))
+      case other                         => other
     }
+
+    val resolved = file.messages.map { message =>
+      message.copy(
+        fields = message.fields.map(f => f.copy(fieldType = resolve(f.fieldType))),
+        oneofs = message.oneofs.map { oneof =>
+          oneof.copy(fields = oneof.fields.map(f => f.copy(fieldType = resolve(f.fieldType))))
+        }
+      )
+    }
+    val statements = imports.result().groupBy(_._1).toVector.sortBy(_._1).map {
+      case (from, items) =>
+        val symbols = items.sortBy(_._2).toList.map { case (_, name, local) =>
+          val id = Identifier.unsafe(name)
+          if (name == local) ImportedName.OriginalName(id, ())
+          else ImportedName.Renamed(id, Identifier.unsafe(local), ())
+        }
+        Import(from, NonEmptyList.fromListUnsafe(symbols))
+    }
+    (file.copy(messages = resolved), RenderContext(enums, messages), statements)
+  }
 }

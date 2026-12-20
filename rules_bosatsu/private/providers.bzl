@@ -3,7 +3,7 @@
 load(":actions.bzl", "write_bosatsu_json")
 
 BosatsuPackagesInfo = provider(
-    doc = "A compiled group of Bosatsu sources, from `bosatsu_packages`.",
+    doc = "A compiled group of Bosatsu sources, handwritten or generated.",
     fields = {
         "exported_interfaces": "Public signature files and labels reachable through exports alone, as parallel depsets.",
         "display_label": "string: the group's label as diagnostics print it.",

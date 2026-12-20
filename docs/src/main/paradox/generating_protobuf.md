@@ -8,6 +8,20 @@ also emits two codec functions for each message.
 - `encode_<Message>: <Message> -> Bosatsu/Bytes::Bytes`
 - `decode_<Message>: Bosatsu/Bytes::Bytes -> Option[<Message>]`
 
+The generated packages export the message constructors, enum variants and
+oneof cases. Import them to build messages and pattern match decoded values.
+
+Type and constructor names use PascalCase. Nested names include their owner,
+so the `text` case of `oneof body` in `Payload` becomes `PayloadBodyText`.
+An enum value already prefixed with its enum name uses that prefix once,
+so `Mode.MODE_ACTIVE` becomes `ModeActive`. When names collide in a package,
+the generator adds a numeric suffix starting at `2`. Field names use snake case.
+
+With Bazel, `bosatsu_protobuf` generates one Bosatsu package per logical
+proto import path. For example, `demo/v1/user_profile.proto` becomes
+`Proto/Demo/V1/UserProfile`. The standalone plugin below continues to use
+the protobuf package name.
+
 The generated codecs use `Bosatsu/Proto/Wire`, so they run in JVM eval, Python
 transpile, and C transpile flows without linking protobuf runtime libraries in
 those targets.

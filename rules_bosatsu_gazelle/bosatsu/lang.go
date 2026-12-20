@@ -5,6 +5,7 @@
 // exports (exposes) independently. Directives in a BUILD file select bosatsu_test and
 // bosatsu_binary targets for that directory only:
 //
+//	# gazelle:bosatsu_protobuf PROTO_LIBRARY
 //	# gazelle:bosatsu_test GROUP
 //	# gazelle:bosatsu_binary NAME PACKAGE
 //
@@ -28,6 +29,7 @@ const (
 	rulesModule  = "rules_bosatsu"
 
 	packagesKind = "bosatsu_packages"
+	protobufKind = "bosatsu_protobuf"
 	testKind     = "bosatsu_test"
 	binaryKind   = "bosatsu_binary"
 
@@ -93,6 +95,11 @@ func (*bosatsuLang) Kinds() map[string]rule.KindInfo {
 			MergeableAttrs: map[string]bool{"srcs": true},
 			ResolveAttrs:   map[string]bool{"deps": true, "exports": true},
 		},
+		protobufKind: {
+			Name:          protobufKind,
+			LoadedFrom:    defs,
+			NonEmptyAttrs: map[string]bool{"deps": true},
+		},
 		// Tests and binaries are generated only where none exists for the
 		// group or main package, so they are never merged.
 		testKind: {
@@ -111,7 +118,7 @@ func (*bosatsuLang) Kinds() map[string]rule.KindInfo {
 func loads(repo string) []rule.LoadInfo {
 	return []rule.LoadInfo{{
 		Name:    "@" + repo + "//:defs.bzl",
-		Symbols: []string{binaryKind, packagesKind, testKind},
+		Symbols: []string{binaryKind, packagesKind, protobufKind, testKind},
 	}}
 }
 
