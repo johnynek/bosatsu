@@ -463,6 +463,20 @@ import changes. If that cost matters, project just the selected package
 names and permissions for local dependency inputs, preserving their binding
 context. Start with a single graph output per group.
 
+### Comparing visibility patterns with Bazel
+
+[Bazel target visibility](https://bazel.build/versions/9.2.0/concepts/visibility)
+provides a useful check on the pattern semantics. When the package trees
+align, `Foo/Bar` corresponds to `//foo/bar:__pkg__` and `Foo/Bar/*` to
+`//foo/bar:__subpackages__`. Both subtree forms include the parent itself.
+Both systems combine grants by union and can grant unrestricted access.
+
+Generating Bazel `visibility` from these patterns is future work. Bosatsu
+names can map to unrelated directories, and a target can contain packages
+with different callers. Gazelle could use its index to approximate the
+union of those callers while preserving hand-written policies. Bosatsu
+must still check each import and exposure, even within a single target.
+
 ## Rollout and acceptance
 
 1. Land the shared model, parser and validator with source-level tests.
