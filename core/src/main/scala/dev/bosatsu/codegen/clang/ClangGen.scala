@@ -6,7 +6,18 @@ import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource, Idents}
 import dev.bosatsu.rankn.{DataRepr, Type}
-import dev.bosatsu.{Identifier, InSetCompiler, Int64Intrinsics, Lit, Matchless, Package, Predef, PackageName, TypeName}
+import dev.bosatsu.{
+  Identifier,
+  InSetCompiler,
+  Int64Intrinsics,
+  Lit,
+  Matchless,
+  MatchlessStringLoop,
+  Package,
+  PackageName,
+  Predef,
+  TypeName
+}
 import dev.bosatsu.Matchless.Expr
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.hashing.{Algo, HashValue}
@@ -16,6 +27,7 @@ import scala.collection.immutable.{SortedMap, SortedSet}
 import cats.syntax.all._
 
 import ClangGen.Error
+import Code.{DeclareVar, IfElse, IntLiteral, TypeIdent, block}
 
 class ClangGen[K](ns: CompilationNamespace[K]) {
   given Show[K] = ns.keyShow
@@ -1379,6 +1391,121 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             }
         }
 
+      def stringLoop(fold: MatchlessStringLoop.Fold[K]): T[Code.ValueLike] = {
+        val count = MatchlessStringLoop.countWhen(fold.state, fold.update)
+        val fromZero = count.isDefined && fold.startsAtZero
+        val size = TypeIdent.Named("size_t")
+
+        def declare(id: Code.Ident, expr: Expr[K]): T[Code.Statement] =
+          innerToValue(expr).flatMap { value =>
+            Code.ValueLike.declareVar(TypeIdent.BValue, id, value)(newLocalName)
+          }
+
+        def when(test: Code.Expression, body: Code.Statement): Code.Statement =
+          IfElse(NonEmptyList.one(test -> block(body)), None)
+
+        // Valid UTF-8 has exactly one non-continuation byte per Char. Decode
+        // it only if captured, and only inside the guard.
+        def step(
+            owner: Code.Ident,
+            view: Code.Ident,
+            offset: Code.Expression
+        )(update: => T[Code.Statement]): T[Code.Statement] = {
+          val byte = view.select("bytes").bracket(offset).castTo(TypeIdent.Named("unsigned char"))
+          val lead = byte.bin(Code.BinOp.BitAnd, IntLiteral(0xc0))
+            .bin(Code.BinOp.NotEq, IntLiteral(0x80))
+          val body = fold.char match {
+            case None => update
+            case Some(c) =>
+              bind(c, directFn = None) {
+                for {
+                  id <- getBinding(c)
+                  stmt <- update
+                  char = RuntimeIdent("bsts_string_char_at")(owner, offset)
+                } yield DeclareVar(Nil, TypeIdent.BValue, id, Some(char)) + stmt
+              }
+          }
+          body.map(when(lead, _))
+        }
+
+        def scan(
+            owner: Code.Ident,
+            view: Code.Ident,
+            state: Code.Ident,
+            i: Code.Ident
+        ): T[Code.Statement] = {
+          val len = view.select("len")
+          val keep = Code.Ident("GC_reachable_here")(owner).stmt
+          count match {
+            case None =>
+              step(owner, view, i)(innerToValue(fold.update).map(state := _))
+                .map { body =>
+                  Code.While(i :< len, block(body, i.postInc.stmt)) + keep
+                }
+            case Some(test) =>
+              // Each byte contributes zero or one, so 128 bytes fit in a
+              // uint8_t subtotal. This lets C vectorizers count in byte lanes.
+              // A block may split a Char. The lead byte owns the whole step.
+              for {
+                n <- newLocalName("count")
+                width <- newLocalName("width")
+                j <- newLocalName("offset")
+                part <- newLocalName("part")
+                body <- step(owner, view, i + j) {
+                  val inc = part.postInc.stmt
+                  test match {
+                    case TrueConst => monadImpl.pure(inc)
+                    case _ =>
+                      boolToValue(test).flatMap {
+                        _.exprToStatement(e => monadImpl.pure(when(e, inc)))(newLocalName)
+                      }
+                  }
+                }
+              } yield {
+                val left = len - i
+                val limit = IntLiteral(128)
+                val take = Code.Ternary(left :< limit, left, limit)
+                val loop = Code.While(i :< len, block(
+                  DeclareVar(Nil, size, width, Some(take)),
+                  DeclareVar(Nil, TypeIdent.Named("uint8_t"), part, Some(IntLiteral.Zero)),
+                  DeclareVar(Nil, size, j, Some(IntLiteral.Zero)),
+                  Code.While(j :< width, block(body, j.postInc.stmt)),
+                  n := (n + part),
+                  i := (i + width)
+                ))
+                // The total fits in size_t but may exceed the small Int range.
+                val total = RuntimeIdent("bsts_integer_from_uint64")(n)
+                val finish =
+                  if (fromZero) DeclareVar(Nil, TypeIdent.BValue, state, Some(total))
+                  else state := RuntimeIdent("bsts_integer_add")(state, total)
+                DeclareVar(Nil, size, n, Some(IntLiteral.Zero)) + loop + keep + finish
+              }
+          }
+        }
+
+        for {
+          owner <- newLocalName("owner")
+          view <- newLocalName("view")
+          i <- newLocalName("cursor")
+          state <- getAnon(fold.state.ident)
+          input <- declare(owner, fold.input)
+          init <- if (fromZero) monadImpl.pure(input)
+                  else declare(state, fold.seed).map { seed =>
+                    if (fold.inputFirst) input + seed else seed + input
+                  }
+          loop <- scan(owner, view, state, i)
+          result <- innerToValue(fold.finish)
+        } yield {
+          // A tiny view points inside owner. Keep that slot stable and keep
+          // the string alive across any allocations made by the fold.
+          val getView = RuntimeIdent("bsts_string_view_ref")(owner.addr)
+          val start = init +
+            DeclareVar(Nil, TypeIdent.Named("BSTS_String_View"), view, Some(getView)) +
+            DeclareVar(Nil, size, i, Some(IntLiteral.Zero))
+          (start + loop) +: result
+        }
+      }
+
       def innerToValue(expr: Expr[K]): T[Code.ValueLike] =
         expr match {
           case fn @ Lambda(_, _, _, _) => innerFn(fn)
@@ -1415,6 +1542,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             pv(slotsArgName.bracket(Code.IntLiteral(BigInt(idx))))
           case LocalAnon(ident)              => getAnon(ident).widen
           case LocalAnonMut(ident)           => getAnon(ident).widen
+          case MatchlessStringLoop(fold) => stringLoop(fold)
           case LetMut(LocalAnonMut(m), span) =>
             bindAnon(m) {
               for {

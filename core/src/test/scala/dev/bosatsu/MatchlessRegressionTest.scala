@@ -366,6 +366,52 @@ def box_more[a](n: Nat, b: Box[a]) -> Nat:
     }
   }
 
+  test("a string fold can only discard the suffix when the result ignores it") {
+    TestUtils.checkMatchless("""
+def count(rest: String, n: Int) -> Int:
+  loop rest:
+    case "": n
+    case "$.{_}${tail}": count(tail, n.add(1))
+
+def keep(rest: String, n: Int) -> (Int, String):
+  loop rest:
+    case "": (n, rest)
+    case "$.{_}${tail}": keep(tail, n.add(1))
+
+main = (count, keep)
+""") { binds =>
+      val byName = binds(TestUtils.testPackage).toMap
+      def isFold(name: String): Boolean =
+        byName(Identifier.Name(name)) match {
+          case Matchless.Lambda(_, _, _, body) =>
+            MatchlessStringLoop.unapply(body).isDefined
+          case other => fail(s"expected a lambda for $name, found $other")
+        }
+
+      assert(isFold("count"))
+      assert(!isFold("keep"))
+    }
+  }
+
+  test("string fold count analysis is stack safe and rejects hidden reads and writes") {
+    val n = Matchless.LocalAnonMut(1L)
+    val inc = Matchless.App(
+      Matchless.Global((), PackageName.PredefName, PredefNames.add),
+      NonEmptyList.of(n, Matchless.Literal(Lit(1)))
+    )
+    def canCount(test: Matchless.BoolExpr[Unit]): Boolean = {
+      val deep = (0 until 20000).foldLeft(test) { (prev, _) =>
+        Matchless.And(prev, Matchless.TrueConst)
+      }
+      MatchlessStringLoop.countWhen(n, Matchless.If(deep, inc, n)).isDefined
+    }
+
+    assert(canCount(Matchless.TrueConst))
+    assert(!canCount(Matchless.CompareLit(n, Matchless.CompareRel.Eq, Lit(0))))
+    val write = Matchless.SetMut(Matchless.LocalAnonMut(2L), Matchless.Literal(Lit(1)))
+    assert(!canCount(write))
+  }
+
   test("matrix match does not duplicate large terminal fallback") {
     TestUtils.checkMatchless("""
 enum L:

@@ -738,7 +738,7 @@ object Matchless {
       .take(count)
       .toList
 
-  private type ExprOrBool[A] = Expr[A] | BoolExpr[A]
+  type ExprOrBool[A] = Expr[A] | BoolExpr[A]
 
   private final case class AnonRenameEnv(
       // Original anonymous binder id -> fresh binder id in the rewritten tree.
@@ -749,94 +749,30 @@ object Matchless {
 
   private val EmptyAnonRenameEnv = AnonRenameEnv(Map.empty, Map.empty)
 
-  private[bosatsu] def allLocalAnonIds[A](expr: Expr[A]): Set[Long] = {
+  /** Stack-safe pre-order fold over expressions and boolean expressions.
+    * This structural walk visits mutable binders and assignment targets as
+    * well as reads, including shadowed names. Immutable binders are available
+    * on the enclosing nodes. The traversal order need not match evaluation.
+    */
+  def foldNodes[A, B](expr: ExprOrBool[A], initial: B)(
+      step: (B, ExprOrBool[A]) => B
+  ): B = {
     @annotation.tailrec
-    def loop(todo: List[ExprOrBool[A]], acc: Set[Long]): Set[Long] =
+    def loop(todo: List[ExprOrBool[A]], previous: B): B =
       todo match {
         case head :: tail =>
-          head match {
-            case Lambda(captures, _, _, body) =>
-              loop(body :: captures ::: tail, acc)
-            case WhileExpr(cond, effectExpr, _) =>
-              loop(cond :: effectExpr :: tail, acc)
-            case App(fn, args) =>
-              loop(fn :: args.toList ::: tail, acc)
-            case Let(arg, value, in) =>
-              val acc1 = arg match {
-                case Left(LocalAnon(id)) => acc + id
-                case Right(_)            => acc
-              }
-              loop(value :: in :: tail, acc1)
-            case LetMut(_, in) =>
-              loop(in :: tail, acc)
-            case If(cond, thenExpr, elseExpr) =>
-              loop(cond :: thenExpr :: elseExpr :: tail, acc)
-            case SwitchVariant(on, _, cases, default) =>
-              loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
-            case Always(cond, thenExpr) =>
-              loop(cond :: thenExpr :: tail, acc)
-            case PrevNat(of) =>
-              loop(of :: tail, acc)
-            case LocalAnon(id) =>
-              loop(tail, acc + id)
-            case ge: GetEnumElement[?] =>
-              loop(ge.arg :: tail, acc)
-            case gs: GetStructElement[?] =>
-              loop(gs.arg :: tail, acc)
-            case CompareLit(arg, _, _) =>
-              loop(arg :: tail, acc)
-            case CompareInt(left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case CompareInt64(left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case CompareFloat64(left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case EqualsNat(arg, _) =>
-              loop(arg :: tail, acc)
-            case And(left, right) =>
-              loop(left :: right :: tail, acc)
-            case CheckVariant(arg, _, _, _) =>
-              loop(arg :: tail, acc)
-            case CheckVariantSet(arg, _, _, _) =>
-              loop(arg :: tail, acc)
-            case SetMut(_, value) =>
-              loop(value :: tail, acc)
-            case LetBool(arg, value, in) =>
-              val acc1 = arg match {
-                case Left(LocalAnon(id)) => acc + id
-                case Right(_)            => acc
-              }
-              loop(value :: in :: tail, acc1)
-            case LetMutBool(_, in) =>
-              loop(in :: tail, acc)
-            case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnonMut(_) |
-                Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
-                _: ZeroNat.type | _: TrueConst.type =>
-              loop(tail, acc)
-          }
-        case _ =>
-          acc
-      }
-
-    loop(expr :: Nil, Set.empty)
-  }
-
-  private[bosatsu] def allLocalAnonMutIds[A](expr: Expr[A]): Set[Long] = {
-    @annotation.tailrec
-    def loop(todo: List[ExprOrBool[A]], acc: Set[Long]): Set[Long] =
-      todo match {
-        case head :: tail =>
+          val acc = step(previous, head)
           head match {
             case Lambda(captures, _, _, body) =>
               loop(body :: captures ::: tail, acc)
             case WhileExpr(cond, effectExpr, result) =>
-              loop(cond :: effectExpr :: tail, acc + result.ident)
+              loop(cond :: effectExpr :: result :: tail, acc)
             case App(fn, args) =>
               loop(fn :: args.toList ::: tail, acc)
             case Let(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMut(name, in) =>
-              loop(in :: tail, acc + name.ident)
+              loop(name :: in :: tail, acc)
             case If(cond, thenExpr, elseExpr) =>
               loop(cond :: thenExpr :: elseExpr :: tail, acc)
             case SwitchVariant(on, _, cases, default) =>
@@ -845,12 +781,10 @@ object Matchless {
               loop(cond :: thenExpr :: tail, acc)
             case PrevNat(of) =>
               loop(of :: tail, acc)
-            case LocalAnonMut(id) =>
-              loop(tail, acc + id)
-            case ge: GetEnumElement[?] =>
-              loop(ge.arg :: tail, acc)
-            case gs: GetStructElement[?] =>
-              loop(gs.arg :: tail, acc)
+            case GetEnumElement(arg, _, _, _, _) =>
+              loop(arg :: tail, acc)
+            case GetStructElement(arg, _, _) =>
+              loop(arg :: tail, acc)
             case CompareLit(arg, _, _) =>
               loop(arg :: tail, acc)
             case CompareInt(left, _, right) =>
@@ -868,22 +802,38 @@ object Matchless {
             case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
             case SetMut(target, value) =>
-              loop(value :: tail, acc + target.ident)
+              loop(target :: value :: tail, acc)
             case LetBool(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMutBool(name, in) =>
-              loop(in :: tail, acc + name.ident)
+              loop(name :: in :: tail, acc)
             case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
-                Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
-                _: ZeroNat.type | _: TrueConst.type =>
+                LocalAnonMut(_) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
+                MakeStruct(_) | _: SuccNat.type | _: ZeroNat.type |
+                _: TrueConst.type =>
               loop(tail, acc)
           }
-        case _ =>
-          acc
+        case _ => previous
       }
 
-    loop(expr :: Nil, Set.empty)
+    loop(expr :: Nil, initial)
   }
+
+  /** All immutable anonymous IDs bound or referenced in `expr`. */
+  def allLocalAnonIds[A](expr: Expr[A]): Set[Long] =
+    foldNodes(expr, Set.empty[Long]) {
+      case (acc, LocalAnon(id))               => acc + id
+      case (acc, Let(Left(name), _, _))       => acc + name.ident
+      case (acc, LetBool(Left(name), _, _))   => acc + name.ident
+      case (acc, _)                           => acc
+    }
+
+  /** All mutable anonymous IDs bound or referenced in `expr`. */
+  def allLocalAnonMutIds[A](expr: Expr[A]): Set[Long] =
+    foldNodes(expr, Set.empty[Long]) {
+      case (acc, LocalAnonMut(id)) => acc + id
+      case (acc, _)                => acc
+    }
 
   private def maxLocalAnonId[A](expr: Expr[A]): Long =
     allLocalAnonIds(expr).foldLeft(-1L)(_ max _)

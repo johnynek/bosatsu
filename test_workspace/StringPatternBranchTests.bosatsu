@@ -5,7 +5,52 @@ export tests
 andb = and
 notb = not
 
+def add_chars(seed: Int, s: String) -> Int:
+  def loop(n: Int, rest: String) -> Int:
+    loop rest:
+      case "": n
+      case "$.{_}${tail}": loop(n.add(1), tail)
+
+  loop(seed, s)
+
+def waves(s: String) -> Int:
+  def loop(rest: String, n: Int) -> Int:
+    loop rest:
+      case "": n
+      case "$.{c}${tail}": loop(tail, n.add(1) if c matches .'👋' else n)
+
+  loop(s, 0)
+
+def first_only(s: String) -> Int:
+  def loop(rest: String, n: Int) -> Int:
+    loop rest:
+      case "": n
+      case "$.{_}${tail}": loop(tail, n.add(1) if n matches 0 else n)
+
+  loop(s, 0)
+
+def suffixes(s: String) -> List[String]:
+  def loop(rest: String, acc: List[String]) -> List[String]:
+    loop rest:
+      case "": acc
+      case "$.{_}${tail}": loop(tail, [tail, *acc])
+
+  loop(s, [])
+
+# The first wave spans byte offsets 127 through 130.
+pad = "0123456789abcdef0123456789abcdef"
+crossing = concat_String([pad, pad, pad, "0123456789abcdef0123456789abcde", "👋é\u0000👋"])
+
 tests = TestSuite("String pattern branch tests", [
+  Assertion(add_chars(-7, "") matches -7, "empty traversal keeps the seed"),
+  Assertion(add_chars(4611686018427387903, "é👋") matches 4611686018427387905, "count crosses the small Int boundary"),
+  Assertion(add_chars(-18446744073709551617, "a") matches -18446744073709551616, "negative big seed"),
+  Assertion(length_String(crossing) matches 131, "code points across a block boundary and embedded zero"),
+  Assertion(waves(crossing) matches 2, "count captured characters across a block boundary"),
+  Assertion(waves("👋a") matches 1, "capture from a tiny string"),
+  Assertion(first_only("abc") matches 1, "the step can observe the running count"),
+  Assertion(suffixes("aé👋") matches ["", "👋", "é👋"], "captured suffixes survive the traversal"),
+
   Assertion(uncons_String("") matches None, "uncons empty"),
   Assertion(uncons_String("abc") matches Some((.'a', "bc")), "uncons ascii"),
   Assertion(uncons_String("éa") matches Some((.'é', "a")), "uncons unicode"),

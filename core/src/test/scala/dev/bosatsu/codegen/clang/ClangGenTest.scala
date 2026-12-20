@@ -1144,13 +1144,13 @@ def last_char(s: String) -> Option[Char]:
     case "": None
     case "${_}$.{l}": Some(l)
 
-def chars(s: String) -> List[Char]:
-  def loop(remaining: String, rev_chars: List[Char]) -> List[Char]:
+def chars(s: String) -> List[(Char, String)]:
+  def loop(remaining: String, rev_chars: List[(Char, String)]) -> List[(Char, String)]:
     loop remaining:
       case "":
         rev_chars.reverse()
       case "$.{c}${tail}":
-        loop(tail, [c, *rev_chars])
+        loop(tail, [(c, tail), *rev_chars])
 
   loop(s, [])
 
@@ -1172,7 +1172,8 @@ main = (last_char, chars)
       lastChar
     )
 
-    // uncons_String returns an Option, which is known here to be Some
+    // Saving the suffix requires a real String. uncons_String returns an
+    // Option, which is known here to be Some.
     val chars = extractCFunction(rendered, "_l_chars(BValue")
     assert(
       "BValue (__bsts_a_\\d+) = ___bsts_g_Bosatsu_l_Predef_l_uncons__String\\(__bsts_a_\\d+\\);\\s+BValue __bsts_a_\\d+ = get_tagless_index\\(\\1, 0\\);".r
@@ -1181,6 +1182,115 @@ main = (last_char, chars)
       chars
     )
     assert(!chars.contains("bsts_is_tagless_boxed"), chars)
+  }
+
+  test("string folds use a cursor and only unbox bounded counts") {
+    val code = renderedC(
+      List("""package Test
+
+def offset(s: String, seed: Int) -> Int:
+  def loop(n: Int, rest: String) -> Int:
+    loop rest:
+      case "": n
+      case "$.{_}${t}": loop(n.add(1), t)
+
+  loop(seed, s)
+
+def dots(s: String) -> Int:
+  def loop(rest: String, n: Int) -> Int:
+    loop rest:
+      case "": n
+      case "$.{c}${t}": loop(t, n.add(1) if c matches .'.' else n)
+
+  loop(s, 0)
+
+def collect(s: String) -> List[Char]:
+  def loop(rest: String, acc: List[Char]) -> List[Char]:
+    loop rest:
+      case "": acc.reverse()
+      case "$.{c}${t}": loop(t, [c, *acc])
+
+  loop(s, [])
+
+def observed(s: String) -> Int:
+  def loop(rest: String, n: Int) -> Int:
+    loop rest:
+      case "": n
+      case "$.{_}${t}": loop(t, n.add(1) if n matches 0 else n)
+
+  loop(s, 0)
+
+def suffixes(s: String) -> List[String]:
+  def loop(rest: String, acc: List[String]) -> List[String]:
+    loop rest:
+      case "": acc
+      case "$.{_}${t}": loop(t, [t, *acc])
+
+  loop(s, [])
+
+def stride(s: String) -> Int:
+  def loop(rest: String, n: Int) -> Int:
+    loop rest:
+      case "": n
+      case "$.{_}${t}": loop(t, n.add(2))
+
+  loop(s, 0)
+
+def prefix(s: String) -> Int:
+  def loop(rest: String, n: Int) -> Int:
+    loop rest:
+      case "": n
+      case "$.{c}${t}":
+        if c matches .'.': n
+        else: loop(t, n.add(1))
+
+  loop(s, 0)
+
+main = (offset, dots, collect, observed, suffixes, stride, prefix)
+"""),
+      "main"
+    )
+
+    def cursor(name: String): String = {
+      val fn = extractCFunction(code, s"_l_$name(BValue")
+      assertEquals("bsts_string_view_ref".r.findAllIn(fn).length, 1, fn)
+      assert(fn.contains("GC_reachable_here("), fn)
+      assert(!fn.contains("tail__or__empty__String("), fn)
+      assert(!fn.contains("uncons__String("), fn)
+      fn
+    }
+
+    val offset = cursor("offset")
+    assert(!offset.contains("bsts_string_char_at("), offset)
+    assert(offset.contains("uint8_t "), offset)
+    assert(offset.contains(" < 128"), offset)
+    assert(!offset.contains("_l_add("), offset)
+    assert(offset.indexOf("bsts_integer_from_uint64(") > offset.lastIndexOf("while ("), offset)
+    assert(offset.indexOf("bsts_integer_add(") > offset.lastIndexOf("while ("), offset)
+
+    val dots = cursor("dots")
+    assert(dots.contains("bsts_string_char_at("), dots)
+    assert(dots.contains("bsts_integer_from_uint64("), dots)
+    assert(!dots.contains("_l_add("), dots)
+    assert(!dots.contains("bsts_integer_add("), dots)
+
+    val collect = cursor("collect")
+    assert(collect.contains("bsts_string_char_at("), collect)
+    assert(!collect.contains("bsts_integer_from_uint64("), collect)
+
+    List("observed", "stride").foreach { name =>
+      val fn = cursor(name)
+      assert(fn.contains("_l_add("), fn)
+      assert(!fn.contains("bsts_integer_from_uint64("), fn)
+    }
+
+    val prefix = extractCFunction(code, "_l_prefix(BValue")
+    assert(prefix.contains("uncons__String("), prefix)
+    assert(!prefix.contains("bsts_string_view_ref("), prefix)
+
+    val suffixes = extractCFunction(code, "_l_suffixes(BValue")
+    assert(suffixes.contains("tail__or__empty__String("), suffixes)
+    assert(!suffixes.contains("bsts_string_view_ref("), suffixes)
   }
 
   test("an integer literal beyond int64 is built once and shared") {
