@@ -8,12 +8,17 @@ import dev.bosatsu.Matchless._
   * passed back to the loop, so backends can iterate over the original
   * string without constructing a new suffix at each step.
   */
-private[bosatsu] object MatchlessStringLoop {
+object MatchlessStringLoop {
   private val tailName = PredefName.value("tail_or_empty_String")
   private val unconsName = PredefName.value("uncons_String")
   private val one = Literal(Lit.Integer(1))
   private val zero = Literal(Lit.Integer(0))
 
+  /** Evaluate `input` and `seed` once, in the order given by `inputFirst`.
+    * Initialize `state` to the seed. For each Unicode code point, bind `char`
+    * if present and replace `state` with the value of `update`. Evaluate
+    * `finish` once with the final state, even for an empty input.
+    */
   final case class Fold[A](
       input: Expr[A],
       seed: Expr[A],
@@ -29,8 +34,11 @@ private[bosatsu] object MatchlessStringLoop {
     }
   }
 
-  // A count can be accumulated separately from even an arbitrary-precision
-  // seed. An intermediate observation of the count rules this out.
+  /** If the update counts code points, return the predicate for incrementing
+    * the count, or `TrueConst` for an unconditional increment. The predicate
+    * is independent of the running count, so a backend can accumulate the
+    * count separately and add it to the arbitrary-precision seed at the end.
+    */
   def countWhen[A](state: LocalAnonMut, update: Expr[A]): Option[BoolExpr[A]] = {
     def increments(e: Expr[A]): Boolean =
       e match {

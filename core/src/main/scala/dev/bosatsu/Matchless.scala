@@ -738,7 +738,7 @@ object Matchless {
       .take(count)
       .toList
 
-  private[bosatsu] type ExprOrBool[A] = Expr[A] | BoolExpr[A]
+  type ExprOrBool[A] = Expr[A] | BoolExpr[A]
 
   private final case class AnonRenameEnv(
       // Original anonymous binder id -> fresh binder id in the rewritten tree.
@@ -749,9 +749,12 @@ object Matchless {
 
   private val EmptyAnonRenameEnv = AnonRenameEnv(Map.empty, Map.empty)
 
-  // Visit mutable binders and assignment targets as well as reads. This
-  // is a structural walk, so a shadowed name also counts as an occurrence.
-  private[bosatsu] def foldNodes[A, B](expr: ExprOrBool[A], initial: B)(
+  /** Stack-safe pre-order fold over expressions and boolean expressions.
+    * This structural walk visits mutable binders and assignment targets as
+    * well as reads, including shadowed names. Immutable binders are available
+    * on the enclosing nodes. The traversal order need not match evaluation.
+    */
+  def foldNodes[A, B](expr: ExprOrBool[A], initial: B)(
       step: (B, ExprOrBool[A]) => B
   ): B = {
     @annotation.tailrec
@@ -816,7 +819,8 @@ object Matchless {
     loop(expr :: Nil, initial)
   }
 
-  private[bosatsu] def allLocalAnonIds[A](expr: Expr[A]): Set[Long] =
+  /** All immutable anonymous IDs bound or referenced in `expr`. */
+  def allLocalAnonIds[A](expr: Expr[A]): Set[Long] =
     foldNodes(expr, Set.empty[Long]) {
       case (acc, LocalAnon(id))               => acc + id
       case (acc, Let(Left(name), _, _))       => acc + name.ident
@@ -824,7 +828,8 @@ object Matchless {
       case (acc, _)                           => acc
     }
 
-  private[bosatsu] def allLocalAnonMutIds[A](expr: Expr[A]): Set[Long] =
+  /** All mutable anonymous IDs bound or referenced in `expr`. */
+  def allLocalAnonMutIds[A](expr: Expr[A]): Set[Long] =
     foldNodes(expr, Set.empty[Long]) {
       case (acc, LocalAnonMut(id)) => acc + id
       case (acc, _)                => acc
