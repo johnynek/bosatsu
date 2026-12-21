@@ -192093,7 +192093,7 @@ $p.dbR = (function(p, b, mainRun) {
     var mainValue = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("main_value");
     var mainRunDeclaration = new $c_Ldev_bosatsu_codegen_clang_Code$DeclareFn($m_sci_Nil$(), $m_Ldev_bosatsu_codegen_clang_Code$TypeIdent$().a9n, mainRun, new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_clang_Code$Param($m_Ldev_bosatsu_codegen_clang_Code$TypeIdent$().o4, mainValue), new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_clang_Code$Param($m_Ldev_bosatsu_codegen_clang_Code$TypeIdent$().a9n, new $c_Ldev_bosatsu_codegen_clang_Code$Ident("argc")), new $c_sci_$colon$colon(new $c_Ldev_bosatsu_codegen_clang_Code$Param(new $c_Ldev_bosatsu_codegen_clang_Code$TypeIdent$Ptr(new $c_Ldev_bosatsu_codegen_clang_Code$TypeIdent$Ptr($m_Ldev_bosatsu_codegen_clang_Code$TypeIdent$().bbO)), new $c_Ldev_bosatsu_codegen_clang_Code$Ident("argv")), $m_sci_Nil$()))), $m_s_None$());
     var $x_12 = $m_Ldev_bosatsu_codegen_clang_Code$Statements$();
-    var $x_11 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("GC_init");
+    var $x_11 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("bsts_gc_init");
     $m_sci_List$();
     var $x_10;
     var $x_10 = $m_sci_Nil$();
@@ -192103,9 +192103,9 @@ $p.dbR = (function(p, b, mainRun) {
     var $x_7;
     var $x_7 = $m_sci_Nil$();
     var $x_6 = new $c_Ldev_bosatsu_codegen_clang_Code$Effect(new $c_Ldev_bosatsu_codegen_clang_Code$Apply($x_8, $x_7));
-    var this$40 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("atexit");
+    var this$41 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("atexit");
     var args$3 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [new $c_Ldev_bosatsu_codegen_clang_Code$Ident("free_statics")]);
-    var $x_5 = new $c_Ldev_bosatsu_codegen_clang_Code$Effect(new $c_Ldev_bosatsu_codegen_clang_Code$Apply(this$40, ($m_sci_List$(), $m_sci_Nil$().J(args$3))));
+    var $x_5 = new $c_Ldev_bosatsu_codegen_clang_Code$Effect(new $c_Ldev_bosatsu_codegen_clang_Code$Apply(this$41, ($m_sci_List$(), $m_sci_Nil$().J(args$3))));
     var $x_4 = $m_sci_Nil$();
     var $x_3 = $m_Ldev_bosatsu_codegen_clang_Code$TypeIdent$().o4;
     $m_sci_List$();
@@ -192163,7 +192163,7 @@ $p.dbU = (function(values) {
     }));
     var allTests = this$31.a4.nf(this$31.a3, f$1);
     var $x_12 = $m_Ldev_bosatsu_codegen_clang_Code$Statements$();
-    var $x_11 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("GC_init");
+    var $x_11 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("bsts_gc_init");
     $m_sci_List$();
     var $x_10;
     var $x_10 = $m_sci_Nil$();
@@ -192173,9 +192173,9 @@ $p.dbU = (function(values) {
     var $x_7;
     var $x_7 = $m_sci_Nil$();
     var $x_6 = new $c_Ldev_bosatsu_codegen_clang_Code$Effect(new $c_Ldev_bosatsu_codegen_clang_Code$Apply($x_8, $x_7));
-    var this$59 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("atexit");
+    var this$60 = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("atexit");
     var args$4 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [new $c_Ldev_bosatsu_codegen_clang_Code$Ident("free_statics")]);
-    var $x_5 = new $c_Ldev_bosatsu_codegen_clang_Code$Effect(new $c_Ldev_bosatsu_codegen_clang_Code$Apply(this$59, ($m_sci_List$(), $m_sci_Nil$().J(args$4))));
+    var $x_5 = new $c_Ldev_bosatsu_codegen_clang_Code$Effect(new $c_Ldev_bosatsu_codegen_clang_Code$Apply(this$60, ($m_sci_List$(), $m_sci_Nil$().J(args$4))));
     var $x_4 = $m_sci_Nil$();
     var $x_3 = $m_Ldev_bosatsu_codegen_clang_Code$TypeIdent$().aOV;
     var args$6 = $ct_sjsr_WrappedVarArgs__sjs_js_Array__(new $c_sjsr_WrappedVarArgs(), [new $c_Ldev_bosatsu_codegen_clang_Code$Ident("argc"), new $c_Ldev_bosatsu_codegen_clang_Code$Ident("argv")]);
@@ -477346,9 +477346,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.aqM = null;
   this.bQk = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.Yn = "0.0.0+1-3f443961-SNAPSHOT";
+  this.Yn = "0.0.0+1-347f8157-SNAPSHOT";
   this.b8Q = "3.8.2";
-  this.a7H = new $c_s_Some("3f443961f27b3d9e4f06b8e1f9e636125749bc28");
+  this.a7H = new $c_s_Some("347f81574188c6682218da15f33e7eecebba7919");
   this.aqM = "";
   this.bQk = ((((((("version: " + this.Yn) + ", scalaVersion: ") + this.b8Q) + ", gitHeadCommit: ") + this.a7H) + ", cRuntimeArchiveHash: ") + this.aqM);
 }
