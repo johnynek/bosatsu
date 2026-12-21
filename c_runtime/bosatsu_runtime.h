@@ -770,6 +770,10 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 // to alive. A struct that holds a pointer, such as the header of a String or
 // of a Bytes that shares another value's buffer, is allocated with GC_malloc.
 
+// Starts the collector, configured for Bosatsu programs. A main calls this
+// in place of GC_init, before anything allocates.
+void bsts_gc_init(void);
+
 // should be called in main before accessing any BValue top level functions
 void init_statics(void);
 

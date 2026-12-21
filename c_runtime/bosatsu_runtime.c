@@ -491,7 +491,41 @@ static BSTS_OBJ* pop(void) {
 // used.
 #define BSTS_INITIAL_HEAP_BYTES ((size_t)2 * 1024 * 1024)
 
-// Generated mains call this once, straight after GC_init.
+// How many threads mark during a collection. Left alone, the collector uses
+// one per CPU from the moment the program starts a second thread, which the
+// first worker of the Prog runtime is. One is the better setting for Bosatsu
+// programs as they are compiled today:
+//
+// - With more than one, the collector refills a free list another way: it
+//   lets go of the allocation lock while it sweeps, and takes the lock that
+//   guards marking twice. Workers that allocate at the same time queue for
+//   their refills either way, and this way they get through them about half
+//   as fast.
+// - A list cell holds its head before its tail, and the collector follows the
+//   last pointer of a cell first. It runs down the whole spine with every
+//   head left waiting on the mark stack, and keeps waking the other markers
+//   to take a few of those heads each, which costs more than marking them.
+//
+// What one marker gives up is speed on a large live heap that branches, such
+// as a tree, which several markers do mark faster.
+//
+// GC_MARKERS in the environment overrides this.
+#define BSTS_GC_MARKERS 1
+
+// A main calls this once, first.
+void bsts_gc_init(void) {
+  // GC_set_markers_count arrived in bdwgc 8.2.0, and gc.h declares it for a
+  // threaded build only. With an older collector the number stays the
+  // collector's own choice.
+#if defined(GC_THREADS) && defined(GC_VERSION_MAJOR) \
+    && (GC_VERSION_MAJOR > 8 || (GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR >= 2))
+  // GC_init reads it, and only then.
+  GC_set_markers_count(BSTS_GC_MARKERS);
+#endif
+  GC_init();
+}
+
+// Generated mains call this once, straight after bsts_gc_init.
 void init_statics(void) {
   Stack empty;
   empty.head = NULL;

@@ -55,7 +55,7 @@ static void on_timer(uv_timer_t *timer) {
 }
 
 int main(void) {
-  GC_init();
+  bsts_gc_init();
   init_statics();
 
   /* Allocate about 100 MiB while only 16 KiB stay live. A collector that

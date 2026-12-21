@@ -2813,6 +2813,21 @@ static void test_cells_on_threads(void) {
 }
 #endif
 
+// One thread marks, unless GC_MARKERS asks for another number: see
+// BSTS_GC_MARKERS in the runtime, which can set it from bdwgc 8.2.0 on.
+static void test_gc_marks_with_one_thread(void) {
+#if GC_VERSION_MAJOR > 8 || (GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR >= 2)
+  if (getenv("GC_MARKERS") != NULL) {
+    return;
+  }
+  // A program that starts no thread never starts markers, whatever their
+  // number, so ask for them: set to more than one, this starts the others.
+  GC_start_mark_threads();
+  // the markers besides the thread that collects
+  assert(GC_get_parallel() == 0, "the collector marks with one thread");
+#endif
+}
+
 // A finalizer runs inside a call into the collector, on the thread that made
 // the call, and may allocate cells. The calls that give a thread its lists
 // and refill them are such calls, so a finalizer can find the thread without
@@ -8076,7 +8091,7 @@ static void test_io_terminal(void) {
 
 int main(int argc, char** argv) {
 
-  GC_init();
+  bsts_gc_init();
   // before anything else allocates a cell: see the test
   test_finalizer_allocates_cells();
   test_runtime_enum_struct();
@@ -8085,6 +8100,7 @@ int main(int argc, char** argv) {
 #if !defined(_WIN32)
   test_cells_on_threads();
 #endif
+  test_gc_marks_with_one_thread();
   test_runtime_strings();
   test_bytes_to_string_keeps_buffer_alive();
 #if !defined(_WIN32)
