@@ -392,10 +392,26 @@ static BSTS_OBJ* pop(void) {
   return rc;
 }
 
+// The collector opens with a 64 KiB heap and grows it only when a
+// collection leaves too little of it free. A program that allocates fast but
+// keeps almost nothing alive never grows it, and so collects after every
+// 180 KiB or so that it allocates: tens of thousands of collections a second
+// for a tight loop over small structs. A 2 MiB heap spaces them twenty times
+// further apart for 2 MiB of address space, which is only touched as it is
+// used.
+#define BSTS_INITIAL_HEAP_BYTES ((size_t)2 * 1024 * 1024)
+
+// Generated mains call this once, straight after GC_init.
 void init_statics(void) {
   Stack empty;
   empty.head = NULL;
   atomic_store(&statics, empty);
+  // GC_INITIAL_HEAP_SIZE in the environment may already have asked for more.
+  size_t heap = GC_get_heap_size();
+  if (heap < BSTS_INITIAL_HEAP_BYTES) {
+    // On failure the heap stays as it was and grows on demand.
+    (void)GC_expand_hp(BSTS_INITIAL_HEAP_BYTES - heap);
+  }
 }
 
 // Externals:

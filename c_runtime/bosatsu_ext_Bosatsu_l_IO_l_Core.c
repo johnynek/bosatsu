@@ -91,20 +91,23 @@ typedef struct
 typedef struct BSTS_Core_Transfer BSTS_Core_Transfer;
 typedef struct BSTS_Core_IO_Operation BSTS_Core_IO_Operation;
 
-typedef struct
-{
-  BSTS_Core_Utf8_Pending utf8_pending;
-  BSTS_Core_Transfer *reader;
-  BSTS_Core_Transfer *writer;
-  _Bool borrowed;
-} BSTS_Core_Handle_State;
-
 typedef enum
 {
   BSTS_IO_UNCLASSIFIED,
   BSTS_IO_FILE,
   BSTS_IO_STREAM
 } BSTS_Core_IO_Kind;
+
+typedef struct
+{
+  BSTS_Core_Utf8_Pending utf8_pending;
+  BSTS_Core_Transfer *reader;
+  BSTS_Core_Transfer *writer;
+  _Bool borrowed;
+  // What the descriptor was found to be, for the handles that share this
+  // state to learn it from.
+  BSTS_Core_IO_Kind io_kind;
+} BSTS_Core_Handle_State;
 
 typedef struct BSTS_Core_Handle BSTS_Core_Handle;
 typedef struct BSTS_Core_Run BSTS_Core_Run;
@@ -435,6 +438,11 @@ static void bsts_core_bind_handle(BSTS_Prog_Suspended *suspended, BSTS_Core_Hand
   if (handle->kind <= BSTS_HANDLE_STDERR)
   {
     handle->state = &bsts_core_run(suspended)->stdio[handle->kind];
+    // A program makes a new handle each time it names stdin, stdout or
+    // stderr. The run found out what the descriptor is for the first of
+    // them, on a worker, and the rest need not go there to ask again.
+    if (handle->io_kind == BSTS_IO_UNCLASSIFIED)
+      handle->io_kind = handle->state->io_kind;
   }
 }
 
@@ -567,6 +575,8 @@ static void bsts_core_maybe_close(BSTS_Core_Handle *handle)
   }
 }
 
+static BValue bsts_core_flush_effect(BValue handle_value);
+
 static int bsts_core_io_start(BSTS_Prog_Suspended *suspended)
 {
   BSTS_Core_IO_Operation *operation =
@@ -607,6 +617,17 @@ static int bsts_core_io_start(BSTS_Prog_Suspended *suspended)
     if (state->borrowed || state->reader || state->writer)
     {
       bsts_Bosatsu_Prog_suspended_error(suspended, bsts_core_busy_error());
+      return 0;
+    }
+    // A flush needs no worker. The runtime keeps no buffer for a descriptor
+    // it opened, and its own writes to a standard stream go to the
+    // descriptor, past stdio. So stdio's buffer holds only what trace and
+    // the test runner printed, and it is almost always empty. Those print
+    // from this thread and already wait here when the buffer fills, so the
+    // flush waits for nothing that they would not.
+    if (operation->work == bsts_core_flush_effect)
+    {
+      bsts_Bosatsu_Prog_suspended_result(suspended, bsts_core_flush_effect(operation->args));
       return 0;
     }
   }
@@ -1418,6 +1439,8 @@ struct BSTS_Core_Transfer
   _Bool bounded;
   _Bool writing;
   _Bool withdrawn;
+  // Set once the transfer has asked a stream without waiting for it.
+  _Bool asked;
   // The error only confirms the withdrawal. A failure of the operation
   // itself is never marked, so it still reaches the program.
   _Bool interrupted;
@@ -1610,6 +1633,26 @@ static ssize_t bsts_core_transfer_syscall(BSTS_Core_Transfer *t, int fd, size_t 
   return result < 0 ? uv_translate_sys_error(errno) : result;
 }
 
+// One read or write on a stream that cannot wait, of at most a turn's bytes.
+// With O_NONBLOCK set the kernel moves what it can at once, or answers
+// UV_EAGAIN when the stream is not ready. dup shares the file status flags,
+// and so does a process that inherited the descriptor, so the caller's flags
+// are back before this returns: before another request can run or a child
+// can borrow the descriptor.
+static ssize_t bsts_core_stream_syscall(BSTS_Core_Transfer *t, int fd)
+{
+  int flags = fcntl(fd, F_GETFL);
+  _Bool blocking = flags >= 0 && (flags & O_NONBLOCK) == 0;
+  if (flags < 0 || (blocking && fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0))
+    return uv_translate_sys_error(errno);
+  size_t amount = t->length - t->cursor;
+  ssize_t result = bsts_core_transfer_syscall(t, fd,
+      amount < BSTS_STREAM_TURN_BYTES ? amount : BSTS_STREAM_TURN_BYTES);
+  if (blocking && fcntl(fd, F_SETFL, flags) < 0)
+    return uv_translate_sys_error(errno);
+  return result;
+}
+
 static BValue bsts_core_transfer_work(BValue arg)
 {
   BSTS_Core_Transfer *t = BSTS_PTR(BSTS_Core_Transfer, arg);
@@ -1703,22 +1746,8 @@ static void bsts_core_ready_poll(uv_poll_t *poll, int status, int events)
     return;
   }
 
-  // dup shares file status flags. Restore the caller's flags before yielding
-  // to another request or allowing the descriptor to be borrowed by a child.
-  int flags = fcntl(ready->fd, F_GETFL);
-  if (flags < 0 || fcntl(ready->fd, F_SETFL, flags | O_NONBLOCK) < 0)
-  {
-    bsts_core_ready_stop(ready, uv_translate_sys_error(errno));
-    return;
-  }
-  size_t amount = t->length - t->cursor;
-  ssize_t result = bsts_core_transfer_syscall(t, ready->fd,
-      amount < BSTS_STREAM_TURN_BYTES ? amount : BSTS_STREAM_TURN_BYTES);
-  if (fcntl(ready->fd, F_SETFL, flags) < 0)
-  {
-    bsts_core_ready_stop(ready, uv_translate_sys_error(errno));
-  }
-  else if (result == UV_EAGAIN || result == UV_EINTR)
+  ssize_t result = bsts_core_stream_syscall(t, ready->fd);
+  if (result == UV_EAGAIN || result == UV_EINTR)
   {
     // libuv already stopped the watcher when reporting POLLERR.
     if (status < 0)
@@ -1806,6 +1835,24 @@ static void bsts_core_transfer_step(BSTS_Core_Transfer *t)
   BSTS_Core_Handle *h = t->writing ? t->dst : t->src;
   if (h->io_kind == BSTS_IO_STREAM)
   {
+    // Ask the stream once before waiting for it. A pipe or terminal with
+    // room takes the write, and one with bytes waiting gives them, inside
+    // the turn that asked: no watcher, and no trip through the event loop.
+    // Only the kernel knows whether a stream is ready, and a nonblocking
+    // call is how it says so without making the loop thread wait. A
+    // transfer asks once, so a copy between two ready streams still hands
+    // the loop its turns, and a result here cannot start another ask
+    // beneath it.
+    if (!t->asked)
+    {
+      t->asked = 1;
+      ssize_t result = bsts_core_stream_syscall(t, h->file);
+      if (result != UV_EAGAIN && result != UV_EINTR)
+      {
+        bsts_core_transfer_result(t, result);
+        return;
+      }
+    }
     bsts_core_transfer_poll(t, h);
     return;
   }
@@ -1851,9 +1898,9 @@ static void bsts_core_transfer_setup_done(BSTS_Prog_Suspended *suspended, BValue
     return;
   }
   if (t->src != NULL && t->src_kind != BSTS_IO_UNCLASSIFIED)
-    t->src->io_kind = t->src_kind;
+    t->src->io_kind = t->src->state->io_kind = t->src_kind;
   if (t->dst != NULL && t->dst_kind != BSTS_IO_UNCLASSIFIED)
-    t->dst->io_kind = t->dst_kind;
+    t->dst->io_kind = t->dst->state->io_kind = t->dst_kind;
   if (t->error || t->withdrawn)
   {
     if (!t->error)

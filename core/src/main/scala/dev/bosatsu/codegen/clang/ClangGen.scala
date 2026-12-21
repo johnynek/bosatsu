@@ -796,33 +796,43 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         pv(lhs.bin(compareRelBinOp(rel), rhs))
       }
 
+      // Each relation has its own runtime predicate, written with float
+      // compares. A C compiler turns one into an instruction or two, and
+      // drops the NaN test of a constant operand, where the three-way
+      // bsts_float64_cmp_total followed by a test of its sign costs a
+      // dozen.
       def compareFloat64Expr(
           left: Code.Expression,
           rel: Matchless.CompareRel,
           right: Code.ValueLike
-      ): T[Code.ValueLike] =
-        rel match {
-          case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
-            Code.ValueLike
-              .applyArgs(
-                RuntimeIdent("bsts_float64_equals"),
-                NonEmptyList(left, right :: Nil)
-              )(newLocalName)
-              .map {
-                case expr: Code.Expression
-                    if rel == Matchless.CompareRel.Ne =>
-                  !expr
-                case other =>
-                  other
-              }
-          case _ =>
-            Code.ValueLike
-              .applyArgs(
-                RuntimeIdent("bsts_float64_cmp_total"),
-                NonEmptyList(left, right :: Nil)
-              )(newLocalName)
-              .flatMap(_.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName))
-        }
+      ): T[Code.ValueLike] = {
+        val (predicate, negated) =
+          rel match {
+            case Matchless.CompareRel.Eq  =>
+              (RuntimeIdent("bsts_float64_equals"), false)
+            case Matchless.CompareRel.Ne  =>
+              (RuntimeIdent("bsts_float64_equals"), true)
+            case Matchless.CompareRel.Lt  =>
+              (RuntimeIdent("bsts_float64_lt"), false)
+            case Matchless.CompareRel.Lte =>
+              (RuntimeIdent("bsts_float64_lte"), false)
+            case Matchless.CompareRel.Gt  =>
+              (RuntimeIdent("bsts_float64_gt"), false)
+            case Matchless.CompareRel.Gte =>
+              (RuntimeIdent("bsts_float64_gte"), false)
+          }
+        Code.ValueLike
+          .applyArgs(
+            predicate,
+            NonEmptyList(left, right :: Nil)
+          )(newLocalName)
+          .map {
+            case expr: Code.Expression if negated =>
+              !expr
+            case other =>
+              other
+          }
+      }
 
       def boolToValue(boolExpr: BoolExpr[K]): T[Code.ValueLike] =
         boolExpr match {
