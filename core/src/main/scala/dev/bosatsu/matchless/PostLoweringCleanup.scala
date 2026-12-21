@@ -1,0 +1,69 @@
+package dev.bosatsu.matchless
+
+import cats.Order
+import cats.data.NonEmptyList
+import dev.bosatsu.StackSafe
+
+private val PostLoweringCleanupMaxRounds = 4
+
+private def postLoweringCleanupRound[A: Order](
+    expr: Expr[A],
+    localPassOptions: LocalPassOptions
+): Expr[A] = {
+  val hoisted =
+    if (localPassOptions.enables(LocalPass.HoistInvariantLoopLets))
+      hoistInvariantLoopLets(expr)
+    else
+      expr
+  val reused =
+    if (localPassOptions.enables(LocalPass.ReuseConstructors))
+      reuseConstructors(hoisted)
+    else
+      hoisted
+  val branchSunk =
+    sinkBranchOnlyLets(reused)
+
+  simplifyKnownConditions(testComparisonsDirectly(branchSunk))
+}
+
+private[bosatsu] def postLoweringCleanup[A: Order](
+    expr: Expr[A],
+    localPassOptions: LocalPassOptions
+): Expr[A] = {
+  val structuralOrder = summon[Order[Expr[A]]]
+  val cleanupOrder: Order[Expr[A]] =
+    Order.by((expr: Expr[A]) => (exprWeight(expr), expr))
+
+  def canonical(expr: Expr[A]): Expr[A] =
+    StackSafe.onStackOverflow(refreshAnonBinders(expr))(expr)
+
+  def bestExpr(seen: NonEmptyList[Expr[A]]): Expr[A] =
+    seen.tail.foldLeft(seen.head) { (best, next) =>
+      if (cleanupOrder.lteqv(best, next)) best else next
+    }
+
+  def structurallyEqual(left: Expr[A], right: Expr[A]): Boolean =
+    StackSafe.onStackOverflow(structuralOrder.eqv(left, right))(false)
+
+  @annotation.tailrec
+  def loop(
+      current: Expr[A],
+      roundsLeft: Int,
+      seen: List[Expr[A]]
+  ): Expr[A] =
+    if (roundsLeft <= 0) current
+    else {
+      val next = canonical(postLoweringCleanupRound(current, localPassOptions))
+      if (structurallyEqual(next, current)) current
+      else {
+        if (seen.exists(prev => structurallyEqual(prev, next)))
+          bestExpr(NonEmptyList(next, seen))
+        else loop(next, roundsLeft - 1, next :: seen)
+      }
+    }
+
+  val start = canonical(expr)
+  loop(start, PostLoweringCleanupMaxRounds, start :: Nil)
+}
+
+// Allocate anonymous ids with RefSpace, then run the shared post-lowering

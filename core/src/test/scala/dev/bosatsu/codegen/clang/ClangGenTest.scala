@@ -1,5 +1,7 @@
 package dev.bosatsu.codegen.clang
 
+import dev.bosatsu.matchless.MatchlessFromTypedExpr
+import dev.bosatsu.matchless
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.genValidUtf
 import dev.bosatsu.IorMethods.IorExtension
@@ -9,8 +11,6 @@ import dev.bosatsu.{
   Identifier,
   Lit,
   LocationMap,
-  Matchless,
-  MatchlessFromTypedExpr,
   Package,
   PackageMap,
   Par,
@@ -824,54 +824,54 @@ main = pick
   test("CheckVariantSet guards compile to direct variant membership comparisons") {
     val famArities = 0 :: 0 :: 0 :: 0 :: 0 :: Nil
     val arg = Identifier.Name("v")
-    val body = Matchless.If(
-      Matchless.CheckVariantSet(
-        Matchless.Local(arg),
+    val body = matchless.If(
+      matchless.CheckVariantSet(
+        matchless.Local(arg),
         NonEmptyList.of(0, 1),
         0,
         famArities
       ),
-      Matchless.Literal(Lit(1)),
-      Matchless.If(
-        Matchless.CheckVariantSet(
-          Matchless.Local(arg),
+      matchless.Literal(Lit(1)),
+      matchless.If(
+        matchless.CheckVariantSet(
+          matchless.Local(arg),
           NonEmptyList.of(3, 4),
           0,
           famArities
         ),
-        Matchless.Literal(Lit(2)),
-        Matchless.If(
-          Matchless.CheckVariantSet(
-            Matchless.Local(arg),
+        matchless.Literal(Lit(2)),
+        matchless.If(
+          matchless.CheckVariantSet(
+            matchless.Local(arg),
             NonEmptyList.of(1, 3),
             0,
             famArities
           ),
-          Matchless.Literal(Lit(3)),
-          Matchless.If(
-            Matchless.CheckVariantSet(
-              Matchless.Local(arg),
+          matchless.Literal(Lit(3)),
+          matchless.If(
+            matchless.CheckVariantSet(
+              matchless.Local(arg),
               NonEmptyList.of(0, 2, 4),
               0,
               famArities
             ),
-            Matchless.Literal(Lit(4)),
-            Matchless.If(
-              Matchless.CheckVariantSet(
-                Matchless.Local(arg),
+            matchless.Literal(Lit(4)),
+            matchless.If(
+              matchless.CheckVariantSet(
+                matchless.Local(arg),
                 NonEmptyList.of(0, 1, 2, 3, 4),
                 0,
                 famArities
               ),
-              Matchless.Literal(Lit(5)),
-              Matchless.Literal(Lit(0))
+              matchless.Literal(Lit(5)),
+              matchless.Literal(Lit(0))
             )
           )
         )
       )
     )
-    val mainExpr: Matchless.Expr[Unit] =
-      Matchless.Lambda(Nil, None, NonEmptyList.one(arg), body)
+    val mainExpr: matchless.Expr[Unit] =
+      matchless.Lambda(Nil, None, NonEmptyList.one(arg), body)
     val pn = PackageName.parts("Test", "GuardCoverage")
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
       implicit val keyOrder: Ordering[Unit] = new Ordering[Unit] {
@@ -887,7 +887,7 @@ main = pick
         () -> Map(pn -> List((Identifier.Name("main"), mainExpr)))
       )
       def compiledWithMatchlessOptions(
-          localPassOptions: Matchless.LocalPassOptions,
+          localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
       ): scala.collection.immutable.SortedMap[Unit, MatchlessFromTypedExpr.Compiled[
         Unit

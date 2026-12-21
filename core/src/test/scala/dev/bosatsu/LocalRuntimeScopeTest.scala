@@ -1,5 +1,6 @@
 package dev.bosatsu
 
+import dev.bosatsu.matchless.LocalPassOptions
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.{Chain, Ior, NonEmptyList}
 import cats.implicits._
@@ -848,7 +849,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
         firstMember -> (Identifier.Name("result"): Identifier)
       ))
       val compiled = selectedMember.compiledWithMatchlessOptions(
-        Matchless.LocalPassOptions.None,
+        LocalPassOptions.None,
         enableGlobalInlining = false
       )
       val pick = Identifier.Name("pick")

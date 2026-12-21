@@ -1,8 +1,9 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
+import dev.bosatsu.{Lit, PredefName, PredefNames}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.Matchless._
+
 
 /** Recognize a fold over the code points of a string. The tail is only
   * passed back to the loop, so backends can iterate over the original

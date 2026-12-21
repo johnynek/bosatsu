@@ -1,5 +1,12 @@
 package dev.bosatsu.library
 
+import dev.bosatsu.matchless.{
+  Expr,
+  LocalPassOptions,
+  MatchlessFromTypedExpr,
+  MatchlessGlobalInlining,
+  MatchlessToValue
+}
 import cats.Eval
 import cats.Functor
 import cats.Order
@@ -12,10 +19,6 @@ import dev.bosatsu.{
   Externals,
   FfiCall,
   Identifier,
-  Matchless,
-  MatchlessGlobalInlining,
-  MatchlessFromTypedExpr,
-  MatchlessToValue,
   Nullable,
   Package,
   PackageMap,
@@ -71,7 +74,7 @@ case class LibraryEvaluation[K] private (
       },
       topoSort,
       depFor,
-      Matchless.LocalPassOptions.Default
+      LocalPassOptions.Default
     )
 
   private lazy val envCache =
@@ -121,7 +124,7 @@ case class LibraryEvaluation[K] private (
   private def evalLets(
       scope: K,
       packName: PackageName,
-      exprs: List[(Bindable, Matchless.Expr[K])]
+      exprs: List[(Bindable, Expr[K])]
   ): List[(Bindable, Eval[Value])] = {
     val evalFn: (K, PackageName, Identifier) => Eval[Value] = {
       (srcScope, p, i) =>

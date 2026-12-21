@@ -1,5 +1,10 @@
 package dev.bosatsu.tool
 
+import dev.bosatsu.matchless.{
+  LocalPassOptions,
+  MatchlessFromTypedExpr,
+  MatchlessGlobalInlining
+}
 import cats.{Eval, Order, Show}
 import cats.data.NonEmptyList
 import cats.syntax.all._
@@ -10,9 +15,6 @@ import dev.bosatsu.{
   ExportedName,
   Identifier,
   Kind,
-  Matchless,
-  MatchlessFromTypedExpr,
-  MatchlessGlobalInlining,
   Package,
   PackageMap,
   PackageName,
@@ -556,7 +558,7 @@ private[bosatsu] object MixedCompilationSource {
     }
 
     private def compileWithOptions(
-        localPassOptions: Matchless.LocalPassOptions,
+        localPassOptions: LocalPassOptions,
         enableGlobalInlining: Boolean
     ): SortedMap[MixedScopeKey, MatchlessFromTypedExpr.Compiled[MixedScopeKey]] = {
       val raw = startRaw()
@@ -567,12 +569,12 @@ private[bosatsu] object MixedCompilationSource {
     }
 
     lazy val compiled = compileWithOptions(
-      Matchless.LocalPassOptions.Default,
+      LocalPassOptions.Default,
       enableGlobalInlining = true
     )
 
     def compiledWithMatchlessOptions(
-        localPassOptions: Matchless.LocalPassOptions,
+        localPassOptions: LocalPassOptions,
         enableGlobalInlining: Boolean
     ): SortedMap[MixedScopeKey, MatchlessFromTypedExpr.Compiled[MixedScopeKey]] =
       compileWithOptions(localPassOptions, enableGlobalInlining)

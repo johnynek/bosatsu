@@ -1,5 +1,10 @@
 package dev.bosatsu.library
 
+import dev.bosatsu.matchless.{
+  LocalPassOptions,
+  MatchlessFromTypedExpr,
+  MatchlessGlobalInlining
+}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.{MonadError, Show}
 import cats.data.{NonEmptyList, StateT}
@@ -7,9 +12,6 @@ import cats.syntax.all._
 import dev.bosatsu.{
   ExportedName,
   Identifier,
-  Matchless,
-  MatchlessGlobalInlining,
-  MatchlessFromTypedExpr,
   Package,
   PackageName,
   PackageMap,
@@ -50,11 +52,11 @@ case class DecodedLibraryWithDeps[A](
     MatchlessFromTypedExpr.compile(
       nameVersion,
       lib.implementations,
-      Matchless.LocalPassOptions.Default
+      LocalPassOptions.Default
     )
 
   def compile(
-      localPassOptions: Matchless.LocalPassOptions
+      localPassOptions: LocalPassOptions
   )(implicit ec: Par.EC): MatchlessFromTypedExpr.Compiled[(Name, Version)] =
     MatchlessFromTypedExpr.compile(
       nameVersion,
@@ -391,7 +393,7 @@ object DecodedLibraryWithDeps {
             }
 
           private def compileWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
             if (enableGlobalInlining)
@@ -418,12 +420,12 @@ object DecodedLibraryWithDeps {
           lazy val compiled
               : SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
             compileWithMatchlessOptions(
-              Matchless.LocalPassOptions.Default,
+              LocalPassOptions.Default,
               enableGlobalInlining = true
             )
 
           def compiledWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
             compileWithMatchlessOptions(localPassOptions, enableGlobalInlining)

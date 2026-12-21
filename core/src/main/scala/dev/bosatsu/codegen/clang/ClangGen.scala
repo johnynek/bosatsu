@@ -1,5 +1,7 @@
 package dev.bosatsu.codegen.clang
 
+import dev.bosatsu.matchless.MatchlessStringLoop
+import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
 import cats.data.{StateT, EitherT, NonEmptyList, Chain}
 import java.math.BigInteger
@@ -11,14 +13,12 @@ import dev.bosatsu.{
   InSetCompiler,
   Int64Intrinsics,
   Lit,
-  Matchless,
-  MatchlessStringLoop,
   Package,
   PackageName,
   Predef,
   TypeName
 }
-import dev.bosatsu.Matchless.Expr
+import dev.bosatsu.matchless.Expr
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.hashing.{Algo, HashValue}
 import org.typelevel.paiges.Doc
@@ -389,7 +389,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           pms <- ns.compiled.get(k).toList
           exprs <- pms.get(p).toList
           (b, expr) <- exprs
-        } yield (b, Matchless.recoverTopLevelLambda(expr))
+        } yield (b, matchless.recoverTopLevelLambda(expr))
 
         (k, p, exprs)
       }
@@ -538,7 +538,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
     }
 
     trait Env {
-      import Matchless._
+      import matchless._
 
       type T[A]
       implicit val monadImpl: Monad[T]
@@ -728,19 +728,19 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               }
         }
       // The type of this value must be a C _Bool
-      def compareRelBinOp(rel: Matchless.CompareRel): Code.BinOp =
+      def compareRelBinOp(rel: matchless.CompareRel): Code.BinOp =
         rel match {
-          case Matchless.CompareRel.Eq  => Code.BinOp.Eq
-          case Matchless.CompareRel.Ne  => Code.BinOp.NotEq
-          case Matchless.CompareRel.Lt  => Code.BinOp.Lt
-          case Matchless.CompareRel.Lte => Code.BinOp.LtEq
-          case Matchless.CompareRel.Gt  => Code.BinOp.Gt
-          case Matchless.CompareRel.Gte => Code.BinOp.GtEq
+          case matchless.CompareRel.Eq  => Code.BinOp.Eq
+          case matchless.CompareRel.Ne  => Code.BinOp.NotEq
+          case matchless.CompareRel.Lt  => Code.BinOp.Lt
+          case matchless.CompareRel.Lte => Code.BinOp.LtEq
+          case matchless.CompareRel.Gt  => Code.BinOp.Gt
+          case matchless.CompareRel.Gte => Code.BinOp.GtEq
         }
 
       def compareCmpResult(
           cmp: Code.Expression,
-          rel: Matchless.CompareRel
+          rel: matchless.CompareRel
       ): Code.Expression =
         cmp.bin(compareRelBinOp(rel), Code.IntLiteral.Zero)
 
@@ -749,11 +749,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
       def compareIntExpr(
           left: Code.Expression,
-          rel: Matchless.CompareRel,
+          rel: matchless.CompareRel,
           right: Code.ValueLike
       ): T[Code.ValueLike] =
         rel match {
-          case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
+          case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
             Code.ValueLike
               .applyArgs(
                 RuntimeIdent("bsts_integer_equals"),
@@ -761,7 +761,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               )(newLocalName)
               .map {
                 case expr: Code.Expression
-                    if rel == Matchless.CompareRel.Ne =>
+                    if rel == matchless.CompareRel.Ne =>
                   !expr
                 case other =>
                   other
@@ -777,7 +777,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
       def compareIntZeroExpr(
           left: Code.Expression,
-          rel: Matchless.CompareRel
+          rel: matchless.CompareRel
       ): T[Code.ValueLike] =
         Code.ValueLike
           .applyArgs(
@@ -788,7 +788,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
       def compareInt64Expr(
           left: Code.Expression,
-          rel: Matchless.CompareRel,
+          rel: matchless.CompareRel,
           right: Code.Expression
       ): T[Code.ValueLike] = {
         val lhs = RuntimeIdent("bsts_int64_to_int64")(left)
@@ -803,22 +803,22 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       // dozen.
       def compareFloat64Expr(
           left: Code.Expression,
-          rel: Matchless.CompareRel,
+          rel: matchless.CompareRel,
           right: Code.ValueLike
       ): T[Code.ValueLike] = {
         val (predicate, negated) =
           rel match {
-            case Matchless.CompareRel.Eq  =>
+            case matchless.CompareRel.Eq  =>
               (RuntimeIdent("bsts_float64_equals"), false)
-            case Matchless.CompareRel.Ne  =>
+            case matchless.CompareRel.Ne  =>
               (RuntimeIdent("bsts_float64_equals"), true)
-            case Matchless.CompareRel.Lt  =>
+            case matchless.CompareRel.Lt  =>
               (RuntimeIdent("bsts_float64_lt"), false)
-            case Matchless.CompareRel.Lte =>
+            case matchless.CompareRel.Lte =>
               (RuntimeIdent("bsts_float64_lte"), false)
-            case Matchless.CompareRel.Gt  =>
+            case matchless.CompareRel.Gt  =>
               (RuntimeIdent("bsts_float64_gt"), false)
-            case Matchless.CompareRel.Gte =>
+            case matchless.CompareRel.Gte =>
               (RuntimeIdent("bsts_float64_gte"), false)
           }
         Code.ValueLike
@@ -842,7 +842,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 case c: Lit.Chr =>
                   vl.onExpr { e =>
                     rel match {
-                      case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
+                      case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
                         // each code point has exactly one Char value, and
                         // this one is a constant to the C compiler
                         pv(e.bin(compareRelBinOp(rel), charLiteral(c)))
@@ -854,7 +854,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   vl.onExpr { e =>
                     literal(lit).flatMap { litStr =>
                       rel match {
-                        case Matchless.CompareRel.Eq | Matchless.CompareRel.Ne =>
+                        case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
                           Code.ValueLike
                             .applyArgs(
                               RuntimeIdent("bsts_string_equals"),
@@ -862,7 +862,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                             )(newLocalName)
                             .map {
                               case expr: Code.Expression
-                                  if rel == Matchless.CompareRel.Ne =>
+                                  if rel == matchless.CompareRel.Ne =>
                                 !expr
                               case other =>
                                 other
@@ -1003,7 +1003,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             } yield (name := vl) +: Code.TrueLit
           case TrueConst               => pv(Code.TrueLit)
           case LetBool(name @ Left(LocalAnon(_)), argV, in)
-              if !Matchless.BoolExpr.usesBinding(in, name) =>
+              if !matchless.BoolExpr.usesBinding(in, name) =>
             (innerToValue(argV), boolToValue(in)).mapN(_.discardThen(_))
           case LetBool(name, argV, in) =>
             handleLet(name, argV, boolToValue(in))
@@ -1034,7 +1034,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               CheckVariantSet(_, _, _, _) | CompareLit(_, _, _) |
               CompareInt(_, _, _) | CompareInt64(_, _, _) |
               CompareFloat64(_, _, _) | EqualsNat(_, _) =>
-            // these only read: see Matchless.hasSideEffect
+            // these only read: see matchless.hasSideEffect
             pv(result)
           case And(e1, e2) =>
             afterTrueBool(e2, result).flatMap(afterTrueBool(e1, _))
@@ -1045,8 +1045,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             } yield (name := vl) +: result
           case LetBool(name, argV, in) =>
             if (
-              Matchless.hasSideEffect(in) &&
-              Matchless.BoolExpr.usesBinding(in, name)
+              matchless.hasSideEffect(in) &&
+              matchless.BoolExpr.usesBinding(in, name)
             )
               // what `in` does reads the binding
               handleLet(name, argV, afterTrueBool(in, result))
@@ -1373,7 +1373,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             optimizeInt64LiteralCall(pack, fnName, args)
               .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
           case App(fn, args) =>
-            Matchless.flattenApp2(app) match {
+            matchless.flattenApp2(app) match {
               case Some((steps, last)) =>
                 // Keep both the generated expression and the C parser's
                 // nesting depth bounded across long chains of calls.
@@ -2145,10 +2145,10 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 if (seen(key)) result(state, None)
                 else
                   state.allValues.get(key) match {
-                    case Some((fn: Matchless.Lambda[K], ident))
+                    case Some((fn: matchless.Lambda[K], ident))
                         if fn.captures.isEmpty =>
                       result(state, Some((ident, fn.arity)))
-                    case Some((Matchless.Global(nextK, nextPack, nextB), _)) =>
+                    case Some((matchless.Global(nextK, nextPack, nextB), _)) =>
                       val nextKey = (ns.depFor(nextK, nextPack), nextPack, nextB)
                       loop(state, nextKey, seen + key)
                     case None =>

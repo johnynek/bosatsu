@@ -1,5 +1,6 @@
 package dev.bosatsu
 
+import dev.bosatsu.matchless.MatchlessFromTypedExpr
 import cats.Order
 
 class Issue1633Test extends munit.FunSuite with ParTest {
@@ -67,69 +68,69 @@ main = parse_value(" null")
     }
   }
 
-  private def hasClosureSlotApply[A](expr: Matchless.Expr[A]): Boolean = {
-    def loopExpr(e: Matchless.Expr[A]): Boolean =
+  private def hasClosureSlotApply[A](expr: matchless.Expr[A]): Boolean = {
+    def loopExpr(e: matchless.Expr[A]): Boolean =
       e match {
-        case Matchless.Lambda(captures, _, _, body) =>
+        case matchless.Lambda(captures, _, _, body) =>
           captures.exists(loopExpr) || loopExpr(body)
-        case Matchless.WhileExpr(cond, effectExpr, _) =>
+        case matchless.WhileExpr(cond, effectExpr, _) =>
           loopBool(cond) || loopExpr(effectExpr)
-        case Matchless.App(Matchless.ClosureSlot(_), _) =>
+        case matchless.App(matchless.ClosureSlot(_), _) =>
           true
-        case Matchless.App(fn, args) =>
+        case matchless.App(fn, args) =>
           loopExpr(fn) || args.exists(loopExpr)
-        case Matchless.Let(_, value, in) =>
+        case matchless.Let(_, value, in) =>
           loopExpr(value) || loopExpr(in)
-        case Matchless.LetMut(_, in) =>
+        case matchless.LetMut(_, in) =>
           loopExpr(in)
-        case Matchless.If(cond, thenExpr, elseExpr) =>
+        case matchless.If(cond, thenExpr, elseExpr) =>
           loopBool(cond) || loopExpr(thenExpr) || loopExpr(elseExpr)
-        case Matchless.SwitchVariant(on, _, cases, default) =>
+        case matchless.SwitchVariant(on, _, cases, default) =>
           loopExpr(on) || cases.exists { case (_, branch) =>
             loopExpr(branch)
           } || default.exists(loopExpr)
-        case Matchless.Always(cond, thenExpr) =>
+        case matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
-        case Matchless.PrevNat(of) =>
+        case matchless.PrevNat(of) =>
           loopExpr(of)
-        case Matchless.GetEnumElement(arg, _, _, _, _) =>
+        case matchless.GetEnumElement(arg, _, _, _, _) =>
           loopExpr(arg)
-        case Matchless.GetStructElement(arg, _, _) =>
+        case matchless.GetStructElement(arg, _, _) =>
           loopExpr(arg)
-        case Matchless.Local(_) | Matchless.Global(_, _, _) |
-            Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
-            Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) |
-            Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
-            Matchless.ZeroNat | Matchless.SuccNat =>
+        case matchless.Local(_) | matchless.Global(_, _, _) |
+            matchless.ClosureSlot(_) | matchless.LocalAnon(_) |
+            matchless.LocalAnonMut(_) | matchless.Literal(_) |
+            matchless.LitInt64(_) |
+            matchless.MakeEnum(_, _, _) | matchless.MakeStruct(_) |
+            matchless.ZeroNat | matchless.SuccNat =>
           false
       }
 
-    def loopBool(b: Matchless.BoolExpr[A]): Boolean =
+    def loopBool(b: matchless.BoolExpr[A]): Boolean =
       b match {
-        case Matchless.CompareLit(expr, _, _) =>
+        case matchless.CompareLit(expr, _, _) =>
           loopExpr(expr)
-        case Matchless.CompareInt(left, _, right) =>
+        case matchless.CompareInt(left, _, right) =>
           loopExpr(left) || loopExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
+        case matchless.CompareInt64(left, _, right) =>
           loopExpr(left) || loopExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case matchless.CompareFloat64(left, _, right) =>
           loopExpr(left) || loopExpr(right)
-        case Matchless.EqualsNat(expr, _) =>
+        case matchless.EqualsNat(expr, _) =>
           loopExpr(expr)
-        case Matchless.And(left, right) =>
+        case matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case Matchless.CheckVariant(expr, _, _, _) =>
+        case matchless.CheckVariant(expr, _, _, _) =>
           loopExpr(expr)
-        case Matchless.CheckVariantSet(expr, _, _, _) =>
+        case matchless.CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr)
-        case Matchless.SetMut(_, expr) =>
+        case matchless.SetMut(_, expr) =>
           loopExpr(expr)
-        case Matchless.TrueConst =>
+        case matchless.TrueConst =>
           false
-        case Matchless.LetBool(_, value, in) =>
+        case matchless.LetBool(_, value, in) =>
           loopExpr(value) || loopBool(in)
-        case Matchless.LetMutBool(_, in) =>
+        case matchless.LetMutBool(_, in) =>
           loopBool(in)
       }
 
@@ -142,7 +143,7 @@ main = parse_value(" null")
     withRepro { (pm, _) =>
       given Order[Unit] = Order.fromOrdering
       val compiled =
-        MatchlessFromTypedExpr.compile((), pm, Matchless.LocalPassOptions.Default)
+        MatchlessFromTypedExpr.compile((), pm, matchless.LocalPassOptions.Default)
       val parseValueMatchless = compiled
         .getOrElse(
           reproPackage,
@@ -154,12 +155,12 @@ main = parse_value(" null")
           fail(s"missing ${parseValueName.sourceCodeRepr} in matchless lets")
       }
       parseValueMatchless match {
-        case Matchless.Let(
+        case matchless.Let(
               Right(capturedName),
               _,
-              Matchless.Lambda(captures, _, _, _)
+              matchless.Lambda(captures, _, _, _)
             ) =>
-          assertEquals(captures, Matchless.Local(capturedName) :: Nil)
+          assertEquals(captures, matchless.Local(capturedName) :: Nil)
         case other =>
           fail(s"unexpected parse_value lowering shape: $other")
       }

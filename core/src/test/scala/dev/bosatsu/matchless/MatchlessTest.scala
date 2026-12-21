@@ -1,15 +1,42 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
+import dev.bosatsu.{
+  CompileOptions,
+  Generators,
+  Identifier,
+  Lit,
+  LocationMap,
+  OrderingLaws,
+  matchless as Matchless,
+  Package,
+  PackageMap,
+  PackageName,
+  Par,
+  Parser,
+  Pattern,
+  Platform,
+  Predef,
+  PredefImpl,
+  RecursionKind,
+  Region,
+  StringUtil,
+  TestUtils,
+  TypedExpr,
+  TypeName,
+  Value
+}
 import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.graph.Toposort
+import dev.bosatsu.pattern
 import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop.forAll
 
 import Identifier.{Bindable, Constructor}
-import rankn.DataRepr
+import dev.bosatsu.rankn
+import dev.bosatsu.rankn.DataRepr
 
 import scala.collection.immutable.SortedMap
 import scala.util.Try

@@ -1,5 +1,10 @@
 package dev.bosatsu
 
+import dev.bosatsu.matchless.{
+  Expr as MatchlessExpr,
+  LocalPassOptions,
+  MatchlessFromTypedExpr
+}
 import cats.{Order, Show}
 import cats.data.{Chain, Ior, NonEmptyList, Validated, ValidatedNec}
 import java.nio.file.{Files, Paths}
@@ -305,14 +310,14 @@ object TestUtils {
   )(
       fn: Map[
         PackageName,
-        List[(Identifier.Bindable, Matchless.Expr[Unit])]
+        List[(Identifier.Bindable, MatchlessExpr[Unit])]
       ] => A
   ): A =
     checkPackageMap(statement) { pm =>
       Par.withEC {
         given Order[Unit] = Order.fromOrdering
         val comp =
-          MatchlessFromTypedExpr.compile((), pm, Matchless.LocalPassOptions.Default)
+          MatchlessFromTypedExpr.compile((), pm, LocalPassOptions.Default)
         fn(comp)
       }
     }

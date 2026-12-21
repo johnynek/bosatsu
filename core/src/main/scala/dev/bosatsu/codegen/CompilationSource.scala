@@ -1,13 +1,15 @@
 package dev.bosatsu.codegen
 
+import dev.bosatsu.matchless.{
+  LocalPassOptions,
+  MatchlessFromTypedExpr,
+  MatchlessGlobalInlining
+}
 import cats.{Order, Show}
 import cats.data.NonEmptyList
 import dev.bosatsu.{
   ExportedName,
   Identifier,
-  Matchless,
-  MatchlessGlobalInlining,
-  MatchlessFromTypedExpr,
   Package,
   PackageName,
   PackageMap,
@@ -56,7 +58,7 @@ object CompilationSource {
           lazy val topoSort = pm.topoSort.map(p => ((), p))
 
           private def compileWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] = {
             val raw = MatchlessFromTypedExpr.compileRaw((), pm)
@@ -73,12 +75,12 @@ object CompilationSource {
 
           lazy val compiled =
             compileWithMatchlessOptions(
-              Matchless.LocalPassOptions.Default,
+              LocalPassOptions.Default,
               enableGlobalInlining = true
             )
 
           def compiledWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
             compileWithMatchlessOptions(localPassOptions, enableGlobalInlining)

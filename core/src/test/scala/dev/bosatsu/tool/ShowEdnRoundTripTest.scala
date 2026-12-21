@@ -1,5 +1,12 @@
 package dev.bosatsu.tool
 
+import dev.bosatsu.matchless.{
+  App,
+  Global,
+  LocalPassOptions,
+  MatchlessFromTypedExpr,
+  PassOptions
+}
 import cats.data.NonEmptyList
 import dev.bosatsu.{
   CompileOptions,
@@ -8,8 +15,6 @@ import dev.bosatsu.{
   Json,
   Lit,
   LocationMap,
-  Matchless,
-  MatchlessFromTypedExpr,
   Package,
   PackageMap,
   Par,
@@ -271,7 +276,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
       MatchlessFromTypedExpr.compile(
         (),
         pm,
-        Matchless.LocalPassOptions.Default
+        LocalPassOptions.Default
       )
     }
     val request =
@@ -279,7 +284,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
         selection = ShowSelection.Request(Nil, Nil, Nil),
         ir = Output.ShowIr.Matchless,
         compileOptions = CompileOptions.Default,
-        matchlessPassOptions = Matchless.PassOptions.Default,
+        matchlessPassOptions = PassOptions.Default,
         packageNamesOnly = false,
         validateTypedExpr = false
       )
@@ -359,14 +364,14 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
           externals = Nil,
           defs = List(
             Identifier.Name("main") ->
-              Matchless.App(
-                Matchless.Global(
+              App(
+                Global(
                   (),
                   PackageName.parts("Bosatsu", "Prog"),
                   Identifier.Name("await")
                 ),
                 NonEmptyList.one(
-                  Matchless.Global(
+                  Global(
                     (),
                     PackageName.parts("Zafu", "Tool", "Cat"),
                     Identifier.Name("emit_stderr_line")
@@ -376,7 +381,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
           )
         ) :: Nil,
       typedPasses = CompileOptions.Default.enabledTypedPasses,
-      matchlessPasses = Matchless.PassOptions.Default.enabledPasses,
+      matchlessPasses = PassOptions.Default.enabledPasses,
       packageNamesOnly = false
     )
 

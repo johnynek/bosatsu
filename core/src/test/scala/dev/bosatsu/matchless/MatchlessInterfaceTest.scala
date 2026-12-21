@@ -1,5 +1,17 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
+import dev.bosatsu.{
+  CompileOptions,
+  Identifier,
+  Lit,
+  LocationMap,
+  matchless as Matchless,
+  Package,
+  PackageMap,
+  PackageName,
+  Par,
+  Parser
+}
 import cats.Order
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension

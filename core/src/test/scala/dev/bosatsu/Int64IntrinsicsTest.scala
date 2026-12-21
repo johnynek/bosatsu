@@ -71,64 +71,64 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     )
 
   // True if any node of `expr` satisfies `onExpr` or `onBool`.
-  private def exists[A](expr: Matchless.Expr[A])(
-      onExpr: Matchless.Expr[A] => Boolean,
-      onBool: Matchless.BoolExpr[A] => Boolean
+  private def exists[A](expr: matchless.Expr[A])(
+      onExpr: matchless.Expr[A] => Boolean,
+      onBool: matchless.BoolExpr[A] => Boolean
   ): Boolean = {
-    def loop(e: Matchless.Expr[A]): Boolean =
+    def loop(e: matchless.Expr[A]): Boolean =
       onExpr(e) || (e match {
-        case Matchless.Lambda(captures, _, _, body) =>
+        case matchless.Lambda(captures, _, _, body) =>
           captures.exists(loop) || loop(body)
-        case Matchless.WhileExpr(cond, effectExpr, _) =>
+        case matchless.WhileExpr(cond, effectExpr, _) =>
           loopBool(cond) || loop(effectExpr)
-        case Matchless.App(fn, args) =>
+        case matchless.App(fn, args) =>
           loop(fn) || args.exists(loop)
-        case Matchless.Let(_, value, in) =>
+        case matchless.Let(_, value, in) =>
           loop(value) || loop(in)
-        case Matchless.LetMut(_, in) =>
+        case matchless.LetMut(_, in) =>
           loop(in)
-        case Matchless.If(cond, thenExpr, elseExpr) =>
+        case matchless.If(cond, thenExpr, elseExpr) =>
           loopBool(cond) || loop(thenExpr) || loop(elseExpr)
-        case Matchless.SwitchVariant(on, _, cases, default) =>
+        case matchless.SwitchVariant(on, _, cases, default) =>
           loop(on) || cases.exists { case (_, branch) => loop(branch) } ||
             default.exists(loop)
-        case Matchless.Always(cond, thenExpr) =>
+        case matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loop(thenExpr)
-        case Matchless.PrevNat(of) =>
+        case matchless.PrevNat(of) =>
           loop(of)
-        case Matchless.GetEnumElement(arg, _, _, _, _) =>
+        case matchless.GetEnumElement(arg, _, _, _, _) =>
           loop(arg)
-        case Matchless.GetStructElement(arg, _, _) =>
+        case matchless.GetStructElement(arg, _, _) =>
           loop(arg)
         case _ =>
           false
       })
 
-    def loopBool(b: Matchless.BoolExpr[A]): Boolean =
+    def loopBool(b: matchless.BoolExpr[A]): Boolean =
       onBool(b) || (b match {
-        case Matchless.CompareLit(arg, _, _) =>
+        case matchless.CompareLit(arg, _, _) =>
           loop(arg)
-        case Matchless.CompareInt(left, _, right) =>
+        case matchless.CompareInt(left, _, right) =>
           loop(left) || loop(right)
-        case Matchless.CompareInt64(left, _, right) =>
+        case matchless.CompareInt64(left, _, right) =>
           loop(left) || loop(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case matchless.CompareFloat64(left, _, right) =>
           loop(left) || loop(right)
-        case Matchless.EqualsNat(arg, _) =>
+        case matchless.EqualsNat(arg, _) =>
           loop(arg)
-        case Matchless.And(left, right) =>
+        case matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case Matchless.CheckVariant(arg, _, _, _) =>
+        case matchless.CheckVariant(arg, _, _, _) =>
           loop(arg)
-        case Matchless.CheckVariantSet(arg, _, _, _) =>
+        case matchless.CheckVariantSet(arg, _, _, _) =>
           loop(arg)
-        case Matchless.SetMut(_, value) =>
+        case matchless.SetMut(_, value) =>
           loop(value)
-        case Matchless.LetBool(_, value, in) =>
+        case matchless.LetBool(_, value, in) =>
           loop(value) || loopBool(in)
-        case Matchless.LetMutBool(_, in) =>
+        case matchless.LetMutBool(_, in) =>
           loopBool(in)
-        case Matchless.TrueConst =>
+        case matchless.TrueConst =>
           false
       })
 
@@ -136,7 +136,7 @@ class Int64IntrinsicsTest extends munit.FunSuite {
   }
 
   private def assertBuiltinCompares[K](
-      lets: List[(Identifier.Bindable, Matchless.Expr[K])]
+      lets: List[(Identifier.Bindable, matchless.Expr[K])]
   ): Unit = {
     val byName = lets.toMap
     List("same" -> Intrinsic.EqInt64, "before" -> Intrinsic.CmpInt64).foreach {
@@ -149,7 +149,7 @@ class Int64IntrinsicsTest extends munit.FunSuite {
           exists(expr)(
             _ => false,
             {
-              case Matchless.CompareInt64(_, _, _) => true
+              case matchless.CompareInt64(_, _, _) => true
               case _                               => false
             }
           ),
@@ -158,7 +158,7 @@ class Int64IntrinsicsTest extends munit.FunSuite {
         assert(
           !exists(expr)(
             {
-              case Matchless.Global(_, pack, name) =>
+              case matchless.Global(_, pack, name) =>
                 (pack == Int64Intrinsics.packageName) && (name == intrinsic.name)
               case _ => false
             },

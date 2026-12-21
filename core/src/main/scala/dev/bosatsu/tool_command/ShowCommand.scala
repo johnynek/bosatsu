@@ -1,5 +1,6 @@
 package dev.bosatsu.tool_command
 
+import dev.bosatsu.matchless.{MatchlessFromTypedExpr, Pass}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import com.monovore.decline.Opts
@@ -19,7 +20,6 @@ import dev.bosatsu.tool.{
 }
 import dev.bosatsu.{
   CompileOptions,
-  MatchlessFromTypedExpr,
   Package,
   PackageMap,
   PackageName,
@@ -134,7 +134,7 @@ object ShowCommand {
 
     val disableMatchlessPassOpt =
       Opts
-        .options[dev.bosatsu.Matchless.Pass](
+        .options[Pass](
           "disable-matchless-pass",
           help =
             "disable a Matchless pass: hoist-invariant-loop-lets, reuse-constructors, global-inlining"

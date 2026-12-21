@@ -1,5 +1,15 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
+import dev.bosatsu.{
+  Identifier,
+  InSetCompiler,
+  Lit,
+  Nullable,
+  PackageName,
+  PredefImpl,
+  StringUtil,
+  Value
+}
 import cats.{Eval, Functor, Applicative}
 import cats.data.NonEmptyList
 import cats.evidence.Is
@@ -11,8 +21,6 @@ import Value._
 import BInt.*
 
 object MatchlessToValue {
-  import Matchless._
-
   // reuse some cache structures across a number of calls
   def traverse[F[_]: Functor, A](
       me: F[Expr[A]]
@@ -262,7 +270,7 @@ object MatchlessToValue {
       ): Boolean =
         (left, right) match {
           case (BInt(lhs), BInt(rhs)) =>
-            Matchless.compareRelHolds(rel, lhs.compare(rhs))
+            compareRelHolds(rel, lhs.compare(rhs))
           case _ =>
             false
         }
@@ -274,7 +282,7 @@ object MatchlessToValue {
       ): Boolean =
         (left, right) match {
           case (lhs: java.lang.Long, rhs: java.lang.Long) =>
-            Matchless.compareRelHolds(
+            compareRelHolds(
               rel,
               java.lang.Long.compare(lhs.longValue, rhs.longValue)
             )
@@ -293,7 +301,7 @@ object MatchlessToValue {
           case rhs: Lit.Chr =>
             left match {
               case s: String if s.codePointCount(0, s.length) == 1 =>
-                Matchless.compareRelHolds(
+                compareRelHolds(
                   rel,
                   Integer.compare(s.codePointAt(0), rhs.toCodePoint)
                 )
@@ -303,14 +311,14 @@ object MatchlessToValue {
           case rhs: Lit.StringMatchResult =>
             left match {
               case s: String =>
-                Matchless.compareRelHolds(rel, StringUtil.codePointCompare(s, rhs.asStr))
+                compareRelHolds(rel, StringUtil.codePointCompare(s, rhs.asStr))
               case _ =>
                 false
             }
           case rhs: Lit.Float64 =>
             left match {
               case d: java.lang.Double =>
-                Matchless.compareFloat64Values(d.doubleValue, rel, rhs.toDouble)
+                compareFloat64Values(d.doubleValue, rel, rhs.toDouble)
               case _ =>
                 false
             }
@@ -339,7 +347,7 @@ object MatchlessToValue {
             Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
               (lhs.asExternal.toAny, rhs.asExternal.toAny) match {
                 case (ld: java.lang.Double, rd: java.lang.Double) =>
-                  Matchless.compareFloat64Values(
+                  compareFloat64Values(
                     ld.doubleValue,
                     rel,
                     rd.doubleValue
