@@ -1,20 +1,13 @@
 package dev.bosatsu.codegen.clang
 
+import dev.bosatsu.matchless.{Literal, LocalPassOptions, FromTypedExpr}
 import cats.Show
 import cats.data.NonEmptyList
 import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.{
-  Identifier,
-  Lit,
-  Matchless,
-  MatchlessFromTypedExpr,
-  Package,
-  PackageName,
-  TypeName
-}
+import dev.bosatsu.{Identifier, Lit, Package, PackageName, TypeName}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 class ExternalNamespaceTest extends munit.FunSuite {
@@ -28,13 +21,13 @@ class ExternalNamespaceTest extends munit.FunSuite {
   ): CompilationNamespace[K] =
     namespace(
       externalsMap,
-      SortedMap.empty[K, MatchlessFromTypedExpr.Compiled[K]],
+      SortedMap.empty[K, FromTypedExpr.Compiled[K]],
       Vector.empty
     )
 
   private def namespace(
       externalsMap: SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]],
-      compiledValues: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
+      compiledValues: SortedMap[K, FromTypedExpr.Compiled[K]],
       layers: Vector[NonEmptyList[(K, PackageName)]]
   ): CompilationNamespace[K] =
     new CompilationNamespace[K] {
@@ -50,12 +43,12 @@ class ExternalNamespaceTest extends munit.FunSuite {
 
       def topoSort: Toposort.Result[(K, PackageName)] =
         Toposort.Success(layers)
-      def compiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] =
+      def compiled: SortedMap[K, FromTypedExpr.Compiled[K]] =
         compiledValues
       def compiledWithMatchlessOptions(
-          localPassOptions: Matchless.LocalPassOptions,
+          localPassOptions: LocalPassOptions,
           enableGlobalInlining: Boolean
-      ): SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] =
+      ): SortedMap[K, FromTypedExpr.Compiled[K]] =
         compiled
       def exportedValues(
           packageName: PackageName
@@ -308,7 +301,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
       "native_right" -> Map(nativePackage -> List(nativeName -> tpe))
     )
     val compiled = SortedMap("loose" -> Map(valuePackage -> List(
-      valueName -> Matchless.Literal(Lit(1))
+      valueName -> Literal(Lit(1))
     )))
     val gen = new ClangGen(namespace(
       externals,
@@ -344,8 +337,8 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // version-qualified generated names.
     val library = "lib_v1"
     val compiled = SortedMap(
-      root -> Map(pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(1)))),
-      library -> Map(pack -> List((name: Identifier.Bindable) -> Matchless.Literal(Lit(2))))
+      root -> Map(pack -> List((name: Identifier.Bindable) -> Literal(Lit(1)))),
+      library -> Map(pack -> List((name: Identifier.Bindable) -> Literal(Lit(2))))
     )
     val gen = new ClangGen(namespace(
       externals,
@@ -399,7 +392,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // A non-function top-level value is emitted with an accessor, a static
     // cache and an initializer.
     val compiled = SortedMap(root -> Map(pack -> List(
-      (name: Identifier.Bindable) -> Matchless.Literal(Lit.Str("cached value"))
+      (name: Identifier.Bindable) -> Literal(Lit.Str("cached value"))
     )))
     val gen = new ClangGen(namespace(
       SortedMap("native" -> Map(externalPack -> List((externalName: Identifier.Bindable) -> tpe))),

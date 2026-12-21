@@ -1,5 +1,6 @@
 package dev.bosatsu.tool
 
+import dev.bosatsu.matchless.{Expr, Pass}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.Eval
 import cats.data.{Chain, NonEmptyList}
@@ -12,7 +13,6 @@ import dev.bosatsu.{
   Identifier,
   Json,
   Kind,
-  Matchless as BosatsuMatchless,
   Import,
   Package,
   PackageName,
@@ -39,7 +39,7 @@ sealed abstract class Output[+Path] {
       case Output.TestOutput(resMap, color, quiet) =>
         val hasMissing = resMap.exists(_._2.isEmpty)
         // it would be nice to run in parallel, but
-        // MatchlessToValue is not currently threadsafe
+        // ToValue is not currently threadsafe
         val totalStart = System.nanoTime()
         val evalTest = resMap.map {
           case (p, Some(evalTest)) =>
@@ -313,13 +313,13 @@ object Output {
         ]],
         exportedValues: List[Identifier],
         externals: List[Identifier.Bindable],
-        defs: List[(Identifier.Bindable, BosatsuMatchless.Expr[?])]
+        defs: List[(Identifier.Bindable, Expr[?])]
     )
 
     final case class Matchless(
         packages: List[MatchlessPackage],
         typedPasses: List[CompileOptions.TypedPass],
-        matchlessPasses: List[BosatsuMatchless.Pass],
+        matchlessPasses: List[Pass],
         packageNamesOnly: Boolean
     ) extends ShowValue {
       val ir: ShowIr = ShowIr.Matchless

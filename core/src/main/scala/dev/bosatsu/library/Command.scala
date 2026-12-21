@@ -1,5 +1,6 @@
 package dev.bosatsu.library
 
+import dev.bosatsu.matchless.{FromTypedExpr, Pass}
 import cats.{Monad, MonoidK}
 import cats.arrow.FunctionK
 import cats.data.{
@@ -42,7 +43,6 @@ import dev.bosatsu.{
   PackageName,
   PackageMap,
   Par,
-  MatchlessFromTypedExpr,
   PlatformIO,
   ReservedPackage,
   TypeValidator,
@@ -1878,7 +1878,7 @@ object Command {
 
         val disableMatchlessPassOpt =
           Opts
-            .options[dev.bosatsu.Matchless.Pass](
+            .options[Pass](
               "disable-matchless-pass",
               help =
                 "disable a Matchless pass: hoist-invariant-loop-lets, reuse-constructors, global-inlining"
@@ -1927,7 +1927,7 @@ object Command {
             })
           } else {
             val compiled =
-              MatchlessFromTypedExpr.compile(
+              FromTypedExpr.compile(
                 (),
                 PackageMap.fromIterable(selectedPacks),
                 localPassOptions

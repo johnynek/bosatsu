@@ -1,12 +1,16 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
-import Identifier.{Bindable, Constructor}
+import Lowering.fromLetRaw
+import PostLoweringCleanup.postLoweringCleanup
+import dev.bosatsu.{ExportedName, Kind, PackageMap, PackageName, Par}
+import dev.bosatsu.Identifier.{Bindable, Constructor}
+import dev.bosatsu.rankn
 import cats.Order
 
 import cats.implicits._
 
-object MatchlessFromTypedExpr {
-  type Compiled[+A] = Map[PackageName, List[(Bindable, Matchless.Expr[A])]]
+object FromTypedExpr {
+  type Compiled[+A] = Map[PackageName, List[(Bindable, Expr[A])]]
   // compile a set of packages given a set of external remappings
   def compileRaw[K: Order, A](
       from: K,
@@ -18,7 +22,7 @@ object MatchlessFromTypedExpr {
     * compiling several package maps can start them all and await once, rather
     * than awaiting inside a task on the same pool.
     */
-  private[bosatsu] def startCompileRaw[K: Order, A](
+  def startCompileRaw[K: Order, A](
       from: K,
       pm: PackageMap.Typed[A]
   )(implicit ec: Par.EC): Par.F[Compiled[K]] = {
@@ -57,13 +61,12 @@ object MatchlessFromTypedExpr {
         val lets = pack.lets
 
         Par.start {
-          val exprs: List[(Bindable, Matchless.Expr[K])] =
+          val exprs: List[(Bindable, Expr[K])] =
             rankn.RefSpace.allocCounter
               .flatMap { c =>
                 lets
                   .traverse { case (name, rec, te) =>
-                    Matchless
-                      .fromLetRaw(from, name, rec, te, variantOf, c)
+                    fromLetRaw(from, name, rec, te, variantOf, c)
                       .map((name, _))
                   }
               }
@@ -80,14 +83,14 @@ object MatchlessFromTypedExpr {
   def compile[K: Order, A](
       from: K,
       pm: PackageMap.Typed[A],
-      localPassOptions: Matchless.LocalPassOptions
+      localPassOptions: LocalPassOptions
   )(implicit ec: Par.EC): Compiled[K] =
     cleanup(compileRaw(from, pm), localPassOptions)
 
-  private[bosatsu] def cleanup[K: Order](raw: Compiled[K], localPassOptions: Matchless.LocalPassOptions): Compiled[K] =
+  def cleanup[K: Order](raw: Compiled[K], localPassOptions: LocalPassOptions): Compiled[K] =
     raw.view.mapValues { lets =>
       lets.map { case (name, expr) =>
-        (name, Matchless.postLoweringCleanup(expr, localPassOptions))
+        (name, postLoweringCleanup(expr, localPassOptions))
       }
     }.toMap
 }

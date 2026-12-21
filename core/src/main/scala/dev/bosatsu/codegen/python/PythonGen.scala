@@ -1,5 +1,7 @@
 package dev.bosatsu.codegen.python
 
+import dev.bosatsu.matchless.Expr.{flattenApp2, isIdentity}
+import dev.bosatsu.matchless
 import cats.Monad
 import cats.data.{NonEmptyList, State}
 import cats.parse.{Parser => P}
@@ -9,7 +11,6 @@ import dev.bosatsu.{
   Identifier,
   InSetCompiler,
   Lit,
-  Matchless,
   Par,
   Parser,
   PredefImpl,
@@ -22,7 +23,7 @@ import org.typelevel.paiges.Doc
 import scala.collection.immutable.SortedMap
 
 import Identifier.Bindable
-import Matchless._
+import matchless._
 
 import cats.implicits._
 
@@ -503,7 +504,7 @@ object PythonGen {
   ): Env[Statement] = {
     // if we have a top level let rec with the same name, handle it more cleanly
     me match {
-      // NOTE: MatchlessFromTypedExpr lifts free variables into Lambda.captures,
+      // NOTE: FromTypedExpr lifts free variables into Lambda.captures,
       // so top-level bindings that produce functions show up as Lambda (or the
       // let-rec pattern above). We don't expect general Let-chains ending in a
       // Lambda here, so we fall through to ops.loop below.
@@ -3710,29 +3711,29 @@ object PythonGen {
       ): Env[ValueLike] =
         def compareRelExpr(
             left: Code.Expression,
-            rel: Matchless.CompareRel,
+            rel: matchless.CompareRel,
             right: Code.Expression
         ): Code.Expression =
           rel match {
-            case Matchless.CompareRel.Eq  => left =:= right
-            case Matchless.CompareRel.Ne  => left =!= right
-            case Matchless.CompareRel.Lt  => left :< right
-            case Matchless.CompareRel.Lte => !(right :< left)
-            case Matchless.CompareRel.Gt  => left :> right
-            case Matchless.CompareRel.Gte => !(left :< right)
+            case matchless.CompareRel.Eq  => left =:= right
+            case matchless.CompareRel.Ne  => left =!= right
+            case matchless.CompareRel.Lt  => left :< right
+            case matchless.CompareRel.Lte => !(right :< left)
+            case matchless.CompareRel.Gt  => left :> right
+            case matchless.CompareRel.Gte => !(left :< right)
           }
 
         def compareCmpExpr(
             cmp: Code.Expression,
-            rel: Matchless.CompareRel
+            rel: matchless.CompareRel
         ): Code.Expression =
           rel match {
-            case Matchless.CompareRel.Eq  => cmp =:= 1
-            case Matchless.CompareRel.Ne  => cmp =!= 1
-            case Matchless.CompareRel.Lt  => cmp =:= 0
-            case Matchless.CompareRel.Lte => cmp =!= 2
-            case Matchless.CompareRel.Gt  => cmp =:= 2
-            case Matchless.CompareRel.Gte => cmp =!= 0
+            case matchless.CompareRel.Eq  => cmp =:= 1
+            case matchless.CompareRel.Ne  => cmp =!= 1
+            case matchless.CompareRel.Lt  => cmp =:= 0
+            case matchless.CompareRel.Lte => cmp =!= 2
+            case matchless.CompareRel.Gt  => cmp =:= 2
+            case matchless.CompareRel.Gte => cmp =!= 0
           }
 
         def floatCmpExpr(
@@ -3760,14 +3761,14 @@ object PythonGen {
 
         def compareFloatExpr(
             left: Code.Expression,
-            rel: Matchless.CompareRel,
+            rel: matchless.CompareRel,
             right: Code.Expression
         ): Env[Code.Expression] =
           floatCmpExpr(left, right).map(compareCmpExpr(_, rel))
 
         def compareStringExpr(
             left: Code.Expression,
-            rel: Matchless.CompareRel,
+            rel: matchless.CompareRel,
             right: Code.Expression
         ): Env[Code.Expression] =
           PredefExternal
@@ -3791,8 +3792,8 @@ object PythonGen {
                 Env.onLastM(_)(ex =>
                   if (
                     lit.toStr.isEmpty ||
-                    rel == Matchless.CompareRel.Eq ||
-                    rel == Matchless.CompareRel.Ne
+                    rel == matchless.CompareRel.Eq ||
+                    rel == matchless.CompareRel.Ne
                   ) Env.pure(compareRelExpr(ex, rel, literal))
                   else compareStringExpr(ex, rel, literal)
                 )
@@ -3921,7 +3922,7 @@ object PythonGen {
                 }
             }
           case LetBool(n @ Left(LocalAnon(_)), v, in)
-              if !Matchless.BoolExpr.usesBinding(in, n) =>
+              if !matchless.BoolExpr.usesBinding(in, n) =>
             (
               loop(v, slotName, inlineSlots),
               boolExpr(in, slotName, inlineSlots)
@@ -4159,7 +4160,7 @@ object PythonGen {
             def lower(arg: Expr[K]): Env[ValueLike] =
               loop(arg, slotName, inlineSlots)
 
-            Matchless.flattenApp2(app) match {
+            flattenApp2(app) match {
               case Some((steps, last)) =>
                 val steps1 = steps.map { case (callee, arg) => (callee, lower(arg)) }
                 steps1.toList.foldRight(lower(last)) { case ((callee, arg), tail) =>

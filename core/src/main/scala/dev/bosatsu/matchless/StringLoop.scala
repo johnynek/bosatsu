@@ -1,14 +1,17 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
+import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
+import ExprTraversal.foldNodes
+import dev.bosatsu.{Lit, PredefName, PredefNames}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.Matchless._
+
 
 /** Recognize a fold over the code points of a string. The tail is only
   * passed back to the loop, so backends can iterate over the original
   * string without constructing a new suffix at each step.
   */
-object MatchlessStringLoop {
+object StringLoop {
   private val tailName = PredefName.value("tail_or_empty_String")
   private val unconsName = PredefName.value("uncons_String")
   private val one = Literal(Lit.Integer(1))

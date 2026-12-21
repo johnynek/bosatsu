@@ -975,7 +975,7 @@ class ToolAndLibCommandTest extends FunSuite {
       show: Output.ShowValue,
       packName: String,
       bindableName: String
-  ): Matchless.Expr[?] = {
+  ): matchless.Expr[?] = {
     val matchless = matchlessShowValue(show)
     val pack = matchless.packages.find(_.name.asString == packName).getOrElse {
       fail(s"missing Matchless package $packName")
@@ -987,70 +987,70 @@ class ToolAndLibCommandTest extends FunSuite {
   }
 
   private def containsGlobalExpr(
-      expr: Matchless.Expr[?],
+      expr: matchless.Expr[?],
       packName: String,
       bindableName: String
   ): Boolean = {
     val targetPack = packageName(packName)
     val targetName = Identifier.Name(bindableName)
 
-    def loopExpr(ex: Matchless.Expr[?]): Boolean =
+    def loopExpr(ex: matchless.Expr[?]): Boolean =
       ex match {
-        case Matchless.Global(_, `targetPack`, `targetName`) =>
+        case matchless.Global(_, `targetPack`, `targetName`) =>
           true
-        case Matchless.Lambda(captures, _, _, body) =>
+        case matchless.Lambda(captures, _, _, body) =>
           captures.exists(loopExpr) || loopExpr(body)
-        case Matchless.WhileExpr(cond, effectExpr, _) =>
+        case matchless.WhileExpr(cond, effectExpr, _) =>
           loopBool(cond) || loopExpr(effectExpr)
-        case Matchless.App(fn, args) =>
+        case matchless.App(fn, args) =>
           loopExpr(fn) || args.exists(loopExpr)
-        case Matchless.Let(_, value, in) =>
+        case matchless.Let(_, value, in) =>
           loopExpr(value) || loopExpr(in)
-        case Matchless.LetMut(_, in) =>
+        case matchless.LetMut(_, in) =>
           loopExpr(in)
-        case Matchless.If(cond, thenExpr, elseExpr) =>
+        case matchless.If(cond, thenExpr, elseExpr) =>
           loopBool(cond) || loopExpr(thenExpr) || loopExpr(elseExpr)
-        case Matchless.SwitchVariant(on, _, cases, default) =>
+        case matchless.SwitchVariant(on, _, cases, default) =>
           loopExpr(on) || cases.exists { case (_, branch) =>
             loopExpr(branch)
           } || default.exists(loopExpr)
-        case Matchless.Always(cond, thenExpr) =>
+        case matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
-        case Matchless.PrevNat(of) =>
+        case matchless.PrevNat(of) =>
           loopExpr(of)
-        case ge: Matchless.GetEnumElement[?] =>
+        case ge: matchless.GetEnumElement[?] =>
           loopExpr(ge.arg)
-        case gs: Matchless.GetStructElement[?] =>
+        case gs: matchless.GetStructElement[?] =>
           loopExpr(gs.arg)
         case _ =>
           false
       }
 
-    def loopBool(ex: Matchless.BoolExpr[?]): Boolean =
+    def loopBool(ex: matchless.BoolExpr[?]): Boolean =
       ex match {
-        case Matchless.CompareLit(arg, _, _) =>
+        case matchless.CompareLit(arg, _, _) =>
           loopExpr(arg)
-        case Matchless.CompareInt(left, _, right) =>
+        case matchless.CompareInt(left, _, right) =>
           loopExpr(left) || loopExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
+        case matchless.CompareInt64(left, _, right) =>
           loopExpr(left) || loopExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case matchless.CompareFloat64(left, _, right) =>
           loopExpr(left) || loopExpr(right)
-        case Matchless.EqualsNat(arg, _) =>
+        case matchless.EqualsNat(arg, _) =>
           loopExpr(arg)
-        case Matchless.And(left, right) =>
+        case matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case Matchless.CheckVariant(arg, _, _, _) =>
+        case matchless.CheckVariant(arg, _, _, _) =>
           loopExpr(arg)
-        case Matchless.CheckVariantSet(arg, _, _, _) =>
+        case matchless.CheckVariantSet(arg, _, _, _) =>
           loopExpr(arg)
-        case Matchless.SetMut(_, value) =>
+        case matchless.SetMut(_, value) =>
           loopExpr(value)
-        case Matchless.LetBool(_, value, in) =>
+        case matchless.LetBool(_, value, in) =>
           loopExpr(value) || loopBool(in)
-        case Matchless.LetMutBool(_, in) =>
+        case matchless.LetMutBool(_, in) =>
           loopBool(in)
-        case Matchless.TrueConst =>
+        case matchless.TrueConst =>
           false
       }
 
@@ -2619,7 +2619,7 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(Output.ShowOutput(show, _)) =>
         val expr = matchlessDefExpr(show, "App/Caller", "use")
         assert(!containsGlobalExpr(expr, "App/Helper", "pair"))
-        assertEquals(expr, Matchless.Literal(Lit.fromInt(2)))
+        assertEquals(expr, matchless.Literal(Lit.fromInt(2)))
       case Right(other) =>
         fail(s"unexpected output: $other")
       case Left(err) =>

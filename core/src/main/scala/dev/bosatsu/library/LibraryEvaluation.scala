@@ -1,5 +1,12 @@
 package dev.bosatsu.library
 
+import dev.bosatsu.matchless.{
+  Expr,
+  LocalPassOptions,
+  FromTypedExpr,
+  GlobalInlining,
+  ToValue
+}
 import cats.Eval
 import cats.Functor
 import cats.Order
@@ -12,10 +19,6 @@ import dev.bosatsu.{
   Externals,
   FfiCall,
   Identifier,
-  Matchless,
-  MatchlessGlobalInlining,
-  MatchlessFromTypedExpr,
-  MatchlessToValue,
   Nullable,
   Package,
   PackageMap,
@@ -64,14 +67,14 @@ case class LibraryEvaluation[K] private (
     }
   }
 
-  private lazy val compiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] =
-    MatchlessGlobalInlining.optimize(
+  private lazy val compiled: SortedMap[K, FromTypedExpr.Compiled[K]] =
+    GlobalInlining.optimize(
       scopes.transform { case (scope, data) =>
-        MatchlessFromTypedExpr.compileRaw(scope, data.packages)
+        FromTypedExpr.compileRaw(scope, data.packages)
       },
       topoSort,
       depFor,
-      Matchless.LocalPassOptions.Default
+      LocalPassOptions.Default
     )
 
   private lazy val envCache =
@@ -121,7 +124,7 @@ case class LibraryEvaluation[K] private (
   private def evalLets(
       scope: K,
       packName: PackageName,
-      exprs: List[(Bindable, Matchless.Expr[K])]
+      exprs: List[(Bindable, Expr[K])]
   ): List[(Bindable, Eval[Value])] = {
     val evalFn: (K, PackageName, Identifier) => Eval[Value] = {
       (srcScope, p, i) =>
@@ -136,7 +139,7 @@ case class LibraryEvaluation[K] private (
     val ffunc: Functor[F] =
       Functor[List].compose[BindablePair](using Functor[BindablePair])
 
-    MatchlessToValue.traverse[F, K](exprs)(evalFn)(using ffunc)
+    ToValue.traverse[F, K](exprs)(evalFn)(using ffunc)
   }
 
   private def evaluate(

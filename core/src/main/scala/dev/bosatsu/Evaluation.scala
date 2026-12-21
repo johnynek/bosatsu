@@ -1,5 +1,6 @@
 package dev.bosatsu
 
+import dev.bosatsu.matchless.{Expr as MatchlessExpr, Lowering, ToValue}
 import cats.Eval
 import dev.bosatsu.rankn.Type
 import scala.collection.mutable.HashMap
@@ -42,13 +43,12 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
       thisPack: PackageName,
       lets: List[(Bindable, RecursionKind, TypedExpr[T])]
   ): List[(Bindable, Eval[Value])] = {
-    val exprs: List[(Bindable, Matchless.Expr[Unit])] =
+    val exprs: List[(Bindable, MatchlessExpr[Unit])] =
       rankn.RefSpace.allocCounter
         .flatMap { c =>
           lets
             .traverse { case (name, rec, te) =>
-              Matchless
-                .fromLet((), name, rec, te, gdr, c)
+              Lowering.fromLet((), name, rec, te, gdr, c)
                 .map((name, _))
             }
         }
@@ -64,7 +64,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
     type BindablePair[A] = (Bindable, A)
     val ffunc: cats.Functor[F] =
       cats.Functor[List].compose[BindablePair](using cats.Functor[BindablePair])
-    MatchlessToValue.traverse[F, Unit](exprs)(evalFn)(using ffunc)
+    ToValue.traverse[F, Unit](exprs)(evalFn)(using ffunc)
   }
 
   private def evaluate(packName: PackageName): Map[Identifier, Eval[Value]] = {

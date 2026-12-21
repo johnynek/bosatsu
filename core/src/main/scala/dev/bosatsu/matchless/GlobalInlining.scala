@@ -1,15 +1,21 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
+import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
+import Expr.{flattenApp2, hasSideEffect, isIdentity}
+import ExprAnalysis.{exprWeight, isTriviallyCheap}
+import ParamDemand.parameterDemandSummary
+import PostLoweringCleanup.postLoweringCleanup
+import RefreshAnonBinders.refreshAnonBinders
 import cats.Order
 import cats.data.NonEmptyList
 import cats.implicits._
+import dev.bosatsu.{InlineBenefitModel, PackageName, Par}
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.Matchless.{Expr, Global, Lambda, ParamDemand}
 import dev.bosatsu.graph.Toposort
 
 import scala.collection.immutable.SortedMap
 
-object MatchlessGlobalInlining {
+object GlobalInlining {
   private final case class SummaryKey[K](
       scope: K,
       pack: PackageName,
@@ -45,16 +51,16 @@ object MatchlessGlobalInlining {
   private val MaxExpensiveArgUses = 1
 
   private def cleanedCompiled[K: Order](
-      rawCompiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
-      localPassOptions: Matchless.LocalPassOptions
-  )(implicit ec: Par.EC): SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] = {
+      rawCompiled: SortedMap[K, FromTypedExpr.Compiled[K]],
+      localPassOptions: LocalPassOptions
+  )(implicit ec: Par.EC): SortedMap[K, FromTypedExpr.Compiled[K]] = {
     // Start one task per package across all scopes, then await them here, so
     // no pool task blocks waiting on other tasks.
     val packTasks = rawCompiled.transform { (_, packs) =>
       packs.transform { (_, lets) =>
         Par.start {
           lets.map { case (name, expr) =>
-            (name, Matchless.postLoweringCleanup(expr, localPassOptions))
+            (name, postLoweringCleanup(expr, localPassOptions))
           }
         }
       }
@@ -66,11 +72,11 @@ object MatchlessGlobalInlining {
   }
 
   def optimize[K: Order](
-      rawCompiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
+      rawCompiled: SortedMap[K, FromTypedExpr.Compiled[K]],
       topoSort: Toposort.Result[(K, PackageName)],
       depFor: (K, PackageName) => K,
-      localPassOptions: Matchless.LocalPassOptions
-  )(implicit ec: Par.EC): SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] = {
+      localPassOptions: LocalPassOptions
+  )(implicit ec: Par.EC): SortedMap[K, FromTypedExpr.Compiled[K]] = {
     val cleanedBase = cleanedCompiled(rawCompiled, localPassOptions)
 
     val layers =
@@ -126,7 +132,7 @@ object MatchlessGlobalInlining {
       cleanedLets: List[(Bindable, Expr[K])],
       priorSummaries: Map[SummaryKey[K], InlineSummary[K]],
       depFor: (K, PackageName) => K,
-      localPassOptions: Matchless.LocalPassOptions
+      localPassOptions: LocalPassOptions
   ): (K, PackageName, List[(Bindable, Expr[K])], Map[SummaryKey[K], InlineSummary[K]]) = {
     val byName = cleanedLets.toMap
     val localOrder = localDependencyOrder(scope, pack, cleanedLets, depFor)
@@ -142,8 +148,8 @@ object MatchlessGlobalInlining {
               )
             )
           val rewrittenExpr =
-            Matchless.refreshAnonBinders(
-              Matchless.postLoweringCleanup(
+            refreshAnonBinders(
+              postLoweringCleanup(
                 rewriteExpr(expr0, available, depFor),
                 localPassOptions
               )
@@ -209,7 +215,7 @@ object MatchlessGlobalInlining {
   private def collectGlobals[A](
       expr: Expr[A]
   ): Set[(A, PackageName, Bindable)] = {
-    type Node = Matchless.Expr[A] | Matchless.BoolExpr[A]
+    type Node = Expr[A] | BoolExpr[A]
 
     @annotation.tailrec
     def loop(
@@ -221,55 +227,55 @@ object MatchlessGlobalInlining {
           head match {
             case Lambda(captures, _, _, body) =>
               loop(body :: captures ::: tail, acc)
-            case Matchless.WhileExpr(cond, effectExpr, _) =>
+            case WhileExpr(cond, effectExpr, _) =>
               loop(cond :: effectExpr :: tail, acc)
-            case Matchless.App(fn, args) =>
+            case App(fn, args) =>
               loop(fn :: args.toList ::: tail, acc)
-            case Matchless.Let(_, value, in) =>
+            case Let(_, value, in) =>
               loop(value :: in :: tail, acc)
-            case Matchless.LetMut(_, in) =>
+            case LetMut(_, in) =>
               loop(in :: tail, acc)
-            case Matchless.If(cond, thenExpr, elseExpr) =>
+            case If(cond, thenExpr, elseExpr) =>
               loop(cond :: thenExpr :: elseExpr :: tail, acc)
-            case Matchless.SwitchVariant(on, _, cases, default) =>
+            case SwitchVariant(on, _, cases, default) =>
               loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
-            case Matchless.Always(cond, thenExpr) =>
+            case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
-            case Matchless.PrevNat(of) =>
+            case PrevNat(of) =>
               loop(of :: tail, acc)
             case Global(from, pkg, name) =>
               loop(tail, acc + ((from, pkg, name)))
-            case ge: Matchless.GetEnumElement[?] =>
+            case ge: GetEnumElement[?] =>
               loop(ge.arg :: tail, acc)
-            case gs: Matchless.GetStructElement[?] =>
+            case gs: GetStructElement[?] =>
               loop(gs.arg :: tail, acc)
-            case Matchless.CompareLit(arg, _, _) =>
+            case CompareLit(arg, _, _) =>
               loop(arg :: tail, acc)
-            case Matchless.CompareInt(left, _, right) =>
+            case CompareInt(left, _, right) =>
               loop(left :: right :: tail, acc)
-            case Matchless.CompareInt64(left, _, right) =>
+            case CompareInt64(left, _, right) =>
               loop(left :: right :: tail, acc)
-            case Matchless.CompareFloat64(left, _, right) =>
+            case CompareFloat64(left, _, right) =>
               loop(left :: right :: tail, acc)
-            case Matchless.EqualsNat(arg, _) =>
+            case EqualsNat(arg, _) =>
               loop(arg :: tail, acc)
-            case Matchless.And(left, right) =>
+            case And(left, right) =>
               loop(left :: right :: tail, acc)
-            case Matchless.CheckVariant(arg, _, _, _) =>
+            case CheckVariant(arg, _, _, _) =>
               loop(arg :: tail, acc)
-            case Matchless.CheckVariantSet(arg, _, _, _) =>
+            case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
-            case Matchless.SetMut(_, value) =>
+            case SetMut(_, value) =>
               loop(value :: tail, acc)
-            case Matchless.LetBool(_, value, in) =>
+            case LetBool(_, value, in) =>
               loop(value :: in :: tail, acc)
-            case Matchless.LetMutBool(_, in) =>
+            case LetMutBool(_, in) =>
               loop(in :: tail, acc)
-            case Matchless.Local(_) | Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
-                Matchless.LocalAnonMut(_) | Matchless.Literal(_) | Matchless.LitInt64(_) |
-                Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
-                _: Matchless.SuccNat.type | _: Matchless.ZeroNat.type |
-                _: Matchless.TrueConst.type =>
+            case Local(_) | ClosureSlot(_) | LocalAnon(_) |
+                LocalAnonMut(_) | Literal(_) | LitInt64(_) |
+                MakeEnum(_, _, _) | MakeStruct(_) |
+                _: SuccNat.type | _: ZeroNat.type |
+                _: TrueConst.type =>
               loop(tail, acc)
           }
         case _ =>
@@ -285,7 +291,7 @@ object MatchlessGlobalInlining {
       depFor: (K, PackageName) => K
   ): Expr[K] = {
     var remainingInlineBudget =
-      InlineBenefitModel.definitionInlineBudget(Matchless.exprWeight(expr))
+      InlineBenefitModel.definitionInlineBudget(exprWeight(expr))
 
     def summaryKey(from: K, pack: PackageName, name: Bindable): SummaryKey[K] =
       SummaryKey(depFor(from, pack), pack, name)
@@ -308,12 +314,12 @@ object MatchlessGlobalInlining {
         from: K,
         pack: PackageName,
         name: Bindable
-    ): Option[Matchless.CheapExpr[K]] =
+    ): Option[CheapExpr[K]] =
       summaries
         .get(summaryKey(from, pack, name))
         .filter(shouldInlineReference)
         .flatMap {
-          case ValueSummary(cheap: Matchless.CheapExpr[K], _, _, _) => Some(cheap)
+          case ValueSummary(cheap: CheapExpr[K], _, _, _) => Some(cheap)
           case _: ValueSummary[K] | _: LambdaSummary[K]            => None
         }
 
@@ -322,7 +328,7 @@ object MatchlessGlobalInlining {
         seen: Set[SummaryKey[K]]
     ): Option[Expr[K]] =
       ex match {
-        case Matchless.Global(from, pack, name) =>
+        case Global(from, pack, name) =>
           val key = summaryKey(from, pack, name)
           if (seen(key)) None
           else
@@ -332,42 +338,42 @@ object MatchlessGlobalInlining {
               case _ =>
                 None
             }
-        case lit @ (Matchless.Literal(_) | Matchless.LitInt64(_)) =>
+        case lit @ (Literal(_) | LitInt64(_)) =>
           Some(lit)
-        case enumExpr @ Matchless.MakeEnum(_, 0, _) =>
+        case enumExpr @ MakeEnum(_, 0, _) =>
           Some(enumExpr)
-        case structExpr @ Matchless.MakeStruct(0) =>
+        case structExpr @ MakeStruct(0) =>
           Some(structExpr)
-        case Matchless.ZeroNat =>
-          Some(Matchless.ZeroNat)
-        case Matchless.App(cons @ Matchless.MakeEnum(_, arity, _), args)
+        case ZeroNat =>
+          Some(ZeroNat)
+        case App(cons @ MakeEnum(_, arity, _), args)
             if args.length == arity =>
           args.toList
             .traverse(knownSummaryValue(_, seen))
-            .map(args1 => Matchless.App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case Matchless.App(cons @ Matchless.MakeStruct(arity), args)
+            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
+        case App(cons @ MakeStruct(arity), args)
             if args.length == arity =>
           args.toList
             .traverse(knownSummaryValue(_, seen))
-            .map(args1 => Matchless.App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case Matchless.App(Matchless.SuccNat, NonEmptyList(arg, Nil)) =>
+            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
+        case App(SuccNat, NonEmptyList(arg, Nil)) =>
           knownSummaryValue(arg, seen)
-            .map(arg1 => Matchless.App(Matchless.SuccNat, NonEmptyList.one(arg1)))
-        case Matchless.PrevNat(of) =>
+            .map(arg1 => App(SuccNat, NonEmptyList.one(arg1)))
+        case PrevNat(of) =>
           knownSummaryValue(of, seen).collect {
-            case Matchless.App(Matchless.SuccNat, NonEmptyList(prev, Nil)) => prev
+            case App(SuccNat, NonEmptyList(prev, Nil)) => prev
           }
-        case Matchless.GetEnumElement(arg, variant, index, size, _) =>
+        case GetEnumElement(arg, variant, index, size, _) =>
           knownSummaryValue(arg, seen).flatMap {
-            case Matchless.App(Matchless.MakeEnum(v, arity, _), args)
+            case App(MakeEnum(v, arity, _), args)
                 if (v == variant) && (arity == size) =>
               args.toList.lift(index)
             case _ =>
               None
           }
-        case Matchless.GetStructElement(arg, index, size) =>
+        case GetStructElement(arg, index, size) =>
           knownSummaryValue(arg, seen).flatMap {
-            case Matchless.App(Matchless.MakeStruct(arity), args) if arity == size =>
+            case App(MakeStruct(arity), args) if arity == size =>
               args.toList.lift(index)
             case _ =>
               None
@@ -396,7 +402,7 @@ object MatchlessGlobalInlining {
 
     def rewriteCallee(fn: Expr[K]): Expr[K] =
       fn match {
-        case global @ Matchless.Global(_, _, _) => global
+        case global @ Global(_, _, _) => global
         case other                             => loop(other)
       }
 
@@ -405,20 +411,20 @@ object MatchlessGlobalInlining {
         case Some(inlined) =>
           inlined
         case None =>
-          Matchless.inlineApplyArgs(fn, args) match {
-            case app @ Matchless.App(_, _) => app
+          inlineApplyArgs(fn, args) match {
+            case app @ App(_, _) => app
             case reduced                   => loop(reduced)
           }
       }
 
     def loop(ex: Expr[K]): Expr[K] =
       ex match {
-        case Matchless.Lambda(captures, recursiveName, args, body) =>
-          Matchless.Lambda(captures.map(loop), recursiveName, args, loop(body))
-        case Matchless.WhileExpr(cond, effectExpr, result) =>
-          Matchless.WhileExpr(loopBool(cond), loop(effectExpr), result)
-        case app @ Matchless.App(fn, args) =>
-          Matchless.flattenApp2(app) match {
+        case Lambda(captures, recursiveName, args, body) =>
+          Lambda(captures.map(loop), recursiveName, args, loop(body))
+        case WhileExpr(cond, effectExpr, result) =>
+          WhileExpr(loopBool(cond), loop(effectExpr), result)
+        case app @ App(fn, args) =>
+          flattenApp2(app) match {
             case Some((steps, last)) =>
               val steps1 = steps.map { case (fn, arg) =>
                 (rewriteCallee(fn), loop(arg))
@@ -429,14 +435,14 @@ object MatchlessGlobalInlining {
             case None =>
               rewriteApp(rewriteCallee(fn), args.map(loop))
           }
-        case Matchless.Let(arg, value, in) =>
-          Matchless.Let(arg, loop(value), loop(in))
-        case Matchless.LetMut(name, in) =>
-          Matchless.LetMut(name, loop(in))
-        case Matchless.If(cond, thenExpr, elseExpr) =>
-          Matchless.If(loopBool(cond), loop(thenExpr), loop(elseExpr))
-        case Matchless.SwitchVariant(on, famArities, cases, default) =>
-          Matchless.SwitchVariant(
+        case Let(arg, value, in) =>
+          Let(arg, loop(value), loop(in))
+        case LetMut(name, in) =>
+          LetMut(name, loop(in))
+        case If(cond, thenExpr, elseExpr) =>
+          If(loopBool(cond), loop(thenExpr), loop(elseExpr))
+        case SwitchVariant(on, famArities, cases, default) =>
+          SwitchVariant(
             loopCheap(on),
             famArities,
             cases.map { case (variant, branch) =>
@@ -444,42 +450,42 @@ object MatchlessGlobalInlining {
             },
             default.map(loop)
           )
-        case Matchless.Always(cond, thenExpr) =>
-          Matchless.Always(loopBool(cond), loop(thenExpr))
-        case Matchless.PrevNat(of) =>
-          Matchless.PrevNat(loop(of))
-        case global @ Matchless.Global(from, pack, name) =>
+        case Always(cond, thenExpr) =>
+          Always(loopBool(cond), loop(thenExpr))
+        case PrevNat(of) =>
+          PrevNat(loop(of))
+        case global @ Global(from, pack, name) =>
           inlineReferenceExpr(from, pack, name)
             .fold(global: Expr[K])(loop)
-        case Matchless.GetEnumElement(arg, variant, index, size, famArities) =>
+        case GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten =
-            Matchless.GetEnumElement(loopCheap(arg), variant, index, size, famArities)
+            GetEnumElement(loopCheap(arg), variant, index, size, famArities)
           knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
-        case Matchless.GetStructElement(arg, index, size) =>
+        case GetStructElement(arg, index, size) =>
           val rewritten =
-            Matchless.GetStructElement(loopCheap(arg), index, size)
+            GetStructElement(loopCheap(arg), index, size)
           knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
-        case Matchless.Local(_) | Matchless.ClosureSlot(_) |
-            Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
-            Matchless.Literal(_) | Matchless.LitInt64(_) | Matchless.MakeEnum(_, _, _) |
-            Matchless.MakeStruct(_) | Matchless.SuccNat | Matchless.ZeroNat =>
+        case Local(_) | ClosureSlot(_) |
+            LocalAnon(_) | LocalAnonMut(_) |
+            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
+            MakeStruct(_) | SuccNat | ZeroNat =>
           ex
       }
 
-    def loopCheap(ex: Matchless.CheapExpr[K]): Matchless.CheapExpr[K] =
+    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
       ex match {
-        case global @ Matchless.Global(from, pack, name) =>
+        case global @ Global(from, pack, name) =>
           inlineCheapReference(from, pack, name)
-            .fold(global: Matchless.CheapExpr[K])(loopCheap)
-        case Matchless.GetEnumElement(arg, variant, index, size, famArities) =>
+            .fold(global: CheapExpr[K])(loopCheap)
+        case GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
-            Matchless.GetEnumElement(loopCheap(arg), variant, index, size, famArities)
+            GetEnumElement(loopCheap(arg), variant, index, size, famArities)
           )
-        case Matchless.GetStructElement(arg, index, size) =>
-          foldKnownCheap(Matchless.GetStructElement(loopCheap(arg), index, size))
-        case Matchless.Local(_) | Matchless.ClosureSlot(_) |
-            Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
-            Matchless.Literal(_) | Matchless.LitInt64(_) =>
+        case GetStructElement(arg, index, size) =>
+          foldKnownCheap(GetStructElement(loopCheap(arg), index, size))
+        case Local(_) | ClosureSlot(_) |
+            LocalAnon(_) | LocalAnonMut(_) |
+            Literal(_) | LitInt64(_) =>
           ex
       }
 
@@ -487,39 +493,39 @@ object MatchlessGlobalInlining {
     // that is itself cheap. A known constructor application is a value, but
     // it allocates, so the projection stays.
     def foldKnownCheap(
-        rewritten: Matchless.CheapExpr[K]
-    ): Matchless.CheapExpr[K] =
+        rewritten: CheapExpr[K]
+    ): CheapExpr[K] =
       knownSummaryValue(rewritten, Set.empty) match {
-        case Some(cheap: Matchless.CheapExpr[K]) => loopCheap(cheap)
+        case Some(cheap: CheapExpr[K]) => loopCheap(cheap)
         case _                                   => rewritten
       }
 
-    def loopBool(ex: Matchless.BoolExpr[K]): Matchless.BoolExpr[K] =
+    def loopBool(ex: BoolExpr[K]): BoolExpr[K] =
       ex match {
-        case Matchless.CompareLit(arg, rel, lit) =>
-          Matchless.CompareLit(loopCheap(arg), rel, lit)
-        case Matchless.CompareInt(left, rel, right) =>
-          Matchless.CompareInt(loopCheap(left), rel, loopCheap(right))
-        case Matchless.CompareInt64(left, rel, right) =>
-          Matchless.CompareInt64(loopCheap(left), rel, loopCheap(right))
-        case Matchless.CompareFloat64(left, rel, right) =>
-          Matchless.CompareFloat64(loopCheap(left), rel, loopCheap(right))
-        case Matchless.EqualsNat(arg, nat) =>
-          Matchless.EqualsNat(loopCheap(arg), nat)
-        case Matchless.And(left, right) =>
-          Matchless.And(loopBool(left), loopBool(right))
-        case Matchless.CheckVariant(arg, expect, size, famArities) =>
-          Matchless.CheckVariant(loopCheap(arg), expect, size, famArities)
-        case Matchless.CheckVariantSet(arg, expect, size, famArities) =>
-          Matchless.CheckVariantSet(loopCheap(arg), expect, size, famArities)
-        case Matchless.SetMut(target, value) =>
-          Matchless.SetMut(target, loop(value))
-        case Matchless.LetBool(arg, value, in) =>
-          Matchless.LetBool(arg, loop(value), loopBool(in))
-        case Matchless.LetMutBool(name, in) =>
-          Matchless.LetMutBool(name, loopBool(in))
-        case Matchless.TrueConst =>
-          Matchless.TrueConst
+        case CompareLit(arg, rel, lit) =>
+          CompareLit(loopCheap(arg), rel, lit)
+        case CompareInt(left, rel, right) =>
+          CompareInt(loopCheap(left), rel, loopCheap(right))
+        case CompareInt64(left, rel, right) =>
+          CompareInt64(loopCheap(left), rel, loopCheap(right))
+        case CompareFloat64(left, rel, right) =>
+          CompareFloat64(loopCheap(left), rel, loopCheap(right))
+        case EqualsNat(arg, nat) =>
+          EqualsNat(loopCheap(arg), nat)
+        case And(left, right) =>
+          And(loopBool(left), loopBool(right))
+        case CheckVariant(arg, expect, size, famArities) =>
+          CheckVariant(loopCheap(arg), expect, size, famArities)
+        case CheckVariantSet(arg, expect, size, famArities) =>
+          CheckVariantSet(loopCheap(arg), expect, size, famArities)
+        case SetMut(target, value) =>
+          SetMut(target, loop(value))
+        case LetBool(arg, value, in) =>
+          LetBool(arg, loop(value), loopBool(in))
+        case LetMutBool(name, in) =>
+          LetMutBool(name, loopBool(in))
+        case TrueConst =>
+          TrueConst
       }
 
     def inlineGlobal(
@@ -539,16 +545,16 @@ object MatchlessGlobalInlining {
                   .flatMap { summary =>
                     // Arguments are already rewritten. An identity call needs
                     // neither another traversal nor any of the inline budget.
-                    if (args.tail.isEmpty && Matchless.isIdentity(summary.lambda))
+                    if (args.tail.isEmpty && isIdentity(summary.lambda))
                       Some(args.head)
                     else
                       shouldInline(summary, args, remainingInlineBudget).map { cost =>
                         remainingInlineBudget = (remainingInlineBudget - cost).max(0)
-                        loop(Matchless.inlineApplyArgs(summary.lambda, args))
+                        loop(inlineApplyArgs(summary.lambda, args))
                       }
                   }
             }
-          maybeInlined.orElse(resolvedOpt.map(_ => Matchless.App(resolved, args)))
+          maybeInlined.orElse(resolvedOpt.map(_ => App(resolved, args)))
         case _ =>
           None
       }
@@ -652,14 +658,14 @@ object MatchlessGlobalInlining {
     }
 
   private def resolvesToLambda[A](expr: Expr[A]): Option[Lambda[A]] =
-    Matchless.recoverTopLevelLambda(expr) match {
+    recoverTopLevelLambda(expr) match {
       case lam: Lambda[A] => Some(lam)
       case _              => None
     }
 
   private def isKnownDirectCalleeArgument[A](expr: Expr[A]): Boolean =
     expr match {
-      case Matchless.Global(_, _, _) =>
+      case Global(_, _, _) =>
         true
       case _ =>
         resolvesToLambda(expr).nonEmpty
@@ -668,13 +674,13 @@ object MatchlessGlobalInlining {
   private def isCheapArgument[A](expr: Expr[A]): Boolean =
     expr match {
       // A call with even one argument weighs at least four.
-      case Matchless.App(_, _) => false
+      case App(_, _) => false
       case _ =>
-        Matchless.isTriviallyCheap(expr) ||
-          ((Matchless.exprWeight(expr) <= CheapArgWeightBudget) &&
-            !Matchless.hasSideEffect(expr) &&
-            !Matchless.Expr.readsMutable(expr) &&
-            !Matchless.Expr.containsWhileExpr(expr))
+        isTriviallyCheap(expr) ||
+          ((exprWeight(expr) <= CheapArgWeightBudget) &&
+            !hasSideEffect(expr) &&
+            !Expr.readsMutable(expr) &&
+            !Expr.containsWhileExpr(expr))
     }
 
   private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {
@@ -685,14 +691,14 @@ object MatchlessGlobalInlining {
           true
         case head :: tail =>
           head match {
-            case Matchless.Literal(_) |
-                Matchless.LitInt64(_) |
-                Matchless.MakeEnum(_, 0, _) |
-                Matchless.MakeStruct(0) |
-                Matchless.ZeroNat |
-                (_: Matchless.TrueConst.type) =>
+            case Literal(_) |
+                LitInt64(_) |
+                MakeEnum(_, 0, _) |
+                MakeStruct(0) |
+                ZeroNat |
+                (_: TrueConst.type) =>
               loop(tail)
-            case Matchless.App(cons: Matchless.ConsExpr, args)
+            case App(cons: ConsExpr, args)
                 if args.length == cons.arity =>
               loop(args.toList ::: tail)
             case _ =>
@@ -705,34 +711,34 @@ object MatchlessGlobalInlining {
 
   private def isDirectForwardedValue[A](expr: Expr[A]): Boolean =
     expr match {
-      case Matchless.Local(_) | Matchless.ClosureSlot(_) => true
+      case Local(_) | ClosureSlot(_) => true
       case _                                             => false
     }
 
   @annotation.tailrec
   private def exposesFollowOnReduction[A](expr: Expr[A]): Boolean =
     expr match {
-      case Matchless.App(fn, args)
+      case App(fn, args)
           if args.forall(isDirectForwardedValue) &&
             (fn match {
-              case Matchless.Global(_, _, _) | Matchless.Local(_) |
-                  Matchless.ClosureSlot(_) | Matchless.MakeStruct(_) |
-                  Matchless.MakeEnum(_, _, _) | Matchless.SuccNat =>
+              case Global(_, _, _) | Local(_) |
+                  ClosureSlot(_) | MakeStruct(_) |
+                  MakeEnum(_, _, _) | SuccNat =>
                 true
               case _ =>
                 false
             }) =>
         true
-      case Matchless.GetEnumElement(arg, _, _, _, _) if isDirectForwardedValue(arg) =>
+      case GetEnumElement(arg, _, _, _, _) if isDirectForwardedValue(arg) =>
         true
-      case Matchless.GetStructElement(arg, _, _) if isDirectForwardedValue(arg) =>
+      case GetStructElement(arg, _, _) if isDirectForwardedValue(arg) =>
         true
-      case Matchless.PrevNat(of) if isDirectForwardedValue(of) =>
+      case PrevNat(of) if isDirectForwardedValue(of) =>
         true
-      case Matchless.Let(_, value, in)
+      case Let(_, value, in)
           if isCheapArgument(value) &&
-            !Matchless.hasSideEffect(value) &&
-            !Matchless.Expr.readsMutable(value) =>
+            !hasSideEffect(value) &&
+            !Expr.readsMutable(value) =>
         exposesFollowOnReduction(in)
       case _ =>
         false
@@ -741,12 +747,12 @@ object MatchlessGlobalInlining {
   @annotation.tailrec
   private def exposesBranching[A](expr: Expr[A]): Boolean =
     expr match {
-      case Matchless.If(_, _, _) | Matchless.SwitchVariant(_, _, _, _) =>
+      case If(_, _, _) | SwitchVariant(_, _, _, _) =>
         true
-      case Matchless.Let(_, value, in)
+      case Let(_, value, in)
           if isCheapArgument(value) &&
-            !Matchless.hasSideEffect(value) &&
-            !Matchless.Expr.readsMutable(value) =>
+            !hasSideEffect(value) &&
+            !Expr.readsMutable(value) =>
         exposesBranching(in)
       case _ =>
         false
@@ -755,17 +761,17 @@ object MatchlessGlobalInlining {
   private def summarize[K](
       expr: Expr[K]
   ): Option[InlineSummary[K]] =
-    Matchless.recoverTopLevelLambda(expr) match {
+    recoverTopLevelLambda(expr) match {
       case lam: Lambda[K] =>
-        val bodyWeight = Matchless.exprWeight(expr)
+        val bodyWeight = exprWeight(expr)
         if ((bodyWeight > InlineBodyWeightBudget) || lam.recursiveName.nonEmpty) None
         else {
           Some(
             LambdaSummary(
               lambda = lam,
               bodyWeight = bodyWeight,
-              paramDemand = Matchless.parameterDemandSummary(lam),
-              containsWhileExpr = Matchless.Expr.containsWhileExpr(expr),
+              paramDemand = parameterDemandSummary(lam),
+              containsWhileExpr = Expr.containsWhileExpr(expr),
               exposesFreeMutableAnon = freeMutableAnonIds(expr).nonEmpty,
               exposesBranching = exposesBranching(lam.body),
               exposesFollowOnReduction = exposesFollowOnReduction(lam.body)
@@ -781,32 +787,32 @@ object MatchlessGlobalInlining {
   ): Option[InlineSummary[K]] = {
     def knownValue(ex: Expr[K]): Option[Expr[K]] =
       ex match {
-        case lit @ (Matchless.Literal(_) | Matchless.LitInt64(_)) =>
+        case lit @ (Literal(_) | LitInt64(_)) =>
           Some(lit)
-        case global @ Matchless.Global(_, _, _) =>
+        case global @ Global(_, _, _) =>
           Some(global)
-        case enumExpr @ Matchless.MakeEnum(_, 0, _) =>
+        case enumExpr @ MakeEnum(_, 0, _) =>
           Some(enumExpr)
-        case structExpr @ Matchless.MakeStruct(0) =>
+        case structExpr @ MakeStruct(0) =>
           Some(structExpr)
-        case Matchless.ZeroNat =>
-          Some(Matchless.ZeroNat)
-        case Matchless.App(cons @ Matchless.MakeEnum(_, arity, _), args)
+        case ZeroNat =>
+          Some(ZeroNat)
+        case App(cons @ MakeEnum(_, arity, _), args)
             if args.length == arity =>
           args.toList
             .traverse(knownValue)
-            .map(args1 => Matchless.App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case Matchless.App(cons @ Matchless.MakeStruct(arity), args)
+            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
+        case App(cons @ MakeStruct(arity), args)
             if args.length == arity =>
           args.toList
             .traverse(knownValue)
-            .map(args1 => Matchless.App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case Matchless.App(Matchless.SuccNat, NonEmptyList(arg, Nil)) =>
+            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
+        case App(SuccNat, NonEmptyList(arg, Nil)) =>
           knownValue(arg)
-            .map(arg1 => Matchless.App(Matchless.SuccNat, NonEmptyList.one(arg1)))
-        case Matchless.PrevNat(of) =>
+            .map(arg1 => App(SuccNat, NonEmptyList.one(arg1)))
+        case PrevNat(of) =>
           knownValue(of).collect {
-            case Matchless.App(Matchless.SuccNat, NonEmptyList(prev, Nil)) => prev
+            case App(SuccNat, NonEmptyList(prev, Nil)) => prev
           }
         // There is no case for the read of a field. A field is read out of
         // a CheapExpr, and the only ones with a known value here are a
@@ -817,15 +823,15 @@ object MatchlessGlobalInlining {
       }
 
     if (
-      (Matchless.exprWeight(expr) > TinyBodyWeightBudget) ||
-      Matchless.Expr.containsWhileExpr(expr) ||
+      (exprWeight(expr) > TinyBodyWeightBudget) ||
+      Expr.containsWhileExpr(expr) ||
       freeMutableAnonIds(expr).nonEmpty ||
-      Matchless.hasSideEffect(expr) ||
-      Matchless.Expr.readsMutable(expr)
+      hasSideEffect(expr) ||
+      Expr.readsMutable(expr)
     ) None
     else
       knownValue(expr).flatMap { value =>
-        val bodyWeight = Matchless.exprWeight(value)
+        val bodyWeight = exprWeight(value)
         if (bodyWeight <= TinyBodyWeightBudget)
           Some(
             ValueSummary(
@@ -846,76 +852,76 @@ object MatchlessGlobalInlining {
           captures.iterator.foldLeft(loopExpr(body, boundMuts)) { case (acc, cap) =>
             acc ++ loopExpr(cap, boundMuts)
           }
-        case Matchless.WhileExpr(cond, effectExpr, result) =>
+        case WhileExpr(cond, effectExpr, result) =>
           val resultIds =
             if (boundMuts(result.ident)) Set.empty else Set(result.ident)
           resultIds ++ loopBool(cond, boundMuts) ++ loopExpr(effectExpr, boundMuts)
-        case Matchless.App(fn, args) =>
+        case App(fn, args) =>
           args.iterator.foldLeft(loopExpr(fn, boundMuts)) { case (acc, arg) =>
             acc ++ loopExpr(arg, boundMuts)
           }
-        case Matchless.Let(_, value, in) =>
+        case Let(_, value, in) =>
           loopExpr(value, boundMuts) ++ loopExpr(in, boundMuts)
-        case Matchless.LetMut(name, in) =>
+        case LetMut(name, in) =>
           loopExpr(in, boundMuts + name.ident)
-        case Matchless.If(cond, thenExpr, elseExpr) =>
+        case If(cond, thenExpr, elseExpr) =>
           loopBool(cond, boundMuts) ++ loopExpr(thenExpr, boundMuts) ++ loopExpr(
             elseExpr,
             boundMuts
           )
-        case Matchless.SwitchVariant(on, _, cases, default) =>
+        case SwitchVariant(on, _, cases, default) =>
           loopExpr(on, boundMuts) ++
             cases.iterator.foldLeft(Set.empty[Long]) { case (acc, (_, branch)) =>
               acc ++ loopExpr(branch, boundMuts)
             } ++
             default.fold(Set.empty[Long])(loopExpr(_, boundMuts))
-        case Matchless.Always(cond, thenExpr) =>
+        case Always(cond, thenExpr) =>
           loopBool(cond, boundMuts) ++ loopExpr(thenExpr, boundMuts)
-        case Matchless.PrevNat(of) =>
+        case PrevNat(of) =>
           loopExpr(of, boundMuts)
-        case Matchless.LocalAnonMut(id) =>
+        case LocalAnonMut(id) =>
           if (boundMuts(id)) Set.empty else Set(id)
-        case ge: Matchless.GetEnumElement[?] =>
+        case ge: GetEnumElement[?] =>
           loopExpr(ge.arg, boundMuts)
-        case gs: Matchless.GetStructElement[?] =>
+        case gs: GetStructElement[?] =>
           loopExpr(gs.arg, boundMuts)
-        case Matchless.Local(_) | Matchless.Global(_, _, _) | Matchless.ClosureSlot(_) |
-            Matchless.LocalAnon(_) | Matchless.Literal(_) | Matchless.LitInt64(_) |
-            Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
-            Matchless.SuccNat | Matchless.ZeroNat =>
+        case Local(_) | Global(_, _, _) | ClosureSlot(_) |
+            LocalAnon(_) | Literal(_) | LitInt64(_) |
+            MakeEnum(_, _, _) | MakeStruct(_) |
+            SuccNat | ZeroNat =>
           Set.empty
       }
 
     def loopBool(
-        ex: Matchless.BoolExpr[A],
+        ex: BoolExpr[A],
         boundMuts: Set[Long]
     ): Set[Long] =
       ex match {
-        case Matchless.CompareLit(expr, _, _) =>
+        case CompareLit(expr, _, _) =>
           loopExpr(expr, boundMuts)
-        case Matchless.CompareInt(left, _, right) =>
+        case CompareInt(left, _, right) =>
           loopExpr(left, boundMuts) ++ loopExpr(right, boundMuts)
-        case Matchless.CompareInt64(left, _, right) =>
+        case CompareInt64(left, _, right) =>
           loopExpr(left, boundMuts) ++ loopExpr(right, boundMuts)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case CompareFloat64(left, _, right) =>
           loopExpr(left, boundMuts) ++ loopExpr(right, boundMuts)
-        case Matchless.EqualsNat(expr, _) =>
+        case EqualsNat(expr, _) =>
           loopExpr(expr, boundMuts)
-        case Matchless.And(left, right) =>
+        case And(left, right) =>
           loopBool(left, boundMuts) ++ loopBool(right, boundMuts)
-        case Matchless.CheckVariant(expr, _, _, _) =>
+        case CheckVariant(expr, _, _, _) =>
           loopExpr(expr, boundMuts)
-        case Matchless.CheckVariantSet(expr, _, _, _) =>
+        case CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr, boundMuts)
-        case Matchless.SetMut(target, value) =>
+        case SetMut(target, value) =>
           val targetIds =
             if (boundMuts(target.ident)) Set.empty else Set(target.ident)
           targetIds ++ loopExpr(value, boundMuts)
-        case Matchless.LetBool(_, value, in) =>
+        case LetBool(_, value, in) =>
           loopExpr(value, boundMuts) ++ loopBool(in, boundMuts)
-        case Matchless.LetMutBool(name, in) =>
+        case LetMutBool(name, in) =>
           loopBool(in, boundMuts + name.ident)
-        case Matchless.TrueConst =>
+        case TrueConst =>
           Set.empty
       }
 

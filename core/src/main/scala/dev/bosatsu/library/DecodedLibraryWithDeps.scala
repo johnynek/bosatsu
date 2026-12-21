@@ -1,5 +1,10 @@
 package dev.bosatsu.library
 
+import dev.bosatsu.matchless.{
+  LocalPassOptions,
+  FromTypedExpr,
+  GlobalInlining
+}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.{MonadError, Show}
 import cats.data.{NonEmptyList, StateT}
@@ -7,9 +12,6 @@ import cats.syntax.all._
 import dev.bosatsu.{
   ExportedName,
   Identifier,
-  Matchless,
-  MatchlessGlobalInlining,
-  MatchlessFromTypedExpr,
   Package,
   PackageName,
   PackageMap,
@@ -46,17 +48,17 @@ case class DecodedLibraryWithDeps[A](
 
   def compile(implicit
       ec: Par.EC
-  ): MatchlessFromTypedExpr.Compiled[(Name, Version)] =
-    MatchlessFromTypedExpr.compile(
+  ): FromTypedExpr.Compiled[(Name, Version)] =
+    FromTypedExpr.compile(
       nameVersion,
       lib.implementations,
-      Matchless.LocalPassOptions.Default
+      LocalPassOptions.Default
     )
 
   def compile(
-      localPassOptions: Matchless.LocalPassOptions
-  )(implicit ec: Par.EC): MatchlessFromTypedExpr.Compiled[(Name, Version)] =
-    MatchlessFromTypedExpr.compile(
+      localPassOptions: LocalPassOptions
+  )(implicit ec: Par.EC): FromTypedExpr.Compiled[(Name, Version)] =
+    FromTypedExpr.compile(
       nameVersion,
       lib.implementations,
       localPassOptions
@@ -64,8 +66,8 @@ case class DecodedLibraryWithDeps[A](
 
   def startCompileRaw(implicit
       ec: Par.EC
-  ): Par.F[MatchlessFromTypedExpr.Compiled[(Name, Version)]] =
-    MatchlessFromTypedExpr.startCompileRaw(nameVersion, lib.implementations)
+  ): Par.F[FromTypedExpr.Compiled[(Name, Version)]] =
+    FromTypedExpr.startCompileRaw(nameVersion, lib.implementations)
 
   def filterLets(
       keep: ((Name, Version)) => Option[((PackageName, Identifier)) => Boolean]
@@ -391,13 +393,13 @@ object DecodedLibraryWithDeps {
             }
 
           private def compileWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
-          ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
+          ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
             if (enableGlobalInlining)
               // Start every scope's package tasks before awaiting any, so no
               // pool task blocks waiting on other tasks.
-              MatchlessGlobalInlining.optimize(
+              GlobalInlining.optimize(
                 allDeps
                   .map { dep =>
                     (dep.nameVersion, dep.startCompileRaw)
@@ -416,16 +418,16 @@ object DecodedLibraryWithDeps {
                 .to(SortedMap)
 
           lazy val compiled
-              : SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
+              : SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
             compileWithMatchlessOptions(
-              Matchless.LocalPassOptions.Default,
+              LocalPassOptions.Default,
               enableGlobalInlining = true
             )
 
           def compiledWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
-          ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
+          ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
             compileWithMatchlessOptions(localPassOptions, enableGlobalInlining)
 
           def exportedValues(

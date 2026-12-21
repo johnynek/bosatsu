@@ -1,13 +1,15 @@
 package dev.bosatsu.codegen
 
+import dev.bosatsu.matchless.{
+  LocalPassOptions,
+  FromTypedExpr,
+  GlobalInlining
+}
 import cats.{Order, Show}
 import cats.data.NonEmptyList
 import dev.bosatsu.{
   ExportedName,
   Identifier,
-  Matchless,
-  MatchlessGlobalInlining,
-  MatchlessFromTypedExpr,
   Package,
   PackageName,
   PackageMap,
@@ -56,31 +58,31 @@ object CompilationSource {
           lazy val topoSort = pm.topoSort.map(p => ((), p))
 
           private def compileWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
-          ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] = {
-            val raw = MatchlessFromTypedExpr.compileRaw((), pm)
+          ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] = {
+            val raw = FromTypedExpr.compileRaw((), pm)
             if (enableGlobalInlining)
-              MatchlessGlobalInlining.optimize(
+              GlobalInlining.optimize(
                 SortedMap(() -> raw),
                 topoSort,
                 depFor,
                 localPassOptions
               )
             else
-              SortedMap(() -> MatchlessFromTypedExpr.cleanup(raw, localPassOptions))
+              SortedMap(() -> FromTypedExpr.cleanup(raw, localPassOptions))
           }
 
           lazy val compiled =
             compileWithMatchlessOptions(
-              Matchless.LocalPassOptions.Default,
+              LocalPassOptions.Default,
               enableGlobalInlining = true
             )
 
           def compiledWithMatchlessOptions(
-              localPassOptions: Matchless.LocalPassOptions,
+              localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
-          ): SortedMap[ScopeKey, MatchlessFromTypedExpr.Compiled[ScopeKey]] =
+          ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
             compileWithMatchlessOptions(localPassOptions, enableGlobalInlining)
 
           def exportedValues(

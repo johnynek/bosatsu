@@ -1,22 +1,17 @@
 package dev.bosatsu.tool
 
+import dev.bosatsu.matchless.{Expr, Pass, PassOptions}
 import cats.data.{Validated, ValidatedNel}
 import cats.syntax.all._
 import com.monovore.decline.Argument
-import dev.bosatsu.{
-  CompileOptions,
-  ExportedName,
-  Identifier,
-  Matchless,
-  Package
-}
+import dev.bosatsu.{CompileOptions, ExportedName, Identifier, Package}
 
 object ShowSupport {
   final case class Request(
       selection: ShowSelection.Request,
       ir: Output.ShowIr,
       compileOptions: CompileOptions,
-      matchlessPassOptions: Matchless.PassOptions,
+      matchlessPassOptions: PassOptions,
       packageNamesOnly: Boolean,
       validateTypedExpr: Boolean
   ) {
@@ -61,19 +56,19 @@ object ShowSupport {
       CompileOptions.TypedPass.ordered.map(_.cliName)
     )(CompileOptions.TypedPass.fromCliName)
 
-  implicit val matchlessPassArgument: Argument[Matchless.Pass] =
+  implicit val matchlessPassArgument: Argument[Pass] =
     argumentFor(
       "matchless-pass",
       "matchless pass",
-      Matchless.Pass.ordered.map(_.cliName)
-    )(Matchless.Pass.fromCliName)
+      Pass.ordered.map(_.cliName)
+    )(Pass.fromCliName)
 
   def request(
       selection: ShowSelection.Request,
       ir: Output.ShowIr,
       noOpt: Boolean,
       disabledTypedPasses: Set[CompileOptions.TypedPass],
-      disabledMatchlessPasses: Set[Matchless.Pass],
+      disabledMatchlessPasses: Set[Pass],
       packageNamesOnly: Boolean,
       validateTypedExpr: Boolean
   ): ValidatedNel[String, Request] = {
@@ -109,7 +104,7 @@ object ShowSupport {
             CompileOptions.Mode.Emit
           )
       val matchlessPassOptions =
-        Matchless.PassOptions(Matchless.Pass.defaultSet -- disabledMatchlessPasses)
+        PassOptions(Pass.defaultSet -- disabledMatchlessPasses)
 
       Request(
         selection = selection,
@@ -148,7 +143,7 @@ object ShowSupport {
   def matchlessShowValue(
       packs: List[Package.Typed[Any]],
       request: Request,
-      defsFor: Package.Typed[Any] => List[(Identifier.Bindable, Matchless.Expr[?])]
+      defsFor: Package.Typed[Any] => List[(Identifier.Bindable, Expr[?])]
   ): Output.ShowValue.Matchless =
     Output.ShowValue.Matchless(
       packages = packs.map { pack =>

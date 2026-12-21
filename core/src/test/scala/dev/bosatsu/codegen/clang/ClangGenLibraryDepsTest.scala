@@ -1,5 +1,6 @@
 package dev.bosatsu.codegen.clang
 
+import dev.bosatsu.matchless.LocalPassOptions
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
@@ -19,7 +20,6 @@ import dev.bosatsu.{
   Identifier,
   Lit,
   LocationMap,
-  Matchless,
   Package,
   PackageMap,
   PackageName,
@@ -424,14 +424,14 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assertEquals(ns.identOf(oneKey, one), one.parts)
 
       val noInlining = ns.compiledWithMatchlessOptions(
-        Matchless.LocalPassOptions.Default,
+        LocalPassOptions.Default,
         enableGlobalInlining = false
       )
       assert(noInlining(firstKey)(api).exists(_._1 == pick))
       assert(noInlining(secondKey)(api).exists(_._1 == pick))
 
       val noLocalPasses = ns.compiledWithMatchlessOptions(
-        Matchless.LocalPassOptions.None,
+        LocalPassOptions.None,
         enableGlobalInlining = false
       )
       assert(noLocalPasses(firstKey)(api).exists(_._1 == pick))
@@ -447,7 +447,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assertEquals(reorderedNamespace.depFor(twoKey, api), secondKey)
       assertEquals(
         reorderedNamespace.compiledWithMatchlessOptions(
-          Matchless.LocalPassOptions.None,
+          LocalPassOptions.None,
           enableGlobalInlining = false
         ).iterator.map { case (key, packages) => key -> packages.keySet }
           .toMap,
@@ -457,7 +457,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       val crossOnly = ns.treeShake(Set(cross -> (main: Identifier)))
       assertEquals(crossOnly.depFor(oneKey, exposureOnly), firstKey)
       val shaken = crossOnly.compiledWithMatchlessOptions(
-        Matchless.LocalPassOptions.Default,
+        LocalPassOptions.Default,
         enableGlobalInlining = false
       )
       assert(shaken(oneKey)(one).exists(_._1 == Identifier.Name("result")))
@@ -466,7 +466,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
 
       val bothRoots = ns.treeShake(Set(one -> (main: Identifier), two -> (main: Identifier)))
       val both = bothRoots.compiledWithMatchlessOptions(
-        Matchless.LocalPassOptions.Default,
+        LocalPassOptions.Default,
         enableGlobalInlining = true
       )
       assert(both(firstKey)(api).nonEmpty)
@@ -653,7 +653,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
           namespace: CompilationNamespace[MixedScopeKey]
       ): Set[Ref] =
         namespace.compiledWithMatchlessOptions(
-          Matchless.LocalPassOptions.None,
+          LocalPassOptions.None,
           enableGlobalInlining = false
         ).iterator.flatMap { case (scope, packages) =>
           packages.iterator.flatMap { case (packageName, lets) =>
@@ -674,7 +674,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
 
       val shaken = namespace.treeShake(roots)
       val compiled = shaken.compiledWithMatchlessOptions(
-        Matchless.LocalPassOptions.None,
+        LocalPassOptions.None,
         enableGlobalInlining = false
       )
       assert(compiled(selectedKey)(selectedMember).exists(_._1 == result))

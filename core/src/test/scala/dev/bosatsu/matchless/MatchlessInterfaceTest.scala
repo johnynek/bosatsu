@@ -1,5 +1,17 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
+import dev.bosatsu.{
+  CompileOptions,
+  Identifier,
+  Lit,
+  LocationMap,
+  matchless as Matchless,
+  Package,
+  PackageMap,
+  PackageName,
+  Par,
+  Parser
+}
 import cats.Order
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
@@ -125,7 +137,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
     Par.withEC {
       given Order[Unit] = Order.fromOrdering
       val compiled =
-        MatchlessFromTypedExpr.compile((), fibPm, Matchless.LocalPassOptions.Default)
+        FromTypedExpr.compile((), fibPm, Matchless.LocalPassOptions.Default)
       assert(compiled.contains(PackageName.parts("My", "Fib")))
     }
   }
@@ -183,7 +195,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
         ),
         true
       )
-      Matchless.recoverTopLevelLambda(optimizedWithImpl(callerPack).toMap.apply(use)) match {
+      ApplyArgs.recoverTopLevelLambda(optimizedWithImpl(callerPack).toMap.apply(use)) match {
         case Matchless.Lambda(Nil, None, _, Matchless.Literal(lit)) =>
           assertEquals(lit, Lit.fromInt(0))
         case other =>

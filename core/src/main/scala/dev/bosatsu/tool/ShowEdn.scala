@@ -1,5 +1,8 @@
 package dev.bosatsu.tool
 
+import dev.bosatsu.matchless.ApplyArgs.recoverTopLevelLambda
+import dev.bosatsu.matchless.Expr.flattenApp2
+import dev.bosatsu.matchless
 import cats.Eval
 import cats.data.NonEmptyList
 import cats.parse.{Parser => P}
@@ -36,7 +39,6 @@ import dev.bosatsu.{
   TypedExpr,
   TypeName,
   Identifier,
-  Matchless,
   Variance,
   Program
 }
@@ -1648,14 +1650,14 @@ object ShowEdn {
   private def intAtom(value: Int): Edn =
     sym(value.toString)
 
-  private def encodeAnonName(anon: Matchless.LocalAnon): Edn =
+  private def encodeAnonName(anon: matchless.LocalAnon): Edn =
     nameAtom(s"anon$$${anon.ident}")
 
-  private def encodeAnonMutName(anon: Matchless.LocalAnonMut): Edn =
+  private def encodeAnonMutName(anon: matchless.LocalAnonMut): Edn =
     nameAtom(s"mut$$${anon.ident}")
 
   private def encodeMatchlessBinder(
-      binder: Either[Matchless.LocalAnon, Bindable]
+      binder: Either[matchless.LocalAnon, Bindable]
   ): Edn =
     binder match {
       case Left(anon)  => encodeAnonName(anon)
@@ -1668,28 +1670,28 @@ object ShowEdn {
       case DataRepr.SuccNat => sym("succ-nat")
     }
 
-  private def encodeCompareRel(rel: Matchless.CompareRel): Edn =
+  private def encodeCompareRel(rel: matchless.CompareRel): Edn =
     rel match {
-      case Matchless.CompareRel.Eq  => sym("eq")
-      case Matchless.CompareRel.Ne  => sym("ne")
-      case Matchless.CompareRel.Lt  => sym("lt")
-      case Matchless.CompareRel.Lte => sym("lte")
-      case Matchless.CompareRel.Gt  => sym("gt")
-      case Matchless.CompareRel.Gte => sym("gte")
+      case matchless.CompareRel.Eq  => sym("eq")
+      case matchless.CompareRel.Ne  => sym("ne")
+      case matchless.CompareRel.Lt  => sym("lt")
+      case matchless.CompareRel.Lte => sym("lte")
+      case matchless.CompareRel.Gt  => sym("gt")
+      case matchless.CompareRel.Gte => sym("gte")
     }
 
   private def encodeMatchlessCheapExpr(
-      expr: Matchless.CheapExpr[?],
+      expr: matchless.CheapExpr[?],
       quotePackageNames: Boolean
   ): Edn =
     encodeMatchlessExpr(expr, quotePackageNames)
 
   private def encodeMatchlessBoolExpr(
-      expr: Matchless.BoolExpr[?],
+      expr: matchless.BoolExpr[?],
       quotePackageNames: Boolean
   ): Edn =
     expr match {
-      case Matchless.CompareLit(arg, rel, lit) =>
+      case matchless.CompareLit(arg, rel, lit) =>
         EList(
           List(
             sym("compare-lit"),
@@ -1698,7 +1700,7 @@ object ShowEdn {
             encodeLit(lit)
           )
         )
-      case Matchless.CompareInt(left, rel, right) =>
+      case matchless.CompareInt(left, rel, right) =>
         EList(
           List(
             sym("compare-int"),
@@ -1707,7 +1709,7 @@ object ShowEdn {
             encodeMatchlessCheapExpr(right, quotePackageNames)
           )
         )
-      case Matchless.CompareInt64(left, rel, right) =>
+      case matchless.CompareInt64(left, rel, right) =>
         EList(
           List(
             sym("compare-int64"),
@@ -1716,7 +1718,7 @@ object ShowEdn {
             encodeMatchlessCheapExpr(right, quotePackageNames)
           )
         )
-      case Matchless.CompareFloat64(left, rel, right) =>
+      case matchless.CompareFloat64(left, rel, right) =>
         EList(
           List(
             sym("compare-float64"),
@@ -1725,7 +1727,7 @@ object ShowEdn {
             encodeMatchlessCheapExpr(right, quotePackageNames)
           )
         )
-      case Matchless.EqualsNat(arg, nat) =>
+      case matchless.EqualsNat(arg, nat) =>
         EList(
           List(
             sym("equals-nat"),
@@ -1733,7 +1735,7 @@ object ShowEdn {
             encodeNat(nat)
           )
         )
-      case Matchless.And(left, right)    =>
+      case matchless.And(left, right)    =>
         EList(
           List(
             sym("and"),
@@ -1741,7 +1743,7 @@ object ShowEdn {
             encodeMatchlessBoolExpr(right, quotePackageNames)
           )
         )
-      case Matchless.CheckVariant(arg, expect, size, famArities) =>
+      case matchless.CheckVariant(arg, expect, size, famArities) =>
         EList(
           List(
             sym("check-variant"),
@@ -1751,7 +1753,7 @@ object ShowEdn {
             EVector(famArities.map(intAtom))
           )
         )
-      case Matchless.CheckVariantSet(arg, expect, size, famArities) =>
+      case matchless.CheckVariantSet(arg, expect, size, famArities) =>
         EList(
           List(
             sym("check-variant-set"),
@@ -1761,7 +1763,7 @@ object ShowEdn {
             EVector(famArities.map(intAtom))
           )
         )
-      case Matchless.SetMut(target, value) =>
+      case matchless.SetMut(target, value) =>
         EList(
           List(
             sym("set-mut"),
@@ -1769,9 +1771,9 @@ object ShowEdn {
             encodeMatchlessExpr(value, quotePackageNames)
           )
         )
-      case Matchless.TrueConst =>
+      case matchless.TrueConst =>
         EBool(true)
-      case Matchless.LetBool(arg, value, in) =>
+      case matchless.LetBool(arg, value, in) =>
         EList(
           List(
             sym("let-bool"),
@@ -1780,7 +1782,7 @@ object ShowEdn {
             encodeMatchlessBoolExpr(in, quotePackageNames)
           )
         )
-      case Matchless.LetMutBool(name, span) =>
+      case matchless.LetMutBool(name, span) =>
         EList(
           List(
             sym("let-mut-bool"),
@@ -1791,11 +1793,11 @@ object ShowEdn {
     }
 
   private def encodeMatchlessExpr(
-      expr: Matchless.Expr[?],
+      expr: matchless.Expr[?],
       quotePackageNames: Boolean
   ): Edn =
     expr match {
-      case Matchless.Lambda(captures, recursiveName, args, body) =>
+      case matchless.Lambda(captures, recursiveName, args, body) =>
         val attrs =
           List(
             if (captures.isEmpty) None
@@ -1814,7 +1816,7 @@ object ShowEdn {
         EList(
           sym("lambda") :: attrs.flatMap { case (k, v) => List(k, v) }
         )
-      case Matchless.WhileExpr(cond, effectExpr, result) =>
+      case matchless.WhileExpr(cond, effectExpr, result) =>
         EList(
           List(
             sym("while"),
@@ -1823,7 +1825,7 @@ object ShowEdn {
             encodeAnonMutName(result)
           )
         )
-      case Matchless.Global(_, pack, name) =>
+      case matchless.Global(_, pack, name) =>
         EList(
           List(
             sym("global"),
@@ -1831,22 +1833,22 @@ object ShowEdn {
             nameAtom(name.sourceCodeRepr)
           )
         )
-      case Matchless.Local(arg) =>
+      case matchless.Local(arg) =>
         nameAtom(arg.sourceCodeRepr)
-      case Matchless.ClosureSlot(idx) =>
+      case matchless.ClosureSlot(idx) =>
         nameAtom(s"closure$$$idx")
-      case anon: Matchless.LocalAnon =>
+      case anon: matchless.LocalAnon =>
         encodeAnonName(anon)
-      case anon: Matchless.LocalAnonMut =>
+      case anon: matchless.LocalAnonMut =>
         encodeAnonMutName(anon)
-      case app @ Matchless.App(fn, args) =>
-        def encodeChild(child: Matchless.Expr[?]): Edn =
+      case app @ matchless.App(fn, args) =>
+        def encodeChild(child: matchless.Expr[?]): Edn =
           encodeMatchlessExpr(child, quotePackageNames)
 
-        def encodeApp(callee: Matchless.Expr[?], args: List[Edn]): Edn =
+        def encodeApp(callee: matchless.Expr[?], args: List[Edn]): Edn =
           EList(sym("app") :: encodeChild(callee) :: args)
 
-        Matchless.flattenApp2(app) match {
+        flattenApp2(app) match {
           case Some((steps, last)) =>
             steps.toList.foldRight(encodeChild(last)) { case ((callee, arg), tail) =>
               encodeApp(callee, encodeChild(arg) :: tail :: Nil)
@@ -1854,7 +1856,7 @@ object ShowEdn {
           case None =>
             encodeApp(fn, args.toList.map(encodeChild))
         }
-      case Matchless.Let(arg, value, in) =>
+      case matchless.Let(arg, value, in) =>
         EList(
           List(
             sym("let"),
@@ -1863,7 +1865,7 @@ object ShowEdn {
             encodeMatchlessExpr(in, quotePackageNames)
           )
         )
-      case Matchless.LetMut(name, span) =>
+      case matchless.LetMut(name, span) =>
         EList(
           List(
             sym("let-mut"),
@@ -1871,7 +1873,7 @@ object ShowEdn {
             encodeMatchlessExpr(span, quotePackageNames)
           )
         )
-      case Matchless.If(cond, thenExpr, elseExpr) =>
+      case matchless.If(cond, thenExpr, elseExpr) =>
         EList(
           List(
             sym("if"),
@@ -1880,7 +1882,7 @@ object ShowEdn {
             encodeMatchlessExpr(elseExpr, quotePackageNames)
           )
         )
-      case Matchless.SwitchVariant(on, famArities, cases, default) =>
+      case matchless.SwitchVariant(on, famArities, cases, default) =>
         val attrs =
           List(
             kw("fam-arities") -> EVector(famArities.map(intAtom)),
@@ -1896,7 +1898,7 @@ object ShowEdn {
           List(sym("switch"), encodeMatchlessCheapExpr(on, quotePackageNames)) ++
             attrs.flatMap { case (k, v) => List(k, v) }
         )
-      case Matchless.Always(cond, thenExpr) =>
+      case matchless.Always(cond, thenExpr) =>
         EList(
           List(
             sym("always"),
@@ -1904,7 +1906,7 @@ object ShowEdn {
             encodeMatchlessExpr(thenExpr, quotePackageNames)
           )
         )
-      case Matchless.GetEnumElement(arg, variant, index, size, _) =>
+      case matchless.GetEnumElement(arg, variant, index, size, _) =>
         EList(
           List(
             sym("get-enum"),
@@ -1914,7 +1916,7 @@ object ShowEdn {
             intAtom(size)
           )
         )
-      case Matchless.GetStructElement(arg, index, size) =>
+      case matchless.GetStructElement(arg, index, size) =>
         EList(
           List(
             sym("get-struct"),
@@ -1923,15 +1925,15 @@ object ShowEdn {
             intAtom(size)
           )
         )
-      case Matchless.Literal(lit) =>
+      case matchless.Literal(lit) =>
         EList(List(sym("lit"), encodeLit(lit)))
-      case Matchless.LitInt64(value) =>
+      case matchless.LitInt64(value) =>
         EList(List(sym("lit-int64"), sym(value.toString)))
-      case Matchless.MakeEnum(1, 0, 0 :: 0 :: Nil) =>
+      case matchless.MakeEnum(1, 0, 0 :: 0 :: Nil) =>
         EBool(true)
-      case Matchless.MakeEnum(0, 0, 0 :: 0 :: Nil) =>
+      case matchless.MakeEnum(0, 0, 0 :: 0 :: Nil) =>
         EBool(false)
-      case Matchless.MakeEnum(variant, arity, famArities) =>
+      case matchless.MakeEnum(variant, arity, famArities) =>
         EList(
           List(
             sym("make-enum"),
@@ -1940,25 +1942,25 @@ object ShowEdn {
             EVector(famArities.map(intAtom))
           )
         )
-      case Matchless.MakeStruct(arity) =>
+      case matchless.MakeStruct(arity) =>
         EList(List(sym("make-struct"), intAtom(arity)))
-      case Matchless.ZeroNat =>
+      case matchless.ZeroNat =>
         sym("zero-nat")
-      case Matchless.SuccNat =>
+      case matchless.SuccNat =>
         sym("succ-nat")
-      case Matchless.PrevNat(of) =>
+      case matchless.PrevNat(of) =>
         EList(List(sym("prev-nat"), encodeMatchlessExpr(of, quotePackageNames)))
     }
 
   private def encodeMatchlessTopLet(
-      item: (Bindable, Matchless.Expr[?]),
+      item: (Bindable, matchless.Expr[?]),
       quotePackageNames: Boolean
   ): Edn = {
     val (name, expr0) = item
-    val expr = Matchless.recoverTopLevelLambda(expr0)
+    val expr = recoverTopLevelLambda(expr0)
     val defName =
       expr match {
-        case Matchless.Lambda(_, Some(recName), _, _)
+        case matchless.Lambda(_, Some(recName), _, _)
             if recName == name =>
           "defrec"
         case _ =>
@@ -2181,7 +2183,7 @@ object ShowEdn {
     EVector(passes.map(pass => sym(pass.cliName)))
 
   private def encodeMatchlessPasses(
-      passes: List[Matchless.Pass]
+      passes: List[matchless.Pass]
   ): Edn =
     EVector(passes.map(pass => sym(pass.cliName)))
 
