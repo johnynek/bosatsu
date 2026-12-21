@@ -55,7 +55,9 @@ static void on_timer(uv_timer_t *timer) {
 }
 
 int main(void) {
-  bsts_gc_init();
+  /* GC_init and not the runtime's bsts_gc_init: this builds against the
+   * catalog's runtime, and a release in the catalog may not have it. */
+  GC_init();
   init_statics();
 
   /* Allocate about 100 MiB while only 16 KiB stay live. A collector that
