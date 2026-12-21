@@ -6,7 +6,7 @@ import cats.data.NonEmptyList
 import Identifier.Bindable
 
 class MatchlessApplyArgsTest extends munit.FunSuite {
-  test("Matchless.inlineApplyArgs keeps non-cheap arguments inside If branches") {
+  test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside If branches") {
     val deferred = Identifier.Name("deferred")
     val expensive = Identifier.Name("expensive")
     val actual: Matchless.Expr[Unit] =
@@ -26,7 +26,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         )
       )
 
-    Matchless.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
       case Matchless.If(Matchless.TrueConst, thenExpr, Matchless.Literal(lit)) =>
         assertEquals(thenExpr, actual)
         assertEquals(lit, Lit.fromInt(0))
@@ -37,7 +37,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
-  test("Matchless.inlineApplyArgs keeps non-cheap arguments inside SwitchVariant branches") {
+  test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside SwitchVariant branches") {
     val selector = Identifier.Name("selector")
     val deferred = Identifier.Name("deferred")
     val actual: Matchless.Expr[Unit] =
@@ -61,7 +61,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         )
       )
 
-    Matchless.inlineApplyArgs(
+    ApplyArgs.inlineApplyArgs(
       lam,
       NonEmptyList.of(Matchless.Local(Identifier.Name("sel")), actual)
     ) match {
@@ -77,7 +77,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
-  test("Matchless.inlineApplyArgs directly substitutes single eager non-cheap arguments") {
+  test("ApplyArgs.inlineApplyArgs directly substitutes single eager non-cheap arguments") {
     val arg = Identifier.Name("arg")
     val consume = Identifier.Name("consume")
     val expensive = Identifier.Name("expensive")
@@ -97,7 +97,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         )
       )
 
-    Matchless.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
       case Matchless.App(Matchless.Local(`consume`), appliedArgs) =>
         assertEquals(appliedArgs.toList, actual :: Nil)
       case Matchless.Let(_, `actual`, _) =>
@@ -107,7 +107,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
-  test("Matchless.inlineApplyArgs memoizes repeated eager non-cheap arguments once") {
+  test("ApplyArgs.inlineApplyArgs memoizes repeated eager non-cheap arguments once") {
     val arg = Identifier.Name("arg")
     val consume = Identifier.Name("consume")
     val expensive = Identifier.Name("expensive")
@@ -127,7 +127,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         )
       )
 
-    Matchless.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
       case Matchless.Let(
             Right(tmp),
             `actual`,
@@ -142,7 +142,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
-  test("Matchless.inlineApplyArgs memoizes eager non-cheap args for cheap positions") {
+  test("ApplyArgs.inlineApplyArgs memoizes eager non-cheap args for cheap positions") {
     val arg = Identifier.Name("arg")
     val expensive = Identifier.Name("expensive")
     val actual: Matchless.Expr[Unit] =
@@ -162,7 +162,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         )
       )
 
-    Matchless.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
       case Matchless.Let(
             Right(tmp),
             `actual`,
@@ -181,7 +181,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test(
-    "Matchless.inlineApplyArgs memoizes non-CheapExpr nullary constructors in cheap positions"
+    "ApplyArgs.inlineApplyArgs memoizes non-CheapExpr nullary constructors in cheap positions"
   ) {
     val arg = Identifier.Name("arg")
     val lam: Matchless.Expr[Unit] =
@@ -196,7 +196,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         )
       )
 
-    Matchless.inlineApplyArgs(lam, NonEmptyList.one(Matchless.ZeroNat)) match {
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(Matchless.ZeroNat)) match {
       case Matchless.Let(
             Right(tmp),
             Matchless.ZeroNat,
@@ -215,7 +215,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test(
-    "Matchless.recoverTopLevelLambda beta-reduces let-bound lambda aliases"
+    "ApplyArgs.recoverTopLevelLambda beta-reduces let-bound lambda aliases"
   ) {
     val fnName1 = Identifier.Name("fn1")
     val fnName2 = Identifier.Name("fn2")
@@ -244,7 +244,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     val expr: Matchless.Expr[Unit] =
       Matchless.If(Matchless.TrueConst, branch1, branch2)
 
-    Matchless.recoverTopLevelLambda(expr) match {
+    ApplyArgs.recoverTopLevelLambda(expr) match {
       case Matchless.Lambda(Nil, None, args, body) =>
         val topArg: Matchless.Expr[Unit] = Matchless.Local(args.head)
         def assertReducedAliasCall(

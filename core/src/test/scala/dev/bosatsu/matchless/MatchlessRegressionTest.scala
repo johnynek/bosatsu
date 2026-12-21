@@ -86,7 +86,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
       new Runnable {
         def run(): Unit =
           try {
-            Matchless.fromLet(
+            Lowering.fromLet(
               (),
               Identifier.Name("out"),
               RecursionKind.NonRecursive,
@@ -107,7 +107,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
 
     failure match {
       case Some(_: StackOverflowError) =>
-        fail("Matchless.fromLet should not overflow on deeply nested TypedExpr lets")
+        fail("Lowering.fromLet should not overflow on deeply nested TypedExpr lets")
       case Some(other) =>
         fail(s"unexpected failure compiling deep TypedExpr let-chain: $other")
       case None =>
@@ -119,7 +119,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
       expr: Matchless.Expr[Unit]
   ): Unit =
     try {
-      Matchless.reuseConstructors(expr): Unit
+      ReuseConstructors.reuseConstructors(expr): Unit
       ()
     } catch {
       case _: StackOverflowError =>
@@ -879,7 +879,7 @@ main = three
       closed: Boolean
   ): Unit = {
     given Order[Unit] = Order.fromOrdering
-    assertEquals(Matchless.testComparisonsDirectly(before), after)
+    assertEquals(TestComparisonsDirectly.testComparisonsDirectly(before), after)
     if (closed) assertEquals(valuesOverIntPairs(after), valuesOverIntPairs(before))
   }
 
@@ -1400,9 +1400,9 @@ main = three
     // App, Global, Local and Literal
     val expr = compared(predefFn("add"), localA, intOne)
     def count(limit: Int): Int =
-      Matchless.foldNodesWhile(expr, 0)(_ < limit)((seen, _) => seen + 1)
+      ExprTraversal.foldNodesWhile(expr, 0)(_ < limit)((seen, _) => seen + 1)
 
-    assertEquals(Matchless.foldNodes(expr, 0)((seen, _) => seen + 1), 4)
+    assertEquals(ExprTraversal.foldNodes(expr, 0)((seen, _) => seen + 1), 4)
     assertEquals(count(10), 4)
     assertEquals(count(4), 4)
     assertEquals(count(2), 2)

@@ -1,5 +1,7 @@
 package dev.bosatsu.matchless
 
+import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
+import ExprTraversal.foldNodes
 import dev.bosatsu.{Lit, PredefName, PredefNames}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable

@@ -1,5 +1,6 @@
 package dev.bosatsu.matchless
 
+import Expr.{foldApp2, isIdentity}
 import dev.bosatsu.{
   Identifier,
   InSetCompiler,
@@ -270,7 +271,7 @@ object ToValue {
       ): Boolean =
         (left, right) match {
           case (BInt(lhs), BInt(rhs)) =>
-            compareRelHolds(rel, lhs.compare(rhs))
+            rel.holds(lhs.compare(rhs))
           case _ =>
             false
         }
@@ -282,10 +283,7 @@ object ToValue {
       ): Boolean =
         (left, right) match {
           case (lhs: java.lang.Long, rhs: java.lang.Long) =>
-            compareRelHolds(
-              rel,
-              java.lang.Long.compare(lhs.longValue, rhs.longValue)
-            )
+            rel.holds(java.lang.Long.compare(lhs.longValue, rhs.longValue))
           case _ =>
             false
         }
@@ -301,24 +299,21 @@ object ToValue {
           case rhs: Lit.Chr =>
             left match {
               case s: String if s.codePointCount(0, s.length) == 1 =>
-                compareRelHolds(
-                  rel,
-                  Integer.compare(s.codePointAt(0), rhs.toCodePoint)
-                )
+                rel.holds(Integer.compare(s.codePointAt(0), rhs.toCodePoint))
               case _ =>
                 false
             }
           case rhs: Lit.StringMatchResult =>
             left match {
               case s: String =>
-                compareRelHolds(rel, StringUtil.codePointCompare(s, rhs.asStr))
+                rel.holds(StringUtil.codePointCompare(s, rhs.asStr))
               case _ =>
                 false
             }
           case rhs: Lit.Float64 =>
             left match {
               case d: java.lang.Double =>
-                compareFloat64Values(d.doubleValue, rel, rhs.toDouble)
+                rel.compareFloat64(d.doubleValue, rhs.toDouble)
               case _ =>
                 false
             }
@@ -347,11 +342,7 @@ object ToValue {
             Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
               (lhs.asExternal.toAny, rhs.asExternal.toAny) match {
                 case (ld: java.lang.Double, rd: java.lang.Double) =>
-                  compareFloat64Values(
-                    ld.doubleValue,
-                    rel,
-                    rd.doubleValue
-                  )
+                  rel.compareFloat64(ld.doubleValue, rd.doubleValue)
                 case _ =>
                   false
               }

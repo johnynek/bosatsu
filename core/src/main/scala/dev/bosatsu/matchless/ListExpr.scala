@@ -1,10 +1,11 @@
 package dev.bosatsu.matchless
 
+import ApplyArgs.applyArgs
 import cats.data.NonEmptyList
 
-private val listFamArities = 0 :: 2 :: Nil
-
 object ListExpr {
+  private val listFamArities = List(0, 2)
+
   val Nil: Expr[Nothing] = MakeEnum(0, 0, listFamArities)
   private val consFn = MakeEnum(1, 2, listFamArities)
 

@@ -2,6 +2,7 @@ package external {
   import cats.Order
   import dev.bosatsu.{Identifier, Par, TestUtils}
   import dev.bosatsu.matchless._
+  import dev.bosatsu.matchless.ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds, foldNodes}
 
   // Compile these assertions with the same access as a published backend.
   abstract class StringLoopChecks extends munit.FunSuite {

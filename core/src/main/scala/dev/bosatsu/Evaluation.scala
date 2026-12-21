@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import dev.bosatsu.matchless.{Expr as MatchlessExpr, ToValue, fromLet}
+import dev.bosatsu.matchless.{Expr as MatchlessExpr, Lowering, ToValue}
 import cats.Eval
 import dev.bosatsu.rankn.Type
 import scala.collection.mutable.HashMap
@@ -48,7 +48,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
         .flatMap { c =>
           lets
             .traverse { case (name, rec, te) =>
-              fromLet((), name, rec, te, gdr, c)
+              Lowering.fromLet((), name, rec, te, gdr, c)
                 .map((name, _))
             }
         }

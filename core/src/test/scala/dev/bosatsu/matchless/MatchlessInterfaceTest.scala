@@ -195,7 +195,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
         ),
         true
       )
-      Matchless.recoverTopLevelLambda(optimizedWithImpl(callerPack).toMap.apply(use)) match {
+      ApplyArgs.recoverTopLevelLambda(optimizedWithImpl(callerPack).toMap.apply(use)) match {
         case Matchless.Lambda(Nil, None, _, Matchless.Literal(lit)) =>
           assertEquals(lit, Lit.fromInt(0))
         case other =>

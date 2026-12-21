@@ -1,5 +1,6 @@
 package dev.bosatsu.codegen.python
 
+import dev.bosatsu.matchless.Expr.{flattenApp2, isIdentity}
 import dev.bosatsu.matchless
 import cats.Monad
 import cats.data.{NonEmptyList, State}
@@ -4159,7 +4160,7 @@ object PythonGen {
             def lower(arg: Expr[K]): Env[ValueLike] =
               loop(arg, slotName, inlineSlots)
 
-            matchless.flattenApp2(app) match {
+            flattenApp2(app) match {
               case Some((steps, last)) =>
                 val steps1 = steps.map { case (callee, arg) => (callee, lower(arg)) }
                 steps1.toList.foldRight(lower(last)) { case ((callee, arg), tail) =>

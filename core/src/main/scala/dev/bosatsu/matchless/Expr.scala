@@ -536,6 +536,118 @@ object Expr {
       case Left(LocalAnon(id)) =>
         referencesLocalAnon(expr, id)
     }
+
+  // Newtype constructors and all closed unary identities share this value.
+  val Identity: Lambda[Nothing] = {
+    val arg = Identifier.Synthetic("_identity")
+    Lambda(Nil, None, NonEmptyList.one(arg), Local(arg))
+  }
+
+  def isIdentity[A](expr: Expr[A]): Boolean =
+    expr match {
+      case Lambda(Nil, None, NonEmptyList(x, Nil), Local(y)) => x == y
+      case _                                                => false
+    }
+
+  def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
+    if (isIdentity(fn)) Identity else fn
+
+  // Matchless retains the right-deep binary application shape of TypedExpr.
+  def foldApp2[A, B](root: Expr[A], initial: B)(
+      step: (B, Expr[A], Expr[A]) => B
+  ): (B, Expr[A]) = {
+    @annotation.tailrec
+    def loop(expr: Expr[A], acc: B): (B, Expr[A]) =
+      expr match {
+        case App(fn, NonEmptyList(arg, tail :: Nil)) =>
+          loop(tail, step(acc, fn, arg))
+        case _ =>
+          (acc, expr)
+      }
+
+    loop(root, initial)
+  }
+
+  def flattenApp2[A](
+      root: Expr[A]
+  ): Option[(NonEmptyList[(Expr[A], Expr[A])], Expr[A])] = {
+    val (stepsRev, last) =
+      foldApp2(root, List.empty[(Expr[A], Expr[A])]) { (acc, fn, arg) =>
+        (fn, arg) :: acc
+      }
+    NonEmptyList.fromList(stepsRev.reverse).map((_, last))
+  }
+
+  private def existsApp2[A](root: Expr[A])(p: Expr[A] => Boolean): Boolean = {
+    @annotation.tailrec
+    def loop(expr: Expr[A]): Boolean =
+      expr match {
+        case App(fn, NonEmptyList(arg, tail :: Nil)) =>
+          if (p(fn) || p(arg)) true else loop(tail)
+        case _ =>
+          p(expr)
+      }
+
+    loop(root)
+  }
+
+  def hasSideEffect(bx: BoolExpr[Any]): Boolean =
+    bx match {
+      case SetMut(_, _) => true
+      case TrueConst | CheckVariant(_, _, _, _) | CheckVariantSet(_, _, _, _) |
+          CompareLit(_, _, _) |
+          CompareInt(_, _, _) |
+          CompareInt64(_, _, _) |
+          CompareFloat64(_, _, _) |
+          EqualsNat(_, _) =>
+        false
+      case And(b1, b2)      => hasSideEffect(b1) || hasSideEffect(b2)
+      case LetBool(_, x, b) =>
+        hasSideEffect(b) || hasSideEffect(x)
+      case LetMutBool(_, b) => hasSideEffect(b)
+    }
+
+  def hasSideEffect(bx: Expr[Any]): Boolean =
+    bx match {
+      case _: CheapExpr[?] => false
+      case Always(b, x)    => hasSideEffect(b) || hasSideEffect(x)
+      case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
+        existsApp2(app)(hasSideEffect(_))
+      case App(f, as) =>
+        hasSideEffect(f) || as.exists(hasSideEffect(_))
+      case If(c, t, f) =>
+        hasSideEffect(c) || hasSideEffect(t) || hasSideEffect(f)
+      case SwitchVariant(on, _, cases, default) =>
+        hasSideEffect(on) ||
+          cases.exists { case (_, branch) => hasSideEffect(branch) } ||
+          default.exists(hasSideEffect)
+      case Let(_, x, b) =>
+        hasSideEffect(b) || hasSideEffect(x)
+      case LetMut(_, in) => hasSideEffect(in)
+      case PrevNat(n)    => hasSideEffect(n)
+      case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat |
+          Lambda(_, _, _, _) =>
+        // making a lambda or const is a pure function
+        false
+      case WhileExpr(_, _, _) =>
+        // not all while loops have side effects technically, but we assume yes
+        // for now. We could have a list of all the known control mutables here
+        // but it seems hard
+        true
+    }
+
+  def always[A](cond: BoolExpr[A], thenExpr: Expr[A]): Expr[A] =
+    if (hasSideEffect(cond)) Always(cond, thenExpr)
+    else thenExpr
+
+  private[matchless] val boolFamArities = 0 :: 0 :: Nil
+
+  val FalseExpr: Expr[Nothing] = MakeEnum(0, 0, boolFamArities)
+  val TrueExpr: Expr[Nothing] = MakeEnum(1, 0, boolFamArities)
+  val UnitExpr: Expr[Nothing] = MakeStruct(0)
+
+  def isTrueExpr[A](e: CheapExpr[A]): BoolExpr[A] =
+    CheckVariant(e, 1, 0, boolFamArities)
 }
 // these hold bindings either in the code, or temporary
 // local ones, note CheapExpr never trigger a side effect
@@ -553,21 +665,6 @@ case class Lambda[+A](
 
   def arity: Int = args.length
 }
-
-// Newtype constructors and all closed unary identities share this value.
-val Identity: Lambda[Nothing] = {
-  val arg = Identifier.Synthetic("_identity")
-  Lambda(Nil, None, NonEmptyList.one(arg), Local(arg))
-}
-
-def isIdentity[A](expr: Expr[A]): Boolean =
-  expr match {
-    case Lambda(Nil, None, NonEmptyList(x, Nil), Local(y)) => x == y
-    case _                                                => false
-  }
-
-def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
-  if (isIdentity(fn)) Identity else fn
 
 // This is a while loop, the result of which is result and the body is evaluated
 // while cond is true
@@ -591,45 +688,6 @@ case class LocalAnonMut(ident: Long) extends CheapExpr[Nothing]
 // we aggregate all the applications to potentially make dispatch more efficient
 // note fn is never an App
 case class App[A](fn: Expr[A], arg: NonEmptyList[Expr[A]]) extends Expr[A]
-
-// Matchless retains the right-deep binary application shape of TypedExpr.
-def foldApp2[A, B](root: Expr[A], initial: B)(
-    step: (B, Expr[A], Expr[A]) => B
-): (B, Expr[A]) = {
-  @annotation.tailrec
-  def loop(expr: Expr[A], acc: B): (B, Expr[A]) =
-    expr match {
-      case App(fn, NonEmptyList(arg, tail :: Nil)) =>
-        loop(tail, step(acc, fn, arg))
-      case _ =>
-        (acc, expr)
-    }
-
-  loop(root, initial)
-}
-
-def flattenApp2[A](
-    root: Expr[A]
-): Option[(NonEmptyList[(Expr[A], Expr[A])], Expr[A])] = {
-  val (stepsRev, last) =
-    foldApp2(root, List.empty[(Expr[A], Expr[A])]) { (acc, fn, arg) =>
-      (fn, arg) :: acc
-    }
-  NonEmptyList.fromList(stepsRev.reverse).map((_, last))
-}
-
-private def existsApp2[A](root: Expr[A])(p: Expr[A] => Boolean): Boolean = {
-  @annotation.tailrec
-  def loop(expr: Expr[A]): Boolean =
-    expr match {
-      case App(fn, NonEmptyList(arg, tail :: Nil)) =>
-        if (p(fn) || p(arg)) true else loop(tail)
-      case _ =>
-        p(expr)
-    }
-
-  loop(root)
-}
 
 case class Let[A](
     arg: Either[LocalAnon, Bindable],
@@ -694,6 +752,21 @@ case class LetMut[A](name: LocalAnonMut, span: Expr[A]) extends Expr[A] {
     )
   }
 }
+object LetMut {
+  private[matchless] def bindAll[A](
+      binds: List[LocalAnonMut],
+      in: Expr[A]
+  ): Expr[A] =
+    binds.foldRight(in) { case (anon, rest) =>
+      // TODO: sometimes we generate code like
+      // LetMut(x, Always(SetMut(x, y), f))
+      // with no side effects in y or f
+      // this would be better written as
+      // Let(x, y, f)
+      LetMut(anon, rest)
+    }
+}
+
 case class Literal(lit: Lit) extends CheapExpr[Nothing]
 case class LitInt64(value: Long) extends CheapExpr[Nothing]
 
@@ -1045,51 +1118,6 @@ object LetMutBool {
     lst.foldRight(span)(LetMutBool(_, _))
 }
 
-def hasSideEffect(bx: BoolExpr[Any]): Boolean =
-  bx match {
-    case SetMut(_, _) => true
-    case TrueConst | CheckVariant(_, _, _, _) | CheckVariantSet(_, _, _, _) |
-        CompareLit(_, _, _) |
-        CompareInt(_, _, _) |
-        CompareInt64(_, _, _) |
-        CompareFloat64(_, _, _) |
-        EqualsNat(_, _) =>
-      false
-    case And(b1, b2)      => hasSideEffect(b1) || hasSideEffect(b2)
-    case LetBool(_, x, b) =>
-      hasSideEffect(b) || hasSideEffect(x)
-    case LetMutBool(_, b) => hasSideEffect(b)
-  }
-
-def hasSideEffect(bx: Expr[Any]): Boolean =
-  bx match {
-    case _: CheapExpr[?] => false
-    case Always(b, x)    => hasSideEffect(b) || hasSideEffect(x)
-    case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
-      existsApp2(app)(hasSideEffect(_))
-    case App(f, as) =>
-      hasSideEffect(f) || as.exists(hasSideEffect(_))
-    case If(c, t, f) =>
-      hasSideEffect(c) || hasSideEffect(t) || hasSideEffect(f)
-    case SwitchVariant(on, _, cases, default) =>
-      hasSideEffect(on) ||
-        cases.exists { case (_, branch) => hasSideEffect(branch) } ||
-        default.exists(hasSideEffect)
-    case Let(_, x, b) =>
-      hasSideEffect(b) || hasSideEffect(x)
-    case LetMut(_, in) => hasSideEffect(in)
-    case PrevNat(n)    => hasSideEffect(n)
-    case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat |
-        Lambda(_, _, _, _) =>
-      // making a lambda or const is a pure function
-      false
-    case WhileExpr(_, _, _) =>
-      // not all while loops have side effects technically, but we assume yes
-      // for now. We could have a list of all the known control mutables here
-      // but it seems hard
-      true
-  }
-
 case class If[A](cond: BoolExpr[A], thenExpr: Expr[A], elseExpr: Expr[A])
     extends Expr[A] {
   def flatten: (NonEmptyList[(BoolExpr[A], Expr[A])], Expr[A]) = {
@@ -1186,10 +1214,15 @@ object Always {
         case _ => None
       }
   }
+
+  private[matchless] def setAll[A](
+      ls: List[(LocalAnonMut, Expr[A])],
+      ret: Expr[A]
+  ): Expr[A] =
+    ls.foldRight(ret) { case ((l, e), r) =>
+      Always(SetMut(l, e), r)
+    }
 }
-def always[A](cond: BoolExpr[A], thenExpr: Expr[A]): Expr[A] =
-  if (hasSideEffect(cond)) Always(cond, thenExpr)
-  else thenExpr
 
 /** These aren't really super cheap, but when we treat them cheap we check
   * that we will only call them one time
@@ -1216,15 +1249,6 @@ sealed abstract class ConsExpr extends Expr[Nothing] {
 case class MakeEnum(variant: Int, arity: Int, famArities: List[Int])
     extends ConsExpr
 
-private[matchless] val boolFamArities = 0 :: 0 :: Nil
-
-val FalseExpr: Expr[Nothing] = MakeEnum(0, 0, boolFamArities)
-val TrueExpr: Expr[Nothing] = MakeEnum(1, 0, boolFamArities)
-val UnitExpr: Expr[Nothing] = MakeStruct(0)
-
-def isTrueExpr[A](e: CheapExpr[A]): BoolExpr[A] =
-  CheckVariant(e, 1, 0, boolFamArities)
-
 case class MakeStruct(arity: Int) extends ConsExpr {
   Require(arity != 1)
 }
@@ -1239,24 +1263,3 @@ case object SuccNat extends ConsExpr {
 case class PrevNat[A](of: Expr[A]) extends Expr[A]
 
 type ExprOrBool[A] = Expr[A] | BoolExpr[A]
-
-private[matchless] def letAnons[A](
-    binds: List[(LocalAnon, Expr[A])],
-    in: Expr[A]
-): Expr[A] =
-  Let.bindAnons(binds, in)
-
-private[matchless] def letMutAll[A](binds: List[LocalAnonMut], in: Expr[A]): Expr[A] =
-  binds.foldRight(in) { case (anon, rest) =>
-    // TODO: sometimes we generate code like
-    // LetMut(x, Always(SetMut(x, y), f))
-    // with no side effects in y or f
-    // this would be better written as
-    // Let(x, y, f)
-    LetMut(anon, rest)
-  }
-
-private[matchless] def setAll[A](ls: List[(LocalAnonMut, Expr[A])], ret: Expr[A]): Expr[A] =
-  ls.foldRight(ret) { case ((l, e), r) =>
-    Always(SetMut(l, e), r)
-  }

@@ -1,5 +1,8 @@
 package dev.bosatsu.matchless
 
+import Always.setAll
+import ApplyArgs.applyArgs
+import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
 import cats.{Defer, Monad}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Constructor
@@ -261,14 +264,6 @@ object StringMatcher {
         s"string match bind index out of bounds: idx=$idx, binds=${bindTargets.length}"
       )
       // $COVERAGE-ON$
-    }
-
-  private def setAll[A](
-      ls: List[(LocalAnonMut, Expr[A])],
-      ret: Expr[A]
-  ): Expr[A] =
-    ls.foldRight(ret) { case ((l, e), r) =>
-      Always(SetMut(l, e), r)
     }
 
   private def exactBindCount(parts: NonEmptyList[ExactStrPart]): Int =

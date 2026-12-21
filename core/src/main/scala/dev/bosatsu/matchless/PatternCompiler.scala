@@ -1,5 +1,11 @@
 package dev.bosatsu.matchless
 
+import Always.setAll
+import ApplyArgs.applyArgs
+import BuiltinCompareDomain.cmpBuiltinArgs
+import CompareRel.{comparisonObservation, comparisonTrueVariants}
+import Expr.{FalseExpr, TrueExpr, UnitExpr, always, boolFamArities, isTrueExpr}
+import PatternCombinations.{product, stopAt}
 import cats.{Defer, Monad, Order}
 import cats.data.{Chain, NonEmptyList, OptionT, WriterT}
 import dev.bosatsu.Identifier.{Bindable, Constructor}
@@ -16,51 +22,55 @@ import dev.bosatsu.{
 
 import cats.implicits._
 
-private val SwitchVariantMinCases: Int = 4
-private val LiteralTreeMinCases: Int = 4
+private[matchless] object PatternCompiler {
+  private val SwitchVariantMinCases: Int = 4
+  private val LiteralTreeMinCases: Int = 4
 
-// Passes `arg` to `fn` if it is a cheap expression that `keepCheap`
-// accepts, else binds it to an anonymous local and passes that.
-private inline def maybeMemoWith[F[_]: Monad, A, R](
-    arg: Expr[A],
-    tmp: F[Long],
-    inline keepCheap: CheapExpr[A] => Boolean
-)(
-    inline fn: CheapExpr[A] => F[R]
-)(
-    inline bind: (LocalAnon, Expr[A], R) => R
-): F[R] =
-  arg match {
-    case c: CheapExpr[A] if keepCheap(c) => fn(c)
-    case _               =>
-      for {
-        nm <- tmp
-        bound = LocalAnon(nm)
-        res <- fn(bound)
-      } yield bind(bound, arg, res)
-  }
+  // Passes `arg` to `fn` if it is a cheap expression that `keepCheap`
+  // accepts, else binds it to an anonymous local and passes that.
+  private inline def maybeMemoWith[F[_]: Monad, A, R](
+      arg: Expr[A],
+      tmp: F[Long],
+      inline keepCheap: CheapExpr[A] => Boolean
+  )(
+      inline fn: CheapExpr[A] => F[R]
+  )(
+      inline bind: (LocalAnon, Expr[A], R) => R
+  ): F[R] =
+    arg match {
+      case c: CheapExpr[A] if keepCheap(c) => fn(c)
+      case _               =>
+        for {
+          nm <- tmp
+          bound = LocalAnon(nm)
+          res <- fn(bound)
+        } yield bind(bound, arg, res)
+    }
 
-private inline def maybeMemo[F[_]: Monad, A](
-    arg: Expr[A],
-    tmp: F[Long],
-    inline keepCheap: CheapExpr[A] => Boolean
-)(inline fn: CheapExpr[A] => F[Expr[A]]): F[Expr[A]] =
-  maybeMemoWith(arg, tmp, keepCheap)(fn) { (bound, inExpr, inBody) =>
-    Let(bound, inExpr, inBody)
-  }
+  private inline def maybeMemo[F[_]: Monad, A](
+      arg: Expr[A],
+      tmp: F[Long],
+      inline keepCheap: CheapExpr[A] => Boolean
+  )(inline fn: CheapExpr[A] => F[Expr[A]]): F[Expr[A]] =
+    maybeMemoWith(arg, tmp, keepCheap)(fn) { (bound, inExpr, inBody) =>
+      Let(bound, inExpr, inBody)
+    }
 
-private val empty = (PackageName.PredefName, PredefNames.EmptyList)
-private val cons = (PackageName.PredefName, PredefNames.NonEmptyList)
+  private val empty = (PackageName.PredefName, PredefNames.EmptyList)
+  private val cons = (PackageName.PredefName, PredefNames.NonEmptyList)
 
-private val revName = PredefName.value("reverse")
-private def reverseFn[A](from: A) =
-  Global[A](from, PackageName.PredefName, revName)
+  private val revName = PredefName.value("reverse")
+  private def reverseFn[A](from: A) =
+    Global[A](from, PackageName.PredefName, revName)
+}
 
 private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     from: B,
     variantOf: (PackageName, Constructor) => Option[DataRepr],
     makeAnon: F[Long]
 ) {
+  import PatternCompiler._
+
   private type UnionMatch =
     NonEmptyList[(List[LocalAnonMut], BoolExpr[B], List[(Bindable, Expr[B])])]
   private type CandidateGuard = List[(Bindable, Expr[B])] => F[BoolExpr[B]]
@@ -168,7 +178,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       right: Expr[B]
   ): F[Expr[B]] =
     memoizeBinaryExpr(left, right) { (leftCheap, rightCheap) =>
-      If(comparePredicate(domain, leftCheap, rel, rightCheap), TrueExpr, FalseExpr)
+      If(domain.comparePredicate(leftCheap, rel, rightCheap), TrueExpr, FalseExpr)
     }
 
   private def lowerConstantBool(value: Boolean): F[Expr[B]] =
@@ -857,7 +867,13 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       rootOcc: CheapExpr[B],
       inlinedRoot: Option[InlinedStructRoot]
   ): Option[InlinedStructRoot] =
-    inlinedRoot.filter(_ => occ.equals(rootOcc))
+    inlinedRoot.filter { _ =>
+      // An elided root is represented by the fresh LocalAnon from matchExpr.
+      (occ, rootOcc) match {
+        case (LocalAnon(occId), LocalAnon(rootId)) => occId == rootId
+        case _                                    => false
+      }
+    }
 
   // return the check expression for the check we need to do, and the list of bindings
   // if must match is true, we know that the pattern must match, so we can potentially remove some checks
@@ -1512,12 +1528,6 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       // $COVERAGE-ON$
     }
   }
-
-  private def lets(binds: List[(Bindable, Expr[B])], in: Expr[B]): Expr[B] =
-    Let.bindNamed(binds, in)
-
-  private def letAnons(binds: List[(LocalAnon, Expr[B])], in: Expr[B]): Expr[B] =
-    Let.bindAnons(binds, in)
 
   sealed trait MatchBranchGuard
   final case class BoolMatchBranchGuard(expr: Expr[B]) extends MatchBranchGuard
@@ -2298,7 +2308,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         case Nil =>
           FalseExpr
         case (preLets, cond, innerBinds) :: tail =>
-          letMutAll(preLets, If(cond, onSuccess(innerBinds), loopMatches(tail)))
+          LetMut.bindAll(preLets, If(cond, onSuccess(innerBinds), loopMatches(tail)))
       }
 
     loopMatches(matches.toList)
@@ -2322,7 +2332,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       val candidateGuard: CandidateGuard =
         (outerBinds: List[(Bindable, Expr[B])]) => {
           val scopedArg =
-            lets(retainReferencedBinds(argExpr, outerBinds), argExpr)
+            Let.bindNamed(retainReferencedBinds(argExpr, outerBinds), argExpr)
           // The inner guard reads the inner names from their mutable
           // locals, so set them first. Passing it to doesMatch as the
           // inner pattern's guard lets a failed inner guard move on to
@@ -2330,7 +2340,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           val innerGuard: Option[CandidateGuard] =
             guardExpr.map { innerGuardExpr => (innerBinds: List[(Bindable, Expr[B])]) =>
               guardToBoolExpr(
-                lets(
+                Let.bindNamed(
                   retainReferencedBinds(
                     innerGuardExpr,
                     outerBinds ::: extraBinds
@@ -2385,7 +2395,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
               (
                 Some((binds: List[(Bindable, Expr[B])]) =>
                   guardToBoolExpr(
-                    lets(retainReferencedBinds(guardExpr, binds), guardExpr)
+                    Let.bindNamed(retainReferencedBinds(guardExpr, binds), guardExpr)
                   )
                 ),
                 identity[UnionMatch]
@@ -2414,7 +2424,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         Defer[F].defer(cbs match {
           case NonEmptyList((b0, cond, binds), others) =>
             val thisBranch =
-              lets(retainReferencedBinds(head1.rhs, binds), head1.rhs)
+              Let.bindNamed(retainReferencedBinds(head1.rhs, binds), head1.rhs)
 
             val hasFallback = others.nonEmpty || branches.tail.nonEmpty
             val resF =
@@ -2438,7 +2448,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                 Monad[F].pure(always(cond, thisBranch))
               }
 
-            resF.map(letMutAll(b0, _))
+            resF.map(LetMut.bindAll(b0, _))
         })
 
       val mustMatchPattern = branches.tail.isEmpty && head1.guard.isEmpty
@@ -2558,12 +2568,12 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           rowsNel match {
             case NonEmptyList(MatchRow(p0, g0, r0, b0), tail)
                 if p0.forall(_ == Pattern.WildCard) =>
-              val rhsExpr = lets(b0, r0)
+              val rhsExpr = Let.bindNamed(b0, r0)
               g0 match {
                 case None =>
                   Monad[F].pure(rhsExpr)
                 case Some(guard) =>
-                  val guardExpr = lets(b0, guard)
+                  val guardExpr = Let.bindNamed(b0, guard)
                   guardToBoolExpr(guardExpr).flatMap { guardCond =>
                     NonEmptyList.fromList(tail) match {
                       case Some(tailRows) =>
@@ -2769,7 +2779,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                               thenExpr =>
                                 cond match {
                                   case TrueConst =>
-                                    Monad[F].pure(letMutAll(preLets, thenExpr))
+                                    Monad[F].pure(LetMut.bindAll(preLets, thenExpr))
                                   case _ =>
                                     val hasElse =
                                       rest.nonEmpty || defaultRows.nonEmpty
@@ -2788,7 +2798,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                                             If(cond, thenExpr, elseExpr)
                                         }
 
-                                    branchF.map(letMutAll(preLets, _))
+                                    branchF.map(LetMut.bindAll(preLets, _))
                                 }
                             }
                         }
@@ -2933,7 +2943,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
               }
           }
 
-        compiled.map(letAnons(occLets, _))
+        compiled.map(Let.bindAnons(occLets, _))
       })
 
     compileRows(rows0, arg :: Nil, topMustMatch)
@@ -3447,7 +3457,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             .flatMap { rootOcc =>
               compileWithCheapArg(rootOcc, branches, Some(inlinedRoot))
             }
-            .map(letAnons(argLets, _))
+            .map(Let.bindAnons(argLets, _))
         case None =>
           compileWithoutInlining
       }

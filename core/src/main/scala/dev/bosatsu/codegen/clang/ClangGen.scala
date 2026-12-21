@@ -1,5 +1,7 @@
 package dev.bosatsu.codegen.clang
 
+import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
+import dev.bosatsu.matchless.Expr.{canonicalLambda, flattenApp2, hasSideEffect, isIdentity}
 import dev.bosatsu.matchless.StringLoop
 import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
@@ -389,7 +391,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           pms <- ns.compiled.get(k).toList
           exprs <- pms.get(p).toList
           (b, expr) <- exprs
-        } yield (b, matchless.recoverTopLevelLambda(expr))
+        } yield (b, recoverTopLevelLambda(expr))
 
         (k, p, exprs)
       }
@@ -1034,7 +1036,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               CheckVariantSet(_, _, _, _) | CompareLit(_, _, _) |
               CompareInt(_, _, _) | CompareInt64(_, _, _) |
               CompareFloat64(_, _, _) | EqualsNat(_, _) =>
-            // these only read: see matchless.hasSideEffect
+            // these only read: see hasSideEffect
             pv(result)
           case And(e1, e2) =>
             afterTrueBool(e2, result).flatMap(afterTrueBool(e1, _))
@@ -1045,7 +1047,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             } yield (name := vl) +: result
           case LetBool(name, argV, in) =>
             if (
-              matchless.hasSideEffect(in) &&
+              hasSideEffect(in) &&
               matchless.BoolExpr.usesBinding(in, name)
             )
               // what `in` does reads the binding
@@ -1373,7 +1375,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             optimizeInt64LiteralCall(pack, fnName, args)
               .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
           case App(fn, args) =>
-            matchless.flattenApp2(app) match {
+            flattenApp2(app) match {
               case Some((steps, last)) =>
                 // Keep both the generated expression and the C parser's
                 // nesting depth bounded across long chains of calls.

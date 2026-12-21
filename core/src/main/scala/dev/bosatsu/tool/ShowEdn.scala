@@ -1,5 +1,7 @@
 package dev.bosatsu.tool
 
+import dev.bosatsu.matchless.ApplyArgs.recoverTopLevelLambda
+import dev.bosatsu.matchless.Expr.flattenApp2
 import dev.bosatsu.matchless
 import cats.Eval
 import cats.data.NonEmptyList
@@ -1846,7 +1848,7 @@ object ShowEdn {
         def encodeApp(callee: matchless.Expr[?], args: List[Edn]): Edn =
           EList(sym("app") :: encodeChild(callee) :: args)
 
-        matchless.flattenApp2(app) match {
+        flattenApp2(app) match {
           case Some((steps, last)) =>
             steps.toList.foldRight(encodeChild(last)) { case ((callee, arg), tail) =>
               encodeApp(callee, encodeChild(arg) :: tail :: Nil)
@@ -1955,7 +1957,7 @@ object ShowEdn {
       quotePackageNames: Boolean
   ): Edn = {
     val (name, expr0) = item
-    val expr = matchless.recoverTopLevelLambda(expr0)
+    val expr = recoverTopLevelLambda(expr0)
     val defName =
       expr match {
         case matchless.Lambda(_, Some(recName), _, _)

@@ -1,5 +1,11 @@
 package dev.bosatsu.matchless
 
+import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
+import Expr.{flattenApp2, hasSideEffect, isIdentity}
+import ExprAnalysis.{exprWeight, isTriviallyCheap}
+import ParamDemand.parameterDemandSummary
+import PostLoweringCleanup.postLoweringCleanup
+import RefreshAnonBinders.refreshAnonBinders
 import cats.Order
 import cats.data.NonEmptyList
 import cats.implicits._
