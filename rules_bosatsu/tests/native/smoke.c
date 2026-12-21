@@ -55,6 +55,8 @@ static void on_timer(uv_timer_t *timer) {
 }
 
 int main(void) {
+  /* GC_init and not the runtime's bsts_gc_init: this builds against the
+   * catalog's runtime, and a release in the catalog may not have it. */
   GC_init();
   init_statics();
 

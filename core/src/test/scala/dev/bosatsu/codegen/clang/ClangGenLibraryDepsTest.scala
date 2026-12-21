@@ -860,7 +860,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         case Right(doc) =>
           val rendered = doc.render(120)
           assert(rendered.contains("bsts_test_run_prog"), rendered)
-          val gcInit = rendered.indexOf("GC_init();")
+          val gcInit = rendered.indexOf("bsts_gc_init();")
           val initStatics = rendered.indexOf("init_statics();")
           val freeStatics = rendered.indexOf("atexit(free_statics);")
           val runProg = rendered.indexOf("bsts_test_run_prog")
@@ -911,7 +911,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       ) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          val gcInit = rendered.indexOf("GC_init();")
+          val gcInit = rendered.indexOf("bsts_gc_init();")
           val initStatics = rendered.indexOf("init_statics();")
           val freeStatics = rendered.indexOf("atexit(free_statics);")
           val mainValue = rendered.indexOf("BValue main_value =")

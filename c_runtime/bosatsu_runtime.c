@@ -139,18 +139,108 @@ double bsts_round_ties_even(double d) {
   return (bits & BSTS_FLOAT64_SIGN_MASK) ? -rounded : rounded;
 }
 
+// The fixed layout cells (structs, enum variants and closures) are most of
+// what a program allocates, so each thread keeps its own lists of free
+// cells, one list for each width in words, and takes a cell from the head
+// of a list without calling the collector. A list is refilled a block at a
+// time with GC_malloc_many, which hands back zeroed cells linked through
+// their first word.
+//
+// A list belongs to one thread, and nothing else reads or writes it: there
+// is no lock and nothing atomic on this path. The collector only reads the
+// lists, with the world stopped.
+//
+// The collector does not scan thread-local variables. So the list heads
+// live in a block from GC_malloc_uncollectable, which the collector treats
+// as a root: it finds the parked cells through the block, following the
+// links, and keeps the block until bsts_cell_lists_release frees it. The
+// thread-local variable only tells the thread where its block is.
+//
+// A cell wider than the lists cover, or narrower than a word, comes from
+// GC_malloc.
+#define BSTS_CELL_LIST_COUNT 17
+
+#if defined(__GNUC__) || defined(__clang__)
+#define BSTS_COLD __attribute__((noinline, cold))
+#else
+#define BSTS_COLD
+#endif
+
+static _Thread_local void** bsts_cell_lists = NULL;
+
+static BSTS_COLD void* bsts_alloc_cell_slow(size_t size, size_t words, const char* fn_name) {
+    void* cell;
+    if (words == 0 || words >= BSTS_CELL_LIST_COUNT) {
+        // No list holds these, and GC_malloc_many does not take a request
+        // for no bytes as GC_malloc does.
+        cell = GC_malloc(size);
+    }
+    else {
+        // The collector may run inside either call below, and with it
+        // finalizers on this thread, which may allocate cells themselves.
+        void** lists = bsts_cell_lists;
+        if (lists == NULL) {
+            // zeroed, so every list starts empty
+            void** fresh = GC_malloc_uncollectable(BSTS_CELL_LIST_COUNT * sizeof(void*));
+            if (fresh == NULL) {
+                perror(fn_name);
+                abort();
+            }
+            lists = bsts_cell_lists;
+            if (lists == NULL) {
+                lists = fresh;
+                bsts_cell_lists = lists;
+            }
+            else {
+                // a finalizer made this thread's block first: keep that one
+                GC_free(fresh);
+            }
+        }
+        // A finalizer that refilled this very list leaves cells on it that
+        // the store below drops. They are collected like any other cell
+        // nothing refers to.
+        cell = GC_malloc_many(words * sizeof(BValue));
+        if (cell != NULL) {
+            lists[words] = GC_NEXT(cell);
+            GC_NEXT(cell) = NULL;
+        }
+    }
+    if (cell == NULL) {
+        perror(fn_name);
+        abort();
+    }
+    return cell;
+}
+
 // Allocate one of the fixed layout cells (a struct, an enum variant or a
 // closure). The request is for exactly `size` bytes, and must be: when the
 // collector pads its objects (see BSTS_BUFFER_BYTES) it takes the padding
 // from the request, and does not scan the last word of an object for
 // pointers, so every word we store into has to be within the size asked for.
+// A list holds cells that were asked for at exactly its width, for the same
+// reason: a size that is not a whole number of words is rounded up to one.
+// The cell comes back zeroed, as GC_malloc returns it.
 static inline void* bsts_alloc_cell(size_t size, const char* fn_name) {
-    void* rc = GC_malloc(size);
-    if (rc == NULL) {
-        perror(fn_name);
-        abort();
+    size_t words = (size + sizeof(BValue) - 1) / sizeof(BValue);
+    void** lists = bsts_cell_lists;
+    if (BSTS_LIKELY(lists != NULL) && BSTS_LIKELY(words < BSTS_CELL_LIST_COUNT)) {
+        void* cell = lists[words];
+        if (BSTS_LIKELY(cell != NULL)) {
+            lists[words] = GC_NEXT(cell);
+            // the link was the only word that was not zero
+            GC_NEXT(cell) = NULL;
+            return cell;
+        }
     }
-    return rc;
+    return bsts_alloc_cell_slow(size, words, fn_name);
+}
+
+void bsts_cell_lists_release(void) {
+    void** lists = bsts_cell_lists;
+    if (lists != NULL) {
+        bsts_cell_lists = NULL;
+        GC_free(lists);
+    }
 }
 
 // Closures: see BSTS_Closure in bosatsu_runtime.h
@@ -401,7 +491,41 @@ static BSTS_OBJ* pop(void) {
 // used.
 #define BSTS_INITIAL_HEAP_BYTES ((size_t)2 * 1024 * 1024)
 
-// Generated mains call this once, straight after GC_init.
+// How many threads mark during a collection. Left alone, the collector uses
+// one per CPU from the moment the program starts a second thread, which the
+// first worker of the Prog runtime is. One is the better setting for Bosatsu
+// programs as they are compiled today:
+//
+// - With more than one, the collector refills a free list another way: it
+//   lets go of the allocation lock while it sweeps, and takes the lock that
+//   guards marking twice. Workers that allocate at the same time queue for
+//   their refills either way, and this way they get through them about half
+//   as fast.
+// - A list cell holds its head before its tail, and the collector follows the
+//   last pointer of a cell first. It runs down the whole spine with every
+//   head left waiting on the mark stack, and keeps waking the other markers
+//   to take a few of those heads each, which costs more than marking them.
+//
+// What one marker gives up is speed on a large live heap that branches, such
+// as a tree, which several markers do mark faster.
+//
+// GC_MARKERS in the environment overrides this.
+#define BSTS_GC_MARKERS 1
+
+// A main calls this once, first.
+void bsts_gc_init(void) {
+  // GC_set_markers_count arrived in bdwgc 8.2.0, and gc.h declares it for a
+  // threaded build only. With an older collector the number stays the
+  // collector's own choice.
+#if defined(GC_THREADS) && defined(GC_VERSION_MAJOR) \
+    && (GC_VERSION_MAJOR > 8 || (GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR >= 2))
+  // GC_init reads it, and only then.
+  GC_set_markers_count(BSTS_GC_MARKERS);
+#endif
+  GC_init();
+}
+
+// Generated mains call this once, straight after bsts_gc_init.
 void init_statics(void) {
   Stack empty;
   empty.head = NULL;

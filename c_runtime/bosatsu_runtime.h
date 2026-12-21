@@ -674,6 +674,15 @@ BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn);
 // A BSTS_Closure with no slots, for a function that captures nothing.
 BValue bsts_boxed_fn_alloc(BSTS_AnyFn fn);
 
+// Structs, enum variants and closures are allocated from lists of free
+// cells that belong to the calling thread. A thread that has allocated any
+// calls this before it stops allocating for good, which for a thread that
+// registered itself with the collector is before it unregisters: the lists
+// are held in memory the collector never frees by itself. The cells still
+// on them are collected afterwards. Calling it more than once, or on a
+// thread that allocated nothing, does nothing.
+void bsts_cell_lists_release(void);
+
 // Given the slots variable return the closure fn value
 static inline BValue bsts_closure_from_slots(BValue* slots) {
   return (BValue)((uintptr_t)slots - offsetof(BSTS_Closure, slots));
@@ -760,6 +769,10 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 // atomic allocation, so a pointer stored in one does not keep what it points
 // to alive. A struct that holds a pointer, such as the header of a String or
 // of a Bytes that shares another value's buffer, is allocated with GC_malloc.
+
+// Starts the collector, configured for Bosatsu programs. A main calls this
+// in place of GC_init, before anything allocates.
+void bsts_gc_init(void);
 
 // should be called in main before accessing any BValue top level functions
 void init_statics(void);

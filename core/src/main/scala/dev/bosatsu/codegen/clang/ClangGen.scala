@@ -2333,7 +2333,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           ): T[Unit] =
             /*
             int main(int argc, char** argv) {
-              GC_init();
+              bsts_gc_init();
               init_statics();
               atexit(free_statics);
               BValue main_value = (main_value)();
@@ -2358,7 +2358,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 None
               )
               val mainBody = Code.Statements(
-                Code.Ident("GC_init")().stmt,
+                RuntimeIdent("bsts_gc_init")().stmt,
                 RuntimeIdent("init_statics")().stmt,
                 Code.Ident("atexit")(RuntimeIdent("free_statics")).stmt,
                 Code.DeclareVar(
@@ -2402,7 +2402,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               .flatMap { packVals =>
                 /*
               int main(int argc, char** argv) {
-                GC_init();
+                bsts_gc_init();
                 init_statics();
                 atexit(free_statics);
 
@@ -2424,7 +2424,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     results.bracket(Code.IntLiteral(idx)) := runFn(n, tv, quiet)
                 }
                 val header = Code.Statements(
-                  Code.Ident("GC_init")().stmt,
+                  RuntimeIdent("bsts_gc_init")().stmt,
                   RuntimeIdent("init_statics")().stmt,
                   Code.Ident("atexit")(RuntimeIdent("free_statics")).stmt,
                   Code.DeclareVar(

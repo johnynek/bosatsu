@@ -204,7 +204,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_build__List(BValue __bsts_b_fn0) {
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    GC_init();
+    bsts_gc_init();
     init_statics();
     atexit(free_statics);
     BValue main_value = ___bsts_g_Bosatsu_l_Predef_l_build__List();
@@ -243,7 +243,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_foldr__List(BValue __bsts_b_list0,
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    GC_init();
+    bsts_gc_init();
     init_statics();
     atexit(free_statics);
     BValue main_value = ___bsts_g_Bosatsu_l_Predef_l_foldr__List();
@@ -1644,7 +1644,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_reverse__concat(BValue __bsts_b_front
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    GC_init();
+    bsts_gc_init();
     init_statics();
     atexit(free_statics);
     BValue main_value = ___bsts_g_Bosatsu_l_Predef_l_reverse__concat();

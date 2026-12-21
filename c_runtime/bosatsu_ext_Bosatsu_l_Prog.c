@@ -762,6 +762,9 @@ static void *bsts_prog_worker_main(void *data)
     bsts_prog_worker_notify(worker);
   }
 
+  // This thread allocates nothing after this, and its free cells would
+  // otherwise outlive it.
+  bsts_cell_lists_release();
   if (registration == GC_SUCCESS)
   {
     GC_unregister_my_thread();
