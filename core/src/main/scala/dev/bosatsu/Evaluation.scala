@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import dev.bosatsu.matchless.{Expr as MatchlessExpr, MatchlessToValue, fromLet}
+import dev.bosatsu.matchless.{Expr as MatchlessExpr, ToValue, fromLet}
 import cats.Eval
 import dev.bosatsu.rankn.Type
 import scala.collection.mutable.HashMap
@@ -64,7 +64,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
     type BindablePair[A] = (Bindable, A)
     val ffunc: cats.Functor[F] =
       cats.Functor[List].compose[BindablePair](using cats.Functor[BindablePair])
-    MatchlessToValue.traverse[F, Unit](exprs)(evalFn)(using ffunc)
+    ToValue.traverse[F, Unit](exprs)(evalFn)(using ffunc)
   }
 
   private def evaluate(packName: PackageName): Map[Identifier, Eval[Value]] = {

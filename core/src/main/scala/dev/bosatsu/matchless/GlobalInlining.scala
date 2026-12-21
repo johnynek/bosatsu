@@ -9,7 +9,7 @@ import dev.bosatsu.graph.Toposort
 
 import scala.collection.immutable.SortedMap
 
-object MatchlessGlobalInlining {
+object GlobalInlining {
   private final case class SummaryKey[K](
       scope: K,
       pack: PackageName,
@@ -45,9 +45,9 @@ object MatchlessGlobalInlining {
   private val MaxExpensiveArgUses = 1
 
   private def cleanedCompiled[K: Order](
-      rawCompiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
+      rawCompiled: SortedMap[K, FromTypedExpr.Compiled[K]],
       localPassOptions: LocalPassOptions
-  )(implicit ec: Par.EC): SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] = {
+  )(implicit ec: Par.EC): SortedMap[K, FromTypedExpr.Compiled[K]] = {
     // Start one task per package across all scopes, then await them here, so
     // no pool task blocks waiting on other tasks.
     val packTasks = rawCompiled.transform { (_, packs) =>
@@ -66,11 +66,11 @@ object MatchlessGlobalInlining {
   }
 
   def optimize[K: Order](
-      rawCompiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
+      rawCompiled: SortedMap[K, FromTypedExpr.Compiled[K]],
       topoSort: Toposort.Result[(K, PackageName)],
       depFor: (K, PackageName) => K,
       localPassOptions: LocalPassOptions
-  )(implicit ec: Par.EC): SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] = {
+  )(implicit ec: Par.EC): SortedMap[K, FromTypedExpr.Compiled[K]] = {
     val cleanedBase = cleanedCompiled(rawCompiled, localPassOptions)
 
     val layers =

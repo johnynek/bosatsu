@@ -11,7 +11,7 @@ private def canSinkBranchOnlyLet[A](value: Expr[A]): Boolean =
 // Defer pure work until the branches that actually need it after inlining
 // has exposed control flow. This is the Matchless analogue of the existing
 // TypedExpr let-to-match sinking rewrite.
-private[bosatsu] def sinkBranchOnlyLets[A](expr: Expr[A]): Expr[A] = {
+def sinkBranchOnlyLets[A](expr: Expr[A]): Expr[A] = {
   def sinkIntoUsedBranch(
       arg: Either[LocalAnon, Bindable],
       value: Expr[A],

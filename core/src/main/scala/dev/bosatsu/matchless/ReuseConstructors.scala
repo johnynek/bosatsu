@@ -12,7 +12,7 @@ private val MaxConstructorReuseWeight = 512
 // Constructors are pure. Reuse repeated constructor creation in a scope by
 // introducing local aliases. We stay conservative and only memoize constructor
 // applications whose arguments are immutable CheapExpr values.
-private[bosatsu] def reuseConstructors[A: Order](expr: Expr[A]): Expr[A] = {
+def reuseConstructors[A: Order](expr: Expr[A]): Expr[A] = {
   import scala.collection.immutable.{SortedMap, SortedSet}
 
   given Ordering[Expr[A]] = Expr.exprOrder[A].toOrdering

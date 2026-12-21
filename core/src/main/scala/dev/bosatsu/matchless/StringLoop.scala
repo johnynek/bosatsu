@@ -9,7 +9,7 @@ import dev.bosatsu.Identifier.Bindable
   * passed back to the loop, so backends can iterate over the original
   * string without constructing a new suffix at each step.
   */
-object MatchlessStringLoop {
+object StringLoop {
   private val tailName = PredefName.value("tail_or_empty_String")
   private val unconsName = PredefName.value("uncons_String")
   private val one = Literal(Lit.Integer(1))

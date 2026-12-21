@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen
 
-import dev.bosatsu.matchless.{LocalPassOptions, MatchlessFromTypedExpr}
+import dev.bosatsu.matchless.{LocalPassOptions, FromTypedExpr}
 import cats.Show
 import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, Package, PackageName}
@@ -22,11 +22,11 @@ trait CompilationNamespace[K] {
     identOf(depFor(k, pn), pn)
 
   def topoSort: Toposort.Result[(K, PackageName)]
-  def compiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]]
+  def compiled: SortedMap[K, FromTypedExpr.Compiled[K]]
   def compiledWithMatchlessOptions(
       localPassOptions: LocalPassOptions,
       enableGlobalInlining: Boolean
-  ): SortedMap[K, MatchlessFromTypedExpr.Compiled[K]]
+  ): SortedMap[K, FromTypedExpr.Compiled[K]]
   def exportedValues(
       packageName: PackageName
   ): Option[Map[Identifier.Bindable, Type]]

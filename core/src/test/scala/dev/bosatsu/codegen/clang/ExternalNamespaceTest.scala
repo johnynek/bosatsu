@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import dev.bosatsu.matchless.{Literal, LocalPassOptions, MatchlessFromTypedExpr}
+import dev.bosatsu.matchless.{Literal, LocalPassOptions, FromTypedExpr}
 import cats.Show
 import cats.data.NonEmptyList
 import dev.bosatsu.codegen.CompilationNamespace
@@ -21,13 +21,13 @@ class ExternalNamespaceTest extends munit.FunSuite {
   ): CompilationNamespace[K] =
     namespace(
       externalsMap,
-      SortedMap.empty[K, MatchlessFromTypedExpr.Compiled[K]],
+      SortedMap.empty[K, FromTypedExpr.Compiled[K]],
       Vector.empty
     )
 
   private def namespace(
       externalsMap: SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]],
-      compiledValues: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]],
+      compiledValues: SortedMap[K, FromTypedExpr.Compiled[K]],
       layers: Vector[NonEmptyList[(K, PackageName)]]
   ): CompilationNamespace[K] =
     new CompilationNamespace[K] {
@@ -43,12 +43,12 @@ class ExternalNamespaceTest extends munit.FunSuite {
 
       def topoSort: Toposort.Result[(K, PackageName)] =
         Toposort.Success(layers)
-      def compiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] =
+      def compiled: SortedMap[K, FromTypedExpr.Compiled[K]] =
         compiledValues
       def compiledWithMatchlessOptions(
           localPassOptions: LocalPassOptions,
           enableGlobalInlining: Boolean
-      ): SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] =
+      ): SortedMap[K, FromTypedExpr.Compiled[K]] =
         compiled
       def exportedValues(
           packageName: PackageName

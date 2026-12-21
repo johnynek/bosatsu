@@ -39,7 +39,7 @@ sealed abstract class Output[+Path] {
       case Output.TestOutput(resMap, color, quiet) =>
         val hasMissing = resMap.exists(_._2.isEmpty)
         // it would be nice to run in parallel, but
-        // MatchlessToValue is not currently threadsafe
+        // ToValue is not currently threadsafe
         val totalStart = System.nanoTime()
         val evalTest = resMap.map {
           case (p, Some(evalTest)) =>

@@ -19,7 +19,7 @@ private[matchless] def maxLocalAnonId[A](expr: Expr[A]): Long =
 private[matchless] def maxLocalAnonMutId[A](expr: Expr[A]): Long =
   allLocalAnonMutIds(expr).foldLeft(-1L)(_ max _)
 
-private[bosatsu] def refreshAnonBinders[A](expr: Expr[A]): Expr[A] =
+def refreshAnonBinders[A](expr: Expr[A]): Expr[A] =
   refreshAnonBindersFrom(
     expr,
     (maxLocalAnonId(expr) max maxLocalAnonMutId(expr)) + 1L

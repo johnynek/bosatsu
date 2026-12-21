@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import dev.bosatsu.matchless.MatchlessFromTypedExpr
+import dev.bosatsu.matchless.FromTypedExpr
 import dev.bosatsu.matchless
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.genValidUtf
@@ -889,7 +889,7 @@ main = pick
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
-      ): scala.collection.immutable.SortedMap[Unit, MatchlessFromTypedExpr.Compiled[
+      ): scala.collection.immutable.SortedMap[Unit, FromTypedExpr.Compiled[
         Unit
       ]] =
         compiled

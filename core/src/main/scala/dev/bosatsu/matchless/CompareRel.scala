@@ -6,7 +6,7 @@ enum CompareRel derives CanEqual {
   case Eq, Ne, Lt, Lte, Gt, Gte
 }
 
-private[bosatsu] def compareRelHolds(rel: CompareRel, cmp: Int): Boolean =
+def compareRelHolds(rel: CompareRel, cmp: Int): Boolean =
   rel match {
     case CompareRel.Eq  => cmp == 0
     case CompareRel.Ne  => cmp != 0
@@ -16,20 +16,20 @@ private[bosatsu] def compareRelHolds(rel: CompareRel, cmp: Int): Boolean =
     case CompareRel.Gte => cmp >= 0
   }
 
-private[bosatsu] def compareFloat64Values(
+def compareFloat64Values(
     left: Double,
     rel: CompareRel,
     right: Double
 ): Boolean =
   compareRelHolds(rel, PredefImpl.compareFloat64Total(left, right))
 
-private[bosatsu] val comparisonTrueVariants: Set[Int] =
+val comparisonTrueVariants: Set[Int] =
   Set(0, 1, 2)
 
 // Match lowering observes Comparison values only through the LT/EQ/GT
 // constructors, so every total boolean observation must collapse to one
 // relation or a constant.
-private[bosatsu] def comparisonObservation(
+def comparisonObservation(
     trueVariants: Set[Int]
 ): Either[Boolean, CompareRel] =
   if (trueVariants.isEmpty) Left(false)
@@ -49,7 +49,7 @@ private[bosatsu] def comparisonObservation(
     // $COVERAGE-ON$
   }
 
-private[bosatsu] def compareLiteralValues(
+def compareLiteralValues(
     left: Lit,
     rel: CompareRel,
     right: Lit

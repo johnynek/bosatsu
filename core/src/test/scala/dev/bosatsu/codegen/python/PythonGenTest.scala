@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.python
 
-import dev.bosatsu.matchless.MatchlessFromTypedExpr
+import dev.bosatsu.matchless.FromTypedExpr
 import dev.bosatsu.matchless
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.bindIdentGen
@@ -766,7 +766,7 @@ main = before_astral
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
-      ): scala.collection.immutable.SortedMap[Unit, MatchlessFromTypedExpr.Compiled[
+      ): scala.collection.immutable.SortedMap[Unit, FromTypedExpr.Compiled[
         Unit
       ]] =
         compiled
@@ -894,7 +894,7 @@ main = classify_char
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
-      ): scala.collection.immutable.SortedMap[Unit, MatchlessFromTypedExpr.Compiled[
+      ): scala.collection.immutable.SortedMap[Unit, FromTypedExpr.Compiled[
         Unit
       ]] =
         compiled

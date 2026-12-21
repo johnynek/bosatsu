@@ -1,6 +1,6 @@
 package dev.bosatsu.tool_command
 
-import dev.bosatsu.matchless.{MatchlessFromTypedExpr, Pass}
+import dev.bosatsu.matchless.{FromTypedExpr, Pass}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import com.monovore.decline.Opts
@@ -181,7 +181,7 @@ object ShowCommand {
         })
       } else {
         val compiled =
-          MatchlessFromTypedExpr.compile(
+          FromTypedExpr.compile(
             (),
             PackageMap.fromIterable(selectedPacks),
             localPassOptions

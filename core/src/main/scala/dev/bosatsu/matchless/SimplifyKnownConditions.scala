@@ -9,7 +9,7 @@ import cats.implicits._
 
 // Evaluate selector-like tests against locally known pure values so inlining
 // can collapse branches such as `let x = False in if x then ... else ...`.
-private[bosatsu] def simplifyKnownConditions[A](expr: Expr[A]): Expr[A] = {
+def simplifyKnownConditions[A](expr: Expr[A]): Expr[A] = {
   case class KnownEnv(
       bindables: Map[Bindable, Expr[A]],
       anons: Map[Long, Expr[A]]

@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-private[bosatsu] final case class PassOptions(enabled: Set[Pass]) {
+final case class PassOptions(enabled: Set[Pass]) {
   def enables(pass: Pass): Boolean =
     enabled(pass)
 
@@ -20,7 +20,7 @@ private[bosatsu] final case class PassOptions(enabled: Set[Pass]) {
   def enableGlobalInlining: Boolean =
     enables(Pass.GlobalInlining)
 }
-private[bosatsu] object PassOptions {
+object PassOptions {
   val Default: PassOptions =
     PassOptions(Pass.defaultSet)
 }

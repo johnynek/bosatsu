@@ -2,8 +2,8 @@ package dev.bosatsu.tool
 
 import dev.bosatsu.matchless.{
   LocalPassOptions,
-  MatchlessFromTypedExpr,
-  MatchlessGlobalInlining
+  FromTypedExpr,
+  GlobalInlining
 }
 import cats.{Eval, Order, Show}
 import cats.data.NonEmptyList
@@ -538,7 +538,7 @@ private[bosatsu] object MixedCompilationSource {
 
     private def startRaw(): SortedMap[
       MixedScopeKey,
-      MatchlessFromTypedExpr.Compiled[MixedScopeKey]
+      FromTypedExpr.Compiled[MixedScopeKey]
     ] = {
       val tasks = SortedMap.from(scopedPackages.iterator.map { case (key, packageMap) =>
         // The shared predef scope owns emitted Predef values, but Matchless
@@ -549,7 +549,7 @@ private[bosatsu] object MixedCompilationSource {
           packageMap.toMap.valuesIterator.filterNot(_.name.isPredef).toList :+
             PackageMap.predefCompiled
         )
-        key -> MatchlessFromTypedExpr.startCompileRaw(key, compilePackages)
+        key -> FromTypedExpr.startCompileRaw(key, compilePackages)
       })
       tasks.transform { (key, task) =>
         val compiled = Par.await(task)
@@ -560,12 +560,12 @@ private[bosatsu] object MixedCompilationSource {
     private def compileWithOptions(
         localPassOptions: LocalPassOptions,
         enableGlobalInlining: Boolean
-    ): SortedMap[MixedScopeKey, MatchlessFromTypedExpr.Compiled[MixedScopeKey]] = {
+    ): SortedMap[MixedScopeKey, FromTypedExpr.Compiled[MixedScopeKey]] = {
       val raw = startRaw()
       if (enableGlobalInlining)
-        MatchlessGlobalInlining.optimize(raw, topoSort, depFor, localPassOptions)
+        GlobalInlining.optimize(raw, topoSort, depFor, localPassOptions)
       else
-        raw.transform((_, packages) => MatchlessFromTypedExpr.cleanup(packages, localPassOptions))
+        raw.transform((_, packages) => FromTypedExpr.cleanup(packages, localPassOptions))
     }
 
     lazy val compiled = compileWithOptions(
@@ -576,7 +576,7 @@ private[bosatsu] object MixedCompilationSource {
     def compiledWithMatchlessOptions(
         localPassOptions: LocalPassOptions,
         enableGlobalInlining: Boolean
-    ): SortedMap[MixedScopeKey, MatchlessFromTypedExpr.Compiled[MixedScopeKey]] =
+    ): SortedMap[MixedScopeKey, FromTypedExpr.Compiled[MixedScopeKey]] =
       compileWithOptions(localPassOptions, enableGlobalInlining)
 
     private def loosePack(packageName: PackageName): Option[Package.Compiled] =

@@ -6,7 +6,7 @@ import dev.bosatsu.StackSafe
 private val HoistInvariantLoopLetsMinWeight: Int = 4
 
 // Hoist loop-invariant leading lets out of canonical recursion loops.
-private[bosatsu] def hoistInvariantLoopLets[A](expr: Expr[A]): Expr[A] = {
+def hoistInvariantLoopLets[A](expr: Expr[A]): Expr[A] = {
   def canHoist(
       loopCond: BoolExpr[A],
       arg: Either[LocalAnon, Bindable],

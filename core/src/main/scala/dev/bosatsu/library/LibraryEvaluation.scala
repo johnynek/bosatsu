@@ -3,9 +3,9 @@ package dev.bosatsu.library
 import dev.bosatsu.matchless.{
   Expr,
   LocalPassOptions,
-  MatchlessFromTypedExpr,
-  MatchlessGlobalInlining,
-  MatchlessToValue
+  FromTypedExpr,
+  GlobalInlining,
+  ToValue
 }
 import cats.Eval
 import cats.Functor
@@ -67,10 +67,10 @@ case class LibraryEvaluation[K] private (
     }
   }
 
-  private lazy val compiled: SortedMap[K, MatchlessFromTypedExpr.Compiled[K]] =
-    MatchlessGlobalInlining.optimize(
+  private lazy val compiled: SortedMap[K, FromTypedExpr.Compiled[K]] =
+    GlobalInlining.optimize(
       scopes.transform { case (scope, data) =>
-        MatchlessFromTypedExpr.compileRaw(scope, data.packages)
+        FromTypedExpr.compileRaw(scope, data.packages)
       },
       topoSort,
       depFor,
@@ -139,7 +139,7 @@ case class LibraryEvaluation[K] private (
     val ffunc: Functor[F] =
       Functor[List].compose[BindablePair](using Functor[BindablePair])
 
-    MatchlessToValue.traverse[F, K](exprs)(evalFn)(using ffunc)
+    ToValue.traverse[F, K](exprs)(evalFn)(using ffunc)
   }
 
   private def evaluate(

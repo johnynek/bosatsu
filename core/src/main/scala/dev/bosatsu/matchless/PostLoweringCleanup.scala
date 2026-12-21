@@ -26,7 +26,7 @@ private def postLoweringCleanupRound[A: Order](
   simplifyKnownConditions(testComparisonsDirectly(branchSunk))
 }
 
-private[bosatsu] def postLoweringCleanup[A: Order](
+def postLoweringCleanup[A: Order](
     expr: Expr[A],
     localPassOptions: LocalPassOptions
 ): Expr[A] = {

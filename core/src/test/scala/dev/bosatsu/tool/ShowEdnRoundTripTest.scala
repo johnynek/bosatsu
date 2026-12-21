@@ -4,7 +4,7 @@ import dev.bosatsu.matchless.{
   App,
   Global,
   LocalPassOptions,
-  MatchlessFromTypedExpr,
+  FromTypedExpr,
   PassOptions
 }
 import cats.data.NonEmptyList
@@ -273,7 +273,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     val pm = checked.toOption.getOrElse(fail(s"typecheck failed: $checked"))
     val packs = pm.toMap.values.toList.map(Package.typedFunctor.void)
     val compiled = Par.withEC {
-      MatchlessFromTypedExpr.compile(
+      FromTypedExpr.compile(
         (),
         pm,
         LocalPassOptions.Default

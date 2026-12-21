@@ -14,7 +14,7 @@ private[matchless] def freshSyntheticNames(
     .take(count)
     .toList
 
-private[bosatsu] def exprWeight[A](expr: Expr[A]): Int = {
+def exprWeight[A](expr: Expr[A]): Int = {
   def loopExpr(e: Expr[A]): Int =
     e match {
       case Lambda(captures, _, _, body) =>
@@ -80,7 +80,7 @@ private[bosatsu] def exprWeight[A](expr: Expr[A]): Int = {
   loopExpr(expr)
 }
 
-private[bosatsu] def isTriviallyCheap[A](value: Expr[A]): Boolean =
+def isTriviallyCheap[A](value: Expr[A]): Boolean =
   value match {
     case _: CheapExpr[?] =>
       true

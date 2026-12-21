@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import dev.bosatsu.matchless.MatchlessFromTypedExpr
+import dev.bosatsu.matchless.FromTypedExpr
 import cats.Order
 
 class Issue1633Test extends munit.FunSuite with ParTest {
@@ -143,7 +143,7 @@ main = parse_value(" null")
     withRepro { (pm, _) =>
       given Order[Unit] = Order.fromOrdering
       val compiled =
-        MatchlessFromTypedExpr.compile((), pm, matchless.LocalPassOptions.Default)
+        FromTypedExpr.compile((), pm, matchless.LocalPassOptions.Default)
       val parseValueMatchless = compiled
         .getOrElse(
           reproPackage,

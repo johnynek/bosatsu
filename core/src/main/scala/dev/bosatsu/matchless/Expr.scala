@@ -566,7 +566,7 @@ def isIdentity[A](expr: Expr[A]): Boolean =
     case _                                                => false
   }
 
-private[bosatsu] def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
+def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
   if (isIdentity(fn)) Identity else fn
 
 // This is a while loop, the result of which is result and the body is evaluated
@@ -593,7 +593,7 @@ case class LocalAnonMut(ident: Long) extends CheapExpr[Nothing]
 case class App[A](fn: Expr[A], arg: NonEmptyList[Expr[A]]) extends Expr[A]
 
 // Matchless retains the right-deep binary application shape of TypedExpr.
-private[bosatsu] def foldApp2[A, B](root: Expr[A], initial: B)(
+def foldApp2[A, B](root: Expr[A], initial: B)(
     step: (B, Expr[A], Expr[A]) => B
 ): (B, Expr[A]) = {
   @annotation.tailrec
@@ -608,7 +608,7 @@ private[bosatsu] def foldApp2[A, B](root: Expr[A], initial: B)(
   loop(root, initial)
 }
 
-private[bosatsu] def flattenApp2[A](
+def flattenApp2[A](
     root: Expr[A]
 ): Option[(NonEmptyList[(Expr[A], Expr[A])], Expr[A])] = {
   val (stepsRev, last) =

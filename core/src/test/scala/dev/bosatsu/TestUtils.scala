@@ -3,7 +3,7 @@ package dev.bosatsu
 import dev.bosatsu.matchless.{
   Expr as MatchlessExpr,
   LocalPassOptions,
-  MatchlessFromTypedExpr
+  FromTypedExpr
 }
 import cats.{Order, Show}
 import cats.data.{Chain, Ior, NonEmptyList, Validated, ValidatedNec}
@@ -317,7 +317,7 @@ object TestUtils {
       Par.withEC {
         given Order[Unit] = Order.fromOrdering
         val comp =
-          MatchlessFromTypedExpr.compile((), pm, LocalPassOptions.Default)
+          FromTypedExpr.compile((), pm, LocalPassOptions.Default)
         fn(comp)
       }
     }

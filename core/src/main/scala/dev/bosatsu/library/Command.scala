@@ -1,6 +1,6 @@
 package dev.bosatsu.library
 
-import dev.bosatsu.matchless.{MatchlessFromTypedExpr, Pass}
+import dev.bosatsu.matchless.{FromTypedExpr, Pass}
 import cats.{Monad, MonoidK}
 import cats.arrow.FunctionK
 import cats.data.{
@@ -1927,7 +1927,7 @@ object Command {
             })
           } else {
             val compiled =
-              MatchlessFromTypedExpr.compile(
+              FromTypedExpr.compile(
                 (),
                 PackageMap.fromIterable(selectedPacks),
                 localPassOptions

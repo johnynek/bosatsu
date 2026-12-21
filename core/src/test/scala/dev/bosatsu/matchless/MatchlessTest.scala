@@ -305,7 +305,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     TypedExpr.Literal(Lit.fromInt(i), rankn.Type.IntType, ())
 
   private def evalExpr(expr: Matchless.Expr[Unit]): Value =
-    MatchlessToValue
+    ToValue
       .traverse[Vector, Unit](Vector(expr))((_, _, _) => Eval.now(Value.UnitValue))
       .head
       .value
@@ -472,7 +472,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     }
     Par.withEC {
       val comp =
-        MatchlessFromTypedExpr.compile((), pm, Matchless.LocalPassOptions.Default)
+        FromTypedExpr.compile((), pm, Matchless.LocalPassOptions.Default)
       fn(comp)
     }
   }
@@ -1863,7 +1863,7 @@ main = select
         List(src),
         "Matchless/BoolSelectorScrutinee", { (pm, packName) =>
           val compiled =
-            MatchlessFromTypedExpr.compile(
+            FromTypedExpr.compile(
               (),
               pm,
               Matchless.LocalPassOptions.Default
@@ -2077,7 +2077,7 @@ main = (cmp_guard, enum_guard)
         List(src),
         "Matchless/GuardCoverage", { (pm, packName) =>
           val compiled =
-            MatchlessFromTypedExpr.compile(
+            FromTypedExpr.compile(
               (),
               pm,
               Matchless.LocalPassOptions.Default
@@ -2341,7 +2341,7 @@ main = (cmp_guard, enum_guard)
       |    case Box((_, _)): 0
       |""".stripMargin) { pm =>
       Par.withEC {
-        val raw = MatchlessFromTypedExpr.compileRaw((), pm)
+        val raw = FromTypedExpr.compileRaw((), pm)
         val defs = raw(TestUtils.testPackage).toMap
         assert(defs(Identifier.Name("wrap")) eq Matchless.Identity)
         assert(defs(Identifier.Name("nested")) eq Matchless.Identity)
@@ -2435,7 +2435,7 @@ main = (cmp_guard, enum_guard)
 
     assertEquals(postLoweringCleanup(outer, LocalPassOptions.None), outer)
     val optimized = Par.withEC {
-      MatchlessGlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.None)
+      GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.None)
     }
     assert(optimized(())(pack).toMap.apply(use) eq Identity)
   }
@@ -3901,7 +3901,7 @@ def pick(v):
         Matchless.App(pickExpr, NonEmptyList.one(Matchless.MakeEnum(5, 0, famArities)))
       )
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
       assertEquals(evaluated, Vector(Value.VInt(1), Value.VInt(1), Value.VInt(4)))
@@ -3963,7 +3963,7 @@ def small_spaces(rem):
         )
       }.toVector
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -4020,7 +4020,7 @@ def classify_char(ch):
         )
       }.toVector
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -4508,7 +4508,7 @@ test = TestSuite("guarded list search", [
         )
       )
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -4533,7 +4533,7 @@ def guarded_trailing_exact(xs):
       val trailingExpr = byName(Identifier.Name("guarded_trailing_exact"))
 
       val middleEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(
@@ -4549,7 +4549,7 @@ def guarded_trailing_exact(xs):
           .map(_.value)
 
       val trailingEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(
@@ -4597,7 +4597,7 @@ def suffix_prefix(xs):
         Matchless.App(expr, NonEmptyList.one(matchlessListOfInts(2 :: Nil)))
       )
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)(matchlessEvalResolveReverseOnly)
           .map(_.value)
 
@@ -4643,11 +4643,11 @@ def middle_suffix_named(xs):
         Matchless.App(suffixExpr, NonEmptyList.one(matchlessListOfInts(5 :: 2 :: 4 :: 3 :: Nil)))
       )
       val prefixEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(prefixEvalExprs)(matchlessEvalResolveReverseOnly)
           .map(_.value)
       val suffixEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(suffixEvalExprs)(matchlessEvalResolveReverseOnly)
           .map(_.value)
 
@@ -4688,7 +4688,7 @@ def middle_suffix(xs):
         Matchless.App(expr, NonEmptyList.one(matchlessListOfInts(5 :: 2 :: 4 :: 3 :: Nil)))
       )
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -4716,7 +4716,7 @@ def find_before_one(xs):
         Matchless.App(expr, NonEmptyList.one(matchlessListOfInts(5 :: 6 :: Nil)))
       )
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -4747,7 +4747,7 @@ def segmented_pair(xs):
       val pairExpr = byName(Identifier.Name("segmented_pair"))
 
       val prefixEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(
@@ -4762,7 +4762,7 @@ def segmented_pair(xs):
           )(matchlessEvalResolveReverseOnly)
           .map(_.value)
       val midEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(
@@ -4777,7 +4777,7 @@ def segmented_pair(xs):
           )(matchlessEvalResolveReverseOnly)
           .map(_.value)
       val pairEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(
@@ -4830,7 +4830,7 @@ def guarded(xs):
         Matchless.App(expr, NonEmptyList.one(matchlessListOfInts(3 :: 4 :: 1 :: Nil)))
       )
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -4852,7 +4852,7 @@ def exact_block(xs):
         Matchless.App(expr, NonEmptyList.one(matchlessListOfInts(1 :: 2 :: 4 :: Nil)))
       )
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -4892,7 +4892,7 @@ def between_foo_bar(s):
       val midExpr = byName(Identifier.Name("between_foo_bar"))
 
       val prefixEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(prefixExpr, NonEmptyList.one(Matchless.Literal(Lit.Str("aafooxbar")))),
@@ -4902,7 +4902,7 @@ def between_foo_bar(s):
           )(matchlessEvalResolveReverseAndStrings)
           .map(_.value)
       val midEvaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(midExpr, NonEmptyList.one(Matchless.Literal(Lit.Str("aafooxxbarfooyybar")))),
@@ -4932,7 +4932,7 @@ def guarded(s):
       val byName = binds(TestUtils.testPackage).toMap
       val expr = byName(Identifier.Name("guarded"))
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.App(expr, NonEmptyList.one(Matchless.Literal(Lit.Str("foozzbarfoookbar")))),
@@ -4957,7 +4957,7 @@ def guarded(s):
           case None      => fn
         }
       }
-      MatchlessToValue
+      ToValue
         .traverse(evalExprs)(matchlessEvalResolveReverseAndStrings)
         .map(_.value)
     }
@@ -5084,7 +5084,7 @@ def segment_with_literal(s):
       val exprs = calls.toVector.map { case (name, args) =>
         Matchless.App(byName(Identifier.Name(name)), NonEmptyList.fromListUnsafe(args))
       }
-      MatchlessToValue.traverse(exprs)(resolve).map(_.value)
+      ToValue.traverse(exprs)(resolve).map(_.value)
     }
 
     assertEquals(
@@ -5184,7 +5184,7 @@ def guard_retry(s):
       val exprs = calls.toVector.map { case (name, arg) =>
         Matchless.App(byName(Identifier.Name(name)), NonEmptyList.one(mlStr(arg)))
       }
-      MatchlessToValue.traverse(exprs)(resolve).map(_.value)
+      ToValue.traverse(exprs)(resolve).map(_.value)
     }
 
     def pair(a: String, b: String): Value = Value.Tuple(Value.Str(a), Value.Str(b))
@@ -5408,7 +5408,7 @@ def prefix_before_f(s):
       def app(name: String, s: String): Matchless.Expr[Unit] =
         Matchless.App(byName(Identifier.Name(name)), NonEmptyList.one(str(s)))
       val values =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               app("literal_prefix_has_tail", "bbb"),
@@ -5558,7 +5558,7 @@ def seg_final_literal_char(s):
       def app(name: String, s: String): Matchless.Expr[Unit] =
         Matchless.App(byName(Identifier.Name(name)), NonEmptyList.one(str(s)))
       val values =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               app("seg_final_char_some", "LfooMIDQbarR"),
@@ -6009,7 +6009,7 @@ def guarded_zero(base: Nat, power: Nat) -> Int:
       )
 
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.applyArgs(
@@ -6072,7 +6072,7 @@ def direct(v):
       )
 
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.applyArgs(
@@ -6140,7 +6140,7 @@ def pick(v):
       )
 
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(
             Vector(
               Matchless.applyArgs(
@@ -6527,7 +6527,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -6577,7 +6577,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -6620,7 +6620,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -6675,7 +6675,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -6732,7 +6732,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -6783,7 +6783,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -6842,7 +6842,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -6871,7 +6871,7 @@ ${tmpLines}
       |  case Box(n): n
       |""".stripMargin) { pm =>
       Par.withEC {
-        MatchlessFromTypedExpr.compileRaw((), pm).apply(helperPack)
+        FromTypedExpr.compileRaw((), pm).apply(helperPack)
       }
     }
     val wrapped = Matchless.App(
@@ -6906,7 +6906,7 @@ ${tmpLines}
         options: Matchless.LocalPassOptions
     ): Map[PackageName, Map[Bindable, Matchless.Expr[Unit]]] =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(rawCompiled, topoSort, (_, _) => (), options)
+        GlobalInlining.optimize(rawCompiled, topoSort, (_, _) => (), options)
       }.apply(()).view.mapValues(_.toMap).toMap
 
     List(Matchless.LocalPassOptions.Default, Matchless.LocalPassOptions.None)
@@ -7353,7 +7353,7 @@ ${tmpLines}
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -7977,7 +7977,7 @@ ${tmpLines}
         List(int64Pack, src),
         "Test", { (pm, packName) =>
           val compiled =
-            MatchlessFromTypedExpr.compile(
+            FromTypedExpr.compile(
               (),
               pm,
               Matchless.LocalPassOptions.Default

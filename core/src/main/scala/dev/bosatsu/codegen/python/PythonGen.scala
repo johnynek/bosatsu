@@ -503,7 +503,7 @@ object PythonGen {
   ): Env[Statement] = {
     // if we have a top level let rec with the same name, handle it more cleanly
     me match {
-      // NOTE: MatchlessFromTypedExpr lifts free variables into Lambda.captures,
+      // NOTE: FromTypedExpr lifts free variables into Lambda.captures,
       // so top-level bindings that produce functions show up as Lambda (or the
       // let-rec pattern above). We don't expect general Let-chains ending in a
       // Lambda here, so we fall through to ops.loop below.

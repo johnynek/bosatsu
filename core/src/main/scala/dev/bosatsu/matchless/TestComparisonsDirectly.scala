@@ -25,7 +25,7 @@ import cats.implicits._
   * The pass walks the expression twice, however many comparisons it
   * holds: once to count what it meets, and once to rewrite.
   */
-private[bosatsu] def testComparisonsDirectly[A: Order](expr: Expr[A]): Expr[A] = {
+def testComparisonsDirectly[A: Order](expr: Expr[A]): Expr[A] = {
   val exprOrder = summon[Order[Expr[A]]]
 
   type Binder = Either[LocalAnon, Bindable]

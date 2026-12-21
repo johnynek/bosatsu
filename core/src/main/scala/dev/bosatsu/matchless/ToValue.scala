@@ -20,7 +20,7 @@ import Identifier.Bindable
 import Value._
 import BInt.*
 
-object MatchlessToValue {
+object ToValue {
   // reuse some cache structures across a number of calls
   def traverse[F[_]: Functor, A](
       me: F[Expr[A]]

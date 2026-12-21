@@ -17,7 +17,7 @@ final case class ParamDemand(
     (totalUses > 0) && (nonDirectCalleeUses == 0)
 }
 
-private[bosatsu] def parameterDemandSummary[A](
+def parameterDemandSummary[A](
     lambda: Lambda[A]
 ): Vector[ParamDemand] = {
   val args = lambda.args.toList

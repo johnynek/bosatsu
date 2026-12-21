@@ -35,7 +35,7 @@ def fromLet[A, B: Order](
     LocalPassOptions.Default
   )(variantOf)
 
-private[bosatsu] def fromLet[A, B: Order](
+def fromLet[A, B: Order](
     from: B,
     name: Bindable,
     rec: RecursionKind,
@@ -82,7 +82,7 @@ def fromLet[F[_]: Monad: Defer, A, B: Order](
   )
 
 // we need a TypeEnv to inline the creation of structs and variants
-private[bosatsu] def fromLet[F[_]: Monad: Defer, A, B: Order](
+def fromLet[F[_]: Monad: Defer, A, B: Order](
     from: B,
     name: Bindable,
     rec: RecursionKind,

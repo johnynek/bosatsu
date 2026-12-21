@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import dev.bosatsu.matchless.MatchlessStringLoop
+import dev.bosatsu.matchless.StringLoop
 import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
 import cats.data.{StateT, EitherT, NonEmptyList, Chain}
@@ -1396,8 +1396,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             }
         }
 
-      def stringLoop(fold: MatchlessStringLoop.Fold[K]): T[Code.ValueLike] = {
-        val count = MatchlessStringLoop.countWhen(fold.state, fold.update)
+      def stringLoop(fold: StringLoop.Fold[K]): T[Code.ValueLike] = {
+        val count = StringLoop.countWhen(fold.state, fold.update)
         val fromZero = count.isDefined && fold.startsAtZero
         val size = TypeIdent.Named("size_t")
 
@@ -1549,7 +1549,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             pv(slotsArgName.bracket(Code.IntLiteral(BigInt(idx))))
           case LocalAnon(ident)              => getAnon(ident).widen
           case LocalAnonMut(ident)           => getAnon(ident).widen
-          case MatchlessStringLoop(fold) => stringLoop(fold)
+          case StringLoop(fold) => stringLoop(fold)
           case LetMut(LocalAnonMut(m), span) =>
             bindAnon(m) {
               for {

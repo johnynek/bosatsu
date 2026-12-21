@@ -128,19 +128,19 @@ class MatchlessRegressionTest extends munit.FunSuite {
         )
     }
 
-  private def assertMatchlessToValueNoStackOverflow(
+  private def assertToValueNoStackOverflow(
       expr: Matchless.Expr[Unit]
   ): Unit =
     try {
       val evaluated =
-        MatchlessToValue
+        ToValue
           .traverse(Vector(expr))((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
       assertEquals(evaluated, Vector(Value.UnitValue))
     } catch {
       case _: StackOverflowError =>
         fail(
-          "MatchlessToValue should not overflow on deeply nested expressions"
+          "ToValue should not overflow on deeply nested expressions"
         )
     }
 
@@ -402,7 +402,7 @@ main = (count, keep)
       def isFold(name: String): Boolean =
         byName(Identifier.Name(name)) match {
           case Matchless.Lambda(_, _, _, body) =>
-            MatchlessStringLoop.unapply(body).isDefined
+            StringLoop.unapply(body).isDefined
           case other => fail(s"expected a lambda for $name, found $other")
         }
 
@@ -421,7 +421,7 @@ main = (count, keep)
       val deep = (0 until 20000).foldLeft(test) { (prev, _) =>
         Matchless.And(prev, Matchless.TrueConst)
       }
-      MatchlessStringLoop.countWhen(n, Matchless.If(deep, inc, n)).isDefined
+      StringLoop.countWhen(n, Matchless.If(deep, inc, n)).isDefined
     }
 
     assert(canCount(Matchless.TrueConst))
@@ -484,7 +484,7 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test(
-    "issue 1942: deeply nested LetMutBool condition does not overflow MatchlessToValue"
+    "issue 1942: deeply nested LetMutBool condition does not overflow ToValue"
   ) {
     val expr =
       Matchless.If(
@@ -492,16 +492,16 @@ def branch_blowup(args: L) -> Nat:
         Matchless.MakeStruct(0),
         Matchless.MakeStruct(0)
       )
-    assertMatchlessToValueNoStackOverflow(expr)
+    assertToValueNoStackOverflow(expr)
   }
 
   test(
-    "issue 1942: deep LetMut chain with MakeStruct(0) does not overflow MatchlessToValue"
+    "issue 1942: deep LetMut chain with MakeStruct(0) does not overflow ToValue"
   ) {
-    assertMatchlessToValueNoStackOverflow(nestedLetMut(20000))
+    assertToValueNoStackOverflow(nestedLetMut(20000))
   }
 
-  test("MatchlessToValue evaluates static If conditions without dynamic branching") {
+  test("ToValue evaluates static If conditions without dynamic branching") {
     val trueIf =
       Matchless.If(
         Matchless.TrueConst,
@@ -516,14 +516,14 @@ def branch_blowup(args: L) -> Nat:
       )
 
     val evaluated =
-      MatchlessToValue
+      ToValue
         .traverse(Vector(trueIf, falseIf))((_, _, _) => Eval.now(Value.UnitValue))
         .map(_.value)
 
     assertEquals(evaluated, Vector(Value.VInt(1), Value.VInt(4)))
   }
 
-  test("MatchlessToValue evaluates CheckVariantSet guards") {
+  test("ToValue evaluates CheckVariantSet guards") {
     val famArities = 0 :: 0 :: 0 :: 0 :: 0 :: Nil
     val arg = Identifier.Name("v")
     val enumGuard: Matchless.Expr[Unit] =
@@ -555,13 +555,13 @@ def branch_blowup(args: L) -> Nat:
     )
 
     val evaluated =
-      MatchlessToValue
+      ToValue
         .traverse[Vector, Unit](evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
         .map(_.value)
     assertEquals(evaluated, Vector(Value.VInt(1), Value.VInt(0)))
   }
 
-  test("MatchlessToValue evaluates LtEqLit for Int and Char literals") {
+  test("ToValue evaluates LtEqLit for Int and Char literals") {
     val big = BigInteger("1099511627776")
     val bigger = BigInteger("1099511627777")
     val grin = Lit.fromCodePoint(0x1f600)
@@ -603,7 +603,7 @@ def branch_blowup(args: L) -> Nat:
     )
 
     val evaluated =
-      MatchlessToValue
+      ToValue
         .traverse[Vector, Unit](evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
         .map(_.value)
     assertEquals(
@@ -855,7 +855,7 @@ main = three
         NonEmptyList.of(Matchless.Literal(Lit.fromInt(a)), Matchless.Literal(Lit.fromInt(b)))
       )
 
-    MatchlessToValue
+    ToValue
       .traverse[Vector, Unit](calls) {
         case (_, PackageName.PredefName, Identifier.Name("cmp_Int")) =>
           Eval.now(Value.FnValue {
@@ -1446,7 +1446,7 @@ main = three
 
     val optimized =
       Par.withEC {
-        MatchlessGlobalInlining.optimize(
+        GlobalInlining.optimize(
           rawCompiled,
           topoSort,
           (_, _) => (),
@@ -1477,7 +1477,7 @@ main = three
     }
   )
 
-  test("SwitchVariant.toIfElse preserves MatchlessToValue semantics") {
+  test("SwitchVariant.toIfElse preserves ToValue semantics") {
     val famArities = 0 :: 0 :: 0 :: 0 :: 0 :: Nil
     val arg = Identifier.Name("v")
     val switchBody: Matchless.SwitchVariant[Unit] =
@@ -1535,7 +1535,7 @@ main = three
     )
 
     val evaluated =
-      MatchlessToValue
+      ToValue
         .traverse[Vector, Unit](evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
         .map(_.value)
     assertEquals(
