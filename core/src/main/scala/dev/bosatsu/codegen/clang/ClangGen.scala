@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import cats.{Eval, Functor, Monad, Show, Traverse}
+import cats.{Eval, Functor, Monad, Order, Show, Traverse}
 import cats.data.{StateT, EitherT, NonEmptyList, Chain}
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
@@ -1076,7 +1076,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       def boxFn(ident: Code.Ident, arity: Int): Code.Expression =
         Code.Ident(s"alloc_boxed_pure_fn$arity")(ident)
 
-      def liftedFnName(fn: Lambda[K]): T[Code.Ident] = {
+      def liftedFnName(lambda: Lambda[K]): T[Code.Ident] = {
+        val fn = canonicalLambda(lambda)
         val nameSuffix = fn.recursiveName match {
           case None    => ""
           case Some(n) => Idents.escape("_", n.sourceCodeRepr)
@@ -1348,17 +1349,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               )(newLocalName)
             }
           case MakeStruct(arity) =>
-            if (arity == 1) {
-              // this is a new-type, just return the arg
-              args.map(_.head)
-            } else {
-              // to type check, we know that the arity must have the same length as args
-              args.flatMap { argsVL =>
-                Code.ValueLike.applyArgs(
-                  Code.Ident(s"alloc_struct$arity"),
-                  argsVL
-                )(newLocalName)
-              }
+            args.flatMap { argsVL =>
+              Code.ValueLike.applyArgs(
+                Code.Ident(s"alloc_struct$arity"),
+                argsVL
+              )(newLocalName)
             }
           case SuccNat =>
             args.flatMap { argsVL =>
@@ -1516,6 +1511,14 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         }
       }
 
+      // An entry point can itself be a direct function after lowering.
+      // Read it the same way as any other first-class global.
+      def globalValue(k: K, pack: PackageName, name: Bindable): T[Code.Expression] =
+        directFn(k, pack, name).flatMap {
+          case Some((ident, arity)) => monadImpl.pure(boxFn(ident, arity))
+          case None                 => globalIdent(k, pack, name).map(nm => nm())
+        }
+
       def innerToValue(expr: Expr[K]): T[Code.ValueLike] =
         expr match {
           case fn @ Lambda(_, _, _, _) => innerFn(fn)
@@ -1526,13 +1529,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             handleLet(name, argV, innerToValue(in))
           case app @ App(_, _)       => innerApp(app)
           case Global(k, pack, name) =>
-            directFn(k, pack, name)
-              .flatMap {
-                case Some((ident, arity)) =>
-                  pv(boxFn(ident, arity))
-                case None =>
-                  globalIdent(k, pack, name).map(nm => nm())
-              }
+            globalValue(k, pack, name).widen
           case Local(arg) =>
             directFn(arg)
               .flatMap {
@@ -1641,19 +1638,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             innerToValue(arg).flatMap { v =>
               v.onExpr(e => pv(layout.field(e, index)))(newLocalName)
             }
-          case GetStructElement(arg, index, size) =>
-            if (size == 1) {
-              // this is just a new-type wrapper, ignore it
-              innerToValue(arg)
-            } else {
-              // call get_struct_index(v, index)
-              innerToValue(arg).flatMap { v =>
-                v.onExpr { e =>
-                  pv(
-                    RuntimeIdent("get_struct_index")(e, Code.IntLiteral(index))
-                  )
-                }(newLocalName)
-              }
+          case GetStructElement(arg, index, _) =>
+            innerToValue(arg).flatMap { v =>
+              v.onExpr { e =>
+                pv(RuntimeIdent("get_struct_index")(e, Code.IntLiteral(index)))
+              }(newLocalName)
             }
           case makeEnum @ MakeEnum(variant, arity, famArities) =>
             // this is a closure over variant, we rewrite this
@@ -1785,6 +1774,13 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       def renderTop(k: K, p: PackageName, b: Bindable, expr: Expr[K]): T[Unit] =
         inTop(k, p, b) {
           expr match {
+            case fn: Lambda[K] if isIdentity(fn) =>
+              // Preserve each scoped name, but share the lifted function pointer.
+              for {
+                name <- globalIdent(k, p, b)
+                shared <- liftedFnName(fn)
+                _ <- appendStatement(Code.DefineAlias(name, shared))
+              } yield ()
             case fn: Lambda[K] if fn.captures.isEmpty =>
               for {
                 fnName <- globalIdent(k, p, b)
@@ -1921,7 +1917,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               currentTop: Option[(K, PackageName, Bindable)],
               binds: Map[Bindable, BindState],
               counter: Long,
-              identCache: Map[Expr[K], Code.Ident],
+              identCache: SortedMap[Expr[K], Code.Ident],
               staticStringCache: Map[List[Int], Code.Ident],
               // the function that reads each allocated literal
               staticLiteralCache: Map[Lit, Code.Ident]
@@ -1954,6 +1950,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               val defaultIncludes =
                 List(Code.Include.quote("bosatsu_runtime.h"))
 
+              val keyOrder = Order.fromOrdering(using ns.keyOrder)
               State(
                 allValues,
                 externals,
@@ -1963,7 +1960,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 None,
                 Map.empty,
                 0L,
-                Map.empty,
+                SortedMap.empty(using Expr.exprOrder[K](using keyOrder).toOrdering),
                 Map.empty,
                 Map.empty
               )
@@ -2336,12 +2333,12 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               bsts_gc_init();
               init_statics();
               atexit(free_statics);
-              BValue main_value = (main_value)();
+              BValue main_value = <global value>;
               int code = run_main(main_value, argc, argv);
               return code;
             }
              */
-            globalIdent(ns.rootKey, p, b).flatMap { mainCons =>
+            globalValue(ns.rootKey, p, b).flatMap { entry =>
               val mainValue = Code.Ident("main_value")
               val mainRunDeclaration = Code.DeclareFn(
                 Nil,
@@ -2365,7 +2362,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   Nil,
                   Code.TypeIdent.BValue,
                   mainValue,
-                  Some(mainCons())
+                  Some(entry)
                 ),
                 Code.Return(
                   Some(
@@ -2384,12 +2381,32 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               )
             }
 
+          // The runtime invokes a zero-argument accessor for each test.
+          // Direct functions need an accessor that returns the boxed value.
+          private def testAccessor(p: PackageName, b: Bindable): T[Code.Ident] =
+            directFn(ns.rootKey, p, b).flatMap {
+              case None => globalIdent(ns.rootKey, p, b)
+              case Some((ident, arity)) =>
+                for {
+                  name <- newTopName("test")
+                  _ <- appendStatement(
+                    Code.DeclareFn(
+                      Code.Attr.Static :: Nil,
+                      Code.TypeIdent.BValue,
+                      name,
+                      Nil,
+                      Some(Code.block(Code.returnValue(boxFn(ident, arity))))
+                    )
+                  )
+                } yield name
+            }
+
           def renderTests(
               values: List[(PackageName, Package.TestEntry[Any])]
           ): T[Unit] =
             values
               .traverse { case (p, entry) =>
-                globalIdent(ns.rootKey, p, entry.bindable).map { i =>
+                testAccessor(p, entry.bindable).map { i =>
                   val runFn = entry match {
                     case Package.TestEntry.PlainTest(_, _, _) =>
                       RuntimeIdent("bsts_test_run")
@@ -2468,7 +2485,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   for {
                     s1Ident <- value.run(s)
                     (s1, ident) = s1Ident
-                    s2 = s1.copy(identCache = s.identCache + (key -> ident))
+                    // Rendering the body can itself lift functions, including
+                    // the shared identity. Keep those entries as well.
+                    s2 = s1.copy(identCache = s1.identCache.updated(key, ident))
                     res <- result(s2, ident)
                   } yield res
               }
