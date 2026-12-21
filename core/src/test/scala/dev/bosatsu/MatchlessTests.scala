@@ -4,6 +4,7 @@ import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.codegen.CompilationSource
+import dev.bosatsu.graph.Toposort
 import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop.forAll
 
@@ -2226,7 +2227,7 @@ main = (cmp_guard, enum_guard)
     assertNotEquals(
       Matchless.Expr.exprOrder[Unit].compare(
         Matchless.GetEnumElement(Matchless.Local(on), 0, 0, 1, 1 :: 0 :: Nil),
-        Matchless.GetStructElement(Matchless.Local(on), 0, 1)
+        Matchless.GetStructElement(Matchless.Local(on), 0, 2)
       ),
       0
     )
@@ -2293,6 +2294,159 @@ main = (cmp_guard, enum_guard)
       Matchless.applyArgs(letRightSafeExpr, NonEmptyList.one(zArg)),
       Matchless.App(letRightSafeExpr, NonEmptyList.one(zArg))
     )
+  }
+
+  test("raw Matchless erases newtype constructors and nested patterns") {
+    TestUtils.checkPackageMap("""
+      |struct Box[a](value: a)
+      |
+      |wrap = Box
+      |def nested(x: Int): Box(Box(x))
+      |def unwrap(Box(Box(value))): value
+      |def first(Box((x, _))): x
+      |def tagged(opt: Box[Option[Int]]):
+      |  match opt:
+      |    case Box(Some(i)): i
+      |    case Box(None): 0
+      |def guarded(box: Box[(Bool, Int)]):
+      |  match box:
+      |    case Box((flag, n)) if flag: n
+      |    case Box((_, _)): 0
+      |""".stripMargin) { pm =>
+      Par.withEC {
+        val raw = MatchlessFromTypedExpr.compileRaw((), pm)
+        val defs = raw(TestUtils.testPackage).toMap
+        assert(defs(Identifier.Name("wrap")) eq Matchless.Identity)
+        assert(defs(Identifier.Name("nested")) eq Matchless.Identity)
+
+        def run(name: String, arg: Matchless.Expr[Unit]): Value =
+          evalExpr(Matchless.App(defs(Identifier.Name(name)), NonEmptyList.one(arg)))
+
+        val one = Matchless.Literal(Lit.fromInt(1))
+        val pair = Matchless.App(
+          Matchless.MakeStruct(2),
+          NonEmptyList.of(one, Matchless.UnitExpr)
+        )
+        val some = Matchless.App(
+          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
+          NonEmptyList.one(one)
+        )
+        assertEquals(run("unwrap", one), Value.VInt(1))
+        assertEquals(run("first", pair), Value.VInt(1))
+        assertEquals(run("tagged", some), Value.VInt(1))
+        val none = Matchless.MakeEnum(0, 0, 0 :: 1 :: Nil)
+        assertEquals(run("tagged", none), Value.VInt(0))
+
+        def guarded(flag: Int): Value =
+          run("guarded", Matchless.App(
+            Matchless.MakeStruct(2),
+            NonEmptyList.of(Matchless.MakeEnum(flag, 0, 0 :: 0 :: Nil), one)
+          ))
+        assertEquals(guarded(1), Value.VInt(1))
+        assertEquals(guarded(0), Value.VInt(0))
+      }
+    }
+  }
+
+  test("eta reduction through existential opening and newtypes shares identity") {
+    checkOptimizedMatchlessPackage("""package Test
+      |
+      |export Box, from_poly, pack, pack_result, both, wrapped, reverse, repeated
+      |
+      |struct Box[a](value: a)
+      |
+      |def from_poly[f: * -> *, b](k: forall a. f[a] -> b) -> ((exists a. f[a]) -> b):
+      |  x -> k(x)
+      |def pack(k: (exists a. a) -> Int) -> (Int -> Int): x -> k(x)
+      |def pack_result(k: Int -> Int) -> (Int -> exists a. a): x -> k(x)
+      |def both(k: (Int, Int) -> Int): (x, y) -> k(x, y)
+      |def wrapped(k: Int -> Int): x -> Box(k(x))
+      |def reverse(k: (Int, Int) -> Int): (x, y) -> k(y, x)
+      |def repeated(k: (Int, Int) -> Int): x -> k(x, x)
+      |""".stripMargin) { compiled =>
+      val defs = compiled(TestUtils.testPackage).toMap
+      List("from_poly", "pack", "pack_result", "both", "wrapped").foreach { name =>
+        val expr = defs(Identifier.Name(name))
+        assert(expr eq Matchless.Identity, s"$name produced $expr")
+        assert(evalExpr(expr) eq Value.FnValue.identity)
+      }
+      List("reverse", "repeated").foreach { name =>
+        assertEquals(countLambdasWithCaptures(defs(Identifier.Name(name))), 1)
+      }
+    }
+  }
+
+  test("identity applications preserve their argument once and canonicalize parameter names") {
+    import Matchless._
+    val x = Identifier.Name("x")
+    val y = Identifier.Name("y")
+    val arg = App(Global((), TestUtils.testPackage, y), NonEmptyList.one(UnitExpr))
+    val args = NonEmptyList.one(arg)
+    List(x, y).foreach { name =>
+      val fn: Expr[Unit] = Lambda(Nil, None, NonEmptyList.one(name), Local(name))
+      assert(postLoweringCleanup(fn, LocalPassOptions.None) eq Identity)
+      assert(evalExpr(fn) eq Value.FnValue.identity)
+      assertEquals(applyArgs(fn, args), arg)
+      assertEquals(inlineApplyArgs(fn, args), arg)
+      assertEquals(postLoweringCleanup(App(fn, args), LocalPassOptions.None), arg)
+    }
+  }
+
+  test("global identity elimination exposes a second round of eta reduction") {
+    import Matchless._
+    val pack = TestUtils.testPackage
+    val wrap = Identifier.Name("wrap")
+    val use = Identifier.Name("use")
+    val k = Identifier.Name("k")
+    val x = Identifier.Name("x")
+    val call = App(ClosureSlot(0), NonEmptyList.one(Local(x)))
+    val body = App(Global((), pack, wrap), NonEmptyList.one(call))
+    val inner = Lambda(Local(k) :: Nil, None, NonEmptyList.one(x), body)
+    val outer = Lambda(Nil, None, NonEmptyList.one(k), inner)
+    val raw = SortedMap(() -> Map(pack -> List(wrap -> Identity, use -> outer)))
+    val order = Toposort.sort(List(((), pack)))(_ => Nil)
+
+    assertEquals(postLoweringCleanup(outer, LocalPassOptions.None), outer)
+    val optimized = Par.withEC {
+      MatchlessGlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.None)
+    }
+    assert(optimized(())(pack).toMap.apply(use) eq Identity)
+  }
+
+  test("eta reduction only forwards exact arguments to a stable callee") {
+    import Matchless._
+    val x = Identifier.Name("x")
+    val y = Identifier.Name("y")
+    val k = Identifier.Name("k")
+    val global = Global((), TestUtils.testPackage, k)
+    val params = NonEmptyList.of(x, y)
+    val actuals = params.map(Local(_))
+    val wrapper = Lambda(Nil, None, params, App(global, actuals))
+    def clean(e: Expr[Unit]): Expr[Unit] =
+      postLoweringCleanup(e, LocalPassOptions.Default)
+
+    assertEquals(clean(wrapper), global)
+    val captured = wrapper.copy(
+      captures = Local(k) :: Nil,
+      body = App(ClosureSlot(0), actuals)
+    )
+    assertEquals(clean(captured), Local(k))
+    val tmp = LocalAnon(0L)
+    val opened = Let(Left(tmp), Local(x), App(global, NonEmptyList.of(tmp, Local(y))))
+    assertEquals(clean(wrapper.copy(body = opened)), global)
+    val computed = App(global, NonEmptyList.one(UnitExpr))
+    val shadowed = Let(Right(y), Local(x), App(global, actuals))
+    assertEquals(
+      clean(wrapper.copy(body = shadowed)),
+      wrapper.copy(body = App(global, NonEmptyList.of(Local(x), Local(x))))
+    )
+    List(
+      wrapper.copy(recursiveName = Some(k)),
+      wrapper.copy(body = App(global, NonEmptyList.one(Local(x)))),
+      wrapper.copy(body = App(computed, actuals)),
+      wrapper.copy(body = App(Local(x), actuals)),
+      captured.copy(captures = Local(k) :: computed :: Nil)
+    ).foreach(fn => assertEquals(clean(fn), fn))
   }
 
   test("Matchless.applyArgs beta-reduces Lambda into Lets") {
@@ -2693,7 +2847,7 @@ main = (cmp_guard, enum_guard)
     // the boxes hold different values, so neither can replace the other
     def boxed(lit: Lit.Float64): Matchless.Expr[Unit] =
       Matchless.App(
-        Matchless.MakeStruct(1),
+        Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
         NonEmptyList.one(Matchless.Literal(lit))
       )
     val pairs = List(
@@ -2717,7 +2871,7 @@ main = (cmp_guard, enum_guard)
     "Matchless.reuseConstructors skips the search in large expressions"
   ) {
     val shared = Matchless.App(
-      Matchless.MakeStruct(1),
+      Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
       NonEmptyList.one(Matchless.Literal(Lit.fromInt(0)))
     )
     val args = NonEmptyList(shared, List.fill(1023)(shared))
@@ -2860,7 +3014,7 @@ main = (cmp_guard, enum_guard)
   ) {
     val sharedWithInnerMut: Matchless.Expr[Unit] =
       Matchless.App(
-        Matchless.MakeStruct(1),
+        Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
         NonEmptyList.one(
           Matchless.GetEnumElement(
             Matchless.LocalAnonMut(12),
@@ -2896,7 +3050,7 @@ main = (cmp_guard, enum_guard)
         body = Matchless.UnitExpr
       )
     val mutableRead: Matchless.Expr[Unit] =
-      Matchless.GetStructElement(Matchless.LocalAnonMut(77L), 0, 1)
+      Matchless.GetStructElement(Matchless.LocalAnonMut(77L), 0, 2)
 
     assertEquals(Matchless.Expr.containsWhileExpr(nested), true)
     assertEquals(Matchless.Expr.containsWhileExpr(Matchless.UnitExpr), false)
@@ -2940,7 +3094,7 @@ main = (cmp_guard, enum_guard)
     val target = Matchless.LocalAnon(42L)
     val directExpr: Matchless.Expr[Unit] =
       Matchless.App(
-        Matchless.MakeStruct(1),
+        Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
         NonEmptyList.one(Matchless.LocalAnon(target.ident))
       )
     val shadowedExpr: Matchless.Expr[Unit] =
@@ -2975,7 +3129,7 @@ main = (cmp_guard, enum_guard)
             Matchless.UnitExpr,
             Matchless.LocalAnonMut(500L)
           ),
-          1 -> Matchless.GetStructElement(Matchless.LocalAnonMut(700L), 0, 1),
+          1 -> Matchless.GetStructElement(Matchless.LocalAnonMut(700L), 0, 2),
           2 -> Matchless.App(
             Matchless.Local(target),
             NonEmptyList.one(Matchless.Local(target))
@@ -3003,7 +3157,7 @@ main = (cmp_guard, enum_guard)
         ),
         Some(Matchless.WhileExpr(
           Matchless.TrueConst,
-          Matchless.GetStructElement(Matchless.LocalAnonMut(701L), 0, 1),
+          Matchless.GetStructElement(Matchless.LocalAnonMut(701L), 0, 2),
           Matchless.LocalAnonMut(702L)
         ))
       )
@@ -3106,7 +3260,7 @@ main = (cmp_guard, enum_guard)
         Right(z),
         heavyCall,
         Matchless.App(
-          Matchless.MakeStruct(1),
+          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
           NonEmptyList.one(Matchless.Local(z))
         )
       )
@@ -3125,7 +3279,7 @@ main = (cmp_guard, enum_guard)
         assertEquals(
           loopEffect,
           Matchless.App(
-            Matchless.MakeStruct(1),
+            Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
             NonEmptyList.one(Matchless.Local(z))
           )
         )
@@ -3148,7 +3302,7 @@ main = (cmp_guard, enum_guard)
         Right(z),
         allocated,
         Matchless.App(
-          Matchless.MakeStruct(1),
+          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
           NonEmptyList.one(Matchless.Local(z))
         )
       )
@@ -3166,7 +3320,7 @@ main = (cmp_guard, enum_guard)
         assertEquals(
           loopEffect,
           Matchless.App(
-            Matchless.MakeStruct(1),
+            Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
             NonEmptyList.one(Matchless.Local(z))
           )
         )
@@ -3251,7 +3405,7 @@ main = (cmp_guard, enum_guard)
         Right(z),
         Matchless.Local(x),
         Matchless.App(
-          Matchless.MakeStruct(1),
+          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
           NonEmptyList.one(Matchless.Local(z))
         )
       )
@@ -3263,9 +3417,9 @@ main = (cmp_guard, enum_guard)
       resultMut,
       Matchless.Let(
         Right(z),
-        Matchless.GetStructElement(Matchless.LocalAnonMut(77L), 0, 1),
+        Matchless.GetStructElement(Matchless.LocalAnonMut(77L), 0, 2),
         Matchless.App(
-          Matchless.MakeStruct(1),
+          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
           NonEmptyList.one(Matchless.Local(z))
         )
       )
@@ -3282,7 +3436,7 @@ main = (cmp_guard, enum_guard)
         Right(sideName),
         Matchless.WhileExpr(Matchless.TrueConst, Matchless.UnitExpr, sideResult),
         Matchless.App(
-          Matchless.MakeStruct(1),
+          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
           NonEmptyList.one(Matchless.Local(sideName))
         )
       )
@@ -3342,7 +3496,7 @@ main = (cmp_guard, enum_guard)
           Right(z),
           branchCall,
           Matchless.App(
-            Matchless.MakeStruct(1),
+            Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
             NonEmptyList.one(Matchless.Local(z))
           )
         ),
@@ -3370,7 +3524,7 @@ main = (cmp_guard, enum_guard)
         Right(z),
         heavyCall,
         Matchless.App(
-          Matchless.MakeStruct(1),
+          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
           NonEmptyList.one(Matchless.Local(z))
         )
       )
@@ -6674,32 +6828,30 @@ ${tmpLines}
     assertEquals(useExpr, Matchless.Literal(Lit.fromInt(9)))
   }
 
-  test("optimized Matchless knows a value read out of a struct of one field as what it wraps") {
-    // A struct of one field is represented by that field, so reading it is
-    // the identity. The cleanup that runs on each definition folds the read,
-    // whatever passes are enabled, so the value summary has no case for it.
-    val helperPack = PackageName.parts("Helper", "OneField")
+  test("optimized Matchless propagates erased newtype aliases across packages") {
+    val helperPack = TestUtils.testPackage
     val callerPack = PackageName.parts("Caller", "OneField")
     val wrappedName = Identifier.Name("wrapped")
     val innerName = Identifier.Name("inner")
     val useName = Identifier.Name("use")
-    // not a known value: it is computed by a call
-    val wrapped: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeStruct(1),
-        NonEmptyList.one(
-          Matchless.App(
-            Matchless.Global((), PackageName.PredefName, Identifier.Name("add")),
-            NonEmptyList.of(
-              Matchless.Literal(Lit.fromInt(1)),
-              Matchless.Literal(Lit.fromInt(2))
-            )
-          )
-        )
-      )
+    // A call to an external cannot be evaluated at compile time. Unboxing
+    // its result must preserve the reference to that one computation.
+    val helper = TestUtils.checkPackageMap("""
+      |struct Box(value: Int)
+      |external def source(x: Int) -> Int
+      |wrapped = Box(source(1))
+      |inner = match wrapped:
+      |  case Box(n): n
+      |""".stripMargin) { pm =>
+      Par.withEC {
+        MatchlessFromTypedExpr.compileRaw((), pm).apply(helperPack)
+      }
+    }
+    val wrapped = Matchless.App(
+      Matchless.Global((), helperPack, Identifier.Name("source")),
+      NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
+    )
     val wrappedRef = Matchless.Global((), helperPack, wrappedName)
-    val inner: Matchless.Expr[Unit] =
-      Matchless.GetStructElement(wrappedRef, 0, 1)
     val use: Matchless.Expr[Unit] =
       Matchless.App(
         Matchless.MakeStruct(2),
@@ -6712,12 +6864,12 @@ ${tmpLines}
     val rawCompiled =
       SortedMap(
         () -> Map(
-          helperPack -> List((wrappedName, wrapped), (innerName, inner)),
+          helperPack -> helper,
           callerPack -> List((useName, use))
         )
       )
     val topoSort =
-      dev.bosatsu.graph.Toposort.sort(
+      Toposort.sort(
         List(((), helperPack), ((), callerPack))
       ) { case (_, pack) =>
         if (pack == callerPack) List(((), helperPack)) else Nil
@@ -7144,7 +7296,8 @@ ${tmpLines}
       Matchless.Lambda(
         captures = Nil,
         recursiveName = None,
-        args = NonEmptyList.one(callerArg),
+        // Keep an actual call after eta reduction of forwarding wrappers.
+        args = NonEmptyList.of(callerArg, Identifier.Name("unused")),
         body = Matchless.App(
           Matchless.Global((), helperPack, helperName),
           NonEmptyList.one(
@@ -7460,12 +7613,12 @@ ${tmpLines}
       Matchless.Let(
         Right(dict),
         Matchless.App(
-          Matchless.MakeStruct(1),
-          NonEmptyList.one(Matchless.Global((), helperPack, helper))
+          Matchless.MakeStruct(2),
+          NonEmptyList.of(Matchless.Global((), helperPack, helper), Matchless.UnitExpr)
         ),
         Matchless.Let(
           Right(fn),
-          Matchless.GetStructElement(Matchless.Local(dict), 0, 1),
+          Matchless.GetStructElement(Matchless.Local(dict), 0, 2),
           Matchless.App(
             Matchless.Local(fn),
             NonEmptyList.one(Matchless.Local(arg))
@@ -7495,7 +7648,7 @@ ${tmpLines}
         Nil,
         None,
         NonEmptyList.of(left, right),
-        Matchless.If(Matchless.TrueConst, pair, pair)
+        Matchless.App(Matchless.MakeStruct(2), NonEmptyList.of(pair, pair))
       )
 
     val reused =

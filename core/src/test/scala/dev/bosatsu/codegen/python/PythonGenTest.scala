@@ -206,6 +206,52 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("identity definitions and first-class constructors share one Python function") {
+    TestUtils.checkPackageMap("""
+      |struct Box(value: Int)
+      |def keep(x: Int): x
+      |def same(other: Int): other
+      |wrap = Box
+      |main = (keep, same, wrap, Box)
+      |""".stripMargin) { pm =>
+      Par.withEC {
+        val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
+        val code = rendered(())(TestUtils.testPackage)._2.render(120)
+        val targets = List("keep", "same", "wrap").map { name =>
+          val prefix = s"$name = "
+          code.linesIterator.find(_.startsWith(prefix))
+            .getOrElse(fail(code)).stripPrefix(prefix)
+        }
+        assertEquals(targets.distinct.size, 1, code)
+        val shared = targets.head
+        val predef = rendered(())(PackageName.PredefName)._2.render(120)
+        assert(shared.endsWith(".___identity"), code)
+        assertEquals(predef.linesIterator.count(_.startsWith("def ___identity(")), 1)
+        assert(code.contains(s"main = ($shared, $shared, $shared, $shared)"), code)
+      }
+    }
+  }
+
+  test("standalone Python output shares an identity without importing Predef") {
+    TestUtils.checkPackageMap("""
+      |struct Box(value: Int)
+      |def keep(x: Int): x
+      |wrap = Box
+      |""".stripMargin) { pm =>
+      val pack = TestUtils.testPackage
+      val standalone = PackageMap.fromIterable(List(pm.toMap(pack)))
+      Par.withEC {
+        val rendered = PythonGen.renderSource(standalone, Map.empty, Map.empty)
+        val code = rendered(())(pack)._2.render(120)
+        val helper = code.linesIterator.find(_.startsWith("keep = "))
+          .getOrElse(fail(code)).stripPrefix("keep = ")
+        assert(code.contains(s"wrap = $helper"), code)
+        assertEquals(code.linesIterator.count(_.startsWith(s"def $helper(")), 1, code)
+        assert(!code.contains("import "), code)
+      }
+    }
+  }
+
   test("guarded middle list search lowers to a scan loop in Python") {
     val pm = typeCheckPackage("""package Test
 

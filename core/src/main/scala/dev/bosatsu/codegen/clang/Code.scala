@@ -712,6 +712,7 @@ object Code {
   case object Break extends Statement
   case class Effect(expr: Expression) extends Statement
   case class While(cond: Expression, body: Block) extends Statement
+  case class DefineAlias(name: Ident, target: Ident) extends Statement
   case class Include(quote: Boolean, filename: String) extends Statement
   object Include {
     def quote(filename: String): Include = Include(quote = true, filename)
@@ -1027,6 +1028,8 @@ object Code {
         toDoc(expr) + semiDoc
       case While(expr, block) =>
         whileDoc + Doc.space + par(toDoc(expr)) + Doc.space + toDoc(block)
+      case DefineAlias(name, target) =>
+        Doc.text("#define ") + toDoc(name) + Doc.space + toDoc(target)
       case Include(useQuote, file) =>
         val inc = if (useQuote) {
           quoteDoc + Doc.text(file) + quoteDoc

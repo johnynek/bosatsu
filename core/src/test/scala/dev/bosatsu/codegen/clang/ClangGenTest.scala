@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
     bsts_gc_init();
     init_statics();
     atexit(free_statics);
-    BValue main_value = ___bsts_g_Bosatsu_l_Predef_l_build__List();
+    BValue main_value = alloc_boxed_pure_fn1(___bsts_g_Bosatsu_l_Predef_l_build__List);
     return run_main(main_value, argc, argv);
 }""")
 
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
     bsts_gc_init();
     init_statics();
     atexit(free_statics);
-    BValue main_value = ___bsts_g_Bosatsu_l_Predef_l_foldr__List();
+    BValue main_value = alloc_boxed_pure_fn3(___bsts_g_Bosatsu_l_Predef_l_foldr__List);
     return run_main(main_value, argc, argv);
 }""")
   }
@@ -474,6 +474,53 @@ main = foo_before_bar
         fail(err.toString)
       case (_, Left(err)) =>
         fail(err.toString)
+    }
+  }
+
+  test("identity definitions and first-class constructors share one C function pointer") {
+    TestUtils.checkPackageMap("""
+      |struct Box(value: Int)
+      |def keep(x: Int): x
+      |def same(other: Int): other
+      |wrap = Box
+      |main = (keep, same, wrap, Box)
+      |""".stripMargin) { pm =>
+      Par.withEC {
+        val gen = ClangGen(pm)
+        val pack = TestUtils.testPackage
+        val code = gen.renderMain(pack, Identifier.Name("main"), Code.Ident("run_main"))
+          .fold(err => fail(err.display.render(80)), _.render(120))
+        val targets = List("keep", "same", "wrap").map { name =>
+          val symbol = gen.generatedName((), pack, Identifier.Name(name)).name
+          val prefix = s"#define $symbol "
+          code.linesIterator.find(_.startsWith(prefix))
+            .getOrElse(fail(s"missing alias for $name")).stripPrefix(prefix)
+        }
+        assertEquals(targets.distinct.size, 1)
+        val shared = targets.head
+        assertEquals(code.linesIterator.count(_.startsWith(s"static BValue $shared(")), 1)
+        assert(code.contains(s"alloc_boxed_pure_fn1($shared)"))
+        assert(!code.contains("alloc_struct1("))
+      }
+    }
+  }
+
+  test("lifting an outer function keeps the identity first lifted in its body") {
+    TestUtils.checkPackageMap("""
+      |struct Box(value: Int)
+      |main = ((n -> (n, Box)), (m -> (Box, m)))
+      |""".stripMargin) { pm =>
+      val pack = TestUtils.testPackage
+      val main = Identifier.Name("main")
+      // Keep Predef from introducing an earlier identity.
+      val onlyMain = PackageMap.treeShake(pm, Set((pack, main)))
+      Par.withEC {
+        val code = ClangGen(onlyMain).renderMain(pack, main, Code.Ident("run_main"))
+          .fold(err => fail(err.display.render(80)), _.render(120))
+        // Both outer lambdas refer to the same constructor.
+        val lifted = code.linesIterator.filter(_.startsWith("static BValue __bsts_t_lambda"))
+        assertEquals(lifted.size, 3, code)
+      }
     }
   }
 
@@ -1647,7 +1694,7 @@ int main(int argc, char** argv) {
     bsts_gc_init();
     init_statics();
     atexit(free_statics);
-    BValue main_value = ___bsts_g_Bosatsu_l_Predef_l_reverse__concat();
+    BValue main_value = alloc_boxed_pure_fn2(___bsts_g_Bosatsu_l_Predef_l_reverse__concat);
     return run_main(main_value, argc, argv);
 }"""
     )

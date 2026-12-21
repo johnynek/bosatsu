@@ -369,8 +369,6 @@ object MatchlessGlobalInlining {
           knownSummaryValue(arg, seen).flatMap {
             case Matchless.App(Matchless.MakeStruct(arity), args) if arity == size =>
               args.toList.lift(index)
-            case value if (size == 1) && (index == 0) =>
-              Some(value)
             case _ =>
               None
           }
@@ -539,14 +537,15 @@ object MatchlessGlobalInlining {
                   .get(summaryKey(resolvedFrom, resolvedPack, resolvedName))
                   .collect { case summary: LambdaSummary[K] => summary }
                   .flatMap { summary =>
-                    shouldInline(summary, args, remainingInlineBudget).map {
-                      inlineCost =>
-                        (summary, inlineCost)
-                    }
-                  }
-                  .map { case (summary, inlineCost) =>
-                    remainingInlineBudget = (remainingInlineBudget - inlineCost).max(0)
-                    loop(Matchless.inlineApplyArgs(summary.lambda, args))
+                    // Arguments are already rewritten. An identity call needs
+                    // neither another traversal nor any of the inline budget.
+                    if (args.tail.isEmpty && Matchless.isIdentity(summary.lambda))
+                      Some(args.head)
+                    else
+                      shouldInline(summary, args, remainingInlineBudget).map { cost =>
+                        remainingInlineBudget = (remainingInlineBudget - cost).max(0)
+                        loop(Matchless.inlineApplyArgs(summary.lambda, args))
+                      }
                   }
             }
           maybeInlined.orElse(resolvedOpt.map(_ => Matchless.App(resolved, args)))
@@ -812,9 +811,7 @@ object MatchlessGlobalInlining {
         // There is no case for the read of a field. A field is read out of
         // a CheapExpr, and the only ones with a known value here are a
         // literal and a global, which is known as itself, never as the
-        // constructor it was built with. That leaves the read of a struct
-        // of one field, which is the identity, and postLoweringCleanup has
-        // replaced that read by its argument before a value is summarized.
+        // constructor it was built with.
         case _ =>
           None
       }

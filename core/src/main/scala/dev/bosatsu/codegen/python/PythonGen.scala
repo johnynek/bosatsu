@@ -496,18 +496,11 @@ object PythonGen {
       Code.Ident(Idents.escape("___m", str))
     }
 
-  /** Remap is used to handle remapping external values
-    */
   private def stmtOf[K](
-      packName: PackageName,
       name: Bindable,
       me: Expr[K],
-      ns: CompilationNamespace[K]
-  )(
-      remap: (PackageName, Bindable) => Env[Option[ValueLike]]
+      ops: Impl.Ops[K]
   ): Env[Statement] = {
-    val ops = new Impl.Ops(packName, remap, ns)
-
     // if we have a top level let rec with the same name, handle it more cleanly
     me match {
       // NOTE: MatchlessFromTypedExpr lifts free variables into Lambda.captures,
@@ -701,6 +694,18 @@ object PythonGen {
         }
     }
 
+    // Use one function object across packages when Predef is part of the
+    // output. Standalone packages must also work without a Predef module.
+    val predef = pm.iterator.collectFirst {
+      case (key, packs) if packs.contains(PackageName.PredefName) =>
+        ns.identOf(key, PackageName.PredefName)
+    }
+    val identityName = Code.Ident("___identity")
+    def identityDef(name: Code.Ident): Statement = {
+      val arg = Code.Ident("x")
+      Env.makeDef(name, NonEmptyList.one(arg), arg)
+    }
+
     val all = pm
       .transform { (k, pm) =>
         val testsK =
@@ -712,11 +717,19 @@ object PythonGen {
         pm.toList
           .traverse { case (p, lets) =>
             Par.start {
-              val stmts0: Env[List[Statement]] =
-                lets
-                  .traverse { case (b, x) =>
-                    stmtOf(p, b, x, ns)(externalRemap)
-                  }
+              val module = ns.identOf(k, p)
+              val identityFn: Env[Expression] = predef match {
+                case Some(owner) if module === owner => Env.pure(identityName)
+                case Some(owner) =>
+                  Env.importPackage(owner).map(_.dot(identityName))
+                case None =>
+                  Env.ensureHelper("identity")(name => Env.pure(identityDef(name) :: Nil))
+              }
+              val ops = new Impl.Ops(p, externalRemap, ns, identityFn)
+              val stmts0 =
+                (if (predef.exists(_ === module)) Env.lift(identityDef(identityName))
+                 else Monad[Env].unit) *>
+                  lets.traverse { case (b, x) => stmtOf(b, x, ops) }
 
               val evalStmt: Env[Option[Statement]] =
                 evaluatorsK.get(p).traverse { case (b, m, c) =>
@@ -741,7 +754,7 @@ object PythonGen {
               def modName(p: NonEmptyList[String]): Module =
                 p.map(escapeModule) :+ Code.Ident("__init__.py")
 
-              (p, (modName(ns.identOf(k, p)), Env.render(stmts)))
+              (p, (modName(module), Env.render(stmts)))
             }
           }
       }
@@ -3563,7 +3576,8 @@ object PythonGen {
     class Ops[K](
         packName: PackageName,
         remap: (PackageName, Bindable) => Env[Option[ValueLike]],
-        ns: CompilationNamespace[K]
+        ns: CompilationNamespace[K],
+        identityFn: Env[Expression]
     ) {
       private type InlineSlots = Option[Vector[Expression]]
       private val int64Package = ReservedPackage.Int64.name
@@ -3658,7 +3672,6 @@ object PythonGen {
               }
             case MakeStruct(arity) =>
               if (arity == 0) Env.pure(Code.Const.Unit)
-              else if (arity == 1) Env.pure(args.head)
               else Env.onLastsM(args)(shallowTuple)
             case ZeroNat =>
               Env.pure(Code.Const.Zero)
@@ -3967,6 +3980,8 @@ object PythonGen {
           inlineSlots: InlineSlots
       ): Env[Statement] =
         expr match {
+          case fn if isIdentity(fn) =>
+            identityFn.map(name := _)
           case Lambda(Nil, recName, args, body) =>
             recName.traverse_(Env.bindTo(_, name)) *> args
               .traverse(Env.bind(_))
@@ -4035,6 +4050,8 @@ object PythonGen {
           inlineSlots: InlineSlots
       ): Env[ValueLike] =
         expr match {
+          case fn: Lambda[K] if isIdentity(fn) =>
+            identityFn
           case Lambda(Nil, recName, args, res) =>
             val defName = recName match {
               case None    => Env.newAssignableVar
@@ -4252,16 +4269,9 @@ object PythonGen {
             loop(expr, slotName, inlineSlots).flatMap { tup =>
               Env.onLast(tup)(_.get(idx + 1))
             }
-          case GetStructElement(expr, idx, sz) =>
-            val exprR = loop(expr, slotName, inlineSlots)
-            if (sz == 1) {
-              // we don't bother to wrap single item structs
-              exprR
-            } else {
-              // structs are just tuples
-              exprR.flatMap { tup =>
-                Env.onLast(tup)(_.get(idx))
-              }
+          case GetStructElement(expr, idx, _) =>
+            loop(expr, slotName, inlineSlots).flatMap { tup =>
+              Env.onLast(tup)(_.get(idx))
             }
           case PrevNat(expr) =>
             // Nats are just integers

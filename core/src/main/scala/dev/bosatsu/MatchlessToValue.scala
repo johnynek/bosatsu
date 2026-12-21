@@ -50,7 +50,6 @@ object MatchlessToValue {
             }
         case MakeStruct(arity) =>
           if (arity == 0) UnitValue
-          else if (arity == 1) FnValue.identity
           else
             FnValue { args =>
               ProductValue.fromNonEmptyList(args)
@@ -440,6 +439,8 @@ object MatchlessToValue {
 
       def loop(me: Expr[F]): Scoped[Value] =
         me match {
+          case fn: Lambda[F] if isIdentity(fn) =>
+            Static(FnValue.identity)
           case Lambda(Nil, None, args, res) =>
             val resFn = loop(res)
             // we can allocate once if there is no closure
@@ -635,16 +636,8 @@ object MatchlessToValue {
               sum.value.get(idx)
             }
 
-          case GetStructElement(expr, idx, sz) =>
-            val loopFn = loop(expr)
-            if (sz == 1) {
-              // this is a newtype
-              loopFn
-            } else {
-              loopFn.mapI { p =>
-                p.asProduct.get(idx)
-              }
-            }
+          case GetStructElement(expr, idx, _) =>
+            loop(expr).mapI(_.asProduct.get(idx))
           case PrevNat(expr) =>
             loop(expr).mapI { bv =>
               Value.VInt.decrement(bv)

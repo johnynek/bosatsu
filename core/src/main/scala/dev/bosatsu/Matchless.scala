@@ -621,6 +621,21 @@ object Matchless {
     def arity: Int = args.length
   }
 
+  // Newtype constructors and all closed unary identities share this value.
+  val Identity: Lambda[Nothing] = {
+    val arg = Identifier.Synthetic("_identity")
+    Lambda(Nil, None, NonEmptyList.one(arg), Local(arg))
+  }
+
+  def isIdentity[A](expr: Expr[A]): Boolean =
+    expr match {
+      case Lambda(Nil, None, NonEmptyList(x, Nil), Local(y)) => x == y
+      case _                                                => false
+    }
+
+  private[bosatsu] def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
+    if (isIdentity(fn)) Identity else fn
+
   // This is a while loop, the result of which is result and the body is evaluated
   // while cond is true
   case class WhileExpr[A](
@@ -891,7 +906,7 @@ object Matchless {
               (capture1 :: acc, stN1)
             }
           val (body1, st2) = loopExpr(body, env, st1)
-          (Lambda(captures1Rev.reverse, recName, args, body1), st2)
+          (canonicalLambda(Lambda(captures1Rev.reverse, recName, args, body1)), st2)
         case WhileExpr(cond, effectExpr, result) =>
           val result1 =
             env.muts.get(result.ident).fold(result)(LocalAnonMut(_))
@@ -1424,6 +1439,8 @@ object Matchless {
 
     def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
       resolveAlias(ex, aliases, Set.empty) match {
+        case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
+          args.head
         case lam: Lambda[A] if lam.arity == args.length =>
           betaReduce(lam)
         case If(cond, thenExpr, elseExpr) =>
@@ -1836,6 +1853,8 @@ object Matchless {
 
     def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
       resolveAlias(ex, aliases, Set.empty) match {
+        case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
+          args.head
         case lam: Lambda[A] if lam.arity == args.length =>
           betaInline(lam)
         case If(cond, thenExpr, elseExpr) =>
@@ -2285,12 +2304,12 @@ object Matchless {
               )
             val appArgs: NonEmptyList[Expr[A]] =
               args.map[Expr[A]](arg => Local(arg))
-            Lambda(
-              captures = Nil,
-              recursiveName = None,
-              args = args,
-              body = applyArgs(other, appArgs)
-            )
+            applyArgs(other, appArgs) match {
+              // Only recover a lambda if the call moved into the control
+              // flow. Otherwise inlining it would just rebuild this call.
+              case App(_, _) => other
+              case body      => Lambda(Nil, None, args, body)
+            }
         }
     }
 
@@ -3011,8 +3030,6 @@ object Matchless {
           knownValue(arg, env, seenBindables, seenAnons).flatMap {
             case App(MakeStruct(arity), args) if arity == size =>
               args.toList.lift(index)
-            case value if (size == 1) && (index == 0) =>
-              Some(value)
             case _ =>
               None
           }
@@ -3239,16 +3256,69 @@ object Matchless {
           TrueConst
       }
 
+    // Only forward immutable references across a call with no intervening
+    // binders. In particular, opening an existential can leave a fresh name
+    // for an argument in `let opened = x in k(opened)`.
+    def simplifyLet(
+        arg: Either[LocalAnon, Bindable],
+        value: Expr[A],
+        in: Expr[A]
+    ): Expr[A] =
+      (value, in) match {
+        case (Local(_) | LocalAnon(_), App(fn @ (Global(_, _, _) | ClosureSlot(_)), args))
+            if args.forall {
+              case Local(_) | LocalAnon(_) => true
+              case _                       => false
+            } =>
+          App(fn, args.map { actual =>
+            (arg, actual) match {
+              case (Right(x), Local(y)) if x == y    => value
+              case (Left(x), y: LocalAnon) if x == y => value
+              case _                                  => actual
+            }
+          })
+        case _ =>
+          arg match {
+            case Left(x)  => Let(x, value, in)
+            case Right(x) => Let(x, value, in)
+          }
+      }
+
+    def forwardsArgs(
+        params: NonEmptyList[Bindable],
+        actuals: NonEmptyList[Expr[A]]
+    ): Boolean =
+      params.toList.corresponds(actuals.toList) {
+        case (x, Local(y)) => x == y
+        case _             => false
+      }
+
+    // A closed global or the sole capture already denotes the function.
+    // Do not hoist a computation out of the lambda or drop other captures.
+    def simplifyLambda(fn: Lambda[A]): Expr[A] =
+      fn match {
+        case Lambda(captures, None, args, App(target, actuals))
+            if forwardsArgs(args, actuals) =>
+          (captures, target) match {
+            case (Nil, g @ Global(_, _, _))     => g
+            case (value :: Nil, ClosureSlot(0)) => value
+            case _                              => fn
+          }
+        case _ => canonicalLambda(fn)
+      }
+
     def recurExpr(ex: Expr[A], env: KnownEnv): Expr[A] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
           val bodyEnv =
             env.copy(bindables = env.bindables -- recursiveName.toSet -- args.toList)
-          Lambda(
-            captures.map(recurExpr(_, env)),
-            recursiveName,
-            args,
-            recurExpr(body, bodyEnv)
+          simplifyLambda(
+            Lambda(
+              captures.map(recurExpr(_, env)),
+              recursiveName,
+              args,
+              recurExpr(body, bodyEnv)
+            )
           )
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(recurBool(cond, env), recurExpr(effectExpr, env), result)
@@ -3259,20 +3329,8 @@ object Matchless {
             knownValue(fn1, env, Set.empty, Set.empty).getOrElse(fn1)
 
           recoverTopLevelLambda(resolvedFn) match {
-            case Lambda(Nil, None, lamArgs, App(body, bodyArgs))
-                if (body eq resolvedFn) &&
-                  bodyArgs.length == lamArgs.length &&
-                  bodyArgs.iterator.zip(lamArgs.iterator).forall {
-                    case (Local(n), a) => n == a
-                    case _             => false
-                  } =>
-              // recoverTopLevelLambda could not push the call inside, so this
-              // is just x => resolvedFn(x). Inlining it would rebuild the same
-              // call and loop until the stack overflows. applyArgs handles every
-              // shape topLevelFunctionArity accepts, so this is a safety net.
-              // $COVERAGE-OFF$
-              App(resolvedFn, args1)
-            // $COVERAGE-ON$
+            case lam: Lambda[A] if args1.tail.isEmpty && isIdentity(lam) =>
+              args1.head
             case lam: Lambda[A] if lam.arity == args1.length =>
               recurExpr(inlineApplyArgs(lam, args1), env)
             case _ =>
@@ -3283,7 +3341,7 @@ object Matchless {
           val env1 = extendEnv(env, arg, value1)
           val in1 = recurExpr(in, env1)
           if (!Expr.usesBinding(in1, arg) && canDiscardBinding(value1, env)) in1
-          else Let(arg, value1, in1)
+          else simplifyLet(arg, value1, in1)
         case LetMut(name, in) =>
           LetMut(name, recurExpr(in, env))
         case If(cond, thenExpr, elseExpr) =>
@@ -3965,7 +4023,9 @@ object Matchless {
       famArities: List[Int]
   ) extends CheapExpr[A]
   case class GetStructElement[A](arg: CheapExpr[A], index: Int, size: Int)
-      extends CheapExpr[A]
+      extends CheapExpr[A] {
+    Require(size != 1)
+  }
 
   sealed abstract class ConsExpr extends Expr[Nothing] {
     def arity: Int
@@ -4006,7 +4066,9 @@ object Matchless {
     def tail[A](arg: CheapExpr[A]): CheapExpr[A] =
       GetEnumElement(arg, 1, 1, 2, listFamArities)
   }
-  case class MakeStruct(arity: Int) extends ConsExpr
+  case class MakeStruct(arity: Int) extends ConsExpr {
+    Require(arity != 1)
+  }
   case object ZeroNat extends ConsExpr {
     def arity = 0
   }
@@ -5243,7 +5305,7 @@ object Matchless {
   private[bosatsu] final case class ResolvedCons(
       pack: PackageName,
       cons: Constructor,
-      repr: DataRepr
+      repr: DataRepr.Struct | DataRepr.Enum | DataRepr.Nat
   ) derives CanEqual
 
   private val revName = PredefName.value("reverse")
@@ -5915,45 +5977,49 @@ object Matchless {
     type UnionMatch =
       NonEmptyList[(List[LocalAnonMut], BoolExpr[B], List[(Bindable, Expr[B])])]
     type CandidateGuard = List[(Bindable, Expr[B])] => F[BoolExpr[B]]
-    // a pattern whose constructors resolveCons has resolved
     type Pat = Pattern[ResolvedCons, Type]
 
-    // Look up a pattern constructor once, and check the arity its
-    // representation fixes.
-    def resolveCons(pack: PackageName, cname: Constructor, arity: Int): ResolvedCons =
-      variantOf(pack, cname) match {
-        case Some(DataRepr.ZeroNat) if arity != 0 =>
-          // $COVERAGE-OFF$
-          throw new IllegalStateException(
-            s"ZeroNat should have 0 params, found: $arity"
-          )
-        // $COVERAGE-ON$
-        case Some(DataRepr.SuccNat) if arity != 1 =>
-          // $COVERAGE-OFF$
-          throw new IllegalStateException(
-            s"SuccNat should have 1 param, found: $arity"
-          )
-        // $COVERAGE-ON$
-        case Some(repr) =>
-          ResolvedCons(pack, cname, repr)
-        case None =>
-          // $COVERAGE-OFF$
-          throw new IllegalStateException(
-            s"could not find $cname in global data types"
-          )
+    def representation(pack: PackageName, name: Constructor): DataRepr =
+      variantOf(pack, name).getOrElse {
+        // $COVERAGE-OFF$
+        throw new IllegalStateException(s"could not find $name in global data types")
         // $COVERAGE-ON$
       }
 
+    // A newtype has no runtime constructor. Erase its pattern before
+    // selecting a match strategy, including inside other patterns.
     def resolvePattern(p: Pattern[(PackageName, Constructor), Type]): Pat =
-      p.mapStruct[ResolvedCons] { (name, params) =>
-        Pattern.PositionalStruct(
-          resolveCons(name._1, name._2, params.length),
-          params
-        )
+      p.mapStruct[ResolvedCons] { case ((pack, name), params) =>
+        representation(pack, name) match {
+          case DataRepr.NewType =>
+            params match {
+              case inner :: Nil => inner
+              // $COVERAGE-OFF$
+              case _ =>
+                throw new IllegalStateException(s"$name should have 1 param, found: ${params.length}")
+              // $COVERAGE-ON$
+            }
+          // $COVERAGE-OFF$
+          case DataRepr.ZeroNat if params.nonEmpty =>
+            throw new IllegalStateException(s"ZeroNat should have 0 params, found: ${params.length}")
+          case DataRepr.SuccNat if params.lengthCompare(1) != 0 =>
+            throw new IllegalStateException(s"SuccNat should have 1 param, found: ${params.length}")
+          // $COVERAGE-ON$
+          case repr: (DataRepr.Struct | DataRepr.Enum | DataRepr.Nat) =>
+            Pattern.PositionalStruct(ResolvedCons(pack, name, repr), params)
+        }
       }
 
-    lazy val emptyListCons: ResolvedCons = resolveCons(empty._1, empty._2, 0)
-    lazy val nonEmptyListCons: ResolvedCons = resolveCons(cons._1, cons._2, 2)
+    def listCons(name: (PackageName, Constructor)): ResolvedCons =
+      representation(name._1, name._2) match {
+        case repr: DataRepr.Enum => ResolvedCons(name._1, name._2, repr)
+        // $COVERAGE-OFF$
+        case other => throw new IllegalStateException(s"expected a List variant, found: $other")
+        // $COVERAGE-ON$
+      }
+
+    lazy val emptyListCons: ResolvedCons = listCons(empty)
+    lazy val nonEmptyListCons: ResolvedCons = listCons(cons)
 
     val wildMatch: UnionMatch = NonEmptyList((Nil, TrueConst, Nil), Nil)
     def isWildMatch(um: UnionMatch): Boolean =
@@ -5990,24 +6056,6 @@ object Matchless {
           }
         case None =>
           Monad[F].pure(um)
-      }
-
-    val emptyExpr: Expr[B] =
-      empty match {
-        case (p, c) =>
-          variantOf(p, c) match {
-            case Some(DataRepr.Enum(v, s, f)) => MakeEnum(v, s, f)
-            case other                        =>
-              /* We assume the structure of Lists to be standard linked lists
-               * Empty cannot be a struct
-               */
-
-              // $COVERAGE-OFF$
-              throw new IllegalStateException(
-                s"empty List should be an enum, found: $other"
-              )
-            // $COVERAGE-ON$
-          }
       }
 
     val eqIntName = PredefNames.eq_Int
@@ -6702,25 +6750,16 @@ object Matchless {
         case TypedExpr.AnnotatedLambda(args, res, _) =>
           val frees = TypedExpr.freeVars(te :: Nil)
           val (slots1, captures) = slots.lambdaFrees(frees)
-          loop(res, slots1.unname).map(
-            Lambda(captures, slots.name, args.map(_._1), _)
-          )
+          loop(res, slots1.unname).map { body =>
+            canonicalLambda(Lambda(captures, slots.name, args.map(_._1), body))
+          }
         case TypedExpr.Global(pack, cons @ Constructor(_), _, _) =>
-          Monad[F].pure(variantOf(pack, cons) match {
-            case Some(dr) =>
-              dr match {
-                case DataRepr.Enum(v, a, f) => MakeEnum(v, a, f)
-                case DataRepr.Struct(a)     => MakeStruct(a)
-                case DataRepr.NewType       => MakeStruct(1)
-                case DataRepr.ZeroNat       => ZeroNat
-                case DataRepr.SuccNat       => SuccNat
-              }
-            // $COVERAGE-OFF$
-            case None =>
-              throw new IllegalStateException(
-                s"could not find $cons in global data types"
-              )
-            // $COVERAGE-ON$
+          Monad[F].pure(representation(pack, cons) match {
+            case DataRepr.Enum(v, a, f) => MakeEnum(v, a, f)
+            case DataRepr.Struct(a)     => MakeStruct(a)
+            case DataRepr.NewType       => Identity
+            case DataRepr.ZeroNat       => ZeroNat
+            case DataRepr.SuccNat       => SuccNat
           })
         case TypedExpr.Global(pack, notCons: Bindable, _, _) =>
           Monad[F].pure(Global(from, pack, notCons))
@@ -6915,7 +6954,7 @@ object Matchless {
         case Pattern.PositionalStruct(rc, ps) =>
           // Only branch-free structs with no inner names are simple
           rc.repr match {
-            case DataRepr.Struct(_) | DataRepr.NewType =>
+            case DataRepr.Struct(_) =>
               ps.traverse(maybeSimple).flatMap { inners =>
                 if (inners.forall(_ == Right(()))) Some(Right(()))
                 else None
@@ -7649,12 +7688,11 @@ object Matchless {
                       mustMatch,
                       None,
                       None
-                    )
-                      .map { nel =>
+                    ).map { nel =>
                       nel.map { case (preLet, expr, binds) =>
-                        (preLet, expr, (ln, emptyExpr) :: binds)
+                        (preLet, expr, (ln, ListExpr.Nil) :: binds)
                       }
-                      }
+                    }
                   )
               }
             // $COVERAGE-ON$
@@ -7734,7 +7772,6 @@ object Matchless {
 
           rc.repr match {
             case DataRepr.Struct(size)        => finish(forStruct(size))
-            case DataRepr.NewType             => finish(forStruct(1))
             case DataRepr.Enum(vidx, size, f) =>
               // if we match the variant, then treat it as a struct
               val cv: BoolExpr[B] =
@@ -8079,11 +8116,6 @@ object Matchless {
                 params.zipWithIndex.map { case (p, idx) =>
                   (projectStructOccurrence(arg, idx, size, rootInlined), p)
                 },
-                Nil
-              )
-            case DataRepr.NewType =>
-              fieldsK(
-                params.map(p => (projectStructOccurrence(arg, 0, 1, rootInlined), p)),
                 Nil
               )
             case DataRepr.Enum(vidx, size, famArities) =>
@@ -8466,7 +8498,6 @@ object Matchless {
           rc.repr match {
             case DataRepr.Enum(v, s, f) => Some(EnumSig(rc, v, s, f))
             case DataRepr.Struct(s)     => Some(StructSig(rc, s))
-            case DataRepr.NewType       => Some(StructSig(rc, 1))
             case DataRepr.ZeroNat       => Some(ZeroSig)
             case DataRepr.SuccNat       => Some(SuccSig)
           }
@@ -8599,12 +8630,6 @@ object Matchless {
               case DataRepr.Struct(s) =>
                 sig match {
                   case StructSig(_, s1) if s == s1 =>
-                    Some(row.patchPats(colIdx, params))
-                  case _ => None
-                }
-              case DataRepr.NewType =>
-                sig match {
-                  case StructSig(_, s1) if s1 == 1 =>
                     Some(row.patchPats(colIdx, params))
                   case _ => None
                 }
@@ -8919,16 +8944,6 @@ object Matchless {
                     .traverse { case (param, idx) =>
                       bindingFreePatternBool(
                         GetStructElement(arg, idx, size),
-                        param,
-                        mustMatch
-                      )
-                    }
-                    .map(_.foldLeft(TrueConst: BoolExpr[B])(_ && _))
-                case DataRepr.NewType if params.length == 1 =>
-                  params.toList.zipWithIndex
-                    .traverse { case (param, idx) =>
-                      bindingFreePatternBool(
-                        GetStructElement(arg, idx, 1),
                         param,
                         mustMatch
                       )

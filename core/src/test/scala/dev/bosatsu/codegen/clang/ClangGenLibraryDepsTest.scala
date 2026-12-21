@@ -860,6 +860,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         case Right(doc) =>
           val rendered = doc.render(120)
           assert(rendered.contains("bsts_test_run_prog"), rendered)
+          assert(rendered.contains("static BValue __bsts_t_test"), rendered)
+          assert(rendered.contains("return alloc_boxed_pure_fn1("), rendered)
           val gcInit = rendered.indexOf("bsts_gc_init();")
           val initStatics = rendered.indexOf("init_statics();")
           val freeStatics = rendered.indexOf("atexit(free_statics);")
