@@ -2623,6 +2623,264 @@ void test_runtime_enum_struct() {
   assert(get_variant(get_struct_index(s1, 1)) == 1, "index0 == alloc_enum0(1)");
 }
 
+// Cells come from per-thread lists of free cells (see bsts_alloc_cell). The
+// widths here are the narrowest, the widest that has a list, and the first
+// that does not.
+#define CELL_TEST_COUNT 6000
+#define CELL_ARGS16(n) n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n
+static BValue cell_test_roots[CELL_TEST_COUNT];
+
+static int cell_test_width(int i) {
+  switch (i % 4) {
+    case 0: return 2;
+    case 1: return 3;
+    case 2: return 16;
+    default: return 17;
+  }
+}
+
+static BValue cell_test_make(int i) {
+  BValue n = bsts_integer_from_int(i);
+  switch (cell_test_width(i)) {
+    case 2: return alloc_struct2(n, n);
+    case 3: return alloc_struct3(n, n, n);
+    case 16: return alloc_struct16(CELL_ARGS16(n));
+    default: return alloc_struct17(CELL_ARGS16(n), n);
+  }
+}
+
+// Far more cells of each width than one refill of its list brings, with
+// garbage of the same widths between them and collections along the way: a
+// cell that is in use must never be handed out again, or lose a field.
+static void test_cells_keep_their_fields(void) {
+  for (int i = 0; i < CELL_TEST_COUNT; i++) {
+    cell_test_roots[i] = cell_test_make(i);
+    for (int garbage = 0; garbage < 4; garbage++) {
+      (void)cell_test_make(i + garbage);
+    }
+    if (i % 1500 == 1499) {
+      GC_gcollect();
+    }
+  }
+  GC_gcollect();
+  for (int i = 0; i < CELL_TEST_COUNT; i++) {
+    BValue n = bsts_integer_from_int(i);
+    int width = cell_test_width(i);
+    for (int field = 0; field < width; field++) {
+      if (get_struct_index(cell_test_roots[i], field) != n) {
+        printf("cell %d of %d fields lost field %d\n", i, width, field);
+        exit(1);
+      }
+    }
+  }
+  for (int i = 0; i < CELL_TEST_COUNT; i++) {
+    cell_test_roots[i] = 0;
+  }
+}
+
+// Closures are the cells whose words the caller fills in after the
+// allocation, so they have to start out zero, also when the cell was used
+// before. From 3 to 22 words they cross the widest list.
+#define CELL_CLOSURE_SLOTS 20
+#define CELL_CLOSURE_COUNT 600
+static BValue cell_closure_roots[CELL_CLOSURE_SLOTS * CELL_CLOSURE_COUNT];
+
+static void test_closure_cells_start_zero(void) {
+  BSTS_AnyFn fn = (BSTS_AnyFn)test_runtime_enum_struct;
+  for (int round = 0; round < 3; round++) {
+    for (size_t slot_len = 1; slot_len <= CELL_CLOSURE_SLOTS; slot_len++) {
+      for (int i = 0; i < CELL_CLOSURE_COUNT; i++) {
+        BValue* slots = bsts_closure_alloc(slot_len, fn);
+        for (size_t slot = 0; slot < slot_len; slot++) {
+          if (slots[slot] != 0) {
+            printf("slot %zu of a new closure with %zu slots is not zero\n", slot, slot_len);
+            exit(1);
+          }
+          slots[slot] = bsts_integer_from_int(i);
+        }
+        // only the last round's closures stay reachable, so the rounds
+        // before it leave cells to reuse
+        cell_closure_roots[(slot_len - 1) * CELL_CLOSURE_COUNT + (size_t)i] =
+            bsts_closure_from_slots(slots);
+      }
+    }
+    GC_gcollect();
+  }
+  for (size_t slot_len = 1; slot_len <= CELL_CLOSURE_SLOTS; slot_len++) {
+    for (int i = 0; i < CELL_CLOSURE_COUNT; i++) {
+      BSTS_Closure* closure =
+          (BSTS_Closure*)cell_closure_roots[(slot_len - 1) * CELL_CLOSURE_COUNT + (size_t)i];
+      assert(closure->fn == fn, "a closure keeps its function across collections");
+      assert(closure->slot_len == slot_len, "a closure keeps its slot count across collections");
+      for (size_t slot = 0; slot < slot_len; slot++) {
+        assert(closure->slots[slot] == bsts_integer_from_int(i),
+            "a closure keeps its slots across collections");
+      }
+    }
+  }
+  for (size_t i = 0; i < CELL_CLOSURE_SLOTS * CELL_CLOSURE_COUNT; i++) {
+    cell_closure_roots[i] = 0;
+  }
+}
+
+#if !defined(_WIN32)
+// Each thread has its own lists, so threads that allocate at the same time
+// must never see each other's cells, whichever of them starts a collection.
+#define CELL_THREAD_COUNT 4
+#define CELL_THREAD_CELLS 150000
+
+typedef struct {
+  int id;
+  const char* failure;
+} Cell_Thread;
+
+static void cell_thread_run(Cell_Thread* self) {
+  BValue id = bsts_integer_from_int(self->id);
+  BValue end = bsts_integer_from_int(-1);
+  BValue list = end;
+  for (int i = 0; i < CELL_THREAD_CELLS; i++) {
+    BValue n = bsts_integer_from_int(i);
+    list = alloc_struct3(id, n, list);
+    (void)alloc_struct3(id, n, n);
+    (void)alloc_struct2(id, n);
+    if (i % 40000 == 10000 * self->id) {
+      GC_gcollect();
+    }
+  }
+  for (int i = CELL_THREAD_CELLS - 1; i >= 0; i--) {
+    if (list == end
+        || get_struct_index(list, 0) != id
+        || get_struct_index(list, 1) != bsts_integer_from_int(i)) {
+      self->failure = "a thread's cells should hold what that thread stored";
+      return;
+    }
+    list = get_struct_index(list, 2);
+  }
+  if (list != end) {
+    self->failure = "a thread's list should end where it started";
+    return;
+  }
+  // releasing twice does nothing, and a thread that allocates again
+  // afterwards gets new lists
+  bsts_cell_lists_release();
+  bsts_cell_lists_release();
+  BValue again = alloc_struct2(id, end);
+  if (get_struct_index(again, 0) != id || get_struct_index(again, 1) != end) {
+    self->failure = "a thread should be able to allocate after releasing its lists";
+  }
+}
+
+static void* cell_thread_main(void* data) {
+  Cell_Thread* self = data;
+  struct GC_stack_base stack_base;
+  int registration = GC_get_stack_base(&stack_base);
+  if (registration == GC_SUCCESS) {
+    registration = GC_register_my_thread(&stack_base);
+  }
+  if (registration != GC_SUCCESS && registration != GC_DUPLICATE) {
+    self->failure = "a test thread should register with the collector";
+    return NULL;
+  }
+  cell_thread_run(self);
+  bsts_cell_lists_release();
+  if (registration == GC_SUCCESS) {
+    GC_unregister_my_thread();
+  }
+  return NULL;
+}
+
+static void test_cells_on_threads(void) {
+  GC_allow_register_threads();
+  pthread_t threads[CELL_THREAD_COUNT];
+  Cell_Thread state[CELL_THREAD_COUNT];
+  for (int i = 0; i < CELL_THREAD_COUNT; i++) {
+    state[i].id = i;
+    state[i].failure = NULL;
+    assert(pthread_create(&threads[i], NULL, cell_thread_main, &state[i]) == 0,
+        "start a thread that allocates cells");
+  }
+  for (int i = 0; i < CELL_THREAD_COUNT; i++) {
+    assert(pthread_join(threads[i], NULL) == 0, "join a thread that allocates cells");
+  }
+  for (int i = 0; i < CELL_THREAD_COUNT; i++) {
+    if (state[i].failure != NULL) {
+      printf("thread %d: %s\n", i, state[i].failure);
+      exit(1);
+    }
+  }
+  // the main thread's own lists are untouched by all of that
+  test_cells_keep_their_fields();
+}
+#endif
+
+// A finalizer runs inside a call into the collector, on the thread that made
+// the call, and may allocate cells. The calls that give a thread its lists
+// and refill them are such calls, so a finalizer can find the thread without
+// lists, or with the very list that is being refilled empty.
+#define CELL_FINALIZER_OBJECTS 64
+#define CELL_FINALIZER_CELLS 600
+static BValue cell_finalizer_roots[CELL_FINALIZER_CELLS];
+static BValue cell_finalizer_caller_roots[CELL_FINALIZER_CELLS];
+static int cell_finalizer_runs = 0;
+
+static void cell_finalizer(void* obj, void* client_data) {
+  (void)obj;
+  (void)client_data;
+  cell_finalizer_runs++;
+  for (int i = 0; i < CELL_FINALIZER_CELLS; i++) {
+    BValue n = bsts_integer_from_int(i);
+    cell_finalizer_roots[i] = alloc_struct2(n, n);
+  }
+}
+
+// Many of them, because a pointer left in a register or on the stack keeps
+// one alive, and one that the collector can free is enough.
+static void cell_finalizer_make_objects(void) {
+  for (int i = 0; i < CELL_FINALIZER_OBJECTS; i++) {
+    void* obj = GC_malloc(4 * sizeof(BValue));
+    assert(obj != NULL, "allocate an object to finalize");
+    GC_register_finalizer_no_order(obj, cell_finalizer, NULL, NULL, NULL);
+  }
+}
+
+// Run first in main, the thread's lists are made by the first allocation of
+// their size in the process, which is the case where the collector runs
+// finalizers before it hands out the block for the lists. Run later, the
+// finalizers run inside the refill instead.
+static void test_finalizer_allocates_cells(void) {
+  // without lists, the thread's next cell is a call into the collector
+  bsts_cell_lists_release();
+  // queue the finalizers without running them
+  int on_demand = GC_get_finalize_on_demand();
+  GC_set_finalize_on_demand(1);
+  cell_finalizer_make_objects();
+  GC_gcollect();
+  assert(GC_should_invoke_finalizers() != 0, "finalizers should be waiting to run");
+  GC_set_finalize_on_demand(on_demand);
+  cell_finalizer_runs = 0;
+  // the first of these gives the thread its lists and runs the finalizers
+  for (int i = 0; i < CELL_FINALIZER_CELLS; i++) {
+    BValue n = bsts_integer_from_int(i + CELL_FINALIZER_CELLS);
+    cell_finalizer_caller_roots[i] = alloc_struct2(n, n);
+    if (i == 0) {
+      assert(cell_finalizer_runs > 0, "the first allocation should run the waiting finalizers");
+    }
+  }
+  GC_gcollect();
+  for (int i = 0; i < CELL_FINALIZER_CELLS; i++) {
+    BValue n = bsts_integer_from_int(i);
+    assert(get_struct_index(cell_finalizer_roots[i], 0) == n
+        && get_struct_index(cell_finalizer_roots[i], 1) == n,
+        "a cell that a finalizer allocated keeps its fields");
+    BValue m = bsts_integer_from_int(i + CELL_FINALIZER_CELLS);
+    assert(get_struct_index(cell_finalizer_caller_roots[i], 0) == m
+        && get_struct_index(cell_finalizer_caller_roots[i], 1) == m,
+        "a cell allocated around a finalizer keeps its fields");
+    cell_finalizer_roots[i] = 0;
+    cell_finalizer_caller_roots[i] = 0;
+  }
+}
+
 void test_integer() {
   assert_int_string(bsts_integer_from_int(0), "0", "to_string 0");
   assert_int_string(bsts_integer_from_int(-1), "-1", "to_string -1");
@@ -7819,7 +8077,14 @@ static void test_io_terminal(void) {
 int main(int argc, char** argv) {
 
   GC_init();
+  // before anything else allocates a cell: see the test
+  test_finalizer_allocates_cells();
   test_runtime_enum_struct();
+  test_cells_keep_their_fields();
+  test_closure_cells_start_zero();
+#if !defined(_WIN32)
+  test_cells_on_threads();
+#endif
   test_runtime_strings();
   test_bytes_to_string_keeps_buffer_alive();
 #if !defined(_WIN32)
