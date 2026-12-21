@@ -1959,6 +1959,26 @@ main = same
           |def gte_i64(x, y):
           |  cmp_Int64(x, y) matches GT | EQ
           |
+          |def lt_float(x, y):
+          |  cmp_Float64(x, y) matches LT
+          |
+          |def lte_float(x, y):
+          |  cmp_Float64(x, y) matches LT | EQ
+          |
+          |def gte_float(x, y):
+          |  cmp_Float64(x, y) matches GT | EQ
+          |
+          |def escaped(x: Float64, steps: Int) -> Int:
+          |  match cmp_Float64(x, 4.0):
+          |    case GT: steps
+          |    case _: steps.add(1)
+          |
+          |def clamp(x: Int, y: Int) -> Int:
+          |  match cmp_Int(x, y):
+          |    case LT: x
+          |    case EQ: x
+          |    case GT: y
+          |
           |main = (
           |  lte_zero,
           |  gte,
@@ -1967,6 +1987,11 @@ main = same
           |  neq_float,
           |  same_i64,
           |  gte_i64,
+          |  lt_float,
+          |  lte_float,
+          |  gte_float,
+          |  escaped,
+          |  clamp,
           |)
           |""".stripMargin
       )
@@ -2013,6 +2038,30 @@ main = same
           neqFloat
         )
         assert(!neqFloat.contains("get_variant("), neqFloat)
+
+        // each ordered relation is its own predicate, with no three-way
+        // result to test the sign of
+        List(
+          "_l_lt__float(BValue" -> "bsts_float64_lt(",
+          "_l_lte__float(BValue" -> "bsts_float64_lte(",
+          "_l_gte__float(BValue" -> "bsts_float64_gte("
+        ).foreach { case (fnName, predicate) =>
+          val body = extractCFunction(rendered, fnName)
+          assert(body.contains(predicate), body)
+          assert(!body.contains("bsts_float64_cmp_total"), body)
+          assert(!body.contains("get_variant("), body)
+        }
+
+        // a comparison that picks between two results that are not
+        // booleans is one relation too: no Comparison value is made
+        val escaped = extractCFunction(rendered, "_l_escaped(BValue")
+        assert(escaped.contains("bsts_float64_gt("), escaped)
+        assert(!escaped.contains("cmp__Float64"), escaped)
+
+        val clamp = extractCFunction(rendered, "_l_clamp(BValue")
+        assert(clamp.contains("bsts_integer_cmp"), clamp)
+        assert(clamp.contains("<= 0"), clamp)
+        assert(!clamp.contains("cmp__Int("), clamp)
 
         val sameI64 = extractCFunction(rendered, "_l_same__i64(BValue")
         assert(sameI64.contains("bsts_int64_to_int64"), sameI64)

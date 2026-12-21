@@ -1844,18 +1844,25 @@ main = select
           val selectExpr = byName(Identifier.Name("select"))
           val bools = exprBoolSubexpressions(selectExpr)
 
+          // the Comparison is only asked whether it is LT or EQ, so it is
+          // never built: the question is the relation itself
           assert(
             bools.exists {
-              case Matchless.CheckVariantSet(_, expect, _, famArities) =>
-                expect.toList == (0 :: 1 :: Nil) &&
-                (famArities == comparisonFamArities)
-              case Matchless.CheckVariant(_, expect, _, famArities) =>
-                ((expect == 0) || (expect == 1)) &&
-                (famArities == comparisonFamArities)
+              case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
+              case _                                                    => false
+            },
+            s"expected one direct relation, got: $bools"
+          )
+          assert(
+            !bools.exists {
+              case Matchless.CheckVariantSet(_, _, _, famArities) =>
+                famArities == comparisonFamArities
+              case Matchless.CheckVariant(_, _, _, famArities) =>
+                famArities == comparisonFamArities
               case _ =>
                 false
             },
-            s"expected direct comparison-selector checks, got: $bools"
+            s"expected no test of a Comparison value, got: $bools"
           )
           assertEquals(countBoolEnumConstructors(selectExpr), 0)
         }
@@ -1864,7 +1871,7 @@ main = select
   }
 
   test(
-    "Matchless lowers boolified comparison guards directly to CheckVariant and CheckVariantSet"
+    "Matchless lowers boolified comparison guards directly to relations"
   ) {
     val intType = rankn.Type.IntType
     val boolType = rankn.Type.BoolType
@@ -1973,12 +1980,10 @@ main = select
     assertEquals(hasLetBool(toNatBools), false)
     assert(
       toNatBools.exists {
-        case Matchless.CheckVariant(_, expect, _, famArities) =>
-          expect == 2 && famArities == comparisonFamArities
-        case _ =>
-          false
+        case Matchless.CompareInt(_, Matchless.CompareRel.Gt, _) => true
+        case _                                                   => false
       },
-      s"expected GT guard to lower to CheckVariant, got: $toNatBools"
+      s"expected GT guard to lower to a greater-than relation, got: $toNatBools"
     )
 
     val bitCountBools =
@@ -1986,12 +1991,23 @@ main = select
     assertEquals(hasLetBool(bitCountBools), false)
     assert(
       bitCountBools.exists {
-        case Matchless.CheckVariantSet(_, expect, _, famArities) =>
-          expect.toList == (0 :: 1 :: Nil) && famArities == comparisonFamArities
+        case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
+        case _                                                    => false
+      },
+      s"expected LT|EQ guard to lower to an at-most relation, got: $bitCountBools"
+    )
+
+    // neither guard leaves a Comparison value to test
+    assert(
+      !(toNatBools ::: bitCountBools).exists {
+        case Matchless.CheckVariant(_, _, _, famArities) =>
+          famArities == comparisonFamArities
+        case Matchless.CheckVariantSet(_, _, _, famArities) =>
+          famArities == comparisonFamArities
         case _ =>
           false
       },
-      s"expected LT|EQ guard to lower to CheckVariantSet, got: $bitCountBools"
+      s"expected no test of a Comparison value, got: $toNatBools and $bitCountBools"
     )
   }
 
@@ -2069,9 +2085,13 @@ main = (cmp_guard, enum_guard)
           val allBools = allExprs.flatMap(exprBoolSubexpressions)
           val allSwitches = allExprs.flatMap(exprSwitchSubexpressions)
           assertEquals(allExprs.exists(hasLetBool), false)
+          // the comparison guard is one relation, with no Comparison value
           assert(
-            hasSetOrVariantChain(allBools, 0 :: 1 :: Nil, 0 :: 0 :: 0 :: Nil),
-            s"expected LT|EQ selector checks in lowered guards, got: $allBools"
+            allBools.exists {
+              case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
+              case _                                                    => false
+            },
+            s"expected an at-most relation in the comparison guard, got: $allBools"
           )
           assert(
             hasSetOrVariantChain(

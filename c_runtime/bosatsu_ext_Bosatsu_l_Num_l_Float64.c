@@ -209,10 +209,6 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__Int(BValue a) {
   return bsts_some(bsts_integral_float64_to_integer(rounded));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_int__to__Float64(BValue a) {
-  return bsts_boxf(bsts_integer_to_double(a));
-}
-
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_log(BValue a) {
   return bsts_boxf(log(bsts_unboxf(a)));
 }

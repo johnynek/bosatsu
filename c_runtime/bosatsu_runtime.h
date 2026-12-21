@@ -612,44 +612,34 @@ static inline double bsts_float64_to_double(BValue v) {
   conv.u = bsts_float64_to_bits(v);
   return conv.d;
 }
-static inline _Bool bsts_float64_is_nan_bits(uint64_t bits) {
-  return ((bits & BSTS_FLOAT64_EXP_MASK) == BSTS_FLOAT64_EXP_MASK) &&
-      ((bits & BSTS_FLOAT64_FRAC_MASK) != 0);
-}
-static inline _Bool bsts_float64_is_zero_bits(uint64_t bits) {
-  return (bits & ~BSTS_FLOAT64_SIGN_MASK) == 0;
-}
-static inline uint64_t bsts_float64_order_key(uint64_t bits) {
-  return (bits & BSTS_FLOAT64_SIGN_MASK) ? ~bits : (bits ^ BSTS_FLOAT64_SIGN_MASK);
-}
+// The order of Float64: every NaN equals every NaN and is below every
+// number, and -0.0 equals 0.0. These compare the doubles and not their bits.
+// A C compiler then keeps the operands in float registers, and when one side
+// is a constant it folds that side's NaN test away: x > 4.0 is one compare.
+// Each NaN test reads `x != x`, which -ffast-math would delete, so generated
+// code and this runtime are never built with it.
 static inline _Bool bsts_float64_equals(BValue left, BValue right) {
-  if (left == right) return 1;
-
-  uint64_t lbits = bsts_float64_to_bits(left);
-  uint64_t rbits = bsts_float64_to_bits(right);
-  if (bsts_float64_is_zero_bits(lbits) && bsts_float64_is_zero_bits(rbits)) {
-    return 1;
-  }
-  return bsts_float64_is_nan_bits(lbits) && bsts_float64_is_nan_bits(rbits);
+  double l = bsts_float64_to_double(left);
+  double r = bsts_float64_to_double(right);
+  return (l == r) || ((l != l) && (r != r));
 }
+static inline _Bool bsts_float64_lt(BValue left, BValue right) {
+  double l = bsts_float64_to_double(left);
+  double r = bsts_float64_to_double(right);
+  return (l < r) || ((l != l) && (r == r));
+}
+static inline _Bool bsts_float64_gt(BValue left, BValue right) {
+  return bsts_float64_lt(right, left);
+}
+static inline _Bool bsts_float64_lte(BValue left, BValue right) {
+  return !bsts_float64_lt(right, left);
+}
+static inline _Bool bsts_float64_gte(BValue left, BValue right) {
+  return !bsts_float64_lt(left, right);
+}
+// Negative, zero or positive as left is below, equal to or above right.
 static inline int bsts_float64_cmp_total(BValue left, BValue right) {
-  if (left == right) return 0;
-
-  uint64_t lbits = bsts_float64_to_bits(left);
-  uint64_t rbits = bsts_float64_to_bits(right);
-  _Bool l_nan = bsts_float64_is_nan_bits(lbits);
-  _Bool r_nan = bsts_float64_is_nan_bits(rbits);
-  if (l_nan) return r_nan ? 0 : -1;
-  if (r_nan) return 1;
-
-  if (bsts_float64_is_zero_bits(lbits) && bsts_float64_is_zero_bits(rbits)) {
-    return 0;
-  }
-
-  uint64_t lkey = bsts_float64_order_key(lbits);
-  uint64_t rkey = bsts_float64_order_key(rbits);
-  if (lkey < rkey) return -1;
-  return 1;
+  return (int)bsts_float64_lt(right, left) - (int)bsts_float64_lt(left, right);
 }
 
 // Wrap non-GC (e.g. malloc-backed) payload data with a finalizer callback.

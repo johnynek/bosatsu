@@ -3359,6 +3359,31 @@ static void test_strings_past_int_max(void) {
 }
 #endif
 
+// The Float64 order written on bit patterns: every NaN is one value below
+// all numbers, the two zeros are one value, and every other value keeps its
+// numeric order. The runtime compares doubles instead, and is checked
+// against this.
+static _Bool float64_reference_is_nan(uint64_t bits) {
+  return (bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000) &&
+      (bits & UINT64_C(0x000fffffffffffff)) != 0;
+}
+
+// A key whose unsigned order is the numeric order of the values that are
+// not NaN.
+static uint64_t float64_reference_key(uint64_t bits) {
+  if ((bits << 1) == 0) bits = 0;
+  return (bits >> 63) ? ~bits : (bits | UINT64_C(0x8000000000000000));
+}
+
+static int float64_reference_cmp(uint64_t left, uint64_t right) {
+  _Bool left_nan = float64_reference_is_nan(left);
+  _Bool right_nan = float64_reference_is_nan(right);
+  if (left_nan || right_nan) return (int)right_nan - (int)left_nan;
+  uint64_t left_key = float64_reference_key(left);
+  uint64_t right_key = float64_reference_key(right);
+  return (left_key > right_key) - (left_key < right_key);
+}
+
 void test_float64() {
   uint64_t bits_cases[] = {
     UINT64_C(0x0000000000000000),
@@ -3397,6 +3422,53 @@ void test_float64() {
       "predef eq_Float64 treats all nan values as equal");
   assert(!bsts_bool_value(___bsts_g_Bosatsu_l_Predef_l_eq__Float64(one, two)),
       "predef eq_Float64 is false for different finite values");
+
+  // Every relation on every pair of a table that holds each kind of value:
+  // NaNs of either sign and payload, both zeros, both infinities, and the
+  // smallest and largest magnitudes.
+  static const uint64_t order_cases[] = {
+    UINT64_C(0x7ff8000000000000), UINT64_C(0xfff8000000000000),
+    UINT64_C(0x7ff0000000000001), UINT64_C(0xfff0000000000001),
+    UINT64_C(0x7fffffffffffffff), UINT64_C(0xffffffffffffffff),
+    UINT64_C(0xfff0000000000000), UINT64_C(0xffefffffffffffff),
+    UINT64_C(0xc010000000000000), UINT64_C(0xbff0000000000000),
+    UINT64_C(0x8010000000000000), UINT64_C(0x8000000000000001),
+    UINT64_C(0x8000000000000000), UINT64_C(0x0000000000000000),
+    UINT64_C(0x0000000000000001), UINT64_C(0x0010000000000000),
+    UINT64_C(0x3ff0000000000000), UINT64_C(0x3ff0000000000001),
+    UINT64_C(0x4010000000000000), UINT64_C(0x7fefffffffffffff),
+    UINT64_C(0x7ff0000000000000)
+  };
+  enum { order_count = sizeof(order_cases) / sizeof(order_cases[0]) };
+  for (size_t i = 0; i < order_count; i++) {
+    for (size_t j = 0; j < order_count; j++) {
+      int expected = float64_reference_cmp(order_cases[i], order_cases[j]);
+      BValue l = bsts_float64_from_bits(order_cases[i]);
+      BValue r = bsts_float64_from_bits(order_cases[j]);
+      int cmp = bsts_float64_cmp_total(l, r);
+      assert((cmp > 0) - (cmp < 0) == expected, "float order agrees with its definition on bits");
+      assert(bsts_float64_lt(l, r) == (expected < 0), "float less-than agrees with the order");
+      assert(bsts_float64_lte(l, r) == (expected <= 0), "float at-most agrees with the order");
+      assert(bsts_float64_gt(l, r) == (expected > 0), "float greater-than agrees with the order");
+      assert(bsts_float64_gte(l, r) == (expected >= 0), "float at-least agrees with the order");
+      assert(bsts_float64_equals(l, r) == (expected == 0), "float equality agrees with the order");
+      assert(___bsts_g_Bosatsu_l_Predef_l_cmp__Float64(l, r) == bsts_tag_value(expected + 1),
+          "predef cmp_Float64 agrees with the order");
+    }
+  }
+
+  // An Int is converted inline when it is a small one, and by the rounding
+  // slow path otherwise. The two meet at 2^62.
+  static const int64_t int_cases[] = {
+    0, 1, -1, 7, -7, INT32_MAX, INT32_MIN, INT64_C(9007199254740993), -INT64_C(9007199254740993),
+    (INT64_C(1) << 62) - 1, INT64_C(1) << 62, -(INT64_C(1) << 62), -(INT64_C(1) << 62) - 1, INT64_MAX, INT64_MIN
+  };
+  for (size_t i = 0; i < sizeof(int_cases) / sizeof(int_cases[0]); i++) {
+    BValue converted = ___bsts_g_Bosatsu_l_Num_l_Float64_l_int__to__Float64(bsts_integer_from_int64(int_cases[i]));
+    assert_u64_equals(bsts_float64_to_bits(converted),
+        bsts_float64_to_bits(bsts_float64_from_double((double)int_cases[i])),
+        "int_to_Float64 rounds an Int as a C conversion does");
+  }
 
   for (size_t i = 0; i < sizeof(bits_cases) / sizeof(bits_cases[0]); i++) {
     BValue f = bsts_float64_from_bits(bits_cases[i]);
@@ -5716,6 +5788,157 @@ static void test_canceled_stream_wait(void) {
   assert_prog_success_int(result, "0", "a canceled pipe read must end canceled, not as an IO error");
 }
 
+// Counts the iterations the loop makes between two steps of a program.
+static uv_prepare_t stream_turn_watch;
+static int stream_turns;
+
+static void stream_turn_tick(uv_prepare_t *watch) {
+  (void)watch;
+  stream_turns++;
+}
+
+static int stream_turn_count_start(BSTS_Prog_Suspended *suspended) {
+  assert(uv_prepare_init(bsts_Bosatsu_Prog_suspended_loop(suspended), &stream_turn_watch) == 0 &&
+      uv_prepare_start(&stream_turn_watch, stream_turn_tick) == 0, "count the loop's iterations");
+  stream_turns = 0;
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_unit_value());
+  return 0;
+}
+
+static int stream_turn_count_stop(BSTS_Prog_Suspended *suspended) {
+  uv_close((uv_handle_t *)&stream_turn_watch, NULL);
+  bsts_Bosatsu_Prog_suspended_success(suspended, bsts_integer_from_int(stream_turns));
+  return 0;
+}
+
+static BValue stream_turn_count_start_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, stream_turn_count_start);
+}
+
+static BValue stream_turn_count_stop_effect(BValue arg) {
+  return bsts_Bosatsu_Prog_suspend(arg, stream_turn_count_stop);
+}
+
+static BValue stream_ready_text;
+
+static BValue stream_ready_after_read(BValue text) {
+  stream_ready_text = text;
+  // No flush goes to a worker. stdin is not writable, so its flush does
+  // nothing. stdout's writes the byte the test left in stdio's buffer, from
+  // this thread.
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin()),
+      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout()),
+          prog_runner_const(alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(stream_turn_count_stop_effect))))));
+}
+
+static void test_ready_stream_skips_the_loop(void) {
+  // A stream that is ready is read, written or flushed inside the turn that
+  // asks: no watcher and no iteration of the loop. The first use of stdin
+  // and stdout finds out on a worker what each descriptor is. A program
+  // makes a new handle each time it names one of them, and those learn it
+  // from the run.
+  int in[2];
+  int out[2];
+  assert(pipe(in) == 0 && pipe(out) == 0 && write(in[1], "xyz", 3) == 3, "create ready pipes");
+  fflush(stdout);
+  int saved_in = dup(STDIN_FILENO);
+  int saved_out = dup(STDOUT_FILENO);
+  assert(saved_in >= 0 && saved_out >= 0 && dup2(in[0], STDIN_FILENO) == STDIN_FILENO &&
+      dup2(out[1], STDOUT_FILENO) == STDOUT_FILENO, "redirect the standard streams");
+  // What trace or the test runner prints waits in stdio's buffer. The
+  // program's own writes go past it, so this byte arrives after them, when
+  // the program flushes.
+  assert(fputc('!', stdout) == '!', "leave a byte in the buffer of stdout");
+
+  BValue counted = ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(), bsts_string_from_utf8_bytes_static(5, "ready")),
+      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
+              ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(), bsts_integer_from_int(8)),
+          alloc_boxed_pure_fn1(stream_ready_after_read))));
+  BValue program = ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(), bsts_string_from_utf8_bytes_static(1, "a")),
+      prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+          ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(
+              ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(), bsts_integer_from_int(1)),
+          prog_runner_const(___bsts_g_Bosatsu_l_Prog_l_flat__map(
+              alloc_enum2(5, bsts_unit_value(), alloc_boxed_pure_fn1(stream_turn_count_start_effect)),
+              prog_runner_const(counted))))));
+  stream_ready_text = bsts_option_none();
+  BSTS_Prog_Test_Result result = prog_runner_run_target(program);
+
+  assert(dup2(saved_in, STDIN_FILENO) == STDIN_FILENO && dup2(saved_out, STDOUT_FILENO) == STDOUT_FILENO,
+      "restore the standard streams");
+  close(saved_in);
+  close(saved_out);
+  char written[16];
+  assert(read(out[0], written, sizeof(written)) == 7 && memcmp(written, "aready!", 7) == 0,
+      "both writes should reach the pipe in order, and then the flushed byte");
+  assert((fcntl(out[1], F_GETFL) & O_NONBLOCK) == 0 && (fcntl(in[0], F_GETFL) & O_NONBLOCK) == 0,
+      "asking a stream must leave its blocking mode as it was");
+  close(in[0]);
+  close(in[1]);
+  close(out[0]);
+  close(out[1]);
+  assert_option_string_equals(stream_ready_text, "yz", "a read should take the bytes that were waiting");
+  assert_prog_success_int(result, "0", "ready streams should be read, written and flushed without the loop turning");
+}
+
+typedef struct {
+  int fd;
+  size_t total;
+  _Bool in_order;
+} Stream_Drain;
+
+static char stream_pattern(size_t index) {
+  return (char)('a' + index % 26);
+}
+
+static void *stream_drain(void *arg) {
+  Stream_Drain *drain = arg;
+  char chunk[8192];
+  ssize_t count;
+  while ((count = read(drain->fd, chunk, sizeof(chunk))) > 0) {
+    for (ssize_t i = 0; i < count; i++) {
+      if (chunk[i] != stream_pattern(drain->total + (size_t)i)) drain->in_order = 0;
+    }
+    drain->total += (size_t)count;
+  }
+  return NULL;
+}
+
+static void test_stream_write_beyond_capacity(void) {
+  // A write larger than the pipe holds has a prefix taken at once and the
+  // rest sent as the reader makes room. Every byte must arrive once and in
+  // order across the two paths.
+  enum { payload_bytes = 1024 * 1024 };
+  char *payload = malloc(payload_bytes);
+  assert(payload != NULL, "allocate the stream payload");
+  for (size_t i = 0; i < payload_bytes; i++) payload[i] = stream_pattern(i);
+  int fds[2];
+  assert(pipe(fds) == 0, "create the draining pipe");
+  Stream_Drain drain = {fds[0], 0, 1};
+  pthread_t reader;
+  assert(pthread_create(&reader, NULL, stream_drain, &drain) == 0, "start the pipe reader");
+  fflush(stdout);
+  int saved = dup(STDOUT_FILENO);
+  assert(saved >= 0 && dup2(fds[1], STDOUT_FILENO) == STDOUT_FILENO, "redirect test stdout");
+  BSTS_Prog_Test_Result result = prog_runner_run_target(___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(), bsts_string_from_utf8_bytes_copy(payload_bytes, payload)));
+  assert(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO, "restore test stdout");
+  close(saved);
+  close(fds[1]);
+  assert(pthread_join(reader, NULL) == 0, "join the pipe reader");
+  close(fds[0]);
+  free(payload);
+  (void)assert_prog_success(result, "a write beyond the pipe's capacity should finish");
+  assert(drain.total == payload_bytes && drain.in_order, "every byte should arrive once and in order");
+}
+
 static BValue prog_runner_keep_settled(BValue body, BValue settled) {
   (void)body;
   return settled;
@@ -6493,6 +6716,8 @@ void test_prog_runner_loop() {
   test_compute_handoff_repeats();
   test_compute_wait_returns();
   test_canceled_stream_wait();
+  test_ready_stream_skips_the_loop();
+  test_stream_write_beyond_capacity();
   test_runner_fault_in_release();
 #endif
 

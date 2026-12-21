@@ -62,7 +62,13 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__Int(BValue a);
 
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__String(BValue a);
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_int__to__Float64(BValue a);
+// An Int that is not a small one is rounded by bsts_integer_to_double.
+static inline BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_int__to__Float64(BValue a) {
+  if (BSTS_LIKELY(bsts_integer_is_small(a))) {
+    return bsts_float64_from_double((double)bsts_integer_small_value(a));
+  }
+  return bsts_float64_from_double(bsts_integer_to_double(a));
+}
 
 BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_log(BValue a);
 
