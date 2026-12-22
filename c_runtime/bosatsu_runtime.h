@@ -75,8 +75,9 @@ static inline const void* bsts_bvalue_to_const_ptr(BValue value) {
 #define BSTS_PTR(type, value) ((type*)bsts_bvalue_to_ptr((value)))
 #define BSTS_CONST_PTR(type, value) ((const type*)bsts_bvalue_to_const_ptr((value)))
 
-#define BSTS_STRING_INLINE16_FLAG (((size_t)1) << 63)
-#define BSTS_STRING_MAX_LEN ((size_t)(BSTS_STRING_INLINE16_FLAG - 1))
+// A String is shorter than 2^63 bytes, so that every offset into one, and
+// its length, fits in an int64_t.
+#define BSTS_STRING_MAX_LEN ((((size_t)1) << 63) - 1)
 
 #define BSTS_SMALL_INT_PAYLOAD_BITS 63
 #define BSTS_SMALL_INT_MIN (-(INT64_C(1) << 62))
@@ -87,30 +88,31 @@ typedef struct BSTS_String_View {
   const char* bytes;
 } BSTS_String_View;
 
-// The layout of a String that is not an immediate. Like BSTS_Array and
-// BSTS_Bytes it is part of the runtime's interface: generated code builds
-// static strings with BSTS_STATIC_STRING_INIT and may read the fields.
-//   - len_meta: the length of the UTF-8 in bytes, in the low 63 bits. The
-//     top bit, BSTS_STRING_INLINE16_FLAG, says which payload holds them.
-//   - payload.inl: with the flag set, the bytes themselves, at most 16.
-//   - payload.ext: with the flag clear, the bytes start at bytes + offset.
-//     They may be shared with another String, with a Bytes or with static
-//     data, and are not written once the String is visible to Bosatsu code.
+// The layout of a String that is not an immediate: `len` bytes of UTF-8
+// starting at `bytes`. It is the layout of a Bytes (BSTS_Bytes in
+// bosatsu_ext_Bosatsu_l_Bytes.h), and like it is part of the runtime's
+// interface: generated code builds static strings with
+// BSTS_STATIC_STRING_INIT and may read both fields.
+//   - bytes[0] through bytes[len - 1] are well-formed UTF-8. They are not
+//     written once Bosatsu code can see the String, and nothing promises a
+//     NUL after them.
+//   - bytes may point into the String's own allocation (bsts_string_mut puts
+//     the bytes straight after the header), into the storage of another
+//     String or of a Bytes, or at static data. See "Pointers into the middle
+//     of an allocation" below.
+//   - A String of at most BSTS_TINY_STRING_MAX_LEN bytes is usually an
+//     immediate, but may also have this form, so its length says nothing
+//     about which one a value is.
+// The header is two words, the collector's smallest cell.
 typedef struct BSTS_String {
-  size_t len_meta;
-  union {
-    struct {
-      size_t offset;
-      const char* bytes;
-    } ext;
-    unsigned char inl[16];
-  } payload;
+  const char* bytes;
+  size_t len;
 } BSTS_String;
-_Static_assert(sizeof(BSTS_String) == 3 * sizeof(size_t), "a String header must stay three words");
+_Static_assert(sizeof(BSTS_String) == 2 * sizeof(size_t), "a String header must stay two words");
 
 // Compile-time initializer for static external string objects.
 #define BSTS_STATIC_STRING_INIT(len_value, bytes_value) \
-  { (size_t)(len_value), { .ext = { (size_t)0, (bytes_value) } } }
+  { (bytes_value), (size_t)(len_value) }
 
 // Nat values are encoded in integers
 #define BSTS_NAT_0 ((BValue)((uintptr_t)0x1))
@@ -227,7 +229,8 @@ size_t bsts_string_utf8_len_ref(const BValue* str);
 // into the provided BValue storage and is valid while that storage is alive.
 BSTS_String_View bsts_string_view_ref(const BValue* str);
 const char* bsts_string_utf8_bytes_ref(const BValue* str);
-// Mutable bytes for owned, non-tiny, non-sliced strings; aborts otherwise.
+// The bytes of a String that bsts_string_mut just made, to fill in before
+// anything else sees it. Aborts for any other String.
 char* bsts_string_utf8_bytes_mut(BValue str);
 // Whether bytes[0..len) is well-formed UTF-8 (Unicode Table 3-7): no overlong
 // forms, surrogates, code points above U+10FFFF, or cut-off code points.
@@ -793,6 +796,24 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 // atomic allocation, so a pointer stored in one does not keep what it points
 // to alive. A struct that holds a pointer, such as the header of a String or
 // of a Bytes that shares another value's buffer, is allocated with GC_malloc.
+
+// Pointers into the middle of an allocation.
+//
+// A pointer kept in a heap cell does not have to be the start of the
+// allocation it keeps alive. The header of an Array or Bytes slice points at
+// the slice's first item, and a Bytes made from a String points at the
+// String's bytes, so no header needs a second field for an offset. The
+// collector follows such a pointer only in its ALL_INTERIOR_POINTERS mode.
+// That is the default of its own builds, and bsts_gc_init turns it on for
+// any other build. The runtime does not work without it, so:
+//   - Nothing turns the mode off (GC_set_all_interior_pointers(0)).
+//   - Storage that another value may point into comes from GC_malloc or
+//     GC_malloc_atomic. The collector's ignore_off_page allocators are not
+//     used: they need a pointer into the first block of the storage to stay
+//     alive, and a slice of its end keeps none.
+//   - A header points at an item it reads. A value with no items keeps NULL
+//     or a static, never the address just past the last item of a buffer,
+//     which the collector may take for the next allocation.
 
 // Starts the collector, configured for Bosatsu programs. A main calls this
 // in place of GC_init, before anything allocates.

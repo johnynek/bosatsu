@@ -2493,15 +2493,15 @@ static void assert_child_aborts(VoidFn fn, const char* message) {
 }
 
 static void call_string_copy_too_large() {
-  (void)bsts_string_from_utf8_bytes_copy(BSTS_STRING_INLINE16_FLAG, "x");
+  (void)bsts_string_from_utf8_bytes_copy(BSTS_STRING_MAX_LEN + 1, "x");
 }
 
 static void call_string_static_too_large() {
-  (void)bsts_string_from_utf8_bytes_static(BSTS_STRING_INLINE16_FLAG, "x");
+  (void)bsts_string_from_utf8_bytes_static(BSTS_STRING_MAX_LEN + 1, "x");
 }
 
 static void call_string_mut_too_large() {
-  (void)bsts_string_mut(BSTS_STRING_INLINE16_FLAG);
+  (void)bsts_string_mut(BSTS_STRING_MAX_LEN + 1);
 }
 
 #if defined(BSTS_RUNTIME_DEBUG_CHECKS)
@@ -3663,15 +3663,31 @@ void test_runtime_strings() {
   }
 
   {
-    BValue inline16 = bsts_string_from_utf8_bytes_copy(16, "abcdefghijklmnop");
-    BSTS_String* inline16_str = BSTS_PTR(BSTS_String, inline16);
-    assert((inline16_str->len_meta & BSTS_STRING_INLINE16_FLAG) != 0, "len16 string is inline");
-    assert_string_bytes(inline16, "abcdefghijklmnop", 16, "len16 bytes roundtrip");
+    // A copied String is one allocation: its bytes follow its header.
+    BValue copied = bsts_string_from_utf8_bytes_copy(16, "abcdefghijklmnop");
+    BSTS_String* copied_str = BSTS_PTR(BSTS_String, copied);
+    assert(copied_str->len == 16, "a copied string keeps its length");
+    assert(copied_str->bytes == (const char*)(copied_str + 1), "a copied string's bytes follow its header");
+    assert_string_bytes(copied, "abcdefghijklmnop", 16, "len16 bytes roundtrip");
+    assert(GC_base((void*)copied_str->bytes) == (void*)copied_str, "a copied string is one allocation");
 
-    BValue large = bsts_string_from_utf8_bytes_copy(17, "abcdefghijklmnopq");
-    BSTS_String* large_str = BSTS_PTR(BSTS_String, large);
-    assert((large_str->len_meta & BSTS_STRING_INLINE16_FLAG) == 0, "len17 string is external");
-    assert_string_bytes(large, "abcdefghijklmnopq", 17, "len17 bytes roundtrip");
+    BValue shortest = bsts_string_from_utf8_bytes_copy(6, "abcdef");
+    assert(!bsts_is_immediate(shortest), "six bytes do not fit an immediate");
+    assert_string_bytes(shortest, "abcdef", 6, "len6 bytes roundtrip");
+    assert(bsts_is_immediate(bsts_string_from_utf8_bytes_copy(5, "abcde")), "five bytes are an immediate");
+
+    // A long substring shares its parent's bytes, and a short one does not.
+    BValue parent = bsts_string_from_utf8_bytes_copy(40, "0123456789abcdefghijklmnopqrstuvwxyzABCD");
+    const char* parent_bytes = bsts_string_utf8_bytes_ref(&parent);
+    BValue long_sub = bsts_string_substring(parent, 3, 3 + 16);
+    assert(bsts_string_utf8_bytes_ref(&long_sub) == parent_bytes + 3, "a 16 byte substring points into its parent");
+    assert_string_bytes(long_sub, "3456789abcdefghi", 16, "long substring bytes");
+    BValue short_sub = bsts_string_substring(parent, 3, 3 + 15);
+    const char* short_bytes = bsts_string_utf8_bytes_ref(&short_sub);
+    assert(short_bytes < parent_bytes || short_bytes >= parent_bytes + 40, "a 15 byte substring is a copy");
+    assert_string_bytes(short_sub, "3456789abcdefgh", 15, "short substring bytes");
+    BValue sub_of_sub = bsts_string_substring(long_sub, 0, 16);
+    assert(bsts_string_utf8_bytes_ref(&sub_of_sub) == parent_bytes + 3, "a substring of a substring points into the first parent");
   }
 
   {
@@ -3679,7 +3695,7 @@ void test_runtime_strings() {
     BValue lit = BSTS_VALUE_FROM_PTR(&static_lit);
     const char* lit_bytes = bsts_string_utf8_bytes_ref(&lit);
     assert_string_bytes(lit, "abcdefghijklmnopqr", 18, "boxed static literal bytes");
-    assert(lit_bytes == static_lit.payload.ext.bytes, "boxed static literal is zero-copy");
+    assert(lit_bytes == static_lit.bytes, "boxed static literal is zero-copy");
   }
 
 }
@@ -4610,7 +4626,7 @@ static void test_bytes_int64(void) {
       UINT64_C(0), "index_of_Bytes result is relative to the slice");
 
   const char text[] = "A\xc3\xa9";
-  BValue utf8 = bsts_bytes_wrap((uint8_t*)text, 3);
+  BValue utf8 = bsts_bytes_wrap((const uint8_t*)text, 3);
   assert(
       get_variant_tagless(
           ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64(1)), 1),

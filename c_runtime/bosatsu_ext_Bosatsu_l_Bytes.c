@@ -41,7 +41,7 @@ uint8_t *bsts_bytes_alloc_data(size_t len)
   return bsts_bytes_alloc_for("Bytes", len);
 }
 
-BValue bsts_bytes_wrap(uint8_t *data, size_t len)
+BValue bsts_bytes_wrap(const uint8_t *data, size_t len)
 {
   BSTS_Bytes *bytes = (BSTS_Bytes *)GC_malloc(sizeof(BSTS_Bytes));
   if (bytes == NULL)
@@ -511,7 +511,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str)
 
   // For non-tiny strings we can share the UTF-8 storage without copying.
   // The bytes of a String slice start inside that storage.
-  return bsts_bytes_wrap((uint8_t *)src, raw_len);
+  return bsts_bytes_wrap((const uint8_t *)src, raw_len);
 }
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
@@ -528,8 +528,8 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
     return bsts_option_none();
   }
 
-  // This constructor shares storage for long strings and only copies for
-  // small inline string representations.
+  // This constructor shares the storage of a long String and copies a
+  // short one.
   return bsts_option_some(bsts_string_from_utf8_bytes_static(b->len, (const char *)data));
 }
 

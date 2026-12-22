@@ -15,7 +15,7 @@
 // made from a String points into that String's storage.
 typedef struct
 {
-  uint8_t *data;
+  const uint8_t *data;
   size_t len;
 } BSTS_Bytes;
 
@@ -26,7 +26,7 @@ BSTS_Bytes *bsts_bytes_unbox(BValue bytes);
 // space cannot hold, or a failed allocation, prints a message and aborts.
 uint8_t *bsts_bytes_alloc_data(size_t len);
 // A Bytes of the `len` bytes at `data`, which must not be written again.
-BValue bsts_bytes_wrap(uint8_t *data, size_t len);
+BValue bsts_bytes_wrap(const uint8_t *data, size_t len);
 BValue bsts_bytes_empty(void);
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes(void);

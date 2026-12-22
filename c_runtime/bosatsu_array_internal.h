@@ -53,7 +53,7 @@ static inline BValue* bsts_array_alloc_data(const char* operation, size_t len) {
 }
 
 // An Array of the `len` items at `data`, which must not be written again.
-static inline BValue bsts_array_wrap(BValue* data, size_t len) {
+static inline BValue bsts_array_wrap(const BValue* data, size_t len) {
   BSTS_Array* arr = (BSTS_Array*)GC_malloc(sizeof(BSTS_Array));
   if (arr == NULL) {
     perror("GC_malloc failure in bsts_array_wrap");

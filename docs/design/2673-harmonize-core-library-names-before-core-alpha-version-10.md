@@ -331,8 +331,37 @@ The two layouts, declared in `bosatsu_ext_Bosatsu_l_Array.h` and
 `bosatsu_ext_Bosatsu_l_Bytes.h`, are part of the runtime's interface.
 Generated code may read the pointer and the length, which keeps open
 compiling a fold or a map over a known function to a loop over the items,
-without a change to the runtime. `BSTS_String` in `bosatsu_runtime.h`,
-whose layout does not change, carries the same note.
+without a change to the runtime. Both `data` pointers are `const`: the
+items are never written once Bosatsu code can see the value.
+
+A String that is not an immediate has the same two-word header, a pointer
+to its bytes and a length. Version 9 used three words: a length with a
+flag bit, then either an offset and a pointer or 16 bytes held inline.
+The offset goes for the reason it went from Array and Bytes. Without it
+the inline form could hold 8 bytes, and a String of up to 5 is already an
+immediate, so the inline form goes too. A String the runtime builds puts
+its bytes straight after its header, in one allocation that the collector
+does not scan. On the collector built for releases:
+
+| String | Version 9 | Version 10 |
+|---|---|---|
+| Built, 6 to 15 bytes | 32 bytes, one allocation | 32 bytes, one allocation |
+| Built, 16 bytes | 32 bytes, one allocation | 48 bytes, one allocation |
+| Built, 17 to 31 bytes | 64 bytes, two allocations | 48 bytes, one allocation |
+| Built, 64 bytes | 112 bytes, two allocations | 96 bytes, one allocation |
+| Substring of 16 bytes or more | 32 bytes | 16 bytes |
+| Static literal over 5 bytes | 24 bytes and the text | 16 bytes and the text |
+
+Building a 24-byte String takes about 16 ns where it took 26, and a
+million of them fill 67 MiB of heap where they filled 83. A substring of
+at most 15 bytes is still copied, so that a few bytes do not keep a large
+String alive.
+
+The rule all three layouts rest on is in `bosatsu_runtime.h` under
+"Pointers into the middle of an allocation": nothing turns the collector's
+interior-pointer mode off, storage that a slice can point into does not
+come from the collector's `ignore_off_page` allocators, and a header never
+holds the address just past a buffer's last item.
 
 `Int64` arithmetic follows the laws of `Int`. `div_Int64` is floor
 division and `a = b * div_Int64(a, b) + mod_Int64(a, b)` in wrapping

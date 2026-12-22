@@ -1975,7 +1975,9 @@ static int bsts_core_transfer_start(BSTS_Prog_Suspended *suspended)
     {
       BSTS_Bytes *bytes = bsts_bytes_unbox(value);
       t->length = bytes->len;
-      t->buffer = bytes->data;
+      // The buffer field also serves reads, so it is not const. A write
+      // only reads from it.
+      t->buffer = (uint8_t *)bytes->data;
     }
     if (t->length == 0)
     {

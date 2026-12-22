@@ -15,13 +15,14 @@
 //     never written once Bosatsu code can see the array.
 //   - When len is zero, data is not read and may be NULL.
 //   - A slice is another header whose data points into the same storage.
-//     So data is not always the start of an allocation, and the collector
-//     has to honor a pointer into the middle of one, which bsts_gc_init
-//     asks it to do.
+//     So data is not always the start of an allocation. The collector has
+//     to follow a pointer into the middle of one, and what that asks of the
+//     runtime and of an external is under "Pointers into the middle of an
+//     allocation" in bosatsu_runtime.h.
 //
 // The header is two words, the collector's smallest cell.
 typedef struct {
-  BValue* data;
+  const BValue* data;
   size_t len;
 } BSTS_Array;
 

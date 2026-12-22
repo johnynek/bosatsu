@@ -493,7 +493,7 @@ static BValue bsts_array_insert_at(BSTS_Array* arr, size_t at, BValue item, cons
   // bsts_array_alloc_data rejects len + 1 when it passes the maximum, and
   // len is at most that maximum, so the addition cannot overflow.
   BValue* data = bsts_array_alloc_data(operation, len + 1);
-  BValue* src = arr->data;
+  const BValue* src = arr->data;
 
   if (at > 0) {
     memcpy(data, src, sizeof(BValue) * at);
@@ -535,7 +535,7 @@ BValue ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(BValue array, BValue 
   }
 
   BValue* data = bsts_array_alloc_data("remove_or_self_Array", len);
-  BValue* src = arr->data;
+  const BValue* src = arr->data;
   if (at > 0) {
     memcpy(data, src, sizeof(BValue) * at);
   }
