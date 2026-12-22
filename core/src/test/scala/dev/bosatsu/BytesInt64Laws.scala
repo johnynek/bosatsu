@@ -134,6 +134,26 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     }
   }
 
+  test("foldr_Bytes visits each unsigned byte from right to left") {
+    forAll(genSliceCase) { case (values, start, end, _) =>
+      val sliced =
+        PredefImpl.slice_Bytes(bytesValue(values), int64(start), int64(end))
+      // The byte is the first argument and the result so far the second.
+      val folded = PredefImpl.foldr_Bytes(
+        sliced,
+        FnValue { args =>
+          int64(int64Value(args.tail.head) * 31L + int64Value(args.head))
+        },
+        int64(1L)
+      )
+      val expected =
+        sliceModel(values, start, end).foldRight(1L)((byte, acc) =>
+          acc * 31L + unsigned(byte)
+        )
+      assertEquals(int64Value(folded), expected)
+    }
+  }
+
   test("tabulate_Bytes keeps the low eight bits of each result, in index order") {
     forAll(Gen.choose(-3L, 300L), Gen.long, Gen.oneOf(Long.MinValue, -1L, 0L)) {
       (size, offset, nonPositive) =>

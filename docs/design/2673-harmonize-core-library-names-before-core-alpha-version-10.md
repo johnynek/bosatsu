@@ -277,6 +277,7 @@ child lookup.
 | `length_Bytes`, `slice_Bytes`, `index_of_Bytes`, `utf8_Char_at`, `index_in_range_Bytes` | `Int` index and length | `Int64` index and length | 2: Bytes is a flat container, indexed like Array |
 | `get_or_Bytes`, `get_map_Bytes`, `get_Bytes`, `foldl_Bytes` | `Int` index and `Int` byte | `Int64` index and `Int64` byte, from 0 through 255 | 3: a checksum or decoder combines bytes with `Int64` operations |
 | `tabulate_Bytes(n, fn)` | none | `n: Int64`, `fn: Int64 -> Int64`, keeping the low eight bits of each result | 3: build Bytes without a list of `Int` |
+| `foldr_Bytes(bs, fn, init)` | none | `fn: (Int64, a) -> a`, in the argument order of `foldr_Array` | 3: Bytes has the folds Array has |
 | `int_List_to_Bytes`, `bytes_to_Int_List`, `int_Array_to_Bytes`, `bytes_to_Int_Array` | `Int` | unchanged | 4: the name says the items are `Int` |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | `Int` count | `Int64` count | 3: the count comes from other `Int64` arithmetic |
 | `popcount_Int64` | returns `Int` | returns `Int64` | 3: the count indexes an Array |
@@ -311,11 +312,36 @@ not an empty value. `tabulate_Array`, `tabulate_Bytes`, `flat_map_Array`,
 `concat_all_Array`, `concat_all_Bytes` and the single-element inserts
 report the length and the limit and stop the program, as String operations
 do. A count of zero or less still gives the empty value. The C runtime
-stores Array and Bytes offsets and lengths in 64 bits so that its limit is
+stores an Array or Bytes length as a `size_t`, so that its limit is
 available memory, which also removes the empty result that
 `string_to_utf8_Bytes` gave for a String over 2^31 bytes. The JVM and
 JavaScript evaluator keeps its limit of 2^31 - 1 items, and Python has
 none.
+
+In the C runtime an Array and a Bytes are each a two-word header: a
+pointer to the first item and a length. A slice points at its first item
+inside the storage it shares, so there is no offset to add on each read.
+The header takes the collector's smallest cell of 16 bytes, as it did in
+version 9 with two 32-bit fields, where a 64-bit offset and length would
+take 32. The collector has to honor a pointer into the middle of an
+allocation, which is its default and was already needed by a Bytes made
+from a String slice. `bsts_gc_init` now asks for it.
+
+The two layouts, declared in `bosatsu_ext_Bosatsu_l_Array.h` and
+`bosatsu_ext_Bosatsu_l_Bytes.h`, are part of the runtime's interface.
+Generated code may read the pointer and the length, which keeps open
+compiling a fold or a map over a known function to a loop over the items,
+without a change to the runtime. `BSTS_String` in `bosatsu_runtime.h`,
+whose layout does not change, carries the same note.
+
+`Int64` arithmetic follows the laws of `Int`. `div_Int64` is floor
+division and `a = b * div_Int64(a, b) + mod_Int64(a, b)` in wrapping
+arithmetic. Dividing by zero gives zero with a remainder of `a`, and
+`min_value_Int64` divided by -1 wraps to `min_value_Int64` with a
+remainder of zero. In C every `Int64` external but the two checked
+conversions is an inline function in the package's header, so `add_Int64`,
+`sub_Int64` and `mul_Int64` compile to one instruction and the others to
+a short sequence with no call.
 
 ### Move or retire exports
 

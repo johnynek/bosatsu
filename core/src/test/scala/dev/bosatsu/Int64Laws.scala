@@ -164,6 +164,39 @@ class Int64Laws extends munit.ScalaCheckSuite {
     }
   }
 
+  test("div_Int64 and mod_Int64 follow the Int laws on every pair of edge values") {
+    // Random values almost never pair the lowest value with -1, the one
+    // quotient that does not fit, or divide by zero.
+    val edges = List(
+      Long.MinValue, Long.MinValue + 1L, -1000000007L, -3L, -2L, -1L, 0L, 1L,
+      2L, 3L, 1000000007L, Long.MaxValue - 1L, Long.MaxValue
+    )
+    for {
+      left <- edges
+      right <- edges
+    } {
+      val quot = int64Value(PredefImpl.div_Int64(valueInt64(left), valueInt64(right)))
+      val rem = int64Value(PredefImpl.mod_Int64(valueInt64(left), valueInt64(right)))
+      val clue = s"left = $left, right = $right"
+      // x = d * (x / d) + (x mod d) in wrapping arithmetic.
+      assertEquals(right * quot + rem, left, clue)
+      assertBinaryLaw(left, right, PredefImpl.div_Int64, PredefImpl.divBigInteger)
+      assertBinaryLaw(left, right, PredefImpl.mod_Int64, PredefImpl.modBigInteger)
+      if (right == 0L) {
+        // Division by zero is zero and the remainder is the left value.
+        assertEquals(quot, 0L, clue)
+        assertEquals(rem, left, clue)
+      } else if (right > 0L) assert((0L <= rem) && (rem < right), clue)
+      else assert((right < rem) && (rem <= 0L), clue)
+    }
+  }
+
+  test("mod_Int64 matches Int mod followed by truncation") {
+    forAll(Arbitrary.arbitrary[Long], Arbitrary.arbitrary[Long]) { (left, right) =>
+      assertBinaryLaw(left, right, PredefImpl.mod_Int64, PredefImpl.modBigInteger)
+    }
+  }
+
   test("bitwise Int64 functions match Int bitwise operations followed by truncation") {
     forAll(Arbitrary.arbitrary[Long], Arbitrary.arbitrary[Long]) { (left, right) =>
       assertEquals(

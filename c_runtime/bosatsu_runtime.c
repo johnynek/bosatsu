@@ -522,6 +522,11 @@ void bsts_gc_init(void) {
   // GC_init reads it, and only then.
   GC_set_markers_count(BSTS_GC_MARKERS);
 #endif
+  // An Array or Bytes slice, and a Bytes or String that shares another
+  // value's bytes, keep only a pointer into the middle of the storage they
+  // read. This is the collector's default, set here because the runtime
+  // depends on it.
+  GC_set_all_interior_pointers(1);
   GC_init();
 }
 

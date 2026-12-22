@@ -94,6 +94,7 @@ gives the rule. Shift counts and `popcount_Int64` follow it too.
 | `length_Bytes(bs)` | Returns `Int64`. |
 | `get_Bytes`, `get_or_Bytes`, `get_map_Bytes`, `utf8_Char_at`, `index_in_range_Bytes` | Take an `Int64` index. A byte is an `Int64` from 0 through 255. |
 | `foldl_Bytes(bs, init, fn)` | Calls `fn(acc, byte)` with an `Int64` byte. |
+| `foldr_Bytes(bs, fn, init)` | New. Calls `fn(byte, acc)` from the last byte to the first, like `foldr_Array`. |
 | `slice_Bytes(bs, start, end)` | Takes `Int64` bounds. |
 | `index_of_Bytes(bs, needle, start)` | Takes an `Int64` start and returns `Option[Int64]`. |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | Take an `Int64` count. |

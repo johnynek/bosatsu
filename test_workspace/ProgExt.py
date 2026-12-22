@@ -901,6 +901,17 @@ def foldl_Bytes(bytes_value, init, fn):
         idx += 1
     return acc
 
+def foldr_Bytes(bytes_value, fn, init):
+    b = _as_bosatsu_bytes(bytes_value)
+    if b is None:
+        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
+    acc = init
+    idx = b.offset + b.length - 1
+    while idx >= b.offset:
+        acc = fn(_BYTE_INT64[b.data[idx]], acc)
+        idx -= 1
+    return acc
+
 def concat_all_Bytes(chunks):
     py_chunks = _bosatsu_list_to_pylist(chunks)
     if len(py_chunks) == 0:

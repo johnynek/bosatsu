@@ -1,4 +1,31 @@
+#ifndef BOSATSU_EXT_BOSATSU_L_ARRAY_H
+#define BOSATSU_EXT_BOSATSU_L_ARRAY_H
+
 #include "bosatsu_runtime.h"
+
+#include <stddef.h>
+
+// The layout of an Array value: `len` items starting at `data`.
+//
+// This layout is part of the runtime's interface. Generated code and other
+// externals may read both fields, so that a loop over an array can be
+// compiled to a loop over `data`. They may rely on the following.
+//
+//   - data[0] through data[len - 1] are the items in index order. They are
+//     never written once Bosatsu code can see the array.
+//   - When len is zero, data is not read and may be NULL.
+//   - A slice is another header whose data points into the same storage.
+//     So data is not always the start of an allocation, and the collector
+//     has to honor a pointer into the middle of one, which bsts_gc_init
+//     asks it to do.
+//
+// The header is two words, the collector's smallest cell.
+typedef struct {
+  BValue* data;
+  size_t len;
+} BSTS_Array;
+
+_Static_assert(sizeof(BSTS_Array) == 2 * sizeof(BValue), "an Array header must stay two words");
 
 BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array(void);
 
@@ -52,3 +79,5 @@ BValue ___bsts_g_Bosatsu_l_Array_l_concat__all__Array(BValue arrays);
 BValue ___bsts_g_Bosatsu_l_Array_l_slice__Array(BValue array, BValue start, BValue end);
 
 BValue ___bsts_g_Bosatsu_l_Array_l_char__Array__to__String(BValue array);
+
+#endif

@@ -55,7 +55,7 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
     runBosatsuTest(
       List(int64Pack, natPack, binNatPack, randPack, propertiesPack, int64PropertiesPack),
       "Int64Properties",
-      1700
+      1869
     )
   }
 }

@@ -30,6 +30,7 @@ export (
   get_or_Bytes,
   get_Bytes,
   foldl_Bytes,
+  foldr_Bytes,
   concat_all_Bytes,
   slice_Bytes,
   starts_with_Bytes,
@@ -72,6 +73,9 @@ external def cmp_Bytes(left: Bytes, right: Bytes) -> Comparison
 external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
 external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
 external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
+# Fold from the right: fn takes the unsigned byte, then the result for the
+# bytes after it. The arguments are in the order of foldr_Array.
+external def foldr_Bytes[a](bytes: Bytes, fn: (Int64, a) -> a, init: a) -> a
 external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
 # The bytes from start up to end. A negative start counts as zero and an
 # end past the length counts as the length. Any other range that holds no
@@ -178,6 +182,16 @@ tests = TestSuite("Bytes tests", [
     eq_i64(foldl_Bytes(view, i64(0), (acc, byte) -> add_Int64(mul_Int64(acc, i64(10)), byte)), 234),
     "foldl runs left to right"
   ),
+  Assertion(eq_i64(foldr_Bytes(base, add_Int64, i64(0)), 15), "foldr add"),
+  Assertion(
+    eq_i64(foldr_Bytes(view, (byte, acc) -> add_Int64(mul_Int64(acc, i64(10)), byte), i64(0)), 432),
+    "foldr runs right to left"
+  ),
+  Assertion(
+    eq_int_list(foldr_Bytes(view, (byte, acc) -> [int64_to_Int(byte), *acc], [9]), [2, 3, 4, 9]),
+    "foldr over a slice keeps byte order"
+  ),
+  Assertion(eq_i64(foldr_Bytes(empty_Bytes, add_Int64, i64(7)), 7), "foldr of empty is init"),
   Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(1), i64(4))), [2, 3, 4]), "slice middle"),
   Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(-2), i64(2))), [1, 2]), "slice clamps start"),
   Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(3), i64(99))), [4, 5]), "slice clamps end"),

@@ -69,6 +69,12 @@ external def float64_bits_to_Int64(f: Float64) -> Int64
 external def add_Int64(a: Int64, b: Int64) -> Int64
 external def sub_Int64(a: Int64, b: Int64) -> Int64
 external def mul_Int64(a: Int64, b: Int64) -> Int64
+# Floor division and its remainder, with the laws of div and mod_Int in
+# the Predef: a = b * div_Int64(a, b) + mod_Int64(a, b), in wrapping
+# arithmetic. A remainder that is not zero has the sign of b. Dividing by
+# zero gives zero, and the remainder is then a. The one quotient that does
+# not fit, min_value_Int64 divided by -1, wraps to min_value_Int64 with a
+# remainder of zero.
 external def div_Int64(a: Int64, b: Int64) -> Int64
 external def mod_Int64(a: Int64, b: Int64) -> Int64
 external def and_Int64(a: Int64, b: Int64) -> Int64

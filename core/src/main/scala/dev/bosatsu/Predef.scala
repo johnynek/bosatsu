@@ -118,6 +118,10 @@ object Predef {
         FfiCall.Fn3(PredefImpl.foldl_Bytes(_, _, _))
       )
       .add(
+        BytesPackage.external("foldr_Bytes"),
+        FfiCall.Fn3(PredefImpl.foldr_Bytes(_, _, _))
+      )
+      .add(
         BytesPackage.external("concat_all_Bytes"),
         FfiCall.Fn1(PredefImpl.concat_all_Bytes(_))
       )
@@ -4272,6 +4276,23 @@ object PredefImpl {
         )
       )
       idx = idx + 1
+    }
+    acc
+  }
+
+  def foldr_Bytes(bytesValue: Value, fn: Value, init: Value): Value = {
+    val bytes = asBytes(bytesValue)
+    val fnT = fn.asFn
+    var idx = bytes.len - 1
+    var acc = init
+    while (idx >= 0) {
+      acc = fnT(
+        NonEmptyList(
+          byteToInt64Value(bytes.data(bytes.offset + idx)),
+          acc :: Nil
+        )
+      )
+      idx = idx - 1
     }
     acc
   }

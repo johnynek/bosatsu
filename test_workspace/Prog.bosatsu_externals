@@ -115,6 +115,7 @@
     get_map_Bytes: ProgExt.get_map_Bytes,
     get_or_Bytes: ProgExt.get_or_Bytes,
     foldl_Bytes: ProgExt.foldl_Bytes,
+    foldr_Bytes: ProgExt.foldr_Bytes,
     concat_all_Bytes: ProgExt.concat_all_Bytes,
     slice_Bytes: ProgExt.slice_Bytes,
     starts_with_Bytes: ProgExt.starts_with_Bytes,

@@ -1162,7 +1162,7 @@ static BValue io_core_bytes_value(const uint8_t* data, int len) {
     }
     memcpy(owned, data, (size_t)len);
   }
-  return bsts_bytes_wrap(owned, 0, len);
+  return bsts_bytes_wrap(owned, (size_t)len);
 }
 
 static BValue io_core_path_value(const char* path) {
@@ -1218,11 +1218,11 @@ static void io_core_read_fixture(const char* path, uint8_t* data, size_t len, co
 
 static void assert_bytes_equal(BValue bytes, const uint8_t* expected, int expected_len, const char* message) {
   BSTS_Bytes* got = bsts_bytes_unbox(bytes);
-  if (got->len != expected_len) {
-    printf("%s\nexpected len: %d\ngot len: %lld\n", message, expected_len, (long long)got->len);
+  if (got->len != (size_t)expected_len) {
+    printf("%s\nexpected len: %d\ngot len: %zu\n", message, expected_len, got->len);
     exit(1);
   }
-  if (expected_len > 0 && memcmp(got->data + got->offset, expected, (size_t)expected_len) != 0) {
+  if (expected_len > 0 && memcmp(got->data, expected, (size_t)expected_len) != 0) {
     printf("%s\nbyte payload mismatch\n", message);
     exit(1);
   }
@@ -2218,7 +2218,7 @@ static BValue io_core_temp_file_assert_fn(BValue temp_file) {
   BValue path = get_struct_index(temp_file, 0);
   BValue handle = get_struct_index(temp_file, 1);
   BSTS_Bytes* view = bsts_bytes_unbox(path);
-  const uint8_t* data = view->data + view->offset;
+  const uint8_t* data = view->data;
   size_t len = (size_t)view->len;
   size_t name_start = 0;
   for (size_t idx = 0; idx < len; idx++) {
@@ -2256,7 +2256,7 @@ static BValue io_core_create_temp_file_test_fn(BValue arg) {
 
 static BValue io_core_create_temp_dir_assert_fn(BValue path) {
   BSTS_Bytes* view = bsts_bytes_unbox(path);
-  const uint8_t* data = view->data + view->offset;
+  const uint8_t* data = view->data;
   size_t len = (size_t)view->len;
   size_t name_start = 0;
   for (size_t idx = 0; idx < len; idx++) {
@@ -2548,20 +2548,19 @@ static BValue test_array_from_values(size_t len, const BValue* values) {
   }
 
   arr->data = data;
-  arr->offset = 0;
-  arr->len = (int64_t)len;
+  arr->len = len;
   return BSTS_VALUE_FROM_PTR(arr);
 }
 
 static void assert_int_array_equals(BValue array, const int* expected, size_t expected_len, const char* message) {
   BSTS_Array* arr = test_array_unbox(array);
-  if ((size_t)arr->len != expected_len) {
-    printf("%s\nexpected len: %zu\ngot len: %lld\n", message, expected_len, (long long)arr->len);
+  if (arr->len != expected_len) {
+    printf("%s\nexpected len: %zu\ngot len: %zu\n", message, expected_len, arr->len);
     exit(1);
   }
 
   for (size_t idx = 0; idx < expected_len; idx++) {
-    BValue got = arr->data[arr->offset + (int64_t)idx];
+    BValue got = arr->data[idx];
     if (bsts_integer_cmp(got, bsts_integer_from_int(expected[idx])) != 0) {
       printf("%s\nmismatch at index %zu\n", message, idx);
       exit(1);
@@ -2571,14 +2570,14 @@ static void assert_int_array_equals(BValue array, const int* expected, size_t ex
 
 static void assert_int64_array_bits(BValue array, const uint64_t* expected, size_t expected_len, const char* message) {
   BSTS_Array* arr = test_array_unbox(array);
-  if ((size_t)arr->len != expected_len) {
-    printf("%s\nexpected len: %zu\ngot len: %lld\n", message, expected_len, (long long)arr->len);
+  if (arr->len != expected_len) {
+    printf("%s\nexpected len: %zu\ngot len: %zu\n", message, expected_len, arr->len);
     exit(1);
   }
 
   for (size_t idx = 0; idx < expected_len; idx++) {
     assert_u64_equals(
-        bsts_int64_to_bits(arr->data[arr->offset + (int)idx]),
+        bsts_int64_to_bits(arr->data[idx]),
         expected[idx],
         message);
   }
@@ -3349,7 +3348,7 @@ static void bytes_to_string_make(int i) {
   memset(data, 'a' + (i % 26), BYTES_TO_STRING_LEN);
   GC_register_finalizer_no_order(data, count_bytes_to_string_finalized, NULL, NULL, NULL);
   int offset = bytes_to_string_offset(i);
-  BValue bytes = bsts_bytes_wrap(data, offset, BYTES_TO_STRING_LEN - offset);
+  BValue bytes = bsts_bytes_wrap(data + offset, (size_t)(BYTES_TO_STRING_LEN - offset));
   BValue opt = ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(bytes);
   assert(bsts_option_is_some(opt), "valid utf8 bytes should convert to a String");
   bytes_to_string_roots[i] = bsts_option_get(opt);
@@ -3388,6 +3387,106 @@ static void test_bytes_to_string_keeps_buffer_alive(void) {
   }
   for (int i = 0; i < BYTES_TO_STRING_COUNT; i++) {
     bytes_to_string_roots[i] = 0;
+  }
+}
+
+static int slice_storage_finalized = 0;
+
+static void count_slice_storage_finalized(void* obj, void* client_data) {
+  (void)obj;
+  (void)client_data;
+  slice_storage_finalized++;
+}
+
+#define SLICE_KEEPS_COUNT 32
+#define SLICE_KEEPS_TAIL 4
+// Two storage sizes: one the collector keeps among its small objects, and
+// one that spans several of its heap blocks, where a pointer into a later
+// block has to be traced back to the start of the object.
+static const size_t slice_keeps_lens[2] = { 64, 8192 };
+// A root for the collector. Only slices are kept, and a slice holds no
+// pointer to the start of the storage it reads.
+static BValue slice_keeps_arrays[2][SLICE_KEEPS_COUNT];
+static BValue slice_keeps_bytes[2][SLICE_KEEPS_COUNT];
+
+static int64_t slice_keeps_item(int size, int i, size_t idx) {
+  return (int64_t)size * 1000000 + (int64_t)i * 10000 + (int64_t)idx;
+}
+
+static uint8_t slice_keeps_byte(int i, size_t idx) {
+  return (uint8_t)(i * 31 + (int)(idx % 251));
+}
+
+// In a function of its own, so that no pointer to the whole value stays in
+// the frame of the test.
+static void slice_keeps_make(int size, int i) {
+  size_t len = slice_keeps_lens[size];
+  BValue start = bsts_int64_from_int64((int64_t)(len - SLICE_KEEPS_TAIL));
+  BValue end = bsts_int64_from_int64((int64_t)len);
+
+  BValue* items = bsts_array_alloc_data("slice_keeps_make", len);
+  for (size_t idx = 0; idx < len; idx++) {
+    items[idx] = bsts_int64_from_int64(slice_keeps_item(size, i, idx));
+  }
+  GC_register_finalizer_no_order(items, count_slice_storage_finalized, NULL, NULL, NULL);
+  slice_keeps_arrays[size][i] =
+      ___bsts_g_Bosatsu_l_Array_l_slice__Array(bsts_array_wrap(items, len), start, end);
+
+  uint8_t* bytes = bsts_bytes_alloc_data(len);
+  for (size_t idx = 0; idx < len; idx++) {
+    bytes[idx] = slice_keeps_byte(i, idx);
+  }
+  GC_register_finalizer_no_order(bytes, count_slice_storage_finalized, NULL, NULL, NULL);
+  slice_keeps_bytes[size][i] =
+      ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(bsts_bytes_wrap(bytes, len), start, end);
+}
+
+// An Array or Bytes header is a pointer to its first item and a length. A
+// slice of the end of a value therefore points into the middle of that
+// value's storage, and must keep all of it alive once the value is gone.
+static void test_slices_keep_their_storage_alive(void) {
+  slice_storage_finalized = 0;
+  for (int size = 0; size < 2; size++) {
+    for (int i = 0; i < SLICE_KEEPS_COUNT; i++) {
+      slice_keeps_make(size, i);
+    }
+  }
+  for (int round = 0; round < 3; round++) {
+    GC_gcollect();
+    GC_invoke_finalizers();
+  }
+  if (slice_storage_finalized != 0) {
+    printf("%d of %d storages were collected while a slice of them was reachable\n",
+        slice_storage_finalized, 4 * SLICE_KEEPS_COUNT);
+    exit(1);
+  }
+  // anything collected by mistake would be reused here
+  for (int size = 0; size < 2; size++) {
+    for (int i = 0; i < 8 * SLICE_KEEPS_COUNT; i++) {
+      size_t bytes = sizeof(BValue) * slice_keeps_lens[size];
+      char* reuse = GC_malloc_atomic(bytes);
+      assert(reuse != NULL, "GC_malloc_atomic should succeed");
+      memset(reuse, '!', bytes);
+    }
+  }
+  for (int size = 0; size < 2; size++) {
+    size_t first = slice_keeps_lens[size] - SLICE_KEEPS_TAIL;
+    for (int i = 0; i < SLICE_KEEPS_COUNT; i++) {
+      BSTS_Array* items = BSTS_PTR(BSTS_Array, slice_keeps_arrays[size][i]);
+      BSTS_Bytes* bytes = bsts_bytes_unbox(slice_keeps_bytes[size][i]);
+      assert(items->len == SLICE_KEEPS_TAIL, "an Array slice should keep its length");
+      assert(bytes->len == SLICE_KEEPS_TAIL, "a Bytes slice should keep its length");
+      for (size_t idx = 0; idx < SLICE_KEEPS_TAIL; idx++) {
+        assert(
+            bsts_int64_to_int64(items->data[idx]) == slice_keeps_item(size, i, first + idx),
+            "an Array slice should keep its items across collections");
+        assert(
+            bytes->data[idx] == slice_keeps_byte(i, first + idx),
+            "a Bytes slice should keep its bytes across collections");
+      }
+      slice_keeps_arrays[size][i] = 0;
+      slice_keeps_bytes[size][i] = 0;
+    }
   }
 }
 
@@ -3926,6 +4025,49 @@ void test_int64() {
           bsts_int64_from_int64(0)),
       UINT64_C(0x00000000000004d2),
       "mod_Int64 by zero returns the left value");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Num_l_Int64_l_mod__Int64(
+          bsts_int64_from_int64(INT64_MIN),
+          bsts_int64_from_int64(-1)),
+      UINT64_C(0x0000000000000000),
+      "mod_Int64 of min_value_Int64 by -1 is zero");
+
+  // The division law, x = d * (x / d) + (x mod d) in wrapping arithmetic, on
+  // every pair of these values. They include a zero divisor, where the
+  // quotient is zero and the remainder is x, and min_value_Int64 with -1,
+  // the one quotient that does not fit. With the law, the range of the
+  // remainder fixes both results: it is zero or has the divisor's sign, and
+  // is smaller than the divisor in magnitude.
+  static const int64_t divmod_edges[] = {
+    INT64_MIN, INT64_MIN + 1, -1000000007, -3, -2, -1, 0,
+    1, 2, 3, 1000000007, INT64_MAX - 1, INT64_MAX
+  };
+  size_t divmod_edge_count = sizeof(divmod_edges) / sizeof(divmod_edges[0]);
+  for (size_t xi = 0; xi < divmod_edge_count; xi++) {
+    for (size_t di = 0; di < divmod_edge_count; di++) {
+      int64_t x = divmod_edges[xi];
+      int64_t d = divmod_edges[di];
+      BValue quot = ___bsts_g_Bosatsu_l_Num_l_Int64_l_div__Int64(
+          bsts_int64_from_int64(x), bsts_int64_from_int64(d));
+      BValue rem = ___bsts_g_Bosatsu_l_Num_l_Int64_l_mod__Int64(
+          bsts_int64_from_int64(x), bsts_int64_from_int64(d));
+      assert_u64_equals(
+          (uint64_t)d * bsts_int64_to_bits(quot) + bsts_int64_to_bits(rem),
+          (uint64_t)x,
+          "x = d * div_Int64(x, d) + mod_Int64(x, d)");
+      int64_t r = bsts_int64_to_int64(rem);
+      if (d == 0) {
+        assert(bsts_int64_to_int64(quot) == 0, "div_Int64 by zero is zero");
+        assert(r == x, "mod_Int64 by zero is the left value");
+      }
+      else if (d > 0) {
+        assert(0 <= r && r < d, "mod_Int64 by a positive divisor is in [0, d)");
+      }
+      else {
+        assert(d < r && r <= 0, "mod_Int64 by a negative divisor is in (d, 0]");
+      }
+    }
+  }
 
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_and__Int64(
@@ -4194,7 +4336,7 @@ void test_int64() {
 // Only the length is read before these calls abort, so the huge values need
 // no storage.
 static BValue test_huge_array(void) {
-  return bsts_array_wrap(NULL, 0, BSTS_ARRAY_MAX_LEN);
+  return bsts_array_wrap(NULL, BSTS_ARRAY_MAX_LEN);
 }
 
 static BValue array_huge_fn(BValue arg) {
@@ -4235,8 +4377,8 @@ static void call_tabulate_bytes_too_large(void) {
 }
 
 static void call_concat_all_bytes_too_large(void) {
-  // Two lengths whose sum does not fit in int64_t.
-  BValue huge = bsts_bytes_wrap(NULL, 0, INT64_MAX - 1);
+  // Two lengths whose sum passes INT64_MAX, so it is no signed length.
+  BValue huge = bsts_bytes_wrap(NULL, (size_t)INT64_MAX - 1);
   (void)___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(
       bsts_list_cons(huge, bsts_list_cons(huge, bsts_list_empty())));
 }
@@ -4353,6 +4495,11 @@ static BValue bytes_fold_times_3_plus_fn(BValue acc, BValue byte) {
   return bsts_int64_from_int64(bsts_int64_to_int64(acc) * 3 + bsts_int64_to_int64(byte));
 }
 
+// The same step for a right fold, which passes the byte first.
+static BValue bytes_foldr_times_3_plus_fn(BValue byte, BValue acc) {
+  return bytes_fold_times_3_plus_fn(acc, byte);
+}
+
 static void test_bytes_int64(void) {
   BValue echo_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
   BValue build_fn = alloc_boxed_pure_fn1(bytes_index_plus_250_fn);
@@ -4433,6 +4580,15 @@ static void test_bytes_int64(void) {
       ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(
           tail_view, bsts_int64_from_int64(0), alloc_boxed_pure_fn2(bytes_fold_times_3_plus_fn)),
       UINT64_C(5), "foldl_Bytes passes Int64 bytes left to right");
+  // ((0 * 3 + 2) * 3 + 1) * 3 + 0
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_foldr__Bytes(
+          tail_view, alloc_boxed_pure_fn2(bytes_foldr_times_3_plus_fn), bsts_int64_from_int64(0)),
+      UINT64_C(21), "foldr_Bytes passes Int64 bytes right to left");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_foldr__Bytes(
+          empty, alloc_boxed_pure_fn2(bytes_foldr_times_3_plus_fn), bsts_int64_from_int64(7)),
+      UINT64_C(7), "foldr_Bytes of an empty value is the initial value");
 
   BValue needle =
       ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
@@ -4454,7 +4610,7 @@ static void test_bytes_int64(void) {
       UINT64_C(0), "index_of_Bytes result is relative to the slice");
 
   const char text[] = "A\xc3\xa9";
-  BValue utf8 = bsts_bytes_wrap((uint8_t*)text, 0, 3);
+  BValue utf8 = bsts_bytes_wrap((uint8_t*)text, 3);
   assert(
       get_variant_tagless(
           ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64(1)), 1),
@@ -8183,8 +8339,8 @@ static BValue io_system_native_platform_fn(BValue arg) {
 static void assert_path_equals(BValue path, const char* expected, const char* message) {
   BSTS_Bytes* got = bsts_bytes_unbox(path);
   size_t len = strlen(expected);
-  if ((size_t)got->len != len || memcmp(got->data + got->offset, expected, len) != 0) {
-    printf("%s\nexpected: %s\ngot: %.*s\n", message, expected, (int)got->len, (const char*)(got->data + got->offset));
+  if (got->len != len || memcmp(got->data, expected, len) != 0) {
+    printf("%s\nexpected: %s\ngot: %.*s\n", message, expected, (int)got->len, (const char*)got->data);
     exit(1);
   }
 }
@@ -8502,6 +8658,7 @@ int main(int argc, char** argv) {
   test_gc_marks_with_one_thread();
   test_runtime_strings();
   test_bytes_to_string_keeps_buffer_alive();
+  test_slices_keep_their_storage_alive();
 #if !defined(_WIN32)
   test_strings_past_int_max();
 #endif

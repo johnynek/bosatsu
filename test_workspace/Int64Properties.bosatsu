@@ -159,4 +159,41 @@ all_props = suite_Prop(
     )),
   ])
 
-test = run_Prop(all_props, 100, 123456)
+# Random values almost never pair the lowest value with -1, the one quotient
+# that does not fit, or divide by zero. So every pair of these is checked.
+edge_values: List[Int64] = [
+  int_low_bits_to_Int64(v) for v in [
+    0 - (1 << 63), 1 - (1 << 63), -1000000007, -3, -2, -1, 0, 1, 2, 3,
+    1000000007, (1 << 63) - 2, (1 << 63) - 1,
+  ]
+]
+
+zero_Int64 = int_low_bits_to_Int64(0)
+
+# The laws of div and mod_Int, which Int64 keeps in wrapping arithmetic:
+# x = d * div(x, d) + mod(x, d), where division by zero is zero and the
+# remainder of it is x. Both results are also those of Int on the same
+# values, with the low 64 bits kept.
+def divmod_holds(x: Int64, d: Int64) -> Bool:
+  q = div_Int64(x, d)
+  r = mod_Int64(x, d)
+  law = eq_Int64(add_Int64(mul_Int64(d, q), r), x)
+  by_zero = if eq_Int64(d, zero_Int64):
+    and(eq_Int64(q, zero_Int64), eq_Int64(r, x))
+  else:
+    True
+  like_Int = and(agrees_with_Int(div_Int64, div, x, d), agrees_with_Int(mod_Int64, mod_Int, x, d))
+  and(law, and(by_zero, like_Int))
+
+def show_Int64(x: Int64) -> String:
+  int_to_String(int64_to_Int(x))
+
+edge_divmod = TestSuite("Int64 division on edge values", [
+  Assertion(divmod_holds(x, d), "divmod laws at x = ${show_Int64(x)}, d = ${show_Int64(d)}")
+  for (x, d) in edge_values.flat_map_List(x -> [(x, d) for d in edge_values])
+])
+
+test = TestSuite("Int64 properties and edge values", [
+  run_Prop(all_props, 100, 123456),
+  edge_divmod,
+])

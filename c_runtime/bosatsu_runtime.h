@@ -87,6 +87,15 @@ typedef struct BSTS_String_View {
   const char* bytes;
 } BSTS_String_View;
 
+// The layout of a String that is not an immediate. Like BSTS_Array and
+// BSTS_Bytes it is part of the runtime's interface: generated code builds
+// static strings with BSTS_STATIC_STRING_INIT and may read the fields.
+//   - len_meta: the length of the UTF-8 in bytes, in the low 63 bits. The
+//     top bit, BSTS_STRING_INLINE16_FLAG, says which payload holds them.
+//   - payload.inl: with the flag set, the bytes themselves, at most 16.
+//   - payload.ext: with the flag clear, the bytes start at bytes + offset.
+//     They may be shared with another String, with a Bytes or with static
+//     data, and are not written once the String is visible to Bosatsu code.
 typedef struct BSTS_String {
   size_t len_meta;
   union {
@@ -97,6 +106,7 @@ typedef struct BSTS_String {
     unsigned char inl[16];
   } payload;
 } BSTS_String;
+_Static_assert(sizeof(BSTS_String) == 3 * sizeof(size_t), "a String header must stay three words");
 
 // Compile-time initializer for static external string objects.
 #define BSTS_STATIC_STRING_INIT(len_value, bytes_value) \

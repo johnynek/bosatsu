@@ -1601,6 +1601,104 @@ main = (small, large, seven, add_seven)
     assert(!rendered.contains("int__to__Int64("), rendered)
   }
 
+  test("Int64 operators compile to direct calls of the runtime's inline functions") {
+    val rendered = renderedC(
+      List(
+        float64Pack,
+        int64Pack,
+        """package Test
+
+from Bosatsu/Num/Int64 import (
+  Int64,
+  mod_Int64,
+  popcount_Int64,
+  shift_right_unsigned_Int64,
+  int_low_bits_to_Int64 as i64,
+  operator +,
+  operator -,
+  operator *,
+  operator /,
+  operator &,
+  operator |,
+  operator ^,
+  operator <<,
+  operator >>,
+)
+
+def arith(a: Int64, b: Int64) -> Int64:
+  q = ((a + b) * (a - b)) / b
+  r = mod_Int64(q, b)
+  bits = ((q & r) | (a ^ b)) << i64(3)
+  popcount_Int64(shift_right_unsigned_Int64(bits >> i64(1), b))
+
+main = (arith, 0)
+"""
+      ),
+      "main"
+    )
+    val arith = extractCFunction(
+      rendered,
+      "___bsts_g_Test_l_arith(BValue __bsts_b_a0, BValue __bsts_b_b0)"
+    )
+    val int64Prefix = "___bsts_g_Bosatsu_l_Num_l_Int64_l_"
+    val expected = List(
+      "add",
+      "sub",
+      "mul",
+      "div",
+      "mod",
+      "and",
+      "or",
+      "xor",
+      "shift__left",
+      "shift__right",
+      "shift__right__unsigned",
+      "popcount"
+    ).map(op => s"$int64Prefix${op}__Int64")
+    // Each operator wrapper is inlined to the external it names, and the
+    // external is called by name with its arguments. The header defines
+    // that name inline, so the C compiler sees the operation itself.
+    val called = "___bsts_g_[A-Za-z0-9_]+(?=\\()".r
+      .findAllIn(arith)
+      .toSet - "___bsts_g_Test_l_arith"
+    assertEquals(called, expected.toSet, arith)
+    // Nothing is called through a function value.
+    assert(!arith.contains("call_fn"), arith)
+    // A literal shift count is a constant, not a conversion at run time.
+    assert(arith.contains("bsts_int64_from_int64(3)"), arith)
+    assert(!arith.contains("bsts_integer_from_int"), arith)
+  }
+
+  test("the C header defines every Int64 external inline but the checked conversions") {
+    // An Int64 operation is promised to compile to fixed machine code.
+    // Generated C calls each external by name, so that holds when the
+    // header it includes defines the function inline.
+    val header =
+      Predef.loadFileInCompile("c_runtime/bosatsu_ext_Bosatsu_l_Num_l_Int64.h")
+    // `external def name(` and `external name:`, but not `external type`.
+    // Matched a line at a time: Scala.js has no multiline flag.
+    val externalDecl = "external (?:def )?([a-z][A-Za-z0-9_]*)[(:].*".r
+    val externals = int64Pack.linesIterator.collect {
+      case externalDecl(name) => name.nn
+    }.toList
+    // These two branch on the size of an Int or the range of a Float64
+    // and call into the runtime.
+    val outOfLine = Set("int_to_Int64", "float64_to_Int64")
+    assert(outOfLine.subsetOf(externals.toSet), externals)
+    assert(externals.contains("add_Int64"), externals)
+    assert(externals.contains("min_value_Int64"), externals)
+    externals.foreach { name =>
+      val symbol =
+        s"BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_${name.replace("_", "__")}("
+      assert(header.contains(symbol), name)
+      assertEquals(
+        header.contains(s"static inline $symbol"),
+        !outOfLine(name),
+        name
+      )
+    }
+  }
+
   test(
     "global helper inlining with lambda argument avoids boxed lambda call at call site"
   ) {
